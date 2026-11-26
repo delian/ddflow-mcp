@@ -83,7 +83,7 @@ def test_codex_mcp_door_is_config_toml_in_a_lane_private_codex_home():
     entry = {"command": "ddflow", "args": ["mcp"], "env": {"DDFLOW_AGENT": "lane-1"}}
     text = HC.render("toml", HC.document(m, entry))
     doc = TOML.DEFAULT.loads(text)
-    # the exact table codex 0.172.0 listed as enabled (probes/agents/codex/out/p12-mcp-get.txt)
+    # the exact table codex 0.172.0 listed as enabled (probes/agents/codex/out/p12-mcp-get.stdout)
     assert doc == {"mcp_servers": {"ddflow": entry}}
     assert "2026-11-26" in m.note and "verified" in m.note  # [mcp] takes no [facts] overlay
 
@@ -114,16 +114,20 @@ def test_spawn_facts_plan_codex_exec_with_the_brief_and_a_cwd_flag():
 
 
 def test_every_headless_autonomy_and_detect_value_has_a_dated_fact():
-    # derived from the descriptor's own values, so a new key without a fact fails here; empty
-    # fields count when a fact names them (resume_flag, output_format: a documented absence).
+    # derived from the descriptor's own values, so a new key without a fact fails here; a fact on
+    # an empty field (resume_flag, output_format: a documented absence) is checked as well.
     # The [mcp] door takes no [facts] overlay (Bc41e66c025): its date is pinned in the note test
-    values = [
+    sections = ("headless", "autonomy", "detect")
+    given = [
         f"{sec}.{f.name}"
-        for sec in ("headless", "autonomy", "detect")
+        for sec in sections
         for f in dataclasses.fields(getattr(CODEX, sec))
         if f.name != "none" and getattr(getattr(CODEX, sec), f.name)
     ]
-    assert len(values) == 8  # argv, model_flag, output_flag, autonomy, exit_codes, profiles, 2 detect
+    # plus every fact the three sections carry, empty values included (a documented absence)
+    values = sorted({*given, *(k for k in CODEX.facts if k.split(".")[0] in sections)})
+    assert len(given) == 8  # argv, model_flag, output_flag, autonomy, exit_codes, profiles, 2 detect
+    assert {"headless.resume_flag", "headless.output_format"} <= set(values)
     for k in values:
         fact = CODEX.facts.get(k)
         assert fact is not None, f"{k} has a value but no [facts] entry"

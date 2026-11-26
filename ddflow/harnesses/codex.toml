@@ -66,7 +66,7 @@ profiles = { workspace-write = "--sandbox workspace-write" }
 
 [facts."headless.argv"]
 s = "verified"
-src = "probe: codex exec --help; codex exec with a canned local stub endpoint (probes/agents/codex/out/p02, p17)"
+src = "probe: codex exec --help; codex exec with a canned local stub endpoint (probes/agents/codex/out/p02-exec-help, p17-exec-stub)"
 d = "2026-11-26"
 ver = "0.172.0"
 probe = "codex exec --model probe-model --sandbox workspace-write --json < prompt (stub provider via -c, no model called)"
@@ -142,7 +142,7 @@ src = "codex exec --help 0.172.0 (verified flags); https://learn.chatgpt.com/doc
 d = "2026-11-26"
 ver = "0.172.0"
 by = "container probe, aa-B"
-note = "flags verified by --help; their effect was NOT run (the container could not create bwrap namespaces without privileges, p16). Default sandbox is read-only. --dangerously-bypass-approvals-and-sandbox (--yolo) and --sandbox danger-full-access exist and are deliberately not offered: the operator decides. --full-auto is no longer supported (docs). --sandbox read-only (the default) and --approve-for-me (automatic approval review) exist in --help but were never launched headless, so they are not offered as profiles until a probe runs them. The approval policy of exec (global -a on-request|never) was not read for exec"
+note = "flags verified by --help; their effect was NOT run (the container could not create bwrap namespaces without privileges, p16). Default sandbox is read-only. --dangerously-bypass-approvals-and-sandbox (--yolo) and --sandbox danger-full-access exist and are deliberately not offered: the operator decides. --full-auto is no longer supported (docs). The criterion for a profile is that a probe LAUNCHED codex with it: --sandbox workspace-write was accepted and completed a turn (p13, p17); --sandbox read-only (the default) and --approve-for-me (automatic approval review) exist in --help but were never launched, so they are not offered until a probe runs them. Neither sandbox EFFECT was observed. The approval policy of exec (global -a on-request|never) was not read for exec"
 
 [facts."detect.process_names"]
 s = "verified"
@@ -170,7 +170,7 @@ unverified = [
   "effort through -c model_reasoning_effort (no flag)",
   "exec's default approval policy",
 ]
-probe = "2026-11-26 container probe of codex-cli 0.172.0 (probes/agents/codex): binary https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-x86_64-unknown-linux-musl.tar.gz sha256 a2342a8f7f68f088be30620ccfe9cb84162c93a6b56177855961cda3ed6be392 (equal to the release digest); ubuntu:22.04, non-root uid 10001, cap-drop ALL, no-new-privileges, docker --internal network with no route out, only an empty probe dir mounted, no key; the model endpoint was a canned stub on 127.0.0.1 inside the container (no model called). Container, network and image removed afterwards"
+probe = "2026-11-26 container probe of codex-cli 0.172.0 (probes/agents/codex): binary https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-x86_64-unknown-linux-musl.tar.gz sha256 a2342a8f7f68f088be30620ccfe9cb84162c93a6b56177855961cda3ed6be392 (equal to the release digest); ubuntu:22.04, non-root uid 10001, cap-drop ALL, no-new-privileges, docker --internal network with no route out, only an empty probe dir mounted, no key; the model endpoint was a canned stub on 127.0.0.1 inside the container (no model called). Container, network and image removed afterwards; probes/agents/codex/probe.sh reproduces every recorded output (re-run 2026-11-26 13:21 UTC, same results) except p14, which it names as a manual step"
 
 # P-spawn.facts: how delegation behaves (research doc: docs/ddflow/research/spawn-semantics.md).
 [spawn]
