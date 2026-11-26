@@ -206,6 +206,10 @@ def decide(
     done = complete(repo, item, model=model, agent=agent, called_from=called_from)
     if not done.ok:
         return _fail("complete", item, done, sha=sha)
+    # merge and complete each keep the tree in some cases (the caller stands in it, it is dirty):
+    # say so, as `merge` does, instead of leaving it with no word (B4d6683d61c)
+    removed = bool(out.data.get("worktree_removed") or done.data.get("worktree_removed"))
+    kept = "" if removed else done.data.get("kept_reason") or out.data.get("kept_reason") or ""
     return O.ok(
         KIND,
         item=item,
@@ -213,5 +217,8 @@ def decide(
         path=rel,
         sha=sha,
         skipped_gates=skipped,
-        text=f"{item} decided by {decision_id}: {rel} landed as {sha[:8]}",
+        worktree_removed=removed,
+        kept_reason=kept,
+        text=f"{item} decided by {decision_id}: {rel} landed as {sha[:8]}"
+        + (f"\n{kept}" if kept else ""),
     )
