@@ -94,32 +94,43 @@ def _unavailable(ids: list[str], why: str) -> dict[str, OBS.Recheck]:
     return {i: OBS.Recheck("unavailable", detail=why) for i in ids}
 
 
-def _judge(ids: list[str], sha: str, cmd: str, outcome: str, ev: dict[str, Any]):
-    """Per-id outcome of one run of ``ids``."""
-    failing = {str(f) for f in ev.get("failed_tests") or ()}
-    counts = counts_of(" ".join(str(s) for s in ev.get("summary") or ()))
-    if outcome == "passed" and not failing:
-        other = sorted(k for k in counts if k not in _CLEAN)
-        if not other and counts.get("passed", 0) >= len(ids):
-            return {i: OBS.Recheck("passed", commit=sha) for i in ids}
-        why = ", ".join(f"{counts[k]} {k}" for k in other) or "fewer passes than named ids"
-        return _unavailable(ids, f"the run on {sha[:8]} passed but not every id ran: {why}")
+def _clean_pass(ids: list[str], sha: str, counts: dict[str, int]) -> dict[str, OBS.Recheck]:
+    """A passing run: every id passed only when nothing was skipped, deselected or errored and
+    at least one pass per id was counted."""
+    other = sorted(k for k in counts if k not in _CLEAN)
+    if not other and counts.get("passed", 0) >= len(ids):
+        return {i: OBS.Recheck("passed", commit=sha) for i in ids}
+    why = ", ".join(f"{counts[k]} {k}" for k in other) or "fewer passes than named ids"
+    return _unavailable(ids, f"the run on {sha[:8]} passed but not every id ran: {why}")
+
+
+def _still_red(ids: list[str], sha: str, failing: set[str], partial: bool):
+    """A failed run that named failing ids: those failed; the rest passed, unless the run
+    stopped early (fail-fast, a cut list), when they were not reached."""
 
     def failed(i: str) -> bool:
         return i in failing or any(f.startswith(f"{i}[") for f in failing)
 
-    if outcome == "failed" and any(failed(i) for i in ids):
-        partial = TS.fail_fast(cmd) or ev.get("failed_tests_more")
-        return {
-            i: OBS.Recheck("failed", commit=sha)
-            if failed(i)
-            else (
-                OBS.Recheck("unavailable", detail="not reached (fail-fast or cut list)")
-                if partial
-                else OBS.Recheck("passed", commit=sha)
-            )
-            for i in ids
-        }
+    unreached = OBS.Recheck("unavailable", detail="not reached (fail-fast or cut list)")
+    return {
+        i: OBS.Recheck("failed", commit=sha)
+        if failed(i)
+        else (unreached if partial else OBS.Recheck("passed", commit=sha))
+        for i in ids
+    }
+
+
+def _judge(ids: list[str], sha: str, cmd: str, outcome: str, ev: dict[str, Any]):
+    """Per-id outcome of one run of ``ids``; a run with no verdict on them is unavailable."""
+    failing = {str(f) for f in ev.get("failed_tests") or ()}
+    if outcome == "passed" and not failing:
+        return _clean_pass(ids, sha, counts_of(" ".join(str(s) for s in ev.get("summary") or ())))
+    if outcome == "failed" and failing:
+        judged = _still_red(
+            ids, sha, failing, bool(TS.fail_fast(cmd) or ev.get("failed_tests_more"))
+        )
+        if any(r.status == "failed" for r in judged.values()):
+            return judged
     return _unavailable(
         ids, f"the run on {sha[:8]} ended {outcome or 'without a verdict'} (exit {ev.get('exit')})"
     )
