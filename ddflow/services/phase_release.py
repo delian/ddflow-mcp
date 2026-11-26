@@ -2,8 +2,9 @@
 
 Both completion doors use this one service. It has no harness, forge or network dependency:
 direct flows use the existing version cutter with ``push=False``; pull-request flows return a
-structured skip. A cut failure is data in the successful phase-completion result, never an
-exception that makes that completed phase look unfinished.
+structured skip. An operational cut failure (I/O, git or decode) is data in the successful
+phase-completion result; a cut programming error propagates. Neither undoes the completion
+recorded before the cut runs.
 """
 
 from __future__ import annotations
@@ -61,7 +62,7 @@ def release_after_phase(repo: Path, cfg: Config, log: EventLog, phase_id: str) -
         }
     try:
         cut = FS.cut(repo, cfg, log, push=False)
-    except Exception as exc:  # completion is durable already; report why no tag was cut
+    except (OSError, RuntimeError, UnicodeError) as exc:  # report nonfatal cut failures
         return {
             "release": {
                 "skipped": f"{type(exc).__name__}: {exc}",

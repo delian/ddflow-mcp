@@ -15,12 +15,13 @@ from ...services import review as RV
 from ...services.completion import changed_paths
 from ...services.gates import evidence as GE
 from ...services.gates import reviewed_paths as RP
+from ...services.gates.outcomes import _review_evidence
 from ...services.gates.rounds import rounds_used as _rounds_used
 from .._base import _load
 from ..gates import item_tree
 from ..knowledge.regression import _unresolved_tests
 from ..review_finding_ref import resolve as resolve_finding
-from .findings import _chunk_numbers, _finding_listing, _mirror_sibling_gates
+from .findings import _chunk_numbers, _finding_listing, _mirror_sibling_gates, _review_gate_ids
 from .records import _prior_evidence, _unrechecked_confirmed
 from .triaging_settle import (  # noqa: F401  (the names this module's callers and tests still read here)
     _confirmed_files,
@@ -134,7 +135,7 @@ def _resolve_gate(it, item: str, gate: str) -> tuple[str, str]:
     or ("", why not): finding numbers are per gate, so none is ever defaulted (Bca71987363)."""
     if gate:
         return gate, ""
-    withf = sorted(g for g, r in it.gates.items() if (r.evidence or {}).get("chunk_findings"))
+    withf = [g for g in _review_gate_ids(it) if _review_evidence(it, g).get("chunk_findings")]
     if len(withf) > 1:
         return "", (
             f"{item} has findings on gates {', '.join(withf)} and finding numbers are "
@@ -224,8 +225,7 @@ def triage(
     gate, unresolved = _resolve_gate(it, item, gate)
     if unresolved:
         return bad(unresolved)
-    rec = it.gates.get(gate)
-    found = LB.full(rec.evidence or {}).get("chunk_findings") if rec else None
+    found = _review_evidence(it, gate).get("chunk_findings")
     if isinstance(found, B.Unavailable):
         return bad(
             f"the findings of {item}.{gate} are {found}: they cannot be triaged until the blob is restored"
@@ -300,10 +300,9 @@ def reviewed_other_tree(repo: Path, cfg, st, item: str, gate: str) -> str:
     names no tree, or a tree that cannot be read now, cannot show it reviewed what the item
     holds, and a pass must name the head it reviewed."""
     it = st.items.get(item)
-    rec = it.gates.get(gate) if it else None
-    if rec is None:
+    if it is None:
         return ""
-    ev = rec.evidence or {}
+    ev = _review_evidence(it, gate)
     wt, _held = item_tree(repo, cfg, st, it, None)
     was, now = _round_and_current_tree(repo, ev, wt, it)
     redo = _redo_hint(cfg, it, item, gate)
@@ -409,11 +408,11 @@ def _moved_for(repo: Path, cfg, st, item: str, gate: str) -> list[str] | None:
     """The files the gate's recorded round saw that moved since (`_filtered_moved`), for
     checking whether a stale tree is nothing but the confirmed findings' fixes."""
     it = st.items.get(item)
-    rec = it.gates.get(gate) if it else None
-    if rec is None:
+    ev = _review_evidence(it, gate) if it is not None else {}
+    if not ev:
         return []
     wt, _held = item_tree(repo, cfg, st, it, None)
-    return _filtered_moved(repo, it, wt, rec.evidence or {}, cfg)
+    return _filtered_moved(repo, it, wt, ev, cfg)
 
 
 def _name_paths(paths: list[str], cap: int = 5) -> str:
