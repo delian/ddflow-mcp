@@ -37,7 +37,7 @@ def plan_next(  # noqa: PLR0913 -- each keyword is one `next` filter or one mode
     *,
     related: str = "",
     independent_of: Sequence[str] = (),
-    lanes: int = 0,
+    lanes: int | None = None,
     per_lane: int = 0,
     kind: str = DEFAULT_NEXT_KIND,
     phase: str = "",
@@ -50,7 +50,8 @@ def plan_next(  # noqa: PLR0913 -- each keyword is one `next` filter or one mode
     """Answer exactly one of ``related``, ``independent_of`` or ``lanes`` (exit 1 when none,
     or more than one, is asked, or an id names no item). ``per_lane`` 0 is `[lanes]
     chain_max_items`; lists are cut at `[output] max_rows` unless ``full``."""
-    asked = [m for m, v in zip(MODES, (related, independent_of, lanes), strict=True) if v]
+    given = (bool(related), bool(independent_of), lanes is not None)
+    asked = [m for m, v in zip(MODES, given, strict=True) if v]
     if len(asked) != 1:
         return O.failed(
             "next", "ask exactly one of --related, --independent-of, --lanes", asked=asked
@@ -81,7 +82,7 @@ def plan_next(  # noqa: PLR0913 -- each keyword is one `next` filter or one mode
         data = LP.independent_of(st, cfg, targets, pool, live=live, agent=me, limit=limit)
         return _answer("independent_of", data, common, ["rows", "excluded"])
     data = LP.plan_lanes(
-        st, cfg, pool, lanes=lanes, per_lane=per_lane or cfg.lanes.chain_max_items,
+        st, cfg, pool, lanes=int(lanes or 0), per_lane=per_lane or cfg.lanes.chain_max_items,
         live=live, agent=me, within=_within(st, kind, phase, tags), limit=limit,
     )  # fmt: skip
     return _answer("lanes", data, common, ["excluded", "deferred", "unplaced"])
@@ -100,7 +101,7 @@ def _within(st, kind: str, phase: str, tags) -> set[str] | None:
     return {i.id for i in with_tags(st.tasks(phase), tags)} if kind == "task" else None
 
 
-def _refusal(st, phase: str, tags, targets: list[str], lanes: int, per_lane: int):
+def _refusal(st, phase: str, tags, targets: list[str], lanes: int | None, per_lane: int):
     """The exit-1 answer for an unknown phase, tag or item, or a bad lane count; else None."""
     if unknown := _unknown_phase(st, phase):
         return O.failed("next", unknown, phase=phase)
@@ -109,7 +110,7 @@ def _refusal(st, phase: str, tags, targets: list[str], lanes: int, per_lane: int
     missing = [t for t in targets if t not in st.items or st.items[t].removed]
     if missing:
         return O.failed("next", f"no such item: {', '.join(missing)}", items=missing)
-    if lanes and (lanes < 1 or per_lane < 0):
+    if lanes is not None and (lanes < 1 or per_lane < 0):
         return O.failed("next", "--lanes and --per-lane must be whole numbers of one or more")
     return None
 

@@ -169,6 +169,21 @@ def test_size_tags_balance_the_lanes():
     assert [_ids(ln["items"]) for ln in got["lanes"]] == [["BIG"], ["S1", "S2"]]
 
 
+def test_a_group_goes_whole_to_a_lane_with_room_rather_than_cut_in_the_lighter_one():
+    """L1 holds a+b (load 2), L2 holds the heavy c (load 3) with more room: the cluster d+e
+    goes whole to L2 instead of being cut in the lighter L1 (review finding, kimi-k3 #1)."""
+    st = _state(
+        _it("a", globs=["x/**"], tags=["size:S"]),
+        _it("b", globs=["x/b.py"], tags=["size:S"]),
+        _it("c", tags=["size:L"]),
+        _it("d", globs=["y/**"]),
+        _it("e", globs=["y/e.py"]),
+    )
+    got = LP.plan_lanes(st, Config(), ["a", "c", "d", "b", "e"], lanes=2, per_lane=3, live={})
+    assert [_ids(ln["items"]) for ln in got["lanes"]] == [["a", "b"], ["c", "d", "e"]], got
+    assert got["deferred"] == []
+
+
 # -- (d) live leases -------------------------------------------------------------------------
 
 
@@ -325,13 +340,26 @@ def test_the_text_view_names_the_first_claim_per_lane(repo):
     _queue(repo)
     code, out, err = run_cli(repo, "next", "--lanes", "2")
     assert code == 0, err
-    assert "L1" in out and "ddflow claim A" in out, out
+    assert "L1" in out and "ddflow claim A\n" in out, out
+    got = _json(repo, "--lanes", "2")
+    assert {ln["first"] for ln in got["lanes"]} == {"A", "B"}, got
 
 
 def test_two_modes_at_once_are_refused(repo):
     _queue(repo)
     code, out, err = run_cli(repo, "next", "--lanes", "2", "--related", "A")
     assert code == 1, (out, err)
+
+
+def test_lanes_zero_is_refused_not_ignored(repo):
+    _queue(repo)
+    code, out, err = run_cli(repo, "next", "--lanes", "0")
+    assert code == 1, (out, err)
+
+
+def test_independent_of_ids_may_carry_spaces_after_commas(repo):
+    _queue(repo)
+    assert _ids(_json(repo, "--independent-of", "A, B")["rows"]) == ["C"]
 
 
 def test_related_to_an_unknown_item_is_refused(repo):

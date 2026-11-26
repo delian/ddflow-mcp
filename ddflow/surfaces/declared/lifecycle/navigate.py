@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 from shlex import quote
 
 from ....core.plain import plain
@@ -10,7 +11,6 @@ from ....core.tier import tier_of
 from ....views.output_caps import from_args as _cap
 from ....views.output_caps import lane_token as _lane_token
 from ..capflags import capped
-from . import next_lanes_text as NLT
 from ._shared import (
     AB,
     DEFAULT_CHECK_RECOVERY,
@@ -30,6 +30,8 @@ from ._shared import (
     _Globs,
     _wait_timeout,
 )
+from .next_lanes_text import asked as _lanes_asked
+from .next_lanes_text import text as _lanes_text
 
 
 def _tags(a) -> tuple[str, ...]:
@@ -181,7 +183,7 @@ def _next(repo, a, agent):
     phase_only = bool(a.get("phase_only", False))
     tags = _tags(a)
     state = a.get("state", "") or ""
-    if NLT.asked(a):
+    if _lanes_asked(a):
         return _plan_next(repo, a, agent, kind, phase, phase_only, tags)
     if lane := a.get("lane", ""):
         out = _api().next_lane(
@@ -227,15 +229,14 @@ def _next(repo, a, agent):
 
 def _plan_next(repo, a, agent, kind, phase, phase_only, tags):
     """`next --related / --independent-of / --lanes` (NX-next-lanes): read only, bounded."""
-    import importlib
-
     ind = a.get("independent_of") or ""
-    targets = [t for t in (ind.split(",") if isinstance(ind, str) else ind) if t]
+    targets = [t.strip() for t in (ind.split(",") if isinstance(ind, str) else ind) if t.strip()]
+    lanes = a.get("lanes")
     return importlib.import_module("ddflow.api.next_lanes").plan_next(
         repo,
         related=a.get("related", "") or "",
         independent_of=targets,
-        lanes=int(a.get("lanes") or 0),
+        lanes=None if lanes in (None, "") else int(lanes),
         per_lane=int(a.get("per_lane") or 0),
         kind=kind,
         phase=phase,
@@ -249,14 +250,14 @@ def _plan_next(repo, a, agent, kind, phase, phase_only, tags):
 
 def _next_notes(out, a, ctx):
     """A pull answer says everything in its text; the queue's notes read its plan."""
-    if a.get("state") or NLT.asked(a):
+    if a.get("state") or _lanes_asked(a):
         return ()
     return () if a.get("lane") else L.next_notes(out, a, ctx)
 
 
 def _next_text(out, a, ctx):
-    if NLT.asked(a):
-        return NLT.text(out)
+    if _lanes_asked(a):
+        return _lanes_text(out)
     if a.get("lane"):
         if out.exit == OK:
             d = out.data

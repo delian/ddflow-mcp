@@ -379,8 +379,9 @@ def _groups(order, needs, touching) -> list[list[str]]:
 
 
 def _assign(groups, cand, lanes: int, per_lane: int) -> dict[str, Any]:
-    """Each group, best first, to the least-loaded lane with room (ties: the lower lane); a
-    group longer than the room is cut and its tail deferred behind that lane."""
+    """Each group, best first, to the least-loaded lane that can hold it whole (ties: the lower
+    lane); when none can, to the lane with the most room, the group cut there and its tail
+    deferred behind that lane."""
     names = [f"L{n + 1}" for n in range(lanes)]
     held: dict[str, list[list[str]]] = {n: [] for n in names}
     count = dict.fromkeys(names, 0)
@@ -392,7 +393,11 @@ def _assign(groups, cand, lanes: int, per_lane: int) -> dict[str, Any]:
         if not room:
             unplaced.extend(g)
             continue
-        lane = min(room, key=lambda n: (load[n], names.index(n)))
+        # A lane that holds the whole group first (least loaded among them), else the one with
+        # the most room: never cut a group a lane could have taken whole.
+        whole = [n for n in room if per_lane - count[n] >= len(g)]
+        pick = whole or room
+        lane = min(pick, key=lambda n: (0 if whole else count[n], load[n], names.index(n)))
         take = g[: per_lane - count[lane]]
         held[lane].append(take)
         count[lane] += len(take)

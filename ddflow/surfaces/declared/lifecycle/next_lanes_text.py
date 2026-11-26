@@ -13,7 +13,7 @@ LANE_ARGS = ("related", "independent_of", "lanes")
 
 def asked(a: Any) -> bool:
     """Does this `next` call ask for a planning view?"""
-    return any(a.get(k) for k in LANE_ARGS)
+    return any(a.get(k) not in (None, "", ()) for k in LANE_ARGS)
 
 
 def text(out: Any) -> str:
