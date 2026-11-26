@@ -48,6 +48,9 @@ from ..services.roadmap_review import proposals as PR
 TAG = OBS.TAG
 #: How many deferred bug ids a note names before it only counts the rest.
 SHOWN = 20
+#: The id the recheck runs under: NOT a cached gate (`resultcache.GATES`), so neither the result
+#: cache nor a shared in-flight run can hand back an outcome without the output it is read from.
+RUN_ID = "obsolete_recheck"
 #: pytest's short-test-summary statuses (`-rA`); a line is ``<STATUS> <node id>[ - reason]``.
 _STATUSES = ("PASSED", "FAILED", "ERROR", "XFAIL", "XPASS", "SKIPPED")
 Recheck = Callable[[str, str], OBS.Recheck]
@@ -265,7 +268,7 @@ def runner(
                 why = "the unit_tests command does not run pytest"
             if why:
                 return {i: _unavailable(why) for i in ids}
-            outcome, ev = execute(replace(gdef, command=f"{cmd} -rA"), where)
+            outcome, ev = execute(replace(gdef, id=RUN_ID, command=f"{cmd} -rA"), where)
             return _verdicts(ids, sha, outcome, str(ev.get("output_text") or ""))
 
         def recheck(bug_id: str, test_id: str) -> OBS.Recheck:

@@ -584,3 +584,19 @@ def test_the_pass_holds_a_fix_task_for_every_open_bug_that_names_it(repo):
     others = RO.open_bugs_by_task(st)
 
     assert [b["id"] for b in others if b["target"] == fix] == ["B-green"]
+
+
+def test_a_second_recheck_on_an_unchanged_base_still_reads_its_results(repo):
+    """plan then run: the gate result cache must not hand back a run without its output."""
+    from ddflow.api import roadmap_obsolete as RO
+    from ddflow.config import Config
+
+    _project(repo)
+    run_cli(repo, "config", "--set", "resultcache.enabled", "true")
+    cfg = Config.load(repo)
+    outcomes = []
+    for _ in range(2):
+        with RO.runner(repo, cfg, {"B": [GREEN_ID]}) as recheck:
+            outcomes.append(recheck("B", GREEN_ID).status)
+
+    assert outcomes == ["passed", "passed"]
