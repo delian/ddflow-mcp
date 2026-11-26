@@ -97,7 +97,7 @@ def _planned(repo: Path, cfg: Any, item: str) -> str:
     try:
         root = Path(_W.repo_root(repo))
         base = (root / _container.default_worktree_root(cfg.worktree.root)).resolve()
-    except (OSError, ValueError):  # not a git checkout: the plan falls back to the repo
+    except (OSError, ValueError, RuntimeError):  # not a git checkout (GitError): the repo
         return ""
     return str(base / _W.safe_name(item))
 
