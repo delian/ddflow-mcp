@@ -12,14 +12,17 @@ import json
 from pathlib import Path
 from typing import Any
 
+from . import forge_github_checks as GC
 from . import fsio
 from .forge import (
     GITHUB,
     THREAD_BODY_MAX,
     Approval,
+    CheckRow,
     ForgeError,
     ForgeUnavailable,
     PRInfo,
+    ReviewRow,
     Thread,
     _check,
     _clip,
@@ -30,10 +33,11 @@ from .forge import (
 
 _GH_FIELDS = (
     "number,url,state,isDraft,reviewDecision,statusCheckRollup,baseRefName,"
-    "headRefName,headRefOid,mergeCommit,latestReviews,commits"
+    "headRefName,headRefOid,mergeCommit,latestReviews,commits,mergeable"
 )
 _GH_FAILED = {"FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"}
 _GH_OK = {"SUCCESS", "NEUTRAL", "SKIPPED"}
+_GH_MERGEABLE = {"MERGEABLE": "mergeable", "CONFLICTING": "conflicting", "UNKNOWN": "unknown"}
 
 
 def _gh_checks(rollup: list[dict[str, Any]] | None) -> str:
@@ -261,7 +265,20 @@ class GitHub:
             feedback=_clip(_gh_feedback(reviews)),
             review_sha=_gh_review_sha(reviews, states, review),
             commits=_count(d.get("commits")),
+            mergeable=_GH_MERGEABLE.get(str(d.get("mergeable") or "").upper(), ""),
         )
+
+    def _gh(self, argv: list[str]) -> Any:
+        return _run(self.repo, argv)
+
+    def checks(self, number: int) -> list[CheckRow]:
+        return GC.checks(self._gh, number)
+
+    def check_log(self, ref: str, max_chars: int) -> str:
+        return GC.check_log(self._gh, ref, max_chars)
+
+    def reviews(self, number: int) -> list[ReviewRow]:
+        return GC.reviews(self._gh, number)
 
     def find(self, head: str) -> PRInfo | None:
         rows = _json(

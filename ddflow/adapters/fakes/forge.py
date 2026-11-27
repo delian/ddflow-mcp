@@ -12,7 +12,7 @@ without a "call" for the test to read.
 
 from __future__ import annotations
 
-from ..forge import Forge, PRInfo, Thread
+from ..forge import CheckRow, Forge, PRInfo, ReviewRow, Thread, tail
 from . import fake
 
 
@@ -29,6 +29,16 @@ class FakeForge(Forge):
         #: The string `merge` returns (the forge's answer), scripted by the test.
         self.merge_answer: str = "merged"
         self.calls: list[tuple] = []
+        #: number -> the check states one poll after another (`script_checks`); each
+        #: `checks` call plays the next and the last one stays, as a forge settles.
+        self._checks: dict[int, list[list[CheckRow]]] = {}
+        #: number -> list[ReviewRow]; log_ref -> the whole log text.
+        self.reviews_by: dict[int, list[ReviewRow]] = {}
+        self.logs: dict[str, str] = {}
+
+    def script_checks(self, number: int, *polls: list[CheckRow]) -> None:
+        """The checks `checks(number)` returns, one list per poll, in order."""
+        self._checks[number] = [list(p) for p in polls]
 
     def _answer(self, method: str, *args: object) -> None:
         if method in self.script:
@@ -76,3 +86,18 @@ class FakeForge(Forge):
 
     def resolve(self, number: int, thread_id: str) -> None:
         self._answer("resolve", number, thread_id)
+
+    def checks(self, number: int) -> list[CheckRow]:
+        self._answer("checks", number)
+        polls = self._checks.get(number) or [[]]
+        return list(polls.pop(0) if len(polls) > 1 else polls[0])
+
+    def check_log(self, ref: str, max_chars: int) -> str:
+        self._answer("check_log", ref, max_chars)
+        if ref not in self.logs:
+            raise ValueError(f"{ref!r} is not a log this fake knows")
+        return tail(self.logs[ref], max_chars)
+
+    def reviews(self, number: int) -> list[ReviewRow]:
+        self._answer("reviews", number)
+        return list(self.reviews_by.get(number, []))

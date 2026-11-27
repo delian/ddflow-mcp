@@ -105,6 +105,44 @@ COMMANDS: tuple[Command, ...] = (
         cli=CliPolicy(shown=(OK,), body_always=True),
     ),
     Command(
+        path=("pr", "checks"),
+        summary="an item's checks, bot-review verdicts and reviews, live",
+        description=(
+            "An item's checks, bot-review verdicts (no verdict is never zero), reviews, "
+            "mergeability and open threads, live. `log`: a listed check's log tail, redacted "
+            "and fenced. Exit 2 = forge not reached; 3 = refused."
+        ),
+        params=(
+            Param("id", help="The item.", positional=True, required=True, cli_help=""),
+            Param(
+                "log",
+                help="A log ref, as listed.",
+                default="",
+                cli_help="show this check's log tail",
+            ),
+            Param(
+                "max_chars",
+                type="integer",
+                help="Log tail length.",
+                default=0,
+                cli_help="log tail length in characters (default 4000)",
+            ),
+        ),
+        call=lambda repo, a, agent: _api().pr_checks(
+            repo,
+            a["id"],
+            log=a.get("log", "") or "",
+            max_chars=int(a.get("max_chars") or 0),
+            agent=agent,
+        ),
+        payload="",
+        render=L.pr_checks_text,
+        cli=CliPolicy(shown=(OK,), body_always=True),
+        reason="no MCP tool yet: a tool costs about 150 session-start tokens and the 33800 "
+        "ceiling (D-start-cost-ceiling-33800-2026-11-24) has no room; CS-pr-checks-mcp asks the "
+        "operator. The same report is ddflow.api.pr_checks",
+    ),
+    Command(
         path=("version", "show"),
         tool="ddflow_version_show",
         summary="current version, next version, why, release notes",
