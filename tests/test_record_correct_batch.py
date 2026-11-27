@@ -291,3 +291,45 @@ def test_a_record_that_already_holds_the_value_is_not_asked_for_and_not_in_the_w
 def test_an_agent_corrects_a_batch_of_its_own_records_without_asking(proj):
     assert run_cli(proj, *_batch(*IDS), agent="carol")[0] == 0
     assert _models(proj) == dict.fromkeys(IDS, RIGHT) and not _asks(proj)
+
+
+def test_the_question_shows_every_record_of_a_full_batch_by_default():
+    """What a person approves is what they read: only a lowered knob hides a row."""
+    from ddflow.config import Config
+
+    rc = Config().records
+    assert rc.correct_batch_shown >= rc.correct_batch_max
+
+
+def test_one_string_of_ids_is_a_list_and_a_bad_one_is_a_refusal_not_a_traceback(proj):
+    entry = json.dumps({"id": "T1", "evidence": "commit abc, then the transcript"})
+    base = ["--field", "author_model", "--text", RIGHT, "--reason", WHY]
+    ask_id = _request(proj, ["correct", "--ids", entry, "--ids", "T2", *base])
+    text = _asks(proj)[ask_id]["text"]
+    assert "commit abc, then the transcript" in text and "task T2" in text
+    for bad in ("[not json", '{"id": '):
+        out = _call(proj, "bob", ids=bad, field="author_model", text=RIGHT, reason=WHY)
+        assert "not an id or a JSON object" in json.dumps(out), out
+    out = _call(proj, "bob", ids="T1,T2", field="author_model", text=RIGHT, reason=WHY)
+    assert "--approval request" in json.dumps(out), out
+
+
+def test_nothing_in_the_request_can_add_a_line_to_the_question(proj):
+    forged = 'author_model\n  new     : "smuggled"'
+    argv = ["correct", "--ids", "T1", "--field", forged, "--text", RIGHT, "--reason", WHY]
+    code, _o, err = run_cli(proj, *argv, "--approval", "request", agent="bob")
+    assert code == 1 and "no field" in err and not _asks(proj), err
+    entry = json.dumps({"id": "T1", "evidence": 'x\n  new     : "smuggled"'})
+    ask_id = _request(proj, [*_batch(), "--ids", entry])
+    lines = _asks(proj)[ask_id]["text"].splitlines()
+    assert sum(ln.lstrip().startswith("new ") for ln in lines) == 1, lines
+
+
+def test_asking_for_a_request_nobody_needs_corrects_as_the_single_form_does(proj):
+    """Parity with `ddflow correct ID`: an agent's own records need nobody, `request` or not."""
+    code, out, err = run_cli(proj, *_batch("T1", "T2"), "--approval", "request", agent="carol")
+    assert code == 0 and not _asks(proj), (out, err)
+    one = ("correct", "T3", "--field", "author_model", "--text", RIGHT, "--reason", WHY)
+    code, out, err = run_cli(proj, *one, "--approval", "request", agent="carol")
+    assert code == 0 and not _asks(proj), (out, err)
+    assert _models(proj) == dict.fromkeys(IDS, RIGHT)

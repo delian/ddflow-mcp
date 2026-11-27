@@ -48,7 +48,7 @@ class RecordsConfig:
         check=int_at_least(1),
     )
     correct_batch_shown: int = knob(
-        50,
-        doc="Most records the question of a batch correction request shows, each with the value it holds and the value it would get. A longer batch shows this many, counts the rest and names `ddflow correct --approval ID`, which lists every record of the request.",
+        200,
+        doc="Most records the question of a batch correction request shows, each with the value it holds, the value it would get and the requester's evidence. The default equals `correct_batch_max`, so the person approving reads every record; lowered, a longer batch shows this many, counts the rest and names `ddflow correct --approval ID`, which lists every record of the request.",
         check=int_at_least(1),
     )

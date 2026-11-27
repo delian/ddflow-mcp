@@ -10,6 +10,16 @@ the state is read AGAIN under the log lock, and a record whose value is no longe
 question showed is skipped and named, never corrected: nobody approved its new state.
 
 Nothing here answers an ask: an agent files and spends, a person approves (the engine's rule).
+
+Ports and adapters. This is the service layer; it adds no port and no adapter. It reuses the
+event log port (`log`: `read_all`, `append`, `decide_then_append`; the fakes and a temporary
+repository serve it in tests), the ask engine (`services/ask/engine`: `request`, the one writer
+of `ask.requested`), the approvals service (`approvals/request` renders and quotes the question,
+`approvals/consume` judges an answer and names the route) and the clock (`core.clock`, read
+under the lock). The API above it (`api/record_correct_batch`) validates and applies the one
+permission rule; the surface (`surfaces/declared/record_correct`) parses the arguments and reads
+a `--batch` file exactly as `--from-file` reads its text, so a remote MCP caller, who has no
+file, passes `ids`. No network, no credential, nothing outside the repository.
 """
 
 from __future__ import annotations
