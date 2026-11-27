@@ -693,3 +693,4 @@
 {"agent":"aa-A","data":{"at":1795803327.8705742,"holder":"aa-A"},"id":"ebb1b75aefb6fed3561602888","kind":"lease.renewed","lamport":245824,"schema":1,"subject":"XA-spawn-prune","ts":"2026-11-27T18:15:28.101690Z"}
 {"agent":"aa-A","data":{"at":1795804222.0424283,"holder":"aa-A"},"id":"e2960ac0daaaf67ce0f97b969","kind":"lease.renewed","lamport":245868,"schema":1,"subject":"XA-spawn-prune","ts":"2026-11-27T18:30:22.703888Z"}
 {"agent":"aa-A","data":{"at":1795804551.8749328,"holder":"aa-A"},"id":"e03295f1b13befae893a95fd2","kind":"lease.renewed","lamport":245877,"schema":1,"subject":"XA-spawn-prune","ts":"2026-11-27T18:35:53.514463Z"}
+{"agent":"aa-A","data":{"at":1795805136.401199,"holder":"aa-A"},"id":"e8cda1acd175d22c2ee1e59db","kind":"lease.renewed","lamport":245912,"schema":1,"subject":"XA-spawn-prune","ts":"2026-11-27T18:45:37.038832Z"}
