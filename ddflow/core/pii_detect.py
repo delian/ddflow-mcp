@@ -310,7 +310,7 @@ class Rules:
 
 #: A line with a word, a digit, a symbol and spaces: a pattern that matches zero-width anywhere
 #: in it matches zero-width in ordinary text too.
-_ZERO_WIDTH_PROBE = " Aa 0+ x@y.z \n"
+_ZERO_WIDTH_PROBE = " Aa 0+ 12 345678 AB12cd x@y.z -_.,;:() \n"
 
 _DETECTOR_KEYS = {
     "id", "group", "pattern", "validator", "action", "enabled", "country", "summary", "context",
@@ -408,6 +408,9 @@ def parse(*texts: str) -> Rules:
             raise PiiRulesError(f"rules layer {layer} is not TOML: {exc}") from None
         if bad := sorted(set(raw) - {"detector", "allow"}):
             raise PiiRulesError(f"rules layer {layer}: unknown key(s) {', '.join(bad)}")
+        for key in ("detector", "allow"):
+            if not isinstance(raw.get(key, []), list):
+                raise PiiRulesError(f"rules layer {layer}: {key} is an array of tables ([[{key}]])")
         for i, entry in enumerate(raw.get("detector", []), 1):
             det = _detector(i, entry)
             found[det.id] = _tightened(found[det.id], det, layer) if det.id in found else det

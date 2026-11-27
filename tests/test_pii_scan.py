@@ -356,3 +356,16 @@ def test_a_zero_width_pattern_is_refused():
         bad = f'[[detector]]\nid = "mine"\ngroup = "contact"\npattern = "{pattern}"\n'
         with pytest.raises(P.PiiRulesError, match="pattern"):
             P.parse(bad)
+
+
+def test_detector_and_allow_must_be_arrays_of_tables():
+    """roborev 5572 #1: `detector = 1` is a rules error, never a crash past the unavailable path."""
+    for bad in ("detector = 1\n", "allow = 1\n"):
+        with pytest.raises(P.PiiRulesError):
+            P.parse(bad)
+
+
+def test_a_lookahead_needing_two_digits_is_refused():
+    bad = '[[detector]]\nid = "mine"\ngroup = "contact"\npattern = "(?=\\\\d{2})"\n'
+    with pytest.raises(P.PiiRulesError, match="pattern"):
+        P.parse(bad)
