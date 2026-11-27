@@ -161,6 +161,11 @@ def _takes_approval(parser: argparse.ArgumentParser) -> bool:
     return any("--approval" in a.option_strings for a in parser._actions)
 
 
+def test_the_exemption_list_names_only_verbs_that_exist():
+    stale = sorted(v for v in NO_APPROVAL_FLAG if v not in sites.BY_VERB)
+    assert stale == [], f"exempt verbs that no longer exist: {stale}"
+
+
 def test_every_gated_verb_whose_refusal_names_the_approval_route_parses_it():
     missing = sorted(
         s.verb
@@ -168,24 +173,25 @@ def test_every_gated_verb_whose_refusal_names_the_approval_route_parses_it():
         if s.verb not in NO_APPROVAL_FLAG and not _takes_approval(_parser_of(s.command))
     )
     assert missing == [], f"refusals name --approval, the verbs do not take it: {missing}"
-    # the premise, not the list: a Site whose command names the flag is never exempt, and an
-    # exempt verb's own code prints no approval route
-    named = sorted(v for v in NO_APPROVAL_FLAG if "--approval" in sites.BY_VERB[v].command)
+    exempt = {v: sites.BY_VERB[v] for v in NO_APPROVAL_FLAG if v in sites.BY_VERB}
+    fixed = sorted(v for v, site in exempt.items() if _takes_approval(_parser_of(site.command)))
+    assert fixed == [], f"these take --approval now: drop them from NO_APPROVAL_FLAG: {fixed}"
+
+
+def test_an_exempt_verb_never_prints_the_approval_route():
+    """The premise, not the list: a Site whose CLI form names the flag is never exempt, and an
+    exempt verb's own code calls nothing that words the route."""
+    exempt = {v: sites.BY_VERB[v] for v in NO_APPROVAL_FLAG if v in sites.BY_VERB}
+    named = sorted(v for v, site in exempt.items() if "--approval" in site.command)
     assert named == [], f"exempt, yet their CLI form names --approval: {named}"
     printing = sorted(
         f"{v}: {ref} calls {word}"
-        for v in NO_APPROVAL_FLAG
-        for ref in sites.BY_VERB[v].functions
+        for v, site in exempt.items()
+        for ref in site.functions
         for word in ROUTE_PRINTERS
         if word in _source_of(ref)
     )
     assert printing == [], f"exempt verbs that print the approval route: {printing}"
-    stale = sorted(v for v in NO_APPROVAL_FLAG if v not in sites.BY_VERB)
-    assert stale == [], f"exempt verbs that no longer exist: {stale}"
-    fixed = sorted(
-        v for v in NO_APPROVAL_FLAG if _takes_approval(_parser_of(sites.BY_VERB[v].command))
-    )
-    assert fixed == [], f"these take --approval now: drop them from NO_APPROVAL_FLAG: {fixed}"
 
 
 def test_the_lane_approvals_are_gated_verbs_with_a_cli_form_that_parses():
