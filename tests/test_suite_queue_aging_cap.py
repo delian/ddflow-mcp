@@ -105,14 +105,14 @@ def test_a_note_without_a_cap_is_judged_by_the_readers_configured_cap(tmp_path):
     now_ns = int(SL.CLOCK.wall() * 1e9)
     name = f"{now_ns - int(10 * 1e9)}-old.t"
     (tmp_path / name).write_text("")  # no note at all
-    cfg = SimpleNamespace(  # a non-default reader: 600 s budget, share 0.3
+    cfg = SimpleNamespace(  # a non-default reader: 600 s budget, share 0.3, 900 s default cost
         suites=SimpleNamespace(
-            max_wait_factor=3.0, agent_share=0.5, default_cost_s=600.0, overdue_share=0.3
+            max_wait_factor=3.0, agent_share=0.5, default_cost_s=900.0, overdue_share=0.3
         ),
         ci=SimpleNamespace(suite_wait_s=600),
     )
     (w,) = SL._ordered(cfg, tmp_path, [name])
-    assert w.cap_s == 180.0  # 0.3 x 600, from THIS reader's config
+    assert w.cap_s == 180.0  # 0.3 x the 600 s budget (not 0.3 x the 900 s cost), this reader's
 
 
 def test_regression_a_long_waiter_behind_short_arrivals_reaches_the_head_in_time(tmp_path):
