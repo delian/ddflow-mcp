@@ -41,7 +41,6 @@ from ...infra import worktree as W
 from ...services import completion as CM
 from ...services import leases as L
 from ...services import orchestrator as ORCH
-from ...services.lanes import owner as OW
 from .._base import _load_fresh
 from ._common import _require
 from .author import _author_model
@@ -49,6 +48,7 @@ from .claim import _in_leased_tree, _tree_of
 from .complete import complete
 from .complete.checks import _umbrella_children
 from .heartbeat import _commit_events, _inbox, _waiters
+from .leaving_session import _acts_as, _not_its_session, _nothing_held, _wears
 from .merge import merge
 
 EVENT = "item.paused"
@@ -261,15 +261,19 @@ def pause(
     if refusal:
         return O.refused(EVENT, refusal, **empty)
     here = _tree_of(called_from or repo)
-    if lease.holder != _acts_as(log, cfg) and not _tree_speaks(repo, cfg, lease, here):
+    if lease.holder != _acts_as(log, cfg, lease) and not _tree_speaks(repo, cfg, lease, here):
         return O.refused(
             EVENT,
-            (_not_its_session(log, cfg, item) if lease.holder == log.agent_id else "")
+            (_not_its_session(log, cfg, item, lease) if lease.holder == log.agent_id else "")
             or f"{item} is held by {lease.holder}, not by {log.agent_id}: a pause is its "
             f"holder's. Ask them, or inspect the tree and `ddflow release {item}`.",
             **empty,
         )
-    done = _record(repo, log, cfg, it, note.strip())
+    done = _record(
+        repo, log, cfg, it, note.strip(), lambda: _taken_meanwhile(repo, agent, item, here)
+    )
+    if (lost := done.get("stopped")) is not None:
+        return O.refused(EVENT, lost["why"], **empty)
     return O.ok(
         EVENT,
         **done,
@@ -278,60 +282,25 @@ def pause(
     )
 
 
+def _taken_meanwhile(repo: Path, agent: str, item: str, here: Path | None) -> dict[str, Any] | None:
+    """Asked under the append lock, on a fold read there, right before a pause is written
+    (Bd7bb244b65): does the caller still own the claim it was allowed to pause a moment ago?
+    Only the case the first look cannot settle is decided here: the claim is under the
+    caller's NAME, and the control session that holds it is by now another one (the holder's
+    own session claimed again meanwhile). Then the pause writes nothing. A claim another LANE
+    took meanwhile is left to `_record`, whose release names the paused claim and spares the
+    new one, as before."""
+    log, cfg, st = _load_fresh(repo, agent)
+    it = st.items.get(item)
+    lease = it.lease if it is not None else None
+    if lease is None or lease.holder != log.agent_id or _tree_speaks(repo, cfg, lease, here):
+        return None
+    why = _not_its_session(log, cfg, item, lease)
+    return {"item": item, "did": "lost", "why": why} if why else None
+
+
 def _now() -> float:
     return CLOCK.wall()
-
-
-def _wears(log, cfg) -> OW.Owned | None:
-    """The owner record of the caller's NAME when the caller only wears that name (Bb065a37591).
-
-    A caller that named nobody resolves to the tree-derived default, which every process in
-    that tree shares: the holder that claimed with no `--agent`, and a reviewer agent run there
-    afterwards. The control session that made the claim tells them apart (`lane.owned`). A
-    caller that says who it is (`--agent`, `DDFLOW_AGENT`, a declaration, config) is not asked:
-    a lane resumed in a new session under its own name is still itself.
-
-    Ports: the owner records come from the event log this command holds, and the caller's
-    control session from `owner.current_instance` (the process tree and the harness session
-    files through `infra.procowner`, the environment through the Env port, the session
-    variables from the harness descriptors). Nothing here reads the environment itself."""
-    if cfg.sources.get("agent.id", "default") != "derived":
-        return None
-    return OW.other_session(log.read_all(), cfg, log.agent_id, OW.current_instance(cfg))
-
-
-def _acts_as(log, cfg) -> str:
-    """Whose leases the caller may leave: its own identity's, or nobody's while it only wears
-    the name of a claim another control session made."""
-    return "" if _wears(log, cfg) is not None else log.agent_id
-
-
-def _not_its_session(log, cfg, item: str = "") -> str:
-    """What to tell a caller that wears a holder's name from another control session, "" for
-    any other caller. Names the two ways on: say who you are, or claim from this session."""
-    rec = _wears(log, cfg)
-    if rec is None:
-        return ""
-    again = f"`ddflow claim {item}`" if item else "`ddflow claim <item>`"
-    return (
-        f"{log.agent_id} is this tree's default name, and the claim under it was made by control "
-        f"session {rec.session or '?'} (epoch {rec.epoch}), not by this one: a live claim is left "
-        f"only by the session that made it. A reviewer or tool run in the tree has nothing to "
-        f"stop. If the work is yours from a new session, {again} again here (this session "
-        f"becomes the owner), or name yourself with --agent."
-    )
-
-
-def _nothing_held(log, cfg, st) -> str:
-    """Why `stop` has nothing to leave: the caller holds nothing, or only wears the name of
-    live claims another control session made (which it then names)."""
-    worn = sorted(
-        iid
-        for iid, it in st.items.items()
-        if it.lease and it.lease.holder == log.agent_id and not it.removed and not it.terminal
-    )
-    why = _not_its_session(log, cfg, worn[0]) if worn else ""
-    return f"{log.agent_id} holds nothing" + (f": {why}" if why else "")
 
 
 def _tree_speaks(repo: Path, cfg, lease, here: Path | None) -> bool:
@@ -343,19 +312,24 @@ def _tree_speaks(repo: Path, cfg, lease, here: Path | None) -> bool:
     return not lease.live(_now(), cfg.lease.grace_s) and _in_leased_tree(repo, lease.worktree, here)
 
 
-def _mine(repo: Path, cfg, it, me: str, here: Path | None) -> bool:
-    """Does ``me`` hold ``it``, or is this the tree of a LAPSED claim (`_tree_speaks`)?"""
+def _mine(repo: Path, cfg, it, log, here: Path | None) -> bool:
+    """Does the caller hold ``it`` (its name, and for a tree-default name its control session:
+    `_wears`), or is this the tree of a LAPSED claim (`_tree_speaks`)?"""
     return bool(
         it.lease
         and not it.removed
         and not it.terminal
-        and (it.lease.holder == me or _tree_speaks(repo, cfg, it.lease, here))
+        and (
+            # the name first: only a lease under the caller's own name is asked for its session
+            (it.lease.holder == log.agent_id and not _wears(log, cfg, it.lease))
+            or _tree_speaks(repo, cfg, it.lease, here)
+        )
     )
 
 
-def _held(repo: Path, cfg, st, me: str, here: Path | None) -> list[str]:
-    """The items ``me`` holds."""
-    return sorted(iid for iid, it in st.items.items() if _mine(repo, cfg, it, me, here))
+def _held(repo: Path, cfg, st, log, here: Path | None) -> list[str]:
+    """The items the caller holds."""
+    return sorted(iid for iid, it in st.items.items() if _mine(repo, cfg, it, log, here))
 
 
 def _not_done(repo: Path, log, cfg, st, it, model: str) -> str:
@@ -384,7 +358,7 @@ def _lost_row(
     No lock spans the act: what is left is a claim landing between this and the event, and
     an act already under way, which nothing can undo (the release in `_record` names the paused claim, so it still spares that one)."""
     if (landed and it.lease is None) or _mine(
-        repo, cfg, it, _acts_as(log, cfg), _tree_of(ctx.called_from or repo)
+        repo, cfg, it, log, _tree_of(ctx.called_from or repo)
     ):
         return None
     holder = it.lease.holder if it.lease else "nobody"
@@ -492,7 +466,7 @@ def stop(
     ``guard`` (automatic stops) is asked of a fresh fold before each pause; what it answers
     keeps that item held (`kept`)."""
     log, cfg, st = _load_fresh(repo, agent)
-    held = _held(repo, cfg, st, _acts_as(log, cfg), _tree_of(called_from or repo))
+    held = _held(repo, cfg, st, log, _tree_of(called_from or repo))
     if not held:
         return O.nothing(
             "stop",

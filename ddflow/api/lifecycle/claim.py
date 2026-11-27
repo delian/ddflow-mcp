@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import time
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -333,6 +334,9 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     if early is not None:
         return _refused_early(log, cfg, item, want, queue, early, notes)
     broke: list = []
+    # The owner record, written under the grant's own lock hold (Bd7bb244b65); the control
+    # session is read here, before the lock: it walks the process tree.
+    own = partial(OW.record_claim, log, cfg, log.agent_id, OW.current_instance(cfg), dated=True)
     lz = _acquire(
         repo,
         log,
@@ -346,13 +350,12 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
         resources,
         agent,
         queue,
-        {"break_lease": break_lease, "broke": broke},
+        {"break_lease": break_lease, "broke": broke, "granted": own},
     )
     if isinstance(lz, O.Outcome):
         return lz
 
     _leave_line(repo, log.agent_id, item)
-    OW.record_claim(log, cfg, log.agent_id, OW.current_instance(cfg))  # RS-owner-epoch
     bound = _bind_tree(repo, log, cfg, st, item, want, held_before, called_from, no_worktree)
     if isinstance(bound, O.Outcome):
         return bound
