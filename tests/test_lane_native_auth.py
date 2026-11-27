@@ -366,9 +366,10 @@ def test_lanes_approve_auth_is_a_persons_act(repo):
     local = repo / ".ddflow" / "local"
     local.mkdir(parents=True, exist_ok=True)
     (local / "config.toml").write_text('[lanes.auth]\nclaude = ["~/.claude/.credentials.json"]\n')
-    code, out, err = run_cli(repo, "lanes", "approve", "auth:claude")
+    # under an agent identity (B317f564e82: with none, the caller is the person)
+    code, out, err = run_cli(repo, "lanes", "approve", "auth:claude", agent="impl-x")
     assert code == 3 and "person's act" in err, (out, err)
-    code, out, err = run_cli(repo, "lanes", "approve", "revoke-auth:claude")
+    code, out, err = run_cli(repo, "lanes", "approve", "revoke-auth:claude", agent="impl-x")
     assert code == 3 and "person's act" in err, (out, err)
 
 
