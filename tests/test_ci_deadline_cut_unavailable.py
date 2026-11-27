@@ -69,13 +69,20 @@ def test_regression_a_suite_cut_by_the_run_deadline_is_unavailable_not_failed(re
     run_cli(repo, "init")
     suite = _fakes(monkeypatch, 10_000)
 
+    queued = []
+
     @contextmanager
     def hold(*_a, **_k):
         suite.clock.advance(5000)  # queued behind other suites
+        queued.append(5000)
         yield
 
     monkeypatch.setattr(R.SL, "hold", hold)
-    res = R.run(repo, Config.load(repo), command="sleep 10000", timeout_s=BUDGET)
+    monkeypatch.setattr(R, "_needs_suite_slot", lambda *_a, **_k: True)  # a whole-suite command
+    cfg = Config.load(repo)
+    cfg.ci.command = "sleep 10000"  # the project's own command: never run, the runner is a fake
+    res = R.run(repo, cfg, timeout_s=BUDGET)
+    assert queued, "the run never queued for the suite slot"
     assert res.status == "unavailable", (res.status, res.reason)
     assert "timed out" in res.reason and "timeout_s" in res.reason, res.reason
     assert suite.armed == [OW.PARENT_FIRST_S]
