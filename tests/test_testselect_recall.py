@@ -352,13 +352,17 @@ def test_xdist_completed_replay_keeps_recall_assertions(monkeypatch):
         def __init__(self, *args, **kwargs) -> None:
             raise AssertionError("a nested process pool was constructed under xdist")
 
+    def check_recall():
+        try:
+            module.test_the_selection_holds_the_tests_recent_merges_changed_with_their_source()
+        except pytest.skip.Exception as exc:
+            pytest.fail(f"an available in-budget replay skipped instead of checking recall: {exc}")
+
     monkeypatch.setattr(module, "_one", complete_replay)
     monkeypatch.setattr(module, "ProcessPoolExecutor", NestedPoolRefused)
-    try:
-        module.test_the_selection_holds_the_tests_recent_merges_changed_with_their_source()
-    except pytest.skip.Exception as exc:
-        pytest.fail(f"an available in-budget replay skipped instead of checking recall: {exc}")
+    check_recall()
     assert calls == shas
+    assert clock.monotonic() < XDIST_REPLAY_BUDGET_S
 
     monkeypatch.setattr(
         module,
@@ -366,7 +370,7 @@ def test_xdist_completed_replay_keeps_recall_assertions(monkeypatch):
         lambda _sha: (1, 0, ["tests/test_fixture.py::test_selection_miss"], []),
     )
     with pytest.raises(AssertionError, match="precise selection lost"):
-        module.test_the_selection_holds_the_tests_recent_merges_changed_with_their_source()
+        check_recall()
 
 
 def test_a_subprocess_driving_test_is_a_blind_spot_not_a_scored_miss():
