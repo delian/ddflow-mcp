@@ -46,6 +46,15 @@ def _heredoc_name(line: str, i: int, n: int) -> tuple[str, int]:
     return "".join(name), i
 
 
+class HeredocName(str):
+    """A here-doc delimiter name that remembers whether its word was quoted (``'EOF'``,
+    ``"EOF"``, ``\\EOF``): the shell expands an UNQUOTED body's ``$(...)``, never a quoted one's
+    (B18ba25d47b). It compares and strips as the plain name, so callers that match the
+    terminator line need no change."""
+
+    quoted: bool = False
+
+
 def _heredoc_word(line: str, i: int, n: int) -> tuple[str, int] | None:
     """The here-doc delimiter name and the index one past the `<<` word at `i` (its first `<`),
     or None when the `<<` opens none: a `<<<` here-string, a `(<<` or `1<<` shift."""
@@ -58,7 +67,10 @@ def _heredoc_word(line: str, i: int, n: int) -> tuple[str, int] | None:
         i += 1
     while i < n and line[i] in " \t\r":
         i += 1
-    return _heredoc_name(line, i, n)
+    name, end = _heredoc_name(line, i, n)
+    word = HeredocName(name)
+    word.quoted = any(c in line[i:end] for c in "'\"\\")
+    return word, end
 
 
 def _dquote_close(line: str, i: int, n: int) -> tuple[str, int]:
@@ -140,6 +152,25 @@ def _strip_heredocs(text: str) -> str:
                 i = end + 1
                 break
     return "\n".join(out)
+
+
+def expanded_heredoc_bodies(text: str) -> list[str]:
+    """The bodies of the here-docs whose delimiter is UNQUOTED: the shell expands their
+    ``$(...)``/backquotes, so those still run (B18ba25d47b). A quoted one's body is data."""
+    lines = text.split("\n")
+    bodies: list[str] = []
+    i, quote = 0, ""
+    while i < len(lines):
+        ms, quote = _heredoc_openers(lines[i], quote)
+        i += 1
+        for m in ms:
+            end = next((j for j in range(i, len(lines)) if lines[j].strip() == m), None)
+            if end is None:
+                continue
+            if not getattr(m, "quoted", True):
+                bodies.append("\n".join(lines[i:end]))
+            i = end + 1
+    return bodies
 
 
 def _strip_continuations(text: str) -> str:

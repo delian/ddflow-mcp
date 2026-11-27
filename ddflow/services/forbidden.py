@@ -81,6 +81,7 @@ from .forbidden_shell import (  # noqa: F401  (the names this module's callers a
     _strip_continuations,
     _strip_heredocs,
     _sub_body,
+    expanded_heredoc_bodies,
 )
 from .forbidden_venv import refusal as venv_refusal
 
@@ -235,7 +236,11 @@ def _commands(text: str) -> list[list[str]]:
     past -- B-forbidden-guard-multiline-quote-bypass 16-iteration cap, critic #3)."""
     cmds = _split(text)
     todo = cmds
-    bodies = [*_substitutions(text), *shell_heredocs(text, _heredoc_openers)]
+    # a quoted here-doc's body is data, its substitutions never run; an unquoted one's do
+    # (B18ba25d47b)
+    expanded = [b for body in expanded_heredoc_bodies(text) for b in _substitutions(body)]
+    bodies = [*_substitutions(_strip_heredocs(text)), *expanded,
+              *shell_heredocs(text, _heredoc_openers)]  # fmt: skip
     seen: set[str] = set()
     while todo or bodies:
         found: list[list[str]] = []

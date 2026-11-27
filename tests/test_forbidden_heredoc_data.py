@@ -1,0 +1,42 @@
+"""A quoted heredoc's body is data: its `$(...)` never runs, so no command is read from it
+(B18ba25d47b). An UNQUOTED heredoc body is expanded by the shell, so a `$(...)` in it does run
+and is still checked.
+
+Seen 2026-11-26: `cat > file <<'PYEOF'` whose Python source held the text
+`"$(git restore --staged x)"` was refused as a `git restore` discard.
+"""
+
+from __future__ import annotations
+
+from ddflow.services.forbidden import _commands
+
+DISCARD = "git restore --staged x"
+
+
+def _restores(text: str) -> bool:
+    return any("restore" in c for c in _commands(text))
+
+
+def test_a_substitution_in_a_quoted_heredoc_body_is_data():
+    text = "cat > probe.py <<'PYEOF'\nprint(\"$(" + DISCARD + ")\")\nPYEOF\n"
+    assert not _restores(text)
+
+
+def test_a_double_quoted_delimiter_is_quoted_too():
+    text = 'cat > probe.py <<"PYEOF"\necho "$(' + DISCARD + ')"\nPYEOF\n'
+    assert not _restores(text)
+
+
+def test_a_backquoted_substitution_in_a_quoted_heredoc_body_is_data():
+    text = "cat > probe.py <<'PYEOF'\nx = `" + DISCARD + "`\nPYEOF\n"
+    assert not _restores(text)
+
+
+def test_a_substitution_in_an_unquoted_heredoc_body_still_runs():
+    text = "cat > out.txt <<EOF\n$(" + DISCARD + ")\nEOF\n"
+    assert _restores(text)
+
+
+def test_a_substitution_outside_any_heredoc_still_runs():
+    assert _restores('echo "$(' + DISCARD + ')"\n')
+    assert _restores("cat > f <<'EOF'\ndata\nEOF\necho \"$(" + DISCARD + ')"\n')
