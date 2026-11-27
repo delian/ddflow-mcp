@@ -79,6 +79,10 @@ def _dispatch_text(body):
 #: derived again from the aligned fields, and only when the body's own string was exactly
 #: that derivation to begin with.
 _DERIVED_TEXT = {"ddflow_dispatch": ("text", _dispatch_text)}
+#: tool -> the row's OWN string fields that print its absolute time (an unavailable action's
+#: `question` says "manually before <deadline>"). No other string of a row is ever touched:
+#: an id, an item, an owner or a next call that differs is a disagreement.
+_ROW_PRINTS = {"ddflow_dispatch": frozenset({"question"})}
 
 
 def _clock_pair(ours, theirs, key, bound):
@@ -114,7 +118,7 @@ def _on_one_clock(tool, later, earlier, apart_s):
 
     * a row's clock-derived time (`_clock_pair`) that is behind the same row's in ``later``
       by no more than that is replaced by it, and so is that pair of numbers where the
-      row's OWN strings print it;
+      row's strings that print it do (`_ROW_PRINTS`), and no other string of the row;
     * no string outside a row is edited. The one that prints the rows (`_DERIVED_TEXT`) is
       derived again from the aligned fields, provided ``earlier``'s was exactly the
       derivation of its own fields.
@@ -126,7 +130,7 @@ def _on_one_clock(tool, later, earlier, apart_s):
     key = _ABSOLUTE_TIME_KEYS.get(tool)
     if key is None:
         return earlier
-    bound, moved = math.ceil(apart_s), []
+    bound, moved, prints = math.ceil(apart_s), [], _ROW_PRINTS.get(tool, frozenset())
 
     def align(ours, theirs):
         if isinstance(ours, dict) and isinstance(theirs, dict):
@@ -142,7 +146,7 @@ def _on_one_clock(tool, later, earlier, apart_s):
             return value
         if own and k == key:
             return ours[k]
-        if own and isinstance(value, str) and isinstance(ours[k], str):
+        if own and k in prints and isinstance(value, str) and isinstance(ours[k], str):
             return _reprint(ours[k], value, own)
         return align(ours[k], value)
 

@@ -328,6 +328,21 @@ def test_a_dispatch_deadline_that_is_wrong_still_disagrees():
             f"$.actions[0].deadline_at: {wrong!r} != {t0!r}"
         ]
     # and the text is compared, not only the field: one reading in the field, another printed
+    # (the field EQUAL in both bodies, so only the print can make them differ; then moved)
+    for off in (5, -5):
+        assert not agree(plan(t0, printed=t0 + off), plan(t0)), "printed alone, same field"
+        assert not agree(plan(t0), plan(t0, printed=t0 + off)), "printed alone, same field"
+    assert not agree(plan(t0, "T2"), plan(t0)), "another item, same reading"
+    # a row string that does not print the deadline is never aligned, even when it differs
+    # by exactly the two readings: the next call, the item
+    for where in ("next_call", "item"):
+        later, earlier = plan(t0 + 1), plan(t0)
+        if where == "item":
+            later["actions"][0]["item"], earlier["actions"][0]["item"] = f"T{t0 + 1}", f"T{t0}"
+        else:
+            later["actions"][0]["next_call"] = {"cli": f"ddflow claim T1 --not-before {t0 + 1}"}
+            earlier["actions"][0]["next_call"] = {"cli": f"ddflow claim T1 --not-before {t0}"}
+        assert not agree(later, earlier), where
     assert not agree(plan(t0 + 1, printed=t0 + 5), plan(t0)), "text of another reading"
     assert not agree(plan(t0 + 1), plan(t0, printed=t0 - 5)), "text of another reading"
     # everything else still counts, in the structure and in the text
