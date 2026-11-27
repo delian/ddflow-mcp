@@ -120,7 +120,7 @@ def _hear_the_end(repo: Path, caller: str) -> None:
     try:
         log, _cfg, _st = _load(repo, caller)
         HD.start_cursor(repo, log, caller)
-    except OSError:
+    except (OSError, RuntimeError):  # RuntimeError: an unreadable store (StoreUnreadable)
         return
 
 

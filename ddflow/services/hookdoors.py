@@ -162,8 +162,7 @@ def start_cursor(repo: Path, log, reader: str) -> bool:
     hear it. True when a cursor was started; an existing cursor is never moved."""
     if not reader or not SN.read(repo, reader).fresh:
         return False
-    SN.advance(repo, reader, _mark_of(log.read_all()), _sizes(log))
-    return True
+    return SN.start(repo, reader, _mark_of(log.read_all()), _sizes(log))
 
 
 def _held_globs(st, cfg: Config, reader: str) -> list[str]:

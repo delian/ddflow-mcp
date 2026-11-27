@@ -114,3 +114,21 @@ def test_a_master_with_no_cursor_still_hears_a_lane_that_ends_before_its_first_d
     _end(repo)
     clock.t += cfg.changes.min_interval_s + 1
     assert LANE in HD.push(repo, lead, cfg, "lead")
+
+
+def test_start_never_moves_a_cursor_someone_started_meanwhile(repo):
+    assert SN.start(repo, "lead", 5, ()) is True
+    assert SN.start(repo, "lead", 99, ()) is False and SN.read(repo, "lead").mark == 5
+
+
+def test_a_corrupt_cursor_document_is_replaced_by_a_start(repo):
+    d = repo / ".ddflow" / "local" / "seen"
+    d.mkdir(parents=True, exist_ok=True)
+    for f in d.iterdir():
+        f.unlink()
+    SN.start(repo, "lead", 1, ())
+    for doc in d.iterdir():
+        if doc.suffix == ".json":
+            doc.write_text("{ not json")
+    assert SN.read(repo, "lead").fresh
+    assert SN.start(repo, "lead", 7, ()) is True and SN.read(repo, "lead").mark == 7

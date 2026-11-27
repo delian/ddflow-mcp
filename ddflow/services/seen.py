@@ -122,6 +122,30 @@ def advance(
     return read(repo, reader)
 
 
+def start(repo: Path, reader: str, mark: int, sizes: tuple[tuple[str, int], ...]) -> bool:
+    """Start a FRESH reader's cursor at ``mark``, the freshness re-checked under the document's
+    lock (two first-time starts never race past each other's events); True when it started one.
+    An unreadable document is replaced, as ``read`` already treats it as fresh."""
+    now = CLOCK.wall()
+    started = False
+
+    def fn(cur: Any) -> dict[str, Any]:
+        nonlocal started
+        cur = cur if isinstance(cur, dict) else {}
+        if isinstance(cur.get("mark"), int) and not isinstance(cur.get("mark"), bool):
+            return cur  # someone started it meanwhile: never move it
+        started = True
+        return {**cur, "mark": mark, "sizes": [list(s) for s in sizes], "at": now,
+                "pushed_at": 0.0, "counts": {}}  # fmt: skip
+
+    try:
+        _store(repo).update(_name(reader), fn, schema=_SCHEMA, default={}, derived=True)
+    except StoreUnreadable:  # derived data nobody can read: drop it and start afresh
+        _store(repo).remove(_name(reader))
+        _store(repo).update(_name(reader), fn, schema=_SCHEMA, default={}, derived=True)
+    return started
+
+
 def set_extra(repo: Path, reader: str, key: str, value: Any) -> None:
     """Keep ``value`` under ``key`` in the reader's document (B-mu-sync-check's last look)."""
 
