@@ -17,7 +17,7 @@
 [[detector]]
 id = "card"
 group = "card"
-pattern = '\b(?:\d[ -]?){11,18}\d\b'
+pattern = '\b(?:\d[ \t-]{0,3}){11,18}\d\b'
 validator = "card"
 action = "block"
 summary = "payment card number: Luhn checksum and a known issuer range"
@@ -25,7 +25,7 @@ summary = "payment card number: Luhn checksum and a known issuer range"
 [[detector]]
 id = "iban"
 group = "iban"
-pattern = '\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b'
+pattern = '\b[A-Z]{2}\d{2}(?:[ \t]{0,2}[A-Z0-9]{4}){2,7}(?:[ \t]{0,2}[A-Z0-9]{1,4})?\b'
 validator = "iban"
 action = "block"
 summary = "IBAN: the national length where known and the mod-97 check"
@@ -63,7 +63,7 @@ summary = "German tax identification number (Steuer-IdNr), ISO 7064 check digit,
 id = "fr-insee"
 group = "national_id"
 country = "FR"
-pattern = '\b[12] ?\d{2} ?\d{2} ?(?:\d{2}|2A|2B) ?\d{3} ?\d{3} ?\d{2}\b'
+pattern = '\b[12][ \t]{0,2}\d{2}[ \t]{0,2}\d{2}[ \t]{0,2}(?:\d{2}|2A|2B)[ \t]{0,2}\d{3}[ \t]{0,2}\d{3}[ \t]{0,2}\d{2}\b'
 validator = "fr_insee"
 action = "block"
 summary = "French social security number (NIR), 97-complement key"
@@ -107,7 +107,7 @@ summary = "email address outside the reserved documentation and test domains"
 [[detector]]
 id = "phone"
 group = "contact"
-pattern = '(?<![\w+])\+[1-9][\d ().-]{6,18}\d\b'
+pattern = '(?<![\w+])\+[1-9][\d \t().-]{6,30}\d\b'
 validator = "phone"
 action = "warn"
 summary = "international (E.164) phone number"

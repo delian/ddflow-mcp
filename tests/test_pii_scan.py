@@ -430,3 +430,13 @@ def test_a_card_with_every_digit_spaced_is_still_validated_whole():
     """deepseek on 49bcf650f: 16 one-digit tokens must reach the validator as one value."""
     spaced = " ".join(VISA_TEST)
     assert P._accepted(spaced, P.card) == spaced
+
+
+def test_separators_wider_than_one_character_are_still_found():
+    """roborev 5608: ' - ' between card groups, tabs or double spaces in an IBAN, a long phone."""
+    groups = [VISA_TEST[i : i + 4] for i in range(0, 16, 4)]
+    assert [f.detector for f in _scan("card " + " - ".join(groups))] == ["card"]
+    iban_groups = [IBAN_GOOD[i : i + 4] for i in range(0, 22, 4)]
+    assert [f.detector for f in _scan("iban " + "  ".join(iban_groups))] == ["iban"]
+    assert [f.detector for f in _scan("iban\t" + "\t".join(iban_groups))] == ["iban"]
+    assert [f.detector for f in _scan("call +1 202 555 " + "010 123 456")] == ["phone"]

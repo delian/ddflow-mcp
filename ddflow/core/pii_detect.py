@@ -23,6 +23,7 @@ import hashlib
 import re
 import tomllib
 from collections import Counter
+from itertools import islice
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import date
@@ -472,6 +473,7 @@ def scan_line(text: str, rules_active: list[Detector]) -> Iterator[tuple[Detecto
 #: tokens any shipped value can span (a 19-digit card with every digit separated; a 34-character
 #: IBAN spaced out), so a pattern that spans a long line costs a bounded number of checks.
 MAX_CANDIDATE_TOKENS = 40
+_TOKEN = re.compile(r"[^ \t]+")
 
 
 def _accepted(value: str, check: Callable[[str], bool] | None) -> str:
@@ -483,11 +485,8 @@ def _accepted(value: str, check: Callable[[str], bool] | None) -> str:
         return ""
     if check is None or check(value):  # the whole match first, whatever its length
         return value
-    tokens = value.split(" ", MAX_CANDIDATE_TOKENS)[:MAX_CANDIDATE_TOKENS]
-    ends, at = [], -1
-    for tok in tokens:  # where each whole-token prefix ends, built once (no repeated joins)
-        at += len(tok) + 1
-        ends.append(at)
+    # where each whole-token prefix ends (tokens split on spaces or tabs), found once
+    ends = [m.end() for m in islice(_TOKEN.finditer(value), MAX_CANDIDATE_TOKENS)]
     for end in reversed(ends):
         cand = value[:end]
         if cand and check(cand):
