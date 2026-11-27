@@ -168,7 +168,9 @@ def expanded_heredoc_bodies(text: str) -> list[str]:
             if end is None:
                 continue
             if not getattr(m, "quoted", True):
-                bodies.append("\n".join(lines[i:end]))
+                # a `'` in an unquoted body is a plain character that hides no `$(`: blank it so
+                # the substitution scan does not take a literal quote for a quoted span
+                bodies.append("\n".join(lines[i:end]).replace("'", " "))
             i = end + 1
     return bodies
 

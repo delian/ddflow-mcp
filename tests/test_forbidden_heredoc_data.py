@@ -18,7 +18,7 @@ def _restores(text: str) -> bool:
 
 
 def test_a_substitution_in_a_quoted_heredoc_body_is_data():
-    text = "cat > probe.py <<'PYEOF'\nprint(\"$(" + DISCARD + ")\")\nPYEOF\n"
+    text = "cat > probe.py <<'PYEOF'\nprint(\"$(" + DISCARD + ')")\nPYEOF\n'
     assert not _restores(text)
 
 
@@ -40,3 +40,15 @@ def test_a_substitution_in_an_unquoted_heredoc_body_still_runs():
 def test_a_substitution_outside_any_heredoc_still_runs():
     assert _restores('echo "$(' + DISCARD + ')"\n')
     assert _restores("cat > f <<'EOF'\ndata\nEOF\necho \"$(" + DISCARD + ')"\n')
+
+
+def test_single_quotes_in_an_unquoted_body_are_literal_and_hide_nothing():
+    """roborev 5404: in an unquoted heredoc body a quote is a plain character, so a substitution
+    written inside '...' is still expanded and still checked."""
+    assert _restores("cat <<EOF\n'$(" + DISCARD + ")'\nEOF\n")
+    assert _restores("cat <<EOF\n'`" + DISCARD + "`'\nEOF\n")
+
+
+def test_a_quoted_body_a_shell_runs_is_still_commands():
+    """deepseek on 889c4b216: `cat <<'EOF' | bash` runs the body, so its substitutions count."""
+    assert _restores("cat <<'EOF' | bash\n$(" + DISCARD + ")\nEOF\n")
