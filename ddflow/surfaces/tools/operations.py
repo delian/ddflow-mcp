@@ -16,7 +16,7 @@ def _limit(a: dict[str, Any]) -> int:
     if a.get("limit") == 0 or (
         a.get("limit") is None and (a.get("all") or a.get("kind") == "phase")
     ):
-        return L.SEARCH_MAX_LIMIT if a.get("kind") == "search" else L.LIST_MAX_LIMIT
+        return L.max_limit(str(a.get("kind") or ""))
     return int(a.get("limit") or 25)
 
 
