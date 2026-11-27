@@ -7,6 +7,7 @@ delta = "cursor.md"
 [mcp]
 path = ".cursor/mcp.json"
 shape = "mcpServers"
+note = "No lane door is declared (docs read 2026-11-27, nothing run): the CLI reads the editor's mcp.json, project .cursor/mcp.json and global ~/.cursor/mcp.json (cursor.com/docs/context/mcp); CURSOR_CONFIG_DIR moves cli-config.json (cursor.com/docs/cli/reference/configuration) but the docs never say it moves mcp.json, and a descriptor cannot name HOME as its home variable. The candidate door (config_file mcp.json under home_env CURSOR_CONFIG_DIR, mcpServers entries with type stdio) stays unverified until a consented probe runs: agent mcp list with CURSOR_CONFIG_DIR set to a home holding only ddflow's entry. Until then why_not refuses a cursor lane and names this gap."
 
 [instructions]
 reads = [".cursor/rules/*.mdc", ".cursor/rules/*.md", "AGENTS.md"]
@@ -58,11 +59,123 @@ dir = ".cursor/agents"
 [worktrees]
 dir = "~/.cursor/worktrees"
 
+[detect]
+process_names = ["agent", "cursor-agent"]
+
+[headless]
+argv = ["agent", "-p"]
+lane_argv = ["--trust", "--approve-mcps"]
+model_flag = "--model"
+output_flag = "--output-format"
+output_format = "stream-json"
+resume_flag = "--resume"
+dir_flag = "--workspace"
+autonomy = "force"
+
+[autonomy]
+profiles = { force = "--force" }
+
+[facts."headless.argv"]
+s = "documented"
+src = "https://cursor.com/docs/cli/headless"
+d = "2026-11-27"
+by = "docs read, aa-B"
+note = "print mode: agent -p (alias --print) runs non-interactively with access to all tools; the prompt is positional (agent [prompt...]); whether a piped stdin is read as the prompt is not documented. The binary is agent; cursor-agent is the older name"
+
+[facts."headless.lane_argv"]
+s = "documented"
+src = "https://cursor.com/docs/cli/reference/parameters"
+d = "2026-11-27"
+by = "docs read, aa-B"
+note = "--trust trusts the workspace without prompting (headless only); --approve-mcps approves every MCP server: both needed unattended"
+
+[facts."headless.model_flag"]
+s = "documented"
+src = "https://cursor.com/docs/cli/reference/parameters"
+d = "2026-11-27"
+by = "docs read, aa-B"
+note = "--model <model>; --list-models lists them"
+
+[facts."headless.output_flag"]
+s = "documented"
+src = "https://cursor.com/docs/cli/reference/parameters"
+d = "2026-11-27"
+by = "docs read, aa-B"
+note = "only with --print"
+
+[facts."headless.output_format"]
+s = "documented"
+src = "https://cursor.com/docs/cli/reference/output-format"
+d = "2026-11-27"
+by = "docs read, aa-B"
+note = "stream-json events: system/init {session_id, model, cwd, permissionMode}, assistant {message, session_id}, tool_call started/completed {call_id, tool_call, session_id}, result/success {duration_ms, is_error, result, session_id, request_id}; no usage or cost field: cost is unavailable, never 0"
+
+[facts."headless.resume_flag"]
+s = "documented"
+src = "https://cursor.com/docs/cli/reference/parameters"
+d = "2026-11-27"
+by = "docs read, aa-B"
+note = "--resume [chatId]; --continue = --resume=-1"
+
+[facts."headless.dir_flag"]
+s = "documented"
+src = "https://cursor.com/docs/cli/reference/parameters"
+d = "2026-11-27"
+by = "docs read, aa-B"
+note = "--workspace <path> sets the workspace directory"
+
+[facts."headless.effort_flag"]
+s = "unverified"
+src = "https://cursor.com/docs/cli/reference/parameters"
+d = "2026-11-27"
+by = "docs read, aa-B"
+note = "no effort flag in the parameter list"
+
+[facts."headless.max_turns_flag"]
+s = "unverified"
+src = "https://cursor.com/docs/cli/reference/parameters"
+d = "2026-11-27"
+by = "docs read, aa-B"
+note = "no turn cap in the parameter list"
+
+[facts."headless.exit_codes"]
+s = "unverified"
+src = "https://cursor.com/docs/cli/reference/output-format"
+d = "2026-11-27"
+by = "docs read, aa-B"
+note = "no codes documented beyond non-zero on failure with an error on stderr"
+
+[facts."headless.autonomy"]
+s = "documented"
+src = "https://cursor.com/docs/cli/headless"
+d = "2026-11-27"
+by = "docs read, aa-B"
+note = "--force (alias --yolo) runs every action without approval except what permissions.deny and team policies block; a narrower lane would use permissions.allow/deny in cli-config.json (Shell(cmd), Read, Write, WebFetch, Mcp(server:tool); deny wins)"
+
+[facts."autonomy.profiles"]
+s = "documented"
+src = "https://cursor.com/docs/cli/reference/permissions"
+d = "2026-11-27"
+by = "docs read, aa-B"
+note = "only force is recorded: an allow-list profile needs a config file the lane would write (same unverified CURSOR_CONFIG_DIR question as the MCP door)"
+
+[facts."detect.process_names"]
+s = "documented"
+src = "https://cursor.com/docs/cli/reference/parameters"
+d = "2026-11-27"
+by = "docs read, aa-B"
+note = "command names from the docs; the running process was not inspected"
+
 [verified]
 date = "2026-10-09"
 sources = ["https://cursor.com/docs/hooks"]
 record = "R-hx-cursor"
-unverified = ["CLI hook coverage", "MCP instructions"]
+unverified = [
+  "CLI hook coverage",
+  "MCP instructions",
+  "the lane MCP door: whether CURSOR_CONFIG_DIR moves mcp.json (probe: CURSOR_CONFIG_DIR=<home> agent mcp list, needs consent)",
+  "whether agent -p reads a piped stdin as the prompt; every [headless] fact is docs-only (2026-11-27), nothing run",
+]
 
 # P-spawn.facts: how delegation behaves (research doc: docs/ddflow/research/spawn-semantics.md).
 [spawn]
