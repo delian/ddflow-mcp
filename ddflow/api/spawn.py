@@ -21,6 +21,7 @@ from typing import Any
 
 from ..adapters import env as _env
 from ..adapters import fs as _fs
+from ..adapters.clock import DEFAULT as _clock
 from ..core import outcome as O
 from ..core.digest import content_digest
 from ..core.schedule import needs_tree
@@ -156,15 +157,43 @@ def _run_info(
     )
 
 
-def _brief_file(repo: Path, spec: P.Spec, facts: Any, brief: str, remote: bool) -> tuple[str, bool]:
+def prune_briefs(repo: Path, *, max_age_s: int, now: float) -> list[Path]:
+    """XA-spawn-prune: remove the plan brief files last written more than ``max_age_s`` ago,
+    oldest first. Age, not a count: a brief is an INPUT a planned worker may not have read yet,
+    so a burst of plans never pushes out a pending one; planning the same brief again rewrites
+    it and restarts its age. ``max_age_s`` 0 (or less) removes nothing. A file that cannot be
+    removed stays for the next plan."""
+    if max_age_s <= 0:
+        return []
+    d = Path(repo) / BRIEFS
+    try:
+        aged = [(p.stat().st_mtime, p) for p in d.iterdir() if p.is_file()]
+    except OSError:
+        return []
+    gone: list[Path] = []
+    for mtime, p in sorted(aged):
+        if now - mtime <= max_age_s:
+            break
+        try:
+            p.unlink(missing_ok=True)
+        except OSError:
+            continue
+        gone.append(p)
+    return gone
+
+
+def _brief_file(
+    repo: Path, spec: P.Spec, facts: Any, brief: str, remote: bool, max_age_s: int
+) -> tuple[str, bool]:
     """(where a `{prompt_file}` argv reads the brief, whether it was written there). Remote: a path
     relative to the worker's cwd for the caller to write; local: written here, private (0600).
-    Nothing removes them yet: one small file per distinct brief; XA-spawn-prune (open) adds the
-    bound, with the lane files."""
+    Either way the briefs here older than ``max_age_s`` (`spawn.brief_max_age_s`) go first."""
     if facts is None or F.PROMPT_FILE not in facts.argv:
         return "", False
     # named by its content too: two plans for one worker with different briefs never share a file
     rel = BRIEFS / f"{P.agent_name(spec)}-{content_digest(brief, length=12)}.md"
+    # bound what is here first, on both routes; a remote caller's copy on its own machine is its own
+    prune_briefs(Path(repo), max_age_s=max_age_s, now=_clock.wall())
     if remote:
         return rel.as_posix(), False
     path = (Path(repo) / rel).resolve()
@@ -181,7 +210,11 @@ def _inputs(repo: Path, spec: P.Spec, master: str, remote: bool, agent: str) -> 
     facts = F.load(spec.worker)
     item, brief, why = _item_and_brief(repo, cfg, st, spec, agent)
     far = _remote(cfg.spawn.where, remote)
-    brief_file, written = _brief_file(repo, spec, facts, brief, far) if not why else ("", False)
+    brief_file, written = (
+        _brief_file(repo, spec, facts, brief, far, cfg.spawn.brief_max_age_s)
+        if not why
+        else ("", False)
+    )
     return P.Inputs(
         spawn=cfg.spawn,
         repo=str(Path(repo).resolve()),
