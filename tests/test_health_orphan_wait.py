@@ -39,6 +39,20 @@ def test_a_finished_run_with_no_end_time_is_not_reported_as_just_ended():
     assert "passed" in found[0].detail
 
 
+def test_a_lane_that_renewed_after_the_outcome_was_recorded_is_not_orphan_wait():
+    """Be7622f23fc: research passed hours ago and the lane went on heartbeating while it worked
+    on later gates; renewing after the outcome landed means it is not waiting on that run."""
+    lane = H.Lane("T1", A, True, NOW - 5000, renewed_at=NOW - 60)  # no progress event, but alive
+    run = H.Run("T1", "research", outcome="passed", ended_at=NOW - 4800)
+    assert _orphans(lane, run) == []
+
+
+def test_a_lane_silent_since_the_outcome_is_still_orphan_wait():
+    lane = H.Lane("T1", A, True, NOW - 5000, renewed_at=NOW - 4900)  # last renewal before the end
+    run = H.Run("T1", "research", outcome="passed", ended_at=NOW - 4800)
+    assert [f.kind for f in _orphans(lane, run)] == [H.ORPHAN_WAIT]
+
+
 def test_a_lane_waiting_on_a_dead_run_with_no_outcome_is_orphan_wait():
     lane = H.Lane("T1", A, True, NOW - 500)
     run = H.Run("T1", "ci", 77, NOW - 600, False, "/run/ci.log", "")
