@@ -92,6 +92,11 @@ STREAM_RULES = (
                 "status": "part.state.status"}},
     {"when": {"path": "type", "equals": "step_finish"}, "emit": "usage",
      "fields": {"tokens": "part.tokens.total", "cost": "part.cost"}},
+    # the model's prose (SW-live-smoke: `text` carries it). Every prose line settles: the newest is
+    # the final message `spawn status --result` returns (AA-ext-final-text); a reader of a lane that
+    # is still running gets its latest prose, with the result's `over` false until the lane ends
+    {"when": {"path": "type", "equals": "text"}, "emit": "settled",
+     "fields": {"text": "part.text"}},
     {"when": {"path": "type", "equals": "error"}, "emit": "error",
      "fields": {"message": "error.data.message"}},
 )  # fmt: skip
