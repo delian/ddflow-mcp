@@ -540,3 +540,21 @@ def test_a_merge_file_whose_index_entry_was_dropped_is_reported(tmp_path):
 
     assert any("new.py" in p for p in problems)
     assert G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
+
+
+def test_a_symlink_left_on_disk_is_judged_as_a_link_not_its_target(tmp_path):
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    _run(repo, "checkout", "-q", "item")
+    (repo / "link").symlink_to("code.py")
+    _run(repo, "add", "-A")
+    _run(repo, "commit", "-qm", "item adds a link")
+    _run(repo, "checkout", "-q", "main")
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    _run(repo, "rm", "-q", "--cached", "link")
+
+    assert RB._disk_blob(repo, "link") == _run(repo, "rev-parse", "item:link")
+    _paths, problems = RB._put_back(repo, "item", start)
+    assert any("link" in p for p in problems)

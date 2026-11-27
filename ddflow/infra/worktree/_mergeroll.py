@@ -23,6 +23,7 @@ was put back; otherwise it stays, so the half-merge stays visible to a person an
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -160,6 +161,20 @@ def _put_back(tree: Path, source: str, start: str) -> tuple[list[str], list[str]
     return paths, problems
 
 
+def _disk_blob(tree: Path, path: str) -> str:
+    """The blob id git would store for the working copy of ``path`` ("" when it cannot tell):
+    a symlink as its target text (git stores links, it never follows them), a file through the
+    path's filters (`hash-object` applies them by default)."""
+    on_disk = tree / path
+    if on_disk.is_symlink():
+        r = _W.git(tree, "hash-object", "--stdin", input=os.readlink(on_disk).encode())
+    elif on_disk.is_file():
+        r = _W.git(tree, "hash-object", "--", path)
+    else:
+        return ""
+    return r.out if r.ok else ""
+
+
 def _left_on_disk(tree: Path, path: str, start: str) -> str:
     """One of the merge's paths that is no longer staged (an index entry dropped by a failed
     abort or by hand) but whose working copy is neither what ``start`` nor HEAD has: the merge's content
@@ -168,8 +183,8 @@ def _left_on_disk(tree: Path, path: str, start: str) -> str:
     known = {_blob(tree, f"{start}:{path}"), _blob(tree, f"HEAD:{path}")}  # before, or main now
     if not on_disk.exists() and not on_disk.is_symlink():
         return "" if "" in known else f"{path}: missing from disk, not staged; left as found"
-    have = _W.git(tree, "hash-object", "--", path) if on_disk.is_file() else None
-    if have is not None and have.ok and have.out in known - {""}:
+    have = _disk_blob(tree, path)
+    if have and have in known - {""}:
         return ""
     return f"{path}: not staged but its working copy is neither {start[:12]}'s nor HEAD's; left as found"
 
