@@ -580,7 +580,12 @@ def monitor(
             return Blocked(item.id, "state", "exact operator approval is already pending")
         return reservation_hold(item) if reservation_hold is not None else None
 
-    ready = plan(state, cfg, agent=agent, now=now, hold=outside_scope, parallel=parallel).ready
+    covered = {it.id for it in recover + complete}
+    ready = [
+        it
+        for it in plan(state, cfg, agent=agent, now=now, hold=outside_scope, parallel=parallel).ready
+        if it.id not in covered
+    ]
     for it in fill_order(
         cfg,
         state,

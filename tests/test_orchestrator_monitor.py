@@ -730,6 +730,28 @@ def test_b92_two_recoveries_share_one_free_slot(repo, monkeypatch):
     _assert_deferred_recovery_lifecycle(repo, recovery)
 
 
+def test_b92_monitor_does_not_duplicate_recovery_when_admission_revisits_interrupted(
+    repo, monkeypatch
+):
+    """Roborev 5398: one interrupted item has one autonomous route per monitor pass."""
+    _init_repo(repo)
+    assert run_cli(repo, "task", "add", "W", "--title", "interrupted", "--globs", "paths/w.py")[0] == 0
+    code, out, err = run_cli(repo, "claim", "W", agent="foreign-lane")
+    assert code == 0, out + err
+    LEASES.expire(EventLog(repo, "tester"), "W", reason="fixture crash")
+    real_plan = monitor.__globals__["plan"]
+
+    def revisiting_plan(state, *args, **kwargs):
+        result = real_plan(state, *args, **kwargs)
+        return SimpleNamespace(ready=(state.items["W"],), bugs=())
+
+    monkeypatch.setattr("ddflow.services.orchestrator.plan", revisiting_plan)
+
+    actions = dispatch(repo, agent="controller", briefs=False).data["actions"]
+
+    assert [row["verb"] for row in actions if row["item"] == "W"] == ["recover"]
+
+
 def test_b92_overlapping_recovery_globs_are_serialized(repo):
     """Roborev 5385: recovery shares the claim/plan glob-admission predicate."""
     _init_repo(repo)
