@@ -1,0 +1,1 @@
+{"ids":["tests/test_gate_run_timeout_suite_lock_wait.py::test_the_run_timeout_does_not_override_the_suite_wait","tests/test_suite_load_budget.py::test_the_ci_run_budget_starts_at_admission_after_a_load_wait"],"sha":"90c15a89bf699ff0c8f283fb7ffced92b1a92277"}

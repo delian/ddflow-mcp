@@ -55,14 +55,37 @@ def _git(repo: Path, *args: str) -> str:
 
 @pytest.fixture
 def origin(tmp_path: Path) -> Path:
-    repo = tmp_path / "origin"
-    repo.mkdir()
+    # Below a folder named as the hook names its own run folder: that is where pytest's basetemp
+    # is when the suite itself runs inside the hook (B8195c51b7a), so every test here sees it.
+    repo = tmp_path / "ddflow-prepush-run.outer" / "origin"
+    repo.mkdir(parents=True)
     _git(repo, "init", "-q", "-b", "main")
     (repo / ".pre-commit-config.yaml").write_text(_CONFIG)
     (repo / "events.jsonl").write_text("")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "base")
     return repo
+
+
+def _scratch_worktrees(origin: Path) -> list[str]:
+    """The worktrees the hook left behind: every one git lists except the checkout itself.
+    By path, never by a name searched in the whole listing: the checkout's own path can
+    hold the hook's folder name (B8195c51b7a)."""
+    from ddflow.infra.worktree import list_worktrees
+
+    trees = [Path(w["worktree"]).resolve() for w in list_worktrees(origin)]
+    assert origin.resolve() in trees, f"the listing was not read: {trees}"  # never vacuously empty
+    return [str(t) for t in trees if t != origin.resolve()]
+
+
+def test_a_leftover_worktree_is_seen_and_the_checkout_itself_is_not(origin):
+    """The helper the cleanup assertions rest on, both ways: nothing from the checkout's own
+    path (which holds the hook's folder name here), and a real leftover by its path."""
+    assert "ddflow-prepush" in str(origin)
+    assert _scratch_worktrees(origin) == []
+    left = origin.parent / "left-behind"
+    _git(origin, "worktree", "add", "--quiet", "--detach", str(left), "HEAD")
+    assert _scratch_worktrees(origin) == [str(left.resolve())]
 
 
 def _push_line(repo: Path) -> str:
@@ -104,7 +127,7 @@ def test_the_hook_checks_the_pushed_commit_in_a_scratch_worktree(origin):
     # The writer really did write, to the checkout the push came from.
     assert (origin / "events.jsonl").read_text() == "{}\n"
     # And the scratch worktree is gone.
-    assert "ddflow-prepush" not in _git(origin, "worktree", "list")
+    assert _scratch_worktrees(origin) == []
 
 
 def test_a_failing_check_refuses_the_push_and_still_cleans_up(origin):
@@ -122,7 +145,7 @@ def test_a_failing_check_refuses_the_push_and_still_cleans_up(origin):
     )
     assert r.returncode == 1, f"{r.stdout}\n{r.stderr}"
     assert "Failed" in r.stdout
-    assert "ddflow-prepush" not in _git(origin, "worktree", "list")
+    assert _scratch_worktrees(origin) == []
     # B823d22f7ca: a red run keeps no scratch folder either (the hook's own log is the record)
     assert _left_in_scratch(origin) == []
 
@@ -217,7 +240,7 @@ def test_the_scratch_area_never_shows_in_the_checkout_and_is_private(origin):
     assert ".ddflow/local/tmp" not in status and "prepush" not in status
     tmp = origin / ".ddflow" / "local" / "tmp"
     assert tmp.is_dir() and (tmp.stat().st_mode & 0o077) == 0
-    assert "ddflow-prepush" not in _git(origin, "worktree", "list")
+    assert _scratch_worktrees(origin) == []
 
 
 def test_an_explicit_tmp_root_in_the_config_is_honoured(origin):

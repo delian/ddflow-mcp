@@ -7,16 +7,21 @@ templates, AA-spawn-plan-fixes) and hands it to the pure planner (`services.spaw
 nothing and claims nothing; the one thing it writes is the brief file a `{prompt_file}` argv reads,
 git-ignored under `.ddflow/local/spawn/briefs/` (only when ddflow runs on the caller's machine).
 A refused plan is exit 3 with the exact next call in each entry (r-no-shell: a caller that cannot
-run it itself is told what to run).
+run it itself is told what to run). That no-start guarantee is `--plan`'s: the one-call ENGINE
+(`--worker W --item I` with neither `--plan` nor `--run`, P-spawn.engine) claims and starts the
+supervised lane when the plan's route is `run` (and waits for it with `--blocking`, when
+`spawn.allow_blocking` allows); for any other route it starts nothing and returns the instruction.
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from ..adapters import env as _env
 from ..adapters import fs as _fs
+from ..adapters.clock import DEFAULT as _clock
 from ..core import outcome as O
 from ..core.digest import content_digest
 from ..core.schedule import needs_tree
@@ -27,6 +32,7 @@ from ..services import harnessreg, modelreg
 from ..services.lanes import endpoint as E
 from ..services.lanes import launch_template as T
 from ..services.perf.env import in_container
+from ..services.spawn import choose as CH
 from ..services.spawn import facts as F
 from ..services.spawn import plan as P
 from ..services.spawn import render as R
@@ -151,15 +157,43 @@ def _run_info(
     )
 
 
-def _brief_file(repo: Path, spec: P.Spec, facts: Any, brief: str, remote: bool) -> tuple[str, bool]:
+def prune_briefs(repo: Path, *, max_age_s: int, now: float) -> list[Path]:
+    """XA-spawn-prune: remove the plan brief files last written more than ``max_age_s`` ago,
+    oldest first. Age, not a count: a brief is an INPUT a planned worker may not have read yet,
+    so a burst of plans never pushes out a pending one; planning the same brief again rewrites
+    it and restarts its age. ``max_age_s`` 0 (or less) removes nothing. A file that cannot be
+    removed stays for the next plan."""
+    if max_age_s <= 0:
+        return []
+    d = Path(repo) / BRIEFS
+    try:
+        aged = [(p.stat().st_mtime, p) for p in d.iterdir() if p.is_file()]
+    except OSError:
+        return []
+    gone: list[Path] = []
+    for mtime, p in sorted(aged):
+        if now - mtime <= max_age_s:
+            break
+        try:
+            p.unlink(missing_ok=True)
+        except OSError:
+            continue
+        gone.append(p)
+    return gone
+
+
+def _brief_file(
+    repo: Path, spec: P.Spec, facts: Any, brief: str, remote: bool, max_age_s: int
+) -> tuple[str, bool]:
     """(where a `{prompt_file}` argv reads the brief, whether it was written there). Remote: a path
     relative to the worker's cwd for the caller to write; local: written here, private (0600).
-    Nothing removes them yet: one small file per distinct brief; XA-spawn-prune (open) adds the
-    bound, with the lane files."""
+    Either way the briefs here older than ``max_age_s`` (`spawn.brief_max_age_s`) go first."""
     if facts is None or F.PROMPT_FILE not in facts.argv:
         return "", False
     # named by its content too: two plans for one worker with different briefs never share a file
     rel = BRIEFS / f"{P.agent_name(spec)}-{content_digest(brief, length=12)}.md"
+    # bound what is here first, on both routes; a remote caller's copy on its own machine is its own
+    prune_briefs(Path(repo), max_age_s=max_age_s, now=_clock.wall())
     if remote:
         return rel.as_posix(), False
     path = (Path(repo) / rel).resolve()
@@ -176,7 +210,11 @@ def _inputs(repo: Path, spec: P.Spec, master: str, remote: bool, agent: str) -> 
     facts = F.load(spec.worker)
     item, brief, why = _item_and_brief(repo, cfg, st, spec, agent)
     far = _remote(cfg.spawn.where, remote)
-    brief_file, written = _brief_file(repo, spec, facts, brief, far) if not why else ("", False)
+    brief_file, written = (
+        _brief_file(repo, spec, facts, brief, far, cfg.spawn.brief_max_age_s)
+        if not why
+        else ("", False)
+    )
     return P.Inputs(
         spawn=cfg.spawn,
         repo=str(Path(repo).resolve()),
@@ -203,7 +241,7 @@ def _shape(out: O.Outcome) -> O.Outcome:
     it): `plan` and `lane` are objects, `refused` a list."""
     plan = out.data.get("plan")
     from_plan = plan.get("refused") if isinstance(plan, dict) else None
-    for key, empty in (("plan", {}), ("lane", {}), ("refused", from_plan or [])):
+    for key, empty in (("plan", {}), ("lane", {}), ("refused", from_plan or []), ("engine", {})):
         if out.data.get(key) is None:
             out.data[key] = empty
     return out
@@ -231,6 +269,7 @@ def _dispatch(  # noqa: PLR0913 -- one parameter per field of the worker spec
     depth: int = 0,
     result: bool = False,
     timeout_s: float | None = None,
+    blocking: bool = False,
     agent: str = "",
 ) -> O.Outcome:
     """`--plan`: the plan for a worker spec (starts nothing); `--run`: start a detached worker from
@@ -245,17 +284,15 @@ def _dispatch(  # noqa: PLR0913 -- one parameter per field of the worker spec
         return SRES.wait(Path(repo), lane, timeout_s, agent)
     if verb == "stop":
         return SR.stop(Path(repo), lane, agent)
-    if not plan:
-        nxt = "ddflow spawn --plan --worker <harness> --model <model>"
+    if not worker:
+        nxt = "ddflow spawn --worker <harness> --item <item>  (or --plan to plan only)"
         return O.refused(
             "spawn",
-            f"pass --plan (a plan), --run --template T --item I (start a worker), `status <lane>` or `stop <lane>`. "
-            f"Next: {nxt}",
+            "name a worker: --worker <harness> (the engine plans and acts), with --plan (a plan "
+            "only), or --run --template T --item I, `status|wait|stop <lane>`. Next: " + nxt,
             plan=None,
-            text=f"spawn needs --plan, --run, status or stop; next call: {nxt}",
+            text=f"spawn needs --worker, --run or a lane verb; next call: {nxt}",
         )
-    if not worker:
-        return O.refused("spawn", "a plan needs --worker <harness>", plan=None, text="")
     given = "" if master in ("", AUTO) else master
     spec = P.Spec(
         worker, model, route, effort, permissions, budget_usd, item, worktree, task, depth, given
@@ -270,8 +307,63 @@ def _dispatch(  # noqa: PLR0913 -- one parameter per field of the worker spec
     text = R.text(data, inp.spawn.brief_chars)
     if plan_.refused:
         why = "; ".join(f"{r['code']}: {r['reason']} -- next: {r['next']}" for r in plan_.refused)
-        return O.refused("spawn", why, plan=data, text=text)
-    return O.ok("spawn", plan=data, text=text)
+        engine = {} if plan else CH.choose(data).to_dict()  # the one-call form says refuse too
+        return O.refused("spawn", why, plan=data, text=text, engine=engine)
+    if plan:
+        return O.ok("spawn", plan=data, text=text)
+    return _engine(Path(repo), data, text, inp, blocking, timeout_s, depth, agent)
+
+
+def _engine(
+    repo: Path,
+    data: dict[str, Any],
+    text: str,
+    inp: P.Inputs,
+    blocking: bool,
+    timeout_s: float | None,
+    depth: int,
+    agent: str,
+) -> O.Outcome:
+    """P-spawn.engine: act on the plan's route (services.spawn.choose): start the supervised lane,
+    or return the plan's instruction; ``blocking`` then waits for the lane (bounded)."""
+    pick = CH.choose(data, blocking=blocking, allow_blocking=inp.spawn.allow_blocking)
+    if (
+        blocking
+        and pick.action == CH.START
+        and SRES.wait_limit(timeout_s, inp.spawn.wait_timeout_s) is None
+    ):
+        pick = CH.Choice(
+            CH.REFUSE,
+            f"--timeout must be a finite number of seconds, not {timeout_s!r}; next: repeat with "
+            f"--timeout {inp.spawn.wait_timeout_s}, or drop --blocking and read the lane with "
+            "ddflow spawn wait <lane>",
+        )
+    engine = pick.to_dict()
+    if pick.action == CH.REFUSE:
+        return O.refused(
+            "spawn", pick.why, plan=data, engine=engine, text=f"{text}\nrefused: {pick.why}"
+        )
+    if pick.action == CH.INSTRUCT:
+        return O.ok("spawn", plan=data, engine=engine, text=f"{text}\n{pick.why}")
+    call = data["run"]["call"]
+    args = call["mcp"]["arguments"]
+    run = SR.run(repo, template=args["template"], item=args["item"], depth=depth, agent=agent)
+    started = replace(
+        run, data={**run.data, "plan": data, "engine": engine}
+    )  # never mutate a reply
+    if started.exit != O.OK or not blocking:
+        return started
+    lane = started.data["lane"]["id"]
+    got = SRES.wait(repo, lane, timeout_s, agent)
+    return replace(
+        got,
+        data={
+            **got.data,
+            "plan": data,
+            "engine": engine,
+            "lane": {"id": lane, **got.data.get("lane", {})},
+        },
+    )
 
 
 def spawn(repo: Path, **kw: Any) -> O.Outcome:

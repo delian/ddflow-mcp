@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "records.correct_batch_max"
+new = "200"
+why = "The most records one batch `ddflow correct` (`--ids`, `--batch FILE`) names; one approval request lists them all, one use per record (Bd8af49e843)."
+impact = "additive"

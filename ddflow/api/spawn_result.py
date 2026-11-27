@@ -61,6 +61,8 @@ def _dropped(detail: str) -> int:
 
 
 def _result(repo: Path, lane: str, agent: str) -> tuple[O.Outcome, dict[str, Any] | None]:
+    if not lane:  # `status` with no lane LISTS lanes; a result is always one lane's
+        return O.failed("spawn.status", "name the lane (`ddflow spawn status` lists them)"), None
     st_out = SR.status(repo, lane, agent)
     if st_out.exit != O.OK:
         return st_out, None
@@ -95,21 +97,26 @@ def result(repo: Path, lane: str, agent: str = "") -> O.Outcome:
     return out
 
 
+def wait_limit(timeout_s: Any, cap: float) -> float | None:
+    """The seconds a wait may block: ``timeout_s`` clamped to [0, cap] (``None``: the cap); None
+    for a value that is not a finite number (the caller refuses it)."""
+    try:
+        asked = float(cap if timeout_s is None else timeout_s)
+    except OverflowError:  # 10**400 from JSON: past the cap one way, below zero the other
+        asked = float(cap) if timeout_s > 0 else 0.0
+    except (ValueError, TypeError):
+        return None
+    return max(0.0, min(asked, cap)) if math.isfinite(asked) else None
+
+
 def wait(repo: Path, lane: str, timeout_s: float | None = None, agent: str = "") -> O.Outcome:
     """`spawn wait <lane> [--timeout S]`: block until the lane is over or the timeout passes."""
     repo = Path(repo)
     _log, cfg, _st = _load(repo, agent)
-    cap = cfg.spawn.wait_timeout_s
-    try:
-        asked = float(cap if timeout_s is None else timeout_s)
-    except OverflowError:  # 10**400 from JSON: past the cap one way, below zero the other
-        asked = float(cap) if timeout_s > 0 else 0.0  # type: ignore[operator]
-    except (ValueError, TypeError):
-        asked = math.nan
-    if not math.isfinite(asked):  # nan, inf, or not a number at all
+    limit = wait_limit(timeout_s, cfg.spawn.wait_timeout_s)
+    if limit is None:  # nan, inf, or not a number at all
         why = f"--timeout must be a finite number of seconds, not {timeout_s!r}"
         return O.refused("spawn.wait", why, lane={}, text=f"{why}; next: ddflow spawn wait {lane}")
-    limit = max(0.0, min(asked, cap))
     poll = max(1, cfg.spawn.wait_poll_s)
     deadline = CLOCK.monotonic() + limit
     while True:

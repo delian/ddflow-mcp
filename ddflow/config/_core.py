@@ -268,6 +268,8 @@ class Config(_SectionFields):
         The line map is READ-ONLY and lazy: it parses the file a second time with `tomlkit`
         only when origin output is asked for, so the fast data path stays on `tomllib`.
         """
+        if not Path(path).is_file():  # an absent layer has none (Bd0529f454d)
+            return
         for sec, line in read_toml_lines(path).items():
             self.origins[sec] = f"{path}:{line}"
 

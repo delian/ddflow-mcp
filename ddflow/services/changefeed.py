@@ -20,6 +20,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from ..core.events import Event
+from .spawn import notify as NT
 
 #: event kind -> (record kind, verb); ``None`` record kind = read it from the envelope.
 _VERBS: dict[str, tuple[str | None, str]] = {
@@ -111,6 +112,19 @@ def _binding(
     return kind in BINDING_KINDS
 
 
+def _lane_entry(ev: Event, clean: Callable[[str], str]) -> Entry:
+    """A spawned lane's one end record (P-spawn.notify): ``lane <id> finished|failed|stalled``,
+    binding (its master acts on it); ``services.spawn.notify`` names the verb and the line."""
+    d = ev.data if isinstance(ev.data, dict) else {}
+    lane = str(d.get("lane") or ev.agent)
+    return Entry(
+        kind=NT.KIND, id=_one_line(lane, clean), verb=NT.verb_of(str(d.get("class") or "")),
+        by=_one_line(ev.agent, clean), at=ev.ts, lamport=ev.lamport, binding=True,
+        summary=_one_line(NT.summary_of({**d, "lane": lane}), clean),
+        why=_one_line(d.get("detail"), clean),
+    )  # fmt: skip
+
+
 def entry_of(
     ev: Event,
     *,
@@ -118,6 +132,8 @@ def entry_of(
     clean: Callable[[str], str] = str,
 ) -> Entry | None:
     """The change ``ev`` is, or None for an event that is not a record change."""
+    if ev.kind == NT.EVENT:
+        return _lane_entry(ev, clean)
     spec = _VERBS.get(ev.kind)
     if spec is None:
         return None

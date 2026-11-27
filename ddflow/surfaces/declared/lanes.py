@@ -2,7 +2,7 @@
 
 `surfaces/parsers/lanes.py` registers the command-line half and `surfaces/tools/__init__.py`
 takes the MCP entry (D-unify 4). Read-only by construction except `view=approve`, a person's
-act that records a lane-template approval and spawns no process, kills nothing and starts no
+act that records a lane-template or plugin approval and spawns no process, kills nothing and starts no
 daemon (D-sched-no-daemon). Acting on a lane (starting, resuming) is a different command
 (P-agent-parity.launcher).
 """
@@ -34,6 +34,13 @@ def _park_args(a) -> tuple[str, str]:
     return a.get("reason") or reason, a.get("restore") or restore
 
 
+def _why(a) -> str:
+    """The reason of a park or discard, or the note of an approve (`--reason`; MCP: `text`)."""
+    if a.get("view") == "approve":
+        return a.get("reason") or a.get("text") or ""
+    return _park_args(a)[0]
+
+
 def _owner(repo, a, agent):
     """`lanes owners` and `lanes adopt` (RS-owner-epoch) answer for themselves."""
     if a.get("view") == "owners":
@@ -49,13 +56,13 @@ COMMANDS: tuple[Command, ...] = (
         description=(
             "Agent lanes from the log, read-only: harness, model, item, heartbeat and state "
             "(working, stale, waiting-on-glob naming the holder, idle-with-ready-work, "
-            "stopped, gone). A free lane with no event or heartbeat past [lanes].ghost_after_s is left out and "
-            "counted in a footer (all=true lists it). view=brief + lane: that lane's whole "
-            "first prompt. view=advise: concrete moves. view=lead: states with each lane's honest ETA and your pending "
+            "stopped, gone). A free lane silent past [lanes].ghost_after_s is only "
+            "counted (all=true lists it). view=brief + lane: that lane's "
+            "first prompt. view=advise: moves. view=lead: each lane's ETA and your pending "
             "asks. view=directive: record a lane's launch prompt for `ddflow handoff` RESUME. "
             "view=log + lane: what a launched lane was told and said. "
             "view=pty + lane: a pty lane's state; text sends to it, kind=stop|redraw. "
-            "view=owners: mine, peers, orphans by control session. view=adopt + lane + epoch: take an orphan (fenced compare-and-swap). "
+            "view=owners: mine, peers, orphans by control session. view=adopt + lane + epoch: take an orphan (fenced). "
             "view=parked: parked work; view=park|discard + lane=item (+ text: [restore=item:ID|glob:G|time:T|free] why). "
             "Starts no agent. Exit 2: nothing to show."
         ),
@@ -78,7 +85,8 @@ COMMANDS: tuple[Command, ...] = (
                 }
                 if a.get("view") == "pty"
                 else None,
-                reason=_park_args(a)[0],
+                reason=_why(a),
+                approval=a.get("approval") or "",
                 restore=_park_args(a)[1],
                 iolog={
                     "tail": a.get("tail"),
@@ -127,7 +135,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "view",
                 help="state (default), brief, advise, lead, fleet, resume, ended, owners, adopt, log, pty or approve <template>.",
-                cli_help="state (default), brief <lane>, advise, lead, fleet, resume [<lane>] (no lane: the RESUME LANES plan), ended, owners, adopt <lane>, log <lane>, pty <lane>, parked, park <item>, discard <item> or approve <template>",
+                cli_help="state (default), brief <lane>, advise, lead, fleet, resume [<lane>] (no lane: the RESUME LANES plan), ended, owners, adopt <lane>, log <lane>, pty <lane>, parked, park <item>, discard <item> or approve <template> (auth:<harness> / revoke-auth:<harness>: login pass-through; plugin:<harness> / revoke-plugin:<harness>: current plugin bytes)",
                 positional=True,
                 nargs="?",
                 choices=(
@@ -160,6 +168,12 @@ COMMANDS: tuple[Command, ...] = (
                 default=None,
             ),
             Param(
+                "approval",
+                help="approve: 'request', then the answered id.",
+                cli_help="with approve, an agent: 'request' files an operator approval request (the operator answers in chat), then the approval id; a person passes none",
+                default=None,
+            ),
+            Param(
                 "coordinator",
                 type="boolean",
                 help="Coordinator screen: suites, lease holders, pending approvals, ready work; with item, its blocked-by chain.",
@@ -168,7 +182,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "all",
                 type="boolean",
-                help="List every lane, ghosts too, past the [output].max_rows cap.",
+                help="List every lane, ghosts too, past [output].max_rows.",
                 cli_help="list the gone lanes too and lift the row cap ([output].max_rows)",
                 default=False,
             ),
@@ -249,7 +263,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "reason",
                 help="",
-                cli_help="with park or discard: why (recorded; a discard needs one)",
+                cli_help="with park or discard: why (recorded; a discard needs one); with approve: a note recorded with the approval",
                 cli_only=True,
                 default="",
             ),
