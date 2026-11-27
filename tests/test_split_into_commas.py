@@ -106,8 +106,9 @@ def test_a_split_part_with_spaces_in_its_id_is_refused(repo):
         ("A=One, B=Two,C=Three", ["A=One", "B=Two", "C=Three"]),
         ("P1.a=one, P1.b=two", ["P1.a=one", "P1.b=two"]),
         ("A=Docs for , = and !=, B=Two", ["A=Docs for , = and !=", "B=Two"]),
-        ("=first part,=second, part", ["=first part", "=second, part"]),
+        ("=first part,=second, two parts", ["=first part", "=second, two parts"]),
         ("A=Fix x, and y,B=Two", ["A=Fix x, and y", "B=Two"]),
+        ("=first, =second", ["=first", "=second"]),
     ],
 )
 def test_specs_are_cut_only_before_the_next_id(into, want):
@@ -116,7 +117,9 @@ def test_specs_are_cut_only_before_the_next_id(into, want):
     assert _into_specs(into) == want
 
 
-@pytest.mark.parametrize("into", ["P1.a=one,P1.b,P1.c=three", "P1.a=one, P1.b, P1.c=three"])
+@pytest.mark.parametrize(
+    "into", ["P1.a=one,P1.b,P1.c=three", "P1.a=one, P1.b, P1.c=three", "P1.a=one, P1.b"]
+)
 def test_a_bare_id_glued_into_a_titled_list_is_refused_not_folded(repo, into):
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "P1", "--title", "parent")

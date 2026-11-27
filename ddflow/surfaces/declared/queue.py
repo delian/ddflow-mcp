@@ -72,23 +72,19 @@ def _into_specs(raw) -> list[str]:
     bare ids, cut at every comma; a list with titles is cut only before the next `<id>=` (a
     non-empty id, or `=` right after the comma for an auto-numbered part), so any other comma
     stays in its title. A title holding `, word=` cannot be told from a new part in one line:
-    give one spec per line for it. A lone word glued after a title comma (`A=one,B,C=three`),
-    or an id-shaped one after a comma and space (`A=one, P1.b, C=x`), may be a bare child id,
-    so it is refused rather than folded into the title."""
+    give one spec per line for it. A lone word after a title comma (`A=one, B, C=three`) may
+    be a bare child id, so it is refused rather than folded into the title."""
     text = str(raw or "")
     if "\n" in text.strip():
         parts = text.splitlines()
     elif "=" not in text:
         parts = text.split(",")
     else:
-        parts = re.split(r",(?=\s*[^,=\s]+\s*=|=)", text)
+        parts = re.split(r",(?=\s*[^,=\s]+\s*=|=|\s*=\S)", text)
         for part in parts:
             title = part.partition("=")[2]
-            # a lone word right after a comma, or an id-shaped one (a digit, `.`, `-`, `_`)
-            # after a comma and a space: `A=one,B,C=x` / `A=one, P1.b, C=x`
-            glued = re.search(r",([^,=\s]+)\s*(?:,|$)", title) or re.search(
-                r",\s+([^,=\s]*[\d._-][^,=\s]*)\s*(?:,|$)", title
-            )
+            # a lone word after a title comma may be a bare child id: `A=one, B, C=x`
+            glued = re.search(r",\s*([^,=\s]+)\s*(?:,|$)", title)
             if glued:
                 raise ValueError(
                     f"into: is {glued.group(1)!r} part of a title or a bare child id? "
