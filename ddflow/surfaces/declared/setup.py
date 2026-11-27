@@ -63,7 +63,7 @@ def _configure_checked(repo, a, agent, called_from=None):
     An explicit ``filter`` remains a read-only query, and ``set`` plus ``value`` remains the
     explicit write, matching the public CLI grammar (B44677c9b88).
     """
-    if a.get("value") and not a.get("set"):
+    if "value" in a and not a.get("set"):
         raise ValueError("a value alone sets nothing: ddflow config KEY VALUE [--local]")
     return _configure_reported(repo, a, agent, called_from=called_from)
 
