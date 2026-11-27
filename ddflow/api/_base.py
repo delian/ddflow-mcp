@@ -22,17 +22,18 @@ from ..services.choices import overlay
 from ..services.leaseclock import localize
 
 #: The loads made inside one `load_scope`, by (project, agent); None outside any scope.
-_SCOPE: ContextVar[dict[tuple[str, str], tuple[EventLog, Config, State]] | None] = ContextVar(
-    "ddflow_load_scope", default=None
+#: The fourth tuple element is the shard signature that State was folded from.
+_SCOPE: ContextVar[dict[tuple[str, str], tuple[EventLog, Config, State, tuple | None]] | None] = (
+    ContextVar("ddflow_load_scope", default=None)
 )
 
 
 @contextmanager
 def load_scope() -> Iterator[None]:
-    """Within it, `_load` of one project and agent folds the log ONCE and hands every later
-    caller the same (log, config, state). For a READ-ONLY burst such as the MCP handshake,
-    which asks several readers about the same moment (B-mcp-initialize-folds-log): each
-    loading on its own folded the whole log again, ~0.5 s apiece on a real corpus."""
+    """Within it, `_load` of one project and agent folds the log ONCE and hands later
+    callers the same (log, config, state) while the shard signature is unchanged. A writer
+    in the burst makes the next `_load` re-read the appended tail through the ordinary
+    validated reader. The scope is request-owned and cleared on exit, never a global cache."""
     token = _SCOPE.set({})
     try:
         yield
@@ -57,6 +58,12 @@ def events_of(st: State) -> list | None:
     """The events ``st`` was folded from by `_load`, or None for a State made elsewhere."""
     held = _FOLDED_FROM.get(id(st))
     return held[1] if held is not None and held[0]() is st else None
+
+
+def events_or_read(log: EventLog, st: State) -> list:
+    """The events folded into ``st``; only a State made elsewhere reads the log."""
+    events = events_of(st)
+    return log.read_all() if events is None else events
 
 
 def missing_item_hint(reason: str, repo: Path) -> str:
@@ -89,9 +96,16 @@ def _load(repo: Path, agent: str = "") -> tuple[EventLog, Config, State]:
     if scope is None:
         return _load_fresh(repo, agent)
     key = (str(Path(repo).resolve()), agent)
-    if key not in scope:
-        scope[key] = _load_fresh(repo, agent)
-    return scope[key]
+    held = scope.get(key)
+    if held is not None:
+        log, cfg, st, signature = held
+        # None means a live shard could not be stated: read again rather than claim the
+        # old snapshot is current. Two consecutive unknown signatures are never a match.
+        if signature is not None and log.read_signature() == signature:
+            return log, cfg, st
+    loaded = _load_fresh(repo, agent)
+    scope[key] = (*loaded, loaded[0].read_signature())
+    return loaded
 
 
 def _load_fresh(repo: Path, agent: str = "") -> tuple[EventLog, Config, State]:
@@ -144,8 +158,11 @@ def _run_ticks(repo: Path, log: EventLog, cfg: Config, st: State) -> None:
     try:
         from ..services import ticks as TK
 
-        # `log.read_all`, not its result: the log is read only when a tick asks for it
-        TK.run_due(TK.TickCtx(Path(repo), cfg, st, log.read_all))
+        # Lazy for a State made elsewhere; the ordinary `_load` path already has the
+        # events, so a due tick asks about that same version rather than reading again.
+        events = events_of(st)
+        read_events = log.read_all if events is None else lambda: events
+        TK.run_due(TK.TickCtx(Path(repo), cfg, st, read_events))
     except Exception:
         return
 

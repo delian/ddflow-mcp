@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from ...core.schedule import plan
 from ...services import flowstate as FL
+from .._base import events_of
 from .reservations import _reservation_hold
 
 if TYPE_CHECKING:
@@ -55,6 +56,10 @@ def plan_for(  # noqa: PLR0913 -- each keyword is one planner facet `next`/`brie
     me = agent or cfg.agent.id or log.agent_id
     if purpose == "structure":
         return plan(st, cfg, kind=kind, phase=phase, now=now, agent=me)
+    if events is None:
+        # Adaptive flow rates describe the same loaded version as this plan, not a newer
+        # second log read. States folded outside `_load` keep the explicit lazy-read fallback.
+        events = events_of(st)
     return plan(
         st,
         cfg,
