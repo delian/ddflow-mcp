@@ -174,3 +174,15 @@ def test_the_author_model_of_a_pull_request_is_recorded_as_it_is(proj):
     )
     assert _events(proj, "pr.opened")[-1].data["author_model"] == MODEL
     assert _state(proj).items["T1"].pr.author_model == MODEL
+
+
+def test_a_claim_that_records_its_model_keeps_it_and_an_odd_request_does_not_stop_a_write(proj):
+    log = EventLog(proj, "carol")
+    log.append("lease.acquired", "T1", {"holder": "carol", "model": MODEL, "note": NAME})
+    data = _events(proj, "lease.acquired")[-1].data
+    assert data["model"] == MODEL and NAME not in data["note"]
+    # Rows of another shape (objects): nothing is declared, and the event is still written.
+    state = {"new": MODEL, "rows": [{"kind": "task", "id": "T1", "old": "m", "x": 1}]}
+    canon = {"verb": "record.correct", "target": "author_model", "state": json.dumps(state)}
+    log.append("ask.requested", "Q2", {"text": "odd", "canon": json.dumps(canon)})
+    assert _events(proj, "ask.requested")[-1].subject == "Q2"

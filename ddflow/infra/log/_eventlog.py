@@ -97,6 +97,8 @@ _MODEL_FIELD = "author_model"
 #: The events that record who wrote an item, in a field of that name: a completion, and the
 #: pull request a PR-flow item is completed from (`services/flow/_sync` judges on it).
 _AUTHOR_EVENTS = ("item.completed", "pr.opened")
+#: Other events with a field that IS the model a lane runs on (a claim's, Be4a2b5a069).
+_MODEL_EVENTS = {"lease.acquired": "model"}
 #: Where a row of a batch correction request keeps the value its record held
 #: (`services.correct_batch.Batch.state`: kind, id, field name, old value, evidence).
 _ROW_OLD = 3
@@ -115,6 +117,8 @@ def _declared_model_ids(kind: str, data: dict[str, Any]) -> set[str]:
     found: list[Any] = []
     if kind in _AUTHOR_EVENTS:
         found.append(data.get(_MODEL_FIELD))
+    elif kind in _MODEL_EVENTS:
+        found.append(data.get(_MODEL_EVENTS[kind]))
     elif kind == "record.corrected":
         fields = data.get("fields")
         found.append(fields.get(_MODEL_FIELD) if isinstance(fields, dict) else None)
@@ -125,7 +129,7 @@ def _declared_model_ids(kind: str, data: dict[str, Any]) -> set[str]:
                 state = json.loads(canon.get("state") or "null")
                 found.append(state.get("new"))
                 found.extend(r[_ROW_OLD] for r in state.get("rows") or [] if len(r) > _ROW_OLD)
-        except (ValueError, TypeError, AttributeError):  # not such a request: nothing declared
+        except (ValueError, TypeError, AttributeError, LookupError):  # not such a request
             return set()
     return {v for v in found if isinstance(v, str) and v}
 
