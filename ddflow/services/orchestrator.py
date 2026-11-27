@@ -339,7 +339,7 @@ def action_row(
         "blocker": {
             "kind": (
                 "capacity"
-                if capacity_blocked
+                if capacity_blocked and not recovery_block
                 else "clean_pause"
                 if act.verb == "resume"
                 else "queue_action"

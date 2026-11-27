@@ -129,6 +129,23 @@ def test_b92_foreign_expired_lease_uses_its_executable_measured_adoption(repo):
     assert remaining_resume_attempts(events, Config.load(repo), CLOCK.wall())["STALL"] == 1
 
 
+def test_b92_dirty_recovery_block_outranks_capacity_metadata(cfg):
+    """Critic#12: blocker kind must agree with the retained unsafe-recovery route."""
+    row = action_row(
+        cfg,
+        Act("recover", "STALL", holder="peer"),
+        owner="controller",
+        now=100.0,
+        recovery_block="unsafe dirty worktree",
+        capacity_blocked=True,
+    )
+    assert row["state"] == "operator_unavailable"
+    assert row["blocker"]["kind"] == "queue_action"
+    assert row["blocker"]["detail"] == "unsafe dirty worktree"
+    assert "--approval request" in row["next_call"]["cli"]
+    assert row["next_call"]["mcp"]["tool"] == "ddflow_claim"
+
+
 def test_b92_foreign_expired_lease_adopts_via_the_exact_mcp_payload(repo):
     """Critic#6 refutation: adopt is a declared boolean and the real MCP route executes it."""
     _init_repo(repo)
@@ -577,7 +594,10 @@ def test_b92_no_worktree_recovery_uses_a_free_flight_slot(repo):
     assert run_cli(repo, "task", "add", "BUSY", "--title", "busy", "--globs", "b.py")[0] == 0
     code, out, err = run_cli(repo, "claim", "BUSY", agent="controller")
     assert code == 0, out + err
-    assert run_cli(repo, "task", "add", "LIGHT", "--title", "research", "--tags", "no-worktree")[0] == 0
+    assert (
+        run_cli(repo, "task", "add", "LIGHT", "--title", "research", "--tags", "no-worktree")[0]
+        == 0
+    )
     code, out, err = run_cli(repo, "claim", "LIGHT", agent="controller")
     assert code == 0, out + err
     LEASES.expire(EventLog(repo, "tester"), "LIGHT", reason="fixture crash")
