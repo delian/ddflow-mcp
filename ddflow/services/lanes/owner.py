@@ -498,7 +498,11 @@ def _stale(recs: list[Owned] | None, lane: str, here: PO.Instance) -> str:
 
 
 def not_the_claimer(
-    events: Sequence[Event], cfg: Config, lane: str, here: PO.Instance | None
+    events: Sequence[Event],
+    cfg: Config,
+    lane: str,
+    here: PO.Instance | None,
+    since: float = 0.0,
 ) -> str:
     """Why ``here`` is not the control session whose claim ``lane`` holds, '' when it is or
     when nothing says otherwise.
@@ -518,10 +522,15 @@ def not_the_claimer(
 
     '' as well when ``[lane_owner] fence = off``. With ``record_on_claim`` off no claim says
     who made it, so an ABSENT record says nothing; an owner already on record is still
-    compared (the knob stops new records, not the ones that exist)."""
+    compared (the knob stops new records, not the ones that exist) -- unless it is OLDER than
+    the claim asked about (``since``, the lease's acquisition time): a claim made while
+    recording was off could not refresh it, so a record from before that claim names a past
+    owner of the name, not this claim's, and must not pin the name to a session that is gone."""
     if cfg.lane_owner.fence == "off":
         return ""
     rec = latest(events).get(lane)
+    if rec is not None and not cfg.lane_owner.record_on_claim and rec.at < since:
+        rec = None  # recorded before this claim, and this claim could record none: stale
     if rec is None:
         if here is None or not cfg.lane_owner.record_on_claim:
             return ""

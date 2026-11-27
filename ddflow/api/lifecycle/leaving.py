@@ -261,10 +261,10 @@ def pause(
     if refusal:
         return O.refused(EVENT, refusal, **empty)
     here = _tree_of(called_from or repo)
-    if lease.holder != _acts_as(log, cfg) and not _tree_speaks(repo, cfg, lease, here):
+    if lease.holder != _acts_as(log, cfg, lease) and not _tree_speaks(repo, cfg, lease, here):
         return O.refused(
             EVENT,
-            (_not_its_session(log, cfg, item) if lease.holder == log.agent_id else "")
+            (_not_its_session(log, cfg, item, lease) if lease.holder == log.agent_id else "")
             or f"{item} is held by {lease.holder}, not by {log.agent_id}: a pause is its "
             f"holder's. Ask them, or inspect the tree and `ddflow release {item}`.",
             **empty,
@@ -295,7 +295,7 @@ def _taken_meanwhile(repo: Path, agent: str, item: str, here: Path | None) -> di
     lease = it.lease if it is not None else None
     if lease is None or lease.holder != log.agent_id or _tree_speaks(repo, cfg, lease, here):
         return None
-    why = _not_its_session(log, cfg, item)
+    why = _not_its_session(log, cfg, item, lease)
     return {"item": item, "did": "lost", "why": why} if why else None
 
 
@@ -303,7 +303,7 @@ def _now() -> float:
     return CLOCK.wall()
 
 
-def _wears(log, cfg) -> str:
+def _wears(log, cfg, lease=None) -> str:
     """Why the caller only WEARS its name, "" when the name is its own (Bb065a37591).
 
     A caller that named nobody resolves to the tree-derived default, which every process in
@@ -318,19 +318,22 @@ def _wears(log, cfg) -> str:
     variables from the harness descriptors). Nothing here reads the environment itself."""
     if cfg.sources.get("agent.id", "default") != "derived":
         return ""
-    return OW.not_the_claimer(log.read_all(), cfg, log.agent_id, OW.current_instance(cfg))
+    since = float(lease.acquired_at) if lease is not None else 0.0
+    return OW.not_the_claimer(
+        log.read_all(), cfg, log.agent_id, OW.current_instance(cfg), since=since
+    )
 
 
-def _acts_as(log, cfg) -> str:
+def _acts_as(log, cfg, lease=None) -> str:
     """Whose leases the caller may leave: its own identity's, or nobody's while it only wears
     the name of a claim another control session made."""
-    return "" if _wears(log, cfg) else log.agent_id
+    return "" if _wears(log, cfg, lease) else log.agent_id
 
 
-def _not_its_session(log, cfg, item: str = "") -> str:
+def _not_its_session(log, cfg, item: str = "", lease=None) -> str:
     """What to tell a caller that wears a holder's name from another control session, "" for
     any other caller. Names the two ways on: say who you are, or claim from this session."""
-    why = _wears(log, cfg)
+    why = _wears(log, cfg, lease)
     if not why:
         return ""
     again = f"`ddflow claim {item}`" if item else "`ddflow claim <item>`"
@@ -350,7 +353,7 @@ def _nothing_held(log, cfg, st) -> str:
         for iid, it in st.items.items()
         if it.lease and it.lease.holder == log.agent_id and not it.removed and not it.terminal
     )
-    why = _not_its_session(log, cfg, worn[0]) if worn else ""
+    why = _not_its_session(log, cfg, worn[0], st.items[worn[0]].lease) if worn else ""
     return f"{log.agent_id} holds nothing" + (f": {why}" if why else "")
 
 
@@ -363,19 +366,24 @@ def _tree_speaks(repo: Path, cfg, lease, here: Path | None) -> bool:
     return not lease.live(_now(), cfg.lease.grace_s) and _in_leased_tree(repo, lease.worktree, here)
 
 
-def _mine(repo: Path, cfg, it, me: str, here: Path | None) -> bool:
-    """Does ``me`` hold ``it``, or is this the tree of a LAPSED claim (`_tree_speaks`)?"""
+def _mine(repo: Path, cfg, it, log, here: Path | None) -> bool:
+    """Does the caller hold ``it`` (its name, and for a tree-default name its control session:
+    `_wears`), or is this the tree of a LAPSED claim (`_tree_speaks`)?"""
     return bool(
         it.lease
         and not it.removed
         and not it.terminal
-        and (it.lease.holder == me or _tree_speaks(repo, cfg, it.lease, here))
+        and (
+            # the name first: only a lease under the caller's own name is asked for its session
+            (it.lease.holder == log.agent_id and not _wears(log, cfg, it.lease))
+            or _tree_speaks(repo, cfg, it.lease, here)
+        )
     )
 
 
-def _held(repo: Path, cfg, st, me: str, here: Path | None) -> list[str]:
-    """The items ``me`` holds."""
-    return sorted(iid for iid, it in st.items.items() if _mine(repo, cfg, it, me, here))
+def _held(repo: Path, cfg, st, log, here: Path | None) -> list[str]:
+    """The items the caller holds."""
+    return sorted(iid for iid, it in st.items.items() if _mine(repo, cfg, it, log, here))
 
 
 def _not_done(repo: Path, log, cfg, st, it, model: str) -> str:
@@ -404,7 +412,7 @@ def _lost_row(
     No lock spans the act: what is left is a claim landing between this and the event, and
     an act already under way, which nothing can undo (the release in `_record` names the paused claim, so it still spares that one)."""
     if (landed and it.lease is None) or _mine(
-        repo, cfg, it, _acts_as(log, cfg), _tree_of(ctx.called_from or repo)
+        repo, cfg, it, log, _tree_of(ctx.called_from or repo)
     ):
         return None
     holder = it.lease.holder if it.lease else "nobody"
@@ -512,7 +520,7 @@ def stop(
     ``guard`` (automatic stops) is asked of a fresh fold before each pause; what it answers
     keeps that item held (`kept`)."""
     log, cfg, st = _load_fresh(repo, agent)
-    held = _held(repo, cfg, st, _acts_as(log, cfg), _tree_of(called_from or repo))
+    held = _held(repo, cfg, st, log, _tree_of(called_from or repo))
     if not held:
         return O.nothing(
             "stop",

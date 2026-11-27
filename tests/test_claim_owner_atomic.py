@@ -175,6 +175,21 @@ def test_an_owner_already_on_record_is_still_compared_after_recording_is_turned_
     assert _item(repo).lease.holder == holder and not _item(repo).paused
 
 
+def test_a_stale_owner_from_before_this_claim_does_not_pin_the_name_while_recording_is_off(
+    repo, where, monkeypatch
+):
+    """An earlier session owned the name and is gone; recording is then turned off, so the
+    next claimer cannot refresh the record. That old record is not this claim's owner."""
+    as_session(monkeypatch, HOLDER)
+    assert A.claim(repo, "T1", agent="", called_from=where).exit == 0
+    assert A.release(repo, "T1", agent="").exit == 0
+    cfgfile = repo / ".ddflow" / "config.toml"
+    cfgfile.write_text(cfgfile.read_text() + "\n[lane_owner]\nrecord_on_claim = false\n")
+    as_session(monkeypatch, REVIEWER)  # the next, legitimate holder, in another session
+    assert A.claim(repo, "T1", agent="", called_from=where).exit == 0
+    assert A.pause(repo, "T1", note=NOTE, agent="", called_from=where).exit == 0
+
+
 # -- pause decides under the lock, as stop does ------------------------------------------------
 
 
