@@ -123,11 +123,16 @@ item the same bounded review action; unrelated dated recovery continues. The glo
 breaker reads a supplied event log, or the existing repository log without writing a
 snapshot when a caller supplies only the repository and configuration.
 
-Time comes from the shipped `adapters/clock.py` port and its system-time default, never
-an untested service-layer `time.time()` call. Time text is normalized by
-`core/clock.py`. Tests use the shipped clock fake in `adapters/fakes/clock.py`, isolated
-`EventLog` repositories and real lease/git integration fixtures at the service seam;
-neither the pure fold nor the policy requires a provider, endpoint or configured model.
+**Ports and layers.** The existing clock protocol in `adapters/clock.py`, with its shipped default,
+is reused at guard, stop-review, and resume-record boundaries. Those entry points accept an
+optional protocol clock; pure guard evaluation also accepts a resolved `now`. Defaults are
+unchanged, and tests inject the shipped fake in `adapters/fakes/clock.py` rather than
+relying on a host-time read or replacing an interface. `core/clock.py` normalizes timestamp
+text. Pure attempt folding lives in `core/handlers/recovery.py` and is registered through
+`core/model_handlers.py`; central model dispatch consumes that registry. Services implement
+recovery policy with the existing lease/worktree primitives and event-log I/O boundary.
+Reporting reuses the same policy for CLI and MCP. No new port, provider, endpoint or harness-specific
+dependency was introduced.
 Verified decision snapshots carry merged resume/legacy-expiry evidence outside the append
 transaction; cap evaluation reuses that map instead of refolding under the lock. Both
 reporting plan/apply surfaces return the same structured operator decisions, and plain

@@ -861,7 +861,7 @@ def test_recovery_result_rows_preserve_input_order_on_early_refusal(repo, monkey
 
     effects = []
     monkeypatch.setattr(SR, "pass_lock", held_lock)
-    monkeypatch.setattr(SR, "kill_switch", lambda *_: True)
+    monkeypatch.setattr(SR, "kill_switch", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(
         SR, "_one_safe", lambda *args: effects.append(args) or {"item": "wrong", "applied": True}
     )

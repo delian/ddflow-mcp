@@ -16,6 +16,17 @@ def attempts_of(st: State) -> dict[str, dict[str, float | None]]:
     return st.__dict__.setdefault("recovery_attempts", {})
 
 
+def merge_legacy_attempts(st, events) -> dict[str, dict[str, float | None]]:
+    """Merge legacy expiry into a folded state, without folding the whole log twice."""
+    entries = {item: dict(rows) for item, rows in attempts_of(st).items()}
+    for event in events:
+        if event.kind != "lease.expired":
+            continue
+        lease_event = event.data.get("event") or event.id
+        entries.setdefault(event.subject, {}).setdefault(lease_event, resumed_at(event))
+    return entries
+
+
 def epoch(value) -> float | None:
     """Parse a timezone-aware ISO timestamp; never guess the meaning of an unknown time."""
     if not isinstance(value, str) or not value:

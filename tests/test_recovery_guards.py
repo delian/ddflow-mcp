@@ -22,6 +22,7 @@ from ddflow.infra import worktree as W
 from ddflow.infra.log import EventLog
 from ddflow.services import leases as L
 from ddflow.services import recovery as SR
+from ddflow.services.leases.common import record_expiry_attempt
 
 
 def _recover_cfg(repo: Path, **overrides):
@@ -274,6 +275,26 @@ def test_gone_orphan_cleanup_does_not_escape_refusal(repo, monkeypatch, contenti
     assert not any(event.kind == "worktree.removed" for event in log.read_all())
 
 
+def test_proposal_before_stop_does_not_claim_effects_have_run(repo, monkeypatch):
+    log = _pg(repo)
+    actions = [
+        RP.Action("proposal", RP.PROPOSE, "show", "show", 0, {"effect": "resume"}),
+        RP.Action("safe", RP.SAFE_AUTO, "expire", "expire", 0, {"effect": "probe"}),
+    ]
+
+    @contextlib.contextmanager
+    def held_lock(_repo):
+        yield True
+
+    monkeypatch.setattr(SR, "pass_lock", held_lock)
+    monkeypatch.setattr(SR, "kill_switch", lambda *_args, **_kwargs: True)
+
+    rows = SR.apply(repo, log, "recovery-test", actions)
+
+    assert rows[0]["applied"] is False
+    assert rows[1]["note"] == "the kill switch is on: nothing ran"
+
+
 def test_plain_apply_flock_contention_is_refused(repo, monkeypatch):
     log, _action, _claimed = _expired_plan(repo, monkeypatch)
     cfg = _recover_cfg(repo)
@@ -385,9 +406,14 @@ def test_plain_apply_propose_and_zero_cap_never_expire(repo, monkeypatch):
     proposed = REPORTING.recover(repo, apply=True, agent="guard-test")
     assert proposed.exit == 0
     assert proposed.data["paused"] is False
+    assert (
+        proposed.data["stop_reason"]
+        == 'recover.auto="propose" (actions shown, no automatic effects applied)'
+    )
     assert proposed.data["plan_actions"]
     assert all(row["cls"] == "propose" for row in proposed.data["plan_actions"])
     non_auto = SR.constrain_actions([_action], _recover_cfg(repo, auto="operator"), repo)
+    assert len(non_auto) == 1
     assert all(a.cls == RP.OPERATOR for a in non_auto)
     assert not fold(log.read_all()).items["T1"].lease.expired_at
 
@@ -671,6 +697,55 @@ def test_record_resume_uses_the_supplied_clock_port(repo):
     resumed = [event for event in log.read_all() if event.kind == "recovery.resumed"]
     assert len(resumed) == 1
     assert resumed[0].data["at"] == iso_at(clock.wall())
+
+
+def test_decision_state_reuses_fold_for_legacy_attempts(repo, monkeypatch):
+    log = _pg(repo)
+    log.append("lease.expired", "T1", {"event": "legacy-lease", "at": _iso(100)})
+
+    def forbid_second_fold():
+        raise AssertionError("legacy recovery history was folded a second time")
+
+    monkeypatch.setattr(SR, "_attempts", lambda _events: forbid_second_fold())
+    state = SR._decision_state(log)
+    assert state._recovery_attempt_evidence["T1"]["legacy-lease"] == 100.0
+
+
+def test_expiry_attribution_accepts_legacy_event_id(repo):
+    log = _pg(repo)
+    log.append("lease.expired", "T1", {"at": _iso(100)})
+    legacy_event = log.read_all()[-1].id
+
+    assert record_expiry_attempt(log, "T1", legacy_event, clock=FakeClock(wall=1_000_000)) is False
+    assert not any(event.kind == "recovery.resumed" for event in log.read_all())
+    assert SR._attempts(log.read_all())["T1"][legacy_event] == 100.0
+
+
+def test_record_resume_rejects_missing_lease_identity(repo):
+    log = _pg(repo)
+    with pytest.raises(ValueError, match=r"nonempty lease\.event"):
+        SR.record_resume(log, "T1", "")
+    assert SR.attempt_counts(log) == {}
+
+
+def test_apply_writes_resume_time_from_clock_port(repo, monkeypatch):
+    log, action, _claimed = _expired_plan(repo, monkeypatch)
+    clock = FakeClock(wall=action.evidence["fence"]["renewed_at"] + 500_000)
+    rows = SR.apply(repo, log, "recovery-test", [action], _recover_cfg(repo), clock=clock)
+    resumed = [event for event in log.read_all() if event.kind == "recovery.resumed"]
+
+    assert rows[0]["applied"] is True
+    assert len(resumed) == 1
+    assert resumed[0].data["at"] == iso_at(clock.wall())
+
+
+def test_guard_and_operator_deadline_accept_clock_port(repo):
+    log = _pg(repo)
+    _resume(log, "T1", "lease-history", 100)
+    cfg = _recover_cfg(repo, breaker_failures=1)
+    clock = FakeClock(wall=220)
+
+    assert SR.stop_reason(repo, cfg, log, clock=clock) == "circuit-breaker open"
 
 
 def test_safe_apply_records_each_resume_once(repo):

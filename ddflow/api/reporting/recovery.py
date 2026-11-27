@@ -61,7 +61,7 @@ def _operator_actions(actions) -> dict:
     }
 
 
-def _guarded_expiry(repo, log, cfg, st, swept, agent, *, status=None):
+def _guarded_expiry(repo, log, cfg, st, swept, agent, *, status=None, clock=None):
     """Prepare plain apply expiry under the configured limits and real stop conditions."""
     facts = RP.Facts(
         recoveries=tuple(plain(r) for r in swept),
@@ -69,7 +69,7 @@ def _guarded_expiry(repo, log, cfg, st, swept, agent, *, status=None):
         jobs=(),
         queue=(),
         attempts=SR.attempt_counts(log),
-        kill_switch=SR.kill_switch(repo, cfg, log),
+        kill_switch=SR.kill_switch(repo, cfg, log, clock=CLOCK),
     )
     limits = RP.Limits(
         max_attempts=cfg.recover.max_attempts,
@@ -82,6 +82,7 @@ def _guarded_expiry(repo, log, cfg, st, swept, agent, *, status=None):
             cfg,
             agent,
             state=st,
+            clock=CLOCK,
         ),
         cfg,
         repo,
@@ -96,7 +97,7 @@ def _guarded_expiry(repo, log, cfg, st, swept, agent, *, status=None):
     status.setdefault("paused", False)
     status.setdefault("stop_reason", "")
     status.setdefault("coordination", "")
-    reason = SR.stop_reason(repo, cfg, log)
+    reason = SR._global_stop_reason(repo, cfg, log, clock=clock)
     if reason:
         status.update({"paused": True, "stop_reason": reason})
         return reason, [], [], [a.as_dict() for a in actions]
@@ -113,6 +114,7 @@ def _guarded_expiry(repo, log, cfg, st, swept, agent, *, status=None):
         cfg=cfg,
         status=status,
         after_effects=release if cfg.recover.auto == "safe" else None,
+        clock=CLOCK,
     )
     return "", rows, released, [a.as_dict() for a in actions]
 
@@ -152,10 +154,12 @@ def _sweep_view(repo: Path, item: str, apply: bool, agent: str) -> O.Outcome:
     stop_status = {}
     if apply and found:
         paused_reason, applied_rows, released, plan_actions = _guarded_expiry(
-            repo, log, cfg, st, swept, agent, status=stop_status
+            repo, log, cfg, st, swept, agent, status=stop_status, clock=CLOCK
         )
-        paused_reason = (
-            paused_reason or stop_status["stop_reason"] or _apply_stop_reason(applied_rows)
+        paused_reason = paused_reason or (
+            stop_status["stop_reason"]
+            if stop_status["paused"]
+            else _apply_stop_reason(applied_rows)
         )
         if paused_reason and not any(r["note"].startswith("failed:") for r in applied_rows):
             return O.refused(
@@ -163,7 +167,7 @@ def _sweep_view(repo: Path, item: str, apply: bool, agent: str) -> O.Outcome:
                 f"{paused_reason}; remaining safe effects were not run. The plan remains visible: "
                 "`ddflow recover --all --plan`.",
                 paused=True,
-                applied=True,
+                applied=apply,
                 applied_rows=applied_rows,
                 coordination=stop_status["coordination"],
                 plan_actions=plan_actions,
@@ -190,7 +194,7 @@ def _sweep_view(repo: Path, item: str, apply: bool, agent: str) -> O.Outcome:
         "salvageable": len(salvageable),
         "applied": apply,
         "paused": bool(paused_reason),
-        "stop_reason": paused_reason or "",
+        "stop_reason": paused_reason or stop_status.get("stop_reason", ""),
         "harness": harness,
         "released": released,
         "applied_rows": applied_rows,
@@ -212,7 +216,7 @@ def _plan_recovery(
         "salvageable": len(salvageable),
         "applied": False,
         "paused": facts.kill_switch,
-        "stop_reason": SR.stop_reason(repo, cfg, log) if facts.kill_switch else "",
+        "stop_reason": SR.stop_reason(repo, cfg, log, clock=CLOCK),
         "operator_actions": _operator_actions(actions),
         "_render": {"plan": True, "actions": actions, "recoveries": recoveries},
     }
@@ -235,9 +239,29 @@ def _recovery_facts(repo, item, log, cfg, st):
         jobs=tuple(jobs),
         queue=tuple(queue),
         attempts=SR.attempt_counts(log),
-        kill_switch=SR.kill_switch(repo, cfg, log),
+        kill_switch=SR.kill_switch(repo, cfg, log, clock=CLOCK),
     )
     return facts, recoveries
+
+
+def _apply_result(data: dict[str, Any], global_pause: bool, stop_reason: str):
+    """Select failed/refused/ok from the completed apply result and its real causes."""
+    failures = [r for r in data["applied_rows"] if r["note"].startswith("failed:")]
+    if global_pause and stop_reason and not failures:
+        return O.refused(
+            "recover",
+            f"{stop_reason}; remaining recovery effects were not run. "
+            "The plan remains visible: `ddflow recover --all --plan`.",
+            **data,
+        )
+    if failures:
+        return O.failed(
+            "recover",
+            f"{len(failures)} recovery step(s) failed while applying: "
+            + "; ".join(f"{r['item']}: {r['note']}" for r in failures[:4]),
+            **data,
+        )
+    return O.ok("recover", **data)
 
 
 def _apply_recovery(
@@ -270,9 +294,8 @@ def _apply_recovery(
     stop_reason = ""
     applied_rows = []
     if apply:
-        applied_rows = SR.apply(repo, log, agent, actions, cfg=cfg, status=stop_status)
+        applied_rows = SR.apply(repo, log, agent, actions, cfg=cfg, status=stop_status, clock=CLOCK)
         stop_reason = stop_status["stop_reason"] or _apply_stop_reason(applied_rows)
-    failures = [r for r in applied_rows if r["note"].startswith("failed:")]
     data: dict[str, Any] = {
         "found": [absolutise(repo, plain(r)) for r in recoveries],
         "count": len(recoveries),
@@ -281,26 +304,12 @@ def _apply_recovery(
         "plan_actions": [a.as_dict() for a in actions],
         "operator_actions": _operator_actions(actions),
         "applied_rows": applied_rows,
-        "paused": facts.kill_switch or bool(stop_reason),
+        "paused": facts.kill_switch or stop_status.get("paused", False),
         "stop_reason": stop_reason,
         "coordination": stop_status.get("coordination", ""),
         "_render": {"found": recoveries, "salvageable": salvageable, "applied_rows": applied_rows},
     }
-    if stop_reason and not failures:
-        return O.refused(
-            "recover",
-            f"{stop_reason}; remaining recovery effects were not run. "
-            "The plan remains visible: `ddflow recover --all --plan`.",
-            **data,
-        )
-    if failures:
-        return O.failed(
-            "recover",
-            f"{len(failures)} recovery step(s) failed while applying: "
-            + "; ".join(f"{r['item']}: {r['note']}" for r in failures[:4]),
-            **data,
-        )
-    return O.ok("recover", **data)
+    return _apply_result(data, facts.kill_switch or stop_status.get("paused", False), stop_reason)
 
 
 def recover(

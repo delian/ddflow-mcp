@@ -107,7 +107,7 @@ def record_expiry_attempt(
         if (
             event.subject == item
             and event.kind == "lease.expired"
-            and event.data.get("event") == lease_event
+            and (event.data.get("event") or event.id) == lease_event
         ):
             # Only an explicitly new expiry may supplement the legacy history with its
             # one canonical resume marker; a retry keeps the original attempt's deadline.
