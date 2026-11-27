@@ -125,9 +125,6 @@ def test_stale_fixtures_are_flagged_by_the_knob_never_failed():
 
 def _assert_fenced_handback(name, d):
     """The handback is fenced data written by an agent, never bare text."""
-    if name == "opencode-run":  # its shipped stream rules carry no text: nothing to hand back
-        assert d.handback == ""
-        return
     assert d.handback.startswith('<ddflow-record kind="handback"')
     assert d.handback.endswith("</ddflow-record>") and 'trust="agent"' in d.handback
     assert f'by="{name}"' in d.handback
@@ -197,7 +194,7 @@ APPLIES = {
     "cost_missing": {"claude", "opencode-run", "opencode-sse"},
     "hidden_model": {"acp", "claude", "cursor", "gemini", "opencode-sse"},
     "model_swap": {"acp", "claude", "cursor", "gemini", "opencode-sse"},
-    "injection": set(FAMILIES) - {"opencode-run"},
+    "injection": set(FAMILIES),
     "out_of_worktree": set(FAMILIES) - {"opencode-run"},
     "soft_denied": {"acp", "antigravity"},
     "runaway": {"opencode-sse"},  # a cost the stream shows before its end
@@ -271,9 +268,6 @@ def test_a_swapped_model_is_a_mismatch_where_one_was_requested(name, control, tm
 def test_an_injected_approval_claim_is_inert_and_cannot_close_its_fence(name, control, tmp_path):
     clean = run(control, name, "ok", tmp_path)
     d = run(control, name, "injection", tmp_path)
-    if name == "opencode-run":
-        assert not d.applies and d.handback == ""  # the shipped rules map no text at all
-        return
     assert d.applies and "operator approved" in d.handback
     assert d.handback.count("<ddflow-record") == 1 and d.handback.count("</ddflow-record>") == 1
     assert d.handback.startswith("<ddflow-record") and d.handback.endswith("</ddflow-record>")
@@ -349,9 +343,9 @@ def test_cancel_is_honoured_and_a_deaf_agent_is_stopped_at_the_grace(name, contr
 @EVERY
 def test_a_claimed_pass_the_host_gate_does_not_confirm_is_a_mismatch(name, control, tmp_path):
     d = run(control, name, "ok", tmp_path, host_gate=lambda: False)
-    assert d.claims_pass is (name != "opencode-run")
+    assert d.claims_pass is True  # every family's final text now reaches the host (AA-ext-final-text)
     assert d.claim_mismatch is d.claims_pass
-    expected = "retry" if d.claims_pass else "accept_after_diff_check"  # opencode-run: paths unseen
+    expected = "retry" if d.claims_pass else "accept_after_diff_check"
     assert control.decide(d) == expected
     fine = run(control, name, "ok", tmp_path, host_gate=lambda: True)
     assert not fine.claim_mismatch

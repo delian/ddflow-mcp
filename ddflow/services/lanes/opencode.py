@@ -92,6 +92,10 @@ STREAM_RULES = (
                 "status": "part.state.status"}},
     {"when": {"path": "type", "equals": "step_finish"}, "emit": "usage",
      "fields": {"tokens": "part.tokens.total", "cost": "part.cost"}},
+    # the model's prose (SW-live-smoke: `text` carries it); the newest is the final message
+    # `spawn status --result` returns (AA-ext-final-text)
+    {"when": {"path": "type", "equals": "text"}, "emit": "settled",
+     "fields": {"text": "part.text"}},
     {"when": {"path": "type", "equals": "error"}, "emit": "error",
      "fields": {"message": "error.data.message"}},
 )  # fmt: skip

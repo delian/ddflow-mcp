@@ -34,6 +34,12 @@
         }
       ],
       [
+        "settled",
+        {
+          "text": "Edited src/a.py; tests pass."
+        }
+      ],
+      [
         "usage",
         {
           "tokens": 1234,
@@ -41,7 +47,7 @@
         }
       ]
     ],
-    "skipped": 1,
+    "skipped": 0,
     "status": "merged-ready",
     "usage": {
       "cost": 0.0042,
