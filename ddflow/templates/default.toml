@@ -142,6 +142,11 @@ default_name = "default"
 default_trust = "external"
 max_members = 100
 
+[daemon]
+enabled = false
+restart_max = 3
+restart_window_s = 60
+
 [dedupe]
 on_match = "ask"
 show_floor = 0.35
@@ -238,6 +243,8 @@ release_prefix = "release/"
 bugfix_tags = ["bug", "bugfix", "fix"]
 hotfix_tags = ["hotfix"]
 pr_merge = "on_approval"
+pr_approvers = []
+pr_bot_approvals = "never"
 pr_draft = false
 pr_labels = []
 pr_reviewers = []
@@ -886,6 +893,7 @@ review_every_days = 7.0
 full_review_every_days = 21.0
 mechanical_classes = ["stale_needs", "moved_globs", "exact_duplicate", "wave_restamp"]
 max_proposals = 50
+max_bugs_per_run = 50
 check_max_bytes = 4000000
 domain_by = "phase"
 domain_tasks = 80
@@ -1041,6 +1049,9 @@ default_profile = ""
 require_model = true
 require_budget_cap = true
 where = "auto"
+result_chars = 4000
+wait_timeout_s = 600
+wait_poll_s = 5
 brief_chars = 4000
 
 [store]

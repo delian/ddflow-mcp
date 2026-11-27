@@ -1,0 +1,87 @@
+MCP Servers:
+
+  MCP (Model Context Protocol) servers give Copilot extra tools. Manage them in a session with
+  /mcp, or in a shell with `copilot mcp`.
+
+  To let Copilot use another service, such as your email and calendar, Teams or Slack, SharePoint
+  documents, Jira or a database, add an MCP server for that service: /mcp add in a session, or
+  `copilot mcp add` in a shell.
+
+Configuration files:
+
+  ~/.copilot/mcp-config.json   Your servers (`$COPILOT_HOME/mcp-config.json`); `copilot mcp add` writes here.
+  .mcp.json, .github/mcp.json  Workspace servers, read from the working directory up to the repository
+                               root, and only once the folder is trusted. A file nearer the working
+                               directory wins. A directory's `.github/mcp.json` is ignored when the
+                               same directory has a `.mcp.json`.
+  --additional-mcp-config      Servers for one session: a JSON string or @file path (repeatable).
+
+  VS Code's `.vscode/mcp.json` is not read. To reuse servers set up in VS Code, copy that file to
+  `.mcp.json` and rename its top-level `servers` key to `mcpServers`; with `servers` the CLI loads
+  none of them. Comments and trailing commas can stay: workspace files and
+  `mcp-config.json` are read as JSONC, like VS Code's.
+
+  When several sources define the same server name, the later one wins: user config, workspace
+  files, plugins, then --additional-mcp-config. Every file holds a top-level `mcpServers` object:
+
+    {
+      "mcpServers": {
+        "my-local": { "type": "local", "command": "npx", "args": ["-y", "some-mcp"], "env": { "KEY": "value" } },
+        "my-remote": { "type": "http", "url": "https://example.com/mcp", "headers": { "X-Key": "value" } }
+      }
+    }
+
+  Local servers ("local" or "stdio") take `command`, `args`, `env` and `cwd`; remote servers take
+  `url` and `headers` with type "http" (the default) or "sse". `tools` lists the tools to expose
+  (default ["*"]).
+
+Status and troubleshooting:
+
+  /mcp list shows each server as connected, connecting, failed: <reason>, disabled, stopped or not
+  connected. /mcp get <server-name> opens a server's details and tools, and /mcp reload rereads the
+  configuration and restarts servers. In a shell, `copilot mcp list` (grouped by source: User,
+  Workspace, Plugin, Builtin) and `copilot mcp get <name>` show configuration, not live status.
+
+Enabling and disabling:
+
+  /mcp disable <server-name> and `copilot mcp disable <name>` keep the server's configuration and save
+  the choice in `disabledMcpServers` in settings.json; /mcp enable and `copilot mcp enable` undo it.
+  A server disabled by repository settings can't be enabled this way. For one run,
+  --disable-mcp-server <name> turns a server off, --enable-mcp-server <name> turns on a server disabled
+  in settings, and --disable-builtin-mcps turns off the built-in servers.
+
+Built-in GitHub MCP server:
+
+  When you are signed in to GitHub, Copilot starts its built-in GitHub MCP server, github-mcp-server.
+  It is read-only by default and offers a subset of the server's tools, such as reading repository
+  files, searching code and users, Copilot Spaces, and web search. In a repository whose only remote
+  is Azure DevOps, it offers only web search.
+
+  For more tools, including ones that create or change things on GitHub, set `githubMcpToolsets`
+  (for example ["projects"]), `githubMcpTools` or `enableAllGithubMcpTools`, or pass
+  --add-github-mcp-toolset, --add-github-mcp-tool or --enable-all-github-mcp-tools for one run.
+  Any of these makes the server read-write.
+
+  Turn it off with /mcp disable github-mcp-server. A server you add under that name replaces it.
+  For one run, --disable-mcp-server github-mcp-server turns it off, and --disable-builtin-mcps turns
+  it off along with the other built-in MCP servers.
+
+  It also stays off while your organization's Copilot policy disables MCP servers for your account
+  (Copilot warns "Third-party MCP servers are disabled by your organization's Copilot policy").
+
+Authentication:
+
+  When a remote server needs OAuth, Copilot opens a browser to sign in, or tells you to run
+  /mcp auth <server-name>. Tokens are saved in the OS keychain, or under ~/.copilot/mcp-oauth-config/
+  when no keychain is available, and refreshed automatically. You sign in again when there is no
+  refresh token, the refresh fails, or the server asks for access your saved sign-in does not cover.
+  /mcp auth <server-name> also signs in again on demand.
+  For a static token, send it as a header instead:
+    $ copilot mcp add --transport http --header "Authorization: Bearer <token>" my-server https://example.com/mcp
+
+Organization policy:
+
+  Your organization or enterprise can limit which MCP servers run, for example to the servers in
+  its MCP registry. Blocked servers are reported as "N MCP servers were blocked by policy: 'name'
+  (reason)", for example "Not found in registry <url>". If the policy can't be fetched, every server
+  except the built-in ones is blocked. Ask an administrator to allow a blocked server.

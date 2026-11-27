@@ -1,0 +1,25 @@
+{
+ "path": "/v1/chat/completions",
+ "tools": [
+  "bash",
+  "read_bash",
+  "stop_bash",
+  "list_bash",
+  "view",
+  "create",
+  "edit",
+  "fetch_copilot_cli_documentation",
+  "skill",
+  "run_dynamic_workflow",
+  "dynamic_workflows_manage",
+  "sql",
+  "session_store_sql",
+  "read_agent",
+  "list_agents",
+  "write_agent",
+  "grep",
+  "glob",
+  "task",
+  "ddflow-ddflow_brief"
+ ]
+}

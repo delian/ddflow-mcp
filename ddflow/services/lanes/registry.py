@@ -210,6 +210,42 @@ def append_event(repo: Path | str, lane: str, row: dict[str, Any], *, max_bytes:
     return True
 
 
+def read_events_checked(repo: Path | str, lane: str) -> tuple[list[dict[str, Any]], bool]:
+    """(every event row of the lane's file, whether the read was WHOLE): False when the file
+    could not be read, is past ``MAX_EVENTS_READ`` (only its tail was read) or holds a row that is
+    not one JSON object per line (a torn append). No file is an empty, whole read."""
+    p = events_path(repo, lane)
+    try:
+        with p.open("rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - MAX_EVENTS_READ))
+            raw = f.read()
+    except FileNotFoundError:
+        return [], True
+    except OSError:
+        return [], False
+    whole = size <= MAX_EVENTS_READ
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        text, whole = raw.decode("utf-8", "replace"), False
+    rows: list[dict[str, Any]] = []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            whole = False
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+        else:
+            whole = False
+    return rows, whole
+
+
 def read_events(repo: Path | str, lane: str, limit: int = 50) -> list[dict[str, Any]]:
     """The last ``limit`` event rows the lane wrote."""
     try:

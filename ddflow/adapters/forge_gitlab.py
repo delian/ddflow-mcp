@@ -13,6 +13,8 @@ from typing import Any
 from .forge import (
     GITLAB,
     THREAD_BODY_MAX,
+    Approval,
+    ForgeError,
     ForgeUnavailable,
     PRInfo,
     Thread,
@@ -21,6 +23,18 @@ from .forge import (
     _json,
     _run,
 )
+
+#: The most approvers `view` looks up one by one (``GET /users/:id``) for their bot flag;
+#: more than this and the approvers are "unknown" (nothing merges) rather than N calls.
+APPROVERS_MAX = 20
+
+#: Versions and notes are read newest first, `NOTES_PAGE` a page, at most `NOTES_PAGES`
+#: pages. An approver whose "approved this merge request" note is not found by then stays
+#: undated: never counted, named in the waiting row when nobody else counts -- never
+#: guessed current. A bound, not a policy: it decides only how far ddflow looks.
+NOTES_PAGE = 100
+NOTES_PAGES = 5
+
 
 _GL_PIPELINE = {
     "success": "passing",
@@ -96,6 +110,8 @@ class GitLab:
         # needed to approve" is not "somebody approved". A named approver is required.
         approved = bool(ap and ap.get("approved") and ap.get("approved_by"))
         info = self._info(d, approved)
+        if info.review == "approved" and info.state == "open":
+            self._approvers(info, d, ap)
         if info.review == "changes_requested":
             notes = self._api(
                 "-X",
@@ -115,6 +131,101 @@ class GitLab:
                 ]
             )
         return info
+
+    def _approvers(self, info: PRInfo, d: dict[str, Any], ap: dict[str, Any]) -> None:
+        """Who approved (the approvals API's ``approved_by``), the author, and the login
+        glab acts as (``GET /user``). The approvals payload's users carry no ``bot`` flag,
+        so each approver is looked up (``GET /users/:id``, which does), at most
+        `APPROVERS_MAX` of them. Any lookup that fails, or more approvers than that, leaves
+        the approvers unknown -- which merges nothing."""
+        rows = [(r or {}).get("user") or {} for r in ap.get("approved_by") or []]
+        if len(rows) > APPROVERS_MAX:
+            info.approvals_note = f"more than {APPROVERS_MAX} approvers; not looked up one by one"
+            return
+        names = [str(u.get("username") or "") for u in rows]
+        try:
+            me = self._api("-X", "GET", "user", what="the login glab acts as")
+            info.head_at = self._pushed_at(info.number, info.head_sha)
+            if not info.head_at:
+                raise ForgeUnavailable(
+                    f"!{info.number}: the current head is not among its versions"
+                )
+            times = self._approval_times(info.number, set(names))
+            out = [self._approver(u, times.get(n, "")) for u, n in zip(rows, names, strict=True)]
+        except (ForgeUnavailable, ForgeError) as exc:
+            info.approvals_note = f"the approvers could not be read: {exc}"[:300]
+            return
+        info.approvals = out
+        info.author = str((d.get("author") or {}).get("username") or "")
+        info.viewer = str((me or {}).get("username") or "") if isinstance(me, dict) else ""
+        info.approvals_known = True
+
+    def _pushed_at(self, number: int, head_sha: str) -> str:
+        """When the version whose head is `head_sha` was created (the forge's text; "" when
+        not found). The MR's versions are paged (`NOTES_PAGE` a page, at most `NOTES_PAGES`
+        pages) until it is found. GitLab names no commit per approval and keeps approvals
+        across a push unless the project resets them: this is what an approval is dated
+        against (`ddflow.core.pr_approvers`)."""
+        for page in range(1, NOTES_PAGES + 1):
+            versions = self._api(
+                "-X",
+                "GET",
+                f"projects/:id/merge_requests/{number}/versions",
+                "-f",
+                f"per_page={NOTES_PAGE}",
+                "-f",
+                f"page={page}",
+                what=f"versions !{number} page {page}",
+            )
+            for v in versions or []:
+                if isinstance(v, dict) and v.get("head_commit_sha") == head_sha:
+                    return str(v.get("created_at") or "")
+            if len(versions or []) < NOTES_PAGE:
+                break
+        return ""
+
+    def _approval_times(self, number: int, wanted: set[str]) -> dict[str, str]:
+        """Each wanted user's LATEST "approved this merge request" system note time (the
+        forge's text), from the notes newest first, stopping once all are found or the
+        pages run out. An approver not found stays undated (never counted)."""
+        latest: dict[str, str] = {}
+        for page in range(1, NOTES_PAGES + 1):
+            notes = self._api(
+                "-X",
+                "GET",
+                f"projects/:id/merge_requests/{number}/notes",
+                "-f",
+                "sort=desc",
+                "-f",
+                "order_by=created_at",
+                "-f",
+                f"per_page={NOTES_PAGE}",
+                "-f",
+                f"page={page}",
+                what=f"approval notes !{number} page {page}",
+            )
+            for n in notes or []:
+                body = str((n or {}).get("body") or "").strip().lower()
+                who = str((n.get("author") or {}).get("username") or "")
+                if n.get("system") and body.startswith("approved this merge request"):
+                    if who in wanted and who not in latest:
+                        latest[who] = str(n.get("created_at") or "")
+            if wanted <= set(latest) or len(notes or []) < NOTES_PAGE:
+                break
+        return latest
+
+    def _approver(self, user: dict[str, Any], at: str) -> Approval:
+        """One approver, its bot flag read from ``GET /users/:id``. A flag that is not a
+        plain true/false (no id, an empty body, an older entity without ``bot``) is NOT
+        "user": it raises, and the caller leaves every approver unknown."""
+        login = str(user.get("username") or "")
+        bot = user.get("bot")
+        if not isinstance(bot, bool) and user.get("id") is not None:
+            full = self._api("-X", "GET", f"users/{user['id']}", what=f"user {login}")
+            bot = full.get("bot") if isinstance(full, dict) else None
+        if not isinstance(bot, bool):
+            raise ForgeUnavailable(f"GitLab did not say whether approver {login!r} is a bot")
+        return Approval(login, "bot" if bot else "user", at)
 
     def create(self, *, head, base, title, body, draft, labels, reviewers) -> PRInfo:
         argv = ["glab", "mr", "create", "--source-branch", head, "--target-branch", base]

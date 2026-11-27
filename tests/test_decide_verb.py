@@ -109,6 +109,49 @@ def test_decide_writes_lands_and_completes(proj):
     assert "## D-x-r2: Pick x" in doc and "**Decision.** Use x." in doc
 
 
+def test_decide_removes_the_worktree_and_branch_like_merge(proj):
+    """B4d6683d61c: decide landed and completed but left .ddflow/worktrees/<task> and its branch,
+    while `ddflow merge` removes them unless --keep."""
+    _queue(proj, "decide")
+    run_cli(
+        proj, "decision", "add", "--id", "D-x-r2", "--title", "Pick x",
+        "--decision", "Use x.", "--context", "Why.", "--new",
+    )  # fmt: skip
+    assert run_cli(proj, "chore", "approve")[0] == 0
+    assert run_cli(proj, "claim", "X-decide")[0] == 0
+    it = _state(proj).items["X-decide"]
+    wt, branch = proj / it.worktree, it.branch  # recorded relative to the repo
+    assert wt.exists() and branch
+    code, out, err = run_cli(
+        proj, "decide", "X-decide", "--decision-id", "D-x-r2", "--model", "claude"
+    )
+    assert code == 0, err
+    assert "worktree removed" in out, out  # roborev 5334/5337: said, never claiming the branch
+    assert not wt.exists(), f"worktree left behind: {wt}"
+    assert branch not in _git(proj, "branch", "--list", branch), f"branch left behind: {branch}"
+
+
+def test_decide_from_inside_the_tree_says_it_kept_it_and_why(proj):
+    """B4d6683d61c: run from inside the task's worktree (where a claim sends an agent), merge and
+    complete rightly keep the tree (B1172da8c35), but decide dropped their reason, so the tree
+    was left with no word; decide must report worktree_removed and the kept reason."""
+    from ddflow.api.decide import decide
+
+    _queue(proj, "decide")
+    run_cli(
+        proj, "decision", "add", "--id", "D-x-r2", "--title", "Pick x",
+        "--decision", "Use x.", "--context", "Why.", "--new",
+    )  # fmt: skip
+    assert run_cli(proj, "chore", "approve")[0] == 0
+    assert run_cli(proj, "claim", "X-decide")[0] == 0
+    wt = proj / _state(proj).items["X-decide"].worktree
+    out = decide(proj, "X-decide", decision_id="D-x-r2", model="claude", called_from=wt)
+    assert out.ok, out.reason
+    assert out.data["worktree_removed"] is False, out.data
+    assert "standing in it" in out.data["kept_reason"], out.data
+    assert "ddflow cleanup" in out.data["text"], out.data["text"]
+
+
 def test_decide_refuses_an_unrecorded_decision(proj):
     _queue(proj, "decide")
     assert run_cli(proj, "claim", "X-decide")[0] == 0
@@ -292,3 +335,16 @@ def test_decide_body_lands_on_a_fresh_doc(proj):
     assert code == 0, err
     landed = _git(proj, "show", "HEAD:docs/ddflow/decisions/x.md")
     assert "The person's own words." in landed
+
+
+def test_a_back_merge_warning_survives_a_removed_tree():
+    """roborev 5322: merge removed the tree but its back-merge failed; decide must not blank it."""
+    from ddflow.api.decide import _tree_outcome
+
+    removed, kept = _tree_outcome(
+        {"worktree_removed": True, "kept_reason": "back-merge FAILED into develop"}, {}
+    )
+    assert removed is True and "back-merge FAILED" in kept
+    assert _tree_outcome({"worktree_removed": True, "kept_reason": ""}, {}) == (True, "")
+    same = "worktree kept: you are standing in it"
+    assert _tree_outcome({"kept_reason": same}, {"kept_reason": same}) == (False, same)

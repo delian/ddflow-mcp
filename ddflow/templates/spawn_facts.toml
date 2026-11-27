@@ -91,3 +91,40 @@ unverified = [
 
 [harness.codex.permissions]
 workspace-write = ["--sandbox", "workspace-write"]
+
+# The descriptor's [headless] (gemini, prompt on stdin or positional in a non-TTY) wins for argv,
+# model flag and permissions; this row adds what it has no field for. Container probe of
+# @google/gemini-cli 0.71.1, 2026-11-26 (probes/agents/gemini).
+[harness.gemini]
+binary = "gemini"
+argv = ["{binary}", "{brief}", "--output-format", "stream-json"]
+model_flag = "--model"
+cwd = "process"
+status = "verified"
+source = "gemini --help, @google/gemini-cli 0.71.1 (container probe)"
+read = "2026-11-26"
+unverified = [
+  "gemini has no budget flag: a cost cap is not enforced by the process",
+  "gemini has no effort flag",
+  "a positional prompt runs headless only when stdin is not a terminal (in a TTY it opens the interactive UI)",
+  "a lane also needs --skip-trust ([headless].lane_argv): an untrusted folder disables every MCP server",
+]
+
+# The descriptor's [headless] (copilot, prompt on stdin) wins for argv, model and effort flags and
+# permissions; this row adds what it has no field for. Container probe of @github/copilot 1.0.116,
+# 2026-11-26 (probes/agents/copilot).
+[harness.copilot]
+binary = "copilot"
+argv = ["{binary}", "-p", "{brief}", "--output-format", "json"]
+model_flag = "--model"
+effort_flag = "--reasoning-effort"
+effort_values = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+cwd_flag = "-C"
+cwd = "flag"
+status = "verified"
+source = "copilot --help, @github/copilot 1.0.116 (container probe)"
+read = "2026-11-26"
+unverified = [
+  "copilot has no USD budget flag (--max-ai-credits caps AI credits, not dollars): a cost cap is not enforced by the process",
+  "effort levels the model supports differ (copilot --help)",
+]
