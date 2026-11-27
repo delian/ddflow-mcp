@@ -314,3 +314,12 @@ def test_the_legacy_prompt_alias_also_switches_continuation_off(proj):
     )  # fmt: skip
     assert p.returncode == 0, p.stderr
     assert _stop(proj) == {}
+
+
+def test_a_second_session_of_the_same_agent_is_not_told_to_continue_the_first_ones_item(proj):
+    code, out, err = run_cli(proj, "claim", "X-1", agent=AGENT)
+    assert code == 0, out + err
+    _prompt(proj, "work on X-1", sid="s-live")  # the session that holds X-1 is open
+    _prompt(proj, "hello", sid="s-other")
+    got = _stop(proj, sid="s-other")
+    assert "X-1" not in json.dumps(got), got  # X-1 is not ready (held) and not offered as held

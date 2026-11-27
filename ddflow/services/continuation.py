@@ -117,6 +117,13 @@ def _held(st: Any, cfg: Config, agent: str) -> tuple[str, ...]:
     return tuple(it.id for it in sorted(mine, key=lambda it: (it.priority, it.id)))
 
 
+def _shared_identity(st: Any, agent: str, sid: str) -> bool:
+    """Another session of ``agent`` has not ended: its held items may be that session's work, so
+    this one is never told to continue them (r-no-silent-limbo: nothing through a shared
+    identity); ready work, which a claim guards, is still offered."""
+    return any(s.agent == agent and s.id != sid and not s.ended_at for s in st.sessions.values())
+
+
 def _ready(st: Any, cfg: Config, agent: str) -> tuple[str, ...]:
     p = schedule_plan(st, cfg, now=CLOCK.wall(), agent=agent)
     return tuple(it.id for it in p.ready)
@@ -166,7 +173,7 @@ def gather(
     session = load_state(repo, sid)
     inp = C.Inputs(
         mode=mode_for(cfg, harness, session),
-        held=_held(st, cfg, agent),
+        held=() if _shared_identity(st, agent, sid) else _held(st, cfg, agent),
         ready=_ready(st, cfg, agent),
         quota_pause=quota_pause(cfg, harness),
         waiting=_waiting(st, agent),
