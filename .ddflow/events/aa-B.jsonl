@@ -603,3 +603,4 @@
 {"agent":"aa-B","data":{"at":1795780190.5597897,"holder":"aa-B"},"id":"e98352e91dc612716f3a83ee7","kind":"lease.renewed","lamport":242619,"schema":1,"subject":"XA-cursor-door-probe","ts":"2026-11-27T11:49:52.372560Z"}
 {"agent":"aa-B","data":{"at":1795780507.1766295,"holder":"aa-B"},"id":"e869d48b590c4b5e35473b178","kind":"lease.renewed","lamport":242664,"schema":1,"subject":"XA-cursor-door-probe","ts":"2026-11-27T11:55:08.015060Z"}
 {"agent":"aa-B","data":{"evidence":{"scores":{},"surfaced":[]},"result":"0"},"id":"e8bece5947d1dd7b9af5b878b","kind":"cadence.ran","lamport":242665,"schema":1,"subject":"recall_recheck:XA-cursor-door-probe","ts":"2026-11-27T11:55:16.549729Z"}
+{"agent":"aa-B","data":{"at":1795781098.4877543,"holder":"aa-B"},"id":"ec9592995be972888e2a908ca","kind":"lease.renewed","lamport":242723,"schema":1,"subject":"XA-cursor-door-probe","ts":"2026-11-27T12:04:58.756632Z"}
