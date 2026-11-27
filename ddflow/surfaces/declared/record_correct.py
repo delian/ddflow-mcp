@@ -229,6 +229,7 @@ COMMANDS: tuple[Command, ...] = (
                 help="The field to replace: title, body, tags, ... or a kind's own.",
                 cli_help="the field to replace (body, title, summary, author_model, ...)",
                 default="",
+                tool_required=True,
             ),
             Param(
                 "text",
@@ -236,6 +237,7 @@ COMMANDS: tuple[Command, ...] = (
                 cli_help="the new text (or --from-file)",
                 default=None,
                 exclusive="source",
+                tool_required=True,
             ),
             Param(
                 "from_file",
@@ -250,6 +252,7 @@ COMMANDS: tuple[Command, ...] = (
                 help="Why the value was wrong. Required. Never the old value.",
                 cli_help="why it was wrong (required; never the old value)",
                 default="",
+                tool_required=True,
             ),
             Param(
                 "kind",

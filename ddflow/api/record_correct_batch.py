@@ -146,7 +146,13 @@ def _request(loaded, todo: list[_Target], field: str, reason: str, approval: str
         + f" The one request lists all {len(todo)} record(s); re-run this same command with "
         f"--approval {filed.id} once it is answered.",
         approval=filed.id,
-        records=[r.id for r in batch.rows],
+        # The whole list, whatever the question shows of it: a caller with no terminal (MCP)
+        # has every record with its old and new value in this reply, and asking again
+        # returns the same waiting request.
+        records=[
+            {"id": r.id, "kind": r.kind, "old": r.old, "new": CB.shown(batch.new)}
+            for r in batch.rows
+        ],
     )
 
 

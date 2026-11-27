@@ -65,8 +65,8 @@ not one per record:
 "evidence": "where the value comes from"}]}`; over MCP the list is `ids` on the same `correct`
 action (an entry may be that JSON object as text). The question the operator answers shows every
 record with the value it holds and the value it would get (at most `[records]
-correct_batch_shown`; a longer list is counted and `ddflow correct --approval ID`, or `approval`
-alone over MCP, lists all of it). One answer carries one use per record: re-run the same command
+correct_batch_shown`; a longer list is counted and `ddflow correct --approval ID` lists all of
+it, as the reply to the request does over MCP). One answer carries one use per record: re-run the same command
 with the approval id and each record is corrected against the state read at that moment. A record
 that changed since the request is skipped and named, never corrected, and no use is spent on it. A
 batch holds at most `[records] correct_batch_max` records, never a `--secret` value, and is

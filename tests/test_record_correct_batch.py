@@ -197,14 +197,17 @@ def test_a_batch_works_end_to_end_over_mcp(proj):
     text = json.dumps(out)
     ask_id = re.search(r"(Q[0-9a-f]{6,})", text).group(1)
     assert list(_asks(proj)) == [ask_id]
+    # The reply carries the whole list, old and new value of each: no terminal is needed to
+    # read what a long question only counts. Asking again returns the same request.
+    listed = out["records"]
+    assert out["refusal"]["exit"] == 3 and out["approval"] == ask_id
+    assert [(r["id"], r["old"], r["new"]) for r in listed] == [(i, WRONG, RIGHT) for i in IDS]
+    again = _call(proj, "bob", **args, approval="request")
+    assert ask_id in json.dumps(again) and list(_asks(proj)) == [ask_id]
     _approve(proj, ask_id)
     out = _call(proj, "bob", **args, approval=ask_id)
     assert isinstance(out, dict) and sorted(out.get("corrected", [])) == list(IDS), out
     assert _models(proj) == dict.fromkeys(IDS, RIGHT)
-    # The approval id alone lists the batch, over MCP too (what a long question points at).
-    out = _call(proj, "bob", approval=ask_id)
-    assert [r["id"] for r in out["records"]] == list(IDS), out
-    assert {r["state"] for r in out["records"]} == {"corrected"} and out["uses_left"] == 0
     # No new always-listed tool: the batch is the existing action of the existing family.
     from ddflow.surfaces.tools import TOOLS
 
