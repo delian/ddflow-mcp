@@ -45,6 +45,6 @@ class DispatchConfig:
     )
     resume_per_lane_h: int = knob(
         2,
-        doc="Most times one item may be reclaimed unattended per hour (default 2): per-item acquisitions following `item.paused`, `lease.expired`, or a measured wall-clock TTL lapse inside `[recovery] window_s` count against this budget, and the item becomes unavailable to autonomous recovery once they are exhausted. Guidance-only dispatch scope and person questions remain separate. 0 resumes none unattended.",
+        doc="Shared unattended resume budget (default 2): `[recovery] session_start=auto` counts `lane.resume` events per lane, while dispatch recovery counts per-item acquisitions following `item.paused`, `lease.expired`, or a measured wall-clock TTL lapse inside `[recovery] window_s`. Both use this same value and become unavailable when their respective count is exhausted; 0 disables both unattended routes. Guidance-only dispatch scope and person questions remain separate.",
         check=_whole,
     )

@@ -62,6 +62,22 @@ def _at_capacity(capacity, item, verb: str) -> bool:
     return flight_slots <= 0 or ((item is None or needs_tree(item)) and tree_slots <= 0)
 
 
+def _consume_capacity(capacity, row: dict, item) -> tuple[int, int] | None:
+    if (
+        capacity is None
+        or row["state"] != "actionable"
+        or row["verb"]
+        not in {
+            "recover",
+            "resume",
+            "fill",
+        }
+    ):
+        return capacity
+    flight_slots, tree_slots = capacity
+    return flight_slots - 1, tree_slots - 1 if item is None or needs_tree(item) else tree_slots
+
+
 def _bounded_action_rows(
     cfg: Config,
     monitored: list[ORCH.Act],
@@ -74,8 +90,10 @@ def _bounded_action_rows(
     state=None,
 ) -> list[dict]:
     """Apply action caps to autonomous work, never by hiding the person decision."""
-    rows = [
-        ORCH.action_row(
+    rows = []
+    for a in monitored:
+        item = state.items.get(a.item) if state is not None else None
+        row = ORCH.action_row(
             cfg,
             a,
             owner=owner,
@@ -83,12 +101,10 @@ def _bounded_action_rows(
             remaining=(remaining or {}).get(a.item),
             repo=str(repo) if repo is not None else None,
             recovery_block=(recovery_blocks or {}).get(a.item, ""),
-            capacity_blocked=_at_capacity(
-                capacity, state.items.get(a.item) if state is not None else None, a.verb
-            ),
+            capacity_blocked=_at_capacity(capacity, item, a.verb),
         )
-        for i, a in enumerate(monitored)
-    ]
+        rows.append(row)
+        capacity = _consume_capacity(capacity, row, item)
     questions = [i for i, a in enumerate(monitored) if a.verb == "question"]
     work = [i for i, a in enumerate(monitored) if a.verb != "question"]
     manual = [

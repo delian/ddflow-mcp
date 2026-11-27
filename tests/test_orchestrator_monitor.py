@@ -585,6 +585,28 @@ def test_b92_recovery_waits_instead_of_exceeding_an_occupied_slot(repo):
     assert "claim STALL" not in row["next_call"]["cli"]
 
 
+def test_b92_two_recoveries_share_one_free_slot(repo):
+    """Roborev 5369: returned recovery claims must allocate capacity in monitor order."""
+    _init_repo(repo)
+    assert run_cli(repo, "config", "--set", "schedule.parallel", "fixed")[0] == 0
+    assert run_cli(repo, "config", "--set", "schedule.max_parallel_tasks", "2")[0] == 0
+    for item in ("BUSY", "STALL-A", "STALL-B"):
+        assert run_cli(repo, "task", "add", item, "--title", item)[0] == 0
+        code, out, err = run_cli(repo, "claim", item, agent="controller")
+        assert code == 0, out + err
+    for item in ("STALL-A", "STALL-B"):
+        LEASES.expire(EventLog(repo, "tester"), item, reason="fixture crash")
+
+    out = dispatch(repo, agent="controller", briefs=False)
+    recovery = [row for row in out.data["actions"] if row["item"].startswith("STALL")]
+
+    assert out.data["free"] == 1
+    assert len(recovery) == 2 and recovery[0]["state"] == "actionable"
+    assert recovery[1]["state"] == "operator_unavailable"
+    assert recovery[1]["next_call"]["mcp"]["tool"] == "ddflow_wait"
+    assert "agent_action" not in recovery[1]
+
+
 def test_b92_no_worktree_recovery_uses_a_free_flight_slot(repo):
     """Roborev 5363: tree exhaustion does not block an item that takes no worktree."""
     _init_repo(repo)

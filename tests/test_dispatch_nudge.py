@@ -157,12 +157,13 @@ def test_b92_bounded_fill_actions_trim_raw_start_fallback():
     assert "start: a, b" in text and "start: a, b, c" not in text
 
 
-def test_b92_resume_budget_help_describes_per_item_acquisitions():
+def test_b92_shared_resume_budget_help_covers_both_consumers():
     doc = DispatchConfig.__dataclass_fields__["resume_per_lane_h"].metadata["ddflow.knob"].doc
 
     assert "per-item acquisitions" in doc
     assert "item.paused" in doc and "lease.expired" in doc
-    assert "lane.resume" not in doc
+    assert "lane.resume" in doc and "session_start=auto" in doc
+    assert "0 disables both" in doc
 
 
 def test_b92_pending_question_reaches_chat_even_when_no_slot_is_free():
