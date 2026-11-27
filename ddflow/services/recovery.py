@@ -8,10 +8,11 @@
   reusing the very same measures `doctor` and `scan` read, never a second detector;
 * applies only SAFE_AUTO actions, each under the recovery flock, re-checking its own
   precondition immediately before acting (time-of-check gap);
-* counts recovery attempts per item (today the fold of `lease.expired`, the honest
-  predecessor of the `recovery.resumed` fold `DX-recovery-guards` will add);
-* reads the kill switch: with `.ddflow/local/recovery.stop` present, an apply refuses
-  (exit 3) instead of running -- the plan keeps printing, a dry run changes nothing.
+* counts each attempt once per exact lease-event identity, across `recovery.resumed`
+  and legacy `lease.expired` evidence, without advancing old grace deadlines;
+* refuses global effects when `[recover].enabled = false`, `.ddflow/local/recovery.stop`
+  exists, or bounded progressless attempts open the circuit. Plans remain readable,
+  and `stop_reason` distinguishes each cause.
 
 All the I/O in one place; everything irreversible is an event append with a
 deterministic key (`L.expire` and `job.ended` already behave that way: folding twice is
