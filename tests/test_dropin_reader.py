@@ -9,11 +9,10 @@ the same content must load the same values in either layout.
 from __future__ import annotations
 
 import re
-import time
+from collections import Counter
 from pathlib import Path
 
 import pytest
-from _wait import slow_factor
 
 from ddflow.config import Config, _packaged
 from ddflow.config_sections import _layers as L
@@ -175,18 +174,33 @@ def test_a_damaged_drop_in_warns_names_the_file_and_leaves_the_built_in_defaults
     assert "lease.toml" in capsys.readouterr().err
 
 
-def test_the_drop_in_load_cost_stays_inside_its_budget(tmp_path, layout):
+def test_the_drop_in_load_cost_stays_inside_its_budget(tmp_path, layout, monkeypatch):
+    """B1475dffe62: guard the 25 ms budget by parse count, not host wall time."""
     text = DT.render()
     d = tmp_path / "default.d"
     _split(text, d)
     layout(tmp_path / "absent.toml", d)
-    best = float("inf")
+    files = L.dropin_files(d)
+    assert len(files) == 117, "the synthetic fixture shape changed"
+    reads = Counter()
+    real_read = L.read_toml
+
+    def counted(path):
+        reads[Path(path)] += 1
+        return real_read(path)
+
+    monkeypatch.setattr(L, "read_toml", counted)
+    configs = []
     for _ in range(5):
         _packaged.packaged.cache_clear()
-        start = time.perf_counter()
-        _packaged.apply_packaged(Config())
-        best = min(best, time.perf_counter() - start)
-    assert best * 1000 < LOAD_BUDGET_MS * slow_factor()
+        cfg = Config()
+        _packaged.apply_packaged(cfg)
+        configs.append(cfg)
+    assert all(cfg == configs[0] for cfg in configs)
+    assert sum(reads.values()) == len(files), (
+        f"five applies must parse each file once to preserve the {LOAD_BUDGET_MS} ms budget intent"
+    )
+    assert set(reads.values()) == {1}, dict(reads)
 
 
 def test_a_directory_named_like_a_drop_in_does_not_hide_the_single_file(tmp_path, layout):
