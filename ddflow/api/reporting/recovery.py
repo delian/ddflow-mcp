@@ -64,8 +64,17 @@ def _guarded_expiry(repo, log, cfg, st, swept, agent):
         abandon_stale_behind=cfg.recover.abandon_stale_behind,
     )
     actions = SR.constrain_actions(RP.triage(facts, time.time(), limits), cfg, repo)
-    # Keep plain apply's historical scope: clean expired leases only.
-    safe_expiry = [a for a in actions if a.cls == RP.SAFE_AUTO and a.evidence["effect"] == "expire"]
+    # Keep plain apply's historical scope: clean expired leases only. Never substitute a
+    # different activity (stale-backlog abandonment, proposal, queue or gate repair).
+    safe_expiry = [
+        RP._expiry(r, facts.attempts.get(r["item"], 0))
+        for r in facts.recoveries
+        if r["kind"] == "expired_lease"
+        and r.get("salvageable") is not None
+        and not r.get("adopted")
+        and RP._dirty(r) == 0
+        and facts.attempts.get(r["item"], 0) < limits.max_attempts
+    ]
     SR.fence_actions(repo, st, safe_expiry, swept)
     reason = SR.stop_reason(repo, cfg, log)
     if reason:

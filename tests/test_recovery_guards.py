@@ -13,6 +13,7 @@ from ddflow.api.reporting import recovery as REPORTING
 from ddflow.config import Config
 from ddflow.core import recovery_plan as RP
 from ddflow.core.model import fold
+from ddflow.infra import worktree as W
 from ddflow.infra.log import EventLog
 from ddflow.services import recovery as SR
 
@@ -225,6 +226,26 @@ def test_plain_apply_propose_and_zero_cap_never_expire(repo, monkeypatch):
     assert any(row["cls"] == "operator" for row in capped.data.get("plan_actions", []))
     assert not any(e.kind in {"lease.expired", "recovery.resumed"} for e in log.read_all())
     assert not fold(log.read_all()).items["T1"].lease.expired_at
+
+
+def test_plain_apply_expires_a_clean_expired_lease_instead_of_abandoning(repo, monkeypatch):
+    """An event-log-only base advance is stale, not an opportunity to replace expiry."""
+    log, _action, _claimed = _expired_plan(repo, monkeypatch)
+    log.append("task.added", "T2", {"parent": "P1", "title": "events", "globs": ["x/*"]})
+    W.git(repo, "add", "-A", check=True)
+    W.git(repo, "commit", "-qm", "events-only", check=True)
+    cfg = _recover_cfg(repo)
+    monkeypatch.setattr(REPORTING, "_load", lambda _repo, _agent: (log, cfg, fold(log.read_all())))
+
+    result = REPORTING.recover(repo, apply=True, agent="guard-test")
+    assert result.exit == 0, result.reason
+    assert any(event.kind == "lease.expired" for event in log.read_all())
+    assert fold(log.read_all()).items["T1"].lease.expired_at
+    assert not fold(log.read_all()).items["T1"].terminal
+    assert sum(event.kind == "recovery.resumed" for event in log.read_all()) == 1
+
+    REPORTING.recover(repo, apply=True, agent="guard-test")
+    assert SR.attempt_counts(log) == {"T1": 1}
 
 
 def test_equal_default_grace_and_failure_window_accumulate_by_deadline(repo):
