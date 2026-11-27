@@ -157,7 +157,10 @@ def read_checked(repo: Path | str, lane: str) -> tuple[Entry | None, bool]:
             v, bool
         ) != (want is bool):
             return None, True
-    return Entry(**got), True
+    try:
+        return Entry(**got), True
+    except TypeError:  # a present document missing a required field is unresolved, not absent
+        return None, True
 
 
 def read(repo: Path | str, lane: str) -> Entry | None:

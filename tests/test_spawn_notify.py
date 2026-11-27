@@ -117,7 +117,10 @@ def test_b007e85f0c9_removal_after_open_does_not_make_unreadable_absent(repo, mo
 
 
 @pytest.mark.parametrize("door", ["push", "brief"])
-def test_b007e85f0c9_an_unreadable_registry_entry_holds_the_lane_end(repo, clock, door):
+@pytest.mark.parametrize("invalid_entry", ["{ not json", f'{{"lane": "{LANE}"}}'])
+def test_b007e85f0c9_an_unreadable_registry_entry_holds_the_lane_end(
+    repo, clock, door, invalid_entry
+):
     """B007e85f0c9: an unresolved owner must not acknowledge a lane end as nobody's."""
     cfg = Config.load(repo)
     lead = EventLog(repo, "lead")
@@ -125,7 +128,7 @@ def test_b007e85f0c9_an_unreadable_registry_entry_holds_the_lane_end(repo, clock
     before = SN.read(repo, "lead").mark
     entry = REG.read(repo, LANE)
     assert entry is not None
-    REG.path(repo, LANE).write_text("{ momentarily unreadable")
+    REG.path(repo, LANE).write_text(invalid_entry)
     _end(repo)
 
     def open_door() -> str:
