@@ -299,3 +299,20 @@ def test_an_allow_that_is_not_a_list_of_tables_is_a_rules_error():
 def test_an_iban_followed_by_a_currency_word_is_still_found():
     grouped = " ".join([IBAN_GOOD[i : i + 4] for i in range(0, 22, 4)])
     assert [f.detector for f in _scan("payment: " + grouped + " EUR")] == ["iban"]
+
+
+def test_a_finding_carries_no_digest_that_would_unmask_it(repo):
+    """critic on 3e600ad7f: a digest beside the mask lets a reader brute-force the hidden digits
+    of a low-entropy value, so findings (text and JSON) show the mask only."""
+    egn = _egn("750101" + "123")
+    found = _scan("EGN: " + egn)
+    assert not hasattr(found[0], "digest") and P.digest(egn) not in repr(found[0])
+    run_cli(repo, "init")
+    (repo / "d.txt").write_text("EGN " + egn + "\n")
+    code, out, _err = run_cli(repo, "--json", "scan", "d.txt")
+    assert code == 1 and P.digest(egn) not in out and "digest" not in json.loads(out)["findings"][0]
+
+
+def test_a_pattern_must_be_a_string():
+    with pytest.raises(P.PiiRulesError, match="pattern"):
+        P.parse('[[detector]]\nid = "mine"\ngroup = "contact"\npattern = 42\n')

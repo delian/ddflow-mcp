@@ -66,7 +66,7 @@ def lines(report: Report, limit: int = REPORT_MAX) -> list[str]:
         return [f"pii scan: UNAVAILABLE -- {report.error}"]
     out = [
         f"{f.path}:{f.line}  {f.detector}  {f.action}{' (allowed: ' + f.allowed + ')' if f.allowed else ''}"
-        f"  {f.masked}  digest {f.digest}"
+        f"  {f.masked}"
         for f in report.findings[:limit]
     ]
     if len(report.findings) > limit:

@@ -9,7 +9,9 @@ would flag every 16-digit number, so a card number must pass the Luhn checksum A
 known issuer range, an IBAN its mod-97 check, a national identifier its own checksum.
 
 A finding never carries the matched value: only its mask (at most the first and last two
-characters) and a digest an allowlist entry can name (lesson L59fcab8ff8, r-secrets).
+characters). Not even its digest: beside the mask, a digest lets a reader guess the hidden
+digits of a low-entropy value. The digest is only matched against allowlist entries
+(lesson L59fcab8ff8, r-secrets).
 Names and street addresses are NOT detected: without a model they are mostly false positives.
 
 Pure: ``re``, ``hashlib``, ``tomllib`` and `core.registry` only.
@@ -317,6 +319,8 @@ def _detector(n: int, raw: Any) -> Detector:
         raise PiiRulesError(f"{where} must be a table")
     if bad := sorted(set(raw) - _DETECTOR_KEYS):
         raise PiiRulesError(f"{where}: unknown key(s) {', '.join(bad)}")
+    if not isinstance(raw.get("pattern"), str):
+        raise PiiRulesError(f"{where}: pattern is a string (a regex)")
     did = raw.get("id")
     if not isinstance(did, str) or not did.strip():
         raise PiiRulesError(f"{where} needs an id")
@@ -413,6 +417,7 @@ def parse(*texts: str) -> Rules:
 
 def digest(value: str) -> str:
     """The allowlist digest of a matched value (its normalised form): a sha256, cut to 16 hex.
+    Never shown in a finding (with the mask it would unmask a low-entropy value).
     A low-entropy value (a card number) is guessable from it: allowlist test values, remove real ones."""
     norm = re.sub(r"[\s-]+", "", value).upper()
     return hashlib.sha256(("ddflow-pii:" + norm).encode()).hexdigest()[:16]
@@ -432,7 +437,6 @@ class Finding:
     group: str
     action: str
     masked: str
-    digest: str
     allowed: str = ""  #: the allowlist reason when an entry covers it ("" = not allowed)
 
 
@@ -465,7 +469,7 @@ def scan(
     out: list[Finding] = []
     for path, line, text in units:
         for det, value in scan_line(text, active):
-            dig = digest(value)
+            dig = digest(value)  # matched against the allowlist, never put in the finding
             out.append(
                 Finding(
                     path,
@@ -474,7 +478,6 @@ def scan(
                     det.group,
                     det.action,
                     mask(value),
-                    dig,
                     _allowed(rules, path, dig),
                 )
             )

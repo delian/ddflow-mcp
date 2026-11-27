@@ -67,7 +67,7 @@ The detectors are data, not code: `ddflow/templates/scan/pii_rules.toml` ships t
 
 Bare digit shapes that ordinary numbers would trip (the EGN, the German tax id, the BSN) also need a keyword on the same line (`context` in the rules file). The operator's answers that set these defaults are decision D-pd-commit-scan-answers-2026-11-27.
 
-A finding prints the file, the line, the detector, its action, a mask (at most the first and last two characters) and a digest. It never prints or records the matched value. An `[[allow]]` entry names a `digest` or a `path` glob, a `reason` and a `since` date. A digest of a low-entropy value such as a card number can be guessed, so allowlist only test values by digest, and remove real data instead of allowlisting it. Exit codes: 0 clean or warnings only, 1 a blocking finding, 2 the scan could not run, which is never reported as clean.
+A finding prints the file, the line, the detector, its action and a mask (at most the first and last two characters). It never prints or records the matched value, nor its digest: beside the mask, a digest would let a reader guess the hidden digits of a short number. An `[[allow]]` entry names a `path` glob, or a `digest` of an exact value, with a `reason` and a `since` date. To allowlist a published test value by digest, compute it from standard input so the value stays out of your shell history: `python -c 'import sys; from ddflow.core.pii_detect import digest; print(digest(sys.stdin.read().strip()))'`. Remove real data instead of allowlisting it: a digest in a committed file can be guessed back for a short number. Exit codes: 0 clean or warnings only, 1 a blocking finding, 2 the scan could not run, which is never reported as clean.
 
 ### Ports and adapters
 
