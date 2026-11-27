@@ -142,6 +142,16 @@ default_name = "default"
 default_trust = "external"
 max_members = 100
 
+[continuation]
+mode = "auto"
+harness_modes = {}
+max_consecutive = 10
+loop_guard = "honor"
+session_off_phrase = "continue off"
+session_on_phrase = "continue on"
+check_quota = true
+quota_pause_at = 0.95
+
 [daemon]
 enabled = false
 restart_max = 3

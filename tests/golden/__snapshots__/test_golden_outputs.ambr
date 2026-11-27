@@ -1298,6 +1298,52 @@
           The most live members the manifest may hold, over all constellations. An add
           past it is refused, naming this knob; the cap keeps a manifest a reviewer
           can read and every sibling read bounded.
+      continuation.mode = 'auto'   [default]
+          When an agent stops (its harness's stop event: a Stop hook, a plugin's idle
+          event, ...), ddflow decides whether it continues: `auto` (default, decision
+          D-continue-default-plain-auto-2026-11-27) makes the agent continue with the
+          item it holds, or else with the next ready item, whenever the queue has
+          work, interactive sessions included; `ask` only suggests the next step
+          without forcing it; `off` never continues. The limits always stop it: a
+          quota pause, an ask of the agent's waiting for the operator,
+          `max_consecutive`, and the harness's loop guard (`loop_guard`). Per harness:
+          `harness_modes`; per session: the operator says `session_off_phrase`. An
+          unrecognised value in a config file is warned about, reported by `doctor`
+          and falls back to 'off', the strictest (never pushes an agent past its own
+          stop); `config --set`, `ddflow_configure` and the environment refuse it, and
+          so does loading ddflow's own source tree, where the file and the code are
+          one commit.
+      continuation.harness_modes = {}   [default]
+          A mode per harness id, over `mode` (e.g. `{ <harness id> = "ask" }`); a
+          harness left out uses `mode`.
+      continuation.max_consecutive = 10   [default]
+          Most continuations ddflow forces in a row before it lets the agent stop; the
+          count resets when the operator speaks (a prompt). 0 means no cap of ddflow's
+          own (the harness's loop guard still applies).
+      continuation.loop_guard = 'honor'   [default]
+          How the harness's own loop flag (the descriptor's `[continuation]
+          loop_guard`, a flag in the stop event's payload) is read: `honor` stops when
+          it is set, so at most one forced continuation follows each stop the agent
+          made itself; `count` counts it against `max_consecutive` instead. An
+          unrecognised value in a config file is warned about, reported by `doctor`
+          and falls back to 'honor', the strictest (the harness's guard is never
+          overridden); `config --set`, `ddflow_configure` and the environment refuse
+          it, and so does loading ddflow's own source tree, where the file and the
+          code are one commit.
+      continuation.session_off_phrase = 'continue off'   [default]
+          What the operator says (as a whole prompt) to turn continuation off for the
+          current session; every continuation prompt names it. `session_on_phrase`
+          turns it back on.
+      continuation.session_on_phrase = 'continue on'   [default]
+          What the operator says (as a whole prompt) to turn continuation back on for
+          the session after `session_off_phrase`.
+      continuation.check_quota = True   [default]
+          Read the harness's declared quota (`ddflow quota`) before continuing and
+          stop at a pause. Only a limited profile is read; an unlimited or unknown one
+          never pauses.
+      continuation.quota_pause_at = 0.95   [default]
+          The fraction of a quota window at which continuation stops (the quota
+          decision's pause line).
       daemon.enabled = False   [default]
           Persist the future explicit daemon-enable intent. Off by default. DM-record
           writes only record/config events; neither registering a daemon kind nor
