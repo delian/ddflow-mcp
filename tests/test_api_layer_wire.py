@@ -222,6 +222,30 @@ def test_a_measured_field_cannot_make_the_surfaces_disagree():
     assert not _surfaces_agree("ddflow_other", one, two), "only the measuring tools mask"
 
 
+_T0 = 1795787649  # one clock reading; the bodies below are dispatch plans made around it
+
+
+def _plan(deadline, item="T1", budget=8, printed=None):
+    """A dispatch body with one action: its deadline under the key and printed in the texts."""
+    printed = deadline if printed is None else printed
+    return {
+        "schema": "dispatch@1",
+        "actions": [
+            {
+                "id": f"fill:{item}",
+                "item": item,
+                "deadline_at": deadline,
+                "question": f"Fill {item} manually before {printed}: ddflow claim {item}.",
+            }
+        ],
+        "text": f"fill {item} [owner a; deadline {printed}; budget {budget}]: ddflow claim {item}",
+    }
+
+
+def _plans_agree(later, earlier, apart_s=2):
+    return _surfaces_agree("ddflow_dispatch", later, earlier, apart_s)
+
+
 def test_a_dispatch_deadline_read_a_second_apart_is_not_a_disagreement():
     """B4a595b2f2d: an action's `deadline_at` is the clock of each call plus the lease TTL,
     and the same number is printed in the body's `text` (and in an unavailable action's
@@ -229,26 +253,7 @@ def test_a_dispatch_deadline_read_a_second_apart_is_not_a_disagreement():
     runs gave two numbers. The earlier body is read on the later one's clock, by no more
     than the calls were MEASURED apart: the TTL is still compared, every other field and
     character still counts, and a failure names the path that differs."""
-    t0 = 1795787649
-
-    def plan(deadline, item="T1", budget=8, printed=None):
-        printed = deadline if printed is None else printed
-        return {
-            "schema": "dispatch@1",
-            "actions": [
-                {
-                    "id": f"fill:{item}",
-                    "item": item,
-                    "deadline_at": deadline,
-                    "question": f"Fill {item} manually before {printed}: ddflow claim {item}.",
-                }
-            ],
-            "text": f"fill {item} [owner a; deadline {printed}; budget {budget}]: ddflow claim {item}",
-        }
-
-    def agree(later, earlier, apart_s=2):
-        return _surfaces_agree("ddflow_dispatch", later, earlier, apart_s)
-
+    t0, plan, agree = _T0, _plan, _plans_agree
     # (later call, earlier call): the later reading is ahead by at most the measured gap
     assert agree(plan(t0 + 1), plan(t0)), "one second apart, text included"
     assert agree(plan(t0 + 2), plan(t0)), "as far apart as the calls were"
@@ -258,6 +263,12 @@ def test_a_dispatch_deadline_read_a_second_apart_is_not_a_disagreement():
     assert not agree(plan(t0), plan(t0 + 1)), "the EARLIER call cannot be ahead"
     assert not agree(plan(t0 + 1), plan(t0), apart_s=0), "no gap measured, none allowed"
     assert not _surfaces_agree("ddflow_dispatch", plan(t0 + 1), plan(t0)), "0 is the default"
+
+
+def test_a_dispatch_deadline_that_is_wrong_still_disagrees():
+    """The other half of B4a595b2f2d's fix: reading two bodies on one clock must not hide a
+    deadline that is wrong, in the field or in the text that prints it."""
+    t0, plan, agree = _T0, _plan, _plans_agree
     # The FIELD is compared, not only the text that prints it: every case below prints the
     # same deadline in both bodies and differs in `deadline_at` alone -- another TTL (30 s,
     # 3300 s), a dropped TTL, another unit, no value, another type.
