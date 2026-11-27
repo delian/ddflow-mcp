@@ -1,0 +1,101 @@
+"""Writes and removals BENEATH a directory without following any symlink below it
+(AA-lane-auth-fd-writes): every directory is opened relative to its parent's fd with O_NOFOLLOW,
+so a directory swapped for a symlink between a check and a write is refused, never followed.
+A lane's private home is the user: its agent owns that tree between launches."""
+
+from __future__ import annotations
+
+import contextlib
+import errno
+import os
+import secrets
+import stat
+from pathlib import Path
+from typing import Any
+
+_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+
+
+def _walk_beneath(root: Path | str, parts: tuple[str, ...], *, make: bool) -> int:
+    """An fd of ``root``/``parts`` (directories), each opened RELATIVE to its parent's fd with
+    O_NOFOLLOW: a component that is (or becomes) a symlink is ELOOP, never followed. ``make``
+    creates missing components 0700. The caller closes the returned fd."""
+    fd = os.open(str(root), _DIR_FLAGS)
+    try:
+        for name in parts:
+            if name in ("", ".", "..") or "/" in name:
+                raise OSError(errno.EINVAL, f"not a plain path component: {name!r}")
+            if make:
+                with contextlib.suppress(FileExistsError):
+                    os.mkdir(name, 0o700, dir_fd=fd)
+            nxt = os.open(name, _DIR_FLAGS, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def write_beneath(
+    root: Path | str, rel: Path | str, data: bytes, *, mode: int = 0o600, refuse_same: Any = None
+) -> None:
+    """Write ``data`` as ``root``/``rel`` without following any symlink below ``root``: every
+    directory is opened relative to its parent's fd (O_NOFOLLOW), the file is created beside its
+    final name in the SAME directory fd and renamed over it, so a directory swapped for a
+    symlink mid-write is refused (ELOOP), never written through. An existing symlink or file in
+    the final place is replaced as an entry (rename never follows it); a directory there is
+    IsADirectoryError. ``refuse_same`` (an ``os.stat_result``): refuse when the final entry IS
+    that file (same device and inode), so a hard link to the source is never replaced in place."""
+    parts = Path(rel).parts
+    if not parts or Path(rel).is_absolute():
+        raise OSError(errno.EINVAL, f"not a relative path: {rel}")
+    dfd = _walk_beneath(root, parts[:-1], make=True)
+    name = parts[-1]
+    tmp = f".{name}.{secrets.token_hex(6)}.tmp"
+    try:
+        with contextlib.suppress(FileNotFoundError):
+            st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+            if stat.S_ISDIR(st.st_mode):
+                raise IsADirectoryError(errno.EISDIR, "a directory is in the file's place", name)
+            same = refuse_same is not None and stat.S_ISREG(st.st_mode)
+            if same and (st.st_dev, st.st_ino) == (refuse_same.st_dev, refuse_same.st_ino):
+                raise FileExistsError(errno.EEXIST, "the file's place is the source itself", name)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+        fd = os.open(tmp, flags, mode, dir_fd=dfd)
+        try:
+            os.write(fd, data)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.rename(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp, dir_fd=dfd)
+        raise
+    finally:
+        os.close(dfd)
+
+
+def unlink_beneath(root: Path | str, rel: Path | str) -> bool:
+    """Remove the entry ``root``/``rel`` without following any symlink below ``root`` (the
+    directories are opened relative to their parents' fds with O_NOFOLLOW; unlink removes a
+    symlink itself). False when there is nothing there; a directory in its place is
+    IsADirectoryError."""
+    parts = Path(rel).parts
+    if not parts or Path(rel).is_absolute():
+        raise OSError(errno.EINVAL, f"not a relative path: {rel}")
+    try:
+        dfd = _walk_beneath(root, parts[:-1], make=False)
+    except FileNotFoundError:
+        return False
+    try:
+        st = os.stat(parts[-1], dir_fd=dfd, follow_symlinks=False)
+        if stat.S_ISDIR(st.st_mode):
+            raise IsADirectoryError(errno.EISDIR, "a directory is in the file's place", parts[-1])
+        os.unlink(parts[-1], dir_fd=dfd)
+        return True
+    except FileNotFoundError:
+        return False
+    finally:
+        os.close(dfd)

@@ -35,12 +35,14 @@ harness may use it is the operator's consent, one harness at a time.
 
 from __future__ import annotations
 
+import errno
 import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ...adapters import fsio_beneath as FB
 from ...core.digest import content_digest
 from ...infra import fsio
 from .. import approval
@@ -307,21 +309,18 @@ def _check_home(home: Path, real_home: Path) -> None:
 
 
 def _write_copy(home: Path, rel: Path, dst: Path, src: Path, data: bytes) -> None:
-    """Write one 0400 copy at ``dst``, refusing anything but a file of the lane's own there.
-    Every filesystem error is an ``AuthError`` naming the copy. A stale entry is UNLINKED, never
-    chmod-ed or opened: unlinking a name changes nothing a symlink or hard link points at."""
+    """Write one 0400 copy at ``home``/``rel`` through directory fds opened with O_NOFOLLOW
+    (``fsio.write_beneath``): no symlink below the lane's home is followed, not even one that
+    appears after the checks (AA-lane-auth-fd-writes). A stale entry is replaced as an entry,
+    a directory there or the operator's own file (same inode) is refused. Every filesystem
+    error is an ``AuthError`` naming the copy, never its contents."""
+    del dst  # the path form is only the caller's; the write goes through fds
     try:
-        dst.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        _inside(home, rel)  # nothing became a symlink while the directories were made
-        if not dst.parent.resolve().is_relative_to(home.resolve()):
-            raise AuthError(f"{rel}: its directory resolves outside the lane's home")
-        if dst.is_dir() and not dst.is_symlink():
-            raise AuthError(f"{rel}: a directory is in the copy's place in the lane's home")
-        if dst.exists() and not dst.is_symlink() and dst.samefile(src):
-            raise AuthError(f"{rel}: the copy's place is the operator's own file")
-        if dst.is_symlink() or dst.exists():
-            dst.unlink()
-        fsio.atomic_write(dst, data, mode=COPY_MODE)
+        FB.write_beneath(home, rel, data, mode=COPY_MODE, refuse_same=src.stat())
+    except IsADirectoryError:
+        raise AuthError(f"{rel}: a directory is in the copy's place in the lane's home") from None
+    except FileExistsError:
+        raise AuthError(f"{rel}: the copy's place is the operator's own file") from None
     except OSError as e:
         raise AuthError(f"{rel}: the copy cannot be written ({e.strerror or e})") from None
 
@@ -367,15 +366,16 @@ def remove(home: Path, private_dir: Path) -> int:
         except AuthError:
             skipped.append(name)  # never followed; kept on the record below
             continue
-        try:
-            if p.is_symlink():
-                p.unlink()  # the link itself, never what it points at
-            elif p.is_file():
-                p.unlink()  # unlinking needs the directory's permission, not the 0400 file's
+        del p
+        try:  # through fds with O_NOFOLLOW: a directory swapped for a symlink is never followed
+            if FB.unlink_beneath(home, Path(name)):
                 gone += 1
-            elif p.exists():  # a directory (or other) in a copy's place: kept on the record
-                skipped.append(name)
+        except IsADirectoryError:  # a directory in a copy's place: kept on the record
+            skipped.append(name)
         except OSError as e:
+            if e.errno in (errno.ELOOP, errno.ENOTDIR):  # a component became a symlink
+                skipped.append(name)
+                continue
             raise AuthError(f"{name}: the copy cannot be removed ({e.strerror or e})") from None
     if skipped:
         _record(Path(private_dir), skipped)
