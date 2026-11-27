@@ -52,6 +52,8 @@ def test_b143e8471a4_turning_auto_off_invalidates_an_older_auto_acceptance(repo)
     assert code == 3, (out, err)
     assert "ddflow approve" in out + err
     assert "baseline_red_auto is off" in out + err
+    assert "Do NOT request an approval" not in out + err
+    assert "ddflow approvals request approve.partial --item T1 --target unit_tests" in out + err
     assert _state(repo).items["T1"].state != "done"
 
 

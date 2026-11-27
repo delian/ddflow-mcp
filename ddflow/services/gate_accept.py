@@ -277,11 +277,15 @@ def next_step(it: Item, item_id: str, gate: str, cfg=None) -> str:
     if it.gate_outcome(gate) != ACCEPTABLE or refusal(it, gate):
         return ""
     auto = (LB.full(it.gates[gate].evidence or {}).get("baseline") or {}).get("auto") or {}
-    why = (
-        "automatic acceptance superseded because [gates].baseline_red_auto is off"
-        if auto_superseded(auto, cfg)
-        else auto.get("why") or "[gates].baseline_red_auto is off or the measurement predates it"
-    )
+    if auto_superseded(auto, cfg):
+        return (
+            f"; {gate} is PARTIAL and its earlier automatic acceptance was superseded because "
+            "[gates].baseline_red_auto is off. It was not passed and re-running cannot restore "
+            f"automatic acceptance while the knob is off. A person must decide this partial: "
+            f"`ddflow approve {item_id} {gate}`. An agent must surface that decision with "
+            f"`ddflow approvals request approve.partial --item {item_id} --target {gate}`"
+        )
+    why = auto.get("why") or "[gates].baseline_red_auto is off or the measurement predates it"
     return (
         f"; {gate} is partial and baseline-red but was not accepted automatically ({why}). "
         f"Do NOT request an approval: fix what it names, then re-run it (CLI `ddflow gate run {item_id} {gate}`, "
