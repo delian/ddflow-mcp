@@ -403,7 +403,7 @@ def test_a_huge_match_is_tried_on_a_bounded_number_of_prefixes():
 
     huge = " ".join(["ABCD"] * 100_000)
     assert P._accepted(huge, check) == ""
-    assert len(calls) <= P.MAX_CANDIDATE_TOKENS
+    assert len(calls) <= P.MAX_CANDIDATE_TOKENS + 1  # the whole match, then the prefixes
 
 
 def test_a_dangling_rules_symlink_is_unavailable_not_absent(repo):
@@ -424,3 +424,9 @@ def test_a_detector_that_matches_empty_on_real_text_makes_the_scan_unavailable(r
     (repo / "x.txt").write_text("the SECRET is here\n")
     code, out, err = run_cli(repo, "scan", "x.txt")
     assert code == 2 and "lookahead" in out + err and "UNAVAILABLE" in out + err, (code, out, err)
+
+
+def test_a_card_with_every_digit_spaced_is_still_validated_whole():
+    """deepseek on 49bcf650f: 16 one-digit tokens must reach the validator as one value."""
+    spaced = " ".join(VISA_TEST)
+    assert P._accepted(spaced, P.card) == spaced

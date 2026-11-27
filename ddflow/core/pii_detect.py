@@ -468,10 +468,10 @@ def scan_line(text: str, rules_active: list[Detector]) -> Iterator[tuple[Detecto
             pos = m.start() + len(value) if value else max(m.end(), m.start() + 1)
 
 
-#: The most space-separated tokens a candidate value is tried with: above the longest value any
-#: shipped validator accepts (an IBAN, at most 34 characters in 9 groups; a card, 19 digits in 5),
-#: so a pattern that spans a long line costs a bounded number of checks.
-MAX_CANDIDATE_TOKENS = 12
+#: The most whole-token prefixes a candidate is tried with after the full match: above the most
+#: tokens any shipped value can span (a 19-digit card with every digit separated; a 34-character
+#: IBAN spaced out), so a pattern that spans a long line costs a bounded number of checks.
+MAX_CANDIDATE_TOKENS = 40
 
 
 def _accepted(value: str, check: Callable[[str], bool] | None) -> str:
@@ -481,7 +481,7 @@ def _accepted(value: str, check: Callable[[str], bool] | None) -> str:
     by `MAX_CANDIDATE_TOKENS` tries whatever the match length."""
     if not value:
         return ""
-    if check is None:
+    if check is None or check(value):  # the whole match first, whatever its length
         return value
     tokens = value.split(" ", MAX_CANDIDATE_TOKENS)[:MAX_CANDIDATE_TOKENS]
     ends, at = [], -1
