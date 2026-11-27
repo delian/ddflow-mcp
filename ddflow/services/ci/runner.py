@@ -25,7 +25,7 @@ from ..pins import regenerate as regenerate_pins
 from ..pins_refresh_main import precheck_note
 from . import admission as AD
 from . import guards as GD
-from .owner_watchdog import DEADLINE_PAST, owner_env
+from .owner_watchdog import DEADLINE_PAST, owner_env, was_cut
 from .precommit import DEFAULT_COMMAND, PRE_PUSH_RUN, resolve_command
 from .runner_stages import (  # noqa: F401  (the names this module's callers and tests still read here)
     _STAGE_NAMES,
@@ -673,7 +673,7 @@ def _no_verdict(code, out: str, cmd: str, scope, checks: list[Check]) -> str:
             "the pre-commit `tests` hook was skipped (the diff matched no test file), so no "
             "test ran: running none passes vacuously, and the gate is unavailable, not passed"
         )
-    if code != 0 and _cut_by_deadline(out, checks):
+    if code != 0 and _cut_by_deadline(out, checks, scope):
         return (
             f"{cmd} was cut by the run's overall deadline ({DEADLINE_PAST}) before it "
             "reached a verdict: it measured nothing; raise [ci].timeout_s or re-run"
@@ -682,36 +682,30 @@ def _no_verdict(code, out: str, cmd: str, scope, checks: list[Check]) -> str:
 
 
 def _without_cut(scope, checks: list[Check]) -> list[Check]:
-    """A deadline-cut run's evidence with the cut taken out (Bbf2de58397): only the checks that
-    passed are kept -- `_cut_by_deadline` already ruled out a red check of its own -- and each test
-    stage that read red is recorded as never having given a verdict (``scope.ran`` says
-    "unavailable", ``scope.why`` "could not run"), so no consumer reads a failure the status
-    denies. The raw output stays in ``output`` for diagnosis."""
-    unran = getattr(scope, "unran", None)
-    if scope is not None and unran is not None:
-        for label, ok in scope.ok.items():
-            if ok is False:
-                unran.add(label)
-                name = _STAGE_NAMES[label]
-                scope.why = scope.why.replace(f"{name} failed", f"{name} could not run")
+    """A deadline-cut run's checks with the cut taken out (Bbf2de58397): only those that passed.
+    `_cut_by_deadline` already ruled out a red check of its own, and the cut test stages were
+    marked no-verdict where they ran (``scope.ran`` "unavailable", ``scope.why`` "could not
+    run"), so no consumer reads a failure the status denies. The raw output stays in ``output``."""
     return [c for c in checks if c.ok]
 
 
-#: The line the suite's owner watchdog writes when it ends the session at the run's deadline.
-_DEADLINE_CUT = f"ddflow: {DEADLINE_PAST}"
-
-
-def _cut_by_deadline(out: str, checks: list[Check]) -> bool:
+def _cut_by_deadline(out: str, checks: list[Check], scope=None) -> bool:
     """Did the owner watchdog end the suite at the run's overall deadline, with nothing else to
     show for the red exit (Bbf2de58397)? Then the run measured nothing: unavailable, never a
-    failure. A failing test it already named, or a hook that failed on its own (its output does
-    not carry the cut), is a real verdict and keeps the run failed."""
-    if _DEADLINE_CUT not in out or failed_tests(out):
+    failure. Any verdict of its own keeps the run failed: a failing test the output names, a hook
+    that failed without the cut in its own output, or a test stage that went red without being
+    cut (a red selection followed by cut guards is still a red selection)."""
+    if not was_cut(out) or failed_tests(out):
         return False
-    return not any(
-        not c.ok and c.id != "command" and c.detail and _DEADLINE_CUT not in c.detail
-        for c in checks
+    unran = getattr(scope, "unran", set()) or set()
+    stage_red = any(
+        ok is False and label in ("selected", "always") and label not in unran
+        for label, ok in (getattr(scope, "ok", None) or {}).items()
     )
+    hook_red = any(
+        not c.ok and c.id != "command" and c.detail and not was_cut(c.detail) for c in checks
+    )
+    return not (stage_red or hook_red)
 
 
 def _full_run_ran_no_test(cmd: str, scope, checks: list[Check]) -> bool:

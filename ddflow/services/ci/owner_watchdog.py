@@ -47,6 +47,12 @@ OWNER_GONE = "the ddflow ci run that owns this suite is gone"
 DEADLINE_PAST = "the ddflow ci run's overall deadline has passed"
 
 
+def was_cut(output: str) -> bool:
+    """Whether a stage's output carries this watchdog's deadline abort: the stage was ended at the
+    run's overall deadline and gave no verdict of its own (Bbf2de58397)."""
+    return f"ddflow: {DEADLINE_PAST}" in (output or "")
+
+
 def owner_env(deadline: float, owner_pid: int | None = None) -> dict[str, str]:
     """The two environment variables that arm the suite's watchdog for one run.
 

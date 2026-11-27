@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 
 from ddflow.services.ci import runner as R
+from ddflow.services.ci import runner_stages as RS
 from ddflow.services.ci.owner_watchdog import DEADLINE_PAST, DEADLINE_VAR
 from ddflow.services.cmdrunner import CommandRun
 
@@ -70,17 +71,44 @@ def test_a_plain_failure_without_the_cut_is_unchanged():
     assert res.status == "failed" and res.reason == f"{CMD} exited 1"
 
 
-def test_a_test_stage_cut_after_the_hooks_passed_is_unavailable_too():
-    # The hooks passed; the selected stage the runner ran after them was cut (out_prefix path).
+def _stages(monkeypatch, outputs: list[tuple[int, str]]) -> SimpleNamespace:
+    """Run the selected-then-always test stages with each stage's (exit, output) scripted."""
+    runs = iter(outputs)
+
+    class Runner:
+        def run(self, *_a, **_k):
+            code, out = next(runs)
+            return CommandRun("ran", command="pytest", code=code, out=out)
+
+    monkeypatch.setattr(RS, "CommandRunner", Runner)
+    monkeypatch.setattr(RS, "_with_workers", lambda raw, *_a, **_k: raw)
+    monkeypatch.setattr(RS, "stage_env", lambda _cfg: {})
     scope = _scope()
-    scope.tests, scope.ok = ["tests/test_x.py"], {"hooks": True, "selected": False}
-    scope.unran, scope.command, scope.always_command = set(), "pytest tests/test_x.py", ""
-    scope.why = "selected 1 file; the selected tests failed"
-    prefix = _hooks(("ruff check", "Passed", "")) + "\n$ pytest tests/test_x.py\n"
-    res = R._result(_run(f"..... [ 10%]\n{CUT}\n"), prefix, CMD, "abc", "main", scope)
+    scope.tests, scope.always = ["tests/test_x.py"], ["tests/test_guard.py"]
+    scope.command, scope.always_command = "pytest tests/test_x.py", "pytest tests/test_guard.py"
+    scope.ok, scope.unran, scope.why = {"hooks": True}, set(), "selected 1 file"
+    hooks = _run(_hooks(("ruff check", "Passed", "")), code=0)
+    p, prefix, _spent = RS._run_test_stages(None, None, scope, 600, {}, None, (hooks, 1.0), scope.unran, False)  # fmt: skip
+    scope.result = R._result(p, prefix, CMD, "abc", "main", scope)
+    return scope
+
+
+def test_a_test_stage_cut_after_the_hooks_passed_is_unavailable_too(monkeypatch):
+    scope = _stages(monkeypatch, [(0, "1 passed"), (1, f"..... [ 10%]\n{CUT}\n")])
+    res = scope.result
     assert res.status == "unavailable", (res.status, res.reason)
     assert all(c.ok for c in res.checks), res.checks
-    assert scope.unran == {"selected"} and "selected tests could not run" in scope.why, scope.why
+    assert scope.unran == {"always"} and "could not run" in scope.why, scope.why
+
+
+def test_a_red_selection_followed_by_cut_guards_still_fails(monkeypatch):
+    """The selection reached its own red verdict (output failed_tests cannot parse); only the
+    guards after it were cut. The run is failed, the selection's failure kept."""
+    scope = _stages(monkeypatch, [(1, "1 failed"), (1, f"..... [ 10%]\n{CUT}\n")])
+    res = scope.result
+    assert res.status == "failed", (res.status, res.reason)
+    assert any(not c.ok and c.id.startswith("selected") for c in res.checks), res.checks
+    assert "selected" not in scope.unran and "always" in scope.unran, scope.unran
 
 
 def test_regression_the_watchdog_deadline_starts_after_the_suite_slot_wait(monkeypatch):

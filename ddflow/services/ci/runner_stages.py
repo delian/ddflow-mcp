@@ -18,6 +18,7 @@ from ..cmdrunner import CommandRunner, Declared
 from ..flakes import failed_tests
 from ..gateenv import child_env, own_setting_names
 from . import suite_scope as SUITE_SCOPE
+from .owner_watchdog import was_cut
 from .precommit import PRE_COMMIT_CONFIG
 from .types import Result
 
@@ -251,7 +252,9 @@ def _run_test_stages(  # noqa: PLR0913, PLR0917
         )
         spent += p.elapsed_s
         scope.ok[label] = p.ran and p.code == 0
-        if not p.ran or _killed(p):  # killed by a signal: not a verdict (B512a5d7f35)
+        # Killed by a signal (B512a5d7f35) or ended by the owner watchdog at the run's deadline
+        # (Bbf2de58397): either way this stage gave no verdict.
+        if not p.ran or _killed(p) or (p.code and was_cut(p.output)):
             unran.add(label)
         if label == "always":
             scope.always_s = p.elapsed_s
