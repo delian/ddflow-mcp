@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import sys
 from pathlib import Path
@@ -58,55 +59,65 @@ def _without_measured(value, measured=frozenset()):
 #: one after the other, so the later reading is larger by the seconds between the calls,
 #: and the same number is printed again inside the body's text (B4a595b2f2d). Not a
 #: measured key: masking it would stop comparing the span, the one thing the field carries.
-#: The caller MEASURES how far apart its two calls were and passes it (`apart_s`): no
+#: The caller MEASURES how long its two calls took together and passes it (`apart_s`): no
 #: fixed allowance, so a span that differs by more than the calls really took still fails.
 _ABSOLUTE_TIME_KEYS = {"ddflow_dispatch": "deadline_at"}
+_NUMBER = re.compile(r"(\d+)")
 
 
-def _values_at(value, key):
-    """Every value stored under ``key``, in the order a walk of the body meets them."""
-    if isinstance(value, dict):
-        return [x for k, v in value.items() for x in ([v] if k == key else _values_at(v, key))]
-    if isinstance(value, list):
-        return [x for item in value for x in _values_at(item, key)]
-    return []
+def _moved_times(later, earlier, key, bound, under=False):
+    """The (later, earlier) pairs of absolute times, met at the SAME place in both bodies
+    under ``key``, where the later call is ahead by 1..``bound`` whole seconds."""
+    if isinstance(later, dict) and isinstance(earlier, dict):
+        return {
+            pair
+            for k in later.keys() & earlier.keys()
+            for pair in _moved_times(later[k], earlier[k], key, bound, k == key)
+        }
+    if isinstance(later, list) and isinstance(earlier, list) and len(later) == len(earlier):
+        return {
+            pair
+            for x, y in zip(later, earlier, strict=True)
+            for pair in _moved_times(x, y, key, bound)
+        }
+    if under and type(later) is int and type(earlier) is int and 0 < later - earlier <= bound:
+        return {(later, earlier)}
+    return set()
 
 
 def _on_one_clock(tool, later, earlier, apart_s):
     """``earlier`` as it would read had its call read ``later``'s clock.
 
-    ``apart_s`` is how long before ``later``'s call ``earlier``'s may have read the clock,
-    as the caller measured it. Each absolute time of ``earlier`` that is at most that much
-    BEHIND its counterpart in ``later`` is replaced by the counterpart, under its key and
-    wherever the same number is printed in a string of the body. Anything else is left
-    alone, so the comparison that follows still fails on it: a count that differs, a value
-    that is no integer, a time ahead of the later call's, a pair further apart than the
-    calls were.
+    ``apart_s`` is the measured time from just before the earlier call to just after the
+    later one. The bodies carry whole seconds, so two readings inside that window differ by
+    at most ``ceil(apart_s)``; 0 allows no difference. The two bodies are walked TOGETHER:
+    an absolute time of ``earlier`` that is behind the one at the same place in ``later``
+    by no more than that is replaced by it, and so is the same pair of numbers where both
+    bodies print them at the same position of a string. Place by place, never by value: an
+    equal number elsewhere (a fixed deadline, an id) is not touched. Anything else is left
+    alone, so the comparison that follows still fails on it: a value that is no integer, a
+    time ahead of the later call's, a pair further apart than the calls were.
     """
     key = _ABSOLUTE_TIME_KEYS.get(tool)
-    ours, theirs = _values_at(later, key), _values_at(earlier, key)
-    if key is None or len(ours) != len(theirs):
-        return earlier
-    moved = {
-        b: a
-        for a, b in zip(ours, theirs, strict=True)
-        if type(a) is int and type(b) is int and 0 < a - b <= apart_s
-    }
+    moved = _moved_times(later, earlier, key, math.ceil(apart_s)) if key else set()
 
-    def rewrite(value):
-        if isinstance(value, dict):
-            return {
-                k: moved.get(v, v) if k == key and type(v) is int else rewrite(v)
-                for k, v in value.items()
-            }
-        if isinstance(value, list):
-            return [rewrite(item) for item in value]
-        if isinstance(value, str):
-            for b, a in moved.items():
-                value = re.sub(rf"(?<!\d){b}(?!\d)", str(a), value)
-        return value
+    def align(ours, theirs, under=False):
+        if isinstance(ours, dict) and isinstance(theirs, dict):
+            return {k: align(ours[k], v, k == key) if k in ours else v for k, v in theirs.items()}
+        if isinstance(ours, list) and isinstance(theirs, list) and len(ours) == len(theirs):
+            return [align(x, y) for x, y in zip(ours, theirs, strict=True)]
+        if under and (ours, theirs) in moved and type(ours) is int and type(theirs) is int:
+            return ours
+        if isinstance(ours, str) and isinstance(theirs, str) and not under:
+            a, b = _NUMBER.split(ours), _NUMBER.split(theirs)
+            if len(a) == len(b):  # odd places are the numbers
+                return "".join(
+                    x if i % 2 and y.isdigit() and x.isdigit() and (int(x), int(y)) in moved else y
+                    for i, (x, y) in enumerate(zip(a, b, strict=True))
+                )
+        return theirs
 
-    return rewrite(earlier) if moved else earlier
+    return align(later, earlier) if moved else earlier
 
 
 def _differing_paths(tool, a, b, apart_s=0, at="$"):

@@ -5,7 +5,6 @@ Split from tests/test_api_layer.py (rule r-small-files); helpers live in api_lay
 
 from __future__ import annotations
 
-import math
 import re
 import sys
 import time
@@ -158,9 +157,9 @@ def test_a_migrated_tool_reproduces_its_CLI_json_exactly(repo, tool):
         }
     )
     text = reply["result"]["content"][0]["text"]
-    # The most the MCP call's clock reading can be ahead of the CLI's, in whole seconds as
-    # the bodies carry them: measured here, so a loaded host widens it and nothing else does.
-    apart_s = math.ceil(time.time()) - math.floor(asked_at)
+    # Both clock readings lie inside this measured window, so the MCP call's can be ahead of
+    # the CLI's by no more than it: a loaded host widens it and nothing else does.
+    apart_s = time.time() - asked_at
 
     if tool in TEXT_BODIED:
         # Document against document: the trailing newline `print` adds and one bounded clock
@@ -260,6 +259,23 @@ def test_a_dispatch_deadline_read_a_second_apart_is_not_a_disagreement():
     assert agree(plan(t0), plan(t0)), "the same second"
     assert _differing_paths("ddflow_dispatch", plan(t0 + 1), plan(t0), 2) == []
     assert not agree(plan(t0 + 3), plan(t0)), "further apart than the calls were"
+    # whole-second readings straddle a second however close the calls: 0.4 s allows one tick
+    assert agree(plan(t0 + 1), plan(t0), apart_s=0.4) and agree(plan(t0 + 9), plan(t0), apart_s=8.2)
+    assert not agree(plan(t0 + 2), plan(t0), apart_s=0.4), "but not two"
+
+    # place by place, never by value: a FIXED deadline that equals the earlier reading (an
+    # operator question's) stays as it is in the field and in the text, and still counts
+    def two(work, fixed=t0, printed_fixed=t0):
+        body = plan(work)
+        body["actions"].append({"id": "ask:T9", "item": "T9", "deadline_at": fixed})
+        body["text"] += f"\nask T9 [deadline {printed_fixed}]"
+        return body
+
+    assert agree(two(t0 + 1), two(t0)), "the work action moved, the fixed one did not"
+    assert not agree(two(t0 + 1, fixed=t0 + 1), two(t0, printed_fixed=t0 + 1)), (
+        "a fixed deadline printed differently"
+    )
+    assert not agree(two(t0 + 1, printed_fixed=t0 - 1), two(t0)), "the fixed text still counts"
     assert not agree(plan(t0), plan(t0 + 1)), "the EARLIER call cannot be ahead"
     assert not agree(plan(t0 + 1), plan(t0), apart_s=0), "no gap measured, none allowed"
     assert not _surfaces_agree("ddflow_dispatch", plan(t0 + 1), plan(t0)), "0 is the default"
