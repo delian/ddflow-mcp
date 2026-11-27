@@ -8,6 +8,7 @@ from typing import Any
 from ...core.admission import conflicts, shared_globs
 from ...core.clock import WAIT_MAX_S  # noqa: F401  (re-exported by lifecycle/__init__)
 from ...core.defaults import DEFAULT_WAIT_TIMEOUT_S  # noqa: F401  (re-exported by lifecycle/__init__)
+from ...core.globs import overlap as globs_overlap
 from ...core.model import ABANDONED, DONE, REVIEW
 from ...core.plain import plain
 from ...core.schedule import Blocked, plan
@@ -33,11 +34,17 @@ def _judge_held(st, cfg, it, me: str, now: float, globs, out: dict[str, Any]) ->
     what another live lease covers, so READY would be followed by a refusal
     (B-wait-globs-held). Without explicit globs, a widening the caller asked for and was
     refused (its standing `lease.waiting`) is what READY must promise (B3330502cb9)."""
-    if globs is None:
-        globs = _widening_ask(st, cfg, it, me, now)
+    asked = _widening_ask(st, cfg, it, me, now) if globs is None else None
+    globs = asked if globs is None else globs
     clash = L.glob_clash(st, cfg, it, me, list(globs), now) if globs else None
     if clash is None:
-        queued = _queued_blocker(st, cfg, it, me, it.lease, list(globs), now) if globs else None
+        queued = (
+            _queued_ahead_of_ask(st, cfg, it, me, asked, now)
+            if asked
+            else _queued_blocker(st, cfg, it, me, it.lease, list(globs), now)
+            if globs
+            else None
+        )
         if queued is not None:  # an earlier queued waiter asked for those files first
             return {**out, "status": "blocked", "why": f"{it.id}: {queued.detail}",
                     "waiting_on": list(queued.waiting_on), "blocked": [plain(queued)]}  # fmt: skip
@@ -61,6 +68,24 @@ def _widening_ask(st, cfg, it, me: str, now: float) -> list[str] | None:
         return None
     held = list(it.lease.globs)
     return held + [g for g in w["globs"] if g not in held]
+
+
+def _queued_ahead_of_ask(st, cfg, it, me: str, asked: list[str], now: float):
+    """The `Blocked` for an earlier QUEUED waiter on the files ``me``'s recorded widening asks
+    anew, or None. Its FIFO place is judged on the ask exactly as recorded (held globs too), so
+    a later queuer is never 'ahead' (roborev 5446); only the fresh files are compared."""
+    held = set(it.lease.globs) if it.lease is not None else set()
+    fresh = [g for g in asked if g not in held]
+    recorded = WG.standing(st, cfg, now)[it.id]["globs"]
+    aheads = [
+        a
+        for a in WG.queued_ahead(st, cfg, it.id, me, list(recorded), now)
+        if any(globs_overlap(g, x) for g in fresh for x in a.globs)
+    ]
+    if not aheads:
+        return None
+    on = list(dict.fromkeys(a.item for a in aheads))
+    return Blocked(it.id, "conflict", WG.queued_names(fresh, aheads, cfg), on)
 
 
 def _overlap_note(st, cfg, me: str, it, kind: str, now: float, repo: Path | None) -> str:
