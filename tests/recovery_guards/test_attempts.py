@@ -22,6 +22,7 @@ def test_equal_default_grace_and_failure_window_accumulate_by_deadline(repo):
     for item, at in (("first", 100.0), ("second", 110.0), ("third", 120.0)):
         _resume(log, item, f"lease-{item}", at)
         _resume(log, item, f"lease-{item}", at)
+    assert SR.attempt_counts(log) == {"first": 1, "second": 1, "third": 1}
     cfg = _recover_cfg(repo, grace_s=3600, breaker_window_s=3600, breaker_failures=3)
 
     assert SR.breaker_open(log, cfg, now=3650) is False
