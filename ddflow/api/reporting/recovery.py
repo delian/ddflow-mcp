@@ -90,6 +90,24 @@ def _guarded_expiry(repo, log, cfg, st, swept, agent):
     return "", rows, _release_gone(log, swept), [a.as_dict() for a in actions]
 
 
+def _sweep_outcome(found, harness, data: dict[str, Any]) -> O.Outcome:
+    """Render the plain sweep/failure outcome after guarded effects have finished."""
+    if not found:
+        said = "Nothing to recover — no expired leases, no orphan worktrees."
+        return O.nothing(
+            "recover", said + (f" ({harness_line(harness)})" if harness else ""), **data
+        )
+    failures = [r for r in data["applied_rows"] if r["note"].startswith("failed:")]
+    if failures:
+        return O.failed(
+            "recover",
+            f"{len(failures)} recovery step(s) failed while applying: "
+            + "; ".join(f"{r['item']}: {r['note']}" for r in failures[:4]),
+            **data,
+        )
+    return O.ok("recover", **data)
+
+
 def _sweep_view(repo: Path, item: str, apply: bool, agent: str) -> O.Outcome:
     """The plain `recover` answer: the lease sweep (with ``apply``, its safe half and the release
     of stale entries) as one list."""
@@ -146,20 +164,7 @@ def _sweep_view(repo: Path, item: str, apply: bool, agent: str) -> O.Outcome:
         "operator_actions": operator_actions,
         "_render": {"found": found, "salvageable": salvageable, "harness": harness},
     }
-    if not found:
-        said = "Nothing to recover — no expired leases, no orphan worktrees."
-        return O.nothing(
-            "recover", said + (f" ({harness_line(harness)})" if harness else ""), **data
-        )
-    failures = [r for r in applied_rows if r["note"].startswith("failed:")]
-    if failures:
-        return O.failed(
-            "recover",
-            f"{len(failures)} recovery step(s) failed while applying: "
-            + "; ".join(f"{r['item']}: {r['note']}" for r in failures[:4]),
-            **data,
-        )
-    return O.ok("recover", **data)
+    return _sweep_outcome(found, harness, data)
 
 
 def recover(
