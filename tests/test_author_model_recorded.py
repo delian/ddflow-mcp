@@ -143,3 +143,25 @@ def test_a_model_string_in_an_event_that_declares_no_model_id_is_still_redacted(
             assert ev["data"]["fields"]["body"] == PLACEHOLDER
         if ev["kind"] == "ask.requested":
             assert MODEL not in ev["data"]["text"]
+
+
+def test_a_model_string_that_is_also_a_service_name_stays_a_name(proj):
+    """Two local reviewers, the model of one named like the other: the name wins."""
+    (proj / ".ddflow" / "reviewers.toml").write_text(
+        "[[reviewer]]\n"
+        f'name = "{NAME}"\n'
+        'kind = "openai"\n'
+        'base_url = "http://127.0.0.1:8000/v1"\n'
+        f'model = "{MODEL}"\n'
+        "[[reviewer]]\n"
+        'name = "second-reviewer"\n'
+        'kind = "openai"\n'
+        'base_url = "http://127.0.0.1:8001/v1"\n'
+        f'model = "{NAME}"\n'
+    )
+    log = EventLog(proj, "carol")
+    log.append("item.completed", "T1", {"kind": "task", "author_model": NAME, "note": NAME})
+    log.append("item.completed", "T2", {"kind": "task", "author_model": MODEL})
+    first, second = _events(proj, "item.completed")[-2:]
+    assert first.data["author_model"] == PLACEHOLDER and NAME not in first.data["note"]
+    assert second.data["author_model"] == MODEL, "a model id that is nobody's name stays"

@@ -82,6 +82,10 @@ def _reviewer_redact_names(root: Path, models: set[str] | None = None) -> list[s
                 out.append(model)
                 if models is not None:
                     models.add(model)
+        if models is not None:
+            # A string that is ALSO some reviewer's service name is a name first: sparing it
+            # as a model id would write that service name into the log.
+            models.difference_update(str(n) for n in blocks)
         return out
     except Exception:
         return []
@@ -488,8 +492,9 @@ class EventLog(_GuardMixin, _ReadMixin):
                 up = getattr(cfg, "upstream", None)
                 names = [str(n) for n in (getattr(up, "redact_extra", None) or [])]
                 models: set[str] = set()
+                protected = set(names)  # configured names: never a model id, whatever says so
                 names.extend(_reviewer_redact_names(self.root, models))
-                self._model_names = frozenset(models)
+                self._model_names = frozenset(models - protected)
             except Exception:
                 # an unreadable config: the built-in patterns for THIS write, and the config is
                 # read again on the next one, so a fixed config is not shadowed by the fallback
