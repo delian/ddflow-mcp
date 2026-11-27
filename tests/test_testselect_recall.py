@@ -35,6 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from helpers import git_proc, git_raw
 
 from ddflow.adapters import clock as AC
+from ddflow.adapters import env as AE
 from ddflow.adapters.fakes.clock import FakeClock
 from ddflow.config import Config
 from ddflow.services import testidents as TI
@@ -261,7 +262,7 @@ def _one(sha: str) -> tuple[int, int, list[str], list[str]] | None:
 
 def _replay_results(shas: list[str]) -> list[tuple[int, int, list[str], list[str]]]:
     """Replay every merge, or skip an xdist run before its partial window can be scored."""
-    if os.environ.get("PYTEST_XDIST_WORKER"):
+    if AE.DEFAULT.get("PYTEST_XDIST_WORKER"):
         started = CLOCK.monotonic()
         results = []
         for completed, sha in enumerate(shas):
