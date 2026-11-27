@@ -45,5 +45,10 @@ Enable the server in **Settings → MCP** the first time; Cursor requires explic
 approval for a newly-seen server, which is a per-machine step no config file can do for
 you.
 
+**As a ddflow lane:** not yet. The descriptor records the documented headless command (`agent -p --trust --approve-mcps --force --output-format stream-json`,
+`--workspace` for the worktree), but no MCP door: the docs do not say where a lane-private
+`mcp.json` would be read, so `ddflow lanes` refuses a cursor lane and names the gap until a probe
+settles it.
+
 **Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
 person's stop) run `ddflow stop`; the driver's section 4 says what it does.
