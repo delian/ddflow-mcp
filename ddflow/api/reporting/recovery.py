@@ -146,7 +146,7 @@ def _sweep_view(repo: Path, item: str, apply: bool, agent: str) -> O.Outcome:
     # A plain view is a READ first: never call sweep(apply=True) before its config has
     # authorised the effect. The guarded SR.apply path owns any actual expiry/resume.
     source = L.scan if apply else L.sweep
-    swept = [r for r in source(log, cfg, repo) if not item or r.item == item]
+    swept = [r for r in source(log, cfg, repo, state=st) if not item or r.item == item]
     # the harness's own clean trees are one line, not an entry each (RC-recover-cleanup)
     found, harness = split_harness(swept)
     released: list[str] = []

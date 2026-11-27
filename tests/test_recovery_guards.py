@@ -350,6 +350,31 @@ def test_plain_apply_flock_contention_is_refused(repo, monkeypatch):
     assert not fold(log.read_all()).items["T1"].lease.expired_at
 
 
+def test_plain_apply_reuses_loaded_snapshot_when_item_arrives(repo, monkeypatch):
+    run_cli(repo, "init")
+    log = EventLog(repo, "seed")
+    log.append("phase.added", "P1", {"title": "p"})
+    _, cfg, st = REPORTING._load(repo, "guard-test")
+    seen = []
+    original_scan = REPORTING.L.scan
+
+    def observe_scan(*args, **kwargs):
+        seen.append(kwargs.get("state"))
+        return original_scan(*args, **kwargs)
+
+    monkeypatch.setattr(REPORTING.L, "scan", observe_scan)
+    monkeypatch.setattr(REPORTING, "_load", lambda _repo, _agent: (log, cfg, st))
+    log.append("task.added", "T-new", {"parent": "P1", "title": "new lease", "globs": ["src/*"]})
+    LC.claim(repo, "T-new", agent="old-owner")
+    monkeypatch.setattr(L.time, "time", lambda: datetime.now(UTC).timestamp() + 500)
+
+    result = REPORTING.recover(repo, apply=True, agent="guard-test")
+
+    assert seen and all(state is st for state in seen)
+    assert result.exit in {0, 2}, result.data
+    assert not any(event.kind == "recovery.resumed" for event in log.read_all())
+
+
 def test_plain_apply_mid_pass_stop_has_real_cause(repo, monkeypatch):
     log, _action, _claimed = _expired_plan(repo, monkeypatch)
     cfg = _recover_cfg(repo)

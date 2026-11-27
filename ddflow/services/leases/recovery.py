@@ -648,14 +648,16 @@ def _expiry_guard(log, cfg, repo, initial_state, original) -> Callable[[State, I
     return refuse
 
 
-def sweep(log: EventLog, cfg: Config, repo: Path, *, apply: bool = False) -> list[Recovery]:
+def sweep(
+    log: EventLog, cfg: Config, repo: Path, *, apply: bool = False, state: State | None = None
+) -> list[Recovery]:
     """Report recoverable state; with ``apply``, record expiry for an expired lease whose
     tree holds NO uncommitted files (``dirty_files == 0``). A dirty tree is never touched
     automatically, whatever the policy -- the knob controls convenience, not safety. A
     clean-of-dirty tree whose branch holds unmerged COMMITS is also expired: the release
     frees only the claim and the branch keeps the commits, so the item re-enters the
     ready/resume set (B4e7c440b3d)."""
-    state = _fold(log)
+    state = _fold(log) if state is None else state
     found = scan(log, cfg, repo, state=state, capture_fence=apply)
     if apply:
         for rec in found:
