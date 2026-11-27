@@ -215,24 +215,31 @@ def _show_record(repo: Path, st, rid: str, history: bool = False) -> O.Outcome |
     for kind, attr, whole in _RECORDS:
         pool = getattr(st, attr)
         if rid in pool:
-            record = {**plain(pool[rid]), "id": rid, "kind": kind, **_corrected(st, kind, rid)}
-            extra = {**addenda(st, rid), **_corrected(st, kind, rid), "history": history}
+            # Additions, links and corrections ride on the wire record too (as a research
+            # note's do), so `--json` and MCP see what the text shows.
+            extra = {**addenda(st, rid), **_corrected(st, kind, rid)}
+            record = {**plain(pool[rid]), "id": rid, "kind": kind, **extra}
             return _record_outcome(
-                rid, record, {**record_summary(st, rid), **extra}, whole.format(id=rid)
+                rid,
+                record,
+                {**record_summary(st, rid), **extra, "history": history},
+                whole.format(id=rid),
             )
     rule = _rule(repo, rid)
     if rule is None:
         return None
     if isinstance(rule, O.Outcome):
         return rule  # the rule exists but could not be read: say so, not "no such item"
+    extra = addenda(st, rid)
     summary = {
         "kind": "rule",
         "title": rule.get("title", ""),
         "text": rule.get("content", ""),
-        **addenda(st, rid),
+        **extra,
         "history": history,
     }
-    return _record_outcome(rid, {**rule, "kind": "rule"}, summary, f"ddflow rule show {rid}")
+    record = {**rule, "kind": "rule", **extra}
+    return _record_outcome(rid, record, summary, f"ddflow rule show {rid}")
 
 
 def _rule(repo: Path, rid: str) -> dict[str, Any] | O.Outcome | None:

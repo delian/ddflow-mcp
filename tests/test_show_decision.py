@@ -111,3 +111,16 @@ def test_a_corrected_decision_shows_its_corrections_and_history(repo):
     _c, every, _e = run_cli(repo, "show", "D-x", "--history")
     assert "Pick x today" in latest and "corrected title" in latest, latest
     assert "corrections (2):" in every, every
+
+
+def test_the_json_record_carries_its_links_and_corrections(repo):
+    _decided(repo)
+    run_cli(repo, "decision", "add", "--id", "D-z", "--title", "Other", "--decision", "Z.", "--new")
+    assert run_cli(repo, "link", "D-z", "--related", "D-x", "--reason", "same area")[0] == 0
+    run_cli(
+        repo, "correct", "D-x", "--field", "title", "--text", "Pick x now", "--reason", "clearer"
+    )
+    code, out, err = run_cli(repo, "--json", "show", "D-x")
+    assert code == 0, out + err
+    body = json.loads(out)
+    assert body["linked_from"] and body["corrections"], body
