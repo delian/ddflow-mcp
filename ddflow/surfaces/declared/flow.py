@@ -130,6 +130,9 @@ COMMANDS: tuple[Command, ...] = (
         payload="",
         render=L.pr_checks_text,
         cli=CliPolicy(shown=(OK,), body_always=True),
+        reason="no MCP tool yet: a tool costs about 150 session-start tokens and the 33800 "
+        "ceiling (D-start-cost-ceiling-33800-2026-11-24) has no room; CS-pr-checks-mcp asks the "
+        "operator. The same report is ddflow.api.pr_checks",
     ),
     Command(
         path=("version", "show"),
