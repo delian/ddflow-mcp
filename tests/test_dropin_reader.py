@@ -264,8 +264,8 @@ def test_the_drop_in_load_cost_stays_inside_its_budget(tmp_path, layout, monkeyp
     for cfg in (uncached[0], cached[0]):
         _assert_layer_stack(
             cfg,
-            ttl=Config().lease.ttl_s,  # untouched packaged default
-            ttl_source="default",
+            ttl=7000,
+            ttl_source="file",
             heartbeat=42,  # project file over packaged
             heartbeat_source="file",
             every_days=2,  # machine-local over packaged
