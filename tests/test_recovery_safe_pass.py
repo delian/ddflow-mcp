@@ -252,6 +252,46 @@ def test_expiry_fence_reuses_the_decider_supplied_state(repo, monkeypatch):
     assert len(folds) == 1, "nested lifecycle code must not fold inside the append lock"
 
 
+def test_verified_abandon_reprojects_a_claim_changed_by_followup(repo, monkeypatch):
+    """An append-permitted peer claim becomes the owned state; it is never hidden by a mark reset."""
+    run_cli(repo, "init")
+    log = EventLog(repo, "seed")
+    log.append("phase.added", "P1", {"title": "p"})
+    log.append("task.added", "T1", {"parent": "P1", "title": "t", "globs": ["src/*"]})
+    assert LC.claim(repo, "T1", agent="old-owner").exit == 0
+    current = fold(log.read_all()).items["T1"].lease
+    assert L.expire(log, "T1", reason="settle the projection fixture")
+    snapshot = fold(log.read_all())
+    snapshot._recovery_log_mark = log.mark()
+
+    def acquire_inside_followup(log_, state, cfg, item, gate=""):
+        acquired = L._acquire_locked(
+            log_,
+            cfg,
+            item,
+            holder="incoming-owner",
+            worktree=current.worktree,
+            branch=current.branch,
+            force=True,
+        )
+        assert acquired.holder == "incoming-owner"
+        assert state.items[item].lease.holder == "incoming-owner"
+        return []
+
+    monkeypatch.setattr(abandon_ops.SF, "settle", acquire_inside_followup)
+    with log.transaction():
+        out = LC.abandon(
+            repo,
+            "T1",
+            reason="test projection",
+            agent="recovery-test",
+            verified_state=snapshot,
+        )
+
+    assert out.exit == 0, out.reason
+    assert fold(log.read_all()).items["T1"].lease is None
+
+
 def test_verified_state_requires_owned_matching_transaction(repo, monkeypatch):
     """A snapshot supplied without its owning valid transaction cannot close an expiry."""
     log, _action, _ = _expired_plan(repo, monkeypatch)

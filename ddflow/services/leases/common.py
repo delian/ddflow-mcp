@@ -14,7 +14,7 @@ from ...core import globs as GL
 from ...core.admission import conflicts, glob_conflict
 from ...core.admission import glob_clashes as _glob_clashes
 from ...core.flow import branch_name, line_key
-from ...core.model import Item, Lease, State, fold
+from ...core.model import HANDLERS, Item, Lease, State, fold, upcast
 from ...infra import worktree as W
 from ...infra.log import EventLog, bare_agent_id
 from ...infra.log._lock import _HELD, _held_key
@@ -56,6 +56,54 @@ def _assert_scope(log: EventLog, state: State | None, mark, item_id: str = "") -
             "verified_state needs its owning transaction and matching ledger mark",
             item=item_id,
         )
+
+
+class _ProvenLog:
+    """Maintain a validated state and matching mark through THIS path's own appends.
+
+    Every public append -- including batches through other follow-up helpers -- is first
+    scoped, then projected by the SAME core handlers a full fold uses. There is no new IO
+    port: all other behaviour delegates to the original ``EventLog``. A foreign marker or
+    an unprojected state change therefore cannot be laundered by assigning a newer mark.
+    """
+
+    __slots__ = ("_log", "_state")
+
+    def __init__(self, log: EventLog, state: State) -> None:
+        _assert_scope(log, state, getattr(state, "_recovery_log_mark", None))
+        self._log = log
+        self._state = state
+
+    def __getattr__(self, name: str):
+        return getattr(self._log, name)
+
+    def _project(self, events) -> None:
+        for event in events:
+            current = upcast(event)
+            HANDLERS[current.kind](self._state, current)
+            self._state.event_count += 1
+            self._state.last_lamport = max(self._state.last_lamport, event.lamport)
+        self._state._recovery_log_mark = self._log.mark()
+
+    def append(self, *args, **kwargs):
+        _assert_scope(
+            self._log,
+            self._state,
+            getattr(self._state, "_recovery_log_mark", None),
+        )
+        event = self._log.append(*args, **kwargs)
+        self._project([event])
+        return event
+
+    def append_many(self, items):
+        _assert_scope(
+            self._log,
+            self._state,
+            getattr(self._state, "_recovery_log_mark", None),
+        )
+        events = self._log.append_many(items)
+        self._project(events)
+        return events
 
 
 def glob_clashes(
