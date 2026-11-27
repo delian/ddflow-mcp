@@ -48,6 +48,9 @@ class Inputs:
     live: Sequence[REG.Entry] = field(default_factory=tuple)  #: lanes that count against the caps
     key_missing: str = ""  #: the NAME of a key variable the route needs and this process lacks
     endpoint_refusals: Sequence[str] = ()  #: ``capacity.refusals``: a full or too small pool
+    plugin_reason: str = ""  #: why current plugin bytes lack person consent ("" = approved/none)
+    plugin_digest: str = ""  #: current lanehooks plugin-source digest, for diagnostics
+    plugin_harness: str = ""  #: harness of the exact `lanes approve plugin:<harness>` route
 
 
 def _switch(inp: Inputs) -> list[Refusal]:
@@ -91,6 +94,15 @@ def _template(inp: Inputs) -> list[Refusal]:
                     "unapproved",
                     f"template {inp.template!r} is not approved at its digest: {inp.approval_reason}",
                     f"a person runs: ddflow lanes approve {inp.template}",
+                )
+            )
+        if inp.plugin_reason:
+            out.append(
+                Refusal(
+                    "unapproved",
+                    f"lane hook plugin consent is missing or stale at digest "
+                    f"{inp.plugin_digest or 'unavailable'}: {inp.plugin_reason}",
+                    f"a person runs: ddflow lanes approve plugin:{inp.plugin_harness}",
                 )
             )
     if not inp.item_known:

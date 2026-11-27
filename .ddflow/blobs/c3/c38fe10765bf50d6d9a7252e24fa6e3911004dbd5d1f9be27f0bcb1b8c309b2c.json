@@ -1,0 +1,1 @@
+{"ids":["tests/test_upgrade_dry_run_diagnostics.py::test_a_rehearsal_that_could_not_run_explains_itself_too_but_a_missing_old_ddflow_does_not","tests/test_upgrade_dry_run_diagnostics.py::test_a_passing_dry_run_writes_no_diagnostics"],"sha":"2be8a997356778b07328169c3c639b4bd0c4aba4"}

@@ -2,7 +2,7 @@
 
 `surfaces/parsers/lanes.py` registers the command-line half and `surfaces/tools/__init__.py`
 takes the MCP entry (D-unify 4). Read-only by construction except `view=approve`, a person's
-act that records a lane-template approval and spawns no process, kills nothing and starts no
+act that records a lane-template or plugin approval and spawns no process, kills nothing and starts no
 daemon (D-sched-no-daemon). Acting on a lane (starting, resuming) is a different command
 (P-agent-parity.launcher).
 """
@@ -135,7 +135,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "view",
                 help="state (default), brief, advise, lead, fleet, resume, ended, owners, adopt, log, pty or approve <template>.",
-                cli_help="state (default), brief <lane>, advise, lead, fleet, resume [<lane>] (no lane: the RESUME LANES plan), ended, owners, adopt <lane>, log <lane>, pty <lane>, parked, park <item>, discard <item> or approve <template> (auth:<harness> / revoke-auth:<harness>: a person consents to, or withdraws, a harness's read-only login pass-through)",
+                cli_help="state (default), brief <lane>, advise, lead, fleet, resume [<lane>] (no lane: the RESUME LANES plan), ended, owners, adopt <lane>, log <lane>, pty <lane>, parked, park <item>, discard <item> or approve <template> (auth:<harness> / revoke-auth:<harness>: login pass-through; plugin:<harness> / revoke-plugin:<harness>: current plugin bytes)",
                 positional=True,
                 nargs="?",
                 choices=(
