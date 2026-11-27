@@ -5,7 +5,10 @@ The owner of a lane is the control session whose command claimed it (subagents s
 parent's session). One event kind, ``lane.owned``, records an owner at an EPOCH:
 
 * ``record_claim`` (``ddflow claim``): the first owner is epoch 1; another owner instance
-  claiming the lane takes the next epoch; the same instance again writes nothing.
+  claiming the lane takes the next epoch. The same instance again writes nothing when asked
+  plainly (a heartbeat's first-owner record); a GRANTED claim asks ``dated=True`` and appends
+  the record again at the same epoch, under the lease's own lock hold, so the owner record is
+  never older than the lease it was made with (``not_the_claimer``, Bd7bb244b65).
 * ``adopt`` (``ddflow lanes adopt``): a compare-and-swap on the epoch, decided under the log's
   append lock (``decide_then_append``), so of two controllers that read the same epoch only one
   writes epoch+1 and the other is told the epoch moved. It takes a lane whose owner is
