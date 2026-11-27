@@ -167,14 +167,68 @@ def _request(loaded, todo: list[_Target], field: str, reason: str, approval: str
     )
 
 
-def _spend(loaded, ids: Sequence[str], spec: tuple[str, Any, str], ask_id: str):
-    """Correct ``ids`` on the approval ``ask_id``: each against the state read under the lock.
+def _within(st: Any, batch: CB.Batch, ids: Sequence[str], field: str, text: Any):
+    """(ids the request lists, ids that need nothing, why this call is not the request's).
 
     The list is the REQUEST's, not a fresh resolution of the ids: a record removed since the
     request must reach the plan and be named as skipped, not fail the run for the records
     still there. An id the request does not list is in the way only when it does not hold the
-    new value already (a request never lists a record that needs no change). ``spec`` is
-    (field, new text, reason)."""
+    new value already (a request never lists a record that needs no change)."""
+    listed = batch.by_id()
+    want = CB.shown(batch.new)
+    kind = batch.rows[0].kind if batch.rows else ""
+    new, refusal = RC._new_values(kind, {field: text}) if kind else ({}, None)
+    if batch.field != field or refusal is not None or [CB.shown(v) for v in new.values()] != [want]:
+        return [], [], "is of another field or value"
+    unlisted, extra = [], []
+    for rid in (i for i in ids if i not in listed):
+        held = [
+            k
+            for k in RC._kinds_of(st, rid)
+            if CB.shown(getattr(RU._record_of(st, k, rid), RC._field_name(k, field), "")) == want
+        ]
+        (unlisted if held else extra).append(rid)
+    if extra:
+        return [], [], f"does not list {', '.join(extra)}"
+    return [i for i in ids if i in listed], unlisted, ""
+
+
+def _plan_of(rc: Any, batch: CB.Batch, ids: Sequence[str], reason: str, skipped: list) -> CB.Plan:
+    """The plan `spend_each` runs under the lock: each listed record against the state read
+    THERE, corrected only when it still holds what the question showed; the rest go to
+    ``skipped`` with why."""
+    listed = batch.by_id()
+
+    def why_not(rec: Any, row: CB.Row) -> str:
+        if rec is None:
+            return f"no {row.kind} {row.id} any more"
+        now = getattr(rec, row.name, "")
+        if CB.shown(now) == CB.shown(batch.new):
+            return "already holds the new value"
+        if CB.held(now, batch.clip) != row.old:
+            return "changed since the request: the operator approved another value"
+        return ""
+
+    def plan(state: Any, stamp: dict[str, Any]) -> list[CB.Effect]:
+        skipped.clear()
+        effects: list[CB.Effect] = []
+        for rid in ids:
+            row = listed[rid]
+            if why := why_not(RU._record_of(state, row.kind, rid), row):
+                skipped.append(_skip(rid, why))
+                continue
+            fields = {row.name: batch.new}
+            effects.append(
+                (rid, RC.event_data(rc, row.kind, fields, reason, stamp={"approval": stamp}))
+            )
+        return effects
+
+    return plan
+
+
+def _spend(loaded, ids: Sequence[str], spec: tuple[str, Any, str], ask_id: str):
+    """Correct ``ids`` on the approval ``ask_id``: each against the state read under the lock.
+    ``spec`` is (field, new text, reason)."""
     log, cfg, st = loaded
     field, text, reason = spec
     batch = CB.stored(asks_of(st).get(ask_id))
@@ -184,63 +238,25 @@ def _spend(loaded, ids: Sequence[str], spec: tuple[str, Any, str], ask_id: str):
             f"refusing: {ask_id} is not a batch correction request. File one with "
             f"`--approval {CN.REQUEST}`. Nearest verb: {NEAREST}.",
         )
-    listed = batch.by_id()
-    want = CB.shown(batch.new)
-    kind = batch.rows[0].kind if batch.rows else ""
-    new, refusal = RC._new_values(kind, {field: text}) if kind else ({}, None)
-    unlisted, extra = [], []
-    for rid in ids:
-        if rid in listed:
-            continue
-        held = [
-            k
-            for k in RC._kinds_of(st, rid)
-            if CB.shown(getattr(RU._record_of(st, k, rid), RC._field_name(k, field), "")) == want
-        ]
-        (unlisted if held else extra).append(rid)
-    same_value = refusal is None and [CB.shown(v) for v in new.values()] == [want]
-    if extra or batch.field != field or not same_value:
-        what = f"does not list {', '.join(extra)}" if extra else "is of another field or value"
+    ids, unlisted, what = _within(st, batch, ids, field, text)
+    if what:
         return O.refused(
             VERB,
             f"refusing: {ask_id} {what}: an approval is of the list and the value the "
             f"operator read. Request a new approval (`--approval {CN.REQUEST}`).",
             approval=ask_id,
         )
-    ids = [i for i in ids if i in listed]
     skipped: list[dict[str, str]] = []
-
-    def plan(state: Any, stamp: dict[str, Any]) -> list[CB.Effect]:
-        skipped.clear()
-        effects: list[CB.Effect] = []
-        for rid in ids:
-            row = listed[rid]
-            rec = RU._record_of(state, row.kind, rid)
-            now = getattr(rec, row.name, "") if rec is not None else ""
-            if rec is None:
-                skipped.append(_skip(rid, f"no {row.kind} {rid} any more"))
-            elif CB.shown(now) == CB.shown(batch.new):
-                skipped.append(_skip(rid, "already holds the new value"))
-            elif CB.held(now, batch.clip) != row.old:
-                skipped.append(
-                    _skip(rid, "changed since the request: the operator approved another value")
-                )
-            else:
-                data = RC.event_data(
-                    cfg.records, row.kind, {row.name: batch.new}, reason,
-                    stamp={"approval": stamp},
-                )  # fmt: skip
-                effects.append((rid, data))
-        return effects
-
     canon = CB.canon_of(log.agent_id, batch, reason)
+    plan = _plan_of(cfg.records, batch, ids, reason, skipped)
     decided, done, left = CB.spend_each(log, cfg, canon, ask_id, plan)
     if not decided.ok:
         return O.refused(VERB, decided.message, approval=ask_id)
+    named = {s["id"] for s in skipped}
     skipped += [
         _skip(rid, "the approval has no use left")
         for rid in ids
-        if rid not in done and rid not in {s["id"] for s in skipped}
+        if rid not in done and rid not in named
     ]
     skipped += [_skip(rid, "already holds the new value") for rid in unlisted]
     return _result(done, skipped, reason, approval=ask_id, uses_left=left)
