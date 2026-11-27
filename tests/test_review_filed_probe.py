@@ -19,7 +19,7 @@ from test_confirmed_findings_block import BLOCKER, _confirmed, _passed_over_it
 
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
-from ddflow.services.gates.failed_review import _filed, filing_ids
+from ddflow.services.gates.failed_review import _filed, _filing_ids
 
 HELD = "complete holds 1 confirmed finding(s)"
 
@@ -132,7 +132,7 @@ def test_filing_ids_are_the_live_records(repo, tmp_path):
     open_bug = _bug(repo, "x.py is wrong")
     dead_bug = _bug(repo, "y.py looked wrong")
     _cli(repo, "bug", "invalid", dead_bug, "--reason", "not a defect after all")
-    ids = filing_ids(fold(EventLog(repo).read_all(), strict=False))
+    ids = _filing_ids(fold(EventLog(repo).read_all(), strict=False))
     assert {"T1", "T7", open_bug} <= ids and not {"T8", "T9", dead_bug} & ids
 
 

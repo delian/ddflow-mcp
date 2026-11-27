@@ -36,7 +36,7 @@ _PLAIN_WORD = re.compile(r"[a-z]+")
 _FILED_AS = re.compile(r"\bfiled\s+as\s+([A-Za-z0-9][A-Za-z0-9_.-]*)", re.IGNORECASE)
 
 
-def filing_ids(state: State) -> frozenset[str]:
+def _filing_ids(state: State) -> frozenset[str]:
     """The ids a confirmed finding may be FILED under: live tracked work. A removed or abandoned
     item, and a bug closed invalid, track nothing, so naming one is no filing (B0c9c5bdc79)."""
     items = (i for i, it in state.items.items() if not it.removed and it.state != ABANDONED)
@@ -45,7 +45,7 @@ def filing_ids(state: State) -> frozenset[str]:
 
 
 def _filed(probe: str, known: Container[str] | None) -> bool:
-    """Does a confirmed triage's probe name a bug or task that exists (``known``: `filing_ids`)?
+    """Does a confirmed triage's probe name a bug or task that exists (``known``: `_filing_ids`)?
     That is the finding FILED: it is somebody's tracked work, no longer an unanswered review.
     A plain lowercase word counts only in the explicit `filed as <id>` form, so prose that
     happens to spell an item id ("the loop exits early") is no filing (B0c9c5bdc79). None: the
@@ -253,7 +253,7 @@ def failed_review_blockers(
         gd = (defs or {}).get(g) or DEFAULT_GATES.get(g)
         if gd is None or not gd.reviewer:
             continue
-        why, counts = _failure_and_counts(it, g, known=filing_ids(state))
+        why, counts = _failure_and_counts(it, g, known=_filing_ids(state))
         if why:
             rows.append(f"{g} ({why})")
             used, cap = rounds_used(it, g), cfg.review.max_rounds
@@ -290,7 +290,7 @@ def _confirmed_blockers(
     recorded findings still hold a confirmed one nobody fixed, filed or waived (B5280e03da1): the
     block follows the finding, not the gate's outcome. A skipped gate is the operator's recorded
     waiver and is never asked."""
-    known = filing_ids(state)
+    known = _filing_ids(state)
     rows: list[str] = []
     for g in pipeline_for(it, cfg):
         gd = (defs or {}).get(g) or DEFAULT_GATES.get(g)
