@@ -13,6 +13,7 @@ at their own terminal needs no id, and the refusal says so.
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import re
 import sys
@@ -114,14 +115,28 @@ def ddflow(proj: Path, capsys, *argv: str) -> tuple[int, str, str]:
 # -- the parser: a refusal never names a flag its verb does not take ----------------------------
 
 #: Sites whose CLI form does not take `--approval`, each with why. Shrink-only: a new gated verb
-#: is not added here, it gets the flag.
+#: is not added here, it gets the flag. None of them may print the approval route (checked
+#: below): a verb can never both name `--approval` in a refusal and refuse to parse it.
 NO_APPROVAL_FLAG = {
     "channel.consent": "relayed through `approvals ask`/`attest`, which offer the consent itself",
     "token.manage": "T3 terminal-only by decision (sites.TERMINAL_ONLY; DX-tokens-chat-route)",
     "config.reviewer_command": "T3 terminal-only by decision (sites.TERMINAL_ONLY)",
     "skew.override": "a flag on every write command, relayed consent (--allow-older-version)",
-    "release.force": "NS-parity-ratchet: `release --force` has no --approval yet",
+    "release.force": "its refusal names `--force --reason`, which the agent passes itself",
 }
+#: What a function must call to print the route: the gate that words it, or the shared refusal.
+ROUTE_PRINTERS = ("operator_gate", "hints.route", ".refusal(")
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _source_of(ref: str) -> str:
+    """The source text of ``module.py:function`` (a Site's `functions` entry)."""
+    path, _, name = ref.partition(":")
+    text = (ROOT / path).read_text()
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
+            return ast.get_source_segment(text, node) or ""
+    raise AssertionError(f"{ref}: no such function")
 
 
 def _sub(parser: argparse.ArgumentParser, word: str) -> argparse.ArgumentParser | None:
@@ -153,6 +168,18 @@ def test_every_gated_verb_whose_refusal_names_the_approval_route_parses_it():
         if s.verb not in NO_APPROVAL_FLAG and not _takes_approval(_parser_of(s.command))
     )
     assert missing == [], f"refusals name --approval, the verbs do not take it: {missing}"
+    # the premise, not the list: a Site whose command names the flag is never exempt, and an
+    # exempt verb's own code prints no approval route
+    named = sorted(v for v in NO_APPROVAL_FLAG if "--approval" in sites.BY_VERB[v].command)
+    assert named == [], f"exempt, yet their CLI form names --approval: {named}"
+    printing = sorted(
+        f"{v}: {ref} calls {word}"
+        for v in NO_APPROVAL_FLAG
+        for ref in sites.BY_VERB[v].functions
+        for word in ROUTE_PRINTERS
+        if word in _source_of(ref)
+    )
+    assert printing == [], f"exempt verbs that print the approval route: {printing}"
     stale = sorted(v for v in NO_APPROVAL_FLAG if v not in sites.BY_VERB)
     assert stale == [], f"exempt verbs that no longer exist: {stale}"
     fixed = sorted(
