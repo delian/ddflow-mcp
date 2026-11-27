@@ -5,8 +5,11 @@ predicts a ticket's cost (SQ-priority-fair-queue; R-suite-lock-principles-2026-1
 
 Order, with ``waiting`` = the live tickets:
 
-1. a ticket that has waited ``[suites].max_wait_factor`` times its own predicted cost is OVERDUE
-   and goes first (oldest first): nothing waits past that bound whatever arrives behind it;
+1. a ticket that has waited ``[suites].max_wait_factor`` times its own predicted cost -- or half
+   the waiter's wait budget ``[ci].suite_wait_s``, whichever comes first -- is OVERDUE and goes
+   first (oldest first): nothing waits past that bound whatever arrives behind it. The budget
+   cap matters for a long run: 3 x a 25-minute suite is far past a 30-minute budget, so without
+   it the waiter gave up before aging could ever move it to the head (B726e5a138c, Bfba63e012d);
 2. then by class: a fix of red main and the merge-queue integrator first, then a phase's closing
    run, then an item's run, then a baseline measurement;
 3. within a class the shortest predicted run first (a short run ahead of a long one cuts the mean
@@ -34,6 +37,15 @@ CLASSES = ("red_main", "integrator", "phase", "item", "baseline")
 ITEM = "item"
 COSTS = "costs.json"
 SECONDS_PER_MINUTE = 60
+#: The share of the wait budget after which a waiter is overdue: early enough that, aged to
+#: the head, it still has the head's own budget to take the slot (`suitelock` restarts it there).
+OVERDUE_SHARE = 0.5
+
+
+def overdue_cap(wait_budget_s: float) -> float:
+    """The waited seconds after which any ticket is overdue, from the wait budget (``inf`` for a
+    budget of 0 or less: no cap, the cost-based bound alone)."""
+    return wait_budget_s * OVERDUE_SHARE if wait_budget_s > 0 else math.inf
 
 
 @dataclass(frozen=True)
@@ -61,15 +73,21 @@ def _rank(klass: str) -> int:
 
 
 def order(
-    waiting: list[Waiting], *, max_wait_factor: float, agent_share: float, default_cost_s: float
+    waiting: list[Waiting],
+    *,
+    max_wait_factor: float,
+    agent_share: float,
+    default_cost_s: float,
+    overdue_cap_s: float = math.inf,
 ) -> list[Waiting]:
-    """``waiting`` in the order the slots are offered (see the module docstring)."""
+    """``waiting`` in the order the slots are offered (see the module docstring);
+    ``overdue_cap_s`` (`overdue_cap`) bounds the aging so it is reachable within the wait."""
 
     def cost(w: Waiting) -> float:
         return w.cost_s if w.cost_s > 0 else default_cost_s
 
     def overdue(w: Waiting) -> bool:
-        return w.waited_s >= max_wait_factor * max(cost(w), 1.0)
+        return w.waited_s >= min(max_wait_factor * max(cost(w), 1.0), overdue_cap_s)
 
     def key(w: Waiting) -> tuple:
         if overdue(w):  # first, oldest first

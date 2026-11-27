@@ -1,0 +1,111 @@
+"""B726e5a138c / Bfba63e012d: a waiter slipped back in the suite queue and gave up UNAVAILABLE
+on every attempt.
+
+Shorter or higher-class tickets go first by design, and the aging bound (`max_wait_factor` x
+the ticket's own predicted cost) is what stops that from starving anyone. But for a full
+suite that bound is hours (3 x 25-57 min), while the waiter gives up after `[ci].suite_wait_s`
+(30 min): the bound was unreachable, so a long run behind a stream of short ones always timed
+out. The aging bound is now capped below the wait budget, so a waiter is aged to the head
+while it still has time to take the slot.
+"""
+
+from __future__ import annotations
+
+from ddflow.services import suitequeue as SQ
+
+FACTOR, SHARE, DEFAULT = 3.0, 1.0, 600.0
+FULL_SUITE = 1500.0  # 25 min, a measured full run
+SHORT = 300.0  # 5 min, a selected run
+
+
+def _line(waited_long: float) -> list[SQ.Waiting]:
+    return [
+        SQ.Waiting("long", "item", FULL_SUITE, "sh-1", waited_long),
+        SQ.Waiting("short-a", "item", SHORT, "aa-B", 30.0),
+        SQ.Waiting("short-b", "item", SHORT, "nx-1", 10.0),
+    ]
+
+
+def test_without_a_cap_a_long_run_behind_short_ones_is_never_aged_in_time():
+    """The pre-fix behaviour, kept as the default of `order` (no cap): 20 minutes in, a full
+    suite still ranks behind every new short run, because aging needs 75 minutes."""
+    got = SQ.order(_line(1200.0), max_wait_factor=FACTOR, agent_share=SHARE, default_cost_s=DEFAULT)
+    assert got[0].name != "long"
+
+
+def test_a_waiter_is_aged_to_the_head_before_its_wait_budget_runs_out():
+    wait_budget = 1800.0  # [ci].suite_wait_s
+    cap = SQ.overdue_cap(wait_budget)
+    assert 0 < cap < wait_budget
+    got = SQ.order(
+        _line(cap + 1),
+        max_wait_factor=FACTOR,
+        agent_share=SHARE,
+        default_cost_s=DEFAULT,
+        overdue_cap_s=cap,
+    )
+    assert got[0].name == "long", [w.name for w in got]
+
+
+def test_the_cap_never_lengthens_a_shorter_bound():
+    """A short run's own aging bound (3 x 5 min) is below the cap and stays in force."""
+    short = SQ.Waiting("short", "item", SHORT, "x", 3 * SHORT + 1)
+    long_new = SQ.Waiting("new", "red_main", FULL_SUITE, "y", 0.0)
+    got = SQ.order(
+        [long_new, short],
+        max_wait_factor=FACTOR,
+        agent_share=SHARE,
+        default_cost_s=DEFAULT,
+        overdue_cap_s=SQ.overdue_cap(1800.0),
+    )
+    assert got[0].name == "short"
+
+
+def test_overdue_waiters_go_oldest_first():
+    cap = SQ.overdue_cap(1800.0)
+    a = SQ.Waiting("a", "item", FULL_SUITE, "p", cap + 500)
+    b = SQ.Waiting("b", "item", FULL_SUITE, "q", cap + 10)
+    got = SQ.order([b, a], max_wait_factor=FACTOR, agent_share=SHARE, default_cost_s=DEFAULT,
+                   overdue_cap_s=cap)  # fmt: skip
+    assert [w.name for w in got] == ["a", "b"]
+
+
+def test_the_lock_orders_with_the_cap_from_the_configured_wait(monkeypatch):
+    """`suitelock._ordered` passes the cap derived from `[ci].suite_wait_s`."""
+    from types import SimpleNamespace
+
+    from ddflow.services import suitelock as SL
+
+    seen = {}
+
+    def spy(rows, **kw):
+        seen.update(kw)
+        return rows
+
+    monkeypatch.setattr(SL.SQ, "order", spy)
+    cfg = SimpleNamespace(
+        suites=SimpleNamespace(max_wait_factor=3.0, agent_share=0.5, default_cost_s=600.0),
+        ci=SimpleNamespace(suite_wait_s=1800),
+    )
+    SL._ordered(cfg, __import__("pathlib").Path("/nonexistent"), [])
+    assert seen.get("overdue_cap_s") == SQ.overdue_cap(1800.0)
+
+
+def test_regression_a_long_waiter_behind_short_arrivals_reaches_the_head_in_time(tmp_path):
+    """The incident end to end through the lock's own ordering, with the shipped defaults:
+    a full suite that has waited 17 minutes is first, ahead of short runs that just arrived,
+    so it takes the slot before its 30-minute wait runs out."""
+    from ddflow.config import Config
+    from ddflow.services import suitelock as SL
+
+    cfg = Config()
+    now_ns = int(SL.CLOCK.wall() * 1e9)
+    tickets = {
+        f"{now_ns - int(1020 * 1e9)}-sh-1.t": ("item", FULL_SUITE, "sh-1"),
+        f"{now_ns - int(20 * 1e9)}-aa-B.t": ("item", SHORT, "aa-B"),
+        f"{now_ns - int(5 * 1e9)}-nx-1.t": ("item", SHORT, "nx-1"),
+    }
+    for name, (klass, cost, agent) in tickets.items():
+        SQ.write_note(tmp_path / name, klass, cost, agent)
+    line = SL._ordered(cfg, tmp_path, sorted(tickets))
+    assert line[0].agent == "sh-1", [(w.agent, round(w.waited_s)) for w in line]

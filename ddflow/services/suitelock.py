@@ -379,6 +379,10 @@ def _ordered(cfg: Any, queue: Path, names: list[str]) -> list[SQ.Waiting]:
         max_wait_factor=float(cfg.suites.max_wait_factor),
         agent_share=float(cfg.suites.agent_share),
         default_cost_s=float(cfg.suites.default_cost_s),
+        # aged to the head before the configured wait runs out (B726e5a138c)
+        overdue_cap_s=SQ.overdue_cap(
+            float(getattr(getattr(cfg, "ci", None), "suite_wait_s", 0) or 0)
+        ),
     )
 
 
