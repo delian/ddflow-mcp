@@ -13,6 +13,7 @@ read as tier `family`. Now 'unknown' never counts, and each panel member recorde
 from __future__ import annotations
 
 import pytest
+from conftest import run_cli
 from test_gates import item
 
 from ddflow.api.review.records import _reviewer_families_of, _reviewer_panel_of
@@ -108,19 +109,59 @@ def test_a_null_panel_family_is_no_family(log, cfg, gd):
     assert GR.independence_tier(fold(log.read_all()), cfg, "T1", "")[0] == "none"
 
 
-def test_the_review_record_is_written_with_the_panel_evidence(tmp_path, monkeypatch):
-    """The writer: `_record_review` builds its evidence through `_panel_evidence`, which
-    names each member with the digest of its entry."""
-    import inspect
+def _two_reviewers(repo, tmp_path, second_family: str, model: str = "gemini-2.5-pro") -> None:
+    """An unknown author (no session model, no family); critic goes to grok (xai) and a second
+    reviewer of ``second_family``; both review clean. Real `ddflow review`, command reviewers."""
+    from test_review_identifying_reviewer import _git, _reviewer
 
-    from ddflow.api.review import gate as RG
-    from ddflow.api.review import records as RR
+    xai = _reviewer(tmp_path / "rxai")
+    other = _reviewer(tmp_path / "rother")
+    run_cli(repo, "init")
+    (repo / ".ddflow" / "config.toml").write_text(
+        "[worktree]\nenabled = false\n"
+        f'[[reviewer]]\nname = "grok"\nkind = "command"\ncommand = "{xai}"\n'
+        'model = "grok-4.7"\nfamily = "xai"\ngates = ["critic"]\n'
+        f'[[reviewer]]\nname = "other"\nkind = "command"\ncommand = "{other}"\n'
+        f'model = "{model}"\nfamily = "{second_family}"\ngates = ["critic"]\n'
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "ddflow")
+    run_cli(repo, "task", "add", "T1", "--title", "add files", "--globs", "*.py")
+    _git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "x.py").write_text("x = 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "work")
+
+
+def _independent(repo) -> tuple[bool, str]:
+    from ddflow.config import Config
+    from ddflow.infra.log import EventLog
+
+    st = fold(EventLog(repo).read_all(), strict=False)
+    return G.reviewer_independence(st, Config.load(repo, env={}), "T1", "")
+
+
+def test_a_real_review_with_an_unknown_family_member_is_not_independent(repo, tmp_path):
+    import ddflow.api.review as api
+
+    _two_reviewers(repo, tmp_path, "unknown", model="mystery-model-9")
+    assert api.review(repo, gate="critic", item="T1", branch="feat").exit == 0
+    ok, why = _independent(repo)
+    assert not ok, why
+
+
+def test_a_real_review_records_the_panel_and_an_unapproved_member_does_not_count(repo, tmp_path):
+    import ddflow.api.review as api
+    from ddflow.infra.log import EventLog
     from ddflow.services import reviewer_trust as RT
 
-    assert "_panel_evidence(results" in inspect.getsource(RG._record_review)
-    monkeypatch.setattr(RT, "digest_of", lambda _root, name: f"d-{name}")
-    got = RR._panel_evidence([_result("grok", "xai"), _result("cli", "unknown")], tmp_path)
-    assert got == {
-        "reviewer_families": ["xai"],
-        "reviewer_panel": [{"reviewer": "grok", "family": "xai", "reviewer_digest": "d-grok"}],
-    }
+    _two_reviewers(repo, tmp_path, "google")
+    # the second entry was written by a tool and no person approved it
+    EventLog(repo, "tool").append(
+        "reviewer.configured", "other", {"digest": RT.digest_of(repo, "other"), "kind": "command"}
+    )
+    assert api.review(repo, gate="critic", item="T1", branch="feat").exit == 0
+    ev = fold(EventLog(repo).read_all(), strict=False).items["T1"].gates["critic"].evidence
+    assert {m["reviewer"] for m in ev["reviewer_panel"]} == {"grok", "other"}, ev
+    ok, why = _independent(repo)
+    assert not ok, why
