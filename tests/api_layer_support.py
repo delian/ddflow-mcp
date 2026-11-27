@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import math
+import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from ddflow import api
+from ddflow.api.dispatch import _render as _render_dispatch
 from ddflow.surfaces.declared import all_commands
 from ddflow.surfaces.mcp import TOOLS
 
@@ -52,10 +55,141 @@ def _without_measured(value, measured=frozenset()):
     return value
 
 
-def _surfaces_agree(tool, a, b):
+#: tool -> the key that holds an ABSOLUTE time read from the clock of the call plus a
+#: configured span (a dispatch action's `deadline_at` is `now + [lease].ttl_s`). The two
+#: surfaces are called one after the other, so the later reading is larger by the seconds
+#: between the calls, and the same number is printed again in the body's text
+#: (B4a595b2f2d). Not a measured key: masking it would stop comparing the span, the one
+#: thing the field carries. The caller MEASURES how long its two calls took together and
+#: passes it (`apart_s`): no fixed allowance, so a span that differs by more than the calls
+#: really took still fails.
+_ABSOLUTE_TIME_KEYS = {"ddflow_dispatch": "deadline_at"}
+_NUMBER = re.compile(r"(\d+)")
+
+
+def _dispatch_text(body):
+    """A dispatch body's `text` as the product renders it from the body's own fields."""
+    return _render_dispatch(
+        body["starts"], body["moves"], body["chains"]["chains"], body["actions"]
+    )
+
+
+#: tool -> (key, how the product derives that string from the REST of the body). A string
+#: that prints a row's clock reading outside the row is never edited number by number: it is
+#: derived again from the aligned fields, and only when the body's own string was exactly
+#: that derivation to begin with.
+_DERIVED_TEXT = {"ddflow_dispatch": ("text", _dispatch_text)}
+#: tool -> the row's OWN string fields that print its absolute time (an unavailable action's
+#: `question` says "manually before <deadline>"). No other string of a row is ever touched:
+#: an id, an item, an owner or a next call that differs is a disagreement.
+_ROW_PRINTS = {"ddflow_dispatch": frozenset({"question"})}
+
+
+def _clock_pair(ours, theirs, key, bound):
+    """(later, earlier) when the two rows hold ONE clock-derived time read ``bound`` whole
+    seconds apart at most, else None. A row whose time is FIXED is never one: an operator
+    question's deadline is its approval's `expires_at`, the same on every call."""
+    a, b = ours.get(key), theirs.get(key)
+    fixed = any((row.get("approval") or {}).get("expires_at") for row in (ours, theirs))
+    ok = type(a) is int and type(b) is int and not fixed and 0 < a - b <= bound
+    return (a, b) if ok else None
+
+
+def _reprint(ours, theirs, pair):
+    """``theirs`` with the earlier number of ``pair`` replaced by the later one wherever
+    ``ours`` prints the later one at the same position; the rest of the string is untouched."""
+    a, b = _NUMBER.split(ours), _NUMBER.split(theirs)
+    if len(a) != len(b):
+        return theirs
+    later, earlier = (str(n) for n in pair)
+    return "".join(  # odd places are the numbers
+        x if i % 2 and (x, y) == (later, earlier) else y
+        for i, (x, y) in enumerate(zip(a, b, strict=True))
+    )
+
+
+def _on_one_clock(tool, later, earlier, apart_s):
+    """``earlier`` as it would read had its call read ``later``'s clock.
+
+    ``apart_s`` is the measured time from just before the earlier call to just after the
+    later one. The bodies carry whole seconds, so two readings inside that window differ by
+    at most ``ceil(apart_s)``; 0 allows no difference. The two bodies are walked TOGETHER,
+    row by row, never by value:
+
+    * a row's clock-derived time (`_clock_pair`) that is behind the same row's in ``later``
+      by no more than that is replaced by it, and so is that pair of numbers where the
+      row's strings that print it do (`_ROW_PRINTS`), and no other string of the row;
+    * no string outside a row is edited. The one that prints the rows (`_DERIVED_TEXT`) is
+      derived again from the aligned fields, provided ``earlier``'s was exactly the
+      derivation of its own fields.
+
+    Everything else is left alone, so the comparison that follows still fails on it: a
+    fixed deadline, a value that is no integer, a time ahead of the later call's, a pair
+    further apart than the calls were, a text that is not what its fields render.
+    """
+    key = _ABSOLUTE_TIME_KEYS.get(tool)
+    if key is None:
+        return earlier
+    bound, moved, prints = math.ceil(apart_s), [], _ROW_PRINTS.get(tool, frozenset())
+
+    def align(ours, theirs):
+        if isinstance(ours, dict) and isinstance(theirs, dict):
+            own = _clock_pair(ours, theirs, key, bound)
+            moved.extend([own] if own else [])
+            return {k: field(ours, k, v, own) for k, v in theirs.items()}
+        if isinstance(ours, list) and isinstance(theirs, list) and len(ours) == len(theirs):
+            return [align(x, y) for x, y in zip(ours, theirs, strict=True)]
+        return theirs
+
+    def field(ours, k, value, own):
+        if k not in ours:
+            return value
+        if own and k == key:
+            return ours[k]
+        if own and k in prints and isinstance(value, str) and isinstance(ours[k], str):
+            return _reprint(ours[k], value, own)
+        return align(ours[k], value)
+
+    aligned = align(later, earlier)
+    if not moved:
+        return earlier
+    name, derive = _DERIVED_TEXT.get(tool, ("", None))
+    try:
+        if derive and earlier.get(name) == derive(earlier):
+            aligned[name] = derive(aligned)
+    except (AttributeError, KeyError, TypeError):
+        pass  # a body without the fields the text is derived from: its text stays as it is
+    return aligned
+
+
+def _differing_paths(tool, a, b, apart_s=0, at="$"):
+    """Where the two bodies differ once they are on one clock and the measured keys are
+    masked: the paths, not the bodies, because a failure that prints two long bodies cuts
+    off before the difference. Same arguments as `_surfaces_agree`."""
+    if tool:
+        b = _on_one_clock(tool, a, b, apart_s)
+    a, b = (_without_measured(x, _MEASURED_KEYS.get(tool, frozenset())) for x in (a, b))
+    if isinstance(a, dict) and isinstance(b, dict):
+        out = [f"{at}.{k} (only one surface has it)" for k in sorted(set(a) ^ set(b))]
+        for k in sorted(set(a) & set(b)):
+            out += _differing_paths("", a[k], b[k], at=f"{at}.{k}")
+        return out
+    if isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
+        return [
+            p
+            for i, (x, y) in enumerate(zip(a, b, strict=True))
+            for p in _differing_paths("", x, y, at=f"{at}[{i}]")
+        ]
+    return [] if a == b else [f"{at}: {a!r} != {b!r}"[:300]]
+
+
+def _surfaces_agree(tool, a, b, apart_s=0):
     """The parity comparison, in ONE place so the regression test exercises the same
-    call the migrated-tool test runs, not a copy of it (roborev on 3ea8143b)."""
+    call the migrated-tool test runs, not a copy of it (roborev on 3ea8143b). ``a`` is the
+    body of the LATER call, ``b`` of the earlier one, ``apart_s`` the measured seconds
+    between them (`_on_one_clock`); 0, the default, allows no clock difference at all."""
     measured = _MEASURED_KEYS.get(tool, frozenset())
+    b = _on_one_clock(tool, a, b, apart_s)
     return _without_measured(a, measured) == _without_measured(b, measured)
 
 
