@@ -95,3 +95,22 @@ def test_an_event_from_before_the_field_is_still_named_from_its_stamp():
     old = {"forced": True, "overridden": ["unit_tests"], "approval": pol}
     assert LG.overrider(old) == "standing rule complete_unavailable (Q7)"
     assert LG.overrider({"forced": False}) == ""
+
+
+def test_a_standing_rule_stamp_survives_the_deferred_spend_of_a_bug_closing_completion():
+    """roborev 5426: a completion that also closes bugs spends its approval after the
+    closure (`_spend_deferred`); an AUTOMATIC policy stamp (no --approval id) was spent
+    again with an empty id and came back as {}, so the event lost its approver."""
+    from types import SimpleNamespace
+
+    from ddflow.api.lifecycle.complete import approval as AP
+
+    pol = {
+        "approved_by": "policy:complete_unavailable",
+        "via": "policy",
+        "policy": "complete_unavailable",
+        "ask": "Q9",
+    }
+    v = SimpleNamespace(may_complete=False, blockers=["unit_tests unavailable"], unmet_gates=[])
+    stamp, denied = AP._spend_deferred(None, None, "T1", v, [], "", "bot", {}, {"approval": pol})
+    assert denied is None and stamp == {"approval": pol}
