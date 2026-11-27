@@ -1,0 +1,187 @@
+"""P-agent-parity.launcher (rescoped 2026-11-26): `ddflow spawn resume <lane> [--task T]`.
+
+An ended lane is re-invoked in its recorded session (the descriptor's `[headless].resume_flag` with
+the session id its stream reported), under the SAME lane identity, worktree and lease, through the
+same supervisor and the same refusals as `spawn --run`. Only the FAKE agent runs (a wrapper that
+records each argv, its cwd, identity and stdin): no real agent, no model, no network.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _cli_helpers import run_cli
+from _wait import scaled, wait_until
+from test_lane_launch_generic import CLAUDE, STREAM_RULES
+from test_spawn_run import EXAMPLE, FAKE_AGENT, TEMPLATE, _cfg, _stop_all, approve
+
+from ddflow.config import Config
+from ddflow.services import harnessreg as HR
+from ddflow.services.lanes import registry as REG
+
+SESSION_REC = (
+    json.dumps({"type": "system", "subtype": "init", "session_id": "s-77"})
+    + "\n"
+    + json.dumps({"type": "result", "usage": {"total_tokens": 42}})
+    + "\n"
+)
+NO_SESSION_REC = json.dumps({"type": "result", "usage": {"total_tokens": 1}}) + "\n"
+#: Records argv, cwd, identity and the prompt on stdin (one JSON line per start), then replays.
+WRAPPER = """#!{py}
+import json, os, sys
+if "--version" in sys.argv:
+    print("2.1.0"); sys.exit(0)
+prompt = sys.stdin.read()
+with open({log!r}, "a") as f:
+    f.write(json.dumps({{"argv": sys.argv[1:], "cwd": os.getcwd(),
+                        "agent": os.environ.get("DDFLOW_AGENT"), "prompt": prompt}}) + "\\n")
+os.execv({py!r}, [{py!r}, {fake!r}, {rec!r}])
+"""
+
+
+@pytest.fixture(autouse=True)
+def _clean_env(monkeypatch, tmp_path):
+    for v in ("DDFLOW_AGENT", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "DDFLOW_SPAWN_DEPTH"):
+        monkeypatch.delenv(v, raising=False)
+    monkeypatch.setenv("LAN_ENDPOINT_KEY", "lan-key-for-tests-only")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+    (tmp_path / "gitconfig").write_text("[user]\n\tname = t\n\temail = t@example.com\n")
+
+
+def _project(repo: Path, tmp_path: Path, monkeypatch, recording: str, extra: str = "") -> Path:
+    run_cli(repo, "init")
+    d = repo / ".ddflow" / "harnesses.d"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "claude.toml").write_text(CLAUDE.format(rank=HR.get("claude").rank, extra=extra))
+    rules = repo / Config().lanes.stream_rules_dir
+    rules.mkdir(parents=True, exist_ok=True)
+    (rules / "claude.toml").write_text(STREAM_RULES)
+    local = repo / ".ddflow" / "local"
+    local.mkdir(parents=True, exist_ok=True)
+    (local / "models.toml").write_text(
+        EXAMPLE.read_text().replace('s = "unverified"', 's = "verified"')
+    )
+    (local / "lane-templates.toml").write_text(TEMPLATE)
+    b = tmp_path / "bin"
+    b.mkdir(exist_ok=True)
+    rec = tmp_path / "recording.jsonl"
+    rec.write_text(recording)
+    p = b / "claude"
+    p.write_text(
+        WRAPPER.format(py=sys.executable, fake=str(FAKE_AGENT), rec=str(rec), log=str(_log(tmp_path)))
+    )
+    p.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{b}{':'}{__import__('os').environ['PATH']}")
+    _cfg(repo, enabled=True)
+    run_cli(repo, "task", "add", "X-1", "--title", "work", "--globs", "src/x/*.py")
+    approve(repo)
+    return repo
+
+
+def _log(tmp_path: Path) -> Path:
+    return tmp_path / "starts.jsonl"
+
+
+def _starts(tmp_path: Path) -> list[dict]:
+    p = _log(tmp_path)
+    return [json.loads(x) for x in p.read_text().splitlines()] if p.exists() else []
+
+
+def spawn(repo: Path, *argv: str):
+    code, out, err = run_cli(repo, "--json", "spawn", *argv)
+    return code, (json.loads(out) if out.strip().startswith("{") else {}), out + err
+
+
+def _ended(repo: Path, lane: str) -> bool:
+    e = REG.read(repo, lane)
+    return e is not None and e.state in (REG.ENDED, REG.FAILED)
+
+
+def _run_to_end(repo: Path) -> str:
+    code, got, raw = spawn(repo, "--run", "--template", "cl", "--item", "X-1")
+    assert code == 0, raw
+    lane = got["lane"]["id"]
+    wait_until(lambda: _ended(repo, lane), scaled(60))
+    assert _ended(repo, lane)
+    return lane
+
+
+@pytest.fixture
+def proj(repo, tmp_path, monkeypatch):
+    yield _project(repo, tmp_path, monkeypatch, SESSION_REC)
+    _stop_all(repo)
+
+
+def test_resume_reinvokes_the_session_in_the_same_worktree_and_identity(proj, tmp_path):
+    lane = _run_to_end(proj)
+    first = _starts(tmp_path)
+    assert len(first) == 1 and "--resume" not in first[0]["argv"]
+    code, got, raw = spawn(proj, "resume", lane, "--task", "Also add the missing test.")
+    assert code == 0, raw
+    assert got["lane"]["id"] == lane and got["lane"]["session"] == "s-77"
+    wait_until(lambda: len(_starts(tmp_path)) == 2 and _ended(proj, lane), scaled(60))
+    second = _starts(tmp_path)[1]
+    argv = second["argv"]
+    assert argv[argv.index("--resume") + 1] == "s-77"
+    assert second["cwd"] == first[0]["cwd"] and second["agent"] == first[0]["agent"] == lane
+    assert "Also add the missing test." in second["prompt"]
+    e = REG.read(proj, lane)
+    assert e.resumes == 1 and e.state == REG.ENDED
+
+
+def test_a_live_lane_is_not_resumed(proj, tmp_path):
+    lane = _run_to_end(proj)
+    REG.update(proj, lane, state=REG.RUNNING)
+    code, _got, raw = spawn(proj, "resume", lane)
+    assert code == 3 and "still" in raw and "spawn stop" in raw
+    assert len(_starts(tmp_path)) == 1
+
+
+def test_an_unknown_lane_names_the_known_ones(proj):
+    code, _got, raw = spawn(proj, "resume", "no-such-lane")
+    assert code != 0 and "no spawned lane" in raw
+
+
+def test_the_run_switch_also_holds_resume(proj, tmp_path):
+    lane = _run_to_end(proj)
+    (proj / ".ddflow" / "local" / "spawn.off").write_text("")
+    code, _got, raw = spawn(proj, "resume", lane)
+    assert code == 3 and "kill_file" in raw
+    assert len(_starts(tmp_path)) == 1
+
+
+def test_a_lane_whose_stream_reported_no_session_cannot_be_resumed(repo, tmp_path, monkeypatch):
+    _project(repo, tmp_path, monkeypatch, NO_SESSION_REC)
+    try:
+        lane = _run_to_end(repo)
+        code, _got, raw = spawn(repo, "resume", lane)
+        assert code == 3 and "no session id" in raw
+        assert len(_starts(tmp_path)) == 1
+    finally:
+        _stop_all(repo)
+
+
+def test_a_harness_without_a_resume_flag_cannot_be_resumed(repo, tmp_path, monkeypatch):
+    _project(repo, tmp_path, monkeypatch, SESSION_REC)
+    try:
+        lane = _run_to_end(repo)
+        d = repo / ".ddflow" / "harnesses.d" / "claude.toml"
+        d.write_text(d.read_text().replace('resume_flag = "--resume"\n', ""))
+        code, _got, raw = spawn(repo, "resume", lane)
+        assert code == 3 and "resume_flag" in raw
+        assert len(_starts(tmp_path)) == 1
+    finally:
+        _stop_all(repo)
+
+
+def test_resume_is_capped_by_the_knob(proj, tmp_path):
+    lane = _run_to_end(proj)
+    _cfg(proj, max_resumes=0)
+    code, _got, raw = spawn(proj, "resume", lane)
+    assert code == 3 and "spawn.max_resumes" in raw
