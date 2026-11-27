@@ -6343,6 +6343,13 @@
           times its own predicted cost goes first, whatever the class or cost of the
           others, so a long run is never starved by short ones or by higher classes.
           Must be above 0.
+      suites.overdue_share = 0.5   [default]
+          Caps the aging bound by the wait budget: a waiting run is also overdue once
+          it has waited this share of `[ci].suite_wait_s`, whichever of the two bounds
+          comes first. Without it a long run (3 x a 25-minute suite) could never be
+          aged before its 30-minute wait ran out, and was bounced on every attempt.
+          The aged run then gets the head's own wait budget to take the slot. Above 0
+          and below 1.
       suites.agent_share = 0.5   [default]
           The most of the waiting suite runs one agent may lead, as a share of the
           queue (rounded up, at least one): the agent's other runs wait behind
