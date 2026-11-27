@@ -116,8 +116,8 @@ def _open(st, rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[st
         state = st.defs[D.key(PR.KIND, f"RRP-{key}")].fields.get("state", "open") or "open"
         if state != "open":
             notes.append(
-                f"{r['id']}: not rechecked: its obsolete proposal RRP-{key} was {state}; "
-                f"expire it (`ddflow proposal edit RRP-{key} --state expired`) to recheck"
+                f"{r['id']}: not rechecked: its obsolete proposal RRP-{key} was {state}; "  # nosec B608 -- CLI advice text, not SQL
+                f"expire it (`ddflow update RRP-{key} --set state=expired`) to recheck"
             )
     return todo, notes
 
