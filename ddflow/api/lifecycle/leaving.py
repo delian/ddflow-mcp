@@ -284,26 +284,19 @@ def pause(
 
 def _taken_meanwhile(repo: Path, agent: str, item: str, here: Path | None) -> dict[str, Any] | None:
     """Asked under the append lock, on a fold read there, right before a pause is written
-    (Bd7bb244b65): is the claim still the caller's to pause? A claim that landed since the
-    first look -- the holder's own session claiming again, a take-over -- wins, and the pause
-    writes nothing. None while it is still the caller's."""
+    (Bd7bb244b65): does the caller still own the claim it was allowed to pause a moment ago?
+    Only the case the first look cannot settle is decided here: the claim is under the
+    caller's NAME, and the control session that holds it is by now another one (the holder's
+    own session claimed again meanwhile). Then the pause writes nothing. A claim another LANE
+    took meanwhile is left to `_record`, whose release names the paused claim and spares the
+    new one, as before."""
     log, cfg, st = _load_fresh(repo, agent)
     it = st.items.get(item)
     lease = it.lease if it is not None else None
-    if lease is None:
-        return {
-            "item": item,
-            "did": "lost",
-            "why": f"no lease on {item} any more: nothing to pause",
-        }
-    if lease.holder == _acts_as(log, cfg) or _tree_speaks(repo, cfg, lease, here):
+    if lease is None or lease.holder != log.agent_id or _tree_speaks(repo, cfg, lease, here):
         return None
-    why = _not_its_session(log, cfg, item) if lease.holder == log.agent_id else ""
-    return {
-        "item": item,
-        "did": "lost",
-        "why": why or f"{item} is held by {lease.holder} now, not by {log.agent_id}: not paused",
-    }
+    why = _not_its_session(log, cfg, item)
+    return {"item": item, "did": "lost", "why": why} if why else None
 
 
 def _now() -> float:
