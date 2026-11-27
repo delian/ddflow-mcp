@@ -401,3 +401,33 @@ def test_a_new_bot_is_one_registry_entry():
         assert v.bot == "Acme Bot"
     finally:
         BR.unregister("acme")
+
+
+def test_github_check_runs_are_paged(monkeypatch, tmp_path):
+    full = {
+        "check_runs": [
+            {"id": i, "name": f"c{i}", "status": "completed", "conclusion": "success"}
+            for i in range(100)
+        ]
+    }
+    last = {
+        "check_runs": [{"id": 999, "name": "late", "status": "completed", "conclusion": "failure"}]
+    }
+    _gh(monkeypatch, {"headRefOid": {"headRefOid": "h1"}, "page=2": last, "page=1": full})
+    rows = forge_github.GitHub(tmp_path).checks(7)
+    assert len(rows) == 101 and rows[-1].conclusion == "failure"
+
+
+def test_github_log_failure_other_than_404_is_raised_not_replaced(monkeypatch, tmp_path):
+    calls = []
+
+    def run(repo, argv, *, timeout: int = 120):
+        calls.append(argv)
+        return SimpleNamespace(
+            returncode=1, stdout="", stderr="HTTP 401: Bad credentials (authentication)"
+        )
+
+    monkeypatch.setattr(forge_github, "_run", run)
+    with pytest.raises(ForgeUnavailable):
+        forge_github.GitHub(tmp_path).check_log("check-run:12", 100)
+    assert len(calls) == 1, "no silent fallback to the check output"

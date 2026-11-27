@@ -29,8 +29,9 @@ from ..export.safe import redact_text
 
 #: Rows of each kind a report carries: one forge page. More are cut, and said.
 ROWS_MAX = 100
+#: A check's name is shown in summary lines: redacted and clipped (any workflow names one).
+NAME_MAX = 100
 _DONE_OK = {"success", "neutral", "skipped"}
-_FAILING = {"failure", "cancelled", "timed_out", "action_required", "stale"}
 
 
 @dataclass
@@ -54,12 +55,13 @@ def bounded(rows: list[Any]) -> list[Any]:
     return rows[:ROWS_MAX]
 
 
-def _safe(cfg: Config, kind: str, ident: str, text: str, url: str) -> str:
-    """Redacted, then fenced as forge DATA (multi-line kept: a log is read line by line)."""
+def _safe(cfg: Config, kind: str, ident: str, text: str, url: str, inline: bool = False) -> str:
+    """Redacted, then fenced as forge DATA (multi-line kept unless ``inline``: a log is read
+    line by line)."""
     if not text:
         return ""
     clean = redact_text(text, cfg).text
-    return fence(kind, ident, clean, Origin(IMPORTED, source=url), inline=False)
+    return fence(kind, ident, clean, Origin(IMPORTED, source=url), inline=inline)
 
 
 def pr_checks(
@@ -121,6 +123,8 @@ def _fill(
     rows = [c.as_dict() for c in bounded(checks)]
     rep.bots = [v.as_dict() for v in BR.verdicts(rows, cfg.flow.pr_review_apps)]
     for row in rows:
+        row["name"] = redact_text(row["name"], cfg).text[:NAME_MAX]
+        row["title"] = _safe(cfg, "forge-check-title", row["name"], row["title"], rep.url, True)
         row["text"] = _safe(cfg, "forge-check", row["name"], row["text"], rep.url)
     rep.checks = rows
     rep.reviews = [
@@ -136,7 +140,9 @@ def _summary(
 ) -> list[str]:
     lines = [b["line"] for b in rep.bots]
     passed = [c for c in checks if c.status == "completed" and c.conclusion in _DONE_OK]
-    failing = [c for c in checks if c.status == "completed" and c.conclusion in _FAILING]
+    # A completed check with any conclusion not known to be fine counts as failing:
+    # a new forge word must never vanish from every bucket.
+    failing = [c for c in checks if c.status == "completed" and c.conclusion not in _DONE_OK]
     pending = [c for c in checks if c.status != "completed"]
     if checks:
         line = f"checks: {len(passed)} passed, {len(failing)} failing"
@@ -160,13 +166,21 @@ def _review_lines(info: FG.PRInfo, reviews: list[Any]) -> list[str]:
             latest[r.login] = r  # the forge lists them oldest first: the last one stands
     names: dict[str, list[str]] = {}
     for r in latest.values():
-        key = "bot_approved" if r.state == "approved" and PA.is_bot(r.login, r.kind) else r.state
+        key = r.state
+        if r.state == "approved" and PA.is_bot(r.login, r.kind):
+            key = "bot_approved"
+        elif r.state == "approved" and r.kind not in ("user",):
+            key = "unknown_approved"  # the forge could not say whether it is a person
         names.setdefault(key, []).append(r.login)
     out = []
     if names.get("approved"):
         out.append(f"approved by {', '.join(names['approved'])}")
     if names.get("changes_requested"):
         out.append(f"changes requested by {', '.join(names['changes_requested'])}")
+    if names.get("unknown_approved"):
+        out.append(
+            f"approval of unknown account kind, not counted: {', '.join(names['unknown_approved'])}"
+        )
     if names.get("bot_approved"):
         out.append(f"bot approval not counted: {', '.join(names['bot_approved'])}")
     if not out:

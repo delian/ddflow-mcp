@@ -15,11 +15,13 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from .forge import FEEDBACK_MAX, THREAD_BODY_MAX, CheckRow, ReviewRow, _json, tail
+from .forge import FEEDBACK_MAX, THREAD_BODY_MAX, CheckRow, ReviewRow, _check, _json, tail
 
 #: Rows one call reads: GitHub's largest page. A request with more checks than this is
 #: read as its first page (said by the service, which counts what it got).
 PAGE = 100
+#: Pages one call reads at most (r-bounded-everything): 5 x 100 rows.
+PAGES = 5
 CHECK_RUN = "check-run:"
 
 Run = Callable[[list[str]], Any]
@@ -51,9 +53,14 @@ def checks(run: Run, number: int) -> list[CheckRow]:
     sha = str((head or {}).get("headRefOid") or "")
     if not sha:
         return []
-    path = f"repos/{{owner}}/{{repo}}/commits/{sha}/check-runs?per_page={PAGE}"
-    data = _json(run(["gh", "api", path]), f"check runs of #{number}")
-    return [check_row(c) for c in (data or {}).get("check_runs") or [] if isinstance(c, dict)]
+    rows: list[CheckRow] = []
+    for page in range(1, PAGES + 1):
+        path = f"repos/{{owner}}/{{repo}}/commits/{sha}/check-runs?per_page={PAGE}&page={page}"
+        got = (_json(run(["gh", "api", path]), f"check runs of #{number}") or {}).get("check_runs")
+        rows += [check_row(c) for c in got or [] if isinstance(c, dict)]
+        if len(got or []) < PAGE:
+            break
+    return rows
 
 
 def check_log(run: Run, ref: str, max_chars: int) -> str:
@@ -63,6 +70,9 @@ def check_log(run: Run, ref: str, max_chars: int) -> str:
     job = run(["gh", "api", f"repos/{{owner}}/{{repo}}/actions/jobs/{ident}/logs"])
     if job.returncode == 0 and (job.stdout or "").strip():
         return tail(job.stdout, max_chars)
+    if job.returncode != 0 and "404" not in (job.stderr or ""):
+        _check(job, f"log of check run {ident}")  # auth, network, permission: raised, not hidden
+    # 404: not an Actions job; another app's check carries its log as its own output.
     c = _json(
         run(["gh", "api", f"repos/{{owner}}/{{repo}}/check-runs/{ident}"]), f"check run {ident}"
     )
@@ -70,8 +80,13 @@ def check_log(run: Run, ref: str, max_chars: int) -> str:
 
 
 def reviews(run: Run, number: int) -> list[ReviewRow]:
-    path = f"repos/{{owner}}/{{repo}}/pulls/{number}/reviews?per_page={PAGE}"
-    rows = _json(run(["gh", "api", path]), f"reviews of #{number}")
+    rows: list[Any] = []
+    for page in range(1, PAGES + 1):
+        path = f"repos/{{owner}}/{{repo}}/pulls/{number}/reviews?per_page={PAGE}&page={page}"
+        got = _json(run(["gh", "api", path]), f"reviews of #{number}")
+        rows += got or []
+        if len(got or []) < PAGE:
+            break
     out = []
     for r in rows or []:
         if not isinstance(r, dict):
