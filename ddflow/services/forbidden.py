@@ -228,6 +228,12 @@ def _split(text: str) -> list[list[str]]:
     return cmds
 
 
+def _run_substitutions(text: str) -> list[str]:
+    """The command substitutions of `text` the shell RUNS: those outside here-doc bodies, and
+    those in an unquoted here-doc's body; a quoted body's are data (B18ba25d47b)."""
+    return [*_substitutions(_strip_heredocs(text)), *heredoc_substitutions(text)]
+
+
 def _commands(text: str) -> list[list[str]]:
     """Each command of `text` as its words, of the strings given to `sh -c`, and of the
     `$(` ... `)` / backquoted command substitutions. The descent runs until no new command
@@ -238,9 +244,7 @@ def _commands(text: str) -> list[list[str]]:
     todo = cmds
     # a quoted here-doc's body is data, its substitutions never run; an unquoted one's do
     # (B18ba25d47b)
-    expanded = heredoc_substitutions(text)
-    bodies = [*_substitutions(_strip_heredocs(text)), *expanded,
-              *shell_heredocs(text, _heredoc_openers)]  # fmt: skip
+    bodies = [*_run_substitutions(text), *shell_heredocs(text, _heredoc_openers)]
     seen: set[str] = set()
     while todo or bodies:
         found: list[list[str]] = []
@@ -254,19 +258,19 @@ def _commands(text: str) -> list[list[str]]:
                     if s not in seen:
                         seen.add(s)
                         found.extend(_split(s))
-                        new_bodies.extend(_substitutions(s))
+                        new_bodies.extend(_run_substitutions(s))
             texts, derived = derive(c, head)  # eval, a script piped to sh, find -exec
             found.extend(derived)
             for s in texts:
                 if s not in seen:
                     seen.add(s)
                     found.extend(_split(s))
-                    new_bodies.extend(_substitutions(s))
+                    new_bodies.extend(_run_substitutions(s))
         for b in bodies:
             if b not in seen:
                 seen.add(b)
                 found.extend(_split(b))
-                new_bodies.extend(_substitutions(b))
+                new_bodies.extend(_run_substitutions(b))
         cmds.extend(found)
         todo = found
         bodies = new_bodies

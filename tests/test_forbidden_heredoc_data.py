@@ -98,6 +98,11 @@ def test_an_unterminated_body_is_not_claimed_by_a_later_marker():
     assert _restores("cat <<A <<'B'\nx\nB\n$(" + DISCARD + ")\n")
 
 
+def test_a_quoted_body_inside_a_sh_c_payload_is_data_too():
+    """roborev 5425: the `sh -c` descent uses the same heredoc-aware substitution scan."""
+    assert not _restores('bash -c \'cat <<"EOF"\n$(' + DISCARD + ")\nEOF\n'")
+
+
 def test_every_heredoc_on_one_line_is_stripped():
     """roborev 5407 #3: `cat <<A <<'B'` has two bodies, both data."""
     text = "cat <<'A' <<'B'\nfirst\nA\n$(" + DISCARD + ")\nB\n"
