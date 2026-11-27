@@ -132,7 +132,7 @@ class WorktreeConfig:
     )
     local_files: list[str] = knob(
         factory=list,
-        doc="Git-IGNORED, machine-local files (repo-relative paths) copied from the primary checkout into every worktree a claim binds -- one it creates, the harness tree it adopts, or the item's own tree on a re-claim -- a tool config that must not be committed but is read from each checkout, like .roborev.toml. A copy ddflow made and nobody edited follows a later change to the primary's file (at every claim and before every gate run), so fixing a tool config reaches every live worktree; a file edited in the worktree, or not copied by ddflow, is never overwritten (an edited copy that now differs is named in the gate's evidence). Never copies a path git tracks (that one arrives with the checkout). A copy that fails is skipped, not raised.",
+        doc="Git-IGNORED, machine-local files (repo-relative paths) copied from the primary checkout into every worktree a claim binds -- one it creates, the harness tree it adopts, or the item's own tree on a re-claim -- a tool config that must not be committed but is read from each checkout, like .roborev.toml. A copy ddflow made and nobody edited follows a later change to the primary's file (at every claim and before every gate run), so fixing a tool config reaches every live worktree; a file edited in the worktree, or not copied by ddflow, is never overwritten (a kept copy that differs from the primary's is named in the gate's evidence, `local_files_differ`). Never copies a path git tracks (that one arrives with the checkout). A copy that fails is skipped, not raised.",
     )
     behind_ignore_globs: list[str] = knob(
         factory=lambda: [".ddflow/"],

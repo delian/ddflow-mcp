@@ -32,6 +32,9 @@ SKIP_FAILED = "failed"
 #: A copy ddflow made that someone edited since, while the primary's file changed too: it
 #: is never overwritten, and the reason says it now differs from the primary (Bd0832afb04).
 SKIP_EDITED = "edited"
+#: A file in the tree ddflow has no record of copying (made by hand, or copied before
+#: copies were recorded) that differs from the primary's: kept, and named as differing.
+SKIP_DIFFERS = "differs"
 
 
 def _record_file(tree: Path) -> Path | None:
@@ -63,18 +66,17 @@ def _digest(path: Path) -> str:
 def _present(src: Path, dst: Path, name: str, record: dict[str, str]) -> str | None:
     """What to do with ``name`` already in the tree: ``None`` (refresh it now), or the reason
     it stays. A copy ddflow made and nobody edited follows the primary; an edited one is
-    never overwritten; a file ddflow did not record keeps its old answer (present)."""
+    never overwritten; a file ddflow did not record is kept and named when it differs."""
     if dst.is_symlink() or not dst.is_file():
         return SKIP_PRESENT
     now, want = _digest(dst), _digest(src)
     if not now or not want:
         return SKIP_PRESENT
     if now == want:
-        record[name] = want  # identical: from here on it is known to be the primary's copy
-        return SKIP_PRESENT
+        return SKIP_PRESENT  # identical; never ADOPTED: equal bytes do not make it ddflow's
     copied = record.get(name, "")
     if not copied:
-        return SKIP_PRESENT
+        return SKIP_DIFFERS
     return None if now == copied else SKIP_EDITED
 
 
@@ -89,8 +91,9 @@ def copy_local_files_report(primary: Path, tree: Path, names: list[str]) -> dict
     does not have to re-derive it (and cannot disagree with what actually happened):
 
     * ``SKIP_ABSENT``   -- missing from the primary (nothing to copy).
-    * ``SKIP_PRESENT``  -- already in the tree and kept: identical to the primary's, or a
-      file ddflow did not copy (no record), never overwritten.
+    * ``SKIP_PRESENT``  -- already in the tree and identical to the primary's.
+    * ``SKIP_DIFFERS``  -- in the tree, differs from the primary's, and ddflow has no record
+      of copying it (made by hand, or copied before copies were recorded): kept.
     * ``SKIP_EDITED``   -- a copy ddflow made that someone edited while the primary's file
       changed: never overwritten, and now known to differ (Bd0832afb04).
     * ``None`` also for a REFRESH: a copy ddflow made and nobody edited follows a change to
@@ -125,11 +128,15 @@ def copy_local_files_report(primary: Path, tree: Path, names: list[str]) -> dict
         if tracks_local_file(root, name):
             out[name] = SKIP_TRACKED
             continue
+        # Written beside it and renamed over it: a refresh that fails half way (a full disk)
+        # keeps the copy the tree already had, and a new copy is never half there.
+        staged = dst.with_name(f"{dst.name}.ddflow-new")
         try:
             dst.parent.mkdir(parents=True, exist_ok=True)
-            fsio.copy_file(src, dst)
+            fsio.copy_file(src, staged)
+            fsio.replace_path(staged, dst)
         except OSError:
-            dst.unlink(missing_ok=True)
+            staged.unlink(missing_ok=True)
             out[name] = SKIP_FAILED
             continue
         record[name] = _digest(dst)

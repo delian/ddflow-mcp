@@ -64,6 +64,7 @@ _SUBMODULE_OF = {
     "_ignore_inside": "_locate",
     # _local
     "SKIP_ABSENT": "_local",
+    "SKIP_DIFFERS": "_local",
     "SKIP_EDITED": "_local",
     "SKIP_FAILED": "_local",
     "SKIP_OUTSIDE": "_local",

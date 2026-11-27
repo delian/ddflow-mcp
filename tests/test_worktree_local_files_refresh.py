@@ -90,3 +90,47 @@ def test_a_gate_run_in_the_worktree_reads_the_fixed_copy(repo):
     code, out, err = run_cli(repo, "gate", "run", "T2", "unit_tests")
 
     assert code == 0, out + err
+
+
+def test_a_copy_ddflow_has_no_record_of_is_reported_when_it_differs(repo):
+    """Trees copied before this fix have no record: their stale copy is named, never silent."""
+    _setup(repo)
+    tree = _tree(repo, "wt-c")
+    (tree / ".roborev.toml").write_text("model = 'dead-route'\n")  # an old, unrecorded copy
+    (repo / ".roborev.toml").write_text("model = 'fixed-route'\n")
+
+    report = W.copy_local_files_report(repo, tree, [".roborev.toml"])
+
+    assert report[".roborev.toml"] == W.SKIP_DIFFERS
+    assert (tree / ".roborev.toml").read_text() == "model = 'dead-route'\n"
+
+
+def test_an_identical_hand_made_file_is_never_adopted_as_ddflows(repo):
+    _setup(repo)
+    tree = _tree(repo, "wt-d")
+    (tree / ".roborev.toml").write_text("model = 'dead-route'\n")  # same bytes, hand-made
+    W.copy_local_files_report(repo, tree, [".roborev.toml"])
+    (repo / ".roborev.toml").write_text("model = 'fixed-route'\n")
+
+    W.copy_local_files_report(repo, tree, [".roborev.toml"])
+
+    assert (tree / ".roborev.toml").read_text() == "model = 'dead-route'\n"
+
+
+def test_a_failed_refresh_keeps_the_existing_copy(repo, monkeypatch):
+    from ddflow.infra import fsio
+
+    _setup(repo)
+    tree = _tree(repo, "wt-e")
+    W.copy_local_files(repo, tree, [".roborev.toml"])
+    (repo / ".roborev.toml").write_text("model = 'fixed-route'\n")
+
+    def broken(_src, _dst, *a, **k):
+        raise PermissionError("read-only copy")
+
+    monkeypatch.setattr(fsio, "copy_file", broken)
+
+    report = W.copy_local_files_report(repo, tree, [".roborev.toml"])
+
+    assert report[".roborev.toml"] == W.SKIP_FAILED
+    assert (tree / ".roborev.toml").read_text() == "model = 'dead-route'\n"
