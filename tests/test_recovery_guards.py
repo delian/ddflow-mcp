@@ -133,6 +133,21 @@ def test_attempt_fold_dedupes_resume_identity_and_ignores_jobs(repo):
     }
 
 
+def test_unavailable_is_not_progress_but_real_gate_outcomes_count(repo):
+    log = _pg(repo)
+    _resume(log, "T1", "first", 100)
+    _resume(log, "T2", "second", 100)
+    for item in ("T1", "T2"):
+        log.append("gate.unavailable", item, {"at": _iso(150)})
+    cfg = _recover_cfg(repo, breaker_failures=2, grace_s=100, breaker_window_s=300)
+
+    assert SR.breaker_open(log, cfg, now=250) is True
+
+    log.append("gate.failed", "T1", {"at": _iso(190)})
+    log.append("worktree.merged", "T2", {"at": _iso(190)})
+    assert SR.breaker_open(log, cfg, now=250) is False
+
+
 def test_progress_grace_and_breaker_window_deadlines(repo):
     log = _pg(repo)
     _resume(log, "T1", "first", 100)

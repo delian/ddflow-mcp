@@ -115,7 +115,10 @@ recover` measures each tree and prints the exact `git diff` to run. It never del
 completed item. `services/recovery.py` attaches this attempt to the actual matching
 `lease.expired` transition in its own validated log decision transaction, after the
 expiry path rechecks the exact claim/tree fence. One shared event read per guard
-evaluation supplies its per-item progress index and deadline checks; cap exhaustion
+evaluation supplies its per-item progress index and deadline checks. Only a real gate
+verdict, merge or branch sync counts as post-attempt progress; `gate.unavailable` is not
+such a verdict, including when emitted by this recovery sweep, and never proves health.
+Cap exhaustion
 returns an operator action
 with a resumer, next call, review deadline and zero automatic retries, rather than
 silently expiring or leaving work in limbo. Undated evidence instead gives only that

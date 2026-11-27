@@ -170,7 +170,10 @@ def guard_facts(
 
 def _progress_index(events) -> dict[str, list[float]]:
     """Parse relevant progress evidence once, indexed by its item."""
-    kinds = {f"gate.{outcome}" for outcome in GATE_OUTCOMES} | {
+    # Could not run is not a gate verdict and never proves post-attempt progress
+    # (especially when produced by this recovery sweep). Other outcomes record a result,
+    # not a claim that the item is healthy or that its lanes passed.
+    kinds = {f"gate.{outcome}" for outcome in GATE_OUTCOMES if outcome != "unavailable"} | {
         "worktree.merged",
         "branch.synced",
     }
