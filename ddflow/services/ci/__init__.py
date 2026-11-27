@@ -50,6 +50,7 @@ _SUBMODULE_OF = {
     "tripwire_ids": "precommit",
     "with_slow_tier": "precommit",
     # remote
+    "REMOTE_CHECK": "remote",
     "remote_result": "remote",
     # shell
     "_escaped": "shell",

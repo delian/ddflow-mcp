@@ -312,8 +312,10 @@ def _check_evidence(st: Any, cfg: Any, remote: Any = None) -> _Checks:
     bugs, cleared = _bugs_of(st, cfg, ids)
     first = streak[-1] if streak else {}
     who = str(first.get("subject", ""))
+    # A live remote failure speaks for THIS head: a bug closed earlier does not clear it.
+    live_red = remote is not None and not remote.ok
     return _Checks(
-        tuple(ids), tuple(bugs), bool(streak) and not cleared,
+        tuple(ids), tuple(bugs), bool(streak) and (live_red or not cleared),
         "" if who in ("ci", "github") else who, str(first.get("at", "")), last_ok,
     )  # fmt: skip
 

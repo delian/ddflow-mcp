@@ -18,7 +18,11 @@ which is a different answer from green.
 
 When the repository has a GitHub remote and the authenticated `gh` CLI is available, the check
 also reads the newest completed GitHub push workflow run per workflow for the exact main head.
-A failed run makes main **red** even when the local evidence is green or unknown; completed
+A failed run makes main **red** even when the local evidence is green or unknown, and a bug of
+the same workflow closed earlier does not clear it. `ddflow merge` (and `ddflow main --file`)
+files one bug and fix task per failed workflow before the hold, so the repair can land; the
+views that only read file nothing. Workflows are told apart by their id, not their name.
+Completed
 success is independent check evidence. The read is read-only and bounded by `watch.timeout_s`.
 An offline/unavailable answer, an unfinished run, or a non-GitHub repository adds no evidence,
 so local development and other forges keep their existing behavior. This fresh lookup runs when

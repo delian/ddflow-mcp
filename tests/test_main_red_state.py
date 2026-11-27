@@ -437,3 +437,38 @@ def test_warn_lets_an_unrelated_item_land_while_main_is_red(repo: Path) -> None:
     code, out, err = run_cli(repo, "merge", "T5")
     assert code == 0 and "landing T5 anyway" in out + err, out + err
     assert (repo / "t5.txt").read_text() == "five"
+
+
+def _github_red(monkeypatch, repo: Path) -> str:
+    head = _git(repo, "rev-parse", "HEAD")
+    red = CI.Result("failed", checks=[CI.Check("github ci", False)], sha=head)
+    monkeypatch.setattr(MW.CI, "remote_result", lambda *_a, **_k: red)
+    return head
+
+
+def test_b38f45faabc_a_github_only_red_files_the_fix_task_that_may_merge(repo: Path, monkeypatch):
+    """With `hold`, a red nothing local filed would refuse every merge, its own repair too."""
+    _init(repo)
+    run_cli(repo, "task", "add", "T5", "--title", "t")
+    _github_red(monkeypatch, repo)
+    cfg = Config.load(repo)
+    assert not _state(repo).bugs  # reading the state files nothing
+    assert MW.current(repo, cfg, _state(repo)).state == MW.RED and not _state(repo).bugs
+    held = LM._main_red_gate(repo, cfg, _state(repo), "T5", None)
+    (bug,) = _state(repo).bugs.values()
+    assert bug.open and bug.fix_task and held is not None and bug.fix_task in held.reason
+    assert LM._main_red_gate(repo, cfg, _state(repo), bug.fix_task, None) is None
+    assert LM._main_red_gate(repo, cfg, _state(repo), "T5", None) is not None
+    assert len(_state(repo).bugs) == 1  # one bug while it is open
+
+
+def test_b38f45faabc_a_github_red_is_not_cleared_by_an_older_fixed_bug(repo: Path, monkeypatch):
+    """GitHub says THIS head fails: a bug of the same workflow closed earlier proves nothing."""
+    _init(repo)
+    head = _github_red(monkeypatch, repo)
+    cfg = Config.load(repo)
+    st = _state(repo)
+    old = CI.bug_id("github ci", cfg)
+    st.bugs[old] = Bug(id=old, fixed_at="2026-11-22T11:00:00+00:00")
+    got = MW.current(repo, cfg, st)
+    assert got.state == MW.RED and got.head == head and not got.fix_tasks

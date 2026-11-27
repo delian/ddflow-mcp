@@ -348,6 +348,43 @@ def test_b38f45faabc_malformed_remote_run_ids_are_no_evidence_not_an_exception()
     assert CI.remote_result(Path("/repo"), Config(), head=head, branch="main", fetch=fetch) is None
 
 
+def _github_rows(*runs: tuple[int | None, int, str, str]):
+    """gh's answer for one head: (workflow id, run id, conclusion, updatedAt), all named "ci"."""
+    head = "a" * 40
+    rows = [
+        {
+            "databaseId": run, "workflowName": "ci", "headSha": head, "status": "completed",
+            "conclusion": conclusion, "updatedAt": at,
+            **({} if workflow is None else {"workflowDatabaseId": workflow}),
+        }
+        for workflow, run, conclusion, at in runs
+    ]  # fmt: skip
+
+    def fetch(argv, **_kwargs):
+        assert "workflowDatabaseId" in argv[-1]
+        return SimpleNamespace(returncode=0, stdout=json.dumps(rows), stderr="")
+
+    return CI.remote_result(Path("/repo"), Config(), head=head, branch="main", fetch=fetch)
+
+
+@pytest.mark.parametrize("ids", [(7, 8), (None, None)], ids=["distinct", "unidentified"])
+def test_b38f45faabc_a_same_named_workflow_cannot_hide_anothers_failure(ids):
+    """Two workflow files may share a display name; without an id nothing is collapsed."""
+    got = _github_rows(
+        (ids[0], 1, "failure", "2026-11-25T10:00:00Z"),
+        (ids[1], 2, "success", "2026-11-25T11:00:00Z"),
+    )
+    assert got is not None and got.status == "failed"
+    assert [c.ok for c in got.checks if c.id == "github ci"].count(False) == 1
+
+
+def test_b38f45faabc_a_newer_run_of_the_same_workflow_replaces_the_older_one():
+    got = _github_rows(
+        (7, 1, "failure", "2026-11-25T10:00:00Z"), (7, 2, "success", "2026-11-25T11:00:00Z")
+    )
+    assert got is not None and got.status == "passed"
+
+
 def test_ci_record_writes_the_outcome_a_hook_saw_with_its_failing_checks(repo, tmp_path):
     run_cli(repo, "init")
     report = tmp_path / "out.txt"

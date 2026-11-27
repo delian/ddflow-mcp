@@ -17,27 +17,33 @@ from ...config import Config
 from ...infra import forge as FG
 from .types import Check, Result
 
-_FIELDS = "databaseId,workflowName,headSha,status,conclusion,updatedAt,url"
+#: How the check id of a remote run starts: what tells it from a local check (`api.main_state`).
+REMOTE_CHECK = "github "
+_FIELDS = "databaseId,workflowDatabaseId,workflowName,headSha,status,conclusion,updatedAt,url"
 _LIMIT = 50
 _FAILURES = {"failure", "timed_out", "startup_failure", "action_required"}
 
 
-def _latest_completed(rows: list[dict[str, Any]], head: str) -> dict[str, dict[str, Any]]:
-    """Newest completed run per workflow of ``head`` (an in-progress rerun cannot hide red)."""
-    latest: dict[str, dict[str, Any]] = {}
-    for row in rows:
+def _latest_completed(rows: list[dict[str, Any]], head: str) -> list[dict[str, Any]]:
+    """Newest completed run per workflow of ``head`` (an in-progress rerun cannot hide red),
+    by name. A workflow is told by its id, not its display name, which two workflow files may
+    share; a row with no id is collapsed with no other, so it never hides a failure."""
+    latest: dict[tuple, dict[str, Any]] = {}
+    for at, row in enumerate(rows):
         if row.get("headSha") != head or row.get("status") != "completed":
             continue
         name = str(row.get("workflowName") or "")
         if not name:
             continue
-        previous = latest.get(name)
+        workflow = row.get("workflowDatabaseId")
+        key = (name, 0, workflow) if type(workflow) is int else (name, 1, at)
+        previous = latest.get(key)
         if previous is None or (
             str(row.get("updatedAt") or ""),
             int(row.get("databaseId") or 0),
         ) > (str(previous.get("updatedAt") or ""), int(previous.get("databaseId") or 0)):
-            latest[name] = row
-    return latest
+            latest[key] = row
+    return [row for _key, row in sorted(latest.items())]
 
 
 def _rows(done: Any) -> list[dict[str, Any]]:
@@ -59,7 +65,7 @@ def _result(rows: list[dict[str, Any]], head: str) -> Result | None:
     latest = _latest_completed(rows, head)
     if not latest:
         return None
-    failed = any(row.get("conclusion") in _FAILURES for row in latest.values())
+    failed = any(row.get("conclusion") in _FAILURES for row in latest)
     # A completed failure stays red during a rerun; otherwise pending work is no verdict.
     if not failed and any(
         row.get("headSha") == head and row.get("status") != "completed" for row in rows
@@ -67,15 +73,15 @@ def _result(rows: list[dict[str, Any]], head: str) -> Result | None:
         return None
     checks = [
         Check(
-            f"github {name}",
+            f"{REMOTE_CHECK}{row.get('workflowName')}",
             row.get("conclusion") not in _FAILURES,
             str(row.get("url") or ""),
         )
-        for name, row in sorted(latest.items())
+        for row in latest
     ]
     if failed:
         return Result("failed", checks=checks, sha=head)
-    if all(row.get("conclusion") == "success" for row in latest.values()):
+    if all(row.get("conclusion") == "success" for row in latest):
         return Result("passed", checks=checks, sha=head)
     return None
 

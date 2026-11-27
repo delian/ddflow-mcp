@@ -8,16 +8,22 @@ from pathlib import Path
 
 from ...core import outcome as O
 from ...services import mainwatch as MW
+from .._base import _load
 from ..main_state import file_red
 
 
-def _main_red_gate(repo: Path, cfg, st, item: str, say) -> O.Outcome | None:
+def _main_red_gate(repo: Path, cfg, st, item: str, say, agent: str = "") -> O.Outcome | None:
     """The refusal `[merge].when_main_red = hold` makes of a merge that does not fix a red main,
     else None (a warning goes to ``say``). Nobody forces past it: the way through is the red's
-    fix task, or a person setting `[merge].when_main_red = warn`."""
+    fix task, or a person setting `[merge].when_main_red = warn`. A red only a remote run
+    shows has no fix task until one is filed, so it is filed here, before the verdict."""
     if cfg.merge.when_main_red not in MW.WHEN_MAIN_RED:
         return None
-    refuse, warn = MW.merge_verdict(cfg, MW.current(repo, cfg, st), item)
+    state = MW.current(repo, cfg, st)
+    if state.red and state.evidence == "check" and file_red(repo, agent=agent)["bugs"]:
+        _log, cfg, st = _load(repo, agent)
+        state = MW.current(repo, cfg, st)
+    refuse, warn = MW.merge_verdict(cfg, state, item)
     if warn and say:
         say(warn)
     return O.refused("worktree.merged", refuse, id=item, sha="", dirty=[]) if refuse else None
