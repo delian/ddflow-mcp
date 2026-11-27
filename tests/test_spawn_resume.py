@@ -139,12 +139,21 @@ def test_resume_reinvokes_the_session_in_the_same_worktree_and_identity(proj, tm
 
 def test_a_live_lane_is_not_resumed(proj, tmp_path):
     lane = _run_to_end(proj)
-    import os
+    import subprocess
 
     from ddflow.services import jobs as J
 
-    me = os.getpid()  # a live supervisor: this test process
-    REG.update(proj, lane, state=REG.RUNNING, supervisor_pid=me, supervisor_start=J.proc_start(me))
+    # a live supervisor: a child of its own session, so the teardown's group kill hits only it
+    sup = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(120)"], start_new_session=True
+    )
+    REG.update(
+        proj,
+        lane,
+        state=REG.RUNNING,
+        supervisor_pid=sup.pid,
+        supervisor_start=J.proc_start(sup.pid),
+    )
     code, _got, raw = spawn(proj, "resume", lane)
     assert code == 3 and "still" in raw and "spawn stop" in raw
     assert len(_starts(tmp_path)) == 1
@@ -192,3 +201,16 @@ def test_resume_is_capped_by_the_knob(proj, tmp_path):
     _cfg(proj, max_resumes=0)
     code, _got, raw = spawn(proj, "resume", lane)
     assert code == 3 and "spawn.max_resumes" in raw
+
+
+def test_the_kilo_lane_argv_gets_its_session_flag_before_the_message():
+    from ddflow.services.lanes import opencode as OC
+
+    kilo = OC.Binary("kilo", "/usr/bin/kilo", "7.8.18", True)
+    argv = OC.argv_for(kilo)
+    got = OC._with_session(kilo, argv)
+    at = got.index("--session")
+    assert got[at + 1] == "{session}" and got.index(OC.MESSAGE) == at + 2
+    opencode = OC.Binary("opencode", "/usr/bin/opencode", "1.19.0", True)
+    none = OC._with_session(opencode, OC.argv_for(opencode))
+    assert getattr(none, "status", "") == "unavailable" and "resume_flag" in none.detail
