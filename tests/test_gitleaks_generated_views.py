@@ -84,7 +84,15 @@ def test_the_rendered_view_quoting_the_known_false_positives_scans_clean(tmp_pat
         f'before: leaks found: 1 (generic-api-key, cache_key:"{d}"); '
         f'Match cache_key":"{d}"; and HERMES_KEY={_placeholder()} quoted twice'
     )
-    assert _scan(tmp_path, _rendered(text)) == []
+    body = _rendered(text)
+    # The premise: the renderer passed both shapes through, so the scan really saw them.
+    assert f'cache_key:"{d}"' in body and f'cache_key":"{d}"' in body and _placeholder() in body
+    assert _scan(tmp_path, body) == []
+
+
+def test_the_checked_in_view_scans_clean(tmp_path):
+    """The file the pre-push hook flagged, as committed, with the repo's config."""
+    assert _scan(tmp_path, (ROOT / "docs" / "ddflow" / "RESEARCH.md").read_text()) == []
 
 
 def test_the_renderer_masks_a_real_looking_assigned_value():
