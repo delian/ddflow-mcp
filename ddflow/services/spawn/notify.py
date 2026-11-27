@@ -48,17 +48,35 @@ def summary_of(data: Mapping[str, Any]) -> str:
     )
 
 
+class MasterUnavailable(RuntimeError):
+    """An existing lane registry entry cannot be read, so its master is unresolved."""
+
+
 class Masters:
     """lane -> the master its registry entry names, read per lane (one small file each, no
-    listing cap) and remembered for the call."""
+    listing cap) and remembered for the call. An unreadable entry is not an absent one: its lookup
+    returns None and is retried rather than cached."""
 
     def __init__(self, repo: Path | str) -> None:
         self._repo, self._seen = repo, {}
 
-    def of(self, lane: str) -> str:
+    def of(self, lane: str) -> str | None:
         if lane not in self._seen:
-            e = REG.read(self._repo, lane) if REG.valid_name(lane) else None
-            self._seen[lane] = e.master if e is not None else ""
+            if not REG.valid_name(lane):
+                self._seen[lane] = ""
+                return ""
+            e = REG.read(self._repo, lane)
+            if e is not None:
+                self._seen[lane] = e.master
+            else:
+                try:
+                    REG.path(self._repo, lane).stat()
+                except FileNotFoundError:
+                    self._seen[lane] = ""
+                except OSError:
+                    return None
+                else:
+                    return None
         return self._seen[lane]
 
 
@@ -67,7 +85,10 @@ def masters(repo: Path | str) -> Masters:
     return Masters(repo)
 
 
-def is_masters(entry: Any, reader: str, lanes: Masters | Mapping[str, str]) -> bool:
-    """Whether a ``lane`` change is the reader's to hear: it started that lane."""
+def is_masters(entry: Any, reader: str, lanes: Masters | Mapping[str, str | None]) -> bool:
+    """Whether a ``lane`` change is the reader's to hear: it started that lane. An unresolved
+    registry entry blocks the change-door operation rather than acknowledging the end as nobody's."""
     who = lanes.of(entry.id) if isinstance(lanes, Masters) else lanes.get(entry.id, "")
+    if who is None:
+        raise MasterUnavailable(entry.id)
     return bool(reader) and who == reader

@@ -101,6 +101,33 @@ def test_masters_maps_each_lane_to_who_started_it(repo):
                                   binding=True, summary=""), "lead", {LANE: "lead"})  # fmt: skip
 
 
+@pytest.mark.parametrize("door", ["push", "brief"])
+def test_b007e85f0c9_an_unreadable_registry_entry_holds_the_lane_end(repo, clock, door):
+    """B007e85f0c9: an unresolved owner must not acknowledge a lane end as nobody's."""
+    cfg = Config.load(repo)
+    lead = EventLog(repo, "lead")
+    HD.push(repo, lead, cfg, "lead")
+    before = SN.read(repo, "lead").mark
+    entry = REG.read(repo, LANE)
+    assert entry is not None
+    REG.path(repo, LANE).write_text("{ momentarily unreadable")
+    _end(repo)
+
+    def open_door() -> str:
+        if door == "brief":
+            return HD.brief_section(repo, lead, cfg, fold(lead.read_all(), strict=False), "lead")
+        return HD.push(repo, lead, cfg, "lead")
+
+    clock.t += cfg.changes.min_interval_s + 1
+    assert open_door() == ""
+    assert SN.read(repo, "lead").mark == before
+
+    REG.write(entry)
+    clock.t += cfg.changes.min_interval_s + 1
+    assert LANE in open_door()
+    assert SN.read(repo, "lead").mark > before
+
+
 def test_a_master_is_found_past_the_registry_listing_cap(repo, monkeypatch):
     monkeypatch.setattr(REG, "MAX_ENTRIES", 0)  # a listing would see no lane at all
     assert NT.masters(repo).of(LANE) == "lead"
