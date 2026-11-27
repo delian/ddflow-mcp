@@ -19,13 +19,13 @@ from .. import ci_scope as CS
 from .. import durations as DU
 from .. import suitelock as SL
 from ..cmdrunner import TIMEOUT
-from ..flakes import failure_evidence
+from ..flakes import failed_tests, failure_evidence
 from ..pins import pin_files
 from ..pins import regenerate as regenerate_pins
 from ..pins_refresh_main import precheck_note
 from . import admission as AD
 from . import guards as GD
-from .owner_watchdog import owner_env
+from .owner_watchdog import DEADLINE_PAST, owner_env
 from .precommit import DEFAULT_COMMAND, PRE_PUSH_RUN, resolve_command
 from .runner_stages import (  # noqa: F401  (the names this module's callers and tests still read here)
     _STAGE_NAMES,
@@ -306,14 +306,9 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
     holder = _holder(repo, ref)
     override = bool(command.strip())
     used: dict[str, dict] = {}
-    # The suite-side watchdog handoff: every test stage gets the owner pid and the OVERALL
-    # deadline (start + budget), so a pytest session ends when its run is gone or over even
-    # where this process's own timeout could not reach it (DX-ci-suite-owner-watchdog).
-    env_extra = {
-        **_merged_range_env(repo, changed_from),
-        **(extra_env or {}),
-        **owner_env(CLOCK.monotonic() + budget),
-    }
+    # The suite-side watchdog handoff (owner pid + OVERALL deadline) is armed by `_armed` where
+    # the run starts, after any suite-slot wait (B897491a4c6).
+    env_extra = {**_merged_range_env(repo, changed_from), **(extra_env or {})}
 
     def plan(tree):
         planned = _plan(
@@ -451,7 +446,7 @@ def _run_under_slot(  # noqa: PLR0913 -- the run's whole context, one parameter 
             cmd, scope = planned
             p, out_prefix, elapsed = _execute(
                 cfg, tree, cmd, scope, budget, tick, holding_suite=True, used=used,
-                **_extra(env_extra),
+                **_extra(_armed(env_extra, budget)),
             )  # fmt: skip
             return p, out_prefix, waited, cmd, scope, elapsed
     raise AssertionError("unreachable: SL.hold raises SuiteBusy instead of yielding past here")
@@ -474,9 +469,18 @@ def _run_locked(  # noqa: PLR0913, PLR0917 -- a suite slot already held: builder
             waited = round(CLOCK.monotonic() - queued_at, 6)
         p, out_prefix, elapsed = _execute(
             cfg, tree, cmd, scope, budget, tick, holding_suite=full_suite, used=used,
-            **_extra(env_extra),
+            **_extra(_armed(env_extra, budget)),
         )  # fmt: skip
     return p, out_prefix, waited, elapsed
+
+
+def _armed(env_extra, budget: int) -> dict:
+    """``env_extra`` with the suite-side watchdog handoff: the owner pid and the run's OVERALL
+    deadline (now + budget), so a pytest session ends when its run is gone or over even where
+    this process's own timeout could not reach it (DX-ci-suite-owner-watchdog). Taken as the
+    checks start -- after any suite-slot wait, which never comes off the budget (B4f35548c0a,
+    B897491a4c6) -- so the watchdog and the command's own timeout measure the same budget."""
+    return {**(env_extra or {}), **owner_env(CLOCK.monotonic() + budget)}
 
 
 def _unfinished(p, cmd: str, sha: str, scope) -> Result | None:
@@ -645,6 +649,21 @@ def _result(p, out_prefix: str, cmd: str, sha: str, base: str, scope) -> Result:
             output=out,
             scope=_scope_evidence(scope, sha),
         )
+    if not killed and p.code != 0 and _cut_by_deadline(out, checks):
+        return Result(
+            "unavailable",
+            checks=checks,
+            sha=sha,
+            merged_with=base,
+            command=cmd,
+            reason=(
+                f"{cmd} was cut by the run's overall deadline ({DEADLINE_PAST}) before it "
+                "reached a verdict: it measured nothing; raise [ci].timeout_s or re-run"
+            ),
+            output_tail=out[-TAIL_CHARS:],
+            output=out,
+            scope=_scope_evidence(scope, sha),
+        )
     return Result(
         "unavailable" if killed else "passed" if p.code == 0 else "failed",
         checks=checks,
@@ -658,6 +677,23 @@ def _result(p, out_prefix: str, cmd: str, sha: str, base: str, scope) -> Result:
         output=out,
         failures=failure_evidence(out) if p.code != 0 and not killed else {},
         scope=_scope_evidence(scope, sha),
+    )
+
+
+#: The line the suite's owner watchdog writes when it ends the session at the run's deadline.
+_DEADLINE_CUT = f"ddflow: {DEADLINE_PAST}"
+
+
+def _cut_by_deadline(out: str, checks: list[Check]) -> bool:
+    """Did the owner watchdog end the suite at the run's overall deadline, with nothing else to
+    show for the red exit (Bbf2de58397)? Then the run measured nothing: unavailable, never a
+    failure. A failing test it already named, or a hook that failed on its own (its output does
+    not carry the cut), is a real verdict and keeps the run failed."""
+    if _DEADLINE_CUT not in out or failed_tests(out):
+        return False
+    return not any(
+        not c.ok and c.id != "command" and c.detail and _DEADLINE_CUT not in c.detail
+        for c in checks
     )
 
 
