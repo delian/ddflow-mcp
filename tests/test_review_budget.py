@@ -478,14 +478,15 @@ def test_config_with_a_lone_value_is_refused_not_ignored(repo, tmp_path):
     code, _out, err = run_cli(repo, "config", "4")
     assert code == FAIL and "KEY VALUE" in err
 
-    reply = Server(repo).handle(
-        {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": {"name": "ddflow_configure", "arguments": {"value": "4"}},
-        }
-    )["result"]
-    assert reply["_meta"]["exit"] == FAIL, json.dumps(reply)
-    assert "KEY VALUE" in json.dumps(reply)
+    for value in ("4", ""):
+        reply = Server(repo).handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "ddflow_configure", "arguments": {"value": value}},
+            }
+        )["result"]
+        assert reply["_meta"]["exit"] == FAIL, json.dumps({"value": value, "reply": reply})
+        assert "KEY VALUE" in json.dumps(reply)
     assert config_path.read_bytes() == before
