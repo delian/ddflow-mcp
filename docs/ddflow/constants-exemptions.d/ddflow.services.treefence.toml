@@ -1,0 +1,3 @@
+[exempt]
+"ddflow/services/treefence.py:_MAX_HASH_PATHS" = "Bounded protocol/process-launch invariant: cap each hash-object invocation at 256 filenames to avoid platform argv limits; hashing more paths only changes the number of bounded batches, never the recovery policy."
+"ddflow/services/treefence.py:_MAX_HASH_CHARS" = "Bounded protocol/process-launch invariant: cap each invocation at 60000 path characters, comfortably below POSIX argv limits, so very large path sets have multiple bounded arguments rather than one argv that may exceed the platform limit."
