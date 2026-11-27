@@ -49,3 +49,40 @@ def test_a_checkable_refutation_is_recorded(repo, tmp_path, probe):
     out = _refute(repo, probe)
     assert out.exit == 0, out.reason
     assert [e.data["verdict"] for e in _triaged(repo)] == ["refuted"]
+
+
+@pytest.mark.parametrize(
+    "probe",
+    [
+        "not a python problem",
+        "make no difference",
+        "make sure the nit is fine",
+        "python is fine",
+        "the git history is clean",
+    ],
+)
+def test_a_tool_name_in_prose_is_not_a_command_that_ran(repo, tmp_path, probe):
+    """A tool's name is a mention, not a run: the word needs an argument that looks like one."""
+    _setup(repo, tmp_path, gates=("critic",))
+    out = _refute(repo, probe)
+    assert out.exit == FAIL, out
+    assert "probe_commands" in out.reason, out.reason
+    assert _triaged(repo) == []
+
+
+@pytest.mark.parametrize(
+    "probe",
+    ["bazel test //svc:all", "mvn -q test", "git show HEAD shows the guard", "uv run it: green"],
+)
+def test_a_configured_command_with_its_argument_is_recorded(repo, tmp_path, probe):
+    _setup(repo, tmp_path, gates=("critic",))
+    out = _refute(repo, probe)
+    assert out.exit == 0, out.reason
+
+
+def test_the_recognised_commands_are_the_projects_to_set(repo, tmp_path, monkeypatch):
+    _setup(repo, tmp_path, gates=("critic",))
+    assert _refute(repo, "justx check is green").exit == FAIL
+    monkeypatch.setenv("DDFLOW_REVIEW_PROBE_COMMANDS", "justx check")
+    assert _refute(repo, "pytest -k one passes").exit == FAIL  # the list replaces the default
+    assert _refute(repo, "justx check is green").exit == 0

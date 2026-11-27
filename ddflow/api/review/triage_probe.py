@@ -6,6 +6,7 @@ B9ce0128a19) and `_refutable` (every refutation, Be259c1167a)."""
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 
 _NODE = re.compile(r"[\w./-]+\.py::\S+")
 
@@ -40,18 +41,33 @@ def _checkable(probe: str) -> bool:
 
 #: A file path: a directory part and an extension (``n/a`` is not one).
 _FILE = re.compile(r"[\w.-]+/[\w./-]*\.\w+")
-#: A command that was run: a test runner, a script, a build or a ddflow/git/search call.
-_COMMAND = re.compile(
-    r"(?:^|[\s`(])(?:pytest|uv run|python|make|ddflow|git|grep|rg|ruff|bandit|tox|npm|cargo|go test)\b"
-    r"|(?:^|\s)\./\S+"
-    r"|\bran (?:the |all |every |both )?(?:\w+ )?(?:suite|tests?)\b"  # "ran the suite twice: ..."
-)
+#: What was run without naming its tool: ``./script`` or "ran the suite twice".
+_RUN = re.compile(r"(?:^|\s)\./\S+|\bran (?:the |all |every |both )?(?:\w+ )?(?:suite|tests?)\b")
+#: What an argument looks like, as opposed to the next word of a sentence: a flag, a target or
+#: path or dotted name, a test, or ``HEAD``.
+_ARG = r"(?:-{1,2}\w|[\w@-]*[/.:=_*]+[\w/.:=_*-]*\w|HEAD\b)"
 
 
-def _refutable(probe: str) -> bool:
+def _invokes(text: str, commands: Sequence[str]) -> bool:
+    """Does ``text`` show one of ``commands`` being run. An entry of several words ("git show")
+    is a run by itself; a single word ("make") is one only with an argument after it, so that
+    "make sure" and "not a python problem" name nothing."""
+    for command in commands:
+        words = command.split()
+        if not words:
+            continue
+        body = r"\s+".join(map(re.escape, words))
+        tail = r"(?![\w-])" if len(words) > 1 else rf"\s+{_ARG}"
+        if re.search(rf"(?:^|[\s`(]){body}{tail}", text):
+            return True
+    return False
+
+
+def _refutable(probe: str, commands: Sequence[str]) -> bool:
     """Can a REFUTATION be checked later (Be259c1167a): it names a test, a file path or a commit
-    sha, or the command that was run. Unlike `_checkable` there is no word-count allowance: a
-    refutation can pass a gate, and "not true", "ran it: x" or "n/a" name nothing to re-run."""
+    sha, or the command that was run (``commands`` is ``[review].probe_commands``). Unlike
+    `_checkable` there is no word-count allowance: a refutation can pass a gate, and "not true",
+    "ran it: x" or "n/a" name nothing to re-run."""
     text = probe.strip()
     return bool(
         _NODE.search(text)
@@ -59,5 +75,6 @@ def _refutable(probe: str) -> bool:
         or _PY_PATH.search(text)
         or _FILE.search(text)
         or _SHA.search(text)
-        or _COMMAND.search(text)
+        or _RUN.search(text)
+        or _invokes(text, commands)
     )
