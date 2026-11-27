@@ -23,7 +23,9 @@ def _refute(repo, probe):
     return api.triage(repo, "T1", gate="critic", finding=1, verdict="refuted", probe=probe)
 
 
-@pytest.mark.parametrize("probe", ["x", "ok", "p"])
+@pytest.mark.parametrize(
+    "probe", ["x", "ok", "p", "not true", "x y", "ran it: x", "n/a", "? ?", "I read it"]
+)
 def test_a_refutation_on_an_uncheckable_probe_is_refused_and_records_nothing(repo, tmp_path, probe):
     _setup(repo, tmp_path, gates=("critic",))
     out = _refute(repo, probe)
@@ -38,6 +40,8 @@ def test_a_refutation_on_an_uncheckable_probe_is_refused_and_records_nothing(rep
         "ran pytest tests/test_a.py -k one: it passes",
         "the function is in ddflow/api/review/triaging.py and never reaches that branch",
         "already fixed in 4f2a9c1",
+        "make test passes",
+        "./scripts/check.sh exits 0",
     ],
 )
 def test_a_checkable_refutation_is_recorded(repo, tmp_path, probe):

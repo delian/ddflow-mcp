@@ -70,7 +70,12 @@ def test_triaging_one_gate_of_a_combined_review_answers_the_other(repo, tmp_path
     )
 
     out = api.triage(
-        repo, "T1", gate="rubber_duck", finding=1, verdict="refuted", probe="x = 1 is intended"
+        repo,
+        "T1",
+        gate="rubber_duck",
+        finding=1,
+        verdict="refuted",
+        probe="pytest -k probe: x = 1 is intended",
     )
     assert out.exit == OK, out.reason
 
@@ -86,7 +91,12 @@ def test_a_confirmed_verdict_is_mirrored_to_each_gate_too(repo, tmp_path):
     api.review(repo, gate=GATES, item="T1", branch="feat")
 
     out = api.triage(
-        repo, "T1", gate="critic", finding=1, verdict="confirmed", probe="fixed in abc123"
+        repo,
+        "T1",
+        gate="critic",
+        finding=1,
+        verdict="confirmed",
+        probe="pytest -k probe: fixed in abc123",
     )
     assert out.exit == OK, out.reason
 
@@ -105,7 +115,12 @@ def test_mirroring_also_settles_the_sibling_gate_once_its_budget_is_spent(repo, 
     api.review(repo, gate=GATES, item="T1", branch="feat")
 
     out = api.triage(
-        repo, "T1", gate="rubber_duck", finding=1, verdict="refuted", probe="combo line is harmless"
+        repo,
+        "T1",
+        gate="rubber_duck",
+        finding=1,
+        verdict="refuted",
+        probe="pytest -k probe: combo line is harmless",
     )
     assert out.exit == OK, out.reason
 
@@ -126,7 +141,12 @@ def test_the_mirrored_sibling_settles_on_refutation_without_the_budget_spent(rep
     api.review(repo, gate=GATES, item="T1", branch="feat")
 
     out = ST.triage(
-        repo, "T1", gate="rubber_duck", finding=1, verdict="refuted", probe="combo line is harmless"
+        repo,
+        "T1",
+        gate="rubber_duck",
+        finding=1,
+        verdict="refuted",
+        probe="pytest -k probe: combo line is harmless",
     )
     assert out.exit == OK, out.reason
 
@@ -150,7 +170,12 @@ def test_the_budget_spent_triage_keeps_its_passed_on_refutation_flag(repo, tmp_p
     api.review(repo, gate=GATES, item="T1", branch="feat")
 
     out = ST.triage(
-        repo, "T1", gate="rubber_duck", finding=1, verdict="refuted", probe="combo line is harmless"
+        repo,
+        "T1",
+        gate="rubber_duck",
+        finding=1,
+        verdict="refuted",
+        probe="pytest -k probe: combo line is harmless",
     )
     assert out.exit == OK, out.reason
     assert out.data["passed_on_refutation"] is True
@@ -205,7 +230,12 @@ def test_a_refuted_triage_carries_to_a_sibling_same_point_under_another_digest(r
     ), "the digests must differ for this test to exercise the design-point carry"
 
     out = api.triage(
-        repo, "T1", gate="rubber_duck", finding=1, verdict="refuted", probe="combo line is harmless"
+        repo,
+        "T1",
+        gate="rubber_duck",
+        finding=1,
+        verdict="refuted",
+        probe="pytest -k probe: combo line is harmless",
     )
     assert out.exit == OK, out.reason
 

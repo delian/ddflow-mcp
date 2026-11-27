@@ -133,7 +133,9 @@ def test_the_operator_override_is_recorded_and_an_agent_cannot_grant_it(
 def test_a_gate_whose_findings_were_all_refuted_is_not_blocked(repo, tmp_path, verdict):
     _setup(repo, tmp_path)
     assert api.review(repo, gate="critic", item="T1", branch="feat").data["outcome"] == "failed"
-    t = api.triage(repo, "T1", gate="critic", finding=1, verdict=verdict, probe="ran it: fine")
+    t = api.triage(
+        repo, "T1", gate="critic", finding=1, verdict=verdict, probe="pytest -k probe: ran it: fine"
+    )
     assert t.exit == 0, t.reason
     assert BLOCKER not in _complete(repo)[1]
 
@@ -190,7 +192,14 @@ def test_a_delta_that_is_empty_because_the_fix_is_at_the_reviewed_head_settles_i
         repo, gate="critic", item="T1", branch="feat", full=True
     )  # R2: reviewed head = fix
     assert out.data["outcome"] == "failed", out.data  # confirmed #1 still has no delta round
-    t = api.triage(repo, "T1", gate="critic", finding=1, verdict="refuted", probe="the nit is fine")
+    t = api.triage(
+        repo,
+        "T1",
+        gate="critic",
+        finding=1,
+        verdict="refuted",
+        probe="pytest -k probe: the nit is fine",
+    )
     assert t.exit == 0, t.reason
     assert BLOCKER in _complete(repo)[1]
     out2 = api.review(repo, gate="critic", item="T1", branch="feat")  # delta_default -> empty delta
@@ -373,7 +382,14 @@ def test_no_unresolved_failure_returns_no_blocker(repo, tmp_path):
 
     _setup(repo, tmp_path)
     assert api.review(repo, gate="critic", item="T1", branch="feat").data["outcome"] == "failed"
-    api.triage(repo, "T1", gate="critic", finding=1, verdict="refuted", probe="ran it: fine")
+    api.triage(
+        repo,
+        "T1",
+        gate="critic",
+        finding=1,
+        verdict="refuted",
+        probe="pytest -k probe: ran it: fine",
+    )
     st = fold(EventLog(repo).read_all(), strict=False)
     assert failed_review_blockers(st, Config.load(repo), "T1", None) == []
 

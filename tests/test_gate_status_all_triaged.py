@@ -52,7 +52,14 @@ def test_a_refuted_failed_review_is_marked_not_blocking(repo, tmp_path):
     _setup(repo, tmp_path)
     out = api.review(repo, gate="critic", item="T1", branch="feat")
     assert out.data["outcome"] == "failed", out.data
-    t = api.triage(repo, "T1", gate="critic", finding=1, verdict="refuted", probe="ran it: fine")
+    t = api.triage(
+        repo,
+        "T1",
+        gate="critic",
+        finding=1,
+        verdict="refuted",
+        probe="pytest -k probe: ran it: fine",
+    )
     assert t.exit == 0, t.reason
     code, text, err = run_cli(repo, "gate", "status", "T1")
     assert code == 0, text + err

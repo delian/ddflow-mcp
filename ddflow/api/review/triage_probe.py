@@ -38,10 +38,26 @@ def _checkable(probe: str) -> bool:
     )
 
 
-#: A refutation's floor (Be259c1167a): a checkable probe, or at least this many words saying what
-#: was run -- a lone word or letter ("x", "p", "ok") shows nothing.
-_REFUTATION_WORDS = 2
+#: A file path: a directory part and an extension (``n/a`` is not one).
+_FILE = re.compile(r"[\w.-]+/[\w./-]*\.\w+")
+#: A command that was run: a test runner, a script, a build or a ddflow/git/search call.
+_COMMAND = re.compile(
+    r"(?:^|[\s`(])(?:pytest|uv run|python|make|ddflow|git|grep|rg|ruff|bandit|tox|npm|cargo|go test)\b"
+    r"|(?:^|\s)\./\S+"
+    r"|\bran (?:the |all |every |both )?(?:\w+ )?(?:suite|tests?)\b"  # "ran the suite twice: ..."
+)
 
 
 def _refutable(probe: str) -> bool:
-    return _checkable(probe) or len(probe.split()) >= _REFUTATION_WORDS
+    """Can a REFUTATION be checked later (Be259c1167a): it names a test, a file path or a commit
+    sha, or the command that was run. Unlike `_checkable` there is no word-count allowance: a
+    refutation can pass a gate, and "not true", "ran it: x" or "n/a" name nothing to re-run."""
+    text = probe.strip()
+    return bool(
+        _NODE.search(text)
+        or _BARE_TEST.search(text)
+        or _PY_PATH.search(text)
+        or _FILE.search(text)
+        or _SHA.search(text)
+        or _COMMAND.search(text)
+    )

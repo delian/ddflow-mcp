@@ -204,11 +204,6 @@ def triage(
         )
     if problem := _probe_refusal(repo, it, probe):
         return bad(problem)
-    if verdict == "refuted" and not _refutable(probe):  # a refutation can pass a gate (Be259c1167a)
-        return bad(
-            f"a refutation needs a probe that can be checked later -- a test (tests/test_x.py::test_y), "
-            f"a file path, a commit sha or a described run -- not {probe.strip()!r}"
-        )
     gate, unresolved = _resolve_gate(it, item, gate)
     if unresolved:
         return bad(unresolved)
@@ -226,6 +221,11 @@ def triage(
     if not finding:
         return bad(why, findings=len(found))
     f = found[finding - 1]
+    if verdict == "refuted" and not _refutable(probe):  # a refutation can pass a gate (Be259c1167a)
+        return bad(
+            f"a refutation needs a probe that can be checked later -- a test (tests/test_x.py::test_y), "
+            f"a file path, a commit sha or a described run -- not {probe.strip()!r}"
+        )
     settled = _settled_answer(it, item, gate, finding, f["digest"], verdict, probe.strip(), bad)
     if settled is not None:
         return settled
