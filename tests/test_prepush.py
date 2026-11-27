@@ -72,8 +72,21 @@ def _scratch_worktrees(origin: Path) -> list[str]:
     By path, never by a name searched in the whole listing: the checkout's own path can
     hold the hook's folder name (B8195c51b7a)."""
     listed = _git(origin, "worktree", "list", "--porcelain").splitlines()
-    trees = [Path(line.split(" ", 1)[1]) for line in listed if line.startswith("worktree ")]
-    return [str(t) for t in trees if t.resolve() != origin.resolve()]
+    trees = [
+        Path(line.split(" ", 1)[1]).resolve() for line in listed if line.startswith("worktree ")
+    ]
+    assert origin.resolve() in trees, f"the listing was not read: {listed}"  # never vacuously empty
+    return [str(t) for t in trees if t != origin.resolve()]
+
+
+def test_a_leftover_worktree_is_seen_and_the_checkout_itself_is_not(origin):
+    """The helper the cleanup assertions rest on, both ways: nothing from the checkout's own
+    path (which holds the hook's folder name here), and a real leftover by its path."""
+    assert "ddflow-prepush" in str(origin)
+    assert _scratch_worktrees(origin) == []
+    left = origin.parent / "left-behind"
+    _git(origin, "worktree", "add", "--quiet", "--detach", str(left), "HEAD")
+    assert _scratch_worktrees(origin) == [str(left.resolve())]
 
 
 def _push_line(repo: Path) -> str:
