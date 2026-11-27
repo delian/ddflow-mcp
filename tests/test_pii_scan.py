@@ -348,7 +348,20 @@ def test_an_iban_whose_bban_is_whole_groups_is_found_before_a_word():
 
 
 def test_a_short_value_is_no_iban():
-    assert not P.iban("XX" + "0000000032")  # 12 characters: below the 15 every IBAN has
+    """Rejected by length alone: mod 97 holds, the country has no length entry, 12 < 15."""
+    short = _iban_of("XA", "5390" + "0754")
+    moved = short[4:] + short[:4]
+    assert int("".join(str(int(c, 36)) for c in moved)) % 97 == 1  # the checksum would pass
+    assert not P.iban(short)
+
+
+def test_two_ibans_on_one_line_are_both_found():
+    """deepseek on 7bbfb7f72: a greedy match over two IBANs must not hide either."""
+    be = _iban_of("BE", "5390" + "0754" + "7034")
+    grouped_be = " ".join([be[i : i + 4] for i in range(0, len(be), 4)])
+    grouped_gb = " ".join([IBAN_GOOD[i : i + 4] for i in range(0, 22, 4)])
+    found = _scan("pay " + grouped_be + " " + grouped_gb)
+    assert [f.detector for f in found] == ["iban", "iban"], found
 
 
 def test_a_zero_width_pattern_is_refused():

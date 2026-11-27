@@ -455,25 +455,26 @@ def scan_line(text: str, rules_active: list[Detector]) -> Iterator[tuple[Detecto
         if det.context and not re.search(det.context, text):
             continue
         check = VALIDATORS.get(det.validator)
-        for m in det.compiled().finditer(text):
-            if value := _accepted(m.group(0), check):
+        rx, pos = det.compiled(), 0
+        while (m := rx.search(text, pos)) is not None:
+            value = _accepted(m.group(0), check)
+            if value:
                 yield det, value
-
-
-#: How many trailing space-separated tokens a candidate may lose to pass its validator.
-TRIM_MAX = 3
+            # resume after what was accepted (a greedy match may span two values), else move on
+            pos = m.start() + len(value) if value else max(m.end(), m.start() + 1)
 
 
 def _accepted(value: str, check: Callable[[str], bool] | None) -> str:
-    """``value``, or the longest version of it without up to `TRIM_MAX` trailing tokens, that
-    ``check`` accepts; "" for none. A greedy pattern can absorb a following word (an IBAN then
-    ``EUR``), which would fail the checksum and hide a real value."""
+    """``value``, or its longest prefix of whole space-separated tokens that ``check`` accepts;
+    "" for none. A greedy pattern can absorb a following word or a second value (an IBAN then
+    ``EUR``, two IBANs on one line), which would fail the checksum and hide a real value. Bounded
+    by the match itself: at most one try per token."""
     if not value:
         return ""
     if check is None:
         return value
     tokens = value.split(" ")
-    for keep in range(len(tokens), max(len(tokens) - TRIM_MAX, 1) - 1, -1):
+    for keep in range(len(tokens), 0, -1):
         cand = " ".join(tokens[:keep])
         if cand and check(cand):
             return cand
