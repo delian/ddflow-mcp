@@ -130,7 +130,10 @@ snapshot when a caller supplies only the repository and configuration.
 is reused at guard, stop-review, and resume-record boundaries. Those entry points accept an
 optional protocol clock; pure guard evaluation also accepts a resolved `now`. Defaults are
 unchanged, and tests inject the shipped fake in `adapters/fakes/clock.py` rather than
-relying on a host-time read or replacing an interface. `core/clock.py` normalizes timestamp
+relying on a host-time read or replacing an interface. The reporting entry point accepts
+that optional clock for Python embedding, so triage, stop/operator decisions and resume
+writes use one chosen epoch instead of independently resolving the default at each step.
+`core/clock.py` normalizes timestamp
 text. Pure attempt folding lives in `core/handlers/recovery.py` and is registered through
 `core/model_handlers.py`; central model dispatch consumes that registry. Services implement
 recovery policy with the existing lease/worktree primitives and event-log I/O boundary.

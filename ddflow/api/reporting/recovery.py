@@ -61,7 +61,13 @@ def _operator_actions(actions) -> dict:
     }
 
 
+def _recover_clock(clock=None):
+    """Select the caller's clock, preserving the established default when omitted."""
+    return CLOCK if clock is None else clock
+
+
 def _guarded_expiry(repo, log, cfg, st, swept, agent, *, status=None, clock=None):
+    clock = _recover_clock(clock)
     """Prepare plain apply expiry under the configured limits and real stop conditions."""
     facts = RP.Facts(
         recoveries=tuple(plain(r) for r in swept),
@@ -69,7 +75,7 @@ def _guarded_expiry(repo, log, cfg, st, swept, agent, *, status=None, clock=None
         jobs=(),
         queue=(),
         attempts=SR.attempt_counts(log),
-        kill_switch=SR.kill_switch(repo, cfg, log, clock=CLOCK),
+        kill_switch=SR.kill_switch(repo, cfg, log, clock=_recover_clock(clock)),
     )
     limits = RP.Limits(
         max_attempts=cfg.recover.max_attempts,
@@ -77,12 +83,12 @@ def _guarded_expiry(repo, log, cfg, st, swept, agent, *, status=None, clock=None
     )
     actions = SR.constrain_actions(
         SR.operator_plan(
-            RP.triage(facts, CLOCK.wall(), limits, allow_abandon=False),
+            RP.triage(facts, _recover_clock(clock).wall(), limits, allow_abandon=False),
             log,
             cfg,
             agent,
             state=st,
-            clock=CLOCK,
+            clock=_recover_clock(clock),
         ),
         cfg,
         repo,
@@ -114,7 +120,7 @@ def _guarded_expiry(repo, log, cfg, st, swept, agent, *, status=None, clock=None
         cfg=cfg,
         status=status,
         after_effects=release if cfg.recover.auto == "safe" else None,
-        clock=CLOCK,
+        clock=_recover_clock(clock),
     )
     return "", rows, released, [a.as_dict() for a in actions]
 
@@ -139,7 +145,7 @@ def _sweep_outcome(found, harness, data: dict[str, Any]) -> O.Outcome:
     return O.ok("recover", **data)
 
 
-def _sweep_view(repo: Path, item: str, apply: bool, agent: str) -> O.Outcome:
+def _sweep_view(repo: Path, item: str, apply: bool, agent: str, *, clock=None) -> O.Outcome:
     """The plain `recover` answer: the lease sweep (with ``apply``, its safe half and the release
     of stale entries) as one list."""
     log, cfg, st = _load(repo, agent)
@@ -156,7 +162,7 @@ def _sweep_view(repo: Path, item: str, apply: bool, agent: str) -> O.Outcome:
     stop_status = {}
     if apply and found:
         paused_reason, applied_rows, released, plan_actions = _guarded_expiry(
-            repo, log, cfg, st, swept, agent, status=stop_status, clock=CLOCK
+            repo, log, cfg, st, swept, agent, status=stop_status, clock=_recover_clock(clock)
         )
         paused_reason = paused_reason or (
             stop_status["stop_reason"]
@@ -209,7 +215,7 @@ def _sweep_view(repo: Path, item: str, apply: bool, agent: str) -> O.Outcome:
 
 
 def _plan_recovery(
-    repo, cfg, log, facts, actions, recoveries, salvageable, why_items: str
+    repo, cfg, log, facts, actions, recoveries, salvageable, why_items: str, *, clock=None
 ) -> O.Outcome:
     """Render an already measured plan, with the same operator and stop evidence."""
     data = {
@@ -219,7 +225,7 @@ def _plan_recovery(
         "salvageable": len(salvageable),
         "applied": False,
         "paused": facts.kill_switch,
-        "stop_reason": SR.stop_reason(repo, cfg, log, clock=CLOCK),
+        "stop_reason": SR.stop_reason(repo, cfg, log, clock=_recover_clock(clock)),
         "operator_actions": _operator_actions(actions),
         "_render": {"plan": True, "actions": actions, "recoveries": recoveries},
     }
@@ -228,7 +234,7 @@ def _plan_recovery(
     return O.ok("recover", **data)
 
 
-def _recovery_facts(repo, item, log, cfg, st):
+def _recovery_facts(repo, item, log, cfg, st, *, clock=None):
     """Collect plan inputs once from the already-loaded repository context."""
     recoveries = [r for r in L.scan(log, cfg, repo, state=st) if not item or r.item == item]
     dead = [plain(m) for m in RUN.dead_runs(repo, item)]
@@ -242,7 +248,7 @@ def _recovery_facts(repo, item, log, cfg, st):
         jobs=tuple(jobs),
         queue=tuple(queue),
         attempts=SR.attempt_counts(log),
-        kill_switch=SR.kill_switch(repo, cfg, log, clock=CLOCK),
+        kill_switch=SR.kill_switch(repo, cfg, log, clock=_recover_clock(clock)),
     )
     return facts, recoveries
 
@@ -275,11 +281,13 @@ def _apply_recovery(
     apply,
     facts,
     actions,
-    recoveries,
-    salvageable,
+    report_rows,
     why_items: str,
+    *,
+    clock=None,
 ):
-    """Render the guarded apply result from the already-built triage and fences."""
+    """Render the guarded reporting apply result and preserve stop/cleanup statuses."""
+    recoveries, salvageable = report_rows
     if not (facts.recoveries or facts.dead or facts.jobs or facts.queue):
         return O.nothing("recover", f"Nothing to recover — no {why_items}.")
     if apply and facts.kill_switch:
@@ -297,7 +305,9 @@ def _apply_recovery(
     stop_reason = ""
     applied_rows = []
     if apply:
-        applied_rows = SR.apply(repo, log, agent, actions, cfg=cfg, status=stop_status, clock=CLOCK)
+        applied_rows = SR.apply(
+            repo, log, agent, actions, cfg=cfg, status=stop_status, clock=_recover_clock(clock)
+        )
         stop_reason = stop_status["stop_reason"] or _apply_stop_reason(applied_rows)
     data: dict[str, Any] = {
         "found": [absolutise(repo, plain(r)) for r in recoveries],
@@ -323,6 +333,7 @@ def recover(
     all: bool = False,
     plan: bool = False,
     agent: str = "",
+    clock=None,
 ) -> O.Outcome:
     """Crashed agents' leases and orphan worktrees. Exit 2 when there is nothing.
 
@@ -339,16 +350,23 @@ def recover(
         "expired leases, orphan worktrees, dead gate runs, unended jobs, orphaned queue entries"
     )
     if not (all or plan):
-        return _sweep_view(repo, item, apply, agent)
+        return _sweep_view(repo, item, apply, agent, clock=clock)
 
     log, cfg, st = _load(repo, agent)
-    facts, recoveries = _recovery_facts(repo, item, log, cfg, st)
+    facts, recoveries = _recovery_facts(repo, item, log, cfg, st, clock=clock)
     limits = RP.Limits(
         max_attempts=cfg.recover.max_attempts,
         abandon_stale_behind=cfg.recover.abandon_stale_behind,
     )
     actions = SR.constrain_actions(
-        SR.operator_plan(RP.triage(facts, CLOCK.wall(), limits), log, cfg, agent, state=st),
+        SR.operator_plan(
+            RP.triage(facts, _recover_clock(clock).wall(), limits),
+            log,
+            cfg,
+            agent,
+            state=st,
+            clock=_recover_clock(clock),
+        ),
         cfg,
         repo,
     )
@@ -356,7 +374,18 @@ def recover(
     SR.fence_actions(repo, st, actions, recoveries)
     salvageable = [r for r in recoveries if needs_salvage(r)]
     if plan:
-        return _plan_recovery(repo, cfg, log, facts, actions, recoveries, salvageable, why_items)
+        return _plan_recovery(
+            repo, cfg, log, facts, actions, recoveries, salvageable, why_items, clock=clock
+        )
     return _apply_recovery(
-        repo, log, cfg, agent, apply, facts, actions, recoveries, salvageable, why_items
+        repo,
+        log,
+        cfg,
+        agent,
+        apply,
+        facts,
+        actions,
+        (recoveries, salvageable),
+        why_items,
+        clock=clock,
     )

@@ -789,6 +789,22 @@ def test_record_resume_rejects_missing_lease_identity(repo):
     assert SR.attempt_counts(log) == {}
 
 
+def test_recover_uses_one_protocol_clock_through_plan_and_apply(repo, monkeypatch):
+    log, action, _claimed = _expired_plan(repo, monkeypatch)
+    clock = FakeClock(wall=action.evidence["fence"]["renewed_at"] + 500_000)
+
+    def unexpected_default():
+        raise AssertionError("the default clock bypassed the caller-supplied clock")
+
+    monkeypatch.setattr(REPORTING, "CLOCK", type("DefaultClock", (), {"wall": unexpected_default}))
+    result = REPORTING.recover(repo, apply=True, agent="guard-test", clock=clock)
+
+    assert result.exit == 0, result.data
+    assert result.data["applied_rows"][0]["applied"] is True
+    resumed = next(event for event in log.read_all() if event.kind == "recovery.resumed")
+    assert resumed.data["at"] == iso_at(clock.wall())
+
+
 def test_apply_writes_resume_time_from_clock_port(repo, monkeypatch):
     log, action, _claimed = _expired_plan(repo, monkeypatch)
     clock = FakeClock(wall=action.evidence["fence"]["renewed_at"] + 500_000)
