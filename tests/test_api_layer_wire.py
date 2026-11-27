@@ -5,15 +5,16 @@ Split from tests/test_api_layer.py (rule r-small-files); helpers live in api_lay
 
 from __future__ import annotations
 
+import math
 import re
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import pytest
 from api_layer_support import (
     FAIL,
-    MAX_CLOCK_SKEW_S,
     MIGRATED_WIRE_SHAPES,
     NOTHING,
     TEXT_BODIED,
@@ -143,6 +144,7 @@ def test_a_migrated_tool_reproduces_its_CLI_json_exactly(repo, tool):
     # but passing it would encode "these are the same kind of thing" into the check that
     # exists to tell them apart.
     head = [] if tool in TEXT_BODIED else ["--json"]
+    asked_at = time.time()  # before the CLI reads its clock
     _code, cli_out, _err = run_cli(repo, *head, *argv)
     from_cli = None if tool in TEXT_BODIED else _json.loads(cli_out)
     probe.write_text("#!/bin/sh\nexit 0\n", "utf-8")  # flipflop now answers: see above
@@ -156,6 +158,9 @@ def test_a_migrated_tool_reproduces_its_CLI_json_exactly(repo, tool):
         }
     )
     text = reply["result"]["content"][0]["text"]
+    # The most the MCP call's clock reading can be ahead of the CLI's, in whole seconds as
+    # the bodies carry them: measured here, so a loaded host widens it and nothing else does.
+    apart_s = math.ceil(time.time()) - math.floor(asked_at)
 
     if tool in TEXT_BODIED:
         # Document against document: the trailing newline `print` adds and one bounded clock
@@ -184,8 +189,8 @@ def test_a_migrated_tool_reproduces_its_CLI_json_exactly(repo, tool):
         from_cli = BOUNDS[tool](from_cli, arguments)[0]
         if tag and isinstance(from_cli, dict):
             from_cli = {"schema": tag, **from_cli}
-    assert _surfaces_agree(tool, from_mcp, from_cli), (
-        f"{tool}: the surfaces disagree at {_differing_paths(tool, from_cli, from_mcp)}"
+    assert _surfaces_agree(tool, from_mcp, from_cli, apart_s), (
+        f"{tool}: the surfaces disagree at {_differing_paths(tool, from_mcp, from_cli, apart_s)}"
         f"\nCLI: {from_cli}\nMCP: {from_mcp}"
     )
 
@@ -221,12 +226,13 @@ def test_a_dispatch_deadline_read_a_second_apart_is_not_a_disagreement():
     """B4a595b2f2d: an action's `deadline_at` is the clock of each call plus the lease TTL,
     and the same number is printed in the body's `text` (and in an unavailable action's
     `question`). The CLI and the MCP call are made one after the other, so about half the
-    runs gave two numbers. The second body is read on the first one's clock, within a
-    bound: the TTL is still compared, every other field and character still counts, and
-    a failure names the path that differs."""
+    runs gave two numbers. The earlier body is read on the later one's clock, by no more
+    than the calls were MEASURED apart: the TTL is still compared, every other field and
+    character still counts, and a failure names the path that differs."""
     t0 = 1795787649
 
-    def plan(deadline, item="T1", budget=8):
+    def plan(deadline, item="T1", budget=8, printed=None):
+        printed = deadline if printed is None else printed
         return {
             "schema": "dispatch@1",
             "actions": [
@@ -234,33 +240,48 @@ def test_a_dispatch_deadline_read_a_second_apart_is_not_a_disagreement():
                     "id": f"fill:{item}",
                     "item": item,
                     "deadline_at": deadline,
-                    "question": f"Fill {item} manually before {deadline}: ddflow claim {item}.",
+                    "question": f"Fill {item} manually before {printed}: ddflow claim {item}.",
                 }
             ],
-            "text": f"fill {item} [owner a; deadline {deadline}; budget {budget}]: ddflow claim {item}",
+            "text": f"fill {item} [owner a; deadline {printed}; budget {budget}]: ddflow claim {item}",
         }
 
-    agree, paths = _surfaces_agree, _differing_paths
-    assert agree("ddflow_dispatch", plan(t0), plan(t0 + 1)), "one second apart, text included"
-    assert agree("ddflow_dispatch", plan(t0 + MAX_CLOCK_SKEW_S), plan(t0)), "either order"
-    assert paths("ddflow_dispatch", plan(t0), plan(t0 + 1)) == []
-    # a wrong span is not a clock reading: another TTL, a dropped TTL, another unit
-    for wrong in (t0 + 3300, t0 + MAX_CLOCK_SKEW_S + 1, 0, t0 * 1000, None, str(t0 + 1)):
-        assert not agree("ddflow_dispatch", plan(t0), plan(wrong)), wrong
+    def agree(later, earlier, apart_s=2):
+        return _surfaces_agree("ddflow_dispatch", later, earlier, apart_s)
+
+    # (later call, earlier call): the later reading is ahead by at most the measured gap
+    assert agree(plan(t0 + 1), plan(t0)), "one second apart, text included"
+    assert agree(plan(t0 + 2), plan(t0)), "as far apart as the calls were"
+    assert agree(plan(t0), plan(t0)), "the same second"
+    assert _differing_paths("ddflow_dispatch", plan(t0 + 1), plan(t0), 2) == []
+    assert not agree(plan(t0 + 3), plan(t0)), "further apart than the calls were"
+    assert not agree(plan(t0), plan(t0 + 1)), "the EARLIER call cannot be ahead"
+    assert not agree(plan(t0 + 1), plan(t0), apart_s=0), "no gap measured, none allowed"
+    assert not _surfaces_agree("ddflow_dispatch", plan(t0 + 1), plan(t0)), "0 is the default"
+    # The FIELD is compared, not only the text that prints it: every case below prints the
+    # same deadline in both bodies and differs in `deadline_at` alone -- another TTL (30 s,
+    # 3300 s), a dropped TTL, another unit, no value, another type.
+    for wrong in (t0 + 30, t0 + 3300, t0 - 30, 0, t0 * 1000, None, str(t0), float(t0 + 1)):
+        only_field = plan(wrong, printed=t0)
+        assert not agree(only_field, plan(t0)), wrong
+        assert not agree(plan(t0), only_field), wrong
+        assert _differing_paths("ddflow_dispatch", only_field, plan(t0), 2) == [
+            f"$.actions[0].deadline_at: {wrong!r} != {t0!r}"
+        ]
+    # and the text is compared, not only the field: one reading in the field, another printed
+    assert not agree(plan(t0 + 1, printed=t0 + 5), plan(t0)), "text of another reading"
+    assert not agree(plan(t0 + 1), plan(t0, printed=t0 - 5)), "text of another reading"
     # everything else still counts, in the structure and in the text
-    assert not agree("ddflow_dispatch", plan(t0), plan(t0 + 1, "T2")), "another item"
-    assert not agree("ddflow_dispatch", plan(t0), plan(t0 + 1, budget=7)), "another text"
-    assert paths("ddflow_dispatch", plan(t0), plan(t0 + 1, budget=7)) == [
-        "$.text: 'fill T1 [owner a; deadline 1795787649; budget 8]: ddflow claim T1'"
-        " != 'fill T1 [owner a; deadline 1795787649; budget 7]: ddflow claim T1'"
+    assert not agree(plan(t0 + 1, "T2"), plan(t0)), "another item"
+    assert not agree(plan(t0 + 1, budget=7), plan(t0)), "another text"
+    assert _differing_paths("ddflow_dispatch", plan(t0 + 1, budget=7), plan(t0), 2) == [
+        "$.text: 'fill T1 [owner a; deadline 1795787650; budget 7]: ddflow claim T1'"
+        " != 'fill T1 [owner a; deadline 1795787650; budget 8]: ddflow claim T1'"
     ]
-    lost = plan(t0 + 1)
+    lost = plan(t0)
     lost["actions"] = []
-    assert not agree("ddflow_dispatch", plan(t0), lost), "a missing action"
-    stale_text = plan(t0 + 1)
-    stale_text["text"] = plan(t0 + 5)["text"]
-    assert not agree("ddflow_dispatch", plan(t0), stale_text), "text of another reading"
-    assert not agree("ddflow_lanes", plan(t0), plan(t0 + 1)), "for the tools that declare it only"
+    assert not agree(plan(t0 + 1), lost), "a missing action"
+    assert not _surfaces_agree("ddflow_lanes", plan(t0 + 1), plan(t0), 2), "declared tools only"
 
 
 def test_a_migrated_tool_gives_both_surfaces_the_SAME_data(repo):

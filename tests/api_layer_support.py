@@ -55,13 +55,12 @@ def _without_measured(value, measured=frozenset()):
 
 #: tool -> the key that holds an ABSOLUTE time: the clock of the call plus a configured span
 #: (a dispatch action's `deadline_at` is `now + [lease].ttl_s`). The two surfaces are called
-#: one after the other, so the two readings differ by the seconds between the calls, and
-#: the same number is printed again inside the body's text (B4a595b2f2d). Not a measured
-#: key: masking it would stop comparing the span, the one thing the field carries.
+#: one after the other, so the later reading is larger by the seconds between the calls,
+#: and the same number is printed again inside the body's text (B4a595b2f2d). Not a
+#: measured key: masking it would stop comparing the span, the one thing the field carries.
+#: The caller MEASURES how far apart its two calls were and passes it (`apart_s`): no
+#: fixed allowance, so a span that differs by more than the calls really took still fails.
 _ABSOLUTE_TIME_KEYS = {"ddflow_dispatch": "deadline_at"}
-#: How far apart the two calls' clock readings may be (seconds): a loaded host gives
-#: seconds, never minutes; a wrong span (another TTL, another unit) is far outside it.
-MAX_CLOCK_SKEW_S = 60
 
 
 def _values_at(value, key):
@@ -73,23 +72,25 @@ def _values_at(value, key):
     return []
 
 
-def _on_one_clock(tool, first, second):
-    """``second`` as it would read had its call read ``first``'s clock.
+def _on_one_clock(tool, later, earlier, apart_s):
+    """``earlier`` as it would read had its call read ``later``'s clock.
 
-    Each absolute time of ``second`` within `MAX_CLOCK_SKEW_S` of its counterpart in
-    ``first`` is replaced by the counterpart, under its key and wherever the same number
-    is printed in a string of the body. Anything else is left alone, so the comparison that
-    follows still fails on it: a count that differs, a value that is no integer, a pair
-    further apart than the bound.
+    ``apart_s`` is how long before ``later``'s call ``earlier``'s may have read the clock,
+    as the caller measured it. Each absolute time of ``earlier`` that is at most that much
+    BEHIND its counterpart in ``later`` is replaced by the counterpart, under its key and
+    wherever the same number is printed in a string of the body. Anything else is left
+    alone, so the comparison that follows still fails on it: a count that differs, a value
+    that is no integer, a time ahead of the later call's, a pair further apart than the
+    calls were.
     """
     key = _ABSOLUTE_TIME_KEYS.get(tool)
-    ours, theirs = _values_at(first, key), _values_at(second, key)
+    ours, theirs = _values_at(later, key), _values_at(earlier, key)
     if key is None or len(ours) != len(theirs):
-        return second
+        return earlier
     moved = {
         b: a
         for a, b in zip(ours, theirs, strict=True)
-        if type(a) is int and type(b) is int and a != b and abs(a - b) <= MAX_CLOCK_SKEW_S
+        if type(a) is int and type(b) is int and 0 < a - b <= apart_s
     }
 
     def rewrite(value):
@@ -105,35 +106,37 @@ def _on_one_clock(tool, first, second):
                 value = re.sub(rf"(?<!\d){b}(?!\d)", str(a), value)
         return value
 
-    return rewrite(second) if moved else second
+    return rewrite(earlier) if moved else earlier
 
 
-def _differing_paths(tool, a, b, at="$"):
+def _differing_paths(tool, a, b, apart_s=0, at="$"):
     """Where the two bodies differ once they are on one clock and the measured keys are
     masked: the paths, not the bodies, because a failure that prints two long bodies cuts
-    off before the difference."""
+    off before the difference. Same arguments as `_surfaces_agree`."""
     if tool:
-        b = _on_one_clock(tool, a, b)
+        b = _on_one_clock(tool, a, b, apart_s)
     a, b = (_without_measured(x, _MEASURED_KEYS.get(tool, frozenset())) for x in (a, b))
     if isinstance(a, dict) and isinstance(b, dict):
         out = [f"{at}.{k} (only one surface has it)" for k in sorted(set(a) ^ set(b))]
         for k in sorted(set(a) & set(b)):
-            out += _differing_paths("", a[k], b[k], f"{at}.{k}")
+            out += _differing_paths("", a[k], b[k], at=f"{at}.{k}")
         return out
     if isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
         return [
             p
             for i, (x, y) in enumerate(zip(a, b, strict=True))
-            for p in _differing_paths("", x, y, f"{at}[{i}]")
+            for p in _differing_paths("", x, y, at=f"{at}[{i}]")
         ]
     return [] if a == b else [f"{at}: {a!r} != {b!r}"[:300]]
 
 
-def _surfaces_agree(tool, a, b):
+def _surfaces_agree(tool, a, b, apart_s=0):
     """The parity comparison, in ONE place so the regression test exercises the same
-    call the migrated-tool test runs, not a copy of it (roborev on 3ea8143b)."""
+    call the migrated-tool test runs, not a copy of it (roborev on 3ea8143b). ``a`` is the
+    body of the LATER call, ``b`` of the earlier one, ``apart_s`` the measured seconds
+    between them (`_on_one_clock`); 0, the default, allows no clock difference at all."""
     measured = _MEASURED_KEYS.get(tool, frozenset())
-    b = _on_one_clock(tool, a, b)
+    b = _on_one_clock(tool, a, b, apart_s)
     return _without_measured(a, measured) == _without_measured(b, measured)
 
 
