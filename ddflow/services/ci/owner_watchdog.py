@@ -46,16 +46,20 @@ POLL_S = 0.5
 #: code alone).
 OWNER_GONE = "the ddflow ci run that owns this suite is gone"
 DEADLINE_PAST = "the ddflow ci run's overall deadline has passed"
-#: A line holding the abort: pytest's progress characters (``.FEsxX``) at most, then the abort.
-_CUT_LINE = re.compile(r"^[.FEsxX]*" + re.escape(f"ddflow: {DEADLINE_PAST}") + r"$")
+#: A line holding the abort, preceded by at most what pytest writes on its progress line: a test
+#: file's path and a space, progress characters (``.FEsxX``), and the ``[ 42%]`` fill and marker.
+_CUT_LINE = re.compile(
+    r"^(?:\S+\.py )?[.FEsxX]*(?: *\[ *\d+%\])?" + re.escape(f"ddflow: {DEADLINE_PAST}") + r"$"
+)
 
 
 def was_cut(output: str) -> bool:
     """Whether a stage's output carries this watchdog's deadline abort: the stage was ended at the
     run's overall deadline and gave no verdict of its own (Bbf2de58397). The abort is written to
     stderr, which shares the hook's pipe with pytest's stdout, so it can land right after an
-    unterminated progress run (``.....ddflow: ...``, one line per xdist worker after that). A line
-    counts when it is the abort, preceded by nothing but pytest progress characters -- so a test
+    unterminated progress line (``.....ddflow: ...``, ``tests/t.py ddflow: ...``, ``..   [ 42%]ddflow:
+    ...``; one line per xdist worker after that). A line counts when it is the abort, preceded by
+    nothing but what pytest writes on its progress line -- so a test
     that merely quotes the phrase (an assertion echoed by pytest, an indented log) is not read as
     the abort."""
     return any(_CUT_LINE.match(row.rstrip()) for row in (output or "").splitlines())

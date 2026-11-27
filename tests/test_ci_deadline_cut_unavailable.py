@@ -9,6 +9,8 @@ from __future__ import annotations
 from contextlib import contextmanager
 from types import SimpleNamespace
 
+import pytest
+
 from ddflow.services.ci import runner as R
 from ddflow.services.ci import runner_stages as RS
 from ddflow.services.ci.owner_watchdog import DEADLINE_PAST, DEADLINE_VAR
@@ -180,3 +182,18 @@ def test_the_abort_right_after_unterminated_progress_on_the_other_stream_is_a_cu
     assert res.status == "unavailable", res.reason
     merged = _hooks(("tests", "Failed", f"....................{CUT}\n{CUT}\nF{CUT}"))
     assert R._result(_run(merged), "", CMD, "abc", "main", _scope()).status == "unavailable"
+
+
+@pytest.mark.parametrize(
+    "row",
+    [f"tests/test_ci_runner.py {CUT}", f"........          [ 42%]{CUT}", f"tests/t.py ..F{CUT}"],
+)
+def test_the_abort_after_any_part_of_pytests_progress_line_is_a_cut(row):
+    res = R._result(_run(_hooks(("tests", "Failed", row))), "", CMD, "abc", "main", _scope())
+    assert res.status == "unavailable", res.reason
+
+
+@pytest.mark.parametrize("row", [f"INFO {CUT}", f"note: {CUT}", f"  {CUT}", f"'{CUT}'"])
+def test_other_text_before_the_phrase_is_not_a_cut(row):
+    res = R._result(_run(_hooks(("tests", "Failed", row))), "", CMD, "abc", "main", _scope())
+    assert res.status == "failed", res.reason
