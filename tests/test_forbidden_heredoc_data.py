@@ -52,3 +52,21 @@ def test_single_quotes_in_an_unquoted_body_are_literal_and_hide_nothing():
 def test_a_quoted_body_a_shell_runs_is_still_commands():
     """deepseek on 889c4b216: `cat <<'EOF' | bash` runs the body, so its substitutions count."""
     assert _restores("cat <<'EOF' | bash\n$(" + DISCARD + ")\nEOF\n")
+
+
+def test_a_hash_in_an_unquoted_body_is_no_comment():
+    """roborev 5407 #1: in a heredoc body `#` is data, so a later substitution still runs."""
+    assert _restores("cat <<EOF\n# note $(" + DISCARD + ")\nEOF\n")
+
+
+def test_quotes_inside_a_substitution_in_an_unquoted_body_keep_their_meaning():
+    """roborev 5407 #2: a quoted path inside the substitution stays one word."""
+    text = "cat <<EOF\n$(git restore --staged 'a b')\nEOF\n"
+    cmds = _commands(text)
+    assert any("restore" in c and "a b" in c for c in cmds), cmds
+
+
+def test_every_heredoc_on_one_line_is_stripped():
+    """roborev 5407 #3: `cat <<A <<'B'` has two bodies, both data."""
+    text = "cat <<'A' <<'B'\nfirst\nA\n$(" + DISCARD + ")\nB\n"
+    assert not _restores(text)

@@ -149,16 +149,17 @@ def _strip_heredocs(text: str) -> str:
         for m in ms:
             end = next((j for j in range(i, len(lines)) if lines[j].strip() == m), None)
             if end is not None:
-                i = end + 1
-                break
+                i = end + 1  # every body on the line, in order, as the shell reads them
     return "\n".join(out)
 
 
-def expanded_heredoc_bodies(text: str) -> list[str]:
-    """The bodies of the here-docs whose delimiter is UNQUOTED: the shell expands their
-    ``$(...)``/backquotes, so those still run (B18ba25d47b). A quoted one's body is data."""
+def heredoc_substitutions(text: str) -> list[str]:
+    """The interiors of the command substitutions in the bodies of here-docs whose delimiter is
+    UNQUOTED: the shell expands those, so they still run (B18ba25d47b); a quoted one's body is
+    data. In a body only a backslash, a backquote and `$(` are special -- a `'`, `"` or `#` is a
+    plain character -- so the body is not read as shell syntax, only searched for them."""
     lines = text.split("\n")
-    bodies: list[str] = []
+    found: list[str] = []
     i, quote = 0, ""
     while i < len(lines):
         ms, quote = _heredoc_openers(lines[i], quote)
@@ -168,11 +169,56 @@ def expanded_heredoc_bodies(text: str) -> list[str]:
             if end is None:
                 continue
             if not getattr(m, "quoted", True):
-                # a `'` in an unquoted body is a plain character that hides no `$(`: blank it so
-                # the substitution scan does not take a literal quote for a quoted span
-                bodies.append("\n".join(lines[i:end]).replace("'", " "))
+                found.extend(_body_substitutions("\n".join(lines[i:end])))
             i = end + 1
-    return bodies
+    return found
+
+
+def _body_substitutions(body: str) -> list[str]:
+    """The `$(`...`)` and backquoted interiors of an expanded here-doc body."""
+    out: list[str] = []
+    i, n = 0, len(body)
+    while i < n:
+        if body[i] == "\\":
+            i += 2
+        elif body[i] == "`":
+            j = i + 1
+            while j < n and body[j] != "`":
+                j += 2 if body[j] == "\\" else 1
+            out.append(body[i + 1 : j])
+            i = j + 1
+        elif body.startswith("$(", i) and not body.startswith("$((", i):
+            j = _paren_close(body, i + 2, n)
+            out.append(body[i + 2 : j])
+            i = j + 1
+        else:
+            i += 1
+    return out
+
+
+def _paren_close(text: str, i: int, n: int) -> int:
+    """The index of the `)` closing a `$(` whose interior starts at ``i`` (shell quoting holds
+    inside it), or ``n`` when it never closes."""
+    depth, q = 1, ""
+    while i < n:
+        c = text[i]
+        if q:
+            if c == "\\" and q == '"':
+                i += 1
+            elif c == q:
+                q = ""
+        elif c in "'\"":
+            q = c
+        elif c == "\\":
+            i += 1
+        elif c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if not depth:
+                return i
+        i += 1
+    return n
 
 
 def _strip_continuations(text: str) -> str:
