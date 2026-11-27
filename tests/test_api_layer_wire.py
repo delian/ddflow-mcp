@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import pytest
 from api_layer_support import (
     FAIL,
+    MAX_CLOCK_SKEW_S,
     MIGRATED_WIRE_SHAPES,
     NOTHING,
     TEXT_BODIED,
@@ -217,29 +218,49 @@ def test_a_measured_field_cannot_make_the_surfaces_disagree():
 
 
 def test_a_dispatch_deadline_read_a_second_apart_is_not_a_disagreement():
-    """B4a595b2f2d: `deadline_at` is the clock of each call plus the lease TTL, so the CLI
-    and the MCP call, made one after the other, gave two integers about half the time. It is
-    one clock reading, masked like the others: its key and type still count, every other
-    field of the plan still counts, and a failure names the path that differs."""
+    """B4a595b2f2d: an action's `deadline_at` is the clock of each call plus the lease TTL,
+    and the same number is printed in the body's `text` (and in an unavailable action's
+    `question`). The CLI and the MCP call are made one after the other, so about half the
+    runs gave two numbers. The second body is read on the first one's clock, within a
+    bound: the TTL is still compared, every other field and character still counts, and
+    a failure names the path that differs."""
+    t0 = 1795787649
 
-    def plan(deadline, item="T1"):
+    def plan(deadline, item="T1", budget=8):
         return {
             "schema": "dispatch@1",
-            "actions": [{"id": f"fill:{item}", "item": item, "deadline_at": deadline}],
+            "actions": [
+                {
+                    "id": f"fill:{item}",
+                    "item": item,
+                    "deadline_at": deadline,
+                    "question": f"Fill {item} manually before {deadline}: ddflow claim {item}.",
+                }
+            ],
+            "text": f"fill {item} [owner a; deadline {deadline}; budget {budget}]: ddflow claim {item}",
         }
 
-    assert _surfaces_agree("ddflow_dispatch", plan(1795787649), plan(1795787650))
-    assert _differing_paths("ddflow_dispatch", plan(1795787649), plan(1795787650)) == []
-    assert not _surfaces_agree("ddflow_dispatch", plan(1795787649), plan(None)), "a type counts"
-    assert not _surfaces_agree(
-        "ddflow_dispatch", plan(1), {"schema": "dispatch@1", "actions": [{}]}
-    )
-    assert not _surfaces_agree("ddflow_dispatch", plan(1), plan(2, "T2")), "another item counts"
-    assert _differing_paths("ddflow_dispatch", plan(1), plan(2, "T2")) == [
-        "$.actions[0].id: 'fill:T1' != 'fill:T2'",
-        "$.actions[0].item: 'T1' != 'T2'",
+    agree, paths = _surfaces_agree, _differing_paths
+    assert agree("ddflow_dispatch", plan(t0), plan(t0 + 1)), "one second apart, text included"
+    assert agree("ddflow_dispatch", plan(t0 + MAX_CLOCK_SKEW_S), plan(t0)), "either order"
+    assert paths("ddflow_dispatch", plan(t0), plan(t0 + 1)) == []
+    # a wrong span is not a clock reading: another TTL, a dropped TTL, another unit
+    for wrong in (t0 + 3300, t0 + MAX_CLOCK_SKEW_S + 1, 0, t0 * 1000, None, str(t0 + 1)):
+        assert not agree("ddflow_dispatch", plan(t0), plan(wrong)), wrong
+    # everything else still counts, in the structure and in the text
+    assert not agree("ddflow_dispatch", plan(t0), plan(t0 + 1, "T2")), "another item"
+    assert not agree("ddflow_dispatch", plan(t0), plan(t0 + 1, budget=7)), "another text"
+    assert paths("ddflow_dispatch", plan(t0), plan(t0 + 1, budget=7)) == [
+        "$.text: 'fill T1 [owner a; deadline 1795787649; budget 8]: ddflow claim T1'"
+        " != 'fill T1 [owner a; deadline 1795787649; budget 7]: ddflow claim T1'"
     ]
-    assert not _surfaces_agree("ddflow_lanes", plan(1), plan(2)), "masked for dispatch only"
+    lost = plan(t0 + 1)
+    lost["actions"] = []
+    assert not agree("ddflow_dispatch", plan(t0), lost), "a missing action"
+    stale_text = plan(t0 + 1)
+    stale_text["text"] = plan(t0 + 5)["text"]
+    assert not agree("ddflow_dispatch", plan(t0), stale_text), "text of another reading"
+    assert not agree("ddflow_lanes", plan(t0), plan(t0 + 1)), "for the tools that declare it only"
 
 
 def test_a_migrated_tool_gives_both_surfaces_the_SAME_data(repo):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -27,9 +28,6 @@ _MEASURED_KEYS = {
     "ddflow_metrics": frozenset({"now"}),
     # `now` is wall-clock at each call; the two surfaces run at different moments.
     "ddflow_paths": frozenset({"now"}),
-    # An action's deadline is `now + [lease].ttl_s`, read from the clock once per call: the
-    # two surfaces run a second or more apart, so the two integers differ (B4a595b2f2d).
-    "ddflow_dispatch": frozenset({"deadline_at"}),
 }
 _MEASURED = "\x00measured"
 
@@ -55,9 +53,67 @@ def _without_measured(value, measured=frozenset()):
     return value
 
 
+#: tool -> the key that holds an ABSOLUTE time: the clock of the call plus a configured span
+#: (a dispatch action's `deadline_at` is `now + [lease].ttl_s`). The two surfaces are called
+#: one after the other, so the two readings differ by the seconds between the calls, and
+#: the same number is printed again inside the body's text (B4a595b2f2d). Not a measured
+#: key: masking it would stop comparing the span, the one thing the field carries.
+_ABSOLUTE_TIME_KEYS = {"ddflow_dispatch": "deadline_at"}
+#: How far apart the two calls' clock readings may be (seconds): a loaded host gives
+#: seconds, never minutes; a wrong span (another TTL, another unit) is far outside it.
+MAX_CLOCK_SKEW_S = 60
+
+
+def _values_at(value, key):
+    """Every value stored under ``key``, in the order a walk of the body meets them."""
+    if isinstance(value, dict):
+        return [x for k, v in value.items() for x in ([v] if k == key else _values_at(v, key))]
+    if isinstance(value, list):
+        return [x for item in value for x in _values_at(item, key)]
+    return []
+
+
+def _on_one_clock(tool, first, second):
+    """``second`` as it would read had its call read ``first``'s clock.
+
+    Each absolute time of ``second`` within `MAX_CLOCK_SKEW_S` of its counterpart in
+    ``first`` is replaced by the counterpart, under its key and wherever the same number
+    is printed in a string of the body. Anything else is left alone, so the comparison that
+    follows still fails on it: a count that differs, a value that is no integer, a pair
+    further apart than the bound.
+    """
+    key = _ABSOLUTE_TIME_KEYS.get(tool)
+    ours, theirs = _values_at(first, key), _values_at(second, key)
+    if key is None or len(ours) != len(theirs):
+        return second
+    moved = {
+        b: a
+        for a, b in zip(ours, theirs, strict=True)
+        if type(a) is int and type(b) is int and a != b and abs(a - b) <= MAX_CLOCK_SKEW_S
+    }
+
+    def rewrite(value):
+        if isinstance(value, dict):
+            return {
+                k: moved.get(v, v) if k == key and type(v) is int else rewrite(v)
+                for k, v in value.items()
+            }
+        if isinstance(value, list):
+            return [rewrite(item) for item in value]
+        if isinstance(value, str):
+            for b, a in moved.items():
+                value = re.sub(rf"(?<!\d){b}(?!\d)", str(a), value)
+        return value
+
+    return rewrite(second) if moved else second
+
+
 def _differing_paths(tool, a, b, at="$"):
-    """Where the two bodies differ after the measured keys are masked: the paths, not the
-    bodies, because a failure that prints two long bodies cuts off before the difference."""
+    """Where the two bodies differ once they are on one clock and the measured keys are
+    masked: the paths, not the bodies, because a failure that prints two long bodies cuts
+    off before the difference."""
+    if tool:
+        b = _on_one_clock(tool, a, b)
     a, b = (_without_measured(x, _MEASURED_KEYS.get(tool, frozenset())) for x in (a, b))
     if isinstance(a, dict) and isinstance(b, dict):
         out = [f"{at}.{k} (only one surface has it)" for k in sorted(set(a) ^ set(b))]
@@ -70,13 +126,14 @@ def _differing_paths(tool, a, b, at="$"):
             for i, (x, y) in enumerate(zip(a, b, strict=True))
             for p in _differing_paths("", x, y, f"{at}[{i}]")
         ]
-    return [] if a == b else [f"{at}: {a!r} != {b!r}"[:200]]
+    return [] if a == b else [f"{at}: {a!r} != {b!r}"[:300]]
 
 
 def _surfaces_agree(tool, a, b):
     """The parity comparison, in ONE place so the regression test exercises the same
     call the migrated-tool test runs, not a copy of it (roborev on 3ea8143b)."""
     measured = _MEASURED_KEYS.get(tool, frozenset())
+    b = _on_one_clock(tool, a, b)
     return _without_measured(a, measured) == _without_measured(b, measured)
 
 
