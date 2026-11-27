@@ -1381,34 +1381,44 @@
       dispatch.nudge = False   [default]
           Turn the dispatch hint on (default off). When on, the SessionStart and
           UserPromptSubmit hooks `ddflow hooks install` writes ask `ddflow dispatch`
-          what could start now and show the session one short line, `N slots free;
-          start: A, B`, only when a slot is free AND an item is ready AND the line
-          changed since it was last shown. It starts nothing: the session spawns the
-          agents with its own tools. It never nags when nothing is startable, honours
-          `schedule` caps and reserved slots (the plan already does), and a failure
-          inside it is swallowed. Set it per project in .ddflow/config.toml, per
-          machine in .ddflow/local/config.toml, or with `ddflow config --set
-          dispatch.nudge=true`.
+          what could start now and show the session one short line. Ordinary ready-
+          start lines, `N slots free; start: A, B`, require a free slot, a ready item,
+          and a changed line since the last one shown. Recovery/resume lines need no
+          launch-template start; actionable completion, pending operator questions,
+          and unavailable-work manual questions can appear without a free slot. It
+          starts nothing: the session spawns the agents with its own tools. It never
+          nags when nothing is startable, honours `schedule` caps and reserved slots
+          (the plan already does), and a failure inside it is swallowed. Set it per
+          project in .ddflow/config.toml, per machine in .ddflow/local/config.toml, or
+          with `ddflow config --set dispatch.nudge=true`.
       dispatch.nudge_cooldown_s = 1200   [default]
           Seconds a CHANGED hint waits after the last one shown before it is shown
           (default 1200, 20 minutes). An unchanged hint is never repeated, whatever
           this says; 0 shows every change at once.
       dispatch.nudge_max_chars = 400   [default]
-          Longest hint in characters (default 400, about 100 tokens); a longer line is
-          cut with an ellipsis so the hint can never crowd the session's context.
+          Longest hint in characters (default 400, about 100 tokens). Typed
+          continuations and approval questions are compacted with exact commands and
+          approval identity intact; an operation that still does not fit is
+          suppressed, never partially clipped. Ordinary start lists are cut with an
+          ellipsis.
       dispatch.nudge_max_items = 5   [default]
-          Most item ids the hint names (default 5); the rest are counted as `(+N
-          more)`. The hint also never names more ids than there are free slots.
+          At most this many item names on one ordinary autonomous-start hint (default
+          5); the rest are counted as `(+N more)`. Pending questions, merged
+          completions, and admitted no-worktree continuations are outside that
+          ordinary-start count because they need different/no schedule slots.
       dispatch.actions_max = 8   [default]
           Most actions one control-session pass takes unattended (default 8): the cap
           `[recovery] session_start = auto` applies to the lanes it adopts at a
           session start, and the one a later dispatch tick shares (D-autodrive-
           answers). 0 takes none.
       dispatch.resume_per_lane_h = 2   [default]
-          Most times one lane is resumed unattended per hour (default 2): `[recovery]
-          session_start = auto` counts the lane's `lane.resume` started events inside
-          `[recovery] window_s` (one hour by default) and skips the lane, with the
-          reason recorded, past this many. 0 resumes none unattended.
+          Shared unattended resume budget (default 2): `[recovery] session_start=auto`
+          counts `lane.resume` events per lane, while dispatch recovery counts per-
+          item acquisitions following `item.paused`, `lease.expired`, a bare release
+          of still-running work, or a measured wall-clock TTL lapse inside `[recovery]
+          window_s`. Both use this same value and become unavailable when their
+          respective count is exhausted; 0 disables both unattended routes. Guidance-
+          only dispatch scope and person questions remain separate.
       docs.severity = 'warn'   [default]
           What a finding from `ddflow docs check` costs. 'warn' (default) reports it
           and leaves the docs gate skippable with a reason. 'block' keeps the docs
