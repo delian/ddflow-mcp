@@ -496,7 +496,7 @@ def _claimed(
 
 def _own(log, cfg, here) -> None:
     """The claim's grant hook: this control session owns the lane from this claim on."""
-    OW.record_claim(log, cfg, log.agent_id, here)
+    OW.record_claim(log, cfg, log.agent_id, here, dated=True)
 
 
 def _acquire(  # noqa: PLR0913, PLR0917 -- the claim's own fields

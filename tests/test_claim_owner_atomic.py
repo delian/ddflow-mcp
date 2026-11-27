@@ -141,6 +141,51 @@ def test_a_caller_with_a_visible_session_is_not_a_session_less_claimer(repo, whe
     assert _item(repo).lease.holder == holder and not _item(repo).paused
 
 
+def test_a_session_that_owned_the_name_before_is_not_the_claimer_of_a_later_session_less_claim(
+    repo, where, monkeypatch
+):
+    """Recording on (the default): S claimed and released; a session-less process claims the
+    item afterwards. S's owner record is older than that lease: it is not this claim's."""
+    as_session(monkeypatch, HOLDER)
+    assert A.claim(repo, "T1", agent="", called_from=where).exit == 0
+    assert A.release(repo, "T1", agent="").exit == 0
+    as_session(monkeypatch, None)
+    assert A.claim(repo, "T1", agent="", called_from=where).exit == 0
+    holder = _item(repo).lease.holder
+    as_session(monkeypatch, HOLDER)
+    assert not P.stop(repo, agent="", called_from=where).data.get("paused")
+    assert A.pause(repo, "T1", note=NOTE, agent="", called_from=where).exit == 3
+    assert _item(repo).lease.holder == holder and not _item(repo).paused
+
+
+def test_a_session_holding_one_item_is_not_the_claimer_of_another_sessions_later_item(
+    repo, where, monkeypatch
+):
+    """Two claims under one tree-default name: the session that owns the name through item X
+    is not the claimer of item Y, claimed later by a session-less process (B77ddbe67ec)."""
+    as_session(monkeypatch, HOLDER)
+    assert A.claim(repo, "T1", agent="", called_from=where).exit == 0
+    assert run_cli(repo, "task", "add", "T2", "--title", "T2", "--globs", "b.py")[0] == 0
+    as_session(monkeypatch, None)
+    assert A.claim(repo, "T2", agent="", called_from=where, no_worktree=True).exit == 0
+    as_session(monkeypatch, HOLDER)
+    out = A.pause(repo, "T2", note=NOTE, agent="", called_from=where)
+    assert out.exit == 3 and "no control session" in out.reason, out.reason
+    assert _item(repo, "T2").lease is not None and not _item(repo, "T2").paused
+    # its own item is still its own
+    assert A.pause(repo, "T1", note=NOTE, agent="", called_from=where).exit == 0
+
+
+def test_the_same_session_claiming_a_second_item_owns_both(repo, where, monkeypatch):
+    """A granted claim dates the owner record: the holder's later item is not older than it."""
+    as_session(monkeypatch, HOLDER)
+    assert A.claim(repo, "T1", agent="", called_from=where).exit == 0
+    assert run_cli(repo, "task", "add", "T2", "--title", "T2", "--globs", "b.py")[0] == 0
+    assert A.claim(repo, "T2", agent="", called_from=where, no_worktree=True).exit == 0
+    out = P.stop(repo, agent="", called_from=where, auto=True)
+    assert sorted(out.data.get("paused")) == ["T1", "T2"], out.data
+
+
 def test_the_session_less_claimer_still_leaves_its_own_claim(repo, where, monkeypatch):
     as_session(monkeypatch, None)
     assert A.claim(repo, "T1", agent="", called_from=where).exit == 0

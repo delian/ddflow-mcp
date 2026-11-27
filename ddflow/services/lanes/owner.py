@@ -155,11 +155,15 @@ def _data(lane: str, here: PO.Instance, epoch: int, via: str, prev: Owned | None
     }
 
 
-def _write(log: Any, lane: str, here: PO.Instance, via: str, cur: Owned | None) -> Owned | None:
+def _write(
+    log: Any, lane: str, here: PO.Instance, via: str, cur: Owned | None, refresh: bool = False
+) -> Owned | None:
     """Append the owner record that follows ``cur`` for ``here``, or None when ``here`` already
     is that owner process (nothing to say). The same SESSION in a new process life only
-    refreshes the instance at the same epoch: the owner did not change."""
-    if cur is not None and cur.instance.key == here.key:
+    refreshes the instance at the same epoch: the owner did not change. ``refresh`` writes that
+    same-epoch record for the same process too: a granted claim dates its owner record, so
+    the record is never older than the lease it was made with (`not_the_claimer`)."""
+    if cur is not None and cur.instance.key == here.key and not refresh:
         return None
     if cur is not None and _same(cur, here):
         epoch = cur.epoch
@@ -170,18 +174,27 @@ def _write(log: Any, lane: str, here: PO.Instance, via: str, cur: Owned | None) 
 
 
 def record_claim(
-    log: Any, cfg: Config, lane: str, here: PO.Instance | None, *, first_only: bool = False
+    log: Any,
+    cfg: Config,
+    lane: str,
+    here: PO.Instance | None,
+    *,
+    first_only: bool = False,
+    dated: bool = False,
 ) -> Owned | None:
     """The owner record a claim by ``lane`` under ``here`` writes, or None (no known session,
     the knob is off, or this instance already owns the lane). ``first_only`` (a heartbeat) writes
     only for a lane that has no owner yet, so a lane claimed before owners were recorded gets
-    one at its next heartbeat and a heartbeat never takes an owned lane over."""
+    one at its next heartbeat and a heartbeat never takes an owned lane over.    ``dated`` (the grant hook of a
+    claim): the same owner process writes its record again at the same epoch, so the record is
+    as new as the lease it was made with (`not_the_claimer` reads a record older than a lease
+    as not that claim's)."""
     if here is None or not lane or not cfg.lane_owner.record_on_claim:
         return None
     with log.decide_then_append(lambda: latest(log.read_all()).get(lane)) as cur:
         if first_only and cur is not None:
             return None
-        return _write(log, lane, here, "heartbeat" if first_only else "claim", cur)
+        return _write(log, lane, here, "heartbeat" if first_only else "claim", cur, refresh=dated)
 
 
 def beat(st: Any, owner: Owned, lane: str) -> float:
@@ -520,17 +533,21 @@ def not_the_claimer(
     * no owner on record and a caller under no visible session: '' -- two session-less callers
       under one name cannot be told apart, and the name stands as it did.
 
+    An owner record OLDER than the claim asked about (``since``, the lease's acquisition
+    time) is not that claim's: every granted claim under a visible session writes or refreshes
+    the record with the lease (`record_claim`), so a record from before the lease names a past
+    owner of the name -- a session that claimed something else under it, or is gone -- and
+    counts as no record. That is what keeps a session that owns the NAME from being taken for
+    the claimer of a later claim somebody else made under it.
+
     '' as well when ``[lane_owner] fence = off``. With ``record_on_claim`` off no claim says
-    who made it, so an ABSENT record says nothing; an owner already on record is still
-    compared (the knob stops new records, not the ones that exist) -- unless it is OLDER than
-    the claim asked about (``since``, the lease's acquisition time): a claim made while
-    recording was off could not refresh it, so a record from before that claim names a past
-    owner of the name, not this claim's, and must not pin the name to a session that is gone."""
+    who made it, so an absent (or older) record says nothing; an owner recorded WITH the claim
+    is still compared (the knob stops new records, not the ones that exist)."""
     if cfg.lane_owner.fence == "off":
         return ""
     rec = latest(events).get(lane)
-    if rec is not None and not cfg.lane_owner.record_on_claim and rec.at < since:
-        rec = None  # recorded before this claim, and this claim could record none: stale
+    if rec is not None and rec.at < since:
+        rec = None  # older than the claim asked about: a past owner of the name, not this claim's
     if rec is None:
         if here is None or not cfg.lane_owner.record_on_claim:
             return ""
