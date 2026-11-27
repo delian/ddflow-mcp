@@ -283,7 +283,7 @@ def _apply_recovery(
         "applied_rows": applied_rows,
         "paused": facts.kill_switch or bool(stop_reason),
         "stop_reason": stop_reason,
-        "coordination": stop_status["coordination"],
+        "coordination": stop_status.get("coordination", ""),
         "_render": {"found": recoveries, "salvageable": salvageable, "applied_rows": applied_rows},
     }
     if stop_reason and not failures:

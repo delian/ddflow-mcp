@@ -453,11 +453,14 @@ def operator_plan(actions, log, cfg, agent: str, *, state=None):
     out = []
     for action in actions:
         is_cap = action.evidence.get("effect") == "block" and "cap" in action.evidence
-        if action.evidence.get("effect") != "expire" and not is_cap:
+        effect = action.evidence.get("effect")
+        if effect not in ("expire", "resume") and not is_cap:
             out.append(action)
             continue
         blocked = _attempt_stop(log, action.item, cfg, agent, state=state, evidence=evidence)
-        if not blocked:
+        if not blocked or (
+            effect == "resume" and blocked["operator_action"]["kind"] != "undated_evidence_review"
+        ):
             out.append(action)
             continue
         detail = blocked["operator_action"]

@@ -314,6 +314,70 @@ def test_plain_apply_mid_pass_stop_has_real_cause(repo, monkeypatch):
     assert not fold(log.read_all()).items["T1"].lease.expired_at
 
 
+def test_read_only_all_has_optional_coordination_status(repo, monkeypatch):
+    _log, _action, _claimed = _expired_plan(repo, monkeypatch)
+
+    result = REPORTING.recover(repo, all=True, agent="guard-test")
+    assert result.exit == 0, result.data
+    assert result.data["applied"] is False
+    assert result.data["coordination"] == ""
+
+
+def test_undated_resume_is_operator_review_not_an_ordinary_claim(repo, monkeypatch):
+    def row(item, **changes):
+        measured = {
+            "item": item,
+            "kind": "expired_lease",
+            "holder": "old-owner",
+            "adopted": False,
+            "salvageable": False,
+            "dirty_files": 0,
+            "unmerged_commits": 0,
+            "behind": 0,
+            "code_behind": 0,
+            "worktree": ".ddflow/worktrees/T1",
+            "age_s": 100,
+        }
+        measured.update(changes)
+        return measured
+
+    log = _pg(repo)
+    undated = Event(
+        kind="recovery.resumed", subject="T1", lamport=100, data={"lease": "legacy"}, ts=""
+    )
+    events = [*log.read_all(), undated]
+    monkeypatch.setattr(log, "read_all", lambda: events)
+    cfg = _recover_cfg(repo, max_attempts=2)
+    facts = RP.Facts(
+        recoveries=(row("T1", adopted=True, salvageable=True, dirty_files=1), row("T2")),
+        dead=(),
+        jobs=(),
+        queue=(),
+        attempts=SR.attempt_counts(log),
+    )
+    actions = RP.triage(facts, 0, RP.Limits(max_attempts=2))
+    by_item = {action.item: action for action in actions}
+    assert by_item["T1"].cls == RP.PROPOSE
+    assert by_item["T1"].evidence["effect"] == "resume"
+
+    clock = FakeClock(wall=170)
+    monkeypatch.setattr(SR.CLOCK, "wall", clock.wall)
+    planned = SR.operator_plan(actions, log, cfg, "recovery-test", state=fold(events))
+    by_item = {action.item: action for action in planned}
+
+    assert by_item["T1"].cls == RP.OPERATOR
+    detail = by_item["T1"].evidence["operator_action"]
+    assert detail["kind"] == "undated_evidence_review"
+    assert detail["resumer"] == "recovery-test"
+    assert detail["next_action"] == "ddflow recover T1 --all --plan"
+    assert detail["deadline"] == iso_at(clock.wall())
+    assert detail["retry_budget"] == 0
+    assert by_item["T2"].cls == RP.SAFE_AUTO
+    applied = {row["item"]: row for row in SR.apply(repo, log, "recovery-test", planned, cfg)}
+    assert applied["T1"]["applied"] is False
+    assert applied["T1"]["note"].startswith("operator")
+
+
 def test_plain_apply_propose_and_zero_cap_never_expire(repo, monkeypatch):
     log, _action, _claimed = _expired_plan(repo, monkeypatch)
     cfg = _recover_cfg(repo, auto="propose")
