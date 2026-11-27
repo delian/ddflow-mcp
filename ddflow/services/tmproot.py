@@ -221,7 +221,7 @@ def _pytest_invocation(path: Path) -> bool:
 def _real_root_stat(path: Path) -> os.stat_result | None:
     """Stat an admitted root, with absence distinct from an alias or malformed object."""
     try:
-        info = os.stat(path, follow_symlinks=False)
+        info = path.stat(follow_symlinks=False)
     except FileNotFoundError:
         return None
     if stat.S_ISLNK(info.st_mode):
@@ -243,17 +243,17 @@ def _read_error(exc: OSError) -> str:
     """A safe failure label: no home path, filename, credentials or tree contents."""
     if isinstance(exc, _AliasedInvocation):
         return "could not read an aliased pytest invocation root"
-    return f"could not read a stable temp tree ({type(exc).__name__})"
+    detail = f": {exc.strerror}" if exc.strerror else ""
+    return f"could not read a stable temp tree ({type(exc).__name__}{detail})"
 
 
-def _directory_entries(path: Path) -> list[os.DirEntry[str]]:
+def _directory_entries(path: Path) -> list[Path]:
     """Read one directory without following links and notice a race while it is listed."""
-    before = os.stat(path, follow_symlinks=False)
+    before = path.stat(follow_symlinks=False)
     if stat.S_ISLNK(before.st_mode) or not stat.S_ISDIR(before.st_mode):
         raise NotADirectoryError(20, "not a real directory")
-    with os.scandir(path) as entries:
-        children = sorted(entries, key=lambda entry: entry.name)
-    after = os.stat(path, follow_symlinks=False)
+    children = sorted(path.iterdir(), key=lambda entry: entry.name)
+    after = path.stat(follow_symlinks=False)
     if _directory_version(before) != _directory_version(after):
         raise OSError(116, "directory changed while it was listed")
     return children
@@ -292,7 +292,7 @@ def usage(path: Path, *, max_files: int = SCAN_MAX_FILES) -> Usage:
         while pending:
             directory, group, invocation = pending.pop()
             for entry in _directory_entries(directory):
-                child = Path(entry.path)
+                child = entry
                 child_group = entry.name if not group else group
                 info = entry.stat(follow_symlinks=False)
                 mode = info.st_mode
@@ -320,7 +320,7 @@ def usage(path: Path, *, max_files: int = SCAN_MAX_FILES) -> Usage:
             if truncated:
                 break
         if not truncated and _directory_version(original) != _directory_version(
-            os.stat(base, follow_symlinks=False)
+            base.stat(follow_symlinks=False)
         ):
             raise OSError(116, "temp root changed during measurement")
     except OSError as exc:

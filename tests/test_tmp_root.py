@@ -332,13 +332,13 @@ def test_retained_pytest_invocations_share_the_byte_cap_not_one_flat_file_budget
             (root / f"f{i}").write_bytes(b"xy" * 2)
 
     seen: list[Path] = []
-    real_scandir = os.scandir
+    real_iterdir = Path.iterdir
 
     def tracking(path):
         seen.append(Path(path))
-        return real_scandir(path)
+        return real_iterdir(path)
 
-    monkeypatch.setattr(os, "scandir", tracking)
+    monkeypatch.setattr(Path, "iterdir", tracking)
     _small_scan(monkeypatch, 3)
     first = TR.report(repo, cfg, "me")
     assert first["files"] == 4 and first["bytes"] == 16
@@ -405,7 +405,7 @@ def test_a_malformed_unreadable_or_racy_root_is_unavailable_not_empty(tmp_path, 
     with pytest.raises(TR.TmpError, match="could not be measured"):
         TR._check(malformed, "me", 1000)
 
-    real_scandir = os.scandir
+    real_iterdir = Path.iterdir
     for error in (PermissionError(13, "denied"), FileNotFoundError(2, "raced away")):
         lane = tmp_path / f"lane-{type(error).__name__}"
         nested = lane / "pytest-of-user" / "pytest-1"
@@ -414,9 +414,9 @@ def test_a_malformed_unreadable_or_racy_root_is_unavailable_not_empty(tmp_path, 
         def failed(path, *, error=error, nested=nested):
             if Path(path) == nested:
                 raise error
-            return real_scandir(path)
+            return real_iterdir(path)
 
-        monkeypatch.setattr(os, "scandir", failed)
+        monkeypatch.setattr(Path, "iterdir", failed)
         got = TR.usage(lane)
         assert got.error and "read" in got.error
         assert str(lane) not in got.error and str(nested) not in got.error
