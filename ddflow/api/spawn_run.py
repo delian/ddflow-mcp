@@ -30,6 +30,7 @@ from ..services.lanes import launch_template as T
 from ..services.lanes import registry as REG
 from ..services.spawn import run as R
 from ..services.spawn import stop as ST
+from ..services.swarm import lanehooks as LH
 from ._base import _load
 from .briefing import agent_brief
 from .jobs import job_detach
@@ -93,6 +94,7 @@ def _inputs(
     if t and bad_route:
         problems.append(f"route {t.route!r}: {bad_route}")
     it = st.items.get(item)
+    plugin_missing = LH.missing_consent(t.harness, st) if t else None
     inp = R.Inputs(
         spawn=cfg.spawn,
         kill_file=cfg.spawn.kill_file,
@@ -109,6 +111,9 @@ def _inputs(
         live=tuple(live),
         key_missing=key,
         endpoint_refusals=slots,
+        plugin_reason=plugin_missing.how if plugin_missing else "",
+        plugin_digest=plugin_missing.digest if plugin_missing else "",
+        plugin_harness=t.harness if plugin_missing else "",
     )
     return inp, t
 
