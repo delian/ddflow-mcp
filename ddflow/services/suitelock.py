@@ -383,8 +383,9 @@ def _ordered(cfg: Any, queue: Path, names: list[str]) -> list[SQ.Waiting]:
         max_wait_factor=float(cfg.suites.max_wait_factor),
         agent_share=float(cfg.suites.agent_share),
         default_cost_s=float(cfg.suites.default_cost_s),
-        # aged to the head before the configured wait runs out (B726e5a138c)
-        overdue_cap_s=SQ.overdue_cap(_wait_budget(cfg), _overdue_share(cfg)),
+        # each ticket carries its own cap (its waiter's budget, B726e5a138c): no observer's
+        # own budget may change who is overdue, so the queue-wide cap is none
+        overdue_cap_s=float("inf"),
     )
 
 

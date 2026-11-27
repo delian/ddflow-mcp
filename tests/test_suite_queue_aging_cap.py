@@ -27,8 +27,8 @@ def _line(waited_long: float) -> list[SQ.Waiting]:
 
 
 def test_without_a_cap_a_long_run_behind_short_ones_is_never_aged_in_time():
-    """The pre-fix behaviour, kept as the default of `order` (no cap): 20 minutes in, a full
-    suite still ranks behind every new short run, because aging needs 75 minutes."""
+    """The pre-fix behaviour, with no cap (`overdue_cap_s` = inf, no per-ticket cap): 20 minutes
+    in, a full suite still ranks behind every new short run, because aging needs 75 minutes."""
     got = SQ.order(
         _line(1200.0),
         max_wait_factor=FACTOR,
@@ -75,27 +75,25 @@ def test_overdue_waiters_go_oldest_first():
     assert [w.name for w in got] == ["a", "b"]
 
 
-def test_the_lock_orders_with_the_cap_from_the_configured_wait(monkeypatch):
-    """`suitelock._ordered` passes the cap derived from `[ci].suite_wait_s`."""
+def test_the_lock_takes_each_tickets_cap_from_its_note_not_the_observer(tmp_path):
+    """Every waiter must agree on who is overdue: the cap comes from the TICKET's recorded
+    budget, never from the observing process's own [ci].suite_wait_s or share."""
     from types import SimpleNamespace
 
     from ddflow.services import suitelock as SL
 
-    seen = {}
-
-    def spy(rows, **kw):
-        seen.update(kw)
-        return rows
-
-    monkeypatch.setattr(SL.SQ, "order", spy)
-    cfg = SimpleNamespace(
-        suites=SimpleNamespace(
-            max_wait_factor=3.0, agent_share=0.5, default_cost_s=600.0, overdue_share=0.2
-        ),
-        ci=SimpleNamespace(suite_wait_s=1800),
-    )
-    SL._ordered(cfg, __import__("pathlib").Path("/nonexistent"), [])
-    assert seen.get("overdue_cap_s") == 360.0  # 0.2 of 1800: read from the config, not a default
+    now_ns = int(SL.CLOCK.wall() * 1e9)
+    name = f"{now_ns - int(10 * 1e9)}-sh-1.t"
+    SQ.write_note(tmp_path / name, "item", FULL_SUITE, "sh-1", 600.0)
+    for budget in (60, 1800, 7200):  # observers with different budgets
+        cfg = SimpleNamespace(
+            suites=SimpleNamespace(
+                max_wait_factor=3.0, agent_share=0.5, default_cost_s=600.0, overdue_share=0.2
+            ),
+            ci=SimpleNamespace(suite_wait_s=budget),
+        )
+        (w,) = SL._ordered(cfg, tmp_path, [name])
+        assert w.cap_s == 120.0, (budget, w.cap_s)  # 0.2 x the ticket's own 600 s
 
 
 def test_regression_a_long_waiter_behind_short_arrivals_reaches_the_head_in_time(tmp_path):
