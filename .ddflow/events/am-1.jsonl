@@ -304,3 +304,4 @@
 {"agent":"am-1","data":{"at":1795797767.0238674,"holder":"am-1"},"id":"ee409e773d01209b1ab4c8270","kind":"lease.renewed","lamport":245187,"schema":1,"subject":"fix-Bb3d708d706","ts":"2026-11-27T16:42:49.795079Z"}
 {"agent":"am-1","data":{"at":1795798379.759067,"holder":"am-1"},"id":"e4a1f82cbc21f73aa335a6478","kind":"lease.renewed","lamport":245254,"schema":1,"subject":"fix-Bb3d708d706","ts":"2026-11-27T16:52:59.994512Z"}
 {"agent":"am-1","data":{"evidence":{"scores":{"L3b282da430":0.248436525},"surfaced":["L3b282da430"]},"result":"1"},"id":"ee2ef203a43aaa0b2f3e084f7","kind":"cadence.ran","lamport":245256,"schema":1,"subject":"recall_recheck:fix-Bb3d708d706","ts":"2026-11-27T16:53:08.580505Z"}
+{"agent":"am-1","data":{"at":1795798772.3314857,"holder":"am-1"},"id":"e00382506735ef417cdbe0f96","kind":"lease.renewed","lamport":245298,"schema":1,"subject":"fix-Bb3d708d706","ts":"2026-11-27T16:59:33.853174Z"}
