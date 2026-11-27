@@ -35,6 +35,7 @@ from ..core.model import fold
 from ..core.secret_shapes import session_secret_patterns
 from . import changefeed as CF
 from . import seen as SN
+from .spawn import notify as NT
 
 
 def _sizes(log) -> tuple[tuple[str, int], ...]:
@@ -134,11 +135,28 @@ def pending(
         events,
         base,
         exclude_agent=reader,
-        relevant_to=relevant_to,
+        relevant_to=_masters_lanes(repo, reader, relevant_to),
         binding_kinds=_binding_kinds(),
         clean=_clean(cfg),
     )
     return found, mark, sizes, cur
+
+
+def _masters_lanes(
+    repo: Path, reader: str, inner: Callable[[CF.Entry], bool] | None
+) -> Callable[[CF.Entry], bool]:
+    """``inner`` with a lane's end kept only for the master that started it (P-spawn.notify)."""
+    lanes: dict[str, str] | None = None
+
+    def keep(e: CF.Entry) -> bool:
+        nonlocal lanes
+        if e.kind == NT.KIND:
+            if lanes is None:
+                lanes = NT.masters(repo)
+            return NT.is_masters(e, reader, lanes)
+        return inner(e) if inner is not None else True
+
+    return keep
 
 
 def _held_globs(st, cfg: Config, reader: str) -> list[str]:
@@ -161,13 +179,26 @@ def _record_globs(st, e: CF.Entry) -> list[str] | None:
     return [str(g) for g in globs] if isinstance(globs, list) and globs else None
 
 
-def relevance(st, cfg: Config, reader: str, path: str = "", globs: list[str] | None = None):
+def relevance(
+    st,
+    cfg: Config,
+    reader: str,
+    path: str = "",
+    globs: list[str] | None = None,
+    repo: Path | None = None,
+):
     """A predicate: does the change's record apply to the reader's held item, the path being
     edited, or everywhere (no globs)? ``globs`` overrides the held item's."""
     mine = list(globs) if globs is not None else _held_globs(st, cfg, reader)
     shared = list(cfg.lease.shared_globs)
+    lanes: dict[str, str] | None = None
 
     def keep(e: CF.Entry) -> bool:
+        nonlocal lanes
+        if e.kind == NT.KIND:  # a lane's end is its master's to hear, nobody else's
+            if lanes is None:
+                lanes = NT.masters(repo) if repo else {}
+            return NT.is_masters(e, reader, lanes)
         theirs = _record_globs(st, e)
         if theirs is None:
             return True
@@ -230,7 +261,7 @@ def claim_section(repo: Path, log, cfg: Config, st, item: str, reader: str) -> s
             events,
             last,
             exclude_agent=reader,
-            relevant_to=relevance(st, cfg, reader, globs=globs),
+            relevant_to=relevance(st, cfg, reader, globs=globs, repo=repo),
             binding_kinds=_binding_kinds(),
             clean=_clean(cfg),
         )
@@ -273,7 +304,7 @@ def push(
             events,
             int(cur.mark or 0),
             exclude_agent=reader,
-            relevant_to=relevance(st, cfg, reader, path=path),
+            relevant_to=relevance(st, cfg, reader, path=path, repo=repo),
             binding_kinds=_binding_kinds(),
             clean=_clean(cfg),
         )
