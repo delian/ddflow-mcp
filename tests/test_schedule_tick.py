@@ -574,3 +574,77 @@ def test_a_skipped_milestone_of_a_never_run_counted_job_fires_at_the_next_milest
     rep = tick(proj, clk)
     assert [r.state for r in rep.rows] == ["ran"], [r.data() for r in rep.rows]
     assert runs[0]["key"] != first
+
+
+# -- B6fccd69645: every ordinary error family is tolerated, process death is not ----------------------
+
+
+def _group(msg: str) -> ExceptionGroup:
+    return ExceptionGroup(msg, [ValueError("a child task failed")])
+
+
+@pytest.mark.parametrize(
+    "exc", [StopIteration, NameError, EOFError, BufferError, LookupError, _group]
+)
+def test_a_runner_raising_any_ordinary_error_is_a_failed_run_and_the_tick_goes_on(proj, exc):
+    define(proj, "a")
+    define(proj, "b")
+
+    def runner(ctx: ST.FireCtx) -> ST.FireResult:
+        if ctx.job.id == "a":
+            raise exc("data ran out")
+        return ST.FireResult(SF.RAN, "ok")
+
+    ST.RUNNERS.register(runner, "note")
+    try:
+        rep = tick(proj, now_clock())
+    finally:
+        ST.RUNNERS.unregister("note")
+    states = {r.job: r.state for r in rep.rows}
+    assert states == {"a": "failed", "b": "ran"}, [r.data() for r in rep.rows]
+
+
+def test_a_fact_raising_stopiteration_is_unavailable_not_a_crash():
+    from ddflow.config import Config
+    from ddflow.core.model import State
+    from ddflow.services import jobfacts as JF
+
+    def boom(ctx, args):
+        return next(iter(()))  # an empty search: StopIteration
+
+    fact = JF.FactDef("t_empty_search", "int", "a test fact", boom)
+    JF.FACTS.register(fact, "t_empty_search")
+    try:
+        ctx = JF.FactCtx(repo=Path("."), cfg=Config(), st=State(), now=0.0)
+        got = JF.evaluate(ctx, "t_empty_search")
+    finally:
+        JF.FACTS.unregister("t_empty_search")
+    assert not got.available and "StopIteration" in got.reason
+
+
+@pytest.mark.parametrize(
+    "fatal", [KeyboardInterrupt, SystemExit, GeneratorExit, MemoryError, BaseExceptionGroup]
+)
+def test_process_death_and_out_of_memory_are_never_swallowed(fatal):
+    """The contract the tuple's comment states: what ends a process, and running out of memory, are
+    never turned into a failed run."""
+    assert not any(issubclass(fatal, e) for e in ST.NONFATAL), fatal
+    with pytest.raises(
+        BaseExceptionGroup
+    ):  # a group carrying a process exit is not an ExceptionGroup
+        try:
+            raise BaseExceptionGroup("exit", [SystemExit(1)])
+        except ST.NONFATAL:
+            pytest.fail("a group carrying SystemExit was tolerated")
+
+
+def test_a_memory_error_wrapped_in_a_group_still_ends_the_tick(proj):
+    define(proj)
+    ST.RUNNERS.register(
+        lambda c: (_ for _ in ()).throw(ExceptionGroup("oom", [MemoryError()])), "note"
+    )
+    try:
+        with pytest.raises(ExceptionGroup):
+            tick(proj, now_clock())
+    finally:
+        ST.RUNNERS.unregister("note")

@@ -245,6 +245,7 @@ hotfix_tags = ["hotfix"]
 pr_merge = "on_approval"
 pr_approvers = []
 pr_bot_approvals = "never"
+pr_review_apps = []
 pr_draft = false
 pr_labels = []
 pr_reviewers = []

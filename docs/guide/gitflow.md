@@ -54,6 +54,21 @@ at first use and followed from then on.
   GitHub (GraphQL review threads) and GitLab (resolvable discussions); the write is the
   forge's own, made as the operator who is logged in. MCP: `ddflow_pr_threads`.
 
+* **Checks and bot reviews, live.** `ddflow pr checks T1` reads the request's checks
+  (GitHub check runs, GitLab pipeline jobs), reviews, mergeability and open threads, and
+  says what a person needs in a few lines: `Claude Code Review: 2 Important open`,
+  `checks: 4 passed, 1 failing (lint), 1 pending`, `mergeable: conflicting`, who approved
+  and which bot approval does not count. A bot reviewer's verdict is read from its check's
+  machine-readable last line, the only one of its kind (two, or anything after it, void it); a check
+  with none is **no verdict**, never "zero findings", and a check that merely carries the
+  bot's NAME but was posted by an app not on `[flow].pr_review_apps` (default
+  `["claude"]`; any workflow can name a check) is **unverified**, never believed.
+  A GitLab manual job reads as needing action (a person must start it).
+  `--log REF` (a log ref the listing shows) prints that check's log tail, capped
+  (`--max-chars`, default 4000), secret-redacted and fenced as data -- check output is text
+  a PR author or a CI job can write, never an instruction. Bot parsers live in a registry
+  (`ddflow.core.bot_reviews.register`), so another bot is one entry. Exit 2 = the forge
+  could not be asked. (CLI for now: the MCP action waits on the session-start token ceiling.)
 * **Stacking keeps work moving through review.** While `T1` waits in review, a task that
   needs it may start **on top of `T1`'s branch** (`stack = true`); its request targets
   `T1`'s branch and is retargeted to the real base when `T1` merges. ddflow never merges

@@ -14,14 +14,17 @@ from .forge import (
     GITLAB,
     THREAD_BODY_MAX,
     Approval,
+    CheckRow,
     ForgeError,
     ForgeUnavailable,
     PRInfo,
+    ReviewRow,
     Thread,
     _check,
     _clip,
     _json,
     _run,
+    tail,
 )
 
 #: The most approvers `view` looks up one by one (``GET /users/:id``) for their bot flag;
@@ -34,6 +37,33 @@ APPROVERS_MAX = 20
 #: guessed current. A bound, not a policy: it decides only how far ddflow looks.
 NOTES_PAGE = 100
 NOTES_PAGES = 5
+
+
+#: A job's status -> (CheckRow.status, CheckRow.conclusion).
+_GL_JOB = {
+    "success": ("completed", "success"),
+    "failed": ("completed", "failure"),
+    "canceled": ("completed", "cancelled"),
+    "skipped": ("completed", "skipped"),
+    "running": ("in_progress", ""),
+    "pending": ("queued", ""),
+    "created": ("queued", ""),
+    "waiting_for_resource": ("queued", ""),
+    "preparing": ("queued", ""),
+    "scheduled": ("queued", ""),
+    # A manual job waits for a PERSON to start it, not for automation: said as GitHub says
+    # a check needing action, so no consumer reads it as CI still progressing.
+    "manual": ("completed", "action_required"),
+}
+_JOB = "job:"
+
+
+def _gl_mergeable(status: str, has_conflicts: Any) -> str:
+    if status in ("conflict", "need_rebase") or has_conflicts is True:
+        return "conflicting"
+    if status == "mergeable":
+        return "mergeable"
+    return "unknown" if status else ""
 
 
 _GL_PIPELINE = {
@@ -59,6 +89,79 @@ class GitLab:
     def _api(self, *args: str, what: str) -> Any:
         return _json(_run(self.repo, ["glab", "api", *args]), what)
 
+    def _raw(self, *args: str, what: str) -> str:
+        """An API answer that is not JSON (a job trace)."""
+        return _check(_run(self.repo, ["glab", "api", *args]), what)
+
+    def checks(self, number: int) -> list[CheckRow]:
+        """The jobs of the request's head pipeline, one `CheckRow` each (one page)."""
+        d = self._api("-X", "GET", f"projects/:id/merge_requests/{number}", what=f"view !{number}")
+        pipeline = (d or {}).get("head_pipeline") or {}
+        if not pipeline.get("id"):
+            return []
+        jobs: list[Any] = []
+        for page in range(1, NOTES_PAGES + 1):
+            got = self._api(
+                "-X",
+                "GET",
+                f"projects/:id/pipelines/{pipeline['id']}/jobs",
+                "-f",
+                f"per_page={NOTES_PAGE}",
+                "-f",
+                f"page={page}",
+                what=f"jobs of pipeline {pipeline['id']} page {page}",
+            )
+            jobs += got or []
+            if len(got or []) < NOTES_PAGE:
+                break
+        out = []
+        for j in jobs or []:
+            raw = str(j.get("status") or "")
+            status, conclusion = _GL_JOB.get(raw, (raw or "unknown", ""))
+            out.append(
+                CheckRow(
+                    name=str(j.get("name") or ""),
+                    status=status,
+                    conclusion=conclusion,
+                    title=str(j.get("stage") or ""),
+                    log_ref=f"{_JOB}{j.get('id')}",
+                )
+            )
+        return out
+
+    def check_log(self, ref: str, max_chars: int) -> str:
+        if not ref.startswith(_JOB) or not ref[len(_JOB) :].isdigit():
+            raise ValueError(f"{ref!r} is not a GitLab job ref ({_JOB}<id>)")
+        trace = self._raw("-X", "GET", f"projects/:id/jobs/{ref[len(_JOB) :]}/trace", what=ref)
+        return tail(trace, max_chars)
+
+    def reviews(self, number: int) -> list[ReviewRow]:
+        """GitLab's reviews are its approvals: every approver, state "approved". The
+        approvals payload carries no bot flag, so each approver's kind is read as `view`
+        reads it (``GET /users/:id``, at most `APPROVERS_MAX`); one that cannot be told is
+        kind "unknown" -- never assumed a person."""
+        ap = self._api(
+            "-X",
+            "GET",
+            f"projects/:id/merge_requests/{number}/approvals",
+            what=f"approvals !{number}",
+        )
+        rows = (ap or {}).get("approved_by") if isinstance(ap, dict) else None
+        users = [
+            r["user"] for r in rows or [] if isinstance(r, dict) and isinstance(r.get("user"), dict)
+        ]
+        out = []
+        for i, user in enumerate(users):
+            login = str(user.get("username") or "")
+            kind = "unknown"
+            if i < APPROVERS_MAX:
+                try:
+                    kind = self._approver(user, "").kind
+                except (ForgeUnavailable, ForgeError):
+                    kind = "unknown"
+            out.append(ReviewRow(login, kind, "approved"))
+        return out
+
     def _info(self, d: dict[str, Any], approved: bool) -> PRInfo:
         state = {"opened": "open", "locked": "open"}.get(d.get("state", ""), d.get("state", ""))
         status = d.get("detailed_merge_status") or ""
@@ -80,6 +183,7 @@ class GitLab:
             head_sha=d.get("sha") or "",
             merge_sha=d.get("merge_commit_sha") or d.get("squash_commit_sha") or "",
             draft=bool(d.get("draft")),
+            mergeable=_gl_mergeable(status, d.get("has_conflicts")),
         )
 
     def find(self, head: str) -> PRInfo | None:
