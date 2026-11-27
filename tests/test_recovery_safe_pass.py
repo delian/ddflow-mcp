@@ -750,6 +750,13 @@ def test_dirty_submodule_content_is_explicitly_unmeasurable_and_not_abandoned(re
     )
 
 
+@pytest.mark.parametrize(("measured", "expected"), [(True, True), (False, True), (None, False)])
+def test_stale_backlog_requires_a_measurement(measured, expected):
+    """Unknown trees never enter SAFE_AUTO; both known clean and known dirty states remain valid."""
+    row = {"code_behind": 0, "behind": 1, "unmerged_commits": 0, "salvageable": measured}
+    assert RP._stale_backlog(row, RP.Limits()) is expected
+
+
 def test_deferred_disposal_runs_once_outside_the_append_lock(repo, monkeypatch):
     """The existing disposer is invoked by its closure after settlement, not a new API import."""
     log, _wt, action = _stale_backlog_plan(repo)
