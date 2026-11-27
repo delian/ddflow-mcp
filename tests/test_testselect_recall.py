@@ -332,6 +332,38 @@ def test_xdist_replay_is_in_process_and_bounded(monkeypatch):
         module.test_the_selection_holds_the_tests_recent_merges_changed_with_their_source()
 
 
+def test_xdist_completed_replay_keeps_recall_assertions(monkeypatch):
+    """An available full fixture is scored; only an unfinished over-budget window skips."""
+    monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw-regression")
+    module = sys.modules[__name__]
+    monkeypatch.setattr(module, "CLOCK", FakeClock())
+    shas = ["first-merge", "second-merge"]
+    monkeypatch.setattr(module, "_merges", lambda: shas)
+    monkeypatch.setattr(module, "_replay", lambda _sha: None)
+    calls = []
+
+    def complete_replay(sha: str):
+        calls.append(sha)
+        return 1, 1, [], []
+
+    class NestedPoolRefused:
+        def __init__(self, *args, **kwargs) -> None:
+            raise AssertionError("a nested process pool was constructed under xdist")
+
+    monkeypatch.setattr(module, "_one", complete_replay)
+    monkeypatch.setattr(module, "ProcessPoolExecutor", NestedPoolRefused)
+    module.test_the_selection_holds_the_tests_recent_merges_changed_with_their_source()
+    assert calls == shas
+
+    monkeypatch.setattr(
+        module,
+        "_one",
+        lambda _sha: (1, 0, ["tests/test_fixture.py::test_selection_miss"], []),
+    )
+    with pytest.raises(AssertionError, match="precise selection lost"):
+        module.test_the_selection_holds_the_tests_recent_merges_changed_with_their_source()
+
+
 def test_a_subprocess_driving_test_is_a_blind_spot_not_a_scored_miss():
     """B9934c6c6aa: eight such tests sank the floor of a window whose selector was fine."""
     assert drives_subprocess("code, out, err = run_cli(repo, 'bug', 'show', 'B1')")
