@@ -207,8 +207,12 @@ class LocalStore:
         try:
             raw = json.loads(text)
         except json.JSONDecodeError as exc:
+            if derived:
+                return None  # disposable derived data nobody can parse: rebuilt on the next write
             raise StoreUnreadable(path, f"not JSON ({exc})") from exc
         if not isinstance(raw, dict):
+            if derived:
+                return None
             raise StoreUnreadable(path, "not a JSON object")
         # A file with no envelope predates the store: schema 0, its whole value is the data.
         if "schema" not in raw:
