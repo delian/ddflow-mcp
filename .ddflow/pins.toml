@@ -74,6 +74,12 @@ check = ["{python}", "-m", "pytest", "tests/test_readme_agents_table.py", "-q", 
 regen = ["{python}", "-m", "ddflow.surfaces.harness_table", "README.md", "--force"]
 
 [[pin]]
+name = "readme-delegate"
+files = ["README.md"]
+check = ["{python}", "-m", "pytest", "tests/test_delegate_prompt.py", "-q", "-p", "no:xdist", "-p", "no:cacheprovider", "-k", "readme"]
+regen = ["{python}", "-m", "ddflow.surfaces.delegate_table", "README.md", "--force"]
+
+[[pin]]
 name = "default-toml"
 files = ["ddflow/templates/default.toml"]
 check = ["{python}", "-m", "ddflow.views.default_toml", "--check"]

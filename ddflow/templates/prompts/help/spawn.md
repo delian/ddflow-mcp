@@ -15,6 +15,21 @@ route), `--effort`, `--permissions` (a profile of the worker's harness), `--budg
 `--worktree new|adopt|none`, `--task` (text added to the item's brief), `--depth` (the caller's
 own spawn depth) and `--remote` (ddflow runs where it cannot reach your shell or files).
 
+## One call: plan and act (P-spawn.engine)
+
+`ddflow spawn --worker W --item I [--task T] [--model M ...]` (no `--plan`, no `--run`) plans the
+worker and ACTS on the plan's route: the supervised `run` route is started at once (the same
+`spawn --run` with the plan's template and item: claim, worktree, detached supervisor) and the lane
+id comes back with the plan; any other route (native, process, manual) returns the plan's exact
+instruction for the caller to carry out, saying nothing was started (ddflow starts only a
+supervised lane by itself); a refused plan is refused with each next call. The reply's `engine`
+says which (`start`, `instruct`, `refuse`) and why. `--blocking` starts the lane and then waits for
+it like `spawn wait` (bounded by `spawn.wait_timeout_s`, exit 2 on timeout); it is refused unless
+`spawn.allow_blocking` is true, since a master that blocks holds its own session. The lane's
+registry entry records the master as its parent. Over MCP: `ddflow_admin action=spawn worker=W
+item=I` (`blocking=true timeout=N`). Prompt: "get kilo to do X1" -> `ddflow spawn --worker kilo
+--item X1`.
+
 ## What the plan says
 
 - `route`: `run` (the supervised `ddflow spawn --run --template T --item I`: private home, MCP door,
@@ -115,7 +130,7 @@ did" -> `ddflow spawn wait L`.
 ## Knobs
 
 `[spawn]`: `enabled`, `max_total_budget_usd`, `kill_file`, `event_log_bytes`, `route_order`, `max_children`, `max_depth`, `default_profile`, `require_model`,
-`require_budget_cap`, `where`, `brief_chars`, `result_chars`, `wait_timeout_s` and `wait_poll_s`. Set them in the config file at any layer, with
+`require_budget_cap`, `where`, `brief_chars`, `result_chars`, `wait_timeout_s`, `wait_poll_s` and `allow_blocking`. Set them in the config file at any layer, with
 `ddflow config spawn.<knob> <value>`, or over MCP with `ddflow_configure`. A harness descriptor's `[headless]` section is the source of its argv and flags (it wins);
 `templates/spawn_facts.toml` tops up what a descriptor has no field for (budget flag, cwd flag, native
 call) and answers alone for a harness whose descriptor has no `[headless]`.
