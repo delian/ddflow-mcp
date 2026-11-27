@@ -158,11 +158,28 @@ def _reviewer_fams(
         # A gate dispatched to several reviewers records only its identifying pass above;
         # the panel's other families are carried in `reviewer_families` so a clean
         # cross-family round is still visible (bug B1a30dc3303).
-        for f in rec.evidence.get("reviewer_families") or []:
-            ff = str(f).strip().lower()
-            if ff and ff != fam:
-                fams.append((gname, ff))
+        fams += [(gname, ff) for ff in _panel_families(state, rec.evidence) if ff != fam]
     return fams, anonymous, unapproved
+
+
+def _panel_families(state: State, evidence: dict[str, Any]) -> list[str]:
+    """The panel's other families a review recorded: from `reviewer_panel`, each member's
+    family only when its entry is not an unapproved tool-written one; from the older
+    `reviewer_families` list otherwise. 'unknown' is never a family (B28cca10042)."""
+    panel = evidence.get("reviewer_panel")
+    if isinstance(panel, list):
+        raw = [
+            m.get("family", "")
+            for m in panel
+            if isinstance(m, dict)
+            and not _unapproved_reviewer(
+                state, {"reviewer": m.get("reviewer"), "reviewer_digest": m.get("reviewer_digest")}
+            )
+        ]
+    else:
+        raw = list(evidence.get("reviewer_families") or [])
+    out = [str(f).strip().lower() for f in raw]
+    return [f for f in out if f and f != "unknown"]
 
 
 def _author_identity(author_model: str, cfg: Config) -> tuple[list[str] | None, str]:

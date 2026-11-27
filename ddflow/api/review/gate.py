@@ -15,6 +15,7 @@ from ...infra import worktree as W
 from ...infra.log._lock import AppendLockTimeout
 from ...services import gates as GD
 from ...services import identity as ID
+from ...services import reviewer_trust as RT
 from ...services.completion import changed_paths
 from ...services.gates import measured as GR
 from ...services.gates import running as RUN
@@ -38,6 +39,7 @@ from .records import (
     _record,
     _reviewed_findings,
     _reviewer_families_of,
+    _reviewer_panel_of,
     _round_evidence,
 )
 from .reviewers import _begin_run, active_files
@@ -319,6 +321,7 @@ def _record_review(  # noqa: PLR0913 -- everything the run knew when it finished
         **_round_evidence(taken, kind, done, best.status, forced, _delta_rounds(it, gate)),
         **(keeps[best.reviewer].evidence() if best.reviewer in keeps else {}),
         "reviewer_families": _reviewer_families_of(results),
+        "reviewer_panel": _reviewer_panel_of(results, functools.partial(RT.digest_of, log.root)),
         **(extra_evidence or {}),
         **snapshot,
     }

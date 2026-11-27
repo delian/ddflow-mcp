@@ -15,6 +15,8 @@ from ...services.gates.failed_review import _cleared_after_delta
 from ..gates import item_tree
 
 PROGRESS_EVERY_S = 60
+#: The family a preset declares when it has none: never an identity (`_declared_family`).
+_UNKNOWN_FAMILY = "unknown"
 _HEARD = (RV.REVIEWED, RV.PARTIAL)  # a reviewer that finished at least part of the diff
 
 
@@ -137,14 +139,33 @@ def _reviewer_families_of(results) -> list[str]:
     order. A gate dispatched to several reviewers records ONE of them (its identifying
     pass) as ``reviewer``/``family``, so a single record hid a clean cross-family panel —
     which is why reviewer independence could not see that grok AND gemini reviewed when
-    the author's family is unknown (bug B1a30dc3303)."""
+    the author's family is unknown (bug B1a30dc3303). The literal 'unknown' (a preset that
+    declares no family) is no family and never counts as a second one (B28cca10042)."""
     return sorted(
         f
         for f in {
             (r.family or "").strip().lower() for r in (results or []) if r.status == RV.REVIEWED
         }
-        if f
+        if f and f != _UNKNOWN_FAMILY
     )
+
+
+def _reviewer_panel_of(results, digest_of: Callable[[str], str]) -> list[dict[str, str]]:
+    """Every REVIEWED panel member with a known family: its name, family and the digest of
+    its reviewer entry now (`digest_of`), so independence can check each member's approval
+    as it checks the identifying reviewer's (B28cca10042: an unapproved tool-written
+    reviewer listed second contributed its family)."""
+    rows = {
+        (r.reviewer, fam)
+        for r in (results or [])
+        if r.status == RV.REVIEWED
+        and (fam := (r.family or "").strip().lower())
+        and fam != _UNKNOWN_FAMILY
+    }
+    return [
+        {"reviewer": name, "family": fam, "reviewer_digest": digest_of(name) or ""}
+        for name, fam in sorted(rows)
+    ]
 
 
 def _reviewed_findings(results) -> list[dict[str, Any]]:
