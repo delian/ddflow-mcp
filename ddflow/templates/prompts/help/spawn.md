@@ -127,6 +127,21 @@ engine; until it ships, `scan` says `unavailable`. Over MCP: `ddflow_admin actio
 lane=L timeout=60` or `verb=status lane=L result=true`. Prompt: "wait for lane L and show me what it
 did" -> `ddflow spawn wait L`.
 
+## Being told when a lane ends (P-spawn.notify)
+
+A master need not poll: the supervisor's one `lane.ended` event (written while `lanes.end_record` is
+on, the default; off, the master reads `spawn status` itself) is a BINDING change in the change feed
+(`lane <id> finished|failed|stalled|interrupted|ended`, with the item, the end class and the exit
+meaning, and the call that reads the result). The doors that already deliver binding changes hand it to the lane's
+MASTER only (the master the lane's registry entry names: the agent that ran `spawn --run`, on this
+machine; a master that is gone hears nothing, and the end stays readable with `spawn status` and
+`ddflow changes`), once: the hook
+push at the master's next tool call where its harness has a hook, the note on its next MCP reply,
+and its brief's "Changed since you last looked". It is fenced as data and bounded by `[changes]`
+like every other change (`changes.enabled`, `changes.min_interval_s`, `changes.hook_max_tokens`).
+`ddflow spawn wait <lane>` stays for a master that wants to block. `ddflow changes` lists the lane
+entries too.
+
 ## Knobs
 
 `[spawn]`: `enabled`, `max_total_budget_usd`, `kill_file`, `event_log_bytes`, `route_order`, `max_children`, `max_depth`, `default_profile`, `require_model`,
