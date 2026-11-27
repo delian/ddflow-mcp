@@ -282,9 +282,11 @@ def test_the_login_consent_route_names_the_exact_files_end_to_end(proj):
         assert f in row["text"], row["text"]
     assert not AU.consent(state(proj), "kilo", FILES).ok
     assert person_approves(proj, ask_id) == 0
-    text, refused = mcp(proj, view="approve", lane="auth:kilo", approval=ask_id)
+    text, refused = mcp(proj, view="approve", lane="auth:kilo", approval=ask_id, text="for ds")
     assert not refused, text
     assert AU.consent(state(proj), "kilo", FILES).ok
+    grant = [e for e in EventLog(proj, "probe").read_all() if e.kind == "approval.granted"][-1]
+    assert grant.data["note"].endswith("-- for ds") and FILES[0] in grant.data["note"]
     # and the withdrawal has the same route
     ask_id = asked(mcp(proj, view="approve", lane="revoke-auth:kilo", approval="request")[0])
     assert asks_of(state(proj))[ask_id]["verb"] == AU.VERB_REVOKE

@@ -158,16 +158,18 @@ def grant(
     *,
     requested_agent: str = "",
     proxy: dict[str, Any] | None = None,
+    note: str = "",
 ) -> approval.Approval:
     """A PERSON consents to ``files`` for ``harness`` (refused under an agent identity, unless
-    it carries ``proxy``: the stamp of the person's approval of exactly these files)."""
+    it carries ``proxy``: the stamp of the person's approval of exactly these files). ``note``
+    is the caller's reason, kept after what was consented to."""
     files = tuple(files)
     if not files:
         raise approval.ApprovalRefused(
             f"[lanes].auth.{harness} lists no file: set it in the local layer first "
             f"(`ddflow config --set lanes.auth.{harness} ... --local`)"
         )
-    note = f"read-only login pass-through for {harness}: {', '.join(sorted(files))}"
+    note = _noted(f"read-only login pass-through for {harness}: {', '.join(sorted(files))}", note)
     return approval.grant(
         log,
         subject(harness),
@@ -179,14 +181,24 @@ def grant(
 
 
 def revoke(
-    log: Any, harness: str, *, requested_agent: str = "", proxy: dict[str, Any] | None = None
+    log: Any,
+    harness: str,
+    *,
+    requested_agent: str = "",
+    proxy: dict[str, Any] | None = None,
+    note: str = "",
 ) -> approval.Approval:
     """A PERSON withdraws the consent for ``harness`` (refused under an agent identity, unless
     it carries ``proxy``, the stamp of the person's approval of the withdrawal)."""
-    note = f"read-only login pass-through for {harness}: revoked"
+    note = _noted(f"read-only login pass-through for {harness}: revoked", note)
     return approval.grant(
         log, subject(harness), REVOKED, note=note, requested_agent=requested_agent, proxy=proxy
     )
+
+
+def _noted(what: str, why: str) -> str:
+    """The approval's note: what it is, then the caller's reason when one was given."""
+    return f"{what} -- {why.strip()}" if why.strip() else what
 
 
 def _lexical(p: Path) -> Path:

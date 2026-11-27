@@ -196,9 +196,9 @@ def _login_consent(
         return proxy
     try:
         if revoking:
-            granted = AU.revoke(log, harness, requested_agent=agent, proxy=proxy)
+            granted = AU.revoke(log, harness, requested_agent=agent, proxy=proxy, note=note)
         else:
-            granted = AU.grant(log, harness, files, requested_agent=agent, proxy=proxy)
+            granted = AU.grant(log, harness, files, requested_agent=agent, proxy=proxy, note=note)
     except AP.ApprovalRefused as exc:
         return O.refused("lanes.approve", str(exc) + PERSON)
     what = "revoked" if revoking else f"consented for {', '.join(files)}"
