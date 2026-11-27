@@ -79,6 +79,8 @@ profiles = { scoped = "--allow-tool write --allow-tool shell --allow-tool ddflow
 s = "verified"
 src = "probe: copilot -p <text> ran non-interactive and answered (probes/agents/copilot/out/p16); copilot's positional word is COMMAND, a subcommand (Ba6b92a358e)"
 d = "2026-11-26"
+ver = "1.0.116"
+by = "container probe, aa-B"
 
 [facts."headless.argv"]
 s = "verified"
