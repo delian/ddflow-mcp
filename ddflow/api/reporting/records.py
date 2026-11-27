@@ -146,6 +146,8 @@ def show(repo: Path, item: str, *, agent: str = "", history: bool = False) -> O.
         return _show_bug(st, st.bugs[item], repo, cfg, history)
     if it is None and item in st.research:
         return _show_research(st, st.research[item], history)
+    if it is None and (item in st.decisions or item in st.lessons):
+        return _show_record(st, item)
     if it is None or it.removed:
         if it is not None:
             return O.failed(
@@ -192,6 +194,33 @@ def show(repo: Path, item: str, *, agent: str = "", history: bool = False) -> O.
                 "history": history,
                 "author": it.author_model if it.state == "done" else "",
             },
+        },
+    )
+
+
+#: Where a record kind `show` reads is kept whole (B5781cde177): the verb `show` points at.
+_WHOLE = {"decision": "ddflow decision show {id}", "lesson": "ddflow lesson show {id}"}
+
+
+def _show_record(st, rid: str) -> O.Outcome:
+    """A decision or lesson id handed to `show` (B5781cde177): the record itself, with its kind,
+    and the command that shows it whole. It answered "no such item or bug" before."""
+    pool = st.decisions if rid in st.decisions else st.lessons
+    kind = "decision" if rid in st.decisions else "lesson"
+    summary = record_summary(st, rid)
+    record = {
+        **plain(pool[rid]),
+        "id": rid,
+        "kind": kind,
+        **_corrected(st, kind, rid),
+    }
+    whole = _WHOLE[kind].format(id=rid)
+    return O.ok(
+        "show",
+        id=rid,
+        item=record,
+        _render={
+            "record": {**summary, "id": rid, "whole": whole, "status": record.get("status", "")}
         },
     )
 

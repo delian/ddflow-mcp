@@ -334,6 +334,9 @@ def _show(a, c: Ctx, only: str = "") -> int:  # noqa: C901 -- print dispatch, on
     if "research" in out.data["_render"]:
         print(_research_lines(out.data["_render"]["research"]))
         return OK
+    if "record" in out.data["_render"]:
+        print(_record_lines(out.data["_render"]["record"]))
+        return OK
     it = out.data["_render"]["item"]
     print(f"{it.id} [{it.kind}] {it.title}\n  state {it.state}")
     if it.needs:
@@ -440,6 +443,17 @@ def _bug_closure(b: dict) -> list[str]:
         if b["evidence"]:
             lines.append(f"    evidence: {b['evidence']}")
     return lines
+
+
+def _record_lines(r: dict) -> str:
+    """A decision or lesson `show` reads (B5781cde177): kind, title, status, text, and the
+    command that has it whole."""
+    head = f"{r['id']} [{r['kind']}] {r['title']}"
+    if r.get("status"):
+        head += f"\n  status {r['status']}"
+    text = (r.get("text") or "").strip()
+    body = f"\n  {text}" if text else ""
+    return f"{head}{body}\n  (`{r['whole']}` has it whole)"
 
 
 def _research_lines(r: dict) -> str:
