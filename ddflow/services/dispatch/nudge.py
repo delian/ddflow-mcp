@@ -146,6 +146,47 @@ def _plan_text(data: dict[str, Any], free: int, max_items: int) -> str:
     return continuation or _work_text(data, free, max_items, actions)
 
 
+def _compact_operation(action: dict) -> str:
+    cli = str((action.get("next_call") or {}).get("cli") or "")
+    if not cli:
+        return ""
+    text = f"{action.get('verb', 'action')} {action.get('item', '')}: {cli}"
+    approval = action.get("approval") or {}
+    if approval:
+        text += f" [{approval['id']}/{approval['digest']}/{approval['expires_at']}]"
+    return text
+
+
+def _compact_hint(actions: list[dict], max_chars: int) -> str:
+    ordered = [a for a in actions if a.get("verb") == "question"] + [
+        a for a in actions if a.get("verb") != "question"
+    ]
+    parts = [part for a in ordered if (part := _compact_operation(a))]
+    if not parts:
+        return ""
+    complete = "; ".join(parts)
+    if len(complete) <= max_chars:
+        return complete
+    return parts[0] if len(parts[0]) <= max_chars else ""
+
+
+def _overlength_hint(data: dict[str, Any], free: int, max_items: int, max_chars: int) -> str:
+    compact = _compact_hint(data.get("actions") or [], max_chars)
+    if compact:
+        return compact
+    independent = _work_text(
+        data,
+        max(0, free),
+        max_items,
+        [a for a in data.get("actions") or [] if a.get("verb") == "fill"],
+    )
+    if independent and not independent.startswith(
+        ("recover ", "resume ", "complete ", "question ")
+    ):
+        return independent
+    return ""
+
+
 def decide(
     data: dict[str, Any],
     state: dict[str, Any],
@@ -163,21 +204,10 @@ def decide(
         return "", ({**state, "fp": ""} if state.get("fp") else state)
     typed = text.startswith(("recover ", "resume ", "complete ", "question "))
     if max_chars and typed and len(text) > max_chars:
-        # The exact instruction is all-or-nothing, but its length must not hide independent
-        # admitted work: discard optional continuation text, not an ordinary safe fill hint.
-        independent = _work_text(
-            data,
-            max(0, free),
-            max_items,
-            [a for a in data.get("actions") or [] if a.get("verb") == "fill"],
-        )
-        if independent and not independent.startswith(
-            ("recover ", "resume ", "complete ", "question ")
-        ):
-            text = independent
-        else:
-            # Suppression is NOT a shown hint: preserve the last-shown timestamp and let the
-            # next valid short route speak immediately, without a blank fingerprinted cooldown.
+        text = _overlength_hint(data, free, max_items, max_chars)
+        if not text:
+            # A suppressed operation is NOT a shown hint: keep the last-shown timestamp,
+            # and let the next valid short route speak immediately without a blank cooldown.
             return "", ({**state, "fp": ""} if state.get("fp") else state)
     if max_chars and len(text) > max_chars:
         text = (

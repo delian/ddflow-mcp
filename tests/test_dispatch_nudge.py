@@ -318,6 +318,37 @@ def test_b92_pending_question_shares_recovery_and_completion_hints():
         assert "ddflow approvals ask Qlater" in text
 
 
+def test_b92_compact_hint_preserves_exact_question_and_recovery_routes():
+    """Duck#14: optional prose shrinks before exact routes or question identity disappear."""
+    question = {
+        "verb": "question",
+        "item": "fix-B",
+        "owner": "operator",
+        "next_call": {"cli": "ddflow approvals ask Qcompact"},
+        "approval": {"id": "Qcompact", "digest": "abc123", "expires_at": "2026-11-28T00:00:00Z"},
+    }
+    recover = {
+        "verb": "recover",
+        "item": "fix-A",
+        "owner": "controller",
+        "state": "actionable",
+        "deadline_at": 2000,
+        "attempt_budget": 1,
+        "next_call": {"cli": "locked"},  # replaced below by a target-preserving route
+    }
+    recover["next_call"]["cli"] = "ddflow recover --item fix-A --adopt --repo /a/very/long/checkout/path"
+    data={**_data(1), "actions": [recover, question]}
+    limit = len("; ".join(N._compact_operation(action) for action in (recover, question)))
+    assert limit < len(N._plan_text(data, 1, 2))
+
+    text, _ = _decide(data, max_chars=limit)
+
+    assert "Qcompact/abc123/2026-11-28T00:00:00Z" in text
+    assert "ddflow approvals ask Qcompact" in text
+    assert recover["next_call"]["cli"] in text
+    assert len(text) <= limit
+
+
 def test_b92_route_less_question_does_not_hide_an_executable_recovery():
     """RD#2: an empty route is not a continuation and must not suppress independent work."""
     empty = {
