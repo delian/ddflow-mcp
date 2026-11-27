@@ -236,13 +236,14 @@ def _check(path: Path, lane: str, cap: int) -> None:
     if got.truncated or got.bytes > cap:
         named = ", ".join(f"{n} ({b} bytes)" for n, b in got.top)
         held = (
-            f"holds more than {got.files} files ({got.bytes}+ bytes counted, the scan stops there)"
+            f"could not be measured: the scan could not finish (more than {got.files} files, "
+            f"{got.bytes} bytes counted when it stopped), so it is held past [tmp].max_bytes {cap}"
             if got.truncated
-            else f"holds {got.bytes} bytes"
+            else f"holds {got.bytes} bytes, past [tmp].max_bytes {cap}"
         )
         raise TmpError(
-            f"the temp folder of lane {lane} {held}, past [tmp].max_bytes {cap}: largest "
-            f"{named or 'files'} (`ddflow work tmp` reports it; remove them or raise the cap)"
+            f"the temp folder of lane {lane} {held}: largest {named or 'files'} "
+            f"(`ddflow work tmp --clean` removes this lane's own leftovers; or raise the cap)"
         )
 
 
@@ -312,6 +313,21 @@ class RunEnd:
             else f" ({'green' if self.green else 'red'}, {fate})"
         )
         return f"tmp: {self.name} holds {human(self.bytes)} in {n}{tail}"
+
+
+def pytest_leftovers(lane_path: Path) -> list[Path]:
+    """The pytest run directories (``pytest-of-*/pytest-N``) in one lane folder that no live
+    process owns: what `ddflow work tmp --clean` removes. A run whose owner cannot be told
+    apart from a live one (`run_in_progress`) is never listed."""
+    out: list[Path] = []
+    for base in sorted(Path(lane_path).glob("pytest-of-*")):
+        if base.is_symlink() or not base.is_dir():
+            continue
+        for d in sorted(base.iterdir()):
+            if _RUN_DIR.fullmatch(d.name) and d.is_dir() and not d.is_symlink():
+                if not run_in_progress(d):
+                    out.append(d)
+    return out
 
 
 #: The marker a running pytest leaves in its own base temp: ``.run-<pid>``.

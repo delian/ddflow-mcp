@@ -38,6 +38,10 @@ def _tmp_text(out, a) -> str:
         f"{d['cap']} ([tmp].max_bytes)" + ("  OVER CAP" if d["over"] else ""),
     ]
     lines += [f"  {t['name']}  {t['bytes']} bytes" for t in d["top"]]
+    if "removed" in d:
+        lines.append(f"  removed {len(d['removed'])} leftover(s) of this lane:")
+        lines += [f"    {name}" for name in d["removed"]]
+        lines += [f"  kept {k['name']}: {k['why']}" for k in d["kept"]]
     return "\n".join(lines)
 
 
@@ -49,7 +53,7 @@ def _text(out, a) -> str:
 
 def _call(repo, a, agent):
     if a.get("tmp"):
-        return _api().work_tmp(repo, agent=agent)
+        return _api().work_tmp(repo, agent=agent, clean=bool(a.get("clean")))
     if a.get("all"):
         return _api().work_list(repo, agent=agent)
     return _api().work_path(repo, a.get("item", "") or "", agent=agent)
@@ -108,13 +112,20 @@ COMMANDS: tuple[Command, ...] = (
                 cli_help="report this lane's temporary folder and its size against [tmp].max_bytes",
                 default=False,
             ),
+            Param(
+                "clean",
+                type="boolean",
+                help="With tmp: remove this lane's own leftovers first.",
+                cli_help="with --tmp: first remove this lane's leftovers (dead pytest runs, ci scratch trees whose owner is gone)",
+                default=False,
+            ),
         ),
     ),
     Command(
         path=("work", "tmp"),
         summary="where this lane's temporary data lives and how much it holds",
         reason="the same report is `ddflow_session action=work tmp=true` over MCP",
-        call=lambda repo, a, agent: _api().work_tmp(repo, agent=agent),
+        call=lambda repo, a, agent: _api().work_tmp(repo, agent=agent, clean=bool(a.get("clean"))),
         payload=(
             "lane",
             "lane_dir",
@@ -126,9 +137,19 @@ COMMANDS: tuple[Command, ...] = (
             "over",
             "top",
             "system",
+            "removed",
+            "kept",
         ),
         render=_tmp_text,
-        params=(),
+        params=(
+            Param(
+                "clean",
+                type="boolean",
+                help="Remove this lane's own leftovers first.",
+                cli_help="first remove this lane's leftovers: pytest runs no live process owns, ci scratch trees whose owner is gone",
+                default=False,
+            ),
+        ),
     ),
     Command(
         path=("work", "list"),
