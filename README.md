@@ -693,13 +693,13 @@ One row per `ddflow/harnesses/<id>.toml`; `ddflow harness show <id>` says what e
 
 Delegating between agents: what each agent is as a worker ddflow starts, and as a master delegating to another (`ddflow spawn`, the `delegate` prompt).
 
-<!-- ddflow:begin README/delegate sha=ea79e861651c -->
+<!-- ddflow:begin README/delegate sha=49f433da4ec3 -->
 | Agent | Id | Started as a worker by | Its own subagent call (as master) | Avoid |
 |---|---|---|---|---|
 | Claude Code | `claude` | supervised lane (`spawn --run`) | `Agent` | - |
-| Gemini CLI | `gemini` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
-| Codex CLI | `codex` | supervised lane (`spawn --run`) | `spawn_agent` | - |
-| GitHub Copilot | `copilot` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
+| Gemini CLI | `gemini` | supervised lane (`spawn --run`) | none on record | - |
+| Codex CLI | `codex` | supervised lane (`spawn --run`) | `spawn_agent` (blocking not on record) | long work in its own `spawn_agent` call (blocking not on record): as master, prefer `ddflow spawn` |
+| GitHub Copilot | `copilot` | supervised lane (`spawn --run`) | none on record | - |
 | VS Code | `vscode` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
 | Kilo | `kilo` | supervised lane (`spawn --run`) | `task` (blocks the master) | long work in its own blocking `task` call: as master, delegate it through `ddflow spawn` |
 | Cursor | `cursor` | printed brief (plan route `manual`) | `Task` (blocks the master) | long work in its own blocking `Task` call: as master, delegate it through `ddflow spawn` |
@@ -707,7 +707,7 @@ Delegating between agents: what each agent is as a worker ddflow starts, and as 
 | opencode | `opencode` | supervised lane (`spawn --run`) | `task` (blocks the master) | long work in its own blocking `task` call: as master, delegate it through `ddflow spawn` |
 | Z Code (GLM) (suspended) | `glm` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
 | Qwen Code | `qwen` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
-| Google Antigravity | `antigravity` | printed brief (plan route `manual`) | `spawn of a concurrent session with a role and an initial prompt` | expecting ddflow to start it: hand the brief to a person |
+| Google Antigravity | `antigravity` | printed brief (plan route `manual`) | `spawn of a concurrent session with a role and an initial prompt` (blocking not on record) | long work in its own `spawn of a concurrent session with a role and an initial prompt` call (blocking not on record): as master, prefer `ddflow spawn` |
 | Devin | `devin` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
 | Qodo | `qodo` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
 | Tabnine | `tabnine` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
