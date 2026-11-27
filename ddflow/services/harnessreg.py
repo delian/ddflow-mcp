@@ -432,6 +432,11 @@ def _validate_home_config(m: Mcp, where: str) -> None:
     for key in m.config_settings:
         if not _KEY_PATH.fullmatch(key):
             raise DescriptorError(f"{where}: mcp.config_settings key {key!r} is not a dotted key")
+    _validate_config_route(m, where)
+
+
+def _validate_config_route(m: Mcp, where: str) -> None:
+    """config_route keys are dotted, new, and their values use only the route slots."""
     for key, value in m.config_route.items():
         if not _KEY_PATH.fullmatch(key) or key in m.config_settings:
             raise DescriptorError(
