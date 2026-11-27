@@ -85,6 +85,18 @@ ddflow's one server entry, and the variable points the agent at it. Stream rules
 the directory `lanes.stream_rules_dir` (default `.ddflow/streams.d`, one `<harness>.toml` inside it). Example prompt: "approve the
 claude-fix lane template and show me what it would run".
 
+A lane authenticates through its template's route (the key by its env NAME, or a keyless LAN
+endpoint), or, with `auth = "harness_login"` in the template (the route may then be empty), through
+the harness's OWN login: the files listed in the operator-only `[lanes.auth]` table of the LOCAL
+layer (`claude = ["~/.claude/.credentials.json"]`; a committed config cannot set it) are copied
+READ-ONLY (0400) into the lane's private home and go with the lane; the real home is only read.
+Each harness needs a person's consent to exactly its list: `ddflow lanes approve auth:claude`
+(MCP: `ddflow_lanes view=approve lane=auth:claude`, refused for an agent); a changed list needs it
+again, `ddflow lanes approve revoke-auth:claude` withdraws it, and `ddflow doctor` lists every
+pass-through and its consent. Give such a template `price_in`/`price_out` so the budget stays
+enforced. Example prompt: "let claude lanes use my Claude login: set the file list in the local
+config, tell me the consent command, and show what doctor reports".
+
 ## Lane chains: what to put in one lane
 
 Items that depend on each other, or that write the same files, run one after another in the

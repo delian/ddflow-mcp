@@ -20,6 +20,7 @@ from ..services import flowstate as FL
 from ..services import lanes as LN
 from ..services import suitelock as SL
 from ..services.gates import running
+from ..services.lanes import auth as AU
 from ..services.lanes import ended as EN
 from ..services.lanes import launch_template as T
 from ..services.lanes import lead as LD
@@ -113,6 +114,8 @@ def lane_template_approve(
     outside a test. Refused under an agent identity."""
     if not name:
         return O.failed("lanes", "a template name is required: `ddflow lanes approve <name>`")
+    if name.startswith((AU.GRANT_NAME, AU.REVOKE_NAME)):
+        return _login_consent(name, cfg, log, agent)
     templates, _notes = T.load(Path(repo) / cfg.swarm.launch_templates_file)
     t = templates.get(name)
     if t is None:
@@ -128,6 +131,33 @@ def lane_template_approve(
         digest=t.digest(),
         approved_by=granted.actor.user,
         text=f"template {name!r} approved at digest {t.digest()} by {granted.actor.user}",
+    )
+
+
+def _login_consent(name: str, cfg, log, agent: str) -> O.Outcome:
+    """`lanes approve auth:<harness>` / `revoke-auth:<harness>`: a PERSON consents to (or
+    withdraws) the harness's read-only login pass-through (AA-lane-native-auth). Refused under
+    an agent identity, like a template approval."""
+    revoking = name.startswith(AU.REVOKE_NAME)
+    harness = name[len(AU.REVOKE_NAME if revoking else AU.GRANT_NAME) :]
+    if not harness:
+        prefix = AU.REVOKE_NAME if revoking else AU.GRANT_NAME
+        return O.failed("lanes", f"name the harness: `ddflow lanes approve {prefix}<harness>`")
+    files = AU.files_for(cfg.lanes.auth, harness)
+    try:
+        if revoking:
+            granted = AU.revoke(log, harness, requested_agent=agent)
+        else:
+            granted = AU.grant(log, harness, files, requested_agent=agent)
+    except AP.ApprovalRefused as exc:
+        return O.refused("lanes.approve", str(exc))
+    what = "revoked" if revoking else f"consented for {', '.join(files)}"
+    return O.ok(
+        "lanes.approve",
+        name=name,
+        digest=granted.digest,
+        approved_by=granted.actor.user,
+        text=f"{harness} login pass-through {what} by {granted.actor.user}",
     )
 
 
