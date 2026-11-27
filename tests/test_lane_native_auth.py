@@ -626,14 +626,18 @@ def test_a_copy_that_cannot_be_removed_is_an_auth_error_and_cleanup_keeps_the_ma
     lane = tmp_path / "lane"
     private = lane / PR.PRIVATE_DIR
     AU.place(lane, private, ("~/" + REL,), real_home)
-    real_unlink = Path.unlink
+    import os
 
-    def refuse(self, *a, **kw):  # the unlink fails as EACCES would (root-safe, no mode bits)
-        if self.name == ".credentials.json":
+    real_unlink = os.unlink
+
+    def refuse(path, *a, **kw):  # the unlink fails as EACCES would (root-safe, no mode bits)
+        if Path(str(path)).name == ".credentials.json":
             raise PermissionError(13, "Permission denied")
-        return real_unlink(self, *a, **kw)
+        return real_unlink(path, *a, **kw)
 
-    monkeypatch.setattr(Path, "unlink", refuse)
+    monkeypatch.setattr(
+        os, "unlink", refuse
+    )  # copies are removed through fds (fsio_beneath.unlink_beneath)
     out = PR.cleanup(lane)
     assert "not removed" in out and (private / AU.MANIFEST).exists()
 
