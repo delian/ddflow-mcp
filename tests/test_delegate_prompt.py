@@ -173,6 +173,21 @@ def test_a_project_descriptor_override_moves_or_drops_the_skill(repo):
     assert not moved.exists() and not (repo / ".claude" / "skills" / SK.SKILL).exists()
 
 
+@pytest.mark.parametrize("bad", ["../outside", "/tmp/ddflow-skill-escape-test"])
+def test_a_skills_dir_outside_the_project_is_refused_and_nothing_written(repo, bad):
+    run_cli(repo, "init")
+    d = repo / ".ddflow" / "harnesses.d"
+    d.mkdir(parents=True, exist_ok=True)
+    shipped = (Path(HR.__file__).resolve().parents[1] / "harnesses" / "claude.toml").read_text()
+    (d / "claude.toml").write_text(shipped.replace('dir = ".claude/skills"', f'dir = "{bad}"'))
+    out = SK.write_delegate_skill(repo, "claude")
+    assert len(out) == 1 and out[0].startswith("SKIPPED") and "inside the project" in out[0]
+    target = (
+        (repo / bad / SK.SKILL / "SKILL.md") if not bad.startswith("/") else Path(bad) / SK.SKILL
+    )
+    assert not target.exists()
+
+
 @pytest.mark.parametrize("harness", ["claude", "kilo", "opencode", "hermes"])
 def test_the_four_any_to_any_workers_are_supervised_lanes(harness):
     assert DT.worker_route(harness) == DT.LANE

@@ -44,6 +44,15 @@ def write_delegate_skill(repo: Path, harness: str) -> list[str]:
     rel = skill_path(harness, repo)
     if not rel:
         return []
+    root = Path(repo).resolve()
+    dest = (root / rel).resolve()
+    if Path(rel).is_absolute() or root not in dest.parents:
+        return [
+            Refused(
+                f"SKIPPED {rel}: the {harness} skills dir must stay inside the project "
+                "(a relative path without `..`); fix [skills].dir in its descriptor override"
+            )
+        ]
     try:
         body = P.render_command(COMMAND, repo)
     except P.TemplateError as exc:
