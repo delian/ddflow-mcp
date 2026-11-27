@@ -211,6 +211,18 @@ def _superseded_run(
     return ""
 
 
+def _refresh_local_files(repo, cfg, cwd) -> list[str]:
+    """Bring the tree's `[worktree].local_files` up to the primary's before a gate reads them
+    (Bd0832afb04: a fixed .roborev.toml never reached live trees, so the standards gate kept
+    running the dead route). Only an unedited copy ddflow made is refreshed; the names of
+    edited copies that now differ are returned, for the evidence."""
+    names = list(cfg.worktree.local_files or [])
+    if not names or Path(cwd).resolve() == Path(repo).resolve():
+        return []
+    report = W.copy_local_files_report(Path(repo), Path(cwd), names)
+    return sorted(n for n, why in report.items() if why == W.SKIP_EDITED)
+
+
 def _execute(  # noqa: PLR0913 -- everything `run` resolved, handed on whole
     log,
     cfg,
@@ -232,6 +244,7 @@ def _execute(  # noqa: PLR0913 -- everything `run` resolved, handed on whole
     """The started run: the command, its flake accounting and its recorded outcome.
     ``(outcome, evidence, reason)``, or the refusal when the run was superseded."""
     keeper = _lease_keeper(log, cfg, it)
+    edited = _refresh_local_files(repo, cfg, cwd)
     result, ev = run_watching_git(
         gdef,
         cwd,
@@ -247,6 +260,8 @@ def _execute(  # noqa: PLR0913 -- everything `run` resolved, handed on whole
     )
     if scope is not None:
         ev.update(scope.evidence())
+    if edited:  # the run read a tool config that no longer matches the primary's
+        ev["local_files_edited"] = edited
     ev["started_tree_sha"] = started_on
     ev.update(KF.child_kill_evidence(cfg, ev))
     stale = _superseded_run(repo, agent, item, gate, started_on, started_at, cwd, result, ev)
