@@ -342,7 +342,10 @@ def _route_args(h: HR.Harness, ep: Any, t: Any) -> dict[str, Any]:
     hl = h.headless
     return {
         "max_turns": getattr(t, "max_turns", 0) or hl.max_turns_default,
-        "base_url": ep.base_url if hl.base_url_flag and ep is not None else "",
+        # the endpoint fills base_url_flag or a {base_url} argv word (endpoint_gap names the others)
+        "base_url": ep.base_url
+        if ep is not None and (hl.base_url_flag or "{base_url}" in hl.argv)
+        else "",
     }
 
 

@@ -449,8 +449,22 @@ def _validate_config_route(m: Mcp, where: str) -> None:
             )
 
 
+def _validate_route_names(h: Harness, where: str) -> None:
+    """A route variable must not be the home variable: the lane sets that one to the private home."""
+    hl = h.headless
+    if hl is None or not h.mcp.home_env:
+        return
+    route = {*hl.key_env, *([hl.base_url_env] if hl.base_url_env else []), *hl.lane_env}
+    if h.mcp.home_env in route:
+        raise DescriptorError(
+            f"{where}: [headless] key_env, base_url_env and lane_env may not name mcp.home_env "
+            f"{h.mcp.home_env!r}: the lane sets it to the private home"
+        )
+
+
 def _validate(h: Harness, where: str) -> None:
     _validate_home_config(h.mcp, where)
+    _validate_route_names(h, where)
     if h.mcp.shape not in SHAPES:
         raise DescriptorError(f"{where}: mcp.shape {h.mcp.shape!r} is not one of {sorted(SHAPES)}")
     if bool(h.mcp.approve_file) != bool(h.mcp.approve_key):

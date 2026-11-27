@@ -345,7 +345,10 @@ ROUTE_ENV_RESERVED = frozenset(
 
 def _check_route_env(table: dict, where: str) -> None:
     """key_env, base_url_env and lane_env name plain upper-case variables the launcher does not own."""
-    names = list(table.get("key_env") or [])
+    key_env = table.get("key_env") or []
+    if not isinstance(key_env, (list, tuple)):
+        raise DescriptorError(f"{where}: headless.key_env must be a list of variable names")
+    names = list(key_env)
     if table.get("base_url_env"):
         names.append(table["base_url_env"])
     lane_env = table.get("lane_env") or {}

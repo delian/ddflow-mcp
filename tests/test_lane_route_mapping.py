@@ -150,3 +150,36 @@ def test_a_descriptor_without_key_env_keeps_the_route_name(tmp_path, tree):
     seen = launch(tmp_path, tree, "claude", (ROUTE_KEY, "ANTHROPIC_BASE_URL"), ("HOME", ".nothing"))
     assert seen["values"][ROUTE_KEY] == SECRET  # unchanged behaviour when the agent names none
     assert seen["values"]["ANTHROPIC_BASE_URL"] == ROUTE_URL
+
+
+def test_an_argv_only_base_url_slot_is_filled_with_the_route_endpoint(tmp_path, tree):
+    repo, _, _ = tree
+    text = CLAUDE.replace('base_url_env = "ANTHROPIC_BASE_URL"\n', "").replace(
+        'argv = ["claude", "-p"]', 'argv = ["claude", "-p", "--endpoint", "{{base_url}}"]'
+    )
+    descriptor(repo, text)
+    seen = launch(tmp_path, tree, "claude", (ROUTE_KEY,), ("HOME", ".nothing"))
+    a = seen["argv"]
+    assert a[a.index("--endpoint") + 1] == ROUTE_URL  # the slot is filled, not left as text
+
+
+@pytest.mark.parametrize(
+    "line, word",
+    [
+        ('key_env = "HOME"', "key_env"),  # a bare string is not a list of names
+        ('base_url_env = "CODEX_HOME"', "home_env"),  # would be overwritten by the home dir
+    ],
+)
+def test_a_route_variable_that_cannot_work_is_refused_when_the_descriptor_loads(line, word):
+    import re
+
+    from ddflow.services import harnessreg as HR
+    from ddflow.services.harnessv2 import DescriptorError
+
+    raw = (Path(__file__).resolve().parents[1] / "ddflow/harnesses/codex.toml").read_text("utf-8")
+    raw = raw.replace('key_env = ["CODEX_API_KEY"]\n', "", 1)
+    raw = raw.replace("[headless]\n", "[headless]\n" + line + "\n", 1)
+    raw = raw.replace("{key_env}", "CODEX_API_KEY")  # keep config_route valid without key_env
+    raw = re.sub(r'(?ms)^\[facts\."headless\.key_env"\].*?(?=^\[)', "", raw)  # its fact goes too
+    with pytest.raises(DescriptorError, match=word):
+        HR.parse(raw, "codex")

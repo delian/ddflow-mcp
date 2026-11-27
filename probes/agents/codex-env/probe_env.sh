@@ -20,7 +20,12 @@ docker run -d --name "$NAME" --network "$NET" --user 10001:10001 --cap-drop ALL 
   --memory 4g --pids-limit 1024 -v "$W/probe":/probe -w /probe "$IMG" sleep infinity >/dev/null
 docker exec -w /home/probe "$NAME" sh -c 'git config --global user.email p@x && git config --global user.name p && mkdir r && cd r && git init -q && echo a > a && git add a && git commit -qm i'
 docker exec -d "$NAME" python3 /probe/stub_env.py 8101
-for _ in $(seq 1 30); do docker exec "$NAME" python3 -c 'import socket; socket.create_connection(("127.0.0.1", 8101), 1)' 2>/dev/null && break; sleep 1; done
+ready=0
+for _ in $(seq 1 30); do
+  if docker exec "$NAME" python3 -c 'import socket; socket.create_connection(("127.0.0.1", 8101), 1)' 2>/dev/null; then ready=1; break; fi
+  sleep 1
+done
+[ "$ready" = 1 ] || { echo "the stub never listened on 8101: no evidence recorded" >&2; exit 1; }
 rec() { local name=$1; shift; set +e; "$@" > "$W/out/$name.stdout" 2> "$W/out/$name.stderr"; echo "exit $?" > "$W/out/$name.exit"; set -e; }
 mark() { wc -l < "$W/probe/env_requests.jsonl" 2>/dev/null || echo 0; }
 own() { tail -n +"$(($2 + 1))" "$W/probe/env_requests.jsonl" 2>/dev/null > "$W/out/$1-requests.jsonl" || true; }
