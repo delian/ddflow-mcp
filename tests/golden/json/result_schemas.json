@@ -3805,7 +3805,8 @@
    "plan",
    "text",
    "refused",
-   "lane"
+   "lane",
+   "engine"
   ],
   "output_schema": {
    "type": "object",
@@ -3817,6 +3818,7 @@
     "text": {},
     "refused": {},
     "lane": {},
+    "engine": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},

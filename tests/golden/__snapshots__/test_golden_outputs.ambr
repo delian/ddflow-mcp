@@ -6230,6 +6230,12 @@
           `.ddflow/local/lanes/` for `ddflow spawn status`; events past it are
           counted, not kept. The committed record of the run is its `lane.ended`
           event.
+      spawn.allow_blocking = False   [default]
+          Whether `ddflow spawn --worker W --item I --blocking` may start a supervised
+          lane and then wait for it (at most `wait_timeout_s`). false (the default)
+          refuses `--blocking` and names this knob: a master that blocks on a long
+          worker holds its own session; start the lane and read it with `ddflow spawn
+          wait <lane>` instead.
       spawn.route_order = ['native', 'process', 'manual']   [default]
           The routes `ddflow spawn --plan` tries, first usable wins: `native` (the
           caller's own harness starts a subagent with its built-in call), `process`
