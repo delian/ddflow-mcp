@@ -74,16 +74,6 @@ PROSE = {
         "approvals",
         "(see `ddflow approvals --help`).",
     ),
-    (
-        "templates/agents/kilo/ddflow-orchestrator.md",
-        "itself",
-        "assess ddflow itself",
-    ),
-    (
-        "templates/agents/kilo/ddflow-orchestrator.md",
-        "bug or missing",
-        "ddflow bug or missing feature",
-    ),
 }
 
 ALLOWED = {**dict.fromkeys(PROSE, "prose"), **KNOWN_OPEN}

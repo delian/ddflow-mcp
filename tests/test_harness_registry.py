@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from ddflow.services import adopt, harnessreg
+from ddflow.services.parity import answers as parity_answers
 
 #: (agent, delta, config, shape) exactly as AGENT_TARGETS held them before the descriptors.
 _TARGETS = [
@@ -72,7 +73,6 @@ _NATIVE = [
 
 _COMMANDS = {
     "claude": {".claude/commands/implement.md": "commands/claude/implement.md"},
-    "kilo": {".kilo/command/ddflow-wave.md": "commands/kilo/ddflow-wave.md"},
 }
 
 _GOOD = """
@@ -103,6 +103,22 @@ def test_native_rules_match_the_table_they_replaced():
 
 def test_agent_commands_match_the_table_they_replaced():
     assert list(adopt.AGENT_COMMANDS.items()) == list(_COMMANDS.items())
+
+
+def test_kilo_registers_no_dedicated_wave_orchestrator():
+    kilo = harnessreg.get("kilo")
+
+    assert kilo.commands is not None and kilo.commands.files == {}
+    assert kilo.subagents is not None and kilo.subagents.files == {}
+    assert kilo.orchestration is not None and kilo.orchestration.none is False
+    assert kilo.orchestration.loop == "background-subagents"
+    assert kilo.orchestration.keepalive == "session-goal"
+    # roborev 5438: explicit documented implement dispatch, not field omission/verification.
+    assert kilo.orchestration.dispatch == "task (one ordinary implement worker per lane)"
+    assert not kilo.orchestration.persist
+    assert kilo.facts["orchestration.dispatch"]["s"] == "documented"
+    assert "kilo-cline.md" in kilo.facts["orchestration.dispatch"]["src"]
+    assert parity_answers.answers(kilo)["steer"] == "documented"
 
 
 def test_every_descriptor_loads_and_has_its_delta_doc():
