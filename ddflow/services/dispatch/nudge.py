@@ -2,9 +2,12 @@
 
 DX-dispatch-nudge. The SessionStart and UserPromptSubmit hooks call `for_hook`, which asks
 `ddflow dispatch` (advise only) what could start now and answers one short line, `N slots
-free; start: A, B`, or "". It starts nothing. The line is shown only when a slot is free
-AND an item is ready AND it differs from the one last shown (a fingerprint kept in
-`.ddflow/local/dispatch-nudge.json`), and a CHANGED line waits `[dispatch].nudge_cooldown_s`
+free; start: A, B`, a continuation, a person question, or "". It starts nothing. Ordinary
+ready-start hints require a free slot and a ready item. `recover`/`resume` continuations can
+appear without launch-template starts; actionable `complete`, pending person decisions (and
+unavailable-work manual questions when no independent work exists) need no free slot. Any line still
+needs a new fingerprint (kept in `.ddflow/local/dispatch-nudge.json`), and a CHANGED line waits
+`[dispatch].nudge_cooldown_s`
 after the last. `decide` is pure; `for_hook` never raises, so a failure here can never stand
 between the operator and the session; a hint whose fingerprint cannot be saved (a read-only
 `.ddflow/local`) is not shown, so it cannot repeat at every prompt.
@@ -60,6 +63,136 @@ def _line(free: int, ids: list[str], more: int, moves: list[dict]) -> str:
     return text
 
 
+def _continuation(actions: list[dict], free: int) -> str:
+    """The highest-value resume/question a bare launch plan would otherwise drop."""
+    for a in actions:
+        verb = str(a.get("verb") or "")
+        if verb in {"recover", "resume", "complete"} and a.get("state") != "actionable":
+            continue
+        if verb not in {"question", "recover", "resume", "complete"}:
+            continue
+        call = str((a.get("next_call") or {}).get("cli") or "")
+        approval = a.get("approval") or {}
+        if not call and not (verb == "question" and approval):
+            continue
+        exact = (
+            f"; approval {approval.get('id', '')}/{approval.get('digest', '')}"
+            f"/{approval.get('expires_at', '')}"
+            if verb == "question" and approval
+            else ""
+        )
+        detail = call or str(a.get("question") or "")
+        return (
+            f"{verb} {a.get('item', '')} [owner {a.get('owner', '')}; "
+            f"deadline {a.get('deadline_at', '')}; budget {a.get('attempt_budget', '')}{exact}]: {detail}"
+        )
+    return ""
+
+
+def _manual_question(actions: list[dict]) -> str:
+    for a in actions:
+        if a.get("state") == "operator_unavailable" and a.get("question"):
+            return (
+                f"question {a.get('item', '')} [owner {a.get('owner', '')}; "
+                f"deadline {a.get('deadline_at', '')}; budget 0]: {a['question']}"
+            )
+    return ""
+
+
+def _ready_ids(data: dict[str, Any], actions: list[dict]) -> list[str]:
+    """Starts the bounded action rows actually permit, excluding same-item blocked recovery."""
+    fills = [a for a in actions if a.get("verb") == "fill"]
+    if fills:
+        return [str(a["item"]) for a in fills if a.get("state") == "actionable" and a.get("item")]
+    blocked = {
+        str(a.get("item"))
+        for a in actions
+        if a.get("state") == "operator_unavailable"
+        and a.get("verb") in {"recover", "resume", "fill", "question"}
+        and a.get("item")
+    }
+    # Legacy launch plans retain only starts not explicitly withheld by an action.
+    return [
+        str(r.get("item"))
+        for r in data.get("starts") or []
+        if r.get("item") and str(r.get("item")) not in blocked
+    ]
+
+
+def _work_text(data: dict[str, Any], free: int, max_items: int, actions: list[dict]) -> str:
+    continuation = _continuation(actions, free)
+    if continuation:
+        return continuation
+    ready = _ready_ids(data, actions)
+    admitted_fill = any(a.get("verb") == "fill" and a.get("state") == "actionable" for a in actions)
+    if not ready or (free <= 0 and not admitted_fill):
+        return _manual_question(actions)
+    shown = ready[: max(1, min(free, max_items))]
+    more = len(ready) - len(shown)
+    if free <= 0 and admitted_fill:
+        return f"start no-worktree: {', '.join(shown)}" + (f" (+{more} more)" if more else "")
+    return _line(free, shown, more, data.get("moves") or [])
+
+
+def _plan_text(data: dict[str, Any], free: int, max_items: int) -> str:
+    actions = data.get("actions") or []
+    question = _continuation([a for a in actions if a.get("verb") == "question"], free)
+    if question:
+        work = _work_text(
+            data, free, max_items, [a for a in actions if a.get("verb") != "question"]
+        )
+        return f"{question}; {work}" if work else question
+    continuation = _continuation(actions, free)
+    return continuation or _work_text(data, free, max_items, actions)
+
+
+def _compact_operation(action: dict) -> str:
+    cli = str((action.get("next_call") or {}).get("cli") or "")
+    if not cli:
+        return ""
+    if action.get("state") == "operator_unavailable":
+        text = (
+            f"manual question {action.get('verb', 'action')} {action.get('item', '')} "
+            f"[state=operator_unavailable, attempt_budget={action.get('attempt_budget', 0)}]: {cli}"
+        )
+    else:
+        text = f"{action.get('verb', 'action')} {action.get('item', '')}: {cli}"
+    approval = action.get("approval") or {}
+    if approval:
+        text += f" [{approval['id']}/{approval['digest']}/{approval['expires_at']}]"
+    return text
+
+
+def _compact_hint(actions: list[dict], max_chars: int) -> str:
+    ordered = [a for a in actions if a.get("verb") == "question"] + [
+        a for a in actions if a.get("verb") != "question"
+    ]
+    parts = [part for a in ordered if (part := _compact_operation(a))]
+    if not parts:
+        return ""
+    complete = "; ".join(parts)
+    if len(complete) <= max_chars:
+        return complete
+    return parts[0] if len(parts[0]) <= max_chars else ""
+
+
+def _overlength_hint(data: dict[str, Any], free: int, max_items: int, max_chars: int) -> str:
+    compact = _compact_hint(data.get("actions") or [], max_chars)
+    if compact:
+        return compact
+    independent = _work_text(
+        data,
+        max(0, free),
+        max_items,
+        [a for a in data.get("actions") or [] if a.get("verb") == "fill"],
+    )
+    if independent and not independent.startswith(
+        ("recover ", "resume ", "complete ", "question ")
+    ):
+        return independent
+    return ""
+
+
 def decide(
     data: dict[str, Any],
     state: dict[str, Any],
@@ -71,12 +204,17 @@ def decide(
 ) -> tuple[str, dict[str, Any]]:
     """The hint for this dispatch plan and the state to keep: ("", state) when not to speak."""
     free = int(data.get("free") or 0)
-    ready = [str(r.get("item")) for r in data.get("starts") or [] if r.get("item")]
-    if free <= 0 or not ready:
+    text = _plan_text(data, free, max_items)
+    if not text:
         # Quiet: forget the last line so the same one, when it returns, is news again.
         return "", ({**state, "fp": ""} if state.get("fp") else state)
-    shown = ready[: max(1, min(free, max_items))]
-    text = _line(free, shown, len(ready) - len(shown), data.get("moves") or [])
+    typed = text.startswith(("recover ", "resume ", "complete ", "question ", "manual question "))
+    if max_chars and typed and len(text) > max_chars:
+        text = _overlength_hint(data, free, max_items, max_chars)
+        if not text:
+            # A suppressed operation is NOT a shown hint: keep the last-shown timestamp,
+            # and let the next valid short route speak immediately without a blank cooldown.
+            return "", ({**state, "fp": ""} if state.get("fp") else state)
     if max_chars and len(text) > max_chars:
         text = (
             text[:max_chars]
