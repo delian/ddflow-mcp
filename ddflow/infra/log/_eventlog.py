@@ -528,15 +528,13 @@ class EventLog(_GuardMixin, _ReadMixin):
                 self._redactor = red
         # A reviewer's MODEL string this event declares to be a model id is kept, in this
         # event only; every other name, and that string in any other event, is redacted.
-        # The name pass is case-blind, so the comparison is: the CONFIGURED spelling is spared.
-        declared = {v.casefold() for v in _declared_model_ids(kind, data)}
-        spared = frozenset(m for m in self._model_names if m.casefold() in declared)
-        if spared:
-            # Another configured MODEL string inside a spared id (`lab/Writer-Pro` in
-            # `lab/Writer-Pro-0813`) would still be cut out of it: spare those with it, in
-            # this event. A service name inside one is a name and is not spared.
-            whole = [m.casefold() for m in spared]
-            spared |= {m for m in self._model_names if any(m.casefold() in w for w in whole)}
+        # The name pass is case-blind and cuts a name out of a longer value, so: every
+        # configured MODEL string that occurs in a declared model id is spared, in this event
+        # (the id itself, a shorter model inside it such as `lab/Writer-Pro` in
+        # `lab/Writer-Pro-0813`, or the configured base of a dated or provider-qualified id).
+        # A service name inside one is a name and is not spared.
+        declared = [v.casefold() for v in _declared_model_ids(kind, data)]
+        spared = frozenset(m for m in self._model_names if any(m.casefold() in d for d in declared))
         if spared:
             red = self._redactor_for(spared)
         try:

@@ -218,3 +218,11 @@ def test_a_model_id_that_contains_another_model_id_is_kept_whole(proj):
     # The shorter model on its own, in an event that declares nothing, is still redacted.
     log.append("memory.recorded", "M9", {"text": f"runs {short} today"})
     assert short not in _events(proj, "memory.recorded")[-1].data["text"]
+
+
+def test_a_dated_or_qualified_form_of_a_configured_model_is_kept_whole(proj):
+    log = EventLog(proj, "carol")
+    for rid, longer in (("T1", MODEL + "-b2"), ("T2", "router/" + MODEL)):
+        log.append("item.completed", rid, {"kind": "task", "author_model": longer, "note": NAME})
+        data = _events(proj, "item.completed")[-1].data
+        assert data["author_model"] == longer and NAME not in data["note"]
