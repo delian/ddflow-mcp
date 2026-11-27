@@ -134,3 +134,21 @@ def test_a_failed_refresh_keeps_the_existing_copy(repo, monkeypatch):
 
     assert report[".roborev.toml"] == W.SKIP_FAILED
     assert (tree / ".roborev.toml").read_text() == "model = 'dead-route'\n"
+
+
+def test_a_gate_run_names_a_copy_it_could_not_refresh(repo, monkeypatch):
+    from ddflow.api.gates import _execute as X
+    from ddflow.config import Config
+    from ddflow.infra import fsio
+
+    _setup(repo)
+    tree = _tree(repo, "wt-f")
+    W.copy_local_files(repo, tree, [".roborev.toml"])
+    (repo / ".roborev.toml").write_text("model = 'fixed-route'\n")
+
+    def broken(*_a, **_k):
+        raise PermissionError("read-only tree")
+
+    monkeypatch.setattr(fsio, "atomic_write", broken)
+
+    assert X._refresh_local_files(repo, Config.load(repo), tree) == [".roborev.toml"]

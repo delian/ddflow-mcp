@@ -221,7 +221,8 @@ def _refresh_local_files(repo, cfg, cwd) -> list[str]:
     if not names or Path(cwd).resolve() == Path(repo).resolve():
         return []
     report = W.copy_local_files_report(Path(repo), Path(cwd), names)
-    return sorted(n for n, why in report.items() if why in (W.SKIP_EDITED, W.SKIP_DIFFERS))
+    kept = (W.SKIP_EDITED, W.SKIP_DIFFERS, W.SKIP_FAILED)  # a failed refresh left the old copy
+    return sorted(n for n, why in report.items() if why in kept and (Path(cwd) / n).exists())
 
 
 def _execute(  # noqa: PLR0913 -- everything `run` resolved, handed on whole
