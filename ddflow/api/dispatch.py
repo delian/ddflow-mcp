@@ -198,6 +198,7 @@ def _foreign_recovery_blocks(log, cfg, repo, st, monitored, controller, now) -> 
                 "The harness-owned worktree requires an explicit owner decision before "
                 "re-leasing it (rec.adopted=true). No automatic retry is running."
             )
+            continue
         if rec.salvageable is None:
             blocks[rec.item] = (
                 "Recovery could not measure the worktree; inspect and salvage it before "

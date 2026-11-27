@@ -1409,7 +1409,7 @@ def test_b92_adopted_harness_worktree_requires_a_person_decision(cfg, monkeypatc
         item="ONGOING",
         kind="expired_lease",
         holder="other-lane",
-        salvageable=True,
+        salvageable=None,
         dirty_files=0,
         adopted=True,
     )
