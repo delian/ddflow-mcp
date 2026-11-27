@@ -90,6 +90,9 @@ def _conflict_as_written(tree: Path, path: str, result: str, start: str, want: s
     on_disk = tree / path
     if not want or not on_disk.is_file() or on_disk.is_symlink():
         return False
+    executable = _result_entry(tree, result, path)[0] == "100755"
+    if bool(on_disk.stat().st_mode & 0o111) != executable:  # someone changed its mode
+        return False
     blob = _W.git(tree, "cat-file", "-p", f"{result}:{path}", binary=True)
     if not blob.ok or blob.out_bytes is None:
         return False
@@ -151,8 +154,18 @@ def _put_back(tree: Path, source: str, start: str) -> tuple[list[str], list[str]
     problems = [
         m for m in (_put_back_one(tree, p, result, p in unmerged, start) for p in paths) if m
     ]
-    if not problems and _W.git(tree, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok:
-        quit_ = _W.git(tree, "merge", "--quit")
-        if not quit_.ok:
-            problems.append(f"MERGE_HEAD: {quit_.err}")
+    if not problems:
+        problems += _drop_own_merge_head(tree, source)
     return paths, problems
+
+
+def _drop_own_merge_head(tree: Path, source: str) -> list[str]:
+    """Drop MERGE_HEAD only when it is THIS merge's (it names ``source``'s commit): another
+    agent's merge begun meanwhile keeps its marker, and is reported."""
+    head = _blob(tree, "MERGE_HEAD")
+    if not head:
+        return []
+    if head != _blob(tree, f"{source}^{{commit}}"):
+        return [f"MERGE_HEAD names {head[:12]}, not {source}: another merge is open; left alone"]
+    quit_ = _W.git(tree, "merge", "--quit")
+    return [] if quit_.ok else [f"MERGE_HEAD: {quit_.err}"]

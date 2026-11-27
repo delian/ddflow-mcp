@@ -447,3 +447,37 @@ def test_a_failed_head_lookup_never_turns_into_a_deletion(tmp_path, monkeypatch)
 
     assert any("code.py" in p for p in problems)
     assert (repo / "code.py").exists(), "a tracked file was deleted on a failed lookup"
+
+
+def test_a_merge_head_that_is_not_this_merges_is_never_dropped(tmp_path):
+    """Another agent's merge (of another branch) started meanwhile: its MERGE_HEAD stays."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    _run(repo, "checkout", "-q", "-b", "other")
+    (repo / "other.txt").write_text("other\n")
+    _run(repo, "add", "-A")
+    _run(repo, "commit", "-qm", "other work")
+    _run(repo, "checkout", "-q", "main")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "other").ok  # someone else's
+
+    _paths, problems = RB._put_back(repo, "item", start)
+
+    assert problems
+    assert G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
+
+
+def test_a_conflict_whose_mode_someone_changed_is_left_for_a_person(tmp_path):
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    (repo / "code.py").write_text("main\n")
+    _run(repo, "commit", "-qam", "main edit")
+    start = _run(repo, "rev-parse", "HEAD")
+    assert not G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    (repo / "code.py").chmod(0o755)
+
+    _paths, problems = RB._put_back(repo, "item", start)
+
+    assert any("code.py" in p for p in problems)
