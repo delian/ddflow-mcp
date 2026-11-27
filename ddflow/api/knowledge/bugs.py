@@ -70,7 +70,8 @@ def bug_found(  # noqa: PLR0913 -- BACKLOG B179: a BugDraft record, as task_add'
     test_ids: list[str] | None = None,
 ) -> O.Outcome:
     """File a bug. ``test_ids`` (a baseline-red filing) are written as a field of the event,
-    so readers never parse them out of the summary (B1e7a0c907f). One that reads like an existing record is refused until ``answer``
+    so readers take them from there and parse the summary only for a bug filed before the
+    field existed (B1e7a0c907f). One that reads like an existing record is refused until ``answer``
     says what it is; a bug a task will fix is filed against it (``item``), which answers
     that candidate. ``answer`` extending an OPEN bug appends to it and files nothing.
     ``title``, ``severity`` (low|medium|high|critical) and ``scope`` (``project``, or
