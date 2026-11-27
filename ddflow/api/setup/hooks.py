@@ -467,6 +467,11 @@ def _continuation(repo: Path, agent: str, p, plan) -> tuple[str, str]:
     )
     d = CC.decide(inp)
     CS.record(repo, sid, session, d)
+    if session.broken:
+        return "", (
+            f"ddflow hooks: the continuation state of {sid} could not be read: continuation is off "
+            f"for this session until the operator says `{cfg.continuation.session_on_phrase}`"
+        )
     if d.action == CC.CONTINUE:
         return d.prompt, ""
     if d.action == CC.NOTE:

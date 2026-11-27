@@ -37,6 +37,7 @@ _SAFE = re.compile(r"[^A-Za-z0-9._-]+")
 class SessionState:
     count: int = 0
     mode: str = ""  #: "" = no session override
+    broken: bool = False  #: the cache was there but unreadable (read as off, and said so)
 
 
 def _path(repo: Path, sid: str) -> Path:
@@ -51,7 +52,7 @@ def load_state(repo: Path, sid: str) -> SessionState:
     if isinstance(got, Unreadable) or not isinstance(got, dict):
         # a cache that is there but unreadable may have held `off` or a reached cap: the safe
         # reading is off for this session until the operator says the on phrase
-        return SessionState(count=0, mode="off")
+        return SessionState(count=0, mode="off", broken=True)
     count = got.get("count")
     mode = got.get("mode")
     return SessionState(
@@ -80,22 +81,21 @@ def on_prompt(repo: Path, cfg: Config, sid: str, prompt: str, harness: str = "")
     said = _norm(prompt)
     mode = st.mode
     note = ""
-    off_p, on_p = (
-        _norm(cfg.continuation.session_off_phrase),
-        _norm(cfg.continuation.session_on_phrase),
+    off_p = _norm(cfg.continuation.session_off_phrase)
+    on_p = _norm(cfg.continuation.session_on_phrase)
+    clash = (
+        " (continuation.session_on_phrase reads the same as the off phrase, so it cannot turn "
+        "it back on: set two different phrases)"
+        if off_p == on_p
+        else ""
     )
-    if off_p == on_p:
-        return (
-            "continuation.session_off_phrase and continuation.session_on_phrase read the same; "
-            "set two different phrases"
-        )
-    if said == off_p:
-        mode, note = "off", "continuation off for this session"
+    if said == off_p:  # the off switch always works, even when the two phrases collide
+        mode, note = "off", "continuation off for this session" + clash
     elif said == on_p:
         mode = ""
         now = mode_for(cfg, harness, SessionState(0, ""))
         note = f"continuation for this session follows the configuration again (mode {now})"
-    if st.count or mode != st.mode:
+    if st.count or mode != st.mode or st.broken:
         save_state(repo, sid, SessionState(0, mode))
     return note
 

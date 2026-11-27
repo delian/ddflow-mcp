@@ -231,7 +231,8 @@ def test_an_unreadable_session_cache_reads_as_off_until_the_on_phrase(proj):
     path = proj / CS.STATE_DIR / "h-s-1.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("{not json")
-    assert _stop(proj) == {}
+    _code, out, err = _hook(proj, "stop", {"session_id": "s-1"})
+    assert out.strip() == "" and "could not be read" in err and "continue on" in err, err
     _prompt(proj, "continue on")
     assert _stop(proj).get("decision") == "block"
 
@@ -244,10 +245,10 @@ def test_the_off_phrase_holds_even_when_prompt_capture_fails(proj, monkeypatch):
     def broken(*_a, **_k):
         raise OSError("capture failed")
 
-    monkeypatch.setattr(H, "_prompt_core", broken)
-    payload = json.dumps({"session_id": "s-1", "prompt": "continue off"})
-    H._run_hook(proj, "prompt", "claude", AGENT, payload)
-    monkeypatch.undo()
+    with monkeypatch.context() as m:  # only this patch is undone, never the fixture's env
+        m.setattr(H, "_prompt_core", broken)
+        payload = json.dumps({"session_id": "s-1", "prompt": "continue off"})
+        H._run_hook(proj, "prompt", "claude", AGENT, payload)
     assert _stop(proj) == {}
 
 
@@ -277,4 +278,6 @@ def test_an_expired_lease_is_not_held_work(proj):
 
 def test_colliding_session_phrases_are_named_not_silently_broken(proj):
     _set(proj, "continuation.session_on_phrase", "Continue off!")
-    assert "read the same" in _prompt(proj, "continue off")
+    out = _prompt(proj, "continue off")
+    assert "continuation off" in out and "reads the same" in out  # the off switch still works
+    assert _stop(proj) == {}
