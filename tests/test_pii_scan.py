@@ -404,3 +404,11 @@ def test_a_huge_match_is_tried_on_a_bounded_number_of_prefixes():
     huge = " ".join(["ABCD"] * 100_000)
     assert P._accepted(huge, check) == ""
     assert len(calls) <= P.MAX_CANDIDATE_TOKENS
+
+
+def test_a_dangling_rules_symlink_is_unavailable_not_absent(repo):
+    """roborev 5589: a broken link is a project layer that cannot be read."""
+    run_cli(repo, "init")
+    (repo / ".ddflow" / "pii_rules.toml").symlink_to(repo / "gone.toml")
+    code, out, err = run_cli(repo, "scan", "--staged")
+    assert code == 2 and "UNAVAILABLE" in out + err, (code, out, err)

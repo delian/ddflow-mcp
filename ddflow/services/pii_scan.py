@@ -31,10 +31,13 @@ def load(repo: Path | str | None = None) -> P.Rules:
     texts = [PACKAGED.read_text(encoding="utf-8")]
     if repo is not None:
         own = Path(repo) / PROJECT_FILE
-        try:  # only a missing file means "no project layer"; any other error is unreadable
-            texts.append(own.read_text(encoding="utf-8"))
+        # Nothing at the path (not even a link) means "no project layer"; anything there must
+        # read, or the scan is unavailable -- a broken link or EACCES is never "absent".
+        try:
+            own.lstat()  # the path itself, a link included
         except FileNotFoundError:
-            pass
+            return P.parse(*texts)
+        texts.append(own.read_text(encoding="utf-8"))
     return P.parse(*texts)
 
 
