@@ -76,11 +76,13 @@ def held_item(repo: Path, agent: str, where: Path | None) -> str:
     return held[0]
 
 
-def _note_unmeasured_baseline(item: str, data: dict, checks=()) -> None:
+def _note_unmeasured_baseline(
+    item: str, data: dict, checks=(), *, in_ci_gate: bool = False
+) -> None:
     """Say, in ``failing_ids_note``, that this run did not measure whether its failing tests
     also fail on the base (Bceb05b8015): only `gate run <id> ci` measures it, and only when the
     tests alone failed (a failing lint/build/secrets check stops the measurement)."""
-    if not item or not data.get("failing_ids") or os.environ.get(IN_GATE_ENV) == "ci":
+    if not item or not data.get("failing_ids") or in_ci_gate:
         return  # `gate run ci` measures the baseline itself
     if any(not c.ok and not BL.test_check(c) for c in checks):
         note = (
@@ -317,13 +319,14 @@ def run(
     if kept := _keep_output(repo, cfg, res, item, log_to):
         data["output_log"] = kept
     data.update(_keep_failing_ids(repo, res))
-    _note_unmeasured_baseline(item, data, res.checks)
+    in_ci_gate = os.environ.get(IN_GATE_ENV) == "ci"
+    _note_unmeasured_baseline(item, data, res.checks, in_ci_gate=in_ci_gate)
     if res.scope:
         data["scope_line"] = CM.marker_line(res.scope)
     if res.run:
         data["run_line"] = CM.run_line(res.run)
     _auto_fix_ruff(repo, cfg, st, item, res, data)
-    if item and not command and os.environ.get(IN_GATE_ENV) != "ci":
+    if item and not command and not in_ci_gate:
         why = _record_gate(repo, item, res, agent, called_from, data)
         data["recorded"] = {
             "item": item,
