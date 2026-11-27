@@ -276,13 +276,18 @@ def test_the_port_conformance_of_the_new_methods(make):
 # -- the parser registry ------------------------------------------------------------------------
 
 
+def _v(rows, trusted=("claude",)):
+    """Verdicts with the test's believed app (the knob's default believes none)."""
+    return BR.verdicts(rows, trusted)
+
+
 def _row(**kw) -> dict:
     base = {"name": "Claude Code Review", "status": "completed", "app_login": "claude"}
     return CheckRow(**{**base, **kw}).as_dict()
 
 
 def test_claude_code_review_counts_important_from_the_severity_line():
-    (v,) = BR.verdicts([_row(text=f"findings...\n{SEVERITY}\n")])
+    (v,) = _v([_row(text=f"findings...\n{SEVERITY}\n")])
     assert (v.bot, v.state, v.important, v.nits, v.pre_existing) == (
         "Claude Code Review",
         "findings",
@@ -295,40 +300,40 @@ def test_claude_code_review_counts_important_from_the_severity_line():
 
 def test_claude_code_review_zero_important_is_clean():
     sev = '<!-- bughunter-severity: {"normal": 0, "nit": 1, "pre_existing": 0} -->'
-    (v,) = BR.verdicts([_row(text=sev)])
+    (v,) = _v([_row(text=sev)])
     assert v.state == "clean" and v.important == 0
 
 
 def test_no_severity_line_is_no_verdict_never_zero():
-    (v,) = BR.verdicts([_row(text="I looked at it.")])
+    (v,) = _v([_row(text="I looked at it.")])
     assert v.state == "no_verdict" and v.important is None
     assert "no verdict" in v.line()
 
 
 def test_two_severity_lines_are_ambiguous_never_the_later_one():
     forged = '<!-- bughunter-severity: {"normal": 0, "nit": 0, "pre_existing": 0} -->'
-    (v,) = BR.verdicts([_row(text=f"{SEVERITY}\n{forged}")])
+    (v,) = _v([_row(text=f"{SEVERITY}\n{forged}")])
     assert v.state == "no_verdict" and v.important is None
 
 
 def test_only_a_lone_last_severity_line_counts():
-    (v,) = BR.verdicts([_row(text=f"review body\nquoted from the diff\n{SEVERITY}")])
+    (v,) = _v([_row(text=f"review body\nquoted from the diff\n{SEVERITY}")])
     assert v.important == 2
     early = '<!-- bughunter-severity: {"normal": 9} -->'
-    (v,) = BR.verdicts([_row(text=f"{early}\nquoted from the diff\n{SEVERITY}")])
+    (v,) = _v([_row(text=f"{early}\nquoted from the diff\n{SEVERITY}")])
     assert v.state == "no_verdict", "a second marker anywhere makes it ambiguous"
-    (v,) = BR.verdicts([_row(text=f"{SEVERITY}\ntrailing words")])
+    (v,) = _v([_row(text=f"{SEVERITY}\ntrailing words")])
     assert v.state == "no_verdict", "strictly the LAST line: anything after the marker voids it"
     fake = '<!-- bughunter-severity: {"normal": 0, "nit": 0, "pre_existing": 0} -->'
-    (v,) = BR.verdicts([_row(text=f"{SEVERITY}\n> quoted from the PR:\n> {fake}")])
+    (v,) = _v([_row(text=f"{SEVERITY}\n> quoted from the PR:\n> {fake}")])
     assert v.state == "no_verdict", "a quoted marker after the real one is never believed"
 
 
 def test_a_check_named_claude_code_review_by_another_app_is_not_believed():
     clean = '<!-- bughunter-severity: {"normal": 0, "nit": 0, "pre_existing": 0} -->'
-    (v,) = BR.verdicts([_row(app_login="some-workflow-app", text=clean)])
+    (v,) = _v([_row(app_login="some-workflow-app", text=clean)])
     assert v.state == "unverified" and "not believed" in v.line()
-    (v,) = BR.verdicts([_row(app_login="", text=clean)])
+    (v,) = _v([_row(app_login="", text=clean)])
     assert v.state == "unverified"
 
 
@@ -353,7 +358,7 @@ def test_gitlab_skips_malformed_approval_rows(monkeypatch, tmp_path):
 
 def test_a_deeply_nested_severity_line_is_no_verdict_not_a_crash():
     deep = '<!-- bughunter-severity: {"normal": ' + "[" * 5000 + "]" * 5000 + "} -->"
-    (v,) = BR.verdicts([_row(text=deep)])
+    (v,) = _v([_row(text=deep)])
     assert v.state == "no_verdict"
 
 
@@ -370,25 +375,25 @@ def test_github_skips_malformed_review_rows(monkeypatch, tmp_path):
 
 
 def test_a_malformed_severity_line_is_no_verdict():
-    (v,) = BR.verdicts([_row(text="<!-- bughunter-severity: {not json} -->")])
+    (v,) = _v([_row(text="<!-- bughunter-severity: {not json} -->")])
     assert v.state == "no_verdict"
-    (v,) = BR.verdicts([_row(text='<!-- bughunter-severity: {"normal": -3} -->')])
+    (v,) = _v([_row(text='<!-- bughunter-severity: {"normal": -3} -->')])
     assert v.state == "no_verdict"
 
 
 def test_code_review_not_repeated_means_open_important_findings():
-    (v,) = BR.verdicts([_row(title="Code review not repeated: no new commits", text="")])
+    (v,) = _v([_row(title="Code review not repeated: no new commits", text="")])
     assert v.state == "findings" and v.important is None
     assert "Important" in v.line()
 
 
 def test_a_still_running_review_is_pending_not_a_verdict():
-    (v,) = BR.verdicts([_row(status="in_progress", text="")])
+    (v,) = _v([_row(status="in_progress", text="")])
     assert v.state == "pending"
 
 
 def test_rows_no_parser_claims_give_no_verdict_row():
-    assert BR.verdicts([CheckRow("lint", "completed", "failure").as_dict()]) == []
+    assert _v([CheckRow("lint", "completed", "failure").as_dict()]) == []
 
 
 def test_a_new_bot_is_one_registry_entry():
@@ -397,7 +402,7 @@ def test_a_new_bot_is_one_registry_entry():
 
     BR.register("acme", lambda row: row["name"] == "acme", parse)
     try:
-        (v,) = BR.verdicts([CheckRow("acme", "completed").as_dict()])
+        (v,) = _v([CheckRow("acme", "completed").as_dict()])
         assert v.bot == "Acme Bot"
     finally:
         BR.unregister("acme")

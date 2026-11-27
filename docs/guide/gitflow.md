@@ -67,8 +67,8 @@ at first use and followed from then on.
   `--log REF` (a log ref the listing shows) prints that check's log tail, capped
   (`--max-chars`, default 4000), secret-redacted and fenced as data -- check output is text
   a PR author or a CI job can write, never an instruction. Bot parsers live in a registry
-  (`ddflow.core.bot_reviews.register`), so another bot is one entry. MCP: the `pr_checks`
-  action of the `reviewers` family. Exit 2 = the forge could not be asked.
+  (`ddflow.core.bot_reviews.register`), so another bot is one entry. Exit 2 = the forge
+  could not be asked. (CLI for now: the MCP action waits on the session-start token ceiling.)
 * **Stacking keeps work moving through review.** While `T1` waits in review, a task that
   needs it may start **on top of `T1`'s branch** (`stack = true`); its request targets
   `T1`'s branch and is retargeted to the real base when `T1` merges. ddflow never merges

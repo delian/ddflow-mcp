@@ -62,6 +62,8 @@ def forge(monkeypatch):
 
 @pytest.fixture
 def in_review(repo):
+    (repo / ".ddflow").mkdir(exist_ok=True)
+    (repo / ".ddflow" / "config.toml").write_text('[flow]\npr_review_apps = ["claude"]\n')
     log = EventLog(repo, "tester")
     log.append("task.added", "T1", {"kind": "task", "title": "a task in review", "globs": ["a.py"]})
     log.append(
@@ -194,3 +196,14 @@ def test_check_titles_are_fenced_too(in_review, forge):
     )
     row = pr_checks(in_review, "T1").data["checks"][0]
     assert row["title"].startswith("<ddflow-record") and "someone@example.com" not in row["title"]
+
+
+def test_no_app_is_believed_by_default(repo, forge):
+    EventLog(repo, "tester").append(
+        "task.added", "T3", {"kind": "task", "title": "x", "globs": ["c.py"]}
+    )
+    EventLog(repo, "tester").append(
+        "pr.opened", "T3", {"kind": "task", "number": 1, "url": "u", "forge": "github"}
+    )
+    bots = pr_checks(repo, "T3").data["bots"]
+    assert bots and all(b["state"] == "unverified" for b in bots)

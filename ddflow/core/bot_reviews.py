@@ -25,6 +25,8 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from .registry import Registry
+
 FINDINGS, CLEAN, NO_VERDICT, PENDING = "findings", "clean", "no_verdict", "pending"
 
 Row = Mapping[str, Any]
@@ -69,37 +71,41 @@ class BotVerdict:
 Matches = Callable[[Row], bool]
 #: A parser gets the row and the app slugs the project believes (`[flow].pr_review_apps`).
 Parse = Callable[[Row, frozenset[str]], BotVerdict]
-_REGISTRY: dict[str, tuple[Matches, Parse]] = {}
+#: The parsers, in registration order: the first whose ``matches`` claims a row reads it.
+PARSERS: Registry[tuple[Matches, Parse]] = Registry(
+    "bot review parser", order="registered", replace=True
+)
 
 
 def register(name: str, matches: Matches, parse: Parse) -> None:
     """Add (or replace) the parser named ``name``."""
-    _REGISTRY[name] = (matches, parse)
+    PARSERS.register((matches, parse), name)
 
 
 def unregister(name: str) -> None:
-    _REGISTRY.pop(name, None)
+    if name in PARSERS:
+        PARSERS.unregister(name)
 
 
-def verdicts(rows: Iterable[Row], trusted: Iterable[str] = ("claude",)) -> list[BotVerdict]:
+def verdicts(rows: Iterable[Row], trusted: Iterable[str] = ()) -> list[BotVerdict]:
     """One verdict per row a registered parser claims (the first that matches);
-    ``trusted`` are the app slugs whose bot checks are believed."""
+    ``trusted`` are the app slugs whose bot checks are believed -- none by default."""
     apps = frozenset(a.strip() for a in trusted if a.strip())
     out = []
     for row in rows:
-        for matches, parse in _REGISTRY.values():
+        for matches, parse in PARSERS.values_list():
             if matches(row):
                 out.append(parse(row, apps))
                 break
     return out
 
 
-# -- Claude Code Review ----------------------------------------------------------------------
+# -- the bughunter severity line (Code Review checks) ------------------------------------------
 
-CLAUDE_REVIEW = "Claude Code Review"
-#: Anyone with a workflow token can post a check run NAMED "Claude Code Review"; only one
-#: from an app the project believes (`[flow].pr_review_apps`, default ["claude"]) carries a
-#: verdict. Any other is UNVERIFIED.
+#: A check is read as a code-review verdict when its name says so; the APP that posted it
+#: (`[flow].pr_review_apps`) is what makes it believed. Anyone with a workflow token can post
+#: a check run with any name; one from an app not listed is UNVERIFIED.
+_REVIEW_NAME = "code review"
 UNVERIFIED = "unverified"
 _SEVERITY = re.compile(r"^<!--\s*bughunter-severity:\s*(\{.*\})\s*-->$")
 _MARKER = "bughunter-severity"
@@ -111,23 +117,24 @@ def _count(value: Any) -> int | None:
     return value if ok else None
 
 
-def _claude_matches(row: Row) -> bool:
-    return CLAUDE_REVIEW.lower() in str(row.get("name") or "").lower()
+def _review_matches(row: Row) -> bool:
+    return _REVIEW_NAME in str(row.get("name") or "").lower()
 
 
-def _claude_parse(row: Row, trusted: frozenset[str]) -> BotVerdict:
+def _review_parse(row: Row, trusted: frozenset[str]) -> BotVerdict:
+    bot = str(row.get("name") or "code review")[:80]
     app = str(row.get("app_login") or "")
     if app not in trusted:
-        why = f"posted by {app or 'no app'}, not the Claude app: not believed"
-        return BotVerdict(CLAUDE_REVIEW, UNVERIFIED, note=why)
+        why = f"posted by {app or 'no app'}, not an app on [flow].pr_review_apps: not believed"
+        return BotVerdict(bot, UNVERIFIED, note=why)
     if row.get("status") and row.get("status") != "completed":
-        return BotVerdict(CLAUDE_REVIEW, PENDING)
+        return BotVerdict(bot, PENDING)
     if str(row.get("title") or "").strip().lower().startswith(_NOT_REPEATED):
-        return BotVerdict(CLAUDE_REVIEW, FINDINGS, None, note="from an earlier review")
-    return _severity(str(row.get("text") or ""))
+        return BotVerdict(bot, FINDINGS, None, note="from an earlier review")
+    return _severity(str(row.get("text") or ""), bot)
 
 
-def _severity(text: str) -> BotVerdict:
+def _severity(text: str, bot: str) -> BotVerdict:
     """The verdict when the text holds EXACTLY ONE marker line and it is the last non-empty
     line; otherwise NO VERDICT. The output quotes PR content, so two markers (the bot's and
     a quoted or forged one) are ambiguous, and a marker anywhere but last may be quoted:
@@ -135,10 +142,10 @@ def _severity(text: str) -> BotVerdict:
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     marked = [ln for ln in lines if _MARKER in ln]
     if len(marked) > 1:
-        return BotVerdict(CLAUDE_REVIEW, NO_VERDICT, note="more than one severity line")
+        return BotVerdict(bot, NO_VERDICT, note="more than one severity line")
     found = _SEVERITY.match(lines[-1]) if lines else None
     if not found:
-        return BotVerdict(CLAUDE_REVIEW, NO_VERDICT, note="no severity line")
+        return BotVerdict(bot, NO_VERDICT, note="no severity line")
     try:
         counts = json.loads(found.group(1))
     except (ValueError, RecursionError):  # JSONDecodeError is a ValueError; deep nesting recurses
@@ -149,9 +156,9 @@ def _severity(text: str) -> BotVerdict:
         else [None]
     )
     if any(v is None for v in got):
-        return BotVerdict(CLAUDE_REVIEW, NO_VERDICT, note="unreadable severity line")
+        return BotVerdict(bot, NO_VERDICT, note="unreadable severity line")
     important, nits, pre = (int(v or 0) for v in got)
-    return BotVerdict(CLAUDE_REVIEW, FINDINGS if important else CLEAN, important, nits, pre)
+    return BotVerdict(bot, FINDINGS if important else CLEAN, important, nits, pre)
 
 
-register("claude-code-review", _claude_matches, _claude_parse)
+register("bughunter-severity", _review_matches, _review_parse)

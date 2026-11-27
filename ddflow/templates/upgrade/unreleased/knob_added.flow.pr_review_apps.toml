@@ -3,6 +3,6 @@
 [[change]]
 kind = "knob_added"
 key = "flow.pr_review_apps"
-new = '["claude"]'
+new = '[]'
 why = "The app slugs whose bot-review check runs pr checks believes; a check carrying a bot reviewer's name from another app is reported unverified (CS-forge-checks-read)."
 impact = "additive"
