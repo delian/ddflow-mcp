@@ -747,7 +747,7 @@ ddflow.surfaces.tool_table README.md` rewrites it, and refuses a table edited by
 given `--force`) and a test fails when it differs, so its count, groups and tiers cannot
 drift. The groups are the ones `ddflow help` prints.
 
-<!-- ddflow:begin README/tools sha=529929e3f127 -->
+<!-- ddflow:begin README/tools sha=d7e7f00d8a9a -->
 **Profiles** (`[mcp].tools`; nothing a profile hides is removed: every tool and every old name stays callable):
 
 - `lean` (16 tools): the default (`[mcp].tools = auto`): the 9 hot singles and 7 families
@@ -902,7 +902,7 @@ drift. The groups are the ones `ddflow help` prints.
 | What the project remembers | `ddflow_session_start` | core | Open a session for provenance logging. |
 | What the project remembers | `ddflow_session_withdraw` | all | Take back your own approval request while it waits (the asker only). |
 | What the project remembers | `ddflow_similar` | core | 'IS THIS ALREADY FILED?' -- the existing records most like a text, BEFORE you file a bug, task, lesson or… |
-| What the project remembers | `ddflow_work_path` | all | Path of a lane's or item's durable work dir (default yours), created if missing; all=true lists them. |
+| What the project remembers | `ddflow_work_path` | all | A lane's or item's work dir, made if missing (default yours); all=true lists. |
 | Looking at it | `ddflow_board` | standard | The whole work queue as a readable board, with the critical path. |
 | Looking at it | `ddflow_brief` | core | START HERE every session. |
 | Looking at it | `ddflow_docs` | all | Documentation, read-only. |

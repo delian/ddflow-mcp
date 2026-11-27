@@ -5,7 +5,10 @@ The owner of a lane is the control session whose command claimed it (subagents s
 parent's session). One event kind, ``lane.owned``, records an owner at an EPOCH:
 
 * ``record_claim`` (``ddflow claim``): the first owner is epoch 1; another owner instance
-  claiming the lane takes the next epoch; the same instance again writes nothing.
+  claiming the lane takes the next epoch. The same instance again writes nothing when asked
+  plainly (a heartbeat's first-owner record); a GRANTED claim asks ``dated=True`` and appends
+  the record again at the same epoch, under the lease's own lock hold, so the owner record is
+  never older than the lease it was made with (``not_the_claimer``, Bd7bb244b65).
 * ``adopt`` (``ddflow lanes adopt``): a compare-and-swap on the epoch, decided under the log's
   append lock (``decide_then_append``), so of two controllers that read the same epoch only one
   writes epoch+1 and the other is told the epoch moved. It takes a lane whose owner is
@@ -155,11 +158,15 @@ def _data(lane: str, here: PO.Instance, epoch: int, via: str, prev: Owned | None
     }
 
 
-def _write(log: Any, lane: str, here: PO.Instance, via: str, cur: Owned | None) -> Owned | None:
+def _write(
+    log: Any, lane: str, here: PO.Instance, via: str, cur: Owned | None, refresh: bool = False
+) -> Owned | None:
     """Append the owner record that follows ``cur`` for ``here``, or None when ``here`` already
     is that owner process (nothing to say). The same SESSION in a new process life only
-    refreshes the instance at the same epoch: the owner did not change."""
-    if cur is not None and cur.instance.key == here.key:
+    refreshes the instance at the same epoch: the owner did not change. ``refresh`` writes that
+    same-epoch record for the same process too: a granted claim dates its owner record, so
+    the record is never older than the lease it was made with (`not_the_claimer`)."""
+    if cur is not None and cur.instance.key == here.key and not refresh:
         return None
     if cur is not None and _same(cur, here):
         epoch = cur.epoch
@@ -170,18 +177,27 @@ def _write(log: Any, lane: str, here: PO.Instance, via: str, cur: Owned | None) 
 
 
 def record_claim(
-    log: Any, cfg: Config, lane: str, here: PO.Instance | None, *, first_only: bool = False
+    log: Any,
+    cfg: Config,
+    lane: str,
+    here: PO.Instance | None,
+    *,
+    first_only: bool = False,
+    dated: bool = False,
 ) -> Owned | None:
     """The owner record a claim by ``lane`` under ``here`` writes, or None (no known session,
     the knob is off, or this instance already owns the lane). ``first_only`` (a heartbeat) writes
     only for a lane that has no owner yet, so a lane claimed before owners were recorded gets
-    one at its next heartbeat and a heartbeat never takes an owned lane over."""
+    one at its next heartbeat and a heartbeat never takes an owned lane over.    ``dated`` (the grant hook of a
+    claim): the same owner process writes its record again at the same epoch, so the record is
+    as new as the lease it was made with (`not_the_claimer` reads a record older than a lease
+    as not that claim's)."""
     if here is None or not lane or not cfg.lane_owner.record_on_claim:
         return None
     with log.decide_then_append(lambda: latest(log.read_all()).get(lane)) as cur:
         if first_only and cur is not None:
             return None
-        return _write(log, lane, here, "heartbeat" if first_only else "claim", cur)
+        return _write(log, lane, here, "heartbeat" if first_only else "claim", cur, refresh=dated)
 
 
 def beat(st: Any, owner: Owned, lane: str) -> float:
@@ -497,22 +513,58 @@ def _stale(recs: list[Owned] | None, lane: str, here: PO.Instance) -> str:
     )
 
 
-def other_session(
-    events: Sequence[Event], cfg: Config, lane: str, here: PO.Instance | None
-) -> Owned | None:
-    """The owner record of ``lane`` when ``here`` is NOT that owner, else None.
+def not_the_claimer(
+    events: Sequence[Event],
+    cfg: Config,
+    lane: str,
+    here: PO.Instance | None,
+    since: float = 0.0,
+) -> str:
+    """Why ``here`` is not the control session whose claim ``lane`` holds, '' when it is or
+    when nothing says otherwise.
 
     For a caller that carries a lane's NAME without having said who it is (Bb065a37591): a
     tree-derived default name is shared by every process standing in that tree, so the name
-    does not show that the caller is the session whose claim it was. A caller under no known
-    control session has nothing to show and is not the owner either. None when the lane has no
-    owner on record (nothing to compare with) or ``[lane_owner] fence = off``."""
+    does not show that the caller made the claim. A claim records its control session with the
+    lease (`record_claim`, under the grant's lock hold: Bd7bb244b65), so:
+
+    * an owner on record that is another session, or a caller under no session ddflow can
+      see: not the claimer;
+    * NO owner on record and a caller that has a visible session: not the claimer either. Had
+      this session claimed, the claim would say so; the claim was made under no visible
+      session, or before owners were recorded;
+    * no owner on record and a caller under no visible session: '' -- two session-less callers
+      under one name cannot be told apart, and the name stands as it did.
+
+    An owner record OLDER than the claim asked about (``since``, the lease's acquisition
+    time) is not that claim's: every granted claim under a visible session writes or refreshes
+    the record with the lease (`record_claim`), so a record from before the lease names a past
+    owner of the name -- a session that claimed something else under it, or is gone -- and
+    counts as no record. That is what keeps a session that owns the NAME from being taken for
+    the claimer of a later claim somebody else made under it.
+
+    '' as well when ``[lane_owner] fence = off``. With ``record_on_claim`` off no claim says
+    who made it, so an absent (or older) record says nothing; an owner recorded WITH the claim
+    is still compared (the knob stops new records, not the ones that exist)."""
     if cfg.lane_owner.fence == "off":
-        return None
+        return ""
     rec = latest(events).get(lane)
-    if rec is None or (here is not None and _same(rec, here)):
-        return None
-    return rec
+    if rec is not None and rec.at < since:
+        rec = None  # older than the claim asked about: a past owner of the name, not this claim's
+    if rec is None:
+        if here is None or not cfg.lane_owner.record_on_claim:
+            return ""
+        return (
+            f"no control session is on record for the claim under it, and this command runs "
+            f"under session {PV.clean(here.session) or '?'}: had this session claimed, the claim "
+            f"would say so"
+        )
+    if here is not None and _same(rec, here):
+        return ""
+    return (
+        f"the claim under it was made by control session {PV.clean(rec.session) or '?'} "
+        f"(epoch {rec.epoch}), not by this one"
+    )
 
 
 def heartbeat_check(log: Any, cfg: Config, events: Sequence[Event], lane: str) -> str:
