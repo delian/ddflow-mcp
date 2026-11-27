@@ -51,3 +51,28 @@ def test_origin_reads_without_a_local_layer(repo):
         local.unlink()
     code, out, err = run_cli(repo, "config", "--filter", "tree.depth", "--origin")
     assert code == 0 and "tree.depth" in out, out + err
+
+
+def test_an_env_value_names_its_layer_and_no_losing_file_line(repo, monkeypatch):
+    run_cli(repo, "init")
+    assert run_cli(repo, "config", "tree.depth", "1")[0] == 0
+    monkeypatch.setenv("DDFLOW_TREE_DEPTH", "5")
+    code, out, err = run_cli(repo, "config", "tree.depth")
+    assert code == 0, out + err
+    assert "tree.depth = 5" in out and "[env]" in out and "(from" not in out, out
+
+
+def test_a_renamed_keys_old_spelling_reads_the_current_key(repo, monkeypatch, capsys):
+    """In process (the rename map is patched): an old key reads the current one."""
+    from ddflow.config import RENAMED
+    from ddflow.surfaces.cli import main
+
+    run_cli(repo, "init")
+    monkeypatch.setitem(RENAMED, "tree.old_depth", ("tree.depth", "0.1.0", "0.9.0"))
+    capsys.readouterr()
+    try:
+        code = main(["--repo", str(repo), "config", "tree.old_depth"])
+    except SystemExit as exc:
+        code = exc.code
+    out = capsys.readouterr()
+    assert code in (0, None) and "tree.depth = 3" in out.out, out
