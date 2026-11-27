@@ -49,6 +49,33 @@ def _release_gone(log, rows) -> list[str]:
     return released
 
 
+def _guarded_expiry(repo, log, cfg, st, swept, agent):
+    """Prepare plain apply expiry under the configured limits and real stop conditions."""
+    facts = RP.Facts(
+        recoveries=tuple(plain(r) for r in swept),
+        dead=(),
+        jobs=(),
+        queue=(),
+        attempts=SR.attempt_counts(log),
+        kill_switch=SR.kill_switch(repo, cfg, log),
+    )
+    limits = RP.Limits(
+        max_attempts=cfg.recover.max_attempts,
+        abandon_stale_behind=cfg.recover.abandon_stale_behind,
+    )
+    actions = SR.constrain_actions(RP.triage(facts, time.time(), limits), cfg, repo)
+    # Keep plain apply's historical scope: clean expired leases only.
+    safe_expiry = [a for a in actions if a.cls == RP.SAFE_AUTO and a.evidence["effect"] == "expire"]
+    SR.fence_actions(repo, st, safe_expiry, swept)
+    reason = SR.stop_reason(repo, cfg, log)
+    if reason:
+        return reason, [], [], [a.as_dict() for a in actions]
+    rows = SR.apply(repo, log, agent, safe_expiry, cfg=cfg)
+    if cfg.recover.auto == "propose":
+        return "", rows, [], [a.as_dict() for a in actions]
+    return "", rows, _release_gone(log, swept), [a.as_dict() for a in actions]
+
+
 def _sweep_view(repo: Path, item: str, apply: bool, agent: str) -> O.Outcome:
     """The plain `recover` answer: the lease sweep (with ``apply``, its safe half and the release
     of stale entries) as one list."""
@@ -64,39 +91,18 @@ def _sweep_view(repo: Path, item: str, apply: bool, agent: str) -> O.Outcome:
     plan_actions = []
     paused_reason = ""
     if apply and found:
-        facts = RP.Facts(
-            recoveries=tuple(plain(r) for r in swept),
-            dead=(),
-            jobs=(),
-            queue=(),
-            attempts=SR.attempt_counts(log),
-            kill_switch=SR.kill_switch(repo, cfg, log),
+        paused_reason, applied_rows, released, plan_actions = _guarded_expiry(
+            repo, log, cfg, st, swept, agent
         )
-        limits = RP.Limits(
-            max_attempts=cfg.recover.max_attempts,
-            abandon_stale_behind=cfg.recover.abandon_stale_behind,
-        )
-        all_actions = SR.constrain_actions(RP.triage(facts, time.time(), limits), cfg, repo)
-        # Plain `recover --apply` keeps its historical scope: expiry of clean expired
-        # leases only, not unrelated background resume/queue repair actions.
-        safe_expiry = [
-            a for a in all_actions if a.cls == RP.SAFE_AUTO and a.evidence["effect"] == "expire"
-        ]
-        SR.fence_actions(repo, st, safe_expiry, swept)
-        plan_actions = [a.as_dict() for a in all_actions]
-        paused_reason = SR.stop_reason(repo, cfg, log)
         if paused_reason:
             return O.refused(
                 "recover",
                 f"{paused_reason}; no clean recovery ran. The plan remains visible: "
                 "`ddflow recover --all --plan`.",
                 paused=True,
-                plan_actions=[a.as_dict() for a in all_actions],
+                plan_actions=plan_actions,
                 stop_reason=paused_reason,
             )
-        applied_rows = SR.apply(repo, log, agent, safe_expiry, cfg=cfg)
-        if cfg.recover.auto != "propose":
-            released = _release_gone(log, swept)
     # Every entry a person must look at before ddflow acts: a tree git could not
     # measure and a RUNNING item nobody holds count too (B3f8c406fea, Be0d308babd). A
     # tree clean of dirty files whose branch holds unmerged commits is NOT here: it is
