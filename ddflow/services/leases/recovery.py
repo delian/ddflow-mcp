@@ -51,6 +51,7 @@ def scan(
     now: float | None = None,
     state: State | None = None,
     view: bool = False,
+    capture_fence: bool | None = None,
 ) -> list[Recovery]:
     """Find everything a crash could have left behind, and say what to do with each.
 
@@ -164,7 +165,11 @@ def scan(
     ]
     rank_keyed.sort(key=lambda x: (x[0], x[1]))
     for _sig, _idx, rec, it in rank_keyed:
-        _measure(rec, repo, cfg, facts, budget)
+        # Reporting-only view scans never hash working content; plan/apply scans do the
+        # optional exact-content measurement only when a fenced decision actually needs it.
+        _measure(
+            rec, repo, cfg, facts, budget, not view if capture_fence is None else capture_fence
+        )
         _note_landed(rec, it, state, cfg, repo, facts, budget, cache=cache)
         out.append(rec)
     return sorted(out, key=lambda r: (r.kind, r.item))
@@ -492,6 +497,7 @@ def _measure(
     cfg: Config,
     facts: RepoFacts | None = None,
     budget: _Budget | None = None,
+    capture_fence: bool = False,
 ) -> None:
     """Measure the worktree rather than trusting the item's recorded state.
 
@@ -506,6 +512,9 @@ def _measure(
     unmerged-commit count into ``rev-list HEAD..HEAD`` = 0, so a tree holding unmerged
     work was reported "safe to remove" — the one error this function must never make.
     """
+    # Never carry a captured identity into a later view or an early unmeasurable result.
+    rec.head_sha = ""
+    rec.dirty_digest = ""
     # Only an expired lease is still there to release. An orphan's lease is already
     # null, and telling someone to release it sends them to an exit 2 (B4f9019c0d7).
     held = rec.kind == "expired_lease"
@@ -547,12 +556,14 @@ def _measure(
     if rec.merge_back and (note := BS.merge_back_note(rec.merge_back)):
         rec.advice += f" ({note})"
     _note_stale_base_ref(rec)
-    _note_tree_fence(rec, repo, budget)
+    _note_tree_fence(rec, repo, budget, capture_fence)
 
 
-def _note_tree_fence(rec: Recovery, repo: Path, budget: _Budget | None) -> None:
-    """Attach the safe-action fence to a fully measured tree, not a capped/read-only view."""
-    if budget is not None and budget.trees is not None:
+def _note_tree_fence(
+    rec: Recovery, repo: Path, budget: _Budget | None, capture_fence: bool = False
+) -> None:
+    """Attach the safe-action fence only when a consumer authorized its capture."""
+    if not capture_fence or (budget is not None and budget.trees is not None):
         return
     # Capture the fence as part of THIS full measurement, never during later plan attachment.
     rec.head_sha, rec.dirty_digest = TF.tree_snapshot(repo, rec.worktree, rec.branch)
@@ -629,7 +640,7 @@ def _expiry_guard(log, cfg, repo, initial_state, original) -> Callable[[State, I
             branch=lease.branch or item.branch,
             adopted=item.adopted,
         )
-        _measure(current, repo, cfg)
+        _measure(current, repo, cfg, capture_fence=True)
         return bool(TF.tree_mismatch(current, tree))
 
     return refuse
@@ -643,7 +654,7 @@ def sweep(log: EventLog, cfg: Config, repo: Path, *, apply: bool = False) -> lis
     frees only the claim and the branch keeps the commits, so the item re-enters the
     ready/resume set (B4e7c440b3d)."""
     state = _fold(log)
-    found = scan(log, cfg, repo, state=state)
+    found = scan(log, cfg, repo, state=state, capture_fence=apply)
     if apply:
         for rec in found:
             # `dirty_files == 0` and `salvageable is not None` NOT `salvageable is False`:

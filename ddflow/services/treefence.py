@@ -41,12 +41,14 @@ def _tree_fingerprint(repo: Path, worktree: str) -> str:
     )
     names = W.git_paths(wt, "ls-files", "--others", "--exclude-standard")
     ignored = W.git_paths(wt, "ls-files", "--others", "--ignored", "--exclude-standard")
+    deleted = W.git_paths(wt, "ls-files", "--deleted")
     status = W.status(wt)
-    if not tracked.ok or names is None or ignored is None or status is None:
+    if not tracked.ok or names is None or ignored is None or deleted is None or status is None:
         return ""
     # Untracked/ignored directories may be collapsed by status. ls-files already expands
-    # those entries to real files; hash-object must never be handed a directory summary.
+    # those entries to real files; raw diff carries deleted paths, not a missing-file hash.
     fields = {entry.path for entry in status if entry.xy not in {"??", "!!"}}
+    fields.difference_update(deleted)
     fields.update(names)
     fields.update(ignored)
     ordered = sorted(field for field in fields if not W.is_cache(field))

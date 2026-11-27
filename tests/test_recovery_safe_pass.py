@@ -537,7 +537,9 @@ def test_fingerprint_batches_large_file_sets_and_detects_content(repo, monkeypat
     assert len(calls) >= 4
 
 
-@pytest.mark.parametrize(("effect", "holder"), [("expire", "old-owner"), ("abandon", "incoming-owner")])
+@pytest.mark.parametrize(
+    ("effect", "holder"), [("expire", "old-owner"), ("abandon", "incoming-owner")]
+)
 def test_remote_cleanup_runs_once_after_the_outer_transaction(repo, monkeypatch, effect, holder):
     """The backend runs outside the lock, not both before and inside its caller's transaction."""
     if effect == "expire":
@@ -574,6 +576,52 @@ def test_remote_cleanup_runs_once_after_the_outer_transaction(repo, monkeypatch,
     assert first[0]["applied"] is True, first
     assert second[0]["applied"] is False, second
     assert calls == [("T1", holder)]
+
+
+@pytest.mark.parametrize("after_scan", [False, True])
+def test_tracked_deletion_fences_work_before_settlement(repo, after_scan):
+    """An unchanged deletion is serializable work; a newly observed deletion blocks."""
+    log, wt, action = _stale_backlog_plan(repo)
+    tracked = W.git_paths(wt, "ls-files")
+    assert tracked
+    deleted = wt / tracked[0]
+    if not after_scan:
+        deleted.unlink()
+        planned = REPORTING.recover(repo, all=True, plan=True, agent="recovery-test")
+        action = _action(planned.data["found"], "abandon_stale_backlog")
+
+    if after_scan:
+        deleted.unlink()
+    rows = SR.apply(repo, log, "recovery-test", [action])
+
+    assert rows[0]["applied"] is not after_scan, rows
+    assert fold(log.read_all()).items["T1"].terminal is not after_scan
+
+
+def test_read_only_recovery_never_hashes_working_files(repo, monkeypatch):
+    """Inspection is cheap/read-only; only a real plan captures the content fence."""
+    log, wt, _planned = _stale_backlog_plan(repo)
+    (wt / "new-work.txt").write_text("observable current content\n")
+    run_git = W.git
+    hashes = []
+
+    def record_hashes(root, *args, **kwargs):
+        if args and args[0] == "hash-object":
+            hashes.append(args)
+        return run_git(root, *args, **kwargs)
+
+    monkeypatch.setattr(W, "git", record_hashes)
+    before = [event.id for event in log.read_all()]
+    REPORTING.recover(repo, agent="observer")
+    assert hashes == []
+    assert [event.id for event in log.read_all()] == before
+
+    planned = REPORTING.recover(repo, all=True, plan=True, agent="recovery-test")
+    assert hashes
+    assert any(
+        row.get("evidence", {}).get("effect") == "abandon_stale_backlog"
+        for row in planned.data["found"]
+    )
 
 
 @pytest.mark.parametrize("available", [True, False])

@@ -226,7 +226,7 @@ def _fence_problem(repo: Path, log, a, cfg, *, st) -> str:
         branch=(lease.branch if lease is not None else it.branch) or it.branch,
         adopted=it.adopted,
     )
-    L._measure(rec, repo, cfg)
+    L._measure(rec, repo, cfg, capture_fence=True)
     return TF.tree_mismatch(
         rec, expected, check_drift=a.evidence.get("effect") == "abandon_stale_backlog"
     )
