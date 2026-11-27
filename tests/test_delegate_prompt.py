@@ -139,12 +139,12 @@ def test_the_readme_table_has_a_row_per_descriptor_and_names_the_blocking_calls(
 
 
 def test_a_blocking_fact_nobody_read_is_said_so_not_left_blank():
-    for title, hid, _route, call, avoid in DT.rows():
-        tool, blocks = DT.native_call(hid)
-        if tool and blocks == "unknown":
-            assert "blocking not on record" in call and "prefer `ddflow spawn`" in avoid, title
-            return
-    pytest.skip("no descriptor records a native call with unknown blocking")
+    unknown = [r for r in DT.rows() if DT.native_call(r[1])[0] and DT.native_call(r[1])[1] == "unknown"]
+    ]
+    if not unknown:
+        pytest.skip("no descriptor records a native call with unknown blocking")
+    for title, _hid, _route, call, avoid in unknown:  # every such row, not the first witness
+        assert "blocking not on record" in call and "prefer `ddflow spawn`" in avoid, title
 
 
 def test_a_project_descriptor_override_moves_or_drops_the_skill(repo):
@@ -164,6 +164,10 @@ def test_a_project_descriptor_override_moves_or_drops_the_skill(repo):
         shipped.replace('[skills]\ndir = ".claude/skills"', "[skills]\nnone = true")
     )
     assert SK.skill_path("claude", repo) == ""
+    code, out, err = run_cli(repo, "adopt", "--agents", "claude")
+    assert code == 0, out + err
+    assert SK.SKILL not in out  # nothing written, nothing refused: the agent has no skills
+    assert not (repo / ".claude" / "skills" / SK.SKILL).exists()
 
 
 @pytest.mark.parametrize("harness", ["claude", "kilo", "opencode", "hermes"])
