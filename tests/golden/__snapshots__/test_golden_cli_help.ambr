@@ -928,7 +928,7 @@
 # ---
 # name: test_help[ddflow correct]
   '''
-  usage: ddflow correct [-h] [--ids IDS] [--batch BATCH] [--field FIELD] [--text TEXT | --from-file FROM_FILE] [--reason REASON] [--kind KIND] [--secret] [--approval APPROVAL] [id]
+  usage: ddflow correct [-h] [--ids IDS] [--edits EDITS] [--batch BATCH] [--field FIELD] [--text TEXT | --from-file FROM_FILE] [--reason REASON] [--kind KIND] [--secret] [--approval APPROVAL] [id]
   
   positional arguments:
     id                    the record to correct (a list: --ids or --batch)
@@ -936,8 +936,8 @@
   options:
     -h, --help            show this help message and exit
     --ids IDS             a record of a batch (repeat): same field, text and reason for all, ONE
-                          approval request listing every record; an entry may be JSON {"id",
-                          "evidence"}
+                          approval request listing every record
+    --edits EDITS         the records of a batch as JSON text: [{"id": ..., "evidence": ...}]
     --batch BATCH         a JSON batch file: {"field", "text", "reason", "records": [ID | {"id",
                           "evidence"}]}
     --field FIELD         the field to replace (body, title, summary, author_model, ...)
