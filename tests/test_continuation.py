@@ -167,7 +167,9 @@ def test_the_session_off_phrase_turns_it_off_for_that_session_only(proj):
 
 def test_a_stop_without_a_session_id_is_never_continued(proj):
     code, out, err = _hook(proj, "stop", {"stop_hook_active": False})
-    assert code == 0 and out.strip() == "", (out, err)
+    # the hook contract for a stop with nothing to attribute it to is silence on both streams
+    # (tests/test_hook_core.py::test_events_without_a_handler_yet_are_accepted_and_silent)
+    assert (code, out, err) == (0, "", ""), (out, err)
 
 
 def test_the_session_phrases_ignore_trailing_punctuation_on_both_sides(proj):
