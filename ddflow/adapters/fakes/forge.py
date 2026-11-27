@@ -1,6 +1,8 @@
 """`FakeForge`: a scripted `Forge` for tests, so a flow test never starts a real `gh`/`glab`.
 
-It holds one `PRInfo` per number (set up front by the test), scripts the review threads and
+It holds one `PRInfo` per number (set up front by the test) -- approvers included: a test
+plays a bot's or a person's approval by setting `approvals` and `approvals_known` on it, as
+an adapter that read them would -- scripts the review threads and
 the merge answer, and records every port call in `calls` so a test can assert what an adapter
 was asked. It reaches nothing outside the process. A test scripts a canned
 `ForgeUnavailable`/`ForgeError` by putting it in `script[method]`; that raise happens instead

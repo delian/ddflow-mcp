@@ -341,7 +341,6 @@
   "gemini:limit-detection",
   "gemini:model-visibility",
   "gemini:patterns",
-  "gemini:permission-mode",
   "gemini:post-tool-recording",
   "gemini:pre-tool-enforcement",
   "gemini:resume",

@@ -42,8 +42,7 @@ Plain words (once the operator has settled what the form needs), and the call yo
 - "every Monday at 04:30 UTC, run the lessons pass": `ddflow schedule add lessons-weekly --cron "30 4 * * mon" --tz UTC --action '{"kind":"note","text":"run the lessons pass"}'`
 - "every weekday at 18:30 UTC, triage new bugs": `ddflow schedule add bug-triage --calendar "weekly mon,tue,wed,thu,fri 18:30" --tz UTC --action '{"kind":"note","text":"triage new bugs"}'`
 
-MCP (the same action, `field=value` words; put the zone at the END OF THE SPEC, since a separate `tz=` word is
-not saved on add yet, B5380d7a672): `["add","nightly","cron=30 2 * * * UTC","action={\"kind\":\"note\",\"text\":\"nightly audit\"}"]`,
+MCP (the same action, `field=value` words; the zone is the end of the spec, or a `tz=UTC` word): `["add","nightly","cron=30 2 * * * UTC","action={\"kind\":\"note\",\"text\":\"nightly audit\"}"]`,
 `["add","quarterly","calendar=monthly 3rd fri 09:00 UTC","action={\"kind\":\"note\",\"text\":\"quarterly review\"}"]`.
 
 Every add echoes the next five fire times: read them back to the operator.

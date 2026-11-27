@@ -372,3 +372,88 @@ def test_the_flag_list_the_parser_takes_is_the_list_the_tool_exempts():
     walk(sub.choices["schedule"])
     assert set(SX.FLAGS) <= seen, sorted(set(SX.FLAGS) - seen)
     assert mcp.TOOLS["ddflow_schedule"]
+
+
+# -- B5380d7a672: the MCP action keeps tz= on add and edit ------------------------------------------------
+
+
+def _job(repo: Path, jid: str):
+    return fold(EventLog(repo, "r").read_all(), strict=False).schedules[jid]
+
+
+def test_the_mcp_add_and_edit_keep_the_tz_word_and_preview_still_takes_it(proj):
+    from ddflow.surfaces.commands import schedule_args as SXA
+
+    note = 'action={"kind":"note","text":"nightly audit"}'
+    out = SXA.run_args(proj, ["add", "nightly", "cron=30 2 * * *", "tz=UTC", note], agent="a")
+    assert out.exit == 0, out.reason
+    assert _job(proj, "nightly").tz == "UTC"
+    out = SXA.run_args(proj, ["edit", "nightly", "tz=Europe/Sofia"], agent="a")
+    assert out.exit == 0, out.reason
+    assert _job(proj, "nightly").tz == "Europe/Sofia"
+    shown = SXA.run_args(proj, ["preview", "cron", "0 9 * * mon", "tz=Europe/Sofia"], agent="a")
+    assert shown.exit == 0, shown.reason
+    assert shown.data["next_fires"][0]["local"].endswith(("+02:00", "+03:00"))  # Sofia, not UTC
+
+
+def test_the_help_pages_mcp_add_example_saves_its_zone(proj):
+    from ddflow.surfaces.commands import schedule_args as SXA
+
+    help_text = (
+        Path(__file__).resolve().parents[1] / "ddflow/templates/prompts/help/schedule.md"
+    ).read_text(encoding="utf-8")
+    examples = [json.loads(m) for m in __import__("re").findall(r"`(\[\"add\"[^`]*\])`", help_text)]
+    assert examples
+    for args in examples:
+        assert SXA.run_args(proj, args, agent="a").exit == 0
+        zone = next((w.split("=", 1)[1] for w in args if w.startswith("tz=")), "")
+        if zone:
+            assert _job(proj, args[1]).tz == zone, args
+
+
+def test_the_mcp_tz_word_wins_over_a_definition_files_zone_like_the_cli(proj):
+    from ddflow.surfaces.commands import schedule_args as SXA
+
+    tmpl = proj / "tmpl.json"
+    tmpl.write_text(
+        json.dumps(
+            {
+                "triggers": [{"kind": "time", "cron": "0 9 * * mon"}],
+                "tz": "UTC",
+                "action": {"kind": "note", "text": "from a file"},
+            }
+        )
+    )
+    out = SXA.run_args(proj, ["add", "filed", f"@from_file={tmpl}", "tz=Europe/Sofia"], agent="a")
+    assert out.exit == 0, out.reason
+    assert _job(proj, "filed").tz == "Europe/Sofia"
+    code, _o, err = run_cli(
+        proj,
+        "schedule",
+        "add",
+        "filed-cli",
+        "--from-file",
+        str(tmpl),
+        "--tz",
+        "Europe/Sofia",
+        "--allow-duplicate",
+    )
+    assert code == 0, err
+    assert _job(proj, "filed-cli").tz == "Europe/Sofia"
+
+
+def test_an_empty_or_null_mcp_tz_word_behaves_as_the_cli_pair(proj):
+    from ddflow.surfaces.commands import schedule_args as SXA
+
+    note = 'action={"kind":"note","text":"z"}'
+    assert (
+        SXA.run_args(proj, ["add", "z", "cron=0 9 * * *", "tz=Europe/Sofia", note], agent="a").exit
+        == 0
+    )
+    assert _job(proj, "z").tz == "Europe/Sofia"  # the zone the add was given is the one saved
+    emptied = SXA.run_args(proj, ["edit", "z", "tz="], agent="a")
+    assert emptied.exit == 0, emptied.reason
+    assert _job(proj, "z").tz == ""  # the machine's zone again, as `--tz ""` does
+    refused = SXA.run_args(proj, ["edit", "z", "title=renamed", "tz=null"], agent="a")
+    assert refused.exit == 1 and "tz" in refused.reason
+    assert _job(proj, "z").title != "renamed"  # nothing written

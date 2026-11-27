@@ -26,7 +26,7 @@ whose JSON is the API's own documented shape.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -49,6 +49,23 @@ class ForgeUnavailable(RuntimeError):
 
 class ForgeError(RuntimeError):
     """The forge was asked and refused (a protected branch, a stale head, a bad base)."""
+
+
+@dataclass(frozen=True)
+class Approval:
+    """One approving review of the request's CURRENT head: who, and what kind of account.
+
+    ``kind`` is "bot" when the forge says the actor is a bot (GitHub's GraphQL ``Bot``
+    type), "user" otherwise; `ddflow.core.pr_approvers` also reads the login's shape
+    (``[bot]``, GitLab's project/group bot users), so an adapter need not guess.
+    """
+
+    login: str
+    kind: str = "user"  # user | bot
+    #: When it was given, as the forge's ISO-8601 text, where the forge dates approvals
+    #: instead of tying them to a commit (GitLab); "" otherwise, or when it could not be
+    #: dated. `ddflow.core.pr_approvers` compares it with `PRInfo.head_at`.
+    at: str = ""
 
 
 @dataclass
@@ -82,6 +99,22 @@ class PRInfo:
     #: How many commits the request carries (0 when the forge does not say). A rebase-merge
     #: lands exactly this many on the base; a squash or a merge commit lands one (B178).
     commits: int = 0
+    #: Who approved the CURRENT head, with their kinds (SH-bot-approval-guard). Read only
+    #: when `review` is "approved": under ``pr_merge = "on_approval"`` a merge needs a
+    #: PERSON among them -- never a bot, the author, or the login the forge CLI acts as.
+    approvals: list[Approval] = field(default_factory=list)
+    #: False until an adapter actually READ the approvers. A forge that could not say who
+    #: approved counts nobody (never guessed), so the safe default is "not known".
+    approvals_known: bool = False
+    #: The request's author and the login ddflow's forge CLI acts as ("" when unread).
+    author: str = ""
+    viewer: str = ""
+    #: When the CURRENT head was pushed, as the forge's ISO-8601 text, for a forge whose
+    #: approvals carry a time rather than a commit (GitLab); "" otherwise. Set: an approval
+    #: older than this, or undated, does not count.
+    head_at: str = ""
+    #: Why the approvers are unknown, when `approvals_known` is False ("" otherwise).
+    approvals_note: str = ""
 
     def event_data(self, forge: str) -> dict[str, Any]:
         return {

@@ -12,11 +12,13 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from ...config import Config
 from ...core import defs as D
 from ...core import kindrules as KR
 from ...core import outcome as O
 from ...core import rank, textsim
 from ...core.corrections import corrected as _corrected
+from ...core.daemons import DaemonRecord
 from ...core.textcut import clip
 from ...services import identity as ID
 from ...services.searchcore import SearchError, check_regex
@@ -234,6 +236,49 @@ def _page(ev: str, kind: RecordKind, rows: list[dict], n: int, **extra: Any) -> 
     return O.ok(ev, **data)
 
 
+def _daemon_facts(
+    repo: Path, data: Mapping[str, Any], history: list[Mapping[str, Any]], rid: str
+) -> dict[str, Any]:
+    """Project just the returned record, never a second (possibly stale) state fold.
+
+    Project descriptors preserve generic records when the optional v1 projection cannot
+    describe them: only projection is unavailable, never fabricated native capability.
+    """
+    config = Config.load(repo)
+    configured_policy = {
+        "enabled": config.daemon.enabled,
+        "restart_max": config.daemon.restart_max,
+        "restart_window_s": config.daemon.restart_window_s,
+    }
+    try:
+        typed = DaemonRecord.from_fields(
+            rid,
+            data.get("fields") or {},
+            actor=str(data.get("by", "")),
+            provenance=data.get("provenance") or {},
+            history=tuple(history),
+            definition_status=str(data.get("status", "")),
+        )
+    except (ValueError, TypeError, KeyError) as exc:
+        return {
+            "command_available": None,
+            "liveness": "unknown",
+            "availability": "unavailable",
+            "launch_authorized": False,
+            "actor_confidence": "unavailable",
+            "enablement_intent": None,
+            "configured_policy": configured_policy,
+            "reasons": ["typed v1 projection unavailable: schema mismatch or unsupported value"],
+            "capabilities": {},
+            "projection_error": str(exc),
+        }
+    return typed.facts(
+        config_enabled=config.daemon.enabled,
+        restart_max=config.daemon.restart_max,
+        restart_window_s=config.daemon.restart_window_s,
+    ).as_dict()
+
+
 def record_show(repo: Path, kind: RecordKind, rid: str, *, agent: str = "") -> O.Outcome:
     """One record whole; its history is the newest `HISTORY_SHOWN` entries (``history_total``
     is the count)."""
@@ -258,6 +303,8 @@ def record_show(repo: Path, kind: RecordKind, rid: str, *, agent: str = "") -> O
         data["rendered"] = KR.render(
             kind.rules, rid, str(data.get("status", "")), data.get("fields") or {}
         )
+    if kind.def_kind == "daemon":
+        data["daemon_facts"] = _daemon_facts(repo, data, history, rid)
     return O.ok(_event(kind, "show"), **data)
 
 
