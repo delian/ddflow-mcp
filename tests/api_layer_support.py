@@ -27,6 +27,9 @@ _MEASURED_KEYS = {
     "ddflow_metrics": frozenset({"now"}),
     # `now` is wall-clock at each call; the two surfaces run at different moments.
     "ddflow_paths": frozenset({"now"}),
+    # An action's deadline is `now + [lease].ttl_s`, read from the clock once per call: the
+    # two surfaces run a second or more apart, so the two integers differ (B4a595b2f2d).
+    "ddflow_dispatch": frozenset({"deadline_at"}),
 }
 _MEASURED = "\x00measured"
 
@@ -50,6 +53,24 @@ def _without_measured(value, measured=frozenset()):
     if isinstance(value, list):
         return [_without_measured(item, measured) for item in value]
     return value
+
+
+def _differing_paths(tool, a, b, at="$"):
+    """Where the two bodies differ after the measured keys are masked: the paths, not the
+    bodies, because a failure that prints two long bodies cuts off before the difference."""
+    a, b = (_without_measured(x, _MEASURED_KEYS.get(tool, frozenset())) for x in (a, b))
+    if isinstance(a, dict) and isinstance(b, dict):
+        out = [f"{at}.{k} (only one surface has it)" for k in sorted(set(a) ^ set(b))]
+        for k in sorted(set(a) & set(b)):
+            out += _differing_paths("", a[k], b[k], f"{at}.{k}")
+        return out
+    if isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
+        return [
+            p
+            for i, (x, y) in enumerate(zip(a, b, strict=True))
+            for p in _differing_paths("", x, y, f"{at}[{i}]")
+        ]
+    return [] if a == b else [f"{at}: {a!r} != {b!r}"[:200]]
 
 
 def _surfaces_agree(tool, a, b):

@@ -17,6 +17,7 @@ from api_layer_support import (
     NOTHING,
     TEXT_BODIED,
     WRITES_NOT_COMPARABLE,
+    _differing_paths,
     _surfaces_agree,
 )
 from conftest import run_cli
@@ -183,7 +184,8 @@ def test_a_migrated_tool_reproduces_its_CLI_json_exactly(repo, tool):
         if tag and isinstance(from_cli, dict):
             from_cli = {"schema": tag, **from_cli}
     assert _surfaces_agree(tool, from_mcp, from_cli), (
-        f"{tool}: the surfaces disagree\nCLI: {from_cli}\nMCP: {from_mcp}"
+        f"{tool}: the surfaces disagree at {_differing_paths(tool, from_cli, from_mcp)}"
+        f"\nCLI: {from_cli}\nMCP: {from_mcp}"
     )
 
 
@@ -212,6 +214,32 @@ def test_a_measured_field_cannot_make_the_surfaces_disagree():
     none = {"runs": [{"tests": 1, "outcome": "could_not_run", "seconds": None}]}
     assert not _surfaces_agree("ddflow_bisect", one, none), "a type difference remains"
     assert not _surfaces_agree("ddflow_other", one, two), "only the measuring tools mask"
+
+
+def test_a_dispatch_deadline_read_a_second_apart_is_not_a_disagreement():
+    """B4a595b2f2d: `deadline_at` is the clock of each call plus the lease TTL, so the CLI
+    and the MCP call, made one after the other, gave two integers about half the time. It is
+    one clock reading, masked like the others: its key and type still count, every other
+    field of the plan still counts, and a failure names the path that differs."""
+
+    def plan(deadline, item="T1"):
+        return {
+            "schema": "dispatch@1",
+            "actions": [{"id": f"fill:{item}", "item": item, "deadline_at": deadline}],
+        }
+
+    assert _surfaces_agree("ddflow_dispatch", plan(1795787649), plan(1795787650))
+    assert _differing_paths("ddflow_dispatch", plan(1795787649), plan(1795787650)) == []
+    assert not _surfaces_agree("ddflow_dispatch", plan(1795787649), plan(None)), "a type counts"
+    assert not _surfaces_agree(
+        "ddflow_dispatch", plan(1), {"schema": "dispatch@1", "actions": [{}]}
+    )
+    assert not _surfaces_agree("ddflow_dispatch", plan(1), plan(2, "T2")), "another item counts"
+    assert _differing_paths("ddflow_dispatch", plan(1), plan(2, "T2")) == [
+        "$.actions[0].id: 'fill:T1' != 'fill:T2'",
+        "$.actions[0].item: 'T1' != 'T2'",
+    ]
+    assert not _surfaces_agree("ddflow_lanes", plan(1), plan(2)), "masked for dispatch only"
 
 
 def test_a_migrated_tool_gives_both_surfaces_the_SAME_data(repo):
