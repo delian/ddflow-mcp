@@ -701,3 +701,4 @@
 {"agent":"rc-1","data":{"gate":"ci"},"id":"e8e4f3b35c30d1689336c9b1a","kind":"gate.started","lamport":242682,"schema":1,"subject":"fix-Be7622f23fc","ts":"2026-11-27T11:58:31.844823Z"}
 {"agent":"rc-1","data":{"at":1795781232.9971247,"holder":"rc-1"},"id":"e25a570f238c95855f31398d4","kind":"lease.renewed","lamport":242736,"schema":1,"subject":"fix-Be7622f23fc","ts":"2026-11-27T12:07:15.165920Z"}
 {"agent":"rc-1","data":{"evidence":{"scores":{"L3b282da430":0.264317496},"surfaced":["L3b282da430"]},"result":"1"},"id":"eeaf68e295fe8a4110b3444f4","kind":"cadence.ran","lamport":242737,"schema":1,"subject":"recall_recheck:fix-Be7622f23fc","ts":"2026-11-27T12:07:19.854697Z"}
+{"agent":"rc-1","data":{"at":1795781622.012628,"holder":"rc-1"},"id":"e55f723391bfd099bc41fe2fc","kind":"lease.renewed","lamport":242778,"schema":1,"subject":"fix-Be7622f23fc","ts":"2026-11-27T12:13:42.531679Z"}
