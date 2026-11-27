@@ -89,6 +89,12 @@ def test_the_cli_stop_from_inside_the_tree_with_no_agent_leaves_a_live_claim_alo
         [sys.executable, "-m", "ddflow", "stop"], cwd=tree, env=env,
         capture_output=True, text=True, timeout=300,
     )  # fmt: skip
+    # It ran, as itself, and found nothing of its own: exit 2 ("holds nothing"), never a crash
+    # that would leave the claim alone for the wrong reason.
+    assert done.returncode == 2 and "holds nothing" in done.stdout + done.stderr, (
+        done.returncode,
+        done.stdout + done.stderr,
+    )
     it = _item(repo)
     assert it.lease is not None and it.lease.holder == HOLDER, done.stdout + done.stderr
     assert not it.paused
