@@ -207,6 +207,7 @@ def _file(
         tags=BSUM.TAG,
         globs=_fix_globs(repo, ids),
         summary=BSUM.summary_text(found["base"], sha, ids, item, gate),
+        test_ids=list(ids),
     )
     if out.exit == 0:
         return str(out.data.get("id", ""))

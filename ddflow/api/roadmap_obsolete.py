@@ -74,7 +74,8 @@ def candidates(st, snap: Mapping[str, Mapping[str, Any]]) -> tuple[list[dict[str
     for bug in sorted(st.bugs.values(), key=lambda b: b.id):
         if bug.fixed_at or bug.invalid_at or TAG not in bug.tags:
             continue
-        ids = BSUM.ids_of_summary(bug.summary)
+        # The recorded field first (B1e7a0c907f); the summary parser only for an older bug.
+        ids = list(bug.test_ids) or BSUM.ids_of_summary(bug.summary)
         if not ids:
             notes.append(f"{bug.id}: cannot read a failing test id from its summary")
             continue

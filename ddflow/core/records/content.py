@@ -82,6 +82,10 @@ class Bug:
     upstream_delivery: str = ""
     upstream_sent_at: str = ""
     upstream_digest: str = ""
+    #: `bug.found` `test_ids`: the failing test ids a baseline-red bug was filed for, kept as a
+    #: field so a reader never parses them back out of the prose summary (B1e7a0c907f); []
+    #: for any other bug and for one filed before the field existed.
+    test_ids: list[str] = field(default_factory=list, metadata={"omit_empty": True})
     #: `bug.found` `repro`: the link to the reproduction bundle ({ref, bytes, mode, truncated}).
     repro: dict[str, Any] = field(default_factory=dict)
     #: `bug.found` `sighted`: what the bug's repro command said the last time it ran
