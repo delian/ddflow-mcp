@@ -94,7 +94,8 @@ def test_blocking_waits_for_the_lane_when_allowed(proj):
         "--timeout",
         "2",
     )
-    assert code in (0, 2), raw  # 2: the fake hangs on purpose, so the bounded wait times out
+    assert code == 2, raw  # the fake hangs on purpose: the bounded wait times out
+    assert got["lane"]["timed_out"] is True
     assert got["lane"]["result"]["lane"] == got["lane"]["id"]
     _stop_all(proj)
 
@@ -111,3 +112,21 @@ def test_the_mcp_family_action_is_the_same_engine(proj):
     )
     assert got["engine"]["action"] == "start" and got["lane"]["id"]
     wait_until(lambda: REG.read(proj, got["lane"]["id"]) is not None, scaled(10))
+
+
+def test_an_invalid_blocking_timeout_is_refused_before_anything_starts(proj):
+    _cfg(proj, allow_blocking=True)
+    code, _got, raw = spawn(
+        proj,
+        "--worker",
+        "claude",
+        "--master",
+        "kilo",
+        "--item",
+        "X-1",
+        "--blocking",
+        "--timeout",
+        "nan",
+    )
+    assert code == 3 and "finite" in raw
+    assert REG.entries(proj) == []

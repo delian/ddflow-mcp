@@ -7,7 +7,10 @@ templates, AA-spawn-plan-fixes) and hands it to the pure planner (`services.spaw
 nothing and claims nothing; the one thing it writes is the brief file a `{prompt_file}` argv reads,
 git-ignored under `.ddflow/local/spawn/briefs/` (only when ddflow runs on the caller's machine).
 A refused plan is exit 3 with the exact next call in each entry (r-no-shell: a caller that cannot
-run it itself is told what to run).
+run it itself is told what to run). That no-start guarantee is `--plan`'s: the one-call ENGINE
+(`--worker W --item I` with neither `--plan` nor `--run`, P-spawn.engine) claims and starts the
+supervised lane when the plan's route is `run` (and waits for it with `--blocking`, when
+`spawn.allow_blocking` allows); for any other route it starts nothing and returns the instruction.
 """
 
 from __future__ import annotations
@@ -290,6 +293,14 @@ def _engine(
     """P-spawn.engine: act on the plan's route (services.spawn.choose): start the supervised lane,
     or return the plan's instruction; ``blocking`` then waits for the lane (bounded)."""
     pick = CH.choose(data, blocking=blocking, allow_blocking=inp.spawn.allow_blocking)
+    if (
+        blocking
+        and pick.action == CH.START
+        and SRES.wait_limit(timeout_s, inp.spawn.wait_timeout_s) is None
+    ):
+        pick = CH.Choice(
+            CH.REFUSE, f"--timeout must be a finite number of seconds, not {timeout_s!r}"
+        )
     engine = pick.to_dict()
     if pick.action == CH.REFUSE:
         return O.refused(
