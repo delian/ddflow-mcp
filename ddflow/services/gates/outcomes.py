@@ -388,10 +388,10 @@ def status(
     required = required_gates(cfg)
     na = not_applicable(it, gates, defs, required=required, diff=diff)
     rows = [(g, it.gate_outcome(g)) for g in gates]
-    from .failed_review import _held_confirmed, unresolved_review_failure  # lazy: a cycle
+    from .failed_review import _filing_ids, _held_confirmed, unresolved_review_failure  # a cycle
 
     answered = _answered_failed_reviews(it, gates, defs, unresolved_review_failure)
-    held = _held_confirmed(it, rows, {*state.items, *state.bugs}, is_triageable, defs)
+    held = _held_confirmed(it, rows, _filing_ids(state), is_triageable, defs)
     settled = _settled(state, it, gates, required, na, answered, cfg)
     done = [g for g in gates if settled[g] and g not in na]
     blocked = [g for g in _with_outcome(rows, "failed") if g not in answered]
