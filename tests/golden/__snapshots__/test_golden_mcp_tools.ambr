@@ -1075,7 +1075,7 @@
          },
          "into": {
           "type": "string",
-          "description": "Comma-separated 'sub-id=title' pairs. At least two."
+          "description": "'sub-id=title' pairs, one per line or comma-separated; at least two."
          },
          "phase": {
           "type": "string",

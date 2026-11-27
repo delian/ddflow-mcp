@@ -67,14 +67,19 @@ def item_edit(a: dict):
 
 
 def _into_specs(raw) -> list[str]:
-    """The MCP `into` string as split specs (B3c5a0dc18d): cut only where the next `<id>=`
-    begins, so a comma inside a title stays in it; a string with no `=` at all is a list of
-    bare ids, cut at every comma."""
+    """The MCP `into` string as split specs (B3c5a0dc18d). One spec per LINE when the string
+    has line breaks: unambiguous, a title may hold commas and `=`. Otherwise a list with no
+    `=` at all is bare ids cut at every comma, and a titled list is cut only where the next
+    `<id>=` begins (an empty id before `=` too: an auto-numbered part), so a comma inside a
+    title stays in it. A title holding `, word=` cannot be told from a new part in the comma
+    form: use one spec per line for it."""
     text = str(raw or "")
-    if "=" not in text:
+    if "\n" in text.strip():
+        parts = text.splitlines()
+    elif "=" not in text:
         parts = text.split(",")
     else:
-        parts = re.split(r",(?=\s*[^,=\s]+\s*=)", text)
+        parts = re.split(r",(?=\s*[^,=\s]*\s*=)", text)
     return [p.strip() for p in parts if p.strip()]
 
 
@@ -366,7 +371,7 @@ COMMANDS: tuple[Command, ...] = (
             Param("id", help="The item to split.", cli_help="", positional=True),
             Param(
                 "into",
-                help="Comma-separated 'sub-id=title' pairs. At least two.",
+                help="'sub-id=title' pairs, one per line or comma-separated; at least two.",
                 cli_help="repeatable: 'sub-id=title', or just 'sub-id'",
                 tool_required=True,
                 action="append",

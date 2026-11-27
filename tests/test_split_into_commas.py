@@ -69,3 +69,31 @@ def test_task_add_refuses_an_id_with_spaces(repo):
     run_cli(repo, "init")
     code, out, err = run_cli(repo, "task", "add", "a (b)", "--title", "t")
     assert code != 0 and "a (b)" in out + err, (code, out, err)
+
+
+def test_one_spec_per_line_keeps_commas_and_equals_in_titles(repo):
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "P1", "--title", "parent")
+    into = "P1.a=Bump GOPROXY=direct, GOFLAGS=-mod=mod\nP1.b=Done"
+    res = _mcp(repo, "ddflow_split", id="P1", into=into)
+    assert not res.get("isError"), res
+    rows = _items(repo)
+    assert rows["P1.a"]["title"] == "Bump GOPROXY=direct, GOFLAGS=-mod=mod"
+    assert "GOFLAGS" not in rows
+
+
+def test_auto_numbered_parts_still_split(repo):
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "P1", "--title", "parent")
+    res = _mcp(repo, "ddflow_split", id="P1", into="=first part,=second part")
+    assert not res.get("isError"), res
+    titles = {r["title"] for i, r in _items(repo).items() if i != "P1"}
+    assert {"first part", "second part"} <= titles, titles
+
+
+def test_a_split_part_with_spaces_in_its_id_is_refused(repo):
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "P1", "--title", "parent")
+    res = _mcp(repo, "ddflow_split", id="P1", into="a b, c d")
+    assert res.get("isError"), res
+    assert not {"a b", "c d"} & set(_items(repo))
