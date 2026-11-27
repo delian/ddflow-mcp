@@ -1,23 +1,24 @@
 """Bbf2de58397: a ci run whose suite the owner watchdog ended at the run's overall deadline was
 recorded FAILED ('exited 1', no failing test named). A run cut by its own deadline measured
 nothing: it is unavailable with the deadline named (r-unavailable-not-pass), never a failure the
-item must fix. A real failure beside the cut -- a failing test it names, or another hook that
-failed on its own -- still fails."""
+item must fix. The cut is told by the cut file the watchdog writes (the side channel the run
+names in its env), never by the stage's output, which a test may fill with the same words. A
+real verdict beside the cut -- a failing test it names, a second red hook, a red selection --
+still fails. B897491a4c6: the watchdog's deadline starts after the suite-slot wait."""
 
 from __future__ import annotations
 
 from contextlib import contextmanager
+from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
-
+from ddflow.services.ci import owner_watchdog as OW
 from ddflow.services.ci import runner as R
 from ddflow.services.ci import runner_stages as RS
-from ddflow.services.ci.owner_watchdog import DEADLINE_PAST, DEADLINE_VAR
 from ddflow.services.cmdrunner import CommandRun
 
 CMD = "pre-commit run --hook-stage pre-push"
-CUT = f"ddflow: {DEADLINE_PAST}"
+SAID = f"ddflow: {OW.DEADLINE_PAST}"  # what the watchdog prints; a test may print it too
 
 
 def _hooks(*rows: tuple[str, str, str]) -> str:
@@ -30,8 +31,8 @@ def _hooks(*rows: tuple[str, str, str]) -> str:
     return "\n".join(out) + "\n"
 
 
-def _run(output: str, code: int = 1) -> CommandRun:
-    return CommandRun("ran", command=CMD, code=code, out=output)
+def _run(output: str, code: int = 1, *, cut: bool = False) -> CommandRun:
+    return CommandRun("ran", command=CMD, code=code, out=output, kind=RS.CUT if cut else "")
 
 
 def _scope() -> SimpleNamespace:
@@ -40,46 +41,63 @@ def _scope() -> SimpleNamespace:
     )
 
 
+def _result(out: str, *, cut: bool, scope=None):
+    return R._result(_run(out, cut=cut), "", CMD, "abc", "main", scope or _scope())
+
+
 def test_regression_a_suite_cut_by_the_run_deadline_is_unavailable_not_failed():
-    out = _hooks(
-        ("ruff check", "Passed", ""),
-        ("tests", "Failed", f"........ [ 40%]\n{CUT}"),
-    )
-    res = R._result(_run(out), "", CMD, "abc", "main", _scope())
+    out = _hooks(("ruff check", "Passed", ""), ("tests", "Failed", f"........ [ 40%]\n{SAID}"))
+    res = _result(out, cut=True)
     assert res.status == "unavailable", (res.status, res.reason)
     assert "deadline" in res.reason and "timeout_s" in res.reason, res.reason
     # No consumer may read a failure the status denies: only the checks that passed remain.
     assert [(c.id, c.ok) for c in res.checks] == [("ruff check", True)], res.checks
 
 
+def test_output_that_only_says_the_words_is_no_cut():
+    """No cut file, so no cut: a failing test that printed the watchdog's words at column 0."""
+    out = _hooks(("tests", "Failed", f"----- Captured stdout call -----\n{SAID}\n1 failed"))
+    res = _result(out, cut=False)
+    assert res.status == "failed" and res.reason == f"{CMD} exited 1", res.reason
+
+
 def test_a_cut_suite_that_already_named_a_failing_test_still_fails():
-    out = _hooks(("tests", "Failed", f"FAILED tests/test_x.py::test_y - boom\n{CUT}"))
-    res = R._result(_run(out), "", CMD, "abc", "main", _scope())
-    assert res.status == "failed", res.reason
+    out = _hooks(("tests", "Failed", f"FAILED tests/test_x.py::test_y - boom\n{SAID}"))
+    assert _result(out, cut=True).status == "failed"
 
 
-def test_another_hook_that_failed_on_its_own_still_fails_the_run():
-    out = _hooks(
-        ("ruff check", "Failed", "a.py:1:1: F401 unused import"),
-        ("tests", "Failed", CUT),
-    )
-    res = R._result(_run(out), "", CMD, "abc", "main", _scope())
-    assert res.status == "failed", res.reason
+def test_a_second_red_hook_beside_the_cut_one_still_fails_the_run():
+    out = _hooks(("ruff check", "Failed", "a.py:1:1: F401"), ("tests", "Failed", SAID))
+    assert _result(out, cut=True).status == "failed"
 
 
-def test_a_plain_failure_without_the_cut_is_unchanged():
-    out = _hooks(("tests", "Failed", "1 failed"))
-    res = R._result(_run(out), "", CMD, "abc", "main", _scope())
-    assert res.status == "failed" and res.reason == f"{CMD} exited 1"
+def test_a_second_red_hook_with_no_output_still_fails_the_run():
+    out = _hooks(("tests", "Failed", SAID)) + "silent-hook" + "." * 20 + "Failed\n"
+    assert _result(out, cut=True).status == "failed"
 
 
-def _stages(monkeypatch, outputs: list[tuple[int, str]]) -> SimpleNamespace:
-    """Run the selected-then-always test stages with each stage's (exit, output) scripted."""
+def test_a_selected_runs_cut_hook_stage_is_marked_no_verdict_too():
+    scope = _scope()
+    hooks = "the non-test hooks"
+    scope.ok, scope.unran = {"hooks": False}, set()
+    scope.why = f"selected 1 file; {hooks} failed, so the selected tests did not run"
+    res = _result(_hooks(("ruff check", "Passed", ""), ("tests", "Failed", SAID)), cut=True, scope=scope)  # fmt: skip
+    assert res.status == "unavailable", res.reason
+    assert scope.unran == {"hooks"} and f"{hooks} could not run" in scope.why, scope.why
+    assert res.scope["ran"] == {"hooks": "unavailable"}, res.scope
+
+
+def _stages(monkeypatch, tmp_path: Path, outputs: list[tuple[int, str, bool]]):
+    """Run the selected-then-always test stages, each stage's (exit, output, cut?) scripted; a
+    cut stage writes the cut file, as its watchdog would."""
+    cut_file = tmp_path / R.CUT_FILE
     runs = iter(outputs)
 
     class Runner:
         def run(self, *_a, **_k):
-            code, out = next(runs)
+            code, out, cut = next(runs)
+            if cut:
+                cut_file.write_text(OW.DEADLINE_PAST)
             return CommandRun("ran", command="pytest", code=code, out=out)
 
     monkeypatch.setattr(RS, "CommandRunner", Runner)
@@ -89,35 +107,50 @@ def _stages(monkeypatch, outputs: list[tuple[int, str]]) -> SimpleNamespace:
     scope.tests, scope.always = ["tests/test_x.py"], ["tests/test_guard.py"]
     scope.command, scope.always_command = "pytest tests/test_x.py", "pytest tests/test_guard.py"
     scope.ok, scope.unran, scope.why = {"hooks": True}, set(), "selected 1 file"
+    env = {OW.CUT_FILE_VAR: str(cut_file)}
     hooks = _run(_hooks(("ruff check", "Passed", "")), code=0)
-    p, prefix, _spent = RS._run_test_stages(None, None, scope, 600, {}, None, (hooks, 1.0), scope.unran, False)  # fmt: skip
+    p, prefix, _spent = RS._run_test_stages(None, None, scope, 600, {}, None, (hooks, 1.0), scope.unran, False, env)  # fmt: skip
     scope.result = R._result(p, prefix, CMD, "abc", "main", scope)
     return scope
 
 
-def test_a_test_stage_cut_after_the_hooks_passed_is_unavailable_too(monkeypatch):
-    scope = _stages(monkeypatch, [(0, "1 passed"), (1, f"..... [ 10%]\n{CUT}\n")])
+def test_a_test_stage_cut_after_the_hooks_passed_is_unavailable_too(monkeypatch, tmp_path):
+    scope = _stages(monkeypatch, tmp_path, [(0, "1 passed", False), (1, f"...{SAID}\n", True)])
     res = scope.result
     assert res.status == "unavailable", (res.status, res.reason)
     assert all(c.ok for c in res.checks), res.checks
     assert scope.unran == {"always"} and "could not run" in scope.why, scope.why
 
 
-def test_a_red_selection_followed_by_cut_guards_still_fails(monkeypatch):
-    """The selection reached its own red verdict (output failed_tests cannot parse); only the
-    guards after it were cut. The run is failed, the selection's failure kept."""
-    scope = _stages(monkeypatch, [(1, "1 failed"), (1, f"..... [ 10%]\n{CUT}\n")])
+def test_a_red_selection_followed_by_cut_guards_still_fails(monkeypatch, tmp_path):
+    scope = _stages(monkeypatch, tmp_path, [(1, "1 failed", False), (1, f"...{SAID}\n", True)])
     res = scope.result
     assert res.status == "failed", (res.status, res.reason)
     assert any(not c.ok and c.id.startswith("selected") for c in res.checks), res.checks
     assert "selected" not in scope.unran and "always" in scope.unran, scope.unran
 
 
-def test_regression_the_watchdog_deadline_starts_after_the_suite_slot_wait(monkeypatch):
+def test_a_stage_that_printed_the_words_but_was_not_cut_stays_red(monkeypatch, tmp_path):
+    scope = _stages(monkeypatch, tmp_path, [(0, "1 passed", False), (1, f"{SAID}\n1 failed", False)])  # fmt: skip
+    assert scope.result.status == "failed" and scope.unran == set(), scope.unran
+
+
+def test_the_watchdog_writes_the_cut_file_only_for_the_deadline(monkeypatch, tmp_path):
+    monkeypatch.setattr(OW.PROC, "hard_exit", lambda code: None)
+    monkeypatch.setitem(OW._state, "stderr_fd", None)
+    gone, past = tmp_path / "gone", tmp_path / "past"
+    OW._abort(OW.OWNER_GONE, str(gone))
+    OW._abort(OW.DEADLINE_PAST, str(past))
+    assert not gone.exists() and past.read_text().strip() == OW.DEADLINE_PAST
+
+
+def test_regression_the_watchdog_deadline_starts_after_the_suite_slot_wait(monkeypatch, tmp_path):
     """B897491a4c6: the queue wait never comes off the budget (B4f35548c0a), so the deadline the
-    suite is handed is budget seconds from when the checks start, not from before the wait."""
+    suite is handed is budget seconds from when the checks start, not from before the wait; the
+    cut file sits in the run's tree, a leftover removed."""
     now = {"t": 100.0}
     monkeypatch.setattr(R, "CLOCK", SimpleNamespace(monotonic=lambda: now["t"]))
+    (tmp_path / R.CUT_FILE).write_text("stale")
 
     @contextmanager
     def hold(*_a, **_k):
@@ -132,77 +165,7 @@ def test_regression_the_watchdog_deadline_starts_after_the_suite_slot_wait(monke
 
     monkeypatch.setattr(R.SL, "hold", hold)
     monkeypatch.setattr(R, "_execute", execute)
-    R._run_locked(None, "h", None, CMD, None, 60, None, {}, True, {"X": "1"})
-    assert float(seen[DEADLINE_VAR]) == 5100.0 + 60 and seen["X"] == "1"
-
-
-def test_a_test_that_merely_quotes_the_abort_line_is_not_a_cut():
-    """A failing assertion that echoes the phrase (indented, inside other text) is the test's own
-    red verdict, not the watchdog's abort."""
-    # pytest prints assertion echoes only in its end-of-session report, beside the summary line.
-    quoted = (
-        f"E       AssertionError: assert '{CUT}' in out\nE   {CUT}\n"
-        "FAILED tests/test_x.py::test_y - AssertionError"
-    )
-    out = _hooks(("tests", "Failed", quoted))
-    res = R._result(_run(out), "", CMD, "abc", "main", _scope())
-    assert res.status == "failed", res.reason
-
-
-def test_a_stage_whose_output_names_a_failing_test_is_not_marked_cut(monkeypatch):
-    scope = _stages(monkeypatch, [(0, "1 passed"), (1, f"FAILED tests/test_guard.py::t - x\n{CUT}\n")])  # fmt: skip
-    assert scope.result.status == "failed" and "always" not in scope.unran, scope.unran
-
-
-def test_a_selected_runs_hook_stage_cut_is_marked_no_verdict_too():
-    """The initial pre-commit stage of a selected run was itself cut (a hook ran an armed pytest):
-    the stage evidence must say no verdict, like the result."""
-    scope = _scope()
-    hooks = "the non-test hooks"
-    scope.ok, scope.unran = {"hooks": False}, set()
-    scope.why = f"selected 1 file; {hooks} failed, so the selected tests did not run"
-    out = _hooks(("ruff check", "Passed", ""), ("tests", "Failed", CUT))
-    res = R._result(_run(out), "", CMD, "abc", "main", scope)
-    assert res.status == "unavailable", res.reason
-    assert scope.unran == {"hooks"} and f"{hooks} could not run" in scope.why, scope.why
-    assert res.scope["ran"] == {"hooks": "unavailable"}, res.scope
-
-
-def test_a_hook_that_failed_on_its_own_keeps_its_stage_failed():
-    scope = _scope()
-    scope.ok, scope.unran, scope.why = {"hooks": False}, set(), "the non-test hooks failed"
-    out = _hooks(("ruff check", "Failed", "a.py:1:1: F401"), ("tests", "Failed", CUT))
-    res = R._result(_run(out), "", CMD, "abc", "main", scope)
-    assert res.status == "failed" and scope.unran == set(), (res.status, scope.unran)
-
-
-def test_the_abort_right_after_unterminated_progress_on_the_other_stream_is_a_cut():
-    """As in the real logs: the abort (stderr) follows pytest's progress dots (stdout) on one line,
-    whether the hook's pipe merged them or CommandRun.output joined out and err."""
-    res = R._result(
-        CommandRun("ran", command=CMD, code=1, out=".....", err=CUT + "\n"),
-        "", CMD, "abc", "main", _scope(),
-    )  # fmt: skip
-    assert res.status == "unavailable", res.reason
-    merged = _hooks(("tests", "Failed", f"....................{CUT}\n{CUT}\nF{CUT}"))
-    assert R._result(_run(merged), "", CMD, "abc", "main", _scope()).status == "unavailable"
-
-
-@pytest.mark.parametrize(
-    "row",
-    [
-        f"tests/test_ci_runner.py {CUT}",
-        f"........          [ 42%]{CUT}",
-        f"tests/t.py ..F{CUT}",
-        f"tests/test_a.py ....                                        {CUT}",
-    ],
-)
-def test_the_abort_after_any_part_of_pytests_progress_line_is_a_cut(row):
-    res = R._result(_run(_hooks(("tests", "Failed", row))), "", CMD, "abc", "main", _scope())
-    assert res.status == "unavailable", res.reason
-
-
-@pytest.mark.parametrize("row", [f"INFO {CUT}", f"note: {CUT}", f"  {CUT}", f"'{CUT}'"])
-def test_other_text_before_the_phrase_is_not_a_cut(row):
-    res = R._result(_run(_hooks(("tests", "Failed", row))), "", CMD, "abc", "main", _scope())
-    assert res.status == "failed", res.reason
+    R._run_locked(None, "h", tmp_path, CMD, None, 60, None, {}, True, {"X": "1"})
+    assert float(seen[OW.DEADLINE_VAR]) == 5100.0 + 60 and seen["X"] == "1"
+    assert seen[OW.CUT_FILE_VAR] == str(tmp_path / R.CUT_FILE)
+    assert not (tmp_path / R.CUT_FILE).exists()

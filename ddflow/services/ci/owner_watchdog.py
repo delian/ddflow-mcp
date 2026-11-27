@@ -24,11 +24,11 @@ writes and the instant the suite compares agree without any clock discipline bet
 
 from __future__ import annotations
 
-import re
 import threading
 from pathlib import Path
 
 from ...adapters import env as ENV
+from ...adapters import fsio as FSIO
 from ...adapters import proc as PROC
 from ...adapters.clock import DEFAULT as CLOCK
 
@@ -46,36 +46,33 @@ POLL_S = 0.5
 #: code alone).
 OWNER_GONE = "the ddflow ci run that owns this suite is gone"
 DEADLINE_PAST = "the ddflow ci run's overall deadline has passed"
-#: A line holding the abort, preceded by at most what pytest writes on its progress line: a test
-#: file's path, progress characters (``.FEsxX``) and the fill spaces (the abort can land between
-#: any two of pytest's writes: path, letters, fill, marker), and the ``[ 42%]`` marker.
-_CUT_LINE = re.compile(
-    r"^(?:\S+\.py ?)?(?:[.FEsxX]+ *)?(?:\[ *\d+%\])?" + re.escape(f"ddflow: {DEADLINE_PAST}") + r"$"
-)
+#: A file the run names for the suite: the watchdog writes it when it ends the session at the
+#: deadline, so the run knows the stage was cut without parsing the stage's output, where a test
+#: may print the same words (Bbf2de58397). Not in the env: nothing is written.
+CUT_FILE_VAR = "DDFLOW_CI_CUT_FILE"
 
 
-def was_cut(output: str) -> bool:
-    """Whether a stage's output carries this watchdog's deadline abort: the stage was ended at the
-    run's overall deadline and gave no verdict of its own (Bbf2de58397). The abort is written to
-    stderr, which shares the hook's pipe with pytest's stdout, so it can land right after an
-    unterminated progress line (``.....ddflow: ...``, ``tests/t.py ddflow: ...``, ``..   [ 42%]ddflow:
-    ...``; one line per xdist worker after that). A line counts when it is the abort, preceded by
-    nothing but what pytest writes on its progress line -- so a test
-    that merely quotes the phrase (an assertion echoed by pytest, an indented log) is not read as
-    the abort."""
-    return any(_CUT_LINE.match(row.rstrip()) for row in (output or "").splitlines())
-
-
-def owner_env(deadline: float, owner_pid: int | None = None) -> dict[str, str]:
-    """The two environment variables that arm the suite's watchdog for one run.
+def owner_env(deadline: float, owner_pid: int | None = None, cut_file: str = "") -> dict[str, str]:
+    """The environment variables that arm the suite's watchdog for one run.
 
     ``deadline`` is a ``time.monotonic()`` instant; ``owner_pid`` defaults to this process's pid
-    (the `ddflow ci run` that hands the deadline over is the owner). ``repr`` of the float keeps
+    (the `ddflow ci run` that hands the deadline over is the owner); ``cut_file``, when given, is
+    the file the watchdog writes if the deadline ends the session. ``repr`` of the float keeps
     the value exact across the process boundary."""
-    return {
+    env = {
         OWNER_PID_VAR: str(PROC.current_pid() if owner_pid is None else owner_pid),
         DEADLINE_VAR: repr(float(deadline)),
     }
+    if cut_file:
+        env[CUT_FILE_VAR] = cut_file
+    return env
+
+
+def was_cut(env: dict[str, str] | None) -> bool:
+    """Whether the watchdog of a stage run with ``env`` ended it at the run's deadline: the cut
+    file that env names exists (Bbf2de58397)."""
+    path = (env or {}).get(CUT_FILE_VAR, "")
+    return bool(path) and Path(path).exists()
 
 
 def pid_alive(pid: int) -> bool:
@@ -117,15 +114,16 @@ def abort_reason(owner_pid: int, deadline: float, now: float | None = None) -> s
 class _Watchdog:
     """One armed session: the handoff it was given and the thread that keeps watching it."""
 
-    def __init__(self, owner_pid: int, deadline: float) -> None:
+    def __init__(self, owner_pid: int, deadline: float, cut_file: str = "") -> None:
         self.owner_pid = owner_pid
         self.deadline = deadline
+        self.cut_file = cut_file
         self._stop = threading.Event()
 
     def run(self) -> None:
         while not self._stop.wait(POLL_S):
             if reason := abort_reason(self.owner_pid, self.deadline):
-                _abort(reason)
+                _abort(reason, self.cut_file)
 
     def stop(self) -> None:
         self._stop.set()
@@ -143,13 +141,19 @@ def _save_stderr() -> int | None:
         return None
 
 
-def _abort(reason: str) -> None:
+def _abort(reason: str, cut_file: str = "") -> None:
     """End the process now with the reason recorded: written to the stderr fd `_save_stderr` dups at
     arm time, not ``sys.stderr`` (under pytest's default `fd` capture both are the same redirected
     buffer ``os._exit`` would discard before pytest could flush it). The write must not be able to
     fail before the exit -- a closed pipe raises where a signal would not -- so the ``os._exit``
     below always runs. The exit is abrupt on purpose (see the module docstring): the suite cannot
-    outlive this moment by one test."""
+    outlive this moment by one test. A deadline abort first writes ``cut_file`` (when the run named
+    one), best effort: a write that fails only leaves the stage to be read by its exit."""
+    if cut_file and reason == DEADLINE_PAST:
+        try:
+            FSIO.atomic_write(cut_file, reason + "\n", fsync=False)
+        except OSError:
+            pass
     fd = _state["stderr_fd"]
     if fd is not None:
         try:
@@ -167,7 +171,7 @@ def _handoff() -> _Watchdog | None:
     if raw_pid is None or raw_deadline is None:
         return None
     try:
-        return _Watchdog(int(raw_pid), float(raw_deadline))
+        return _Watchdog(int(raw_pid), float(raw_deadline), ENV.DEFAULT.get(CUT_FILE_VAR) or "")
     except ValueError:
         return None
 
@@ -191,7 +195,7 @@ def pytest_configure(config) -> None:
         return
     _state["stderr_fd"] = _save_stderr()
     if reason := abort_reason(watchdog.owner_pid, watchdog.deadline):
-        _abort(reason)  # already triggered at startup: end before one test runs
+        _abort(reason, watchdog.cut_file)  # already triggered at startup: before one test runs
     _state["active"] = watchdog
     threading.Thread(target=watchdog.run, name="ddflow-owner-watchdog", daemon=True).start()
 

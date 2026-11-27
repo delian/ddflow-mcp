@@ -38,6 +38,19 @@ def stage_env(cfg: Config) -> dict[str, str]:
     return {k: v for k, v in child_env(cfg, ci=True).items() if k in keep or k not in own}
 
 
+#: ``CommandRun.kind`` of a stage that ran and was ended by the suite's owner watchdog at the run's
+#: overall deadline: it gave no verdict (Bbf2de58397).
+CUT = "deadline-cut"
+
+
+def _mark_cut(p, env_extra):
+    """``p``, marked `CUT` when it ran red and its watchdog wrote the cut file its env names --
+    the side channel, never the stage's output, which a test may fill with the same words."""
+    if p.ran and p.code and was_cut(env_extra):
+        return replace(p, kind=CUT)
+    return p
+
+
 def _killed(p) -> bool:
     """Whether ``p`` ran and was killed by a signal: the OS reports a negative return code
     (e.g. -15 for SIGTERM), which is no verdict (B512a5d7f35)."""
@@ -189,6 +202,7 @@ def _run_stages(  # noqa: PLR0913, PLR0917 -- one keyword per stage facet; suite
         tick_s=tick_s,
         suite_scope=(suite or SUITE_SCOPE.ScopePlan("off")).next_unit(),
     )
+    p = _mark_cut(p, env_extra)
     spent = p.elapsed_s  # the run's own wall time, summed across its stages (B28537b615d)
     unran: set[str] = set()  # stages whose process never started, or was killed: not a failure
     if selected:
@@ -254,7 +268,8 @@ def _run_test_stages(  # noqa: PLR0913, PLR0917
         scope.ok[label] = p.ran and p.code == 0
         # Killed by a signal (B512a5d7f35) or ended by the owner watchdog at the run's deadline
         # (Bbf2de58397): either way this stage gave no verdict.
-        if not p.ran or _killed(p) or (p.code and was_cut(p.output) and not failed_tests(p.output)):
+        p = _mark_cut(p, env_extra)
+        if not p.ran or _killed(p) or p.kind == CUT:
             unran.add(label)
         if label == "always":
             scope.always_s = p.elapsed_s
