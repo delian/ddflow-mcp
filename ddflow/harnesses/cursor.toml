@@ -113,12 +113,10 @@ by = "container probe, aa-B"
 note = "only with --print (help)"
 
 [facts."headless.output_format"]
-s = "verified"
+s = "documented"
 src = "https://cursor.com/docs/cli/reference/output-format"
 d = "2026-11-27"
-ver = "2026.11.22-e9042b2"
-probe = "agent --help"
-by = "container probe, aa-B"
+by = "docs read, aa-B"
 note = "stream-json events: system/init {session_id, model, cwd, permissionMode}, assistant {message, session_id}, tool_call started/completed {call_id, tool_call, session_id}, result/success {duration_ms, is_error, result, session_id, request_id}; no usage or cost field: cost is unavailable, never 0"
 
 [facts."headless.resume_flag"]
@@ -140,30 +138,24 @@ by = "container probe, aa-B"
 note = "--workspace <path-or-name>"
 
 [facts."headless.effort_flag"]
-s = "verified"
+s = "unverified"
 src = "https://cursor.com/docs/cli/reference/parameters"
 d = "2026-11-27"
-ver = "2026.11.22-e9042b2"
-probe = "agent --help"
-by = "container probe, aa-B"
+by = "docs read, aa-B"
 note = "no effort flag in the parameter list"
 
 [facts."headless.max_turns_flag"]
-s = "verified"
+s = "unverified"
 src = "https://cursor.com/docs/cli/reference/parameters"
 d = "2026-11-27"
-ver = "2026.11.22-e9042b2"
-probe = "agent --help"
-by = "container probe, aa-B"
+by = "docs read, aa-B"
 note = "no turn cap in the parameter list"
 
 [facts."headless.exit_codes"]
-s = "verified"
-src = "https://cursor.com/docs/cli/reference/output-format"
+s = "unverified"
+src = "probe: exit 1 with no login (p12, p13) and for an unknown flag (p14); docs: non-zero on failure"
 d = "2026-11-27"
-ver = "2026.11.22-e9042b2"
-probe = "agent --help"
-by = "container probe, aa-B"
+by = "docs read, aa-B"
 note = "no codes documented beyond non-zero on failure with an error on stderr"
 
 [facts."headless.autonomy"]
@@ -176,13 +168,11 @@ by = "container probe, aa-B"
 note = "-f/--force (alias --yolo) forces allow commands unless explicitly denied (help); permissions.allow/deny in cli-config.json narrow it (docs)"
 
 [facts."autonomy.profiles"]
-s = "verified"
+s = "documented"
 src = "https://cursor.com/docs/cli/reference/permissions"
 d = "2026-11-27"
-ver = "2026.11.22-e9042b2"
-probe = "agent --help"
-by = "container probe, aa-B"
-note = "only force is recorded: an allow-list profile needs a config file the lane would write (same unverified CURSOR_CONFIG_DIR question as the MCP door)"
+by = "docs read, aa-B"
+note = "only force is recorded: an allow-list profile needs a lane-written cli-config.json (permissions.allow/deny) whose enforcement was not run; the probe shows the CLI creates cli-config.json under CURSOR_CONFIG_DIR (p15), so that file can be placed, unlike mcp.json"
 
 [facts."detect.client_names"]
 s = "verified"
@@ -198,7 +188,7 @@ d = "2026-11-27"
 ver = "2026.11.22-e9042b2"
 probe = "agent --help"
 by = "container probe, aa-B"
-note = "the command names are verified; the running process comm was not inspected (a bundled Node.js)"
+note = "agent and cursor-agent are the two links the official installer creates (install.sh, read 2026-11-27) and the probe image recreates; agent --version answered; the running process comm was not inspected (a bundled Node.js)"
 
 [verified]
 date = "2026-10-09"
@@ -208,7 +198,7 @@ probe = "2026-11-27 container probe of the Cursor CLI 2026.11.22-e9042b2 (consen
 unverified = [
   "CLI hook coverage",
   "MCP instructions",
-  "the lane MCP door: VERIFIED that CURSOR_CONFIG_DIR does not move mcp.json and HOME/.cursor/mcp.json is read; writing it into the lane HOME is XA-lane-home-dir-door",
+  "a lane MCP door: none can be declared until XA-lane-home-dir-door writes <lane HOME>/.cursor/mcp.json (the probe settled WHERE the file is read: see [mcp].note)",
   "whether agent -p reads a piped stdin as the prompt and the stream-json shape: a run needs a login or CURSOR_API_KEY (one service call, ask first)",
 ]
 

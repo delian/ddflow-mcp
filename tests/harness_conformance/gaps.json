@@ -262,6 +262,7 @@
   "cursor:budget-limits",
   "cursor:conformance-levels-1-7",
   "cursor:cost-exposed",
+  "cursor:headless-launch",
   "cursor:hook-injection-in-lanes",
   "cursor:instruction-file",
   "cursor:limit-detection",
