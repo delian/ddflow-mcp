@@ -12,7 +12,7 @@ the value may be a secret, which keeps every digest off. A scrub removes the old
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -154,9 +154,7 @@ def _new_values(kind: str, fields: Mapping[str, Any]) -> tuple[dict[str, Any], O
 
 
 def _permission(
-    log: Any,
-    cfg: Any,
-    st: Any,
+    loaded: tuple[Any, Any, Any],
     kind: str,
     rid: str,
     new: Mapping[str, Any],
@@ -165,15 +163,21 @@ def _permission(
     secret: bool,
     approval: str,
     agent: str,
+    operator: Callable[[], tuple[dict[str, Any], O.Outcome | None]] | None = None,
 ) -> tuple[dict[str, Any], O.Outcome | None]:
     """(stamp, refusal): who may correct. A person may; an agent may its own record and one
-    on an item it holds; any other correction is the operator's, by an approval."""
+    on an item it holds; any other correction is the operator's, by an approval. ``operator``
+    answers INSTEAD of the single-record approval when the operator is needed: a batch asks
+    once for all its records (`record_correct_batch`), through this one permission rule."""
     if not IDN.agent_marker(agent):
         return {}, None
+    log, cfg, st = loaded
     me = log.agent_id
     rec = RU._record_of(st, kind, rid)
     if _author(log, kind, rid) == me or _holds(st, kind, rid, rec, me, cfg.lease.grace_s):
         return {}, None
+    if operator is not None:
+        return operator()
     names = ",".join(sorted(new))
     # The approval is of THIS correction: the new text is bound into the digest, so an approval
     # for one text cannot be spent on another. The ask records the digest, and a digest of a
@@ -201,6 +205,30 @@ def _permission(
     )
 
 
+def event_data(
+    rc: Any,
+    kind: str,
+    new: Mapping[str, Any],
+    reason: str,
+    *,
+    secret: bool = False,
+    stamp: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """The data of one `record.corrected` event (the single form and a batch write the same)."""
+    return {
+        "kind": kind,
+        "fields": dict(new),
+        "reason": reason,
+        "digest_chars": rc.correct_digest_chars,
+        "min_chars": rc.correct_min_digest_chars,
+        # A digest of a value that may be a secret confirms a guess: off whenever the writer
+        # said so, and off unless a knob turned it on.
+        "digest_old": bool(rc.correct_digest_old) and not secret,
+        "digest_new": bool(rc.correct_digest_new) and not secret,
+        **(stamp or {}),
+    }
+
+
 def correct(
     repo: Path,
     rid: str,
@@ -225,26 +253,11 @@ def correct(
     if refusal is not None:
         return refusal
     stamp, refusal = _permission(
-        log, cfg, st, kind, rid, new, reason=reason, secret=secret, approval=approval, agent=agent
+        (log, cfg, st), kind, rid, new, reason=reason, secret=secret, approval=approval, agent=agent
     )
     if refusal is not None:
         return refusal
-    log.append(
-        RU.KIND,
-        rid,
-        {
-            "kind": kind,
-            "fields": new,
-            "reason": reason,
-            "digest_chars": rc.correct_digest_chars,
-            "min_chars": rc.correct_min_digest_chars,
-            # A digest of a value that may be a secret confirms a guess: off whenever the writer
-            # said so, and off unless a knob turned it on.
-            "digest_old": bool(rc.correct_digest_old) and not secret,
-            "digest_new": bool(rc.correct_digest_new) and not secret,
-            **stamp,
-        },
-    )
+    log.append(RU.KIND, rid, event_data(rc, kind, new, reason, secret=secret, stamp=stamp))
     return O.ok(
         VERB,
         id=rid,

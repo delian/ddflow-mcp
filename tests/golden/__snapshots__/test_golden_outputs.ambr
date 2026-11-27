@@ -5009,6 +5009,11 @@
           wrong, never what it was: a long one is usually the old text pasted in.
       records.correct_max_fields = 8   [default]
           Most fields one `ddflow correct` may replace in one event.
+      records.correct_batch_max = 200   [default]
+          Most records one batch `ddflow correct` (`--ids`, `--batch FILE`) may name.
+          One approval request lists every one of them with the value it holds and the
+          value it would get, and carries one use per record: this bound is the length
+          of the question a person reads and the most uses one answer grants.
       recovery.session_start = 'propose'   [default]
           What a new control session does about lanes it could resume (their owner
           session is dead, the machine restarted, a lease is about to lapse, or
