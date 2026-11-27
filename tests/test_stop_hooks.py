@@ -216,7 +216,10 @@ def test_a_sibling_that_starts_after_the_check_keeps_its_work(held, monkeypatch)
 
     monkeypatch.setattr(H, "_other_open_session", race)
     stdin = json.dumps({"session_id": "s-me", "reason": "exit", "cwd": str(held)})
-    H._run_hook(held, "session_end", "claude", AGENT, stdin)
+    got = H._run_hook(held, "session_end", "claude", AGENT, stdin)
+    note = str(getattr(got, "note", got))
+    assert "failed" not in note, note  # the guard ran, it did not raise
+    assert f"kept {ITEM}" in note, note
     assert len(calls) >= 2, calls  # asked again inside stop
     assert (_show(held).get("lease") or {}).get("holder") == AGENT
     assert _paused(held) == []

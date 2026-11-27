@@ -324,12 +324,20 @@ def _lost_row(repo: Path, ctx: Leaving, log, it, *, landed: bool = False) -> dic
 def _paused_row(
     repo: Path, ctx: Leaving, item: str, why: str, *, landed: bool = False
 ) -> dict[str, Any]:
-    """Pause ``item`` on the way out; `why` it was not finished goes in the note."""
-    log, cfg, st = _load_fresh(repo, ctx.agent)
-    if (lost := _lost_row(repo, ctx, log, st.items[item], landed=landed)) is not None:
-        return lost
-    note = " -- ".join(filter(None, [ctx.note, why]))
-    done = _record(repo, log, cfg, st.items[item], note)
+    """Pause ``item`` on the way out; `why` it was not finished goes in the note.
+
+    With a guard (an automatic stop), the fold the guard is asked of and the pause that follows
+    run under ONE hold of the log's append lock: a sibling session cannot start between the
+    check and the write (Be404de308f); one that tries waits, then finds the item paused."""
+    log, _cfg, _st = _load_fresh(repo, ctx.agent)
+    with log.transaction():
+        log, cfg, st = _load_fresh(repo, ctx.agent)
+        if ctx.guard is not None and (keep := ctx.guard(st)):
+            return {"item": item, "did": "kept", "why": keep}
+        if (lost := _lost_row(repo, ctx, log, st.items[item], landed=landed)) is not None:
+            return lost
+        note = " -- ".join(filter(None, [ctx.note, why]))
+        done = _record(repo, log, cfg, st.items[item], note)
     return {
         "item": item,
         "did": "paused",
@@ -358,15 +366,6 @@ def _land(repo: Path, ctx: Leaving, item: str, where: dict) -> tuple[bool, dict 
     return bool(merged.data.get("lease_released")), None
 
 
-def _guarded(repo: Path, ctx: Leaving, item: str) -> dict[str, Any] | None:
-    """The `kept` row when the caller's guard, asked of a fresh fold now, says not to pause."""
-    if ctx.guard is None:
-        return None
-    _log, _cfg, st = _load_fresh(repo, ctx.agent)
-    why = ctx.guard(st)
-    return {"item": item, "did": "kept", "why": why} if why else None
-
-
 def _leave(repo: Path, ctx: Leaving, item: str) -> dict[str, Any]:
     """Finish ``item`` if the gates allow, else pause it; the row says which."""
     if (lost := _lost_now(repo, ctx, item)) is not None:
@@ -377,8 +376,6 @@ def _leave(repo: Path, ctx: Leaving, item: str) -> dict[str, Any]:
         return {"item": item, "did": "left", "why": contested.reason}
     why = AUTO_NOTE if ctx.auto else _not_done(repo, log, cfg, st, it, ctx.model)
     if why:
-        if (kept := _guarded(repo, ctx, item)) is not None:
-            return kept
         return _paused_row(repo, ctx, item, why)
     if (lost := _lost_now(repo, ctx, item)) is not None:
         return lost
