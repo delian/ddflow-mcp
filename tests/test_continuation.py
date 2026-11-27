@@ -257,8 +257,11 @@ def test_a_quota_store_that_cannot_be_read_stops_it_and_an_absent_one_does_not(p
     store = tmp_path / "xdg" / "ddflow" / "quotas.json"
     store.parent.mkdir(parents=True, exist_ok=True)
     store.write_text("{broken")
-    code, out, _err = _hook(proj, "stop", {"session_id": "s-2"})
+    code, out, err = _hook(proj, "stop", {"session_id": "s-2"})
     assert code == 0 and out.strip() == "", out
+    assert "not continued" in err and "quota could not be read" in err, err
+    store.unlink()  # repaired (here: removed): continuation comes back
+    assert _stop(proj, sid="s-2").get("decision") == "block"
 
 
 def test_an_expired_lease_is_not_held_work(proj):
