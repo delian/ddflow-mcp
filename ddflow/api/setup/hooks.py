@@ -202,6 +202,10 @@ def _capture_prompt(repo: Path, stdin: str, agent: str) -> O.Outcome:
         if not isinstance(text, str):
             return O.ok("hooks", message="", result="skipped", why="no prompt in the hook JSON")
         sid = str(payload.get("session_id") or payload.get("conversation_id") or "")
+        try:  # the legacy alias resets the continuation count and reads the session phrase too
+            CS.on_prompt(repo, Config.load(repo), S.harness_sid(sid), text)
+        except (OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError):
+            pass  # capture still runs: a hook must not break the prompt it observes
         return _prompt_core(repo, agent, sid, text, str(payload.get("model") or ""))
     except Exception as exc:  # a hook must not break the prompt it observes
         return O.ok("hooks", message="", result="skipped", why=f"{type(exc).__name__}: {exc}")
@@ -460,7 +464,7 @@ def _continuation(repo: Path, agent: str, p, plan) -> tuple[str, str]:
     st = fold(log.read_all(), strict=False)
     sid = S.harness_sid(p.session_id)
     if not sid:  # no session to count against: a continuation could not be bounded, so none
-        return "", "ddflow hooks: no session id in the stop event: not continued"
+        return "", ""
     guard = bool(p.raw.get(mech.loop_guard)) if mech.loop_guard else False
     inp, session = CS.gather(
         repo, cfg, st, agent=who.id, sid=sid, harness=plan.harness, loop_guard_active=guard

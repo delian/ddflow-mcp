@@ -167,7 +167,7 @@ def test_the_session_off_phrase_turns_it_off_for_that_session_only(proj):
 
 def test_a_stop_without_a_session_id_is_never_continued(proj):
     code, out, err = _hook(proj, "stop", {"stop_hook_active": False})
-    assert code == 0 and out.strip() == "" and "no session id" in err, (out, err)
+    assert code == 0 and out.strip() == "", (out, err)
 
 
 def test_the_session_phrases_ignore_trailing_punctuation_on_both_sides(proj):
@@ -280,4 +280,32 @@ def test_colliding_session_phrases_are_named_not_silently_broken(proj):
     _set(proj, "continuation.session_on_phrase", "Continue off!")
     out = _prompt(proj, "continue off")
     assert "continuation off" in out and "reads the same" in out  # the off switch still works
+    assert _stop(proj) == {}
+
+
+def test_the_installed_claude_stop_hook_is_synchronous(proj):
+    """Its block reply must reach Claude before it stops: an `async` hook is fire-and-forget."""
+    from ddflow.services import claudehooks as CH
+
+    spec = CH.spec("claude", "stop")
+    assert spec.blocking and not spec.background
+    settings = proj / ".claude" / "settings.json"
+    CH.install_spec(proj, spec)
+    data = json.loads(settings.read_text())
+    data["hooks"]["Stop"][0]["hooks"][0]["async"] = True  # as an older ddflow installed it
+    settings.write_text(json.dumps(data))
+    assert CH.drift_state(proj, spec) == "older"  # doctor and the brief name it for a refresh
+    assert "updated" in CH.install_spec(proj, spec)
+    entries = [h for g in json.loads(settings.read_text())["hooks"]["Stop"] for h in g["hooks"]]
+    assert len(entries) == 1 and "async" not in entries[0], entries
+
+
+def test_the_legacy_prompt_alias_also_switches_continuation_off(proj):
+    p = subprocess.run(
+        [sys.executable, "-m", "ddflow", "--repo", str(proj), "--agent", AGENT, "hooks", "prompt"],
+        input=json.dumps({"session_id": "s-1", "prompt": "continue off"}),
+        capture_output=True, text=True, cwd=proj, timeout=300,
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])},
+    )  # fmt: skip
+    assert p.returncode == 0, p.stderr
     assert _stop(proj) == {}
