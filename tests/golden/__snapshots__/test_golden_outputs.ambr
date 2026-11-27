@@ -1339,9 +1339,9 @@
           What the operator says (as a whole prompt) to turn continuation back on for
           the session after `session_off_phrase`.
       continuation.check_quota = True   [default]
-          Read the harness's declared quota (`ddflow quota`) before continuing and
-          stop at a pause. Only a limited profile is read; an unlimited or unknown one
-          never pauses.
+          Read the harness's declared quota (the quota profiles ddflow keeps) before
+          continuing and stop at a pause. Only a limited profile is read; an unlimited
+          or unknown one never pauses.
       continuation.quota_pause_at = 0.95   [default]
           The fraction of a quota window at which continuation stops (the quota
           decision's pause line).
