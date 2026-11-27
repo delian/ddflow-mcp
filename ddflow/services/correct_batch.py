@@ -1,0 +1,211 @@
+"""One approval for a correction of MANY records (bug Bd8af49e843).
+
+`ddflow correct` on a list of records files ONE request on the ask engine: its question lists
+every record with the value it holds now and the value it would get, and it carries as many
+uses as it lists records. A person answers it once; each record then corrected spends one use.
+
+What the person read is what may be written. The request keeps, in its canonical record, the
+list as it was when it was filed: per record the kind, the field and the value it held. At use
+the state is read AGAIN under the log lock, and a record whose value is no longer the one the
+question showed is skipped and named, never corrected: nobody approved its new state.
+
+Nothing here answers an ask: an agent files and spends, a person approves (the engine's rule).
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from ..config import Config
+from ..core import clock
+from ..core import digest as D
+from ..core.handlers.asks import asks_of
+from ..core.model import fold
+from .approvals import consume as CN
+from .approvals import request as R
+from .approvals.canon import Canon
+from .ask import engine as E
+
+VERB = "record.correct"
+#: The marker of a batch in a request's canonical record (`Canon.state` is this JSON).
+MARK = "correct.batch@1"
+#: The verb that lists a whole batch, named in a question that shows only a part of it.
+LIST = "ddflow correct --approval {ask}"
+
+#: (subject, event data) of one correction, and why a record was left alone.
+Effect = tuple[str, dict[str, Any]]
+Plan = Callable[[Any, dict[str, Any]], Sequence[Effect]]
+
+
+@dataclass(frozen=True)
+class Row:
+    """One record of a batch as the question shows it."""
+
+    kind: str
+    id: str
+    #: The record's own name of the field (a generic `body` is a bug's `summary`).
+    name: str
+    #: The value it held when the request was filed, as text (`shown`).
+    old: str
+    #: Where the requester says the new value comes from. Their words: shown quoted, untrusted.
+    evidence: str = ""
+
+
+@dataclass(frozen=True)
+class Batch:
+    field: str
+    new: Any
+    rows: tuple[Row, ...]
+
+    def state(self) -> str:
+        """The canonical text the request binds: the field, the new value and every row."""
+        rows = sorted([r.kind, r.id, r.name, r.old, r.evidence] for r in self.rows)
+        return json.dumps(
+            {"v": MARK, "field": self.field, "new": self.new, "rows": rows},
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+
+    def by_id(self) -> dict[str, Row]:
+        return {r.id: r for r in self.rows}
+
+
+def shown(value: Any) -> str:
+    """A field's value as the one text a question shows and a later read is compared with."""
+    return value if isinstance(value, str) else D.canonical(value)
+
+
+def canon_of(agent: str, batch: Batch, reason: str) -> Canon:
+    state = batch.state()
+    return Canon(
+        verb=VERB,
+        agent=agent,
+        item=f"batch:{D.content_digest(state)[:12]}",
+        target=batch.field,
+        args={"reason": reason, "records": str(len(batch.rows))},
+        state=state,
+    )
+
+
+def stored(row: dict[str, Any] | None) -> Batch | None:
+    """The batch a request was filed for, or None when ``row`` is not a batch request."""
+    if not row or row.get("verb") != VERB:
+        return None
+    try:
+        state = json.loads(json.loads(row.get("canon") or "{}").get("state") or "null")
+    except ValueError:
+        return None
+    if not isinstance(state, dict) or state.get("v") != MARK:
+        return None
+    try:
+        rows = tuple(Row(*(str(c) for c in r)) for r in state["rows"])
+        return Batch(str(state["field"]), state["new"], rows)
+    except (KeyError, TypeError):
+        return None
+
+
+def lines(batch: Batch, *, limit: int, show: int, ask_id: str) -> list[str]:
+    """What the question says of the batch: the count, the new value, and each record with
+    the value it holds, at most ``show`` of them with the rest counted and the verb that lists
+    them all. Every value is one quoted, control-free, clipped line (`request.untrusted`)."""
+    n = len(batch.rows)
+    out = [
+        f"  batch   : {n} record(s), field {batch.field}; one use corrects ONE record, and a "
+        "record that changed since this request is skipped and named, never corrected",
+        f"  new     : {R.untrusted(shown(batch.new), limit)}",
+    ]
+    rows = sorted(batch.rows, key=lambda r: (r.kind, r.id))
+    for r in rows[: max(show, 0)]:
+        line = f"    {r.kind} {r.id}: was {R.untrusted(r.old, limit)}"
+        if r.evidence.strip():
+            line += f"  evidence (requester's, untrusted): {R.untrusted(r.evidence, limit)}"
+        out.append(line)
+    if n > max(show, 0):
+        out.append(
+            f"    (+{n - max(show, 0)} more record(s) not shown here: "
+            f"`{LIST.format(ask=ask_id)}` lists all {n} with the old and the new value)"
+        )
+    return out
+
+
+def file(log, cfg: Config, state, agent: str, batch: Batch, reason: str, *, show: int) -> R.Filed:
+    """Request ONE approval for ``batch`` (or return the identical request still waiting)."""
+    canon = canon_of(agent, batch, reason)
+    if (row := R.pending_for(state, canon)) is not None:
+        return R.Filed(row["id"], False, canon.digest())
+    ask_id = E.new_ask_id()
+    uses = len(batch.rows)
+    site = canon.site
+    asked = E.request(
+        log,
+        cfg,
+        ask_id=ask_id,
+        subject=canon.subject(),
+        text=R.render(
+            canon,
+            reason,
+            cfg.approvals.reason_chars,
+            uses=uses,
+            ask_id=ask_id,
+            evidence=lines(batch, limit=cfg.approvals.reason_chars, show=show, ask_id=ask_id),
+        ),
+        digest=canon.digest(),
+        command=E.Command(
+            verb=VERB,
+            tier=site.tier,
+            min_level=site.min_level,
+            uses=uses,
+            use_ttl_s=cfg.approvals.use_ttl_s,
+            canon=canon.json(),
+        ),
+    )
+    return R.Filed(asked.id, True, canon.digest())
+
+
+def route(log, cfg: Config, filed: R.Filed, agent: str, batch: Batch, reason: str) -> str:
+    """How the request gets answered, in the words every other gated command uses."""
+    return CN.route(
+        filed.id,
+        canon_of(agent, batch, reason),
+        new=filed.new,
+        chat=CN.H.chat_t3(cfg),
+        repo=CN._route_repo(log),
+    )
+
+
+def spend_each(
+    log, cfg: Config, canon: Canon, ask_id: str, plan: Plan, *, now: float | None = None
+) -> tuple[CN.Decision, list[str], int]:
+    """Judge ``ask_id`` against ``canon`` and write the corrections ``plan`` returns, one use
+    spent per correction, all under the log lock. ``(decision, corrected ids, uses left)``.
+
+    ``plan(state, stamp)`` is given the state the lock vouches for, so what it compares a
+    record with is what the record holds at the moment of the write. No more corrections are
+    written than the approval has uses left."""
+    done: list[str] = []
+    left = 0
+    with log.decide_then_append(lambda: fold(log.read_all(), strict=False)) as state:
+        at = clock.now_utc().timestamp() if now is None else now
+        row = asks_of(state).get(ask_id)
+        d = CN._judged(row, canon, ask_id, now=at, cfg=cfg)
+        if d.ok:
+            left = row["uses"] - row["used"]
+            for subject, data in list(plan(state, d.stamp))[:left]:
+                log.append("record.corrected", subject, data)
+                log.append(
+                    "ask.consumed",
+                    ask_id,
+                    {
+                        "id": ask_id,
+                        "by": canon.agent,
+                        "verb": canon.verb,
+                        "digest": d.stamp["digest"],
+                        "effect": subject,
+                    },
+                )
+                done.append(subject)
+            left -= len(done)
+    return d, done, left

@@ -1,0 +1,264 @@
+"""`ddflow correct` on MANY records: one approval request for the whole list (bug Bd8af49e843).
+
+Correcting one field on dozens of records used to file one request per record. A batch files
+ONE request that lists every record with its old and its new value; a person approves it once
+and it is spent per record. The state is read again per record at use: a record that changed
+since the request is skipped and named, never silently corrected.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from conftest import run_cli
+from helpers import state as _state
+
+from ddflow.core.handlers.asks import asks_of
+from ddflow.infra.log import EventLog
+from ddflow.services import approval as AP
+from ddflow.surfaces.mcp import Server
+
+WRONG = "wrong-model"
+RIGHT = "right-model"
+IDS = ("T1", "T2", "T3")
+WHY = "recorded as the wrong model"
+
+
+@pytest.fixture(autouse=True)
+def _a_person(monkeypatch):
+    for var in ("DDFLOW_AGENT", *AP.HARNESS_MARKERS):
+        monkeypatch.delenv(var, raising=False)
+
+
+@pytest.fixture
+def proj(repo):
+    run_cli(repo, "init")
+    carol = EventLog(repo, "carol")
+    for rid in IDS:
+        carol.append("task.added", rid, {"title": f"task {rid}", "body": "b"})
+        carol.append(
+            "item.completed", rid, {"kind": "task", "author_model": WRONG, "model_source": "flag"}
+        )
+    return repo
+
+
+def _batch(*ids, text=RIGHT):
+    argv = ["correct", "--field", "author_model", "--text", text, "--reason", WHY]
+    for rid in ids:
+        argv += ["--ids", rid]
+    return argv
+
+
+def _asks(repo):
+    return asks_of(_state(repo))
+
+
+def _corrections(repo):
+    return [e for e in EventLog(repo).read_all() if e.kind == "record.corrected"]
+
+
+def _models(repo):
+    return {rid: _state(repo).items[rid].author_model for rid in IDS}
+
+
+def _request(repo, argv, agent="bob"):
+    code, out, err = run_cli(repo, *argv, "--approval", "request", agent=agent)
+    assert code == 3, (out, err)
+    return re.search(r"approval (Q[0-9a-f]+)", err).group(1)
+
+
+def _approve(repo, ask_id):
+    digest = _asks(repo)[ask_id]["digest"]
+    code, out, err = run_cli(repo, "approvals", "approve", ask_id, "--digest", digest[:12])
+    assert code == 0, (out, err)
+
+
+def _call(repo, agent, **args):
+    # The connection's own identity, not `as_agent`: a declared identity would follow this
+    # process into the subprocess that plays the PERSON approving.
+    reply = Server(repo, agent=agent).handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "ddflow_task", "arguments": {"action": "correct", **args}},
+        }
+    )
+    text = reply["result"]["content"][0]["text"]
+    try:
+        return json.loads(text)
+    except ValueError:
+        return text
+
+
+def test_a_batch_of_three_files_one_request_and_one_approval_corrects_all(proj):
+    """The regression test of Bd8af49e843."""
+    argv = _batch(*IDS)
+    code, _o, err = run_cli(proj, *argv, agent="bob")
+    assert code == 3 and "--approval request" in err, err
+    assert not _asks(proj) and not _corrections(proj), "a refusal writes nothing"
+
+    ask_id = _request(proj, argv)
+    asks = _asks(proj)
+    assert list(asks) == [ask_id], "ONE request for the three records"
+    row = asks[ask_id]
+    assert row["verb"] == "record.correct" and row["uses"] == 3
+    for rid in IDS:  # the question shows every id with its old and its new value
+        assert re.search(rf"task {rid}: was \"{WRONG}\"", row["text"]), row["text"]
+    assert f'"{RIGHT}"' in row["text"] and "3 record(s)" in row["text"]
+    assert not _corrections(proj), "a request corrects nothing"
+
+    _approve(proj, ask_id)
+    code, out, err = run_cli(proj, "--json", *argv, "--approval", ask_id, agent="bob")
+    assert code == 0, (out, err)
+    assert sorted(json.loads(out)["corrected"]) == list(IDS)
+    assert _models(proj) == dict.fromkeys(IDS, RIGHT)
+    done = _corrections(proj)
+    assert [e.subject for e in done] == list(IDS)
+    assert all(e.data["approval"]["ask"] == ask_id for e in done)
+    row = _asks(proj)[ask_id]
+    assert row["used"] == row["uses"] == 3, "spent per record, and spent"
+    assert [c["effect"] for c in row["consumed"]] == list(IDS)
+
+    # Spent is spent: the same approval corrects nothing a second time.
+    EventLog(proj, "carol").append(
+        "item.completed", "T1", {"kind": "task", "author_model": WRONG, "model_source": "flag"}
+    )
+    code, _o, err = run_cli(proj, *argv, "--approval", ask_id, agent="bob")
+    assert code == 3, err
+    assert _state(proj).items["T1"].author_model == WRONG
+
+
+def test_a_record_changed_since_the_request_is_skipped_and_named(proj):
+    argv = _batch(*IDS)
+    ask_id = _request(proj, argv)
+    _approve(proj, ask_id)
+    # T2 changes between the request and its use: the person approved "wrong-model -> right".
+    EventLog(proj, "carol").append(
+        "item.completed", "T2", {"kind": "task", "author_model": "third-model", "model_source": "x"}
+    )
+    code, out, err = run_cli(proj, "--json", *argv, "--approval", ask_id, agent="bob")
+    assert code == 0, (out, err)
+    data = json.loads(out)
+    assert sorted(data["corrected"]) == ["T1", "T3"]
+    assert [s["id"] for s in data["skipped"]] == ["T2"]
+    assert "changed" in data["skipped"][0]["why"]
+    assert _models(proj) == {"T1": RIGHT, "T2": "third-model", "T3": RIGHT}
+    assert [e.subject for e in _corrections(proj)] == ["T1", "T3"]
+    assert _asks(proj)[ask_id]["used"] == 2, "no use is spent on a record that was not corrected"
+
+    # The text form names it too.
+    EventLog(proj, "carol").append(
+        "item.completed", "T1", {"kind": "task", "author_model": "again", "model_source": "x"}
+    )
+    code, out, err = run_cli(proj, *argv, "--approval", ask_id, agent="bob")
+    assert "T1" in out + err and "skipped" in out + err, (out, err)
+    assert _state(proj).items["T1"].author_model == "again"
+
+
+def test_an_agent_cannot_approve_its_own_batch_request(proj):
+    argv = _batch(*IDS)
+    ask_id = _request(proj, argv)
+    digest = _asks(proj)[ask_id]["digest"]
+    code, _o, _e = run_cli(
+        proj, "approvals", "approve", ask_id, "--digest", digest[:12], agent="bob"
+    )
+    assert code != 0
+    assert _asks(proj)[ask_id]["state"] == "pending"
+    code, _o, err = run_cli(proj, *argv, "--approval", ask_id, agent="bob")
+    assert code == 3 and "not answered" in err, err
+    assert not _corrections(proj)
+
+
+def test_the_approval_is_of_this_list_and_this_value_only(proj):
+    ask_id = _request(proj, _batch("T1", "T2"))
+    _approve(proj, ask_id)
+    for argv in (_batch(*IDS), _batch("T1", "T2", text="another-model")):
+        code, _o, err = run_cli(proj, *argv, "--approval", ask_id, agent="bob")
+        assert code == 3, err
+    assert not _corrections(proj)
+    # A part of the approved list is within it: one record now, the other later.
+    code, out, err = run_cli(proj, *_batch("T2"), "--approval", ask_id, agent="bob")
+    assert code == 0, (out, err)
+    assert _models(proj) == {"T1": WRONG, "T2": RIGHT, "T3": WRONG}
+    assert _asks(proj)[ask_id]["used"] == 1
+
+
+def test_a_batch_works_end_to_end_over_mcp(proj):
+    """No terminal for the agent: the ids go as a list on the existing `correct` action."""
+    args = {"ids": list(IDS), "field": "author_model", "text": RIGHT, "reason": WHY}
+    out = _call(proj, "bob", **args, approval="request")
+    text = json.dumps(out)
+    ask_id = re.search(r"(Q[0-9a-f]{6,})", text).group(1)
+    assert list(_asks(proj)) == [ask_id]
+    _approve(proj, ask_id)
+    out = _call(proj, "bob", **args, approval=ask_id)
+    assert isinstance(out, dict) and sorted(out.get("corrected", [])) == list(IDS), out
+    assert _models(proj) == dict.fromkeys(IDS, RIGHT)
+    # No new always-listed tool: the batch is the existing action of the existing family.
+    from ddflow.surfaces.tools import TOOLS
+
+    assert not [t for t in TOOLS if "batch" in t and "correct" in t]
+
+
+def test_a_batch_file_carries_the_evidence_and_a_long_list_is_bounded(proj, tmp_path):
+    (proj / ".ddflow" / "config.toml").write_text(
+        (proj / ".ddflow" / "config.toml").read_text() + "\n[records]\ncorrect_batch_shown = 2\n"
+    )
+    spec = tmp_path / "batch.json"
+    spec.write_text(
+        json.dumps(
+            {
+                "field": "author_model",
+                "text": RIGHT,
+                "reason": WHY,
+                "records": [{"id": "T1", "evidence": "commit abc by the kimi lane"}, "T2", "T3"],
+            }
+        )
+    )
+    argv = ["correct", "--batch", str(spec)]
+    ask_id = _request(proj, argv)
+    text = _asks(proj)[ask_id]["text"]
+    assert "3 record(s)" in text and "commit abc by the kimi lane" in text
+    assert "task T1" in text and "task T2" in text and "task T3" not in text
+    assert "+1 more" in text and f"ddflow correct --approval {ask_id}" in text
+
+    # The pointer lists the whole batch, old and new value of each, and writes nothing.
+    code, out, err = run_cli(proj, "correct", "--approval", ask_id, agent="bob")
+    assert code == 0, (out, err)
+    for rid in IDS:
+        assert rid in out
+    assert WRONG in out and RIGHT in out and not _corrections(proj)
+
+    _approve(proj, ask_id)
+    code, out, err = run_cli(proj, *argv, "--approval", ask_id, agent="bob")
+    assert code == 0, (out, err)
+    assert _models(proj) == dict.fromkeys(IDS, RIGHT)
+
+
+def test_a_person_corrects_a_batch_directly_and_a_bad_batch_is_refused_whole(proj):
+    code, _o, err = run_cli(proj, *_batch("T1", "NOPE"))
+    assert code == 1 and "NOPE" in err, err
+    code, _o, err = run_cli(proj, *_batch("T1", "T1"))
+    assert code == 1 and "twice" in err, err
+    code, _o, err = run_cli(proj, *_batch("T1"), "--secret")
+    assert code == 1 and "secret" in err, err
+    assert not _corrections(proj), "a refused batch corrects none of its records"
+    code, out, err = run_cli(proj, *_batch(*IDS))
+    assert code == 0, (out, err)
+    assert _models(proj) == dict.fromkeys(IDS, RIGHT) and not _asks(proj)
+
+
+def test_a_batch_is_bounded(proj):
+    (proj / ".ddflow" / "config.toml").write_text(
+        (proj / ".ddflow" / "config.toml").read_text() + "\n[records]\ncorrect_batch_max = 2\n"
+    )
+    code, _o, err = run_cli(proj, *_batch(*IDS))
+    assert code == 1 and "correct_batch_max" in err, err
+    assert not _corrections(proj)
