@@ -14,6 +14,7 @@ from lanes_fixture import T0, build_inputs, multi_lane
 from ddflow.adapters import fsio
 from ddflow.config import Config
 from ddflow.services import handoff_pack as HP
+from ddflow.services import tmproot as TR
 from ddflow.services import workdir as WD
 
 
@@ -134,9 +135,11 @@ def _pack_with_directive(brief: str):
     return HP.build(g.events, st, cfg, T0 + 1850, plan)
 
 
-def test_the_handoff_pack_names_a_running_lane_whose_brief_is_only_in_tmp():
-    pack = _pack_with_directive(str(fsio.temp_root()) + "/pad/brief.md")
-    assert any("WORK_ONLY_IN_TMP" in r and "lane-gone" in r for r in pack["risks"])
+def test_the_handoff_pack_names_a_running_lane_whose_brief_is_only_in_tmp(tmp_path):
+    """B9f59d8ff30: a project-local temp scope must not change which system temp a restart wipes."""
+    with TR.active(tmp_path, _cfg(), "handoff-fixture"):
+        pack = _pack_with_directive(str(fsio.system_temp_root()) + "/pad/brief.md")
+        assert any("WORK_ONLY_IN_TMP" in r and "lane-gone" in r for r in pack["risks"])
     ok = _pack_with_directive("/home/x/.ddflow/local/work/lane-gone/brief.md")
     assert not any("WORK_ONLY_IN_TMP" in r for r in ok["risks"])
 
