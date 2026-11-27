@@ -74,27 +74,46 @@ def pr_checks(
         return rep
     rep.number, rep.url = it.pr.number, it.pr.url
     try:
-        forge = FG.detect(repo, cfg)
-        info = forge.view(it.pr.number)
-        checks, reviews = forge.checks(it.pr.number), forge.reviews(it.pr.number)
-        threads = forge.threads(it.pr.number)
-        if log and log not in {c.log_ref for c in checks}:
-            refs = ", ".join(c.log_ref for c in checks[:10] if c.log_ref) or "none"
-            rep.refused = f"no check with log ref {log!r} on #{it.pr.number} (refs: {refs})"
-            return rep
-        text = forge.check_log(log, max_chars or FG.FEEDBACK_MAX) if log else ""
+        got = _read(FG.detect(repo, cfg), it.pr.number, log, max_chars)
     except FG.ForgeUnavailable as exc:
         rep.unavailable = str(exc)
         return rep
     except (FG.ForgeError, ValueError) as exc:
         rep.refused = str(exc)
         return rep
+    _fill(rep, cfg, log, *got)
+    return rep
+
+
+def _read(forge: FG.Forge, number: int, log: str, max_chars: int) -> tuple[Any, ...]:
+    """One read of each: the request, its checks, reviews, threads (and the log tail)."""
+    info = forge.view(number)
+    checks, reviews, threads = forge.checks(number), forge.reviews(number), forge.threads(number)
+    if log and log not in {c.log_ref for c in checks}:
+        refs = ", ".join(c.log_ref for c in checks[:10] if c.log_ref) or "none"
+        raise ValueError(f"no check with log ref {log!r} on #{number} (refs: {refs})")
+    text = forge.check_log(log, max_chars or FG.FEEDBACK_MAX) if log else ""
+    return info, checks, reviews, threads, text
+
+
+def _fill(
+    rep: ChecksReport,
+    cfg: Config,
+    log: str,
+    info: FG.PRInfo,
+    checks: list[Any],
+    reviews: list[Any],
+    threads: list[Any],
+    text: str,
+) -> None:
     rep.url = info.url or rep.url
     rep.head_sha, rep.mergeable = info.head_sha, info.mergeable
     rep.unresolved = sum(1 for t in threads if not t.resolved)
-    for kind, rows in (("checks", checks), ("reviews", reviews)):
-        if len(rows) > ROWS_MAX:
-            rep.cut.append(f"{kind}: showing {ROWS_MAX} of {len(rows)}")
+    rep.cut = [
+        f"{kind}: showing {ROWS_MAX} of {len(rows)}"
+        for kind, rows in (("checks", checks), ("reviews", reviews))
+        if len(rows) > ROWS_MAX
+    ]
     rows = [c.as_dict() for c in bounded(checks)]
     rep.bots = [v.as_dict() for v in BR.verdicts(rows)]
     for row in rows:
@@ -106,7 +125,6 @@ def pr_checks(
     ]
     rep.log = _safe(cfg, "forge-log", log, text, rep.url) if log else ""
     rep.summary = _summary(rep, info, bounded(checks), bounded(reviews))
-    return rep
 
 
 def _summary(
