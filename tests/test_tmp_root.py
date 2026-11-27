@@ -299,6 +299,146 @@ def test_the_report_names_root_lane_bytes_cap_and_whether_it_is_over(tmp_path):
     assert rep["cap"] == 5 and rep["system"] is False
 
 
+def _small_scan(monkeypatch, limit: int) -> None:
+    measure = TR.usage
+    monkeypatch.setattr(TR, "usage", lambda p, **kw: measure(p, max_files=limit, **kw))
+
+
+def _invocation(run: Path, worker: str, name: str) -> Path:
+    return run / worker / name if worker else run / name
+
+
+def test_retained_pytest_invocations_share_the_byte_cap_not_one_flat_file_budget(
+    tmp_path, monkeypatch
+):
+    """B4350881246: a retained suite has many independent TempPathFactory invocation roots;
+    their files all count, but they do not add up to one fictitious overloaded invocation."""
+    repo = tmp_path / "proj"
+    cfg = _cfg(max_bytes=16)
+    lane = TR.lane_dir(repo, cfg, "me", create=True)
+    run = lane / "pytest-of-user" / "pytest-7"
+    for worker, name, nested in (
+        ("popen-gw0", "test_first0", ".ddflow/local/tmp/lane/repository/fixture"),
+        ("", "test_second0", "another/application/repository"),
+    ):
+        root = _invocation(run, worker, name) / nested
+        root.mkdir(parents=True)
+        for i in range(2):
+            (root / f"f{i}").write_bytes(b"xy" * 2)
+
+    seen: list[Path] = []
+    real_scandir = os.scandir
+
+    def tracking(path):
+        seen.append(Path(path))
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", tracking)
+    _small_scan(monkeypatch, 3)
+    first = TR.report(repo, cfg, "me")
+    assert first["files"] == 4 and first["bytes"] == 16
+    assert first["truncated"] is False and first["over"] is False and not first["error"]
+    assert len(seen) == len(set(seen)), "one explicit measurement never re-walks a directory"
+
+    seen.clear()
+    assert TR.report(repo, cfg, "me")["files"] == 4  # repeated, fixed-point measurement
+    assert len(seen) == len(set(seen))
+    extra = run / "popen-gw0" / "test_first0" / "new-after-first-scan"
+    extra.write_bytes(b"z")
+    changed = TR.report(repo, _cfg(max_bytes=17), "me")
+    assert changed["files"] == 5 and changed["bytes"] == 17  # no stale global cache
+    with pytest.raises(TR.TmpError, match="past"):
+        TR.ensure_room(repo, cfg, "me")
+
+
+def test_one_invocation_or_an_unrelated_tree_over_the_file_guard_still_refuses(tmp_path, monkeypatch):
+    _small_scan(monkeypatch, 3)
+    repo = tmp_path / "proj"
+    cfg = _cfg(max_bytes=10**6)
+    lane = TR.lane_dir(repo, cfg, "me", create=True)
+    roots = (
+        lane / "pytest-of-user" / "pytest-1" / "popen-gw2" / "test_overload0",
+        lane / "ordinary" / "test_just_a_name",
+    )
+    for root in roots:
+        root.mkdir(parents=True)
+        for i in range(4):
+            (root / f"f{i}").write_bytes(b"x")
+        got = TR.usage(lane, max_files=3)
+        assert got.truncated is True and got.files < 4
+        with pytest.raises(TR.TmpError, match="could not be measured"):
+            TR._check(lane, "me", int(cfg.tmp.max_bytes))
+
+
+def test_a_scoped_test_directory_alias_fails_closed_and_no_symlink_is_followed(tmp_path):
+    repo = tmp_path / "proj"
+    cfg = _cfg(max_bytes=10**6)
+    lane = TR.lane_dir(repo, cfg, "me", create=True)
+    run = lane / "pytest-of-user" / "pytest-3" / "popen-gw0"
+    run.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "private").write_bytes(b"x" * 100)
+    (run / "test_alias0").symlink_to(outside, target_is_directory=True)
+    (lane / "ordinary-link").symlink_to(outside / "private")
+
+    got = TR.usage(lane)
+    assert got.error and "alias" in got.error
+    assert got.bytes == 0, "a non-scoped ordinary link is skipped, never followed"
+    assert (outside / "private").read_bytes() == b"x" * 100
+    with pytest.raises(TR.TmpError, match="could not be measured"):
+        TR.ensure_room(repo, cfg, "me")
+
+
+def test_a_malformed_unreadable_or_racy_root_is_unavailable_not_empty(tmp_path, monkeypatch):
+    malformed = tmp_path / "not-a-directory"
+    malformed.write_bytes(b"content")
+    got = TR.usage(malformed)
+    assert got.error and got.files == 0
+    with pytest.raises(TR.TmpError, match="could not be measured"):
+        TR._check(malformed, "me", 1000)
+
+    real_scandir = os.scandir
+    for error in (PermissionError(13, "denied"), FileNotFoundError(2, "raced away")):
+        lane = tmp_path / f"lane-{type(error).__name__}"
+        nested = lane / "pytest-of-user" / "pytest-1"
+        nested.mkdir(parents=True)
+
+        def failed(path, *, error=error, nested=nested):
+            if Path(path) == nested:
+                raise error
+            return real_scandir(path)
+
+        monkeypatch.setattr(os, "scandir", failed)
+        got = TR.usage(lane)
+        assert got.error and "read" in got.error
+        assert str(lane) not in got.error and str(nested) not in got.error
+        with pytest.raises(TR.TmpError, match="could not be measured"):
+            TR._check(lane, "me", 1000)
+        monkeypatch.undo()
+
+
+def test_measurement_failures_never_authorize_cache_or_run_removal(tmp_path, monkeypatch):
+    repo = tmp_path / "proj"
+    cfg = _cfg()
+    lane = TR.lane_dir(repo, cfg, "me", create=True)
+    cache = TR.shared_root(repo, cfg) / "cache" / "uv"
+    cache.mkdir(parents=True)
+    cached = cache / "wheel"
+    cached.write_bytes(b"keep")
+    current = lane / "pytest-of-user" / "pytest-9"
+    current.mkdir(parents=True)
+    retained = current / "failure-evidence"
+    retained.write_bytes(b"keep")
+    monkeypatch.setattr(TR, "usage", lambda *_a, **_kw: TR.Usage(error="unreadable"))
+
+    with pytest.raises(TR.TmpError, match="could not be measured"):
+        TR.trim_cache(repo, cfg)
+    end = TR.finish_pytest_run(repo, cfg, current, green=True, now=1e9)
+    assert "could not be measured" in end.skipped
+    assert cached.read_bytes() == b"keep" and retained.read_bytes() == b"keep"
+
+
 # -- the wiring ---------------------------------------------------------------------------
 
 
