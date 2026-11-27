@@ -634,32 +634,14 @@ def _result(p, out_prefix: str, cmd: str, sha: str, base: str, scope) -> Result:
                 checks.append(Check(name, scope.ok[label]))
     if p.code != 0 and not killed and not any(not c.ok for c in checks):
         checks.append(Check("command", False, f"exit {p.code}"))
-    if not killed and p.code == 0 and _full_run_ran_no_test(cmd, scope, checks):
+    if not killed and (why := _no_verdict(p.code, out, cmd, scope, checks)):
         return Result(
             "unavailable",
             checks=checks,
             sha=sha,
             merged_with=base,
             command=cmd,
-            reason=(
-                "the pre-commit `tests` hook was skipped (the diff matched no test file), so no "
-                "test ran: running none passes vacuously, and the gate is unavailable, not passed"
-            ),
-            output_tail=out[-TAIL_CHARS:],
-            output=out,
-            scope=_scope_evidence(scope, sha),
-        )
-    if not killed and p.code != 0 and _cut_by_deadline(out, checks):
-        return Result(
-            "unavailable",
-            checks=checks,
-            sha=sha,
-            merged_with=base,
-            command=cmd,
-            reason=(
-                f"{cmd} was cut by the run's overall deadline ({DEADLINE_PAST}) before it "
-                "reached a verdict: it measured nothing; raise [ci].timeout_s or re-run"
-            ),
+            reason=why,
             output_tail=out[-TAIL_CHARS:],
             output=out,
             scope=_scope_evidence(scope, sha),
@@ -678,6 +660,23 @@ def _result(p, out_prefix: str, cmd: str, sha: str, base: str, scope) -> Result:
         failures=failure_evidence(out) if p.code != 0 and not killed else {},
         scope=_scope_evidence(scope, sha),
     )
+
+
+def _no_verdict(code, out: str, cmd: str, scope, checks: list[Check]) -> str:
+    """Why a run that was not killed still measured nothing ("" when it gave a verdict): a full
+    run whose test hook was skipped passed vacuously (B717b798547), and a suite the owner
+    watchdog cut at the run's deadline failed without a verdict (Bbf2de58397)."""
+    if code == 0 and _full_run_ran_no_test(cmd, scope, checks):
+        return (
+            "the pre-commit `tests` hook was skipped (the diff matched no test file), so no "
+            "test ran: running none passes vacuously, and the gate is unavailable, not passed"
+        )
+    if code != 0 and _cut_by_deadline(out, checks):
+        return (
+            f"{cmd} was cut by the run's overall deadline ({DEADLINE_PAST}) before it "
+            "reached a verdict: it measured nothing; raise [ci].timeout_s or re-run"
+        )
+    return ""
 
 
 #: The line the suite's owner watchdog writes when it ends the session at the run's deadline.
