@@ -173,6 +173,25 @@ COMMANDS: dict[str, tuple[str, str, list[str]]] = {
         "absent, not passing.",
         [],
     ),
+    "schedule": (
+        "Schedule a job from plain words",
+        "Translate the operator's words ('in 5 minutes', 'every 3rd week', 'every 1st of January') "
+        "into ONE spec of the closed time grammar, show the next five fire times with "
+        "`ddflow schedule preview`, then `ddflow schedule add` -- never inventing a field. A job "
+        "an agent adds starts DISABLED and a person enables it. Also list, edit, pause and remove. "
+        "Scope: what the operator asked for, in their words.",
+        ["scope"],
+    ),
+    "delegate": (
+        "Delegate an item to another coding agent through ddflow spawn",
+        "The master-side workflow for any coding agent: pin the work to one item, ask `ddflow spawn --plan --master auto` for the route "
+        "(supervised `run`, the agent's own `native` call, a `process` argv, or a `manual` "
+        "brief), show the operator what the worker gets, start it on their yes, watch it with "
+        "`spawn status` without blocking, stop it with `spawn stop`, report. adopt also writes "
+        "it as the `ddflow-delegate` skill into each agent's skills directory. Scope it to an "
+        "item id or a worker, or leave it empty.",
+        ["scope"],
+    ),
     "perf_report": (
         "Answer performance questions from the perf report",
         "When the operator asks how slow, how expensive or how a gate, reviewer, model or "

@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "spawn.keep_ended"
+new = '50'
+why = "How many ended spawned lanes keep their files. (XA-spawn-prune)"
+effect = "Additive: spawn --run removes the oldest ended lanes' files past it; a live lane is never touched; lane.ended events stay."
+impact = "additive"

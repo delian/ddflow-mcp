@@ -172,7 +172,7 @@ def test_relevance_filters_by_record_globs(repo, clock):
     _rule(a, "r-docs", enforcement="block", globs=["docs/**"])
     _rule(a, "r-src", enforcement="block", globs=["src/**"])
     st = fold(b.read_all(), strict=False)
-    keep = HD.relevance(st, cfg, "agent-b", path="src/x.py")
+    keep = HD.relevance(st, cfg, "agent-b", path="src/x.py", repo=repo)
     found = CF.changes(b.read_all(), 0, exclude_agent="agent-b", relevant_to=keep)
     assert [e.id for e in found] == ["r-src"]
 

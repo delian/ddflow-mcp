@@ -89,6 +89,49 @@ defaults `mode_stalled` and `mode_crashed` to `apply`, so a stalled or crashed l
 lease is auto-expired and `ddflow recover` can pick its work up; the other finding kinds
 keep `propose` (report-only).
 
+### A clean pause is a continuation, not a terminal state
+
+`ddflow dispatch` includes the shared orchestrator monitor's bounded actions. A clean paused
+item is `resume`, not an anonymous new fill; an unclean paused checkpoint is budgeted `recover`
+so repeated re-claims spend the same per-item attempts. Each action has a stable `id`, explicit `kind`,
+`state`, non-null `blocker`, `owner`, `deadline_at`, `attempt_budget` and exact CLI/MCP
+`next_call`. Its `agent_action` gives a remote or filesystem-less MCP caller a native claim plus
+the scoped `implement` prompt for its local coding agent; it is an instruction to run normal
+gates, not evidence that a gate passed.
+
+```console
+$ ddflow dispatch
+resume P2.T3 [owner lane-a; deadline <epoch>; budget 2]: ddflow claim P2.T3
+```
+
+The shared `implement` prompt consumes those actions every iteration, and the optional
+`[dispatch].nudge` hook surfaces resume/question rows even when no launch-template worker can
+be started. `ddflow pause` and `ddflow stop` return the same continuation in each paused row.
+An existing person approval instead becomes `question` / `waiting_operator`, carrying the exact
+approval id, digest, expiry and chat question; it is never auto-consumed. An expired approval no
+longer counts as pending, so the item resumes and the ordinary refusal route decides whether a
+new request is required. Independent actions do not stop behind that question.
+
+The reuse of existing knobs is deliberate. `lease.ttl_s` bounds every handoff deadline;
+`dispatch.actions_max` bounds autonomous work per pass but never slices away pending person
+questions; `dispatch.resume_per_lane_h` bounds per-item resume attempts within
+`recovery.window_s`; `agent.ask_ttl_s` bounds person questions. Remaining budget is derived
+from actual pause/expiry-to-acquire events in the existing ledger (a plan never writes an
+attempt), so it decreases until `operator_unavailable`, rather than resetting on each poll.
+Set the knobs through the normal config file, `ddflow config KEY VALUE [--local]`, matching
+environment variable, or MCP `ddflow_configure` route. With an action or resume budget of zero,
+a named item becomes `operator_unavailable` with an exact manual operation instead of starting
+an invisible retry loop; nudge falls through to independent work, or renders that manual
+question when none exists. Item/phase scope filters scheduler candidates before the ready cap
+cut. Recovery never touches a live peer claim and never forces a gate to make an item look
+actionable. Dead gate PIDs still follow `recover --all --plan` / `--apply`, which records
+`unavailable` rather than passing them.
+
+**Upgrade:** no new knob, event or stored-state migration is needed. Install the feature-update
+fragment through the ordinary upgrade path, refresh the adopted `implement` prompt if the
+project keeps one, and reconnect an older MCP server. Offline agents can use the same dispatch
+JSON and agent-action envelope without network access or a long-lived daemon.
+
 ---
 
 ## 2. A lease is stuck and the holder is definitely gone

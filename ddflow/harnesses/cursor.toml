@@ -7,6 +7,7 @@ delta = "cursor.md"
 [mcp]
 path = ".cursor/mcp.json"
 shape = "mcpServers"
+note = "No lane door is declared, now for a VERIFIED reason (container probe 2026-11-27, Cursor CLI 2026.11.22-e9042b2, probes/agents/cursor/out): CURSOR_CONFIG_DIR does NOT move mcp.json (with only that variable set, agent mcp list says 'No MCP servers configured (expected in .cursor/mcp.json or ~/.cursor/mcp.json)', p10), while HOME/.cursor/mcp.json is read by agent mcp list ('ddflow: ready'; the server got initialize from clientInfo Cursor 1.0.0, p11). Whether a headless agent -p run also loads it is NOT shown: both -p runs stopped at the auth check before any server started (p12, p13); a logged-in run (a service call, the operator's to grant) settles it. A lane runs with HOME set to its private home, so the candidate door is <lane HOME>/.cursor/mcp.json, but services/lanes/home_config writes only under <home>/ddflow-lane/home and refuses HOME as home_env: XA-lane-home-dir-door adds that. A headless run with no login exits 1 'Authentication required. Please run agent login first, or set CURSOR_API_KEY' before any MCP server starts (p12, p13): a lane also needs CURSOR_API_KEY. Until both land, why_not refuses a cursor lane and names this gap."
 
 [instructions]
 reads = [".cursor/rules/*.mdc", ".cursor/rules/*.md", "AGENTS.md"]
@@ -58,11 +59,146 @@ dir = ".cursor/agents"
 [worktrees]
 dir = "~/.cursor/worktrees"
 
+[detect]
+process_names = ["agent", "cursor-agent"]
+client_names = ["Cursor"]
+
+[headless]
+argv = ["agent", "-p"]
+lane_argv = ["--trust", "--approve-mcps"]
+model_flag = "--model"
+output_flag = "--output-format"
+output_format = "stream-json"
+resume_flag = "--resume"
+dir_flag = "--workspace"
+autonomy = "force"
+
+[autonomy]
+profiles = { force = "--force" }
+
+[facts."headless.argv"]
+s = "verified"
+src = "probe: agent --help, Cursor CLI 2026.11.22-e9042b2 (probes/agents/cursor/out/p01-help.stdout); p12/p13 ran agent -p with stdin and reached the auth check (exit 1, no login)"
+d = "2026-11-27"
+ver = "2026.11.22-e9042b2"
+probe = "agent --help"
+by = "container probe, aa-B"
+note = "-p/--print runs non-interactively. Whether a piped stdin becomes the prompt could not be shown: without a login the run stops at the auth check first (p12, p13)"
+
+[facts."headless.lane_argv"]
+s = "verified"
+src = "probe: agent --help, Cursor CLI 2026.11.22-e9042b2 (probes/agents/cursor/out/p01-help.stdout)"
+d = "2026-11-27"
+ver = "2026.11.22-e9042b2"
+probe = "agent --help"
+by = "container probe, aa-B"
+note = "--trust trusts the current workspace without prompting; --approve-mcps automatically approves all MCP servers"
+
+[facts."headless.model_flag"]
+s = "verified"
+src = "probe: agent --help, Cursor CLI 2026.11.22-e9042b2 (probes/agents/cursor/out/p01-help.stdout)"
+d = "2026-11-27"
+ver = "2026.11.22-e9042b2"
+probe = "agent --help"
+by = "container probe, aa-B"
+note = "--model <model>; --list-models lists them"
+
+[facts."headless.output_flag"]
+s = "verified"
+src = "probe: agent --help, Cursor CLI 2026.11.22-e9042b2 (probes/agents/cursor/out/p01-help.stdout)"
+d = "2026-11-27"
+ver = "2026.11.22-e9042b2"
+probe = "agent --help"
+by = "container probe, aa-B"
+note = "only with --print (help)"
+
+[facts."headless.output_format"]
+s = "documented"
+src = "https://cursor.com/docs/cli/reference/output-format"
+d = "2026-11-27"
+by = "docs read, aa-B"
+note = "stream-json events: system/init {session_id, model, cwd, permissionMode}, assistant {message, session_id}, tool_call started/completed {call_id, tool_call, session_id}, result/success {duration_ms, is_error, result, session_id, request_id}; no usage or cost field: cost is unavailable, never 0"
+
+[facts."headless.resume_flag"]
+s = "verified"
+src = "probe: agent --help, Cursor CLI 2026.11.22-e9042b2 (probes/agents/cursor/out/p01-help.stdout)"
+d = "2026-11-27"
+ver = "2026.11.22-e9042b2"
+probe = "agent --help"
+by = "container probe, aa-B"
+note = "--resume [chatId]"
+
+[facts."headless.dir_flag"]
+s = "verified"
+src = "probe: agent --help, Cursor CLI 2026.11.22-e9042b2 (probes/agents/cursor/out/p01-help.stdout)"
+d = "2026-11-27"
+ver = "2026.11.22-e9042b2"
+probe = "agent --help"
+by = "container probe, aa-B"
+note = "--workspace <path-or-name>"
+
+[facts."headless.effort_flag"]
+s = "unverified"
+src = "https://cursor.com/docs/cli/reference/parameters"
+d = "2026-11-27"
+by = "docs read, aa-B"
+note = "no effort flag in the parameter list"
+
+[facts."headless.max_turns_flag"]
+s = "unverified"
+src = "https://cursor.com/docs/cli/reference/parameters"
+d = "2026-11-27"
+by = "docs read, aa-B"
+note = "no turn cap in the parameter list"
+
+[facts."headless.exit_codes"]
+s = "unverified"
+src = "probe: exit 1 with no login (p12, p13) and for an unknown flag (p14); docs: non-zero on failure"
+d = "2026-11-27"
+by = "docs read, aa-B"
+note = "no codes documented beyond non-zero on failure with an error on stderr"
+
+[facts."headless.autonomy"]
+s = "verified"
+src = "probe: agent --help, Cursor CLI 2026.11.22-e9042b2 (probes/agents/cursor/out/p01-help.stdout)"
+d = "2026-11-27"
+ver = "2026.11.22-e9042b2"
+probe = "agent --help"
+by = "container probe, aa-B"
+note = "-f/--force (alias --yolo) forces allow commands unless explicitly denied (help); permissions.allow/deny in cli-config.json narrow it (docs)"
+
+[facts."autonomy.profiles"]
+s = "documented"
+src = "https://cursor.com/docs/cli/reference/permissions"
+d = "2026-11-27"
+by = "docs read, aa-B"
+note = "only force is recorded: an allow-list profile needs a lane-written cli-config.json (permissions.allow/deny) whose enforcement was not run; the probe shows the CLI creates cli-config.json under CURSOR_CONFIG_DIR (p15), so that file can be placed, unlike mcp.json"
+
+[facts."detect.client_names"]
+s = "verified"
+src = "probe: the MCP initialize Cursor sent carried clientInfo name Cursor, version 1.0.0 (probes/agents/cursor/out/p11-mcp-server-log.txt)"
+d = "2026-11-27"
+ver = "2026.11.22-e9042b2"
+by = "container probe, aa-B"
+
+[facts."detect.process_names"]
+s = "documented"
+src = "the official installer https://cursor.com/install (read 2026-11-27, sha256 fb7f6ea9...0647) links ~/.local/bin/agent and ~/.local/bin/cursor-agent to cursor-agent; agent --version answered in the probe"
+d = "2026-11-27"
+by = "container probe, aa-B"
+note = "agent and cursor-agent are the two links the official installer creates (install.sh, read 2026-11-27) and the probe image recreates; agent --version answered; the running process comm was not inspected (a bundled Node.js)"
+
 [verified]
 date = "2026-10-09"
 sources = ["https://cursor.com/docs/hooks"]
 record = "R-hx-cursor"
-unverified = ["CLI hook coverage", "MCP instructions"]
+probe = "2026-11-27 container probe of the Cursor CLI 2026.11.22-e9042b2 (consent D-cursor-probe-consent-2026-11-27; probes/agents/cursor/probe.sh reproduces it): the installer https://cursor.com/install (sha256 fb7f6ea92bbfad8bc40ffd705bd4d02f3ae378c93ffd143495d6a44e9d810647) was read, not run; its one download https://downloads.cursor.com/lab/2026.11.22-e9042b2/linux/x64/agent-cli-package.tar.gz (sha256 7663b1c5d1b56e095ef8e23bef38d66df6cfd665c4873470214e0e411f0f97b3; no published digest to compare) was copied into an ubuntu:22.04 image; non-root uid 10001, cap-drop ALL, no-new-privileges, docker --internal network with no route out, only an empty probe dir mounted, no login or key; no model called. Container, network and image removed afterwards"
+unverified = [
+  "CLI hook coverage",
+  "MCP instructions",
+  "a lane MCP door: none can be declared until XA-lane-home-dir-door writes <lane HOME>/.cursor/mcp.json (the probe settled WHERE the file is read: see [mcp].note)",
+  "whether agent -p reads a piped stdin as the prompt and the stream-json shape: a run needs a login or CURSOR_API_KEY (one service call, ask first)",
+]
 
 # P-spawn.facts: how delegation behaves (research doc: docs/ddflow/research/spawn-semantics.md).
 [spawn]

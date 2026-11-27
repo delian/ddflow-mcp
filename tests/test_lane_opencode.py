@@ -394,3 +394,21 @@ def test_override_tilde_uses_the_given_environment_home(tmp_path):
     assert (
         OC.select(which=seen, version=lambda p: "1", environ=env).path == "/lane/home/bin/opencode"
     )
+
+
+def test_the_final_text_line_settles_the_turn_with_its_text():
+    """AA-ext-final-text: `run --format json` puts the model's prose on a `text` line (part.text;
+    SW-live-smoke, docs/ddflow/research/swarm-smoke.md); the newest settled text is the worker's
+    final message (`spawn status --result`)."""
+    rules = stream_map.parse_rules(list(OC.STREAM_RULES))
+    lines = [
+        '{"type":"step_start","sessionID":"s1","part":{"type":"step-start"}}',
+        '{"type":"text","sessionID":"s1","part":{"type":"text","text":"first thoughts"}}',
+        '{"type":"tool_use","sessionID":"s1","part":{"tool":"bash","state":{"status":"completed"}}}',
+        '{"type":"text","sessionID":"s1","part":{"type":"text","text":"Edited src/a.py; tests pass."}}',
+        '{"type":"step_finish","sessionID":"s1","part":{"reason":"stop","tokens":{"total":9},"cost":0.01}}',
+    ]
+    evs = list(stream_map.map_stream(lines, rules))
+    settled = [e for e in evs if e.event == "settled"]
+    assert settled and settled[-1].fields == {"text": "Edited src/a.py; tests pass."}
+    assert [e.event for e in evs][-1] == "usage"  # step_finish still carries the cost

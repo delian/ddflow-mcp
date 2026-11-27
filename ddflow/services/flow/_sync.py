@@ -11,6 +11,7 @@ from typing import Any
 
 from ...config import Config
 from ...core import flow as F
+from ...core import pr_approvers as PA
 from ...core.model import REVIEW, Item
 from ...infra import forge as FG
 from ...infra import git as GIT
@@ -488,24 +489,11 @@ def _apply(
             )
     _report_queue(it, info, moved, was_queued, rep)
     final = target(repo, cfg, it, _state(log))
-    ready = (
-        cfg.flow.pr_merge == "on_approval"
-        and info.review == "approved"
-        and info.checks in ("passing", "")
-        and not info.draft
-        # Already in the merge queue: asking the forge to merge it again is not a retry,
-        # it is noise (and on some forges a second enqueue).
-        and not info.queue
-        # ...and not while the queue could not be asked: "unknown" is "maybe queued", and a
-        # second `gh pr merge` on a queued request is a second enqueue.
-        and info.queue_known
-        # A stacked request merges into its dependency's branch, not into the target;
-        # merging it there first would land it on the target UNREVIEWED as part of the
-        # dependency's merge. It waits to be retargeted.
-        and info.base == final
-    )
+    ready = _merge_ready(cfg, info, final)
     if not ready:
         rep.waiting.append(_waiting(it.id, info))
+        return
+    if _held_for_a_person(cfg, it, info, rep):
         return
     try:
         # The target's tip BEFORE the forge merges: where a rebase's commits will start.
@@ -533,6 +521,49 @@ def _apply(
         log.append("pr.synced", it.id, qdata)
         rep.changes.append(Change(it.id, "queued", _queue_detail(after), after.url))
     rep.waiting.append({**_waiting(it.id, after), "queued": True})
+
+
+def _merge_ready(cfg: Config, info: FG.PRInfo, final: str) -> bool:
+    """May `pr sync` ask the forge to merge this request now (before the approver check)?"""
+    return (
+        cfg.flow.pr_merge == "on_approval"
+        and info.review == "approved"
+        and info.checks in ("passing", "")
+        and not info.draft
+        # Already in the merge queue: asking the forge to merge it again is not a retry,
+        # it is noise (and on some forges a second enqueue).
+        and not info.queue
+        # ...and not while the queue could not be asked: "unknown" is "maybe queued", and a
+        # second `gh pr merge` on a queued request is a second enqueue.
+        and info.queue_known
+        # A stacked request merges into its dependency's branch, not into the target;
+        # merging it there first would land it on the target UNREVIEWED as part of the
+        # dependency's merge. It waits to be retargeted.
+        and info.base == final
+    )
+
+
+def _held_for_a_person(cfg: Config, it: Item, info: FG.PRInfo, rep: SyncReport) -> bool:
+    """SH-bot-approval-guard: True (and the request reported waiting, saying why) when the
+    forge says "approved" but not by a person -- only a bot, the author, ddflow's own
+    login, nobody on `[flow].pr_approvers`, or nobody the forge could name."""
+    person = PA.judge(
+        [(a.login, a.kind, a.at) for a in info.approvals],
+        author=info.author,
+        viewer=info.viewer,
+        allowed=cfg.flow.pr_approvers,
+        known=info.approvals_known,
+        head_at=info.head_at,
+        note=info.approvals_note,
+    )
+    if person.ok:
+        return False
+    row = _waiting(it.id, info)
+    row["note"] = "; ".join(x for x in (row.get("note", ""), person.reason) if x)
+    if cfg.flow.pr_bot_approvals == "signal" and person.bots:
+        row["bot_approvals"] = list(person.bots)
+    rep.waiting.append(row)
+    return True
 
 
 def _remote_tip(repo: Path, cfg: Config, branch: str) -> str:

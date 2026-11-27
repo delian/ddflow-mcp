@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/adapters/forge_github_checks.py:PAGES" = 'a bound on forge pages read per call (r-bounded-everything); exceeding it only shortens the listing, which the service says'

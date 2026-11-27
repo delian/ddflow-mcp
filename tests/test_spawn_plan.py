@@ -132,8 +132,8 @@ def test_a_person_at_a_local_shell_with_the_binary_gets_a_launch_spec():
     )
     assert plan.mode == "spawn" and plan.local is True
     assert plan.launch["argv"][0] == "/usr/bin/kilo"
-    assert plan.run == {"available": False, "reason": plan.run["reason"]}
-    assert "XA-spawn-run" in plan.run["reason"]
+    assert plan.run["available"] is False
+    assert "not shipped" not in plan.run["reason"]
 
 
 def test_a_remote_server_only_instructs_even_for_a_person():
@@ -249,10 +249,10 @@ def test_cli_spawn_plan_returns_the_plan_as_json(repo):
     assert plan["agent_action"]["argv"][plan["agent_action"]["argv"].index("--model") + 1] == "m"
 
 
-def test_cli_without_plan_is_refused_naming_the_next_call(repo):
-    code, out, err = run_cli(repo, "spawn", "--worker", "kilo", "--model", "m")
+def test_cli_without_a_worker_is_refused_naming_the_next_call(repo):
+    code, out, err = run_cli(repo, "spawn")
     assert code == 3
-    assert "ddflow spawn --plan" in out + err
+    assert "ddflow spawn --worker" in out + err
 
 
 def test_cli_a_refused_plan_exits_3_and_names_the_next_call(repo):

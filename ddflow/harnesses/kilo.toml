@@ -39,17 +39,11 @@ manifest = "plugin: [] in kilo.json"
 dir = ".kilo/command"
 format = "markdown"
 
-[commands.files]
-".kilo/command/ddflow-wave.md" = "commands/kilo/ddflow-wave.md"
-
 [skills]
 dir = ".kilo/skills"
 
 [subagents]
 dir = ".kilo/agent"
-
-[subagents.files]
-".kilo/agent/ddflow-orchestrator.md" = "agents/kilo/ddflow-orchestrator.md"
 
 [worktrees]
 dir = ".kilo/worktrees"
@@ -57,9 +51,8 @@ dir = ".kilo/worktrees"
 [orchestration]
 loop = "background-subagents"
 keepalive = "session-goal"
-dispatch = "task (one claimed item each, model chosen by tier)"
+dispatch = "task (one ordinary implement worker per lane)"
 wait = "background process + ddflow wait"
-persist = "kilo memory (orchestrator_wave:<scope>)"
 stop = "question tool / operator approval"
 
 [detect]
@@ -73,6 +66,8 @@ effort_flag = "--variant"
 output_flag = "--format"
 output_format = "json"
 resume_flag = "--session"
+dir_flag = "--dir"
+file_flag = "--file"
 autonomy = "auto"
 
 [autonomy]
@@ -105,7 +100,24 @@ d = "2026-11-14"
 ver = "7.8.27"
 probe = "kilo run --help"
 by = "read-only probe, lane-xa-headless-facts"
-note = "kilo run [message..]; the message is positional. The lane also passes --dir <worktree> (directory to run in) and --file <task file> (--file takes a list, so it comes last): ddflow/services/lanes/opencode.py argv_for adds both, the descriptor has no field for them"
+note = "kilo run [message..]; the message is positional. The worktree and the task file travel by [headless] dir_flag and file_flag (XA-headless-dir-file-fields)"
+
+[facts."headless.dir_flag"]
+s = "verified"
+src = "probe: kilo run --help lists '--dir  directory to run in, path on remote server if attaching'"
+d = "2026-11-26"
+ver = "7.8.32"
+probe = "kilo run --help"
+by = "read-only probe, aa-B"
+
+[facts."headless.file_flag"]
+s = "verified"
+src = "probe: kilo run --help lists '-f, --file  file(s) to attach to message [array]'"
+d = "2026-11-26"
+ver = "7.8.32"
+probe = "kilo run --help"
+by = "read-only probe, aa-B"
+note = "an array: the lane puts it last so no later word is read as a second file"
 
 [facts."headless.model_flag"]
 s = "verified"
@@ -192,6 +204,13 @@ unverified = [
   "[acp] whether kilo acp speaks ACP on stdio or on the --port it lists (it starts a server, so a person runs it); probe: kilo acp --port 0 < /dev/null",
 ]
 
+[facts."orchestration.dispatch"]
+s = "documented"
+src = "ddflow/templates/drivers/deltas/kilo-cline.md (Iteration and Subagents)"
+d = "2026-11-27"
+by = "Kilo driver update, DX-kilo-orchestrator-generic"
+note = "ordinary implement workers, not a verified native lane-steering probe"
+
 # P-spawn.facts: how delegation behaves (research doc: docs/ddflow/research/spawn-semantics.md).
 [spawn]
 "native.tool" = "task"
@@ -209,7 +228,7 @@ unverified = [
 
 [facts."spawn.native.tool"]
 s = "unverified"
-src = "ddflow/harnesses/kilo.toml [orchestration].dispatch"
+src = "ddflow/templates/drivers/deltas/kilo-cline.md (Subagents)"
 d = "2026-11-16"
 by = "docs read, lane-spawn-facts"
 note = "not read from the binary"

@@ -52,6 +52,36 @@ def lane_options(cfg: Any) -> dict[str, Any]:
     }
 
 
+#: A placeholder an agent may lack a flag for without harm: the lane's cwd is its worktree anyway.
+_OPTIONAL = frozenset({"dir"})
+
+
+def _add_flags(argv: list[str], values: dict[str, str], flagged: tuple) -> Result | None:
+    """Add ``flag {placeholder}`` for each value the caller gave, unless the template already
+    carries the placeholder; an absent flag for a given value is ``unavailable`` (never guessed),
+    except for a placeholder in ``_OPTIONAL``."""
+    for flag, ph, val in flagged:
+        if val in ("", None):
+            continue
+        values[ph] = str(val)
+        if "{" + ph + "}" in argv or (not flag and ph in _OPTIONAL):
+            continue
+        if not flag:
+            return unavailable(f"the descriptor has no flag for {ph}; it is not guessed")
+        argv += [flag, "{" + ph + "}"]
+    return None
+
+
+def _tail_flags(headless: Headless, argv: list[str], has_prompt: bool) -> list[str]:
+    """The output flag (with its value when it takes one), then the task-file flag LAST: kilo
+    and opencode read ``--file`` as a list, so nothing may follow it."""
+    out = [headless.output_flag, *([headless.output_format] if headless.output_format else [])]
+    out = out if headless.output_flag else []
+    if headless.file_flag and has_prompt and "{prompt_file}" not in argv:
+        out += [headless.file_flag, "{prompt_file}"]
+    return out
+
+
 def spec_from_headless(  # noqa: PLR0913  (one parameter per argv placeholder)
     name: str,
     headless: Headless,
@@ -77,22 +107,17 @@ def spec_from_headless(  # noqa: PLR0913  (one parameter per argv placeholder)
         return unavailable("the descriptor has no [headless] launch template")
     argv = [*headless.argv, *headless.lane_argv]
     values: dict[str, str] = {"dir": spec.get("cwd") or ""}
-    for flag, ph, val in (
+    flagged = (
         (headless.model_flag, "model", model),
         (headless.effort_flag, "effort", effort),
         (headless.max_turns_flag, "max_turns", max_turns or ""),
         (headless.mcp_flag, "mcp_config", mcp_config),
         (headless.resume_flag, "session", session),
         (headless.base_url_flag, "base_url", base_url),
-    ):
-        if val in ("", None):
-            continue
-        values[ph] = str(val)
-        if "{" + ph + "}" in argv:
-            continue  # the template already carries it: no flag needed
-        if not flag:
-            return unavailable(f"the descriptor has no flag for {ph}; it is not guessed")
-        argv += [flag, "{" + ph + "}"]
+        (headless.dir_flag, "dir", spec.get("cwd") or ""),
+    )
+    if missing := _add_flags(argv, values, flagged):
+        return missing
     if headless.autonomy:
         profile = (autonomy.profiles if autonomy and not autonomy.none else {}).get(
             headless.autonomy
@@ -100,11 +125,7 @@ def spec_from_headless(  # noqa: PLR0913  (one parameter per argv placeholder)
         if profile is None:
             return unavailable(f"autonomy profile {headless.autonomy!r} is not in [autonomy]")
         argv += shlex.split(profile)  # static descriptor data split into args, no shell
-    if headless.output_flag:
-        argv += [
-            headless.output_flag,
-            *([headless.output_format] if headless.output_format else []),
-        ]
+    argv += _tail_flags(headless, argv, bool(spec.get("prompt")))
     return LaunchSpec(
         name=name,
         argv=tuple(argv),

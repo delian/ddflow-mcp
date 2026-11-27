@@ -20,6 +20,8 @@ from typing import Any
 
 from ...core.digest import content_digest
 from .. import approval
+from ..approvals.canon import Canon
+from . import auth as AU
 from . import prepare
 
 PREFIX = "lane-template:"
@@ -29,7 +31,7 @@ _NUM = ("trust", "budget_usd", "price_in", "price_out")
 #: Optional launch fields of a descriptor-driven harness and their defaults. A field at its
 #: default is left out of ``canonical``/``body``, so a template written before they existed
 #: keeps its digest (and its approval).
-_OPTIONAL: dict[str, Any] = {"autonomy": "", "effort": "", "max_turns": 0}
+_OPTIONAL: dict[str, Any] = {"autonomy": "", "effort": "", "max_turns": 0, "auth": AU.ROUTE}
 
 
 @dataclass(frozen=True)
@@ -53,6 +55,9 @@ class Template:
         ""  #: the harness's effort setting ("" = not passed); needs [headless].effort_flag
     )
     max_turns: int = 0  #: most agent turns (0 = not passed); needs [headless].max_turns_flag
+    #: how the lane authenticates: ``route`` (the route's key by env NAME, or keyless) or
+    #: ``harness_login`` (the operator's consented, read-only login files; ``services/lanes/auth``)
+    auth: str = AU.ROUTE
 
     def _data(self) -> dict[str, Any]:
         d = asdict(self)
@@ -105,9 +110,16 @@ def _harness_problems(t: Template, root: Path | None) -> list[str]:
 
 
 def problems(t: Template, root: Path | None = None) -> list[str]:
-    out = [f"{k} is empty" for k in ("name", *_TEXT) if k != "model" and not getattr(t, k)]
+    optional = {"model"} | ({"route"} if t.auth == AU.HARNESS_LOGIN else set())
+    out = [f"{k} is empty" for k in ("name", *_TEXT) if k not in optional and not getattr(t, k)]
+    if t.auth not in AU.AUTH_MODES:
+        out.append(f"auth must be one of {list(AU.AUTH_MODES)}")
     if t.name and ("/" in t.name or any(c.isspace() for c in t.name)):
         out.append("name must not contain whitespace or a slash")
+    if (t.name or "").startswith((AU.GRANT_NAME, AU.REVOKE_NAME)):
+        out.append(
+            f"name must not start with {AU.GRANT_NAME!r} or {AU.REVOKE_NAME!r} (reserved for login consents)"
+        )
     out += _harness_problems(t, root)
     if t.min_hooks not in HOOK_LEVELS:
         out.append(f"min_hooks must be one of {list(HOOK_LEVELS)}")
@@ -119,7 +131,7 @@ def problems(t: Template, root: Path | None = None) -> list[str]:
 
 
 def _generic_only(t: Template) -> list[str]:
-    """The descriptor-driven launch fields the template sets (autonomy, effort, max_turns)."""
+    """The descriptor-driven launch fields the template sets (autonomy, effort, max_turns, auth)."""
     return [k for k, default in _OPTIONAL.items() if getattr(t, k) != default]
 
 
@@ -143,16 +155,51 @@ def approved(state: Any, t: Template) -> approval.Verdict:
     return approval.check(state, t.subject, t.digest())
 
 
+#: The gated verb an agent spends a person's approval of ONE template on (`approvals/sites`).
+VERB = "lanes.approve_template"
+
+
+def canon(agent: str, t: Template) -> Canon:
+    """The canonical command of approving ``t`` as it is now: the arguments are what the person
+    reads in the request (harness, route, family, budget, trust, auth), the state its digest,
+    so an approval of one digest cannot be spent on an edited template."""
+    return Canon(
+        verb=VERB,
+        agent=agent,
+        target=t.name,  # a template is no queue item: `item` stays empty
+        args={
+            "harness": t.harness,
+            "route": t.route,
+            "family": t.family,
+            "model": t.model or "the route's",
+            "budget_usd": f"{t.budget_usd:g}",
+            "trust": str(t.trust),
+            "auth": t.auth,
+            "template_digest": t.digest(),
+        },
+        state=t.digest(),
+    )
+
+
 def approve(
-    log: Any, t: Template, *, requested_agent: str = "", note: str = ""
+    log: Any,
+    t: Template,
+    *,
+    requested_agent: str = "",
+    note: str = "",
+    proxy: dict[str, Any] | None = None,
 ) -> approval.Approval:
-    """A PERSON approves the template as it is now. Raises ``ApprovalRefused`` under an agent."""
-    return approval.grant(log, t.subject, t.digest(), note=note, requested_agent=requested_agent)
+    """A PERSON approves the template as it is now. Raises ``ApprovalRefused`` under an agent,
+    unless it carries ``proxy``: the stamp of the person's approval of exactly this template
+    that the agent spent (`approvals.consume.operator_gate` on `canon`)."""
+    return approval.grant(
+        log, t.subject, t.digest(), note=note, requested_agent=requested_agent, proxy=proxy
+    )
 
 
 def _bad_type(raw: dict[str, Any]) -> str:
     """The first field of ``raw`` that has the wrong type or a non-finite number, or ""."""
-    for k in (*_TEXT, "min_hooks", "autonomy", "effort"):
+    for k in (*_TEXT, "min_hooks", "autonomy", "effort", "auth"):
         if k in raw and not isinstance(raw[k], str):
             return f"{k} must be text"
     for k in _NUM:

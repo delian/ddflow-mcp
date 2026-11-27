@@ -49,8 +49,18 @@ asked for (no git call for them).
 
 `Compiled.echo()` is the canonical text, the facts it reads, and its size: what `schedule preview` shows.
 
-## Wiring still to do
+## Where it is wired (SJ-when-wiring)
 
-`api/schedule.py` and `schedule_fields.check_when` belong to the job-authoring work. Left for it: accept
-`{expr}` in `check_when` and call `compile_when`; print `echo()` in `schedule preview`; and the tick calls
-`decide` before it claims an occurrence, recording `unavailable` (SJ-when-wiring).
+* **Definition time.** `core.schedule_fields.check_when` checks the shape (the table, or `{expr = "..."}`
+  with at most 512 characters); `services.schedule_fields` injects `jobwhen_grammar.check`, so a misspelt
+  fact, argument or type is refused when the job is added or edited, naming the column or the path.
+* **Echo.** `ddflow schedule preview when "<condition>"` prints the canonical text, the facts it reads and
+  its size, writing nothing; `schedule add`/`edit` echo the same beside the next fire times; `list`,
+  `show` and `search` carry the canonical text as `condition` (`show` prints it as `when`).
+* **The tick decides before it claims.** For a due occurrence, after the runner, pause and overlap checks
+  and before the claim: `fire` claims and runs; `skip` (false) records NOTHING and the occurrence stays
+  due, so a later tick fires it once the condition holds (still bound by grace and misfire); `unavailable`
+  (a fact that cannot be read, or a stored condition that no longer compiles) records
+  `skipped(condition unavailable: ...)` once per run key and never fires. A job without a condition reads
+  no fact. Each job's decision has its own `FactCtx` (per-job facts are cached per context), bounded by
+  `[scheduler] facts_max_git_calls`. `schedule run` (a manual run) does not consult the condition.

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from ..infra import worktree as W
+from ..services import baseline_summary as BSUM
 from ..services import baseline_wire as BW
 from ..services import testscope as TSC
 from ..services import testselect as TS
@@ -203,12 +204,11 @@ def _file(
         item=item,
         agent=agent,
         severity="high",
-        tags="baseline-red",
+        tags=BSUM.TAG,
         globs=_fix_globs(repo, ids),
-        summary=(
-            f"{found['base']} ({sha[:8]}) is red: {', '.join(ids)} fail on it as well as in "
-            f"{item}'s {gate} gate (baseline-red)"
-        ),
+        summary=BSUM.summary_text(found["base"], sha, ids, item, gate),
+        test_ids=list(ids),
+        test_base=str(found["base"]),
     )
     if out.exit == 0:
         return str(out.data.get("id", ""))
@@ -236,12 +236,20 @@ def _linked(repo: Path, agent: str, ids: list[str]) -> str:
     _log, _cfg, st = _load(repo, agent)
     open_bugs = [b for b in st.bugs.values() if not (b.fixed_at or b.invalid_at)]
     for i in ids:
-        if not any(_names(b.summary, i) for b in open_bugs):
+        if not any(_owns(b, i) for b in open_bugs):
             return ""
     for b in open_bugs:
-        if all(_names(b.summary, i) for i in ids):
+        if all(_owns(b, i) for i in ids):
             return b.id
-    return next(b.id for b in open_bugs if _names(b.summary, ids[0]))
+    return next(b.id for b in open_bugs if _owns(b, ids[0]))
+
+
+def _owns(bug, test_id: str) -> bool:
+    """Does ``bug`` own ``test_id``: its recorded `test_ids` (B1e7a0c907f), else its summary
+    naming the id (a bug filed before the field existed)."""
+    if bug.test_ids:
+        return test_id in bug.test_ids
+    return _names(bug.summary, test_id)
 
 
 def _names(text: str, test_id: str) -> bool:

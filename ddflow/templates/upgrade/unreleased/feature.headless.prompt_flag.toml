@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "headless.prompt_flag"
+why = "A harness descriptor's [headless] may name the flag a one-shot run gives the task text after (copilot: -p); ddflow spawn --plan renders it before the brief instead of a positional word, which copilot reads as a subcommand. Ba6b92a358e."
+effect = "Additive: a descriptor without prompt_flag plans as before (the brief as a positional word); the shipped copilot descriptor now plans `copilot -p <task>`."
+impact = "additive"

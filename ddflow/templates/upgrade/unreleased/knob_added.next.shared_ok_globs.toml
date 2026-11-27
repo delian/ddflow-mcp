@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "next.shared_ok_globs"
+new = '[]'
+why = "ddflow next --lanes / --related / --independent-of plan conflict-free lanes (NX-next-lanes); hot shared files listed here never force two items into one lane."
+effect = "Empty by default: only [lease] shared_globs are hub files for lane planning."
+impact = "additive"

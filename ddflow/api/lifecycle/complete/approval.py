@@ -72,7 +72,9 @@ def _spend_deferred(log, cfg, item, v, hard, approval, agent, base, stamp):
     approval's own message, the closed bug stays closed (its regression test was verified),
     and the item is complete -- the right outcome. The cost of the old order was a lost
     approval on every refused closure, a far likelier event."""
-    if not stamp.get("approval"):
+    if not stamp.get("approval") or not approval:
+        # No override, or an AUTOMATIC one (a standing rule's stamp: no --approval id to
+        # spend): it passes through as it is, or the event would lose its approver.
         return stamp, None
     _, spent, denied = _override_by_approval(log, cfg, item, v, hard, False, approval, agent, base)
     return spent, denied

@@ -208,7 +208,7 @@ the same implementation, so neither drifts from the other.
 | **see which agents are working, and what each needs next** | `ddflow lanes [--watch]` · `ddflow lanes brief <lane>` · `ddflow lanes advise` · `ddflow lanes lead` · `ddflow lanes ended` (read-only; see [Lanes](docs/guide/parallelism.md#lanes-who-is-working-and-what-to-do-next)) | `ddflow_lanes` (`view`, `lane`) |
 | **see where the time went, and when a phase will end** | `ddflow metrics` · `ddflow metrics forecast [--phase P]` · `ddflow metrics retro <id>` · `ddflow metrics skips` · `ddflow metrics lanes` · `ddflow metrics suitewaste` (why whole-suite runs happen and the avoidable share) (read-only, from the log; a figure under `[metrics] min_samples` is `n/a`, never 0) | `ddflow_metrics` (`view`, `item`, `phase`, `since`, `group_by`) |
 | **record a lesson / decision / research / bug** | `ddflow lesson add` · `decision add` · `research` · `bug found\|fixed` | `ddflow_lesson_add` · `ddflow_decision_add` · `ddflow_research_add` · `ddflow_bug_*` |
-| **correct a value recorded wrongly** (a typo, a wrong fact, a wrong author model; history kept: the old text stays in the log until a scrub, so rotate a leaked secret) | `ddflow correct <id> --field F (--text T \| --from-file P) --reason WHY [--secret]` -- an agent corrects its own records and records on an item it holds; anything else needs `--approval request` (see `ddflow help update`) | `ddflow_task action=correct` |
+| **correct a value recorded wrongly** (a typo, a wrong fact, a wrong author model; history kept: the old text stays in the log until a scrub, so rotate a leaked secret) | `ddflow correct <id> --field F (--text T \| --from-file P) --reason WHY [--secret]` -- an agent corrects its own records and records on an item it holds; anything else needs `--approval request`; many records with one field, text and reason are ONE request (`--ids ID ...` or `--batch FILE`, over MCP `edits`), approved once and spent per record, a record changed since then skipped and named (see `ddflow help update`) | `ddflow_task action=correct` |
 | **search everything the project remembers** | `ddflow recall '<regex>'` | `ddflow_recall` |
 | **search for people**: tasks, bugs, research, decisions, lessons, sessions, prompts, rules, skills, agents, jobs, schedules, log | `ddflow search '<text>' [--exact\|--regex] [--kind K] [--source S] [--state S] [--phase P] [--owner A] [--since D] [--limit N] [--json]` -- see [Searching everything](docs/guide/knowledge.md#searching-everything) | `ddflow_list` `kind=search` (`query`, `mode`, `sources`, `source`) |
 | **check a text against what is already filed** (read-only) | `ddflow similar '<text>' [--kind bug,task,...] [--json]` -- exit 0 with candidates, 2 with none | `ddflow_similar` |
@@ -216,7 +216,7 @@ the same implementation, so neither drifts from the other.
 | **settle a near-duplicate pair** | `ddflow link <a> --duplicate-of\|--extends\|--related\|--distinct <b> [--reason ...]` | `ddflow_link` |
 | **record what happened this session** | `ddflow session start\|prompt\|note\|end` | `ddflow_session_*` |
 | **list tasks / phases / bugs / research / sessions** (`ddflow help viewers`) | `ddflow task\|phase\|bug\|research list [--state S] [--phase P] [--tag T] [--owner A] [--since D] [--limit N] [--offset N] [--json]` -- see [Listing](docs/guide/knowledge.md#listing-tasks-phases-bugs-and-research); `bug list` shows open bugs unless `--all`; `ddflow session list\|show` | `ddflow_list` (`kind`, `state`, `phase`, `tag`, `owner`, `since`, `limit`, `offset`, `all`) |
-| **read the engineering log** | `ddflow history [--item X] [--kind K] [--agent A] [--tail N] [--json]` -- compact line per event (time, agent, subject, verb, summary); `--agent` keeps one agent's shard, `--tail N` the last N oldest-first, `--json` cuts payload strings over 500 chars and marks the event `truncated` | `ddflow_history` |
+| **read the engineering log** | `ddflow history [--item X] [--kind K] [--by-agent A] [--tail N] [--json]` -- compact line per event (time, agent, subject, verb, summary); `--by-agent` keeps one agent's shard (`--agent` is accepted too), `--tail N` the last N oldest-first, `--json` cuts payload strings over 500 chars and marks the event `truncated` | `ddflow_history` |
 | **check the tooling around the gates** | `ddflow companions` | `ddflow_companions` |
 | **find which earlier test file makes a test fail only in full-suite order** | `ddflow bisect VICTIM --cmd 'pytest -q {tests}' [--candidates a,b] [--glob G] [--timeout S] [--repeat N] [--max-runs N]` -- delta-debugs the files before the victim, running your command many times (exit 0 = found, 2 = nothing to report); see [Finding a test polluter](docs/guide/workflow.md#finding-a-test-polluter) | `ddflow_bisect` (`glob`, `repeat` and `max_runs` are CLI-only) |
 | **check a companion really is an MCP server** | `ddflow companions --verify [--id X]` -- launches each registered or installed MCP companion and requires a JSON-RPC answer to `initialize` (spawns processes; opt-in; exit 1 = not a server, 2 = could not tell) | `ddflow_companions_verify` |
@@ -658,6 +658,14 @@ A delta removes the surface that can drift instead of policing it.
 Both surfaces are one implementation — the MCP server maps each tool onto the same
 `cli.main()` call in-process, and two tests plus a demo step assert they cannot diverge.
 
+Kilo follows that same path for every lane: start the standard `implement` MCP prompt in a
+BACKGROUND `task` subagent, never as a foreground session goal in the operator's main
+chat. The prompt performs the claimed item's work and continues to the next item. Parallel
+work is multiple ordinary `implement` workers bounded by ddflow's scheduler and lane cap;
+adoption installs no separate Kilo orchestrator agent or command. On upgrade from an
+earlier adoption, delete the obsolete `.kilo/agent/ddflow-orchestrator.md` and
+`.kilo/command/ddflow-wave.md`; `adopt` deliberately never deletes operator files.
+
 <!-- ddflow:begin README/agents sha=aa8a45aad081 -->
 | Agent | Id | MCP config written by `adopt` | Hook style | Best level |
 |---|---|---|---|---|
@@ -691,6 +699,41 @@ Both surfaces are one implementation — the MCP server maps each tool onto the 
 One row per `ddflow/harnesses/<id>.toml`; `ddflow harness show <id>` says what each agent gets, event by event. To add an agent see [`docs/ddflow/adding-a-harness.md`](docs/ddflow/adding-a-harness.md).
 <!-- ddflow:end README/agents -->
 
+Delegating between agents: what each agent is as a worker ddflow starts, and as a master delegating to another (`ddflow spawn`, the `delegate` prompt).
+
+<!-- ddflow:begin README/delegate sha=10ff79df66ac -->
+| Agent | Id | Started as a worker by | Its own subagent call (as master) | Avoid |
+|---|---|---|---|---|
+| Claude Code | `claude` | supervised lane (`spawn --run`) | `Agent` | - |
+| Gemini CLI | `gemini` | supervised lane (`spawn --run`) | none on record | - |
+| Codex CLI | `codex` | supervised lane (`spawn --run`) | `spawn_agent` (blocking not on record) | long work in its own `spawn_agent` call (blocking not on record): as master, prefer `ddflow spawn` |
+| GitHub Copilot | `copilot` | supervised lane (`spawn --run`) | none on record | - |
+| VS Code | `vscode` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
+| Kilo | `kilo` | supervised lane (`spawn --run`) | `task` (blocks the master) | long work in its own blocking `task` call: as master, delegate it through `ddflow spawn` |
+| Cursor | `cursor` | headless argv (plan route `process`) | `Task` (blocks the master) | long work in its own blocking `Task` call: as master, delegate it through `ddflow spawn` |
+| Kimi Code | `kimi` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
+| opencode | `opencode` | supervised lane (`spawn --run`) | `task` (blocks the master) | long work in its own blocking `task` call: as master, delegate it through `ddflow spawn` |
+| Z Code (GLM) (suspended) | `glm` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
+| Qwen Code | `qwen` | supervised lane (`spawn --run`) | none on record | - |
+| Google Antigravity | `antigravity` | printed brief (plan route `manual`) | `spawn of a concurrent session with a role and an initial prompt` (blocking not on record) | long work in its own `spawn of a concurrent session with a role and an initial prompt` call (blocking not on record): as master, prefer `ddflow spawn` |
+| Devin | `devin` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
+| Qodo | `qodo` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
+| Tabnine | `tabnine` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
+| Aider | `aider` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
+| Cline | `cline` | printed brief (plan route `manual`) | `spawn_agent` (blocks the master) | long work in its own blocking `spawn_agent` call: as master, delegate it through `ddflow spawn` |
+| Windsurf | `windsurf` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
+| Replit Agent | `replit` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
+| OpenHands | `openhands` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
+| Goose | `goose` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
+| Sourcegraph Cody | `cody` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
+| dsh (DeepSeek Harness) | `dsh` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
+| Grok Build | `grok` | headless argv (plan route `process`) | `spawn_subagent` | an unsupervised run has no budget stop: record its result with the plan's `record` call |
+| Mistral Vibe | `vibe` | headless argv (plan route `process`) | none on record | an unsupervised run has no budget stop: record its result with the plan's `record` call |
+| Hermes Agent (Nous Research) | `hermes` | supervised lane (`spawn --run`) | `delegate_task` (blocks the master) | long work in its own blocking `delegate_task` call: as master, delegate it through `ddflow spawn` |
+
+Any agent is the master the same way: the `delegate` prompt (MCP prompt, `ddflow prompts get delegate`, and the `ddflow-delegate` skill `adopt` writes into each agent's skills directory) starts with `ddflow spawn --plan --master auto`, which picks the route for this pair.
+<!-- ddflow:end README/delegate -->
+
 `ddflow harness record <id>` turns one live session into the payload fixtures the conformance suite replays; a tier-2 agent has a checklist a person walks under `docs/ddflow/agents/checklist/`.
 
 CI, Make or a human need no row: the CLI is complete on its own.
@@ -704,7 +747,7 @@ ddflow.surfaces.tool_table README.md` rewrites it, and refuses a table edited by
 given `--force`) and a test fails when it differs, so its count, groups and tiers cannot
 drift. The groups are the ones `ddflow help` prints.
 
-<!-- ddflow:begin README/tools sha=928bde60f81d -->
+<!-- ddflow:begin README/tools sha=d7e7f00d8a9a -->
 **Profiles** (`[mcp].tools`; nothing a profile hides is removed: every tool and every old name stays callable):
 
 - `lean` (16 tools): the default (`[mcp].tools = auto`): the 9 hot singles and 7 families
@@ -796,7 +839,7 @@ drift. The groups are the ones `ddflow help` prints.
 | Doing the work | `ddflow_dispatch` | all | Compute which queue items to start right now from the free slots, the ready set, conflicts and pin waits… |
 | Doing the work | `ddflow_perf` | all | Perf data about where ddflow runs. |
 | Doing the work | `ddflow_probe` | standard | Conflict probe: runs `git merge-tree --write-tree` between an item's branch and main (default) or another… |
-| Doing the work | `ddflow_spawn` | all | Plan (plan=true) or start (run=true, template, item) a worker agent; verb=status\|stop with lane reads or… |
+| Doing the work | `ddflow_spawn` | all | Plan (plan=true) or start (run=true, template, item) a worker agent; verb=status\|wait\|stop with lane reads… |
 | Doing the work | `ddflow_suggest` | standard | Suggest a change to the agent that holds the item's lease: cut your patch onto their tip (commit-tree… |
 | Doing the work | `ddflow_sync` | standard | Merge the item's recorded base branch into its worktree branch (never rebase) when safe: refuses with… |
 | Doing the work | `ddflow_watch` | all | Wait for ONE thing and return what happened, renewing your leases meanwhile: a job (job: exit status), a… |
@@ -859,7 +902,7 @@ drift. The groups are the ones `ddflow help` prints.
 | What the project remembers | `ddflow_session_start` | core | Open a session for provenance logging. |
 | What the project remembers | `ddflow_session_withdraw` | all | Take back your own approval request while it waits (the asker only). |
 | What the project remembers | `ddflow_similar` | core | 'IS THIS ALREADY FILED?' -- the existing records most like a text, BEFORE you file a bug, task, lesson or… |
-| What the project remembers | `ddflow_work_path` | all | Path of a lane's or item's durable work dir (default yours), created if missing; all=true lists them. |
+| What the project remembers | `ddflow_work_path` | all | A lane's or item's work dir, made if missing (default yours); all=true lists. |
 | Looking at it | `ddflow_board` | standard | The whole work queue as a readable board, with the critical path. |
 | Looking at it | `ddflow_brief` | core | START HERE every session. |
 | Looking at it | `ddflow_docs` | all | Documentation, read-only. |
@@ -871,7 +914,7 @@ drift. The groups are the ones `ddflow help` prints.
 | Looking at it | `ddflow_metrics` | all | Metrics derived from the event log, read-only. |
 | Looking at it | `ddflow_progress` | standard | What work has ACTUALLY been done, aggregated from the event log: attempts per item, wall-clock held, gate… |
 | Looking at it | `ddflow_render` | standard | Regenerate the human-readable markdown views (queue, lessons, the one-paragraph lessons summary, research)… |
-| Looking at it | `ddflow_show` | core | Everything known about one phase, task, bug or research note: state, dependencies, globs, the lease holder… |
+| Looking at it | `ddflow_show` | core | Everything known about one item (state, needs, globs, lease, worktree, every gate's outcome with evidence)… |
 | Looking at it | `ddflow_status` | core | The state of the whole project in one answer: how many tasks are done and which, what is in flight and who… |
 | Looking at it | `ddflow_verify` | standard | Re-check a done task's claims; fails if one does not hold. |
 | Looking at it | `ddflow_verify_filed` | all | Read back the records a report claims were filed; name each gap. |

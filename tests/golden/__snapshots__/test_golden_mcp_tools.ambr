@@ -700,17 +700,17 @@
     'ddflow_next': '''
       {
        "name": "ddflow_next",
-       "description": "What may be started RIGHT NOW, and why the rest may not. Independent ready items can run in parallel worktrees. ready=[] is a result, not an error: it never means 'pick something anyway'. With `--phase`, ready upstream blocking-dependencies come too, labelled; `--phase-only` hides them.",
+       "description": "What may be started RIGHT NOW, and why the rest may not. Independent ready items can run in parallel worktrees. ready=[] is a result, not an error: it never means 'pick something anyway'.",
        "inputSchema": {
         "type": "object",
         "properties": {
          "phase": {
           "type": "string",
-          "description": "Restrict to one phase. Its ready blocking-dependencies come too, labelled `blocking_dependency`; `phase_only=true` hides them."
+          "description": "Restrict to one phase; its ready blocking-dependencies come too, labelled."
          },
          "phase_only": {
           "type": "boolean",
-          "description": "With `--phase`: return the phase's own ready items only, hiding the ready upstream blocking-dependencies shown by default."
+          "description": "With phase: hide its upstream blocking-dependencies."
          },
          "tag": {
           "type": "array",
@@ -725,7 +725,7 @@
          },
          "ignore_cap": {
           "type": "boolean",
-          "description": "Offer items only the parallelism cap holds back as ready."
+          "description": "Treat cap-held items as ready."
          },
          "blocked": {
           "type": "boolean",
@@ -733,7 +733,7 @@
          },
          "state": {
           "type": "string",
-          "description": "List the items in one report state (interrupted, running, blocked, ready, merged, held, review, blocking_deps); cut by --full / --cursor."
+          "description": "One state: interrupted, running, blocked, ready, merged, held, review, blocking_deps."
          },
          "kind": {
           "type": "string",
@@ -742,6 +742,22 @@
          "lane": {
           "type": "string",
           "description": "Answer this idle lane."
+         },
+         "related": {
+          "type": "string",
+          "description": "Items tied to this id by needs or globs."
+         },
+         "independent_of": {
+          "type": "string",
+          "description": "Ready items free of these ids (comma list)."
+         },
+         "lanes": {
+          "type": "integer",
+          "description": "Split ready work into N conflict-free lanes."
+         },
+         "per_lane": {
+          "type": "integer",
+          "description": "Items per lane."
          },
          "full": {
           "type": "boolean",
@@ -939,6 +955,10 @@
           "type": "boolean",
           "description": "Temp folder."
          },
+         "clean": {
+          "type": "boolean",
+          "description": "Purge."
+         },
          "action": {
           "type": "string",
           "enum": [
@@ -966,13 +986,13 @@
     'ddflow_show': '''
       {
        "name": "ddflow_show",
-       "description": "Everything known about one phase, task, bug or research note: state, dependencies, globs, the lease holder, the worktree path, and every gate's outcome with evidence. Check your work with it before ddflow_complete.",
+       "description": "Everything known about one item (state, needs, globs, lease, worktree, every gate's outcome with evidence), or one bug, research note, decision, lesson, memory or rule. Check your work with it before ddflow_complete.",
        "inputSchema": {
         "type": "object",
         "properties": {
          "id": {
           "type": "string",
-          "description": "Item, bug or research-note id."
+          "description": "Item, bug or other record id."
          },
          "report": {
           "type": "boolean",
@@ -997,7 +1017,7 @@
     'ddflow_task': '''
       {
        "name": "ddflow_task",
-       "description": "Tasks, phases and research notes. Set `action`; required arguments in brackets: phase_add(id), split(id,into), add(id), research_add(question,verdict), update(id), remove(id), resolve(id,keep), phase_close(id), batch, fold(dup,keep), rename(old,new), phase_complete(id), phase_lift(id), correct(id,field,text,reason), schedule.",
+       "description": "Tasks, phases and research notes. Set `action`; required arguments in brackets: phase_add(id), split(id,into), add(id), research_add(question,verdict), update(id), remove(id), resolve(id,keep), phase_close(id), batch, fold(dup,keep), rename(old,new), phase_complete(id), phase_lift(id), correct(field,text,reason), schedule.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -1059,7 +1079,7 @@
          },
          "into": {
           "type": "string",
-          "description": "Comma-separated 'sub-id=title' pairs. At least two."
+          "description": "2+ 'id=title' by comma; by line if a title has ', x='."
          },
          "phase": {
           "type": "string",
@@ -1337,7 +1357,7 @@
          },
          "all": {
           "type": "boolean",
-          "description": "List every lane, ghosts too, past the [output].max_rows cap."
+          "description": "Every row (up to the most); bug|lesson also closed ones."
          },
          "mode": {
           "type": "string",

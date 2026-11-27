@@ -1298,6 +1298,69 @@
           The most live members the manifest may hold, over all constellations. An add
           past it is refused, naming this knob; the cap keeps a manifest a reviewer
           can read and every sibling read bounded.
+      continuation.mode = 'auto'   [default]
+          When an agent stops (its harness's stop event: a Stop hook, a plugin's idle
+          event, ...), ddflow decides whether it continues: `auto` (default, decision
+          D-continue-default-plain-auto-2026-11-27) makes the agent continue with the
+          item it holds, or else with the next ready item, whenever the queue has
+          work, interactive sessions included; `ask` only suggests the next step
+          without forcing it; `off` never continues. The limits always stop it: a
+          quota pause, an ask of the agent's waiting for the operator,
+          `max_consecutive`, and the harness's loop guard (`loop_guard`). Per harness:
+          `harness_modes`; per session: the operator says `session_off_phrase`. An
+          unrecognised value in a config file is warned about, reported by `doctor`
+          and falls back to 'off', the strictest (never pushes an agent past its own
+          stop); `config --set`, `ddflow_configure` and the environment refuse it, and
+          so does loading ddflow's own source tree, where the file and the code are
+          one commit.
+      continuation.harness_modes = {}   [default]
+          A mode per harness id, over `mode` (e.g. `{ <harness id> = "ask" }`); a
+          harness left out uses `mode`.
+      continuation.max_consecutive = 10   [default]
+          Most continuations ddflow forces in a row before it lets the agent stop; the
+          count resets when the operator speaks (a prompt). 0 means no cap of ddflow's
+          own (the harness's loop guard still applies).
+      continuation.loop_guard = 'honor'   [default]
+          How the harness's own loop flag (the descriptor's `[continuation]
+          loop_guard`, a flag in the stop event's payload) is read: `honor` stops when
+          it is set, so at most one forced continuation follows each stop the agent
+          made itself; `count` counts it against `max_consecutive` instead (with
+          `max_consecutive = 0` the guard is honored anyway: it is then the only
+          bound). An unrecognised value in a config file is warned about, reported by
+          `doctor` and falls back to 'honor', the strictest (the harness's guard is
+          never overridden); `config --set`, `ddflow_configure` and the environment
+          refuse it, and so does loading ddflow's own source tree, where the file and
+          the code are one commit.
+      continuation.session_off_phrase = 'continue off'   [default]
+          What the operator says (as a whole prompt) to turn continuation off for the
+          current session; every continuation prompt names it. `session_on_phrase`
+          turns it back on.
+      continuation.session_on_phrase = 'continue on'   [default]
+          What the operator says (as a whole prompt) to turn continuation back on for
+          the session after `session_off_phrase`.
+      continuation.check_quota = True   [default]
+          Read the harness's declared quota (the quota profiles ddflow keeps) before
+          continuing and stop at a pause. Only a limited profile is read; an unlimited
+          or unknown one never pauses.
+      continuation.quota_pause_at = 0.95   [default]
+          The fraction of a quota window at which continuation stops (the quota
+          decision's pause line).
+      daemon.enabled = False   [default]
+          Persist the future explicit daemon-enable intent. Off by default. DM-record
+          writes only record/config events; neither registering a daemon kind nor
+          changing this knob starts a timer, process, resident helper, agent or
+          session. A later DM-policy/DM-lifecycle gate must authorize any actual
+          invocation separately.
+      daemon.restart_max = 3   [default]
+          Most restarts a future lifecycle policy may allow in `restart_window_s`; the
+          initial start is not counted. Configurable because 3 is a policy default,
+          not an invariant. Zero disables restarts. DM-record does not execute this
+          budget. An integer from 0 to 100.
+      daemon.restart_window_s = 60   [default]
+          Seconds of the future rolling window in which `restart_max` applies. The
+          window and restart budget are separate knobs. Changing either changes only
+          daemon declaration settings today, never existing scheduler ticks, clock
+          launch helpers, host units or process lifetime. An integer from 1 to 86400.
       dedupe.on_match = 'off'   [env]
           What an add does when it looks like an existing record. 'ask' (default): it
           is refused until answered new / extends X / duplicate of X / related X --
@@ -1365,34 +1428,44 @@
       dispatch.nudge = False   [default]
           Turn the dispatch hint on (default off). When on, the SessionStart and
           UserPromptSubmit hooks `ddflow hooks install` writes ask `ddflow dispatch`
-          what could start now and show the session one short line, `N slots free;
-          start: A, B`, only when a slot is free AND an item is ready AND the line
-          changed since it was last shown. It starts nothing: the session spawns the
-          agents with its own tools. It never nags when nothing is startable, honours
-          `schedule` caps and reserved slots (the plan already does), and a failure
-          inside it is swallowed. Set it per project in .ddflow/config.toml, per
-          machine in .ddflow/local/config.toml, or with `ddflow config --set
-          dispatch.nudge=true`.
+          what could start now and show the session one short line. Ordinary ready-
+          start lines, `N slots free; start: A, B`, require a free slot, a ready item,
+          and a changed line since the last one shown. Recovery/resume lines need no
+          launch-template start; actionable completion, pending operator questions,
+          and unavailable-work manual questions can appear without a free slot. It
+          starts nothing: the session spawns the agents with its own tools. It never
+          nags when nothing is startable, honours `schedule` caps and reserved slots
+          (the plan already does), and a failure inside it is swallowed. Set it per
+          project in .ddflow/config.toml, per machine in .ddflow/local/config.toml, or
+          with `ddflow config --set dispatch.nudge=true`.
       dispatch.nudge_cooldown_s = 1200   [default]
           Seconds a CHANGED hint waits after the last one shown before it is shown
           (default 1200, 20 minutes). An unchanged hint is never repeated, whatever
           this says; 0 shows every change at once.
       dispatch.nudge_max_chars = 400   [default]
-          Longest hint in characters (default 400, about 100 tokens); a longer line is
-          cut with an ellipsis so the hint can never crowd the session's context.
+          Longest hint in characters (default 400, about 100 tokens). Typed
+          continuations and approval questions are compacted with exact commands and
+          approval identity intact; an operation that still does not fit is
+          suppressed, never partially clipped. Ordinary start lists are cut with an
+          ellipsis.
       dispatch.nudge_max_items = 5   [default]
-          Most item ids the hint names (default 5); the rest are counted as `(+N
-          more)`. The hint also never names more ids than there are free slots.
+          At most this many item names on one ordinary autonomous-start hint (default
+          5); the rest are counted as `(+N more)`. Pending questions, merged
+          completions, and admitted no-worktree continuations are outside that
+          ordinary-start count because they need different/no schedule slots.
       dispatch.actions_max = 8   [default]
           Most actions one control-session pass takes unattended (default 8): the cap
           `[recovery] session_start = auto` applies to the lanes it adopts at a
           session start, and the one a later dispatch tick shares (D-autodrive-
           answers). 0 takes none.
       dispatch.resume_per_lane_h = 2   [default]
-          Most times one lane is resumed unattended per hour (default 2): `[recovery]
-          session_start = auto` counts the lane's `lane.resume` started events inside
-          `[recovery] window_s` (one hour by default) and skips the lane, with the
-          reason recorded, past this many. 0 resumes none unattended.
+          Shared unattended resume budget (default 2): `[recovery] session_start=auto`
+          counts `lane.resume` events per lane, while dispatch recovery counts per-
+          item acquisitions following `item.paused`, `lease.expired`, a bare release
+          of still-running work, or a measured wall-clock TTL lapse inside `[recovery]
+          window_s`. Both use this same value and become unavailable when their
+          respective count is exhausted; 0 disables both unattended routes. Guidance-
+          only dispatch scope and person questions remain separate.
       docs.severity = 'warn'   [default]
           What a finding from `ddflow docs check` costs. 'warn' (default) reports it
           and leaves the docs gate skippable with a reason. 'block' keeps the docs
@@ -1861,6 +1934,30 @@
           'human', the strictest (ddflow never merges; a person does); `config --set`,
           `ddflow_configure` and the environment refuse it, and so does loading
           ddflow's own source tree, where the file and the code are one commit.
+      flow.pr_approvers = []   [default]
+          Under `pr_merge = 'on_approval'`: the logins whose approval lets `pr sync`
+          merge (case-insensitive). Empty (default): any person -- never a bot, the
+          request's author, or the login the forge CLI acts as, whatever this list
+          says (SH-bot-approval-guard). A list only narrows who counts; a forge that
+          cannot say who approved merges nothing.
+      flow.pr_bot_approvals = 'never'   [default]
+          What a bot's approving review (an approvals app, a review bot, any app
+          account) is to `pr sync`. 'never' (default): it does not count, and the
+          waiting row says 'approved by a bot only'. 'signal': it still never counts
+          as a person's approval -- nothing merges on it -- but each sync lists it in
+          the waiting row's `bot_approvals`, for a merge policy or a person to read.
+          No value lets a bot approval merge. An unrecognised value in a config file
+          is warned about, reported by `doctor` and falls back to 'never', the
+          strictest (a bot approval is ignored and not reported as a signal); `config
+          --set`, `ddflow_configure` and the environment refuse it, and so does
+          loading ddflow's own source tree, where the file and the code are one
+          commit.
+      flow.pr_review_apps = []   [default]
+          The GitHub App slugs whose code-review check runs `pr checks` believes (a
+          bot reviewer's severity line). A check that merely carries a review bot's
+          NAME but was posted by an app not listed here -- any workflow can name a
+          check -- is reported 'unverified', never as a verdict. Empty (default): no
+          bot check is believed until you list its app's slug.
       flow.pr_draft = False   [default]
           Open pull requests as drafts.
       flow.pr_labels = []   [default]
@@ -1889,6 +1986,13 @@
           changes come back without anyone remembering to ask. Costs one forge call
           per open request; a forge that cannot be reached is reported, never treated
           as 'nothing changed'.
+      flow.release_on_phase = False   [default]
+          After a phase completes, attempt a local version tag through `version cut`
+          with push disabled, and report {version, tag, sha, pushed:false}. Off
+          (default) preserves completion results byte-for-byte. PR integration skips
+          with a reason because a release request is an operator decision. Opt in with
+          `ddflow config --set flow.release_on_phase true`; a failed cut is reported
+          but never fails phase completion.
       flow.tag_prefix = 'v'   [default]
           Prefix of version tags: `v` makes `v1.4.0`. Tags without it are not versions
           to ddflow.
@@ -3133,6 +3237,18 @@
           usage, no tool events, conformance level 1 cannot see `started`) and the
           launch says so; a harness that registers its own prepare carries its own
           rules and ignores it.
+      lanes.auth = {}   [default]
+          Login files a lane may take READ-ONLY from the operator's home, per harness
+          (AA-lane-native-auth): a table `[lanes.auth]` whose keys are harness ids and
+          values lists of `~/` paths, e.g. `<harness> = ["~/.<agent dir>/<login
+          file>"]` (`ddflow help lanes` has an example). A template with `auth =
+          "harness_login"` copies them 0400 into the lane's private home (the real
+          home is only read; the copies go with the lane) once a PERSON consented to
+          exactly that list (`ddflow lanes approve auth:<harness>`; `revoke-
+          auth:<harness>` withdraws it; `doctor` lists every pass-through). Empty (the
+          default): no lane uses a harness login, only routes. Operator-only: a
+          committed project file cannot set it, so a cloned project cannot make ddflow
+          read a credential.
       lanes.endpoint_slots = 1   [default]
           Lanes a local endpoint serves at once when its route declares no
           `concurrency` fact and `[schedule] resources` names no capacity for it (pool
@@ -4292,6 +4408,32 @@
           This machine's short host label for {host}. Empty (default) derives the
           lower-cased first label of the hostname, cut to 12 characters. Machine-
           local: set it with `--local` so a host name never enters committed config.
+      next.shared_ok_globs = []   [default]
+          Hot shared files that never force two items into one lane when `ddflow next
+          --lanes` / `--related` / `--independent-of` plan lanes: files nearly every
+          item touches (a changelog, a hub module, a golden snapshot) that would
+          otherwise join the whole queue into one lane. `[lease] shared_globs` (and
+          the other shared lists) count too; this adds to them without making the
+          files lease-shared. Empty by default. Change it for the project (`ddflow
+          config next.shared_ok_globs ...`), for this machine (add --local), or over
+          MCP with `ddflow_configure`.
+      next.per_lane = 6   [default]
+          Most items one lane of `ddflow next --lanes N` holds when `--per-lane` (MCP
+          `per_lane`) is not given (default 6). A group of linked items longer than a
+          lane's room is cut and its tail listed as deferred behind that lane, never
+          spread to another. Change it for the project (`ddflow config next.per_lane
+          ...`), for this machine (add --local), or over MCP with `ddflow_configure`.
+      next.size_weights = {'S': 1, 'M': 2, 'L': 3}   [default]
+          How much an item tagged `size:<label>` weighs when `ddflow next --lanes`
+          balances lanes (default { S = 1, M = 2, L = 3 }; labels match case-
+          insensitively). Add or change labels to fit how the project sizes work (e.g.
+          XL = 5). Change it for the project (`ddflow config next.size_weights ...`),
+          for this machine (add --local), or over MCP with `ddflow_configure`.
+      next.unsized_weight = 2   [default]
+          What an item without a known `size:` tag weighs when `ddflow next --lanes`
+          balances lanes (default 2, an M). Change it for the project (`ddflow config
+          next.unsized_weight ...`), for this machine (add --local), or over MCP with
+          `ddflow_configure`.
       notify.channel = 'terminal'   [default]
           Where notifications go. 'terminal' writes to the operator's terminal; each
           other choice ('email', 'n8n', 'openclaw', 'slack', 'teams', 'webhook') is
@@ -4914,6 +5056,11 @@
           wrong, never what it was: a long one is usually the old text pasted in.
       records.correct_max_fields = 8   [default]
           Most fields one `ddflow correct` may replace in one event.
+      records.correct_batch_max = 200   [default]
+          Most records one batch `ddflow correct` (`--ids`, `--batch FILE`) may name.
+          One approval request lists every one of them with the value it holds and the
+          value it would get, and carries one use per record: this bound is the length
+          of the question a person reads and the most uses one answer grants.
       recovery.session_start = 'propose'   [default]
           What a new control session does about lanes it could resume (their owner
           session is dead, the machine restarted, a lease is about to lapse, or
@@ -5380,6 +5527,13 @@
           (default 50). Every finding is still counted and the report says how many
           were cut, so a run over a queue with thousands of overlaps stays readable
           and bounded. 0 lists none.
+      roadmap.max_bugs_per_run = 50   [default]
+          The most open baseline-red bugs one roadmap review run rechecks on the base
+          (default 50; each bug costs one pytest run). Bugs sharing a fix task are
+          never split across runs: a run stops adding fix tasks once the next would
+          pass this bound, but always takes the first whole fix task, so one larger
+          than the bound runs alone and the run says so. The rest wait for the next
+          run and are named in its notes. 0 means no bound.
       roadmap.check_max_bytes = 4000000   [default]
           The largest findings file `ddflow roadmap review check` reads, in bytes
           (default 4 MB). A larger file is refused by name instead of read, so a
@@ -5918,6 +6072,22 @@
           At the Stop and SessionEnd hooks, write what the session is doing (the items
           it holds, the last gate and the next one) as a session note, once per
           change. Off writes none; the hooks still close the session.
+      session.stop_at_end = 'auto'   [default]
+          At the session-END hook (Claude Code and Gemini SessionEnd, kilo/opencode
+          session.deleted, any harness whose descriptor maps session_end), run `ddflow
+          stop --auto` for the hook's agent: every item it holds is paused (WIP
+          committed on the item's branch, lease released, item open) and nothing is
+          merged or completed. Never at the per-turn Stop hook, which fires after
+          every reply (P-agent-parity.continuation decides there). When another
+          session of the same agent has not ended (two sessions sharing one identity),
+          nothing is paused: the item waits for its lease, as before. A contested item
+          (two holders) is left as it is and reported for `ddflow resolve`, as `stop
+          --auto` always does. auto (default) | off. An unrecognised value in a config
+          file is warned about, reported by `doctor` and falls back to 'auto', the
+          strictest (pauses what an ended session held instead of leaving it to a
+          lapsing lease); `config --set`, `ddflow_configure` and the environment
+          refuse it, and so does loading ddflow's own source tree, where the file and
+          the code are one commit.
       session.interrupted_close_max = 20   [default]
           Most dead sessions one SessionStart closes as interrupted. A session is dead
           when it is open, its agent holds no live lease, a lease of that agent lapsed
@@ -6115,6 +6285,29 @@
           `.ddflow/local/lanes/` for `ddflow spawn status`; events past it are
           counted, not kept. The committed record of the run is its `lane.ended`
           event.
+      spawn.allow_blocking = False   [default]
+          Whether `ddflow spawn --worker W --item I --blocking` may start a supervised
+          lane and then wait for it (at most `wait_timeout_s`). false (the default)
+          refuses `--blocking` and names this knob: a master that blocks on a long
+          worker holds its own session; start the lane and read it with `ddflow spawn
+          wait <lane>` instead.
+      spawn.keep_ended = 50   [default]
+          How many ENDED spawned lanes keep their files under `.ddflow/local/lanes/`
+          (entry, log, events file, private home): past it the oldest end goes first,
+          at each `spawn --run`. A live lane is never touched; a lane whose files
+          cannot all be removed keeps its entry until a later run removes them. The
+          committed record of a run is its `lane.ended` event, which stays. 0 keeps
+          none.
+      spawn.brief_max_age_s = 604800   [default]
+          Seconds a plan brief under `.ddflow/local/spawn/briefs/` (the file a
+          `{prompt_file}` worker reads) is kept after it was last written: each plan
+          that writes a brief first removes the ones older than this. Age, not a
+          count, so a burst of plans never removes a brief a planned worker has not
+          read yet; planning the same brief again restarts its age. The default is 7
+          days. 0 never removes a brief (no bound).
+      spawn.list_rows = 20   [default]
+          Most lanes `ddflow spawn status` with no lane lists, newest first; the rest
+          are counted. 0 lists none (only the count).
       spawn.route_order = ['native', 'process', 'manual']   [default]
           The routes `ddflow spawn --plan` tries, first usable wins: `native` (the
           caller's own harness starts a subagent with its built-in call), `process`
@@ -6159,6 +6352,18 @@
           the caller); `config --set`, `ddflow_configure` and the environment refuse
           it, and so does loading ddflow's own source tree, where the file and the
           code are one commit.
+      spawn.result_chars = 4000   [default]
+          Characters of a spawned worker's final message that `ddflow spawn status
+          <lane> --result` and `ddflow spawn wait <lane>` return, fenced as data (the
+          worker's text is never an instruction); the rest is cut and counted. 0
+          returns none.
+      spawn.wait_timeout_s = 600   [default]
+          The longest `ddflow spawn wait <lane>` blocks, whatever `--timeout` asks:
+          past it the call returns the lane's result so far with `timed_out` and the
+          call that waits again. 0 never blocks (one read).
+      spawn.wait_poll_s = 5   [default]
+          Seconds between two reads of a lane's state while `ddflow spawn wait`
+          blocks. At least 1 is used.
       spawn.brief_chars = 4000   [default]
           Characters of the task brief a plan quotes in its text form (the JSON form
           carries it whole). 0 quotes none.
@@ -6225,6 +6430,13 @@
           times its own predicted cost goes first, whatever the class or cost of the
           others, so a long run is never starved by short ones or by higher classes.
           Must be above 0.
+      suites.overdue_share = 0.5   [default]
+          Caps the aging bound by the wait budget: a waiting run is also overdue once
+          it has waited this share of `[ci].suite_wait_s`, whichever of the two bounds
+          comes first. Without it a long run (3 x a 25-minute suite) could never be
+          aged before its 30-minute wait ran out, and was bounced on every attempt.
+          The aged run then gets the head's own wait budget to take the slot. Above 0
+          and below 1.
       suites.agent_share = 0.5   [default]
           The most of the waiting suite runs one agent may lead, as a share of the
           queue (rounded up, at least one): the agent's other runs wait behind
@@ -6867,6 +7079,12 @@
           The shortest time between two reads of one watch, whatever its own
           `interval_s` says (a floor against hammering a source). An integer from 60
           to 2592000.
+      watch.silent_after_reads = 3   [default]
+          After this many reads in a row that could not be made (`unavailable`),
+          `ddflow doctor` notes the watch as silent, with its owner, the next call
+          (`ddflow schedule watch check <id>`) and a dedupe key that stays the same
+          until the watch reads again, and the schedule alert stage tells a subscribed
+          agent once. An integer from 0 to 1000; 0 never notes a silent watch.
       waves.auto_stamp = True   [default]
           Keep the derived `wave:N` tags (wave 0 = no open prerequisite, task-level or
           inherited; wave N = 1 + the highest wave among open prerequisites) current

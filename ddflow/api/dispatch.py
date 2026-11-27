@@ -12,15 +12,23 @@ Read-only by construction (r-read-verbs-read-only).
 
 from __future__ import annotations
 
+import shlex
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from ..adapters.clock import DEFAULT as CLOCK
+from ..config import Config
 from ..core import outcome as O
-from ..core.schedule import caps
+from ..core.admission import glob_clashes
+from ..core.graph import closure
+from ..core.schedule import caps, needs_tree, open_slots
 from ..services import dispatch as PLAN
 from ..services import flowstate as FL
 from ..services import lanes as LN
+from ..services import leases as L
+from ..services import orchestrator as ORCH
 from ..services.lanes import advise as AD
 from ..services.lanes import launch_template as T
 from ..services.swarm import dispatch as D
@@ -32,9 +40,184 @@ from .lane_chains import lane_chains
 from .lifecycle.planning import plan_for
 from .lifecycle.pull import _source as _lane_source
 from .lifecycle.pull import _world_and_items
+from .lifecycle.reservations import _reservation_hold, _resource_blocker
 
 #: The two modes; `--tick` is `--plan` plus one auditable `dispatch.planned` event.
 MODES = ("plan", "tick")
+
+
+def _scope_ids(st, phase: str, phase_only: bool) -> set[str] | None:
+    """Item ids in the phase and, unless hidden, its upstream dependency closure."""
+    if not phase:
+        return None
+    scope = st.descendants(phase) | {phase}
+    if phase_only:
+        return scope
+    with_deps = set(scope)
+    for iid in scope:
+        with_deps.update(closure(iid, lambda n: st.items[n].needs if n in st.items else ()))
+    return with_deps
+
+
+def _at_capacity(capacity, item, verb: str, reserved: frozenset[str]) -> bool:
+    if capacity is None or verb not in {"recover", "resume", "fill"}:
+        return False
+    eligible = item is not None and item.id in reserved
+    flight = (
+        capacity.flight
+        if eligible
+        else (capacity.flight if capacity.ordinary_flight is None else capacity.ordinary_flight)
+    )
+    trees = (
+        capacity.tree
+        if eligible
+        else (capacity.tree if capacity.ordinary_tree is None else capacity.ordinary_tree)
+    )
+    return flight <= 0 or ((item is None or needs_tree(item)) and trees <= 0)
+
+
+def _at_conflict(state, cfg, item, controller: str, live: dict, offered: list, verb: str) -> bool:
+    if item is None or verb not in {"recover", "resume", "fill"}:
+        return False
+    occupied = dict(live)
+    for accepted in offered:
+        if accepted is not None:
+            occupied[accepted.id] = SimpleNamespace(resources=accepted.resources)
+    if _resource_blocker(cfg, item, occupied) is not None:
+        return True
+    return bool(
+        glob_clashes(state, cfg, item, item.globs, holder=controller, against="live", live=live)
+        or glob_clashes(state, cfg, item, item.globs, against="offered", others=offered)
+    )
+
+
+def _consume_capacity(capacity, row: dict, item, reserved: frozenset[str]):
+    work = row["verb"] in {"recover", "resume", "fill"}
+    if capacity is None or row["state"] != "actionable" or not work:
+        return capacity
+    wants_tree = item is None or needs_tree(item)
+    ordinary = item is None or item.id not in reserved
+    ordinary_flight = capacity.ordinary_flight
+    ordinary_tree = capacity.ordinary_tree
+    remaining_flight = max(0, capacity.flight - 1)
+    remaining_tree = capacity.tree - 1 if wants_tree else capacity.tree
+    of = capacity.flight if ordinary_flight is None else ordinary_flight
+    ot = capacity.tree if ordinary_tree is None else ordinary_tree
+    if ordinary:
+        of = max(0, of - 1)
+        if wants_tree:
+            ot = max(0, ot - 1)
+    return replace(
+        capacity,
+        flight=remaining_flight,
+        tree=remaining_tree,
+        ordinary_flight=min(remaining_flight, of),
+        ordinary_tree=min(remaining_tree, ot),
+    )
+
+
+def _admit_rows(
+    cfg: Config,
+    monitored: list[ORCH.Act],
+    owner: str,
+    now: float,
+    remaining: dict[str, int] | None = None,
+    repo: Path | None = None,
+    recovery_blocks: dict[str, str] | None = None,
+    capacity=None,
+    state=None,
+) -> list[dict]:
+    """Render rows while applying scheduler capacity and glob admission in walk order."""
+    slots, reserved, live = capacity or (None, frozenset(), {})
+    offered = []
+    rows = []
+    for a in monitored:
+        item = state.items.get(a.item) if state is not None else None
+        row = ORCH.action_row(
+            cfg,
+            a,
+            owner=owner,
+            now=now,
+            remaining=(remaining or {}).get(a.item),
+            repo=str(repo) if repo is not None else None,
+            recovery_block=(recovery_blocks or {}).get(a.item, ""),
+            capacity_blocked=_at_capacity(slots, item, a.verb, reserved)
+            or _at_conflict(state, cfg, item, owner, live, offered, a.verb),
+        )
+        rows.append(row)
+        slots = _consume_capacity(slots, row, item, reserved)
+        if row["state"] == "actionable" and row["verb"] in {"recover", "resume", "fill"}:
+            offered.append(item)
+    return rows
+
+
+def _bounded_action_rows(
+    cfg: Config,
+    monitored: list[ORCH.Act],
+    owner: str,
+    now: float,
+    remaining: dict[str, int] | None = None,
+    repo: Path | None = None,
+    recovery_blocks: dict[str, str] | None = None,
+    capacity=None,
+    state=None,
+) -> list[dict]:
+    """Apply action caps to autonomous work, never by hiding the person decision."""
+    rows = _admit_rows(
+        cfg, monitored, owner, now, remaining, repo, recovery_blocks, capacity, state
+    )
+    questions = [i for i, a in enumerate(monitored) if a.verb == "question"]
+    work = [i for i, a in enumerate(monitored) if a.verb != "question"]
+    manual = [
+        i
+        for i in work
+        if rows[i]["verb"] in {"recover", "resume"} and rows[i]["state"] == "operator_unavailable"
+    ]
+    available = [i for i in work if rows[i]["state"] == "actionable"]
+    count = cfg.dispatch.actions_max
+    if count:
+        chosen = questions + available[:count] + manual[:1]
+    else:
+        chosen = questions + (manual[:1] or work[:1])
+    return [rows[i] for i in sorted(chosen)]
+
+
+def _foreign_recovery_blocks(log, cfg, repo, st, monitored, controller, now) -> dict[str, str]:
+    """Measured reasons a foreign interrupted lease cannot use autonomous adoption."""
+    foreign = {
+        a.item for a in monitored if a.verb == "recover" and a.holder and a.holder != controller
+    }
+    if not foreign:
+        return {}
+    blocks = {}
+    for rec in L.scan(log, cfg, repo, state=st, now=now, view=True):
+        if rec.kind != "expired_lease" or rec.item not in foreign or rec.holder == controller:
+            continue
+        if getattr(rec, "adopted", False):
+            blocks[rec.item] = (
+                "The harness-owned worktree requires an explicit owner decision before "
+                "re-leasing it (rec.adopted=true). No automatic retry is running."
+            )
+            continue
+        if rec.salvageable is None:
+            blocks[rec.item] = (
+                "Recovery could not measure the worktree; inspect and salvage it before "
+                "requesting approval. No automatic retry is running."
+            )
+        elif rec.dirty_files:
+            blocks[rec.item] = (
+                f"Recovery cannot adopt {rec.dirty_files} uncommitted file(s); inspect and "
+                "salvage them before requesting approval. No automatic retry is running."
+            )
+    return blocks
+
+
+def _admitted_start_items(actions: list[dict]) -> set[str]:
+    return {
+        row["item"]
+        for row in actions
+        if row["state"] == "actionable" and row["verb"] in {"recover", "resume", "fill"}
+    }
 
 
 def dispatch(
@@ -44,13 +227,15 @@ def dispatch(
     phase: str = "",
     agent: str = "",
     phase_only: bool = False,
+    item: str = "",
     briefs: bool = True,
+    now: float | None = None,
 ) -> O.Outcome:
     """The plan. ``mode`` is ``plan`` (advise) or ``tick`` (advise + one event)."""
     if mode not in MODES:
         return O.failed("dispatch", f"unknown mode {mode!r}: one of {', '.join(MODES)}")
     log, cfg, st = _load(repo, agent)
-    now = CLOCK.wall()
+    now = CLOCK.wall() if now is None else now
     me = cfg.agent.id or log.agent_id
     p = plan_for(
         repo,
@@ -66,6 +251,9 @@ def dispatch(
     parallel = FL.limit_for(repo, cfg, st, log.read_all)
     live = st.active_leases(now, cfg.lease.grace_s)
     c = caps(st, cfg, live, parallel)  # the two caps in force, counted across the queue
+    slot_shares, reserved = open_slots(
+        st, cfg, live, sorted(live), c.limit, c.flight_slots, c.tree_slots
+    )
     free = max(0, min(c.flight_slots, c.tree_slots))
     ids = [i.id for i in p.ready]
 
@@ -93,7 +281,7 @@ def dispatch(
             "item": s.item,
             "agent": s.lane,
             "lane": s.lane,
-            "claim": f"ddflow claim {s.item}",
+            "claim": f"ddflow claim {shlex.quote(s.item)}",
             "globs": list(s.globs),
             "note": s.note,
             "brief": _brief_text(repo, s.item, s.lane, me) if briefs else "",
@@ -101,14 +289,46 @@ def dispatch(
         for s in starts
     ]
     lane_plan = lane_chains(st, cfg, p.ready)
+    if item:
+        scope = _scope_ids(st, item, phase_only) if item in st.items else {item}
+    else:
+        scope = _scope_ids(st, phase, phase_only)
+    monitored = ORCH.monitor(
+        cfg,
+        st,
+        agent=me,
+        now=now,
+        live=live,
+        scope=scope,
+        admission=(_reservation_hold(repo, st, cfg, me, now), parallel),
+    )
+    remaining = ORCH.remaining_resume_attempts(events, cfg, now)
+    recovery_blocks = _foreign_recovery_blocks(log, cfg, repo, st, monitored, me, now)
+    actions = _bounded_action_rows(
+        cfg,
+        monitored,
+        me,
+        now,
+        remaining,
+        repo,
+        recovery_blocks,
+        capacity=(slot_shares, reserved, live),
+        state=st,
+    )
+    withheld = ORCH.withheld_action_items(cfg, monitored, remaining, recovery_blocks)
+    admitted = _admitted_start_items(actions)
+    rows = [row for row in rows if row["item"] not in withheld and row["item"] in admitted]
     data: dict[str, Any] = {
         "mode": mode,
         "free": free,
         "limit": parallel.limit,
         "starts": rows,
         "moves": move_rows,
+        "actions": actions,
+        "actions_total": len(monitored),
+        "actions_omitted": max(0, len(monitored) - len(actions)),
         "chains": lane_plan,
-        "text": _render(rows, move_rows, lane_plan["chains"]),
+        "text": _render(rows, move_rows, lane_plan["chains"], actions),
     }
     if mode == "tick":
         log.append(
@@ -127,13 +347,22 @@ def _brief_text(repo: Path, item: str, for_agent: str, agent: str) -> str:
     return brief.data.get("brief") or "" if not brief.exit else ""
 
 
-def _render(rows: list[dict], moves: list[dict], chain_rows: list[dict] | None = None) -> str:
-    """The human form: one line per start, in order, the lanes to steer, then each lane chain
-    of more than one item (`a > b > c`, with the chains it waits for)."""
+def _render(
+    rows: list[dict],
+    moves: list[dict],
+    chain_rows: list[dict] | None = None,
+    actions: list[dict] | None = None,
+) -> str:
+    """The human form: starts, bounded queue actions, steering, then the lane chains."""
     lines = [
         f"{i + 1}. {r['item']} -> {r['lane']}" + (f"  ({r['note']})" if r["note"] else "")
         for i, r in enumerate(rows)
     ]
+    for a in actions or []:
+        lines.append(
+            f"{a['verb']} {a['item']} [owner {a['owner']}; deadline {a['deadline_at']}; "
+            f"budget {a['attempt_budget']}]: {a['next_call']['cli']}"
+        )
     if moves:
         lines.append("steer " + "; ".join(f"{m['verb']} {m['lane']}" for m in moves))
     for c in chain_rows or []:

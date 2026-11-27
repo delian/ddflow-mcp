@@ -35,17 +35,33 @@ def _commands(st, now: float) -> list[dict[str, Any]]:
     return sorted(asks_of(st).values(), key=lambda r: r["requested_at"])
 
 
+def _usable_until(row: dict[str, Any]) -> float | None:
+    """When an answered approval stops being spendable (answered_at + `use_ttl_s`), or None
+    when it has no use window (unanswered, or `use_ttl_s` 0)."""
+    if row["state"] != "answered" or row["outcome"] != "approved":
+        return None  # a denial is never spendable: no use window to report
+    if row["use_ttl_s"] <= 0 or not row["answered_at"]:
+        return None
+    return clock.epoch(row["answered_at"], default=0.0) + row["use_ttl_s"]
+
+
 def _status(row: dict[str, Any], now: float) -> str:
     if row["state"] == "answered":
         word = row["outcome"] if row["outcome"] != "approved" else "approved"
         spent = f", {row['used']}/{row['uses']} used" if row["outcome"] == "approved" else ""
+        usable = _usable_until(row)
+        if word == "approved" and row["used"] < row["uses"] and usable and now > usable:
+            # spending refuses it as stale past the use window (Bfe6f6dca6a): say so here
+            return "stale: use window passed" + spent
         return word + spent
     return V.status(row, now)
 
 
 def _line(row: dict[str, Any], now: float) -> str:
     word = "question" if row["type"] == "question" else "approval"
-    return f"{row['id']}  {_status(row, now):<14} {word:<9} {row['requested_by']:<14} {row['subject'][:70]}"
+    usable = _usable_until(row)
+    left = f"  usable until {clock.iso_at(usable)}" if usable and now <= usable else ""
+    return f"{row['id']}  {_status(row, now):<14} {word:<9} {row['requested_by']:<14} {row['subject'][:70]}{left}"
 
 
 def approvals_list(repo: Path, *, all_rows: bool = False, agent: str = "") -> O.Outcome:
@@ -101,6 +117,7 @@ def _row(r: dict[str, Any], now: float) -> dict[str, Any]:
         "tier": r["tier"], "min_level": r["min_level"], "digest": r["digest"],
         "expires_at": r["expires_at"], "answered_at": r["answered_at"],
         "used": r["used"], "uses": r["uses"],
+        "usable_until": clock.iso_at(u) if (u := _usable_until(r)) else None,
     }  # fmt: skip
 
 
@@ -120,8 +137,7 @@ def approvals_show(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
         if row["answered_at"]:
             who += f" at {row['answered_at'][:19]}"
         tail += f"\n  answered: {who}"
-        if row["use_ttl_s"] > 0:
-            usable = clock.epoch(row["answered_at"], default=0.0) + row["use_ttl_s"]
+        if (usable := _usable_until(row)) is not None:
             tail += f"\n  usable until {clock.iso_at(usable)}"
     return O.ok("approvals.show", approval=_row(row, now), text=row["text"] + tail)
 

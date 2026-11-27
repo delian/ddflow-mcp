@@ -1,0 +1,3 @@
+[exempt]
+"ddflow/services/flow/ship_status.py:NAME_MAX" = 'a display clip of an untrusted check name in summary lines, not a workload setting'
+"ddflow/services/flow/ship_status.py:ROWS_MAX" = 'a bound on rows per report kind (r-bounded-everything); a longer list is cut and the cut is said'

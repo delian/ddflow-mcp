@@ -15,7 +15,7 @@ from typing import Any
 
 from ...config import Config
 from ...core import blobref as B
-from ...core.model import State
+from ...core.model import ABANDONED, State
 from .. import logblobs as LB
 from ..review_retriage import settled_by_retriage
 from .defs import DEFAULT_GATES, GateDef, pipeline_for
@@ -30,25 +30,65 @@ FAILED_REVIEW_BLOCKER = "review gate(s) failed with findings not re-reviewed: "
 CONFIRMED_FINDING_BLOCKER = "confirmed review finding(s) not fixed, filed or waived: "
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+#: A plain lowercase word ("exits", "later"): an item may carry such an id, but in a probe it is
+#: prose unless the probe says `filed as <id>` (B0c9c5bdc79).
+_PLAIN_WORD = re.compile(r"[a-z]+")
+_FILED_AS = re.compile(r"\bfiled\s+as\s+([A-Za-z0-9][A-Za-z0-9_.-]*)", re.IGNORECASE)
+
+
+def _filing_ids(state: State) -> frozenset[str]:
+    """The ids a confirmed finding may be FILED under: live tracked work. A removed or abandoned
+    item, and a bug closed invalid, track nothing, so naming one is no filing (B0c9c5bdc79)."""
+    items = (i for i, it in state.items.items() if not it.removed and it.state != ABANDONED)
+    bugs = (b for b, bug in state.bugs.items() if bug.resolution != "invalid")
+    return frozenset((*items, *bugs))
 
 
 def _filed(probe: str, known: Container[str] | None) -> bool:
-    """Does a confirmed triage's probe name a bug or task that exists (``known``: the ids of
-    the state's bugs and items)? That is the finding FILED: it is somebody's tracked work, no
-    longer an unanswered review. None: the caller cannot say, nothing counts as filed."""
+    """Does a confirmed triage's probe name a bug or task that exists (``known``: `_filing_ids`)?
+    That is the finding FILED: it is somebody's tracked work, no longer an unanswered review.
+    A plain lowercase word counts only in the explicit `filed as <id>` form, so prose that
+    happens to spell an item id ("the loop exits early") is no filing (B0c9c5bdc79). None: the
+    caller cannot say, nothing counts as filed."""
     if known is None:
         return False
     # a token may close a sentence ("filed as B123.") or sit in brackets: trailing marks are not the id
-    return any(m.rstrip("._-") in known for m in _ID.findall(probe or ""))
+    named = {m.rstrip("._-") for m in _FILED_AS.findall(probe or "")}
+    for m in _ID.findall(probe or ""):
+        token = m.rstrip("._-")
+        if token in known and (token in named or not _PLAIN_WORD.fullmatch(token)):
+            return True
+    return False
+
+
+def _findings_payload(evidence: Mapping[str, Any]) -> list[dict[str, Any]] | None:
+    """The readable numbered-findings payload, including an explicit clean ``[]`` verdict.
+
+    Null, absent, blob-unavailable, malformed and mixed payloads return None: they cannot prove
+    that a reviewer dropped a finding. This deliberately differs from ``is_triageable``, whose
+    non-empty-list meaning answers whether there are findings left to triage.
+    """
+    found = LB.full(evidence or {}).get("chunk_findings")
+    if not isinstance(found, list) or not all(
+        isinstance(f, dict) and isinstance(f.get("digest"), str) and f["digest"] for f in found
+    ):
+        return None
+    return found
 
 
 def _digests_of(evidence: Mapping[str, Any]) -> set[str]:
-    from .outcomes import is_triageable  # lazy: outcomes imports us back (see below)
+    found = _findings_payload(evidence)
+    return set() if found is None else {f["digest"] for f in found}
 
-    found = LB.full(evidence or {}).get("chunk_findings")
-    if not is_triageable(found):
-        return set()
-    return {f["digest"] for f in found}
+
+def _complete_full_review(ev: Mapping[str, Any]) -> bool:
+    """A complete reviewed full head with a readable verdict, shared by both adjudicators."""
+    return (
+        ev.get("review_kind") == "full"
+        and ev.get("status") == "REVIEWED"
+        and bool(ev.get("reviewed_head"))
+        and _findings_payload(ev) is not None
+    )
 
 
 def _is_delta_round(ev: Mapping[str, Any]) -> bool:
@@ -58,9 +98,32 @@ def _is_delta_round(ev: Mapping[str, Any]) -> bool:
     )
 
 
+def _cleared_by_unchanged_delta(ev: Mapping[str, Any], digest: str) -> bool:
+    """Did the review service resolve exactly ``digest`` at this full review's exact head?
+
+    This is adjudication evidence, not another reviewer round. The marker is valid only on a
+    complete full review, only when its head matches, and only for a finding that review no longer
+    carries. Generic triage ``findings_fixed`` flags and malformed or scope-mismatched markers do
+    not clear a confirmed finding.
+    """
+    resolution = ev.get("unchanged_delta_fixed")
+    if not isinstance(resolution, Mapping) or not _complete_full_review(ev):
+        return False
+    digests = resolution.get("digests")
+    return bool(
+        resolution.get("reviewed_head")
+        and resolution.get("reviewed_head") == ev.get("reviewed_head")
+        and isinstance(digests, list)
+        and all(isinstance(d, str) and d for d in digests)
+        and digest in digests
+        and digest not in _digests_of(ev)
+    )
+
+
 def _cleared_after_delta(runs: list, digest: str) -> bool:
     """Is ``digest`` answered: after the LAST round that raised it, did a complete delta
-    round run that did not raise it again? A delta records the digests it raised itself
+    round run that did not raise it again, or did an unchanged-delta adjudication resolve that
+    exact digest at its full review's head? A delta records the digests it raised itself
     (`delta_raised`); any other round that carries the finding (a full round, a hand
     record) raises it afresh and undoes an earlier clearing."""
     first = next((i for i, r in enumerate(runs) if digest in _digests_of(r.evidence)), None)
@@ -69,9 +132,14 @@ def _cleared_after_delta(runs: list, digest: str) -> bool:
     cleared = False
     for run in runs[first + 1 :]:
         ev = run.evidence or {}
-        if _is_delta_round(ev):
+        if _cleared_by_unchanged_delta(ev, digest):
+            cleared = True
+        elif _is_delta_round(ev):
             cleared = digest not in set(ev["delta_raised"] or [])
-        elif digest in _digests_of(ev):
+        elif (
+            ev.get("review_kind") in ("full", "delta") and _findings_payload(ev) is None
+        ) or digest in _digests_of(ev):
+            # An unreadable review round is fail-closed; an unrelated hand record is neutral.
             cleared = False
     return cleared
 
@@ -144,6 +212,28 @@ def _confirmed_left(it, gate: str, known: Container[str] | None, is_triageable) 
     ]
 
 
+def _held_confirmed(
+    it, rows, known: Container[str] | None, is_triageable, defs=None
+) -> dict[str, str]:
+    """gate -> "complete holds N confirmed finding(s) ..." for a review gate of ``rows`` (not
+    skipped: the operator's waiver) whose recorded confirmed findings `complete` still blocks on
+    (B4e861b3f09): `gate status` shows them, since its counts describe the latest round only."""
+    out: dict[str, str] = {}
+    for g, o in rows:
+        gd = (defs or {}).get(g) or DEFAULT_GATES.get(g)  # complete asks review gates only
+        if o in ("skipped", None) or gd is None or not gd.reviewer:
+            continue
+        left = _confirmed_left(it, g, known, is_triageable)
+        if isinstance(left, str):  # complete refuses on these too: never silence
+            out[g] = f"complete holds findings that cannot be read back ({left})"
+        elif left:
+            out[g] = (
+                f"complete holds {len(left)} confirmed finding(s) no later delta round cleared: "
+                + ", ".join(repr(t) for t in left)
+            )
+    return out
+
+
 def failed_review_blockers(
     state: State,
     cfg: Config,
@@ -163,7 +253,7 @@ def failed_review_blockers(
         gd = (defs or {}).get(g) or DEFAULT_GATES.get(g)
         if gd is None or not gd.reviewer:
             continue
-        why, counts = _failure_and_counts(it, g, known={*state.items, *state.bugs})
+        why, counts = _failure_and_counts(it, g, known=_filing_ids(state))
         if why:
             rows.append(f"{g} ({why})")
             used, cap = rounds_used(it, g), cfg.review.max_rounds
@@ -200,7 +290,7 @@ def _confirmed_blockers(
     recorded findings still hold a confirmed one nobody fixed, filed or waived (B5280e03da1): the
     block follows the finding, not the gate's outcome. A skipped gate is the operator's recorded
     waiver and is never asked."""
-    known = {*state.items, *state.bugs}
+    known = _filing_ids(state)
     rows: list[str] = []
     for g in pipeline_for(it, cfg):
         gd = (defs or {}).get(g) or DEFAULT_GATES.get(g)

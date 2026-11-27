@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "continuation.mode"
+new = "\"auto\""
+why = "An agent that stopped while the queue still had work waited for a person to say go on; ddflow now decides at each stop (decision D-continue-default-plain-auto-2026-11-27)."
+effect = "auto keeps the agent going with its held item, else the next ready item, until a limit stops it; ask only suggests the next step; off never continues."
+impact = "additive"

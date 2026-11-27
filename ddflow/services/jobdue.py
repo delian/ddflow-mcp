@@ -13,6 +13,7 @@ from ..config import Config
 from ..core import clock
 from ..core import jobdue as JD
 from ..core import schedule_fields as SF
+from ..core import schedule_fire as FIRE
 from ..core.model import State
 from . import schedule as SV
 from . import schedule_spec as SP
@@ -82,6 +83,27 @@ def _first_runs(st: State, defs: SV.Definitions) -> dict[str, float]:
     return out
 
 
+#: Outcomes that settle an occurrence WITHOUT a run (`cadence.ran` is written only for ran/failed).
+SETTLED_WITHOUT_RUN = (FIRE.SKIPPED, FIRE.INTERRUPTED, FIRE.UNAVAILABLE)
+
+
+def _settled(st: State) -> dict[str, float]:
+    """job id -> the newest instant (the tick's Clock reading) an occurrence of a job that never ran was
+    settled without running; the evaluator counts the next occurrence from it (Bb9960e3791)."""
+    out: dict[str, float] = {}
+    for jid, entries in st.schedule_fires.items():
+        if st.cadences.get(jid):
+            continue  # it ran: its last run is the anchor
+        times = [
+            float(e.get("finished_now") or 0.0)
+            for e in entries
+            if e.get("state") in SETTLED_WITHOUT_RUN and "@manual-" not in str(e.get("key", ""))
+        ]
+        if times and max(times) > 0:
+            out[jid] = max(times)
+    return out
+
+
 def facts_of(st: State, defs: SV.Definitions, now: float) -> JD.Facts:
     tasks, phases = SV.done_counts(st)
     counted: dict[str, int] = {}
@@ -98,6 +120,7 @@ def facts_of(st: State, defs: SV.Definitions, now: float) -> JD.Facts:
         defined_at={jid: clock.epoch(d.job.at, default=0.0) for jid, d in defs.jobs.items()},
         zones=SP.zones_for([d.job for d in defs.jobs.values()]),
         first_runs=_first_runs(st, defs),
+        settled=_settled(st),
     )
 
 
