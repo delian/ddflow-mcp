@@ -188,19 +188,14 @@ def pending(
     if since is None and cur.fresh:
         return [], mark, sizes, cur  # a fresh reader: the brief is the state
     base = since if since is not None else int(cur.mark or 0)
-    try:
-        found = CF.changes(
-            events,
-            base,
-            exclude_agent=reader,
-            relevant_to=_masters_lanes(repo, reader, relevant_to),
-            binding_kinds=_binding_kinds(),
-            clean=_clean(cfg),
-        )
-    except NT.MasterUnavailable:
-        # Do not acknowledge any of this batch while a lane's recipient is unresolved. Returning
-        # the old sizes keeps the door retryable even when the log itself does not change again.
-        return [], int(cur.mark or 0), cur.sizes, cur
+    found = CF.changes(
+        events,
+        base,
+        exclude_agent=reader,
+        relevant_to=_masters_lanes(repo, reader, relevant_to),
+        binding_kinds=_binding_kinds(),
+        clean=_clean(cfg),
+    )
     return found, mark, sizes, cur
 
 
@@ -372,22 +367,18 @@ def push(
     mark = _mark_of(events)
     if st is None:
         st = fold(events, strict=False)
-    try:
-        found = [
-            e
-            for e in CF.changes(
-                events,
-                int(cur.mark or 0),
-                exclude_agent=reader,
-                relevant_to=relevance(st, cfg, reader, path=path, repo=repo),
-                binding_kinds=_binding_kinds(),
-                clean=_clean(cfg),
-            )
-            if e.binding or not cfg.changes.inject_binding_only
-        ]
-    except NT.MasterUnavailable:
-        # No output and no acknowledgement: the next door retries attribution and full delivery.
-        return ""
+    found = [
+        e
+        for e in CF.changes(
+            events,
+            int(cur.mark or 0),
+            exclude_agent=reader,
+            relevant_to=relevance(st, cfg, reader, path=path, repo=repo),
+            binding_kinds=_binding_kinds(),
+            clean=_clean(cfg),
+        )
+        if e.binding or not cfg.changes.inject_binding_only
+    ]
     found = _unshown(found, cur)
     if not found:
         SN.advance(
