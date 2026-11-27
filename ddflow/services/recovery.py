@@ -402,10 +402,11 @@ def _abandon_stale_backlog(repo: Path, log, agent: str, a, cfg) -> dict:
         )
     # No O(all-events) lifecycle fold or remote-process call is hidden in the outer transaction.
     _drain_remote_drops(log, snapshot)
-    # Cleanup's own expected-claim/live-tree/disposal checks protect a claimed peer.
-    if out.exit == 0:
-        disposal = importlib.import_module("ddflow.api.lifecycle.complete.dispose")
-        out.data.update(disposal._dispose(repo, config, log, a.item, (None, None)))
+    # The API's deferred continuation owns its existing cleanup/disposal checks. Recovery
+    # invokes it without importing another API surface or running remote IO under the lock.
+    finish = getattr(snapshot, "_deferred_disposal", None)
+    if out.exit == 0 and finish is not None:
+        finish()
     return _abandon_result(out, a.item, patch)
 
 

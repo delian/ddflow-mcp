@@ -66,6 +66,19 @@ def _abandon_release(log, item: str, reason: str, verified_state) -> None:
         L.release(log, item, note=f"abandoned: {reason}")
 
 
+def _abandon_outcome(repo, cfg, log, item, location, verified_state, data) -> O.Outcome:
+    """Return the outcome, with a deferred guarded-disposal continuation for prevalidated state."""
+    outcome = O.Outcome(kind="item.abandoned", data=data)
+    if verified_state is not None:
+
+        def finish_disposal() -> None:
+            # Deferred, in-memory continuation only: no new external schema or transport.
+            outcome.data.update(_dispose(repo, cfg, log, item, location))
+
+        verified_state._deferred_disposal = finish_disposal
+    return outcome
+
+
 def abandon(
     repo: Path,
     item: str,
@@ -145,7 +158,7 @@ def abandon(
         "repointed": repointed,
     }
     data.update(_abandon_disposal(repo, cfg, log, item, (called_from, shell_cwd), verified_state))
-    return O.Outcome(kind="item.abandoned", data=data)
+    return _abandon_outcome(repo, cfg, log, item, (called_from, shell_cwd), verified_state, data)
 
 
 def _rename():

@@ -7,6 +7,7 @@ process, filesystem and hashing work goes through the existing worktree and dige
 
 from __future__ import annotations
 
+import stat
 from pathlib import Path
 
 from ..adapters.digest import content_digest
@@ -27,15 +28,21 @@ _MAX_HASH_CHARS = 60_000
 
 
 def _tree_fingerprint(repo: Path, worktree: str) -> str:
-    """Bounded metadata and working-content identity, never a binary patch dump.
-
-    Git's raw diff supplies tracked OIDs, modes, paths and staged state. Working-content
-    hashes add actual files (including non-cache untracked/ignored ones) in bounded argv
-    batches. Unknown/unreadable output fails closed. Nothing here assumes a small binary.
-    """
+    """Bounded metadata and working-content identity, never a binary patch dump."""
     wt = W.load_path(repo, worktree) if worktree else None
     if wt is None or not wt.exists():
         return ""
+    facts = _fingerprint_facts(wt)
+    if facts is None:
+        return ""
+    material = _working_material(wt, facts[1])
+    if material is None:
+        return ""
+    return content_digest(facts[0] + material)
+
+
+def _fingerprint_facts(wt: Path) -> tuple[bytes, set[str]] | None:
+    """Read raw tracked OIDs/modes/stage data and gather candidate working paths."""
     tracked = W.git(
         wt, "diff", "--raw", "--no-abbrev", "--no-ext-diff", "-z", "HEAD", "--", binary=True
     )
@@ -43,39 +50,65 @@ def _tree_fingerprint(repo: Path, worktree: str) -> str:
     ignored = W.git_paths(wt, "ls-files", "--others", "--ignored", "--exclude-standard")
     status = W.status(wt)
     if not tracked.ok or names is None or ignored is None or status is None:
-        return ""
-    # Untracked/ignored directories may be collapsed by status. ls-files already expands
-    # those entries to real files; raw diff carries deleted paths, not a missing-file hash.
-    candidates = {entry.path for entry in status if entry.xy not in {"??", "!!"}}
-    fields = _existing_work_paths(wt, candidates)
-    if fields is None:
-        return ""
-    fields.update(names)
-    fields.update(ignored)
-    ordered = sorted(field for field in fields if not W.is_cache(field))
+        return None
+    # Raw diff carries deleted paths and gitlinks. Hash readable regular files; encode
+    # symlink targets without following them, including a dangling target.
+    candidates = {
+        entry.path for entry in status if entry.xy not in {"??", "!!"} and "D" not in entry.xy
+    }
+    candidates.update(names)
+    candidates.update(ignored)
+    return tracked.out_bytes, candidates
+
+
+def _working_material(wt: Path, candidates: set[str]) -> bytes | None:
+    """Produce bounded working-content evidence, or None for an unmeasurable tree."""
+    measured = _existing_work_paths(wt, candidates)
+    if measured is None:
+        return None
+    regular, links = measured
+    ordered = sorted(field for field in candidates if not W.is_cache(field))
     blobs = []
-    for batch in _hash_batches(ordered):
+    for batch in _hash_batches(sorted(field for field in regular if not W.is_cache(field))):
         answer = W.git(wt, "hash-object", "--", *batch, binary=True)
         if not answer.ok or len(answer.out.splitlines()) != len(batch):
-            return ""
+            return None
         blobs.append(answer.out_bytes)
     paths = b"".join(name.encode("utf-8", "surrogatepass") + b"\0" for name in ordered)
-    material = b"\0paths\n" + paths + b"\0blobs\n" + b"".join(blobs)
-    return content_digest(tracked.out_bytes + material)
+    linked = b"".join(
+        name.encode("utf-8", "surrogatepass")
+        + b"\0"
+        + target.encode("utf-8", "surrogatepass")
+        + b"\0"
+        for name, target in sorted(links.items())
+    )
+    return b"\0paths\n" + paths + b"\0blobs\n" + b"".join(blobs) + b"\0links\n" + linked
 
 
-def _existing_work_paths(wt: Path, candidates: set[str]) -> set[str] | None:
-    """Include present files/symlinks only; never mistake a measurement error for deletion."""
-    present = set()
+def _existing_work_paths(wt: Path, candidates: set[str]) -> tuple[set[str], dict[str, str]] | None:
+    """Separate regular files and literal symlink targets; leave gitlinks to raw diff.
+
+    ``lstat`` never follows the symlink. Missing tracked deletions are skipped, directories
+    (including submodules) remain identified by raw diff, and special/error entries fail
+    closed rather than being misreported as an ordinary deletion.
+    """
+    regular: set[str] = set()
+    links: dict[str, str] = {}
     for name in candidates:
+        path = wt / name
         try:
-            (wt / name).lstat()
+            mode = path.lstat().st_mode
+            if stat.S_ISLNK(mode):
+                links[name] = path.readlink().as_posix()
+            elif stat.S_ISREG(mode):
+                regular.add(name)
+            elif not stat.S_ISDIR(mode):
+                return None
         except FileNotFoundError:
             continue
         except OSError:
             return None
-        present.add(name)
-    return present
+    return regular, links
 
 
 def _hash_batches(names: list[str]) -> list[list[str]]:

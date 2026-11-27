@@ -307,16 +307,62 @@ def test_verified_state_requires_owned_matching_transaction(repo, monkeypatch):
     assert not fold(log.read_all()).items["T1"].lease.expired_at
 
 
-def _stale_backlog_plan(repo: Path):
+def _make_submodule(repo: Path) -> None:
+    source = repo / "vendor-src"
+    source.mkdir()
+    W.git(source, "init", "-q", check=True)
+    (source / "file.txt").write_text("original submodule content\n")
+    W.git(source, "add", "file.txt", check=True)
+    W.git(source, "commit", "-qm", "vendor content", check=True)
+    W.git(
+        repo,
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        str(source),
+        "vendor",
+        check=True,
+    )
+    W.git(repo, "commit", "-qm", "add gitlink", check=True)
+
+
+def _stale_backlog_plan(repo: Path, special: str = ""):
     run_cli(repo, "init")
     log = EventLog(repo, "seed")
     log.append("phase.added", "P1", {"title": "p"})
     log.append("task.added", "T1", {"parent": "P1", "title": "t", "globs": ["src/*"]})
     W.git(repo, "add", "-A", check=True)
     W.git(repo, "commit", "-qm", "setup", check=True)
+    if special == "symlink":
+        (repo / "dangling").symlink_to("missing-target-one")
+        W.git(repo, "add", "dangling", check=True)
+        W.git(repo, "commit", "-qm", "track symlink", check=True)
+    elif special == "gitlink":
+        _make_submodule(repo)
     claimed = LC.claim(repo, "T1", agent="crashed")
+    if special == "gitlink" and claimed.exit != 0:
+        assert "submodules that are not usable" in claimed.reason
+        initial_tree = Path(repo) / ".ddflow" / "worktrees" / "T1"
+        W.git(
+            initial_tree,
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "update",
+            "--init",
+            "--recursive",
+            check=True,
+        )
+        claimed = LC.claim(repo, "T1", agent="crashed")
     assert claimed.exit == 0, claimed.reason
     wt = Path(claimed.data["worktree"])
+    if special == "symlink":
+        (wt / "dangling").unlink()
+        (wt / "dangling").symlink_to("missing-target-two")
+    elif special == "gitlink":
+        W.git(wt, "-c", "protocol.file.allow=always", "submodule", "update", "--init", check=True)
+        (wt / "vendor" / "file.txt").write_text("changed submodule content\n")
     released = LC.release(repo, "T1", note="test orphan")
     assert released.exit == 0, released.reason
     log.append("task.added", "T2", {"parent": "P1", "title": "advance", "globs": ["x/*"]})
@@ -324,6 +370,8 @@ def _stale_backlog_plan(repo: Path):
     W.git(repo, "commit", "-qm", "events-only", check=True)
     planned = REPORTING.recover(repo, all=True, plan=True, agent="recovery-test")
     assert planned.exit == 0, planned.reason
+    if special == "gitlink":
+        return log, wt, None
     return log, wt, _action(planned.data["found"], "abandon_stale_backlog")
 
 
@@ -631,6 +679,40 @@ def test_read_only_recovery_never_hashes_working_files(repo, monkeypatch):
         row.get("evidence", {}).get("effect") == "abandon_stale_backlog"
         for row in planned.data["found"]
     )
+
+
+@pytest.mark.parametrize("special", ["symlink", "gitlink"])
+def test_fingerprint_handles_symlinks_and_gitlinks(repo, special):
+    """Symlinks hash their literal targets and gitlinks never enter hash-object as directories."""
+    _log, wt, _planned = _stale_backlog_plan(repo, special)
+    first = tree_snapshot(repo, str(wt), "")[1]
+    second = tree_snapshot(repo, str(wt), "")[1]
+
+    assert first and second and first == second
+    if special == "symlink":
+        (wt / "dangling").unlink()
+        (wt / "dangling").symlink_to("missing-target-three")
+    else:
+        (wt / "vendor" / "file.txt").write_text("different submodule content\n")
+        W.git(wt / "vendor", "add", "file.txt", check=True)
+        W.git(wt / "vendor", "commit", "-qm", "advance gitlink", check=True)
+    assert tree_snapshot(repo, str(wt), "")[1] != first
+
+
+def test_deferred_disposal_runs_once_outside_the_append_lock(repo, monkeypatch):
+    """The existing disposer is invoked by its closure after settlement, not a new API import."""
+    log, _wt, action = _stale_backlog_plan(repo)
+    lock_depths = []
+
+    def dispose(_repo, _config, log, _item, _cwd):
+        lock_depths.append(event_locks._HELD.get(event_locks._held_key(log.lock_path), 0))
+        return {"disposed": True}
+
+    monkeypatch.setattr(abandon_ops, "_dispose", dispose)
+    rows = SR.apply(repo, log, "recovery-test", [action])
+
+    assert rows[0]["applied"] is True, rows
+    assert lock_depths == [0]
 
 
 @pytest.mark.parametrize("available", [True, False])
