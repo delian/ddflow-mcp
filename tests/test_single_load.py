@@ -76,11 +76,16 @@ def test_b38_read_verbs_load_and_fold_once(project: Path, monkeypatch):
         for i in fold(EventLog(project, "tester").read_all()).items.values()
         if i.state == "done"
     )
-    for argv in (("next", "--json"), ("show", done, "--json"), ("status", "--json"), ("board", "--json")):
+    for argv in (
+        ("next", "--json"),
+        ("show", done, "--json"),
+        ("status", "--json"),
+        ("board", "--json"),
+    ):
         with _counts(monkeypatch) as got:
             _run(project, *argv)
         assert got["read_all"] == 1, (argv, got)
-        assert got["uncached"] <= 1, (argv, got)
+        assert got["uncached"] == 1, (argv, got)
         if argv[0] == "show":
             # A completed item's ledger intentionally rebuilds its completion-time and
             # current item-only projections; these are not extra whole-log folds.
@@ -140,6 +145,29 @@ def test_b38_scoped_state_reloads_after_an_append(project: Path, monkeypatch):
         shard.stat().st_size for shard in (project / ".ddflow" / "events").glob("*.jsonl")
     )
     assert 0 < sum(parsed_bytes) < whole_bytes
+
+
+def test_b38_tick_append_after_fold_invalidates_the_scoped_state(project: Path, monkeypatch):
+    appended = []
+
+    def write_during_tick(ctx):
+        if not appended:
+            EventLog(ctx.repo, "ticker").append(
+                "task.added", "T-appended-by-load-tick", {"title": "next load must see this"}
+            )
+            appended.append(True)
+
+    from ddflow.services import ticks
+
+    monkeypatch.setattr(ticks, "run_due", write_during_tick)
+
+    with load_scope():
+        _log, _cfg, before = _load(project, "tester")
+        _log, _cfg, after = _load(project, "tester")
+
+    assert appended == [True]
+    assert after is not before
+    assert "T-appended-by-load-tick" in after.items
 
 
 def test_b38_unreadable_signature_never_authorizes_reuse(project: Path, monkeypatch):

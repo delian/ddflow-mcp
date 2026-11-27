@@ -103,8 +103,11 @@ def _load(repo: Path, agent: str = "") -> tuple[EventLog, Config, State]:
         # old snapshot is current. Two consecutive unknown signatures are never a match.
         if signature is not None and log.read_signature() == signature:
             return log, cfg, st
+    # Label the fold with the version captured BEFORE its read. A due tick or another lane
+    # can append after the fold; storing a post-fold signature would hide that event forever.
+    signature = EventLog(Path(repo), agent).read_signature()
     loaded = _load_fresh(repo, agent)
-    scope[key] = (*loaded, loaded[0].read_signature())
+    scope[key] = (*loaded, signature)
     return loaded
 
 
