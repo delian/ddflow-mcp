@@ -273,9 +273,7 @@ def test_the_drop_in_load_cost_stays_inside_its_budget(tmp_path, layout, monkeyp
         )
 
 
-def test_cache_invalidation_reloads_new_bytes_without_hiding_later_layer_changes(
-    tmp_path, layout
-):
+def test_cache_invalidation_reloads_new_bytes_without_hiding_later_layer_changes(tmp_path, layout):
     d = tmp_path / "default.d"
     _put(d, "lease.toml", "[lease]\nttl_s = 4000\nheartbeat_s = 40\n")
     layout(tmp_path / "absent.toml", d)
