@@ -71,7 +71,13 @@ def _guarded_expiry(repo, log, cfg, st, swept, agent):
         abandon_stale_behind=cfg.recover.abandon_stale_behind,
     )
     actions = SR.constrain_actions(
-        SR.operator_plan(RP.triage(facts, CLOCK.wall(), limits), log, cfg, agent, state=st),
+        SR.operator_plan(
+            RP.triage(facts, CLOCK.wall(), limits, allow_abandon=False),
+            log,
+            cfg,
+            agent,
+            state=st,
+        ),
         cfg,
         repo,
     )

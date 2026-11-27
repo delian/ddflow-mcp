@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from conftest import run_cli
 from test_recovery_safe_pass import _expired_plan
 
@@ -234,13 +235,16 @@ def test_plain_apply_propose_and_zero_cap_never_expire(repo, monkeypatch):
     assert not fold(log.read_all()).items["T1"].lease.expired_at
 
 
-def test_plain_apply_expires_a_clean_expired_lease_instead_of_abandoning(repo, monkeypatch):
-    """An event-log-only base advance is stale, not an opportunity to replace expiry."""
+@pytest.mark.parametrize("behind_limit", [0, 7])
+def test_plain_apply_expires_a_clean_expired_lease_instead_of_abandoning(
+    repo, monkeypatch, behind_limit
+):
+    """Neither default nor configured stale-backlog diversion may replace plain expiry."""
     log, _action, _claimed = _expired_plan(repo, monkeypatch)
     log.append("task.added", "T2", {"parent": "P1", "title": "events", "globs": ["x/*"]})
     W.git(repo, "add", "-A", check=True)
     W.git(repo, "commit", "-qm", "events-only", check=True)
-    cfg = _recover_cfg(repo)
+    cfg = _recover_cfg(repo, abandon_stale_behind=behind_limit)
     monkeypatch.setattr(REPORTING, "_load", lambda _repo, _agent: (log, cfg, fold(log.read_all())))
 
     result = REPORTING.recover(repo, apply=True, agent="guard-test")
@@ -252,6 +256,37 @@ def test_plain_apply_expires_a_clean_expired_lease_instead_of_abandoning(repo, m
 
     REPORTING.recover(repo, apply=True, agent="guard-test")
     assert SR.attempt_counts(log) == {"T1": 1}
+
+
+def test_plain_triage_does_not_convert_expiry_to_stale_abandonment():
+    facts = RP.Facts(
+        recoveries=(
+            {
+                "item": "T1",
+                "kind": "expired_lease",
+                "holder": "old-owner",
+                "adopted": False,
+                "salvageable": False,
+                "dirty_files": 0,
+                "unmerged_commits": 0,
+                "behind": 1,
+                "code_behind": 0,
+                "age_s": 100,
+                "worktree": "wt",
+            },
+        ),
+        dead=(),
+        jobs=(),
+        queue=(),
+        attempts={},
+    )
+    limits = RP.Limits(abandon_stale_behind=0)
+    assert RP._stale_backlog(facts.recoveries[0], limits)
+    assert RP.triage(facts, 0, limits)[0].evidence["effect"] == "abandon_stale_backlog"
+
+    action = RP.triage(facts, 0, limits, allow_abandon=False)[0]
+    assert action.cls == RP.SAFE_AUTO
+    assert action.evidence["effect"] == "expire"
 
 
 def test_equal_default_grace_and_failure_window_accumulate_by_deadline(repo):
@@ -320,7 +355,7 @@ def test_undated_recovery_scopes_review_to_the_item(repo, monkeypatch):
     assert detail["kind"] == "undated_evidence_review"
     assert detail["resumer"] == "recovery-test"
     assert detail["next_action"] == "ddflow recover T1 --all --plan"
-    assert detail["deadline"] == iso_at(clock.wall() + cfg.recover.grace_s)
+    assert detail["deadline"] == iso_at(clock.wall())
     assert detail["retry_budget"] == 0
     applied = REPORTING.recover(repo, apply=True, agent="recovery-test")
     assert applied.data["operator_actions"]["T1"] == detail
@@ -359,6 +394,23 @@ def test_attempt_guard_uses_verified_state_without_refolding(repo, monkeypatch):
     assert row["operator_action"]["attempts"] == 1
 
 
+def test_operator_deadline_uses_latest_attempt_not_read_clock(repo, monkeypatch):
+    log = _pg(repo)
+    _resume(log, "T1", "first", 100)
+    _resume(log, "T1", "second", 110)
+    clock = FakeClock(wall=170)
+    monkeypatch.setattr(SR.CLOCK, "wall", clock.wall)
+
+    row = SR._attempt_stop(
+        log,
+        "T1",
+        _recover_cfg(repo, max_attempts=2),
+        "recovery-test",
+        state=SR._decision_state(log),
+    )
+    assert row["operator_action"]["deadline"] == iso_at(210)
+
+
 def test_guard_evaluation_reads_event_log_once(repo, monkeypatch):
     log = _pg(repo)
     for item, at in (("T1", 100), ("T2", 110), ("T3", 120)):
@@ -386,6 +438,17 @@ def test_two_argument_kill_switch_reads_repository_breaker(repo, monkeypatch):
     monkeypatch.setattr(SR.CLOCK, "wall", clock.wall)
 
     assert SR.kill_switch(repo, cfg) is True
+
+
+def test_record_resume_deduplicates_existing_legacy_expiry(repo):
+    log = _pg(repo)
+    log.append("lease.expired", "T1", {"event": "legacy-lease", "at": _iso(100)})
+    clock = FakeClock(wall=1_000_000)
+
+    assert SR.record_resume(log, "T1", "legacy-lease", clock=clock) is False
+    assert not any(event.kind == "recovery.resumed" for event in log.read_all())
+    assert SR._attempts(log.read_all())["T1"]["legacy-lease"] == 100.0
+    assert SR.attempt_counts(log) == {"T1": 1}
 
 
 def test_record_resume_uses_the_supplied_clock_port(repo):

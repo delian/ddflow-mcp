@@ -131,7 +131,9 @@ neither the pure fold nor the policy requires a provider, endpoint or configured
 Verified decision snapshots carry merged resume/legacy-expiry evidence outside the append
 transaction; cap evaluation reuses that map instead of refolding under the lock. Both
 reporting plan/apply surfaces return the same structured operator decisions, and plain
-apply reports caught safe-step failures rather than exit 0. The API layer supplies the
+apply reports caught safe-step failures rather than exit 0. Its triage disables only
+stale-backlog diversion, preserving literal expiry. Resume recording also deduplicates
+existing legacy expiries without moving an old attempt's deadline. The API layer supplies the
 same guarded plan/apply behavior to CLI and MCP callers.
 
 ## Dependencies are inherited

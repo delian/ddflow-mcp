@@ -52,20 +52,39 @@ def _fold(log: EventLog, *, clock: Clock | None = None) -> State:
 
 
 def record_resume(
-    log: EventLog, item: str, lease_event: str, *, clock: Clock | None = None
+    log: EventLog,
+    item: str,
+    lease_event: str,
+    *,
+    clock: Clock | None = None,
+    fresh_expiry: bool = False,
 ) -> bool:
     """Record one actual safe resume/expiry attempt, at most once for this lease event.
 
     The read and the possible append share one optimistic decision. Existing legacy expiry
     history makes an already-expired attempt visible; it is not another attempt. A repeated
     caller, clone, or per-item recovery applies no event. An absent identity is an error.
+    Fresh-expiry callers identify a lease.expired just written by their operation: they
+    deduplicate explicit resumes, not that authorising expiry. Backfill keeps old deadlines.
     Returns True iff this invocation appended the new recovery.resumed record.
     """
     if not isinstance(lease_event, str) or not lease_event:
         raise ValueError("record_resume requires the exact nonempty lease.event")
-    with log.decide_then_append(lambda: _fold(log, clock=clock)) as st:
+
+    def decide() -> State:
+        st = _fold(log, clock=clock)
+        st._legacy_recovery_attempt = any(
+            event.kind == "lease.expired"
+            and event.subject == item
+            and (event.data.get("event") or event.id) == lease_event
+            for event in log.read_all()
+        )
+        return st
+
+    with log.decide_then_append(decide) as st:
         seen = attempts_of(st).get(item, {})
-        if lease_event in seen:
+        if lease_event in seen or (st._legacy_recovery_attempt and not fresh_expiry):
+            # Existing resume/legacy history is one attempt; never slide its grace deadline.
             return False
         log.append(
             RECOVERY_RESUMED_KIND,
@@ -85,7 +104,8 @@ def record_expiry_attempt(
             and event.kind == "lease.expired"
             and event.data.get("event") == lease_event
         ):
-            return record_resume(log, item, lease_event, clock=clock)
+            # This newly observed expiry still needs its one canonical resume marker.
+            return record_resume(log, item, lease_event, clock=clock, fresh_expiry=True)
     raise ValueError(f"cannot attribute recovery {item} to the intended expiry event {lease_event}")
 
 
