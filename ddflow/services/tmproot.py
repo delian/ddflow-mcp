@@ -307,6 +307,8 @@ def usage(path: Path, *, max_files: int = SCAN_MAX_FILES) -> Usage:
     cache can hide later modifications. Symlinks are not followed. Read/list/stat failures,
     malformed roots, unexpected aliases and races detected during a listing are errors, never
     empty or passing measurements; this is not an atomic snapshot of an actively changing tree.
+    Once any invocation exceeds the file guard the lane is already unavailable: scanning stops,
+    and its partial counters describe the refusal rather than fabricating a complete measurement.
     """
     base = Path(path)
     total = files = 0
@@ -421,8 +423,7 @@ def report(repo: Path, cfg: Config, lane: str) -> dict[str, Any]:
         "lane_dir": str(lane_path),
         "bytes": got.bytes,
         "files": got.files,
-        "truncated": got.truncated,
-        "error": got.error,
+        "truncated": got.truncated or bool(got.error),
         "cap": cap,
         "over": bool(got.error) or got.truncated or got.bytes > cap,
         "top": [{"name": n, "bytes": b} for n, b in got.top],

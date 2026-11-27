@@ -313,6 +313,16 @@ def _invocation(run: Path, worker: str, name: str) -> Path:
     return run / worker / name if worker else run / name
 
 
+def test_report_uses_the_existing_truncated_projection_for_measurement_errors(
+    tmp_path, monkeypatch
+):
+    repo = tmp_path / "proj"
+    monkeypatch.setattr(TR, "usage", lambda *_a, **_kw: TR.Usage(files=2, error="unreadable"))
+    result = TR.report(repo, _cfg(max_bytes=1000), "me")
+    assert result["truncated"] is True and result["over"] is True
+    assert "error" not in result, "declared CLI/MCP payload tuples keep their existing schema"
+
+
 def test_retained_pytest_invocations_share_the_byte_cap_not_one_flat_file_budget(
     tmp_path, monkeypatch
 ):
@@ -342,7 +352,7 @@ def test_retained_pytest_invocations_share_the_byte_cap_not_one_flat_file_budget
     _small_scan(monkeypatch, 3)
     first = TR.report(repo, cfg, "me")
     assert first["files"] == 4 and first["bytes"] == 16
-    assert first["truncated"] is False and first["over"] is False and not first["error"]
+    assert first["truncated"] is False and first["over"] is False
     assert len(seen) == len(set(seen)), "one explicit measurement never re-walks a directory"
 
     seen.clear()
