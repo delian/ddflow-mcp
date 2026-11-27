@@ -128,7 +128,10 @@ def _work_text(data: dict[str, Any], free: int, max_items: int, actions: list[di
     if not ready or (free <= 0 and not admitted_fill):
         return _manual_question(actions)
     shown = ready[: max(1, min(free, max_items))]
-    return _line(free, shown, len(ready) - len(shown), data.get("moves") or [])
+    more = len(ready) - len(shown)
+    if free <= 0 and admitted_fill:
+        return f"start no-worktree: {', '.join(shown)}" + (f" (+{more} more)" if more else "")
+    return _line(free, shown, more, data.get("moves") or [])
 
 
 def _plan_text(data: dict[str, Any], free: int, max_items: int) -> str:

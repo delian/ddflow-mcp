@@ -178,6 +178,16 @@ def _question_row(cfg: Config, act: Act, now: float, repo: str | None = None) ->
     }
 
 
+def _renew_activity(activity: dict[str, tuple[float, int, str]], ev, item: str) -> None:
+    old = activity.get(item)
+    at = ev.data.get("at")
+    if old is None or at is None or ev.data.get("holder") != old[2]:
+        return  # metadata-only, former-holder, late and stale renewals never refresh this claim
+    renewed_at = float(at)
+    if renewed_at >= old[0]:
+        activity[item] = (renewed_at, old[1], old[2])
+
+
 def remaining_resume_attempts(events, cfg: Config, now: float) -> dict[str, int]:
     """Remaining item resumes from the actual pause/expiry-to-acquire event history.
 
@@ -188,15 +198,15 @@ def remaining_resume_attempts(events, cfg: Config, now: float) -> dict[str, int]
     again, so repeated cycles exhaust it predictably.
     """
     awaiting: set[str] = set()
-    activity: dict[str, tuple[float, int]] = {}
+    activity: dict[str, tuple[float, int, str]] = {}
     used: dict[str, int] = {}
     for ev in events:
         item = ev.subject
         when = _epoch(ev.ts, default=now)
         if ev.kind in {"item.paused", "lease.expired"}:
             awaiting.add(item)
-        elif ev.kind == "lease.renewed" and item in activity and ev.data.get("at") is not None:
-            activity[item] = (float(ev.data["at"]), activity[item][1])
+        elif ev.kind == "lease.renewed":
+            _renew_activity(activity, ev, item)
         elif ev.kind == "lease.acquired":
             acquired_at = float(ev.data.get("at", when))
             previous = activity.get(item)
@@ -206,7 +216,11 @@ def remaining_resume_attempts(events, cfg: Config, now: float) -> dict[str, int]
             if (item in awaiting or lapsed) and now - cfg.recovery.window_s <= when <= now:
                 used[item] = used.get(item, 0) + 1
             awaiting.discard(item)
-            activity[item] = (acquired_at, int(ev.data.get("ttl_s", cfg.lease.ttl_s)))
+            activity[item] = (
+                acquired_at,
+                int(ev.data.get("ttl_s", cfg.lease.ttl_s)),
+                str(ev.data.get("holder", "")),
+            )
         elif ev.kind in {"item.completed", "item.abandoned", "item.reworked"}:
             awaiting.discard(item)
             activity.pop(item, None)

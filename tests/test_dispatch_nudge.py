@@ -131,6 +131,21 @@ def test_b92_actionable_no_worktree_resume_needs_no_aggregate_free_slot():
     assert "ddflow claim research-item --agent controller" in text
 
 
+def test_b92_no_worktree_fill_text_does_not_claim_zero_usable_slots():
+    action = {
+        "verb": "fill",
+        "item": "LIGHT",
+        "owner": "controller",
+        "state": "actionable",
+        "next_call": {"cli": "ddflow claim LIGHT"},
+    }
+
+    text, _ = _decide({**_data(0), "actions": [action]})
+
+    assert "start no-worktree: LIGHT" in text
+    assert "0 slots free" not in text
+
+
 def test_b92_nudge_knob_documents_zero_slot_continuations():
     """Roborev 5331: the knob help must match the continuation behavior it enables."""
     doc = DispatchConfig.__dataclass_fields__["nudge"].metadata["ddflow.knob"].doc

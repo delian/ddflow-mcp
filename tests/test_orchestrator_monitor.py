@@ -1056,6 +1056,28 @@ def test_b92_metadata_only_retarget_does_not_hide_a_ttl_lapsed_attempt(log, cfg)
     assert remaining_resume_attempts(log.read_all(), cfg, CLOCK.wall())["STALL"] == 1
 
 
+def test_b92_late_foreign_renewal_cannot_hide_next_lapsed_acquisition(log, cfg):
+    """Roborev 5374: replay each lease generation's holder and monotonic activity."""
+    cfg.lease.grace_s = 0
+    now = CLOCK.wall()
+    log.append("task.added", "STALL", {"title": "stalled"})
+    log.append("item.started", "STALL", {})
+    for holder, offset, event in (("A", 100, "a"), ("B", 80, "b")):
+        log.append(
+            "lease.acquired",
+            "STALL",
+            {"holder": holder, "event": event, "at": now - offset, "ttl_s": 10},
+        )
+    log.append("lease.renewed", "STALL", {"holder": "A", "event": "a", "at": now - 50})
+    log.append(
+        "lease.acquired",
+        "STALL",
+        {"holder": "C", "event": "c", "at": now - 40, "ttl_s": 1800},
+    )
+
+    assert remaining_resume_attempts(log.read_all(), cfg, CLOCK.wall())["STALL"] == 0
+
+
 def test_b92_zero_action_budget_preserves_a_live_exact_question(cfg):
     """Critic-delta falsifier: question returns before any CLI-dependent budget text."""
     cfg.dispatch.actions_max = 0
