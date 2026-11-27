@@ -30,23 +30,30 @@ from pathlib import Path
 from ..adapters import lifecycle_abandon as abandon_port
 from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.clock import Clock
-from ..config import Config
 from ..core import recovery_plan as RP
-from ..core.clock import iso_at
-from ..core.handlers.recovery import merge_legacy_attempts, resumed_at
-from ..core.model import fold
-from ..core.records import GATE_OUTCOMES
+from ..core.handlers.recovery import merge_legacy_attempts
 from ..infra import fsio
 from ..infra import worktree as W
 from ..infra.log import EventLog
 from ..services import leases as L
 from ..services import mergequeue as MQ
+from ..services import recovery_guards as _guards
 from ..services import treefence as TF
-from ..services.leases.common import _wall_now
 from ..services.leases.common import record_expiry_attempt as _record_expiry_attempt
 from ..services.leases.common import record_resume as _record_resume
 from ..services.leases.lifecycle import _drain_remote_drops
 from ..services.leases.model import LeaseError
+
+# Keep the established facade while guard evaluation lives in its cohesive module.
+_attempt_stop = _guards._attempt_stop
+_attempts = _guards._attempts
+_config = _guards._config
+_has_progress = _guards._has_progress
+_progress_index = _guards._progress_index
+attempt_counts = _guards.attempt_counts
+breaker_open = _guards.breaker_open
+guard_facts = _guards.guard_facts
+operator_plan = _guards.operator_plan
 
 #: Marker file that stops `recover --apply` from running anything (plan stays dry).
 KILL_SWITCH = "recovery.stop"
@@ -102,16 +109,6 @@ def kill_switch(repo: Path, cfg=None, log=None, *, clock: Clock | None = None) -
     return bool(_global_stop_reason(repo, cfg, log, clock=clock))
 
 
-def _attempts(events) -> dict[str, dict[str, float | None]]:
-    """Fold once, then merge legacy identity without repeating the domain fold."""
-    return merge_legacy_attempts(fold(events, strict=False), events)
-
-
-def attempt_counts(log) -> dict[str, int]:
-    """item -> unique recovery effects. Unrelated jobs and duplicate applies count zero."""
-    return {item: len(events) for item, events in _attempts(log.read_all()).items()}
-
-
 def record_resume(log, item: str, lease_event: str, *, clock: Clock | None = None) -> bool:
     """Record one recovery effect through the caller's clock port, or the default."""
     return _record_resume(log, item, lease_event, clock=clock)
@@ -127,79 +124,6 @@ def _guard_evidence(log):
     evidence = (_attempts(events), _progress_index(events))
     log._recovery_guard_evidence = (mark, evidence)
     return evidence
-
-
-def guard_facts(
-    log, cfg, *, now: float | None = None, evidence=None, clock: Clock | None = None
-) -> dict:
-    """Evaluate one shared evidence fold in O(events + unique attempts).
-
-    Missing time metadata requires review; it is neither a durable failed attempt nor
-    evidence that the recovered item is healthy. Timed-out attempts age out by deadline.
-    """
-    if evidence is None:
-        events = log.read_all()
-        evidence = (_attempts(events), _progress_index(events))
-    entries, progress = evidence
-    now = _wall_now(clock if clock is not None else CLOCK) if now is None else now
-    configured = _config(log.root, cfg).recover
-    undated_items = sorted(
-        item for item, rows in entries.items() if any(at is None for at in rows.values())
-    )
-    failed = 0
-    for item, resumes in entries.items():
-        for _attempt, at in resumes.items():
-            if at is None:
-                continue
-            deadline = at + configured.grace_s
-            if now < deadline or deadline < now - configured.breaker_window_s:
-                continue
-            if not _has_progress(progress, item, at, configured.grace_s):
-                failed += 1
-    return {
-        "attempts": {item: len(events) for item, events in entries.items()},
-        "breaker_open": (
-            configured.breaker_failures > 0
-            and configured.breaker_window_s > 0
-            and failed >= configured.breaker_failures
-        ),
-        "undated": bool(undated_items),
-        "undated_items": undated_items,
-    }
-
-
-def _progress_index(events) -> dict[str, list[float]]:
-    """Parse relevant progress evidence once, indexed by its item."""
-    # Could not run is not a gate verdict and never proves post-attempt progress
-    # (especially when produced by this recovery sweep). Other outcomes record a result,
-    # not a claim that the item is healthy or that its lanes passed.
-    kinds = {f"gate.{outcome}" for outcome in GATE_OUTCOMES if outcome != "unavailable"} | {
-        "worktree.merged",
-        "branch.synced",
-    }
-    result = {}
-    for event in events:
-        if event.kind not in kinds or (at := resumed_at(event)) is None:
-            continue
-        result.setdefault(event.subject, []).append(at)
-    return result
-
-
-def _has_progress(
-    progress: dict[str, list[float]], item: str, started: float | None, grace: int
-) -> bool:
-    """Whether a gate outcome, merge or branch sync falls inside the allowed grace."""
-    if started is None:
-        return False
-    deadline = started + grace
-    return any(started <= at <= deadline for at in progress.get(item, []))
-
-
-def breaker_open(
-    log, cfg, *, now: float | None = None, evidence=None, clock: Clock | None = None
-) -> bool:
-    """Whether confirmed progressless attempts open the circuit at the current time."""
-    return bool(guard_facts(log, cfg, now=now, evidence=evidence, clock=clock)["breaker_open"])
 
 
 def constrain_actions(actions, cfg, repo):
@@ -372,12 +296,6 @@ def fence_actions(repo: Path, st, actions, recoveries) -> None:
         }
 
 
-def _config(repo: Path, cfg):
-    if cfg is not None:
-        return cfg
-    return Config.load(repo)
-
-
 def _lease_fence_problem(log, lease, expected, cfg) -> str:
     """Compare the current claim with the exact claim the recovery scan measured."""
     if changed := TF.claim_mismatch(lease, expected, CLOCK.wall(), cfg.lease.grace_s):
@@ -438,85 +356,6 @@ def _decision_state(log):
     state._recovery_log_mark = mark
     state._recovery_attempt_evidence = merge_legacy_attempts(state, log.read_all())
     return state
-
-
-def _attempt_stop(
-    log, item: str, cfg, agent: str, *, state=None, evidence=None, clock: Clock | None = None
-) -> dict:
-    """Evaluate a bounded review from the same merged evidence as attempt_counts."""
-    recover = _config(log.root, cfg).recover
-    if evidence is None and state is not None:
-        evidence = getattr(state, "_recovery_attempt_evidence", None)
-    if evidence is None:
-        evidence = _attempts(log.read_all())
-    rows = evidence.get(item, {})
-    attempts = len(rows)
-    limit = recover.max_attempts
-    if any(at is None for at in rows.values()):
-        kind = "undated_evidence_review"
-        note = f"undated recovery evidence for {item}; operator review is required"
-        next_action = f"ddflow recover {item} --all --plan"
-        deadline = _wall_now(clock if clock is not None else CLOCK)
-    else:
-        if attempts < limit:
-            return {}
-        kind = "resume_decision"
-        note = (
-            f"attempt cap {limit} reached ({attempts}/{limit}); "
-            "operator decision required before any further expiry"
-        )
-        next_action = f"ddflow claim {item} --approval request"
-        last_attempt = max(
-            (at for at in rows.values() if at is not None),
-            default=_wall_now(clock if clock is not None else CLOCK),
-        )
-        deadline = last_attempt + recover.grace_s
-    return {
-        "note": note,
-        "cls": RP.OPERATOR,
-        "operator_action": {
-            "kind": kind,
-            "resumer": agent or "operator",
-            "next_action": next_action,
-            "deadline": iso_at(deadline),
-            "retry_budget": 0,
-            "attempts": attempts,
-            "max_attempts": limit,
-        },
-    }
-
-
-def operator_plan(actions, log, cfg, agent: str, *, state=None, clock: Clock | None = None):
-    """Share cap/undated operator outcomes across plan and apply, without effects."""
-    evidence = getattr(state, "_recovery_attempt_evidence", None) if state is not None else None
-    if evidence is None:
-        evidence = _attempts(log.read_all())
-    out = []
-    for action in actions:
-        is_cap = action.evidence.get("effect") == "block" and "cap" in action.evidence
-        effect = action.evidence.get("effect")
-        if effect not in ("expire", "resume") and not is_cap:
-            out.append(action)
-            continue
-        blocked = _attempt_stop(
-            log, action.item, cfg, agent, state=state, evidence=evidence, clock=clock
-        )
-        if not blocked or (
-            effect == "resume" and blocked["operator_action"]["kind"] != "undated_evidence_review"
-        ):
-            out.append(action)
-            continue
-        detail = blocked["operator_action"]
-        out.append(
-            replace(
-                action,
-                cls=RP.OPERATOR,
-                command=detail["next_action"],
-                reason=blocked["note"],
-                evidence={**action.evidence, "operator_action": detail},
-            )
-        )
-    return out
 
 
 def _expire(repo: Path, log, a, cfg, agent: str = "", *, clock: Clock | None = None) -> dict:
