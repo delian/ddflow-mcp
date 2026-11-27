@@ -255,7 +255,7 @@ def _dispatch(  # noqa: PLR0913 -- one parameter per field of the worker spec
         return O.refused(
             "spawn",
             "name a worker: --worker <harness> (the engine plans and acts), with --plan (a plan "
-            "only), or --run --template T --item I, `status|wait|stop|resume <lane>`. Next: " + nxt,
+            "only), or --run --template T --item I, `status|wait|stop <lane>`. Next: " + nxt,
             plan=None,
             text=f"spawn needs --worker, --run or a lane verb; next call: {nxt}",
         )
@@ -299,7 +299,10 @@ def _engine(
         and SRES.wait_limit(timeout_s, inp.spawn.wait_timeout_s) is None
     ):
         pick = CH.Choice(
-            CH.REFUSE, f"--timeout must be a finite number of seconds, not {timeout_s!r}"
+            CH.REFUSE,
+            f"--timeout must be a finite number of seconds, not {timeout_s!r}; next: repeat with "
+            f"--timeout {inp.spawn.wait_timeout_s}, or drop --blocking and read the lane with "
+            "ddflow spawn wait <lane>",
         )
     engine = pick.to_dict()
     if pick.action == CH.REFUSE:

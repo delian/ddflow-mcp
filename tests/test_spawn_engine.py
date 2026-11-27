@@ -128,5 +128,5 @@ def test_an_invalid_blocking_timeout_is_refused_before_anything_starts(proj):
         "--timeout",
         "nan",
     )
-    assert code == 3 and "finite" in raw
+    assert code == 3 and "finite" in raw and "next: repeat with --timeout" in raw
     assert REG.entries(proj) == []
