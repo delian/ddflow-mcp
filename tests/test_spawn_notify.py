@@ -334,29 +334,26 @@ def test_a_long_middle_lane_line_is_not_skipped_by_a_shorter_later_one(repo, clo
 
 
 def test_spawn_run_starts_the_masters_cursor_before_its_lane_can_start(repo, monkeypatch):
+    from types import SimpleNamespace as NS
+
     from ddflow.api import spawn_run as SRUN
+    from ddflow.core import outcome as O
 
     order = []
-    monkeypatch.setattr(
-        SRUN, "_hear_the_end", lambda repo_, caller: order.append(("cursor", caller))
-    )
 
-    def fake_detach(*a, **k):
-        order.append(("job", ""))
-        from ddflow.core import outcome as O
-
+    def fake_detach(*a, **k):  # the lane's job starts: the master's cursor must already exist
+        order.append(("job", SN.read(repo, "lead").fresh))
         return O.ok("job", pid=1, id="j")
 
     monkeypatch.setattr(SRUN, "job_detach", fake_detach)
     monkeypatch.setattr(SRUN, "launch_brief", lambda *a, **k: "")
-    from types import SimpleNamespace as NS
-
     t = NS(name="kl", digest=lambda: "d", budget_usd=1.0, route="r")
     monkeypatch.setattr(
         SRUN, "claim", lambda *a, **k: NS(exit=0, data={"holder": "kl-x", "worktree": "/w"})
     )
+    assert SN.read(repo, "lead").fresh
     SRUN._start(repo, t, "X-1", "lead", 0)
-    assert [k for k, _ in order] == ["cursor", "job"] and order[0][1] == "lead"
+    assert order == [("job", False)]  # the cursor was written for real, before the job
 
 
 def test_the_mark_and_the_lane_position_land_in_one_write(repo):
