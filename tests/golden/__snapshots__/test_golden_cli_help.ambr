@@ -928,13 +928,18 @@
 # ---
 # name: test_help[ddflow correct]
   '''
-  usage: ddflow correct [-h] --field FIELD [--text TEXT | --from-file FROM_FILE] --reason REASON [--kind KIND] [--secret] [--approval APPROVAL] id
+  usage: ddflow correct [-h] [--ids IDS] [--batch BATCH] [--field FIELD] [--text TEXT | --from-file FROM_FILE] [--reason REASON] [--kind KIND] [--secret] [--approval APPROVAL] [id]
   
   positional arguments:
-    id
+    id                    the record to correct (a list: --ids or --batch)
   
   options:
     -h, --help            show this help message and exit
+    --ids IDS             a record of a batch (repeat): same field, text and reason for all, ONE
+                          approval request listing every record; an entry may be JSON {"id",
+                          "evidence"}
+    --batch BATCH         a JSON batch file: {"field", "text", "reason", "records": [ID | {"id",
+                          "evidence"}]}
     --field FIELD         the field to replace (body, title, summary, author_model, ...)
     --text TEXT           the new text (or --from-file)
     --from-file FROM_FILE
@@ -943,7 +948,8 @@
     --kind KIND           the record kind, when the id names more than one
     --secret              the value may be a secret: keep digests of it out of the audit entry
     --approval APPROVAL   an agent: 'request' files an approval request (the operator answers in
-                          chat), then the approval id; a person corrects directly
+                          chat), then the approval id; a person corrects directly. Alone, the id of
+                          a batch request lists its records
   
   '''
 # ---

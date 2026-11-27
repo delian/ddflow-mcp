@@ -1013,7 +1013,7 @@
     'ddflow_task': '''
       {
        "name": "ddflow_task",
-       "description": "Tasks, phases and research notes. Set `action`; required arguments in brackets: phase_add(id), split(id,into), add(id), research_add(question,verdict), update(id), remove(id), resolve(id,keep), phase_close(id), batch, fold(dup,keep), rename(old,new), phase_complete(id), phase_lift(id), correct(id,field,text,reason), schedule.",
+       "description": "Tasks, phases and research notes. Set `action`; required arguments in brackets: phase_add(id), split(id,into), add(id), research_add(question,verdict), update(id), remove(id), resolve(id,keep), phase_close(id), batch, fold(dup,keep), rename(old,new), phase_complete(id), phase_lift(id), correct(field,text,reason), schedule.",
        "inputSchema": {
         "type": "object",
         "properties": {

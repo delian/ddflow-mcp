@@ -4997,6 +4997,15 @@
           wrong, never what it was: a long one is usually the old text pasted in.
       records.correct_max_fields = 8   [default]
           Most fields one `ddflow correct` may replace in one event.
+      records.correct_batch_max = 200   [default]
+          Most records one batch `ddflow correct` (`--ids`, `--batch FILE`) may name.
+          One approval request lists them all and carries one use per record, so the
+          bound is also the most uses one answer grants.
+      records.correct_batch_shown = 50   [default]
+          Most records the question of a batch correction request shows, each with the
+          value it holds and the value it would get. A longer batch shows this many,
+          counts the rest and names `ddflow correct --approval ID`, which lists every
+          record of the request.
       recovery.session_start = 'propose'   [default]
           What a new control session does about lanes it could resume (their owner
           session is dead, the machine restarted, a lease is about to lapse, or
