@@ -351,7 +351,9 @@ def test_retained_pytest_invocations_share_the_byte_cap_not_one_flat_file_budget
         TR.ensure_room(repo, cfg, "me")
 
 
-def test_one_invocation_or_an_unrelated_tree_over_the_file_guard_still_refuses(tmp_path, monkeypatch):
+def test_one_invocation_or_an_unrelated_tree_over_the_file_guard_still_refuses(
+    tmp_path, monkeypatch
+):
     _small_scan(monkeypatch, 3)
     repo = tmp_path / "proj"
     cfg = _cfg(max_bytes=10**6)
