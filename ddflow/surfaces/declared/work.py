@@ -52,7 +52,7 @@ def _text(out, a) -> str:
 
 
 def _call(repo, a, agent):
-    if a.get("tmp"):
+    if a.get("tmp") or a.get("clean"):  # --clean is a temp-folder action: it implies --tmp
         return _api().work_tmp(repo, agent=agent, clean=bool(a.get("clean")))
     if a.get("all"):
         return _api().work_list(repo, agent=agent)
@@ -86,6 +86,8 @@ COMMANDS: tuple[Command, ...] = (
             "over",
             "top",
             "system",
+            "removed",
+            "kept",
         ),
         render=_text,
         params=(

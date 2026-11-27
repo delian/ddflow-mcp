@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
+import pytest
 from conftest import run_cli
 
 from ddflow.services import tmproot as TR
@@ -34,11 +36,18 @@ def _lane(repo: Path) -> Path:
 
 
 def _dead_pid() -> int:
-    p = subprocess.Popen(["true"])
+    p = subprocess.Popen([sys.executable, "-c", "pass"])
     p.wait()
     return p.pid
 
 
+#: The liveness rule reads /proc (a host without it judges every owner unknown, never gone).
+needs_proc = pytest.mark.skipif(
+    not Path("/proc/self/stat").exists(), reason="no /proc on this host"
+)
+
+
+@needs_proc
 def test_clean_removes_dead_pytest_runs_and_keeps_a_live_one(repo):
     _init(repo)
     lane = _lane(repo)
@@ -58,6 +67,7 @@ def test_clean_removes_dead_pytest_runs_and_keeps_a_live_one(repo):
     assert "pytest-1" in out
 
 
+@needs_proc
 def test_clean_removes_a_scratch_tree_whose_owner_is_gone_and_keeps_a_live_owners(repo):
     _init(repo)
     lane = _lane(repo)
@@ -108,3 +118,38 @@ def test_an_unfinished_scan_says_it_could_not_measure_and_names_the_clean(tmp_pa
         raise AssertionError("an unfinished scan is still refused (fail closed)")
 
     assert "could not finish" in msg and "ddflow work tmp --clean" in msg
+
+
+def test_clean_names_what_it_kept_and_implies_tmp(repo):
+    import json
+
+    _init(repo)
+    lane = _lane(repo)
+    live = lane / "pytest-of-someone" / "pytest-7"
+    live.mkdir(parents=True)
+    (live / f"{TR.RUN_MARK}{os.getpid()}").write_text("")
+
+    code, out, err = run_cli(repo, "--json", "work", "path", "--clean", agent="lane-a")
+
+    assert code == 0, out + err
+    data = json.loads(out)
+    assert data["removed"] == []
+    assert {"name": "pytest-of-someone/pytest-7", "why": "a live pytest run owns it"} in data[
+        "kept"
+    ]
+
+
+def test_a_removal_that_fails_is_kept_not_reported_removed(repo, monkeypatch):
+    from ddflow.infra import fsio as IFS
+
+    _init(repo)
+    lane = _lane(repo)
+    run = lane / "pytest-of-someone" / "pytest-3"
+    run.mkdir(parents=True)
+    monkeypatch.setattr(IFS, "rmtree_owned", lambda *_a, **_k: None)  # a silent failure
+    from ddflow.services.cleanup import plan as PL
+
+    removed, kept = TR.clean_lane(repo, lane, TR.ScratchRule("ddflow-ci.", Path, PL._owner_alive))
+
+    assert removed == []
+    assert kept and "could not be removed" in kept[0]["why"]

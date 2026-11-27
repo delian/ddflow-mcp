@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import contextlib
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -32,6 +32,7 @@ from ..adapters import fsio
 from ..adapters.digest import content_digest
 from ..config import Config
 from ..infra import fsio as IFS
+from ..infra import worktree as _W
 
 #: The AF_UNIX `sun_path` limit on Linux, bytes (108 with the NUL).
 SOCKET_PATH_MAX = 107
@@ -315,19 +316,79 @@ class RunEnd:
         return f"tmp: {self.name} holds {human(self.bytes)} in {n}{tail}"
 
 
-def pytest_leftovers(lane_path: Path) -> list[Path]:
-    """The pytest run directories (``pytest-of-*/pytest-N``) in one lane folder that no live
-    process owns: what `ddflow work tmp --clean` removes. A run whose owner cannot be told
-    apart from a live one (`run_in_progress`) is never listed."""
+@dataclass(frozen=True)
+class ScratchRule:
+    """How a ci scratch tree is recognised and judged, handed in by the caller (the ci package
+    imports this module, so it cannot be imported back): its name prefix, its owner-marker
+    path, and the liveness rule (True alive, False gone, None unknown)."""
+
+    prefix: str
+    marker: Callable[[Path], Path]
+    alive: Callable[[Path], bool | None]
+
+
+def clean_lane(
+    repo: Path, lane: Path, scratch: ScratchRule
+) -> tuple[list[str], list[dict[str, str]]]:
+    """``(removed, kept)`` in ONE lane folder: the pytest run directories no live process owns,
+    and the ci scratch trees (``scratch.prefix``) whose owner process ``scratch.alive`` reports
+    GONE (False). A scratch tree is a throwaway merge a ci run made, never anyone's work. What stays
+    is named with why: a live or unjudgeable owner, or a removal that failed. Bc79d8ff702."""
+    removed: list[str] = []
+    kept: list[dict[str, str]] = []
+    if not lane.is_dir():
+        return removed, kept
+    for d in _pytest_runs(lane):
+        name = str(d.relative_to(lane))
+        if run_in_progress(d):
+            kept.append({"name": name, "why": "a live pytest run owns it"})
+            continue
+        IFS.rmtree_owned(d)
+        _gone(d, name, removed, kept)
+    for d in sorted(lane.glob(f"{scratch.prefix}*")):
+        if not d.is_dir() or d.is_symlink():
+            continue
+        alive = scratch.alive(d)
+        if alive is not False:
+            why = "its ci run is alive" if alive else "its owner cannot be checked"
+            kept.append({"name": d.name, "why": why})
+            continue
+        _W.git(repo, "worktree", "remove", "--force", str(d))  # registered or not
+        IFS.rmtree_owned(d)
+        if _gone(d, d.name, removed, kept):
+            scratch.marker(d).unlink(missing_ok=True)
+    _W.git(repo, "worktree", "prune")
+    return removed, kept
+
+
+def _gone(d: Path, name: str, removed: list[str], kept: list[dict[str, str]]) -> bool:
+    """Record ``d`` as removed only when it is really gone (a removal can fail silently)."""
+    if d.exists() or d.is_symlink():
+        kept.append({"name": name, "why": "could not be removed (permissions or I/O)"})
+        return False
+    removed.append(name)
+    return True
+
+
+def _pytest_runs(lane_path: Path) -> list[Path]:
+    """Every pytest run directory (``pytest-of-*/pytest-N``) in one lane folder."""
     out: list[Path] = []
     for base in sorted(Path(lane_path).glob("pytest-of-*")):
         if base.is_symlink() or not base.is_dir():
             continue
-        for d in sorted(base.iterdir()):
-            if _RUN_DIR.fullmatch(d.name) and d.is_dir() and not d.is_symlink():
-                if not run_in_progress(d):
-                    out.append(d)
+        out += [
+            d
+            for d in sorted(base.iterdir())
+            if _RUN_DIR.fullmatch(d.name) and d.is_dir() and not d.is_symlink()
+        ]
     return out
+
+
+def pytest_leftovers(lane_path: Path) -> list[Path]:
+    """The pytest run directories (``pytest-of-*/pytest-N``) in one lane folder that no live
+    process owns: what `ddflow work tmp --clean` removes. A run whose owner cannot be told
+    apart from a live one (`run_in_progress`) is never listed."""
+    return [d for d in _pytest_runs(lane_path) if not run_in_progress(d)]
 
 
 #: The marker a running pytest leaves in its own base temp: ``.run-<pid>``.
