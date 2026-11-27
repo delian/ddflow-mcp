@@ -132,7 +132,7 @@ def read_checked(repo: Path | str, lane: str) -> tuple[Entry | None, bool]:
         return None, False
     try:
         f = path(repo, lane).open("rb")
-    except FileNotFoundError:
+    except (FileNotFoundError, ValueError):  # invalid paths cannot name an existing entry
         return None, False
     except OSError:
         return None, True

@@ -116,6 +116,11 @@ def test_b007e85f0c9_removal_after_open_does_not_make_unreadable_absent(repo, mo
     assert NT.masters(repo).of(LANE) is None
 
 
+def test_b007e85f0c9_a_nul_lane_id_is_absent_not_unresolved(repo):
+    """B007e85f0c9: an impossible registry path preserves read()'s invalid/absent result."""
+    assert NT.masters(repo).of("bad\0lane") == ""
+
+
 @pytest.mark.parametrize("door", ["push", "brief"])
 @pytest.mark.parametrize("invalid_entry", ["{ not json", f'{{"lane": "{LANE}"}}'])
 def test_b007e85f0c9_an_unreadable_registry_entry_holds_the_lane_end(
