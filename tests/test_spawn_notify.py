@@ -182,3 +182,15 @@ def test_a_log_that_never_rests_starts_no_cursor(repo, monkeypatch):
     monkeypatch.setattr(lead, "read_all", always_growing)
     assert HD.start_cursor(repo, lead, "lead") is False
     assert SN.read(repo, "lead").fresh
+
+
+def test_the_mcp_note_carries_the_masters_lane_end_itself(repo, clock):
+    cfg = Config.load(repo)
+    lead = EventLog(repo, "lead")
+    HD.mcp_note(repo, lead, cfg, "lead")  # starts the cursor
+    _end(repo, "crash")
+    clock.t += cfg.changes.min_interval_s + 1
+    note = HD.mcp_note(repo, lead, cfg, "lead")
+    assert (
+        "ddflow changes" in note and LANE in note and "failed" in note and "recorded DATA" in note
+    )

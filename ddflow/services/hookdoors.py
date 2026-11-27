@@ -342,4 +342,8 @@ def mcp_note(repo: Path, log, cfg: Config, reader: str) -> str:
     if not text:
         return ""
     head = text.splitlines()[0].split(". ", 1)[0]
-    return f"{head}. Read them with `ddflow changes`."
+    # a lane's end is the master's own news: its fenced line comes with the note (P-spawn.notify),
+    # since the cursor already moved past it and `ddflow changes` would not show it again
+    lanes = [ln for ln in text.splitlines()[1:] if f'kind="{NT.KIND}"' in ln]
+    tail = ("\n" + PV.DATA_RULE + "\n" + "\n".join(lanes)) if lanes else ""
+    return f"{head}. Read them with `ddflow changes`.{tail}"

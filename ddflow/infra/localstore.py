@@ -157,7 +157,9 @@ class LocalStore:
 
         ``derived=True`` marks a document that can be rebuilt from something else (a cache,
         a queue of work that will be found again): one written by a NEWER schema is IGNORED,
-        read as missing, and replaced by the next write, instead of refused (D-compat). User
+        read as missing, and replaced by the next write, instead of refused (D-compat); so is
+        one nobody can parse (not JSON, not an object, a non-numeric schema, bad encoding),
+        rebuilt on the next write. A real I/O failure still raises `StoreUnreadable`. User
         data (a quota, a decision) is never derived: it keeps the refusal."""
         doc = self._load(name, schema, derived)
         return default if doc is None else doc.data
@@ -189,7 +191,7 @@ class LocalStore:
     ) -> Any:
         """Read-modify-write under the lock: `fn(current or default)` is the new value,
         which is returned. Two agents updating at once both land. A ``derived`` document of
-        a newer schema is started afresh from ``default``."""
+        a newer schema, or one nobody can parse, is started afresh from ``default``."""
         with self.lock(name):
             doc = self._load(name, schema, derived)
             new = fn(default if doc is None else doc.data)
