@@ -73,3 +73,22 @@ def test_the_holder_still_stops_its_own_item(repo):
     tree = _claimed(repo)
     out = P.stop(repo, agent=HOLDER, called_from=tree, auto=True)
     assert out.data.get("paused") == ["T1"], out.data
+
+
+def test_the_cli_stop_from_inside_the_tree_with_no_agent_leaves_a_live_claim_alone(repo):
+    """The incident's exact invocation: `ddflow stop` run in the item's worktree with no
+    --agent (a reviewer obeying the repo instructions), so its identity is derived from the
+    tree, while the live lease is a lane's."""
+    import os
+    import sys
+
+    tree = _claimed(repo)
+    env = {k: v for k, v in os.environ.items() if k not in ("DDFLOW_AGENT",)}
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
+    done = subprocess.run(
+        [sys.executable, "-m", "ddflow", "stop"], cwd=tree, env=env,
+        capture_output=True, text=True, timeout=300,
+    )  # fmt: skip
+    it = _item(repo)
+    assert it.lease is not None and it.lease.holder == HOLDER, done.stdout + done.stderr
+    assert not it.paused
