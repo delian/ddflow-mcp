@@ -122,6 +122,9 @@ def recover(
         kill_switch=SR.kill_switch(repo, cfg),
     )
     actions = RP.triage(facts, time.time(), RP.Limits())
+    # Lease/tree effects carry their exact authorising snapshot into the apply fence;
+    # constructing this read-only evidence never performs a recovery action.
+    SR.fence_actions(repo, st, actions, recoveries)
     salvageable = [r for r in recoveries if needs_salvage(r)]
 
     if plan:
