@@ -125,7 +125,8 @@ def advance(
 def start(repo: Path, reader: str, mark: int, sizes: tuple[tuple[str, int], ...]) -> bool:
     """Start a FRESH reader's cursor at ``mark``, the freshness re-checked under the document's
     lock (two first-time starts never race past each other's events); True when it started one.
-    An unreadable document is replaced, as ``read`` already treats it as fresh."""
+    An unreadable document is not touched (False): replacing it outside the lock could undo a
+    concurrent start; the doors treat it as a fresh reader, as ``read`` does."""
     now = CLOCK.wall()
     started = False
 
@@ -140,9 +141,8 @@ def start(repo: Path, reader: str, mark: int, sizes: tuple[tuple[str, int], ...]
 
     try:
         _store(repo).update(_name(reader), fn, schema=_SCHEMA, default={}, derived=True)
-    except StoreUnreadable:  # derived data nobody can read: drop it and start afresh
-        _store(repo).remove(_name(reader))
-        _store(repo).update(_name(reader), fn, schema=_SCHEMA, default={}, derived=True)
+    except StoreUnreadable:  # an unreadable document is left to the doors (read: fresh); no race
+        return False
     return started
 
 

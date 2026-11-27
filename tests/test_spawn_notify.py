@@ -121,7 +121,7 @@ def test_start_never_moves_a_cursor_someone_started_meanwhile(repo):
     assert SN.start(repo, "lead", 99, ()) is False and SN.read(repo, "lead").mark == 5
 
 
-def test_a_corrupt_cursor_document_is_replaced_by_a_start(repo):
+def test_a_corrupt_cursor_document_is_left_alone_by_a_start(repo):
     d = repo / ".ddflow" / "local" / "seen"
     d.mkdir(parents=True, exist_ok=True)
     for f in d.iterdir():
@@ -131,7 +131,7 @@ def test_a_corrupt_cursor_document_is_replaced_by_a_start(repo):
         if doc.suffix == ".json":
             doc.write_text("{ not json")
     assert SN.read(repo, "lead").fresh
-    assert SN.start(repo, "lead", 7, ()) is True and SN.read(repo, "lead").mark == 7
+    assert SN.start(repo, "lead", 7, ()) is False  # left alone: never a race with another start
 
 
 def test_an_end_appended_while_the_cursor_starts_is_still_delivered(repo, clock, monkeypatch):
