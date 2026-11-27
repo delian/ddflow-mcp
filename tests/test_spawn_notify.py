@@ -104,3 +104,13 @@ def test_masters_maps_each_lane_to_who_started_it(repo):
 def test_a_master_is_found_past_the_registry_listing_cap(repo, monkeypatch):
     monkeypatch.setattr(REG, "MAX_ENTRIES", 0)  # a listing would see no lane at all
     assert NT.masters(repo).of(LANE) == "lead"
+
+
+def test_a_master_with_no_cursor_still_hears_a_lane_that_ends_before_its_first_door(repo, clock):
+    cfg = Config.load(repo)
+    lead = EventLog(repo, "lead")
+    assert HD.start_cursor(repo, lead, "lead") is True  # what spawn --run does for its caller
+    assert HD.start_cursor(repo, lead, "lead") is False  # never moves an existing cursor
+    _end(repo)
+    clock.t += cfg.changes.min_interval_s + 1
+    assert LANE in HD.push(repo, lead, cfg, "lead")

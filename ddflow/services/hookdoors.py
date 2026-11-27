@@ -156,6 +156,16 @@ def _masters_lanes(
     return keep
 
 
+def start_cursor(repo: Path, log, reader: str) -> bool:
+    """Start ``reader``'s change cursor NOW if it has none (P-spawn.notify): a master that spawns a
+    lane before any door met it would otherwise start its cursor past that lane's end and never
+    hear it. True when a cursor was started; an existing cursor is never moved."""
+    if not reader or not SN.read(repo, reader).fresh:
+        return False
+    SN.advance(repo, reader, _mark_of(log.read_all()), _sizes(log))
+    return True
+
+
 def _held_globs(st, cfg: Config, reader: str) -> list[str]:
     out: list[str] = []
     for lease in st.active_leases(CLOCK.wall(), cfg.lease.grace_s).values():
