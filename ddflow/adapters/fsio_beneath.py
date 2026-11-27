@@ -68,7 +68,7 @@ def write_beneath(
             if same and (st.st_dev, st.st_ino) == (refuse_same.st_dev, refuse_same.st_ino):
                 raise FileExistsError(errno.EEXIST, "the file's place is the source itself", name)
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
-        fd = os.open(tmp, flags, mode, dir_fd=dfd)
+        fd = os.open(tmp, flags, 0o600, dir_fd=dfd)
         try:
             view = memoryview(data)
             while view:  # write(2) may take a prefix (a full disk, a size limit): write it all
@@ -76,17 +76,19 @@ def write_beneath(
                 if n <= 0:
                     raise OSError(errno.EIO, "write wrote nothing", tmp)
                 view = view[n:]
+            os.fchmod(fd, mode)  # exactly ``mode``, whatever the umask took off at create
             os.fsync(fd)
         finally:
             os.close(fd)
         os.rename(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
-        os.fsync(dfd)  # the rename itself survives a power loss
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp, dir_fd=dfd)
-        raise
-    finally:
         os.close(dfd)
+        raise
+    with contextlib.suppress(OSError):  # best effort: some filesystems refuse a directory fsync
+        os.fsync(dfd)  # the rename itself survives a power loss where they allow it
+    os.close(dfd)
 
 
 def unlink_beneath(root: Path | str, rel: Path | str) -> bool:

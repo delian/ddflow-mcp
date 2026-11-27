@@ -166,3 +166,49 @@ def test_a_raced_removal_keeps_the_entry_on_the_record(tmp_path, real_home, monk
     monkeypatch.undo()
     assert (real_home / REL).read_text() == LOGIN
     assert str(REL) in (private / AU.MANIFEST).read_text()
+
+
+def test_the_copy_mode_is_exact_whatever_the_umask(tmp_path):
+    """The FILE gets exactly its mode (fchmod after create); directories are made like any
+    mkdir, 0700 less the umask, so they exist before the umask that would hide the file."""
+    root = tmp_path / "lane"
+    (root / REL.parent).mkdir(parents=True)
+    old = os.umask(0o477)  # would take the owner's read bit off at create
+    try:
+        fsio.write_beneath(root, REL, b"x", mode=0o400)
+    finally:
+        os.umask(old)
+    assert ((root / REL).stat().st_mode & 0o777) == 0o400 and (root / REL).read_bytes() == b"x"
+
+
+def test_a_refused_directory_fsync_does_not_fail_an_installed_copy(tmp_path, monkeypatch):
+    root = tmp_path / "lane"
+    root.mkdir()
+    real_fsync = os.fsync
+    import stat as st
+
+    def picky(fd):
+        if st.S_ISDIR(os.fstat(fd).st_mode):
+            raise OSError(22, "Invalid argument")  # a filesystem that refuses directory fsync
+        return real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", picky)
+    fsio.write_beneath(root, REL, b"ok", mode=0o400)
+    monkeypatch.undo()
+    assert (root / REL).read_bytes() == b"ok"
+
+
+def test_a_leaf_that_becomes_a_directory_before_its_unlink_is_not_removed(tmp_path, monkeypatch):
+    root = tmp_path / "lane"
+    root.mkdir()
+    fsio.write_beneath(root, REL, b"x", mode=0o400)
+    real_unlink = os.unlink
+
+    def swapped(path, *a, **kw):  # the stat saw a file; by the unlink it is a directory
+        if Path(str(path)).name == REL.name and kw.get("dir_fd") is not None:
+            raise IsADirectoryError(21, "Is a directory")
+        return real_unlink(path, *a, **kw)
+
+    monkeypatch.setattr(os, "unlink", swapped)
+    with pytest.raises(fsio.NotRemoved):
+        fsio.unlink_beneath(root, REL)
