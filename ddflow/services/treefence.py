@@ -102,7 +102,14 @@ def _existing_work_paths(wt: Path, candidates: set[str]) -> tuple[set[str], dict
                 links[name] = path.readlink().as_posix()
             elif stat.S_ISREG(mode):
                 regular.add(name)
-            elif not stat.S_ISDIR(mode):
+            elif stat.S_ISDIR(mode):
+                top = W.git(path, "rev-parse", "--show-toplevel")
+                nested = W.status(path)
+                if not top.ok or Path(top.out.strip()).resolve() != path.resolve():
+                    return None
+                if nested is None or nested:
+                    return None
+            else:
                 return None
         except FileNotFoundError:
             continue

@@ -362,7 +362,6 @@ def _stale_backlog_plan(repo: Path, special: str = ""):
         (wt / "dangling").symlink_to("missing-target-two")
     elif special == "gitlink":
         W.git(wt, "-c", "protocol.file.allow=always", "submodule", "update", "--init", check=True)
-        (wt / "vendor" / "file.txt").write_text("changed submodule content\n")
     released = LC.release(repo, "T1", note="test orphan")
     assert released.exit == 0, released.reason
     log.append("task.added", "T2", {"parent": "P1", "title": "advance", "globs": ["x/*"]})
@@ -697,6 +696,29 @@ def test_fingerprint_handles_symlinks_and_gitlinks(repo, special):
         W.git(wt / "vendor", "add", "file.txt", check=True)
         W.git(wt / "vendor", "commit", "-qm", "advance gitlink", check=True)
     assert tree_snapshot(repo, str(wt), "")[1] != first
+
+
+def test_dirty_submodule_content_is_explicitly_unmeasurable_and_not_abandoned(repo):
+    """Nested edits at unchanged HEAD must not inherit a safe-looking outer fingerprint."""
+    log, wt, _planned = _stale_backlog_plan(repo, "gitlink")
+    (wt / "vendor" / "file.txt").write_text("first inner edit after the release\n")
+    assert W.status(wt / "vendor"), "fixture must have a dirty nested repository"
+    inner_head = W.head_sha(wt / "vendor")
+    first = tree_snapshot(repo, str(wt), "")
+    planned = REPORTING.recover(repo, all=True, plan=True, agent="recovery-test")
+    assert not first[1]
+    assert all(row["cls"] != RP.SAFE_AUTO for row in planned.data["found"] if row["item"] == "T1")
+
+    (wt / "vendor" / "file.txt").write_text("another nested edit at unchanged HEAD\n")
+    assert W.head_sha(wt / "vendor") == inner_head
+    assert tree_snapshot(repo, str(wt), "")[1] == ""
+    applied = REPORTING.recover(repo, all=True, apply=True, agent="recovery-test")
+
+    assert applied.exit == 0, applied.reason
+    assert not fold(log.read_all()).items["T1"].terminal
+    assert all(
+        rec.salvageable is None for rec in L.scan(log, Config.load(repo), repo) if rec.item == "T1"
+    )
 
 
 def test_deferred_disposal_runs_once_outside_the_append_lock(repo, monkeypatch):

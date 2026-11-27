@@ -567,6 +567,8 @@ def _note_tree_fence(
         return
     # Capture the fence as part of THIS full measurement, never during later plan attachment.
     rec.head_sha, rec.dirty_digest = TF.tree_snapshot(repo, rec.worktree, rec.branch)
+    if rec.worktree and not rec.dirty_digest:
+        rec.salvageable = None
 
 
 def _measured_advice(rec: Recovery, base: str, wt, held: bool) -> str:
