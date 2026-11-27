@@ -957,7 +957,7 @@
          },
          "clean": {
           "type": "boolean",
-          "description": "With tmp: remove this lane's own leftovers first."
+          "description": "Purge."
          },
          "action": {
           "type": "string",
