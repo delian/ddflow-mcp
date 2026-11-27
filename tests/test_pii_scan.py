@@ -235,7 +235,9 @@ def test_a_blocked_scan_leaves_no_value_in_the_event_log(repo):
     assert VISA_TEST not in logged
 
 
-@pytest.mark.parametrize(("rows", "more"), [("", "... and 5 more"), ("52", "... and 3 more"), ("0", "")])
+@pytest.mark.parametrize(
+    ("rows", "more"), [("", "... and 5 more"), ("52", "... and 3 more"), ("0", "")]
+)
 def test_the_report_is_bounded_by_the_output_row_cap(repo, monkeypatch, rows, more):
     run_cli(repo, "init")
     if rows:
