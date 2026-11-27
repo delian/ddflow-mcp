@@ -10,9 +10,9 @@ import re
 import sys
 from collections.abc import Callable, Sequence
 from contextlib import nullcontext
-from os import PathLike
 from pathlib import Path
 
+from ...adapters import fsio as FSIO
 from ...adapters.clock import DEFAULT as CLOCK
 from ...config import Config
 from ...infra import worktree as W
@@ -446,10 +446,11 @@ def _run_under_slot(  # noqa: PLR0913 -- the run's whole context, one parameter 
             if isinstance(planned, Result):
                 return None, planned, waited, cmd, None, None
             cmd, scope = planned
-            p, out_prefix, elapsed = _execute(
-                cfg, tree, cmd, scope, budget, tick, holding_suite=True, used=used,
-                **_extra(_armed(env_extra, budget, tree)),
-            )  # fmt: skip
+            with FSIO.scratch_dir(prefix="ddflow-ci-cut.") as cut_dir:
+                p, out_prefix, elapsed = _execute(
+                    cfg, tree, cmd, scope, budget, tick, holding_suite=True, used=used,
+                    **_extra(_armed(env_extra, budget, cut_dir)),
+                )  # fmt: skip
             return p, out_prefix, waited, cmd, scope, elapsed
     raise AssertionError("unreachable: SL.hold raises SuiteBusy instead of yielding past here")
 
@@ -469,30 +470,27 @@ def _run_locked(  # noqa: PLR0913, PLR0917 -- a suite slot already held: builder
     with SL.hold(cfg, holder, scope="ci:full", klass=klass) if full_suite else nullcontext():
         if full_suite:  # the slot is held: everything before this was queueing
             waited = round(CLOCK.monotonic() - queued_at, 6)
-        p, out_prefix, elapsed = _execute(
-            cfg, tree, cmd, scope, budget, tick, holding_suite=full_suite, used=used,
-            **_extra(_armed(env_extra, budget, tree)),
-        )  # fmt: skip
+        with FSIO.scratch_dir(prefix="ddflow-ci-cut.") as cut_dir:
+            p, out_prefix, elapsed = _execute(
+                cfg, tree, cmd, scope, budget, tick, holding_suite=full_suite, used=used,
+                **_extra(_armed(env_extra, budget, cut_dir)),
+            )  # fmt: skip
     return p, out_prefix, waited, elapsed
 
 
-#: The cut file's name in the run's scratch tree (`owner_watchdog.CUT_FILE_VAR`).
-CUT_FILE = ".ddflow-ci-cut"
+#: The cut file's name in the run's private scratch directory (`owner_watchdog.CUT_FILE_VAR`).
+CUT_FILE = "cut"
 
 
-def _armed(env_extra, budget: int, tree=None) -> dict:
+def _armed(env_extra, budget: int, cut_dir=None) -> dict:
     """``env_extra`` with the suite-side watchdog handoff: the owner pid, the run's OVERALL
     deadline (now + budget), so a pytest session ends when its run is gone or over even where
     this process's own timeout could not reach it (DX-ci-suite-owner-watchdog), and the cut file
-    in the run's tree the watchdog writes when the deadline ends it (Bbf2de58397; a leftover is
-    removed first). Taken as the checks start -- after any suite-slot wait, which never comes off
-    the budget (B4f35548c0a, B897491a4c6) -- so the watchdog and the command's own timeout measure
-    the same budget."""
-    cut = ""
-    if isinstance(tree, (str, PathLike)):  # a real tree (a test double may pass none)
-        path = Path(tree) / CUT_FILE
-        path.unlink(missing_ok=True)
-        cut = str(path)
+    the watchdog writes when the deadline ends it -- in ``cut_dir``, a directory private to this
+    run and outside the checkout, so no project file is touched (Bbf2de58397). Taken as the checks
+    start -- after any suite-slot wait, which never comes off the budget (B4f35548c0a,
+    B897491a4c6) -- so the watchdog and the command's own timeout measure the same budget."""
+    cut = str(Path(cut_dir) / CUT_FILE) if cut_dir is not None else ""
     return {**(env_extra or {}), **owner_env(CLOCK.monotonic() + budget, cut_file=cut)}
 
 

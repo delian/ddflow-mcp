@@ -90,7 +90,7 @@ def test_a_selected_runs_cut_hook_stage_is_marked_no_verdict_too():
 def _stages(monkeypatch, tmp_path: Path, outputs: list[tuple[int, str, bool]]):
     """Run the selected-then-always test stages, each stage's (exit, output, cut?) scripted; a
     cut stage writes the cut file, as its watchdog would."""
-    cut_file = tmp_path / R.CUT_FILE
+    cut_file = tmp_path / "cut"
     runs = iter(outputs)
 
     class Runner:
@@ -146,11 +146,12 @@ def test_the_watchdog_writes_the_cut_file_only_for_the_deadline(monkeypatch, tmp
 
 def test_regression_the_watchdog_deadline_starts_after_the_suite_slot_wait(monkeypatch, tmp_path):
     """B897491a4c6: the queue wait never comes off the budget (B4f35548c0a), so the deadline the
-    suite is handed is budget seconds from when the checks start, not from before the wait; the
-    cut file sits in the run's tree, a leftover removed."""
+    suite is handed is budget seconds from when the checks start, not from before the wait. The
+    cut file lives in a directory private to the run, outside the checkout, gone afterwards."""
     now = {"t": 100.0}
     monkeypatch.setattr(R, "CLOCK", SimpleNamespace(monotonic=lambda: now["t"]))
-    (tmp_path / R.CUT_FILE).write_text("stale")
+    tree = tmp_path / "tree"
+    (tree / R.CUT_FILE).mkdir(parents=True)  # a project path of that name is never touched
 
     @contextmanager
     def hold(*_a, **_k):
@@ -161,11 +162,13 @@ def test_regression_the_watchdog_deadline_starts_after_the_suite_slot_wait(monke
 
     def execute(*_a, env_extra=None, **_k):
         seen.update(env_extra or {})
+        seen["dir_there"] = Path(env_extra[OW.CUT_FILE_VAR]).parent.is_dir()
         return _run("", code=0), "", 1.0
 
     monkeypatch.setattr(R.SL, "hold", hold)
     monkeypatch.setattr(R, "_execute", execute)
-    R._run_locked(None, "h", tmp_path, CMD, None, 60, None, {}, True, {"X": "1"})
+    R._run_locked(None, "h", tree, CMD, None, 60, None, {}, True, {"X": "1"})
     assert float(seen[OW.DEADLINE_VAR]) == 5100.0 + 60 and seen["X"] == "1"
-    assert seen[OW.CUT_FILE_VAR] == str(tmp_path / R.CUT_FILE)
-    assert not (tmp_path / R.CUT_FILE).exists()
+    cut = Path(seen[OW.CUT_FILE_VAR])
+    assert seen["dir_there"] and tree not in cut.parents and not cut.parent.exists()
+    assert (tree / R.CUT_FILE).is_dir()
