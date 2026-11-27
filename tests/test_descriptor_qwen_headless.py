@@ -105,7 +105,10 @@ def test_every_headless_autonomy_and_detect_fact_is_documented_and_dated():
     for k in values:
         fact = QWEN.facts.get(k)
         assert fact is not None, f"{k} has a value but no [facts] entry"
-        assert fact["s"] in ("documented", "unverified"), k  # docs-only: never verified
+        # a value the lane uses is documented; only a documented ABSENCE (an empty field) may be
+        # unverified; nothing is verified, since nothing was run
+        want = {"documented"} if k in given else {"documented", "unverified"}
+        assert fact["s"] in want, k
         assert fact["d"] == "2026-11-27" and fact["src"], k
 
 
