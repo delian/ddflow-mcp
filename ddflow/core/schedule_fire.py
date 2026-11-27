@@ -35,21 +35,49 @@ OUTCOMES = (RAN, FAILED, SKIPPED, INTERRUPTED, AWAITING_APPROVAL, UNAVAILABLE)
 RECORDED_AS_RUN = (RAN, FAILED)
 
 #: What a fire runner, a tick stage or a fact may raise without taking the call that asked down with
-#: it: every ordinary error family, never `KeyboardInterrupt` or `SystemExit` (a dying process must
-#: die, and its claim is then recovered as `interrupted`). Named, not `Exception`: the architecture
-#: ratchet counts blind excepts and this is a list of what we expect. It lives in this leaf so that
-#: `services.schedule_tick` and `services.jobfacts` (which the tick reads) share it without a cycle.
+#: it: EVERY ordinary error family -- the operational ones and the programming slips alike, because one
+#: job's bug must not stop the tick for the others; it is recorded (a failed run, an unavailable fact, a
+#: stage note) with its type and message. Never what ends a process: `KeyboardInterrupt`, `SystemExit`,
+#: `GeneratorExit`, and not `MemoryError` (a process out of memory must die; a claim is then recovered as
+#: `interrupted`). Named, not `Exception`: the architecture ratchet counts blind excepts and this is the
+#: list of what we expect (B6fccd69645 added the direct `Exception` subclasses the first list missed, e.g.
+#: a `StopIteration` from `next()` on empty data, and `ExceptionGroup`, what a task group raises). A
+#: `BaseExceptionGroup` (one carrying a `KeyboardInterrupt` or `SystemExit`) is not an `ExceptionGroup`
+#: and stays fatal; an `ExceptionGroup` that wraps a `MemoryError` is re-raised by every handler through
+#: `raise_if_fatal` (the except clause sees only the group). It lives in this leaf so that
+#: `services.schedule_tick` and `services.jobfacts` share it without an import cycle.
 NONFATAL = (
     ArithmeticError,
     AssertionError,
     AttributeError,
+    BufferError,
+    EOFError,
+    ExceptionGroup,
     ImportError,
     LookupError,
+    NameError,
     OSError,
+    ReferenceError,
     RuntimeError,
+    StopAsyncIteration,
+    StopIteration,
+    SyntaxError,
+    SystemError,
     TypeError,
     ValueError,
+    Warning,
 )
+#: What no handler may turn into a failed run, even wrapped in an `ExceptionGroup`.
+FATAL_LEAVES = (MemoryError,)
+
+
+def raise_if_fatal(exc: BaseException) -> None:
+    """Re-raise ``exc`` when it is an `ExceptionGroup` carrying a fatal leaf (`MemoryError`): every
+    `except NONFATAL` handler calls this first, so an out-of-memory process dies however it was wrapped."""
+    if isinstance(exc, BaseExceptionGroup) and exc.subgroup(FATAL_LEAVES) is not None:
+        raise exc
+
+
 HOUR_S = float(clock.AGE_UNITS["h"][0])  # seconds in the hour the hourly cap counts over
 
 Fires = Mapping[str, list[dict[str, Any]]]
