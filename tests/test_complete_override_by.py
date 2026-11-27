@@ -58,3 +58,19 @@ def test_a_real_force_is_still_called_force(repo):
         assert "approval" in (out + err).lower()
         return
     assert json.loads(out)["override_by"] == "--force"
+
+
+def test_the_overrides_audit_names_the_rule_and_its_approver(repo):
+    from ddflow.config import Config
+    from ddflow.services.approvals import overrides as OV
+
+    _only_unavailable_repo(repo, "unavailable")
+    assert run_cli(repo, "complete", "T1", "--model", "claude-opus-4", agent="bot")[0] == 0
+    events = EventLog(repo, "bot").read_all()
+    rows = [
+        r
+        for r in OV.rows(events, fold(events, strict=False), Config.load(repo))
+        if r["kind"] == OV.FORCED
+    ]
+    assert rows and rows[-1]["approver"] == "policy:complete_unavailable"
+    assert "standing rule complete_unavailable" in OV.line(rows[-1])
