@@ -542,3 +542,4 @@
 {"agent":"aa-C","data":{"at":1795766985.5034523,"holder":"aa-C"},"id":"e571ce71c56e70a144fd1183d","kind":"lease.renewed","lamport":240921,"schema":1,"subject":"AA-lane-native-auth","ts":"2026-11-27T08:09:45.817851Z"}
 {"agent":"aa-C","data":{"at":1795767148.411087,"holder":"aa-C"},"id":"eb680bbb2092072a6e21d60ff","kind":"lease.renewed","lamport":240941,"schema":1,"subject":"AA-lane-native-auth","ts":"2026-11-27T08:12:28.660843Z"}
 {"agent":"aa-C","data":{"at":1795767626.81512,"holder":"aa-C"},"id":"ecf65e88808da6576efba20c9","kind":"lease.renewed","lamport":240985,"schema":1,"subject":"AA-lane-native-auth","ts":"2026-11-27T08:20:27.267004Z"}
+{"agent":"aa-C","data":{"at":1795768054.9445028,"holder":"aa-C"},"id":"e7c8e97557a9a007db3c375d3","kind":"lease.renewed","lamport":241021,"schema":1,"subject":"AA-lane-native-auth","ts":"2026-11-27T08:27:35.204665Z"}
