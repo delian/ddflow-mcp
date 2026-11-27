@@ -1,0 +1,253 @@
+"""Personal-data and payment-data scan (PD-commit-scan): detectors as data, checksums, masks.
+
+Every value that looks like personal data is built from pieces or computed here, never written
+whole, so a scanner reading this file sees no contiguous card number or identifier (lesson
+L59fcab8ff8). The card numbers are the networks' published test numbers.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from ddflow.core import pii_detect as P
+from ddflow.services import pii_scan as S
+
+
+def _luhn_complete(body: str) -> str:
+    """``body`` plus the digit that makes it Luhn-valid."""
+    return next(body + str(d) for d in range(10) if P.luhn(body + str(d)))
+
+
+VISA_TEST = "4111" + "1111" * 3  # the published Visa test number
+CARD_SPACED = " ".join([VISA_TEST[i : i + 4] for i in range(0, 16, 4)])
+LUHN_BAD = VISA_TEST[:-1] + "2"
+NO_ISSUER = _luhn_complete("9" + "0" * 14)  # Luhn-valid, but no card network issues 9...
+IBAN_GOOD = "GB82" + "WEST" + "1234" + "5698" + "7654" + "32"  # the classic example IBAN
+IBAN_BAD = "GB83" + IBAN_GOOD[4:]
+
+
+def _egn(body: str) -> str:
+    weights = (2, 4, 8, 5, 10, 9, 7, 3, 6)
+    return body + str(sum(int(c) * w for c, w in zip(body, weights, strict=True)) % 11 % 10)
+
+
+def _insee(body13: str) -> str:
+    return body13 + f"{97 - int(body13) % 97:02d}"
+
+
+# --- validators -------------------------------------------------------------------------
+
+
+def test_card_needs_luhn_and_an_issuer():
+    assert P.card(VISA_TEST) and P.card(CARD_SPACED)
+    assert not P.card(LUHN_BAD)
+    assert P.luhn(NO_ISSUER) and not P.card(NO_ISSUER)
+
+
+def test_iban_needs_mod97():
+    assert P.iban(IBAN_GOOD) and P.iban(" ".join([IBAN_GOOD[i : i + 4] for i in range(0, 22, 4)]))
+    assert not P.iban(IBAN_BAD)
+
+
+def test_us_ssn_excludes_never_issued_ranges():
+    assert P.us_ssn("123-45-" + "6789")
+    for bad in ("000-12-3456", "666-12-3456", "900-12-3456", "123-00-4567", "123-45-0000"):
+        assert not P.us_ssn(bad), bad
+
+
+def test_bg_egn_needs_a_real_date_and_its_check_digit():
+    good = _egn("750101" + "123")
+    assert P.bg_egn(good)
+    assert not P.bg_egn(good[:-1] + str((int(good[-1]) + 1) % 10))
+    assert not P.bg_egn(_egn("751301" + "123"))  # month 13 is no month in any century
+
+
+def test_the_eu_starter_set_checks_its_checksums():
+    assert P.es_dni_nie("12345678" + "Z") and not P.es_dni_nie("12345678" + "A")
+    nie_number = "01234567"
+    assert P.es_dni_nie("X" + nie_number[1:] + P._DNI_LETTERS[int(nie_number) % 23])
+    assert P.nl_bsn("111" + "222" + "333") and not P.nl_bsn("111" + "222" + "334")
+    insee = _insee("1" + "84" + "12" + "76" + "451" + "089")
+    assert P.fr_insee(insee) and not P.fr_insee(insee[:-2] + "00")
+    assert P.it_codice_fiscale("RSSMRA" + "85T10A562" + "S")
+    assert not P.it_codice_fiscale("RSSMRA" + "85T10A562" + "T")
+    assert P.de_tax_id("8609574" + "2719") and not P.de_tax_id("8609574" + "2710")
+
+
+def test_contact_validators_skip_reserved_and_fictional_values():
+    assert P.email("someone@" + "company" + ".io")
+    for reserved in ("a@example.com", "a@mail.example.org", "a@host.test", "a@x.invalid"):
+        assert not P.email(reserved), reserved
+    assert P.phone("+359 88 " + "123 4567")
+    assert not P.phone("+1 202 " + "5550123")  # 555-01xx: reserved for fiction
+
+
+# --- rules as data --------------------------------------------------------------------------
+
+
+def test_the_shipped_rules_parse_with_every_group_on():
+    rules = S.load()
+    groups = {d.group for d in rules.active()}
+    assert groups == set(P.GROUPS)
+    actions = {d.id: d.action for d in rules.active()}
+    assert actions["email"] == actions["phone"] == "warn"
+    assert all(a == "block" for k, a in actions.items() if k not in ("email", "phone"))
+
+
+def test_a_project_layer_may_tighten_but_never_loosen():
+    shipped = S.PACKAGED.read_text(encoding="utf-8")
+    raised = '[[detector]]\nid = "email"\ngroup = "contact"\npattern = ' + (
+        "'\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\\b'\n"
+        'validator = "email"\naction = "block"\n'
+    )
+    assert P.parse(shipped, raised).detectors["email"].action == "block"
+    off = '[[detector]]\nid = "card"\ngroup = "card"\npattern = ' + (
+        "'\\b(?:\\d[ -]?){12,18}\\d\\b'\nvalidator = \"card\"\nenabled = false\n"
+    )
+    with pytest.raises(P.PiiRulesError, match="only tighten"):
+        P.parse(shipped, off)
+
+
+def test_an_allow_entry_needs_one_target_a_reason_and_a_date():
+    with pytest.raises(P.PiiRulesError, match="reason and a since date"):
+        P.parse('[[allow]]\npath = "tests/**"\n')
+    with pytest.raises(P.PiiRulesError, match="exactly one"):
+        P.parse('[[allow]]\npath = "a"\ndigest = "b"\nreason = "r"\nsince = "2026-11-27"\n')
+
+
+# --- scanning -------------------------------------------------------------------------------
+
+
+def _scan(*lines: str, rules=None):
+    return P.scan([("f.py", i, t) for i, t in enumerate(lines, 1)], rules or S.load())
+
+
+def test_a_luhn_valid_card_blocks_and_the_finding_shows_only_the_mask():
+    found = _scan("pay = '" + CARD_SPACED + "'")
+    assert [(f.detector, f.action) for f in found] == [("card", "block")]
+    assert P.blocking(found)
+    assert found[0].masked == "41…11"
+    assert VISA_TEST not in repr(found[0]) and CARD_SPACED not in repr(found[0])
+
+
+def test_a_luhn_invalid_number_passes():
+    assert _scan("n = " + LUHN_BAD) == []
+
+
+def test_an_iban_blocks_only_with_a_good_check():
+    assert [f.detector for f in _scan("to: " + IBAN_GOOD)] == ["iban"]
+    assert _scan("to: " + IBAN_BAD) == []
+
+
+def test_a_bare_ten_digit_number_is_no_egn_without_its_keyword():
+    egn = _egn("750101" + "123")
+    assert _scan("ts = " + egn) == []
+    assert [f.detector for f in _scan("EGN: " + egn)] == ["bg-egn"]
+
+
+def test_an_allowlisted_digest_passes_with_its_reason():
+    dig = P.digest(VISA_TEST)
+    allow = f'[[allow]]\ndigest = "{dig}"\nreason = "published test card"\nsince = "2026-11-27"\n'
+    rules = P.parse(S.PACKAGED.read_text(encoding="utf-8"), allow)
+    found = _scan("x = " + VISA_TEST, rules=rules)
+    assert found[0].allowed.startswith("published test card")
+    assert P.blocking(found) == []
+
+
+def test_emails_warn_and_never_block():
+    found = _scan("contact: someone@" + "company" + ".io")
+    assert [(f.detector, f.action) for f in found] == [("email", "warn")]
+    assert P.blocking(found) == []
+
+
+def test_only_added_lines_of_a_diff_are_scanned():
+    diff = (
+        "diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -1,2 +1,2 @@\n"
+        f" keep\n-old = '{VISA_TEST}'\n+new = 1\n"
+    )
+    assert list(P.added_lines(diff)) == [("x.py", 2, "new = 1")]
+
+
+def test_the_scan_is_deterministic():
+    lines = ["a " + IBAN_GOOD, "b " + VISA_TEST, "c someone@" + "company" + ".io"]
+    assert _scan(*lines) == _scan(*lines)
+
+
+# --- the command: `ddflow scan` and the ddflow_view action ----------------------------------
+
+import json  # noqa: E402
+import subprocess  # noqa: E402
+
+from conftest import run_cli  # noqa: E402
+
+
+def _git(repo, *args):
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True)
+
+
+def _staged(repo, name, text):
+    run_cli(repo, "init")
+    (repo / name).write_text(text)
+    _git(repo, "add", name)
+
+
+def test_scan_staged_blocks_a_card_and_prints_no_digits_beyond_the_mask(repo):
+    _staged(repo, "pay.py", "PAY = '" + CARD_SPACED + "'\n")
+    code, out, err = run_cli(repo, "scan", "--staged")
+    assert code == 1, out + err
+    assert "pay.py:1" in out and "card" in out and "41…11" in out
+    assert VISA_TEST not in out + err and CARD_SPACED not in out + err
+
+
+def test_scan_staged_with_only_a_bad_checksum_is_clean(repo):
+    _staged(repo, "n.py", "N = " + LUHN_BAD + "\n")
+    code, out, err = run_cli(repo, "scan", "--staged")
+    assert code == 0, out + err
+    assert "clean" in out
+
+
+def test_a_warning_alone_does_not_fail_the_scan(repo):
+    _staged(repo, "c.py", "OWNER = 'someone@" + "company" + ".io'\n")
+    code, out, _err = run_cli(repo, "scan", "--staged")
+    assert code == 0 and "warn" in out
+
+
+def test_scan_of_named_files_and_its_json_carry_no_value(repo):
+    run_cli(repo, "init")
+    (repo / "data.txt").write_text("iban " + IBAN_GOOD + "\n")
+    code, out, _err = run_cli(repo, "--json", "scan", "data.txt")
+    body = json.loads(out)
+    assert code == 1 and body["status"] == "blocked"
+    assert body["findings"][0]["detector"] == "iban" and IBAN_GOOD not in out
+
+
+def test_a_range_git_cannot_read_is_unavailable_never_clean(repo):
+    run_cli(repo, "init")
+    code, out, err = run_cli(repo, "scan", "--range", "no-such-ref..HEAD")
+    assert code == 2, out + err
+    assert "UNAVAILABLE" in out + err
+
+
+def test_a_blocked_scan_leaves_no_value_in_the_event_log(repo):
+    _staged(repo, "pay.py", "PAY = '" + VISA_TEST + "'\n")
+    assert run_cli(repo, "scan", "--staged")[0] == 1
+    logged = "".join(p.read_text() for p in (repo / ".ddflow" / "events").glob("*.jsonl"))
+    assert VISA_TEST not in logged
+
+
+def test_the_report_is_bounded(repo):
+    run_cli(repo, "init")
+    (repo / "many.txt").write_text("".join(f"card {VISA_TEST}\n" for _ in range(S.REPORT_MAX + 5)))
+    code, out, _err = run_cli(repo, "scan", "many.txt")
+    assert code == 1 and "... and 5 more" in out
+
+
+def test_the_view_family_scans_the_staged_change(repo):
+    from helpers import rpc_call, tool_json
+
+    from ddflow.surfaces.mcp import Server
+
+    _staged(repo, "pay.py", "PAY = '" + VISA_TEST + "'\n")
+    body = tool_json(rpc_call(Server(repo), "ddflow_view", action="scan"))
+    assert body["status"] == "blocked" and body["findings"][0]["masked"] == "41…11"
+    assert VISA_TEST not in json.dumps(body)

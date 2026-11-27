@@ -1,0 +1,76 @@
+"""The `scan` command: the personal-data and payment-data scan (PD-commit-scan), declared once.
+
+CLI: ``ddflow scan [PATH ...] [--staged | --range A..B] [--detectors GROUPS]``. MCP: ONE action
+on the existing ``ddflow_view`` family (no new always-listed tool), scanning the staged change,
+or ``diff`` as a base (``BASE..HEAD``), with ``kind`` naming detector groups: it reuses
+arguments the family already lists, so the session-start budget pays only for the action name.
+"""
+
+from __future__ import annotations
+
+from ..registry import CliPolicy, Command, Param, by_tool
+
+PAYLOAD = ("status", "findings", "total", "blocking", "text")
+
+
+def _call(repo, a, agent):
+    from ...api.pii_scan import scan  # lazy: the MCP tool table imports this module
+
+    base = a.get("diff") or ""
+    return scan(
+        repo,
+        paths=list(a.get("paths") or []),
+        staged=bool(a.get("staged")),
+        commits=a.get("range") or (f"{base}..HEAD" if base else ""),
+        detectors=a.get("detectors") or a.get("kind") or "",
+        agent=agent,
+    )
+
+
+COMMANDS: tuple[Command, ...] = (
+    Command(
+        path=("scan",),
+        summary="personal-data and payment-card scan: staged change, a range, or files (masked findings)",
+        tool="ddflow_scan",
+        family="ddflow_view",
+        action="scan",
+        tier="all",
+        help_group="view",
+        description=(
+            "Scan for personal data and payment data (cards with Luhn and issuer checks, IBANs, "
+            "national ids with checksums, emails and phones) in the staged change, or BASE..HEAD "
+            "with diff. Findings show a mask and a digest, never the value; emails and phones warn."
+        ),
+        call=_call,
+        payload=PAYLOAD,
+        render=lambda out, a: out.data.get("text") or out.reason,
+        cli=CliPolicy(shown=None),
+        params=(
+            Param(
+                "paths",
+                positional=True,
+                nargs="*",
+                cli_only=True,
+                default=None,
+                cli_help="files to scan (default: the staged change)",
+            ),
+            Param(
+                "staged",
+                type="boolean",
+                cli_only=True,
+                cli_help="scan the staged change (the default)",
+            ),
+            Param("range", cli_only=True, default="", cli_help="scan what A..B adds"),
+            Param(
+                "detectors",
+                cli_only=True,
+                default="",
+                cli_help="detector groups, comma-separated: card, iban, national_id, contact",
+            ),
+            Param("diff", mcp_only=True, default="", help="Base: scan BASE..HEAD."),
+            Param("kind", mcp_only=True, default="", help="Detector groups."),
+        ),
+    ),
+)
+
+BY_TOOL = by_tool(COMMANDS)
