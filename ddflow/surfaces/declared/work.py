@@ -68,8 +68,7 @@ COMMANDS: tuple[Command, ...] = (
         action="work",
         tier="all",
         help_group="What the project remembers",
-        description="Path of a lane's or item's durable work dir (default yours), created if "
-        "missing; all=true lists them.",
+        description="A lane's or item's work dir, made if missing (default yours); all=true lists.",
         call=_call,
         payload=(
             "name",
@@ -115,7 +114,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "clean",
                 type="boolean",
-                help="With tmp: remove this lane's own leftovers first.",
+                help="Purge.",
                 cli_help="with --tmp: first remove this lane's leftovers (dead pytest runs, ci scratch trees whose owner is gone)",
                 default=False,
             ),
