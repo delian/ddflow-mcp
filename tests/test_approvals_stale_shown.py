@@ -52,6 +52,8 @@ def test_an_answer_past_its_use_window_shows_stale_in_show_list_and_json(repo, m
     listed = AP.approvals_list(repo)
     line = next(ln for ln in listed.data["text"].splitlines() if ask in ln)
     assert "stale" in line, line
+    (row,) = [r for r in listed.data["approvals"] if r["id"] == ask]
+    assert row["status"].startswith("stale") and row["usable_until"], row
 
 
 def test_an_answer_inside_its_use_window_is_still_approved(repo):
@@ -59,3 +61,18 @@ def test_an_answer_inside_its_use_window_is_still_approved(repo):
     shown = AP.approvals_show(repo, ask)
     assert shown.data["approval"]["status"].startswith("approved"), shown.data["approval"]
     assert shown.data["approval"]["usable_until"], shown.data["approval"]
+    line = next(ln for ln in AP.approvals_list(repo).data["text"].splitlines() if ask in ln)
+    assert "usable until" in line, line  # the list says how long is left, not only afterwards
+
+
+def test_a_denied_answer_has_no_use_window(repo):
+    cfg = Config()
+    log = EventLog(repo, "asker")
+    canon = Canon(verb=VERB, agent="asker", item="fix-X", target="critic", state="s1")
+    now = time.time()
+    filed = R.file(log, cfg, fold(log.read_all(), strict=False), canon, reason="r", now=now)
+    person = A.resolve_actor(cfg, "me")
+    E.answer(log, cfg, filed.id, "denied", actor=person, digest=filed.digest, level=0, now=now)
+    shown = AP.approvals_show(repo, filed.id)
+    assert shown.data["approval"]["usable_until"] is None, shown.data["approval"]
+    assert "usable until" not in shown.data["text"], shown.data["text"]

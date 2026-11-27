@@ -38,7 +38,9 @@ def _commands(st, now: float) -> list[dict[str, Any]]:
 def _usable_until(row: dict[str, Any]) -> float | None:
     """When an answered approval stops being spendable (answered_at + `use_ttl_s`), or None
     when it has no use window (unanswered, or `use_ttl_s` 0)."""
-    if row["state"] != "answered" or row["use_ttl_s"] <= 0 or not row["answered_at"]:
+    if row["state"] != "answered" or row["outcome"] != "approved":
+        return None  # a denial is never spendable: no use window to report
+    if row["use_ttl_s"] <= 0 or not row["answered_at"]:
         return None
     return clock.epoch(row["answered_at"], default=0.0) + row["use_ttl_s"]
 
@@ -57,7 +59,9 @@ def _status(row: dict[str, Any], now: float) -> str:
 
 def _line(row: dict[str, Any], now: float) -> str:
     word = "question" if row["type"] == "question" else "approval"
-    return f"{row['id']}  {_status(row, now):<14} {word:<9} {row['requested_by']:<14} {row['subject'][:70]}"
+    usable = _usable_until(row)
+    left = f"  usable until {clock.iso_at(usable)}" if usable and now <= usable else ""
+    return f"{row['id']}  {_status(row, now):<14} {word:<9} {row['requested_by']:<14} {row['subject'][:70]}{left}"
 
 
 def approvals_list(repo: Path, *, all_rows: bool = False, agent: str = "") -> O.Outcome:
