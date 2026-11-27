@@ -51,6 +51,11 @@ def _inp(**kw) -> C.Inputs:
         ({"loop_guard_active": True, "loop_guard": "count"}, C.CONTINUE, "X-1 is ready"),
         ({"consecutive": 10, "max_consecutive": 10}, C.STOP, "continuation.max_consecutive"),
         ({"consecutive": 99, "max_consecutive": 0}, C.CONTINUE, "X-1 is ready"),
+        (
+            {"loop_guard_active": True, "loop_guard": "count", "max_consecutive": 0},
+            C.STOP,
+            "loop guard",
+        ),
     ],
 )
 def test_the_decision(kw, action, why):
@@ -157,6 +162,23 @@ def test_the_session_off_phrase_turns_it_off_for_that_session_only(proj):
     assert _stop(proj, sid="s-2").get("decision") == "block"  # another session keeps the default
     _prompt(proj, "continue on", sid="s-1")
     assert _stop(proj, sid="s-1").get("decision") == "block"
+
+
+def test_a_stop_without_a_session_id_is_never_continued(proj):
+    code, out, err = _hook(proj, "stop", {"stop_hook_active": False})
+    assert code == 0 and out.strip() == "" and "no session id" in err, (out, err)
+
+
+def test_the_session_phrases_ignore_trailing_punctuation_on_both_sides(proj):
+    _set(proj, "continuation.session_off_phrase", "halt now.")
+    assert "continuation off" in _prompt(proj, "Halt now!")
+    assert _stop(proj) == {}
+
+
+def test_the_session_on_note_names_the_mode_that_now_applies(proj):
+    _set(proj, "continuation.harness_modes", '{"claude": "ask"}')
+    _prompt(proj, "continue off")
+    assert "mode ask" in _prompt(proj, "continue on")
 
 
 def test_off_and_ask_per_project_and_per_harness(proj):

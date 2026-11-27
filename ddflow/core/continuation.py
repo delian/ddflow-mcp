@@ -65,7 +65,8 @@ def _limit(inp: Inputs) -> str:
         return f"quota pause: {inp.quota_pause}"
     if inp.waiting:
         return f"waiting on the operator: {', '.join(inp.waiting)}"
-    if inp.loop_guard_active and inp.loop_guard == "honor":
+    if inp.loop_guard_active and (inp.loop_guard == "honor" or inp.max_consecutive <= 0):
+        # with no cap of ddflow's own, the harness's guard is the only bound: never counted away
         return "the harness is already in a forced continuation (its loop guard)"
     if inp.max_consecutive > 0 and inp.consecutive >= inp.max_consecutive:
         return f"{inp.consecutive} continuations in a row (continuation.max_consecutive)"

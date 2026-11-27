@@ -253,9 +253,11 @@ def _on_prompt(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _Ho
     except Exception:  # a hook must not break the prompt it observes
         return _HookResult(result="skipped")
     try:  # the operator spoke: the continuation count restarts; the session phrase sets its mode
-        switched = CS.on_prompt(repo, Config.load(repo), S.harness_sid(p.session_id), p.prompt)
-    except (OSError, ValueError, LookupError, TypeError, AttributeError):
-        switched = ""
+        switched = CS.on_prompt(
+            repo, Config.load(repo), S.harness_sid(p.session_id), p.prompt, plan.harness
+        )
+    except (OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError) as exc:
+        switched = f"the continuation switch could not be read ({type(exc).__name__}: {exc})"
     hint = N.for_hook(
         repo, "prompt", agent, plan=_dispatch
     )  # "" unless [dispatch].nudge is on; never raises
@@ -455,6 +457,8 @@ def _continuation(repo: Path, agent: str, p, plan) -> tuple[str, str]:
     log, who = ID.open_log(repo, cfg, agent, lock_timeout_s=min(cfg.lease.acquire_timeout_s, 3.0))
     st = fold(log.read_all(), strict=False)
     sid = S.harness_sid(p.session_id)
+    if not sid:  # no session to count against: a continuation could not be bounded, so none
+        return "", "ddflow hooks: no session id in the stop event: not continued"
     guard = bool(p.raw.get(mech.loop_guard)) if mech.loop_guard else False
     inp, session = CS.gather(
         repo, cfg, st, agent=who.id, sid=sid, harness=plan.harness, loop_guard_active=guard

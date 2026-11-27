@@ -40,7 +40,7 @@ class SessionState:
 
 
 def _path(repo: Path, sid: str) -> Path:
-    return Path(repo) / STATE_DIR / f"{_SAFE.sub('-', sid)[:120] or 'session'}.json"
+    return Path(repo) / STATE_DIR / f"{_SAFE.sub('-', sid)[:120]}.json"
 
 
 def load_state(repo: Path, sid: str) -> SessionState:
@@ -61,19 +61,26 @@ def save_state(repo: Path, sid: str, st: SessionState) -> None:
     atomic_write(path, json.dumps({"count": st.count, "mode": st.mode}) + "\n")
 
 
-def on_prompt(repo: Path, cfg: Config, sid: str, prompt: str) -> str:
+def _norm(text: str) -> str:
+    """A phrase as compared: case, surrounding space and trailing `.`/`!` ignored, both sides."""
+    return (text or "").strip().lower().rstrip(".!").strip()
+
+
+def on_prompt(repo: Path, cfg: Config, sid: str, prompt: str, harness: str = "") -> str:
     """The operator spoke: the consecutive count starts again, and a prompt that IS the session
     off (or on) phrase sets the session's mode. Returns what changed ("" when nothing did)."""
     if not sid:
         return ""
     st = load_state(repo, sid)
-    said = (prompt or "").strip().lower().rstrip(".!")
+    said = _norm(prompt)
     mode = st.mode
     note = ""
-    if said == cfg.continuation.session_off_phrase.strip().lower():
+    if said == _norm(cfg.continuation.session_off_phrase):
         mode, note = "off", "continuation off for this session"
-    elif said == cfg.continuation.session_on_phrase.strip().lower():
-        mode, note = "", "continuation back to the project's setting for this session"
+    elif said == _norm(cfg.continuation.session_on_phrase):
+        mode = ""
+        now = mode_for(cfg, harness, SessionState(0, ""))
+        note = f"continuation for this session follows the configuration again (mode {now})"
     if st.count or mode != st.mode:
         save_state(repo, sid, SessionState(0, mode))
     return note

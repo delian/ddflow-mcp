@@ -54,7 +54,7 @@ class ContinuationConfig:
     )
     loop_guard: str = knob(
         "honor",
-        doc="How the harness's own loop flag (the descriptor's `[continuation] loop_guard`, a flag in the stop event's payload) is read: `honor` stops when it is set, so at most one forced continuation follows each stop the agent made itself; `count` counts it against `max_consecutive` instead.",
+        doc="How the harness's own loop flag (the descriptor's `[continuation] loop_guard`, a flag in the stop event's payload) is read: `honor` stops when it is set, so at most one forced continuation follows each stop the agent made itself; `count` counts it against `max_consecutive` instead (with `max_consecutive = 0` the guard is honored anyway: it is then the only bound).",
         choices=LOOP_GUARDS,
         strictest=("honor", "the harness's guard is never overridden"),
     )
