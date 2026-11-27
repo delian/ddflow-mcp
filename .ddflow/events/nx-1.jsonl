@@ -913,3 +913,4 @@
 {"agent":"nx-1","data":{"evidence":{"scores":{},"surfaced":[]},"result":"0"},"id":"e834ff7d4347c56073146a275","kind":"cadence.ran","lamport":245424,"schema":1,"subject":"recall_recheck:fix-B3c5a0dc18d","ts":"2026-11-27T17:19:46.315393Z"}
 {"agent":"nx-1","data":{"gate":"ci"},"id":"eaa4257096f928e3dfb3f6bea","kind":"gate.started","lamport":245439,"schema":1,"subject":"fix-B3c5a0dc18d","ts":"2026-11-27T17:20:40.166781Z"}
 {"agent":"nx-1","data":{"at":1795800105.601552,"holder":"nx-1"},"id":"e35224d6abb644a77d142cf84","kind":"lease.renewed","lamport":245449,"schema":1,"subject":"fix-B3c5a0dc18d","ts":"2026-11-27T17:21:48.151643Z"}
+{"agent":"nx-1","data":{"at":1795800960.0946798,"holder":"nx-1"},"id":"e27bc70b0d3a392bb4caea115","kind":"lease.renewed","lamport":245554,"schema":1,"subject":"fix-B3c5a0dc18d","ts":"2026-11-27T17:36:00.402663Z"}
