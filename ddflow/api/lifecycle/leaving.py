@@ -264,7 +264,7 @@ def pause(
     if lease.holder != _acts_as(log, cfg) and not _tree_speaks(repo, cfg, lease, here):
         return O.refused(
             EVENT,
-            _not_its_session(log, cfg, item)
+            (_not_its_session(log, cfg, item) if lease.holder == log.agent_id else "")
             or f"{item} is held by {lease.holder}, not by {log.agent_id}: a pause is its "
             f"holder's. Ask them, or inspect the tree and `ddflow release {item}`.",
             **empty,

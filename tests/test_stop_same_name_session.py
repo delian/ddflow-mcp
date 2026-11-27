@@ -88,6 +88,17 @@ def test_another_session_wearing_the_trees_name_cannot_pause_the_live_claim(
     assert _item(repo).lease.holder == holder and not _item(repo).paused
 
 
+def test_the_refusal_names_the_real_holder_of_another_lanes_item(repo, tree, monkeypatch):
+    """The tree-name explanation is for a claim under that name only: an item a NAMED lane
+    holds is refused with its holder, not with a route that cannot work."""
+    assert run_cli(repo, "task", "add", "T2", "--title", "T2", "--globs", "b.py")[0] == 0
+    assert A.claim(repo, "T2", agent="alice", no_worktree=True).exit == 0
+    as_session(monkeypatch, REVIEWER)
+    out = A.pause(repo, "T2", note=NOTE, agent="", called_from=tree)
+    assert out.exit == 3 and "held by alice" in out.reason, out.reason
+    assert "control session" not in out.reason and "ddflow claim T2" not in out.reason
+
+
 def test_a_caller_under_no_known_session_is_not_the_owner_either(repo, tree, monkeypatch):
     """A reviewer whose harness ddflow cannot see has no session to show: it is not the owner."""
     holder = _item(repo).lease.holder
