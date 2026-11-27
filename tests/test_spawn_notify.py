@@ -132,3 +132,20 @@ def test_a_corrupt_cursor_document_is_replaced_by_a_start(repo):
             doc.write_text("{ not json")
     assert SN.read(repo, "lead").fresh
     assert SN.start(repo, "lead", 7, ()) is True and SN.read(repo, "lead").mark == 7
+
+
+def test_an_end_appended_while_the_cursor_starts_is_still_delivered(repo, clock, monkeypatch):
+    cfg = Config.load(repo)
+    lead = EventLog(repo, "lead")
+    real = lead.read_all
+
+    def read_then_end():
+        out = real()
+        _end(repo)  # the lane ends between the size snapshot and the read
+        return out
+
+    monkeypatch.setattr(lead, "read_all", read_then_end)
+    assert HD.start_cursor(repo, lead, "lead") is True
+    monkeypatch.setattr(lead, "read_all", real)
+    clock.t += cfg.changes.min_interval_s + 1
+    assert LANE in HD.push(repo, lead, cfg, "lead")

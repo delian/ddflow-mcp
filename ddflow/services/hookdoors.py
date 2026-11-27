@@ -162,7 +162,8 @@ def start_cursor(repo: Path, log, reader: str) -> bool:
     hear it. True when a cursor was started; an existing cursor is never moved."""
     if not reader or not SN.read(repo, reader).fresh:
         return False
-    return SN.start(repo, reader, _mark_of(log.read_all()), _sizes(log))
+    sizes = _sizes(log)  # first: an append after it leaves the sizes stale, so a door reads again
+    return SN.start(repo, reader, _mark_of(log.read_all()), sizes)
 
 
 def _held_globs(st, cfg: Config, reader: str) -> list[str]:
