@@ -27,6 +27,7 @@ Part of `ddflow.api.lifecycle`, which re-exports the public names defined here."
 
 from __future__ import annotations
 
+import shlex
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -209,7 +210,9 @@ def _record(repo: Path, log, cfg, it, note: str) -> dict[str, Any]:
             "deadline_at": int(now + cfg.lease.ttl_s),
             "attempt_budget": 0,
             "next_call": {
-                "cli": ORCH._cli_in_repo(f"ddflow show {it.id}", str(repo), owner=log.agent_id),
+                "cli": ORCH._cli_in_repo(
+                    f"ddflow show {shlex.quote(it.id)}", str(repo), owner=log.agent_id
+                ),
                 "mcp": {
                     "tool": "ddflow_show",
                     "arguments": {"id": it.id, "as_agent": log.agent_id},

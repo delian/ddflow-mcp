@@ -599,6 +599,19 @@ def test_b92_zero_global_budget_withholds_start_even_when_its_fill_row_is_omitte
     assert out.data["starts"] == []
 
 
+def test_b92_task_scope_includes_ready_children(repo):
+    """Roborev 5380: task and phase scopes both cover descendants, not only literal ids."""
+    _init_repo(repo)
+    assert run_cli(repo, "task", "add", "UMB", "--title", "umbrella")[0] == 0
+    assert run_cli(repo, "task", "add", "CHILD", "--parent", "UMB", "--title", "ready")[0] == 0
+
+    out = dispatch(repo, agent="controller", item="UMB", briefs=False)
+
+    row = out.data["actions"][0]
+    assert row["verb"] == "fill" and row["item"] == "CHILD"
+    assert row["state"] == "actionable"
+
+
 def test_b92_recovery_waits_instead_of_exceeding_an_occupied_slot(repo):
     """Roborev 5362: a recovery claim needs the same free-slot admission as other work."""
     _init_repo(repo)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -679,6 +680,26 @@ def test_a_lease_taken_during_a_slow_commit_is_not_released(repo, monkeypatch):
     assert continuation["owner"] == OTHER and continuation["attempt_budget"] == 0
     assert "agent_action" not in continuation
     assert "claim T1" not in continuation["next_call"]["cli"]
+
+
+def test_b92_pause_fallback_quotes_the_existing_item_for_inspection(repo, monkeypatch):
+    """Roborev 5380: already-claimed inspection is shell-safe for accepted item text."""
+    item = "X; printf injected; #"
+    _claimed(repo, item)
+
+    def taken_meanwhile(*_args):
+        assert _as(repo, AGENT, "release", item)[0] == 0
+        assert _as(repo, OTHER, "claim", item)[0] == 0
+        return P.Saved()
+
+    monkeypatch.setattr(P, "_save", taken_meanwhile)
+    out = A.pause(repo, item, note=NOTE, agent=AGENT)
+
+    assert out.exit == O.OK
+    continuation = out.data["continuation"]
+    args = shlex.split(continuation["next_call"]["cli"])
+    assert continuation["state"] == "already_claimed"
+    assert args[:3] == ["ddflow", "show", item]
 
 
 def test_an_unreadable_tree_is_not_called_uncommitted_work(repo):

@@ -12,6 +12,7 @@ Read-only by construction (r-read-verbs-read-only).
 
 from __future__ import annotations
 
+import shlex
 from pathlib import Path
 from typing import Any
 
@@ -211,7 +212,7 @@ def dispatch(
             "item": s.item,
             "agent": s.lane,
             "lane": s.lane,
-            "claim": f"ddflow claim {s.item}",
+            "claim": f"ddflow claim {shlex.quote(s.item)}",
             "globs": list(s.globs),
             "note": s.note,
             "brief": _brief_text(repo, s.item, s.lane, me) if briefs else "",
@@ -220,7 +221,7 @@ def dispatch(
     ]
     lane_plan = lane_chains(st, cfg, p.ready)
     if item:
-        scope = _scope_ids(st, item, phase_only) if item in {p.id for p in st.phases()} else {item}
+        scope = _scope_ids(st, item, phase_only) if item in st.items else {item}
     else:
         scope = _scope_ids(st, phase, phase_only)
     monitored = ORCH.monitor(
