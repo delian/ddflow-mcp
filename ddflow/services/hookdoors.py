@@ -105,10 +105,12 @@ def _ack(
     cut = [e.lamport for e in found if e.kind == NT.KIND and _fence(e) not in text]
     shown = [e.id for e in found if e.kind == NT.KIND and _fence(e) in text]
     kinds = CF.summarize(found)["kinds"]
-    if cut:
-        before = list(cur.extra.get("lanes_shown") or ())
+    before = list(cur.extra.get("lanes_shown") or ())
+    # hold back only behind a LENGTH cut: a count-only output (no record shown at all) was the
+    # configured delivery, and a remembered set past its cap would never drain (move on instead)
+    if cut and shown and len(before) + len(shown) <= _SHOWN_CAP:
         SN.advance(repo, reader, min(cut) - 1, (), delivered=kinds, pushed=True)
-        SN.set_extra(repo, reader, "lanes_shown", [*before, *shown][-_SHOWN_CAP:])
+        SN.set_extra(repo, reader, "lanes_shown", [*before, *shown])
         return
     SN.advance(repo, reader, mark, sizes, delivered=kinds, pushed=True)
     if cur.extra.get("lanes_shown"):

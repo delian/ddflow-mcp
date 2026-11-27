@@ -280,3 +280,53 @@ def test_two_lane_ends_at_one_lamport_clock_are_each_shown_once(repo, clock, mon
         seen_text.append(HD.push(repo, lead, cfg, "lead"))
     joined = "\n".join(seen_text)
     assert joined.count(f'id="{LANE}"') == 1 and joined.count('id="zz-lane"') == 1
+
+
+def test_count_only_output_acknowledges_normally(repo, clock, monkeypatch):
+    cfg = Config.load(repo)
+    monkeypatch.setattr(cfg.changes, "brief_max_lines", 0)
+    lead = EventLog(repo, "lead")
+    HD.push(repo, lead, cfg, "lead")
+    _end(repo)
+    clock.t += cfg.changes.min_interval_s + 1
+    assert "1 change" in HD.push(repo, lead, cfg, "lead")
+    clock.t += cfg.changes.min_interval_s + 1
+    assert HD.push(repo, lead, cfg, "lead") == ""
+    assert SN.read(repo, "lead").mark == max(e.lamport for e in lead.read_all())
+
+
+def test_the_remembered_set_never_livelocks_past_its_cap(repo, clock, monkeypatch):
+    cfg = Config.load(repo)
+    monkeypatch.setattr(cfg.changes, "brief_max_lines", 5)
+    monkeypatch.setattr(HD, "_SHOWN_CAP", 8)
+    lead = EventLog(repo, "lead")
+    ids = [f"lane-{i:02d}" for i in range(12)]
+    for lane in ids:
+        REG.write(
+            REG.Entry(
+                lane=lane, repo=str(repo), item="X", master="lead", holder=lane, state="ended"
+            )
+        )
+    HD.push(repo, lead, cfg, "lead")
+    same = [
+        CF.Entry(
+            kind="lane",
+            id=lane,
+            verb="finished",
+            by=lane,
+            at="",
+            lamport=50,
+            binding=True,
+            summary=lane,
+        )
+        for lane in ids
+    ]
+    monkeypatch.setattr(CF, "changes", lambda *a, **k: list(same))
+    _end(repo)
+    pushes = 0
+    for _ in range(10):
+        clock.t += cfg.changes.min_interval_s + 1
+        if not HD.push(repo, lead, cfg, "lead"):
+            break
+        pushes += 1
+    assert pushes < 10  # it settles
