@@ -149,7 +149,7 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=69420555d7c2 -->
+<!-- ddflow:begin README/knobs sha=286d6e18d45f -->
 <details><summary>All 1040 knobs across 101 sections</summary>
 
 | Knob | Default | Values |
@@ -847,7 +847,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `records.correct_reason_max_chars` | `500` |  |
 | `records.correct_max_fields` | `8` |  |
 | `records.correct_batch_max` | `200` |  |
-| `records.correct_batch_shown` | `50` |  |
+| `records.correct_batch_shown` | `200` |  |
 | `recovery.session_start` | `"propose"` | `propose` \| `auto` \| `off` |
 | `recovery.max_rows` | `6` |  |
 | `recovery.directive_chars` | `160` |  |

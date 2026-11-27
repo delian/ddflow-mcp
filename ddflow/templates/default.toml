@@ -825,7 +825,7 @@ correct_digest_new = false
 correct_reason_max_chars = 500
 correct_max_fields = 8
 correct_batch_max = 200
-correct_batch_shown = 50
+correct_batch_shown = 200
 
 [recovery]
 session_start = "propose"
