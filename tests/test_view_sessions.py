@@ -121,8 +121,10 @@ def test_list_filters_since_limit_agent_state(repo):
     assert ids("--state", "open") == ["S-imp"]
     code, _out, err = run_cli(repo, "session", "list", "--since", "garbage")
     assert code == 3 and "since" in err
-    code, _out, err = run_cli(repo, "session", "list", "--limit", "0")
+    code, _out, err = run_cli(repo, "session", "list", "--limit", "-1")
     assert code == 3
+    # 0 is "the most a session list gives", as over MCP (B3b3ba22d4b), not a refusal
+    assert ids("--limit", "0") == ["S-imp", "S-old"]
 
 
 def test_global_agent_flag_is_the_caller_not_a_filter(repo):
