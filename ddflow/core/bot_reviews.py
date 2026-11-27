@@ -7,11 +7,12 @@ an entry added with `register`, never an edit to the code that reads the rows.
 
 Defensive by construction (CS-forge-checks-read): the text is written by a bot a PR can
 influence, so a parser trusts nothing it cannot check. Claude Code Review's verdict is the
-LAST non-empty line of the output, ``<!-- bughunter-severity: {...} -->``, whose JSON gives
+last line of the output matching ``<!-- bughunter-severity: {...} -->``, whose JSON gives
 counts of ``normal`` (shown as Important), ``nit`` and ``pre_existing``; a title starting
 "Code review not repeated" means earlier Important findings are still open (count
 unknown); anything else -- no line, a malformed one, a negative count -- is NO VERDICT,
-never zero findings. Rows are plain dicts (`CheckRow.as_dict`), so this module needs no
+never zero findings. A check NAMED Claude Code Review but posted by another app (any
+workflow can name a check so) is "unverified", never believed. Rows are plain dicts (`CheckRow.as_dict`), so this module needs no
 adapter.
 """
 
@@ -92,6 +93,11 @@ def verdicts(rows: Iterable[Row]) -> list[BotVerdict]:
 # -- Claude Code Review ----------------------------------------------------------------------
 
 CLAUDE_REVIEW = "Claude Code Review"
+#: The GitHub App slugs whose "Claude Code Review" check is believed. Anyone with a
+#: workflow token can post a check run NAMED so; only the app's own carries its verdict.
+#: Another installation's slug is added with `register` (a replacement entry).
+CLAUDE_APPS = frozenset({"claude"})
+UNVERIFIED = "unverified"
 _SEVERITY = re.compile(r"^<!--\s*bughunter-severity:\s*(\{.*\})\s*-->$")
 _NOT_REPEATED = "code review not repeated"
 
@@ -106,17 +112,21 @@ def _claude_matches(row: Row) -> bool:
 
 
 def _claude_parse(row: Row) -> BotVerdict:
+    app = str(row.get("app_login") or "")
+    if app not in CLAUDE_APPS:
+        why = f"posted by {app or 'no app'}, not the Claude app: not believed"
+        return BotVerdict(CLAUDE_REVIEW, UNVERIFIED, note=why)
     if row.get("status") and row.get("status") != "completed":
         return BotVerdict(CLAUDE_REVIEW, PENDING)
     if str(row.get("title") or "").strip().lower().startswith(_NOT_REPEATED):
         return BotVerdict(CLAUDE_REVIEW, FINDINGS, None, note="from an earlier review")
     lines = [ln.strip() for ln in str(row.get("text") or "").splitlines() if ln.strip()]
-    found = _SEVERITY.match(lines[-1]) if lines else None
+    found = next((m for m in map(_SEVERITY.match, reversed(lines)) if m), None)
     if not found:
         return BotVerdict(CLAUDE_REVIEW, NO_VERDICT, note="no severity line")
     try:
         counts = json.loads(found.group(1))
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):  # JSONDecodeError is a ValueError; deep nesting recurses
         return BotVerdict(CLAUDE_REVIEW, NO_VERDICT, note="unreadable severity line")
     if not isinstance(counts, dict):
         return BotVerdict(CLAUDE_REVIEW, NO_VERDICT, note="unreadable severity line")

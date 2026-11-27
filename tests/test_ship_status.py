@@ -106,7 +106,8 @@ def test_a_log_ref_not_among_the_checks_is_refused(in_review, forge):
 
 def test_no_verdict_is_said_never_zero(in_review, forge):
     forge.script_checks(
-        1, [CheckRow("Claude Code Review", "completed", "neutral", "done", "no line here")]
+        1,
+        [CheckRow("Claude Code Review", "completed", "neutral", "done", "no line here", "claude")],
     )
     out = pr_checks(in_review, "T1")
     assert any("Claude Code Review: no verdict" in line for line in out.data["summary"])
@@ -130,3 +131,17 @@ def test_an_item_without_a_request_is_refused(repo, forge):
 def test_rows_are_bounded():
     many = [CheckRow(f"c{i}", "completed", "success") for i in range(SS.ROWS_MAX + 50)]
     assert len(SS.bounded(many)) == SS.ROWS_MAX
+
+
+def test_mergeable_not_reported_is_said(in_review, forge):
+    forge.requests[1].mergeable = ""
+    assert "mergeable: not reported" in pr_checks(in_review, "T1").data["summary"]
+
+
+def test_an_adapter_without_the_methods_is_unavailable(in_review, monkeypatch):
+    class Old:
+        name = "gitea"
+
+    monkeypatch.setattr(FG, "detect", lambda repo, cfg: Old())
+    out = pr_checks(in_review, "T1")
+    assert out.exit == 2 and "cannot read" in out.reason

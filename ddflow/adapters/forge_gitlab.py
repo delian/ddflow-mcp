@@ -51,7 +51,9 @@ _GL_JOB = {
     "waiting_for_resource": ("queued", ""),
     "preparing": ("queued", ""),
     "scheduled": ("queued", ""),
-    "manual": ("queued", ""),
+    # A manual job waits for a PERSON to start it, not for automation: said as GitHub says
+    # a check needing action, so no consumer reads it as CI still progressing.
+    "manual": ("completed", "action_required"),
 }
 _JOB = "job:"
 
@@ -97,17 +99,25 @@ class GitLab:
         pipeline = (d or {}).get("head_pipeline") or {}
         if not pipeline.get("id"):
             return []
-        jobs = self._api(
-            "-X",
-            "GET",
-            f"projects/:id/pipelines/{pipeline['id']}/jobs",
-            "-f",
-            f"per_page={NOTES_PAGE}",
-            what=f"jobs of pipeline {pipeline['id']}",
-        )
+        jobs: list[Any] = []
+        for page in range(1, NOTES_PAGES + 1):
+            got = self._api(
+                "-X",
+                "GET",
+                f"projects/:id/pipelines/{pipeline['id']}/jobs",
+                "-f",
+                f"per_page={NOTES_PAGE}",
+                "-f",
+                f"page={page}",
+                what=f"jobs of pipeline {pipeline['id']} page {page}",
+            )
+            jobs += got or []
+            if len(got or []) < NOTES_PAGE:
+                break
         out = []
         for j in jobs or []:
-            status, conclusion = _GL_JOB.get(str(j.get("status") or ""), ("queued", ""))
+            raw = str(j.get("status") or "")
+            status, conclusion = _GL_JOB.get(raw, (raw or "unknown", ""))
             out.append(
                 CheckRow(
                     name=str(j.get("name") or ""),
@@ -126,18 +136,27 @@ class GitLab:
         return tail(trace, max_chars)
 
     def reviews(self, number: int) -> list[ReviewRow]:
-        """GitLab's reviews are its approvals: every approver, state "approved"."""
+        """GitLab's reviews are its approvals: every approver, state "approved". The
+        approvals payload carries no bot flag, so each approver's kind is read as `view`
+        reads it (``GET /users/:id``, at most `APPROVERS_MAX`); one that cannot be told is
+        kind "unknown" -- never assumed a person."""
         ap = self._api(
             "-X",
             "GET",
             f"projects/:id/merge_requests/{number}/approvals",
             what=f"approvals !{number}",
         )
+        users = [(r or {}).get("user") or {} for r in (ap or {}).get("approved_by") or []]
         out = []
-        for row in (ap or {}).get("approved_by") or []:
-            user = (row or {}).get("user") or {}
-            kind = "bot" if user.get("bot") is True else "user"
-            out.append(ReviewRow(str(user.get("username") or ""), kind, "approved"))
+        for i, user in enumerate(users):
+            login = str(user.get("username") or "")
+            kind = "unknown"
+            if i < APPROVERS_MAX:
+                try:
+                    kind = self._approver(user, "").kind
+                except (ForgeUnavailable, ForgeError):
+                    kind = "unknown"
+            out.append(ReviewRow(login, kind, "approved"))
         return out
 
     def _info(self, d: dict[str, Any], approved: bool) -> PRInfo:

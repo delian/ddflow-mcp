@@ -233,6 +233,8 @@ def tail(text: str, limit: int) -> str:
     """The LAST ``limit`` characters of ``text``, marked when cut: a log's failure and a
     bot's verdict line are at the end, so a head cut would keep the noise and drop both."""
     text = (text or "").rstrip()
+    if limit <= 0:
+        return ""
     if len(text) <= limit:
         return text
     marker = "[... earlier output cut]\n"

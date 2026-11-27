@@ -179,7 +179,7 @@ def test_gitlab_pipeline_jobs_become_check_rows(monkeypatch, tmp_path):
     assert [(r.name, r.status, r.conclusion, r.title, r.log_ref) for r in rows] == [
         ("lint", "completed", "failure", "test", "job:5"),
         ("unit", "in_progress", "", "test", "job:6"),
-        ("deploy", "queued", "", "deploy", "job:7"),
+        ("deploy", "completed", "action_required", "deploy", "job:7"),
         ("docs", "completed", "success", "test", "job:8"),
     ]
 
@@ -197,20 +197,41 @@ def test_gitlab_job_trace_tail(monkeypatch, tmp_path):
     assert len(text) <= 50 and text.endswith("FAILED x")
 
 
-def test_gitlab_reviews_are_its_approvals(monkeypatch, tmp_path):
+def test_gitlab_reviews_are_its_approvals_with_the_looked_up_kind(monkeypatch, tmp_path):
     answers = {
         "projects/:id/merge_requests/7/approvals": {
             "approved_by": [
-                {"user": {"username": "alice"}},
-                {"user": {"username": "svc", "bot": True}},
+                {"user": {"id": 1, "username": "alice"}},
+                {"user": {"id": 2, "username": "svc"}},  # the payload carries no bot flag
+                {"user": {"username": "noid"}},
             ]
-        }
+        },
+        "users/1": {"bot": False},
+        "users/2": {"bot": True},
     }
     rows = _gitlab(monkeypatch, tmp_path, answers).reviews(7)
     assert [(r.login, r.kind, r.state) for r in rows] == [
         ("alice", "user", "approved"),
         ("svc", "bot", "approved"),
+        ("noid", "unknown", "approved"),
     ]
+
+
+def test_gitlab_jobs_are_paged(monkeypatch, tmp_path):
+    page1 = [
+        {"id": i, "name": f"j{i}", "status": "success"} for i in range(forge_gitlab.NOTES_PAGE)
+    ]
+    page2 = [{"id": 999, "name": "late", "status": "failed"}]
+    gl = forge_gitlab.GitLab(tmp_path)
+
+    def api(*a, what):
+        if a[2].endswith("/jobs"):
+            return page2 if "page=2" in a else page1
+        return {"iid": 7, "head_pipeline": {"id": 99}}
+
+    monkeypatch.setattr(gl, "_api", api)
+    rows = gl.checks(7)
+    assert len(rows) == forge_gitlab.NOTES_PAGE + 1 and rows[-1].conclusion == "failure"
 
 
 def test_gitlab_mergeable_from_merge_status():
@@ -256,7 +277,8 @@ def test_the_port_conformance_of_the_new_methods(make):
 
 
 def _row(**kw) -> dict:
-    return CheckRow(**{"name": "Claude Code Review", "status": "completed", **kw}).as_dict()
+    base = {"name": "Claude Code Review", "status": "completed", "app_login": "claude"}
+    return CheckRow(**{**base, **kw}).as_dict()
 
 
 def test_claude_code_review_counts_important_from_the_severity_line():
@@ -287,8 +309,34 @@ def test_only_the_last_severity_line_counts():
     early = '<!-- bughunter-severity: {"normal": 9} -->'
     (v,) = BR.verdicts([_row(text=f"{early}\nquoted from the diff\n{SEVERITY}")])
     assert v.important == 2
-    (v,) = BR.verdicts([_row(text=f"{SEVERITY}\ntrailing words")])
-    assert v.state == "no_verdict", "the severity line must be the LAST line"
+    (v,) = BR.verdicts([_row(text=f"{SEVERITY}\ntrailing sign-off")])
+    assert v.important == 2, "the last MATCHING line counts; words after it do not hide it"
+
+
+def test_a_check_named_claude_code_review_by_another_app_is_not_believed():
+    clean = '<!-- bughunter-severity: {"normal": 0, "nit": 0, "pre_existing": 0} -->'
+    (v,) = BR.verdicts([_row(app_login="some-workflow-app", text=clean)])
+    assert v.state == "unverified" and "not believed" in v.line()
+    (v,) = BR.verdicts([_row(app_login="", text=clean)])
+    assert v.state == "unverified"
+
+
+def test_a_deeply_nested_severity_line_is_no_verdict_not_a_crash():
+    deep = '<!-- bughunter-severity: {"normal": ' + "[" * 5000 + "]" * 5000 + "} -->"
+    (v,) = BR.verdicts([_row(text=deep)])
+    assert v.state == "no_verdict"
+
+
+def test_tail_of_zero_or_less_is_empty():
+    from ddflow.adapters.forge import tail
+
+    assert tail("a whole log", 0) == "" and tail("a whole log", -5) == ""
+    assert tail("abc", 10) == "abc" and len(tail("x" * 100, 40)) == 40
+
+
+def test_github_skips_malformed_review_rows(monkeypatch, tmp_path):
+    _gh(monkeypatch, {"pulls/7/reviews": [None, "x", REVIEWS[1]]})
+    assert [r.login for r in forge_github.GitHub(tmp_path).reviews(7)] == ["alice"]
 
 
 def test_a_malformed_severity_line_is_no_verdict():

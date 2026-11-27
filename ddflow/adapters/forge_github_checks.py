@@ -74,7 +74,9 @@ def reviews(run: Run, number: int) -> list[ReviewRow]:
     rows = _json(run(["gh", "api", path]), f"reviews of #{number}")
     out = []
     for r in rows or []:
-        user = (r or {}).get("user") or {}
+        if not isinstance(r, dict):
+            continue  # a malformed row is skipped, as `checks` does
+        user = r.get("user") or {}
         out.append(
             ReviewRow(
                 login=str(user.get("login") or ""),

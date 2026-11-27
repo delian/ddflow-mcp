@@ -87,6 +87,11 @@ def pr_checks(
 
 def _read(forge: FG.Forge, number: int, log: str, max_chars: int) -> tuple[Any, ...]:
     """One read of each: the request, its checks, reviews, threads (and the log tail)."""
+    missing = [
+        m for m in ("checks", "reviews", "check_log") if not callable(getattr(forge, m, None))
+    ]
+    if missing:
+        raise FG.ForgeUnavailable(f"the {forge.name} adapter cannot read {', '.join(missing)}")
     info = forge.view(number)
     checks, reviews, threads = forge.checks(number), forge.reviews(number), forge.threads(number)
     if log and log not in {c.log_ref for c in checks}:
@@ -141,8 +146,7 @@ def _summary(
         lines.append(line + f", {len(pending)} pending")
     else:
         lines.append("checks: none reported on this head")
-    if rep.mergeable:
-        lines.append(f"mergeable: {rep.mergeable}")
+    lines.append(f"mergeable: {rep.mergeable or 'not reported'}")
     lines.append(f"unresolved threads: {rep.unresolved}")
     lines += _review_lines(info, reviews)
     return lines
