@@ -11,10 +11,7 @@ unavailable, never a pass. Scanner-shaped values are built at run time, never wr
 
 from __future__ import annotations
 
-import glob
 import json
-import os
-import pwd
 import random
 import secrets
 import shutil
@@ -24,6 +21,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from _gitleaks import find, skip_reason
 
 from ddflow.views.markdown.views import research_md
 
@@ -31,18 +29,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _gitleaks() -> str:
-    # The pinned binary pre-commit installed (the CI Secrets hook's own) first, so the test
-    # mirrors the hook's scanner version; the user's real home too, since the test environment
-    # may point HOME elsewhere. A gitleaks on PATH only when no pinned one exists.
-    homes = {os.path.expanduser("~"), pwd.getpwuid(os.getuid()).pw_dir}
-    cached = sorted(
-        hit
-        for home in homes
-        for hit in glob.glob(f"{home}/.cache/pre-commit/*/golangenv-default/bin/gitleaks")
-    )
-    found = cached[-1] if cached else shutil.which("gitleaks")
+    found = find()  # the shared probe: only a binary that answers `gitleaks version`
     if not found:
-        pytest.skip("gitleaks unavailable: the scan could not run (recorded as unavailable)")
+        pytest.skip(f"gitleaks unavailable: {skip_reason()} (recorded as unavailable)")
     return found
 
 
@@ -70,9 +59,12 @@ def _scan(tmp_path: Path, body: str) -> list[dict]:
          "--config", ".gitleaks.toml", "--report-format", "json", "--report-path", str(report)],
         cwd=tmp_path, capture_output=True, text=True, timeout=300,
     )  # fmt: skip
-    # Exit 0 clean, 1 leaks found; anything else (or no report) means the scan did not run.
-    assert ran.returncode in (0, 1) and report.exists(), ran.stderr[-2000:]
-    return json.loads(report.read_text() or "[]")
+    # Exit 0 is clean with no findings; exit 1 must come with findings. Anything else -- another
+    # exit, no report, an exit-1 empty report -- means the scan did not establish a result.
+    assert report.exists(), ran.stderr[-2000:]
+    hits = json.loads(report.read_text() or "[]")
+    assert (ran.returncode, bool(hits)) in ((0, False), (1, True)), ran.stderr[-2000:]
+    return hits
 
 
 def _digest() -> str:
