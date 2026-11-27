@@ -48,8 +48,9 @@ def _one_record(raw, evidence: dict) -> str:
 
 
 def _as_list(given) -> list:
-    """``ids`` as a list when ONE string came where a list was meant: a JSON list, one JSON
-    object (its evidence may hold commas, so it is never split), or `id,id`."""
+    """The records given as `--ids` / `edits`: a list, ONE mapping (one entry), or one string
+    that is a JSON list, one JSON object (its evidence may hold commas, so it is never split)
+    or `id,id`. Anything else is not a list of records."""
     if isinstance(given, dict):
         return [given]
     if isinstance(given, list | tuple):
@@ -63,6 +64,11 @@ def _as_list(given) -> list:
             raise ValueError("not a list")
         return parsed
     return [text] if text.startswith("{") else [i.strip() for i in text.split(",") if i.strip()]
+
+
+def _given(a: dict) -> bool:
+    """Did the call name a list of records (`--ids`, `edits` or `--batch`)?"""
+    return bool(a.get("ids") or a.get("edits") or a.get("batch"))
 
 
 def _batch_of(a: dict, nearest: str) -> tuple[dict | None, str]:
@@ -83,7 +89,7 @@ def _batch_of(a: dict, nearest: str) -> tuple[dict | None, str]:
             )
     evidence: dict[str, str] = {}
     try:
-        given = _as_list(a.get("ids") or [])
+        given = [*_as_list(a.get("ids") or []), *_as_list(a.get("edits") or [])]
         ids = [_one_record(r, evidence) for r in [*spec.get("records", []), *given]]
     except ValueError as exc:
         return None, f"a batch entry is not an id or a JSON object with an id: {exc}. {nearest}"
@@ -101,9 +107,9 @@ def _batch_call(repo, a: dict, agent: str):
     approval = a.get("approval", "") or ""
     if a.get("id"):
         return O.failed(
-            RB.VERB, f"name ONE record, or a list with --ids / --batch, not both. {RB.NEAREST}"
+            RB.VERB, f"name ONE record, or a list (--ids, --batch, edits), not both. {RB.NEAREST}"
         )
-    if not (a.get("ids") or a.get("batch")):
+    if not _given(a):
         # Only an approval id: list the batch that request is of (read-only).
         return RB.batch_show(repo, approval, agent=agent)
     if a.get("from_file"):
@@ -132,7 +138,7 @@ def correct_call(repo, a: dict, agent: str):
     RC = importlib.import_module("ddflow.api.record_correct")
     approval = a.get("approval", "") or ""
     listing = not a.get("id") and approval not in ("", "request")
-    if a.get("ids") or a.get("batch") or listing:
+    if _given(a) or listing:
         return _batch_call(repo, a, agent)
     if not a.get("id"):
         return O.failed(RC.VERB, f"name the record to correct. {RC.NEAREST}")
@@ -161,9 +167,10 @@ def correct_payload(d: dict) -> tuple[str, ...]:
     """The fields of the form that ran: one record, a batch, or (an approval id alone) the
     list of a batch request. The MCP handler asks with the call's ARGUMENTS and the CLI with the
     outcome's DATA, so the form is read from either."""
-    if "request_state" in d or not (d.get("id") or d.get("ids") or "corrected" in d):
+    batch = bool(d.get("ids") or d.get("edits") or "corrected" in d)
+    if "request_state" in d or not (d.get("id") or batch):
         return _LISTED
-    return _BATCH if (d.get("ids") or "corrected" in d) else _ONE
+    return _BATCH if batch else _ONE
 
 
 def _batch_text(d: dict) -> str:
@@ -210,15 +217,16 @@ COMMANDS: tuple[Command, ...] = (
             "log, and a leaked secret needs a physical scrub of the log (a person's act) and rotation at "
             "its source. An agent corrects a record it authored and a record on an item it holds a "
             "lease on; anything else needs the operator (approval=request, the person answers "
-            "in chat, then re-run with the approval id; `ids` puts many records in ONE request, "
-            "spent per record, a record changed since then skipped; `approval` alone lists that "
-            "request). The reason says why it was wrong, "
+            "in chat, then re-run with the approval id; `edits`, a JSON array of {id, evidence}, "
+            "puts many records in ONE request, spent per record, a record changed since then "
+            "skipped). The reason says why it was wrong, "
             "never what it was. The new text is redacted as every write is. `secret` keeps "
             "digests of the values out of the audit entry."
         ),
         flag_exempt={
             "--from-file": "reads a local file; over MCP the new text is passed as `text`",
-            "--batch": "reads a local file; over MCP the records are passed as `ids`",
+            "--batch": "reads a local file; over MCP the records are passed as `edits`",
+            "--ids": "a repeated flag; over MCP the list is the family's existing `edits`",
         },
         call=correct_call,
         payload=correct_payload,
@@ -235,9 +243,16 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "ids",
-                help="Several records, same field, text and reason: ONE approval request lists them all.",
-                cli_help='a record of a batch (repeat): same field, text and reason for all, ONE approval request listing every record; an entry may be JSON {"id", "evidence"}',
+                help="",
+                cli_help="a record of a batch (repeat): same field, text and reason for all, ONE approval request listing every record",
                 repeat=True,
+                cli_only=True,
+            ),
+            Param(
+                "edits",
+                help="JSON array of records, each with an 'id'.",
+                cli_help='the records of a batch as JSON text: [{"id": ..., "evidence": ...}]',
+                default="",
             ),
             Param(
                 "batch",
@@ -251,6 +266,7 @@ COMMANDS: tuple[Command, ...] = (
                 help="The field to replace: title, body, tags, ... or a kind's own.",
                 cli_help="the field to replace (body, title, summary, author_model, ...)",
                 default="",
+                tool_required=True,
             ),
             Param(
                 "text",
@@ -258,6 +274,7 @@ COMMANDS: tuple[Command, ...] = (
                 cli_help="the new text (or --from-file)",
                 default=None,
                 exclusive="source",
+                tool_required=True,
             ),
             Param(
                 "from_file",
@@ -272,6 +289,7 @@ COMMANDS: tuple[Command, ...] = (
                 help="Why the value was wrong. Required. Never the old value.",
                 cli_help="why it was wrong (required; never the old value)",
                 default="",
+                tool_required=True,
             ),
             Param(
                 "kind",
@@ -298,7 +316,7 @@ COMMANDS: tuple[Command, ...] = (
             ["correct", "NOPE", "--field", "body", "--text", "x", "--reason", "r"],
             {"id": "NOPE", "field": "body", "text": "x", "reason": "r"},
         ),
-        tool_order=("id", "ids", "field", "text", "reason", "kind", "secret", "approval"),
+        tool_order=("id", "edits", "field", "text", "reason", "kind", "secret", "approval"),
     ),
 )
 

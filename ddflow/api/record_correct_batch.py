@@ -101,7 +101,7 @@ def _targets(
             )
         (name,) = new
         value = getattr(RU._record_of(st, k, rid), name, "")
-        same = CB.shown(value) == CB.shown(new[name])
+        same = CB.whole(value) == CB.whole(new[name])
         stamp, _ = RC._permission(
             (once, cfg, st), k, rid, new,
             reason=reason, secret=False, approval="", agent=agent,
@@ -109,7 +109,7 @@ def _targets(
         )  # fmt: skip
         row = CB.Row(k, rid, name, CB.held(value, clip), str(evidence.get(rid, "")))
         out.append((row, new, bool(stamp.get("operator")), same))
-    values = {CB.shown(next(iter(new.values()))) for _row, new, _op, _same in out}
+    values = {CB.whole(next(iter(new.values()))) for _row, new, _op, _same in out}
     if len(values) > 1:
         return [], O.failed(
             VERB,
@@ -161,7 +161,7 @@ def _request(loaded, todo: list[_Target], field: str, reason: str, approval: str
         # has every record with its old and new value in this reply, and asking again
         # returns the same waiting request.
         records=[
-            {"id": r.id, "kind": r.kind, "old": r.old, "new": CB.shown(batch.new)}
+            {"id": r.id, "kind": r.kind, "old": r.old, "new": CB.whole(batch.new)}
             for r in batch.rows
         ],
     )
@@ -175,17 +175,17 @@ def _within(st: Any, batch: CB.Batch, ids: Sequence[str], field: str, text: Any)
     still there. An id the request does not list is in the way only when it does not hold the
     new value already (a request never lists a record that needs no change)."""
     listed = batch.by_id()
-    want = CB.shown(batch.new)
+    want = CB.whole(batch.new)
     kind = batch.rows[0].kind if batch.rows else ""
     new, refusal = RC._new_values(kind, {field: text}) if kind else ({}, None)
-    if batch.field != field or refusal is not None or [CB.shown(v) for v in new.values()] != [want]:
+    if batch.field != field or refusal is not None or [CB.whole(v) for v in new.values()] != [want]:
         return [], [], "is of another field or value"
     unlisted, extra = [], []
     for rid in (i for i in ids if i not in listed):
         held = [
             k
             for k in RC._kinds_of(st, rid)
-            if CB.shown(getattr(RU._record_of(st, k, rid), RC._field_name(k, field), "")) == want
+            if CB.whole(getattr(RU._record_of(st, k, rid), RC._field_name(k, field), "")) == want
         ]
         (unlisted if held else extra).append(rid)
     if extra:
@@ -203,7 +203,7 @@ def _plan_of(rc: Any, batch: CB.Batch, ids: Sequence[str], reason: str, skipped:
         if rec is None:
             return f"no {row.kind} {row.id} any more"
         now = getattr(rec, row.name, "")
-        if CB.shown(now) == CB.shown(batch.new):
+        if CB.whole(now) == CB.whole(batch.new):
             return "already holds the new value"
         if CB.held(now, batch.clip) != row.old:
             return "changed since the request: the operator approved another value"
@@ -313,7 +313,7 @@ def batch_show(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
         return O.failed(
             VERB, f"{ask_id} is not a batch correction request. Nearest verb: {NEAREST}."
         )
-    new = CB.shown(batch.new)
+    new = CB.whole(batch.new)
     records = []
     for r in sorted(batch.rows, key=lambda r: (r.kind, r.id)):
         rec = RU._record_of(st, r.kind, r.id)
@@ -321,7 +321,7 @@ def batch_show(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
         now = CB.held(value, batch.clip)
         state = (
             "gone" if rec is None
-            else "corrected" if CB.shown(value) == new
+            else "corrected" if CB.whole(value) == new
             else "waiting" if now == r.old
             else "changed"
         )  # fmt: skip

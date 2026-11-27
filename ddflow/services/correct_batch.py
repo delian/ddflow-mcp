@@ -88,8 +88,10 @@ class Batch:
         return {r.id: r for r in self.rows}
 
 
-def shown(value: Any) -> str:
-    """A field's value as the one text a question shows and a later read is compared with."""
+def whole(value: Any) -> str:
+    """A field's value as text, WHOLE: the string itself, or the canonical JSON of anything
+    else. Never clipped or quoted: this is what two values are compared by. (What a question
+    displays is `request.untrusted` of it; what a request keeps of an old value is `held`.)"""
     return value if isinstance(value, str) else D.canonical(value)
 
 
@@ -97,7 +99,7 @@ def held(value: Any, clip: int) -> str:
     """What a request keeps of the value a record holds: the text itself up to ``clip``
     characters, else its head, its length and a digest. Two reads are the same value exactly
     when this is the same, and a batch of long texts does not become a request of that size."""
-    text = shown(value)
+    text = whole(value)
     if clip <= 0 or len(text) <= clip:
         return text
     return f"{text[:clip]} (+{len(text) - clip} more characters, digest {D.content_digest(text)})"
@@ -144,7 +146,7 @@ def lines(batch: Batch, *, limit: int, ask_id: str) -> list[str]:
         f"  batch   : {n} record(s), field {batch.field}, every one listed below; one use "
         "corrects ONE record, and a record that changed since this request is skipped and "
         f"named, never corrected (`{LIST.format(ask=ask_id)}` lists each with its state)",
-        f"  new     : {R.untrusted(shown(batch.new), limit)}",
+        f"  new     : {R.untrusted(whole(batch.new), limit)}",
     ]
     groups: dict[tuple[str, str], list[str]] = {}
     for r in sorted(batch.rows, key=lambda r: (r.kind, r.id)):

@@ -191,8 +191,10 @@ def test_the_approval_is_of_this_list_and_this_value_only(proj):
 
 
 def test_a_batch_works_end_to_end_over_mcp(proj):
-    """No terminal for the agent: the ids go as a list on the existing `correct` action."""
-    args = {"ids": list(IDS), "field": "author_model", "text": RIGHT, "reason": WHY}
+    """No terminal for the agent: the records go as `edits`, a property the family already
+    lists, on the existing `correct` action."""
+    edits = json.dumps([{"id": rid} for rid in IDS])
+    args = {"edits": edits, "field": "author_model", "text": RIGHT, "reason": WHY}
     out = _call(proj, "bob", **args, approval="request")
     text = json.dumps(out)
     ask_id = re.search(r"(Q[0-9a-f]{6,})", text).group(1)
@@ -208,10 +210,14 @@ def test_a_batch_works_end_to_end_over_mcp(proj):
     out = _call(proj, "bob", **args, approval=ask_id)
     assert isinstance(out, dict) and sorted(out.get("corrected", [])) == list(IDS), out
     assert _models(proj) == dict.fromkeys(IDS, RIGHT)
-    # The approval id alone lists the request, over MCP too: nothing else is required.
-    out = _call(proj, "bob", approval=ask_id)
-    assert [r["id"] for r in out["records"]] == list(IDS), out
-    assert {r["state"] for r in out["records"]} == {"corrected"} and out["uses_left"] == 0
+    # A client that validates against the advertised schema can make both calls: every
+    # argument of the single and the batch form is a listed property of the family.
+    from ddflow.surfaces.tools.family_schema import family_entry
+
+    task = family_entry("ddflow_task")
+    props = task["inputSchema"]["properties"]
+    assert {"id", "edits", "field", "text", "reason", "approval"} <= set(props), sorted(props)
+    assert "correct(field,text,reason)" in task["description"]
     # No new always-listed tool: the batch is the existing action of the existing family.
     from ddflow.surfaces.tools import TOOLS
 
@@ -324,7 +330,7 @@ def test_already_holding_is_judged_on_the_whole_value_not_on_a_shown_head(proj):
     from ddflow.services import correct_batch as CB
 
     long_new = "n" * 5000
-    assert CB.shown(long_new) == long_new, "shown never clips: it is what values are compared by"
+    assert CB.whole(long_new) == long_new, "shown never clips: it is what values are compared by"
     EventLog(proj, "carol").append("task.updated", "T1", {"body": "n" * 4999 + "x"})
     argv = ["correct", "--ids", "T1", "--field", "body", "--text", long_new, "--reason", WHY]
     ask_id = _request(proj, argv)
@@ -341,16 +347,16 @@ def test_one_string_of_ids_is_a_list_and_a_bad_one_is_a_refusal_not_a_traceback(
     text = _asks(proj)[ask_id]["text"]
     assert "commit abc, then the transcript" in text and "task T2" in text
     for bad in ("[not json", '{"id": '):
-        out = _call(proj, "bob", ids=bad, field="author_model", text=RIGHT, reason=WHY)
+        out = _call(proj, "bob", edits=bad, field="author_model", text=RIGHT, reason=WHY)
         assert "not an id or a JSON object" in json.dumps(out), out
-    out = _call(proj, "bob", ids="T1,T2", field="author_model", text=RIGHT, reason=WHY)
+    out = _call(proj, "bob", edits="T1,T2", field="author_model", text=RIGHT, reason=WHY)
     assert "--approval request" in json.dumps(out), out
     from ddflow.surfaces.declared import record_correct as S
 
     one = {"id": "T1", "evidence": "chat"}
-    assert S._batch_of({"ids": one}, "")[0]["ids"] == ["T1"], "one object is one entry"
+    assert S._batch_of({"edits": one}, "")[0]["ids"] == ["T1"], "one object is one entry"
     for scalar in (42, True):
-        got, why = S._batch_of({"ids": scalar}, "")
+        got, why = S._batch_of({"edits": scalar}, "")
         assert got is None and "not an id or a JSON object" in why
 
 
@@ -435,3 +441,46 @@ def test_a_batch_may_clear_a_field_and_a_missing_text_is_still_refused(proj, tmp
     spec.write_text(json.dumps({"field": "body", "text": "", "reason": WHY, "records": ["T3"]}))
     assert run_cli(proj, "correct", "--batch", str(spec))[0] == 0
     assert _state(proj).items["T3"].body == ""
+
+
+def test_the_reason_is_part_of_what_was_approved(proj):
+    ask_id = _request(proj, _batch(*IDS))
+    _approve(proj, ask_id)
+    argv = [a if a != WHY else "a typo" for a in _batch(*IDS)]
+    code, _o, err = run_cli(proj, *argv, "--approval", ask_id, agent="bob")
+    assert code == 3 and not _corrections(proj), err
+    assert _asks(proj)[ask_id]["used"] == 0
+
+
+def test_text_the_log_rewrites_in_the_question_does_not_strand_the_approval(proj):
+    """The log redacts a home path in an ask's TEXT; the canonical record a batch is read
+    back from is kept verbatim, so the approved request is still the request."""
+    home = str(Path.home() / "src" / "x")
+    entry = json.dumps({"id": "T1", "evidence": f"transcript under {home}"})
+    argv = [*_batch("T2"), "--ids", entry]
+    ask_id = _request(proj, argv)
+    from ddflow.services import correct_batch as CB
+
+    kept = CB.stored(_asks(proj)[ask_id])
+    assert kept is not None and home in kept.by_id()["T1"].evidence
+    _approve(proj, ask_id)
+    code, out, err = run_cli(proj, "--json", *argv, "--approval", ask_id, agent="bob")
+    assert code == 0 and sorted(json.loads(out)["corrected"]) == ["T1", "T2"], (out, err)
+
+
+def test_a_record_id_cannot_add_a_line_and_a_malformed_request_is_no_batch(proj):
+    from ddflow.services import correct_batch as CB
+
+    odd = 'T9\n  new     : "smuggled"'
+    carol = EventLog(proj, "carol")
+    carol.append("task.added", odd, {"title": "t", "body": "b"})
+    carol.append("item.completed", odd, {"kind": "task", "author_model": WRONG})
+    ask_id = _request(proj, _batch(odd, "T1"))
+    row = _asks(proj)[ask_id]
+    lines = row["text"].splitlines()
+    assert sum(ln.lstrip().startswith("new ") for ln in lines) == 1, lines
+    # A stored record of another shape (a later version, a damaged one) is not read as a batch.
+    canon = json.loads(row["canon"])
+    state = json.loads(canon["state"])
+    for bad in ({**state, "v": "correct.batch@9"}, {**state, "rows": [["task", "T1"]]}):
+        assert CB.stored({**row, "canon": json.dumps({**canon, "state": json.dumps(bad)})}) is None
