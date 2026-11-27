@@ -464,18 +464,28 @@ def scan_line(text: str, rules_active: list[Detector]) -> Iterator[tuple[Detecto
             pos = m.start() + len(value) if value else max(m.end(), m.start() + 1)
 
 
+#: The most space-separated tokens a candidate value is tried with: above the longest value any
+#: shipped validator accepts (an IBAN, at most 34 characters in 9 groups; a card, 19 digits in 5),
+#: so a pattern that spans a long line costs a bounded number of checks.
+MAX_CANDIDATE_TOKENS = 12
+
+
 def _accepted(value: str, check: Callable[[str], bool] | None) -> str:
     """``value``, or its longest prefix of whole space-separated tokens that ``check`` accepts;
     "" for none. A greedy pattern can absorb a following word or a second value (an IBAN then
     ``EUR``, two IBANs on one line), which would fail the checksum and hide a real value. Bounded
-    by the match itself: at most one try per token."""
+    by `MAX_CANDIDATE_TOKENS` tries whatever the match length."""
     if not value:
         return ""
     if check is None:
         return value
-    tokens = value.split(" ")
-    for keep in range(len(tokens), 0, -1):
-        cand = " ".join(tokens[:keep])
+    tokens = value.split(" ", MAX_CANDIDATE_TOKENS)[:MAX_CANDIDATE_TOKENS]
+    ends, at = [], -1
+    for tok in tokens:  # where each whole-token prefix ends, built once (no repeated joins)
+        at += len(tok) + 1
+        ends.append(at)
+    for end in reversed(ends):
+        cand = value[:end]
         if cand and check(cand):
             return cand
     return ""

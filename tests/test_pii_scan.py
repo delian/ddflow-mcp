@@ -391,3 +391,16 @@ def test_a_project_rules_file_that_cannot_be_read_is_never_treated_as_absent(rep
     rules.symlink_to(rules)  # points at itself: ELOOP on read
     code, out, err = run_cli(repo, "scan", "--staged")
     assert code == 2 and "UNAVAILABLE" in out + err, (code, out, err)
+
+
+def test_a_huge_match_is_tried_on_a_bounded_number_of_prefixes():
+    """deepseek on 8b9ed2d00: a pattern spanning a long line must not cost one try per token."""
+    calls = []
+
+    def check(value):
+        calls.append(value)
+        return False
+
+    huge = " ".join(["ABCD"] * 100_000)
+    assert P._accepted(huge, check) == ""
+    assert len(calls) <= P.MAX_CANDIDATE_TOKENS
