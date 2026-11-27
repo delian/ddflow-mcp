@@ -635,6 +635,8 @@ def _result(p, out_prefix: str, cmd: str, sha: str, base: str, scope) -> Result:
     if p.code != 0 and not killed and not any(not c.ok for c in checks):
         checks.append(Check("command", False, f"exit {p.code}"))
     if not killed and (why := _no_verdict(p.code, out, cmd, scope, checks)):
+        if p.code != 0:  # cut at the deadline: its red checks and stages are no verdict either
+            checks = _without_cut(scope, checks)
         return Result(
             "unavailable",
             checks=checks,
@@ -677,6 +679,22 @@ def _no_verdict(code, out: str, cmd: str, scope, checks: list[Check]) -> str:
             "reached a verdict: it measured nothing; raise [ci].timeout_s or re-run"
         )
     return ""
+
+
+def _without_cut(scope, checks: list[Check]) -> list[Check]:
+    """A deadline-cut run's evidence with the cut taken out (Bbf2de58397): only the checks that
+    passed are kept -- `_cut_by_deadline` already ruled out a red check of its own -- and each test
+    stage that read red is recorded as never having given a verdict (``scope.ran`` says
+    "unavailable", ``scope.why`` "could not run"), so no consumer reads a failure the status
+    denies. The raw output stays in ``output`` for diagnosis."""
+    unran = getattr(scope, "unran", None)
+    if scope is not None and unran is not None:
+        for label, ok in scope.ok.items():
+            if ok is False:
+                unran.add(label)
+                name = _STAGE_NAMES[label]
+                scope.why = scope.why.replace(f"{name} failed", f"{name} could not run")
+    return [c for c in checks if c.ok]
 
 
 #: The line the suite's owner watchdog writes when it ends the session at the run's deadline.

@@ -45,6 +45,8 @@ def test_regression_a_suite_cut_by_the_run_deadline_is_unavailable_not_failed():
     res = R._result(_run(out), "", CMD, "abc", "main", _scope())
     assert res.status == "unavailable", (res.status, res.reason)
     assert "deadline" in res.reason and "timeout_s" in res.reason, res.reason
+    # No consumer may read a failure the status denies: only the checks that passed remain.
+    assert [(c.id, c.ok) for c in res.checks] == [("ruff check", True)], res.checks
 
 
 def test_a_cut_suite_that_already_named_a_failing_test_still_fails():
@@ -72,9 +74,13 @@ def test_a_test_stage_cut_after_the_hooks_passed_is_unavailable_too():
     # The hooks passed; the selected stage the runner ran after them was cut (out_prefix path).
     scope = _scope()
     scope.tests, scope.ok = ["tests/test_x.py"], {"hooks": True, "selected": False}
+    scope.unran, scope.command, scope.always_command = set(), "pytest tests/test_x.py", ""
+    scope.why = "selected 1 file; the selected tests failed"
     prefix = _hooks(("ruff check", "Passed", "")) + "\n$ pytest tests/test_x.py\n"
     res = R._result(_run(f"..... [ 10%]\n{CUT}\n"), prefix, CMD, "abc", "main", scope)
     assert res.status == "unavailable", (res.status, res.reason)
+    assert all(c.ok for c in res.checks), res.checks
+    assert scope.unran == {"selected"} and "selected tests could not run" in scope.why, scope.why
 
 
 def test_regression_the_watchdog_deadline_starts_after_the_suite_slot_wait(monkeypatch):
