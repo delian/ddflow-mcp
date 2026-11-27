@@ -386,9 +386,16 @@ def test_pytest_current_link_is_a_typed_alias_not_another_test_invocation(tmp_pa
     (numbered / "fixture").write_bytes(b"x" * 8)
     # pytest links to the absolute numbered path, not a path outside its private tree.
     (worker / "test_examplecurrent").symlink_to(worker / "test_example0", target_is_directory=True)
+    truncated = worker / "test_initialize_with_2025_11_20"
+    truncated.mkdir()
+    (truncated / "fixture").write_bytes(b"y" * 4)
+    # Long names lose a different number of characters when pytest adds their numeric index.
+    (worker / "test_initialize_with_2025_11_2current").symlink_to(
+        truncated, target_is_directory=True
+    )
 
     got = TR.usage(lane)
-    assert got.bytes == 8 and got.files == 1
+    assert got.bytes == 12 and got.files == 2
     assert got.error == "" and got.truncated is False
 
 

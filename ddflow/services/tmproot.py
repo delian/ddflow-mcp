@@ -218,6 +218,35 @@ def _pytest_invocation(path: Path) -> bool:
     )
 
 
+def _pytest_current_alias(path: Path) -> bool:
+    """Is this TempPathFactory's safe ``_current`` link to its own numbered real test root?
+
+    The link may be absolute (pytest's normal form) or relative, but its target must be a direct
+    sibling numbered test directory with the same (possibly length-truncated) basename prefix.
+    The target is inspected without following the link, and its real contents are still measured
+    under that numbered path. Any escape, non-directory, dangling or additional alias is invalid.
+    """
+    if not path.name.endswith("current") or not _pytest_invocation(path):
+        return False
+    target = path.readlink()
+    sibling = target if target.is_absolute() else path.parent / target
+    if sibling.parent != path.parent:
+        return False
+    link_stem = path.name[: -len("current")]
+    numbered_stem = target.name.rstrip("0123456789")
+    if (
+        not target.name.startswith("test_")
+        or numbered_stem == target.name
+        or not (target.name.startswith(link_stem) or link_stem.startswith(numbered_stem))
+    ):
+        return False
+    try:
+        info = (path.parent / target.name).stat(follow_symlinks=False)
+    except OSError:
+        return False
+    return stat.S_ISDIR(info.st_mode) and not stat.S_ISLNK(info.st_mode)
+
+
 def _real_root_stat(path: Path) -> os.stat_result | None:
     """Stat an admitted root, with absence distinct from an alias or malformed object."""
     try:
@@ -297,7 +326,7 @@ def usage(path: Path, *, max_files: int = SCAN_MAX_FILES) -> Usage:
                 info = entry.stat(follow_symlinks=False)
                 mode = info.st_mode
                 if stat.S_ISLNK(mode):
-                    if _pytest_invocation(child):
+                    if _pytest_invocation(child) and not _pytest_current_alias(child):
                         raise _AliasedInvocation("aliased pytest invocation root")
                     continue
                 if stat.S_ISDIR(mode):
