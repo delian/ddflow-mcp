@@ -338,6 +338,7 @@ def test_xdist_completed_replay_keeps_recall_assertions(monkeypatch):
     module = sys.modules[__name__]
     clock = FakeClock()
     monkeypatch.setattr(module, "CLOCK", clock)
+    started = clock.monotonic()
     shas = ["first-merge", "second-merge"]
     monkeypatch.setattr(module, "_merges", lambda: shas)
     monkeypatch.setattr(module, "_replay", lambda _sha: None)
@@ -362,7 +363,7 @@ def test_xdist_completed_replay_keeps_recall_assertions(monkeypatch):
     monkeypatch.setattr(module, "ProcessPoolExecutor", NestedPoolRefused)
     check_recall()
     assert calls == shas
-    assert clock.monotonic() < XDIST_REPLAY_BUDGET_S
+    assert clock.monotonic() - started < XDIST_REPLAY_BUDGET_S
 
     monkeypatch.setattr(
         module,
