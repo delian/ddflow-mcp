@@ -70,7 +70,7 @@ class ContinuationConfig:
     )
     check_quota: bool = knob(
         True,
-        doc="Read the harness's declared quota (`ddflow quota`) before continuing and stop at a pause. Only a limited profile is read; an unlimited or unknown one never pauses.",
+        doc="Read the harness's declared quota (the quota profiles ddflow keeps) before continuing and stop at a pause. Only a limited profile is read; an unlimited or unknown one never pauses.",
     )
     quota_pause_at: float = knob(
         0.95,

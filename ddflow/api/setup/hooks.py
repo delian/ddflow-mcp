@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Any
 
 from ...config import Config
-from ...core import continuation as CC
 from ...core import outcome as O
 from ...core.model import fold
 from ...services import claudehooks as CH
@@ -31,8 +30,12 @@ from ...services.dispatch import nudge as N
 from ...services.swarm import lanehooks_check as CK
 from .._base import _load
 from ..dispatch import dispatch as _dispatch
-from ..lifecycle.leaving import stop as _leave
+from . import hooks_continuation as HC
 from .session import _check_msg, _record_compaction, _session_start
+
+#: The sibling-session check the session-end decision uses, kept here as the hook surface's own
+#: name (tests patch it to stage a race, Be404de308f).
+_other_open_session = HC._other_open_session
 
 
 def _hook_line(name: str, armed) -> str:
@@ -378,73 +381,12 @@ def _on_lifecycle(
         # of one agent ending at once, the later reader sees the other ended and pauses, so the
         # work is never left to a lapsing lease by both skipping (roborev 5202).
         fresh = fold(log.read_all(), strict=False)
-        note = _stop_at_end(repo, cfg, fresh, sid, who.id, str(p.raw.get("reason") or ""))
+        note = HC._stop_at_end(
+            repo, cfg, fresh, sid, who.id, str(p.raw.get("reason") or ""),
+            check=lambda st, a, s: _other_open_session(st, a, s),  # noqa: PLW0108 -- read at call time (test seam)
+        )  # fmt: skip
         return _HookResult(result=closed, note=note)
     return _HookResult(result=S.record_inflight(log, cfg, sid, events, st, who.id))
-
-
-def _other_open_session(st: Any, agent: str, sid: str) -> str:
-    """Another session of ``agent`` that has not ended ("" = none). Two sessions sharing one
-    identity (the tree-derived default does) must not pause each other's work, and a quiet one
-    (a long test run, a person reading) is still alive, so ANY open sibling counts: a crashed one
-    that never ended only means the item waits for its lease to lapse, as before this hook."""
-    others = sorted(
-        s.id for s in st.sessions.values() if s.agent == agent and s.id != sid and not s.ended_at
-    )
-    return others[0] if others else ""
-
-
-def _sibling_note(st: Any, agent: str, sid: str) -> str:
-    """Why not to pause: another open session of ``agent`` ("" = none)."""
-    other = _other_open_session(st, agent, sid)
-    return f"another open session of {agent} ({other}) started" if other else ""
-
-
-def _stop_at_end(repo: Path, cfg: Config, st: Any, sid: str, agent: str, why: str) -> str:
-    """The session-END hook leaves the agent's items correct: `stop --auto` pauses what it holds
-    and lands nothing (D-stop-auto-at-session-end-2026-11-26). Never raises: whatever goes wrong
-    becomes the hook's stderr note, because a hook must not fail the harness's exit."""
-    try:
-        if cfg.session.stop_at_end == "off":
-            return ""
-        other = _other_open_session(st, agent, sid)
-        if other:
-            return (
-                f"ddflow hooks: another open session of {agent} ({other}) has not ended: nothing "
-                f"paused at the end of {sid}"
-            )
-        # The session id and reason come from the harness: the reason is reduced to its fixed
-        # word and the note is redacted for the committed log, as `close_ended` does.
-        note, _n = S.redact(f"session {sid} ended ({S.end_reason(why)})", cfg)
-        # The sibling question again, on stop's own fresh fold right before each pause: a session
-        # of this agent that started after the check above keeps its item (Be404de308f).
-        out = _leave(
-            repo,
-            agent=agent,
-            auto=True,
-            note=note,
-            guard=lambda fresh: _sibling_note(fresh, agent, sid),
-        )
-        paused = list(out.data.get("paused") or [])
-        kept = list(out.data.get("kept") or [])
-        left = list(out.data.get("left") or [])
-        # a WIP commit a hook or the tree refused stays in the tree: say so, by item
-        unsaved = [
-            f"{r.get('item')} kept its work uncommitted in its tree ({r.get('not_committed')})"
-            for r in out.data.get("actions") or []
-            if isinstance(r, dict) and r.get("not_committed")
-        ]
-    except (OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError) as exc:
-        # a hook never fails the harness's exit
-        return f"ddflow hooks: stop --auto at the session end failed: {type(exc).__name__}: {exc}"
-    parts = [
-        f"paused {', '.join(paused)}" if paused else "",
-        f"left {', '.join(left)}" if left else "",
-        f"kept {', '.join(kept)} (a session of {agent} started meanwhile)" if kept else "",
-        *unsaved,
-    ]
-    text = "; ".join(x for x in parts if x)
-    return f"ddflow hooks: stop --auto at the session end: {text}" if text else ""
 
 
 def _on_stop(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _HookResult:
@@ -454,44 +396,11 @@ def _on_stop(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _Hook
     if dry_run or p.malformed:
         return res
     try:
-        text, why = _continuation(repo, agent, p, plan)
+        text, why = HC._continuation(repo, agent, p, plan)
     except (OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError) as exc:
         text, why = "", f"ddflow hooks: continuation not decided: {type(exc).__name__}: {exc}"
     note = "\n".join(x for x in (res.note, why) if x)
     return _HookResult(context=res.context, note=note, result=res.result, proceed=text)
-
-
-def _continuation(repo: Path, agent: str, p, plan) -> tuple[str, str]:
-    """(the prompt that keeps the agent going or "", a stderr note). Only a harness whose descriptor
-    names a `[continuation]` mechanism ddflow can answer here is ever kept going."""
-    h = HR.get(plan.harness)
-    mech = h.continuation if h is not None else None
-    if mech is None or mech.none or CS.emit(mech.mechanism, "") is None:
-        return "", ""
-    cfg = Config.load(repo)
-    log, who = ID.open_log(repo, cfg, agent, lock_timeout_s=min(cfg.lease.acquire_timeout_s, 3.0))
-    st = fold(log.read_all(), strict=False)
-    sid = S.harness_sid(p.session_id)
-    if not sid:  # no session to count against: a continuation could not be bounded, so none
-        return "", ""
-    guard = bool(p.raw.get(mech.loop_guard)) if mech.loop_guard else False
-    inp, session = CS.gather(
-        repo, cfg, st, agent=who.id, sid=sid, harness=plan.harness, loop_guard_active=guard
-    )
-    d = CC.decide(inp)
-    CS.record(repo, sid, session, d)
-    if session.broken:
-        return "", (
-            f"ddflow hooks: the continuation state of {sid} could not be read: continuation is off "
-            f"for this session until the operator says `{cfg.continuation.session_on_phrase}`"
-        )
-    if d.action == CC.CONTINUE:
-        return d.prompt, ""
-    if d.action == CC.NOTE:
-        return "", f"ddflow: next step ({d.reason}): {d.prompt}"
-    if inp.quota_pause:  # a stop the operator may not expect: say why, never silently
-        return "", f"ddflow: not continued: {d.reason}"
-    return "", ""
 
 
 def _on_session_end(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _HookResult:
