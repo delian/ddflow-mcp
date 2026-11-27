@@ -136,14 +136,14 @@ def _work_text(data: dict[str, Any], free: int, max_items: int, actions: list[di
 
 def _plan_text(data: dict[str, Any], free: int, max_items: int) -> str:
     actions = data.get("actions") or []
-    first = _continuation(actions, free)
-    if first and not first.startswith("question "):
-        return first
-    # An already-pending decision stays visible without monopolizing this channel:
-    # independent executable work shares its line, but no longer hides behind its fingerprint.
-    work_actions = [a for a in actions if a.get("verb") != "question"] if first else actions
-    work = _work_text(data, free, max_items, work_actions)
-    return f"{first}; {work}" if first and work else first or work
+    question = _continuation([a for a in actions if a.get("verb") == "question"], free)
+    if question:
+        work = _work_text(
+            data, free, max_items, [a for a in actions if a.get("verb") != "question"]
+        )
+        return f"{question}; {work}" if work else question
+    continuation = _continuation(actions, free)
+    return continuation or _work_text(data, free, max_items, actions)
 
 
 def decide(

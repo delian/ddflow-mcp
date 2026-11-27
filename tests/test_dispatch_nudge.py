@@ -295,6 +295,29 @@ def test_b92_pending_question_shares_the_hint_with_independent_work():
     assert "start: fix-B" in text
 
 
+def test_b92_pending_question_shares_recovery_and_completion_hints():
+    question = {
+        "verb": "question",
+        "item": "fix-B",
+        "owner": "operator",
+        "next_call": {"cli": "ddflow approvals ask Qlater"},
+        "approval": {"id": "Qlater", "digest": "def456", "expires_at": "2026-11-28T00:00:00Z"},
+    }
+    for verb in ("recover", "complete"):
+        action = {
+            "verb": verb,
+            "item": "fix-A",
+            "owner": "controller",
+            "state": "actionable",
+            "next_call": {"cli": f"ddflow {verb} fix-A"},
+        }
+        text, _ = _decide({**_data(1), "actions": [action, question]})
+        assert f"{verb} fix-A" in text
+        assert "question fix-B" in text
+        assert "Qlater/def456/2026-11-28T00:00:00Z" in text
+        assert "ddflow approvals ask Qlater" in text
+
+
 def test_b92_route_less_question_does_not_hide_an_executable_recovery():
     """RD#2: an empty route is not a continuation and must not suppress independent work."""
     empty = {

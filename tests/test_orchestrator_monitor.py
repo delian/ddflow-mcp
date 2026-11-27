@@ -679,6 +679,56 @@ def test_b92_two_recoveries_share_one_free_slot(repo, monkeypatch):
     assert "agent_action" not in recovery[1]
 
 
+def test_b92_overlapping_recovery_globs_are_serialized(repo):
+    """Roborev 5385: recovery shares the claim/plan glob-admission predicate."""
+    _init_repo(repo)
+    assert run_cli(repo, "config", "--set", "schedule.parallel", "fixed")[0] == 0
+    assert run_cli(repo, "config", "--set", "schedule.max_parallel_tasks", "3")[0] == 0
+    for item in ("A", "B"):
+        assert run_cli(repo, "task", "add", item, "--title", item, "--globs", "shared/a.py")[0] == 0
+        code, out, err = run_cli(repo, "claim", item, agent="peer-" + item)
+        assert code == 0, out + err
+        LEASES.expire(EventLog(repo, "tester"), item, reason="fixture crash")
+    assert (
+        run_cli(repo, "task", "add", "OTHER", "--title", "other", "--globs", "b2/test.txt")[0] == 0
+    )
+
+    out = dispatch(repo, agent="controller", briefs=False)
+    by_item = {row["item"]: row for row in out.data["actions"]}
+
+    assert by_item["A"]["state"] == "actionable"
+    assert by_item["B"]["state"] == "operator_unavailable"
+    assert by_item["OTHER"]["state"] == "actionable"
+    assert by_item["B"]["next_call"]["mcp"]["tool"] == "ddflow_wait"
+    assert by_item["OTHER"]["next_call"]["mcp"]["tool"] == "ddflow_claim"
+
+
+def test_b92_recovery_respects_ordinary_vs_reserved_slots(repo):
+    """Roborev 5385: only reserved-eligible work may take the remaining reserved share."""
+    _init_repo(repo)
+    assert run_cli(repo, "config", "--set", "schedule.parallel", "fixed")[0] == 0
+    assert run_cli(repo, "config", "--set", "schedule.max_parallel_tasks", "2")[0] == 0
+    assert run_cli(repo, "config", "--set", "schedule.reserved_slots", "1")[0] == 0
+    assert run_cli(repo, "task", "add", "BUSY", "--title", "busy")[0] == 0
+    code, out, err = run_cli(repo, "claim", "BUSY", agent="controller")
+    assert code == 0, out + err
+    for item, tags in (("ORD", None), ("RES", "ddflow-gap")):
+        cmd = ["task", "add", item, "--title", item]
+        if tags:
+            cmd += ["--tags", tags]
+        assert run_cli(repo, *cmd)[0] == 0
+        code, out, err = run_cli(repo, "claim", item, agent="controller")
+        assert code == 0, out + err
+        LEASES.expire(EventLog(repo, "tester"), item, reason="fixture crash")
+
+    out = dispatch(repo, agent="controller", briefs=False)
+    by_item = {row["item"]: row for row in out.data["actions"]}
+
+    assert by_item["ORD"]["state"] == "operator_unavailable"
+    assert by_item["ORD"]["next_call"]["mcp"]["tool"] == "ddflow_wait"
+    assert by_item["RES"]["state"] == "actionable"
+
+
 def test_b92_no_worktree_recovery_uses_a_free_flight_slot(repo):
     """Roborev 5363: tree exhaustion does not block an item that takes no worktree."""
     _init_repo(repo)

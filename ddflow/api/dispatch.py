@@ -13,14 +13,16 @@ Read-only by construction (r-read-verbs-read-only).
 from __future__ import annotations
 
 import shlex
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from ..adapters.clock import DEFAULT as CLOCK
 from ..config import Config
 from ..core import outcome as O
+from ..core.admission import glob_clashes
 from ..core.graph import closure
-from ..core.schedule import caps, needs_tree
+from ..core.schedule import caps, needs_tree, open_slots
 from ..services import dispatch as PLAN
 from ..services import flowstate as FL
 from ..services import lanes as LN
@@ -56,30 +58,58 @@ def _scope_ids(st, phase: str, phase_only: bool) -> set[str] | None:
     return with_deps
 
 
-def _at_capacity(capacity, item, verb: str) -> bool:
+def _at_capacity(capacity, item, verb: str, reserved: frozenset[str]) -> bool:
     if capacity is None or verb not in {"recover", "resume", "fill"}:
         return False
-    flight_slots, tree_slots = capacity
-    return flight_slots <= 0 or ((item is None or needs_tree(item)) and tree_slots <= 0)
+    eligible = item is not None and item.id in reserved
+    flight = (
+        capacity.flight
+        if eligible
+        else (capacity.flight if capacity.ordinary_flight is None else capacity.ordinary_flight)
+    )
+    trees = (
+        capacity.tree
+        if eligible
+        else (capacity.tree if capacity.ordinary_tree is None else capacity.ordinary_tree)
+    )
+    return flight <= 0 or ((item is None or needs_tree(item)) and trees <= 0)
 
 
-def _consume_capacity(capacity, row: dict, item) -> tuple[int, int] | None:
-    if (
-        capacity is None
-        or row["state"] != "actionable"
-        or row["verb"]
-        not in {
-            "recover",
-            "resume",
-            "fill",
-        }
-    ):
+def _at_conflict(state, cfg, item, controller: str, live: dict, offered: list) -> bool:
+    if item is None:
+        return False
+    return bool(
+        glob_clashes(state, cfg, item, item.globs, holder=controller, against="live", live=live)
+        or glob_clashes(state, cfg, item, item.globs, against="offered", others=offered)
+    )
+
+
+def _consume_capacity(capacity, row: dict, item, reserved: frozenset[str]):
+    work = row["verb"] in {"recover", "resume", "fill"}
+    if capacity is None or row["state"] != "actionable" or not work:
         return capacity
-    flight_slots, tree_slots = capacity
-    return flight_slots - 1, tree_slots - 1 if item is None or needs_tree(item) else tree_slots
+    wants_tree = item is None or needs_tree(item)
+    ordinary = item is None or item.id not in reserved
+    ordinary_flight = capacity.ordinary_flight
+    ordinary_tree = capacity.ordinary_tree
+    return replace(
+        capacity,
+        flight=capacity.flight - 1,
+        tree=capacity.tree - 1 if wants_tree else capacity.tree,
+        ordinary_flight=(
+            max(0, (capacity.flight if ordinary_flight is None else ordinary_flight) - 1)
+            if ordinary
+            else ordinary_flight
+        ),
+        ordinary_tree=(
+            max(0, (capacity.tree if ordinary_tree is None else ordinary_tree) - 1)
+            if ordinary and wants_tree
+            else ordinary_tree
+        ),
+    )
 
 
-def _bounded_action_rows(
+def _admit_rows(
     cfg: Config,
     monitored: list[ORCH.Act],
     owner: str,
@@ -87,10 +117,12 @@ def _bounded_action_rows(
     remaining: dict[str, int] | None = None,
     repo: Path | None = None,
     recovery_blocks: dict[str, str] | None = None,
-    capacity: tuple[int, int] | None = None,
+    capacity=None,
     state=None,
 ) -> list[dict]:
-    """Apply action caps to autonomous work, never by hiding the person decision."""
+    """Render rows while applying scheduler capacity and glob admission in walk order."""
+    slots, reserved, live = capacity or (None, frozenset(), {})
+    offered = []
     rows = []
     for a in monitored:
         item = state.items.get(a.item) if state is not None else None
@@ -102,10 +134,31 @@ def _bounded_action_rows(
             remaining=(remaining or {}).get(a.item),
             repo=str(repo) if repo is not None else None,
             recovery_block=(recovery_blocks or {}).get(a.item, ""),
-            capacity_blocked=_at_capacity(capacity, item, a.verb),
+            capacity_blocked=_at_capacity(slots, item, a.verb, reserved)
+            or _at_conflict(state, cfg, item, owner, live, offered),
         )
         rows.append(row)
-        capacity = _consume_capacity(capacity, row, item)
+        slots = _consume_capacity(slots, row, item, reserved)
+        if row["state"] == "actionable" and row["verb"] in {"recover", "resume", "fill"}:
+            offered.append(item)
+    return rows
+
+
+def _bounded_action_rows(
+    cfg: Config,
+    monitored: list[ORCH.Act],
+    owner: str,
+    now: float,
+    remaining: dict[str, int] | None = None,
+    repo: Path | None = None,
+    recovery_blocks: dict[str, str] | None = None,
+    capacity=None,
+    state=None,
+) -> list[dict]:
+    """Apply action caps to autonomous work, never by hiding the person decision."""
+    rows = _admit_rows(
+        cfg, monitored, owner, now, remaining, repo, recovery_blocks, capacity, state
+    )
     questions = [i for i, a in enumerate(monitored) if a.verb == "question"]
     work = [i for i, a in enumerate(monitored) if a.verb != "question"]
     manual = [
@@ -185,6 +238,9 @@ def dispatch(
     parallel = FL.limit_for(repo, cfg, st, log.read_all)
     live = st.active_leases(now, cfg.lease.grace_s)
     c = caps(st, cfg, live, parallel)  # the two caps in force, counted across the queue
+    slot_shares, reserved = open_slots(
+        st, cfg, live, sorted(live), c.limit, c.flight_slots, c.tree_slots
+    )
     free = max(0, min(c.flight_slots, c.tree_slots))
     ids = [i.id for i in p.ready]
 
@@ -243,7 +299,7 @@ def dispatch(
         remaining,
         repo,
         recovery_blocks,
-        capacity=(c.flight_slots, c.tree_slots),
+        capacity=(slot_shares, reserved, live),
         state=st,
     )
     withheld = ORCH.withheld_action_items(cfg, monitored, remaining, recovery_blocks)
