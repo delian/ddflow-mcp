@@ -97,3 +97,4 @@
 {"agent":"perf-single-load","data":{"at":1795785736.8669777,"holder":"perf-single-load"},"id":"e6b630042c800571dea548e7e","kind":"lease.renewed","lamport":243302,"schema":1,"subject":"PS-single-load","ts":"2026-11-27T13:22:19.382013Z"}
 {"agent":"perf-single-load","data":{"at":1795786664.65686,"holder":"perf-single-load"},"id":"e842dbab4752073bb0df8230e","kind":"lease.renewed","lamport":243422,"schema":1,"subject":"PS-single-load","ts":"2026-11-27T13:37:44.992839Z"}
 {"agent":"perf-single-load","data":{"at":1795787569.2642102,"holder":"perf-single-load"},"id":"e4398337b0c140e7df58e3ffe","kind":"lease.renewed","lamport":243562,"schema":1,"subject":"PS-single-load","ts":"2026-11-27T13:52:50.093843Z"}
+{"agent":"perf-single-load","data":{"at":1795788500.19756,"holder":"perf-single-load"},"id":"e2396482350171ba3da9d3ad4","kind":"lease.renewed","lamport":243698,"schema":1,"subject":"PS-single-load","ts":"2026-11-27T14:08:20.410664Z"}
