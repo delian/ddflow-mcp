@@ -9,8 +9,10 @@ test, or a test the change broke -- and the selection computed from the SOURCE c
 Two floors: nothing the earlier, unbounded selector found is lost, and the absolute recall
 stays high. A merge whose answer is the whole suite (a hub changed) has perfect recall.
 
-Bounded (`SCAN` merges, a few processes, no network) and skipped when git history is not there: a
-shallow clone, a tarball, or `DDFLOW_SKIP_HISTORY_REPLAY=1`.
+Bounded (`SCAN` merges, a few processes outside xdist, no network) and skipped when git history is
+not there: a shallow clone, a tarball, or `DDFLOW_SKIP_HISTORY_REPLAY=1`. An xdist worker replays
+in-process, stops between merges at `XDIST_REPLAY_BUDGET_S`, and skips rather than scoring a partial
+window: no nested process pool competes with the outer xdist workers (Bd4807f7c0e).
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from helpers import git_proc, git_raw
 
+from ddflow.adapters import clock as AC
 from ddflow.adapters.fakes.clock import FakeClock
 from ddflow.config import Config
 from ddflow.services import testidents as TI
@@ -40,7 +43,9 @@ from ddflow.services import testselect as T
 
 ROOT = Path(__file__).resolve().parents[1]
 SCAN = 40  #: the newest merges looked at (`git log -n`: the bound); those with source and tests in them are replayed, about seven seconds each
-WORKERS = 4  #: processes replaying at once
+WORKERS = 4  #: processes replaying at once outside xdist
+XDIST_REPLAY_BUDGET_S = 240.0  #: below the existing 420 s per-test ceiling; checked between merges
+CLOCK = AC.DEFAULT
 #: Merges whose co-changed test the precise selection loses and that no route a test spells
 #: reaches: the earlier selector held it through ``ddflow.config`` (a hub of 100+ importers), by luck
 #: of an unrelated knob file changing alongside (B81e0e941df); a test that reads a template or a
@@ -257,8 +262,22 @@ def _one(sha: str) -> tuple[int, int, list[str], list[str]] | None:
 def test_the_selection_holds_the_tests_recent_merges_changed_with_their_source():
     shas = _merges()
     assert len(shas) <= SCAN, f"{len(shas)} merges replayed, the bound is {SCAN}"
-    with ProcessPoolExecutor(max_workers=WORKERS) as pool:
-        results = [r for r in pool.map(_one, shas) if r is not None]
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        started = CLOCK.monotonic()
+        results = []
+        for completed, sha in enumerate(shas):
+            if completed and CLOCK.monotonic() - started >= XDIST_REPLAY_BUDGET_S:
+                elapsed = CLOCK.monotonic() - started
+                pytest.skip(
+                    f"xdist in-process history replay budget {XDIST_REPLAY_BUDGET_S:g}s "
+                    f"exhausted after {elapsed:.1f}s and {completed}/{len(shas)} merges"
+                )
+            result = _one(sha)
+            if result is not None:
+                results.append(result)
+    else:
+        with ProcessPoolExecutor(max_workers=WORKERS) as pool:
+            results = [r for r in pool.map(_one, shas) if r is not None]
     total = sum(r[0] for r in results)
     held = sum(r[1] for r in results)
     lost = [x for r in results for x in r[2]]
@@ -291,7 +310,7 @@ def test_xdist_replay_is_in_process_and_bounded(monkeypatch):
     clock = FakeClock()
     module = sys.modules[__name__]
     monkeypatch.setattr(module, "CLOCK", clock, raising=False)
-    monkeypatch.setattr(module, "_merges", lambda: ["fixture-merge"])
+    monkeypatch.setattr(module, "_merges", lambda: ["fixture-merge", "not-replayed"])
 
     def slow_replay(_sha: str):
         clock.advance(3600)
