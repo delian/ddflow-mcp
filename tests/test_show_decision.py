@@ -77,3 +77,24 @@ def test_a_superseded_decision_says_so(repo):
     assert code == 0, out + err
     _code, out, _err = run_cli(repo, "show", "D-x")
     assert "superseded by D-y" in out, out
+
+
+def test_a_forgotten_memory_says_so(repo):
+    run_cli(repo, "init")
+    assert run_cli(repo, "memory", "add", "--id", "M-old", "the old way")[0] == 0
+    assert run_cli(repo, "memory", "forget", "M-old", "--reason", "stale")[0] == 0
+    code, out, err = run_cli(repo, "show", "M-old")
+    assert code == 0 and "M-old [memory]" in out and "FORGOTTEN: stale" in out, out + err
+
+
+def test_an_unreadable_rule_is_not_called_missing(repo):
+    run_cli(repo, "init")
+    run_cli(
+        repo, "rule", "add", "--id", "r-x", "--title", "Keep it small", "--content", "Small files.",
+        "--new",
+    )  # fmt: skip
+    for f in (repo / ".ddflow").rglob("r-x*"):
+        if f.is_file():
+            f.write_text("{not valid")
+    code, out, err = run_cli(repo, "show", "r-x")
+    assert code == 1 and "could not be read" in out + err and "no such item" not in out + err

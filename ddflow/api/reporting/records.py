@@ -220,20 +220,30 @@ def _show_record(repo: Path, st, rid: str) -> O.Outcome | None:
     rule = _rule(repo, rid)
     if rule is None:
         return None
+    if isinstance(rule, O.Outcome):
+        return rule  # the rule exists but could not be read: say so, not "no such item"
     summary = {"kind": "rule", "title": rule.get("title", ""), "text": rule.get("content", "")}
     return _record_outcome(rid, {**rule, "kind": "rule"}, summary, f"ddflow rule show {rid}")
 
 
-def _rule(repo: Path, rid: str) -> dict[str, Any] | None:
-    """The project rule ``rid`` as its `rule show` data, or None when there is none."""
+def _rule(repo: Path, rid: str) -> dict[str, Any] | O.Outcome | None:
+    """The project rule ``rid`` as its `rule show` data (through `rule_get`, the rules store's
+    one reader); None when there is no such rule; a failed `show` when one exists but could
+    not be read (a malformed file is not "no such item")."""
     out = rule_get(repo, rid)
-    return {k: v for k, v in out.data.items() if not k.startswith("_")} if out.exit == 0 else None
+    if out.exit == 0:
+        return {k: v for k, v in out.data.items() if not k.startswith("_")}
+    if "not found" in (out.reason or ""):
+        return None
+    return O.failed("show", f"rule {rid!r} could not be read: {out.reason}", id=rid, item=None)
 
 
 def _record_outcome(rid: str, record: dict, summary: dict, whole: str) -> O.Outcome:
     """`show`'s answer for a record: the record is the wire body; the text names its kind,
-    status (with superseded/contested marks) and the command that has it whole."""
+    status (with forgotten/superseded/contested marks) and the command that has it whole."""
     status = record.get("status", "") or ""
+    if record.get("forgotten"):
+        status = f"{status} FORGOTTEN: {record['forgotten']}".strip()
     if record.get("superseded_by"):
         status = f"{status} (superseded by {record['superseded_by']})".strip()
     if record.get("contested"):
