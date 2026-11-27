@@ -46,6 +46,23 @@ def _heredoc_name(line: str, i: int, n: int) -> tuple[str, int]:
     return "".join(name), i
 
 
+class HeredocName(str):
+    """A here-doc delimiter name that remembers whether its word was quoted (``'EOF'``,
+    ``"EOF"``, ``\\EOF``): the shell expands an UNQUOTED body's ``$(...)``, never a quoted one's
+    (B18ba25d47b). It compares and strips as the plain name, so callers that match the
+    terminator line need no change."""
+
+    quoted: bool = False
+    dash: bool = False  #: `<<-`: the terminator may be indented with tabs (never spaces)
+
+
+def terminates(line: str, name: str) -> bool:
+    """Does ``line`` end the here-doc named ``name``? Only an exact line does (a `<<-` one may
+    lead with tabs): an indented or space-padded ` EOF` is body data, as bash reads it."""
+    line = line.removesuffix("\r")  # a CRLF line still ends it: `\r` is not part of the word
+    return line == name or (getattr(name, "dash", False) and line.lstrip("\t") == name)
+
+
 def _heredoc_word(line: str, i: int, n: int) -> tuple[str, int] | None:
     """The here-doc delimiter name and the index one past the `<<` word at `i` (its first `<`),
     or None when the `<<` opens none: a `<<<` here-string, a `(<<` or `1<<` shift."""
@@ -54,11 +71,16 @@ def _heredoc_word(line: str, i: int, n: int) -> tuple[str, int] | None:
     i += 2  # past `<<`
     if i < n and line[i] == "<":
         return None  # `<<<` here-string and shell additions to it
-    if i < n and line[i] == "-":
+    dash = i < n and line[i] == "-"
+    if dash:
         i += 1
     while i < n and line[i] in " \t\r":
         i += 1
-    return _heredoc_name(line, i, n)
+    name, end = _heredoc_name(line, i, n)
+    word = HeredocName(name)
+    word.quoted = any(c in line[i:end] for c in "'\"\\")
+    word.dash = dash
+    return word, end
 
 
 def _dquote_close(line: str, i: int, n: int) -> tuple[str, int]:
@@ -135,11 +157,68 @@ def _strip_heredocs(text: str) -> str:
         i += 1
         ms, quote = _heredoc_openers(line, quote)
         for m in ms:
-            end = next((j for j in range(i, len(lines)) if lines[j].strip() == m), None)
-            if end is not None:
-                i = end + 1
-                break
+            end = next((j for j in range(i, len(lines)) if terminates(lines[j], m)), None)
+            if end is None:
+                break  # an unterminated body runs to the end: no later marker claims its lines
+            i = end + 1  # every body on the line, in order, as the shell reads them
     return "\n".join(out)
+
+
+def heredoc_substitutions(text: str) -> list[str]:
+    """The interiors of the command substitutions in the bodies of here-docs whose delimiter is
+    UNQUOTED: the shell expands those, so they still run (B18ba25d47b); a quoted one's body is
+    data. In a body only a backslash, a backquote and `$(` are special -- a `'`, `"` or `#` is a
+    plain character -- so the body is not read as shell syntax, only searched for them."""
+    lines = text.split("\n")
+    found: list[str] = []
+    i, quote = 0, ""
+    while i < len(lines):
+        ms, quote = _heredoc_openers(lines[i], quote)
+        i += 1
+        for m in ms:
+            end = next((j for j in range(i, len(lines)) if terminates(lines[j], m)), None)
+            body = lines[i:] if end is None else lines[i:end]  # unterminated: runs to the end
+            if getattr(m, "dash", False):
+                body = [ln.lstrip("\t") for ln in body]  # `<<-` drops leading tabs first
+            if not getattr(m, "quoted", True):
+                found.extend(_body_substitutions("\n".join(body)))
+            if end is None:
+                return found
+            i = end + 1
+    return found
+
+
+def _body_substitutions(body: str) -> list[str]:
+    """The `$(`...`)` and backquoted interiors of an expanded here-doc body: continuations joined
+    first (bash drops a backslash-newline there, quotes or not), then each substitution's interior found by
+    the scanner's own `_sub_body` (quotes, `${...}`, nesting and `case` inside it hold)."""
+    text = _join_body_lines(body)
+    out: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        if text[i] == "\\":
+            i += 2
+        elif text[i] == "`" or text.startswith("$(", i):
+            i = _sub_body(text, n, out, set(), i)
+        else:
+            i += 1
+    return out
+
+
+def _join_body_lines(body: str) -> str:
+    """An expanded here-doc body with each backslash-newline dropped: unlike a command line,
+    a `'` there is a plain character, so no quote keeps a continuation (roborev 5412)."""
+    out: list[str] = []
+    i, n = 0, len(body)
+    while i < n:
+        if body[i] == "\\" and i + 1 < n:
+            if body[i + 1] != "\n":
+                out.append(body[i : i + 2])
+            i += 2
+        else:
+            out.append(body[i])
+            i += 1
+    return "".join(out)
 
 
 def _strip_continuations(text: str) -> str:
