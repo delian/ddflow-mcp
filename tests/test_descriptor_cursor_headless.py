@@ -21,6 +21,7 @@ CURSOR = HR.get("cursor")
 def test_cursor_records_its_documented_headless_command():
     hl = CURSOR.headless
     assert hl.argv == ("agent", "-p")
+    assert CURSOR.detect.client_names == ("Cursor",)
     assert hl.model_flag == "--model"
     assert (hl.output_flag, hl.output_format) == ("--output-format", "stream-json")
     assert hl.resume_flag == "--resume"
@@ -34,7 +35,8 @@ def test_no_lane_starts_without_a_verified_mcp_door():
     assert not m.config_file and not CURSOR.headless.mcp_flag
     why = PR.why_not("cursor")
     assert "mcp_flag" in why and "config_file" in why
-    assert "CURSOR_CONFIG_DIR" in m.note and "unverified" in m.note
+    assert "CURSOR_CONFIG_DIR does NOT move mcp.json" in m.note  # verified by the probe
+    assert "XA-lane-home-dir-door" in m.note and "CURSOR_API_KEY" in m.note
 
 
 def test_the_launch_spec_renders_the_documented_flags():
@@ -47,7 +49,7 @@ def test_the_launch_spec_renders_the_documented_flags():
     assert "--force" in a and a[-2:] == ["--output-format", "stream-json"]
 
 
-def test_every_headless_autonomy_and_detect_fact_is_documented_and_dated():
+def test_every_headless_autonomy_and_detect_fact_is_sourced_and_dated():
     sections = ("headless", "autonomy", "detect")
     given = [
         f"{sec}.{f.name}"
@@ -60,5 +62,7 @@ def test_every_headless_autonomy_and_detect_fact_is_documented_and_dated():
     for k in values:
         fact = CURSOR.facts.get(k)
         assert fact is not None, f"{k} has a value but no [facts] entry"
-        assert fact["s"] in ("documented", "unverified"), k  # docs-only: never verified
+        assert fact["s"] in ("verified", "documented", "unverified"), k
         assert fact["d"] == "2026-11-27" and fact["src"], k
+        if fact["s"] == "verified":
+            assert fact.get("ver") == "2026.11.22-e9042b2", k  # the probed CLI
