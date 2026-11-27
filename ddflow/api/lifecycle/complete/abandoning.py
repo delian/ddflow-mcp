@@ -69,7 +69,7 @@ def _abandon_release(log, item: str, reason: str, verified_state) -> None:
 
 def _abandon_outcome(repo, cfg, log, item, location, verified_state, data) -> O.Outcome:
     """Return the outcome, with a deferred guarded-disposal continuation for prevalidated state."""
-    outcome = O.Outcome(kind="item.abandoned", data=data)
+    out = O.Outcome(kind="item.abandoned", data=data)
     if verified_state is not None:
 
         def finish_disposal() -> None:
@@ -77,10 +77,10 @@ def _abandon_outcome(repo, cfg, log, item, location, verified_state, data) -> O.
             # collection/removal uses the ordinary logger for its own fresh folds and locks.
             if _HELD.get(_held_key(log.lock_path), 0):
                 raise RuntimeError("deferred disposal requires the outer append lock released")
-            outcome.data.update(_dispose(repo, cfg, log._log, item, location))
+            out.data.update(_dispose(repo, cfg, log._log, item, location))
 
         verified_state._deferred_disposal = finish_disposal
-    return outcome
+    return out
 
 
 def abandon(
