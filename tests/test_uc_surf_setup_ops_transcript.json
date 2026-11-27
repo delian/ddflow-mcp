@@ -606,7 +606,7 @@
    "1",
    "--refuted",
    "--probe",
-   "ran it: p",
+   "pytest -k probe: ran it: p",
    "--reason",
    "r"
   ],
