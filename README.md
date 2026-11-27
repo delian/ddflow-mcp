@@ -705,6 +705,41 @@ earlier adoption, delete the obsolete `.kilo/agent/ddflow-orchestrator.md` and
 One row per `ddflow/harnesses/<id>.toml`; `ddflow harness show <id>` says what each agent gets, event by event. To add an agent see [`docs/ddflow/adding-a-harness.md`](docs/ddflow/adding-a-harness.md).
 <!-- ddflow:end README/agents -->
 
+Delegating between agents: what each agent is as a worker ddflow starts, and as a master delegating to another (`ddflow spawn`, the `delegate` prompt).
+
+<!-- ddflow:begin README/delegate sha=10ff79df66ac -->
+| Agent | Id | Started as a worker by | Its own subagent call (as master) | Avoid |
+|---|---|---|---|---|
+| Claude Code | `claude` | supervised lane (`spawn --run`) | `Agent` | - |
+| Gemini CLI | `gemini` | supervised lane (`spawn --run`) | none on record | - |
+| Codex CLI | `codex` | supervised lane (`spawn --run`) | `spawn_agent` (blocking not on record) | long work in its own `spawn_agent` call (blocking not on record): as master, prefer `ddflow spawn` |
+| GitHub Copilot | `copilot` | supervised lane (`spawn --run`) | none on record | - |
+| VS Code | `vscode` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
+| Kilo | `kilo` | supervised lane (`spawn --run`) | `task` (blocks the master) | long work in its own blocking `task` call: as master, delegate it through `ddflow spawn` |
+| Cursor | `cursor` | headless argv (plan route `process`) | `Task` (blocks the master) | long work in its own blocking `Task` call: as master, delegate it through `ddflow spawn` |
+| Kimi Code | `kimi` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
+| opencode | `opencode` | supervised lane (`spawn --run`) | `task` (blocks the master) | long work in its own blocking `task` call: as master, delegate it through `ddflow spawn` |
+| Z Code (GLM) (suspended) | `glm` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
+| Qwen Code | `qwen` | supervised lane (`spawn --run`) | none on record | - |
+| Google Antigravity | `antigravity` | printed brief (plan route `manual`) | `spawn of a concurrent session with a role and an initial prompt` (blocking not on record) | long work in its own `spawn of a concurrent session with a role and an initial prompt` call (blocking not on record): as master, prefer `ddflow spawn` |
+| Devin | `devin` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
+| Qodo | `qodo` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
+| Tabnine | `tabnine` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
+| Aider | `aider` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
+| Cline | `cline` | printed brief (plan route `manual`) | `spawn_agent` (blocks the master) | long work in its own blocking `spawn_agent` call: as master, delegate it through `ddflow spawn` |
+| Windsurf | `windsurf` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
+| Replit Agent | `replit` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
+| OpenHands | `openhands` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
+| Goose | `goose` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
+| Sourcegraph Cody | `cody` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
+| dsh (DeepSeek Harness) | `dsh` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
+| Grok Build | `grok` | headless argv (plan route `process`) | `spawn_subagent` | an unsupervised run has no budget stop: record its result with the plan's `record` call |
+| Mistral Vibe | `vibe` | headless argv (plan route `process`) | none on record | an unsupervised run has no budget stop: record its result with the plan's `record` call |
+| Hermes Agent (Nous Research) | `hermes` | supervised lane (`spawn --run`) | `delegate_task` (blocks the master) | long work in its own blocking `delegate_task` call: as master, delegate it through `ddflow spawn` |
+
+Any agent is the master the same way: the `delegate` prompt (MCP prompt, `ddflow prompts get delegate`, and the `ddflow-delegate` skill `adopt` writes into each agent's skills directory) starts with `ddflow spawn --plan --master auto`, which picks the route for this pair.
+<!-- ddflow:end README/delegate -->
+
 `ddflow harness record <id>` turns one live session into the payload fixtures the conformance suite replays; a tier-2 agent has a checklist a person walks under `docs/ddflow/agents/checklist/`.
 
 CI, Make or a human need no row: the CLI is complete on its own.

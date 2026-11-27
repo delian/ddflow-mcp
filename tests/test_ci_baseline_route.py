@@ -12,7 +12,21 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from ddflow.api import cirun
+from ddflow.services import archifaces as I
 from ddflow.services import testscope
+
+
+def test_cirun_running_gate_env_stays_at_two_read_sites():
+    """B1c6ebc2f6a: this env interface cannot grow regardless of other interface failures."""
+    census = I.scan(Path(__file__).resolve().parents[1])
+    sites = [
+        site
+        for family in census.families
+        if family.kind == "env" and family.family == cirun.IN_GATE_ENV
+        for site in family.sites
+        if site.path == "ddflow/api/cirun.py"
+    ]
+    assert len(sites) == 2
 
 
 def _item(outcome: str) -> SimpleNamespace:
