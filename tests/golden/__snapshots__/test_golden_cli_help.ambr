@@ -2667,14 +2667,16 @@
 # ---
 # name: test_help[ddflow pr checks]
   '''
-  usage: ddflow pr checks [-h] [--log LOG] id
+  usage: ddflow pr checks [-h] [--log LOG] [--max-chars MAX_CHARS] id
   
   positional arguments:
     id
   
   options:
-    -h, --help  show this help message and exit
-    --log LOG   show this check's log tail
+    -h, --help            show this help message and exit
+    --log LOG             show this check's log tail
+    --max-chars MAX_CHARS
+                          log tail length in characters (default 4000)
   
   '''
 # ---
