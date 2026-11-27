@@ -107,6 +107,7 @@ def test_a_split_part_with_spaces_in_its_id_is_refused(repo):
         ("P1.a=one, P1.b=two", ["P1.a=one", "P1.b=two"]),
         ("A=Docs for , = and !=, B=Two", ["A=Docs for , = and !=", "B=Two"]),
         ("=first part,=second, part", ["=first part", "=second, part"]),
+        ("A=Fix x, and y,B=Two", ["A=Fix x, and y", "B=Two"]),
     ],
 )
 def test_specs_are_cut_only_before_the_next_id(into, want):
@@ -115,10 +116,11 @@ def test_specs_are_cut_only_before_the_next_id(into, want):
     assert _into_specs(into) == want
 
 
-def test_a_bare_id_glued_into_a_titled_list_is_refused_not_folded(repo):
+@pytest.mark.parametrize("into", ["P1.a=one,P1.b,P1.c=three", "P1.a=one, P1.b, P1.c=three"])
+def test_a_bare_id_glued_into_a_titled_list_is_refused_not_folded(repo, into):
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "P1", "--title", "parent")
-    res = _mcp(repo, "ddflow_split", id="P1", into="P1.a=one,P1.b,P1.c=three")
+    res = _mcp(repo, "ddflow_split", id="P1", into=into)
     assert res.get("isError"), res
     assert "P1.b" in json.dumps(res)
     assert not {"P1.a", "P1.b", "P1.c"} & set(_items(repo))
