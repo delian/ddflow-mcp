@@ -221,34 +221,8 @@ def _plan_recovery(
     return O.ok("recover", **data)
 
 
-def recover(
-    repo: Path,
-    *,
-    item: str = "",
-    apply: bool = False,
-    all: bool = False,
-    plan: bool = False,
-    agent: str = "",
-) -> O.Outcome:
-    """Crashed agents' leases and orphaned worktrees. Exit 2 when there is nothing.
-
-    A worktree with uncommitted changes is reported and never touched, whatever `apply`
-    says — the whole value of the sweep is that it does not destroy the work it found.
-
-    With `all` or `plan` this is the recovery plan (DX-recovery-plan): the pure triage
-    in `core.recovery_plan` runs over the lease sweep AND the orphaned gate-run markers,
-    the unended jobs and the queue entries a dead integrator left running. `plan` is the
-    dry run (per item: SAFE_AUTO/PROPOSE/OPERATOR, the evidence, the exact commands);
-    `apply` runs only SAFE_AUTO and refuses (exit 3) while the kill switch is on.
-    """
-
-    why_items = (
-        "expired leases, orphan worktrees, dead gate runs, unended jobs, orphaned queue entries"
-    )
-    if not (all or plan):
-        return _sweep_view(repo, item, apply, agent)
-
-    log, cfg, st = _load(repo, agent)
+def _recovery_facts(repo, item, log, cfg, st):
+    """Collect plan inputs once from the already-loaded repository context."""
     recoveries = [r for r in L.scan(log, cfg, repo, state=st) if not item or r.item == item]
     dead = [plain(m) for m in RUN.dead_runs(repo, item)]
     jobs = [r for r in SR.job_rows(st, JOBS) if not item or r["item"] == item]
@@ -263,24 +237,23 @@ def recover(
         attempts=SR.attempt_counts(log),
         kill_switch=SR.kill_switch(repo, cfg, log),
     )
-    limits = RP.Limits(
-        max_attempts=cfg.recover.max_attempts,
-        abandon_stale_behind=cfg.recover.abandon_stale_behind,
-    )
-    actions = SR.constrain_actions(
-        SR.operator_plan(RP.triage(facts, CLOCK.wall(), limits), log, cfg, agent, state=st),
-        cfg,
-        repo,
-    )
-    # Lease/tree effects carry their exact authorising snapshot into the apply fence;
-    # constructing this read-only evidence never performs a recovery action.
-    SR.fence_actions(repo, st, actions, recoveries)
-    salvageable = [r for r in recoveries if needs_salvage(r)]
+    return facts, recoveries
 
-    if plan:
-        return _plan_recovery(repo, cfg, log, facts, actions, recoveries, salvageable, why_items)
 
-    if not (recoveries or dead or jobs or queue):
+def _apply_recovery(
+    repo,
+    log,
+    cfg,
+    agent,
+    apply,
+    facts,
+    actions,
+    recoveries,
+    salvageable,
+    why_items: str,
+):
+    """Render the guarded apply result from the already-built triage and fences."""
+    if not (facts.recoveries or facts.dead or facts.jobs or facts.queue):
         return O.nothing("recover", f"Nothing to recover — no {why_items}.")
     if apply and facts.kill_switch:
         stop_reason = SR.stop_reason(repo, cfg, log)
@@ -293,7 +266,7 @@ def recover(
             operator_actions=_operator_actions(actions),
             stop_reason=stop_reason,
         )
-    stop_status = {}
+    stop_status: dict[str, Any] = {}
     stop_reason = ""
     applied_rows = []
     if apply:
@@ -328,3 +301,50 @@ def recover(
             **data,
         )
     return O.ok("recover", **data)
+
+
+def recover(
+    repo: Path,
+    *,
+    item: str = "",
+    apply: bool = False,
+    all: bool = False,
+    plan: bool = False,
+    agent: str = "",
+) -> O.Outcome:
+    """Crashed agents' leases and orphan worktrees. Exit 2 when there is nothing.
+
+    A worktree with uncommitted changes is reported and never touched, whatever `apply`
+    says — the whole value of the sweep is that it does not destroy the work it found.
+
+    With `all` or `plan` this is the recovery plan (DX-recovery-plan): the pure triage
+    in `core.recovery_plan` runs over lease sweep AND orphaned gate-run markers,
+    unended jobs and queue entries a dead integrator left running. `plan` is the
+    dry run (per item: SAFE_AUTO/PROPOSE/OPERATOR, the evidence, exact commands);
+    `apply` runs only SAFE_AUTO and refuses (exit 3) while the kill switch is on.
+    """
+    why_items = (
+        "expired leases, orphan worktrees, dead gate runs, unended jobs, orphaned queue entries"
+    )
+    if not (all or plan):
+        return _sweep_view(repo, item, apply, agent)
+
+    log, cfg, st = _load(repo, agent)
+    facts, recoveries = _recovery_facts(repo, item, log, cfg, st)
+    limits = RP.Limits(
+        max_attempts=cfg.recover.max_attempts,
+        abandon_stale_behind=cfg.recover.abandon_stale_behind,
+    )
+    actions = SR.constrain_actions(
+        SR.operator_plan(RP.triage(facts, CLOCK.wall(), limits), log, cfg, agent, state=st),
+        cfg,
+        repo,
+    )
+    # Observe-only fences for effects; constructing them never performs a recovery action.
+    SR.fence_actions(repo, st, actions, recoveries)
+    salvageable = [r for r in recoveries if needs_salvage(r)]
+    if plan:
+        return _plan_recovery(repo, cfg, log, facts, actions, recoveries, salvageable, why_items)
+    return _apply_recovery(
+        repo, log, cfg, agent, apply, facts, actions, recoveries, salvageable, why_items
+    )
