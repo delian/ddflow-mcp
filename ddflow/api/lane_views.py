@@ -26,6 +26,7 @@ from ..services.lanes import ended as EN
 from ..services.lanes import launch_template as T
 from ..services.lanes import lead as LD
 from ..services.lanes.redraw import watch as _watch
+from ..services.swarm import lanehooks as LH
 from ._base import _load
 from .fleet import fleet_view
 from .lanes_directive import brief_section, lane_directive
@@ -145,6 +146,8 @@ def lane_template_approve(
         return O.failed("lanes", "a template name is required: `ddflow lanes approve <name>`")
     if name.startswith((AU.GRANT_NAME, AU.REVOKE_NAME)):
         return _login_consent(name, cfg, log, agent, approval, note)
+    if name.startswith((LH.GRANT_NAME, LH.REVOKE_NAME)):
+        return _plugin_consent(name, cfg, log, agent, approval, note)
     templates, _notes = T.load(Path(repo) / cfg.swarm.launch_templates_file)
     t = templates.get(name)
     if t is None:
@@ -208,6 +211,52 @@ def _login_consent(
         digest=granted.digest,
         approved_by=granted.actor.user,
         text=f"{harness} login pass-through {what} by {granted.actor.user}",
+    )
+
+
+def _plugin_consent(
+    name: str, cfg, log, agent: str, approval: str = "", note: str = ""
+) -> O.Outcome:
+    """Consent to (or withdraw) the exact lane hook plugin bytes for one harness.
+
+    CLI and MCP reach this same path through ``lanes approve``. The canonical request carries
+    the authoritative ``lanehooks.consent_diff`` preview, file/version metadata and digest;
+    ``_stamp`` validates every agent-presented approval id against that current state.
+    """
+    revoking = name.startswith(LH.REVOKE_NAME)
+    harness = name[len(LH.REVOKE_NAME if revoking else LH.GRANT_NAME) :]
+    if not harness:
+        prefix = LH.REVOKE_NAME if revoking else LH.GRANT_NAME
+        return O.failed("lanes", f"name the harness: `ddflow lanes approve {prefix}<harness>`")
+    try:
+        proxy = _stamp(
+            log,
+            cfg,
+            lambda who: LH.canon(who, harness, revoking=revoking),
+            agent,
+            approval,
+            note,
+        )
+        if isinstance(proxy, O.Outcome):
+            return proxy
+        if revoking:
+            granted = LH.revoke(log, harness, requested_agent=agent, proxy=proxy, note=note)
+        else:
+            granted = LH.grant(log, harness, requested_agent=agent, proxy=proxy, note=note)
+    except AP.ApprovalRefused as exc:
+        return O.refused("lanes.approve", str(exc) + PERSON)
+    action = "revoked" if revoking else "approved"
+    preview = "" if revoking else "\n\nApproved plugin diff:\n" + LH.consent_diff()
+    return O.ok(
+        "lanes.approve",
+        name=name,
+        harness=harness,
+        digest=granted.digest,
+        approved_by=granted.actor.user,
+        text=(
+            f"{harness} lane hook plugin {action} at digest {granted.digest} by "
+            f"{granted.actor.user}{preview}"
+        ),
     )
 
 
