@@ -122,20 +122,27 @@ def lines(batch: Batch, *, limit: int, show: int, ask_id: str) -> list[str]:
     the value it holds, at most ``show`` of them with the rest counted and the verb that lists
     them all. Every value is one quoted, control-free, clipped line (`request.untrusted`)."""
     n = len(batch.rows)
+    show = max(show, 0)
+    part = (
+        f" ONLY {show} OF THE {n} ARE SHOWN BELOW ([records].correct_batch_shown): "
+        f"`{LIST.format(ask=ask_id)}` lists every one before you answer."
+        if n > show
+        else ""
+    )
     out = [
         f"  batch   : {n} record(s), field {batch.field}; one use corrects ONE record, and a "
-        "record that changed since this request is skipped and named, never corrected",
+        "record that changed since this request is skipped and named, never corrected." + part,
         f"  new     : {R.untrusted(shown(batch.new), limit)}",
     ]
     rows = sorted(batch.rows, key=lambda r: (r.kind, r.id))
-    for r in rows[: max(show, 0)]:
+    for r in rows[:show]:
         line = f"    {r.kind} {r.id}: was {R.untrusted(r.old, limit)}"
         if r.evidence.strip():
             line += f"  evidence (requester's, untrusted): {R.untrusted(r.evidence, limit)}"
         out.append(line)
-    if n > max(show, 0):
+    if n > show:
         out.append(
-            f"    (+{n - max(show, 0)} more record(s) not shown here: "
+            f"    (+{n - show} more record(s) not shown here: "
             f"`{LIST.format(ask=ask_id)}` lists all {n} with the old and the new value)"
         )
     return out

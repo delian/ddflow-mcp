@@ -13,6 +13,7 @@ kind does not have, an id named twice): a partly applied list is not what anyone
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -54,15 +55,16 @@ def _check_list(rc: Any, ids: Sequence[str], secret: bool) -> O.Outcome | None:
         )
     if not ids:
         return O.failed(VERB, f"name the records to correct. {NEAREST}")
-    twice = sorted({i for i in ids if list(ids).count(i) > 1})
-    if twice:
-        return O.failed(VERB, f"{', '.join(twice)} named twice: name each record once. {NEAREST}")
+    # The bound FIRST: nothing below may cost more than the largest batch allowed.
     if len(ids) > rc.correct_batch_max:
         return O.failed(
             VERB,
             f"{len(ids)} records; at most {rc.correct_batch_max} in one batch "
             f"([records].correct_batch_max). Split the list. {NEAREST}",
         )
+    twice = sorted(i for i, n in Counter(ids).items() if n > 1)
+    if twice:
+        return O.failed(VERB, f"{', '.join(twice)} named twice: name each record once. {NEAREST}")
     return None
 
 

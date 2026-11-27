@@ -235,6 +235,12 @@ def test_a_batch_file_carries_the_evidence_and_a_long_list_is_bounded(proj, tmp_
     assert "3 record(s)" in text and "commit abc by the kimi lane" in text
     assert "task T1" in text and "task T2" in text and "task T3" not in text
     assert "+1 more" in text and f"ddflow correct --approval {ask_id}" in text
+    assert (
+        "ONLY 2 OF THE 3 ARE SHOWN"
+        in text.splitlines()[
+            next(i for i, ln in enumerate(text.splitlines()) if ln.lstrip().startswith("batch"))
+        ]
+    ), "a question that hides a row says so where the batch is introduced"
 
     # The pointer lists the whole batch, old and new value of each, and writes nothing.
     code, out, err = run_cli(proj, "correct", "--approval", ask_id, agent="bob")
@@ -333,3 +339,19 @@ def test_asking_for_a_request_nobody_needs_corrects_as_the_single_form_does(proj
     code, out, err = run_cli(proj, *one, "--approval", "request", agent="carol")
     assert code == 0 and not _asks(proj), (out, err)
     assert _models(proj) == dict.fromkeys(IDS, RIGHT)
+
+
+def test_the_bound_is_checked_before_any_work_on_the_list(proj):
+    from ddflow.api import record_correct_batch as RB
+    from ddflow.config import Config
+
+    class Counted(list):
+        scans = 0
+
+        def count(self, x):  # the quadratic duplicate scan this guards against
+            Counted.scans += 1
+            return super().count(x)
+
+    ids = Counted(f"X{i}" for i in range(5000))
+    out = RB._check_list(Config().records, ids, False)
+    assert out is not None and "correct_batch_max" in out.reason and Counted.scans == 0
