@@ -338,7 +338,9 @@ def clean_lane(
     kept: list[dict[str, str]] = []
     if not lane.is_dir():
         return removed, kept
-    for d in _pytest_runs(lane):
+    runs, unreadable = _pytest_runs(lane)
+    kept += [{"name": n, "why": "could not be read (permissions)"} for n in unreadable]
+    for d in runs:
         name = str(d.relative_to(lane))
         if run_in_progress(d):
             kept.append({"name": name, "why": "a live pytest run owns it"})
@@ -370,25 +372,30 @@ def _gone(d: Path, name: str, removed: list[str], kept: list[dict[str, str]]) ->
     return True
 
 
-def _pytest_runs(lane_path: Path) -> list[Path]:
-    """Every pytest run directory (``pytest-of-*/pytest-N``) in one lane folder."""
+def _pytest_runs(lane_path: Path) -> tuple[list[Path], list[str]]:
+    """``(every pytest run directory, the pytest-of-* folders that could not be listed)`` in one
+    lane folder: an unreadable folder is named, never a reason to stop the whole clean."""
     out: list[Path] = []
+    unreadable: list[str] = []
     for base in sorted(Path(lane_path).glob("pytest-of-*")):
         if base.is_symlink() or not base.is_dir():
             continue
+        try:
+            children = sorted(base.iterdir())
+        except OSError:
+            unreadable.append(base.name)
+            continue
         out += [
-            d
-            for d in sorted(base.iterdir())
-            if _RUN_DIR.fullmatch(d.name) and d.is_dir() and not d.is_symlink()
+            d for d in children if _RUN_DIR.fullmatch(d.name) and d.is_dir() and not d.is_symlink()
         ]
-    return out
+    return out, unreadable
 
 
 def pytest_leftovers(lane_path: Path) -> list[Path]:
     """The pytest run directories (``pytest-of-*/pytest-N``) in one lane folder that no live
     process owns: what `ddflow work tmp --clean` removes. A run whose owner cannot be told
     apart from a live one (`run_in_progress`) is never listed."""
-    return [d for d in _pytest_runs(lane_path) if not run_in_progress(d)]
+    return [d for d in _pytest_runs(lane_path)[0] if not run_in_progress(d)]
 
 
 #: The marker a running pytest leaves in its own base temp: ``.run-<pid>``.

@@ -153,3 +153,41 @@ def test_a_removal_that_fails_is_kept_not_reported_removed(repo, monkeypatch):
 
     assert removed == []
     assert kept and "could not be removed" in kept[0]["why"]
+
+
+@needs_proc
+def test_a_registered_scratch_worktree_of_a_dead_run_loses_its_registration(repo):
+    _init(repo)
+    lane = _lane(repo)
+    tree = lane / "ddflow-ci.reg1"
+    subprocess.run(
+        ["git", "-C", str(repo), "worktree", "add", "-q", "--detach", str(tree), "HEAD"], check=True
+    )
+    (lane / "ddflow-ci.reg1.owner").write_text(f"{_dead_pid()} 1")
+
+    code, out, err = run_cli(repo, "work", "tmp", "--clean", agent="lane-a")
+
+    assert code == 0, out + err
+    listed = subprocess.run(
+        ["git", "-C", str(repo), "worktree", "list", "--porcelain"], capture_output=True, text=True
+    ).stdout
+    assert not tree.exists() and "ddflow-ci.reg1" not in listed
+
+
+def test_an_unreadable_pytest_folder_is_named_and_the_clean_goes_on(repo):
+    _init(repo)
+    lane = _lane(repo)
+    locked = lane / "pytest-of-locked"
+    locked.mkdir()
+    (locked / "pytest-1").mkdir()
+    locked.chmod(0o111)
+    try:
+        _removed, kept = TR.clean_lane(
+            repo, lane, TR.ScratchRule("ddflow-ci.", Path, lambda _d: None)
+        )
+    finally:
+        locked.chmod(0o755)
+
+    if os.geteuid() == 0:  # root reads it anyway
+        return
+    assert {"name": "pytest-of-locked", "why": "could not be read (permissions)"} in kept
