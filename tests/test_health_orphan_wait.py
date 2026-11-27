@@ -47,6 +47,18 @@ def test_a_lane_that_renewed_after_the_outcome_was_recorded_is_not_orphan_wait()
     assert _orphans(lane, run) == []
 
 
+def test_an_idle_lane_renewing_after_any_outcome_is_still_reported_stalled():
+    """Reviews on ace801344: renewal is not progress, so an idle lane must not escape. It does
+    not: STALLED (progress_at) still reports it -- only the wrong 'rerun the gate' advice of
+    ORPHAN_WAIT is dropped, for a failed outcome as for a passed one."""
+    lane = H.Lane("T1", A, True, NOW - 5000, renewed_at=NOW - 60)
+    for outcome in ("passed", "failed"):
+        run = H.Run("T1", "research", outcome=outcome, ended_at=NOW - 4800)
+        lim = H.Limits(stall_s=3600, idle_s=0, orphan_s=300)
+        kinds = [f.kind for f in H.inspect([lane], [], [], [], NOW, lim, [run])]
+        assert kinds == [H.STALLED], (outcome, kinds)
+
+
 def test_a_lane_silent_since_the_outcome_is_still_orphan_wait():
     lane = H.Lane("T1", A, True, NOW - 5000, renewed_at=NOW - 4900)  # last renewal before the end
     run = H.Run("T1", "research", outcome="passed", ended_at=NOW - 4800)
