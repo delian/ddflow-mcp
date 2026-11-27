@@ -208,7 +208,7 @@ the same implementation, so neither drifts from the other.
 | **see which agents are working, and what each needs next** | `ddflow lanes [--watch]` · `ddflow lanes brief <lane>` · `ddflow lanes advise` · `ddflow lanes lead` · `ddflow lanes ended` (read-only; see [Lanes](docs/guide/parallelism.md#lanes-who-is-working-and-what-to-do-next)) | `ddflow_lanes` (`view`, `lane`) |
 | **see where the time went, and when a phase will end** | `ddflow metrics` · `ddflow metrics forecast [--phase P]` · `ddflow metrics retro <id>` · `ddflow metrics skips` · `ddflow metrics lanes` · `ddflow metrics suitewaste` (why whole-suite runs happen and the avoidable share) (read-only, from the log; a figure under `[metrics] min_samples` is `n/a`, never 0) | `ddflow_metrics` (`view`, `item`, `phase`, `since`, `group_by`) |
 | **record a lesson / decision / research / bug** | `ddflow lesson add` · `decision add` · `research` · `bug found\|fixed` | `ddflow_lesson_add` · `ddflow_decision_add` · `ddflow_research_add` · `ddflow_bug_*` |
-| **correct a value recorded wrongly** (a typo, a wrong fact, a wrong author model; history kept: the old text stays in the log until a scrub, so rotate a leaked secret) | `ddflow correct <id> --field F (--text T \| --from-file P) --reason WHY [--secret]` -- an agent corrects its own records and records on an item it holds; anything else needs `--approval request` (see `ddflow help update`) | `ddflow_task action=correct` |
+| **correct a value recorded wrongly** (a typo, a wrong fact, a wrong author model; history kept: the old text stays in the log until a scrub, so rotate a leaked secret) | `ddflow correct <id> --field F (--text T \| --from-file P) --reason WHY [--secret]` -- an agent corrects its own records and records on an item it holds; anything else needs `--approval request`; many records with one field, text and reason are ONE request (`--ids ID ...` or `--batch FILE`, over MCP `edits`), approved once and spent per record, a record changed since then skipped and named (see `ddflow help update`) | `ddflow_task action=correct` |
 | **search everything the project remembers** | `ddflow recall '<regex>'` | `ddflow_recall` |
 | **search for people**: tasks, bugs, research, decisions, lessons, sessions, prompts, rules, skills, agents, jobs, schedules, log | `ddflow search '<text>' [--exact\|--regex] [--kind K] [--source S] [--state S] [--phase P] [--owner A] [--since D] [--limit N] [--json]` -- see [Searching everything](docs/guide/knowledge.md#searching-everything) | `ddflow_list` `kind=search` (`query`, `mode`, `sources`, `source`) |
 | **check a text against what is already filed** (read-only) | `ddflow similar '<text>' [--kind bug,task,...] [--json]` -- exit 0 with candidates, 2 with none | `ddflow_similar` |
@@ -747,7 +747,7 @@ ddflow.surfaces.tool_table README.md` rewrites it, and refuses a table edited by
 given `--force`) and a test fails when it differs, so its count, groups and tiers cannot
 drift. The groups are the ones `ddflow help` prints.
 
-<!-- ddflow:begin README/tools sha=529929e3f127 -->
+<!-- ddflow:begin README/tools sha=d7e7f00d8a9a -->
 **Profiles** (`[mcp].tools`; nothing a profile hides is removed: every tool and every old name stays callable):
 
 - `lean` (16 tools): the default (`[mcp].tools = auto`): the 9 hot singles and 7 families
@@ -902,7 +902,7 @@ drift. The groups are the ones `ddflow help` prints.
 | What the project remembers | `ddflow_session_start` | core | Open a session for provenance logging. |
 | What the project remembers | `ddflow_session_withdraw` | all | Take back your own approval request while it waits (the asker only). |
 | What the project remembers | `ddflow_similar` | core | 'IS THIS ALREADY FILED?' -- the existing records most like a text, BEFORE you file a bug, task, lesson or… |
-| What the project remembers | `ddflow_work_path` | all | Path of a lane's or item's durable work dir (default yours), created if missing; all=true lists them. |
+| What the project remembers | `ddflow_work_path` | all | A lane's or item's work dir, made if missing (default yours); all=true lists. |
 | Looking at it | `ddflow_board` | standard | The whole work queue as a readable board, with the critical path. |
 | Looking at it | `ddflow_brief` | core | START HERE every session. |
 | Looking at it | `ddflow_docs` | all | Documentation, read-only. |

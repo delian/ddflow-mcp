@@ -58,7 +58,13 @@ STDLIB_HOMES: dict[str, tuple[str, ...]] = {
         "ddflow.mcpshim.child",
         "ddflow.mcpshim.wire",
     ),
-    "clock-env": ("ddflow.mcpshim.shim", "ddflow.mcpshim.wire"),
+    # fsio_beneath is the public directory-fd adapter: its raw OS implementation stays
+    # behind write_beneath/unlink_beneath instead of being merged into fsio or re-exported.
+    "clock-env": (
+        "ddflow.adapters.fsio_beneath",
+        "ddflow.mcpshim.shim",
+        "ddflow.mcpshim.wire",
+    ),
     "fsio": ("ddflow.adapters.fsio",),
     "shutil": ("ddflow.infra.fsio",),
     "hashlib": ("ddflow.adapters.digest",),

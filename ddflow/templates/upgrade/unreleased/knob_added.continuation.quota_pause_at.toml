@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "continuation.quota_pause_at"
+new = "0.95"
+why = "The quota line at which continuation stops must be the operator's to set."
+effect = "the fraction of a quota window at which continuation stops."
+impact = "additive"

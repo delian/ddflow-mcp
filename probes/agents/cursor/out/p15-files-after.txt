@@ -1,0 +1,14 @@
+/probe/cfgdir:
+total 16
+drwxrwxrwx 2  1001  1001 4096 Nov 27 09:38 .
+drwxrwxrwx 4  1001  1001 4096 Nov 27 09:38 ..
+-rw-r--r-- 1 probe probe  837 Nov 27 09:38 cli-config.json
+-rw-rw-r-- 1  1001  1001  181 Nov 27 09:36 mcp.json
+
+/probe/home2/.cursor:
+total 20
+drwxrwxrwx 3  1001  1001 4096 Nov 27 09:38 .
+drwxrwxrwx 4  1001  1001 4096 Nov 27 09:38 ..
+-rw-r--r-- 1 probe probe  837 Nov 27 09:38 cli-config.json
+-rw-rw-r-- 1  1001  1001  181 Nov 27 09:36 mcp.json
+drwxr-xr-x 3 probe probe 4096 Nov 27 09:38 projects

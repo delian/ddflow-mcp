@@ -23,10 +23,12 @@ What is passed, and how:
 * the record: the launch note and ``doctor`` name the files, never their contents.
 
 Ports and adapters: the consent is the ``approval`` primitive (no new event kind); the file list
-is a ``Config`` knob (the layered config is the port); writes go through ``infra.fsio``
-(``atomic_write``); the operator's home comes from the ``adapters.env`` port in ``prepare``, and
-this module takes it as an argument, so tests pass a fake home. The rest is ``pathlib`` reads,
-``chmod`` and ``unlink`` inside the lane's own home, as the other lane prepares do.
+is a ``Config`` knob (the layered config is the port); the login copies are written and removed
+through ``adapters/fsio_beneath`` (``write_beneath``/``unlink_beneath``: directory fds opened
+with O_NOFOLLOW, so no symlink below the lane's home is ever followed, AA-lane-auth-fd-writes);
+the manifest goes through ``infra.fsio.atomic_write``; the operator's home comes from the
+``adapters.env`` port in ``prepare``, and this module takes it as an argument, so tests pass a
+fake home. The source files are READ with ``pathlib``.
 
 A lane whose template says ``auth = "harness_login"`` launches only when all of this holds; the
 refusal names the call that fixes it. The template field is the harness-agnostic part; which
@@ -35,15 +37,18 @@ harness may use it is the operator's consent, one harness at a time.
 
 from __future__ import annotations
 
+import errno
 import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ...adapters import fsio_beneath as FB
 from ...core.digest import content_digest
 from ...infra import fsio
 from .. import approval
+from ..approvals.canon import Canon
 
 #: The approval subject of a harness's login pass-through.
 PREFIX = "lane-auth:"
@@ -125,28 +130,79 @@ def consent(state: Any, harness: str, files: Iterable[str]) -> Verdict:
     )
 
 
+#: The gated verbs an agent spends a person's approval on (`approvals/sites`): consenting to a
+#: harness's login files, and withdrawing that consent.
+VERB_CONSENT = "lanes.auth_consent"
+VERB_REVOKE = "lanes.auth_revoke"
+
+
+def canon(agent: str, harness: str, files: Iterable[str], *, revoking: bool = False) -> Canon:
+    """The canonical command of consenting to (or revoking) ``harness``'s login pass-through:
+    the request names the EXACT files, and the state is their digest, so an approval of one
+    list cannot be spent after `[lanes].auth` changed."""
+    files = tuple(sorted(files))
+    if revoking:
+        return Canon(verb=VERB_REVOKE, agent=agent, target=harness, state=REVOKED)
+    return Canon(
+        verb=VERB_CONSENT,
+        agent=agent,
+        target=harness,  # a harness is no queue item: `item` stays empty
+        args={
+            "files": ", ".join(files) or "(none)",
+            "access": "read-only copies in the lane's private home",
+        },
+        state=digest(harness, files),
+    )
+
+
 def grant(
-    log: Any, harness: str, files: Iterable[str], *, requested_agent: str = ""
+    log: Any,
+    harness: str,
+    files: Iterable[str],
+    *,
+    requested_agent: str = "",
+    proxy: dict[str, Any] | None = None,
+    note: str = "",
 ) -> approval.Approval:
-    """A PERSON consents to ``files`` for ``harness`` (refused under an agent identity)."""
+    """A PERSON consents to ``files`` for ``harness`` (refused under an agent identity, unless
+    it carries ``proxy``: the stamp of the person's approval of exactly these files). ``note``
+    is the caller's reason, kept after what was consented to."""
     files = tuple(files)
     if not files:
         raise approval.ApprovalRefused(
             f"[lanes].auth.{harness} lists no file: set it in the local layer first "
             f"(`ddflow config --set lanes.auth.{harness} ... --local`)"
         )
-    note = f"read-only login pass-through for {harness}: {', '.join(sorted(files))}"
+    note = _noted(f"read-only login pass-through for {harness}: {', '.join(sorted(files))}", note)
     return approval.grant(
-        log, subject(harness), digest(harness, files), note=note, requested_agent=requested_agent
+        log,
+        subject(harness),
+        digest(harness, files),
+        note=note,
+        requested_agent=requested_agent,
+        proxy=proxy,
     )
 
 
-def revoke(log: Any, harness: str, *, requested_agent: str = "") -> approval.Approval:
-    """A PERSON withdraws the consent for ``harness`` (refused under an agent identity)."""
-    note = f"read-only login pass-through for {harness}: revoked"
+def revoke(
+    log: Any,
+    harness: str,
+    *,
+    requested_agent: str = "",
+    proxy: dict[str, Any] | None = None,
+    note: str = "",
+) -> approval.Approval:
+    """A PERSON withdraws the consent for ``harness`` (refused under an agent identity, unless
+    it carries ``proxy``, the stamp of the person's approval of the withdrawal)."""
+    note = _noted(f"read-only login pass-through for {harness}: revoked", note)
     return approval.grant(
-        log, subject(harness), REVOKED, note=note, requested_agent=requested_agent
+        log, subject(harness), REVOKED, note=note, requested_agent=requested_agent, proxy=proxy
     )
+
+
+def _noted(what: str, why: str) -> str:
+    """The approval's note: what it is, then the caller's reason when one was given."""
+    return f"{what} -- {why.strip()}" if why.strip() else what
 
 
 def _lexical(p: Path) -> Path:
@@ -187,10 +243,11 @@ def _inside(home: Path, rel: Path) -> Path:
     """``home / rel`` when no existing component below ``home`` is a symlink (the lane's agent
     owns its home between launches and could point one at the real home); else ``AuthError``.
 
-    This guards ddflow's OWN path logic against a tampered home; it is not a boundary against
-    the agent, which runs as the operator's user and could write the real home itself. The
-    check and the write are separate calls (a race with a process left running in the home is
-    not closed; AA-lane-auth-fd-writes files the fd-pinned write)."""
+    The writes and removals themselves go through directory fds opened with O_NOFOLLOW
+    (``adapters/fsio_beneath``, AA-lane-auth-fd-writes), so a component that turns into a
+    symlink after this check is refused there, never followed; this check names the problem
+    early. Defence in depth: the agent runs as the operator's user.
+    """
     if rel.is_absolute() or ".." in rel.parts or not rel.parts:
         raise AuthError(f"{rel}: not a path inside the lane's home")
     cur = home
@@ -255,21 +312,18 @@ def _check_home(home: Path, real_home: Path) -> None:
 
 
 def _write_copy(home: Path, rel: Path, dst: Path, src: Path, data: bytes) -> None:
-    """Write one 0400 copy at ``dst``, refusing anything but a file of the lane's own there.
-    Every filesystem error is an ``AuthError`` naming the copy. A stale entry is UNLINKED, never
-    chmod-ed or opened: unlinking a name changes nothing a symlink or hard link points at."""
+    """Write one 0400 copy at ``home``/``rel`` through directory fds opened with O_NOFOLLOW
+    (``fsio_beneath.write_beneath``): no symlink below the lane's home is followed, not even one that
+    appears after the checks (AA-lane-auth-fd-writes). A stale entry is replaced as an entry,
+    a directory there or the operator's own file (same inode) is refused. Every filesystem
+    error is an ``AuthError`` naming the copy, never its contents."""
+    del dst  # the path form is only the caller's; the write goes through fds
     try:
-        dst.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        _inside(home, rel)  # nothing became a symlink while the directories were made
-        if not dst.parent.resolve().is_relative_to(home.resolve()):
-            raise AuthError(f"{rel}: its directory resolves outside the lane's home")
-        if dst.is_dir() and not dst.is_symlink():
-            raise AuthError(f"{rel}: a directory is in the copy's place in the lane's home")
-        if dst.exists() and not dst.is_symlink() and dst.samefile(src):
-            raise AuthError(f"{rel}: the copy's place is the operator's own file")
-        if dst.is_symlink() or dst.exists():
-            dst.unlink()
-        fsio.atomic_write(dst, data, mode=COPY_MODE)
+        FB.write_beneath(home, rel, data, mode=COPY_MODE, refuse_same=src.stat())
+    except IsADirectoryError:
+        raise AuthError(f"{rel}: a directory is in the copy's place in the lane's home") from None
+    except FileExistsError:
+        raise AuthError(f"{rel}: the copy's place is the operator's own file") from None
     except OSError as e:
         raise AuthError(f"{rel}: the copy cannot be written ({e.strerror or e})") from None
 
@@ -315,15 +369,16 @@ def remove(home: Path, private_dir: Path) -> int:
         except AuthError:
             skipped.append(name)  # never followed; kept on the record below
             continue
-        try:
-            if p.is_symlink():
-                p.unlink()  # the link itself, never what it points at
-            elif p.is_file():
-                p.unlink()  # unlinking needs the directory's permission, not the 0400 file's
+        del p
+        try:  # through fds with O_NOFOLLOW: a directory swapped for a symlink is never followed
+            if FB.unlink_beneath(home, Path(name)):
                 gone += 1
-            elif p.exists():  # a directory (or other) in a copy's place: kept on the record
-                skipped.append(name)
+        except FB.NotRemoved:  # a directory, socket or FIFO in a copy's place: kept on the record
+            skipped.append(name)
         except OSError as e:
+            if e.errno in (errno.ELOOP, errno.ENOTDIR):  # a component became a symlink
+                skipped.append(name)
+                continue
             raise AuthError(f"{name}: the copy cannot be removed ({e.strerror or e})") from None
     if skipped:
         _record(Path(private_dir), skipped)

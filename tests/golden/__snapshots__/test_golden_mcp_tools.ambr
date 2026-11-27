@@ -955,6 +955,10 @@
           "type": "boolean",
           "description": "Temp folder."
          },
+         "clean": {
+          "type": "boolean",
+          "description": "Purge."
+         },
          "action": {
           "type": "string",
           "enum": [
@@ -1013,7 +1017,7 @@
     'ddflow_task': '''
       {
        "name": "ddflow_task",
-       "description": "Tasks, phases and research notes. Set `action`; required arguments in brackets: phase_add(id), split(id,into), add(id), research_add(question,verdict), update(id), remove(id), resolve(id,keep), phase_close(id), batch, fold(dup,keep), rename(old,new), phase_complete(id), phase_lift(id), correct(id,field,text,reason), schedule.",
+       "description": "Tasks, phases and research notes. Set `action`; required arguments in brackets: phase_add(id), split(id,into), add(id), research_add(question,verdict), update(id), remove(id), resolve(id,keep), phase_close(id), batch, fold(dup,keep), rename(old,new), phase_complete(id), phase_lift(id), correct(field,text,reason), schedule.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -1075,7 +1079,7 @@
          },
          "into": {
           "type": "string",
-          "description": "Comma-separated 'sub-id=title' pairs. At least two."
+          "description": "2+ 'id=title' by comma; by line if a title has ', x='."
          },
          "phase": {
           "type": "string",
@@ -1353,7 +1357,7 @@
          },
          "all": {
           "type": "boolean",
-          "description": "List every lane, ghosts too, past the [output].max_rows cap."
+          "description": "Every row (up to the most); bug|lesson also closed ones."
          },
          "mode": {
           "type": "string",

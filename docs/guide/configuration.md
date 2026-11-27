@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1039 knobs across 101 sections, every one documented in place and listed, with its default
+1052 knobs across 102 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -149,8 +149,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=1b37dd751d68 -->
-<details><summary>All 1039 knobs across 101 sections</summary>
+<!-- ddflow:begin README/knobs sha=13c3228dec3f -->
+<details><summary>All 1052 knobs across 102 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -269,6 +269,14 @@ README, so that a new knob never pushes the front door past its line limit.
 | `constellation.default_name` | `"default"` |  |
 | `constellation.default_trust` | `"external"` | `own` \| `org` \| `external` |
 | `constellation.max_members` | `100` |  |
+| `continuation.mode` | `"auto"` | `auto` \| `ask` \| `off` |
+| `continuation.harness_modes` | `{}` |  |
+| `continuation.max_consecutive` | `10` |  |
+| `continuation.loop_guard` | `"honor"` | `honor` \| `count` |
+| `continuation.session_off_phrase` | `"continue off"` |  |
+| `continuation.session_on_phrase` | `"continue on"` |  |
+| `continuation.check_quota` | `true` |  |
+| `continuation.quota_pause_at` | `0.95` |  |
 | `daemon.enabled` | `false` |  |
 | `daemon.restart_max` | `3` |  |
 | `daemon.restart_window_s` | `60` |  |
@@ -847,6 +855,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `records.correct_digest_new` | `false` |  |
 | `records.correct_reason_max_chars` | `500` |  |
 | `records.correct_max_fields` | `8` |  |
+| `records.correct_batch_max` | `200` |  |
 | `recovery.session_start` | `"propose"` | `propose` \| `auto` \| `off` |
 | `recovery.max_rows` | `6` |  |
 | `recovery.directive_chars` | `160` |  |
@@ -1029,6 +1038,9 @@ README, so that a new knob never pushes the front door past its line limit.
 | `spawn.kill_file` | `".ddflow/local/spawn.off"` |  |
 | `spawn.event_log_bytes` | `1000000` |  |
 | `spawn.allow_blocking` | `false` |  |
+| `spawn.keep_ended` | `50` |  |
+| `spawn.brief_max_age_s` | `604800` |  |
+| `spawn.list_rows` | `20` |  |
 | `spawn.route_order` | `["native", "process", "manual"]` |  |
 | `spawn.max_children` | `3` |  |
 | `spawn.max_depth` | `1` |  |
@@ -1049,6 +1061,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `suites.load_ceiling_per_core` | `0.35` |  |
 | `suites.load_poll_s` | `2.0` |  |
 | `suites.max_wait_factor` | `3.0` |  |
+| `suites.overdue_share` | `0.5` |  |
 | `suites.agent_share` | `0.5` |  |
 | `suites.default_cost_s` | `600.0` |  |
 | `suites.cost_runs` | `20` |  |

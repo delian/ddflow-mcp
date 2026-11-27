@@ -5,8 +5,11 @@ predicts a ticket's cost (SQ-priority-fair-queue; R-suite-lock-principles-2026-1
 
 Order, with ``waiting`` = the live tickets:
 
-1. a ticket that has waited ``[suites].max_wait_factor`` times its own predicted cost is OVERDUE
-   and goes first (oldest first): nothing waits past that bound whatever arrives behind it;
+1. a ticket that has waited ``[suites].max_wait_factor`` times its own predicted cost -- or
+   ``[suites].overdue_share`` of the wait budget ``[ci].suite_wait_s``, whichever comes first -- is OVERDUE and goes
+   first (oldest first): nothing waits past that bound whatever arrives behind it. The budget
+   cap matters for a long run: 3 x a 25-minute suite is far past a 30-minute budget, so without
+   it the waiter gave up before aging could ever move it to the head (B726e5a138c, Bfba63e012d);
 2. then by class: a fix of red main and the merge-queue integrator first, then a phase's closing
    run, then an item's run, then a baseline measurement;
 3. within a class the shortest predicted run first (a short run ahead of a long one cuts the mean
@@ -36,6 +39,12 @@ COSTS = "costs.json"
 SECONDS_PER_MINUTE = 60
 
 
+def overdue_cap(wait_budget_s: float, share: float) -> float:
+    """The waited seconds after which any ticket is overdue: ``share`` (`[suites].overdue_share`)
+    of the wait budget (`[ci].suite_wait_s`); ``inf`` for a budget of 0 or less (no cap)."""
+    return wait_budget_s * share if wait_budget_s > 0 else math.inf
+
+
 @dataclass(frozen=True)
 class Waiting:
     """One live ticket as the order sees it."""
@@ -45,6 +54,9 @@ class Waiting:
     cost_s: float
     agent: str
     waited_s: float
+    #: This ticket's own aging cap, as its note records it (`overdue_cap` of its OWNER's wait
+    #: budget and share): every waiter then agrees on who is overdue, whatever its own config.
+    cap_s: float = math.inf
 
 
 def classify(holder: str, patterns: dict[str, list[str]]) -> str:
@@ -61,15 +73,22 @@ def _rank(klass: str) -> int:
 
 
 def order(
-    waiting: list[Waiting], *, max_wait_factor: float, agent_share: float, default_cost_s: float
+    waiting: list[Waiting],
+    *,
+    max_wait_factor: float,
+    agent_share: float,
+    default_cost_s: float,
+    overdue_cap_s: float,
 ) -> list[Waiting]:
-    """``waiting`` in the order the slots are offered (see the module docstring)."""
+    """``waiting`` in the order the slots are offered (see the module docstring);
+    ``overdue_cap_s`` (`overdue_cap`) bounds the aging so it is reachable within the wait;
+    required, so no caller can silently fall back to the unreachable cost-only bound."""
 
     def cost(w: Waiting) -> float:
         return w.cost_s if w.cost_s > 0 else default_cost_s
 
     def overdue(w: Waiting) -> bool:
-        return w.waited_s >= max_wait_factor * max(cost(w), 1.0)
+        return w.waited_s >= min(max_wait_factor * max(cost(w), 1.0), w.cap_s, overdue_cap_s)
 
     def key(w: Waiting) -> tuple:
         if overdue(w):  # first, oldest first
@@ -157,9 +176,14 @@ def predicted_cost(directory: Path, key: str, *, keep: int) -> float:
 # -- the ticket's note ----------------------------------------------------------------------
 
 
-def write_note(path: Path, klass: str, cost_s: float, agent: str) -> None:
+def write_note(path: Path, klass: str, cost_s: float, agent: str, cap_s: float = 0.0) -> None:
+    """The ticket's note; ``cap_s`` is the ticket's own aging cap (`overdue_cap` of its owner's
+    wait budget and share), which every observer reads verbatim (0: none recorded)."""
+    body: dict[str, Any] = {"class": klass, "cost_s": cost_s, "agent": agent}
+    if 0 < cap_s < math.inf:
+        body["cap_s"] = cap_s
     with contextlib.suppress(OSError):
-        fsio.write_in_place(path, json.dumps({"class": klass, "cost_s": cost_s, "agent": agent}))
+        fsio.write_in_place(path, json.dumps(body))
 
 
 def read_note(path: Path) -> dict[str, Any]:

@@ -48,6 +48,7 @@ from .claim import _in_leased_tree, _tree_of
 from .complete import complete
 from .complete.checks import _umbrella_children
 from .heartbeat import _commit_events, _inbox, _waiters
+from .leaving_session import _acts_as, _not_its_session, _nothing_held, _wears
 from .merge import merge
 
 EVENT = "item.paused"
@@ -260,14 +261,19 @@ def pause(
     if refusal:
         return O.refused(EVENT, refusal, **empty)
     here = _tree_of(called_from or repo)
-    if lease.holder != log.agent_id and not _in_leased_tree(repo, lease.worktree, here):
+    if lease.holder != _acts_as(log, cfg, lease) and not _tree_speaks(repo, cfg, lease, here):
         return O.refused(
             EVENT,
-            f"{item} is held by {lease.holder}, not by {log.agent_id}: a pause is its "
+            (_not_its_session(log, cfg, item, lease) if lease.holder == log.agent_id else "")
+            or f"{item} is held by {lease.holder}, not by {log.agent_id}: a pause is its "
             f"holder's. Ask them, or inspect the tree and `ddflow release {item}`.",
             **empty,
         )
-    done = _record(repo, log, cfg, it, note.strip())
+    done = _record(
+        repo, log, cfg, it, note.strip(), lambda: _taken_meanwhile(repo, agent, item, here)
+    )
+    if (lost := done.get("stopped")) is not None:
+        return O.refused(EVENT, lost["why"], **empty)
     return O.ok(
         EVENT,
         **done,
@@ -276,19 +282,54 @@ def pause(
     )
 
 
-def _mine(repo: Path, it, me: str, here: Path | None) -> bool:
-    """Does ``me`` hold ``it``, or is this its tree (identity is the tree's, see `heartbeat`)?"""
+def _taken_meanwhile(repo: Path, agent: str, item: str, here: Path | None) -> dict[str, Any] | None:
+    """Asked under the append lock, on a fold read there, right before a pause is written
+    (Bd7bb244b65): does the caller still own the claim it was allowed to pause a moment ago?
+    Only the case the first look cannot settle is decided here: the claim is under the
+    caller's NAME, and the control session that holds it is by now another one (the holder's
+    own session claimed again meanwhile). Then the pause writes nothing. A claim another LANE
+    took meanwhile is left to `_record`, whose release names the paused claim and spares the
+    new one, as before."""
+    log, cfg, st = _load_fresh(repo, agent)
+    it = st.items.get(item)
+    lease = it.lease if it is not None else None
+    if lease is None or lease.holder != log.agent_id or _tree_speaks(repo, cfg, lease, here):
+        return None
+    why = _not_its_session(log, cfg, item, lease)
+    return {"item": item, "did": "lost", "why": why} if why else None
+
+
+def _now() -> float:
+    return CLOCK.wall()
+
+
+def _tree_speaks(repo: Path, cfg, lease, here: Path | None) -> bool:
+    """May a caller under ANOTHER identity act for this lease because it stands in the
+    lease's tree? Only once the lease is no longer live (B900f0b671b): the exception is for a
+    holder that vanished and left its item RUNNING (R63d0066ef7). A live claim belongs to its
+    holder: a reviewer agent, hook or stray shell in that tree must never pause or release it
+    (a roborev review's `ddflow stop` did exactly that, twice)."""
+    return not lease.live(_now(), cfg.lease.grace_s) and _in_leased_tree(repo, lease.worktree, here)
+
+
+def _mine(repo: Path, cfg, it, log, here: Path | None) -> bool:
+    """Does the caller hold ``it`` (its name, and for a tree-default name its control session:
+    `_wears`), or is this the tree of a LAPSED claim (`_tree_speaks`)?"""
     return bool(
         it.lease
         and not it.removed
         and not it.terminal
-        and (it.lease.holder == me or _in_leased_tree(repo, it.lease.worktree, here))
+        and (
+            # the name first: only a lease under the caller's own name is asked for its session
+            (it.lease.holder == log.agent_id and not _wears(log, cfg, it.lease))
+            or _tree_speaks(repo, cfg, it.lease, here)
+        )
     )
 
 
-def _held(repo: Path, st, me: str, here: Path | None) -> list[str]:
-    """The items ``me`` holds."""
-    return sorted(iid for iid, it in st.items.items() if _mine(repo, it, me, here))
+def _held(repo: Path, cfg, st, log, here: Path | None) -> list[str]:
+    """The items the caller holds."""
+    return sorted(iid for iid, it in st.items.items() if _mine(repo, cfg, it, log, here))
 
 
 def _not_done(repo: Path, log, cfg, st, it, model: str) -> str:
@@ -307,7 +348,9 @@ def _not_done(repo: Path, log, cfg, st, it, model: str) -> str:
     return v.blockers[0] if v.blockers else ""
 
 
-def _lost_row(repo: Path, ctx: Leaving, log, it, *, landed: bool = False) -> dict[str, Any] | None:
+def _lost_row(
+    repo: Path, ctx: Leaving, log, cfg, it, *, landed: bool = False
+) -> dict[str, Any] | None:
     """The row of an item that is no longer ours, None while it is ours to act on: asked from
     a fresh fold right before each act, because judging gates and landing the item before
     this one take minutes and a lease that lapsed meanwhile is someone else's. No lease also
@@ -315,7 +358,7 @@ def _lost_row(repo: Path, ctx: Leaving, log, it, *, landed: bool = False) -> dic
     No lock spans the act: what is left is a claim landing between this and the event, and
     an act already under way, which nothing can undo (the release in `_record` names the paused claim, so it still spares that one)."""
     if (landed and it.lease is None) or _mine(
-        repo, it, log.agent_id, _tree_of(ctx.called_from or repo)
+        repo, cfg, it, log, _tree_of(ctx.called_from or repo)
     ):
         return None
     holder = it.lease.holder if it.lease else "nobody"
@@ -331,15 +374,15 @@ def _paused_row(
     hold of the log's append lock (`_record`): a sibling session cannot start between the check
     and the write (Be404de308f); one that tries waits, then finds the item paused."""
     log, cfg, st = _load_fresh(repo, ctx.agent)
-    if (lost := _lost_row(repo, ctx, log, st.items[item], landed=landed)) is not None:
+    if (lost := _lost_row(repo, ctx, log, cfg, st.items[item], landed=landed)) is not None:
         return lost
     note = " -- ".join(filter(None, [ctx.note, why]))
 
     def keep() -> dict[str, Any] | None:
         # Asked under the append lock, on a fold read there: the item still ours (a peer that
         # claimed or landed it meanwhile wins), and the caller's guard (Be404de308f).
-        flog, _fcfg, fst = _load_fresh(repo, ctx.agent)
-        if (gone := _lost_row(repo, ctx, flog, fst.items[item], landed=landed)) is not None:
+        flog, fcfg, fst = _load_fresh(repo, ctx.agent)
+        if (gone := _lost_row(repo, ctx, flog, fcfg, fst.items[item], landed=landed)) is not None:
             return gone
         if ctx.guard is not None and (why_keep := ctx.guard(fst)):
             return {"item": item, "did": "kept", "why": why_keep}
@@ -360,8 +403,8 @@ def _paused_row(
 
 def _lost_now(repo: Path, ctx: Leaving, item: str, *, landed: bool = False) -> dict | None:
     """`_lost_row` from a fresh fold: the question before every act."""
-    log, _cfg, st = _load_fresh(repo, ctx.agent)
-    return _lost_row(repo, ctx, log, st.items[item], landed=landed)
+    log, cfg, st = _load_fresh(repo, ctx.agent)
+    return _lost_row(repo, ctx, log, cfg, st.items[item], landed=landed)
 
 
 def _land(repo: Path, ctx: Leaving, item: str, where: dict) -> tuple[bool, dict | None]:
@@ -423,11 +466,11 @@ def stop(
     ``guard`` (automatic stops) is asked of a fresh fold before each pause; what it answers
     keeps that item held (`kept`)."""
     log, cfg, st = _load_fresh(repo, agent)
-    held = _held(repo, st, log.agent_id, _tree_of(called_from or repo))
+    held = _held(repo, cfg, st, log, _tree_of(called_from or repo))
     if not held:
         return O.nothing(
             "stop",
-            f"{log.agent_id} holds nothing",
+            _nothing_held(log, cfg, st),
             actions=[],
             completed=[],
             parked=[],

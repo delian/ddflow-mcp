@@ -3441,36 +3441,8 @@
  "ddflow_correct": {
   "command": "correct",
   "schema": "correct@1",
-  "shape": "object",
-  "payload": [
-   "id",
-   "record_kind",
-   "fields",
-   "why",
-   "old_text_in_log",
-   "follow_ups"
-  ],
-  "output_schema": {
-   "type": "object",
-   "properties": {
-    "schema": {
-     "const": "correct@1"
-    },
-    "id": {},
-    "record_kind": {},
-    "fields": {},
-    "why": {},
-    "old_text_in_log": {},
-    "follow_ups": {},
-    "export_refresh": {},
-    "ci": {},
-    "progress": {},
-    "guidance": {},
-    "glob_warnings": {},
-    "refusal": {}
-   },
-   "additionalProperties": true
-  },
+  "shape": "dynamic",
+  "output_schema": null,
   "array_schema": null
  },
  "ddflow_bug_search": {
@@ -4090,7 +4062,9 @@
    "truncated",
    "over",
    "top",
-   "system"
+   "system",
+   "removed",
+   "kept"
   ],
   "output_schema": {
    "type": "object",
@@ -4113,6 +4087,8 @@
     "over": {},
     "top": {},
     "system": {},
+    "removed": {},
+    "kept": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},

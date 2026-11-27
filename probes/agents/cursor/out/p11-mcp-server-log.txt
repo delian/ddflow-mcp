@@ -1,0 +1,4 @@
+started 1795772287.7356813 argv=['/probe/fake_mcp.py'] agent=probe-lane
+recv {"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"elicitation":{"form":{}},"extensions":{"io.modelcontextprotocol/ui":{"mimeTypes":["text/html;profile=mcp-app"]}}},"clientInfo":{"name":"Cursor","version":"1.0.0"}},"jsonrpc":"2.0","id":0}
+recv {"method":"notifications/initialized","jsonrpc":"2.0"}
+recv {"method":"tools/list","params":{},"jsonrpc":"2.0","id":1}
