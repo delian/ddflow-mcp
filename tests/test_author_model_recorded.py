@@ -195,3 +195,26 @@ def test_the_comparison_is_case_blind_as_the_name_pass_is(proj):
     # ... in both directions: a service name in another case is still a name.
     log.append("item.completed", "T2", {"kind": "task", "author_model": NAME.upper()})
     assert _events(proj, "item.completed")[-1].data["author_model"] == PLACEHOLDER
+
+
+def test_a_model_id_that_contains_another_model_id_is_kept_whole(proj):
+    short = MODEL.rsplit("-", 1)[0]  # local-lab/Writer-Pro, a model of its own
+    (proj / ".ddflow" / "reviewers.toml").write_text(
+        "".join(
+            "[[reviewer]]\n"
+            f'name = "{name}"\n'
+            'kind = "openai"\n'
+            'base_url = "http://127.0.0.1:8000/v1"\n'
+            f'model = "{model}"\n'
+            for name, model in ((NAME, MODEL), ("second-reviewer", short))
+        )
+    )
+    log = EventLog(proj, "carol")
+    log.append("item.completed", "T1", {"kind": "task", "author_model": MODEL})
+    assert _events(proj, "item.completed")[-1].data["author_model"] == MODEL
+    batch = CB.Batch("author_model", MODEL, (CB.Row("task", "T2", "author_model", "x"),), 300)
+    filed = CB.file(EventLog(proj, "bob"), Config.load(proj), _state(proj), "bob", batch, "audit")
+    assert f'new     : "{MODEL}"' in asks_of(_state(proj))[filed.id]["text"]
+    # The shorter model on its own, in an event that declares nothing, is still redacted.
+    log.append("memory.recorded", "M9", {"text": f"runs {short} today"})
+    assert short not in _events(proj, "memory.recorded")[-1].data["text"]

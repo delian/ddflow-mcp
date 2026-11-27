@@ -532,6 +532,12 @@ class EventLog(_GuardMixin, _ReadMixin):
         declared = {v.casefold() for v in _declared_model_ids(kind, data)}
         spared = frozenset(m for m in self._model_names if m.casefold() in declared)
         if spared:
+            # Another configured MODEL string inside a spared id (`lab/Writer-Pro` in
+            # `lab/Writer-Pro-0813`) would still be cut out of it: spare those with it, in
+            # this event. A service name inside one is a name and is not spared.
+            whole = [m.casefold() for m in spared]
+            spared |= {m for m in self._model_names if any(m.casefold() in w for w in whole)}
+        if spared:
             red = self._redactor_for(spared)
         try:
             return R.redact_event_data(kind, data, red, lookup_network=self._lookup_net)
