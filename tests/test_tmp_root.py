@@ -377,6 +377,21 @@ def test_one_invocation_or_an_unrelated_tree_over_the_file_guard_still_refuses(
             TR._check(lane, "me", int(cfg.tmp.max_bytes))
 
 
+def test_pytest_current_link_is_a_typed_alias_not_another_test_invocation(tmp_path):
+    """TempPathFactory publishes this link itself; only its numbered real directory owns files."""
+    lane = TR.lane_dir(tmp_path / "proj", _cfg(), "me", create=True)
+    worker = lane / "pytest-of-user" / "pytest-3" / "popen-gw0"
+    numbered = worker / "test_example0" / "nested"
+    numbered.mkdir(parents=True)
+    (numbered / "fixture").write_bytes(b"x" * 8)
+    # pytest links to the absolute numbered path, not a path outside its private tree.
+    (worker / "test_examplecurrent").symlink_to(worker / "test_example0", target_is_directory=True)
+
+    got = TR.usage(lane)
+    assert got.bytes == 8 and got.files == 1
+    assert got.error == "" and got.truncated is False
+
+
 def test_a_scoped_test_directory_alias_fails_closed_and_no_symlink_is_followed(tmp_path):
     repo = tmp_path / "proj"
     cfg = _cfg(max_bytes=10**6)
