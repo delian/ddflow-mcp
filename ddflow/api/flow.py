@@ -83,6 +83,37 @@ def pr_threads(
     return O.ok("pr.threads", **data)
 
 
+def pr_checks(
+    repo: Path, item: str, *, log: str = "", max_chars: int = 0, agent: str = ""
+) -> O.Outcome:
+    """An item's checks, bot-review verdicts, reviews and open threads, read live from the
+    forge (CS-forge-checks-read); with ``log``, that check's log tail, capped, redacted and
+    fenced. Exit 2 = the forge could not be asked; exit 3 = refused (no request, unknown
+    log ref)."""
+
+    _log, cfg, st = _load(repo, agent)
+    rep = FS.pr_checks(repo, cfg, st, item, log=log, max_chars=max_chars)
+    data = {
+        "item": item,
+        "number": rep.number,
+        "url": rep.url,
+        "head_sha": rep.head_sha,
+        "mergeable": rep.mergeable,
+        "unresolved": rep.unresolved,
+        "summary": rep.summary,
+        "bots": rep.bots,
+        "checks": rep.checks,
+        "reviews": rep.reviews,
+        "log": rep.log,
+        "cut": rep.cut,
+    }
+    if rep.refused:
+        return O.refused("pr.checks", rep.refused, **data)
+    if rep.unavailable:
+        return O.nothing("pr.checks", rep.unavailable, **data)
+    return O.ok("pr.checks", **data)
+
+
 def pr_status(repo: Path, *, agent: str = "") -> O.Outcome:
     """Every item with a request, from the LOG -- no forge call. `synced_at` says how old."""
     _log, _cfg, st = _load(repo, agent)

@@ -75,6 +75,7 @@ from .firstcall import preamble as first_call_preamble
 from .flow import (
     flow_choose,
     flow_show,
+    pr_checks,
     pr_status,
     pr_sync,
     pr_threads,
@@ -371,6 +372,7 @@ __all__ = [
     "plan_check",
     "plan_confirm",
     "plan_lint",
+    "pr_checks",
     "pr_status",
     "pr_sync",
     "pr_threads",
