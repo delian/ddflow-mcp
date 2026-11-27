@@ -241,6 +241,8 @@ def _dispatch(  # noqa: PLR0913 -- one parameter per field of the worker spec
         if result:
             return SRES.result(Path(repo), lane, agent)
         return SR.status(Path(repo), lane, agent)
+    if verb == "resume":
+        return SR.resume(Path(repo), lane, task, agent)
     if verb == "wait":
         return SRES.wait(Path(repo), lane, timeout_s, agent)
     if verb == "stop":

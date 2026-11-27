@@ -250,6 +250,17 @@ def lane_argv(b: Binary, *, descriptor: Any = None) -> tuple[str, ...] | Result:
         )
 
 
+def _with_session(b: Binary, argv: tuple[str, ...]) -> tuple[str, ...] | Result:
+    """``argv`` with ``[headless].resume_flag {session}`` before the message (the file flag takes
+    a list, so it stays last); unavailable when the descriptor names no resume flag."""
+    h = harnessreg.get(b.name)
+    flag = h.headless.resume_flag if h is not None and h.headless is not None else ""
+    if not flag:
+        return unavailable(f"{b.name}: the descriptor gives no [headless].resume_flag: no resume")
+    at = argv.index(MESSAGE) if MESSAGE in argv else len(argv)
+    return (*argv[:at], flag, "{session}", *argv[at:])
+
+
 @dataclass(frozen=True)
 class LanePrep:
     binary: Binary
@@ -281,6 +292,7 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
     allow_unverified: bool = False,
     cfg: Config | None = None,
     mcp_command: list[str] | None = None,
+    session: str = "",
 ) -> LanePrep | LH.Consent | Result:
     """Write the lane's private config and return the launch. ``Consent`` (the plugin needs the
     operator's approval) or an ``unavailable`` Result means no model was reached and the lane
@@ -291,6 +303,10 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
     argv = lane_argv(b)
     if isinstance(argv, Result):
         return argv
+    if session:  # resume: the descriptor's resume flag with the session, before the message
+        argv = _with_session(b, argv)
+        if isinstance(argv, Result):
+            return argv
     home = Path(home)
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
     hooks = LH.prepare(repo, worktree, home, b.name, agent, state=state,
@@ -312,7 +328,11 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
     spec = LaunchSpec(
         name=agent,
         argv=argv,
-        values={"model": ep.model, "dir": str(worktree)},
+        values={
+            "model": ep.model,
+            "dir": str(worktree),
+            **({"session": session} if session else {}),
+        },
         prompt=prompt,
         cwd=str(worktree),
         env=dict(ep.env),

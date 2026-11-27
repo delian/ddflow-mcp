@@ -74,7 +74,9 @@ def _project(repo: Path, tmp_path: Path, monkeypatch, recording: str, extra: str
     rec.write_text(recording)
     p = b / "claude"
     p.write_text(
-        WRAPPER.format(py=sys.executable, fake=str(FAKE_AGENT), rec=str(rec), log=str(_log(tmp_path)))
+        WRAPPER.format(
+            py=sys.executable, fake=str(FAKE_AGENT), rec=str(rec), log=str(_log(tmp_path))
+        )
     )
     p.chmod(0o755)
     monkeypatch.setenv("PATH", f"{b}{':'}{__import__('os').environ['PATH']}")
@@ -137,7 +139,12 @@ def test_resume_reinvokes_the_session_in_the_same_worktree_and_identity(proj, tm
 
 def test_a_live_lane_is_not_resumed(proj, tmp_path):
     lane = _run_to_end(proj)
-    REG.update(proj, lane, state=REG.RUNNING)
+    import os
+
+    from ddflow.services import jobs as J
+
+    me = os.getpid()  # a live supervisor: this test process
+    REG.update(proj, lane, state=REG.RUNNING, supervisor_pid=me, supervisor_start=J.proc_start(me))
     code, _got, raw = spawn(proj, "resume", lane)
     assert code == 3 and "still" in raw and "spawn stop" in raw
     assert len(_starts(tmp_path)) == 1

@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "spawn.max_resumes"
+new = '3'
+why = "Most times ddflow spawn resume may re-invoke one lane's agent session. (P-agent-parity.launcher)"
+effect = "Additive: read only by the new spawn resume verb; nothing else changes."
+impact = "additive"

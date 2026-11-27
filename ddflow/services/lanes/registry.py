@@ -65,6 +65,9 @@ class Entry:
     started_at: float = 0.0
     ended_at: float = 0.0
     detail: str = ""  #: why it failed, or how it ended (one line)
+    session: str = ""  #: the agent session a resume re-invokes ("" = a fresh run)
+    task: str = ""  #: the resume's task text (the supervisor sends it as the prompt)
+    resumes: int = 0  #: how many times this lane was resumed (spawn.max_resumes caps it)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

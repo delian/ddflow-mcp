@@ -79,11 +79,11 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "verb",
-                help="status: read a lane; wait: block until it ends; stop: stop it.",
-                cli_help="`status <lane>`: read a lane started with --run (--result: its result); `wait <lane>`: block until it ends or --timeout, then its result; `stop <lane>`: interrupt it, then stop it after lanes.stop_grace_s",
+                help="status: read a lane; wait: block until it ends; stop: stop it; resume: re-invoke an ended lane's session.",
+                cli_help="`status <lane>`: read a lane started with --run (--result: its result); `wait <lane>`: block until it ends or --timeout, then its result; `stop <lane>`: interrupt it, then stop it after lanes.stop_grace_s; `resume <lane>` (--task T): re-invoke an ended lane's session",
                 positional=True,
                 nargs="?",
-                choices=("status", "wait", "stop"),
+                choices=("status", "wait", "stop", "resume"),
                 default=None,
             ),
             Param(

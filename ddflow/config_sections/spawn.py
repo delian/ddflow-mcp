@@ -58,6 +58,11 @@ class SpawnConfig:
         doc="Most bytes of a spawned worker's events a lane keeps under `.ddflow/local/lanes/` for `ddflow spawn status`; events past it are counted, not kept. The committed record of the run is its `lane.ended` event.",
         check=_whole,
     )
+    max_resumes: int = knob(
+        3,
+        doc="Most times `ddflow spawn resume <lane>` may re-invoke one lane's agent session (its stream's session id, the descriptor's `[headless].resume_flag`), same identity, worktree and lease. 0 refuses every resume.",
+        check=_whole,
+    )
     route_order: list[str] = knob(
         factory=lambda: ["native", "process", "manual"],
         doc="The routes `ddflow spawn --plan` tries, first usable wins: `native` (the caller's own harness starts a subagent with its built-in call), `process` (an argv run as a separate process, through the shell tool of the caller or by ddflow itself), `manual` (a printed brief a person carries to the worker). A route left out is never chosen. `manual` is the last resort a plan may always fall back to.",
