@@ -134,7 +134,7 @@ def _put_back_one(tree: Path, path: str, result: str, conflicted: bool, start: s
         r = _W.git(tree, "restore", "--staged", "--worktree", "--source=HEAD", "--", _literal(path))
         return "" if r.ok else f"{path}: {r.err}"
     # Added by the merge and untouched since: git removes the index entry and the file.
-    r = _W.git(tree, "rm", "-f", "--quiet", "--", _literal(path))
+    r = _W.git(tree, "rm", "-f", "--quiet", "--ignore-unmatch", "--", _literal(path))
     return "" if r.ok else f"{path}: {r.err}"
 
 
@@ -162,9 +162,11 @@ def _put_back(tree: Path, source: str, start: str) -> tuple[list[str], list[str]
 def _drop_own_merge_head(tree: Path, source: str) -> list[str]:
     """Drop MERGE_HEAD only when it is THIS merge's (it names ``source``'s commit): another
     agent's merge begun meanwhile keeps its marker, and is reported."""
-    head = _blob(tree, "MERGE_HEAD")
-    if not head:
-        return []
+    probe = _W.git(tree, "rev-parse", "-q", "--verify", "MERGE_HEAD")
+    if not probe.ok:  # absent is git's plain "no" (exit 1); anything else could not tell
+        absent = probe.code == 1 and not probe.unavailable
+        return [] if absent else [f"MERGE_HEAD: could not read it ({probe.err or probe.code})"]
+    head = probe.out
     if head != _blob(tree, f"{source}^{{commit}}"):
         return [f"MERGE_HEAD names {head[:12]}, not {source}: another merge is open; left alone"]
     quit_ = _W.git(tree, "merge", "--quit")

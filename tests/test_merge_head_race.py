@@ -481,3 +481,43 @@ def test_a_conflict_whose_mode_someone_changed_is_left_for_a_person(tmp_path):
     _paths, problems = RB._put_back(repo, "item", start)
 
     assert any("code.py" in p for p in problems)
+
+
+def test_an_unreadable_merge_head_is_a_problem_not_a_clean_put_back(tmp_path, monkeypatch):
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    real = W.git
+
+    def git(where, *args, **kw):
+        if args[-1:] == ("MERGE_HEAD",):
+            return G.GitResult(-1, "", "git timed out", unavailable=True)
+        return real(where, *args, **kw)
+
+    monkeypatch.setattr(W, "git", git)
+
+    _paths, problems = RB._put_back(repo, "item", start)
+
+    assert any("MERGE_HEAD" in p for p in problems)
+
+
+def test_a_deletion_the_winner_made_too_is_put_back_cleanly(tmp_path):
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    _run(repo, "checkout", "-q", "item")
+    _run(repo, "rm", "-q", "shard.jsonl")
+    _run(repo, "commit", "-qm", "item deletes the shard")
+    _run(repo, "checkout", "-q", "main")
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    # the race winner deletes it too: HEAD moves to a commit without it
+    tree = _run(repo, "write-tree")
+    winner = _run(repo, "commit-tree", tree, "-p", start, "-m", "winner")
+    _run(repo, "update-ref", "refs/heads/main", winner)
+
+    _paths, problems = RB._put_back(repo, "item", start)
+
+    assert problems == []
