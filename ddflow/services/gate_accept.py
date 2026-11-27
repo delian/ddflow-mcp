@@ -79,6 +79,15 @@ def auto_ids(it: Item, gate: str, cfg=None) -> list[str]:
     )
 
 
+def auto_superseded(auto: dict, cfg=None) -> bool:
+    """Did current config revoke an automatic acceptance the evidence actually recorded?"""
+    return (
+        auto.get("accepted") is True
+        and cfg is not None
+        and getattr(getattr(cfg, "gates", None), "baseline_red_auto", "on") != "on"
+    )
+
+
 def person_only(it: Item, gate: str, cfg=None) -> bool:
     """Is ``gate`` a measured baseline-red partial that only a person may accept now?
 
@@ -93,7 +102,7 @@ def person_only(it: Item, gate: str, cfg=None) -> bool:
     base = LB.full(rec.evidence or {}).get("baseline") or {}
     if base.get("red") is not True:
         return False
-    if cfg is not None:
+    if cfg is not None and getattr(cfg, "gates", None) is not None:
         return not auto_ids(it, gate, cfg)
     return (base.get("auto") or {}).get("accepted") is not True
 
@@ -268,10 +277,11 @@ def next_step(it: Item, item_id: str, gate: str, cfg=None) -> str:
     if it.gate_outcome(gate) != ACCEPTABLE or refusal(it, gate):
         return ""
     auto = (LB.full(it.gates[gate].evidence or {}).get("baseline") or {}).get("auto") or {}
-    why = auto.get("why")
-    if not why and cfg is not None and getattr(cfg.gates, "baseline_red_auto", "on") != "on":
-        why = "automatic acceptance superseded because [gates].baseline_red_auto is off"
-    why = why or "[gates].baseline_red_auto is off or the measurement predates it"
+    why = (
+        "automatic acceptance superseded because [gates].baseline_red_auto is off"
+        if auto_superseded(auto, cfg)
+        else auto.get("why") or "[gates].baseline_red_auto is off or the measurement predates it"
+    )
     return (
         f"; {gate} is partial and baseline-red but was not accepted automatically ({why}). "
         f"Do NOT request an approval: fix what it names, then re-run it (CLI `ddflow gate run {item_id} {gate}`, "

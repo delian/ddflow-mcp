@@ -85,9 +85,12 @@ def why_not_accepted(it: Any, gates: Any, cfg: Any = None) -> dict[str, str]:
     for g in gates:
         rec = it.gates.get(g)
         base = LB.full((rec.evidence or {}) if rec else {}).get("baseline") or {}
-        why = (base.get("auto") or {}).get("why")
-        if not why and cfg is not None and getattr(cfg.gates, "baseline_red_auto", "on") != "on":
-            why = "automatic acceptance superseded because [gates].baseline_red_auto is off"
+        auto = base.get("auto") or {}
+        why = (
+            "automatic acceptance superseded because [gates].baseline_red_auto is off"
+            if GA.auto_superseded(auto, cfg)
+            else auto.get("why")
+        )
         out[g] = str(why or NO_REASON)
     return out
 

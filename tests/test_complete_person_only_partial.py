@@ -28,7 +28,11 @@ def _auto_accepted_partial(repo) -> None:
                     "red": True,
                     "base": "main",
                     "ids": ["tests/t.py::test_x"],
-                    "auto": {"accepted": True, "ids": ["tests/t.py::test_x"]},
+                    "auto": {
+                        "accepted": True,
+                        "ids": ["tests/t.py::test_x"],
+                        "why": "all failures were measured on the base",
+                    },
                 }
             },
         },
@@ -60,3 +64,20 @@ def test_b143e8471a4_current_auto_acceptance_still_settles_while_enabled(repo):
 
     assert code == 0, (out, err)
     assert _state(repo).items["T1"].state == "done"
+
+
+def test_b143e8471a4_no_prior_acceptance_is_not_described_as_superseded():
+    from types import SimpleNamespace
+
+    from ddflow.services import merge_force as MF
+
+    it = SimpleNamespace(
+        gates={
+            "unit_tests": SimpleNamespace(
+                evidence={"baseline": {"red": True, "ids": ["tests/t.py::test_x"]}}
+            )
+        }
+    )
+    cfg = SimpleNamespace(gates=SimpleNamespace(baseline_red_auto="off"))
+
+    assert MF.why_not_accepted(it, ["unit_tests"], cfg)["unit_tests"] == MF.NO_REASON
