@@ -53,6 +53,14 @@ class HeredocName(str):
     terminator line need no change."""
 
     quoted: bool = False
+    dash: bool = False  #: `<<-`: the terminator may be indented with tabs (never spaces)
+
+
+def terminates(line: str, name: str) -> bool:
+    """Does ``line`` end the here-doc named ``name``? Only an exact line does (a `<<-` one may
+    lead with tabs): an indented or space-padded ` EOF` is body data, as bash reads it."""
+    line = line.removesuffix("\r")  # a CRLF line still ends it: `\r` is not part of the word
+    return line == name or (getattr(name, "dash", False) and line.lstrip("\t") == name)
 
 
 def _heredoc_word(line: str, i: int, n: int) -> tuple[str, int] | None:
@@ -63,13 +71,15 @@ def _heredoc_word(line: str, i: int, n: int) -> tuple[str, int] | None:
     i += 2  # past `<<`
     if i < n and line[i] == "<":
         return None  # `<<<` here-string and shell additions to it
-    if i < n and line[i] == "-":
+    dash = i < n and line[i] == "-"
+    if dash:
         i += 1
     while i < n and line[i] in " \t\r":
         i += 1
     name, end = _heredoc_name(line, i, n)
     word = HeredocName(name)
     word.quoted = any(c in line[i:end] for c in "'\"\\")
+    word.dash = dash
     return word, end
 
 
@@ -147,7 +157,7 @@ def _strip_heredocs(text: str) -> str:
         i += 1
         ms, quote = _heredoc_openers(line, quote)
         for m in ms:
-            end = next((j for j in range(i, len(lines)) if lines[j].strip() == m), None)
+            end = next((j for j in range(i, len(lines)) if terminates(lines[j], m)), None)
             if end is not None:
                 i = end + 1  # every body on the line, in order, as the shell reads them
     return "\n".join(out)
@@ -165,7 +175,7 @@ def heredoc_substitutions(text: str) -> list[str]:
         ms, quote = _heredoc_openers(lines[i], quote)
         i += 1
         for m in ms:
-            end = next((j for j in range(i, len(lines)) if lines[j].strip() == m), None)
+            end = next((j for j in range(i, len(lines)) if terminates(lines[j], m)), None)
             if end is None:
                 continue
             if not getattr(m, "quoted", True):

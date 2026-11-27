@@ -81,6 +81,12 @@ def test_a_continuation_inside_literal_quotes_still_joins():
     assert _restores("cat <<EOF\n'$\\\n(" + DISCARD + ")'\nEOF\n")
 
 
+def test_only_an_exact_line_ends_the_body():
+    """roborev 5413: ` EOF` is body data for `<<`; a tab-indented one ends a `<<-` body."""
+    assert _restores("cat <<EOF\n EOF\n'$(" + DISCARD + ")'\nEOF\n")
+    assert not _restores("cat <<-'EOF'\n$(" + DISCARD + ")\n\tEOF\n")
+
+
 def test_every_heredoc_on_one_line_is_stripped():
     """roborev 5407 #3: `cat <<A <<'B'` has two bodies, both data."""
     text = "cat <<'A' <<'B'\nfirst\nA\n$(" + DISCARD + ")\nB\n"
