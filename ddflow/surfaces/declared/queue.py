@@ -68,18 +68,22 @@ def item_edit(a: dict):
 
 def _into_specs(raw) -> list[str]:
     """The MCP `into` string as split specs (B3c5a0dc18d). One spec per LINE when the string
-    has line breaks: unambiguous, a title may hold commas and `=`. Otherwise a list with no
-    `=` at all is bare ids cut at every comma, and a titled list is cut only where the next
-    `<id>=` begins (an empty id before `=` too: an auto-numbered part), so a comma inside a
-    title stays in it. A title holding `, word=` cannot be told from a new part in the comma
-    form: use one spec per line for it."""
+    has line breaks: unambiguous, a title may hold anything. Otherwise a list with no `=` is
+    bare ids, cut at every comma; a list with titles is cut only at a comma with NO space
+    after it, the way specs are joined (`A=One, two,B=Three`): a comma inside a title is
+    followed by a space, so it stays in the title, `, word=` included. Specs joined with ", "
+    (no comma without a space at all) are cut before each `<id>=` instead. A title comma with
+    no space after it cannot be told from a new part: give one spec per line for it."""
     text = str(raw or "")
     if "\n" in text.strip():
         parts = text.splitlines()
     elif "=" not in text:
         parts = text.split(",")
     else:
-        parts = re.split(r",(?=\s*[^,=\s]*\s*=)", text)
+        parts = re.split(r",(?!\s)", text)
+        if len([p for p in parts if p.strip()]) < 2:  # noqa: PLR2004 -- a split has two parts
+            # specs joined with ", " (`A=One, B=Two`): cut before each `<id>=` instead
+            parts = re.split(r",(?=\s*[^,=\s]*\s*=)", text)
     return [p.strip() for p in parts if p.strip()]
 
 

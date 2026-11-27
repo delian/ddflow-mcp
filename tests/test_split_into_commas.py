@@ -97,3 +97,18 @@ def test_a_split_part_with_spaces_in_its_id_is_refused(repo):
     res = _mcp(repo, "ddflow_split", id="P1", into="a b, c d")
     assert res.get("isError"), res
     assert not {"a b", "c d"} & set(_items(repo))
+
+
+@pytest.mark.parametrize(
+    ("into", "want"),
+    [
+        ("P1.a=Rollout, timeout=30,P1.b=Verify", {"P1.a": "Rollout, timeout=30", "P1.b": "Verify"}),
+        ("P1.a=one,P1.b,P1.c=three", {"P1.a": "one", "P1.b": None, "P1.c": "three"}),
+        ("P1.a=one, P1.b=two", {"P1.a": "one", "P1.b": "two"}),
+    ],
+)
+def test_specs_are_cut_only_at_a_comma_with_no_space_after(into, want):
+    from ddflow.surfaces.declared.queue import _into_specs
+
+    got = {s.partition("=")[0]: (s.partition("=")[2] or None) for s in _into_specs(into)}
+    assert got == want
