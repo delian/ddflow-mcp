@@ -485,6 +485,14 @@ def _with_pending(state: State, acts: list[Act], now: float) -> list[Act]:
     return result
 
 
+def _unclassified_ready(state, cfg, *, agent, now, hold, parallel, covered) -> list:
+    return [
+        it
+        for it in plan(state, cfg, agent=agent, now=now, hold=hold, parallel=parallel).ready
+        if it.id not in covered
+    ]
+
+
 def monitor(
     cfg: Config,
     state: State,
@@ -580,12 +588,15 @@ def monitor(
             return Blocked(item.id, "state", "exact operator approval is already pending")
         return reservation_hold(item) if reservation_hold is not None else None
 
-    covered = {it.id for it in recover + complete}
-    ready = [
-        it
-        for it in plan(state, cfg, agent=agent, now=now, hold=outside_scope, parallel=parallel).ready
-        if it.id not in covered
-    ]
+    ready = _unclassified_ready(
+        state,
+        cfg,
+        agent=agent,
+        now=now,
+        hold=outside_scope,
+        parallel=parallel,
+        covered={it.id for it in recover + complete},
+    )
     for it in fill_order(
         cfg,
         state,
