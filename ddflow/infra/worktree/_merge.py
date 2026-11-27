@@ -172,7 +172,7 @@ def _after_lost_race(
     if r.ok or was_merging is not False or not _lost_race(r.err or r.out):
         return r, start
     _, problems = _put_back(tree, source, start)
-    if problems:
+    if problems or merging(tree) is not False:  # someone else's merge began meanwhile
         return r, start
     again = head_sha(tree)
     return _merge_retrying_stash(tree, args, cfg), again

@@ -167,7 +167,8 @@ def _disk_blob(tree: Path, path: str) -> str:
     path's filters (`hash-object` applies them by default)."""
     on_disk = tree / path
     if on_disk.is_symlink():
-        r = _W.git(tree, "hash-object", "--stdin", input=os.readlink(on_disk).encode())
+        target = os.readlink(os.fsencode(on_disk))  # raw bytes: a target need not be text
+        r = _W.git(tree, "hash-object", "--stdin", input=target)
     elif on_disk.is_file():
         r = _W.git(tree, "hash-object", "--", path)
     else:

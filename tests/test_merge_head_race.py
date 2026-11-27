@@ -558,3 +558,42 @@ def test_a_symlink_left_on_disk_is_judged_as_a_link_not_its_target(tmp_path):
     assert RB._disk_blob(repo, "link") == _run(repo, "rev-parse", "item:link")
     _paths, problems = RB._put_back(repo, "item", start)
     assert any("link" in p for p in problems)
+
+
+def test_a_symlink_to_a_non_utf8_name_hashes_as_raw_bytes(tmp_path):
+    import os
+
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    os.symlink(b"caf\xe9.py", os.fsencode(repo / "link"))
+    _run(repo, "add", "link")
+
+    assert RB._disk_blob(repo, "link") == _run(repo, "rev-parse", ":link")
+
+
+def test_no_retry_while_another_merge_is_open(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    _run(repo, "checkout", "-q", "-b", "other")
+    (repo / "other.txt").write_text("other\n")
+    _run(repo, "add", "-A")
+    _run(repo, "commit", "-qm", "other work")
+    _run(repo, "checkout", "-q", "main")
+    racing = _racing_git(repo, races=1)
+    calls = {"merges": 0}
+
+    def git(where, *args, **kw):
+        if args[:1] == ("merge",) and args[1:2] not in (("--abort",), ("--quit",)):
+            calls["merges"] += 1
+        r = racing(where, *args, **kw)
+        if args[:2] == ("merge", "--quit") and r.ok:  # a peer starts its merge right after
+            assert W.git.__wrapped__(repo, "merge", "--no-ff", "--no-commit", "other").ok
+        return r
+
+    git.__wrapped__ = W.git
+    monkeypatch.setattr(W, "git", git)
+
+    r = M._merge_here(repo, Config(), "item", "merge item")
+
+    assert not r.ok
+    assert calls["merges"] == 1, "retried over another agent's open merge"
