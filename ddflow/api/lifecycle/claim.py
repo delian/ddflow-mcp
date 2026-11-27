@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import time
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -333,7 +334,9 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     if early is not None:
         return _refused_early(log, cfg, item, want, queue, early, notes)
     broke: list = []
-    here = OW.current_instance(cfg)  # read before the lock: it walks the process tree
+    # The owner record, written under the grant's own lock hold (Bd7bb244b65); the control
+    # session is read here, before the lock: it walks the process tree.
+    own = partial(OW.record_claim, log, cfg, log.agent_id, OW.current_instance(cfg), dated=True)
     lz = _acquire(
         repo,
         log,
@@ -347,13 +350,7 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
         resources,
         agent,
         queue,
-        {
-            "break_lease": break_lease,
-            "broke": broke,
-            # RS-owner-epoch, under the grant's own hold of the append lock (Bd7bb244b65): a
-            # lease never exists without the control session that claimed it, when one is known
-            "granted": lambda: _own(log, cfg, here),
-        },
+        {"break_lease": break_lease, "broke": broke, "granted": own},
     )
     if isinstance(lz, O.Outcome):
         return lz
@@ -492,11 +489,6 @@ def _claimed(
         sync_warn=wt.sync_note if wt else "",
         tree=_tree_choice(cfg, bound),
     )
-
-
-def _own(log, cfg, here) -> None:
-    """The claim's grant hook: this control session owns the lane from this claim on."""
-    OW.record_claim(log, cfg, log.agent_id, here, dated=True)
 
 
 def _acquire(  # noqa: PLR0913, PLR0917 -- the claim's own fields
