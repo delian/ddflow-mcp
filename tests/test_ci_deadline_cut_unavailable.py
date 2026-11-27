@@ -168,3 +168,15 @@ def test_a_hook_that_failed_on_its_own_keeps_its_stage_failed():
     out = _hooks(("ruff check", "Failed", "a.py:1:1: F401"), ("tests", "Failed", CUT))
     res = R._result(_run(out), "", CMD, "abc", "main", scope)
     assert res.status == "failed" and scope.unran == set(), (res.status, scope.unran)
+
+
+def test_the_abort_right_after_unterminated_progress_on_the_other_stream_is_a_cut():
+    """As in the real logs: the abort (stderr) follows pytest's progress dots (stdout) on one line,
+    whether the hook's pipe merged them or CommandRun.output joined out and err."""
+    res = R._result(
+        CommandRun("ran", command=CMD, code=1, out=".....", err=CUT + "\n"),
+        "", CMD, "abc", "main", _scope(),
+    )  # fmt: skip
+    assert res.status == "unavailable", res.reason
+    merged = _hooks(("tests", "Failed", f"....................{CUT}\n{CUT}\nF{CUT}"))
+    assert R._result(_run(merged), "", CMD, "abc", "main", _scope()).status == "unavailable"

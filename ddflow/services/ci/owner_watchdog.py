@@ -24,6 +24,7 @@ writes and the instant the suite compares agree without any clock discipline bet
 
 from __future__ import annotations
 
+import re
 import threading
 from pathlib import Path
 
@@ -45,15 +46,19 @@ POLL_S = 0.5
 #: code alone).
 OWNER_GONE = "the ddflow ci run that owns this suite is gone"
 DEADLINE_PAST = "the ddflow ci run's overall deadline has passed"
+#: A line holding the abort: pytest's progress characters (``.FEsxX``) at most, then the abort.
+_CUT_LINE = re.compile(r"^[.FEsxX]*" + re.escape(f"ddflow: {DEADLINE_PAST}") + r"$")
 
 
 def was_cut(output: str) -> bool:
     """Whether a stage's output carries this watchdog's deadline abort: the stage was ended at the
-    run's overall deadline and gave no verdict of its own (Bbf2de58397). Only the line exactly as
-    `_abort` writes it counts -- whole, flush-left -- so a test that merely quotes the phrase (an
-    assertion echoed by pytest, an indented log) is not read as the abort."""
-    line = f"ddflow: {DEADLINE_PAST}"
-    return any(row.rstrip() == line for row in (output or "").splitlines())
+    run's overall deadline and gave no verdict of its own (Bbf2de58397). The abort is written to
+    stderr, which shares the hook's pipe with pytest's stdout, so it can land right after an
+    unterminated progress run (``.....ddflow: ...``, one line per xdist worker after that). A line
+    counts when it is the abort, preceded by nothing but pytest progress characters -- so a test
+    that merely quotes the phrase (an assertion echoed by pytest, an indented log) is not read as
+    the abort."""
+    return any(_CUT_LINE.match(row.rstrip()) for row in (output or "").splitlines())
 
 
 def owner_env(deadline: float, owner_pid: int | None = None) -> dict[str, str]:
