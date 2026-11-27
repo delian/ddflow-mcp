@@ -204,6 +204,13 @@ unverified = [
   "[acp] whether kilo acp speaks ACP on stdio or on the --port it lists (it starts a server, so a person runs it); probe: kilo acp --port 0 < /dev/null",
 ]
 
+[facts."orchestration.dispatch"]
+s = "documented"
+src = "ddflow/templates/drivers/deltas/kilo-cline.md (Iteration and Subagents)"
+d = "2026-11-27"
+by = "Kilo driver update, DX-kilo-orchestrator-generic"
+note = "ordinary implement workers, not a verified native lane-steering probe"
+
 # P-spawn.facts: how delegation behaves (research doc: docs/ddflow/research/spawn-semantics.md).
 [spawn]
 "native.tool" = "task"

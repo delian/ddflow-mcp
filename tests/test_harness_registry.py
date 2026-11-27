@@ -113,10 +113,12 @@ def test_kilo_registers_no_dedicated_wave_orchestrator():
     assert kilo.orchestration is not None and kilo.orchestration.none is False
     assert kilo.orchestration.loop == "background-subagents"
     assert kilo.orchestration.keepalive == "session-goal"
-    # roborev 5438: omission must not turn the actual steering gap into an answer.
+    # roborev 5438: explicit documented implement dispatch, not field omission/verification.
     assert kilo.orchestration.dispatch == "task (one ordinary implement worker per lane)"
     assert not kilo.orchestration.persist
-    assert parity_answers.answers(kilo)["steer"] == "unverified"
+    assert kilo.facts["orchestration.dispatch"]["s"] == "documented"
+    assert "kilo-cline.md" in kilo.facts["orchestration.dispatch"]["src"]
+    assert parity_answers.answers(kilo)["steer"] == "documented"
 
 
 def test_every_descriptor_loads_and_has_its_delta_doc():
