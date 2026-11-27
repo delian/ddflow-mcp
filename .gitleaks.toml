@@ -196,8 +196,12 @@ useDefault = true
   # real 16-hex token recorded under any other key (api_key, token, secret, …) is not the
   # `cache_key` fragment, so it still fires.
   regexTarget = "match"
-  paths = ['''^\.ddflow/events/[^/]+\.jsonl$''']
-  regexes = ['''^cache_key":"[0-9a-f]{16}"$''']
+  # 2026-11-27 (B2bff2a14b1): docs/ddflow/RESEARCH.md, the view `ddflow render` generates from
+  # the research records, quotes earlier gitleaks output that names such a digest -- in this
+  # form and as `cache_key:"…"` -- so that one generated file is added, with the same bare
+  # 16-hex value and nothing wider. Masking such quotes at the renderer is follow-up work.
+  paths = ['''^(?:\.ddflow/events/[^/]+\.jsonl|docs/ddflow/RESEARCH\.md)$''']
+  regexes = ['''^cache_key"?:"[0-9a-f]{16}"$''']
 
 [[allowlists]]
   # The committed event shard rs-l6.jsonl quotes a review finding that gives ddflow's
@@ -210,5 +214,8 @@ useDefault = true
   targetRules = ["generic-api-key"]
   condition = "AND"
   regexTarget = "match"
-  paths = ['''^\.ddflow/events/[^/]+\.jsonl$''']
+  # 2026-11-27 (B2bff2a14b1): the generated research view docs/ddflow/RESEARCH.md quotes the
+  # same placeholder in a research claim about this very false positive; that one file is
+  # added, the exact value unchanged.
+  paths = ['''^(?:\.ddflow/events/[^/]+\.jsonl|docs/ddflow/RESEARCH\.md)$''']
   regexes = ['''^HERMES_KEY=sk-live-abc123(?:[\s'"`,;:)\]}].*)?$''']
