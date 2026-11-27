@@ -15,6 +15,7 @@ supervised lane when the plan's route is `run` (and waits for it with `--blockin
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -313,15 +314,23 @@ def _engine(
         return O.ok("spawn", plan=data, engine=engine, text=f"{text}\n{pick.why}")
     call = data["run"]["call"]
     args = call["mcp"]["arguments"]
-    started = SR.run(repo, template=args["template"], item=args["item"], depth=depth, agent=agent)
-    started.data.update({"plan": data, "engine": engine})
+    run = SR.run(repo, template=args["template"], item=args["item"], depth=depth, agent=agent)
+    started = replace(
+        run, data={**run.data, "plan": data, "engine": engine}
+    )  # never mutate a reply
     if started.exit != O.OK or not blocking:
         return started
     lane = started.data["lane"]["id"]
-    waited = SRES.wait(repo, lane, timeout_s, agent)
-    waited.data.update({"plan": data, "engine": engine})
-    waited.data.setdefault("lane", {}).setdefault("id", lane)
-    return waited
+    got = SRES.wait(repo, lane, timeout_s, agent)
+    return replace(
+        got,
+        data={
+            **got.data,
+            "plan": data,
+            "engine": engine,
+            "lane": {"id": lane, **got.data.get("lane", {})},
+        },
+    )
 
 
 def spawn(repo: Path, **kw: Any) -> O.Outcome:
