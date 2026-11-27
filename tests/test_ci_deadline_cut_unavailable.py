@@ -194,3 +194,11 @@ def test_regression_the_watchdog_deadline_starts_after_the_suite_slot_wait(monke
     cut = Path(seen[OW.CUT_FILE_VAR])
     assert seen["dir_there"] and tree not in cut.parents and not cut.parent.exists()
     assert (tree / R.CUT_FILE).is_dir()
+
+
+def test_a_stage_that_exits_other_than_the_watchdogs_1_is_never_cut(tmp_path):
+    cut = tmp_path / "cut"
+    cut.write_text(DEADLINE)
+    env = {OW.CUT_FILE_VAR: str(cut), OW.DEADLINE_VAR: DEADLINE}
+    assert RS._mark_cut(CommandRun("ran", code=2, out="x"), env).kind == ""
+    assert RS._mark_cut(CommandRun("ran", code=1, out="x"), env).kind == RS.CUT

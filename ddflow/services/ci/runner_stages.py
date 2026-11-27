@@ -44,9 +44,10 @@ CUT = "deadline-cut"
 
 
 def _mark_cut(p, env_extra):
-    """``p``, marked `CUT` when it ran red and its watchdog wrote the cut file its env names --
-    the side channel, never the stage's output, which a test may fill with the same words."""
-    if p.ran and p.code and was_cut(env_extra):
+    """``p``, marked `CUT` when it exited 1 -- the watchdog's own exit, which pre-commit passes on
+    -- and its watchdog wrote the cut file its env names: the side channel, never the stage's
+    output, which a test may fill with the same words. Another exit is the command's own."""
+    if p.ran and p.code == 1 and was_cut(env_extra):
         return replace(p, kind=CUT)
     return p
 
