@@ -163,9 +163,22 @@ def decide(
         return "", ({**state, "fp": ""} if state.get("fp") else state)
     typed = text.startswith(("recover ", "resume ", "complete ", "question "))
     if max_chars and typed and len(text) > max_chars:
-        # Suppression is NOT a shown hint: preserve the last-shown timestamp and let the
-        # next valid short route speak immediately, without a blank fingerprinted cooldown.
-        return "", ({**state, "fp": ""} if state.get("fp") else state)
+        # The exact instruction is all-or-nothing, but its length must not hide independent
+        # admitted work: discard optional continuation text, not an ordinary safe fill hint.
+        independent = _work_text(
+            data,
+            max(0, free),
+            max_items,
+            [a for a in data.get("actions") or [] if a.get("verb") == "fill"],
+        )
+        if independent and not independent.startswith(
+            ("recover ", "resume ", "complete ", "question ")
+        ):
+            text = independent
+        else:
+            # Suppression is NOT a shown hint: preserve the last-shown timestamp and let the
+            # next valid short route speak immediately, without a blank fingerprinted cooldown.
+            return "", ({**state, "fp": ""} if state.get("fp") else state)
     if max_chars and len(text) > max_chars:
         text = (
             text[:max_chars]

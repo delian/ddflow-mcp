@@ -178,10 +178,14 @@ def _question_row(cfg: Config, act: Act, now: float, repo: str | None = None) ->
     }
 
 
+def _holder_text(data: dict) -> str:
+    return "" if data.get("holder") is None else str(data.get("holder"))
+
+
 def _renew_activity(activity: dict[str, tuple[float, int, str]], ev, item: str) -> None:
     old = activity.get(item)
     at = ev.data.get("at")
-    if old is None or at is None or ev.data.get("holder") != old[2]:
+    if old is None or at is None or _holder_text(ev.data) != old[2]:
         return  # metadata-only, former-holder, late and stale renewals never refresh this claim
     renewed_at = float(at)
     if renewed_at >= old[0]:
@@ -219,7 +223,7 @@ def remaining_resume_attempts(events, cfg: Config, now: float) -> dict[str, int]
             activity[item] = (
                 acquired_at,
                 int(ev.data.get("ttl_s", cfg.lease.ttl_s)),
-                str(ev.data.get("holder", "")),
+                _holder_text(ev.data),
             )
         elif ev.kind in {"item.completed", "item.abandoned", "item.reworked"}:
             awaiting.discard(item)

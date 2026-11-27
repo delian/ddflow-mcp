@@ -1128,6 +1128,23 @@ def test_b92_late_foreign_renewal_cannot_hide_next_lapsed_acquisition(log, cfg):
     assert remaining_resume_attempts(log.read_all(), cfg, CLOCK.wall())["STALL"] == 0
 
 
+def test_b92_renewals_normalize_legacy_holder_identity(log, cfg):
+    """Duck#13: missing and numeric holders still renew their own consistent generation."""
+    cfg.lease.grace_s = 0
+    now = CLOCK.wall()
+    for item, holder in (("MISSING", None), ("NUMERIC", 7)):
+        log.append("task.added", item, {"title": item})
+        log.append("item.started", item, {})
+        log.append("lease.acquired", item, {"holder": holder, "at": now - 100, "ttl_s": 10})
+        renewal = {"at": now - 90}
+        if holder is not None:
+            renewal["holder"] = holder
+        log.append("lease.renewed", item, renewal)
+        log.append("lease.acquired", item, {"holder": holder, "at": now - 80, "ttl_s": 20})
+
+    assert remaining_resume_attempts(log.read_all(), cfg, CLOCK.wall()) == {}
+
+
 def test_b92_zero_action_budget_preserves_a_live_exact_question(cfg):
     """Critic-delta falsifier: question returns before any CLI-dependent budget text."""
     cfg.dispatch.actions_max = 0

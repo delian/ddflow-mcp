@@ -95,6 +95,28 @@ def test_b92_resume_action_triggers_the_hint_without_a_launch_template_start():
     assert "controller" in text and "2000" in text
 
 
+def test_b92_overlong_instruction_does_not_hide_independent_fill():
+    resume = {
+        "verb": "resume",
+        "item": "research-item",
+        "owner": "controller",
+        "state": "actionable",
+        "next_call": {"cli": "ddflow claim research-item --repo /a/very/long/repository/path"},
+    }
+    fill = {
+        "verb": "fill",
+        "item": "OTHER",
+        "owner": "controller",
+        "state": "actionable",
+        "next_call": {"cli": "ddflow claim OTHER"},
+    }
+
+    text, _ = _decide({**_data(1, ("OTHER",)), "actions": [resume, fill]}, max_chars=40)
+
+    assert "start: OTHER" in text
+    assert "research-item --repo" not in text
+
+
 def test_b92_overlong_typed_routes_are_suppressed_not_partially_clipped():
     """Roborev 5376: exact commands and approval envelopes are all-or-nothing."""
     action = {
