@@ -772,6 +772,23 @@ def test_b92_waiter_reserved_item_is_not_an_actionable_fill(repo):
     assert "W" not in by_item
 
 
+def test_b92_pending_question_does_not_consume_an_independent_scheduling_slot(repo):
+    """Roborev 5381: waiters are not admissions; the free slot still takes independent work."""
+    _committed_paused_worktree(repo)
+    _request_paused_approval(repo)
+    assert run_cli(repo, "config", "--set", "schedule.parallel", "fixed")[0] == 0
+    assert run_cli(repo, "config", "--set", "schedule.max_parallel_tasks", "1")[0] == 0
+    assert run_cli(repo, "task", "add", "OTHER", "--title", "independent")[0] == 0
+
+    out = dispatch(repo, agent="controller", briefs=False)
+    by_item = {row["item"]: row for row in out.data["actions"]}
+
+    assert by_item["OTHER"]["verb"] == "fill"
+    assert by_item["OTHER"]["state"] == "actionable"
+    assert by_item["PAUSED"]["verb"] == "question"
+    assert by_item["PAUSED"]["state"] == "waiting_operator"
+
+
 def test_b92_full_parallel_slots_do_not_hide_pending_question(repo):
     """Standards#2: answering a person needs no worktree or schedule slot."""
     _committed_paused_worktree(repo)

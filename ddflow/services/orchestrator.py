@@ -547,10 +547,13 @@ def monitor(
         acts.append(Act("complete", it.id, f"merged ({it.merged_sha[:12]}) but not completed"))
 
     reservation_hold, parallel = admission or (None, None)
+    approval_waiters = set(_pending_by_item(state, now)) - {it.id for it in complete}
 
     def outside_scope(item: Item) -> Blocked | None:
         if scope is not None and item.id not in scope:
             return Blocked(item.id, "scope", "outside this dispatch item/phase")
+        if item.id in approval_waiters:
+            return Blocked(item.id, "state", "exact operator approval is already pending")
         return reservation_hold(item) if reservation_hold is not None else None
 
     ready = plan(state, cfg, agent=agent, now=now, hold=outside_scope, parallel=parallel).ready
