@@ -56,13 +56,13 @@ COMMANDS: tuple[Command, ...] = (
         description=(
             "Agent lanes from the log, read-only: harness, model, item, heartbeat and state "
             "(working, stale, waiting-on-glob naming the holder, idle-with-ready-work, "
-            "stopped, gone). A free lane with no event or heartbeat past [lanes].ghost_after_s is left out and "
-            "counted in a footer (all=true lists it). view=brief + lane: that lane's whole "
-            "first prompt. view=advise: concrete moves. view=lead: states with each lane's honest ETA and your pending "
+            "stopped, gone). A free lane silent past [lanes].ghost_after_s is only "
+            "counted (all=true lists it). view=brief + lane: that lane's "
+            "first prompt. view=advise: moves. view=lead: each lane's ETA and your pending "
             "asks. view=directive: record a lane's launch prompt for `ddflow handoff` RESUME. "
             "view=log + lane: what a launched lane was told and said. "
             "view=pty + lane: a pty lane's state; text sends to it, kind=stop|redraw. "
-            "view=owners: mine, peers, orphans by control session. view=adopt + lane + epoch: take an orphan (fenced compare-and-swap). "
+            "view=owners: mine, peers, orphans by control session. view=adopt + lane + epoch: take an orphan (fenced). "
             "view=parked: parked work; view=park|discard + lane=item (+ text: [restore=item:ID|glob:G|time:T|free] why). "
             "Starts no agent. Exit 2: nothing to show."
         ),
@@ -169,8 +169,8 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "approval",
-                help="view=approve, an agent: 'request' asks the operator, then the id they answered.",
-                cli_help="with approve, an agent: 'request' files an operator approval request (the operator answers in chat), then the approval id; a person at their own terminal passes none",
+                help="approve: 'request', then the answered id.",
+                cli_help="with approve, an agent: 'request' files an operator approval request (the operator answers in chat), then the approval id; a person passes none",
                 default=None,
             ),
             Param(
@@ -182,7 +182,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "all",
                 type="boolean",
-                help="List every lane, ghosts too, past the [output].max_rows cap.",
+                help="List every lane, ghosts too, past [output].max_rows.",
                 cli_help="list the gone lanes too and lift the row cap ([output].max_rows)",
                 default=False,
             ),
