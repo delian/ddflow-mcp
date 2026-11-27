@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import time
 import weakref
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -46,12 +46,16 @@ def load_scope() -> Iterator[None]:
 #: again: an append by another agent in between made a second read newer than the fold, which
 #: the command then folded AGAIN (the whole log, ~1 s of a 216k-event brief). The reference is
 #: weak and the entry drops with its State, so nothing here outlives the command.
-_FOLDED_FROM: dict[int, tuple[weakref.ref, list]] = {}
+_FOLDED_FROM: dict[int, tuple[weakref.ref, list, tuple | None]] = {}
 
 
-def remember_events(st: State, events: list) -> None:
+def remember_events(st: State, events: list, signature: tuple | None = None) -> None:
     key = id(st)
-    _FOLDED_FROM[key] = (weakref.ref(st, lambda _r, k=key: _FOLDED_FROM.pop(k, None)), events)
+    _FOLDED_FROM[key] = (
+        weakref.ref(st, lambda _r, k=key: _FOLDED_FROM.pop(k, None)),
+        events,
+        signature,
+    )
 
 
 def events_of(st: State) -> list | None:
@@ -64,6 +68,12 @@ def events_or_read(log: EventLog, st: State) -> list:
     """The events folded into ``st``; only a State made elsewhere reads the log."""
     events = events_of(st)
     return log.read_all() if events is None else events
+
+
+def _fold_signature(st: State) -> tuple | None:
+    """The pre-read State signature, or None when reuse is unsafe/unneeded."""
+    held = _FOLDED_FROM.get(id(st))
+    return held[2] if held is not None and held[0]() is st else None
 
 
 def missing_item_hint(reason: str, repo: Path) -> str:
@@ -105,20 +115,12 @@ def _load(repo: Path, agent: str = "") -> tuple[EventLog, Config, State]:
             return log, cfg, st
     # Label the fold with the version captured BEFORE its read. A due tick or another lane
     # can append after the fold; storing a post-fold signature would hide that event forever.
-    signature: list[tuple | None] = []
-    loaded = _load_fresh(
-        repo, agent, before_read=lambda log: signature.append(log.read_signature())
-    )
-    scope[key] = (*loaded, signature[0])
+    loaded = _load_fresh(repo, agent)
+    scope[key] = (*loaded, _fold_signature(loaded[2]))
     return loaded
 
 
-def _load_fresh(
-    repo: Path,
-    agent: str = "",
-    *,
-    before_read: Callable[[EventLog], None] | None = None,
-) -> tuple[EventLog, Config, State]:
+def _load_fresh(repo: Path, agent: str = "") -> tuple[EventLog, Config, State]:
     """Config FIRST, then the log — because the identity depends on the config.
 
     This used to be `EventLog(repo, agent)` with an empty `agent`, which falls to
@@ -132,8 +134,8 @@ def _load_fresh(
     # `agent.id = ""  [default]` from this path while the argv path reported the value the
     # env var actually set (`identity.bind`: the layer that actually WON).
     log, who = ID.open_log(repo, cfg, agent, bind_cfg=True)
-    if before_read is not None:
-        before_read(log)
+    # Capture before the fold so an append during ticks/read makes the next scoped load miss.
+    signature = log.read_signature() if _SCOPE.get() is not None else None
     events = log.read_all()
     st = fold(events, strict=False)
     # The high-water mark of every shard rises with what this clone sees (Ba24a8d32ee): a later
@@ -150,7 +152,7 @@ def _load_fresh(
     # A lease of ANOTHER clone is timed from when this clone first saw it renewed, not by the
     # claimant's wall clock (B5a6651cd8e). Here, once, like the overlay: every command's `st`.
     localize(st, log, time.time())
-    remember_events(st, events)
+    remember_events(st, events, signature)
     overlay(cfg, st)
     _run_ticks(repo, log, cfg, st)
     return log, cfg, st
