@@ -35,6 +35,7 @@ from ..core.model import fold
 from ..core.secret_shapes import session_secret_patterns
 from . import changefeed as CF
 from . import seen as SN
+from .spawn import notify as NT
 
 
 def _sizes(log) -> tuple[tuple[str, int], ...]:
@@ -77,9 +78,66 @@ def _fence(e: CF.Entry) -> str:
     )
 
 
+def _lane_key(e: CF.Entry) -> tuple[int, str]:
+    """The stable order lane ends are shown in: Lamport clock, then lane id."""
+    return (e.lamport, e.id)
+
+
+def _unshown(found: list[CF.Entry], cur: SN.Seen) -> list[CF.Entry]:
+    """``found`` without the lane ends a door already showed while the cursor waits behind a
+    lane end cut for length (P-spawn.notify): those at or before the remembered position."""
+    after = cur.extra.get("lane_after")
+    if not isinstance(after, list):
+        return found
+    try:
+        lamport, lane = after
+        at = (int(lamport), str(lane))
+    except (TypeError, ValueError):  # a hand-edited value: show everything again
+        return found
+    return [e for e in found if not (e.kind == NT.KIND and _lane_key(e) <= at)]
+
+
+def _ack(
+    repo: Path,
+    reader: str,
+    cur: SN.Seen,
+    found: list[CF.Entry],
+    text: str,
+    mark: int,
+    sizes: tuple[tuple[str, int], ...],
+) -> None:
+    """Move the cursor after ``text`` was delivered: past everything, unless a lane end was cut
+    for length: then only to just before the first one cut, with no shard sizes (the next door
+    reads again), and the position of the last lane end shown (Lamport clock, id: two values,
+    bounded) so the next door starts after it; every lane end drains in order, none repeats. A
+    count-only output (no record shown at all) is the configured delivery and moves on. Other
+    kinds keep today's cut-and-count (B8d6e2961e0)."""
+    lanes = sorted((e for e in found if e.kind == NT.KIND), key=_lane_key)
+    # only the in-order PREFIX counts as shown: a later, shorter line the length cut let through
+    # after a skipped one is shown again by the next door (a repeat, never a loss)
+    first_cut = next((i for i, e in enumerate(lanes) if _fence(e) not in text), len(lanes))
+    shown, cut = lanes[:first_cut], lanes[first_cut:]
+    kinds = CF.summarize(found)["kinds"]
+    if cut and shown:
+        last = max(shown, key=_lane_key)
+        SN.advance(
+            repo, reader, min(e.lamport for e in cut) - 1, (), delivered=kinds, pushed=True,
+            extra={"lane_after": [last.lamport, last.id]},
+        )  # fmt: skip
+        return
+    clear = {"lane_after": None} if cur.extra.get("lane_after") else None
+    SN.advance(repo, reader, mark, sizes, delivered=kinds, pushed=True, extra=clear)
+
+
 def _lines(entries: list[CF.Entry], max_lines: int) -> list[str]:
-    """Binding first (newest first inside each class), at most ``max_lines``, the rest counted."""
-    ranked = sorted(entries, key=lambda e: (not e.binding, -e.lamport))
+    """A reader's own lane ends first, oldest first (P-spawn.notify: only its master is ever shown
+    one), then binding (newest first inside each class), at most ``max_lines``, the rest counted."""
+    ranked = sorted(  # lane ends oldest first: one cut now is the first shown by the next door
+        entries,
+        key=lambda e: (
+            (0, False, *_lane_key(e)) if e.kind == NT.KIND else (1, not e.binding, -e.lamport, "")
+        ),
+    )
     shown = [f"- {'[binding] ' if e.binding else ''}{_fence(e)}" for e in ranked[:max_lines]]
     more = len(ranked) - len(shown)
     if more > 0:
@@ -134,11 +192,39 @@ def pending(
         events,
         base,
         exclude_agent=reader,
-        relevant_to=relevant_to,
+        relevant_to=_masters_lanes(repo, reader, relevant_to),
         binding_kinds=_binding_kinds(),
         clean=_clean(cfg),
     )
     return found, mark, sizes, cur
+
+
+def _masters_lanes(
+    repo: Path, reader: str, inner: Callable[[CF.Entry], bool] | None
+) -> Callable[[CF.Entry], bool]:
+    """``inner`` with a lane's end kept only for the master that started it (P-spawn.notify)."""
+    lanes = NT.masters(repo)
+
+    def keep(e: CF.Entry) -> bool:
+        if e.kind == NT.KIND:
+            return NT.is_masters(e, reader, lanes)
+        return inner(e) if inner is not None else True
+
+    return keep
+
+
+def start_cursor(repo: Path, log, reader: str) -> bool:
+    """Start ``reader``'s change cursor NOW if it has none (P-spawn.notify): a master that spawns a
+    lane before any door met it would otherwise start its cursor past that lane's end and never
+    hear it. True when a cursor was started; an existing cursor is never moved."""
+    if not reader or not SN.read(repo, reader).fresh:
+        return False
+    # sizes first: an append after them leaves them stale, so the next door reads again. An end
+    # that lands between the two reads is not this reader's: spawn --run starts the cursor before
+    # it starts its own lane, and a master with an earlier lane already has a cursor (returned
+    # above; seen.start re-checks under the lock)
+    sizes = _sizes(log)
+    return SN.start(repo, reader, _mark_of(log.read_all()), sizes)
 
 
 def _held_globs(st, cfg: Config, reader: str) -> list[str]:
@@ -161,13 +247,24 @@ def _record_globs(st, e: CF.Entry) -> list[str] | None:
     return [str(g) for g in globs] if isinstance(globs, list) and globs else None
 
 
-def relevance(st, cfg: Config, reader: str, path: str = "", globs: list[str] | None = None):
+def relevance(
+    st,
+    cfg: Config,
+    reader: str,
+    path: str = "",
+    globs: list[str] | None = None,
+    *,
+    repo: Path,
+):
     """A predicate: does the change's record apply to the reader's held item, the path being
     edited, or everywhere (no globs)? ``globs`` overrides the held item's."""
     mine = list(globs) if globs is not None else _held_globs(st, cfg, reader)
     shared = list(cfg.lease.shared_globs)
+    lanes = NT.masters(repo)
 
     def keep(e: CF.Entry) -> bool:
+        if e.kind == NT.KIND:  # a lane's end is its master's to hear, nobody else's
+            return NT.is_masters(e, reader, lanes)
         theirs = _record_globs(st, e)
         if theirs is None:
             return True
@@ -202,10 +299,13 @@ def brief_section(repo: Path, log, cfg: Config, st, reader: str, *, dry_run: boo
         if not dry_run and cur.sizes != sizes:
             SN.advance(repo, reader, mark, sizes)
         return ""
+    found = _unshown(found, cur)
+    if not found:
+        return ""
     head = f"\n## Changed since you last looked ({len(found)})\n{PV.DATA_RULE}"
     text = _cut(_lines(found, cfg.changes.brief_max_lines), head, cfg.session.brief_max_tokens // 4)
     if not dry_run:
-        SN.advance(repo, reader, mark, sizes, delivered=CF.summarize(found)["kinds"], pushed=True)
+        _ack(repo, reader, cur, found, text, mark, sizes)
     return text + "\n"
 
 
@@ -230,7 +330,7 @@ def claim_section(repo: Path, log, cfg: Config, st, item: str, reader: str) -> s
             events,
             last,
             exclude_agent=reader,
-            relevant_to=relevance(st, cfg, reader, globs=globs),
+            relevant_to=relevance(st, cfg, reader, globs=globs, repo=repo),
             binding_kinds=_binding_kinds(),
             clean=_clean(cfg),
         )
@@ -273,12 +373,13 @@ def push(
             events,
             int(cur.mark or 0),
             exclude_agent=reader,
-            relevant_to=relevance(st, cfg, reader, path=path),
+            relevant_to=relevance(st, cfg, reader, path=path, repo=repo),
             binding_kinds=_binding_kinds(),
             clean=_clean(cfg),
         )
         if e.binding or not cfg.changes.inject_binding_only
     ]
+    found = _unshown(found, cur)
     if not found:
         SN.advance(
             repo, reader, mark, sizes
@@ -287,7 +388,7 @@ def push(
     n = sum(e.binding for e in found)
     head = f"ddflow: {len(found)} change{'s' if len(found) != 1 else ''} since your last look ({n} binding). {PV.DATA_RULE}"
     text = _cut(_lines(found, cfg.changes.brief_max_lines), head, cfg.changes.hook_max_tokens)
-    SN.advance(repo, reader, mark, sizes, delivered=CF.summarize(found)["kinds"], pushed=True)
+    _ack(repo, reader, cur, found, text, mark, sizes)
     return text
 
 
@@ -298,4 +399,8 @@ def mcp_note(repo: Path, log, cfg: Config, reader: str) -> str:
     if not text:
         return ""
     head = text.splitlines()[0].split(". ", 1)[0]
-    return f"{head}. Read them with `ddflow changes`."
+    # a lane's end is the master's own news: its fenced line comes with the note (P-spawn.notify),
+    # since the cursor already moved past it and `ddflow changes` would not show it again
+    lanes = [ln for ln in text.splitlines()[1:] if f'kind="{NT.KIND}"' in ln]
+    tail = ("\n" + PV.DATA_RULE + "\n" + "\n".join(lanes)) if lanes else ""
+    return f"{head}. Read them with `ddflow changes`.{tail}"
