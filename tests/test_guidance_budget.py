@@ -7,8 +7,12 @@ A short charter (id and title, one line each) is reserved first and never cut.
 
 from __future__ import annotations
 
+import shutil
+import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
@@ -24,7 +28,14 @@ RULES = 7
 DECISIONS = 120
 
 
-def _project(repo: Path) -> None:
+#: How many times this module built the 7-rule, 120-decision project. B95b5cf6816: each test used to
+#: build it again (128 CLI calls, ~3 minutes under host load), so five tests timed out together; the
+#: project is built ONCE per module and each test gets a private copy of it.
+_BUILDS = {"n": 0}
+
+
+def _build(repo: Path) -> None:
+    _BUILDS["n"] += 1
     assert run_cli(repo, "init")[0] == 0
     (repo / "CLAUDE.md").write_text("# rules\n")
     for i in range(RULES):
@@ -39,8 +50,34 @@ def _project(repo: Path) -> None:
     assert run_cli(repo, "task", "add", "T1", "--title", "zebra", "--globs", "src/z.py")[0] == 0
 
 
-def test_the_brief_lists_every_rule_charter_line(repo):
-    _project(repo)
+@pytest.fixture(scope="module")
+def built(tmp_path_factory) -> Path:
+    """The project, built once for the module (a real git repository, as the `repo` fixture makes)."""
+    root = tmp_path_factory.mktemp("guidance") / "proj"
+    root.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "main", str(root)], check=True)
+    for k, v in (
+        ("user.email", "t@example.com"),
+        ("user.name", "Test"),
+        ("commit.gpgsign", "false"),
+    ):
+        subprocess.run(["git", "-C", str(root), "config", k, v], check=True)
+    (root / "README.md").write_text("# proj\n")
+    subprocess.run(["git", "-C", str(root), "add", "README.md"], check=True)
+    subprocess.run(["git", "-C", str(root), "commit", "-qm", "init"], check=True)
+    _build(root)
+    return root
+
+
+def _project(repo: Path, built: Path) -> None:
+    """`repo` becomes a private copy of the module's project: a test that changes config changes
+    only its own copy."""
+    shutil.rmtree(repo)
+    shutil.copytree(built, repo, symlinks=True)
+
+
+def test_the_brief_lists_every_rule_charter_line(repo, built):
+    _project(repo, built)
     data = lifecycle.brief(repo, item="T1", agent="a1").data
     for i in range(RULES):
         assert f"r-charter{i}" in data["text"] and f"Charter title {i}" in data["text"], i
@@ -57,22 +94,22 @@ def test_a_pinned_rule_survives_the_cut():
     assert "more rules: r-a" in got[-1]  # the cut names what it dropped
 
 
-def test_the_launch_brief_carries_the_charter(repo):
-    _project(repo)
+def test_the_launch_brief_carries_the_charter(repo, built):
+    _project(repo, built)
     out = run_cli(repo, "brief", "--for-agent", "sub-1", "T1")[1]
     for i in range(RULES):
         assert f"r-charter{i}" in out, i
 
 
-def test_the_charter_cap_is_a_knob(repo):
-    _project(repo)
+def test_the_charter_cap_is_a_knob(repo, built):
+    _project(repo, built)
     assert run_cli(repo, "config", "session.rules_charter_tokens", "0")[0] == 0
     text = lifecycle.brief(repo, item="T1", agent="a1").data["text"]
     assert "Charter title 0" not in text
 
 
-def test_the_claim_block_reserves_slots_for_rules(repo):
-    _project(repo)
+def test_the_claim_block_reserves_slots_for_rules(repo, built):
+    _project(repo, built)
     _log, cfg, st = _load(repo, "a1")
     got = GI.for_item(cfg, st, "T1", budget=GI.door_budget(cfg))
     held = [r.id for r in got.records("rule")]
@@ -82,8 +119,8 @@ def test_the_claim_block_reserves_slots_for_rules(repo):
     assert none.records("rule") == []
 
 
-def test_the_charter_survives_the_backstop_on_a_tiny_budget(repo):
-    _project(repo)
+def test_the_charter_survives_the_backstop_on_a_tiny_budget(repo, built):
+    _project(repo, built)
     assert run_cli(repo, "config", "session.brief_max_tokens", "420")[0] == 0
     data = lifecycle.brief(repo, item="T1", agent="a1").data
     for i in range(RULES):
@@ -132,3 +169,9 @@ def test_a_rule_the_charter_cut_keeps_its_text_in_the_rules_block():
 def test_listed_reads_the_ids_of_charter_lines_not_of_the_cut_line():
     text = "- [r-a] A\n- [r-b] B (pinned)\n- _2 more rules: r-c, r-d; `ddflow rule list`_"
     assert CH.listed(text) == {"r-a", "r-b"}
+
+
+def test_zz_the_project_was_built_once_for_the_whole_module(built):
+    """B95b5cf6816: the expensive project is built once per module, not once per test (named to run
+    last in the module; pytest keeps definition order)."""
+    assert _BUILDS["n"] == 1
