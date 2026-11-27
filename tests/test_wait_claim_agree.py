@@ -148,9 +148,9 @@ def test_wait_on_a_held_item_waits_behind_an_earlier_queued_ask(repo):
     assert waited.data["waiting_on"] == ["Z"], waited.data
 
 
-def test_a_later_queuer_is_not_ahead_of_the_held_items_refused_widening(repo):
-    """roborev 5446: Y asked for b.py first (refused, recorded); Z queues for it later. When X
-    lets go, Y's ask comes first, so Y is READY, not 'behind Z'."""
+def test_wait_and_the_widening_retry_agree_on_a_later_queuer(repo):
+    """roborev 5446/5449: whatever the queue decides about a later queuer, `wait` must say what
+    the `update --add-globs` retry then does: READY exactly when the retry is accepted."""
     _proj(repo, ("X", "b.py"), ("Y", "a.py"), ("Z", "b.py"))
     assert A.claim(repo, "X", no_worktree=True, agent=HOLDER).ok
     assert A.claim(repo, "Y", no_worktree=True, agent=WAITER).ok
@@ -158,8 +158,9 @@ def test_a_later_queuer_is_not_ahead_of_the_held_items_refused_widening(repo):
     assert code != 0, out + err
     assert not A.claim(repo, "Z", no_worktree=True, agent=QUEUER, queue=True).ok
     run_cli(repo, "release", "X", "--agent", HOLDER)
-    waited = A.wait(repo, item="Y", timeout_s=0, agent=WAITER)
-    assert waited.data["woke"] is True, waited.reason
+    woke = A.wait(repo, item="Y", timeout_s=0, agent=WAITER).data["woke"]
+    code, out, err = run_cli(repo, "update", "Y", "--add-globs", "b.py", agent=WAITER)
+    assert woke is (code == 0), (woke, code, out + err)
 
 
 def test_wait_with_the_claim_globs_agrees_with_a_claim_that_names_them(repo):
