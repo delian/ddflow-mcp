@@ -83,7 +83,7 @@ def _into_specs(raw) -> list[str]:
         parts = re.split(r",(?!\s)", text)
         if len([p for p in parts if p.strip()]) < 2:  # noqa: PLR2004 -- a split has two parts
             # specs joined with ", " (`A=One, B=Two`): cut before each `<id>=` instead
-            parts = re.split(r",(?=\s*[^,=\s]*\s*=)", text)
+            parts = re.split(r",(?=\s*[^,=\s]+\s*=)", text)
     return [p.strip() for p in parts if p.strip()]
 
 

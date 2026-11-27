@@ -105,6 +105,7 @@ def test_a_split_part_with_spaces_in_its_id_is_refused(repo):
         ("P1.a=Rollout, timeout=30,P1.b=Verify", {"P1.a": "Rollout, timeout=30", "P1.b": "Verify"}),
         ("P1.a=one,P1.b,P1.c=three", {"P1.a": "one", "P1.b": None, "P1.c": "three"}),
         ("P1.a=one, P1.b=two", {"P1.a": "one", "P1.b": "two"}),
+        ("A=Docs for , = and !=, B=Two", {"A": "Docs for , = and !=", "B": "Two"}),
     ],
 )
 def test_specs_are_cut_only_at_a_comma_with_no_space_after(into, want):
