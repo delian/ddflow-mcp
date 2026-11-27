@@ -113,7 +113,9 @@ class Ctx:
         #: Kept for `ddflow identify`: `bind` below rewrites `cfg.agent.id`, so resolving again
         #: afterwards would report the config layer for every identity.
         self.identity = ID.AgentId(who.id, "ddflow_identify" if harness else who.source)
-        ID.bind(self.cfg, self.identity)
+        # `cli`: the invocation's own answer, so `agent_marker` does not read the resolved id
+        # as a typed `--agent` (B317f564e82) and names a harness's declaration as one.
+        ID.bind(self.cfg, self.identity, cli=True)
         self.log = EventLog(
             self.repo,
             self.cfg.agent.id,
