@@ -181,6 +181,26 @@ def _sweep_view(repo: Path, item: str, apply: bool, agent: str) -> O.Outcome:
     return _sweep_outcome(found, harness, data)
 
 
+def _plan_recovery(
+    repo, cfg, log, facts, actions, recoveries, salvageable, why_items: str
+) -> O.Outcome:
+    """Render an already measured plan, with the same operator and stop evidence."""
+    data = {
+        "found": [a.as_dict() for a in actions],
+        "count": len(actions),
+        "classes": {c: sum(1 for a in actions if a.cls == c) for c in RP.CLASSES},
+        "salvageable": len(salvageable),
+        "applied": False,
+        "paused": facts.kill_switch,
+        "stop_reason": SR.stop_reason(repo, cfg, log) if facts.kill_switch else "",
+        "operator_actions": _operator_actions(actions),
+        "_render": {"plan": True, "actions": actions, "recoveries": recoveries},
+    }
+    if not actions:
+        return O.nothing("recover", f"Nothing to recover — no {why_items}.", **data)
+    return O.ok("recover", **data)
+
+
 def recover(
     repo: Path,
     *,
@@ -238,20 +258,7 @@ def recover(
     salvageable = [r for r in recoveries if needs_salvage(r)]
 
     if plan:
-        data = {
-            "found": [a.as_dict() for a in actions],
-            "count": len(actions),
-            "classes": {c: sum(1 for a in actions if a.cls == c) for c in RP.CLASSES},
-            "salvageable": len(salvageable),
-            "applied": False,
-            "paused": facts.kill_switch,
-            "stop_reason": SR.stop_reason(repo, cfg, log) if facts.kill_switch else "",
-            "operator_actions": _operator_actions(actions),
-            "_render": {"plan": True, "actions": actions, "recoveries": recoveries},
-        }
-        if not actions:
-            return O.nothing("recover", f"Nothing to recover — no {why_items}.", **data)
-        return O.ok("recover", **data)
+        return _plan_recovery(repo, cfg, log, facts, actions, recoveries, salvageable, why_items)
 
     if not (recoveries or dead or jobs or queue):
         return O.nothing("recover", f"Nothing to recover — no {why_items}.")
