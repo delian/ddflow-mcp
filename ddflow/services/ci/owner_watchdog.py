@@ -78,7 +78,7 @@ def was_cut(env: dict[str, str] | None) -> bool:
     if not path or not deadline:
         return False
     try:
-        return Path(path).read_text(encoding="utf-8").strip() == deadline
+        return Path(path).read_bytes().strip() == deadline.encode()  # any other bytes: no cut
     except OSError:
         return False
 

@@ -158,8 +158,8 @@ def test_a_cut_file_some_test_wrote_is_not_this_runs_cut(tmp_path):
     watchdog armed with another deadline) is no cut, and a stage starts with no file."""
     path = tmp_path / "cut"
     env = {OW.CUT_FILE_VAR: str(path), OW.DEADLINE_VAR: DEADLINE}
-    for other in ("x", repr(99.0)):
-        path.write_text(other)
+    for other in (b"x", repr(99.0).encode(), b"\xff\xfe"):
+        path.write_bytes(other)
         assert not OW.was_cut(env)
     path.write_text(DEADLINE)
     OW.clear_cut(env)
