@@ -50,6 +50,15 @@ class SuitesConfig:
         doc="The aging bound of the suite queue: a waiting run that has waited this many times its own predicted cost goes first, whatever the class or cost of the others, so a long run is never starved by short ones or by higher classes. Must be above 0.",
         check=_positive_float,
     )
+    overdue_share: float = knob(
+        0.5,
+        doc="Caps the aging bound by the wait budget: a waiting run is also overdue once it has waited this share of `[ci].suite_wait_s`, whichever of the two bounds comes first. Without it a long run (3 x a 25-minute suite) could never be aged before its 30-minute wait ran out, and was bounced on every attempt. The aged run then gets the head's own wait budget to take the slot. Above 0 and below 1.",
+        check=lambda v: (
+            ""
+            if isinstance(v, int | float) and not isinstance(v, bool) and 0 < v < 1
+            else "must be a number above 0 and below 1"
+        ),
+    )
     agent_share: float = knob(
         0.5,
         doc="The most of the waiting suite runs one agent may lead, as a share of the queue (rounded up, at least one): the agent's other runs wait behind everybody else's, never dropped. A lone agent keeps its own order. Between 0 and 1.",

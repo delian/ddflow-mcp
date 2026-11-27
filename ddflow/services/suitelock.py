@@ -39,6 +39,7 @@ from typing import Any
 
 from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.env import DEFAULT as ENV
+from ..config_sections.suites import SuitesConfig
 from ..infra import fsio
 from ..infra import signals as SIG
 from . import slots as SLOTS
@@ -341,15 +342,17 @@ def _say_default(text: str) -> None:
 
 
 def _note_of(
-    cfg: Any, directory: Path, holder: str, klass: str | None, scope: str
-) -> tuple[str, float, str] | None:
-    """The ticket's note: its class, predicted cost and agent; None without a ``[suites]``
-    section (the queue then stays first in, first out)."""
+    cfg: Any, directory: Path, holder: str, klass: str | None, scope: str, wait_s: float = 0.0
+) -> tuple[str, float, str, float] | None:
+    """The ticket's note: its class, predicted cost, agent and its own aging cap (from this
+    waiter's wait budget ``wait_s`` -- else `[ci].suite_wait_s` -- and `[suites].overdue_share`);
+    None without a ``[suites]`` section (the queue then stays first in, first out)."""
     if not hasattr(cfg, "suites"):
         return None
     kind = klass or SQ.classify(holder, cfg.suites.class_patterns)
     cost = SQ.predicted_cost(directory, scope, keep=int(cfg.suites.cost_runs))
-    return (kind, cost or float(cfg.suites.default_cost_s), _key(holder))
+    cap = SQ.overdue_cap(float(wait_s) or _wait_budget(cfg), _overdue_share(cfg))
+    return (kind, cost or float(cfg.suites.default_cost_s), _key(holder), cap)
 
 
 def _ordered(cfg: Any, queue: Path, names: list[str]) -> list[SQ.Waiting]:
@@ -370,6 +373,10 @@ def _ordered(cfg: Any, queue: Path, names: list[str]) -> list[SQ.Waiting]:
                 float(note.get("cost_s") or 0.0),
                 str(note.get("agent") or n.split("-", 1)[-1].rsplit(".", 1)[0]),
                 waited,
+                # the ticket's OWN cap, as its owner recorded it; a note without one (an older
+                # ddflow, an unreadable note) is judged by this reader's configured cap
+                float(note.get("cap_s") or 0)
+                or SQ.overdue_cap(_wait_budget(cfg), _overdue_share(cfg)),
             )
         )
     if not hasattr(cfg, "suites"):
@@ -379,7 +386,25 @@ def _ordered(cfg: Any, queue: Path, names: list[str]) -> list[SQ.Waiting]:
         max_wait_factor=float(cfg.suites.max_wait_factor),
         agent_share=float(cfg.suites.agent_share),
         default_cost_s=float(cfg.suites.default_cost_s),
+        # each ticket carries its own cap (its waiter's budget, B726e5a138c): no observer's
+        # own budget may change who is overdue, so the queue-wide cap is none
+        overdue_cap_s=float("inf"),
     )
+
+
+_DEFAULT_SHARE = SuitesConfig().overdue_share
+
+
+def _overdue_share(cfg: Any) -> float:
+    """`[suites].overdue_share`; a hand-built config without it gets the knob's own default."""
+    suites = getattr(cfg, "suites", None)
+    if suites is None or not hasattr(suites, "overdue_share"):
+        return _DEFAULT_SHARE
+    return float(cfg.suites.overdue_share)
+
+
+def _wait_budget(cfg: Any) -> float:
+    return float(getattr(getattr(cfg, "ci", None), "suite_wait_s", 0) or 0)
 
 
 def _default_cost(cfg: Any) -> float:
@@ -507,7 +532,7 @@ def hold(  # noqa: PLR0913  -- an entry point with many documented keyword-only 
     tick = _ticker(on_tick, tick_s)
     watch = _Admission(cfg, directory, slots_n, source, cores)
     with contextlib.ExitStack() as stack:
-        mine = _note_of(cfg, directory, holder, klass or _CLASS.get(), scope)
+        mine = _note_of(cfg, directory, holder, klass or _CLASS.get(), scope, wait)
         ticket = stack.enter_context(_Ticket(queue, holder, grace_s, mine))
         name = ticket.name
         head_since: float | None = None  # monotonic when this waiter FIRST reached the head
