@@ -10,13 +10,14 @@ import ddflow.core.defs as D
 
 DATA_KINDS = (
     "assumption attention attestation commlog contract fitness proposal requirement risk "
-    "stakeholder vendor evalfixture constellation_member"
+    "stakeholder vendor evalfixture constellation_member daemon"
 ).split()
 #: Minimal valid fields, and a record each links to, per kind.
 MIN = {
     "requirement": {"title": "t", "source": "https://x/y"},
     "contract": {"title": "t", "vendor": "acme", "document": "d"},
     "evalfixture": {"title": "t", "workflow": "wf"},
+    "daemon": {"kind": "scheduler", "command": "t", "owner": "owner-a"},
     "constellation_member": {
         "name": "t",
         "constellation": "c",

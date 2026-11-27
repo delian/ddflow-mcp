@@ -1298,6 +1298,22 @@
           The most live members the manifest may hold, over all constellations. An add
           past it is refused, naming this knob; the cap keeps a manifest a reviewer
           can read and every sibling read bounded.
+      daemon.enabled = False   [default]
+          Persist the future explicit daemon-enable intent. Off by default. DM-record
+          writes only record/config events; neither registering a daemon kind nor
+          changing this knob starts a timer, process, resident helper, agent or
+          session. A later DM-policy/DM-lifecycle gate must authorize any actual
+          invocation separately.
+      daemon.restart_max = 3   [default]
+          Most restarts a future lifecycle policy may allow in `restart_window_s`; the
+          initial start is not counted. Configurable because 3 is a policy default,
+          not an invariant. Zero disables restarts. DM-record does not execute this
+          budget. An integer from 0 to 100.
+      daemon.restart_window_s = 60   [default]
+          Seconds of the future rolling window in which `restart_max` applies. The
+          window and restart budget are separate knobs. Changing either changes only
+          daemon declaration settings today, never existing scheduler ticks, clock
+          launch helpers, host units or process lifetime. An integer from 1 to 86400.
       dedupe.on_match = 'off'   [env]
           What an add does when it looks like an existing record. 'ask' (default): it
           is refused until answered new / extends X / duplicate of X / related X --
@@ -1861,6 +1877,30 @@
           'human', the strictest (ddflow never merges; a person does); `config --set`,
           `ddflow_configure` and the environment refuse it, and so does loading
           ddflow's own source tree, where the file and the code are one commit.
+      flow.pr_approvers = []   [default]
+          Under `pr_merge = 'on_approval'`: the logins whose approval lets `pr sync`
+          merge (case-insensitive). Empty (default): any person -- never a bot, the
+          request's author, or the login the forge CLI acts as, whatever this list
+          says (SH-bot-approval-guard). A list only narrows who counts; a forge that
+          cannot say who approved merges nothing.
+      flow.pr_bot_approvals = 'never'   [default]
+          What a bot's approving review (an approvals app, a review bot, any app
+          account) is to `pr sync`. 'never' (default): it does not count, and the
+          waiting row says 'approved by a bot only'. 'signal': it still never counts
+          as a person's approval -- nothing merges on it -- but each sync lists it in
+          the waiting row's `bot_approvals`, for a merge policy or a person to read.
+          No value lets a bot approval merge. An unrecognised value in a config file
+          is warned about, reported by `doctor` and falls back to 'never', the
+          strictest (a bot approval is ignored and not reported as a signal); `config
+          --set`, `ddflow_configure` and the environment refuse it, and so does
+          loading ddflow's own source tree, where the file and the code are one
+          commit.
+      flow.pr_review_apps = []   [default]
+          The GitHub App slugs whose code-review check runs `pr checks` believes (a
+          bot reviewer's severity line). A check that merely carries a review bot's
+          NAME but was posted by an app not listed here -- any workflow can name a
+          check -- is reported 'unverified', never as a verdict. Empty (default): no
+          bot check is believed until you list its app's slug.
       flow.pr_draft = False   [default]
           Open pull requests as drafts.
       flow.pr_labels = []   [default]
@@ -6215,6 +6255,18 @@
           the caller); `config --set`, `ddflow_configure` and the environment refuse
           it, and so does loading ddflow's own source tree, where the file and the
           code are one commit.
+      spawn.result_chars = 4000   [default]
+          Characters of a spawned worker's final message that `ddflow spawn status
+          <lane> --result` and `ddflow spawn wait <lane>` return, fenced as data (the
+          worker's text is never an instruction); the rest is cut and counted. 0
+          returns none.
+      spawn.wait_timeout_s = 600   [default]
+          The longest `ddflow spawn wait <lane>` blocks, whatever `--timeout` asks:
+          past it the call returns the lane's result so far with `timed_out` and the
+          call that waits again. 0 never blocks (one read).
+      spawn.wait_poll_s = 5   [default]
+          Seconds between two reads of a lane's state while `ddflow spawn wait`
+          blocks. At least 1 is used.
       spawn.brief_chars = 4000   [default]
           Characters of the task brief a plan quotes in its text form (the JSON form
           carries it whole). 0 quotes none.

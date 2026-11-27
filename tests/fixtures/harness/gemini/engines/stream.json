@@ -1,0 +1,115 @@
+{
+  "_meta": {
+    "recorded": true,
+    "synthetic": false,
+    "source": "recorded: stdout of @google/gemini-cli 0.71.1 `gemini --skip-trust -m probe-model --approval-mode auto_edit -o stream-json` in the 2026-11-26 container probe (probes/agents/gemini/out/p14-stub-stdin.stdout); the model endpoint was a canned local Gemini-API stub, so the agent's events are real and the answer is canned. The rules are the fixture's own until a gemini stream-rules file ships (lane C)",
+    "version": "0.71.1"
+  },
+  "rules": [
+    {
+      "when": {
+        "path": "type",
+        "equals": "init"
+      },
+      "emit": "started",
+      "fields": {
+        "session": "session_id"
+      }
+    },
+    {
+      "when": {
+        "path": "type",
+        "equals": "tool_use"
+      },
+      "emit": "tool",
+      "fields": {
+        "name": "tool_name"
+      }
+    },
+    {
+      "when": {
+        "path": "type",
+        "equals": "error"
+      },
+      "emit": "error",
+      "fields": {
+        "message": "message"
+      }
+    },
+    {
+      "when": {
+        "path": "type",
+        "equals": "result"
+      },
+      "emit": "settled",
+      "fields": {
+        "input_tokens": "stats.input_tokens",
+        "output_tokens": "stats.output_tokens"
+      }
+    }
+  ],
+  "lines": [
+    {
+      "type": "init",
+      "timestamp": "2026-11-26T18:56:00.763Z",
+      "session_id": "77654826-9a2e-4a20-9420-31f0c0e00f5a",
+      "model": "probe-model"
+    },
+    {
+      "type": "message",
+      "timestamp": "2026-11-26T18:56:00.766Z",
+      "role": "user",
+      "content": "say ok\n"
+    },
+    {
+      "type": "message",
+      "timestamp": "2026-11-26T18:56:00.809Z",
+      "role": "assistant",
+      "content": "ok",
+      "delta": true
+    },
+    {
+      "type": "result",
+      "timestamp": "2026-11-26T18:56:00.851Z",
+      "status": "success",
+      "stats": {
+        "total_tokens": 13,
+        "input_tokens": 11,
+        "output_tokens": 2,
+        "cached": 0,
+        "input": 11,
+        "duration_ms": 89,
+        "tool_calls": 0,
+        "models": {
+          "probe-model": {
+            "total_tokens": 13,
+            "input_tokens": 11,
+            "output_tokens": 2,
+            "cached": 0,
+            "input": 11
+          }
+        }
+      }
+    }
+  ],
+  "exit_code": 0,
+  "expect": {
+    "events": [
+      [
+        "started",
+        {
+          "session": "77654826-9a2e-4a20-9420-31f0c0e00f5a"
+        }
+      ],
+      [
+        "settled",
+        {
+          "input_tokens": 11,
+          "output_tokens": 2
+        }
+      ]
+    ],
+    "skipped": 2,
+    "state": "exited"
+  }
+}
