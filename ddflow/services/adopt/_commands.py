@@ -158,8 +158,14 @@ def _update_managed(
 
 
 def _write_command(repo: Path, rel: str, src: Path, kind: str = "commands") -> str:
+    return write_managed_text(repo, rel, src.read_text("utf-8"), kind)
+
+
+def write_managed_text(repo: Path, rel: str, text: str, kind: str = "commands") -> str:
+    """Write ``text`` (front matter first, then the body ddflow manages) at ``rel`` under the same
+    ownership rules as a slash command: ddflow's own file is refreshed, the operator's is kept."""
     path = repo / rel
-    head, body = _split_front_matter(src.read_text("utf-8"))
+    head, body = _split_front_matter(text)
     region = _command_region(rel, kind)
     if path.exists() and not path.is_file():
         return Refused(f"SKIPPED {rel}: it exists and is not a file; move it and re-run adopt")
