@@ -1075,7 +1075,7 @@
          },
          "into": {
           "type": "string",
-          "description": "2+ 'sub-id=title' pairs by comma; by line if a title has ', x='."
+          "description": "2+ 'id=title' by comma; by line if a title has ', x='."
          },
          "phase": {
           "type": "string",
