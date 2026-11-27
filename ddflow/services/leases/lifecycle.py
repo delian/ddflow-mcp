@@ -406,7 +406,10 @@ def release(
         verified_state=verified_state,
     )
     if done:
-        _remote_drop(log, item_id, owner["holder"])
+        if verified_state is None:
+            _remote_drop(log, item_id, owner["holder"])
+        else:
+            verified_state._deferred_remote_drops.append((item_id, owner["holder"]))
     return done
 
 
@@ -552,8 +555,19 @@ def expire(
         verified_state=verified_state,
     )
     if done:
-        _remote_drop(log, item_id, owner["holder"])
+        if verified_state is None:
+            _remote_drop(log, item_id, owner["holder"])
+        else:
+            verified_state._deferred_remote_drops.append((item_id, owner["holder"]))
     return done
+
+
+def _drain_remote_drops(log: EventLog, state: State) -> None:
+    """Run deferred best-effort remote cleanup AFTER the outer append lock has exited."""
+    pending = list(getattr(state, "_deferred_remote_drops", ()))
+    state._deferred_remote_drops.clear()
+    for item_id, holder in pending:
+        _remote_drop(log, item_id, holder)
 
 
 def _file_conflict(

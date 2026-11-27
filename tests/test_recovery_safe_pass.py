@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import re
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,7 @@ from ddflow.core import recovery_plan as RP
 from ddflow.core.model import fold
 from ddflow.infra import worktree as W
 from ddflow.infra.log import EventLog
+from ddflow.infra.log import _lock as event_locks
 from ddflow.services import leases as L
 from ddflow.services import mergequeue as MQ
 from ddflow.services import recovery as SR
@@ -506,6 +508,72 @@ def test_propose_and_operator_actions_have_no_effect(repo):
     assert [r["applied"] for r in rows] == [False, False]
     assert all("shown only" in r["note"] for r in rows)
     assert [e.id for e in log.read_all()] == before
+
+
+def test_fingerprint_batches_large_file_sets_and_detects_content(repo, monkeypatch):
+    """A large path set has a real bounded identity, not an unbounded argv or missing digest."""
+    _log, wt, _planned = _stale_backlog_plan(repo)
+    directory = wt / "many"
+    directory.mkdir()
+    for index in range(700):
+        (directory / f"f-{index:04}.txt").write_text(f"content {index}\n")
+    run_git = W.git
+    calls = []
+
+    def check_batches(root, *args, **kwargs):
+        if args and args[0] == "hash-object":
+            paths = args[2:]
+            assert 0 < len(paths) <= 256
+            assert sum(len(name) + 1 for name in paths) <= 60_000
+            calls.append(paths)
+        return run_git(root, *args, **kwargs)
+
+    monkeypatch.setattr(W, "git", check_batches)
+    first = tree_snapshot(repo, str(wt), "")[1]
+    (directory / "f-0377.txt").write_text("changed after the snapshot\n")
+    second = tree_snapshot(repo, str(wt), "")[1]
+
+    assert first and second and first != second
+    assert len(calls) >= 4
+
+
+@pytest.mark.parametrize(("effect", "holder"), [("expire", "old-owner"), ("abandon", "incoming-owner")])
+def test_remote_cleanup_runs_once_after_the_outer_transaction(repo, monkeypatch, effect, holder):
+    """The backend runs outside the lock, not both before and inside its caller's transaction."""
+    if effect == "expire":
+        log, action, _claimed = _expired_plan(repo, monkeypatch)
+    else:
+        log, wt, _planned = _stale_backlog_plan(repo)
+        recorded = fold(log.read_all()).items["T1"]
+        assert L._acquire_locked(
+            log,
+            Config.load(repo),
+            "T1",
+            worktree=str(wt),
+            branch=recorded.branch,
+            holder=holder,
+            force=True,
+        )
+        later = time.time() + 4000.0
+        monkeypatch.setattr(L.time, "time", lambda: later)
+        planned = REPORTING.recover(repo, all=True, plan=True, agent="recovery-test")
+        action = _action(planned.data["found"], "abandon_stale_backlog")
+    configuration = Config.load(repo)
+    remote_config = replace(configuration, flow=replace(configuration.flow, claims="remote"))
+    monkeypatch.setattr(Config, "load", lambda _repo: remote_config)
+    calls = []
+
+    def drop(log_, item, owner):
+        assert not event_locks._HELD.get(event_locks._held_key(log_.lock_path), 0)
+        calls.append((item, owner))
+
+    monkeypatch.setattr(lease_lifecycle, "_remote_drop", drop)
+    first = SR.apply(repo, log, "recovery-test", [action], remote_config)
+    second = SR.apply(repo, log, "recovery-test", [action], remote_config)
+
+    assert first[0]["applied"] is True, first
+    assert second[0]["applied"] is False, second
+    assert calls == [("T1", holder)]
 
 
 @pytest.mark.parametrize("available", [True, False])

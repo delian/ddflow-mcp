@@ -20,30 +20,60 @@ def tree_snapshot(repo: Path, worktree: str, branch: str) -> tuple[str, str]:
     return (head, digest) if head == _tree_head(repo, worktree, branch) else ("", "")
 
 
-def _tree_fingerprint(repo: Path, worktree: str) -> str:
-    """Git-only identity of every measured tracked/untracked content, never its raw data.
+# Structural protocol/process bounds, below ordinary POSIX argument budgets. These are not
+# provider or mode knobs: raising them would change universal command-safety guarantees.
+_MAX_HASH_PATHS = 256
+_MAX_HASH_CHARS = 60_000
 
-    A binary HEAD diff covers tracked paths, modes, staged and unstaged content. Git's
-    read-only blob hashes then cover non-cache untracked/ignored paths. Empty output means
-    an unmeasurable tree, never permission to abandon unknown content.
+
+def _tree_fingerprint(repo: Path, worktree: str) -> str:
+    """Bounded metadata and working-content identity, never a binary patch dump.
+
+    Git's raw diff supplies tracked OIDs, modes, paths and staged state. Working-content
+    hashes add actual files (including non-cache untracked/ignored ones) in bounded argv
+    batches. Unknown/unreadable output fails closed. Nothing here assumes a small binary.
     """
     wt = W.load_path(repo, worktree) if worktree else None
     if wt is None or not wt.exists():
         return ""
-    tracked = W.git(wt, "diff", "--binary", "--no-ext-diff", "HEAD", "--", binary=True)
+    tracked = W.git(
+        wt, "diff", "--raw", "--no-abbrev", "--no-ext-diff", "-z", "HEAD", "--", binary=True
+    )
     names = W.git_paths(wt, "ls-files", "--others", "--exclude-standard")
     ignored = W.git_paths(wt, "ls-files", "--others", "--ignored", "--exclude-standard")
-    if not tracked.ok or names is None or ignored is None:
+    status = W.status(wt)
+    if not tracked.ok or names is None or ignored is None or status is None:
         return ""
-    names = sorted({name for name in (*names, *ignored) if not W.is_cache(name)})
-    hashed = W.git(wt, "hash-object", "--", *names, binary=True) if names else None
-    if hashed is not None and (not hashed.ok or len(hashed.out.splitlines()) != len(names)):
-        return ""
-    paths = b"".join(name.encode("utf-8", "surrogatepass") + b"\0" for name in names)
-    material = b"\0paths\n" + paths
-    if hashed is not None:
-        material += b"\0blobs\n" + hashed.out_bytes
+    # Untracked/ignored directories may be collapsed by status. ls-files already expands
+    # those entries to real files; hash-object must never be handed a directory summary.
+    fields = {entry.path for entry in status if entry.xy not in {"??", "!!"}}
+    fields.update(names)
+    fields.update(ignored)
+    ordered = sorted(field for field in fields if not W.is_cache(field))
+    blobs = []
+    for batch in _hash_batches(ordered):
+        answer = W.git(wt, "hash-object", "--", *batch, binary=True)
+        if not answer.ok or len(answer.out.splitlines()) != len(batch):
+            return ""
+        blobs.append(answer.out_bytes)
+    paths = b"".join(name.encode("utf-8", "surrogatepass") + b"\0" for name in ordered)
+    material = b"\0paths\n" + paths + b"\0blobs\n" + b"".join(blobs)
     return content_digest(tracked.out_bytes + material)
+
+
+def _hash_batches(names: list[str]) -> list[list[str]]:
+    """At most 256 paths or 60K path characters per process invocation."""
+    groups, group, characters = [], [], 0
+    for name in names:
+        width = len(name) + 1
+        if group and (len(group) == _MAX_HASH_PATHS or characters + width > _MAX_HASH_CHARS):
+            groups.append(group)
+            group, characters = [], 0
+        group.append(name)
+        characters += width
+    if group:
+        groups.append(group)
+    return groups
 
 
 def _tree_head(repo: Path, worktree: str, branch: str) -> str:

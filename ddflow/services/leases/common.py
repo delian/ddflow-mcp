@@ -56,6 +56,8 @@ def _assert_scope(log: EventLog, state: State | None, mark, item_id: str = "") -
             "verified_state needs its owning transaction and matching ledger mark",
             item=item_id,
         )
+    if getattr(state, "_deferred_remote_drops", None) is None:
+        state._deferred_remote_drops = []
 
 
 class _ProvenLog:

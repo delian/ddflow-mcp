@@ -32,6 +32,7 @@ from ..infra import worktree as W
 from ..services import leases as L
 from ..services import mergequeue as MQ
 from ..services import treefence as TF
+from ..services.leases.lifecycle import _drain_remote_drops
 
 #: Marker file that stops `recover --apply` from running anything (plan stays dry).
 KILL_SWITCH = "recovery.stop"
@@ -251,6 +252,7 @@ def _expire(repo: Path, log, a, cfg) -> dict:
             reason="recovery-plan sweep: clean tree",
             verified_state=snapshot,
         )
+    _drain_remote_drops(log, snapshot)
     return {
         "item": a.item,
         "applied": bool(recorded),
@@ -398,8 +400,9 @@ def _abandon_stale_backlog(repo: Path, log, agent: str, a, cfg) -> dict:
             agent=agent,
             verified_state=snapshot,
         )
-    # No O(all-events) lifecycle fold is hidden in the outer transaction. Cleanup's own
-    # expected-claim/live-tree/disposal checks protect a peer claimed after the release.
+    # No O(all-events) lifecycle fold or remote-process call is hidden in the outer transaction.
+    _drain_remote_drops(log, snapshot)
+    # Cleanup's own expected-claim/live-tree/disposal checks protect a claimed peer.
     if out.exit == 0:
         disposal = importlib.import_module("ddflow.api.lifecycle.complete.dispose")
         out.data.update(disposal._dispose(repo, config, log, a.item, (None, None)))
