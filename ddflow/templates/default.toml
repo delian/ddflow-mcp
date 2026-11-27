@@ -466,6 +466,7 @@ job_unit = "auto"
 job_park = true
 pass_env = ["PATH", "LANG", "LC_ALL", "TERM", "TMPDIR"]
 stream_rules_dir = ".ddflow/streams.d"
+auth = {}
 endpoint_slots = 1
 slot_wait_s = 600
 release_mode = "flag"
