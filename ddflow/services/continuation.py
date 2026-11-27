@@ -128,8 +128,10 @@ def _waiting(st: Any, agent: str) -> tuple[str, ...]:
 
 def quota_pause(cfg: Config, harness: str) -> str:
     """Why the harness's declared quota says pause, "" when it says run. No quota store, or only
-    unlimited / unknown profiles: run. A store or a meter that cannot be read fails CLOSED (a
-    quota ddflow cannot evaluate may already be at its limit), with the reason."""
+    unlimited / unknown profiles: run. A store that cannot be read fails CLOSED (a quota ddflow
+    cannot evaluate may already be at its limit), with the reason. A window no meter measures
+    follows the quota decision's own rule (quota_eval, D-quotas-governor): it has no fraction and
+    never pauses, so continuation goes on exactly as the scheduler's quota check would."""
     if not cfg.continuation.check_quota or not harness:
         return ""
     try:
