@@ -278,6 +278,12 @@ def _blocked_reason(recovery_block: str, capacity_blocked: bool) -> str:
     return "The configured controller action/attempt budget is zero; no automatic retry is running."
 
 
+def _blocker_kind(act: Act, recovery_block: str, capacity_blocked: bool) -> str:
+    if capacity_blocked and not recovery_block:
+        return "capacity"
+    return "clean_pause" if act.verb == "resume" else "queue_action"
+
+
 def action_row(
     cfg: Config,
     act: Act,
@@ -337,13 +343,7 @@ def action_row(
         "item": act.item,
         "owner": controller if available else "operator",
         "blocker": {
-            "kind": (
-                "capacity"
-                if capacity_blocked and not recovery_block
-                else "clean_pause"
-                if act.verb == "resume"
-                else "queue_action"
-            ),
+            "kind": _blocker_kind(act, recovery_block, capacity_blocked),
             "detail": recovery_block or act.why or "ready",
         },
         "deadline_at": int(now + cfg.lease.ttl_s),
