@@ -263,18 +263,33 @@ def test_a_dispatch_deadline_read_a_second_apart_is_not_a_disagreement():
     assert agree(plan(t0 + 1), plan(t0), apart_s=0.4) and agree(plan(t0 + 9), plan(t0), apart_s=8.2)
     assert not agree(plan(t0 + 2), plan(t0), apart_s=0.4), "but not two"
 
-    # place by place, never by value: a FIXED deadline that equals the earlier reading (an
-    # operator question's) stays as it is in the field and in the text, and still counts
-    def two(work, fixed=t0, printed_fixed=t0):
+    # row by row, never by value: an operator question's deadline is FIXED (its approval's
+    # expiry), so it is compared as it stands even when it equals the earlier reading, in
+    # the field and in the text; and the text may print a moved pair once per moved row
+    def two(work, fixed=t0, printed_fixed=None):
         body = plan(work)
-        body["actions"].append({"id": "ask:T9", "item": "T9", "deadline_at": fixed})
-        body["text"] += f"\nask T9 [deadline {printed_fixed}]"
+        body["actions"].append(
+            {
+                "id": "question:Q1",
+                "item": "T9",
+                "deadline_at": fixed,
+                "approval": {"id": "Q1", "expires_at": "2026-11-27T13:14:09Z"},
+            }
+        )
+        body["text"] += (
+            f"\nquestion T9 [deadline {fixed if printed_fixed is None else printed_fixed}]"
+        )
         return body
 
     assert agree(two(t0 + 1), two(t0)), "the work action moved, the fixed one did not"
-    assert not agree(two(t0 + 1, fixed=t0 + 1), two(t0, printed_fixed=t0 + 1)), (
-        "a fixed deadline printed differently"
-    )
+    assert not agree(two(t0 + 1, fixed=t0 + 1), two(t0)), "a fixed deadline one second off"
+    assert _differing_paths("ddflow_dispatch", two(t0 + 1, fixed=t0 + 1), two(t0), 2) == [
+        f"$.actions[1].deadline_at: {t0 + 1} != {t0}",
+        "$.text: 'fill T1 [owner a; deadline 1795787650; budget 8]: ddflow claim T1\\nquestion T9"
+        " [deadline 1795787650]' != 'fill T1 [owner a; deadline 1795787650; budget 8]: ddflow claim"
+        " T1\\nquestion T9 [deadline 1795787649]'",
+    ]
+    assert not agree(two(t0 + 1, printed_fixed=t0 + 1), two(t0)), "printed one second off"
     assert not agree(two(t0 + 1, printed_fixed=t0 - 1), two(t0)), "the fixed text still counts"
     assert not agree(plan(t0), plan(t0 + 1)), "the EARLIER call cannot be ahead"
     assert not agree(plan(t0 + 1), plan(t0), apart_s=0), "no gap measured, none allowed"

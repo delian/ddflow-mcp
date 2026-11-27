@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -54,35 +55,54 @@ def _without_measured(value, measured=frozenset()):
     return value
 
 
-#: tool -> the key that holds an ABSOLUTE time: the clock of the call plus a configured span
-#: (a dispatch action's `deadline_at` is `now + [lease].ttl_s`). The two surfaces are called
-#: one after the other, so the later reading is larger by the seconds between the calls,
-#: and the same number is printed again inside the body's text (B4a595b2f2d). Not a
-#: measured key: masking it would stop comparing the span, the one thing the field carries.
-#: The caller MEASURES how long its two calls took together and passes it (`apart_s`): no
-#: fixed allowance, so a span that differs by more than the calls really took still fails.
+#: tool -> the key that holds an ABSOLUTE time read from the clock of the call plus a
+#: configured span (a dispatch action's `deadline_at` is `now + [lease].ttl_s`). The two
+#: surfaces are called one after the other, so the later reading is larger by the seconds
+#: between the calls, and the same number is printed again in the body's text
+#: (B4a595b2f2d). Not a measured key: masking it would stop comparing the span, the one
+#: thing the field carries. The caller MEASURES how long its two calls took together and
+#: passes it (`apart_s`): no fixed allowance, so a span that differs by more than the calls
+#: really took still fails.
 _ABSOLUTE_TIME_KEYS = {"ddflow_dispatch": "deadline_at"}
 _NUMBER = re.compile(r"(\d+)")
 
 
-def _moved_times(later, earlier, key, bound, under=False):
-    """The (later, earlier) pairs of absolute times, met at the SAME place in both bodies
-    under ``key``, where the later call is ahead by 1..``bound`` whole seconds."""
-    if isinstance(later, dict) and isinstance(earlier, dict):
-        return {
-            pair
-            for k in later.keys() & earlier.keys()
-            for pair in _moved_times(later[k], earlier[k], key, bound, k == key)
-        }
-    if isinstance(later, list) and isinstance(earlier, list) and len(later) == len(earlier):
-        return {
-            pair
-            for x, y in zip(later, earlier, strict=True)
-            for pair in _moved_times(x, y, key, bound)
-        }
-    if under and type(later) is int and type(earlier) is int and 0 < later - earlier <= bound:
-        return {(later, earlier)}
-    return set()
+def _clock_pair(ours, theirs, key, bound):
+    """(later, earlier) when the two rows hold ONE clock-derived time read ``bound`` whole
+    seconds apart at most, else None. A row whose time is FIXED is never one: an operator
+    question's deadline is its approval's `expires_at`, the same on every call."""
+    a, b = ours.get(key), theirs.get(key)
+    fixed = any((row.get("approval") or {}).get("expires_at") for row in (ours, theirs))
+    ok = type(a) is int and type(b) is int and not fixed and 0 < a - b <= bound
+    return (a, b) if ok else None
+
+
+def _clock_pairs(ours, theirs, key, bound):
+    """Every `_clock_pair` of the two bodies, walked together, one per row (with repeats)."""
+    if isinstance(ours, dict) and isinstance(theirs, dict):
+        own = [pair] if (pair := _clock_pair(ours, theirs, key, bound)) else []
+        return own + [
+            p
+            for k in ours.keys() & theirs.keys()
+            for p in _clock_pairs(ours[k], theirs[k], key, bound)
+        ]
+    if isinstance(ours, list) and isinstance(theirs, list) and len(ours) == len(theirs):
+        return [
+            p for x, y in zip(ours, theirs, strict=True) for p in _clock_pairs(x, y, key, bound)
+        ]
+    return []
+
+
+def _reprint(ours, theirs, allowed):
+    """``theirs`` with each number replaced by the one ``ours`` prints at the same position
+    when ``allowed((ours_number, theirs_number))``; the rest of the string is untouched."""
+    a, b = _NUMBER.split(ours), _NUMBER.split(theirs)
+    if len(a) != len(b):
+        return theirs
+    return "".join(  # odd places are the numbers
+        x if i % 2 and x != y and allowed((int(x), int(y))) else y
+        for i, (x, y) in enumerate(zip(a, b, strict=True))
+    )
 
 
 def _on_one_clock(tool, later, earlier, apart_s):
@@ -90,34 +110,47 @@ def _on_one_clock(tool, later, earlier, apart_s):
 
     ``apart_s`` is the measured time from just before the earlier call to just after the
     later one. The bodies carry whole seconds, so two readings inside that window differ by
-    at most ``ceil(apart_s)``; 0 allows no difference. The two bodies are walked TOGETHER:
-    an absolute time of ``earlier`` that is behind the one at the same place in ``later``
-    by no more than that is replaced by it, and so is the same pair of numbers where both
-    bodies print them at the same position of a string. Place by place, never by value: an
-    equal number elsewhere (a fixed deadline, an id) is not touched. Anything else is left
-    alone, so the comparison that follows still fails on it: a value that is no integer, a
-    time ahead of the later call's, a pair further apart than the calls were.
+    at most ``ceil(apart_s)``; 0 allows no difference. The two bodies are walked TOGETHER,
+    row by row, never by value:
+
+    * a row's clock-derived time (`_clock_pair`) that is behind the same row's in ``later``
+      by no more than that is replaced by it, and so is that pair of numbers where the
+      row's own strings print it;
+    * a string outside the row (the body's `text`, one line per row) may print each such
+      pair once per row that moved, and no more.
+
+    Everything else is left alone, so the comparison that follows still fails on it: a
+    fixed deadline, a value that is no integer, a time ahead of the later call's, a pair
+    further apart than the calls were, the same two numbers printed once too often.
     """
     key = _ABSOLUTE_TIME_KEYS.get(tool)
-    moved = _moved_times(later, earlier, key, math.ceil(apart_s)) if key else set()
+    bound = math.ceil(apart_s)
+    left = Counter(_clock_pairs(later, earlier, key, bound)) if key else Counter()
 
-    def align(ours, theirs, under=False):
+    def spend(pair):
+        left[pair] -= 1
+        return left[pair] >= 0
+
+    def align(ours, theirs):
         if isinstance(ours, dict) and isinstance(theirs, dict):
-            return {k: align(ours[k], v, k == key) if k in ours else v for k, v in theirs.items()}
+            own = _clock_pair(ours, theirs, key, bound)
+            return {k: field(ours, k, v, own) for k, v in theirs.items()}
         if isinstance(ours, list) and isinstance(theirs, list) and len(ours) == len(theirs):
             return [align(x, y) for x, y in zip(ours, theirs, strict=True)]
-        if under and (ours, theirs) in moved and type(ours) is int and type(theirs) is int:
-            return ours
-        if isinstance(ours, str) and isinstance(theirs, str) and not under:
-            a, b = _NUMBER.split(ours), _NUMBER.split(theirs)
-            if len(a) == len(b):  # odd places are the numbers
-                return "".join(
-                    x if i % 2 and y.isdigit() and x.isdigit() and (int(x), int(y)) in moved else y
-                    for i, (x, y) in enumerate(zip(a, b, strict=True))
-                )
+        if isinstance(ours, str) and isinstance(theirs, str):
+            return _reprint(ours, theirs, spend)
         return theirs
 
-    return align(later, earlier) if moved else earlier
+    def field(ours, k, value, own):
+        if k not in ours:
+            return value
+        if own and k == key:
+            return ours[k]
+        if own and isinstance(value, str) and isinstance(ours[k], str):
+            return _reprint(ours[k], value, lambda pair: pair == own)
+        return align(ours[k], value)
+
+    return align(later, earlier) if left else earlier
 
 
 def _differing_paths(tool, a, b, apart_s=0, at="$"):
