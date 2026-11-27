@@ -215,9 +215,11 @@ def test_consent_names_the_working_approve_command():
 def test_lanes_approve_is_wired_to_the_person_only_act(repo, tmp_path):
     """`ddflow lanes approve <name>` is the missing caller of `launch_template.approve`
     (B8647b69e06). Before the fix `approve` was not a lane view, so argparse refused the
-    word itself; now the route reaches the approval engine, which refuses the agent identity
-    ``run_cli`` inherits (exit 3, a person's act). A person at their own terminal makes the
-    same call and `launch_template.approve` records the grant at the current digest."""
+    word itself; now the route reaches the approval engine, which refuses an agent identity
+    (exit 3, a person's act). A person at their own terminal makes the same call and
+    `launch_template.approve` records the grant at the current digest
+    (tests/test_identity_person_terminal.py: this test once passed with no `--agent` at all,
+    because the resolved id was read as one, B317f564e82)."""
     run_cli(repo, "init")
     tmp = tmp_path / "lane-templates.toml"
     tmp.write_text(
@@ -226,7 +228,7 @@ def test_lanes_approve_is_wired_to_the_person_only_act(repo, tmp_path):
     )
     cfgfile = repo / ".ddflow" / "config.toml"
     cfgfile.write_text(cfgfile.read_text() + f"\n[swarm]\nlaunch_templates_file = '{tmp}'\n")
-    code, out, err = run_cli(repo, "lanes", "approve", "ds")
+    code, out, err = run_cli(repo, "lanes", "approve", "ds", agent="impl-x")
     assert code == 3 and "person's act" in err, (out, err)  # routed; refused for an agent
 
 

@@ -527,6 +527,7 @@
     "ledger": ["dict"],
     "not_applicable": ["dict"],
     "overridden": ["list"],
+    "override_by": ["str"],
     "sha": ["str"]
    },
    "v": 1
