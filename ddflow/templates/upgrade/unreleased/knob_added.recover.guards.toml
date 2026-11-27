@@ -1,0 +1,8 @@
+# One coordinated group of bounded recovery defaults, folded into a release.
+
+[[change]]
+kind = "knob_added"
+key = "recover"
+new = '{"enabled":true,"auto":"safe","max_attempts":2,"grace_s":3600,"breaker_failures":3,"breaker_window_s":3600,"abandon_stale_behind":0}'
+why = "Default-on observation with bounded fenced safe actions: unique per-lease attempt caps, deadlines for progress, and an enabling stop/propose mode. The separate [recovery] session-start knobs remain orthogonal."
+impact = "additive"

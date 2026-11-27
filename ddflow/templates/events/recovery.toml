@@ -1,0 +1,8 @@
+# A real bounded recovery/resume effect, keyed by the exact lease event it closes.
+
+[[kind]]
+name = "recovery.resumed"
+doc = "A safe expiry/resume completed once for an exact lease event. Replaying or applying the same effect again is not another attempt and does not move its grace deadline."
+fields = { "at" = ["str"], "lease" = ["str"] }
+lookup = { "at" = "timestamp at which the bounded attempt was made; absent means the event timestamp", "lease" = "the lease.event whose expiry/resume was completed, not a job id" }
+exempt = "operational timestamps and exact internal lease-event ids used only for deduplicated accounting. No provider, model, prompt, credential, endpoint or health inference is stored here"

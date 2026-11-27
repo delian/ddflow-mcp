@@ -23,16 +23,22 @@ from __future__ import annotations
 import contextlib
 import importlib
 import re
+from dataclasses import replace
 from pathlib import Path
 
 from ..adapters import lifecycle_abandon as abandon_port
 from ..adapters.clock import DEFAULT as CLOCK
 from ..config import Config
+from ..core import recovery_plan as RP
+from ..core.handlers.recovery import attempts_of, resumed_at
+from ..core.model import fold
+from ..core.records import GATE_OUTCOMES
 from ..infra import fsio
 from ..infra import worktree as W
 from ..services import leases as L
 from ..services import mergequeue as MQ
 from ..services import treefence as TF
+from ..services.leases.common import record_resume as _record_resume
 from ..services.leases.lifecycle import _drain_remote_drops
 
 #: Marker file that stops `recover --apply` from running anything (plan stays dry).
@@ -51,30 +57,95 @@ def kill_switch_path(repo: Path) -> Path:
     return local_dir(repo) / KILL_SWITCH
 
 
-def kill_switch(repo: Path, cfg=None) -> bool:
+def kill_switch(repo: Path, cfg=None, log=None) -> bool:
     """Is the emergency brake on? Read per pass: the operator can pull it mid-flight.
 
     D-recovery-one-design names one knob family `[recover]` (enabled kill switch;
     auto = propose|safe), landed with DX-recovery-guards. Until it exists, the brake is
     the marker file; once the section ships, its `enabled` is the one answer and the
     file waits for file-less projects."""
-    rc = getattr(cfg, "recover", None)
-    if rc is not None and hasattr(rc, "enabled"):
-        return not rc.enabled
-    return kill_switch_path(repo).exists()
+    rc = _config(repo, cfg).recover
+    if not rc.enabled or kill_switch_path(repo).exists():
+        return True
+    return log is not None and breaker_open(log, cfg)
+
+
+def _attempts(events) -> dict[str, dict[str, float | None]]:
+    """Merge new resume keys with their legacy lease.expired identity, deduplicated."""
+    folded = attempts_of(fold(events, strict=False))
+    entries = {item: dict(rows) for item, rows in folded.items()}
+    for event in events:
+        if event.kind != "lease.expired":
+            continue
+        lease_event = event.data.get("event") or event.id
+        entries.setdefault(event.subject, {}).setdefault(lease_event, resumed_at(event))
+    return entries
 
 
 def attempt_counts(log) -> dict[str, int]:
-    """item -> how many times its lease lapsed into recovery so far.
+    """item -> unique recovery effects. Unrelated jobs and duplicate applies count zero."""
+    return {item: len(events) for item, events in _attempts(log.read_all()).items()}
 
-    Work began here because falling back into the expire-to-claim loop is the loop the
-    cap exists to break; the `recovery.resumed` event lands with DX-recovery-guards and
-    this fold moves with it."""
-    out: dict[str, int] = {}
-    for e in log.read_all():
-        if e.kind == "lease.expired":
-            out[e.subject] = out.get(e.subject, 0) + 1
-    return out
+
+def record_resume(log, item: str, lease_event: str) -> bool:
+    """Publication boundary for recording a real recovery effect, exactly once per lease."""
+    return _record_resume(log, item, lease_event)
+
+
+def guard_facts(log, cfg, *, now: float | None = None) -> dict:
+    """Return the same attempt/deadline evidence used for the pending recovery plan."""
+    entries = _attempts(log.read_all())
+    now = CLOCK.wall() if now is None else now
+    configured = _config(log.root, cfg).recover
+    old = now - configured.breaker_window_s
+    failed = 0
+    for item, resumes in entries.items():
+        for _attempt, at in resumes.items():
+            if at is not None and now - at < configured.grace_s:
+                continue  # still inside grace: not healthy, but not yet a failure
+            if at is not None and at < old:
+                continue  # evidence aged out of the bounded window, never recycled by jobs
+            if not _has_progress(log, item, at, configured.grace_s):
+                failed += 1
+    open_ = (
+        configured.breaker_failures > 0
+        and configured.breaker_window_s > 0
+        and failed >= configured.breaker_failures
+    )
+    return {
+        "attempts": {item: len(events) for item, events in entries.items()},
+        "breaker_open": open_,
+    }
+
+
+def _has_progress(log, item: str, started: float | None, grace: int) -> bool:
+    """A gate outcome, merge or branch sync during the allowed grace, not just activity."""
+    if started is None:
+        return False
+    progress_kinds = {f"gate.{outcome}" for outcome in GATE_OUTCOMES} | {
+        "worktree.merged",
+        "branch.synced",
+    }
+    deadline = started + grace
+    return any(
+        e.subject == item
+        and e.kind in progress_kinds
+        and (at := resumed_at(e)) is not None
+        and started <= at <= deadline
+        for e in log.read_all()
+    )
+
+
+def breaker_open(log, cfg, *, now: float | None = None) -> bool:
+    """Whether confirmed progressless recovery attempts inside the bounded window open the circuit."""
+    return bool(guard_facts(log, cfg, now=now)["breaker_open"])
+
+
+def constrain_actions(actions, cfg, repo):
+    """Keep 'safe' effects bounded, and turn them into shown proposals for 'propose' mode."""
+    if _config(repo, cfg).recover.auto != "propose":
+        return list(actions)
+    return [replace(a, cls=RP.PROPOSE) if a.cls == RP.SAFE_AUTO else a for a in actions]
 
 
 @contextlib.contextmanager
@@ -118,7 +189,8 @@ def apply(repo: Path, log, agent: str, actions, cfg=None) -> list[dict]:
     # later fenced action look externally changed. Execution priority does NOT change the
     # public result contract: each result remains at the supplied action's original index.
     ordered = sorted(
-        enumerate(actions), key=lambda pair: pair[1].evidence.get("effect") == "repair_base_ref"
+        enumerate(constrain_actions(actions, cfg, repo)),
+        key=lambda pair: pair[1].evidence.get("effect") == "repair_base_ref",
     )
     results = []
     with pass_lock(repo) as lock:
@@ -132,7 +204,7 @@ def apply(repo: Path, log, agent: str, actions, cfg=None) -> list[dict]:
                 for a in actions
             ]
         for executed, (position, a) in enumerate(ordered):
-            if kill_switch(repo, cfg):
+            if kill_switch(repo, cfg, log):
                 # Re-read per action: the operator can pull the brake mid-pass and the
                 # remaining SAFE_AUTO must stop. The note says which of the two it was.
                 note = (
@@ -253,6 +325,8 @@ def _expire(repo: Path, log, a, cfg) -> dict:
             reason="recovery-plan sweep: clean tree",
             verified_state=snapshot,
         )
+    if recorded and (lease := snapshot.items[a.item].lease) is not None:
+        record_resume(log, a.item, lease.event)
     _drain_remote_drops(log, snapshot)
     return {
         "item": a.item,

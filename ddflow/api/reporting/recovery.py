@@ -119,9 +119,13 @@ def recover(
         jobs=tuple(jobs),
         queue=tuple(queue),
         attempts=SR.attempt_counts(log),
-        kill_switch=SR.kill_switch(repo, cfg),
+        kill_switch=SR.kill_switch(repo, cfg, log),
     )
-    actions = RP.triage(facts, time.time(), RP.Limits())
+    limits = RP.Limits(
+        max_attempts=cfg.recover.max_attempts,
+        abandon_stale_behind=cfg.recover.abandon_stale_behind,
+    )
+    actions = SR.constrain_actions(RP.triage(facts, time.time(), limits), cfg, repo)
     # Lease/tree effects carry their exact authorising snapshot into the apply fence;
     # constructing this read-only evidence never performs a recovery action.
     SR.fence_actions(repo, st, actions, recoveries)

@@ -13,7 +13,9 @@ from ...core import clock
 from ...core import globs as GL
 from ...core.admission import conflicts, glob_conflict
 from ...core.admission import glob_clashes as _glob_clashes
+from ...core.events import RECOVERY_RESUMED_KIND
 from ...core.flow import branch_name, line_key
+from ...core.handlers.recovery import attempts_of
 from ...core.model import HANDLERS, Item, Lease, State, fold, upcast
 from ...infra import worktree as W
 from ...infra.log import EventLog, bare_agent_id
@@ -38,6 +40,24 @@ def _fold(log: EventLog) -> State:
     """The state of the log as read now: the `decide` that `EventLog.decide_then_append`
     runs outside the append lock, and again under it if the log changed in between."""
     return localize(fold(log.read_all(), strict=False), log, _leases.time.time())
+
+
+def record_resume(log: EventLog, item: str, lease_event: str) -> bool:
+    """Record one actual safe resume/expiry attempt, at most once for this lease event.
+
+    The read and the possible append share one optimistic decision. Existing legacy expiry
+    history makes an already-expired attempt visible; it is not another attempt. A repeated
+    caller, clone, or per-item recovery applies no event. An absent identity is an error.
+    Returns True iff this invocation appended the new recovery.resumed record.
+    """
+    if not isinstance(lease_event, str) or not lease_event:
+        raise ValueError("record_resume requires the exact nonempty lease.event")
+    with log.decide_then_append(lambda: _fold(log)) as st:
+        seen = attempts_of(st).get(item, {})
+        if lease_event in seen:
+            return False
+        log.append(RECOVERY_RESUMED_KIND, item, {"lease": lease_event})
+    return True
 
 
 def _assert_scope(log: EventLog, state: State | None, mark, item_id: str = "") -> None:
