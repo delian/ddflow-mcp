@@ -204,7 +204,7 @@ def show(repo: Path, item: str, *, agent: str = "", history: bool = False) -> O.
 _RECORDS = (
     ("decision", "decisions", "ddflow decision show {id}"),
     ("lesson", "lessons", "ddflow lesson show {id}"),
-    ("memory", "memories", "ddflow memory list"),
+    ("memory", "memories", "ddflow memory list --all"),
 )
 
 
