@@ -67,7 +67,7 @@ def _batch_of(a: dict, nearest: str) -> tuple[dict | None, str]:
     spec: dict = {}
     if path := a.get("batch") or "":
         try:
-            spec = json.loads(Path(path).read_text())
+            spec = json.loads(Path(path).read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             why = getattr(exc, "strerror", "") or exc
             return None, f"cannot read {path} as a JSON batch: {why}. {nearest}"
