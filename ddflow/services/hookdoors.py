@@ -156,14 +156,22 @@ def _masters_lanes(
     return keep
 
 
+#: Reads ``start_cursor`` makes to find the log at rest before it gives up (bounded).
+START_TRIES = 3
+
+
 def start_cursor(repo: Path, log, reader: str) -> bool:
     """Start ``reader``'s change cursor NOW if it has none (P-spawn.notify): a master that spawns a
     lane before any door met it would otherwise start its cursor past that lane's end and never
     hear it. True when a cursor was started; an existing cursor is never moved."""
     if not reader or not SN.read(repo, reader).fresh:
         return False
-    sizes = _sizes(log)  # first: an append after it leaves the sizes stale, so a door reads again
-    return SN.start(repo, reader, _mark_of(log.read_all()), sizes)
+    for _ in range(START_TRIES):  # a stable snapshot: the log did not grow while it was read
+        before = _sizes(log)
+        mark = _mark_of(log.read_all())
+        if _sizes(log) == before:
+            return SN.start(repo, reader, mark, before)
+    return False  # the log kept growing: start nothing rather than a mark past an unread event
 
 
 def _held_globs(st, cfg: Config, reader: str) -> list[str]:
