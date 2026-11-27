@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "continuation.loop_guard"
+new = "\"honor\""
+why = "A harness's own loop flag (Claude Code's stop_hook_active) says the stop follows a forced continuation."
+effect = "honor stops there; count counts it against max_consecutive instead."
+impact = "additive"

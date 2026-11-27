@@ -12,9 +12,11 @@ from pathlib import Path
 from typing import Any
 
 from ...config import Config
+from ...core import continuation as CC
 from ...core import outcome as O
 from ...core.model import fold
 from ...services import claudehooks as CH
+from ...services import continuation as CS
 from ...services import drift_notice as DN
 from ...services import enforce as E
 from ...services import forbidden as FB
@@ -213,6 +215,9 @@ class _HookResult:
     note: str = ""  #: a diagnostic for stderr; never a decision
     result: str = ""  #: what the handler did, for tests and `--json`
     deny: str = ""  #: pre_tool only: refuse the tool call, showing the agent this reason
+    #: stop only: keep the agent going with this prompt (the continuation decision, its
+    #: harness's `[continuation].mechanism` shapes the reply)
+    proceed: str = ""
 
 
 def _synth_stdin(p) -> str:
@@ -247,13 +252,18 @@ def _on_prompt(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _Ho
         out = _prompt_core(repo, agent, p.session_id, p.prompt, p.model)
     except Exception:  # a hook must not break the prompt it observes
         return _HookResult(result="skipped")
+    try:  # the operator spoke: the continuation count restarts; the session phrase sets its mode
+        switched = CS.on_prompt(repo, Config.load(repo), S.harness_sid(p.session_id), p.prompt)
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):
+        switched = ""
     hint = N.for_hook(
         repo, "prompt", agent, plan=_dispatch
     )  # "" unless [dispatch].nudge is on; never raises
     here = getattr(p, "cwd", "")  # the tree the agent works in; "" when the harness names none
     moved = DN.for_tree(repo, Path(here), "hook") if here else ""  # once per change of the base
     return _HookResult(
-        context="\n".join(filter(None, (moved, hint))), result=str(out.data.get("result", ""))
+        context="\n".join(filter(None, (moved, hint, switched and f"ddflow: {switched}."))),
+        result=str(out.data.get("result", "")),
     )
 
 
@@ -421,7 +431,41 @@ def _stop_at_end(repo: Path, cfg: Config, st: Any, sid: str, agent: str, why: st
 
 
 def _on_stop(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _HookResult:
-    return _on_lifecycle(repo, agent, p, plan, dry_run=dry_run, ending=False)
+    """After a turn: the in-flight note, then the continuation decision (P-agent-parity.continuation):
+    ddflow, not the agent, says whether it goes on. Never raises: a problem is the hook's note."""
+    res = _on_lifecycle(repo, agent, p, plan, dry_run=dry_run, ending=False)
+    if dry_run or p.malformed:
+        return res
+    try:
+        text, why = _continuation(repo, agent, p, plan)
+    except (OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError) as exc:
+        text, why = "", f"ddflow hooks: continuation not decided: {type(exc).__name__}: {exc}"
+    note = "\n".join(x for x in (res.note, why) if x)
+    return _HookResult(context=res.context, note=note, result=res.result, proceed=text)
+
+
+def _continuation(repo: Path, agent: str, p, plan) -> tuple[str, str]:
+    """(the prompt that keeps the agent going or "", a stderr note). Only a harness whose descriptor
+    names a `[continuation]` mechanism ddflow can answer here is ever kept going."""
+    h = HR.get(plan.harness)
+    mech = h.continuation if h is not None else None
+    if mech is None or mech.none or CS.emit(mech.mechanism, "") is None:
+        return "", ""
+    cfg = Config.load(repo)
+    log, who = ID.open_log(repo, cfg, agent, lock_timeout_s=min(cfg.lease.acquire_timeout_s, 3.0))
+    st = fold(log.read_all(), strict=False)
+    sid = S.harness_sid(p.session_id)
+    guard = bool(p.raw.get(mech.loop_guard)) if mech.loop_guard else False
+    inp, session = CS.gather(
+        repo, cfg, st, agent=who.id, sid=sid, harness=plan.harness, loop_guard_active=guard
+    )
+    d = CC.decide(inp)
+    CS.record(repo, sid, session, d)
+    if d.action == CC.CONTINUE:
+        return d.prompt, ""
+    if d.action == CC.NOTE:
+        return "", f"ddflow: next step ({d.reason}): {d.prompt}"
+    return "", ""
 
 
 def _on_session_end(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _HookResult:
@@ -511,6 +555,10 @@ def _run_hook(
         if event in _PUSH_EVENTS:
             res = _with_changes(repo, agent, event, payload, plan, res, dry_run=dry_run)
         out = HI.emit(plan, event, res.context)
+        if res.proceed:  # the continuation's reply replaces the (empty) stop reply
+            h = HR.get(harness)
+            mech = h.continuation.mechanism if h is not None and h.continuation else ""
+            out = CS.emit(mech, res.proceed) or out
         if res.deny:
             denied = HI.emit_deny(plan, event, res.deny)
             if denied is None:

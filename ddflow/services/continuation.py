@@ -1,0 +1,167 @@
+"""The continuation decision's inputs and its per-session state (P-agent-parity.continuation).
+
+`gather` reads what `core.continuation.decide` needs for one agent at one stop: the items it holds
+and the ready ones (the scheduler's own plan), its asks still waiting for the operator (the
+approvals view), the harness's quota (only a limited profile, through the meters), the session's
+consecutive-continuation count, and the mode (session over harness over project).
+
+The session state is a small derived file per session under `.ddflow/local/continuation/`
+(git-ignored, never the source of truth): the count of continuations since the operator last spoke
+and the session's own mode. The prompt hook resets the count and reads the operator's
+`session_off_phrase` / `session_on_phrase`; nothing else writes it.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from ..adapters.clock import DEFAULT as CLOCK
+from ..config import Config
+from ..core import continuation as C
+from ..core.schedule import plan as schedule_plan
+from ..infra.fsio import Unreadable, atomic_write, read_json
+from . import meters, quota
+from . import meters_base as B
+from . import quota_eval as QE
+from .approvals import view as AV
+
+STATE_DIR = Path(".ddflow") / "local" / "continuation"
+_SAFE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+@dataclass(frozen=True)
+class SessionState:
+    count: int = 0
+    mode: str = ""  #: "" = no session override
+
+
+def _path(repo: Path, sid: str) -> Path:
+    return Path(repo) / STATE_DIR / f"{_SAFE.sub('-', sid)[:120] or 'session'}.json"
+
+
+def load_state(repo: Path, sid: str) -> SessionState:
+    got = read_json(_path(repo, sid))
+    if isinstance(got, Unreadable) or not isinstance(got, dict):
+        return SessionState()
+    count = got.get("count")
+    mode = got.get("mode")
+    return SessionState(
+        count=count if isinstance(count, int) and count >= 0 else 0,
+        mode=mode if mode in C.MODES else "",
+    )
+
+
+def save_state(repo: Path, sid: str, st: SessionState) -> None:
+    path = _path(repo, sid)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(path, json.dumps({"count": st.count, "mode": st.mode}) + "\n")
+
+
+def on_prompt(repo: Path, cfg: Config, sid: str, prompt: str) -> str:
+    """The operator spoke: the consecutive count starts again, and a prompt that IS the session
+    off (or on) phrase sets the session's mode. Returns what changed ("" when nothing did)."""
+    if not sid:
+        return ""
+    st = load_state(repo, sid)
+    said = (prompt or "").strip().lower().rstrip(".!")
+    mode = st.mode
+    note = ""
+    if said == cfg.continuation.session_off_phrase.strip().lower():
+        mode, note = "off", "continuation off for this session"
+    elif said == cfg.continuation.session_on_phrase.strip().lower():
+        mode, note = "", "continuation back to the project's setting for this session"
+    if st.count or mode != st.mode:
+        save_state(repo, sid, SessionState(0, mode))
+    return note
+
+
+def mode_for(cfg: Config, harness: str, session: SessionState) -> str:
+    """Session over harness over project."""
+    return session.mode or cfg.continuation.harness_modes.get(harness) or cfg.continuation.mode
+
+
+def _held(st: Any, agent: str) -> tuple[str, ...]:
+    return tuple(
+        sorted(
+            iid
+            for iid, it in st.items.items()
+            if it.lease and it.lease.holder == agent and not it.removed and not it.terminal
+        )
+    )
+
+
+def _ready(st: Any, cfg: Config, agent: str) -> tuple[str, ...]:
+    p = schedule_plan(st, cfg, now=CLOCK.wall(), agent=agent)
+    return tuple(it.id for it in p.ready)
+
+
+def _waiting(st: Any, agent: str) -> tuple[str, ...]:
+    return tuple(r["id"] for r in AV.waiting_for_a_person(st) if r.get("requested_by") == agent)
+
+
+def quota_pause(cfg: Config, harness: str) -> str:
+    """Why the harness's declared quota says pause, "" when it says run or nothing is declared.
+    Only a LIMITED profile is read (an unlimited or unknown one never pauses); a profile that
+    cannot be read is no reason to stop the agent, so it reads as run."""
+    if not cfg.continuation.check_quota or not harness:
+        return ""
+    try:
+        profiles = [
+            p
+            for s, p in quota.load().items()
+            if s.startswith(f"agent:{harness}/") and p.state == "limited"
+        ]
+        if not profiles:
+            return ""
+        ctx = B.context(cfg)
+        readings = meters.read_all(ctx)
+        for p in profiles:
+            evals = QE.evaluate(p, readings, ctx.now, harness)
+            d = QE.decide(
+                evals,
+                cfg.continuation.quota_pause_at,
+                ctx.now,
+                float(cfg.quota.sample_interval_s or 300),
+            )
+            if d.action == "pause":
+                return d.reason
+    except (OSError, ValueError, LookupError, quota.QuotaError):
+        return ""
+    return ""
+
+
+def gather(
+    repo: Path, cfg: Config, st: Any, *, agent: str, sid: str, harness: str, loop_guard_active: bool
+) -> tuple[C.Inputs, SessionState]:
+    session = load_state(repo, sid)
+    inp = C.Inputs(
+        mode=mode_for(cfg, harness, session),
+        held=_held(st, agent),
+        ready=_ready(st, cfg, agent),
+        quota_pause=quota_pause(cfg, harness),
+        waiting=_waiting(st, agent),
+        consecutive=session.count,
+        max_consecutive=cfg.continuation.max_consecutive,
+        loop_guard_active=loop_guard_active,
+        loop_guard=cfg.continuation.loop_guard,
+        off_phrase=cfg.continuation.session_off_phrase,
+    )
+    return inp, session
+
+
+def record(repo: Path, sid: str, session: SessionState, decision: C.Decision) -> None:
+    """A forced continuation counts one; any other answer leaves the count as it is."""
+    if decision.forced and sid:
+        save_state(repo, sid, SessionState(session.count + 1, session.mode))
+
+
+#: The stdout each `[continuation].mechanism` takes to keep the agent going (None: ddflow has no
+#: reply for it here; the plugin and driver mechanisms answer elsewhere).
+def emit(mechanism: str, text: str) -> str | None:
+    if mechanism == "stop-hook-block":
+        return json.dumps({"decision": "block", "reason": text})
+    return None
