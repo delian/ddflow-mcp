@@ -343,7 +343,9 @@ def test_cancel_is_honoured_and_a_deaf_agent_is_stopped_at_the_grace(name, contr
 @EVERY
 def test_a_claimed_pass_the_host_gate_does_not_confirm_is_a_mismatch(name, control, tmp_path):
     d = run(control, name, "ok", tmp_path, host_gate=lambda: False)
-    assert d.claims_pass is True  # every family's final text now reaches the host (AA-ext-final-text)
+    assert (
+        d.claims_pass is True
+    )  # every family's final text now reaches the host (AA-ext-final-text)
     assert d.claim_mismatch is d.claims_pass
     expected = "retry" if d.claims_pass else "accept_after_diff_check"
     assert control.decide(d) == expected
