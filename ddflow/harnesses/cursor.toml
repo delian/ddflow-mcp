@@ -7,7 +7,7 @@ delta = "cursor.md"
 [mcp]
 path = ".cursor/mcp.json"
 shape = "mcpServers"
-note = "No lane door is declared, now for a VERIFIED reason (container probe 2026-11-27, Cursor CLI 2026.11.22-e9042b2, probes/agents/cursor/out): CURSOR_CONFIG_DIR does NOT move mcp.json (with only that variable set, agent mcp list says 'No MCP servers configured (expected in .cursor/mcp.json or ~/.cursor/mcp.json)', p10), while HOME/.cursor/mcp.json is read (agent mcp list: 'ddflow: ready'; the server got initialize from clientInfo Cursor 1.0.0, p11). A lane runs with HOME set to its private home, so the door is <lane HOME>/.cursor/mcp.json, but services/lanes/home_config writes only under <home>/ddflow-lane/home and refuses HOME as home_env: XA-lane-home-dir-door adds that. A headless run with no login exits 1 'Authentication required. Please run agent login first, or set CURSOR_API_KEY' before any MCP server starts (p12, p13): a lane also needs CURSOR_API_KEY. Until both land, why_not refuses a cursor lane and names this gap."
+note = "No lane door is declared, now for a VERIFIED reason (container probe 2026-11-27, Cursor CLI 2026.11.22-e9042b2, probes/agents/cursor/out): CURSOR_CONFIG_DIR does NOT move mcp.json (with only that variable set, agent mcp list says 'No MCP servers configured (expected in .cursor/mcp.json or ~/.cursor/mcp.json)', p10), while HOME/.cursor/mcp.json is read by agent mcp list ('ddflow: ready'; the server got initialize from clientInfo Cursor 1.0.0, p11). Whether a headless agent -p run also loads it is NOT shown: both -p runs stopped at the auth check before any server started (p12, p13); a logged-in run (a service call, the operator's to grant) settles it. A lane runs with HOME set to its private home, so the candidate door is <lane HOME>/.cursor/mcp.json, but services/lanes/home_config writes only under <home>/ddflow-lane/home and refuses HOME as home_env: XA-lane-home-dir-door adds that. A headless run with no login exits 1 'Authentication required. Please run agent login first, or set CURSOR_API_KEY' before any MCP server starts (p12, p13): a lane also needs CURSOR_API_KEY. Until both land, why_not refuses a cursor lane and names this gap."
 
 [instructions]
 reads = [".cursor/rules/*.mdc", ".cursor/rules/*.md", "AGENTS.md"]
@@ -182,11 +182,9 @@ ver = "2026.11.22-e9042b2"
 by = "container probe, aa-B"
 
 [facts."detect.process_names"]
-s = "verified"
-src = "probe: agent --version -> 2026.11.22-e9042b2; the binaries are agent and cursor-agent (both links to cursor-agent)"
+s = "documented"
+src = "the official installer https://cursor.com/install (read 2026-11-27, sha256 fb7f6ea9...0647) links ~/.local/bin/agent and ~/.local/bin/cursor-agent to cursor-agent; agent --version answered in the probe"
 d = "2026-11-27"
-ver = "2026.11.22-e9042b2"
-probe = "agent --help"
 by = "container probe, aa-B"
 note = "agent and cursor-agent are the two links the official installer creates (install.sh, read 2026-11-27) and the probe image recreates; agent --version answered; the running process comm was not inspected (a bundled Node.js)"
 

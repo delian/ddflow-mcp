@@ -22,9 +22,9 @@ cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; docker network rm "$NE
 trap cleanup EXIT
 OWNER="$(hostname):$$"
 sweep() {
-  local kind=$1 id owner tpl all=()
-  [ "$kind" = container ] && all=(-a)
-  for id in $(docker "$kind" ls "${all[@]}" -q --filter label=ddflow.probe=cursor 2>/dev/null); do
+  local kind=$1 id owner tpl all=""
+  [ "$kind" = container ] && all="-a"  # a stopped container is listed only with -a (no array: bash 3.2 + set -u)
+  for id in $(docker "$kind" ls $all -q --filter label=ddflow.probe=cursor 2>/dev/null); do
     case $kind in network) tpl='{{ index .Labels "ddflow.probe.owner" }}' ;; *) tpl='{{ index .Config.Labels "ddflow.probe.owner" }}' ;; esac
     owner=$(docker "$kind" inspect -f "$tpl" "$id" 2>/dev/null || true)
     [ "${owner%%:*}" = "$(hostname)" ] && ! kill -0 "${owner##*:}" 2>/dev/null || continue
