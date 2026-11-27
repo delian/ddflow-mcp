@@ -79,18 +79,23 @@ def auto_ids(it: Item, gate: str, cfg=None) -> list[str]:
     )
 
 
-def person_only(it: Item, gate: str) -> bool:
-    """Is ``gate`` a MEASURED baseline-red partial only a person accepts: ``baseline.red`` is
-    True and ``gate run`` did NOT accept it automatically (``baseline.auto.accepted`` is not
-    True -- its failing tests sit in a file the item changed or reaches, or the knob is off)?
-    The standing `complete_unavailable` rule must not answer a completion whose unmet gate is
-    this one; the completion site `_only_unavailable` and the rule's own predicate read THIS
-    helper so the two decisions cannot drift apart (B-complete-self-approves-over-person-only-partial)."""
+def person_only(it: Item, gate: str, cfg=None) -> bool:
+    """Is ``gate`` a measured baseline-red partial that only a person may accept now?
+
+    Historical ``baseline.auto.accepted`` evidence counts only while the current config still
+    permits automatic acceptance. Turning ``[gates].baseline_red_auto`` off therefore supersedes
+    that evidence instead of letting a standing completion rule silently reuse it
+    (B143e8471a4). Callers without a config retain the legacy evidence-only predicate.
+    """
     rec = it.gates.get(gate)
     if rec is None:
         return False
     base = LB.full(rec.evidence or {}).get("baseline") or {}
-    return base.get("red") is True and (base.get("auto") or {}).get("accepted") is not True
+    if base.get("red") is not True:
+        return False
+    if cfg is not None:
+        return not auto_ids(it, gate, cfg)
+    return (base.get("auto") or {}).get("accepted") is not True
 
 
 def accepted(state: State, it: Item, gate: str, cfg=None) -> AP.Verdict:
@@ -213,7 +218,7 @@ def _after_refusal(it: Item, item_id: str, gate: str, cfg, decision, approval: s
             f" A baseline-red partial needs no request: `gate run` accepts it itself ({rerun}); "
             "an explicit request is for a person and bypasses the standing rule."
         )
-    return next_step(it, item_id, gate)
+    return next_step(it, item_id, gate, cfg)
 
 
 def warning(it: Item, gate: str, reason: str, cfg=None) -> str:
@@ -255,7 +260,7 @@ def _failed_suite_step(it: Item, item_id: str, gate: str) -> str:
     return head + f"re-run it (`ddflow gate run {item_id} {gate}`) or have a person decide."
 
 
-def next_step(it: Item, item_id: str, gate: str) -> str:
+def next_step(it: Item, item_id: str, gate: str, cfg=None) -> str:
     """What to say after a measured baseline-red partial that is still unsettled ("" for any
     other gate): never "request an approval" (D-baseline-red-auto-accept)."""
     if it.gate_outcome(gate) == "failed" and gate in SUITE_GATES:
@@ -263,7 +268,10 @@ def next_step(it: Item, item_id: str, gate: str) -> str:
     if it.gate_outcome(gate) != ACCEPTABLE or refusal(it, gate):
         return ""
     auto = (LB.full(it.gates[gate].evidence or {}).get("baseline") or {}).get("auto") or {}
-    why = auto.get("why") or "[gates].baseline_red_auto is off or the measurement predates it"
+    why = auto.get("why")
+    if not why and cfg is not None and getattr(cfg.gates, "baseline_red_auto", "on") != "on":
+        why = "automatic acceptance superseded because [gates].baseline_red_auto is off"
+    why = why or "[gates].baseline_red_auto is off or the measurement predates it"
     return (
         f"; {gate} is partial and baseline-red but was not accepted automatically ({why}). "
         f"Do NOT request an approval: fix what it names, then re-run it (CLI `ddflow gate run {item_id} {gate}`, "
