@@ -103,7 +103,8 @@ def _na_of(raw: Any) -> dict[str, str]:
 def override_by(stamp: dict[str, Any]) -> str:
     """Who set a completion's unmet conditions aside, in words (B650483d96e): the standing
     rule that answered (and its ask), the operator approval that was spent, or --force.
-    ``stamp`` is the completion event's data (or just its ``approval`` part)."""
+    ``stamp`` is a mapping holding the approval under ``"approval"`` -- the completion
+    event's data, or the stamp `complete` builds; no ``approval`` there means --force."""
     a = stamp.get("approval") or {}
     if not a:
         return "--force"
