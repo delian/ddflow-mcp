@@ -227,3 +227,15 @@ def test_with_no_quiet_period_a_markerless_run_is_never_removed(repo):
     )
 
     assert old.exists() and any(k["name"] == "pytest-of-other/pytest-2" for k in kept)
+
+
+def test_clean_on_a_system_temp_root_says_so_and_exits_2(repo):
+    _init(repo)
+    code, _out, err = run_cli(repo, "config", "--set", "tmp.allow_system", "true")
+    assert code == 0, err
+
+    code, out, err = run_cli(repo, "work", "tmp", "--clean", agent="lane-a")
+
+    assert code == 2, out + err
+    assert "not ddflow's to clean" in out + err
+    assert "Traceback" not in out + err
