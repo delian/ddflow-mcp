@@ -301,7 +301,12 @@ def test_the_report_names_root_lane_bytes_cap_and_whether_it_is_over(tmp_path):
 
 def _small_scan(monkeypatch, limit: int) -> None:
     measure = TR.usage
-    monkeypatch.setattr(TR, "usage", lambda p, **kw: measure(p, max_files=limit, **kw))
+
+    def bounded(path, **kwargs):
+        kwargs.pop("max_files", None)
+        return measure(path, max_files=limit, **kwargs)
+
+    monkeypatch.setattr(TR, "usage", bounded)
 
 
 def _invocation(run: Path, worker: str, name: str) -> Path:
