@@ -146,3 +146,25 @@ def test_a_test_that_merely_quotes_the_abort_line_is_not_a_cut():
 def test_a_stage_whose_output_names_a_failing_test_is_not_marked_cut(monkeypatch):
     scope = _stages(monkeypatch, [(0, "1 passed"), (1, f"FAILED tests/test_guard.py::t - x\n{CUT}\n")])  # fmt: skip
     assert scope.result.status == "failed" and "always" not in scope.unran, scope.unran
+
+
+def test_a_selected_runs_hook_stage_cut_is_marked_no_verdict_too():
+    """The initial pre-commit stage of a selected run was itself cut (a hook ran an armed pytest):
+    the stage evidence must say no verdict, like the result."""
+    scope = _scope()
+    hooks = "the non-test hooks"
+    scope.ok, scope.unran = {"hooks": False}, set()
+    scope.why = f"selected 1 file; {hooks} failed, so the selected tests did not run"
+    out = _hooks(("ruff check", "Passed", ""), ("tests", "Failed", CUT))
+    res = R._result(_run(out), "", CMD, "abc", "main", scope)
+    assert res.status == "unavailable", res.reason
+    assert scope.unran == {"hooks"} and f"{hooks} could not run" in scope.why, scope.why
+    assert res.scope["ran"] == {"hooks": "unavailable"}, res.scope
+
+
+def test_a_hook_that_failed_on_its_own_keeps_its_stage_failed():
+    scope = _scope()
+    scope.ok, scope.unran, scope.why = {"hooks": False}, set(), "the non-test hooks failed"
+    out = _hooks(("ruff check", "Failed", "a.py:1:1: F401"), ("tests", "Failed", CUT))
+    res = R._result(_run(out), "", CMD, "abc", "main", scope)
+    assert res.status == "failed" and scope.unran == set(), (res.status, scope.unran)

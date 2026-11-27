@@ -685,7 +685,14 @@ def _without_cut(scope, checks: list[Check]) -> list[Check]:
     """A deadline-cut run's checks with the cut taken out (Bbf2de58397): only those that passed.
     `_cut_by_deadline` already ruled out a red check of its own, and the cut test stages were
     marked no-verdict where they ran (``scope.ran`` "unavailable", ``scope.why`` "could not
-    run"), so no consumer reads a failure the status denies. The raw output stays in ``output``."""
+    run"), so no consumer reads a failure the status denies. The hook stage of a selected run is
+    marked here, where the whole-run cut is established (a hook can only be told cut once no hook
+    failed on its own). The raw output stays in ``output``."""
+    unran = getattr(scope, "unran", None)
+    if unran is not None and scope.ok.get("hooks") is False and "hooks" not in unran:
+        unran.add("hooks")
+        name = _STAGE_NAMES["hooks"]
+        scope.why = scope.why.replace(f"{name} failed", f"{name} could not run")
     return [c for c in checks if c.ok]
 
 
