@@ -6257,7 +6257,7 @@
           that writes a brief first removes the ones older than this. Age, not a
           count, so a burst of plans never removes a brief a planned worker has not
           read yet; planning the same brief again restarts its age. The default is 7
-          days. 0 removes every earlier brief at each plan.
+          days. 0 never removes a brief (no bound).
       spawn.list_rows = 20   [default]
           Most lanes `ddflow spawn status` with no lane lists, newest first; the rest
           are counted. 0 lists none (only the count).
