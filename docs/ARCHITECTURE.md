@@ -110,6 +110,24 @@ agent's worktree is sometimes irreplaceable and sometimes a superseded draft, an
 in the metadata tells them apart — only a diff does ([R5](RESEARCH.md)). `ddflow
 recover` measures each tree and prints the exact `git diff` to run. It never deletes.
 
+**Bounded expiry keeps its layers.** `core/handlers/recovery.py` folds one
+`recovery.resumed` per exact lease identity; it stores timestamps, not health or a
+completed item. `services/recovery.py` attaches this attempt to the actual matching
+`lease.expired` transition in its own validated log decision transaction, after the
+expiry path rechecks the exact claim/tree fence. One shared event read per guard
+evaluation supplies its per-item progress index and deadline checks; cap exhaustion
+returns an operator action
+with a resumer, next call, review deadline and zero automatic retries, rather than
+silently expiring or leaving work in limbo. Undated evidence likewise needs review, not
+a claim of either health or a permanently failed attempt.
+
+Time comes from the shipped `adapters/clock.py` `Clock` port and its `SystemClock`
+default, never an untested service-layer `time.time()` call. Time text is normalized by
+`core/clock.py`. Tests use the shipped `adapters/fakes/clock.py` `FakeClock`, isolated
+`EventLog` repositories and real lease/git integration fixtures at the service seam;
+neither the pure fold nor the policy requires a provider, endpoint or configured model.
+The API layer supplies the same guarded plan/apply behavior to CLI and MCP callers.
+
 ## Dependencies are inherited
 
 `needs` is declared on an item; readiness is evaluated over an item **and all its

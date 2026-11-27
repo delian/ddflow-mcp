@@ -30,6 +30,7 @@ from ..adapters import lifecycle_abandon as abandon_port
 from ..adapters.clock import DEFAULT as CLOCK
 from ..config import Config
 from ..core import recovery_plan as RP
+from ..core.clock import iso_at
 from ..core.handlers.recovery import attempts_of, resumed_at
 from ..core.model import fold
 from ..core.records import GATE_OUTCOMES
@@ -38,6 +39,7 @@ from ..infra import worktree as W
 from ..services import leases as L
 from ..services import mergequeue as MQ
 from ..services import treefence as TF
+from ..services.leases.common import record_expiry_attempt as _record_expiry_attempt
 from ..services.leases.common import record_resume as _record_resume
 from ..services.leases.lifecycle import _drain_remote_drops
 
@@ -69,7 +71,10 @@ def stop_reason(repo: Path, cfg=None, log=None) -> str:
         return "recover.enabled=false"
     if kill_switch_path(repo).exists():
         return "recovery.stop present in .ddflow/local"
-    if log is not None and breaker_open(log, cfg):
+    facts = None if log is None else guard_facts(log, cfg)
+    if facts is not None and facts["undated"]:
+        return "undated resume evidence (operator review required)"
+    if facts is not None and facts["breaker_open"]:
         return "circuit-breaker open"
     return ""
 
@@ -102,47 +107,60 @@ def record_resume(log, item: str, lease_event: str) -> bool:
 
 
 def guard_facts(log, cfg, *, now: float | None = None) -> dict:
-    """Return the same attempt/deadline evidence used for the pending recovery plan."""
-    entries = _attempts(log.read_all())
+    """Evaluate one shared evidence fold in O(events + unique attempts).
+
+    Missing time metadata requires review; it is neither a durable failed attempt nor
+    evidence that the recovered item is healthy. Timed-out attempts age out by deadline.
+    """
+    events = log.read_all()
+    entries = _attempts(events)
+    progress = _progress_index(events)
     now = CLOCK.wall() if now is None else now
     configured = _config(log.root, cfg).recover
+    undated = any(at is None for rows in entries.values() for at in rows.values())
     failed = 0
     for item, resumes in entries.items():
         for _attempt, at in resumes.items():
-            deadline = at + configured.grace_s if at is not None else None
-            if deadline is not None and now < deadline:
-                continue  # inside grace: not healthy, but not yet a failure
-            if deadline is not None and deadline < now - configured.breaker_window_s:
-                continue  # the deadline aged out; later activity cannot refill the window
-            if not _has_progress(log, item, at, configured.grace_s):
+            if at is None:
+                continue
+            deadline = at + configured.grace_s
+            if now < deadline or deadline < now - configured.breaker_window_s:
+                continue
+            if not _has_progress(progress, item, at, configured.grace_s):
                 failed += 1
-    open_ = (
-        configured.breaker_failures > 0
-        and configured.breaker_window_s > 0
-        and failed >= configured.breaker_failures
-    )
     return {
         "attempts": {item: len(events) for item, events in entries.items()},
-        "breaker_open": open_,
+        "breaker_open": (
+            configured.breaker_failures > 0
+            and configured.breaker_window_s > 0
+            and failed >= configured.breaker_failures
+        ),
+        "undated": undated,
     }
 
 
-def _has_progress(log, item: str, started: float | None, grace: int) -> bool:
-    """A gate outcome, merge or branch sync during the allowed grace, not just activity."""
-    if started is None:
-        return False
-    progress_kinds = {f"gate.{outcome}" for outcome in GATE_OUTCOMES} | {
+def _progress_index(events) -> dict[str, list[float]]:
+    """Parse relevant progress evidence once, indexed by its item."""
+    kinds = {f"gate.{outcome}" for outcome in GATE_OUTCOMES} | {
         "worktree.merged",
         "branch.synced",
     }
+    result = {}
+    for event in events:
+        if event.kind not in kinds or (at := resumed_at(event)) is None:
+            continue
+        result.setdefault(event.subject, []).append(at)
+    return result
+
+
+def _has_progress(
+    progress: dict[str, list[float]], item: str, started: float | None, grace: int
+) -> bool:
+    """Whether a gate outcome, merge or branch sync falls inside the allowed grace."""
+    if started is None:
+        return False
     deadline = started + grace
-    return any(
-        e.subject == item
-        and e.kind in progress_kinds
-        and (at := resumed_at(e)) is not None
-        and started <= at <= deadline
-        for e in log.read_all()
-    )
+    return any(started <= at <= deadline for at in progress.get(item, []))
 
 
 def breaker_open(log, cfg, *, now: float | None = None) -> bool:
@@ -322,25 +340,39 @@ def _decision_state(log):
     return state
 
 
-def _attempt_stop(log, item: str, cfg) -> str:
-    """A per-item operator review when its attempt allowance is exhausted, never a cap bypass."""
-    limit = _config(log.root, cfg).recover.max_attempts
-    if limit <= 0:
-        return "attempt cap 0: operator review/resume planning, not another expiry"
-    count = attempt_counts(log).get(item, 0)
-    if count >= limit:
-        return f"attempt cap {limit} reached ({count}/{limit}); no automatic expiry"
-    return ""
+def _attempt_stop(log, item: str, cfg, agent: str) -> dict:
+    """Name the bounded operator decision when this item's attempts are exhausted."""
+    recover = _config(log.root, cfg).recover
+    attempts = attempt_counts(log).get(item, 0)
+    limit = recover.max_attempts
+    if attempts < limit:
+        return {}
+    return {
+        "note": (
+            f"attempt cap {limit} reached ({attempts}/{limit}); "
+            "operator decision required before any further expiry"
+        ),
+        "cls": RP.OPERATOR,
+        "operator_action": {
+            "kind": "resume_decision",
+            "resumer": agent or "operator",
+            "next_action": f"ddflow claim {item} --approval request",
+            "deadline": iso_at(CLOCK.wall() + recover.grace_s),
+            "retry_budget": 0,
+            "attempts": attempts,
+            "max_attempts": limit,
+        },
+    }
 
 
-def _expire(repo: Path, log, a, cfg) -> dict:
+def _expire(repo: Path, log, a, cfg, agent: str = "") -> dict:
     """Expire only the exact expired lease and unchanged tree named by the plan."""
     config = _config(repo, cfg)
     with log.decide_then_append(lambda: _decision_state(log)) as snapshot:
         if changed := _fence_problem(repo, log, a, config, st=snapshot):
             return {"item": a.item, "applied": False, "note": changed}
-        if stopped := _attempt_stop(log, a.item, cfg):
-            return {"item": a.item, "applied": False, "note": stopped}
+        if blocked := _attempt_stop(log, a.item, cfg, agent):
+            return {"item": a.item, "applied": False, **blocked}
         recorded = L.expire(
             log,
             a.item,
@@ -348,7 +380,7 @@ def _expire(repo: Path, log, a, cfg) -> dict:
             verified_state=snapshot,
         )
     if recorded and (lease := snapshot.items[a.item].lease) is not None:
-        record_resume(log, a.item, lease.event)
+        _record_expiry_attempt(log, a.item, lease.event)
     _drain_remote_drops(log, snapshot)
     return {
         "item": a.item,
@@ -363,7 +395,7 @@ def _one_safe(repo, log, agent, a, L, MQ, cfg=None) -> dict:
     if a.cls != "safe_auto":
         return {"item": a.item, "applied": False, "note": f"{a.cls} is shown only"}
     if a.evidence.get("effect") == "expire":
-        return _expire(repo, log, a, cfg)
+        return _expire(repo, log, a, cfg, agent)
     if a.evidence.get("effect") == "record_unavailable":
         GA = importlib.import_module("ddflow.api.gates")
         swept = GA.sweep_dead_runs(repo, agent, a.item)

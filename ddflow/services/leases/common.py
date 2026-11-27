@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ...adapters.clock import DEFAULT as CLOCK
 from ...config import Config
 from ...core import clock
 from ...core import globs as GL
@@ -38,8 +39,8 @@ def _clone_field(log: EventLog, holder: str) -> dict[str, str]:
 
 
 def _wall_now() -> float:
-    """Wall time shared by folding and recovery-attempt metadata, via the existing clock port."""
-    return _leases.time.time()
+    """Wall time shared by folding and recovery-attempt timestamps, via the existing clock port."""
+    return CLOCK.wall()
 
 
 def _fold(log: EventLog) -> State:
@@ -68,6 +69,18 @@ def record_resume(log: EventLog, item: str, lease_event: str) -> bool:
             {"at": iso_at(_wall_now()), "lease": lease_event},
         )
     return True
+
+
+def record_expiry_attempt(log: EventLog, item: str, lease_event: str) -> bool:
+    """Record a resume from the actual matching expiry, never just its initial snapshot."""
+    for event in reversed(log.read_all()):
+        if (
+            event.subject == item
+            and event.kind == "lease.expired"
+            and event.data.get("event") == lease_event
+        ):
+            return record_resume(log, item, lease_event)
+    raise ValueError(f"cannot attribute recovery {item} to the intended expiry event {lease_event}")
 
 
 def _assert_scope(log: EventLog, state: State | None, mark, item_id: str = "") -> None:

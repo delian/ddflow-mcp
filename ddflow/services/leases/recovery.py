@@ -25,7 +25,7 @@ from .. import drift as DRIFT
 from .. import leases as _leases
 from .. import treefence as TF
 from ..leaseclock import foreign
-from .common import _fold, record_resume
+from .common import _fold, record_expiry_attempt
 from .lifecycle import expire
 from .model import Recovery
 from .recovery_notes import _no_git_entry, _note_no_git, _note_stale_base_ref
@@ -682,5 +682,5 @@ def sweep(log: EventLog, cfg: Config, repo: Path, *, apply: bool = False) -> lis
                     reason=f"swept: {rec.advice}",
                     refuse=_expiry_guard(log, cfg, repo, state, rec),
                 ):
-                    record_resume(log, rec.item, state.items[rec.item].lease.event)
+                    record_expiry_attempt(log, rec.item, state.items[rec.item].lease.event)
     return found

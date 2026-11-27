@@ -9,9 +9,12 @@ from types import SimpleNamespace
 from conftest import run_cli
 from test_recovery_safe_pass import _expired_plan
 
+from ddflow.adapters.fakes.clock import FakeClock
 from ddflow.api.reporting import recovery as REPORTING
 from ddflow.config import Config
 from ddflow.core import recovery_plan as RP
+from ddflow.core.clock import iso_at
+from ddflow.core.events import Event
 from ddflow.core.model import fold
 from ddflow.infra import worktree as W
 from ddflow.infra.log import EventLog
@@ -258,6 +261,43 @@ def test_equal_default_grace_and_failure_window_accumulate_by_deadline(repo):
     assert SR.breaker_open(log, cfg, now=3650) is False
     assert SR.breaker_open(log, cfg, now=3730) is True
     assert SR.breaker_open(log, cfg, now=7450) is False
+
+
+def test_cap_exhaustion_returns_bounded_operator_action(repo, monkeypatch):
+    log, action, _claimed = _expired_plan(repo, monkeypatch)
+    cfg = _recover_cfg(repo, max_attempts=1)
+    expired_time = action.evidence["fence"]["renewed_at"] + 11.0
+    clock = FakeClock(wall=expired_time)
+    monkeypatch.setattr(SR.CLOCK, "wall", clock.wall)
+
+    first = SR.apply(repo, log, "recovery-test", [action], cfg)
+    second = SR.apply(repo, log, "recovery-test", [action], cfg)
+
+    assert first[0]["applied"] is True, first
+    assert second[0]["applied"] is False, second
+    detail = second[0]["operator_action"]
+    assert detail["kind"] == "resume_decision"
+    assert detail["resumer"] == "recovery-test"
+    assert detail["next_action"] == "ddflow claim T1 --approval request"
+    assert detail["deadline"] == iso_at(expired_time + 100.0)
+    assert detail["retry_budget"] == 0
+    assert detail["attempts"] == detail["max_attempts"] == 1
+    assert SR.attempt_counts(log)["T1"] == 1
+
+
+def test_undated_recovery_requires_review_not_permanent_breaker(repo, monkeypatch):
+    log = _pg(repo)
+    undated = Event(
+        kind="recovery.resumed",
+        subject="T1",
+        lamport=1,
+        data={"lease": "undated-legacy"},
+        ts="",
+    )
+    monkeypatch.setattr(log, "read_all", lambda: [undated])
+    cfg = _recover_cfg(repo, breaker_failures=1)
+    assert SR.breaker_open(log, cfg, now=1_000_000.0) is False
+    assert SR.stop_reason(repo, cfg, log) == "undated resume evidence (operator review required)"
 
 
 def test_safe_apply_records_each_resume_once(repo):
