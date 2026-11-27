@@ -14,22 +14,24 @@ digits of a low-entropy value. The digest is only matched against allowlist entr
 (lesson L59fcab8ff8, r-secrets).
 Names and street addresses are NOT detected: without a model they are mostly false positives.
 
-Pure: ``re``, ``hashlib``, ``tomllib`` and `core.registry` only.
+Pure: ``re``, ``fnmatch``, the TOML and digest adapters, `core.registry` and `core.unidiff` only.
 """
 
 from __future__ import annotations
 
-import hashlib
 import re
-import tomllib
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import date
+from fnmatch import fnmatchcase
 from itertools import islice
 from typing import Any
 
+from ..adapters import toml as T
+from ..adapters.digest import hasher
 from .registry import Registry
+from .unidiff import parse_section, sections
 
 ACTIONS = ("warn", "block")  #: in rising order: a later layer may only move a detector up
 GROUPS = ("card", "iban", "national_id", "contact")
@@ -404,8 +406,8 @@ def parse(*texts: str) -> Rules:
     allow: list[Allow] = []
     for layer, text in enumerate(texts):
         try:
-            raw = tomllib.loads(text)
-        except tomllib.TOMLDecodeError as exc:
+            raw = T.DEFAULT.loads(text)
+        except T.TomlError as exc:
             raise PiiRulesError(f"rules layer {layer} is not TOML: {exc}") from None
         if bad := sorted(set(raw) - {"detector", "allow"}):
             raise PiiRulesError(f"rules layer {layer}: unknown key(s) {', '.join(bad)}")
@@ -430,7 +432,7 @@ def digest(value: str) -> str:
     Never shown in a finding (with the mask it would unmask a low-entropy value).
     A low-entropy value (a card number) is guessable from it: allowlist test values, remove real ones."""
     norm = re.sub(r"[\s-]+", "", value).upper()
-    return hashlib.sha256(("ddflow-pii:" + norm).encode()).hexdigest()[:16]
+    return hasher(("ddflow-pii:" + norm).encode()).hexdigest()[:16]
 
 
 def mask(value: str) -> str:
@@ -505,8 +507,6 @@ def _accepted(value: str, check: Callable[[str], bool] | None) -> str:
 
 
 def _allowed(rules: Rules, path: str, dig: str) -> str:
-    from fnmatch import fnmatchcase
-
     for a in rules.allow:
         if (a.digest and a.digest == dig) or (a.path and fnmatchcase(path, a.path)):
             return f"{a.reason} (since {a.since})"
@@ -547,8 +547,6 @@ _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 def added_lines(diff: str) -> Iterator[tuple[str, int, str]]:
     """(path, line number, text) of every ADDED line of a unified diff: a scan of a change
     looks at what it adds, not at what it removes."""
-    from .unidiff import parse_section, sections
-
     for section in sections(diff):
         path = parse_section(section).path
         line = 0

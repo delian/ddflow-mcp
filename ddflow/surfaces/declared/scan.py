@@ -8,14 +8,16 @@ arguments the family already lists, so the session-start budget pays only for th
 
 from __future__ import annotations
 
+import importlib
+
 from ..registry import CliPolicy, Command, Param, by_tool
 
 PAYLOAD = ("status", "findings", "total", "blocking", "text")
 
 
 def _call(repo, a, agent):
-    from ...api.pii_scan import scan  # lazy: the MCP tool table imports this module
-
+    # by name: the MCP tool table imports this module, and the api must not load with it
+    scan = importlib.import_module("ddflow.api.pii_scan").scan
     span = a.get("diff") or ""  # `A..B`, or a bare base meaning BASE..HEAD
     return scan(
         repo,
@@ -43,6 +45,7 @@ COMMANDS: tuple[Command, ...] = (
         ),
         call=_call,
         payload=PAYLOAD,
+        wire_shape=((["scan"], {})),
         render=lambda out, a: out.data.get("text") or out.reason,
         cli=CliPolicy(shown=None),
         params=(

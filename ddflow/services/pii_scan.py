@@ -18,9 +18,6 @@ from ..core import pii_detect as P
 PACKAGED = Path(__file__).resolve().parent.parent / "templates" / "scan" / "pii_rules.toml"
 #: Where a project keeps detectors and allow entries of its own, beside its config.
 PROJECT_FILE = ".ddflow/pii_rules.toml"
-#: How many findings a report lists before it says how many more there are.
-REPORT_MAX = 50
-
 #: A callable giving the text to scan: (path, line number, text) units, or raising
 #: OSError/RuntimeError when it cannot be read (the scan is then unavailable, never clean).
 Source = Callable[[], Iterable[tuple[str, int, str]]]
@@ -67,17 +64,17 @@ def run(source: Source, rules: P.Rules, groups: Iterable[str] = ()) -> Report:
     return Report(found, P.blocking(found))
 
 
-def lines(report: Report, limit: int = REPORT_MAX) -> list[str]:
-    """The report as text lines, at most ``limit`` findings: path, line, detector, action and
+def lines(report: Report, limit: int = 0) -> list[str]:
+    """The report as text lines, at most ``limit`` findings (0: every one): path, line, detector, action and
     the MASK only -- never the matched value."""
     if report.error:
         return [f"pii scan: UNAVAILABLE -- {report.error}"]
     out = [
         f"{f.path}:{f.line}  {f.detector}  {f.action}{' (allowed: ' + f.allowed + ')' if f.allowed else ''}"
         f"  {f.masked}"
-        for f in report.findings[:limit]
+        for f in report.findings[: limit or None]
     ]
-    if len(report.findings) > limit:
+    if limit and len(report.findings) > limit:
         out.append(f"... and {len(report.findings) - limit} more")
     out.append(
         f"pii scan: {report.status} ({len(report.blocking)} blocking, "

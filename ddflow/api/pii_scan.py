@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import asdict
 from pathlib import Path
 
+from ..config import Config
 from ..core import outcome as O
 from ..core import pii_detect as P
 from ..infra import worktree as W
@@ -76,12 +77,13 @@ def scan(
     else:
         source = _diff_source(repo, "--cached")
     report = S.run(source, rules, groups)
+    limit = Config.load(repo).output.max_rows  # 0 lifts the cap, as for every list
     data = {
         "status": report.status,
-        "findings": [asdict(f) for f in report.findings[: S.REPORT_MAX]],
+        "findings": [asdict(f) for f in report.findings[: limit or None]],
         "total": len(report.findings),
         "blocking": len(report.blocking),
-        "text": "\n".join(S.lines(report)),
+        "text": "\n".join(S.lines(report, limit)),
     }
     if report.error:
         return O.nothing(KIND, data["text"], **data)

@@ -235,11 +235,15 @@ def test_a_blocked_scan_leaves_no_value_in_the_event_log(repo):
     assert VISA_TEST not in logged
 
 
-def test_the_report_is_bounded(repo):
+@pytest.mark.parametrize(("rows", "more"), [("", "... and 5 more"), ("52", "... and 3 more"), ("0", "")])
+def test_the_report_is_bounded_by_the_output_row_cap(repo, monkeypatch, rows, more):
     run_cli(repo, "init")
-    (repo / "many.txt").write_text("".join(f"card {VISA_TEST}\n" for _ in range(S.REPORT_MAX + 5)))
+    if rows:
+        monkeypatch.setenv("DDFLOW_OUTPUT_MAX_ROWS", rows)
+    (repo / "many.txt").write_text("".join(f"card {VISA_TEST}\n" for _ in range(55)))
     code, out, _err = run_cli(repo, "scan", "many.txt")
-    assert code == 1 and "... and 5 more" in out
+    assert code == 1 and (more in out if more else " more" not in out)
+    assert out.count("41…11") == 55 - int(more.split()[2] if more else 0)
 
 
 def test_the_view_family_scans_the_staged_change(repo):
