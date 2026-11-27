@@ -133,6 +133,21 @@ def test_wait_on_a_held_item_judges_the_widening_it_was_refused(repo):
     assert A.wait(repo, item="Y", timeout_s=0, agent=WAITER).data["woke"] is True
 
 
+def test_wait_on_a_held_item_waits_behind_an_earlier_queued_ask(repo):
+    """roborev 5443: after the holder lets go, a waiter QUEUED first for those files still
+    comes first, so the held item's refused widening is not READY yet."""
+    _proj(repo, ("X", "b.py"), ("Z", "b.py"), ("Y", "a.py"))
+    assert A.claim(repo, "X", no_worktree=True, agent=HOLDER).ok
+    assert not A.claim(repo, "Z", no_worktree=True, agent=QUEUER, queue=True).ok
+    assert A.claim(repo, "Y", no_worktree=True, agent=WAITER).ok
+    code, out, err = run_cli(repo, "update", "Y", "--add-globs", "b.py", agent=WAITER)
+    assert code != 0, out + err
+    run_cli(repo, "release", "X", "--agent", HOLDER)
+    waited = A.wait(repo, item="Y", timeout_s=0, agent=WAITER)
+    assert waited.data["woke"] is False, waited.reason
+    assert waited.data["waiting_on"] == ["Z"], waited.data
+
+
 def test_wait_with_the_claim_globs_agrees_with_a_claim_that_names_them(repo):
     _proj(repo, ("X", "a.py"), ("Y", None))
     assert A.claim(repo, "X", no_worktree=True, agent=HOLDER).ok

@@ -13,7 +13,6 @@ from ...core import outcome as O
 from ...core.clock import WAIT_MAX_S  # noqa: F401  (re-exported by lifecycle/__init__)
 from ...core.defaults import DEFAULT_WAIT_TIMEOUT_S  # noqa: F401  (re-exported by lifecycle/__init__)
 from ...services import inbox as IB
-from ...services import waiting as WG
 from ...services import waits as WT
 from ...services import watch as WK
 from ...services.leases import expired_overlap as EO
@@ -117,18 +116,6 @@ def _wait_globs(globs, item: str, lease: str = "") -> tuple[list[str] | None, st
         # them would answer READY for a claim they then refuse.
         return None, "globs need an item: they are the globs you will claim THAT item with"
     return want, GS.problem(want or [])
-
-
-def _widening_ask(st, cfg, item: str, me: str) -> list[str] | None:
-    """For an item ``me`` already holds, the globs of its standing refused widening (an
-    `update --add-globs` refused and recorded as waiting) on top of the held ones, so READY
-    means that widening would now pass (B3330502cb9); None when there is no such ask."""
-    w = WG.standing(st, cfg, time.time()).get(item)
-    it = st.items.get(item)
-    if not w or w.get("holder") != me or it is None or it.lease is None:
-        return None
-    held = list(it.lease.globs)
-    return held + [g for g in w["globs"] if g not in held]
 
 
 def _notify_problem(notify: str) -> str:
@@ -332,8 +319,6 @@ def wait(  # noqa: PLR0913 -- one keyword per wait facet, all keyword-only
         got, data["wake"] = _wake_data(repo, me, cfg, v, resume)
         return _finish(st, cfg, v, data, bool(got), lease, waited)
 
-    if item and want is None:
-        want = _widening_ask(st, cfg, item, me)
     v = _judge(st, cfg, me, item, phase, kind, want, repo, lease, time.time())
     if (
         v["status"] != "blocked"
