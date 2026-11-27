@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "suites.overdue_share"
+new = '0.5'
+why = "A waiting suite run is also overdue once it has waited this share of [ci].suite_wait_s, so a long run is aged to the head before its wait runs out (B726e5a138c, Bfba63e012d)."
+impact = "additive"
