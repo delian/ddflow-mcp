@@ -87,6 +87,17 @@ def test_only_an_exact_line_ends_the_body():
     assert not _restores("cat <<-'EOF'\n$(" + DISCARD + ")\n\tEOF\n")
 
 
+def test_a_dash_body_drops_its_tabs_before_expansion():
+    """roborev 5422 #1: `<<-` strips leading tabs, so `$\\<newline><tab>(...)` forms `$(...)`."""
+    assert _restores("cat <<-EOF\n$\\\n\t(" + DISCARD + ")\n\tEOF\n")
+
+
+def test_an_unterminated_body_is_not_claimed_by_a_later_marker():
+    """roborev 5422 #2: `cat <<A <<'B'` with no `A` line: A's unquoted body runs to the end, so
+    the `B` line is data and the substitution after it still runs."""
+    assert _restores("cat <<A <<'B'\nx\nB\n$(" + DISCARD + ")\n")
+
+
 def test_every_heredoc_on_one_line_is_stripped():
     """roborev 5407 #3: `cat <<A <<'B'` has two bodies, both data."""
     text = "cat <<'A' <<'B'\nfirst\nA\n$(" + DISCARD + ")\nB\n"

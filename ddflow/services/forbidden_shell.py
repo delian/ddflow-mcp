@@ -158,8 +158,9 @@ def _strip_heredocs(text: str) -> str:
         ms, quote = _heredoc_openers(line, quote)
         for m in ms:
             end = next((j for j in range(i, len(lines)) if terminates(lines[j], m)), None)
-            if end is not None:
-                i = end + 1  # every body on the line, in order, as the shell reads them
+            if end is None:
+                break  # an unterminated body runs to the end: no later marker claims its lines
+            i = end + 1  # every body on the line, in order, as the shell reads them
     return "\n".join(out)
 
 
@@ -176,10 +177,13 @@ def heredoc_substitutions(text: str) -> list[str]:
         i += 1
         for m in ms:
             end = next((j for j in range(i, len(lines)) if terminates(lines[j], m)), None)
-            if end is None:
-                continue
+            body = lines[i:] if end is None else lines[i:end]  # unterminated: runs to the end
+            if getattr(m, "dash", False):
+                body = [ln.lstrip("\t") for ln in body]  # `<<-` drops leading tabs first
             if not getattr(m, "quoted", True):
-                found.extend(_body_substitutions("\n".join(lines[i:end])))
+                found.extend(_body_substitutions("\n".join(body)))
+            if end is None:
+                return found
             i = end + 1
     return found
 
