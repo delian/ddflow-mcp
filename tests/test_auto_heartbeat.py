@@ -15,10 +15,12 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from _wait import scaled
 from conftest import run_cli
 
+from ddflow import api
+from ddflow.adapters.fakes.clock import FakeClock
 from ddflow.api import lifecycle as LC
+from ddflow.api.gates import _execute as EX
 from ddflow.config import Config
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
@@ -57,44 +59,54 @@ def _claimed(repo: Path, monkeypatch):
     return wt
 
 
-def _lease_live(repo: Path) -> bool:
+def _lease_live(repo: Path, at: float) -> bool:
     st = fold(EventLog(repo, "worker").read_all())
     lease = st.items["T1"].lease
-    return lease is not None and lease.live(time.time(), 0)
+    return lease is not None and lease.live(at, 0)
 
 
-def _long_gate(repo: Path) -> None:
-    """A gate that runs until two full TTLs have passed since the claim: a fake 'ten minute'
-    gate at a short TTL. Nothing but the command's own keeper renews meanwhile."""
-    st = fold(EventLog(repo, "worker").read_all())
-    until = int(st.items["T1"].lease.renewed_at) + 2 * TTL_S + 1
-    ceiling = int(scaled(60) / 0.1)
-    cmd = (
-        f"n=0; while [ $(date +%s) -lt {until} ] && [ $n -lt {ceiling} ]; "
-        "do sleep 0.1; n=$((n+1)); done"
-    )
-    assert run_cli(repo, "config", "gate.unit_tests.command", cmd)[0] == 0
+def _long_gate(repo: Path, monkeypatch) -> FakeClock:
+    """Drive two TTLs through the command-runner seam without sampling the host clock.
+
+    B05184ee527: the observation is at this fake gate's exact end, not whenever a loaded
+    host schedules the assertion after a real subprocess has returned.
+    """
+    assert run_cli(repo, "config", "gate.unit_tests.command", "fake-long-gate")[0] == 0
+    clock = FakeClock(wall=time.time())
+    monkeypatch.setattr(time, "time", clock.wall)
+    monkeypatch.setattr(time, "monotonic", clock.monotonic)
+
+    def long_command(_gdef, _cwd, **kwargs):
+        on_tick = kwargs["on_tick"]
+        for _ in range(2 * TTL_S + 1):
+            clock.advance(1)
+            if on_tick is not None:
+                on_tick()
+        return "passed", {"command": "fake long gate", "exit": 0}
+
+    monkeypatch.setattr(EX.G, "run_command_gate", long_command)
+    return clock
 
 
 def test_a_long_gate_keeps_its_lease_with_no_external_heartbeat(repo, monkeypatch):
     """Acceptance: the gate outlives the lease TTL twice over and the lease is still live at
     its end. (Already true on main before this item; it pins the contract.)"""
     _claimed(repo, monkeypatch)
-    _long_gate(repo)
+    clock = _long_gate(repo, monkeypatch)
     before = _renewals(repo)
-    code, out, err = run_cli(repo, "gate", "run", "T1", "unit_tests", "--agent", "worker")
-    assert code == 0, (out, err)
+    out = api.gate_run(repo, "T1", "unit_tests", agent="worker")
+    assert out.exit == 0, out.reason
     assert _renewals(repo) >= before + 2
-    assert _lease_live(repo), "the gate ran past the TTL and the lease lapsed"
+    assert _lease_live(repo, clock.wall()), "the gate ran past the TTL and the lease lapsed"
 
 
 def test_the_same_gate_lets_the_lease_lapse_when_the_renewal_is_off(repo, monkeypatch):
     """The test above can fail: with `lease.renew_long_commands` off nothing renews."""
     _claimed(repo, monkeypatch)
     assert run_cli(repo, "config", "lease.renew_long_commands", "false")[0] == 0
-    _long_gate(repo)
-    run_cli(repo, "gate", "run", "T1", "unit_tests", "--agent", "worker")
-    assert not _lease_live(repo)
+    clock = _long_gate(repo, monkeypatch)
+    api.gate_run(repo, "T1", "unit_tests", agent="worker")
+    assert not _lease_live(repo, clock.wall())
 
 
 def test_no_renewal_happens_after_the_command_ended(repo, monkeypatch):
