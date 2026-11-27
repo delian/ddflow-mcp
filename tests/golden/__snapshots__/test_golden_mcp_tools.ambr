@@ -955,6 +955,10 @@
           "type": "boolean",
           "description": "Temp folder."
          },
+         "clean": {
+          "type": "boolean",
+          "description": "With tmp: remove this lane's own leftovers first."
+         },
          "action": {
           "type": "string",
           "enum": [
