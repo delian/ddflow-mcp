@@ -142,6 +142,16 @@ default_name = "default"
 default_trust = "external"
 max_members = 100
 
+[continuation]
+mode = "auto"
+harness_modes = {}
+max_consecutive = 10
+loop_guard = "honor"
+session_off_phrase = "continue off"
+session_on_phrase = "continue on"
+check_quota = true
+quota_pause_at = 0.95
+
 [daemon]
 enabled = false
 restart_max = 3
@@ -1046,6 +1056,9 @@ max_total_budget_usd = 20.0
 kill_file = ".ddflow/local/spawn.off"
 event_log_bytes = 1000000
 allow_blocking = false
+keep_ended = 50
+brief_max_age_s = 604800
+list_rows = 20
 route_order = ["native", "process", "manual"]
 max_children = 3
 max_depth = 1

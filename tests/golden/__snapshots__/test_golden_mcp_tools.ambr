@@ -955,6 +955,10 @@
           "type": "boolean",
           "description": "Temp folder."
          },
+         "clean": {
+          "type": "boolean",
+          "description": "Purge."
+         },
          "action": {
           "type": "string",
           "enum": [
@@ -1075,7 +1079,7 @@
          },
          "into": {
           "type": "string",
-          "description": "Comma-separated 'sub-id=title' pairs. At least two."
+          "description": "2+ 'id=title' by comma; by line if a title has ', x='."
          },
          "phase": {
           "type": "string",

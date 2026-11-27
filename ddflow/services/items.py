@@ -63,7 +63,18 @@ def bad_id(item: str) -> str:
             f"{item!r}: a colon marks a dependency in another repository (`repo:ID`, "
             f"[schedule] repos), so it cannot be part of a local id"
         )
+    if any(c.isspace() or c in _ID_FORBIDDEN for c in item):
+        # B3c5a0dc18d: a fragment of a split title became an id holding spaces and brackets.
+        return (
+            f"{item!r}: an item id may not hold whitespace, brackets, quotes or commas "
+            f"(letters, digits and . - _ are what ids are made of)"
+        )
     return ""
+
+
+#: Characters no new item id may hold (B3c5a0dc18d): they break shell quoting, the comma
+#: lists ids travel in (`--needs A,B`) and the bracketed forms rows print ids in.
+_ID_FORBIDDEN = frozenset("()[]{}<>,;'\"`")
 
 
 def bad_title(title: str | None) -> str:

@@ -196,22 +196,63 @@ def run(repo: Path, *, template: str, item: str, depth: int = 0, agent: str = ""
         return _refused(refs)
     if t is None:  # refusals() names a missing template; this only narrows the type
         return O.failed("spawn", f"no lane template {template!r}")
+    _prune(repo, cfg)
     return _start(repo, t, item, log.agent_id, inp.caller_depth)
+
+
+def _prune(repo: Path, cfg: Any) -> None:
+    """XA-spawn-prune: bound the ended lanes' files (spawn.keep_ended) before a new lane adds its
+    own. Best effort: a lane whose files cannot all be removed stays for the next run, and no
+    pruning problem refuses the spawn. (Plan briefs are bounded by age where they are written.)"""
+    try:
+        REG.prune(repo, keep=cfg.spawn.keep_ended, now=CLOCK.wall())
+    except (OSError, ValueError, RuntimeError):
+        return
+
+
+def _shown(e: REG.Entry, alive: bool, now: float) -> str:
+    """The state `spawn status` reports: a live state whose supervisor is gone reads ``gone``."""
+    if e.state in REG.LIVE_STATES and e.supervisor_pid and not alive:
+        return "gone"  # the supervisor died without recording an end
+    if e.state in REG.LIVE_STATES and not e.supervisor_pid and not REG.live(e, now):
+        return "gone"  # never recorded a supervisor within the starting grace: it never started
+    return e.state
+
+
+def _listing(repo: Path, cap: int) -> O.Outcome:
+    """`spawn status` with no lane: the known lanes, newest first, at most ``cap``
+    (`spawn.list_rows`), each in the state `spawn status <lane>` reports."""
+    try:
+        every = sorted(REG.all_entries(repo), key=lambda e: (e.started_at, e.lane), reverse=True)
+    except OSError as exc:
+        return O.failed("spawn.status", f"the lane directory cannot be read: {exc}")
+    now = CLOCK.wall()
+    rows = [
+        {
+            "id": e.lane, "state": _shown(e, REG.supervisor_alive(e), now), "item": e.item,
+            "template": e.template, "master": e.master,
+        }
+        for e in every[: max(0, cap)]
+    ]  # fmt: skip
+    more = len(every) - len(rows)
+    lines = [f"{r['id']}: {r['state']} (item {r['item']}, template {r['template']})" for r in rows]
+    if more > 0:
+        lines.append(f"+{more} older lane(s)")
+    text = "\n".join(lines) or "no spawned lanes"
+    return O.ok("spawn.status", text=text, lane={"lanes": rows, "more": max(0, more)})
 
 
 def status(repo: Path, lane: str, agent: str = "") -> O.Outcome:
     """What the registry and the lane's events file say about ``lane``; read-only."""
     repo = Path(repo)
+    if not lane:
+        return _listing(repo, _load(repo, agent)[1].spawn.list_rows)
     e = REG.read(repo, lane)
     if e is None:
         names = ", ".join(x.lane for x in REG.entries(repo)[-5:]) or "none"
         return O.failed("spawn.status", f"no spawned lane {lane!r} (known: {names})")
     alive = REG.supervisor_alive(e)
-    state = e.state
-    if state in REG.LIVE_STATES and e.supervisor_pid and not alive:
-        state = "gone"  # the supervisor died without recording an end
-    elif state in REG.LIVE_STATES and not e.supervisor_pid and not REG.live(e, CLOCK.wall()):
-        state = "gone"  # never recorded a supervisor within the starting grace: it never started
+    state = _shown(e, alive, CLOCK.wall())
     events = REG.read_events(repo, lane, TAIL_EVENTS)
     data = {
         **e.to_dict(),

@@ -4643,7 +4643,7 @@
 # ---
 # name: test_help[ddflow work path]
   '''
-  usage: ddflow work path [-h] [--all] [--tmp] [item]
+  usage: ddflow work path [-h] [--all] [--tmp] [--clean] [item]
   
   positional arguments:
     item        the lane or item name (default: your own lane)
@@ -4652,15 +4652,19 @@
     -h, --help  show this help message and exit
     --all       list every work directory with its size instead
     --tmp       report this lane's temporary folder and its size against [tmp].max_bytes
+    --clean     with --tmp: first remove this lane's leftovers (dead pytest runs, ci scratch trees
+                whose owner is gone)
   
   '''
 # ---
 # name: test_help[ddflow work tmp]
   '''
-  usage: ddflow work tmp [-h]
+  usage: ddflow work tmp [-h] [--clean]
   
   options:
     -h, --help  show this help message and exit
+    --clean     first remove this lane's leftovers: pytest runs no live process owns, ci scratch
+                trees whose owner is gone
   
   '''
 # ---

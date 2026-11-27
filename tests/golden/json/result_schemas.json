@@ -4095,7 +4095,9 @@
    "truncated",
    "over",
    "top",
-   "system"
+   "system",
+   "removed",
+   "kept"
   ],
   "output_schema": {
    "type": "object",
@@ -4118,6 +4120,8 @@
     "over": {},
     "top": {},
     "system": {},
+    "removed": {},
+    "kept": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},

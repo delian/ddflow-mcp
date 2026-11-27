@@ -164,10 +164,26 @@ like every other change (`changes.enabled`, `changes.min_interval_s`, `changes.h
 `ddflow spawn wait <lane>` stays for a master that wants to block. `ddflow changes` lists the lane
 entries too.
 
+## Bounded lane files (XA-spawn-prune)
+
+Each spawned lane leaves `.ddflow/local/lanes/<lane>.json`, its `.log`, its `.events.jsonl` and its
+private home; each `{prompt_file}` plan leaves a brief under `.ddflow/local/spawn/briefs/`. At every
+`spawn --run`, all but the newest `spawn.keep_ended` ended lanes lose those files (oldest end first);
+a live lane is never touched, and a lane whose files cannot all be removed keeps its entry until a
+later run removes them. A brief is an input a planned worker may not have read yet, so it is bounded
+by age, not by count: each plan that writes a brief first removes the briefs last written more than
+`spawn.brief_max_age_s` ago (7 days by default, 0 removes none; planning the same brief again restarts its age), on
+every route, also when nothing is ever run (a remote caller's copy on its own machine is its own
+to remove). The committed record of a run, its `lane.ended` event,
+stays. A lane's agent identity writes its own committed event shard (`.ddflow/events/<lane>.jsonl`,
+a few events per run): accepted and measured here, not pruned (it is the log). `ddflow spawn status`
+with no lane lists the known lanes, newest first, each in the state `spawn status <lane>` reports
+(at most `spawn.list_rows`, with a count of the rest).
+
 ## Knobs
 
 `[spawn]`: `enabled`, `max_total_budget_usd`, `kill_file`, `event_log_bytes`, `route_order`, `max_children`, `max_depth`, `default_profile`, `require_model`,
-`require_budget_cap`, `where`, `brief_chars`, `result_chars`, `wait_timeout_s`, `wait_poll_s` and `allow_blocking`. Set them in the config file at any layer, with
+`require_budget_cap`, `where`, `brief_chars`, `result_chars`, `wait_timeout_s`, `wait_poll_s`, `keep_ended`, `brief_max_age_s`, `list_rows` and `allow_blocking`. Set them in the config file at any layer, with
 `ddflow config spawn.<knob> <value>`, or over MCP with `ddflow_configure`. A harness descriptor's `[headless]` section is the source of its argv and flags (it wins);
 `templates/spawn_facts.toml` tops up what a descriptor has no field for (budget flag, cwd flag, native
 call) and answers alone for a harness whose descriptor has no `[headless]`.
