@@ -191,3 +191,32 @@ def test_an_agent_that_holds_nothing_ends_quietly(held):
     code, _o, err = _hook(held, "session_end", "claude", "s-other", agent="someone-else")
     assert code == 0 and "Traceback" not in err, err
     assert (_show(held).get("lease") or {}).get("holder") == AGENT
+
+
+def test_a_sibling_that_starts_after_the_check_keeps_its_work(held, monkeypatch):
+    """Be404de308f: the end hook found no open sibling, then a new session of the same agent
+    started before `stop --auto` paused the shared item. `stop` re-asks the sibling question on
+    its own fresh fold just before each pause, so the late sibling keeps the item."""
+    import importlib
+
+    H = importlib.import_module("ddflow.api.setup.hooks")
+    from ddflow.infra.log import EventLog
+
+    real = H._other_open_session
+    calls = []
+
+    def race(st, agent, sid):
+        calls.append(sid)
+        if len(calls) == 1:  # the hook's own check: nobody else yet ...
+            EventLog(held, AGENT).append(
+                "session.started", H.S.harness_sid("s-late"), {"tool": "hook", "cwd": str(held)}
+            )  # ... and the sibling starts right after it
+            return ""
+        return real(st, agent, sid)
+
+    monkeypatch.setattr(H, "_other_open_session", race)
+    stdin = json.dumps({"session_id": "s-me", "reason": "exit", "cwd": str(held)})
+    H._run_hook(held, "session_end", "claude", AGENT, stdin)
+    assert len(calls) >= 2, calls  # asked again inside stop
+    assert (_show(held).get("lease") or {}).get("holder") == AGENT
+    assert _paused(held) == []

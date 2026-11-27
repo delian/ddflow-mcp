@@ -77,6 +77,10 @@ class Leaving:
     called_from: Path | None
     shell_cwd: Path | None
     on_progress: Callable[[str], None] | None
+    #: Asked of a FRESH fold just before each automatic pause: a non-empty answer keeps the item
+    #: held and is the row's why (Be404de308f: a sibling session that started after the caller's
+    #: own check must not have its item paused under it).
+    guard: Callable[[Any], str] | None = None
 
 
 def _tree(repo: Path, it) -> W.Worktree | None:
@@ -354,6 +358,15 @@ def _land(repo: Path, ctx: Leaving, item: str, where: dict) -> tuple[bool, dict 
     return bool(merged.data.get("lease_released")), None
 
 
+def _guarded(repo: Path, ctx: Leaving, item: str) -> dict[str, Any] | None:
+    """The `kept` row when the caller's guard, asked of a fresh fold now, says not to pause."""
+    if ctx.guard is None:
+        return None
+    _log, _cfg, st = _load_fresh(repo, ctx.agent)
+    why = ctx.guard(st)
+    return {"item": item, "did": "kept", "why": why} if why else None
+
+
 def _leave(repo: Path, ctx: Leaving, item: str) -> dict[str, Any]:
     """Finish ``item`` if the gates allow, else pause it; the row says which."""
     if (lost := _lost_now(repo, ctx, item)) is not None:
@@ -364,6 +377,8 @@ def _leave(repo: Path, ctx: Leaving, item: str) -> dict[str, Any]:
         return {"item": item, "did": "left", "why": contested.reason}
     why = AUTO_NOTE if ctx.auto else _not_done(repo, log, cfg, st, it, ctx.model)
     if why:
+        if (kept := _guarded(repo, ctx, item)) is not None:
+            return kept
         return _paused_row(repo, ctx, item, why)
     if (lost := _lost_now(repo, ctx, item)) is not None:
         return lost
@@ -395,8 +410,11 @@ def stop(
     called_from: Path | None = None,
     shell_cwd: Path | None = None,
     on_progress: Callable[[str], None] | None = None,
+    guard: Callable[[Any], str] | None = None,
 ) -> O.Outcome:
-    """Leave: everything held is finished (gates allowing) or paused. Pushes nothing."""
+    """Leave: everything held is finished (gates allowing) or paused. Pushes nothing.
+    ``guard`` (automatic stops) is asked of a fresh fold before each pause; what it answers
+    keeps that item held (`kept`)."""
     log, cfg, st = _load_fresh(repo, agent)
     held = _held(repo, st, log.agent_id, _tree_of(called_from or repo))
     if not held:
@@ -409,8 +427,9 @@ def stop(
             paused=[],
             left=[],
             lost=[],
+            kept=[],
         )
-    ctx = Leaving(note.strip(), model, agent, auto, called_from, shell_cwd, on_progress)
+    ctx = Leaving(note.strip(), model, agent, auto, called_from, shell_cwd, on_progress, guard)
     rows = [_leave(repo, ctx, item) for item in held]
 
     def did(what: str) -> list[str]:
@@ -423,6 +442,7 @@ def stop(
         "paused": did("paused"),
         "left": did("left"),
         "lost": did("lost"),
+        "kept": did("kept"),
         **_commit_events(log, cfg, "stop", "stop"),
     }
     if body["left"]:
