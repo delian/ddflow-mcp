@@ -825,6 +825,7 @@ correct_digest_old = false
 correct_digest_new = false
 correct_reason_max_chars = 500
 correct_max_fields = 8
+correct_batch_max = 200
 
 [recovery]
 session_start = "propose"
@@ -1074,6 +1075,7 @@ cores_per_suite = 96
 load_ceiling_per_core = 0.35
 load_poll_s = 2.0
 max_wait_factor = 3.0
+overdue_share = 0.5
 agent_share = 0.5
 default_cost_s = 600.0
 cost_runs = 20
