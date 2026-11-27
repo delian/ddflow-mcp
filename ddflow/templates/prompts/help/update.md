@@ -54,6 +54,26 @@ Who may: a person corrects anything. An agent corrects a record it authored and 
 item it holds a lease on, without asking (audited); anything else needs the operator:
 `--approval request`, the person answers in chat, then re-run with the approval id.
 
+**Many records at once.** The same field, text and reason for a list of records is ONE request,
+not one per record:
+
+    ddflow correct --ids T1 --ids T2 --ids T3 --field author_model --text "<the true model>" \
+        --reason "recorded the wrong one" --approval request
+    ddflow correct --batch batch.json --approval request
+
+`batch.json` is `{"field": ..., "text": ..., "reason": ..., "records": ["T1", {"id": "T2",
+"evidence": "where the value comes from"}]}`. Over MCP the list is `edits` on the same `correct`
+action, a JSON array of `{"id": ..., "evidence": ...}` (`--edits` on the CLI too). The question the operator answers lists EVERY
+record with the value it holds, the value it would get and the evidence named for it (quoted, the
+requester's words); records holding the same value on the same evidence share a line, and nothing
+is counted instead of shown. `ddflow correct --approval ID` lists the request record by
+record with what each holds now; over MCP the reply to the request carries that list. One answer carries one use per record: re-run the same command
+with the approval id and each record is corrected against the state read at that moment. A record
+that changed since the request is skipped and named, never corrected, and no use is spent on it. A
+batch holds at most `[records] correct_batch_max` records, never a `--secret` value, and is
+refused whole when one of its records cannot be corrected. Prompt: "correct the author model of
+T1, T2 and T3 to X in one request and give me the request id".
+
 ## Safeguards
 
 A safeguard is its own record kind (not a rule): a short control ddflow delivers at a door. Fields:

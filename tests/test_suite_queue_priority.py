@@ -21,7 +21,13 @@ def W(name, klass="item", cost=60.0, agent="a", waited=0.0):
 
 
 def order(waiting, *, factor=3.0, share=1.0, default=600.0):
-    return SQ.order(waiting, max_wait_factor=factor, agent_share=share, default_cost_s=default)
+    return SQ.order(
+        waiting,
+        max_wait_factor=factor,
+        agent_share=share,
+        default_cost_s=default,
+        overdue_cap_s=float("inf"),  # these cases pin the cost-based order alone
+    )
 
 
 def names(waiting, **kw):
