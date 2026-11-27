@@ -382,3 +382,12 @@ def test_a_lookahead_needing_two_digits_is_refused():
     bad = '[[detector]]\nid = "mine"\ngroup = "contact"\npattern = "(?=\\\\d{2})"\n'
     with pytest.raises(P.PiiRulesError, match="pattern"):
         P.parse(bad)
+
+
+def test_a_project_rules_file_that_cannot_be_read_is_never_treated_as_absent(repo):
+    """roborev 5580: a symlink loop (or EACCES) must make the scan unavailable, not rules-less."""
+    run_cli(repo, "init")
+    rules = repo / ".ddflow" / "pii_rules.toml"
+    rules.symlink_to(rules)  # points at itself: ELOOP on read
+    code, out, err = run_cli(repo, "scan", "--staged")
+    assert code == 2 and "UNAVAILABLE" in out + err, (code, out, err)

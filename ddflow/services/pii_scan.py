@@ -31,8 +31,10 @@ def load(repo: Path | str | None = None) -> P.Rules:
     texts = [PACKAGED.read_text(encoding="utf-8")]
     if repo is not None:
         own = Path(repo) / PROJECT_FILE
-        if own.is_file():
+        try:  # only a missing file means "no project layer"; any other error is unreadable
             texts.append(own.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            pass
     return P.parse(*texts)
 
 
