@@ -139,7 +139,11 @@ def test_regression_the_watchdog_deadline_starts_after_the_suite_slot_wait(monke
 def test_a_test_that_merely_quotes_the_abort_line_is_not_a_cut():
     """A failing assertion that echoes the phrase (indented, inside other text) is the test's own
     red verdict, not the watchdog's abort."""
-    quoted = f"E       AssertionError: assert '{CUT}' in out\nE   {CUT}"
+    # pytest prints assertion echoes only in its end-of-session report, beside the summary line.
+    quoted = (
+        f"E       AssertionError: assert '{CUT}' in out\nE   {CUT}\n"
+        "FAILED tests/test_x.py::test_y - AssertionError"
+    )
     out = _hooks(("tests", "Failed", quoted))
     res = R._result(_run(out), "", CMD, "abc", "main", _scope())
     assert res.status == "failed", res.reason
@@ -186,7 +190,12 @@ def test_the_abort_right_after_unterminated_progress_on_the_other_stream_is_a_cu
 
 @pytest.mark.parametrize(
     "row",
-    [f"tests/test_ci_runner.py {CUT}", f"........          [ 42%]{CUT}", f"tests/t.py ..F{CUT}"],
+    [
+        f"tests/test_ci_runner.py {CUT}",
+        f"........          [ 42%]{CUT}",
+        f"tests/t.py ..F{CUT}",
+        f"tests/test_a.py ....                                        {CUT}",
+    ],
 )
 def test_the_abort_after_any_part_of_pytests_progress_line_is_a_cut(row):
     res = R._result(_run(_hooks(("tests", "Failed", row))), "", CMD, "abc", "main", _scope())

@@ -47,9 +47,10 @@ POLL_S = 0.5
 OWNER_GONE = "the ddflow ci run that owns this suite is gone"
 DEADLINE_PAST = "the ddflow ci run's overall deadline has passed"
 #: A line holding the abort, preceded by at most what pytest writes on its progress line: a test
-#: file's path and a space, progress characters (``.FEsxX``), and the ``[ 42%]`` fill and marker.
+#: file's path, progress characters (``.FEsxX``) and the fill spaces (the abort can land between
+#: any two of pytest's writes: path, letters, fill, marker), and the ``[ 42%]`` marker.
 _CUT_LINE = re.compile(
-    r"^(?:\S+\.py )?[.FEsxX]*(?: *\[ *\d+%\])?" + re.escape(f"ddflow: {DEADLINE_PAST}") + r"$"
+    r"^(?:\S+\.py ?)?(?:[.FEsxX]+ *)?(?:\[ *\d+%\])?" + re.escape(f"ddflow: {DEADLINE_PAST}") + r"$"
 )
 
 
