@@ -50,14 +50,15 @@ def test_the_report_says_the_rule_answered_not_complete_force(repo):
 
 
 def test_a_real_force_is_still_called_force(repo):
+    """A person's --force (no agent identity: the autouse fixture clears the harness
+    markers) is accepted with no approval, and is named as what it is."""
     _only_unavailable_repo(repo, "failed")
     code, out, err = run_cli(
-        repo, "--json", "complete", "T1", "--model", "claude-opus-4", "--force", agent="bot"
+        repo, "--json", "complete", "T1", "--model", "claude-opus-4", "--force"
     )
-    if code != 0:  # an agent's --force needs an approval here; then nothing completed
-        assert "approval" in (out + err).lower()
-        return
+    assert code == 0, (out, err)
     assert json.loads(out)["override_by"] == "--force"
+    assert _completed(repo).data["override_by"] == "--force"
 
 
 def test_the_overrides_audit_names_the_rule_and_its_approver(repo):
