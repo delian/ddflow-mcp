@@ -410,7 +410,7 @@ def monitor(
     in_cycle: set[str] | None = None,
     cycles=None,
     scope: set[str] | None = None,
-    ready_ids: set[str] | None = None,
+    admission=None,
 ) -> list[Act]:
     """The native coordinator's next actions (`Act`), most valuable first.
 
@@ -434,8 +434,8 @@ def monitor(
     P-daemon): this is a
     pure derivation of the action list, with no daemon and no timer of its own, so any
     trigger (a cron line, `/implement`, a session start) drives the same loop
-    (decision D-sched-no-daemon-r2). Dispatch may pass its admitted ``ready_ids`` so
-    waiter reservations and flow-state admission cannot disagree with monitor fills."""
+    (decision D-sched-no-daemon-r2). Dispatch may compose its reservation hold and
+    flow-state parallelism decision with item/phase scope, avoiding a contradictory monitor."""
     now = _CLOCK.wall() if now is None else now
     agent = agent or cfg.agent.id
     live = state.active_leases(now, cfg.lease.grace_s) if live is None else live
@@ -484,15 +484,14 @@ def monitor(
     ):
         acts.append(Act("complete", it.id, f"merged ({it.merged_sha[:12]}) but not completed"))
 
-    def outside_scope(item: Item) -> Blocked | None:
-        return (
-            Blocked(item.id, "scope", "outside this dispatch item/phase")
-            if (scope is not None and item.id not in scope)
-            or (ready_ids is not None and item.id not in ready_ids)
-            else None
-        )
+    reservation_hold, parallel = admission or (None, None)
 
-    ready = plan(state, cfg, agent=agent, now=now, hold=outside_scope).ready
+    def outside_scope(item: Item) -> Blocked | None:
+        if scope is not None and item.id not in scope:
+            return Blocked(item.id, "scope", "outside this dispatch item/phase")
+        return reservation_hold(item) if reservation_hold is not None else None
+
+    ready = plan(state, cfg, agent=agent, now=now, hold=outside_scope, parallel=parallel).ready
     for it in fill_order(
         cfg,
         state,

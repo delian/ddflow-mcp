@@ -36,6 +36,7 @@ from .lane_chains import lane_chains
 from .lifecycle.planning import plan_for
 from .lifecycle.pull import _source as _lane_source
 from .lifecycle.pull import _world_and_items
+from .lifecycle.reservations import _reservation_hold
 
 #: The two modes; `--tick` is `--plan` plus one auditable `dispatch.planned` event.
 MODES = ("plan", "tick")
@@ -187,7 +188,13 @@ def dispatch(
     else:
         scope = _scope_ids(st, phase, phase_only)
     monitored = ORCH.monitor(
-        cfg, st, agent=me, now=now, live=live, scope=scope, ready_ids={i.id for i in p.ready}
+        cfg,
+        st,
+        agent=me,
+        now=now,
+        live=live,
+        scope=scope,
+        admission=(_reservation_hold(repo, st, cfg, me, now), parallel),
     )
     remaining = ORCH.remaining_resume_attempts(events, cfg, now)
     recovery_blocks = _foreign_recovery_blocks(log, cfg, repo, st, monitored, me, now)

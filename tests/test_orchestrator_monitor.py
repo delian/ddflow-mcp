@@ -568,6 +568,21 @@ def test_b92_pending_question_withholds_its_raw_start_but_stays_exact(repo, monk
     assert "question PAUSED" in text and "start: PAUSED" not in text
 
 
+def test_b92_item_scoped_lower_priority_fill_is_not_cut_by_unrelated_work(repo):
+    """Roborev 5358: scope precedes the cap; admission holds never create a global pre-cut."""
+    _init_repo(repo)
+    assert run_cli(repo, "config", "--set", "schedule.parallel", "fixed")[0] == 0
+    assert run_cli(repo, "config", "--set", "schedule.max_parallel_tasks", "1")[0] == 0
+    assert run_cli(repo, "task", "add", "HIGH", "--title", "high", "--priority", "1")[0] == 0
+    assert run_cli(repo, "task", "add", "LOW", "--title", "scoped", "--priority", "9")[0] == 0
+
+    out = dispatch(repo, agent="controller", item="LOW", briefs=False)
+
+    row = out.data["actions"][0]
+    assert row["verb"] == "fill" and row["item"] == "LOW"
+    assert row["state"] == "actionable"
+
+
 def test_b92_zero_resume_cap_withholds_start_without_prior_acquisition(repo, monkeypatch):
     """Roborev 5352: zero is the configured cap itself, not an empty-history default."""
     _committed_paused_worktree(repo)
