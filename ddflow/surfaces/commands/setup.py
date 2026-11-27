@@ -305,13 +305,43 @@ def _config_defaults(a, c: Ctx) -> int:
     return OK
 
 
+def _config_read_key(a, c: Ctx) -> int:
+    """`ddflow config KEY`: the key's effective value and the layer that set it (B667022a1bb),
+    read through the same `config --filter KEY --origin` rows; an unknown key is refused with
+    the read route, never answered with nothing."""
+    words = list(getattr(a, "value", None) or [])
+    want = words[0] if len(words) == 1 else ""
+    if want and not (a.append_toml or a.filter or a.explain):
+        edit = A.ConfigEdit(filter=want, origin=True)
+        out = A.configure(c.repo, edit, agent=c.requested_agent)
+        rows = (
+            [r for r in out.data.get("rows", []) if r.get("key") == want] if out.exit == OK else []
+        )
+        if rows:
+            row = rows[0]
+            origin = f"   (from {row['origin']})" if row.get("origin") else ""
+            c.out(
+                f"{row['key']} = {row['value']!r}   [{row['source']}]{origin}",
+                {"key": row["key"], "value": row["value"], "layer": row["source"],
+                 "origin": row.get("origin", "")},
+            )  # fmt: skip
+            return OK
+        print(
+            f"no config key {want!r}: `ddflow config --filter {want}` lists the keys that match, "
+            "and `ddflow config KEY VALUE [--local]` sets one",
+            file=sys.stderr,
+        )
+        return FAIL
+    print("a value alone sets nothing: ddflow config KEY VALUE [--local]", file=sys.stderr)
+    return FAIL
+
+
 def cmd_config(a, c: Ctx) -> int:
     if _names_defaults(a):
         return _config_defaults(a, c)
     key, value = _config_key_value(a)
     if getattr(a, "value", None) and not key:
-        print("a value alone sets nothing: ddflow config KEY VALUE [--local]", file=sys.stderr)
-        return FAIL
+        return _config_read_key(a, c)
     edit = A.ConfigEdit(
         set=key,
         value=value,
