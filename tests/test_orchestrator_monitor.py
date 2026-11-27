@@ -756,6 +756,31 @@ def test_b92_live_resource_shortfall_blocks_recovery_under_both_policies(repo):
         assert row["next_call"]["mcp"]["tool"] == "ddflow_wait"
 
 
+def test_b92_reserved_claims_clamp_ordinary_share(repo):
+    """Roborev 5388: two reserved recoveries cannot leave ordinary work a third slot."""
+    _init_repo(repo)
+    assert run_cli(repo, "config", "--set", "schedule.parallel", "fixed")[0] == 0
+    assert run_cli(repo, "config", "--set", "schedule.max_parallel_tasks", "2")[0] == 0
+    assert run_cli(repo, "config", "--set", "schedule.reserved_slots", "1")[0] == 0
+    for item in ("A", "B"):
+        assert run_cli(repo, "task", "add", item, "--title", item, "--tags", "ddflow-gap")[0] == 0
+        code, out, err = run_cli(repo, "claim", item, agent="controller")
+        assert code == 0, out + err
+        LEASES.expire(EventLog(repo, "tester"), item, reason="fixture crash")
+    assert run_cli(repo, "task", "add", "OTHER", "--title", "ordinary")[0] == 0
+
+    out = dispatch(repo, agent="controller", briefs=False)
+    by_item = {row["item"]: row for row in out.data["actions"]}
+
+    assert sum(row["state"] == "actionable" for row in by_item.values()) == 2
+    assert by_item["A"]["state"] == "actionable"
+    assert by_item["B"]["state"] == "actionable"
+    other = by_item.get("OTHER")
+    assert other is None or other["state"] == "operator_unavailable"
+    if other is not None:
+        assert other["next_call"]["mcp"]["tool"] == "ddflow_wait"
+
+
 def test_b92_same_pass_recovery_resources_are_allocated(repo):
     """Roborev 5386: earlier admitted resource claims spend the same-pass capacity."""
     _init_repo(repo)

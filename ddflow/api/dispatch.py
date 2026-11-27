@@ -99,20 +99,20 @@ def _consume_capacity(capacity, row: dict, item, reserved: frozenset[str]):
     ordinary = item is None or item.id not in reserved
     ordinary_flight = capacity.ordinary_flight
     ordinary_tree = capacity.ordinary_tree
+    remaining_flight = max(0, capacity.flight - 1)
+    remaining_tree = capacity.tree - 1 if wants_tree else capacity.tree
+    of = capacity.flight if ordinary_flight is None else ordinary_flight
+    ot = capacity.tree if ordinary_tree is None else ordinary_tree
+    if ordinary:
+        of = max(0, of - 1)
+        if wants_tree:
+            ot = max(0, ot - 1)
     return replace(
         capacity,
-        flight=capacity.flight - 1,
-        tree=capacity.tree - 1 if wants_tree else capacity.tree,
-        ordinary_flight=(
-            max(0, (capacity.flight if ordinary_flight is None else ordinary_flight) - 1)
-            if ordinary
-            else ordinary_flight
-        ),
-        ordinary_tree=(
-            max(0, (capacity.tree if ordinary_tree is None else ordinary_tree) - 1)
-            if ordinary and wants_tree
-            else ordinary_tree
-        ),
+        flight=remaining_flight,
+        tree=remaining_tree,
+        ordinary_flight=min(remaining_flight, of),
+        ordinary_tree=min(remaining_tree, ot),
     )
 
 
