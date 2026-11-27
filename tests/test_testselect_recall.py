@@ -336,7 +336,8 @@ def test_xdist_completed_replay_keeps_recall_assertions(monkeypatch):
     """An available full fixture is scored; only an unfinished over-budget window skips."""
     monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw-regression")
     module = sys.modules[__name__]
-    monkeypatch.setattr(module, "CLOCK", FakeClock())
+    clock = FakeClock()
+    monkeypatch.setattr(module, "CLOCK", clock)
     shas = ["first-merge", "second-merge"]
     monkeypatch.setattr(module, "_merges", lambda: shas)
     monkeypatch.setattr(module, "_replay", lambda _sha: None)
@@ -344,6 +345,7 @@ def test_xdist_completed_replay_keeps_recall_assertions(monkeypatch):
 
     def complete_replay(sha: str):
         calls.append(sha)
+        clock.advance(1)
         return 1, 1, [], []
 
     class NestedPoolRefused:
@@ -352,7 +354,10 @@ def test_xdist_completed_replay_keeps_recall_assertions(monkeypatch):
 
     monkeypatch.setattr(module, "_one", complete_replay)
     monkeypatch.setattr(module, "ProcessPoolExecutor", NestedPoolRefused)
-    module.test_the_selection_holds_the_tests_recent_merges_changed_with_their_source()
+    try:
+        module.test_the_selection_holds_the_tests_recent_merges_changed_with_their_source()
+    except pytest.skip.Exception as exc:
+        pytest.fail(f"an available in-budget replay skipped instead of checking recall: {exc}")
     assert calls == shas
 
     monkeypatch.setattr(
