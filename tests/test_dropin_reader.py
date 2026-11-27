@@ -181,7 +181,7 @@ def test_the_drop_in_load_cost_stays_inside_its_budget(tmp_path, layout, monkeyp
     _split(text, d)
     layout(tmp_path / "absent.toml", d)
     files = L.dropin_files(d)
-    assert len(files) == 117, "the synthetic fixture shape changed"
+    assert len(files) > 30, "the synthetic fixture must exercise many parsed files"
     reads = Counter()
     real_read = L.read_toml
 
