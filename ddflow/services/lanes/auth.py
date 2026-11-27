@@ -23,10 +23,12 @@ What is passed, and how:
 * the record: the launch note and ``doctor`` name the files, never their contents.
 
 Ports and adapters: the consent is the ``approval`` primitive (no new event kind); the file list
-is a ``Config`` knob (the layered config is the port); writes go through ``infra.fsio``
-(``atomic_write``); the operator's home comes from the ``adapters.env`` port in ``prepare``, and
-this module takes it as an argument, so tests pass a fake home. The rest is ``pathlib`` reads,
-``chmod`` and ``unlink`` inside the lane's own home, as the other lane prepares do.
+is a ``Config`` knob (the layered config is the port); the login copies are written and removed
+through ``adapters/fsio_beneath`` (``write_beneath``/``unlink_beneath``: directory fds opened
+with O_NOFOLLOW, so no symlink below the lane's home is ever followed, AA-lane-auth-fd-writes);
+the manifest goes through ``infra.fsio.atomic_write``; the operator's home comes from the
+``adapters.env`` port in ``prepare``, and this module takes it as an argument, so tests pass a
+fake home. The source files are READ with ``pathlib``.
 
 A lane whose template says ``auth = "harness_login"`` launches only when all of this holds; the
 refusal names the call that fixes it. The template field is the harness-agnostic part; which
@@ -311,7 +313,7 @@ def _check_home(home: Path, real_home: Path) -> None:
 
 def _write_copy(home: Path, rel: Path, dst: Path, src: Path, data: bytes) -> None:
     """Write one 0400 copy at ``home``/``rel`` through directory fds opened with O_NOFOLLOW
-    (``fsio.write_beneath``): no symlink below the lane's home is followed, not even one that
+    (``fsio_beneath.write_beneath``): no symlink below the lane's home is followed, not even one that
     appears after the checks (AA-lane-auth-fd-writes). A stale entry is replaced as an entry,
     a directory there or the operator's own file (same inode) is refused. Every filesystem
     error is an ``AuthError`` naming the copy, never its contents."""

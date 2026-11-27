@@ -154,3 +154,15 @@ def test_remove_keeps_a_special_entry_on_the_record(tmp_path, real_home):
     with pytest.raises(AU.AuthError, match="not removed"):
         AU.remove(lane, private)
     assert str(REL) in (private / AU.MANIFEST).read_text()
+
+
+def test_a_raced_removal_keeps_the_entry_on_the_record(tmp_path, real_home, monkeypatch):
+    lane = tmp_path / "lane"
+    private = lane / "p"
+    AU.place(lane, private, ("~/" + str(REL),), real_home)
+    _race(monkeypatch, lane, real_home)  # .claude becomes a symlink to the real home mid-walk
+    with pytest.raises(AU.AuthError, match="not removed"):
+        AU.remove(lane, private)
+    monkeypatch.undo()
+    assert (real_home / REL).read_text() == LOGIN
+    assert str(REL) in (private / AU.MANIFEST).read_text()

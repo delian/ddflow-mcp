@@ -80,6 +80,7 @@ def write_beneath(
         finally:
             os.close(fd)
         os.rename(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
+        os.fsync(dfd)  # the rename itself survives a power loss
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp, dir_fd=dfd)
@@ -104,7 +105,10 @@ def unlink_beneath(root: Path | str, rel: Path | str) -> bool:
         st = os.stat(parts[-1], dir_fd=dfd, follow_symlinks=False)
         if not (stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode)):
             raise NotRemoved(errno.EEXIST, "not a file or symlink in the file's place", parts[-1])
-        os.unlink(parts[-1], dir_fd=dfd)
+        try:
+            os.unlink(parts[-1], dir_fd=dfd)
+        except (IsADirectoryError, PermissionError) as e:  # became a directory after the stat
+            raise NotRemoved(e.errno, "not a file or symlink in the file's place", parts[-1]) from e
         return True
     except FileNotFoundError:
         return False
