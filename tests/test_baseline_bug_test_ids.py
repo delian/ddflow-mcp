@@ -33,9 +33,9 @@ def test_the_filer_passes_the_ids_as_a_field(monkeypatch):
     monkeypatch.setattr(GB, "bug_found", fake_found)
     monkeypatch.setattr(GB, "_fix_globs", lambda _repo, ids: list(ids))
     GB._file(
-        Path("/unused"), "a", "fix-X", "ci", [ODD], {"base": "main", "base_sha": "e2a6353240aa"}
+        Path("/unused"), "a", "fix-X", "ci", [ODD], {"base": "release", "base_sha": "e2a6353240aa"}
     )
-    assert recorded["test_ids"] == [ODD]
+    assert recorded["test_ids"] == [ODD] and recorded["test_base"] == "release"
 
 
 def test_the_field_is_folded_and_read_first_even_when_the_summary_does_not_parse(repo):
@@ -99,3 +99,16 @@ def test_the_filer_dedupes_on_the_recorded_ids(repo):
     assert out.exit == 0, out.reason
     assert GB._linked(repo, "probe", [ODD]) == "B-red"
     assert GB._linked(repo, "probe", ["tests/test_other.py::test_o"]) == ""
+
+
+def test_the_recorded_base_wins_over_an_unparseable_summary(repo):
+    _project(repo)
+    out = bug_found(
+        repo, id="B-rel", agent="probe", severity="high", tags="baseline-red",
+        globs=["tests/test_red.py"], summary="red on the release line (edited prose)",
+        test_ids=[ODD], test_base="release",
+    )  # fmt: skip
+    assert out.exit == 0, out.reason
+    st = _state(repo)
+    rows, _notes = RO.candidates(st, {st.bugs["B-rel"].fix_task: {"terminal": False}})
+    assert [r["base"] for r in rows] == ["release"]

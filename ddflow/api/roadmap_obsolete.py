@@ -2,8 +2,10 @@
 
 `services.roadmap_review.obsolete` JUDGES; this module reads the queue and runs the tests:
 
-* ``findings`` picks the open bugs tagged ``baseline-red``, reads each one's failing test ids
-  back from the summary the baseline-red filer wrote (`services.baseline_summary`), and
+* ``findings`` picks the open bugs tagged ``baseline-red``, takes each one's failing test ids
+  and base from the fields the filer recorded on `bug.found` (B1e7a0c907f), or, for a bug
+  filed before those fields existed, reads them back from its summary
+  (`services.baseline_summary`), and
   hands them with a recheck runner to the detector. Every candidate becomes a PROPOSAL filed
   on the bug's live fix task (the roadmap review's queue holds work items, not bugs). Bounded:
   at most `[roadmap].max_proposals` fix tasks and `[roadmap].max_bugs_per_run` bugs per pass
@@ -90,7 +92,7 @@ def candidates(st, snap: Mapping[str, Mapping[str, Any]]) -> tuple[list[dict[str
                 "tags": list(bug.tags),
                 "regression_tests": ids,
                 "target": bug.fix_task,
-                "base": BSUM.base_of_summary(bug.summary),
+                "base": bug.test_base or BSUM.base_of_summary(bug.summary),
             }
         )
     return rows, notes

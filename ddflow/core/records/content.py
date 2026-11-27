@@ -86,6 +86,8 @@ class Bug:
     #: field so a reader never parses them back out of the prose summary (B1e7a0c907f); []
     #: for any other bug and for one filed before the field existed.
     test_ids: list[str] = field(default_factory=list, metadata={"omit_empty": True})
+    #: `bug.found` `test_base`: the branch those ids failed on, beside them for the same reason.
+    test_base: str = field(default="", metadata={"omit_empty": True})
     #: `bug.found` `repro`: the link to the reproduction bundle ({ref, bytes, mode, truncated}).
     repro: dict[str, Any] = field(default_factory=dict)
     #: `bug.found` `sighted`: what the bug's repro command said the last time it ran
