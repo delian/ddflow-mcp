@@ -121,9 +121,9 @@ with a resumer, next call, review deadline and zero automatic retries, rather th
 silently expiring or leaving work in limbo. Undated evidence likewise needs review, not
 a claim of either health or a permanently failed attempt.
 
-Time comes from the shipped `adapters/clock.py` `Clock` port and its `SystemClock`
-default, never an untested service-layer `time.time()` call. Time text is normalized by
-`core/clock.py`. Tests use the shipped `adapters/fakes/clock.py` `FakeClock`, isolated
+Time comes from the shipped `adapters/clock.py` port and its system-time default, never
+an untested service-layer `time.time()` call. Time text is normalized by
+`core/clock.py`. Tests use the shipped clock fake in `adapters/fakes/clock.py`, isolated
 `EventLog` repositories and real lease/git integration fixtures at the service seam;
 neither the pure fold nor the policy requires a provider, endpoint or configured model.
 The API layer supplies the same guarded plan/apply behavior to CLI and MCP callers.
