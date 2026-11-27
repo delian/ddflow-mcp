@@ -163,11 +163,12 @@ def entries(repo: Path | str) -> list[Entry]:
 
 
 def all_entries(repo: Path | str) -> list[Entry]:
-    """Every lane's entry with no listing cap (pruning must see them all), oldest first."""
+    """Every lane's entry with no listing cap (pruning must see them all), oldest first. No lane
+    directory is no lanes; a directory that cannot be read raises `OSError` (never "no lanes")."""
     d = directory(repo)
     try:
         names = [p.name for p in d.iterdir() if p.is_file() and p.name.endswith(SUFFIX)]
-    except OSError:
+    except FileNotFoundError:
         return []
     got = [read(repo, n[: -len(SUFFIX)]) for n in names if not n.endswith(EVENTS_SUFFIX)]
     return sorted((e for e in got if e is not None), key=lambda e: (e.started_at, e.lane))

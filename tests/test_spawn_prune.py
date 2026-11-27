@@ -244,3 +244,46 @@ def test_a_zero_age_removes_no_brief(tmp_path: Path):
     f.write_text("b")
     os.utime(f, (1000, 1000))
     assert api.prune_briefs(tmp_path, max_age_s=0, now=time.time()) == [] and f.exists()
+
+
+def test_result_and_wait_with_no_lane_still_fail(repo):
+    """Only plain `spawn status` lists; a result or a wait names one lane."""
+    from ddflow.api import spawn_result as SRES
+
+    run_cli(repo, "init")
+    _lane(repo, "one", ended=5.0)
+    assert SRES.result(repo, "").exit != 0
+    assert SRES.wait(repo, "", timeout_s=0).exit != 0
+
+
+def test_an_unreadable_lane_directory_is_not_reported_as_no_lanes(repo, monkeypatch):
+    run_cli(repo, "init")
+    _lane(repo, "one", ended=5.0)
+
+    def unreadable(_repo):
+        raise PermissionError("lanes")
+
+    monkeypatch.setattr(REG, "all_entries", unreadable)
+    from ddflow.api import spawn_run as SRUN
+
+    out = SRUN.status(repo, "")
+    assert out.exit != 0 and "cannot be read" in out.reason
+
+
+def test_a_missing_lane_directory_is_no_lanes(tmp_path: Path):
+    assert REG.all_entries(tmp_path) == []
+
+
+def test_an_unreadable_lane_directory_raises(tmp_path: Path):
+    import pytest
+
+    _lane(tmp_path, "one", ended=5.0)
+    d = tmp_path / REG.DIR
+    d.chmod(0o000)
+    try:
+        if os.access(d, os.R_OK):  # root reads anything: nothing to check
+            pytest.skip("this user reads an unreadable directory")
+        with pytest.raises(OSError):
+            REG.all_entries(tmp_path)
+    finally:
+        d.chmod(0o700)

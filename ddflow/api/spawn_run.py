@@ -222,7 +222,10 @@ def _shown(e: REG.Entry, alive: bool, now: float) -> str:
 def _listing(repo: Path, cap: int) -> O.Outcome:
     """`spawn status` with no lane: the known lanes, newest first, at most ``cap``
     (`spawn.list_rows`), each in the state `spawn status <lane>` reports."""
-    every = sorted(REG.all_entries(repo), key=lambda e: (e.started_at, e.lane), reverse=True)
+    try:
+        every = sorted(REG.all_entries(repo), key=lambda e: (e.started_at, e.lane), reverse=True)
+    except OSError as exc:
+        return O.failed("spawn.status", f"the lane directory cannot be read: {exc}")
     now = CLOCK.wall()
     rows = [
         {

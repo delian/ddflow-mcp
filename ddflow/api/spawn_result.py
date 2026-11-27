@@ -61,6 +61,8 @@ def _dropped(detail: str) -> int:
 
 
 def _result(repo: Path, lane: str, agent: str) -> tuple[O.Outcome, dict[str, Any] | None]:
+    if not lane:  # `status` with no lane LISTS lanes; a result is always one lane's
+        return O.failed("spawn.status", "name the lane (`ddflow spawn status` lists them)"), None
     st_out = SR.status(repo, lane, agent)
     if st_out.exit != O.OK:
         return st_out, None
