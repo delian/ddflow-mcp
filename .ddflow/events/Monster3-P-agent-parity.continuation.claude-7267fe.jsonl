@@ -1,0 +1,2 @@
+{"agent":"Monster3-P-agent-parity.continuation.claude-7267fe","data":{"format_level":1,"install":"source-tree","version":"0.2.13"},"id":"e8d6cce2bb10d8161e94f0473","kind":"ddflow.seen","lamport":242801,"schema":1,"subject":"ddflow","ts":"2026-11-27T12:18:43.463405Z"}
+{"agent":"Monster3-P-agent-parity.continuation.claude-7267fe","data":{"path":".ddflow/worktrees/P-spawn.prompt"},"id":"e26e2e7af30aa38ef4bb5b9d2","kind":"worktree.removed","lamport":242802,"schema":1,"subject":"P-spawn.prompt","ts":"2026-11-27T12:18:43.629388Z"}
