@@ -67,3 +67,35 @@ def test_an_old_bug_without_the_field_still_reads_its_summary(repo):
     assert st.bugs["B-old"].test_ids == []
     rows, _notes = RO.candidates(st, {st.bugs["B-old"].fix_task: {"terminal": False}})
     assert [r["regression_tests"] for r in rows] == [["tests/test_red.py::test_red"]]
+
+
+def test_the_field_wins_over_a_summary_that_names_other_ids(repo):
+    """The precedence itself: a summary that parses to the WRONG ids (edited, or split badly)
+    does not override the recorded field."""
+    from ddflow.services import baseline_summary as BS
+
+    _project(repo)
+    wrong = BS.summary_text("main", "e2a6353240aa", ["tests/test_wrong.py::test_w"], "T", "ci")
+    out = bug_found(
+        repo, id="B-red", agent="probe", severity="high", tags="baseline-red",
+        globs=["tests/test_red.py"], summary=wrong, test_ids=[ODD],
+    )  # fmt: skip
+    assert out.exit == 0, out.reason
+    st = _state(repo)
+    rows, _notes = RO.candidates(st, {st.bugs["B-red"].fix_task: {"terminal": False}})
+    assert [r["regression_tests"] for r in rows] == [[ODD]]
+
+
+def test_the_filer_dedupes_on_the_recorded_ids(repo):
+    """`_linked` (the filer's dedup) reads the field too: an id the open bug recorded is that
+    bug's even when its summary does not name it, so no second bug is filed for it."""
+    from ddflow.api import gate_baseline as GB
+
+    _project(repo)
+    out = bug_found(
+        repo, id="B-red", agent="probe", severity="high", tags="baseline-red",
+        globs=["tests/test_red.py"], summary="main is red (summary edited)", test_ids=[ODD],
+    )  # fmt: skip
+    assert out.exit == 0, out.reason
+    assert GB._linked(repo, "probe", [ODD]) == "B-red"
+    assert GB._linked(repo, "probe", ["tests/test_other.py::test_o"]) == ""
