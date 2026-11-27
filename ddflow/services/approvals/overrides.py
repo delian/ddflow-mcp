@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 from ...core.handlers.asks import asks_of
+from .. import ledger as LG
 from ..ask import engine as E
 from . import harness as H
 
@@ -40,7 +41,16 @@ def _of_event(ev) -> dict[str, Any] | None:
     d = ev.data or {}
     if ev.kind == "item.completed" and d.get("forced"):
         named = "; ".join(str(x) for x in d.get("overridden") or []) or "(nothing named)"
-        return _row(FORCED, ev.subject, "", ev.agent, ev.ts, d, f"overrode: {named}")
+        who = f"{LG.overrider(d)} "
+        return _row(
+            FORCED,
+            ev.subject,
+            "",
+            ev.agent,
+            ev.ts,
+            d.get("approval") or d,
+            f"{who}overrode: {named}",
+        )
     if ev.kind == "gate.skipped":
         stamp = (d.get("evidence") or {}).get("approval") or {}
         return _row(APPROVED_SKIP if stamp else SKIP, ev.subject, str(d.get("gate", "")),
