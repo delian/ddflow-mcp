@@ -333,3 +333,39 @@ def test_the_remembered_set_never_livelocks_past_its_cap(repo, clock, monkeypatc
     joined = "\n".join(texts)
     for lane in ids:
         assert joined.count(f'id="{lane}"') == 1, lane  # every end shown exactly once
+
+
+def test_a_long_middle_lane_line_is_not_skipped_by_a_shorter_later_one(repo, clock, monkeypatch):
+    cfg = Config.load(repo)
+    lead = EventLog(repo, "lead")
+    ids = ["a-lane", "b-lane", "c-lane"]
+    for lane in ids:
+        REG.write(
+            REG.Entry(
+                lane=lane, repo=str(repo), item="X", master="lead", holder=lane, state="ended"
+            )
+        )
+    HD.push(repo, lead, cfg, "lead")
+    ents = [
+        CF.Entry(kind="lane", id=lane, verb="finished", by=lane, at="", lamport=60 + i, binding=True,
+                 summary=("x" * 4000) if lane == "b-lane" and i == 1 else lane)
+        for i, lane in enumerate(ids)
+    ]  # fmt: skip
+    state = {"long": True}
+
+    def changes(*a, **k):
+        out = list(ents)
+        if not state["long"]:
+            out[1] = CF.Entry(kind="lane", id="b-lane", verb="finished", by="b-lane", at="",
+                              lamport=61, binding=True, summary="b-lane")  # fmt: skip
+        return out
+
+    monkeypatch.setattr(CF, "changes", changes)
+    _end(repo)
+    clock.t += cfg.changes.min_interval_s + 1
+    first = HD.push(repo, lead, cfg, "lead")
+    assert 'id="a-lane"' in first and 'id="b-lane"' not in first
+    state["long"] = False
+    clock.t += cfg.changes.min_interval_s + 1
+    second = HD.push(repo, lead, cfg, "lead")
+    assert 'id="b-lane"' in second  # never skipped

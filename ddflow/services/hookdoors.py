@@ -112,9 +112,11 @@ def _ack(
     bounded) so the next door starts after it; every lane end drains in order, none repeats. A
     count-only output (no record shown at all) is the configured delivery and moves on. Other
     kinds keep today's cut-and-count (B8d6e2961e0)."""
-    lanes = [e for e in found if e.kind == NT.KIND]
-    shown = [e for e in lanes if _fence(e) in text]
-    cut = [e for e in lanes if _fence(e) not in text]
+    lanes = sorted((e for e in found if e.kind == NT.KIND), key=_lane_key)
+    # only the in-order PREFIX counts as shown: a later, shorter line the length cut let through
+    # after a skipped one is shown again by the next door (a repeat, never a loss)
+    first_cut = next((i for i, e in enumerate(lanes) if _fence(e) not in text), len(lanes))
+    shown, cut = lanes[:first_cut], lanes[first_cut:]
     kinds = CF.summarize(found)["kinds"]
     if cut and shown:
         last = max(shown, key=_lane_key)

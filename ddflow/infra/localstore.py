@@ -19,9 +19,12 @@ would add more code than the move removes. It gives:
 
 Compatibility (D-compat 2): a document written by a NEWER schema is refused for what would
 lose its content (`NewerContent`, exit 3, "upgrade ddflow to >= X"); keys this version does
-not know are kept when it rewrites a document of its own schema. Unreadable state is never
+not know are kept when it rewrites a document of its own schema. Unreadable USER data is never
 silently an empty store: `read` raises `StoreUnreadable` (its `default` is for a MISSING
-document only), because a quota or lease that "loses" its file grants itself everything.
+document only), because a quota or lease that "loses" its file grants itself everything. A
+``derived`` document (a cache, a cursor: rebuildable) that nobody can parse, or that a newer
+schema wrote, is read as missing and rebuilt on the next write; a real OS I/O failure still
+raises `StoreUnreadable` for both.
 
 Every time comes from the injected `clock` (default `time.time`), so debounce and retention
 are testable without sleeping. The directory ignores itself (`fsio.ensure_ignored_dir`).
