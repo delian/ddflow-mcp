@@ -68,11 +68,17 @@ effort_flag = "--reasoning-effort"
 output_flag = "--output-format"
 output_format = "json"
 resume_flag = "--resume"
+prompt_flag = "-p"
 autonomy = "scoped"
 exit_codes = { "0" = "the turn completed (result event exitCode 0)", "1" = "usage error: an unknown flag, or --additional-mcp-config given a plain path" }
 
 [autonomy]
 profiles = { scoped = "--allow-tool write --allow-tool shell --allow-tool ddflow --deny-tool 'shell(git push)'", allow-all-tools = "--allow-all-tools" }
+
+[facts."headless.prompt_flag"]
+s = "verified"
+src = "probe: copilot -p <text> ran non-interactive and answered (probes/agents/copilot/out/p16); copilot's positional word is COMMAND, a subcommand (Ba6b92a358e)"
+d = "2026-11-26"
 
 [facts."headless.argv"]
 s = "verified"
