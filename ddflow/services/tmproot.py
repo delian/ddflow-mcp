@@ -325,39 +325,43 @@ def usage(path: Path, *, max_files: int = SCAN_MAX_FILES) -> Usage:
         return result()
 
     truncated = False
-    # (directory, immediate-child grouping, owning TempPathFactory invocation).
-    pending: list[tuple[Path, str, _Budget | None]] = [(base, "", None)]
+    # Active-depth iterators only: no list of a wide directory's entries or sibling trees.
+    frames: list[tuple[Iterator[Path], str, _Budget | None]] = [
+        (_directory_entries(base), "", None)
+    ]
     try:
-        while pending:
-            directory, group, invocation = pending.pop()
-            for entry in _directory_entries(directory):
-                child = entry
-                child_group = entry.name if not group else group
-                info = entry.stat(follow_symlinks=False)
-                mode = info.st_mode
-                if stat.S_ISLNK(mode):
-                    if _pytest_invocation(child) and not _pytest_current_alias(child):
-                        raise _AliasedInvocation("aliased pytest invocation root")
-                    continue
-                if stat.S_ISDIR(mode):
-                    child_invocation = invocation
-                    if invocation is None and _pytest_invocation(child):
-                        child_invocation = _Budget()
-                    pending.append((child, child_group, child_invocation))
-                    continue
-                if not stat.S_ISREG(mode):
-                    continue
-                budget = unscoped if invocation is None else invocation
-                if budget.files >= max_files:
-                    truncated = True
-                    break
-                budget.files += 1
-                size = info.st_size
-                files += 1
-                total += size
-                per[child_group] = per.get(child_group, 0) + size
-            if truncated:
+        while frames:
+            entries, group, invocation = frames[-1]
+            try:
+                entry = next(entries)
+            except StopIteration:
+                frames.pop()
+                continue
+            child = entry
+            child_group = entry.name if not group else group
+            info = entry.stat(follow_symlinks=False)
+            mode = info.st_mode
+            if stat.S_ISLNK(mode):
+                if _pytest_invocation(child) and not _pytest_current_alias(child):
+                    raise _AliasedInvocation("aliased pytest invocation root")
+                continue
+            if stat.S_ISDIR(mode):
+                child_invocation = invocation
+                if invocation is None and _pytest_invocation(child):
+                    child_invocation = _Budget()
+                frames.append((_directory_entries(child), child_group, child_invocation))
+                continue
+            if not stat.S_ISREG(mode):
+                continue
+            budget = unscoped if invocation is None else invocation
+            if budget.files >= max_files:
+                truncated = True
                 break
+            budget.files += 1
+            size = info.st_size
+            files += 1
+            total += size
+            per[child_group] = per.get(child_group, 0) + size
         if not truncated and _directory_version(original) != _directory_version(
             base.stat(follow_symlinks=False)
         ):

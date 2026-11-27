@@ -394,9 +394,12 @@ def test_pytest_current_link_is_a_typed_alias_not_another_test_invocation(tmp_pa
     (worker / "test_initialize_with_2025_11_2current").symlink_to(
         truncated, target_is_directory=True
     )
+    copied = worker / "test_copiedcurrent"
+    copied.mkdir()
+    (copied / "plain-directory-not-a-link").write_bytes(b"zz")
 
     got = TR.usage(lane)
-    assert got.bytes == 12 and got.files == 2
+    assert got.bytes == 14 and got.files == 3
     assert got.error == "" and got.truncated is False
 
 
