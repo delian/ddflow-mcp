@@ -36,7 +36,7 @@ DECISIONS = 120
 #: build started. B95b5cf6816: each test used to build it again through 128 `run_cli` subprocesses
 #: (~1.5 s of interpreter start each under host load, ~3 minutes per test), so five tests timed out
 #: together. Now the records go in through the API in this process (the same add functions the CLI
-#: calls), the project is built ONCE per module, and each test gets a private copy of it.
+#: calls), the project is built ONCE per test process, and each test gets a private copy of it.
 _BUILDS = {"n": 0, "cli": 0}
 
 
@@ -69,9 +69,10 @@ def _build(repo: Path) -> None:
     assert _cli(repo, "task", "add", "T1", "--title", "zebra", "--globs", "src/z.py")[0] == 0
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="session")
 def built(tmp_path_factory) -> Path:
-    """The project, built once for the module (a real git repository, as the `repo` fixture makes)."""
+    """The project, built once per test process (session scope: xdist interleaving modules on one
+    worker does not tear it down and build it again) (a real git repository, as the `repo` fixture makes)."""
     root = tmp_path_factory.mktemp("guidance") / "proj"
     root.mkdir()
     subprocess.run(["git", "init", "-q", "-b", "main", str(root)], check=True)
@@ -191,7 +192,7 @@ def test_listed_reads_the_ids_of_charter_lines_not_of_the_cut_line():
 
 
 def test_zz_the_project_is_built_once_with_two_cli_processes(built):
-    """B95b5cf6816: the project is built once per module (once per worker under xdist) and its 127
-    records go in through the API, not one CLI process each: two processes (init, task add) remain.
-    Named to run last in the module; pytest keeps definition order."""
+    """B95b5cf6816: the project is built once per test process (a session fixture, so the order the
+    tests run in does not matter) and its 127 records go in through the API, not one CLI process
+    each: two processes (init, task add) remain."""
     assert _BUILDS == {"n": 1, "cli": 2}
