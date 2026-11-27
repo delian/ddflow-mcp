@@ -1,29 +1,17 @@
-"""A background orchestrator lane must keep its own lane alive across waits, so its
-claim stays heartbeat-held rather than lapsing to INTERRUPTED.
+"""A completable background orchestration loop declares its keepalive mechanism.
 
-Regression for Bbc611c0165. The failure mode: a ddflow-orchestrator background lane
-(spawned via the harness `task` tool) self-schedules a resume via `schedule_wakeup`, then
-returns a final result (turn "completed"). The harness drops a subagent's scheduled wakeup
-at turn completion, so the lane never resumes: its claim lease is never renewed again and
-lapses to INTERRUPTED, re-interrupting the item. The lane driver assumed a self-resume
-survives turn end; it does not.
+Regression for Bbc611c0165. A lane that self-schedules a resume and then returns a final
+result loses that wakeup at turn completion; without another keepalive its claim lease
+lapses and the item becomes INTERRUPTED. The loop primitive keeps the lane alive when it
+is ``self-paced-command`` or ``second-window``. A completable loop instead names an
+``orchestration.keepalive`` record.
 
-The fix keeps the lane alive instead of relying on that wakeup, at both levels ddflow
-owns:
-
-* as DATA -- a loop primitive whose lane can COMPLETE (``background-subagents``,
-  ``subtask``) MUST name an ``orchestration.keepalive`` (how the lane keeps its own
-  session alive across waits). A self-keeping loop (``self-paced-command``,
-  ``second-window``) is exempt: the loop primitive IS its own keepalive.
-* as the EMITTED INSTRUCTION -- the orchestrator template tells the lane to hold its own
-  session goal open and heartbeat through every wait, never to return a final result
-  while an item is in flight, and never to leave a self-scheduled wakeup behind.
+Kilo retains the factual ``background-subagents``/``session-goal`` mechanism for ordinary
+``implement`` lanes, but no longer emits a dedicated orchestrator. opencode retains its
+``subtask`` loop as the other shipped session-goal example.
 """
 
 from __future__ import annotations
-
-import re
-from pathlib import Path
 
 import pytest
 from lanes_fixture import T0, build_inputs, multi_lane
@@ -46,9 +34,6 @@ shape = "mcpServers"
 date = "2026-10-29"
 sources = ["https://example.com"]
 """
-
-ROOT = Path(__file__).resolve().parents[1]
-ORCHESTRATOR = ROOT / "ddflow" / "templates" / "agents" / "kilo" / "ddflow-orchestrator.md"
 
 
 def p(extra: str = ""):
@@ -95,24 +80,6 @@ wait = "background process + ddflow wait"
         for aid, loop in (("kilo", "background-subagents"), ("opencode", "subtask")):
             assert shipped[aid].orchestration.keepalive == "session-goal"
             assert shipped[aid].orchestration.loop == loop
-
-
-class TestEmittedInstructionKeepsTheLaneAlive:
-    """The emitted orchestrator instruction is the behavior: it must tell the lane to hold
-    its own session open and heartbeat through every wait, never to return a final result
-    while work is in flight, and never to leave a self-scheduled wakeup behind. On the
-    unfixed template it said 'Do NOT wrap the mission in a session goal' and none of the
-    rest, so the lane completed and its claim lapsed."""
-
-    def test_the_orchestrator_instruction_mandates_the_keep_alive(self):
-        text = ORCHESTRATOR.read_text(encoding="utf-8")
-        assert "keep YOUR OWN session" in text
-        assert "session goal" in text
-        assert "re-loop and heartbeat" in text
-        assert "Your ONE final result" in text
-        # The unfixed instruction told the lane NOT to use a session goal, which is the
-        # exact advice that completes the lane and drops the lobby -- it must be gone.
-        assert not re.search(r"Do NOT wrap the mission in a session goal", text)
 
 
 class TestHeartbeatHeldClaimIsNotInterrupted:

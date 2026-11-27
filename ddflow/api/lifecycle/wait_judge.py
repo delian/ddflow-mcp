@@ -13,6 +13,7 @@ from ...core.plain import plain
 from ...core.schedule import Blocked, plan
 from ...infra.log import EventLog
 from ...services import leases as L
+from ...services import waiting as WG
 from ...services.leases import expired_overlap as EO
 from .planning import plan_for
 from .reservations import (
@@ -21,6 +22,7 @@ from .reservations import (
     _claim_blocker,
     _clears_on_release,
     _in_motion,
+    _queued_blocker,
 )
 
 
@@ -29,9 +31,16 @@ def _judge_held(st, cfg, it, me: str, now: float, globs, out: dict[str, Any]) ->
 
     Holding the item is not holding the globs a widening names: `update --globs` refuses
     what another live lease covers, so READY would be followed by a refusal
-    (B-wait-globs-held)."""
+    (B-wait-globs-held). Without explicit globs, a widening the caller asked for and was
+    refused (its standing `lease.waiting`) is what READY must promise (B3330502cb9)."""
+    if globs is None:
+        globs = _widening_ask(st, cfg, it, me, now)
     clash = L.glob_clash(st, cfg, it, me, list(globs), now) if globs else None
     if clash is None:
+        queued = _queued_blocker(st, cfg, it, me, it.lease, list(globs), now) if globs else None
+        if queued is not None:  # an earlier queued waiter asked for those files first
+            return {**out, "status": "blocked", "why": f"{it.id}: {queued.detail}",
+                    "waiting_on": list(queued.waiting_on), "blocked": [plain(queued)]}  # fmt: skip
         return {**out, "status": "ready", "why": f"you already hold {it.id}", "ready": [it.id]}
     other_id, lz, pair = clash
     detail = f"globs overlap {other_id} held by {lz.holder} ({pair[0]} vs {pair[1]})"
@@ -42,6 +51,16 @@ def _judge_held(st, cfg, it, me: str, now: float, globs, out: dict[str, Any]) ->
         "waiting_on": [other_id],
         "blocked": [plain(Blocked(it.id, "conflict", detail, [other_id]))],
     }
+
+
+def _widening_ask(st, cfg, it, me: str, now: float) -> list[str] | None:
+    """The held globs plus those of ``me``'s standing refused widening of ``it`` (an
+    `update --add-globs` refused and recorded as waiting), or None when there is none."""
+    w = WG.standing(st, cfg, now).get(it.id)
+    if not w or w.get("holder") != me or it.lease is None:
+        return None
+    held = list(it.lease.globs)
+    return held + [g for g in w["globs"] if g not in held]
 
 
 def _overlap_note(st, cfg, me: str, it, kind: str, now: float, repo: Path | None) -> str:
