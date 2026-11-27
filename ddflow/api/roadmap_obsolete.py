@@ -116,7 +116,7 @@ def _open(st, rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[st
         state = st.defs[D.key(PR.KIND, f"RRP-{key}")].fields.get("state", "open") or "open"
         if state != "open":
             notes.append(
-                f"{r['id']}: not rechecked: its obsolete proposal RRP-{key} was {state}; "
+                f"{r['id']}: not rechecked: its obsolete proposal RRP-{key} was {state}; "  # nosec B608 -- a ddflow command in prose, not SQL
                 f"expire it (`ddflow update RRP-{key} --set state=expired`) to recheck"
             )
     return todo, notes
