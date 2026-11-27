@@ -149,7 +149,7 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=273e0e8a61c5 -->
+<!-- ddflow:begin README/knobs sha=3e047fd29e60 -->
 <details><summary>All 1037 knobs across 101 sections</summary>
 
 | Knob | Default | Values |
@@ -351,7 +351,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `flow.pr_merge` | `"on_approval"` | `on_approval` \| `auto` \| `human` |
 | `flow.pr_approvers` | `[]` |  |
 | `flow.pr_bot_approvals` | `"never"` | `never` \| `signal` |
-| `flow.pr_review_apps` | `["claude"]` |  |
+| `flow.pr_review_apps` | `[]` |  |
 | `flow.pr_draft` | `false` |  |
 | `flow.pr_labels` | `[]` |  |
 | `flow.pr_reviewers` | `[]` |  |

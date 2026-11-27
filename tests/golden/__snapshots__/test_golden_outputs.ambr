@@ -1895,13 +1895,12 @@
           --set`, `ddflow_configure` and the environment refuse it, and so does
           loading ddflow's own source tree, where the file and the code are one
           commit.
-      flow.pr_review_apps = ['claude']   [default]
-          The GitHub App slugs whose bot-review check runs `pr checks` believes, e.g.
-          Claude Code Review's verdict line. A check that merely carries a bot
-          reviewer's NAME but was posted by an app not listed here -- any workflow can
-          name a check -- is reported 'unverified', never as a verdict. Add your
-          installation's slug when it differs (GitHub Enterprise); empty believes no
-          bot check.
+      flow.pr_review_apps = []   [default]
+          The GitHub App slugs whose code-review check runs `pr checks` believes (a
+          bot reviewer's severity line). A check that merely carries a review bot's
+          NAME but was posted by an app not listed here -- any workflow can name a
+          check -- is reported 'unverified', never as a verdict. Empty (default): no
+          bot check is believed until you list its app's slug.
       flow.pr_draft = False   [default]
           Open pull requests as drafts.
       flow.pr_labels = []   [default]
