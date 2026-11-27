@@ -24,6 +24,18 @@ MOVED_HELPERS = (
     "_state_line",
 )
 RETAINED_LEGACY_HELPERS = ("_agent_hooks", "_agent_hooks_outcome")
+PACKAGE_HELPERS = (
+    "_agent_hooks",
+    "_agent_hooks_outcome",
+    "_harness_hooks",
+    "_hook_line",
+    "_hook_remedy",
+    "_hooks_status",
+    "_precompact_line",
+    "_pretool_line",
+    "_prompt_hook_line",
+    "_state_line",
+)
 
 
 def _modules():
@@ -42,7 +54,7 @@ def test_agent_hook_helpers_move_to_one_component_behind_the_existing_bindings()
     surface, component = _modules()
     assert package.hooks is surface.hooks
     assert surface.hooks.__module__ == "ddflow.api.setup.hooks"
-    for name in (*MOVED_HELPERS, *RETAINED_LEGACY_HELPERS):
+    for name in PACKAGE_HELPERS:
         assert getattr(package, name) is getattr(surface, name), name
     for name in MOVED_HELPERS:
         assert getattr(surface, name) is getattr(component, name), name
