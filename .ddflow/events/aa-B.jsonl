@@ -606,3 +606,5 @@
 {"agent":"aa-B","data":{"at":1795781098.4877543,"holder":"aa-B"},"id":"ec9592995be972888e2a908ca","kind":"lease.renewed","lamport":242723,"schema":1,"subject":"XA-cursor-door-probe","ts":"2026-11-27T12:04:58.756632Z"}
 {"agent":"aa-B","data":{"at":1795781808.1584277,"holder":"aa-B"},"id":"e85b3736a93d5811b525f18d4","kind":"lease.renewed","lamport":242794,"schema":1,"subject":"XA-cursor-door-probe","ts":"2026-11-27T12:16:49.974164Z"}
 {"agent":"aa-B","data":{"at":1795782003.8756542,"holder":"aa-B"},"id":"e8aee9b5cddfee5e70f201476","kind":"lease.renewed","lamport":242805,"schema":1,"subject":"XA-cursor-door-probe","ts":"2026-11-27T12:20:04.027657Z"}
+{"agent":"aa-B","data":{"at":1795782909.8994305,"holder":"aa-B"},"id":"e86630739799a55fc23d75678","kind":"lease.renewed","lamport":242887,"schema":1,"subject":"XA-cursor-door-probe","ts":"2026-11-27T12:35:12.425893Z"}
+{"agent":"aa-B","data":{"at":1795783098.8630288,"holder":"aa-B"},"id":"ea986a4b0596075c9d75bf55e","kind":"lease.renewed","lamport":242904,"schema":1,"subject":"XA-cursor-door-probe","ts":"2026-11-27T12:38:20.987428Z"}
