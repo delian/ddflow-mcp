@@ -160,6 +160,21 @@ def test_with_owner_recording_off_nobody_is_asked(repo, where, monkeypatch):
     assert out.data.get("paused") == ["T1"], out.data
 
 
+def test_an_owner_already_on_record_is_still_compared_after_recording_is_turned_off(
+    repo, where, monkeypatch
+):
+    """The knob stops NEW owner records; it does not un-own a claim that has one."""
+    as_session(monkeypatch, HOLDER)
+    assert A.claim(repo, "T1", agent="", called_from=where).exit == 0
+    holder = _item(repo).lease.holder
+    cfgfile = repo / ".ddflow" / "config.toml"
+    cfgfile.write_text(cfgfile.read_text() + "\n[lane_owner]\nrecord_on_claim = false\n")
+    as_session(monkeypatch, REVIEWER)
+    assert not P.stop(repo, agent="", called_from=where).data.get("paused")
+    assert A.pause(repo, "T1", note=NOTE, agent="", called_from=where).exit == 3
+    assert _item(repo).lease.holder == holder and not _item(repo).paused
+
+
 # -- pause decides under the lock, as stop does ------------------------------------------------
 
 

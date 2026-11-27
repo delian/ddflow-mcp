@@ -516,13 +516,14 @@ def not_the_claimer(
     * no owner on record and a caller under no visible session: '' -- two session-less callers
       under one name cannot be told apart, and the name stands as it did.
 
-    '' as well when ``[lane_owner] fence = off`` or ``record_on_claim`` is off (then no claim
-    says who made it, and an absent record says nothing)."""
-    if cfg.lane_owner.fence == "off" or not cfg.lane_owner.record_on_claim:
+    '' as well when ``[lane_owner] fence = off``. With ``record_on_claim`` off no claim says
+    who made it, so an ABSENT record says nothing; an owner already on record is still
+    compared (the knob stops new records, not the ones that exist)."""
+    if cfg.lane_owner.fence == "off":
         return ""
     rec = latest(events).get(lane)
     if rec is None:
-        if here is None:
+        if here is None or not cfg.lane_owner.record_on_claim:
             return ""
         return (
             f"no control session is on record for the claim under it, and this command runs "
