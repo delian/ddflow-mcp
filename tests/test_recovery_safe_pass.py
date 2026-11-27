@@ -578,20 +578,29 @@ def test_remote_cleanup_runs_once_after_the_outer_transaction(repo, monkeypatch,
     assert calls == [("T1", holder)]
 
 
-@pytest.mark.parametrize("after_scan", [False, True])
-def test_tracked_deletion_fences_work_before_settlement(repo, after_scan):
+@pytest.mark.parametrize(
+    ("staged", "after_scan"), [(s, a) for s in (False, True) for a in (False, True)]
+)
+def test_tracked_deletion_fences_work_before_settlement(repo, staged, after_scan):
     """An unchanged deletion is serializable work; a newly observed deletion blocks."""
     log, wt, action = _stale_backlog_plan(repo)
     tracked = W.git_paths(wt, "ls-files")
     assert tracked
     deleted = wt / tracked[0]
+
+    def delete():
+        if staged:
+            W.git(wt, "rm", "--", tracked[0], check=True)
+        else:
+            deleted.unlink()
+
     if not after_scan:
-        deleted.unlink()
+        delete()
         planned = REPORTING.recover(repo, all=True, plan=True, agent="recovery-test")
         action = _action(planned.data["found"], "abandon_stale_backlog")
 
     if after_scan:
-        deleted.unlink()
+        delete()
     rows = SR.apply(repo, log, "recovery-test", [action])
 
     assert rows[0]["applied"] is not after_scan, rows

@@ -41,14 +41,15 @@ def _tree_fingerprint(repo: Path, worktree: str) -> str:
     )
     names = W.git_paths(wt, "ls-files", "--others", "--exclude-standard")
     ignored = W.git_paths(wt, "ls-files", "--others", "--ignored", "--exclude-standard")
-    deleted = W.git_paths(wt, "ls-files", "--deleted")
     status = W.status(wt)
-    if not tracked.ok or names is None or ignored is None or deleted is None or status is None:
+    if not tracked.ok or names is None or ignored is None or status is None:
         return ""
     # Untracked/ignored directories may be collapsed by status. ls-files already expands
     # those entries to real files; raw diff carries deleted paths, not a missing-file hash.
-    fields = {entry.path for entry in status if entry.xy not in {"??", "!!"}}
-    fields.difference_update(deleted)
+    candidates = {entry.path for entry in status if entry.xy not in {"??", "!!"}}
+    fields = _existing_work_paths(wt, candidates)
+    if fields is None:
+        return ""
     fields.update(names)
     fields.update(ignored)
     ordered = sorted(field for field in fields if not W.is_cache(field))
@@ -61,6 +62,20 @@ def _tree_fingerprint(repo: Path, worktree: str) -> str:
     paths = b"".join(name.encode("utf-8", "surrogatepass") + b"\0" for name in ordered)
     material = b"\0paths\n" + paths + b"\0blobs\n" + b"".join(blobs)
     return content_digest(tracked.out_bytes + material)
+
+
+def _existing_work_paths(wt: Path, candidates: set[str]) -> set[str] | None:
+    """Include present files/symlinks only; never mistake a measurement error for deletion."""
+    present = set()
+    for name in candidates:
+        try:
+            (wt / name).lstat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return None
+        present.add(name)
+    return present
 
 
 def _hash_batches(names: list[str]) -> list[list[str]]:
