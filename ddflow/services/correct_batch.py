@@ -3,6 +3,7 @@
 `ddflow correct` on a list of records files ONE request on the ask engine: its question lists
 every record with the value it holds now and the value it would get, and it carries as many
 uses as it lists records. A person answers it once; each record then corrected spends one use.
+The question never shows a part of the list: a batch is bounded, so the question is.
 
 What the person read is what may be written. The request keeps, in its canonical record, the
 list as it was when it was filed: per record the kind, the field and the value it held. At use
@@ -42,7 +43,7 @@ from .ask import engine as E
 VERB = "record.correct"
 #: The marker of a batch in a request's canonical record (`Canon.state` is this JSON).
 MARK = "correct.batch@1"
-#: The verb that lists a whole batch, named in a question that shows only a part of it.
+#: The verb that lists a batch record by record with what each holds now.
 LIST = "ddflow correct --approval {ask}"
 
 #: (subject, event data) of one correction, and why a record was left alone.
@@ -131,38 +132,31 @@ def stored(row: dict[str, Any] | None) -> Batch | None:
         return None
 
 
-def lines(batch: Batch, *, limit: int, show: int, ask_id: str) -> list[str]:
-    """What the question says of the batch: the count, the new value, and each record with
-    the value it holds, at most ``show`` of them with the rest counted and the verb that lists
-    them all. Every value is one quoted, control-free, clipped line (`request.untrusted`)."""
+def lines(batch: Batch, *, limit: int, ask_id: str) -> list[str]:
+    """What the question says of the batch: the count, the new value, and EVERY record with the
+    value it holds. Nothing is left out or counted instead of shown: the person approves what
+    they read, so the bound on a question is the bound on a batch (`[records].correct_batch_max`).
+    Records that hold the same value on the same evidence share one line, which keeps a long
+    list of one mistake short. Every value is one quoted, control-free, clipped line
+    (`request.untrusted`); a record's kind and id come from the state and are flattened too."""
     n = len(batch.rows)
-    show = max(show, 0)
-    part = (
-        f" ONLY {show} OF THE {n} ARE SHOWN BELOW ([records].correct_batch_shown): "
-        f"`{LIST.format(ask=ask_id)}` lists every one before you answer."
-        if n > show
-        else ""
-    )
     out = [
-        f"  batch   : {n} record(s), field {batch.field}; one use corrects ONE record, and a "
-        "record that changed since this request is skipped and named, never corrected." + part,
+        f"  batch   : {n} record(s), field {batch.field}, every one listed below; one use "
+        "corrects ONE record, and a record that changed since this request is skipped and "
+        f"named, never corrected (`{LIST.format(ask=ask_id)}` lists each with its state)",
         f"  new     : {R.untrusted(shown(batch.new), limit)}",
     ]
-    rows = sorted(batch.rows, key=lambda r: (r.kind, r.id))
-    for r in rows[:show]:
-        line = f"    {r.kind} {r.id}: was {R.untrusted(r.old, limit)}"
-        if r.evidence.strip():
-            line += f"  evidence (requester's, untrusted): {R.untrusted(r.evidence, limit)}"
-        out.append(line)
-    if n > show:
-        out.append(
-            f"    (+{n - show} more record(s) not shown here: "
-            f"`{LIST.format(ask=ask_id)}` lists all {n} with the old and the new value)"
-        )
+    groups: dict[tuple[str, str], list[str]] = {}
+    for r in sorted(batch.rows, key=lambda r: (r.kind, r.id)):
+        groups.setdefault((r.old, r.evidence.strip()), []).append(f"{r.kind} {r.id}")
+    for (old, evidence), names in groups.items():
+        out.append(f"    was {R.untrusted(old, limit)} [{len(names)}]: {', '.join(names)}")
+        if evidence:
+            out.append(f"      evidence (requester's, untrusted): {R.untrusted(evidence, limit)}")
     return out
 
 
-def file(log, cfg: Config, state, agent: str, batch: Batch, reason: str, *, show: int) -> R.Filed:
+def file(log, cfg: Config, state, agent: str, batch: Batch, reason: str) -> R.Filed:
     """Request ONE approval for ``batch`` (or return the identical request still waiting)."""
     canon = canon_of(agent, batch, reason)
     if (row := R.pending_for(state, canon)) is not None:
@@ -181,7 +175,7 @@ def file(log, cfg: Config, state, agent: str, batch: Batch, reason: str, *, show
             cfg.approvals.reason_chars,
             uses=uses,
             ask_id=ask_id,
-            evidence=lines(batch, limit=cfg.approvals.reason_chars, show=show, ask_id=ask_id),
+            evidence=lines(batch, limit=cfg.approvals.reason_chars, ask_id=ask_id),
         ),
         digest=canon.digest(),
         command=E.Command(

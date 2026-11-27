@@ -109,8 +109,8 @@ def test_a_batch_of_three_files_one_request_and_one_approval_corrects_all(proj):
     assert list(asks) == [ask_id], "ONE request for the three records"
     row = asks[ask_id]
     assert row["verb"] == "record.correct" and row["uses"] == 3
-    for rid in IDS:  # the question shows every id with its old and its new value
-        assert re.search(rf"task {rid}: was \"{WRONG}\"", row["text"]), row["text"]
+    # The question shows every id with its old and its new value.
+    assert f'was "{WRONG}" [3]: task T1, task T2, task T3' in row["text"], row["text"]
     assert f'"{RIGHT}"' in row["text"] and "3 record(s)" in row["text"]
     assert not _corrections(proj), "a request corrects nothing"
 
@@ -214,10 +214,7 @@ def test_a_batch_works_end_to_end_over_mcp(proj):
     assert not [t for t in TOOLS if "batch" in t and "correct" in t]
 
 
-def test_a_batch_file_carries_the_evidence_and_a_long_list_is_bounded(proj, tmp_path):
-    (proj / ".ddflow" / "config.toml").write_text(
-        (proj / ".ddflow" / "config.toml").read_text() + "\n[records]\ncorrect_batch_shown = 2\n"
-    )
+def test_a_batch_file_carries_the_evidence_and_the_request_can_be_listed(proj, tmp_path):
     spec = tmp_path / "batch.json"
     spec.write_text(
         json.dumps(
@@ -233,14 +230,9 @@ def test_a_batch_file_carries_the_evidence_and_a_long_list_is_bounded(proj, tmp_
     ask_id = _request(proj, argv)
     text = _asks(proj)[ask_id]["text"]
     assert "3 record(s)" in text and "commit abc by the kimi lane" in text
-    assert "task T1" in text and "task T2" in text and "task T3" not in text
-    assert "+1 more" in text and f"ddflow correct --approval {ask_id}" in text
-    assert (
-        "ONLY 2 OF THE 3 ARE SHOWN"
-        in text.splitlines()[
-            next(i for i, ln in enumerate(text.splitlines()) if ln.lstrip().startswith("batch"))
-        ]
-    ), "a question that hides a row says so where the batch is introduced"
+    # Same old value, other evidence: two lines, and every record is on one of them.
+    assert f'was "{WRONG}" [1]: task T1' in text and f'was "{WRONG}" [2]: task T2, task T3' in text
+    assert f"ddflow correct --approval {ask_id}" in text
 
     # The pointer lists the whole batch, old and new value of each, and writes nothing.
     code, out, err = run_cli(proj, "correct", "--approval", ask_id, agent="bob")
@@ -299,12 +291,43 @@ def test_an_agent_corrects_a_batch_of_its_own_records_without_asking(proj):
     assert _models(proj) == dict.fromkeys(IDS, RIGHT) and not _asks(proj)
 
 
-def test_the_question_shows_every_record_of_a_full_batch_by_default():
-    """What a person approves is what they read: only a lowered knob hides a row."""
+def test_the_question_lists_every_record_of_the_largest_batch(repo):
+    """What a person approves is what they read: no knob and no length hides a record. The
+    question is rendered for a batch as large as the bound, with several old values."""
     from ddflow.config import Config
+    from ddflow.services import correct_batch as CB
 
-    rc = Config().records
-    assert rc.correct_batch_shown >= rc.correct_batch_max
+    run_cli(repo, "init")
+    n = Config().records.correct_batch_max * 3  # a project that raised the bound, too
+    log = EventLog(repo, "bob")
+    rows = tuple(
+        CB.Row("task", f"T{i:04d}", "author_model", f"old-{i % 3}", "src" if i % 2 else "")
+        for i in range(n)
+    )
+    batch = CB.Batch("author_model", RIGHT, rows, 300)
+    filed = CB.file(log, Config.load(repo), _state(repo), "bob", batch, WHY)
+    row = _asks(repo)[filed.id]
+    assert row["uses"] == n
+    listed = re.findall(r"task (T\d{4})", row["text"])
+    assert sorted(listed) == [r.id for r in rows], "every id, each exactly once"
+    assert "more record" not in row["text"] and "not shown" not in row["text"]
+    counts = [int(c) for c in re.findall(r"was \"old-\d\" \[(\d+)\]", row["text"])]
+    assert sum(counts) == n and len(counts) == 6  # 3 old values x with/without evidence
+    assert CB.stored(row) == batch, "what the request keeps is the batch, whole"
+
+
+def test_already_holding_is_judged_on_the_whole_value_not_on_a_shown_head(proj):
+    from ddflow.services import correct_batch as CB
+
+    long_new = "n" * 5000
+    assert CB.shown(long_new) == long_new, "shown never clips: it is what values are compared by"
+    EventLog(proj, "carol").append("task.updated", "T1", {"body": "n" * 4999 + "x"})
+    argv = ["correct", "--ids", "T1", "--field", "body", "--text", long_new, "--reason", WHY]
+    ask_id = _request(proj, argv)
+    _approve(proj, ask_id)
+    code, out, err = run_cli(proj, "--json", *argv, "--approval", ask_id, agent="bob")
+    assert code == 0 and json.loads(out)["corrected"] == ["T1"], (out, err)
+    assert _state(proj).items["T1"].body == long_new
 
 
 def test_one_string_of_ids_is_a_list_and_a_bad_one_is_a_refusal_not_a_traceback(proj):
@@ -318,6 +341,13 @@ def test_one_string_of_ids_is_a_list_and_a_bad_one_is_a_refusal_not_a_traceback(
         assert "not an id or a JSON object" in json.dumps(out), out
     out = _call(proj, "bob", ids="T1,T2", field="author_model", text=RIGHT, reason=WHY)
     assert "--approval request" in json.dumps(out), out
+    from ddflow.surfaces.declared import record_correct as S
+
+    one = {"id": "T1", "evidence": "chat"}
+    assert S._batch_of({"ids": one}, "")[0]["ids"] == ["T1"], "one object is one entry"
+    for scalar in (42, True):
+        got, why = S._batch_of({"ids": scalar}, "")
+        assert got is None and "not an id or a JSON object" in why
 
 
 def test_nothing_in_the_request_can_add_a_line_to_the_question(proj):

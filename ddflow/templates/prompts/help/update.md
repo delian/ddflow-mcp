@@ -63,11 +63,11 @@ not one per record:
 
 `batch.json` is `{"field": ..., "text": ..., "reason": ..., "records": ["T1", {"id": "T2",
 "evidence": "where the value comes from"}]}`; over MCP the list is `ids` on the same `correct`
-action (an entry may be that JSON object as text). The question the operator answers shows every
+action (an entry may be that JSON object as text). The question the operator answers lists EVERY
 record with the value it holds, the value it would get and the evidence named for it (quoted, the
-requester's words). `[records] correct_batch_shown` bounds how many it shows and by default equals
-the largest batch, so nothing is hidden; lowered, a longer list is counted and `ddflow correct
---approval ID` lists all of it, as the reply to the request does over MCP. One answer carries one use per record: re-run the same command
+requester's words); records holding the same value on the same evidence share a line, and nothing
+is counted instead of shown. `ddflow correct --approval ID` lists the request record by record
+with what each holds now, as the reply to the request does over MCP. One answer carries one use per record: re-run the same command
 with the approval id and each record is corrected against the state read at that moment. A record
 that changed since the request is skipped and named, never corrected, and no use is spent on it. A
 batch holds at most `[records] correct_batch_max` records, never a `--secret` value, and is

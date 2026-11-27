@@ -149,7 +149,7 @@ def _request(loaded, todo: list[_Target], field: str, reason: str, approval: str
         tuple(t[0] for t in todo),
         cfg.approvals.reason_chars,
     )
-    filed = CB.file(log, cfg, st, me, batch, reason, show=cfg.records.correct_batch_shown)
+    filed = CB.file(log, cfg, st, me, batch, reason)
     return O.refused(
         VERB,
         "refusing: "

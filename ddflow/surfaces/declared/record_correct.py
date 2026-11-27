@@ -50,8 +50,12 @@ def _one_record(raw, evidence: dict) -> str:
 def _as_list(given) -> list:
     """``ids`` as a list when ONE string came where a list was meant: a JSON list, one JSON
     object (its evidence may hold commas, so it is never split), or `id,id`."""
-    if not isinstance(given, str):
+    if isinstance(given, dict):
+        return [given]
+    if isinstance(given, list | tuple):
         return list(given)
+    if not isinstance(given, str):
+        raise ValueError(f"{given!r} is not a list of ids")
     text = given.strip()
     if text.startswith("["):
         parsed = json.loads(text)

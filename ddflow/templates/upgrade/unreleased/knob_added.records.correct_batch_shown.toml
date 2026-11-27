@@ -1,8 +1,0 @@
-# One unreleased change; cutting a version folds it into that release.
-
-[[change]]
-kind = "knob_added"
-key = "records.correct_batch_shown"
-new = "200"
-why = "The most records the question of a batch correction request shows; the default shows every record of a full batch; lowered, a longer list is counted and `ddflow correct --approval ID` lists all of it (Bd8af49e843)."
-impact = "additive"
