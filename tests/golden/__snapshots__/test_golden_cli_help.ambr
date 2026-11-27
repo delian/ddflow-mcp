@@ -2665,6 +2665,21 @@
   
   '''
 # ---
+# name: test_help[ddflow pr checks]
+  '''
+  usage: ddflow pr checks [-h] [--log LOG] [--max-chars MAX_CHARS] id
+  
+  positional arguments:
+    id
+  
+  options:
+    -h, --help            show this help message and exit
+    --log LOG             show this check's log tail (a log ref, as listed)
+    --max-chars MAX_CHARS
+                          log tail length in characters (default 4000)
+  
+  '''
+# ---
 # name: test_help[ddflow pr status]
   '''
   usage: ddflow pr status [-h]
@@ -2701,15 +2716,16 @@
 # ---
 # name: test_help[ddflow pr]
   '''
-  usage: ddflow pr [-h] {sync,status,threads} ...
+  usage: ddflow pr [-h] {sync,status,threads,checks} ...
   
   positional arguments:
-    {sync,status,threads}
+    {sync,status,threads,checks}
       sync                ask the forge about every request in review: complete merged ones, reopen
                           ones with requested changes, merge approved ones
       status              every item's request, from the log (no forge call)
       threads             an item's review threads from the forge; with --thread, reply and/or
                           resolve one
+      checks              an item's checks, bot-review verdicts and reviews, live from the forge
   
   options:
     -h, --help            show this help message and exit
@@ -5071,6 +5087,7 @@
     'ddflow plan confirm',
     'ddflow plan lint',
     'ddflow pr',
+    'ddflow pr checks',
     'ddflow pr status',
     'ddflow pr sync',
     'ddflow pr threads',

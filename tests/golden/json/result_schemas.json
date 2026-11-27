@@ -3044,6 +3044,22 @@
   },
   "array_schema": null
  },
+ "ddflow_pr_checks": {
+  "command": "pr_checks",
+  "schema": "pr_checks@1",
+  "shape": "object",
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "pr_checks@1"
+    },
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
+  "array_schema": null
+ },
  "ddflow_suggest": {
   "command": "suggest",
   "schema": "suggest@1",
