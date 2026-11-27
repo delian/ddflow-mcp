@@ -378,6 +378,14 @@ def test_ratchet_violations_match_baseline():
     )
 
 
+def test_fsio_beneath_is_a_clock_env_home_not_a_violation():
+    """B113834592e: its public fd operations are a port home, without hiding the import."""
+    clock_env = _families(A.scan(ROOT))["clock-env"]
+    assert "ddflow.adapters.fsio_beneath" in clock_env.home
+    assert "ddflow.adapters.fsio_beneath" in clock_env.importers
+    assert "ddflow.adapters.fsio_beneath" not in clock_env.violations
+
+
 def test_ratchet_reports_every_family_at_once():
     # Two families drift at once: the report names BOTH, not just the first one the loop
     # would hit (B068d551e89): alpha grew and beta shrank in the same census. gamma is in
