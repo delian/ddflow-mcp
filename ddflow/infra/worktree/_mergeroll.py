@@ -47,9 +47,18 @@ def _lost_race(err: str) -> bool:
 def _own_paths(tree: Path, start: str, result: str) -> list[str] | None:
     """Every path the merge wrote: where its result tree differs from the head it started
     from -- the branch's changes, auto-combined files, file AND directory rename targets,
-    conflicts. Listed through `G.paths`, so any file name round-trips. None when git cannot
-    say (nothing is then put back)."""
-    return G.paths(tree, "diff", "--name-only", "--no-renames", start, result)
+    conflicts. Listed through `W.git`'s NUL-delimited result, so any file name round-trips.
+    None when git cannot say (nothing is then put back)."""
+    return _W.git(
+        tree,
+        "diff",
+        "--name-only",
+        "--no-renames",
+        start,
+        result,
+        z=True,
+        timeout=G.LISTING_TIMEOUT,
+    ).paths()
 
 
 def _blob(tree: Path, spec: str) -> str:
@@ -145,8 +154,12 @@ def _put_back(tree: Path, source: str, start: str) -> tuple[list[str], list[str]
     ORIG_HEAD is a shared slot any agent's git command rewrites); "" puts nothing back."""
     result = _merge_result(tree, start, source) if start else None
     own = _own_paths(tree, start, result) if result else None
-    staged = G.paths(tree, "diff", "--cached", "--name-only", "--no-renames")
-    unmerged = G.unmerged(tree)
+    staged = _W.git(
+        tree, "diff", "--cached", "--name-only", "--no-renames", z=True, timeout=G.LISTING_TIMEOUT
+    ).paths()
+    unmerged = _W.git(
+        tree, "diff", "--name-only", "--diff-filter=U", z=True, timeout=G.LISTING_TIMEOUT
+    ).paths()
     if own is None or staged is None or unmerged is None or result is None:
         return [], ["git could not list or recompute the merge's own paths; nothing put back"]
     touched = set(staged) | set(unmerged)

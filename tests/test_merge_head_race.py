@@ -162,6 +162,73 @@ def test_put_back_restores_a_conflicted_path_of_the_merge(tmp_path):
     assert not G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
 
 
+def test_ba347_put_back_lists_paths_through_the_worktree_port(tmp_path, monkeypatch):
+    """Ba347d7cd28: exact path listings use W.git, never the generic G helpers."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    real = W.git
+    listed = []
+
+    def port(where, *args, **kw):
+        if args[:1] == ("diff",) and kw.get("z"):
+            listed.append((where, args, kw))
+        return real(where, *args, **kw)
+
+    def bypass(*args, **kwargs):
+        raise AssertionError("mergeroll bypassed W.git for a path listing")
+
+    monkeypatch.setattr(G, "paths", bypass)
+    monkeypatch.setattr(G, "unmerged", bypass)
+    monkeypatch.setattr(W, "git", port)
+
+    paths, problems = RB._put_back(repo, "item", start)
+
+    assert problems == [] and set(paths) == {"code.py", "new.py"}
+    timeout = {"z": True, "timeout": G.LISTING_TIMEOUT}
+    assert listed == [
+        (repo, ("diff", "--name-only", "--no-renames", start, result), timeout),
+        (repo, ("diff", "--cached", "--name-only", "--no-renames"), timeout),
+        (repo, ("diff", "--name-only", "--diff-filter=U"), timeout),
+    ]
+    assert (repo / "code.py").read_text() == "base\n"
+    assert not (repo / "new.py").exists()
+
+
+def test_ba347_failed_worktree_path_listing_fails_closed(tmp_path, monkeypatch):
+    """Ba347d7cd28: an unavailable listing is unknown, never an empty stage audit."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    real = W.git
+
+    def port(where, *args, **kw):
+        if args[:3] == ("diff", "--cached", "--name-only"):
+            return W.GitResult(-1, "", "listing unavailable", unavailable=True)
+        return real(where, *args, **kw)
+
+    def bypass(*args, **kwargs):
+        raise AssertionError("mergeroll bypassed W.git for a path listing")
+
+    monkeypatch.setattr(G, "paths", bypass)
+    monkeypatch.setattr(G, "unmerged", bypass)
+    monkeypatch.setattr(W, "git", port)
+
+    paths, problems = RB._put_back(repo, "item", start)
+
+    assert paths == []
+    assert problems == ["git could not list or recompute the merge's own paths; nothing put back"]
+    assert (repo / "code.py").read_text() == "item\n"
+    assert (repo / "new.py").exists()
+    assert G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
+
+
 def test_a_path_another_agent_restaged_after_the_merge_is_left_for_a_person(tmp_path, monkeypatch):
     """Same path, edited AND staged by someone after the merge wrote it: its staged copy is
     not the branch's, so it is not the merge's to put back."""
