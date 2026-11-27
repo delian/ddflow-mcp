@@ -23,10 +23,10 @@ import hashlib
 import re
 import tomllib
 from collections import Counter
-from itertools import islice
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import date
+from itertools import islice
 from typing import Any
 
 from .registry import Registry
