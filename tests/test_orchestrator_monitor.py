@@ -547,6 +547,27 @@ def test_b92_zero_global_budget_withholds_start_even_when_its_fill_row_is_omitte
     assert out.data["starts"] == []
 
 
+def test_b92_recovery_waits_instead_of_exceeding_an_occupied_slot(repo):
+    """Roborev 5362: a recovery claim needs the same free-slot admission as other work."""
+    _init_repo(repo)
+    assert run_cli(repo, "config", "--set", "schedule.parallel", "fixed")[0] == 0
+    assert run_cli(repo, "config", "--set", "schedule.max_parallel_tasks", "1")[0] == 0
+    for item, filename in (("BUSY", "b.py"), ("STALL", "s.py")):
+        assert run_cli(repo, "task", "add", item, "--title", item, "--globs", filename)[0] == 0
+        code, out, err = run_cli(repo, "claim", item, agent="controller")
+        assert code == 0, out + err
+    LEASES.expire(EventLog(repo, "tester"), "STALL", reason="fixture crash")
+
+    out = dispatch(repo, agent="controller", briefs=False)
+
+    assert out.data["free"] == 0
+    row = next(row for row in out.data["actions"] if row["item"] == "STALL")
+    assert row["state"] != "actionable"
+    assert "agent_action" not in row
+    assert row["next_call"]["mcp"]["tool"] == "ddflow_wait"
+    assert "claim STALL" not in row["next_call"]["cli"]
+
+
 def test_b92_pending_question_withholds_its_raw_start_but_stays_exact(repo, monkeypatch):
     """Roborev 5352: an approval question must not come with an autonomous same-item start."""
     _committed_paused_worktree(repo)

@@ -265,6 +265,7 @@ def action_row(
     remaining: int | None = None,
     repo: str | None = None,
     recovery_block: str = "",
+    capacity_blocked: bool = False,
 ) -> dict[str, Any]:
     """Turn one monitor action into its bounded, transport-neutral controller instruction.
 
@@ -284,7 +285,12 @@ def action_row(
     )
     if remaining is not None and act.verb in {"recover", "resume"}:
         attempts = min(attempts, max(0, remaining))
-    available = not recovery_block and cfg.dispatch.actions_max > 0 and attempts > 0
+    available = (
+        not recovery_block
+        and not capacity_blocked
+        and cfg.dispatch.actions_max > 0
+        and attempts > 0
+    )
     recover_call = _recover_call(act, controller, recovery_block)
     calls = {
         "recover": recover_call,
@@ -297,6 +303,12 @@ def action_row(
         "fill": (f"ddflow claim {act.item}", "ddflow_claim", {"id": act.item}),
     }
     cli, tool, arguments = calls[act.verb]
+    if capacity_blocked and not recovery_block and act.verb in {"recover", "resume", "fill"}:
+        cli, tool, arguments = (
+            f"ddflow wait --item {act.item}",
+            "ddflow_wait",
+            {"item": act.item},
+        )
     cli = _cli_in_repo(cli, repo, owner=controller)
     arguments["as_agent"] = controller
     row: dict[str, Any] = {
@@ -308,7 +320,13 @@ def action_row(
         "item": act.item,
         "owner": controller if available else "operator",
         "blocker": {
-            "kind": "clean_pause" if act.verb == "resume" else "queue_action",
+            "kind": (
+                "capacity"
+                if capacity_blocked
+                else "clean_pause"
+                if act.verb == "resume"
+                else "queue_action"
+            ),
             "detail": recovery_block or act.why or "ready",
         },
         "deadline_at": int(now + cfg.lease.ttl_s),
@@ -332,7 +350,10 @@ def action_row(
         }
     if not available:
         reason = recovery_block or (
-            "The configured controller action/attempt budget is zero; no automatic retry is running."
+            "No free schedule/worktree slot exists for autonomous work; wait for the active "
+            "holder to release. No automatic retry is running."
+            if capacity_blocked
+            else "The configured controller action/attempt budget is zero; no automatic retry is running."
         )
         row["question"] = (
             f"{act.verb.capitalize()} {act.item} manually before {row['deadline_at']}: "

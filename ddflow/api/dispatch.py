@@ -63,6 +63,7 @@ def _bounded_action_rows(
     remaining: dict[str, int] | None = None,
     repo: Path | None = None,
     recovery_blocks: dict[str, str] | None = None,
+    capacity: int | None = None,
 ) -> list[dict]:
     """Apply action caps to autonomous work, never by hiding the person decision."""
     rows = [
@@ -74,6 +75,7 @@ def _bounded_action_rows(
             remaining=(remaining or {}).get(a.item),
             repo=str(repo) if repo is not None else None,
             recovery_block=(recovery_blocks or {}).get(a.item, ""),
+            capacity_blocked=capacity == 0 and a.verb in {"recover", "resume", "fill"},
         )
         for i, a in enumerate(monitored)
     ]
@@ -198,7 +200,9 @@ def dispatch(
     )
     remaining = ORCH.remaining_resume_attempts(events, cfg, now)
     recovery_blocks = _foreign_recovery_blocks(log, cfg, repo, st, monitored, me, now)
-    actions = _bounded_action_rows(cfg, monitored, me, now, remaining, repo, recovery_blocks)
+    actions = _bounded_action_rows(
+        cfg, monitored, me, now, remaining, repo, recovery_blocks, capacity=free
+    )
     withheld = ORCH.withheld_action_items(cfg, monitored, remaining, recovery_blocks)
     rows = [row for row in rows if row["item"] not in withheld]
     data: dict[str, Any] = {
