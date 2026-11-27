@@ -17,37 +17,56 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 
+from ddflow.api import _dedupe as DD
+from ddflow.api import decisions as decisions_api
 from ddflow.api import lifecycle
+from ddflow.api import rules as rules_api
 from ddflow.api._base import _load
 from ddflow.core.budget import Budget
 from ddflow.services.guidance import charter as CH
 from ddflow.services.guidance import inject as GI
 from ddflow.services.guidance.record import GuidanceRecord
+from ddflow.services.rules import Rule
 
 RULES = 7
 DECISIONS = 120
 
 
-#: How many times this module built the 7-rule, 120-decision project. B95b5cf6816: each test used to
-#: build it again (128 CLI calls, ~3 minutes under host load), so five tests timed out together; the
-#: project is built ONCE per module and each test gets a private copy of it.
-_BUILDS = {"n": 0}
+#: How many times this module built the 7-rule, 120-decision project, and how many CLI processes the
+#: build started. B95b5cf6816: each test used to build it again through 128 `run_cli` subprocesses
+#: (~1.5 s of interpreter start each under host load, ~3 minutes per test), so five tests timed out
+#: together. Now the records go in through the API in this process (the same add functions the CLI
+#: calls), the project is built ONCE per module, and each test gets a private copy of it.
+_BUILDS = {"n": 0, "cli": 0}
+
+
+def _cli(repo: Path, *argv: str) -> tuple[int, str, str]:
+    _BUILDS["cli"] += 1
+    return run_cli(repo, *argv)
 
 
 def _build(repo: Path) -> None:
     _BUILDS["n"] += 1
-    assert run_cli(repo, "init")[0] == 0
+    assert _cli(repo, "init")[0] == 0
     (repo / "CLAUDE.md").write_text("# rules\n")
     for i in range(RULES):
-        args = ("rule", "add", "--id", f"r-charter{i}", "--title", f"Charter title {i}",
-                "--content", f"rule {i} says: " + "keep things tidy. " * 30, "--new")  # fmt: skip
-        assert run_cli(repo, *args)[0] == 0, args
+        rule = Rule(
+            id=f"r-charter{i}",
+            title=f"Charter title {i}",
+            content=f"rule {i} says: " + "keep things tidy. " * 30,
+        )
+        out = rules_api.rule_add(repo, rule, dedup_answer=rules_api.RuleDedupAnswer.parse("new"))
+        assert out.exit == 0, out.reason
     for i in range(DECISIONS):
-        args = ("decision", "add", "--id", f"D-w{i:03d}", "--title", f"warn decision {i}",
-                "--decision", "the zebra cache is rotated by size. " * 30,
-                "--new")  # fmt: skip
-        assert run_cli(repo, *args)[0] == 0, args
-    assert run_cli(repo, "task", "add", "T1", "--title", "zebra", "--globs", "src/z.py")[0] == 0
+        draft = decisions_api.Draft(
+            id=f"D-w{i:03d}",
+            title=f"warn decision {i}",
+            decision="the zebra cache is rotated by size. " * 30,
+            answer=DD.Answer(relation="new"),
+        )
+        out = decisions_api.decision_add(repo, draft)
+        assert out.exit == 0, out.reason
+    assert _cli(repo, "task", "add", "T1", "--title", "zebra", "--globs", "src/z.py")[0] == 0
 
 
 @pytest.fixture(scope="module")
@@ -171,7 +190,8 @@ def test_listed_reads_the_ids_of_charter_lines_not_of_the_cut_line():
     assert CH.listed(text) == {"r-a", "r-b"}
 
 
-def test_zz_the_project_was_built_once_for_the_whole_module(built):
-    """B95b5cf6816: the expensive project is built once per module, not once per test (named to run
-    last in the module; pytest keeps definition order)."""
-    assert _BUILDS["n"] == 1
+def test_zz_the_project_is_built_once_with_two_cli_processes(built):
+    """B95b5cf6816: the project is built once per module (once per worker under xdist) and its 127
+    records go in through the API, not one CLI process each: two processes (init, task add) remain.
+    Named to run last in the module; pytest keeps definition order."""
+    assert _BUILDS == {"n": 1, "cli": 2}
