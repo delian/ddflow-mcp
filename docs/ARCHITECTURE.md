@@ -128,7 +128,11 @@ an untested service-layer `time.time()` call. Time text is normalized by
 `core/clock.py`. Tests use the shipped clock fake in `adapters/fakes/clock.py`, isolated
 `EventLog` repositories and real lease/git integration fixtures at the service seam;
 neither the pure fold nor the policy requires a provider, endpoint or configured model.
-The API layer supplies the same guarded plan/apply behavior to CLI and MCP callers.
+Verified decision snapshots carry merged resume/legacy-expiry evidence outside the append
+transaction; cap evaluation reuses that map instead of refolding under the lock. Both
+reporting plan/apply surfaces return the same structured operator decisions, and plain
+apply reports caught safe-step failures rather than exit 0. The API layer supplies the
+same guarded plan/apply behavior to CLI and MCP callers.
 
 ## Dependencies are inherited
 

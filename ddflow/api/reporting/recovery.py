@@ -49,6 +49,13 @@ def _release_gone(log, rows) -> list[str]:
     return released
 
 
+def _operator_actions(actions) -> dict:
+    """Machine-readable per-item decisions carried by the shared guarded plan."""
+    return {
+        a.item: a.evidence["operator_action"] for a in actions if "operator_action" in a.evidence
+    }
+
+
 def _guarded_expiry(repo, log, cfg, st, swept, agent):
     """Prepare plain apply expiry under the configured limits and real stop conditions."""
     facts = RP.Facts(
@@ -63,17 +70,15 @@ def _guarded_expiry(repo, log, cfg, st, swept, agent):
         max_attempts=cfg.recover.max_attempts,
         abandon_stale_behind=cfg.recover.abandon_stale_behind,
     )
-    actions = SR.constrain_actions(RP.triage(facts, CLOCK.wall(), limits), cfg, repo)
+    actions = SR.constrain_actions(
+        SR.operator_plan(RP.triage(facts, CLOCK.wall(), limits), log, cfg, agent, state=st),
+        cfg,
+        repo,
+    )
     # Keep plain apply's historical scope: clean expired leases only. Never substitute a
     # different activity (stale-backlog abandonment, proposal, queue or gate repair).
     safe_expiry = [
-        RP._expiry(r, facts.attempts.get(r["item"], 0))
-        for r in facts.recoveries
-        if r["kind"] == "expired_lease"
-        and r.get("salvageable") is not None
-        and not r.get("adopted")
-        and RP._dirty(r) == 0
-        and facts.attempts.get(r["item"], 0) < limits.max_attempts
+        a for a in actions if a.cls == RP.SAFE_AUTO and a.evidence.get("effect") == "expire"
     ]
     SR.fence_actions(repo, st, safe_expiry, swept)
     reason = SR.stop_reason(repo, cfg, log)
@@ -110,6 +115,11 @@ def _sweep_view(repo: Path, item: str, apply: bool, agent: str) -> O.Outcome:
                 "`ddflow recover --all --plan`.",
                 paused=True,
                 plan_actions=plan_actions,
+                operator_actions={
+                    r["item"]: r["evidence"]["operator_action"]
+                    for r in plan_actions
+                    if "operator_action" in r["evidence"]
+                },
                 stop_reason=paused_reason,
             )
     # Every entry a person must look at before ddflow acts: a tree git could not
@@ -117,6 +127,11 @@ def _sweep_view(repo: Path, item: str, apply: bool, agent: str) -> O.Outcome:
     # tree clean of dirty files whose branch holds unmerged commits is NOT here: it is
     # auto-released/resumed, never parked (B4e7c440b3d).
     salvageable = [r for r in found if needs_salvage(r)]
+    operator_actions = {
+        r["item"]: r["evidence"]["operator_action"]
+        for r in plan_actions
+        if "operator_action" in r["evidence"]
+    }
     data: dict[str, Any] = {
         "found": [absolutise(repo, plain(r)) for r in found],
         "count": len(found),
@@ -128,12 +143,21 @@ def _sweep_view(repo: Path, item: str, apply: bool, agent: str) -> O.Outcome:
         "released": released,
         "applied_rows": applied_rows,
         "plan_actions": plan_actions,
+        "operator_actions": operator_actions,
         "_render": {"found": found, "salvageable": salvageable, "harness": harness},
     }
     if not found:
         said = "Nothing to recover — no expired leases, no orphan worktrees."
         return O.nothing(
             "recover", said + (f" ({harness_line(harness)})" if harness else ""), **data
+        )
+    failures = [r for r in applied_rows if r["note"].startswith("failed:")]
+    if failures:
+        return O.failed(
+            "recover",
+            f"{len(failures)} recovery step(s) failed while applying: "
+            + "; ".join(f"{r['item']}: {r['note']}" for r in failures[:4]),
+            **data,
         )
     return O.ok("recover", **data)
 
@@ -184,7 +208,11 @@ def recover(
         max_attempts=cfg.recover.max_attempts,
         abandon_stale_behind=cfg.recover.abandon_stale_behind,
     )
-    actions = SR.constrain_actions(RP.triage(facts, CLOCK.wall(), limits), cfg, repo)
+    actions = SR.constrain_actions(
+        SR.operator_plan(RP.triage(facts, CLOCK.wall(), limits), log, cfg, agent, state=st),
+        cfg,
+        repo,
+    )
     # Lease/tree effects carry their exact authorising snapshot into the apply fence;
     # constructing this read-only evidence never performs a recovery action.
     SR.fence_actions(repo, st, actions, recoveries)
@@ -198,6 +226,7 @@ def recover(
             "salvageable": len(salvageable),
             "applied": False,
             "paused": facts.kill_switch,
+            "operator_actions": _operator_actions(actions),
             "_render": {"plan": True, "actions": actions, "recoveries": recoveries},
         }
         if not actions:
@@ -213,6 +242,7 @@ def recover(
             f"{stop_reason}; nothing ran. The plan stays visible: `ddflow recover --all --plan`.",
             paused=True,
             plan_actions=[a.as_dict() for a in actions],
+            operator_actions=_operator_actions(actions),
             stop_reason=stop_reason,
         )
     applied_rows = SR.apply(repo, log, agent, actions, cfg=cfg) if apply else []
@@ -223,6 +253,7 @@ def recover(
         "salvageable": len(salvageable),
         "applied": apply,
         "plan_actions": [a.as_dict() for a in actions],
+        "operator_actions": _operator_actions(actions),
         "applied_rows": applied_rows,
         "paused": facts.kill_switch,
         "_render": {"found": recoveries, "salvageable": salvageable, "applied_rows": applied_rows},

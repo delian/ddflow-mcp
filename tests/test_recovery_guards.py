@@ -215,7 +215,10 @@ def test_plain_apply_propose_and_zero_cap_never_expire(repo, monkeypatch):
     proposed = REPORTING.recover(repo, apply=True, agent="guard-test")
     assert proposed.exit == 0
     assert proposed.data["paused"] is False
-    assert all(row["cls"] == "propose" for row in proposed.data.get("plan_actions", []))
+    assert proposed.data["plan_actions"]
+    assert all(row["cls"] == "propose" for row in proposed.data["plan_actions"])
+    non_auto = SR.constrain_actions([_action], _recover_cfg(repo, auto="operator"), repo)
+    assert all(a.cls == RP.OPERATOR for a in non_auto)
     assert not fold(log.read_all()).items["T1"].lease.expired_at
 
     capped_cfg = _recover_cfg(repo, max_attempts=0)
@@ -271,6 +274,8 @@ def test_cap_exhaustion_returns_bounded_operator_action(repo, monkeypatch):
     monkeypatch.setattr(SR.CLOCK, "wall", clock.wall)
 
     first = SR.apply(repo, log, "recovery-test", [action], cfg)
+    monkeypatch.setattr(REPORTING, "_load", lambda _repo, _agent: (log, cfg, fold(log.read_all())))
+    planned = REPORTING.recover(repo, all=True, plan=True, agent="recovery-test")
     second = SR.apply(repo, log, "recovery-test", [action], cfg)
 
     assert first[0]["applied"] is True, first
@@ -282,6 +287,7 @@ def test_cap_exhaustion_returns_bounded_operator_action(repo, monkeypatch):
     assert detail["deadline"] == iso_at(expired_time + 100.0)
     assert detail["retry_budget"] == 0
     assert detail["attempts"] == detail["max_attempts"] == 1
+    assert planned.data["operator_actions"]["T1"] == detail
     assert SR.attempt_counts(log)["T1"] == 1
 
 
@@ -304,6 +310,9 @@ def test_undated_recovery_scopes_review_to_the_item(repo, monkeypatch):
     assert SR.attempt_counts(log)["T1"] == 1
     assert SR.breaker_open(log, cfg, now=clock.wall() + 500) is False
     assert SR.stop_reason(repo, cfg, log) == ""
+    monkeypatch.setattr(REPORTING, "_load", lambda _repo, _agent: (log, cfg, fold(events)))
+    planned = REPORTING.recover(repo, all=True, plan=True, agent="recovery-test")
+    assert planned.data["operator_actions"]["T1"]["kind"] == "undated_evidence_review"
     row = SR.apply(repo, log, "recovery-test", [action], cfg)[0]
 
     assert row["applied"] is False, row
@@ -313,7 +322,41 @@ def test_undated_recovery_scopes_review_to_the_item(repo, monkeypatch):
     assert detail["next_action"] == "ddflow recover T1 --all --plan"
     assert detail["deadline"] == iso_at(clock.wall() + cfg.recover.grace_s)
     assert detail["retry_budget"] == 0
-    assert not fold(log.read_all()).items["T1"].lease.expired_at
+    applied = REPORTING.recover(repo, apply=True, agent="recovery-test")
+    assert applied.data["operator_actions"]["T1"] == detail
+    persisted = EventLog(repo, "observer").read_all()
+    assert not fold(persisted).items["T1"].lease.expired_at
+
+
+def test_plain_apply_reports_safe_step_failure(repo, monkeypatch):
+    log, _action, _claimed = _expired_plan(repo, monkeypatch)
+    cfg = _recover_cfg(repo)
+    monkeypatch.setattr(REPORTING, "_load", lambda _repo, _agent: (log, cfg, fold(log.read_all())))
+
+    def fail_safe_step(*_args, **_kwargs):
+        raise RuntimeError("guarded probe")
+
+    monkeypatch.setattr(SR, "_one_safe", fail_safe_step)
+    result = REPORTING.recover(repo, apply=True, agent="guard-test")
+
+    assert result.exit == 1, result
+    assert result.data["applied_rows"][0]["applied"] is False
+    assert result.data["applied_rows"][0]["note"].startswith("failed:")
+
+
+def test_attempt_guard_uses_verified_state_without_refolding(repo, monkeypatch):
+    log = _pg(repo)
+    _resume(log, "T1", "already-attempted", 100)
+    state = SR._decision_state(log)
+    cfg = _recover_cfg(repo, max_attempts=1)
+
+    def refuse_reread():
+        raise AssertionError("cap evaluation reread the log")
+
+    monkeypatch.setattr(log, "read_all", refuse_reread)
+    row = SR._attempt_stop(log, "T1", cfg, "recovery-test", state=state)
+    assert row["operator_action"]["kind"] == "resume_decision"
+    assert row["operator_action"]["attempts"] == 1
 
 
 def test_guard_evaluation_reads_event_log_once(repo, monkeypatch):

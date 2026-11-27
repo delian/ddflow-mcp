@@ -44,6 +44,7 @@ from ..services import treefence as TF
 from ..services.leases.common import record_expiry_attempt as _record_expiry_attempt
 from ..services.leases.common import record_resume as _record_resume
 from ..services.leases.lifecycle import _drain_remote_drops
+from ..services.leases.model import LeaseError
 
 #: Marker file that stops `recover --apply` from running anything (plan stays dry).
 KILL_SWITCH = "recovery.stop"
@@ -172,10 +173,12 @@ def breaker_open(log, cfg, *, now: float | None = None) -> bool:
 
 
 def constrain_actions(actions, cfg, repo):
-    """Keep 'safe' effects bounded, and turn them into shown proposals for 'propose' mode."""
-    if _config(repo, cfg).recover.auto != "propose":
+    """Allow automatic effects only for 'safe'; every other non-auto mode is shown only."""
+    mode = _config(repo, cfg).recover.auto
+    if mode == "safe":
         return list(actions)
-    return [replace(a, cls=RP.PROPOSE) if a.cls == RP.SAFE_AUTO else a for a in actions]
+    cls = RP.PROPOSE if mode == "propose" else RP.OPERATOR
+    return [replace(a, cls=cls) if a.cls == RP.SAFE_AUTO else a for a in actions]
 
 
 @contextlib.contextmanager
@@ -336,17 +339,22 @@ def _fence_problem(repo: Path, log, a, cfg, *, st) -> str:
 
 
 def _decision_state(log):
-    """A fold whose private, in-memory mark proves the successful optimistic decision."""
+    """Preserve the verified mark while merging legacy/new attempt evidence."""
     mark = log.mark()
     state = L._fold(log)
     state._recovery_log_mark = mark
+    state._recovery_attempt_evidence = _attempts(log.read_all())
     return state
 
 
-def _attempt_stop(log, item: str, cfg, agent: str) -> dict:
-    """Give only the affected item a bounded review, never an unowned global stop."""
+def _attempt_stop(log, item: str, cfg, agent: str, *, state=None, evidence=None) -> dict:
+    """Evaluate a bounded review from the same merged evidence as attempt_counts."""
     recover = _config(log.root, cfg).recover
-    rows = _attempts(log.read_all()).get(item, {})
+    if evidence is None and state is not None:
+        evidence = getattr(state, "_recovery_attempt_evidence", None)
+    if evidence is None:
+        evidence = _attempts(log.read_all())
+    rows = evidence.get(item, {})
     attempts = len(rows)
     limit = recover.max_attempts
     if any(at is None for at in rows.values()):
@@ -377,20 +385,65 @@ def _attempt_stop(log, item: str, cfg, agent: str) -> dict:
     }
 
 
+def operator_plan(actions, log, cfg, agent: str, *, state=None):
+    """Share cap/undated operator outcomes across plan and apply, without effects."""
+    evidence = getattr(state, "_recovery_attempt_evidence", None) if state is not None else None
+    if evidence is None:
+        evidence = _attempts(log.read_all())
+    out = []
+    for action in actions:
+        is_cap = action.evidence.get("effect") == "block" and "cap" in action.evidence
+        if action.evidence.get("effect") != "expire" and not is_cap:
+            out.append(action)
+            continue
+        blocked = _attempt_stop(log, action.item, cfg, agent, state=state, evidence=evidence)
+        if not blocked:
+            out.append(action)
+            continue
+        detail = blocked["operator_action"]
+        out.append(
+            replace(
+                action,
+                cls=RP.OPERATOR,
+                command=detail["next_action"],
+                reason=blocked["note"],
+                evidence={**action.evidence, "operator_action": detail},
+            )
+        )
+    return out
+
+
 def _expire(repo: Path, log, a, cfg, agent: str = "") -> dict:
     """Expire only the exact expired lease and unchanged tree named by the plan."""
     config = _config(repo, cfg)
     with log.decide_then_append(lambda: _decision_state(log)) as snapshot:
         if changed := _fence_problem(repo, log, a, config, st=snapshot):
             return {"item": a.item, "applied": False, "note": changed}
-        if blocked := _attempt_stop(log, a.item, cfg, agent):
+        if blocked := _attempt_stop(log, a.item, cfg, agent, state=snapshot):
             return {"item": a.item, "applied": False, **blocked}
-        recorded = L.expire(
-            log,
-            a.item,
-            reason="recovery-plan sweep: clean tree",
-            verified_state=snapshot,
-        )
+        try:
+            recorded = L.expire(
+                log,
+                a.item,
+                reason="recovery-plan sweep: clean tree",
+                verified_state=snapshot,
+            )
+        except LeaseError as error:
+            item = snapshot.items.get(a.item)
+            partially_expired = bool(item and item.lease and item.lease.expired_at)
+            changed_mark = getattr(snapshot, "_recovery_log_mark", None) != log.mark()
+            if (
+                "verified_state needs its owning transaction and matching ledger mark"
+                not in str(error)
+                or partially_expired
+                or not changed_mark
+            ):
+                raise
+            return {
+                "item": a.item,
+                "applied": False,
+                "note": "ledger changed before expiry; the current claim was left untouched",
+            }
     if recorded and (lease := snapshot.items[a.item].lease) is not None:
         _record_expiry_attempt(log, a.item, lease.event)
     _drain_remote_drops(log, snapshot)
