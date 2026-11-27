@@ -32,6 +32,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from helpers import git_proc, git_raw
 
+from ddflow.adapters.fakes.clock import FakeClock
 from ddflow.config import Config
 from ddflow.services import testidents as TI
 from ddflow.services import testscope as TSC
@@ -278,6 +279,32 @@ def test_the_selection_holds_the_tests_recent_merges_changed_with_their_source()
     stale = [k for k in UNROUTABLE if k.split()[0] in in_window and k not in lost]
     assert not stale, f"pinned as unroutable, but the selection holds them now: {stale}"
     assert held / total >= ABSOLUTE_FLOOR, report
+
+
+def test_xdist_replay_is_in_process_and_bounded(monkeypatch):
+    """Bd4807f7c0e: no nested feeder-owned pool or unbounded wait under xdist.
+
+    A replay made slow only on the existing fake clock must end as unavailable, without a
+    real sleep or a process pool, rather than hang the pre-push worker in ``pool.map``.
+    """
+    monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw-regression")
+    clock = FakeClock()
+    module = sys.modules[__name__]
+    monkeypatch.setattr(module, "CLOCK", clock, raising=False)
+    monkeypatch.setattr(module, "_merges", lambda: ["fixture-merge"])
+
+    def slow_replay(_sha: str):
+        clock.advance(3600)
+        return 1, 1, [], []
+
+    class NestedPoolRefused:
+        def __init__(self, *args, **kwargs) -> None:
+            raise AssertionError("a nested process pool was constructed under xdist")
+
+    monkeypatch.setattr(module, "_one", slow_replay)
+    monkeypatch.setattr(module, "ProcessPoolExecutor", NestedPoolRefused)
+    with pytest.raises(pytest.skip.Exception, match="history replay budget"):
+        module.test_the_selection_holds_the_tests_recent_merges_changed_with_their_source()
 
 
 def test_a_subprocess_driving_test_is_a_blind_spot_not_a_scored_miss():
