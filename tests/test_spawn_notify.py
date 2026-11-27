@@ -357,3 +357,11 @@ def test_spawn_run_starts_the_masters_cursor_before_its_lane_can_start(repo, mon
     )
     SRUN._start(repo, t, "X-1", "lead", 0)
     assert [k for k, _ in order] == ["cursor", "job"] and order[0][1] == "lead"
+
+
+def test_the_mark_and_the_lane_position_land_in_one_write(repo):
+    SN.start(repo, "lead", 1, ())
+    SN.advance(repo, "lead", 5, (), extra={"lane_after": [5, "x"]})
+    assert SN.read(repo, "lead").extra["lane_after"] == [5, "x"]
+    got = SN.advance(repo, "lead", 9, (), extra={"lane_after": None})
+    assert got.mark == 9 and "lane_after" not in got.extra

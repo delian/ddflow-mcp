@@ -120,12 +120,13 @@ def _ack(
     kinds = CF.summarize(found)["kinds"]
     if cut and shown:
         last = max(shown, key=_lane_key)
-        SN.advance(repo, reader, min(e.lamport for e in cut) - 1, (), delivered=kinds, pushed=True)
-        SN.set_extra(repo, reader, "lane_after", [last.lamport, last.id])
+        SN.advance(
+            repo, reader, min(e.lamport for e in cut) - 1, (), delivered=kinds, pushed=True,
+            extra={"lane_after": [last.lamport, last.id]},
+        )  # fmt: skip
         return
-    SN.advance(repo, reader, mark, sizes, delivered=kinds, pushed=True)
-    if cur.extra.get("lane_after"):
-        SN.set_extra(repo, reader, "lane_after", None)
+    clear = {"lane_after": None} if cur.extra.get("lane_after") else None
+    SN.advance(repo, reader, mark, sizes, delivered=kinds, pushed=True, extra=clear)
 
 
 def _lines(entries: list[CF.Entry], max_lines: int) -> list[str]:

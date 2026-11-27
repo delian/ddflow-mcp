@@ -98,10 +98,12 @@ def advance(
     *,
     delivered: dict[str, int] | None = None,
     pushed: bool = False,
+    extra: dict[str, Any] | None = None,
 ) -> Seen:
     """Record that everything up to ``mark`` was DELIVERED to ``reader`` (never lowers the
     mark). ``pushed`` stamps the push time the throttle reads; ``delivered`` adds to the
-    per-kind counts."""
+    per-kind counts; ``extra`` sets (None: removes) keys of the reader's extras in the SAME
+    write, so a mark and the state that goes with it never land apart."""
     now = CLOCK.wall()
 
     def fn(cur: Any) -> dict[str, Any]:
@@ -109,8 +111,15 @@ def advance(
         counts = dict(cur.get("counts") or {})
         for kind, n in (delivered or {}).items():
             counts[kind] = int(counts.get(kind, 0)) + n
+        keep = dict(cur.get("extra") or {})
+        for k, v in (extra or {}).items():
+            if v is None:
+                keep.pop(k, None)
+            else:
+                keep[k] = v
         return {
             **cur,
+            **({"extra": keep} if extra is not None else {}),
             "mark": max(mark, int(cur.get("mark") or 0)),
             "sizes": [list(s) for s in sizes],
             "at": now,
