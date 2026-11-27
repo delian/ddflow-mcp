@@ -270,7 +270,8 @@ def _dispatch(  # noqa: PLR0913 -- one parameter per field of the worker spec
     text = R.text(data, inp.spawn.brief_chars)
     if plan_.refused:
         why = "; ".join(f"{r['code']}: {r['reason']} -- next: {r['next']}" for r in plan_.refused)
-        return O.refused("spawn", why, plan=data, text=text)
+        engine = {} if plan else CH.choose(data).to_dict()  # the one-call form says refuse too
+        return O.refused("spawn", why, plan=data, text=text, engine=engine)
     if plan:
         return O.ok("spawn", plan=data, text=text)
     return _engine(Path(repo), data, text, inp, blocking, timeout_s, depth, agent)

@@ -76,6 +76,7 @@ def test_a_refused_plan_is_refused_with_its_next_calls(proj):
     _cfg(proj, enabled=False)
     code, _got, raw = spawn(proj, "--worker", "claude", "--master", "kilo", "--item", "X-1")
     assert code == 3 and "model_hidden" in raw
+    assert _got["engine"]["action"] == "refuse" and _got["engine"]["why"]
     assert REG.entries(proj) == []
 
 
