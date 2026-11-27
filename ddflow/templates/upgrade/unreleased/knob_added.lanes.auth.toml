@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "lanes.auth"
+new = '{}'
+why = "AA-lane-native-auth: the operator-only, per-harness list of login files a harness_login lane copies read-only into its private home once a person consented (ddflow lanes approve auth:<harness>)."
+impact = "additive"
