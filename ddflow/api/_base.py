@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import time
 import weakref
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -105,13 +105,20 @@ def _load(repo: Path, agent: str = "") -> tuple[EventLog, Config, State]:
             return log, cfg, st
     # Label the fold with the version captured BEFORE its read. A due tick or another lane
     # can append after the fold; storing a post-fold signature would hide that event forever.
-    signature = EventLog(Path(repo), agent).read_signature()
-    loaded = _load_fresh(repo, agent)
-    scope[key] = (*loaded, signature)
+    signature: list[tuple | None] = []
+    loaded = _load_fresh(
+        repo, agent, before_read=lambda log: signature.append(log.read_signature())
+    )
+    scope[key] = (*loaded, signature[0])
     return loaded
 
 
-def _load_fresh(repo: Path, agent: str = "") -> tuple[EventLog, Config, State]:
+def _load_fresh(
+    repo: Path,
+    agent: str = "",
+    *,
+    before_read: Callable[[EventLog], None] | None = None,
+) -> tuple[EventLog, Config, State]:
     """Config FIRST, then the log — because the identity depends on the config.
 
     This used to be `EventLog(repo, agent)` with an empty `agent`, which falls to
@@ -125,6 +132,8 @@ def _load_fresh(repo: Path, agent: str = "") -> tuple[EventLog, Config, State]:
     # `agent.id = ""  [default]` from this path while the argv path reported the value the
     # env var actually set (`identity.bind`: the layer that actually WON).
     log, who = ID.open_log(repo, cfg, agent, bind_cfg=True)
+    if before_read is not None:
+        before_read(log)
     events = log.read_all()
     st = fold(events, strict=False)
     # The high-water mark of every shard rises with what this clone sees (Ba24a8d32ee): a later
