@@ -27,6 +27,7 @@ from ..services import harnessreg, modelreg
 from ..services.lanes import endpoint as E
 from ..services.lanes import launch_template as T
 from ..services.perf.env import in_container
+from ..services.spawn import choose as CH
 from ..services.spawn import facts as F
 from ..services.spawn import plan as P
 from ..services.spawn import render as R
@@ -203,7 +204,7 @@ def _shape(out: O.Outcome) -> O.Outcome:
     it): `plan` and `lane` are objects, `refused` a list."""
     plan = out.data.get("plan")
     from_plan = plan.get("refused") if isinstance(plan, dict) else None
-    for key, empty in (("plan", {}), ("lane", {}), ("refused", from_plan or [])):
+    for key, empty in (("plan", {}), ("lane", {}), ("refused", from_plan or []), ("engine", {})):
         if out.data.get(key) is None:
             out.data[key] = empty
     return out
@@ -231,6 +232,7 @@ def _dispatch(  # noqa: PLR0913 -- one parameter per field of the worker spec
     depth: int = 0,
     result: bool = False,
     timeout_s: float | None = None,
+    blocking: bool = False,
     agent: str = "",
 ) -> O.Outcome:
     """`--plan`: the plan for a worker spec (starts nothing); `--run`: start a detached worker from
@@ -245,17 +247,15 @@ def _dispatch(  # noqa: PLR0913 -- one parameter per field of the worker spec
         return SRES.wait(Path(repo), lane, timeout_s, agent)
     if verb == "stop":
         return SR.stop(Path(repo), lane, agent)
-    if not plan:
-        nxt = "ddflow spawn --plan --worker <harness> --model <model>"
+    if not worker:
+        nxt = "ddflow spawn --worker <harness> --item <item>  (or --plan to plan only)"
         return O.refused(
             "spawn",
-            f"pass --plan (a plan), --run --template T --item I (start a worker), `status <lane>` or `stop <lane>`. "
-            f"Next: {nxt}",
+            "name a worker: --worker <harness> (the engine plans and acts), with --plan (a plan "
+            "only), or --run --template T --item I, `status|wait|stop|resume <lane>`. Next: " + nxt,
             plan=None,
-            text=f"spawn needs --plan, --run, status or stop; next call: {nxt}",
+            text=f"spawn needs --worker, --run or a lane verb; next call: {nxt}",
         )
-    if not worker:
-        return O.refused("spawn", "a plan needs --worker <harness>", plan=None, text="")
     given = "" if master in ("", AUTO) else master
     spec = P.Spec(
         worker, model, route, effort, permissions, budget_usd, item, worktree, task, depth, given
@@ -271,7 +271,42 @@ def _dispatch(  # noqa: PLR0913 -- one parameter per field of the worker spec
     if plan_.refused:
         why = "; ".join(f"{r['code']}: {r['reason']} -- next: {r['next']}" for r in plan_.refused)
         return O.refused("spawn", why, plan=data, text=text)
-    return O.ok("spawn", plan=data, text=text)
+    if plan:
+        return O.ok("spawn", plan=data, text=text)
+    return _engine(Path(repo), data, text, inp, blocking, timeout_s, depth, agent)
+
+
+def _engine(
+    repo: Path,
+    data: dict[str, Any],
+    text: str,
+    inp: P.Inputs,
+    blocking: bool,
+    timeout_s: float | None,
+    depth: int,
+    agent: str,
+) -> O.Outcome:
+    """P-spawn.engine: act on the plan's route (services.spawn.choose): start the supervised lane,
+    or return the plan's instruction; ``blocking`` then waits for the lane (bounded)."""
+    pick = CH.choose(data, blocking=blocking, allow_blocking=inp.spawn.allow_blocking)
+    engine = pick.to_dict()
+    if pick.action == CH.REFUSE:
+        return O.refused(
+            "spawn", pick.why, plan=data, engine=engine, text=f"{text}\nrefused: {pick.why}"
+        )
+    if pick.action == CH.INSTRUCT:
+        return O.ok("spawn", plan=data, engine=engine, text=f"{text}\n{pick.why}")
+    call = data["run"]["call"]
+    args = call["mcp"]["arguments"]
+    started = SR.run(repo, template=args["template"], item=args["item"], depth=depth, agent=agent)
+    started.data.update({"plan": data, "engine": engine})
+    if started.exit != O.OK or not blocking:
+        return started
+    lane = started.data["lane"]["id"]
+    waited = SRES.wait(repo, lane, timeout_s, agent)
+    waited.data.update({"plan": data, "engine": engine})
+    waited.data.setdefault("lane", {}).setdefault("id", lane)
+    return waited
 
 
 def spawn(repo: Path, **kw: Any) -> O.Outcome:

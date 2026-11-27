@@ -17,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _cli_helpers import run_cli
 from _wait import scaled, wait_until
-from test_spawn_run import _cfg, _stop_all, proj  # noqa: F401  (proj: the approved-template project)
+from test_spawn_run import _cfg, _clean_env, _stop_all, proj  # noqa: F401  (proj: the approved-template project)
 
 from ddflow.services.lanes import registry as REG
 from ddflow.services.spawn import choose as CH
@@ -43,7 +43,7 @@ def test_the_choice_runs_a_run_route_and_instructs_every_other():
 
 def test_blocking_is_refused_unless_the_knob_allows_it():
     got = CH.choose(
-        {"route": "run", "ready": True, "refused": [], "run": {"call": {}}},
+        {"route": "run", "ready": True, "refused": [], "run": {"call": {"argv": ["x"]}}},
         blocking=True,
         allow_blocking=False,
     )
