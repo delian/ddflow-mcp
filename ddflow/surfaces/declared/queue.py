@@ -7,6 +7,8 @@ their MCP entries (D-unify 4, B-uni-cmd-migrate.5-lifecycle). `init` has no tool
 
 from __future__ import annotations
 
+import re
+
 from ...core.defaults import DEFAULT_PRIORITY
 from ...core.outcome import OK
 from ..argtypes import GLOBS_HELP, _Globs
@@ -62,6 +64,18 @@ def item_edit(a: dict):
         kind=a.get("kind"),
         set=_list_or_none(a, "set"),
     )
+
+
+def _into_specs(raw) -> list[str]:
+    """The MCP `into` string as split specs (B3c5a0dc18d): cut only where the next `<id>=`
+    begins, so a comma inside a title stays in it; a string with no `=` at all is a list of
+    bare ids, cut at every comma."""
+    text = str(raw or "")
+    if "=" not in text:
+        parts = text.split(",")
+    else:
+        parts = re.split(r",(?=\s*[^,=\s]+\s*=)", text)
+    return [p.strip() for p in parts if p.strip()]
 
 
 COMMANDS: tuple[Command, ...] = (
@@ -339,9 +353,7 @@ COMMANDS: tuple[Command, ...] = (
             # `--into`, a list. Split the string here rather than in the api, so the api
             # keeps the shape that cannot lose a spec containing a comma in its title.
             into=(
-                list(a["into"])
-                if isinstance(a.get("into"), list)
-                else [x.strip() for x in str(a.get("into", "")).split(",") if x.strip()]
+                list(a["into"]) if isinstance(a.get("into"), list) else _into_specs(a.get("into"))
             ),
             globs=a.get("globs", "") or "",
             needs=a.get("needs", "") or "",
