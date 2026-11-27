@@ -161,7 +161,10 @@ def prune_briefs(repo: Path, *, max_age_s: int, now: float) -> list[Path]:
     """XA-spawn-prune: remove the plan brief files last written more than ``max_age_s`` ago,
     oldest first. Age, not a count: a brief is an INPUT a planned worker may not have read yet,
     so a burst of plans never pushes out a pending one; planning the same brief again rewrites
-    it and restarts its age. A file that cannot be removed stays for the next plan."""
+    it and restarts its age. ``max_age_s`` 0 (or less) removes nothing. A file that cannot be
+    removed stays for the next plan."""
+    if max_age_s <= 0:
+        return []
     d = Path(repo) / BRIEFS
     try:
         aged = [(p.stat().st_mtime, p) for p in d.iterdir() if p.is_file()]
@@ -169,7 +172,7 @@ def prune_briefs(repo: Path, *, max_age_s: int, now: float) -> list[Path]:
         return []
     gone: list[Path] = []
     for mtime, p in sorted(aged):
-        if now - mtime <= max(0, max_age_s):
+        if now - mtime <= max_age_s:
             break
         try:
             p.unlink(missing_ok=True)
@@ -180,7 +183,7 @@ def prune_briefs(repo: Path, *, max_age_s: int, now: float) -> list[Path]:
 
 
 def _brief_file(
-    repo: Path, spec: P.Spec, facts: Any, brief: str, remote: bool, max_age_s: int = 0
+    repo: Path, spec: P.Spec, facts: Any, brief: str, remote: bool, max_age_s: int
 ) -> tuple[str, bool]:
     """(where a `{prompt_file}` argv reads the brief, whether it was written there). Remote: a path
     relative to the worker's cwd for the caller to write; local: written here, private (0600).

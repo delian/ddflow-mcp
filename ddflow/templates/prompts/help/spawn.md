@@ -150,7 +150,7 @@ private home; each `{prompt_file}` plan leaves a brief under `.ddflow/local/spaw
 a live lane is never touched, and a lane whose files cannot all be removed keeps its entry until a
 later run removes them. A brief is an input a planned worker may not have read yet, so it is bounded
 by age, not by count: each plan that writes a brief first removes the briefs last written more than
-`spawn.brief_max_age_s` ago (7 days by default; planning the same brief again restarts its age), on
+`spawn.brief_max_age_s` ago (7 days by default, 0 removes none; planning the same brief again restarts its age), on
 every route, also when nothing is ever run (a remote caller's copy on its own machine is its own
 to remove). The committed record of a run, its `lane.ended` event,
 stays. A lane's agent identity writes its own committed event shard (`.ddflow/events/<lane>.jsonl`,

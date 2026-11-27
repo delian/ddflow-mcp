@@ -232,3 +232,15 @@ def test_a_remote_plan_bounds_the_briefs_here_too(tmp_path: Path):
         tmp_path, P.Spec(worker="hermes"), NS(argv=[F.PROMPT_FILE]), "the brief", True, 3600
     )
     assert where and not written and not old.exists()
+
+
+def test_a_zero_age_removes_no_brief(tmp_path: Path):
+    """0 is no bound, never "remove every pending brief at the next plan"."""
+    from ddflow.api import spawn as api
+
+    d = tmp_path / api.BRIEFS
+    d.mkdir(parents=True)
+    f = d / "w.md"
+    f.write_text("b")
+    os.utime(f, (1000, 1000))
+    assert api.prune_briefs(tmp_path, max_age_s=0, now=time.time()) == [] and f.exists()

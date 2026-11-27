@@ -69,7 +69,7 @@ class SpawnConfig:
     )
     brief_max_age_s: int = knob(
         604800,
-        doc="Seconds a plan brief under `.ddflow/local/spawn/briefs/` (the file a `{prompt_file}` worker reads) is kept after it was last written: each plan that writes a brief first removes the ones older than this. Age, not a count, so a burst of plans never removes a brief a planned worker has not read yet; planning the same brief again restarts its age. The default is 7 days. 0 removes every earlier brief at each plan.",
+        doc="Seconds a plan brief under `.ddflow/local/spawn/briefs/` (the file a `{prompt_file}` worker reads) is kept after it was last written: each plan that writes a brief first removes the ones older than this. Age, not a count, so a burst of plans never removes a brief a planned worker has not read yet; planning the same brief again restarts its age. The default is 7 days. 0 never removes a brief (no bound).",
         check=_whole,
     )
     list_rows: int = knob(
