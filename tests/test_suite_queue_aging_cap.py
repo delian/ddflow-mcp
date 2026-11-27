@@ -90,12 +90,12 @@ def test_the_lock_orders_with_the_cap_from_the_configured_wait(monkeypatch):
     monkeypatch.setattr(SL.SQ, "order", spy)
     cfg = SimpleNamespace(
         suites=SimpleNamespace(
-            max_wait_factor=3.0, agent_share=0.5, default_cost_s=600.0, overdue_share=0.5
+            max_wait_factor=3.0, agent_share=0.5, default_cost_s=600.0, overdue_share=0.2
         ),
         ci=SimpleNamespace(suite_wait_s=1800),
     )
     SL._ordered(cfg, __import__("pathlib").Path("/nonexistent"), [])
-    assert seen.get("overdue_cap_s") == SQ.overdue_cap(1800.0, 0.5)
+    assert seen.get("overdue_cap_s") == 360.0  # 0.2 of 1800: read from the config, not a default
 
 
 def test_regression_a_long_waiter_behind_short_arrivals_reaches_the_head_in_time(tmp_path):
