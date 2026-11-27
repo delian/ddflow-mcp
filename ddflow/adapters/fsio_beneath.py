@@ -13,6 +13,12 @@ import stat
 from pathlib import Path
 from typing import Any
 
+
+class NotRemoved(OSError):
+    """An entry ``unlink_beneath`` will not remove: a directory, socket, FIFO or device in a
+    file's place (only regular files and symlinks are removed)."""
+
+
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
 
 
@@ -64,7 +70,12 @@ def write_beneath(
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
         fd = os.open(tmp, flags, mode, dir_fd=dfd)
         try:
-            os.write(fd, data)
+            view = memoryview(data)
+            while view:  # write(2) may take a prefix (a full disk, a size limit): write it all
+                n = os.write(fd, view)
+                if n <= 0:
+                    raise OSError(errno.EIO, "write wrote nothing", tmp)
+                view = view[n:]
             os.fsync(fd)
         finally:
             os.close(fd)
@@ -80,8 +91,8 @@ def write_beneath(
 def unlink_beneath(root: Path | str, rel: Path | str) -> bool:
     """Remove the entry ``root``/``rel`` without following any symlink below ``root`` (the
     directories are opened relative to their parents' fds with O_NOFOLLOW; unlink removes a
-    symlink itself). False when there is nothing there; a directory in its place is
-    IsADirectoryError."""
+    symlink itself). False when there is nothing there. Only a regular file or a symlink is
+    removed; anything else in its place (a directory, socket, FIFO, device) is ``NotRemoved``."""
     parts = Path(rel).parts
     if not parts or Path(rel).is_absolute():
         raise OSError(errno.EINVAL, f"not a relative path: {rel}")
@@ -91,8 +102,8 @@ def unlink_beneath(root: Path | str, rel: Path | str) -> bool:
         return False
     try:
         st = os.stat(parts[-1], dir_fd=dfd, follow_symlinks=False)
-        if stat.S_ISDIR(st.st_mode):
-            raise IsADirectoryError(errno.EISDIR, "a directory is in the file's place", parts[-1])
+        if not (stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode)):
+            raise NotRemoved(errno.EEXIST, "not a file or symlink in the file's place", parts[-1])
         os.unlink(parts[-1], dir_fd=dfd)
         return True
     except FileNotFoundError:

@@ -241,10 +241,11 @@ def _inside(home: Path, rel: Path) -> Path:
     """``home / rel`` when no existing component below ``home`` is a symlink (the lane's agent
     owns its home between launches and could point one at the real home); else ``AuthError``.
 
-    This guards ddflow's OWN path logic against a tampered home; it is not a boundary against
-    the agent, which runs as the operator's user and could write the real home itself. The
-    check and the write are separate calls (a race with a process left running in the home is
-    not closed; AA-lane-auth-fd-writes files the fd-pinned write)."""
+    The writes and removals themselves go through directory fds opened with O_NOFOLLOW
+    (``adapters/fsio_beneath``, AA-lane-auth-fd-writes), so a component that turns into a
+    symlink after this check is refused there, never followed; this check names the problem
+    early. Defence in depth: the agent runs as the operator's user.
+    """
     if rel.is_absolute() or ".." in rel.parts or not rel.parts:
         raise AuthError(f"{rel}: not a path inside the lane's home")
     cur = home
@@ -370,7 +371,7 @@ def remove(home: Path, private_dir: Path) -> int:
         try:  # through fds with O_NOFOLLOW: a directory swapped for a symlink is never followed
             if FB.unlink_beneath(home, Path(name)):
                 gone += 1
-        except IsADirectoryError:  # a directory in a copy's place: kept on the record
+        except FB.NotRemoved:  # a directory, socket or FIFO in a copy's place: kept on the record
             skipped.append(name)
         except OSError as e:
             if e.errno in (errno.ELOOP, errno.ENOTDIR):  # a component became a symlink

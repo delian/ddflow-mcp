@@ -121,3 +121,36 @@ def test_place_refuses_the_raced_home_as_an_auth_error(tmp_path, real_home, monk
     monkeypatch.undo()
     assert (real_home / REL).read_text() == LOGIN
     assert sorted(p.name for p in (real_home / ".claude").iterdir()) == [".credentials.json"]
+
+
+def test_a_short_write_is_finished_not_installed_truncated(tmp_path, monkeypatch):
+    root = tmp_path / "lane"
+    root.mkdir()
+    real_write = os.write
+    monkeypatch.setattr(
+        os, "write", lambda fd, buf: real_write(fd, bytes(buf[:3]))
+    )  # 3 bytes a call
+    fsio.write_beneath(root, REL, b"0123456789", mode=0o400)
+    monkeypatch.undo()
+    assert (root / REL).read_bytes() == b"0123456789"
+
+
+def test_a_fifo_in_a_copys_place_is_not_removed(tmp_path):
+    root = tmp_path / "lane"
+    (root / ".claude").mkdir(parents=True)
+    os.mkfifo(root / REL)
+    with pytest.raises(fsio.NotRemoved):
+        fsio.unlink_beneath(root, REL)
+    assert (root / REL).exists()
+
+
+def test_remove_keeps_a_special_entry_on_the_record(tmp_path, real_home):
+    lane = tmp_path / "lane"
+    private = lane / "p"
+    AU.place(lane, private, ("~/" + str(REL),), real_home)
+    os.chmod(lane / REL, 0o600)
+    os.unlink(lane / REL)
+    os.mkfifo(lane / REL)
+    with pytest.raises(AU.AuthError, match="not removed"):
+        AU.remove(lane, private)
+    assert str(REL) in (private / AU.MANIFEST).read_text()
