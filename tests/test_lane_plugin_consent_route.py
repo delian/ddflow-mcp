@@ -164,6 +164,21 @@ def test_b7e65affef3_revoke_repeat_and_changed_plugin_digest_follow_latest_conse
         monkeypatch.setattr(PL, "TEMPLATE", original)
 
 
+def test_b7e65affef3_later_other_digest_does_not_resurrect_revoked_plugin(monkeypatch):
+    rec = Rec()
+    assert _person_approve(rec, "plugin:kilo").ok
+    assert _person_approve(rec, "revoke-plugin:kilo").ok
+    monkeypatch.setattr(PL, "TEMPLATE", PL.TEMPLATE + "\n// a second consented source fixture\n")
+    assert _person_approve(rec, "plugin:kilo").ok
+    assert LH.missing_consent("kilo", rec.state()) is None
+
+    monkeypatch.undo()  # roll the source back to the revoked bytes, not the newer consented bytes
+    missing = LH.missing_consent("kilo", rec.state())
+    assert missing is not None
+    assert missing.digest == content_digest(PL.TEMPLATE, "sha256")
+    assert "ddflow lanes approve plugin:kilo" in missing.how
+
+
 def test_b7e65affef3_consent_is_generic_over_descriptor_harnesses(monkeypatch):
     descriptor = harnessreg.get("kilo")
     assert descriptor is not None

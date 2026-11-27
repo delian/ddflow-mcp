@@ -231,8 +231,8 @@ def missing_consent(harness: str, state: Any) -> Consent | None:
     """The current missing/stale/revoked person consent, or None when these bytes are consented.
 
     ``approval.check`` owns digest matching. A revocation is a later standing grant with the
-    ``REVOKED`` digest: treating the latest person row first prevents an older matching approval
-    from silently surviving withdrawal (the same latest-grant rule as lane login consent).
+    ``REVOKED`` digest: only a person grant of the CURRENT digest after that withdrawal can pass.
+    Consenting to different bytes must never resurrect consent to revoked bytes on a rollback.
     """
     if not strength(harness).consent:
         return None
@@ -242,9 +242,12 @@ def missing_consent(harness: str, state: Any) -> Consent | None:
         if state is not None
         else []
     )
-    if not (rows and rows[-1].get("digest") == REVOKED) and state is not None:
-        if approval.check(state, subject, dig).ok:
-            return None
+    latest_at = dict.fromkeys((dig, REVOKED), -1)
+    for position, row in enumerate(rows):
+        if (digest := row.get("digest")) in latest_at:
+            latest_at[digest] = position
+    if latest_at[dig] > latest_at[REVOKED] and approval.check(state, subject, dig).ok:
+        return None
     return Consent(
         subject,
         dig,
