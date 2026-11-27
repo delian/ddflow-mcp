@@ -7,7 +7,7 @@ an entry added with `register`, never an edit to the code that reads the rows.
 
 Defensive by construction (CS-forge-checks-read): the text is written by a bot a PR can
 influence, so a parser trusts nothing it cannot check. Claude Code Review's verdict is the
-last line of the output matching ``<!-- bughunter-severity: {...} -->``, whose JSON gives
+LAST non-empty line of the output, ``<!-- bughunter-severity: {...} -->``, whose JSON gives
 counts of ``normal`` (shown as Important), ``nit`` and ``pre_existing``; a title starting
 "Code review not repeated" means earlier Important findings are still open (count
 unknown); anything else -- no line, a malformed one, a negative count -- is NO VERDICT,
@@ -66,7 +66,8 @@ class BotVerdict:
 
 
 Matches = Callable[[Row], bool]
-Parse = Callable[[Row], BotVerdict]
+#: A parser gets the row and the app slugs the project believes (`[flow].pr_review_apps`).
+Parse = Callable[[Row, frozenset[str]], BotVerdict]
 _REGISTRY: dict[str, tuple[Matches, Parse]] = {}
 
 
@@ -79,13 +80,15 @@ def unregister(name: str) -> None:
     _REGISTRY.pop(name, None)
 
 
-def verdicts(rows: Iterable[Row]) -> list[BotVerdict]:
-    """One verdict per row a registered parser claims (the first that matches)."""
+def verdicts(rows: Iterable[Row], trusted: Iterable[str] = ("claude",)) -> list[BotVerdict]:
+    """One verdict per row a registered parser claims (the first that matches);
+    ``trusted`` are the app slugs whose bot checks are believed."""
+    apps = frozenset(a.strip() for a in trusted if a.strip())
     out = []
     for row in rows:
         for matches, parse in _REGISTRY.values():
             if matches(row):
-                out.append(parse(row))
+                out.append(parse(row, apps))
                 break
     return out
 
@@ -93,10 +96,9 @@ def verdicts(rows: Iterable[Row]) -> list[BotVerdict]:
 # -- Claude Code Review ----------------------------------------------------------------------
 
 CLAUDE_REVIEW = "Claude Code Review"
-#: The GitHub App slugs whose "Claude Code Review" check is believed. Anyone with a
-#: workflow token can post a check run NAMED so; only the app's own carries its verdict.
-#: Another installation's slug is added with `register` (a replacement entry).
-CLAUDE_APPS = frozenset({"claude"})
+#: Anyone with a workflow token can post a check run NAMED "Claude Code Review"; only one
+#: from an app the project believes (`[flow].pr_review_apps`, default ["claude"]) carries a
+#: verdict. Any other is UNVERIFIED.
 UNVERIFIED = "unverified"
 _SEVERITY = re.compile(r"^<!--\s*bughunter-severity:\s*(\{.*\})\s*-->$")
 _NOT_REPEATED = "code review not repeated"
@@ -111,9 +113,9 @@ def _claude_matches(row: Row) -> bool:
     return CLAUDE_REVIEW.lower() in str(row.get("name") or "").lower()
 
 
-def _claude_parse(row: Row) -> BotVerdict:
+def _claude_parse(row: Row, trusted: frozenset[str]) -> BotVerdict:
     app = str(row.get("app_login") or "")
-    if app not in CLAUDE_APPS:
+    if app not in trusted:
         why = f"posted by {app or 'no app'}, not the Claude app: not believed"
         return BotVerdict(CLAUDE_REVIEW, UNVERIFIED, note=why)
     if row.get("status") and row.get("status") != "completed":
@@ -124,9 +126,11 @@ def _claude_parse(row: Row) -> BotVerdict:
 
 
 def _severity(text: str) -> BotVerdict:
-    """The verdict in the last line matching the severity marker, or NO VERDICT."""
+    """The verdict in the LAST non-empty line, or NO VERDICT. Strictly the last: the output
+    quotes PR content, so a marker anywhere earlier -- or a quoted one after the real
+    verdict -- must never be taken for it; anything after the marker voids the verdict."""
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-    found = next((m for m in map(_SEVERITY.match, reversed(lines)) if m), None)
+    found = _SEVERITY.match(lines[-1]) if lines else None
     if not found:
         return BotVerdict(CLAUDE_REVIEW, NO_VERDICT, note="no severity line")
     try:

@@ -145,3 +145,18 @@ def test_an_adapter_without_the_methods_is_unavailable(in_review, monkeypatch):
     monkeypatch.setattr(FG, "detect", lambda repo, cfg: Old())
     out = pr_checks(in_review, "T1")
     assert out.exit == 2 and "cannot read" in out.reason
+
+
+def test_a_plain_read_does_not_need_check_log(in_review, forge, monkeypatch):
+    class NoLog(FakeForge):
+        check_log = None  # an adapter that cannot read logs still lists checks
+
+    nolog = NoLog()
+    nolog.requests, nolog._checks, nolog.reviews_by = (
+        forge.requests,
+        forge._checks,
+        forge.reviews_by,
+    )
+    monkeypatch.setattr(FG, "detect", lambda repo, cfg: nolog)
+    assert pr_checks(in_review, "T1").exit == 0
+    assert pr_checks(in_review, "T1", log="check-run:2").exit == 2

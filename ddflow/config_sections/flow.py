@@ -122,6 +122,10 @@ class FlowConfig:
         choices=FLOW_BOT_APPROVALS,
         strictest=("never", "a bot approval is ignored and not reported as a signal"),
     )
+    pr_review_apps: list[str] = knob(
+        factory=lambda: ["claude"],
+        doc="The GitHub App slugs (or bot logins) whose bot-review check runs `pr checks` believes, e.g. Claude Code Review's verdict line. A check that merely carries a bot reviewer's NAME but was posted by an app not listed here -- any workflow can name a check -- is reported 'unverified', never as a verdict. Add your installation's slug when it differs (GitHub Enterprise); empty believes no bot check.",
+    )
     pr_draft: bool = knob(
         False,
         doc="Open pull requests as drafts.",

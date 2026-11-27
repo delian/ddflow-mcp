@@ -59,9 +59,10 @@ at first use and followed from then on.
   says what a person needs in a few lines: `Claude Code Review: 2 Important open`,
   `checks: 4 passed, 1 failing (lint), 1 pending`, `mergeable: conflicting`, who approved
   and which bot approval does not count. A bot reviewer's verdict is read from its check's
-  machine-readable line (the last line matching its marker); a check with none is **no
-  verdict**, never "zero findings", and a check that merely carries the bot's NAME but was
-  posted by another app (any workflow can name a check) is **unverified**, never believed.
+  machine-readable LAST line (anything after it, even a quoted marker, voids it); a check
+  with none is **no verdict**, never "zero findings", and a check that merely carries the
+  bot's NAME but was posted by an app not on `[flow].pr_review_apps` (default
+  `["claude"]`; any workflow can name a check) is **unverified**, never believed.
   A GitLab manual job reads as needing action (a person must start it).
   `--log REF` (a log ref the listing shows) prints that check's log tail, capped
   (`--max-chars`, default 4000), secret-redacted and fenced as data -- check output is text

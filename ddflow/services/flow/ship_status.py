@@ -87,9 +87,8 @@ def pr_checks(
 
 def _read(forge: FG.Forge, number: int, log: str, max_chars: int) -> tuple[Any, ...]:
     """One read of each: the request, its checks, reviews, threads (and the log tail)."""
-    missing = [
-        m for m in ("checks", "reviews", "check_log") if not callable(getattr(forge, m, None))
-    ]
+    need = ("view", "checks", "reviews", "threads") + (("check_log",) if log else ())
+    missing = [m for m in need if not callable(getattr(forge, m, None))]
     if missing:
         raise FG.ForgeUnavailable(f"the {forge.name} adapter cannot read {', '.join(missing)}")
     info = forge.view(number)
@@ -120,7 +119,7 @@ def _fill(
         if len(rows) > ROWS_MAX
     ]
     rows = [c.as_dict() for c in bounded(checks)]
-    rep.bots = [v.as_dict() for v in BR.verdicts(rows)]
+    rep.bots = [v.as_dict() for v in BR.verdicts(rows, cfg.flow.pr_review_apps)]
     for row in rows:
         row["text"] = _safe(cfg, "forge-check", row["name"], row["text"], rep.url)
     rep.checks = rows

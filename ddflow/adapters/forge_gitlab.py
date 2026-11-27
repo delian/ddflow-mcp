@@ -146,7 +146,10 @@ class GitLab:
             f"projects/:id/merge_requests/{number}/approvals",
             what=f"approvals !{number}",
         )
-        users = [(r or {}).get("user") or {} for r in (ap or {}).get("approved_by") or []]
+        rows = (ap or {}).get("approved_by") if isinstance(ap, dict) else None
+        users = [
+            r["user"] for r in rows or [] if isinstance(r, dict) and isinstance(r.get("user"), dict)
+        ]
         out = []
         for i, user in enumerate(users):
             login = str(user.get("username") or "")
