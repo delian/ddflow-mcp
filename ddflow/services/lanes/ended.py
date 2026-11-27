@@ -177,9 +177,11 @@ def _matches(patterns: Iterable[str], text: str) -> bool:
     return False
 
 
-#: The token parts a usage event may carry instead of a total (claude's result line: input and
-#: output; its cache reads and writes are part of the input side, not added again).
-TOKEN_PARTS = ("input_tokens", "output_tokens")
+#: The token parts a usage event may carry instead of a total. Claude's result line reports them
+#: separately and additively: ``input_tokens`` excludes the cache reads and writes, so the total
+#: the model processed is all four (the packaged claude rules name the cache ones cache_read and
+#: cache_write).
+TOKEN_PARTS = ("input_tokens", "output_tokens", "cache_read", "cache_write")
 
 
 def _tokens(fields: Mapping[str, Any]) -> float | None:

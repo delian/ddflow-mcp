@@ -1,7 +1,7 @@
 """AA-lane-ended-token-parts: claude's result line carries token PARTS (input_tokens, output_tokens,
-cache reads/writes) but no total, so the packaged claude rules set no `tokens` field and
-lane.ended reported tokens null for every claude lane. usage_of now sums input + output when a
-usage event has no `tokens`; a stream with neither still reports null (unavailable, never 0)."""
+cache reads and writes, each separate and additive) but no total, so the packaged claude rules set
+no `tokens` field and lane.ended reported tokens null for every claude lane. usage_of now sums the
+parts when a usage event has no `tokens`; a stream with none still reports null (never 0)."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from ddflow.services.engines import stream_map as SM
 from ddflow.services.lanes import ended as EN
 from ddflow.services.lanes import prepare as PR
 
+HAND = Path(__file__).parent / "fixtures" / "streams" / "claude" / "ok-tool-turn.jsonl"
 CLAUDE_OK = (
     Path(__file__).parent
     / "fixtures"
@@ -57,5 +58,13 @@ def test_a_recorded_claude_run_reports_its_tokens_at_lane_end(tmp_path):
     evs = list(SM.map_stream(CLAUDE_OK.read_text().splitlines(), rules))
     use = EN.usage_of(evs)
     usage = next(e for e in evs if e.event == "usage")
-    assert use.tokens == {"total": usage.fields["input_tokens"] + usage.fields["output_tokens"]}
+    parts = ("input_tokens", "output_tokens", "cache_read", "cache_write")
+    assert use.tokens == {"total": sum(usage.fields.get(k, 0) for k in parts)}
     assert use.tokens["total"] > 0
+
+
+def test_cache_parts_count_because_input_tokens_excludes_them(tmp_path):
+    """ok-tool-turn: input 300, output 38, cache read 1200, cache write 0 -> 1538 processed."""
+    rules, _ = PR.stream_rules("claude", tmp_path, Config())
+    evs = list(SM.map_stream(HAND.read_text().splitlines(), rules))
+    assert EN.usage_of(evs).tokens == {"total": 1538}
