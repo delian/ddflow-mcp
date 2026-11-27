@@ -553,3 +553,5 @@
 {"agent":"aa-C","data":{"tags":["bugfix","no-deps","wave:0"]},"id":"e3bccb051ddfb89822431403f","kind":"task.updated","lamport":241227,"schema":1,"subject":"fix-B4d45292d83","ts":"2026-11-27T09:00:09.544789Z"}
 {"agent":"aa-C","data":{"gate":"unit_tests"},"id":"e47200e0fa4398ff8efc97849","kind":"gate.started","lamport":241231,"schema":1,"subject":"AA-lane-native-auth","ts":"2026-11-27T09:00:22.047756Z"}
 {"agent":"aa-C","data":{"at":1795770576.7182264,"holder":"aa-C"},"id":"e63e91ae52e1a293e45900cb8","kind":"lease.renewed","lamport":241302,"schema":1,"subject":"AA-lane-native-auth","ts":"2026-11-27T09:09:37.092135Z"}
+{"agent":"aa-C","data":{"at":1795770928.4607706,"holder":"aa-C"},"id":"ed55561a4f929e8a5f27509d9","kind":"lease.renewed","lamport":241343,"schema":1,"subject":"AA-lane-native-auth","ts":"2026-11-27T09:15:28.696300Z"}
+{"agent":"aa-C","data":{"at":1795771184.577403,"holder":"aa-C"},"id":"eb0f1528bd6253693bb06b78b","kind":"lease.renewed","lamport":241377,"schema":1,"subject":"AA-lane-native-auth","ts":"2026-11-27T09:19:44.800366Z"}

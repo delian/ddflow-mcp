@@ -38,6 +38,7 @@ V2_DECLARED = {
     "gemini",
     "copilot",
     "cursor",
+    "qwen",
 }
 
 #: Shipped descriptors that fill the reserved [acp] section (XA-headless-facts-claude-kilo).
