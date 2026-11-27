@@ -1476,9 +1476,9 @@
    "config",
    "review.max_rounds"
   ],
-  1,
-  "",
-  "a value alone sets nothing: ddflow config KEY VALUE [--local]\n"
+  0,
+  "review.max_rounds = 2   [default]\n",
+  ""
  ],
  [
   [
