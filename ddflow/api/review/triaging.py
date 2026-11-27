@@ -25,6 +25,15 @@ from ..knowledge.regression import _unresolved_tests
 from ..review_finding_ref import resolve as resolve_finding
 from .findings import _chunk_numbers, _finding_listing, _mirror_sibling_gates, _review_gate_ids
 from .records import _prior_evidence, _unrechecked_confirmed
+from .triage_probe import (  # noqa: F401  (read here by callers and tests)
+    _BARE_TEST,
+    _NODE,
+    _PY_PATH,
+    _RUN_ARG,
+    _SHA,
+    _checkable,
+    _refutable,
+)
 from .triaging_settle import (  # noqa: F401  (the names this module's callers and tests still read here)
     _confirmed_files,
     _movement_is_confirmed_fix,
@@ -33,17 +42,6 @@ from .triaging_settle import (  # noqa: F401  (the names this module's callers a
     _settle_after_cap,
     _settle_mark,
 )
-
-_NODE = re.compile(r"[\w./-]+\.py::\S+")
-
-
-_PY_PATH = re.compile(r"[\w./-]+\.py\b(?:::[\w:.\[\]-]+)?")
-
-
-_RUN_ARG = re.compile(r"(?:-k\s+|\./|make\s+)\S+")  # an expression or script run, not a test name
-
-
-_BARE_TEST = re.compile(r"\btest_\w+")
 
 
 def _defined_anywhere(text: str, name: str) -> bool:
@@ -98,25 +96,6 @@ def _bare_problem(roots: list[Path], name: str) -> str:
     return (
         f"probe names test {name!r}, but no test or class of that name is defined under "
         f"tests/ (looked in {_where(roots)})"
-    )
-
-
-_SHA = re.compile(r"\b[0-9a-f]{7,40}\b")
-_CHECKABLE_WORDS = 3  # a described run ("ran pytest -k expr, it passes") is a command's account
-
-
-def _checkable(probe: str) -> bool:
-    """Can a confirmation's probe be looked at later: it names a test, a file path or a commit
-    sha, or says what was run in at least a few words (B9ce0128a19: ``x`` confirmed four
-    findings)."""
-    text = probe.strip()
-    return bool(
-        _NODE.search(text)
-        or _BARE_TEST.search(text)
-        or _PY_PATH.search(text)
-        or _SHA.search(text)
-        or "/" in text
-        or len(text.split()) >= _CHECKABLE_WORDS
     )
 
 
@@ -225,6 +204,11 @@ def triage(
         )
     if problem := _probe_refusal(repo, it, probe):
         return bad(problem)
+    if verdict == "refuted" and not _refutable(probe):  # a refutation can pass a gate (Be259c1167a)
+        return bad(
+            f"a refutation needs a probe that can be checked later -- a test (tests/test_x.py::test_y), "
+            f"a file path, a commit sha or a described run -- not {probe.strip()!r}"
+        )
     gate, unresolved = _resolve_gate(it, item, gate)
     if unresolved:
         return bad(unresolved)

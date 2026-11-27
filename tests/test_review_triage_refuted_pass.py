@@ -112,11 +112,14 @@ def test_before_the_cap_it_passes_too_and_the_evidence_is_this_rounds(repo, tmp_
     _setup(repo, tmp_path)
     run_cli(repo, "config", "--set", "review.max_rounds", "2")
     _full_review(repo)
-    _tri(repo, 1, probe="p1")
-    _tri(repo, 2, probe="p2")
+    _tri(repo, 1, probe="ran it: p1")
+    _tri(repo, 2, probe="ran it: p2")
     flag = _state(repo).gates["critic"].evidence["passed_on_refutation"]
     assert flag["rounds"] == 1 and flag["max_rounds"] == 2
-    assert [(r["finding"], r["probe"]) for r in flag["refutations"]] == [(1, "p1"), (2, "p2")]
+    assert [(r["finding"], r["probe"]) for r in flag["refutations"]] == [
+        (1, "ran it: p1"),
+        (2, "ran it: p2"),
+    ]
 
 
 def test_a_fixed_confirmed_finding_is_not_called_refuted(repo, tmp_path):

@@ -135,7 +135,7 @@ def test_refusals_say_why_and_record_nothing(repo, tmp_path):
     }
     for needle, out in cases.items():
         assert out.exit == FAIL and needle in out.reason, (needle, out.reason)
-    assert api.triage(repo, "NOPE", finding=1, verdict="refuted", probe="p").exit == FAIL
+    assert api.triage(repo, "NOPE", finding=1, verdict="refuted", probe="ran it: p").exit == FAIL
     assert not [e for e in EventLog(repo).read_all() if e.kind == "review.triaged"]
 
 
@@ -202,7 +202,7 @@ def test_the_cli_verb_and_an_item_named_triage(repo, tmp_path):
     for argv in (
         ["--finding", "1", "--probe", "p"],  # no verdict
         ["--finding", "1", "--refuted", "--confirmed", "--probe", "p"],  # both
-        ["--finding", "9", "--refuted", "--probe", "p"],  # out of range
+        ["--finding", "9", "--refuted", "--probe", "ran it: p"],  # out of range
         ["--finding", "1", "--refuted"],  # no probe
     ):
         code, _out, err = run_cli(repo, "review", "triage", "T1", "--gate", "critic", *argv)
@@ -305,10 +305,10 @@ def test_triage_finding_by_digest_prefix_and_clear_errors(repo, tmp_path):
         "fixed",
     )
     assert code == OK, err
-    bad = api.triage(repo, "T1", gate="critic", finding="ffffff", verdict="refuted", probe="x")
+    bad = api.triage(repo, "T1", gate="critic", finding="ffffff", verdict="refuted", probe="ran it: x")
     assert bad.exit == FAIL
     assert "digest" in bad.reason and "#1" in bad.reason and digests[0] in bad.reason
-    short = api.triage(repo, "T1", gate="critic", finding="2f40", verdict="refuted", probe="x")
+    short = api.triage(repo, "T1", gate="critic", finding="2f40", verdict="refuted", probe="ran it: x")
     assert short.exit == FAIL and "at least 6" in short.reason
 
 

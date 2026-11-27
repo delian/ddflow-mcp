@@ -1,0 +1,47 @@
+"""Be259c1167a: `review triage --refuted --probe x` recorded a HIGH finding refuted on a probe that names
+no test, no file, no commit and no run, while a full probe naming a test file by its stem was refused. A
+refutation can pass a gate (passed on refutation), so its probe must be one that can be checked later: a
+test, a file path, a commit sha or a described run -- the bar a flip to confirmed already had
+(B9ce0128a19)."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from test_review_triage_gate import _in_repo, _setup, _triaged  # noqa: F401
+
+import ddflow.api.review as api
+
+FAIL = 1
+
+
+def _refute(repo, probe):
+    return api.triage(repo, "T1", gate="critic", finding=1, verdict="refuted", probe=probe)
+
+
+@pytest.mark.parametrize("probe", ["x", "ok", "p"])
+def test_a_refutation_on_an_uncheckable_probe_is_refused_and_records_nothing(repo, tmp_path, probe):
+    _setup(repo, tmp_path, gates=("critic",))
+    out = _refute(repo, probe)
+    assert out.exit == FAIL, out
+    assert "refut" in out.reason and "test" in out.reason, out.reason
+    assert _triaged(repo) == []
+
+
+@pytest.mark.parametrize(
+    "probe",
+    [
+        "ran pytest tests/test_a.py -k one: it passes",
+        "the function is in ddflow/api/review/triaging.py and never reaches that branch",
+        "already fixed in 4f2a9c1",
+    ],
+)
+def test_a_checkable_refutation_is_recorded(repo, tmp_path, probe):
+    _setup(repo, tmp_path, gates=("critic",))
+    out = _refute(repo, probe)
+    assert out.exit == 0, out.reason
+    assert [e.data["verdict"] for e in _triaged(repo)] == ["refuted"]
