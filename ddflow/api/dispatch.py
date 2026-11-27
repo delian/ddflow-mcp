@@ -76,8 +76,8 @@ def _at_capacity(capacity, item, verb: str, reserved: frozenset[str]) -> bool:
     return flight <= 0 or ((item is None or needs_tree(item)) and trees <= 0)
 
 
-def _at_conflict(state, cfg, item, controller: str, live: dict, offered: list) -> bool:
-    if item is None:
+def _at_conflict(state, cfg, item, controller: str, live: dict, offered: list, verb: str) -> bool:
+    if item is None or verb not in {"recover", "resume", "fill"}:
         return False
     occupied = dict(live)
     for accepted in offered:
@@ -142,7 +142,7 @@ def _admit_rows(
             repo=str(repo) if repo is not None else None,
             recovery_block=(recovery_blocks or {}).get(a.item, ""),
             capacity_blocked=_at_capacity(slots, item, a.verb, reserved)
-            or _at_conflict(state, cfg, item, owner, live, offered),
+            or _at_conflict(state, cfg, item, owner, live, offered, a.verb),
         )
         rows.append(row)
         slots = _consume_capacity(slots, row, item, reserved)

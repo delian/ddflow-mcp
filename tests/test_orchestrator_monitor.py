@@ -777,6 +777,25 @@ def test_b92_same_pass_recovery_resources_are_allocated(repo):
     assert by_item["OTHER"]["state"] == "actionable"
 
 
+def test_b92_merged_completion_is_not_blocked_by_live_globs(repo):
+    """Roborev 5387: recording landed completion claims no new files or resources."""
+    _init_repo(repo)
+    assert (
+        run_cli(repo, "task", "add", "MERGED", "--title", "merged", "--globs", "shared/a.py")[0]
+        == 0
+    )
+    EventLog(repo).append("worktree.merged", "MERGED", {"sha": "a1b2c3d4e5f67890abcdef12"})
+    assert run_cli(repo, "task", "add", "BUSY", "--title", "busy", "--globs", "shared/a.py")[0] == 0
+    code, out, err = run_cli(repo, "claim", "BUSY", agent="peer")
+    assert code == 0, out + err
+
+    out = dispatch(repo, agent="controller", briefs=False)
+    row = next(row for row in out.data["actions"] if row["item"] == "MERGED")
+
+    assert row["verb"] == "complete" and row["state"] == "actionable"
+    assert row["next_call"]["mcp"]["tool"] == "ddflow_complete"
+
+
 def test_b92_no_worktree_recovery_uses_a_free_flight_slot(repo):
     """Roborev 5363: tree exhaustion does not block an item that takes no worktree."""
     _init_repo(repo)
