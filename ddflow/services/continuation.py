@@ -127,9 +127,9 @@ def _waiting(st: Any, agent: str) -> tuple[str, ...]:
 
 
 def quota_pause(cfg: Config, harness: str) -> str:
-    """Why the harness's declared quota says pause, "" when it says run or nothing is declared.
-    Only a LIMITED profile is read (an unlimited or unknown one never pauses); a profile that
-    cannot be read is no reason to stop the agent, so it reads as run."""
+    """Why the harness's declared quota says pause, "" when it says run. No quota store, or only
+    unlimited / unknown profiles: run. A store or a meter that cannot be read fails CLOSED (a
+    quota ddflow cannot evaluate may already be at its limit), with the reason."""
     if not cfg.continuation.check_quota or not harness:
         return ""
     try:
