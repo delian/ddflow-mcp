@@ -51,6 +51,12 @@ def summary_of(data: Mapping[str, Any]) -> str:
 class MasterUnavailable(RuntimeError):
     """An existing lane registry entry cannot be read, so its master is unresolved."""
 
+    def __init__(self, lane: str) -> None:
+        super().__init__(
+            f"lane {lane}: registry entry exists but is unreadable; restore a valid lane registry "
+            "entry and retry before acknowledging lane events"
+        )
+
 
 class Masters:
     """lane -> the master its registry entry names, read per lane (one small file each, no

@@ -119,7 +119,9 @@ def test_b007e85f0c9_an_unreadable_registry_entry_holds_the_lane_end(repo, clock
         return HD.push(repo, lead, cfg, "lead")
 
     clock.t += cfg.changes.min_interval_s + 1
-    assert open_door() == ""
+    with pytest.raises(NT.MasterUnavailable, match=LANE) as failure:
+        open_door()
+    assert "restore a valid lane registry entry" in str(failure.value)
     assert SN.read(repo, "lead").mark == before
 
     REG.write(entry)
