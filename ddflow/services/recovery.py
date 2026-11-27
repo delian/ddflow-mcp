@@ -221,7 +221,9 @@ def job_rows(st, jobs) -> list[dict]:
     return out
 
 
-def apply(repo: Path, log, agent: str, actions, cfg=None) -> list[dict]:
+def apply(
+    repo: Path, log, agent: str, actions, cfg=None, *, status=None, after_effects=None
+) -> list[dict]:
     """Run each SAFE_AUTO action, once, under the flock; PROPOSE/OPERATOR are shown only.
 
     Returns one row per action, IN INPUT ORDER: ``applied`` True/False and what was recorded. An action
@@ -240,9 +242,13 @@ def apply(repo: Path, log, agent: str, actions, cfg=None) -> list[dict]:
         key=lambda pair: pair[1].evidence.get("effect") == "repair_base_ref",
     )
     results = []
+    status = {} if status is None else status
+    status.clear()
+    status.update({"paused": False, "stop_reason": "", "coordination": ""})
     with pass_lock(repo) as lock:
         if not lock:
             reason = "another recovery pass holds the flock; nothing ran here"
+            status.update({"paused": True, "stop_reason": reason, "coordination": "flock_busy"})
             return [
                 {
                     "item": a.item,
@@ -272,6 +278,7 @@ def apply(repo: Path, log, agent: str, actions, cfg=None) -> list[dict]:
                 paused_reason = stop_reason(repo, cfg, log) or (
                     "recovery stop observed; current cause requires inspection"
                 )
+                status.update({"paused": True, "stop_reason": paused_reason})
                 note = (
                     "the kill switch was pulled mid-pass"
                     if executed
@@ -297,6 +304,15 @@ def apply(repo: Path, log, agent: str, actions, cfg=None) -> list[dict]:
                 results.append(
                     (position, {"item": a.item, "applied": False, "note": f"failed: {e!r}"})
                 )
+        if after_effects is not None and not paused_reason:
+            if kill_switch(repo, cfg, log):
+                paused_reason = stop_reason(repo, cfg, log) or (
+                    "recovery stop observed; current cause requires inspection"
+                )
+                status.update({"paused": True, "stop_reason": paused_reason})
+            else:
+                after_effects()
+                status["cleanup_recorded"] = True
     return [row for _position, row in sorted(results)]
 
 

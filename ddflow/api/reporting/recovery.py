@@ -61,7 +61,7 @@ def _operator_actions(actions) -> dict:
     }
 
 
-def _guarded_expiry(repo, log, cfg, st, swept, agent):
+def _guarded_expiry(repo, log, cfg, st, swept, agent, *, status=None):
     """Prepare plain apply expiry under the configured limits and real stop conditions."""
     facts = RP.Facts(
         recoveries=tuple(plain(r) for r in swept),
@@ -92,13 +92,29 @@ def _guarded_expiry(repo, log, cfg, st, swept, agent):
         a for a in actions if a.cls == RP.SAFE_AUTO and a.evidence.get("effect") == "expire"
     ]
     SR.fence_actions(repo, st, safe_expiry, swept)
+    status = {} if status is None else status
+    status.setdefault("paused", False)
+    status.setdefault("stop_reason", "")
+    status.setdefault("coordination", "")
     reason = SR.stop_reason(repo, cfg, log)
     if reason:
+        status.update({"paused": True, "stop_reason": reason})
         return reason, [], [], [a.as_dict() for a in actions]
-    rows = SR.apply(repo, log, agent, safe_expiry, cfg=cfg)
-    if cfg.recover.auto == "propose":
-        return "", rows, [], [a.as_dict() for a in actions]
-    return "", rows, _release_gone(log, swept), [a.as_dict() for a in actions]
+    released = []
+
+    def release():
+        released.extend(_release_gone(log, swept))
+
+    rows = SR.apply(
+        repo,
+        log,
+        agent,
+        safe_expiry,
+        cfg=cfg,
+        status=status,
+        after_effects=release if cfg.recover.auto == "safe" else None,
+    )
+    return "", rows, released, [a.as_dict() for a in actions]
 
 
 def _sweep_outcome(found, harness, data: dict[str, Any]) -> O.Outcome:
@@ -133,11 +149,14 @@ def _sweep_view(repo: Path, item: str, apply: bool, agent: str) -> O.Outcome:
     applied_rows: list[dict] = []
     plan_actions = []
     paused_reason = ""
+    stop_status = {}
     if apply and found:
         paused_reason, applied_rows, released, plan_actions = _guarded_expiry(
-            repo, log, cfg, st, swept, agent
+            repo, log, cfg, st, swept, agent, status=stop_status
         )
-        paused_reason = paused_reason or _apply_stop_reason(applied_rows)
+        paused_reason = (
+            paused_reason or stop_status["stop_reason"] or _apply_stop_reason(applied_rows)
+        )
         if paused_reason and not any(r["note"].startswith("failed:") for r in applied_rows):
             return O.refused(
                 "recover",
@@ -146,6 +165,7 @@ def _sweep_view(repo: Path, item: str, apply: bool, agent: str) -> O.Outcome:
                 paused=True,
                 applied=True,
                 applied_rows=applied_rows,
+                coordination=stop_status["coordination"],
                 plan_actions=plan_actions,
                 operator_actions={
                     r["item"]: r["evidence"]["operator_action"]
@@ -273,11 +293,12 @@ def recover(
             operator_actions=_operator_actions(actions),
             stop_reason=stop_reason,
         )
+    stop_status = {}
     stop_reason = ""
     applied_rows = []
     if apply:
-        applied_rows = SR.apply(repo, log, agent, actions, cfg=cfg)
-        stop_reason = _apply_stop_reason(applied_rows)
+        applied_rows = SR.apply(repo, log, agent, actions, cfg=cfg, status=stop_status)
+        stop_reason = stop_status["stop_reason"] or _apply_stop_reason(applied_rows)
     failures = [r for r in applied_rows if r["note"].startswith("failed:")]
     data: dict[str, Any] = {
         "found": [absolutise(repo, plain(r)) for r in recoveries],
@@ -289,6 +310,7 @@ def recover(
         "applied_rows": applied_rows,
         "paused": facts.kill_switch or bool(stop_reason),
         "stop_reason": stop_reason,
+        "coordination": stop_status["coordination"],
         "_render": {"found": recoveries, "salvageable": salvageable, "applied_rows": applied_rows},
     }
     if stop_reason and not failures:

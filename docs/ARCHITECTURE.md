@@ -140,7 +140,10 @@ it on appends, but recompute grace/window verdicts with current time on every ch
 
 Coordination refusal and mid-pass stopping carry structured `paused` and `stop_reason`
 fields through reporting; flock contention also has `coordination="flock_busy"` in its
-row. These are refusal outcomes, not a falsely successful empty apply. Deliberate
+row. These are refusal outcomes, not a falsely successful empty apply. Whole-pass status
+carries those fields even with no safe-action rows. Gone-orphan cleanup is the last guarded
+effect in the same recovery lock and runs only when safe recovery completes unpaused;
+contention or a mid-pass stop therefore cannot append `worktree.removed`. Deliberate
 stale/fenced no-ops remain distinct from actual safe-step failures. A post-expiry
 bookkeeping or cleanup failure keeps `applied=true` while failing the command; a committed
 expiry is not silently rewritten as unapplied when those later operations fail. Ordinary and legacy expiry paths decide freshness

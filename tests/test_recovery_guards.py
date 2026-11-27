@@ -20,6 +20,7 @@ from ddflow.core.events import Event
 from ddflow.core.model import fold
 from ddflow.infra import worktree as W
 from ddflow.infra.log import EventLog
+from ddflow.services import leases as L
 from ddflow.services import recovery as SR
 
 
@@ -208,6 +209,69 @@ def test_plain_apply_when_disabled_keeps_lease_and_emits_stop_reason(repo, monke
     assert result.data["stop_reason"] == "recover.enabled=false"
     assert not fold(log.read_all()).items["T1"].lease.expired_at
     assert not any(e.kind in {"lease.expired", "recovery.resumed"} for e in log.read_all())
+
+
+def _gone_orphan(repo, monkeypatch):
+    log, _action, claimed = _expired_plan(repo, monkeypatch)
+    assert L.release(log, "T1", holder="old-owner")
+    W.git(repo, "worktree", "remove", "--force", claimed.data["worktree"], check=True)
+    cfg = _recover_cfg(repo)
+    monkeypatch.setattr(REPORTING, "_load", lambda _repo, _agent: (log, cfg, fold(log.read_all())))
+    return log
+
+
+def test_gone_orphan_cleanup_runs_under_owned_recovery_lock(repo, monkeypatch):
+    log = _gone_orphan(repo, monkeypatch)
+    original = REPORTING.record_item_removed
+    locked = False
+    seen = []
+
+    @contextlib.contextmanager
+    def owned_pass(_repo):
+        nonlocal locked
+        locked = True
+        try:
+            yield True
+        finally:
+            locked = False
+
+    def observe(log_, item):
+        seen.append(locked)
+        return original(log_, item)
+
+    monkeypatch.setattr(SR, "pass_lock", owned_pass)
+    monkeypatch.setattr(REPORTING, "record_item_removed", observe)
+    result = REPORTING.recover(repo, apply=True, agent="guard-test")
+
+    assert result.exit == 0, result.data
+    assert seen == [True]
+    assert any(event.kind == "worktree.removed" for event in log.read_all())
+
+
+@pytest.mark.parametrize("contention", ["flock", "stop"])
+def test_gone_orphan_cleanup_does_not_escape_refusal(repo, monkeypatch, contention):
+    log = _gone_orphan(repo, monkeypatch)
+
+    @contextlib.contextmanager
+    def contested_pass(_repo):
+        if contention == "stop":
+            marker = repo / ".ddflow" / "local" / "recovery.stop"
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.touch()
+        yield contention == "stop"
+
+    monkeypatch.setattr(SR, "pass_lock", contested_pass)
+    result = REPORTING.recover(repo, apply=True, agent="guard-test")
+
+    expected = (
+        "recovery.stop present in .ddflow/local"
+        if contention == "stop"
+        else "another recovery pass holds the flock; nothing ran here"
+    )
+    assert result.exit == 3, result.data
+    assert result.data["paused"] is True
+    assert result.data["stop_reason"] == expected
+    assert not any(event.kind == "worktree.removed" for event in log.read_all())
 
 
 def test_plain_apply_flock_contention_is_refused(repo, monkeypatch):
