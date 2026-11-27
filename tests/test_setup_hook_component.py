@@ -50,9 +50,9 @@ def test_agent_hook_helpers_move_to_one_component_behind_the_existing_bindings()
 
 def test_agent_hook_status_rendering_keeps_its_existing_surface_semantics():
     surface, component = _modules()
-    assert surface._hook_line("pre-commit", type("Armed", (), {"via": "ddflow", "detail": "owned"})()) == (
-        "pre-commit hook: installed -- owned"
-    )
+    assert surface._hook_line(
+        "pre-commit", type("Armed", (), {"via": "ddflow", "detail": "owned"})()
+    ) == ("pre-commit hook: installed -- owned")
     assert surface._hook_line is component._hook_line
 
 
