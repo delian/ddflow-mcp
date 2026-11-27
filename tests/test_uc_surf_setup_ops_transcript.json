@@ -606,7 +606,7 @@
    "1",
    "--refuted",
    "--probe",
-   "p",
+   "ran it: p",
    "--reason",
    "r"
   ],
