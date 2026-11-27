@@ -117,7 +117,7 @@ def _open(st, rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[st
         if state != "open":
             notes.append(
                 f"{r['id']}: not rechecked: its obsolete proposal RRP-{key} was {state}; "
-                f"expire it (`ddflow proposal edit RRP-{key} --state expired`) to recheck"
+                f"expire it (`ddflow update RRP-{key} --set state=expired`) to recheck"
             )
     return todo, notes
 
