@@ -60,7 +60,9 @@ def _set(doc: dict[str, Any], dotted: str, value: Any, where: str) -> None:
     node[leaf] = value
 
 
-def document(mcp: Any, entry: dict[str, Any], server: str = SERVER) -> dict[str, Any]:
+def document(
+    mcp: Any, entry: dict[str, Any], server: str = SERVER, route: dict[str, str] | None = None
+) -> dict[str, Any]:
     """The config as plain data: ``entry`` at ``<config_key>.<server>`` plus the settings.
 
     ``mcp`` is the descriptor's ``[mcp]``; a setting that would land inside the servers table
@@ -72,6 +74,20 @@ def document(mcp: Any, entry: dict[str, Any], server: str = SERVER) -> dict[str,
         if key == mcp.config_key or key.startswith(mcp.config_key + "."):
             raise HomeConfigError(f"{where}: {key!r} is inside {mcp.config_key!r}, ddflow's table")
         _set(doc, key, scalar(literal), where)
+    if route is not None:  # a route lane: [mcp].config_route, filled from the route
+        for key, template in mcp.config_route.items():
+            value = template
+            for slot, filled in route.items():
+                value = value.replace("{" + slot + "}", filled)
+            if "{" in value:
+                raise HomeConfigError(
+                    f"[mcp].config_route {key!r}: the route gives no value for {template!r}"
+                )
+            if key == mcp.config_key or key.startswith(mcp.config_key + "."):
+                raise HomeConfigError(
+                    f"[mcp].config_route: {key!r} is inside {mcp.config_key!r}, ddflow's table"
+                )
+            _set(doc, key, value, "[mcp].config_route")
     return doc
 
 
@@ -86,11 +102,17 @@ def render(fmt: str, doc: dict[str, Any], *, yaml: YAML.YamlIo | None = None) ->
     raise HomeConfigError(f"[mcp].config_format {fmt!r} is not yaml, toml or json")
 
 
-def write(mcp: Any, base: Path, entry: dict[str, Any], server: str = SERVER) -> Path:
+def write(
+    mcp: Any,
+    base: Path,
+    entry: dict[str, Any],
+    server: str = SERVER,
+    route: dict[str, str] | None = None,
+) -> Path:
     """Write the lane's home config under ``base`` (the lane's private files) and return the
     HOME DIRECTORY the agent is pointed at. 0700 directory, 0600 file, replaced atomically."""
     try:
-        text = render(mcp.config_format, document(mcp, entry, server))
+        text = render(mcp.config_format, document(mcp, entry, server, route))
     except (ValueError, TypeError) as exc:  # YamlError and TomlError are ValueErrors
         raise HomeConfigError(
             f"the home config cannot be rendered as {mcp.config_format}: {exc}"

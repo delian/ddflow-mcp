@@ -133,7 +133,11 @@ def test_codex_gets_the_route_through_its_home_config_by_name(tmp_path, tree):
 
 def test_a_route_endpoint_nothing_can_carry_is_refused_not_dropped(tmp_path, tree):
     repo, _, _ = tree
-    descriptor(repo)  # the claude-shaped override: no base_url_flag, base_url_env or config_route
+    bare = CLAUDE.replace('base_url_env = "ANTHROPIC_BASE_URL"\n', "")
+    assert bare != CLAUDE
+    descriptor(
+        repo, bare
+    )  # the claude-shaped override with no base_url_flag, base_url_env or config_route
     r = LN.launch(request(tmp_path, tree, t=tpl(harness="claude", name="rt")))
     assert not isinstance(r, LN.Launched)
     text = str(getattr(r, "detail", r))
@@ -142,7 +146,7 @@ def test_a_route_endpoint_nothing_can_carry_is_refused_not_dropped(tmp_path, tre
 
 def test_a_descriptor_without_key_env_keeps_the_route_name(tmp_path, tree):
     repo, _, _ = tree
-    descriptor(repo, extra='base_url_env = "ANTHROPIC_BASE_URL"\n')
+    descriptor(repo)  # the claude-shaped override: base_url_env, no key_env
     seen = launch(tmp_path, tree, "claude", (ROUTE_KEY, "ANTHROPIC_BASE_URL"), ("HOME", ".nothing"))
     assert seen["values"][ROUTE_KEY] == SECRET  # unchanged behaviour when the agent names none
     assert seen["values"]["ANTHROPIC_BASE_URL"] == ROUTE_URL

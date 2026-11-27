@@ -129,6 +129,11 @@ class Mcp:
     #: Settings (dotted key -> scalar literal) written beside the servers: the explicit allowlist,
     #: nothing else is ever written. A literal is typed by `lanes.home_config.scalar`.
     config_settings: dict[str, str] = field(default_factory=dict)
+    #: Settings written beside the servers ONLY for a route lane, their values filled from the
+    #: route: ``{base_url}`` (its endpoint) and ``{key_env}`` (the NAME of the agent's first
+    #: ``[headless].key_env`` variable, never a key value). codex: model_providers.<id>.base_url
+    #: and env_key. Same allowlist rule as config_settings.
+    config_route: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -387,6 +392,9 @@ def _validate_spawn_launch(h: Harness, where: str) -> None:
 
 
 HOME_CONFIG_FORMATS = ("yaml", "toml", "json")
+#: The route values a ``[mcp].config_route`` setting may name.
+ROUTE_SLOTS = ("base_url", "key_env")
+_ROUTE_SLOT = re.compile(r"\{(" + "|".join(ROUTE_SLOTS) + r")\}")
 _KEY_PATH = re.compile(r"[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*")
 _HOME_ENV = re.compile(r"[A-Z][A-Z0-9_]*")
 #: Variables a descriptor must not name as the agent's home: the launcher sets or relies on them.
@@ -400,8 +408,10 @@ def _validate_home_config(m: Mcp, where: str) -> None:
             f"{where}: mcp.config_file, config_format, config_key and home_env go together"
         )
     if not any(group):
-        if m.config_settings:
-            raise DescriptorError(f"{where}: mcp.config_settings needs mcp.config_file")
+        if m.config_settings or m.config_route:
+            raise DescriptorError(
+                f"{where}: mcp.config_settings and config_route need mcp.config_file"
+            )
         return
     if m.config_format not in HOME_CONFIG_FORMATS:
         raise DescriptorError(
@@ -422,6 +432,16 @@ def _validate_home_config(m: Mcp, where: str) -> None:
     for key in m.config_settings:
         if not _KEY_PATH.fullmatch(key):
             raise DescriptorError(f"{where}: mcp.config_settings key {key!r} is not a dotted key")
+    for key, value in m.config_route.items():
+        if not _KEY_PATH.fullmatch(key) or key in m.config_settings:
+            raise DescriptorError(
+                f"{where}: mcp.config_route key {key!r} is not a dotted key or repeats config_settings"
+            )
+        left = _ROUTE_SLOT.sub("", value)
+        if "{" in left or "}" in left:
+            raise DescriptorError(
+                f"{where}: mcp.config_route {key!r} may use only the slots {{base_url}} and {{key_env}}"
+            )
 
 
 def _validate(h: Harness, where: str) -> None:
