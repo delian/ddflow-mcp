@@ -747,7 +747,7 @@ ddflow.surfaces.tool_table README.md` rewrites it, and refuses a table edited by
 given `--force`) and a test fails when it differs, so its count, groups and tiers cannot
 drift. The groups are the ones `ddflow help` prints.
 
-<!-- ddflow:begin README/tools sha=d7e7f00d8a9a -->
+<!-- ddflow:begin README/tools sha=f299b1f055db -->
 **Profiles** (`[mcp].tools`; nothing a profile hides is removed: every tool and every old name stays callable):
 
 - `lean` (16 tools): the default (`[mcp].tools = auto`): the 9 hot singles and 7 families
@@ -936,7 +936,7 @@ drift. The groups are the ones `ddflow help` prints.
 | Reading the queue | `ddflow_roadmap_review` | all | Roadmap review: run it, or see the op argument for the verbs. |
 | Reading the queue | `ddflow_stacks` | all | Resolve this repository against the stack table (shipped ddflow/templates/stacks/*.toml plus the project's… |
 | Reading the queue | `ddflow_tree` | all | Dependency tree: item+view=up\|down\|critical, or phase; depth, state, tag bound it. |
-| Help | `ddflow_help` | core | What ddflow IS, what it can do, and what the workflow is. |
+| Help | `ddflow_help` | core | What ddflow IS, what it can do, and the workflow. |
 | view | `ddflow_archdeps` | standard | The external-dependency census as a read-only report: every dependency family (third-party packages and the… |
 | view | `ddflow_paths` | all | The workflow-path variant lens over the event log: the directly-follows gate graph with median gaps, the top… |
 | view | `ddflow_submodules` | all | The repository's git submodules (`.gitmodules` entries and index gitlinks), which of them are not… |
