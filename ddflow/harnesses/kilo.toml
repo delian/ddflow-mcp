@@ -51,6 +51,7 @@ dir = ".kilo/worktrees"
 [orchestration]
 loop = "background-subagents"
 keepalive = "session-goal"
+dispatch = "task (one ordinary implement worker per lane)"
 wait = "background process + ddflow wait"
 stop = "question tool / operator approval"
 

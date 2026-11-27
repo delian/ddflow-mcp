@@ -154,6 +154,8 @@ def test_adopt_for_kilo_emits_no_dedicated_orchestrator(repo):
     assert "FOREGROUND session goal" in delta
     assert "operator's main chat" in delta
     assert "MCP prompt is not a slash-command file" in delta
+    # roborev 5438: ordinary bugs-first ordering is not a bug-only queue filter.
+    assert "bug-only refill" not in delta
     assert "ddflow-wave" not in delta
     assert "ddflow-orchestrator" not in delta
 

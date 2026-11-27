@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from ddflow.services import adopt, harnessreg
+from ddflow.services.parity import answers as parity_answers
 
 #: (agent, delta, config, shape) exactly as AGENT_TARGETS held them before the descriptors.
 _TARGETS = [
@@ -112,7 +113,10 @@ def test_kilo_registers_no_dedicated_wave_orchestrator():
     assert kilo.orchestration is not None and kilo.orchestration.none is False
     assert kilo.orchestration.loop == "background-subagents"
     assert kilo.orchestration.keepalive == "session-goal"
-    assert not kilo.orchestration.dispatch and not kilo.orchestration.persist
+    # roborev 5438: omission must not turn the actual steering gap into an answer.
+    assert kilo.orchestration.dispatch == "task (one ordinary implement worker per lane)"
+    assert not kilo.orchestration.persist
+    assert parity_answers.answers(kilo)["steer"] == "unverified"
 
 
 def test_every_descriptor_loads_and_has_its_delta_doc():

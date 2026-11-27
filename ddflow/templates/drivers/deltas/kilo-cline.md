@@ -12,10 +12,8 @@ The driver is `templates/drivers/implement-phase.md`. Read and follow it in full
    continuation contract. Keep that prompt's continuation armed across waits exactly as
    its contract says; long gates are waits, not stops.
    For a single continuously refilling lane, keep one `implement` worker alive until its
-   termination checklist permits a stop. For bug-only refill, give `implement` a scope
-   restricted to the current queue's bugfix work, using the existing bugfix selection and
-   bugs-first queue ordering rather than a second bug queue. For intentional parallelism,
-   start independent ordinary `implement` workers; their claims, dependencies and globs
+   termination checklist permits a stop. For intentional parallelism, start independent
+   ordinary `implement` workers; their claims, dependencies and globs
    stay isolated and ddflow's existing scheduler/optimizer and lane cap bound the fan-out.
    Do not add a custom fan-out loop. On a runtime with no `task`-subagent run (Roo), the
    same `implement` invocation does ONE item directly and prints `ddflow next` and
