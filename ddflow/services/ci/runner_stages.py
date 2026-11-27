@@ -254,7 +254,7 @@ def _run_test_stages(  # noqa: PLR0913, PLR0917
         scope.ok[label] = p.ran and p.code == 0
         # Killed by a signal (B512a5d7f35) or ended by the owner watchdog at the run's deadline
         # (Bbf2de58397): either way this stage gave no verdict.
-        if not p.ran or _killed(p) or (p.code and was_cut(p.output)):
+        if not p.ran or _killed(p) or (p.code and was_cut(p.output) and not failed_tests(p.output)):
             unran.add(label)
         if label == "always":
             scope.always_s = p.elapsed_s

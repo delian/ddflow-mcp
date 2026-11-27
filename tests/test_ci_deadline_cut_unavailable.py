@@ -132,3 +132,17 @@ def test_regression_the_watchdog_deadline_starts_after_the_suite_slot_wait(monke
     monkeypatch.setattr(R, "_execute", execute)
     R._run_locked(None, "h", None, CMD, None, 60, None, {}, True, {"X": "1"})
     assert float(seen[DEADLINE_VAR]) == 5100.0 + 60 and seen["X"] == "1"
+
+
+def test_a_test_that_merely_quotes_the_abort_line_is_not_a_cut():
+    """A failing assertion that echoes the phrase (indented, inside other text) is the test's own
+    red verdict, not the watchdog's abort."""
+    quoted = f"E       AssertionError: assert '{CUT}' in out\nE   {CUT}"
+    out = _hooks(("tests", "Failed", quoted))
+    res = R._result(_run(out), "", CMD, "abc", "main", _scope())
+    assert res.status == "failed", res.reason
+
+
+def test_a_stage_whose_output_names_a_failing_test_is_not_marked_cut(monkeypatch):
+    scope = _stages(monkeypatch, [(0, "1 passed"), (1, f"FAILED tests/test_guard.py::t - x\n{CUT}\n")])  # fmt: skip
+    assert scope.result.status == "failed" and "always" not in scope.unran, scope.unran

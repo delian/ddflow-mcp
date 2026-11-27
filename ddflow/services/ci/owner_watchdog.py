@@ -49,8 +49,11 @@ DEADLINE_PAST = "the ddflow ci run's overall deadline has passed"
 
 def was_cut(output: str) -> bool:
     """Whether a stage's output carries this watchdog's deadline abort: the stage was ended at the
-    run's overall deadline and gave no verdict of its own (Bbf2de58397)."""
-    return f"ddflow: {DEADLINE_PAST}" in (output or "")
+    run's overall deadline and gave no verdict of its own (Bbf2de58397). Only the line exactly as
+    `_abort` writes it counts -- whole, flush-left -- so a test that merely quotes the phrase (an
+    assertion echoed by pytest, an indented log) is not read as the abort."""
+    line = f"ddflow: {DEADLINE_PAST}"
+    return any(row.rstrip() == line for row in (output or "").splitlines())
 
 
 def owner_env(deadline: float, owner_pid: int | None = None) -> dict[str, str]:
