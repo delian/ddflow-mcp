@@ -28,7 +28,6 @@ from ddflow.services import leases as L
 from ddflow.services import mergequeue as MQ
 from ddflow.services import recovery as SR
 from ddflow.services.leases import lifecycle as lease_lifecycle
-from ddflow.services.leases import recovery as lease_scan
 from ddflow.services.treefence import tree_snapshot
 
 
@@ -101,7 +100,7 @@ def test_stale_expiry_never_expires_the_current_claim(repo, monkeypatch, change)
 def test_plain_sweep_never_expires_the_current_claim(repo, monkeypatch, change):
     """The no-all/no-plan sweep shares the exact-claim final expiry fence."""
     log, _planned, old_claim = _expired_plan(repo, monkeypatch)
-    old_expire = lease_scan.expire
+    old_expire = L.expire
     changed = False
 
     def change_scan_then_expire(*args, **kwargs):
@@ -127,7 +126,7 @@ def test_plain_sweep_never_expires_the_current_claim(repo, monkeypatch, change):
                 assert acquired.holder == "new-owner"
         return old_expire(*args, **kwargs)
 
-    monkeypatch.setattr(lease_scan, "expire", change_scan_then_expire)
+    monkeypatch.setattr(L, "expire", change_scan_then_expire)
     result = REPORTING.recover(repo, apply=True, agent="recovery-test")
 
     holder = "old-owner" if change == "renewed" else "new-owner"

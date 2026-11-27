@@ -57,17 +57,26 @@ def kill_switch_path(repo: Path) -> Path:
     return local_dir(repo) / KILL_SWITCH
 
 
-def kill_switch(repo: Path, cfg=None, log=None) -> bool:
-    """Is the emergency brake on? Read per pass: the operator can pull it mid-flight.
+def stop_reason(repo: Path, cfg=None, log=None) -> str:
+    """Structured reason any recovery effect is stopped, including the real no-marker case.
 
-    D-recovery-one-design names one knob family `[recover]` (enabled kill switch;
-    auto = propose|safe), landed with DX-recovery-guards. Until it exists, the brake is
-    the marker file; once the section ships, its `enabled` is the one answer and the
-    file waits for file-less projects."""
+    The configured disable is primary, the existing marker remains a valid emergency stop,
+    and the circuit breaker is reported only after the first two are ruled out. '' means
+    recovery can proceed; a per-item attempt cap is not a global reason to stop other items.
+    """
     rc = _config(repo, cfg).recover
-    if not rc.enabled or kill_switch_path(repo).exists():
-        return True
-    return log is not None and breaker_open(log, cfg)
+    if not rc.enabled:
+        return "recover.enabled=false"
+    if kill_switch_path(repo).exists():
+        return "recovery.stop present in .ddflow/local"
+    if log is not None and breaker_open(log, cfg):
+        return "circuit-breaker open"
+    return ""
+
+
+def kill_switch(repo: Path, cfg=None, log=None) -> bool:
+    """Is any global emergency brake or recovery circuit open? Read per pass/apply."""
+    return bool(stop_reason(repo, cfg, log))
 
 
 def _attempts(events) -> dict[str, dict[str, float | None]]:
@@ -97,14 +106,14 @@ def guard_facts(log, cfg, *, now: float | None = None) -> dict:
     entries = _attempts(log.read_all())
     now = CLOCK.wall() if now is None else now
     configured = _config(log.root, cfg).recover
-    old = now - configured.breaker_window_s
     failed = 0
     for item, resumes in entries.items():
         for _attempt, at in resumes.items():
-            if at is not None and now - at < configured.grace_s:
-                continue  # still inside grace: not healthy, but not yet a failure
-            if at is not None and at < old:
-                continue  # evidence aged out of the bounded window, never recycled by jobs
+            deadline = at + configured.grace_s if at is not None else None
+            if deadline is not None and now < deadline:
+                continue  # inside grace: not healthy, but not yet a failure
+            if deadline is not None and deadline < now - configured.breaker_window_s:
+                continue  # the deadline aged out; later activity cannot refill the window
             if not _has_progress(log, item, at, configured.grace_s):
                 failed += 1
     open_ = (
@@ -313,12 +322,25 @@ def _decision_state(log):
     return state
 
 
+def _attempt_stop(log, item: str, cfg) -> str:
+    """A per-item operator review when its attempt allowance is exhausted, never a cap bypass."""
+    limit = _config(log.root, cfg).recover.max_attempts
+    if limit <= 0:
+        return "attempt cap 0: operator review/resume planning, not another expiry"
+    count = attempt_counts(log).get(item, 0)
+    if count >= limit:
+        return f"attempt cap {limit} reached ({count}/{limit}); no automatic expiry"
+    return ""
+
+
 def _expire(repo: Path, log, a, cfg) -> dict:
     """Expire only the exact expired lease and unchanged tree named by the plan."""
     config = _config(repo, cfg)
     with log.decide_then_append(lambda: _decision_state(log)) as snapshot:
         if changed := _fence_problem(repo, log, a, config, st=snapshot):
             return {"item": a.item, "applied": False, "note": changed}
+        if stopped := _attempt_stop(log, a.item, cfg):
+            return {"item": a.item, "applied": False, "note": stopped}
         recorded = L.expire(
             log,
             a.item,

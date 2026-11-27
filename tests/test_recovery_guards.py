@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from conftest import run_cli
+from test_recovery_safe_pass import _expired_plan
 
 from ddflow.api.reporting import recovery as REPORTING
 from ddflow.config import Config
@@ -186,6 +187,56 @@ def test_disabled_and_propose_modes_never_apply_safe_action(repo):
     marker.parent.mkdir(parents=True, exist_ok=True)
     marker.write_text("stop\n")
     assert SR.kill_switch(repo, _recover_cfg(repo)) is True
+
+
+def test_plain_apply_when_disabled_keeps_lease_and_emits_stop_reason(repo, monkeypatch):
+    """Non-plan `recover --apply`: recover.enabled=false is a real refusal, not a missing marker excuse."""
+    log, _action, _claimed = _expired_plan(repo, monkeypatch)
+    cfg = _recover_cfg(repo, enabled=False)
+    monkeypatch.setattr(REPORTING, "_load", lambda _repo, _agent: (log, cfg, fold(log.read_all())))
+
+    result = REPORTING.recover(repo, apply=True, agent="guard-test")
+
+    assert result.exit == 3
+    assert result.data["paused"] is True
+    assert result.data["stop_reason"] == "recover.enabled=false"
+    assert not fold(log.read_all()).items["T1"].lease.expired_at
+    assert not any(e.kind in {"lease.expired", "recovery.resumed"} for e in log.read_all())
+
+
+def test_plain_apply_propose_and_zero_cap_never_expire(repo, monkeypatch):
+    log, _action, _claimed = _expired_plan(repo, monkeypatch)
+    cfg = _recover_cfg(repo, auto="propose")
+    monkeypatch.setattr(REPORTING, "_load", lambda _repo, _agent: (log, cfg, fold(log.read_all())))
+    proposed = REPORTING.recover(repo, apply=True, agent="guard-test")
+    assert proposed.exit == 0
+    assert proposed.data["paused"] is False
+    assert all(row["cls"] == "propose" for row in proposed.data.get("plan_actions", []))
+    assert not fold(log.read_all()).items["T1"].lease.expired_at
+
+    capped_cfg = _recover_cfg(repo, max_attempts=0)
+    monkeypatch.setattr(
+        REPORTING,
+        "_load",
+        lambda _repo, _agent: (log, capped_cfg, fold(log.read_all())),
+    )
+    capped = REPORTING.recover(repo, apply=True, agent="guard-test")
+    assert capped.exit == 0
+    assert any(row["cls"] == "operator" for row in capped.data.get("plan_actions", []))
+    assert not any(e.kind in {"lease.expired", "recovery.resumed"} for e in log.read_all())
+    assert not fold(log.read_all()).items["T1"].lease.expired_at
+
+
+def test_equal_default_grace_and_failure_window_accumulate_by_deadline(repo):
+    log = _pg(repo)
+    for item, at in (("first", 100.0), ("second", 110.0), ("third", 120.0)):
+        _resume(log, item, f"lease-{item}", at)
+        _resume(log, item, f"lease-{item}", at)
+    cfg = _recover_cfg(repo, grace_s=3600, breaker_window_s=3600, breaker_failures=3)
+
+    assert SR.breaker_open(log, cfg, now=3650) is False
+    assert SR.breaker_open(log, cfg, now=3730) is True
+    assert SR.breaker_open(log, cfg, now=7450) is False
 
 
 def test_safe_apply_records_each_resume_once(repo):

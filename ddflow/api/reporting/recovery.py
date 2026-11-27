@@ -52,11 +52,51 @@ def _release_gone(log, rows) -> list[str]:
 def _sweep_view(repo: Path, item: str, apply: bool, agent: str) -> O.Outcome:
     """The plain `recover` answer: the lease sweep (with ``apply``, its safe half and the release
     of stale entries) as one list."""
-    log, cfg, _ = _load(repo, agent)
-    swept = [r for r in L.sweep(log, cfg, repo, apply=apply) if not item or r.item == item]
+    log, cfg, st = _load(repo, agent)
+    # A plain view is a READ first: never call sweep(apply=True) before its config has
+    # authorised the effect. The guarded SR.apply path owns any actual expiry/resume.
+    source = L.scan if apply else L.sweep
+    swept = [r for r in source(log, cfg, repo) if not item or r.item == item]
     # the harness's own clean trees are one line, not an entry each (RC-recover-cleanup)
     found, harness = split_harness(swept)
-    released = _release_gone(log, swept) if apply else []
+    released: list[str] = []
+    applied_rows: list[dict] = []
+    plan_actions = []
+    paused_reason = ""
+    if apply and found:
+        facts = RP.Facts(
+            recoveries=tuple(plain(r) for r in swept),
+            dead=(),
+            jobs=(),
+            queue=(),
+            attempts=SR.attempt_counts(log),
+            kill_switch=SR.kill_switch(repo, cfg, log),
+        )
+        limits = RP.Limits(
+            max_attempts=cfg.recover.max_attempts,
+            abandon_stale_behind=cfg.recover.abandon_stale_behind,
+        )
+        all_actions = SR.constrain_actions(RP.triage(facts, time.time(), limits), cfg, repo)
+        # Plain `recover --apply` keeps its historical scope: expiry of clean expired
+        # leases only, not unrelated background resume/queue repair actions.
+        safe_expiry = [
+            a for a in all_actions if a.cls == RP.SAFE_AUTO and a.evidence["effect"] == "expire"
+        ]
+        SR.fence_actions(repo, st, safe_expiry, swept)
+        plan_actions = [a.as_dict() for a in all_actions]
+        paused_reason = SR.stop_reason(repo, cfg, log)
+        if paused_reason:
+            return O.refused(
+                "recover",
+                f"{paused_reason}; no clean recovery ran. The plan remains visible: "
+                "`ddflow recover --all --plan`.",
+                paused=True,
+                plan_actions=[a.as_dict() for a in all_actions],
+                stop_reason=paused_reason,
+            )
+        applied_rows = SR.apply(repo, log, agent, safe_expiry, cfg=cfg)
+        if cfg.recover.auto != "propose":
+            released = _release_gone(log, swept)
     # Every entry a person must look at before ddflow acts: a tree git could not
     # measure and a RUNNING item nobody holds count too (B3f8c406fea, Be0d308babd). A
     # tree clean of dirty files whose branch holds unmerged commits is NOT here: it is
@@ -67,8 +107,12 @@ def _sweep_view(repo: Path, item: str, apply: bool, agent: str) -> O.Outcome:
         "count": len(found),
         "salvageable": len(salvageable),
         "applied": apply,
+        "paused": bool(paused_reason),
+        "stop_reason": paused_reason or "",
         "harness": harness,
         "released": released,
+        "applied_rows": applied_rows,
+        "plan_actions": plan_actions,
         "_render": {"found": found, "salvageable": salvageable, "harness": harness},
     }
     if not found:
@@ -148,12 +192,13 @@ def recover(
     if not (recoveries or dead or jobs or queue):
         return O.nothing("recover", f"Nothing to recover — no {why_items}.")
     if apply and facts.kill_switch:
+        stop_reason = SR.stop_reason(repo, cfg, log)
         return O.refused(
             "recover",
-            "the recovery kill switch is on (`.ddflow/local/recovery.stop`); nothing ran. "
-            "The plan stays visible: `ddflow recover --all --plan`.",
+            f"{stop_reason}; nothing ran. The plan stays visible: `ddflow recover --all --plan`.",
             paused=True,
             plan_actions=[a.as_dict() for a in actions],
+            stop_reason=stop_reason,
         )
     applied_rows = SR.apply(repo, log, agent, actions, cfg=cfg) if apply else []
     failures = [r for r in applied_rows if r["note"].startswith("failed:")]
