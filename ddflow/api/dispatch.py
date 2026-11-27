@@ -193,6 +193,11 @@ def _foreign_recovery_blocks(log, cfg, repo, st, monitored, controller, now) -> 
     for rec in L.scan(log, cfg, repo, state=st, now=now, view=True):
         if rec.kind != "expired_lease" or rec.item not in foreign or rec.holder == controller:
             continue
+        if getattr(rec, "adopted", False):
+            blocks[rec.item] = (
+                "The harness-owned worktree requires an explicit owner decision before "
+                "re-leasing it (rec.adopted=true). No automatic retry is running."
+            )
         if rec.salvageable is None:
             blocks[rec.item] = (
                 "Recovery could not measure the worktree; inspect and salvage it before "

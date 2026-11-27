@@ -30,12 +30,12 @@ class DispatchConfig:
     )
     nudge_max_chars: int = knob(
         400,
-        doc="Longest hint in characters (default 400, about 100 tokens); a longer line is cut with an ellipsis so the hint can never crowd the session's context.",
+        doc="Longest hint in characters (default 400, about 100 tokens). Typed continuations and approval questions are compacted with exact commands and approval identity intact; an operation that still does not fit is suppressed, never partially clipped. Ordinary start lists are cut with an ellipsis.",
         check=_whole,
     )
     nudge_max_items: int = knob(
         5,
-        doc="Most item ids the hint names (default 5); the rest are counted as `(+N more)`. The hint also never names more ids than there are free slots.",
+        doc="At most this many item names on one ordinary autonomous-start hint (default 5); the rest are counted as `(+N more)`. Pending questions, merged completions, and admitted no-worktree continuations are outside that ordinary-start count because they need different/no schedule slots.",
         check=_whole,
     )
     actions_max: int = knob(
@@ -45,6 +45,6 @@ class DispatchConfig:
     )
     resume_per_lane_h: int = knob(
         2,
-        doc="Shared unattended resume budget (default 2): `[recovery] session_start=auto` counts `lane.resume` events per lane, while dispatch recovery counts per-item acquisitions following `item.paused`, `lease.expired`, or a measured wall-clock TTL lapse inside `[recovery] window_s`. Both use this same value and become unavailable when their respective count is exhausted; 0 disables both unattended routes. Guidance-only dispatch scope and person questions remain separate.",
+        doc="Shared unattended resume budget (default 2): `[recovery] session_start=auto` counts `lane.resume` events per lane, while dispatch recovery counts per-item acquisitions following `item.paused`, `lease.expired`, a bare release of still-running work, or a measured wall-clock TTL lapse inside `[recovery] window_s`. Both use this same value and become unavailable when their respective count is exhausted; 0 disables both unattended routes. Guidance-only dispatch scope and person questions remain separate.",
         check=_whole,
     )

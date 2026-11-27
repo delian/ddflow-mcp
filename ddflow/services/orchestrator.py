@@ -198,16 +198,21 @@ def remaining_resume_attempts(events, cfg: Config, now: float) -> dict[str, int]
     ``dispatch`` stays read-only: it never claims an item or invents an attempt. A real
     re-claim after ``item.paused``, ``lease.expired``, or a preceding lease generation's
     recorded TTL lapsing is already the durable attempt record. Only acquisitions inside
-    ``recovery.window_s`` spend this window's budget; a pause marks the item awaitable
-    again, so repeated cycles exhaust it predictably.
+    ``recovery.window_s`` spend this window's budget; a bare release of still-running
+    work also marks it awaitable, so repeated cycles exhaust predictably.
     """
     awaiting: set[str] = set()
     activity: dict[str, tuple[float, int, str]] = {}
+    running: set[str] = set()
     used: dict[str, int] = {}
     for ev in events:
         item = ev.subject
         when = _epoch(ev.ts, default=now)
+        if ev.kind == "item.started":
+            running.add(item)
         if ev.kind in {"item.paused", "lease.expired"}:
+            awaiting.add(item)
+        elif ev.kind == "lease.released" and item in running:
             awaiting.add(item)
         elif ev.kind == "lease.renewed":
             _renew_activity(activity, ev, item)
@@ -290,8 +295,9 @@ def _blocked_reason(recovery_block: str, capacity_blocked: bool) -> str:
         return recovery_block
     if capacity_blocked:
         return (
-            "No free schedule/worktree slot exists for autonomous work; wait for the active "
-            "holder to release. No automatic retry is running."
+            "No free schedule/worktree slot exists for autonomous work; the active holder "
+            "owning its shared constraint must release it. Re-evaluate the exact dispatch "
+            "instruction only after that release. No automatic retry is running."
         )
     return "The configured controller action/attempt budget is zero; no automatic retry is running."
 
@@ -361,9 +367,9 @@ def action_row(
     cli, tool, arguments = calls[act.verb]
     if capacity_blocked and not recovery_block and act.verb in {"recover", "resume", "fill"}:
         cli, tool, arguments = (
-            f"ddflow wait --item {shlex.quote(act.item)}",
-            "ddflow_wait",
-            {"item": act.item},
+            f"ddflow dispatch --item {shlex.quote(act.item)}",
+            "ddflow_dispatch",
+            {"item": act.item, "briefs": False},
         )
     cli = _cli_in_repo(cli, repo, owner=controller)
     arguments["as_agent"] = controller

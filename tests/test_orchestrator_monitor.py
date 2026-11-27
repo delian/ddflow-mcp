@@ -663,7 +663,7 @@ def test_b92_recovery_waits_instead_of_exceeding_an_occupied_slot(repo):
     row = next(row for row in out.data["actions"] if row["item"] == "STALL")
     assert row["state"] != "actionable"
     assert "agent_action" not in row
-    assert row["next_call"]["mcp"]["tool"] == "ddflow_wait"
+    assert row["next_call"]["mcp"]["tool"] == "ddflow_dispatch"
     assert "claim STALL" not in row["next_call"]["cli"]
 
 
@@ -694,8 +694,24 @@ def test_b92_two_recoveries_share_one_free_slot(repo, monkeypatch):
     assert out.data["starts"] == []
     assert len(recovery) == 2 and recovery[0]["state"] == "actionable"
     assert recovery[1]["state"] == "operator_unavailable"
-    assert recovery[1]["next_call"]["mcp"]["tool"] == "ddflow_wait"
+    assert recovery[1]["next_call"]["mcp"]["tool"] == "ddflow_dispatch"
     assert "agent_action" not in recovery[1]
+
+    # Deferred admission re-evaluates instead of claiming or claiming to wait.
+    code, out, err = run_cli(repo, *shlex.split(recovery[0]["next_call"]["cli"])[1:])
+    assert code == 0, out + err
+    before = sum(
+        e.kind == "lease.acquired" and e.subject == "STALL-B" for e in EventLog(repo).read_all()
+    )
+    deferred = dispatch(repo, agent="controller", item="STALL-B", briefs=False).data["actions"][0]
+    assert deferred["state"] != "actionable"
+    after = sum(
+        e.kind == "lease.acquired" and e.subject == "STALL-B" for e in EventLog(repo).read_all()
+    )
+    assert after == before
+    assert run_cli(repo, "release", "STALL-A", agent="controller")[0] == 0
+    admitted = dispatch(repo, agent="controller", item="STALL-B", briefs=False).data["actions"][0]
+    assert admitted["state"] == "actionable" and admitted["verb"] == "recover"
 
 
 def test_b92_overlapping_recovery_globs_are_serialized(repo):
@@ -718,7 +734,7 @@ def test_b92_overlapping_recovery_globs_are_serialized(repo):
     assert by_item["A"]["state"] == "actionable"
     assert by_item["B"]["state"] == "operator_unavailable"
     assert by_item["OTHER"]["state"] == "actionable"
-    assert by_item["B"]["next_call"]["mcp"]["tool"] == "ddflow_wait"
+    assert by_item["B"]["next_call"]["mcp"]["tool"] == "ddflow_dispatch"
     assert by_item["OTHER"]["next_call"]["mcp"]["tool"] == "ddflow_claim"
 
 
@@ -744,7 +760,7 @@ def test_b92_recovery_respects_ordinary_vs_reserved_slots(repo):
     by_item = {row["item"]: row for row in out.data["actions"]}
 
     assert by_item["ORD"]["state"] == "operator_unavailable"
-    assert by_item["ORD"]["next_call"]["mcp"]["tool"] == "ddflow_wait"
+    assert by_item["ORD"]["next_call"]["mcp"]["tool"] == "ddflow_dispatch"
     assert by_item["RES"]["state"] == "actionable"
 
 
@@ -772,7 +788,7 @@ def test_b92_live_resource_shortfall_blocks_recovery_under_both_policies(repo):
             if row["item"] == "STALL"
         )
         assert row["state"] == "operator_unavailable"
-        assert row["next_call"]["mcp"]["tool"] == "ddflow_wait"
+        assert row["next_call"]["mcp"]["tool"] == "ddflow_dispatch"
 
 
 def test_b92_reserved_claims_clamp_ordinary_share(repo):
@@ -797,7 +813,7 @@ def test_b92_reserved_claims_clamp_ordinary_share(repo):
     other = by_item.get("OTHER")
     assert other is None or other["state"] == "operator_unavailable"
     if other is not None:
-        assert other["next_call"]["mcp"]["tool"] == "ddflow_wait"
+        assert other["next_call"]["mcp"]["tool"] == "ddflow_dispatch"
 
 
 def test_b92_same_pass_recovery_resources_are_allocated(repo):
@@ -1259,7 +1275,7 @@ def test_b92_bare_release_preserves_ttl_evidence_for_the_next_acquisition(log, c
         "PAUSED",
         {"holder": "controller", "event": "immediate", "at": immediate_at, "ttl_s": 1800},
     )
-    assert remaining_resume_attempts(log.read_all(), cfg, CLOCK.wall())["PAUSED"] == 1
+    assert remaining_resume_attempts(log.read_all(), cfg, CLOCK.wall())["PAUSED"] == 0
 
 
 def test_b92_metadata_only_retarget_does_not_hide_a_ttl_lapsed_attempt(log, cfg):
@@ -1319,6 +1335,58 @@ def test_b92_renewals_normalize_legacy_holder_identity(log, cfg):
         log.append("lease.acquired", item, {"holder": holder, "at": now - 80, "ttl_s": 20})
 
     assert remaining_resume_attempts(log.read_all(), cfg, CLOCK.wall()) == {}
+
+
+def test_b92_running_release_reclaims_spend_the_resume_budget(log, cfg):
+    """Roborev 5394: repeated release/reclaim of RUNNING work is recovery, not a first claim."""
+    now = CLOCK.wall()
+    log.append("task.added", "STALL", {"title": "stalled"})
+    log.append("item.started", "STALL", {})
+    for offset in (100, 50, 0):
+        log.append(
+            "lease.acquired",
+            "STALL",
+            {"holder": "controller", "at": now - offset, "ttl_s": 1800},
+        )
+        if offset:
+            log.append("lease.released", "STALL", {"holder": "controller"})
+
+    remaining = remaining_resume_attempts(log.read_all(), cfg, CLOCK.wall())
+    assert remaining["STALL"] == 0
+    row = action_row(
+        cfg,
+        Act("recover", "STALL", holder="controller"),
+        owner="controller",
+        now=now,
+        remaining=remaining["STALL"],
+    )
+    assert row["state"] == "operator_unavailable"
+
+
+def test_b92_adopted_harness_worktree_requires_a_person_decision(cfg, monkeypatch):
+    """Roborev 5394: adopted=True is harness ownership, never autonomous re-leasing."""
+    foreign = Act("recover", "ONGOING", holder="other-lane")
+    independent = Act("fill", "INDEPENDENT")
+    adopted = SimpleNamespace(
+        item="ONGOING",
+        kind="expired_lease",
+        holder="other-lane",
+        salvageable=True,
+        dirty_files=0,
+        adopted=True,
+    )
+    monkeypatch.setattr(LEASES, "scan", lambda *_args, **_kwargs: [adopted])
+    blocks = _foreign_recovery_blocks(
+        object(), cfg, Path("unused"), object(), [foreign, independent], "controller", 100.0
+    )
+    assert "harness-owned" in blocks["ONGOING"]
+    assert "INDEPENDENT" not in blocks
+    rows = _bounded_action_rows(
+        cfg, [foreign, independent], "controller", 100.0, recovery_blocks=blocks
+    )
+    assert rows[0]["state"] == "operator_unavailable"
+    assert rows[0]["next_call"]["mcp"]["tool"] == "ddflow_claim"
+    assert rows[1]["state"] == "actionable"
 
 
 def test_b92_zero_action_budget_preserves_a_live_exact_question(cfg):

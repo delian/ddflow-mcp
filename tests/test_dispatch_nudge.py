@@ -245,6 +245,16 @@ def test_b92_bounded_fill_actions_trim_raw_start_fallback():
     assert "start: a, b" in text and "start: a, b, c" not in text
 
 
+def test_b92_output_budget_help_matches_typed_and_zero_slot_routes():
+    chars = DispatchConfig.__dataclass_fields__["nudge_max_chars"].metadata["ddflow.knob"].doc
+    items = DispatchConfig.__dataclass_fields__["nudge_max_items"].metadata["ddflow.knob"].doc
+    assert "compact" in chars or "compaction" in chars
+    assert "suppress" in chars
+    assert "pending" in items.lower()
+    assert "completion" in items and "no-worktree" in items
+    assert "ordinary" in items
+
+
 def test_b92_shared_resume_budget_help_covers_both_consumers():
     doc = DispatchConfig.__dataclass_fields__["resume_per_lane_h"].metadata["ddflow.knob"].doc
 
