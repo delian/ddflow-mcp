@@ -1,0 +1,21 @@
+{
+  "_meta": {
+    "recorded": false,
+    "synthetic": true,
+    "source": "synthetic: the rendering of the descriptor's [headless] template for fixed inputs; a snapshot of what ddflow would launch, not a capture of a run (the flags were read from codex exec --help 0.172.0 and accepted by codex in the 2026-11-26 container probe, probes/agents/codex/out/p17-exec-stub)",
+    "version": "0.172.0"
+  },
+  "inputs": {
+    "model": "m1",
+    "cwd": "/w"
+  },
+  "expect": [
+    "codex",
+    "exec",
+    "--model",
+    "m1",
+    "--sandbox",
+    "workspace-write",
+    "--json"
+  ]
+}

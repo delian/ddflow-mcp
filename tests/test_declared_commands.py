@@ -31,12 +31,18 @@ from ddflow.surfaces.declared import (
     setup,
 )
 from ddflow.surfaces.declared.answer import ANSWER_PARAMS
+from ddflow.surfaces.registry import Param
 from ddflow.surfaces.tools import ADD_TOOLS, TOOLS
 
 FAMILIES = (
     knowledge, records, queue, lifecycle, rules, review, setup, reporting, hooks, flow, memory, export, cadence,
 )  # fmt: skip
 DECLARED = [c for f in FAMILIES for c in f.COMMANDS]
+
+
+def test_additional_flags_are_refused_on_positionals():
+    with pytest.raises(ValueError, match="additional CLI flags"):
+        Param("item", positional=True, additional_flags=("--item",))
 
 
 @pytest.mark.parametrize(
@@ -375,8 +381,8 @@ def test_the_reporting_commands_keep_the_shapes_the_migration_found():
     entry = TOOLS["ddflow_render"]
     assert entry["text"]({"show": "board"}) is True and entry["text"]({}) is False
     assert entry["payload"]({"show": "board"}) == "text" and entry["payload"]({}) == ("files",)
-    # `history`: the flag is `--agent`, the argument `by_agent`, the metavar the old one
-    parsed = build_parser().parse_args(["history", "--agent", "someone", "--tail", "3"])
+    # `history`: both current CLI agent spellings share MCP's by_agent parameter
+    parsed = build_parser().parse_args(["history", "--by-agent", "someone", "--tail", "3"])
     assert (parsed.by_agent, parsed.tail, parsed.limit) == ("someone", 3, 40)
     assert list(TOOLS["ddflow_history"]["properties"]) == [
         "item", "kind", "since", "limit", "tail", "by_agent",

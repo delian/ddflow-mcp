@@ -173,6 +173,15 @@ COMMANDS: dict[str, tuple[str, str, list[str]]] = {
         "absent, not passing.",
         [],
     ),
+    "schedule": (
+        "Schedule a job from plain words",
+        "Translate the operator's words ('in 5 minutes', 'every 3rd week', 'every 1st of January') "
+        "into ONE spec of the closed time grammar, show the next five fire times with "
+        "`ddflow schedule preview`, then `ddflow schedule add` -- never inventing a field. A job "
+        "an agent adds starts DISABLED and a person enables it. Also list, edit, pause and remove. "
+        "Scope: what the operator asked for, in their words.",
+        ["scope"],
+    ),
     "perf_report": (
         "Answer performance questions from the perf report",
         "When the operator asks how slow, how expensive or how a gate, reviewer, model or "

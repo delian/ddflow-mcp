@@ -1,8 +1,8 @@
 # Spawn plan (XA-spawn-plan)
 
 `ddflow spawn --plan` answers "how do I start worker W, with this model, effort, permissions and
-budget?" with a **plan**. It starts nothing, claims nothing and writes nothing; the verb that runs a
-worker is a later item (XA-spawn-run), and the plan says so in its `run` field.
+budget?" with a **plan**. It starts nothing and claims nothing; `--run` (below) starts one, and the
+plan's `run` field says whether that call is available and why not.
 
     ddflow spawn --plan --worker kilo --model provider/model --item X1
     ddflow spawn --plan --worker claude --model sonnet --effort low --budget-usd 2 --permissions plan
@@ -17,14 +17,29 @@ own spawn depth) and `--remote` (ddflow runs where it cannot reach your shell or
 
 ## What the plan says
 
-- `route`: `native` (the caller's own harness starts a subagent with its built-in call and ddflow
-  prints the arguments), `process` (an argv run as a separate process) or `manual` (a printed brief
-  for a harness whose facts nobody read). The order tried is `spawn.route_order`.
-- `local` and `instruct` are always present: `local` says whether ddflow could run the worker here
-  (true when the route is `process`, the binary is on this machine and the server is not remote; it
-  does not mean an approved run command exists, which is XA-spawn-run), `instruct` is the snippet for the caller
-  (`process_argv`, `native_call` or `manual_brief`).
-- `mode`: `spawn` when ddflow could run it here (a person at a local shell, the worker's binary
+- `route`: `run` (the supervised `ddflow spawn --run --template T --item I`: private home, MCP door,
+  worktree, budget stop), `native` (the caller's own harness starts a subagent with its built-in call
+  and the plan prints the arguments), `process` (an argv run as a separate process) or `manual` (a
+  printed brief for a harness whose facts nobody read). The order tried is `spawn.route_order`;
+  `run` is tried first wherever `process` is allowed, and is usable when `spawn.enabled` is on, the
+  kill file is absent, a person approved a lane template for the worker and an `--item` is named;
+  the template names the model and budget, so a run needs no `--model`; a `--model` or `--route`
+  picks the approved template that names exactly it (none: the `process` route), and an explicit
+  `--budget-usd`, `--effort`, `--permissions` or `--task` keeps the `process` route. Each template is judged by the refusals `--run`
+  itself applies (route, key NAME, endpoint slots, caps); the call carries the caller's `--depth`.
+  With a remote server the lane runs on that host, in its own worktree there (the `reason`
+  says so). The caller reads `spawn status <lane>` at most once a minute until the lane is no
+  longer live (`lanes.run_idle_s` and `lanes.run_wall_s` bound it).
+- `run`: always present. `available` and the `reason` (the knob, the kill file, each template by
+  name: not approved -> `ddflow lanes approve <T>`, unsound -> `ddflow lanes`), the approved
+  `templates`, and the exact `call` (CLI argv, `ddflow_spawn` and `ddflow_admin action=spawn`
+  arguments) once an item is named.
+- `local` and `instruct` are always present: `local` says whether the worker could be run here
+  (the `run` route, or `process` with the binary on this machine and the server not remote),
+  `instruct` is the snippet for the caller (`spawn_run`, `process_argv`, `native_call` or
+  `manual_brief`).
+- `mode`: `run` for the `run` route (make the `spawn_run` call; the lane claims the item and its
+  supervisor records the end); `spawn` when it could be run here (a person at a local shell, the worker's binary
   present: `launch` holds the exact spec); `instruct` when the caller is itself an agent or ddflow
   runs remotely: `agent_action` holds the exact `argv`, `cwd`, expected outcome and the
   `record` call to make afterwards. The result is stored as `agent_reported`, never as
@@ -33,7 +48,14 @@ own spawn depth) and `--remote` (ddflow runs where it cannot reach your shell or
   permissions profile the worker lacks, a budget nothing enforces, an unset key NAME).
 - `unverified`: facts nobody read. They are listed, never filled in.
 - `caps`: children, depth and budget in force; `identity`: the `DDFLOW_AGENT` the worker acts as;
-  `claim`: the claim the worker's brief tells it to run first.
+  `claim`: for a `process` route the claim the CALLER makes first, for the worker's identity; the
+  argv's `cwd` is the worktree that claim creates (the main checkout only without an item or with
+  `--worktree none`); `agent_action.on_launch_failure` is the release to make when the process
+  never starts. A `{prompt_file}` argv (hermes `--query-file`) reads the brief from a file:
+  `agent_action.files` names it, written under `.ddflow/local/spawn/briefs/` by the plan when the server runs
+  on the caller's machine, else a path relative to the `cwd` the caller writes first. An argv
+  placeholder only a supervised lane renders (`{mcp_config}`, `{session}`) makes the `process`
+  route unusable and names the `spawn --run` call instead.
 
 Over MCP it is the `spawn` action of `ddflow_admin` (the existing admin family, no tool of its own
 in the lean list), for example
@@ -95,10 +117,27 @@ knob. Over MCP: `ddflow_admin action=spawn verb=stop lane=L` (no tool of its own
 Prompt: "stop lane cheap-impl-2026... and tell me when it has ended" -> `ddflow spawn stop <lane>`, then
 poll `spawn status <lane>` until its state is `ended`.
 
+## Results back to the master (AA-spawn-result)
+
+`ddflow spawn status <lane> --result` adds the lane's `result`; `ddflow spawn wait <lane> [--timeout S]`
+reads the lane every `spawn.wait_poll_s` until it is over, or until the timeout (capped by
+`spawn.wait_timeout_s`), and returns the same result with `timed_out` and the call that waits again
+(`poll`) and exit 2; it never blocks past the cap, and a non-finite `--timeout` is refused. The result: `state`, `over`, the end `class`, `exit_code` and
+`exit_meaning` from the lane's `lane.ended` record, `final_message` (the newest settled text, at most
+`spawn.result_chars` characters, cut and counted; `unavailable` or `possibly stale` when the events
+file was not read whole or events were dropped), `usage` (tokens, `cost_usd` and `cost_basis`:
+`stream` or `unavailable`, never 0), `worktree`, `branch`, `base`, `ahead` (commits on the branch
+past the base, -1 when unreadable) and the item's `gates` by outcome. The final message is the
+worker's text, so it comes FENCED as data (`<ddflow-record kind="handback" trust="agent">`): an
+"approved" sentence inside it is a quote, never an approval. Its hazard scan is SE-hazard-scan's
+engine; until it ships, `scan` says `unavailable`. Over MCP: `ddflow_admin action=spawn verb=wait
+lane=L timeout=60` or `verb=status lane=L result=true`. Prompt: "wait for lane L and show me what it
+did" -> `ddflow spawn wait L`.
+
 ## Knobs
 
 `[spawn]`: `enabled`, `max_total_budget_usd`, `kill_file`, `event_log_bytes`, `route_order`, `max_children`, `max_depth`, `default_profile`, `require_model`,
-`require_budget_cap`, `where` and `brief_chars`. Set them in the config file at any layer, with
+`require_budget_cap`, `where`, `brief_chars`, `result_chars`, `wait_timeout_s` and `wait_poll_s`. Set them in the config file at any layer, with
 `ddflow config spawn.<knob> <value>`, or over MCP with `ddflow_configure`. A harness descriptor's `[headless]` section is the source of its argv and flags (it wins);
 `templates/spawn_facts.toml` tops up what a descriptor has no field for (budget flag, cwd flag, native
 call) and answers alone for a harness whose descriptor has no `[headless]`.

@@ -1,0 +1,435 @@
+{
+  "_meta": {
+    "recorded": true,
+    "synthetic": false,
+    "source": "recorded: stdout of @github/copilot 1.0.116 `copilot --model probe-model --allow-all-tools --output-format json` with the prompt on stdin in the 2026-11-26 container probe (probes/agents/copilot/out/p11-home-stdin.stdout); the model endpoint was a canned BYOK stub, so the agent's events are real and the answer is canned.  Only events the recording holds have rules (session.start, result): the canned turn called no tool, so no tool or error event shape is claimed. The rules are the fixture's own until a copilot stream-rules file ships (lane C)",
+    "version": "1.0.116"
+  },
+  "rules": [
+    {
+      "when": {
+        "path": "type",
+        "equals": "session.start"
+      },
+      "emit": "started",
+      "fields": {
+        "session": "data.sessionId"
+      }
+    },
+    {
+      "when": {
+        "path": "type",
+        "equals": "result"
+      },
+      "emit": "settled",
+      "fields": {
+        "exit_code": "exitCode"
+      }
+    }
+  ],
+  "lines": [
+    {
+      "type": "session.start",
+      "data": {
+        "sessionId": "a48f4123-809b-46fd-a27c-49b2d89bb2d4",
+        "version": 1,
+        "producer": "copilot-agent",
+        "copilotVersion": "1.0.116",
+        "startTime": "2026-11-26T19:33:47.092Z",
+        "selectedModel": "probe-model",
+        "contextTier": null,
+        "context": {
+          "cwd": "/home/probe/wt",
+          "gitRoot": "/home/probe/wt",
+          "branch": "lane",
+          "headCommit": "74bfda3155a19ee8fbe6f33114ee9fb3b4c206e8"
+        },
+        "remoteSteerable": false,
+        "alreadyInUse": false
+      },
+      "id": "bebf74c3-582e-4690-b1fa-9dbc2fe55073",
+      "timestamp": "2026-11-26T19:33:47.128Z",
+      "parentId": null
+    },
+    {
+      "type": "session.mcp_server_status_changed",
+      "data": {
+        "serverName": "ddflow",
+        "status": "pending"
+      },
+      "ephemeral": true,
+      "id": "91640f72-8b2f-44c6-930c-3ee1cd074870",
+      "timestamp": "2026-11-26T19:33:47.339Z",
+      "parentId": "bebf74c3-582e-4690-b1fa-9dbc2fe55073"
+    },
+    {
+      "type": "session.mcp_server_status_changed",
+      "data": {
+        "serverName": "ddflow",
+        "status": "connected",
+        "configSource": "user"
+      },
+      "ephemeral": true,
+      "id": "8721b74c-3a17-417d-9484-db53107aea19",
+      "timestamp": "2026-11-26T19:33:47.378Z",
+      "parentId": "bebf74c3-582e-4690-b1fa-9dbc2fe55073"
+    },
+    {
+      "type": "session.mcp_server_tools_loaded",
+      "data": {
+        "serverName": "ddflow",
+        "toolCount": 1
+      },
+      "ephemeral": true,
+      "id": "52864ed4-2b29-4296-9893-b57fa35d00fc",
+      "timestamp": "2026-11-26T19:33:47.378Z",
+      "parentId": "bebf74c3-582e-4690-b1fa-9dbc2fe55073"
+    },
+    {
+      "type": "session.skills_loaded",
+      "data": {
+        "skills": [
+          {
+            "name": "customize-cloud-agent",
+            "commandName": "customize-cloud-agent",
+            "description": "Skill for customizing the Copilot cloud agent (formerly known as Copilot coding agent) environment, including copilot-setup-steps.yml configuration, preinstalling tools and dependencies, runners, and settings. Use when the user mentions copilot-setup-steps, copilot setup steps, or wants to configure the cloud agent environment.",
+            "source": "builtin",
+            "userInvocable": false,
+            "enabled": true,
+            "path": "/home/probe/.cache/copilot/pkg/linux-x64/1.0.116/builtin/customize-cloud-agent/SKILL.md"
+          },
+          {
+            "name": "github-pr-media",
+            "commandName": "github-pr-media",
+            "description": "Upload an image or video to GitHub's user attachments API and embed it in a pull request description or comment. Use when asked to add screenshots, diagrams, recordings, or other media to a PR or GitHub comment.",
+            "source": "builtin",
+            "userInvocable": false,
+            "enabled": true,
+            "path": "/home/probe/.cache/copilot/pkg/linux-x64/1.0.116/builtin/github-pr-media/SKILL.md"
+          },
+          {
+            "name": "pr-stack",
+            "commandName": "pr-stack",
+            "description": "Manage GitHub pull request stacks. Use before merging or landing a PR and its dependencies (including partial merges), or creating, splitting, extending, restacking, or rebasing dependent PRs. Uses Git branches/worktrees and native GitHub Stack linking; not for independent PRs.",
+            "source": "builtin",
+            "userInvocable": false,
+            "enabled": true,
+            "path": "/home/probe/.cache/copilot/pkg/linux-x64/1.0.116/builtin/pr-stack/SKILL.md"
+          }
+        ],
+        "warnings": [],
+        "errors": []
+      },
+      "ephemeral": true,
+      "id": "338d1a58-a18d-406b-ad0a-07395944b25b",
+      "timestamp": "2026-11-26T19:33:47.472Z",
+      "parentId": "bebf74c3-582e-4690-b1fa-9dbc2fe55073"
+    },
+    {
+      "type": "session.mcp_servers_loaded",
+      "ephemeral": true,
+      "data": {
+        "servers": [
+          {
+            "name": "ddflow",
+            "status": "connected",
+            "source": "user",
+            "serverMetadata": {
+              "instructions": null
+            }
+          }
+        ]
+      },
+      "id": "f78d307e-4cff-402a-bdc9-cc4d3f7b649c",
+      "timestamp": "2026-11-26T19:33:47.527Z",
+      "parentId": "bebf74c3-582e-4690-b1fa-9dbc2fe55073"
+    },
+    {
+      "type": "session.tools_updated",
+      "data": {
+        "model": "probe-model"
+      },
+      "ephemeral": true,
+      "id": "4f2804d5-8bd4-44b8-863a-f2cc57b743ae",
+      "timestamp": "2026-11-26T19:33:47.544Z",
+      "parentId": "bebf74c3-582e-4690-b1fa-9dbc2fe55073"
+    },
+    {
+      "type": "instruction.update",
+      "data": {
+        "content": "<system_reminder>\n<environment_limitations>\nCurrent command-sandbox guidance, superseding earlier sandbox status:\nYou are *not* operating in a sandboxed environment dedicated to this task. You may be sharing the environment with other users.\n</environment_limitations>\n</system_reminder>",
+        "authority": "runtime",
+        "lifetime": "persistent",
+        "boundary": "nextModelRequest",
+        "fallback": "rebuildSystemPrompt",
+        "name": "sandbox-guidance"
+      },
+      "id": "f57c9e05-cd8a-4a45-a76b-edd8dd07d895",
+      "timestamp": "2026-11-26T19:33:47.546Z",
+      "parentId": "bebf74c3-582e-4690-b1fa-9dbc2fe55073"
+    },
+    {
+      "type": "user.message",
+      "data": {
+        "content": "say ok\n",
+        "hasSubmittedTask": true,
+        "transformedContent": "<current_datetime>2026-11-26T19:33:47.546+00:00</current_datetime>\n\nsay ok",
+        "messageId": "f8f050d4-fa67-4f51-be39-6ade593f39c7",
+        "supportedNativeDocumentMimeTypes": [],
+        "delivery": "idle",
+        "interactionId": "61a6eef7-5019-416b-b478-32df2fdd31a4",
+        "turnId": "0",
+        "parentAgentTaskId": "cbf688e6-ffbc-4500-bd46-48e09ad6d04e"
+      },
+      "id": "8e3eb0e2-796d-4ff6-93b9-700908e26482",
+      "timestamp": "2026-11-26T19:33:47.546Z",
+      "parentId": "f57c9e05-cd8a-4a45-a76b-edd8dd07d895"
+    },
+    {
+      "type": "assistant.turn_start",
+      "data": {
+        "turnId": "0",
+        "interactionId": "61a6eef7-5019-416b-b478-32df2fdd31a4",
+        "agentMode": "interactive"
+      },
+      "id": "2ce50541-f782-401a-b33f-b39da4fa61ba",
+      "timestamp": "2026-11-26T19:33:47.556Z",
+      "parentId": "b03b056d-45bc-4c21-bb99-42682bd1502c"
+    },
+    {
+      "type": "model.call_start",
+      "data": {
+        "turnId": "0",
+        "model": "probe-model"
+      },
+      "ephemeral": true,
+      "id": "3349f359-c4e2-4cfd-91b1-c5d364b88a81",
+      "timestamp": "2026-11-26T19:33:47.573Z",
+      "parentId": "2ce50541-f782-401a-b33f-b39da4fa61ba"
+    },
+    {
+      "type": "assistant.message_start",
+      "data": {
+        "messageId": "30028311-788b-4e53-b868-ae23b0e4ff05"
+      },
+      "ephemeral": true,
+      "id": "c4f7b1a4-80f9-4a89-b04c-b59b52bbb116",
+      "timestamp": "2026-11-26T19:33:47.647Z",
+      "parentId": "2ce50541-f782-401a-b33f-b39da4fa61ba"
+    },
+    {
+      "type": "assistant.message_delta",
+      "data": {
+        "messageId": "30028311-788b-4e53-b868-ae23b0e4ff05",
+        "deltaContent": "ok"
+      },
+      "ephemeral": true,
+      "id": "ce8490a6-2f6a-4e7c-9605-7fa95c7eb765",
+      "timestamp": "2026-11-26T19:33:47.647Z",
+      "parentId": "2ce50541-f782-401a-b33f-b39da4fa61ba"
+    },
+    {
+      "type": "model.call_finished",
+      "data": {
+        "turnId": "0",
+        "dispatchDurationMs": 79,
+        "outcome": "success",
+        "editClassifierVersion": 1,
+        "interactionId": "61a6eef7-5019-416b-b478-32df2fdd31a4",
+        "containsBuiltInFileEditRequest": false
+      },
+      "ephemeral": true,
+      "id": "53b5b96d-7dea-4b0d-bb5f-21ae5f14c72e",
+      "timestamp": "2026-11-26T19:33:47.657Z",
+      "parentId": "2ce50541-f782-401a-b33f-b39da4fa61ba"
+    },
+    {
+      "type": "assistant.message",
+      "data": {
+        "messageId": "30028311-788b-4e53-b868-ae23b0e4ff05",
+        "originatingMessageId": "f8f050d4-fa67-4f51-be39-6ade593f39c7",
+        "model": "probe-model",
+        "content": "ok",
+        "toolRequests": [],
+        "interactionId": "61a6eef7-5019-416b-b478-32df2fdd31a4",
+        "turnId": "0",
+        "rte": false,
+        "apiCallId": "c1"
+      },
+      "id": "40aa54e3-7255-407c-8336-0cebd6cb928f",
+      "timestamp": "2026-11-26T19:33:47.658Z",
+      "parentId": "2ce50541-f782-401a-b33f-b39da4fa61ba"
+    },
+    {
+      "type": "model.call_final_result",
+      "data": {
+        "model": "probe-model",
+        "isByok": true,
+        "result": "success"
+      },
+      "ephemeral": true,
+      "id": "a23544a3-3d11-4535-b190-667f85081fac",
+      "timestamp": "2026-11-26T19:33:47.659Z",
+      "parentId": "40aa54e3-7255-407c-8336-0cebd6cb928f"
+    },
+    {
+      "type": "assistant.turn_end",
+      "data": {
+        "turnId": "0"
+      },
+      "id": "768a5da2-8350-4f47-b483-25d9a74cf3ea",
+      "timestamp": "2026-11-26T19:33:47.659Z",
+      "parentId": "40aa54e3-7255-407c-8336-0cebd6cb928f"
+    },
+    {
+      "type": "session.usage_checkpoint",
+      "data": {
+        "totalNanoAiu": 0,
+        "totalPremiumRequests": 0,
+        "modelCacheState": [],
+        "promptCacheBreakState": [
+          {
+            "conversation": "main",
+            "models": {},
+            "lastActiveModel": "probe-model",
+            "pendingRewriteSources": [],
+            "prefixes": {
+              "byok:chat_completions:probe-model": {
+                "contributions": {
+                  "system.layout": "08b667078767",
+                  "system.wire": "c1b2ad8cb227",
+                  "system:code_change_instructions": "4790e7738b9f",
+                  "system:customized_identity_preamble": "6770ae0b8f3f",
+                  "system:dynamic_guidelines": "93506f5b7aaa",
+                  "system:environment_context": "77f5e36459ee",
+                  "system:environment_limitations": "c37a3cb427f9",
+                  "system:final_instructions": "42885e06aebe",
+                  "system:git_commit_trailer": "016674f7bf89",
+                  "system:identity_task_instructions": "adb5ce208724",
+                  "system:interaction_mode": "97bbc442dfce",
+                  "system:model_information": "9c7ce7edd0b2",
+                  "system:search_and_delegation": "0b5fcf95abcd",
+                  "system:system_notifications": "d5957a8836e5",
+                  "system:tone_and_style": "cd4c10cfdb57",
+                  "system:tool_efficiency": "cb7de732a200",
+                  "system:tool_instructions": "c70716c8e7a2",
+                  "system:tool_intro": "2c07d9f78963",
+                  "system:version_information": "f732bf747fb5",
+                  "system:workspace_context": "fad78e59f4ba",
+                  "tool:00e48db34ccb": "ccabc92d0198",
+                  "tool:0ebb429fa86d": "2ba38ca0395e",
+                  "tool:262121c5372b": "d43ca2195f58",
+                  "tool:28c2dec15a9b": "73c33c7e327a",
+                  "tool:2bcb43cbc8f6": "36e4865dbbfe",
+                  "tool:30a772f30a18": "0ff0160bf088",
+                  "tool:37d2b12d5d9a": "cfdb40c92cf2",
+                  "tool:4ec7c53222c8": "4a9a15fea6c1",
+                  "tool:502832c127c9": "914ab2e3b067",
+                  "tool:5040218d7365": "ce667ed552a7",
+                  "tool:6775ed68b464": "e41d2d904b05",
+                  "tool:6d723e9b3718": "f48f3d1dab1d",
+                  "tool:6f1d832dc49f": "0859497a0f50",
+                  "tool:774f08219297": "23c3ba2c7e81",
+                  "tool:96d4abcf0f2a": "c0907cef61b9",
+                  "tool:9c53c074d7ac": "285e53488748",
+                  "tool:d958bea71828": "acaa3db1f3f3",
+                  "tool:f9aaca61f315": "cbd812f2d046",
+                  "tool:fa8847b0c331": "771a712f35d0",
+                  "tool:faefbbbf05cb": "b49b7c62d7b8",
+                  "tools.order": "90eea9b9de86"
+                },
+                "labels": {
+                  "tool:00e48db34ccb": "tool:read_agent",
+                  "tool:0ebb429fa86d": "tool:task",
+                  "tool:262121c5372b": "tool:edit",
+                  "tool:28c2dec15a9b": "tool:glob",
+                  "tool:2bcb43cbc8f6": "tool:view",
+                  "tool:30a772f30a18": "tool:list_agents",
+                  "tool:37d2b12d5d9a": "tool:bash",
+                  "tool:4ec7c53222c8": "tool:sql",
+                  "tool:502832c127c9": "tool:fetch_copilot_cli_documentation",
+                  "tool:5040218d7365": "tool:write_agent",
+                  "tool:6775ed68b464": "tool:read_bash",
+                  "tool:6d723e9b3718": "tool:list_bash",
+                  "tool:774f08219297": "tool:run_dynamic_workflow",
+                  "tool:96d4abcf0f2a": "tool:stop_bash",
+                  "tool:9c53c074d7ac": "tool:skill",
+                  "tool:f9aaca61f315": "tool:session_store_sql",
+                  "tool:fa8847b0c331": "tool:create",
+                  "tool:faefbbbf05cb": "tool:grep"
+                },
+                "system_text": "b3d444a679c4",
+                "semantic_inputs": {
+                  "additionalInstructions": "74234e98afe7",
+                  "coauthorEnabled": "b5bea41b6c62",
+                  "customInstructions": "74234e98afe7",
+                  "gitCommitTrailerInstructions": "5bfa58ba6167",
+                  "githubMcpUserOverride": "fcbcf165908d",
+                  "hasCanvasRenderer": "fcbcf165908d",
+                  "hasContentExclusion": "fcbcf165908d",
+                  "hasInteractiveMode": "fcbcf165908d",
+                  "hasSystemNotifications": "b5bea41b6c62",
+                  "hfmaxQuestionGuidance": "74234e98afe7",
+                  "organizationCustomInstructions": "74234e98afe7",
+                  "selectedAgentInstructions": "74234e98afe7",
+                  "stablePromptPrefixArm": "false",
+                  "subagentModelPreferences": "74234e98afe7",
+                  "systemMessageContent": "74234e98afe7",
+                  "systemMessageContentBlocks": "74234e98afe7",
+                  "toolInstructions": "74234e98afe7",
+                  "version": "4cd4ac1c8477"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "id": "e85091db-54a4-4979-8be2-b55e8e571ce8",
+      "timestamp": "2026-11-26T19:33:47.663Z",
+      "parentId": "768a5da2-8350-4f47-b483-25d9a74cf3ea"
+    },
+    {
+      "type": "assistant.idle",
+      "data": {},
+      "ephemeral": true,
+      "id": "3f846763-0d92-4f12-9a16-65bbb86000c7",
+      "timestamp": "2026-11-26T19:33:47.664Z",
+      "parentId": "e85091db-54a4-4979-8be2-b55e8e571ce8"
+    },
+    {
+      "type": "result",
+      "timestamp": "2026-11-26T19:33:47.702Z",
+      "sessionId": "a48f4123-809b-46fd-a27c-49b2d89bb2d4",
+      "exitCode": 0,
+      "usage": {
+        "premiumRequests": 0,
+        "totalApiDurationMs": 76,
+        "sessionDurationMs": 611,
+        "codeChanges": {
+          "linesAdded": 0,
+          "linesRemoved": 0,
+          "filesModified": []
+        }
+      }
+    }
+  ],
+  "exit_code": 0,
+  "expect": {
+    "events": [
+      [
+        "started",
+        {
+          "session": "a48f4123-809b-46fd-a27c-49b2d89bb2d4"
+        }
+      ],
+      [
+        "settled",
+        {
+          "exit_code": 0
+        }
+      ]
+    ],
+    "skipped": 18,
+    "state": "exited"
+  }
+}

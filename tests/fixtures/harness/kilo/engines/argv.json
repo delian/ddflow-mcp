@@ -17,6 +17,8 @@
     "m1",
     "--session",
     "s1",
+    "--dir",
+    "/w",
     "--auto",
     "--format",
     "json"

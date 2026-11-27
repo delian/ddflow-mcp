@@ -1,0 +1,33 @@
+{
+  "_meta": {
+    "recorded": false,
+    "synthetic": true,
+    "source": "synthetic: the rendering of the descriptor's [headless] template for fixed inputs; a snapshot of what ddflow would launch, not a capture of a run (the flags were accepted by copilot in the 2026-11-26 container probe, probes/agents/copilot/out/p11, p13, p15; --reasoning-effort is read from --help only)",
+    "version": "1.0.116"
+  },
+  "inputs": {
+    "model": "m1",
+    "effort": "high",
+    "session": "s1",
+    "cwd": "/w"
+  },
+  "expect": [
+    "copilot",
+    "--model",
+    "m1",
+    "--reasoning-effort",
+    "high",
+    "--resume",
+    "s1",
+    "--allow-tool",
+    "write",
+    "--allow-tool",
+    "shell",
+    "--allow-tool",
+    "ddflow",
+    "--deny-tool",
+    "shell(git push)",
+    "--output-format",
+    "json"
+  ]
+}

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ...core import outcome as O
 from ...services import gates as GD
 from ...services.gates.outcomes import _review_evidence
 from ...services.gates.rounds import rounds_used as _rounds_used
@@ -55,6 +56,57 @@ def _settle_mark(counts: dict[str, int], used: int, cap: int) -> dict[str, Any]:
         }
         if refuted
         else {"findings_fixed": {"confirmed": counts.get("confirmed", 0), **rounds}}
+    )
+
+
+def _release_settled(
+    log,
+    cfg,
+    it,
+    gate: str,
+    how: str,
+    why: str,
+    counts: dict[str, int],
+    resolved: list[str] | None = None,
+) -> O.Outcome:
+    """Record a settled-triage pass without a redundant reviewer round.
+
+    ``resolved`` names only the confirmed digests answered by unchanged-delta adjudication
+    at this full review's exact head. It is resolution evidence, not reviewer evidence.
+    """
+    rec = it.gates.get(gate) if it is not None else None
+    recorded = (rec.evidence or {}) if rec is not None else {}
+    mark = _settle_mark(counts, _rounds_used(it, gate), cfg.review.max_rounds)
+    if resolved:
+        mark["unchanged_delta_fixed"] = {
+            "reviewed_head": recorded.get("reviewed_head"),
+            "digests": resolved,
+        }
+    GD.record(
+        log,
+        cfg,
+        it.id,
+        gate,
+        "passed",
+        reason="",
+        evidence={**recorded, **mark},
+        by=rec.by if rec is not None else "",
+    )
+    flag = "ON REFUTATION (flagged)" if counts.get("refuted") else "(findings fixed)"
+    tag = f"{it.id}.{gate}" if it is not None else gate
+    text = (
+        f"{why} No round was counted: recorded {tag} = passed {flag}: every one of the "
+        f"{counts.get('findings', 0)} finding(s) has a verdict with its probe "
+        f"({counts.get('refuted', 0)} refuted, {counts.get('confirmed', 0)} confirmed)"
+    )
+    return O.ok(
+        "review",
+        id=getattr(it, "id", ""),
+        gate=gate,
+        outcome="passed",
+        findings=[],
+        how=how,
+        text=text,
     )
 
 

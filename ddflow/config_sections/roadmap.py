@@ -73,6 +73,11 @@ class RoadmapConfig:
         doc="The most findings of one kind that a roadmap review run lists as proposals (default 50). Every finding is still counted and the report says how many were cut, so a run over a queue with thousands of overlaps stays readable and bounded. 0 lists none.",
         check=_count,
     )
+    max_bugs_per_run: int = knob(
+        50,
+        doc="The most open baseline-red bugs one roadmap review run rechecks on the base (default 50; each bug costs one pytest run). Bugs sharing a fix task are never split across runs: a run stops adding fix tasks once the next would pass this bound, but always takes the first whole fix task, so one larger than the bound runs alone and the run says so. The rest wait for the next run and are named in its notes. 0 means no bound.",
+        check=_count,
+    )
     check_max_bytes: int = knob(
         4_000_000,
         doc="The largest findings file `ddflow roadmap review check` reads, in bytes (default 4 MB). A larger file is refused by name instead of read, so a reviewer cannot make the check load an unbounded document. 0 means no cap.",

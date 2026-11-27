@@ -217,12 +217,14 @@ def test_detach_relaunches_the_review_as_the_resolved_holder(monkeypatch):
         return SimpleNamespace(exit=0, data={"id": "j", "pid": 1, "log": "/tmp/l"}, reason="")
 
     monkeypatch.setattr(CR.AJ, "job_detach", fake_detach)
+    monkeypatch.setattr(CR.AJ, "watch_detached", lambda *a, **k: CR.AJ.Watched("started"))
     a = SimpleNamespace(_argv=["--detach", "T1", "--gate", "critic"], id=["T1"])
     c = SimpleNamespace(
         repo=Path("."),
         called_from=Path("."),
         log=SimpleNamespace(agent_id="role"),
         out=lambda *a, **k: None,
+        json=False,
     )
     assert CR._detach(a, c) == CR.OK
     assert "--agent=role" in called["command"], called
@@ -275,6 +277,8 @@ def test_detach_emits_a_stop_command_in_the_prose_and_the_data(monkeypatch):
         )
 
     monkeypatch.setattr(CR.AJ, "job_detach", fake_detach)
+    # the pid is made up: the watch (B48e878f20c) is told the run started reviewing
+    monkeypatch.setattr(CR.AJ, "watch_detached", lambda *a, **k: CR.AJ.Watched("started"))
 
     def out(human, data=None):
         captured.update(human=human, data=data)
@@ -285,6 +289,7 @@ def test_detach_emits_a_stop_command_in_the_prose_and_the_data(monkeypatch):
         called_from=Path("."),
         log=SimpleNamespace(agent_id="role"),
         out=out,
+        json=False,
     )
     assert CR._detach(a, c) == CR.OK
     assert "kill -TERM -2618834" in captured["human"]
