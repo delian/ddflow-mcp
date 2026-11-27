@@ -76,3 +76,16 @@ def test_a_denied_answer_has_no_use_window(repo):
     shown = AP.approvals_show(repo, filed.id)
     assert shown.data["approval"]["usable_until"] is None, shown.data["approval"]
     assert "usable until" not in shown.data["text"], shown.data["text"]
+
+
+def test_the_askers_own_view_keeps_a_stale_answer(repo, monkeypatch):
+    """roborev 5479: the default `ddflow_session_asks` view must not drop a stale answer."""
+    from ddflow.surfaces.declared import approvals as DA
+
+    ask = _answered(repo)
+    later = time.time() + Config().approvals.use_ttl_s + 600
+    monkeypatch.setattr(AP.time, "time", lambda: later)
+    out = DA._asks(repo, {}, "asker")
+    assert any(r["id"] == ask and r["status"].startswith("stale") for r in out.data["asks"]), (
+        out.data
+    )
