@@ -397,7 +397,10 @@ _DEFAULT_SHARE = SuitesConfig().overdue_share
 
 def _overdue_share(cfg: Any) -> float:
     """`[suites].overdue_share`; a hand-built config without it gets the knob's own default."""
-    return float(getattr(getattr(cfg, "suites", None), "overdue_share", _DEFAULT_SHARE))
+    suites = getattr(cfg, "suites", None)
+    if suites is None or not hasattr(suites, "overdue_share"):
+        return _DEFAULT_SHARE
+    return float(cfg.suites.overdue_share)
 
 
 def _wait_budget(cfg: Any) -> float:
