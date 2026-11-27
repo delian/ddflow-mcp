@@ -406,7 +406,15 @@ def _abandon_stale_backlog(repo: Path, log, agent: str, a, cfg) -> dict:
     # invokes it without importing another API surface or running remote IO under the lock.
     finish = getattr(snapshot, "_deferred_disposal", None)
     if out.exit == 0 and finish is not None:
+        if not callable(finish):
+            raise RuntimeError(
+                "deferred disposal is not callable; the settled state needs inspection"
+            )
         finish()
+    elif out.exit == 0:
+        raise RuntimeError(
+            "abandon settled without its disposal continuation; inspect before repeating"
+        )
     return _abandon_result(out, a.item, patch)
 
 

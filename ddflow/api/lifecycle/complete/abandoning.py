@@ -68,7 +68,12 @@ def _abandon_release(log, item: str, reason: str, verified_state) -> None:
 
 
 def _abandon_outcome(repo, cfg, log, item, location, verified_state, data) -> O.Outcome:
-    """Return the outcome, with a deferred guarded-disposal continuation for prevalidated state."""
+    """Return outcome plus a documented guarded-disposal continuation for prevalidated state.
+
+    On every successful verified abandonment, the SAME supplied State receives one callable
+    ``_deferred_disposal``. Its mandatory companion behavior, outside the original append
+    lock, is part of this internal contract; its absence is an error, not a green outcome.
+    """
     out = O.Outcome(kind="item.abandoned", data=data)
     if verified_state is not None:
 

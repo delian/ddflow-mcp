@@ -103,6 +103,11 @@ def _existing_work_paths(wt: Path, candidates: set[str]) -> tuple[set[str], dict
             elif stat.S_ISREG(mode):
                 regular.add(name)
             elif stat.S_ISDIR(mode):
+                # A directory is a tracked gitlink ONLY when the outer index says 160000.
+                # Embedded-but-untracked repos stay unmeasurable, however clean they look.
+                indexed = W.git(wt, "ls-files", "--stage", "--", name)
+                if not indexed.ok or not indexed.out.startswith("160000 "):
+                    return None
                 top = W.git(path, "rev-parse", "--show-toplevel")
                 nested = W.status(path)
                 if not top.ok or Path(top.out.strip()).resolve() != path.resolve():

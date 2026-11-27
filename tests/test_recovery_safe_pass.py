@@ -541,6 +541,23 @@ def test_apply_requeues_only_the_named_orphan_entry(repo):
     assert MQ.get(repo, "T2").state == MQ.RUNNING
 
 
+def test_untracked_embedded_repo_is_never_mistaken_for_a_measured_gitlink(repo):
+    """An untracked nested repo must be unknown even when it is internally clean."""
+    _log, wt, _planned = _stale_backlog_plan(repo)
+    nested = wt / "embedded"
+    nested.mkdir()
+    W.git(nested, "init", "-q", check=True)
+    (nested / "file.txt").write_text("first commit\n")
+    W.git(nested, "add", "file.txt", check=True)
+    W.git(nested, "commit", "-qm", "first", check=True)
+    assert tree_snapshot(repo, str(wt), "")[1] == ""
+
+    (nested / "file.txt").write_text("another nested commit\n")
+    W.git(nested, "add", "file.txt", check=True)
+    W.git(nested, "commit", "-qm", "second", check=True)
+    assert tree_snapshot(repo, str(wt), "")[1] == ""
+
+
 def test_actual_disposal_after_validation_handles_finished_job_and_new_event(repo):
     """Deferred cleanup uses fresh transactions: job closure, intervening writes and removal."""
     log, _wt, _action = _stale_backlog_plan(repo)
@@ -568,6 +585,23 @@ def test_actual_disposal_after_validation_handles_finished_job_and_new_event(rep
     events = list(log.read_all())
     assert any(event.kind == "job.ended" and event.subject == "J1" for event in events)
     assert any(event.kind == "worktree.removed" and event.subject == "T1" for event in events)
+
+
+def test_missing_disposal_continuation_is_a_loud_failure(repo, monkeypatch):
+    """A nonconforming producer can never make missing cleanup look like a successful abandon."""
+    log, _wt, action = _stale_backlog_plan(repo)
+    monkeypatch.setattr(
+        abandon_ops,
+        "_abandon_outcome",
+        lambda *args, **kwargs: abandon_ops.O.Outcome(kind="item.abandoned", data={}),
+    )
+    rows = SR.apply(repo, log, "recovery-test", [action])
+
+    assert rows[0]["applied"] is False, rows
+    assert "disposal continuation" in rows[0]["note"]
+    # The lifecycle event has already settled, but this is NOT a silently successful recovery:
+    # recovery reports an explicit failure and requires inspection rather than claiming cleanup.
+    assert fold(log.read_all()).items["T1"].terminal
 
 
 def test_propose_and_operator_actions_have_no_effect(repo):
@@ -724,7 +758,8 @@ def test_fingerprint_handles_symlinks_and_gitlinks(repo, special):
         (wt / "vendor" / "file.txt").write_text("different submodule content\n")
         W.git(wt / "vendor", "add", "file.txt", check=True)
         W.git(wt / "vendor", "commit", "-qm", "advance gitlink", check=True)
-    assert tree_snapshot(repo, str(wt), "")[1] != first
+    advanced = tree_snapshot(repo, str(wt), "")[1]
+    assert advanced and advanced != first
 
 
 def test_dirty_submodule_content_is_explicitly_unmeasurable_and_not_abandoned(repo):
