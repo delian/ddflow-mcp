@@ -76,7 +76,7 @@ def test_b38_read_verbs_load_and_fold_once(project: Path, monkeypatch):
         for i in fold(EventLog(project, "tester").read_all()).items.values()
         if i.state == "done"
     )
-    for argv in (("next", "--json"), ("show", done, "--json"), ("status", "--json")):
+    for argv in (("next", "--json"), ("show", done, "--json"), ("status", "--json"), ("board", "--json")):
         with _counts(monkeypatch) as got:
             _run(project, *argv)
         assert got["read_all"] == 1, (argv, got)

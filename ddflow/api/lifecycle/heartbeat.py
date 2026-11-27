@@ -136,15 +136,19 @@ def _last_lease_event(log, item: str, events=None) -> str:
     return kinds[-1] if kinds else ""
 
 
+def _is_released(log, gone, item: str, events) -> bool:
+    if gone is None or gone.terminal or gone.lease is not None or gone.removed:
+        return False
+    loaded = log.read_all() if events is None else events
+    return _last_lease_event(log, item, loaded) == "lease.released" and not [
+        n for n in LB.broken_notices(loaded, log.agent_id) if n["item"] == item
+    ]
+
+
 def _no_renewal(log, cfg, gone, item: str, events=None) -> O.Outcome | None:
     """The answer for an item whose lease must not be renewed, or None to renew."""
     finished = gone is not None and gone.terminal
-    released = False
-    if gone is not None and gone.lease is None and not gone.removed and not finished:
-        loaded = log.read_all() if events is None else events
-        released = _last_lease_event(log, item, loaded) == "lease.released" and not [
-            n for n in LB.broken_notices(loaded, log.agent_id) if n["item"] == item
-        ]
+    released = _is_released(log, gone, item, events)
     if finished or released:
         # A loop that outlives its item or its lease must not fail or extend anything
         # (LK-auto-heartbeat); a lease TAKEN from this agent still says so.
