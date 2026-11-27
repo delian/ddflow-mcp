@@ -28,6 +28,7 @@ def refusals(
     resume_flag: str,
     max_resumes: int,
     worktree_exists: bool,
+    home_kept: bool = True,
 ) -> list[Refusal]:
     """Why ``lane`` may not be resumed now, each with the exact next call; empty means it may."""
     out: list[Refusal] = []
@@ -56,6 +57,15 @@ def refusals(
                 "no_resume_flag",
                 "the harness's descriptor names no [headless].resume_flag: its sessions cannot be "
                 "resumed headless",
+                f"ddflow spawn --run --template {entry.template} --item {entry.item}  (a fresh run)",
+            )
+        )
+    if not home_kept:
+        out.append(
+            Refusal(
+                "no_agent_home",
+                "the harness keeps its sessions in its private agent home, which is removed when "
+                "the lane ends (AA-resume-agent-home)",
                 f"ddflow spawn --run --template {entry.template} --item {entry.item}  (a fresh run)",
             )
         )

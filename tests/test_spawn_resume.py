@@ -214,3 +214,16 @@ def test_the_kilo_lane_argv_gets_its_session_flag_before_the_message():
     opencode = OC.Binary("opencode", "/usr/bin/opencode", "1.19.0", True)
     none = OC._with_session(opencode, OC.argv_for(opencode))
     assert getattr(none, "status", "") == "unavailable" and "resume_flag" in none.detail
+
+
+def test_a_harness_whose_sessions_live_in_its_removed_agent_home_is_refused():
+    from types import SimpleNamespace as NS
+
+    from ddflow.services.spawn import resume as RSM
+
+    e = NS(state="ended", template="h", item="X-1", resumes=0, worktree="/w")
+    refs = RSM.refusals(
+        "L", e, {"session": "s"}, live=False, resume_flag="--resume", max_resumes=3,
+        worktree_exists=True, home_kept=False,
+    )  # fmt: skip
+    assert [r.code for r in refs] == ["no_agent_home"] and "AA-resume-agent-home" in refs[0].reason

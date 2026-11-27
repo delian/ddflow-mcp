@@ -202,6 +202,7 @@ def _resume_refusals(
         e.lane, e, ended, live=REG.live(e, CLOCK.wall()), resume_flag=flag,
         max_resumes=cfg.spawn.max_resumes,
         worktree_exists=bool(e.worktree) and Path(e.worktree).is_dir(),
+        home_kept=not (desc is not None and desc.mcp is not None and desc.mcp.config_file),
     )  # fmt: skip
     if refs and refs[0].code == "live":
         return refs, t
