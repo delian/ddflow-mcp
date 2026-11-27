@@ -146,6 +146,7 @@ def test_a_removal_that_fails_is_kept_not_reported_removed(repo, monkeypatch):
     lane = _lane(repo)
     run = lane / "pytest-of-someone" / "pytest-3"
     run.mkdir(parents=True)
+    (run / f"{TR.RUN_MARK}{_dead_pid()}").write_text("")
     monkeypatch.setattr(IFS, "rmtree_owned", lambda *_a, **_k: None)  # a silent failure
     from ddflow.services.cleanup import plan as PL
 
@@ -212,3 +213,17 @@ def test_a_markerless_pytest_run_that_changed_recently_is_kept(repo):
     assert code == 0, out + err
     assert fresh.exists()
     assert "no owner marker and changed recently" in out
+
+
+def test_with_no_quiet_period_a_markerless_run_is_never_removed(repo):
+    _init(repo)
+    lane = _lane(repo)
+    old = lane / "pytest-of-other" / "pytest-2"
+    old.mkdir(parents=True)
+    os.utime(old, (0, 0))
+
+    _removed, kept = TR.clean_lane(
+        repo, lane, TR.ScratchRule("ddflow-ci.", Path, lambda _d: None), now=1e12, quiet_after_s=0
+    )
+
+    assert old.exists() and any(k["name"] == "pytest-of-other/pytest-2" for k in kept)

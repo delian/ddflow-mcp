@@ -56,8 +56,8 @@ def work_tmp(repo: Path, *, agent: str = "", clean: bool = False) -> O.Outcome:
     who = cfg.agent.id or log.agent_id
     extra: dict = {}
     if clean:
-        if TR.is_system(Path(repo), cfg):
-            extra = {"removed": [], "kept": [{"name": "(system temp)", "why": SYSTEM_NOT_OURS}]}
+        if TR.is_system(Path(repo), cfg):  # nothing ddflow may clean: exit 2, never a clean 0
+            return O.nothing("work.tmp", SYSTEM_NOT_OURS, lane=who, removed=[], kept=[])
         else:
             lane = TR.lane_dir(Path(repo), cfg, who)
             rule = TR.ScratchRule(CI.SCRATCH_PREFIX, CI.owner_marker, PL._owner_alive)

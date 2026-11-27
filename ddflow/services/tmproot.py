@@ -348,7 +348,9 @@ def clean_lane(
         if run_in_progress(d):
             kept.append({"name": name, "why": "a live pytest run owns it"})
             continue
-        if not any(d.glob(RUN_MARK + "*")) and _changed_within(d, now - quiet_after_s):
+        if not any(d.glob(RUN_MARK + "*")) and (
+            quiet_after_s <= 0 or _changed_within(d, now - quiet_after_s)
+        ):  # no quiet period configured: a markerless run is never judged dead
             kept.append({"name": name, "why": "no owner marker and changed recently"})
             continue
         IFS.rmtree_owned(d)
@@ -372,7 +374,7 @@ def clean_lane(
 def _changed_within(d: Path, since: float) -> bool:
     """Did anything under ``d`` change after ``since``? Unreadable counts as changed (keep)."""
     try:
-        return any(p.lstat().st_mtime > since for p in (d, *d.rglob("*")))
+        return d.lstat().st_mtime > since or any(p.lstat().st_mtime > since for p in d.rglob("*"))
     except OSError:
         return True
 
@@ -405,13 +407,6 @@ def _pytest_runs(lane_path: Path) -> tuple[list[Path], list[str]]:
             d for d in children if _RUN_DIR.fullmatch(d.name) and d.is_dir() and not d.is_symlink()
         ]
     return out, unreadable
-
-
-def pytest_leftovers(lane_path: Path) -> list[Path]:
-    """The pytest run directories (``pytest-of-*/pytest-N``) in one lane folder that no live
-    process owns: what `ddflow work tmp --clean` removes. A run whose owner cannot be told
-    apart from a live one (`run_in_progress`) is never listed."""
-    return [d for d in _pytest_runs(lane_path)[0] if not run_in_progress(d)]
 
 
 #: The marker a running pytest leaves in its own base temp: ``.run-<pid>``.
