@@ -30,12 +30,13 @@ from ...services.dispatch import nudge as N
 from ...services.swarm import lanehooks_check as CK
 from .._base import _load
 from ..dispatch import dispatch as _dispatch
-from . import hooks_continuation as HC
+from .hooks_continuation import _continuation as _decide_continuation
+from .hooks_continuation import _other_open_session as _sib
+from .hooks_continuation import _stop_at_end as _decide_stop_at_end
 from .session import _check_msg, _record_compaction, _session_start
 
-#: The sibling-session check the session-end decision uses, kept here as the hook surface's own
-#: name (tests patch it to stage a race, Be404de308f).
-_other_open_session = HC._other_open_session
+#: The session-end sibling check, a name tests patch (Be404de308f).
+_other_open_session = _sib
 
 
 def _hook_line(name: str, armed) -> str:
@@ -381,9 +382,9 @@ def _on_lifecycle(
         # of one agent ending at once, the later reader sees the other ended and pauses, so the
         # work is never left to a lapsing lease by both skipping (roborev 5202).
         fresh = fold(log.read_all(), strict=False)
-        note = HC._stop_at_end(
+        note = _decide_stop_at_end(
             repo, cfg, fresh, sid, who.id, str(p.raw.get("reason") or ""),
-            check=lambda st, a, s: _other_open_session(st, a, s),  # noqa: PLW0108 -- read at call time (test seam)
+            check=lambda st, a, s: _other_open_session(st, a, s),  # noqa: PLW0108 -- read at call time
         )  # fmt: skip
         return _HookResult(result=closed, note=note)
     return _HookResult(result=S.record_inflight(log, cfg, sid, events, st, who.id))
@@ -396,7 +397,7 @@ def _on_stop(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _Hook
     if dry_run or p.malformed:
         return res
     try:
-        text, why = HC._continuation(repo, agent, p, plan)
+        text, why = _decide_continuation(repo, agent, p, plan)
     except (OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError) as exc:
         text, why = "", f"ddflow hooks: continuation not decided: {type(exc).__name__}: {exc}"
     note = "\n".join(x for x in (res.note, why) if x)
