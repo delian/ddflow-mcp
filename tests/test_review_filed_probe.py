@@ -75,8 +75,7 @@ def test_filed_as_an_abandoned_task_is_no_filing(repo, tmp_path):
 
 def test_filed_as_a_bug_closed_invalid_is_no_filing(repo, tmp_path):
     _setup(repo, tmp_path)
-    _cli(repo, "bug", "found", "--new", "--summary", "x.py is wrong", "--item", "T1", "--no-task")
-    bug = next(iter(fold(EventLog(repo).read_all(), strict=False).bugs))
+    bug = _bug(repo, "x.py is wrong")
     _cli(repo, "bug", "invalid", bug, "--reason", "not a defect after all")
     _confirmed(repo, probe=f"filed as {bug}")
     _passed_over_it(repo)
@@ -109,14 +108,32 @@ def test_filed_as_an_open_task_is_a_filing(repo, tmp_path):
     assert HELD not in _status(repo)
 
 
+def _bug(repo: Path, summary: str) -> str:
+    before = set(fold(EventLog(repo).read_all(), strict=False).bugs)
+    _cli(repo, "bug", "found", "--new", "--summary", summary, "--item", "T1", "--no-task")
+    return next(iter(set(fold(EventLog(repo).read_all(), strict=False).bugs) - before))
+
+
+def test_filed_as_an_open_bug_is_a_filing(repo, tmp_path):
+    _setup(repo, tmp_path)
+    bug = _bug(repo, "x.py is wrong")
+    _confirmed(repo, probe=f"filed as {bug}")
+    _passed_over_it(repo)
+    assert BLOCKER not in _complete(repo)[1]
+    assert HELD not in _status(repo)
+
+
 def test_filing_ids_are_the_live_records(repo, tmp_path):
     _setup(repo, tmp_path)
     for tid in ("T7", "T8", "T9"):
         _task(repo, tid)
     _cli(repo, "abandon", "T8", "--reason", "nobody will do it")
     _cli(repo, "remove", "T9", "--reason", "filed by mistake")
+    open_bug = _bug(repo, "x.py is wrong")
+    dead_bug = _bug(repo, "y.py looked wrong")
+    _cli(repo, "bug", "invalid", dead_bug, "--reason", "not a defect after all")
     ids = filing_ids(fold(EventLog(repo).read_all(), strict=False))
-    assert {"T1", "T7"} <= ids and not {"T8", "T9"} & ids
+    assert {"T1", "T7", open_bug} <= ids and not {"T8", "T9", dead_bug} & ids
 
 
 def test_a_plain_word_needs_the_filed_as_form():
