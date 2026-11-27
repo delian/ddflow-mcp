@@ -453,7 +453,6 @@
   "kilo:session-ingest",
   "kilo:skills-and-commands",
   "kilo:state-dir-isolation",
-  "kilo:steer",
   "kilo:stop-gate-reminder",
   "kilo:stop-on-lease-revocation",
   "kilo:stream-mapping",
