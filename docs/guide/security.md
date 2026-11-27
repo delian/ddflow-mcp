@@ -51,3 +51,26 @@ The event log is guarded by its **path**, not by one spelling of `rm -rf`. `rm -
 A refusal names the command that matched, not the whole line. Look-alike data is not refused: a commit message that quotes a command, `echo 'cmd' | cat`, `echo hi | sh`, a here-document given to `cat`, `git rm -r --cached x`.
 
 **Known limits** (by design, there is no full parser): a command or script built at run time (`eval "$x"`, `sh script.sh`, `cat f | sh`), an interpreter's own string (`python -c`, `perl -e`, `awk system()`), and a path held in a variable (`D=.ddflow; rm -rf $D`). The path guard reads literal words only: it does not see a `cd .ddflow` followed by `rm -rf .`, a glob (`.dd*`), a redirection that truncates a shard (`> .ddflow/events/x`), `cp /dev/null`, `rsync --delete` or a path an interpreter builds. Every here-document on a line that has a shell stage is scanned (which one the shell reads is not worth parsing), so a forbidden command written inside a here-document that another command on that line reads is refused too. To lift an entry for one session use `DDFLOW_HOOKS_ALLOW`, as before.
+
+## Personal-data and payment-data scan
+
+`ddflow scan` looks for personal data and payment data beside gitleaks, which finds credentials but has no rules for card numbers or personal data. It scans what the staged change adds (the default), what a range adds (`--range A..B`, or a bare base meaning `BASE..HEAD`), or named files, and the `ddflow_view` MCP family runs the same scan as its `scan` action (`diff` for the range, `kind` for detector groups).
+
+The detectors are data, not code: `ddflow/templates/scan/pii_rules.toml` ships them and a project adds its own in `.ddflow/pii_rules.toml`. A project layer may add detectors and allow entries, switch a detector on or raise it from warn to block, and never loosen one. Each detector pairs a pattern with a checksum, so a random number is not a finding:
+
+| group | detectors | action |
+|---|---|---|
+| card | payment card numbers: the Luhn checksum and a known issuer range | block |
+| iban | IBANs: the national length where known and the mod-97 check | block |
+| national_id | US SSN (never-issued ranges excluded), Bulgaria EGN, Germany tax id, France INSEE, Spain DNI/NIE, Italy codice fiscale, Netherlands BSN, each with its checksum | block |
+| contact | email addresses outside the reserved documentation domains, international phone numbers | warn |
+
+Bare digit shapes that ordinary numbers would trip (the EGN, the German tax id, the BSN) also need a keyword on the same line (`context` in the rules file). The operator's answers that set these defaults are decision D-pd-commit-scan-answers-2026-11-27.
+
+A finding prints the file, the line, the detector, its action, a mask (at most the first and last two characters) and a digest. It never prints or records the matched value. An `[[allow]]` entry names a `digest` or a `path` glob, a `reason` and a `since` date. A digest of a low-entropy value such as a card number can be guessed, so allowlist only test values by digest, and remove real data instead of allowlisting it. Exit codes: 0 clean or warnings only, 1 a blocking finding, 2 the scan could not run, which is never reported as clean.
+
+### Limits
+
+- Pattern and checksum based: it does not find person names or street addresses, which need a model. An optional local detector companion for those is planned, off by default and never installed without consent.
+- It scans text one line at a time; a value split across lines is not found.
+- Running it at commit, push and in the ci gate is a separate step (PD-commit-scan-surfaces).

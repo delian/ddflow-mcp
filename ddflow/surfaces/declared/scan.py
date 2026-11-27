@@ -16,13 +16,13 @@ PAYLOAD = ("status", "findings", "total", "blocking", "text")
 def _call(repo, a, agent):
     from ...api.pii_scan import scan  # lazy: the MCP tool table imports this module
 
-    base = a.get("diff") or ""
+    span = a.get("diff") or ""  # `A..B`, or a bare base meaning BASE..HEAD
     return scan(
         repo,
         paths=list(a.get("paths") or []),
         staged=bool(a.get("staged")),
-        commits=a.get("range") or (f"{base}..HEAD" if base else ""),
-        detectors=a.get("detectors") or a.get("kind") or "",
+        commits=span if ".." in span or not span else f"{span}..HEAD",
+        detectors=a.get("kind") or "",
         agent=agent,
     )
 
@@ -60,16 +60,26 @@ COMMANDS: tuple[Command, ...] = (
                 cli_only=True,
                 cli_help="scan the staged change (the default)",
             ),
-            Param("range", cli_only=True, default="", cli_help="scan what A..B adds"),
             Param(
-                "detectors",
-                cli_only=True,
+                "diff",
+                flag="--range",
                 default="",
+                help="Base: scan BASE..HEAD.",
+                cli_help="scan what A..B adds (a bare BASE means BASE..HEAD)",
+            ),
+            Param(
+                "kind",
+                flag="--detectors",
+                default="",
+                help="Detector groups.",
                 cli_help="detector groups, comma-separated: card, iban, national_id, contact",
             ),
-            Param("diff", mcp_only=True, default="", help="Base: scan BASE..HEAD."),
-            Param("kind", mcp_only=True, default="", help="Detector groups."),
         ),
+        flag_exempt={
+            "--staged": "the staged change is the default: the MCP action scans it when diff is empty",
+            "--range": "reached over MCP as `diff` (the family already lists it; no new argument)",
+            "--detectors": "reached over MCP as `kind` (the family already lists it; no new argument)",
+        },
     ),
 )
 
