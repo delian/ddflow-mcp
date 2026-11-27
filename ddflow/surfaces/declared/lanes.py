@@ -34,6 +34,13 @@ def _park_args(a) -> tuple[str, str]:
     return a.get("reason") or reason, a.get("restore") or restore
 
 
+def _why(a) -> str:
+    """The reason of a park or discard, or the note of an approve (`--reason`; MCP: `text`)."""
+    if a.get("view") == "approve":
+        return a.get("reason") or a.get("text") or ""
+    return _park_args(a)[0]
+
+
 def _owner(repo, a, agent):
     """`lanes owners` and `lanes adopt` (RS-owner-epoch) answer for themselves."""
     if a.get("view") == "owners":
@@ -78,7 +85,8 @@ COMMANDS: tuple[Command, ...] = (
                 }
                 if a.get("view") == "pty"
                 else None,
-                reason=_park_args(a)[0],
+                reason=_why(a),
+                approval=a.get("approval") or "",
                 restore=_park_args(a)[1],
                 iolog={
                     "tail": a.get("tail"),
@@ -157,6 +165,12 @@ COMMANDS: tuple[Command, ...] = (
                 cli_help="with brief, resume or approve: the lane name (for approve, the template name), or a unique part of it",
                 positional=True,
                 nargs="?",
+                default=None,
+            ),
+            Param(
+                "approval",
+                help="view=approve, an agent: 'request' asks the operator, then the id they answered.",
+                cli_help="with approve, an agent: 'request' files an operator approval request (the operator answers in chat), then the approval id; a person at their own terminal passes none",
                 default=None,
             ),
             Param(
@@ -249,7 +263,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "reason",
                 help="",
-                cli_help="with park or discard: why (recorded; a discard needs one)",
+                cli_help="with park or discard: why (recorded; a discard needs one); with approve: a note recorded with the approval",
                 cli_only=True,
                 default="",
             ),

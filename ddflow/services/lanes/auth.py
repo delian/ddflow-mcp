@@ -44,6 +44,7 @@ from typing import Any
 from ...core.digest import content_digest
 from ...infra import fsio
 from .. import approval
+from ..approvals.canon import Canon
 
 #: The approval subject of a harness's login pass-through.
 PREFIX = "lane-auth:"
@@ -125,10 +126,41 @@ def consent(state: Any, harness: str, files: Iterable[str]) -> Verdict:
     )
 
 
+#: The gated verbs an agent spends a person's approval on (`approvals/sites`): consenting to a
+#: harness's login files, and withdrawing that consent.
+VERB_CONSENT = "lanes.auth_consent"
+VERB_REVOKE = "lanes.auth_revoke"
+
+
+def canon(agent: str, harness: str, files: Iterable[str], *, revoking: bool = False) -> Canon:
+    """The canonical command of consenting to (or revoking) ``harness``'s login pass-through:
+    the request names the EXACT files, and the state is their digest, so an approval of one
+    list cannot be spent after `[lanes].auth` changed."""
+    files = tuple(sorted(files))
+    if revoking:
+        return Canon(verb=VERB_REVOKE, agent=agent, target=harness, state=REVOKED)
+    return Canon(
+        verb=VERB_CONSENT,
+        agent=agent,
+        target=harness,  # a harness is no queue item: `item` stays empty
+        args={
+            "files": ", ".join(files) or "(none)",
+            "access": "read-only copies in the lane's private home",
+        },
+        state=digest(harness, files),
+    )
+
+
 def grant(
-    log: Any, harness: str, files: Iterable[str], *, requested_agent: str = ""
+    log: Any,
+    harness: str,
+    files: Iterable[str],
+    *,
+    requested_agent: str = "",
+    proxy: dict[str, Any] | None = None,
 ) -> approval.Approval:
-    """A PERSON consents to ``files`` for ``harness`` (refused under an agent identity)."""
+    """A PERSON consents to ``files`` for ``harness`` (refused under an agent identity, unless
+    it carries ``proxy``: the stamp of the person's approval of exactly these files)."""
     files = tuple(files)
     if not files:
         raise approval.ApprovalRefused(
@@ -137,15 +169,23 @@ def grant(
         )
     note = f"read-only login pass-through for {harness}: {', '.join(sorted(files))}"
     return approval.grant(
-        log, subject(harness), digest(harness, files), note=note, requested_agent=requested_agent
+        log,
+        subject(harness),
+        digest(harness, files),
+        note=note,
+        requested_agent=requested_agent,
+        proxy=proxy,
     )
 
 
-def revoke(log: Any, harness: str, *, requested_agent: str = "") -> approval.Approval:
-    """A PERSON withdraws the consent for ``harness`` (refused under an agent identity)."""
+def revoke(
+    log: Any, harness: str, *, requested_agent: str = "", proxy: dict[str, Any] | None = None
+) -> approval.Approval:
+    """A PERSON withdraws the consent for ``harness`` (refused under an agent identity, unless
+    it carries ``proxy``, the stamp of the person's approval of the withdrawal)."""
     note = f"read-only login pass-through for {harness}: revoked"
     return approval.grant(
-        log, subject(harness), REVOKED, note=note, requested_agent=requested_agent
+        log, subject(harness), REVOKED, note=note, requested_agent=requested_agent, proxy=proxy
     )
 
 
