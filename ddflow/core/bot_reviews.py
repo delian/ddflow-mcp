@@ -120,19 +120,26 @@ def _claude_parse(row: Row) -> BotVerdict:
         return BotVerdict(CLAUDE_REVIEW, PENDING)
     if str(row.get("title") or "").strip().lower().startswith(_NOT_REPEATED):
         return BotVerdict(CLAUDE_REVIEW, FINDINGS, None, note="from an earlier review")
-    lines = [ln.strip() for ln in str(row.get("text") or "").splitlines() if ln.strip()]
+    return _severity(str(row.get("text") or ""))
+
+
+def _severity(text: str) -> BotVerdict:
+    """The verdict in the last line matching the severity marker, or NO VERDICT."""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     found = next((m for m in map(_SEVERITY.match, reversed(lines)) if m), None)
     if not found:
         return BotVerdict(CLAUDE_REVIEW, NO_VERDICT, note="no severity line")
     try:
         counts = json.loads(found.group(1))
     except (ValueError, RecursionError):  # JSONDecodeError is a ValueError; deep nesting recurses
-        return BotVerdict(CLAUDE_REVIEW, NO_VERDICT, note="unreadable severity line")
-    if not isinstance(counts, dict):
-        return BotVerdict(CLAUDE_REVIEW, NO_VERDICT, note="unreadable severity line")
-    got = [_count(counts.get(k, 0)) for k in ("normal", "nit", "pre_existing")]
+        counts = None
+    got = (
+        [_count(counts.get(k, 0)) for k in ("normal", "nit", "pre_existing")]
+        if isinstance(counts, dict)
+        else [None]
+    )
     if any(v is None for v in got):
-        return BotVerdict(CLAUDE_REVIEW, NO_VERDICT, note="unreadable severity counts")
+        return BotVerdict(CLAUDE_REVIEW, NO_VERDICT, note="unreadable severity line")
     important, nits, pre = (int(v or 0) for v in got)
     return BotVerdict(CLAUDE_REVIEW, FINDINGS if important else CLEAN, important, nits, pre)
 
