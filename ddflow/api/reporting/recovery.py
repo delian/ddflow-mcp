@@ -291,7 +291,7 @@ def _apply_recovery(
     if not (facts.recoveries or facts.dead or facts.jobs or facts.queue):
         return O.nothing("recover", f"Nothing to recover — no {why_items}.")
     if apply and facts.kill_switch:
-        stop_reason = SR.stop_reason(repo, cfg, log)
+        stop_reason = SR.stop_reason(repo, cfg, log, clock=_recover_clock(clock))
         return O.refused(
             "recover",
             f"{stop_reason}; nothing ran. The plan stays visible: `ddflow recover --all --plan`.",

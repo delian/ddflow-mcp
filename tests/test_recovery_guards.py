@@ -331,6 +331,20 @@ def test_proposal_before_stop_does_not_claim_effects_have_run(repo, monkeypatch)
     assert rows[1]["note"] == "the kill switch is on: nothing ran"
 
 
+def test_early_circuit_refusal_uses_the_same_clock(repo, monkeypatch):
+    log, _action, _claimed = _expired_plan(repo, monkeypatch)
+    _resume(log, "T1", "old-attempt", 100)
+    cfg = _recover_cfg(repo, breaker_failures=1, grace_s=100, breaker_window_s=300)
+    monkeypatch.setattr(REPORTING, "_load", lambda _repo, _agent: (log, cfg, fold(log.read_all())))
+
+    result = REPORTING.recover(repo, apply=True, agent="guard-test", clock=FakeClock(wall=250))
+
+    assert result.exit == 3, result.data
+    assert result.data["paused"] is True
+    assert result.data["stop_reason"] == "circuit-breaker open"
+    assert not any(event.kind == "lease.expired" for event in log.read_all())
+
+
 def test_plain_apply_flock_contention_is_refused(repo, monkeypatch):
     log, _action, _claimed = _expired_plan(repo, monkeypatch)
     cfg = _recover_cfg(repo)
