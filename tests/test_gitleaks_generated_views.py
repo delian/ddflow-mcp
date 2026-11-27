@@ -31,20 +31,19 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _gitleaks() -> str:
-    found = shutil.which("gitleaks")
-    if found:
-        return found
-    # The pinned binary pre-commit installed (the CI Secrets hook's own); the user's real home,
-    # since the test environment may point HOME elsewhere.
+    # The pinned binary pre-commit installed (the CI Secrets hook's own) first, so the test
+    # mirrors the hook's scanner version; the user's real home too, since the test environment
+    # may point HOME elsewhere. A gitleaks on PATH only when no pinned one exists.
     homes = {os.path.expanduser("~"), pwd.getpwuid(os.getuid()).pw_dir}
     cached = sorted(
         hit
         for home in homes
         for hit in glob.glob(f"{home}/.cache/pre-commit/*/golangenv-default/bin/gitleaks")
     )
-    if not cached:
+    found = cached[-1] if cached else shutil.which("gitleaks")
+    if not found:
         pytest.skip("gitleaks unavailable: the scan could not run (recorded as unavailable)")
-    return cached[-1]
+    return found
 
 
 def _record(text: str) -> SimpleNamespace:
@@ -66,11 +65,13 @@ def _scan(tmp_path: Path, body: str) -> list[dict]:
     view.write_text(body)
     shutil.copy(ROOT / ".gitleaks.toml", tmp_path / ".gitleaks.toml")
     report = tmp_path / "report.json"
-    subprocess.run(
+    ran = subprocess.run(
         [_gitleaks(), "dir", "docs/ddflow/RESEARCH.md", "--no-banner", "--redact",
          "--config", ".gitleaks.toml", "--report-format", "json", "--report-path", str(report)],
         cwd=tmp_path, capture_output=True, text=True, timeout=300,
     )  # fmt: skip
+    # Exit 0 clean, 1 leaks found; anything else (or no report) means the scan did not run.
+    assert ran.returncode in (0, 1) and report.exists(), ran.stderr[-2000:]
     return json.loads(report.read_text() or "[]")
 
 
@@ -102,6 +103,6 @@ def test_the_renderer_masks_a_real_looking_assigned_value():
 def test_the_allow_rules_stay_narrow_in_the_view_file(tmp_path):
     """Written raw (as a hand edit or a future renderer change could), a 16-hex value under a
     key other than cache_key, or another value after HERMES_KEY=, still fires in that file."""
-    other = "".join(("HERMES", "_KEY=")) + "Zq8" + secrets.token_hex(10)
+    other = "".join(("HERMES", "_KEY=")) + "Zq8" + _digest() + "Wv"  # high entropy, always
     hits = _scan(tmp_path, f'api_key":"{_digest()}"\n{other}\n')
     assert len(hits) == 2 and {h["RuleID"] for h in hits} == {"generic-api-key"}
