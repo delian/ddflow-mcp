@@ -161,7 +161,10 @@ def decide(
     if not text:
         # Quiet: forget the last line so the same one, when it returns, is news again.
         return "", ({**state, "fp": ""} if state.get("fp") else state)
-    if max_chars and len(text) > max_chars:
+    typed = text.startswith(("recover ", "resume ", "complete ", "question "))
+    if max_chars and typed and len(text) > max_chars:
+        text = ""  # never execute or repeat a clipped operation or approval envelope
+    elif max_chars and len(text) > max_chars:
         text = (
             text[:max_chars]
             if max_chars <= len(ELLIPSIS)

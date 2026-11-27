@@ -95,6 +95,21 @@ def test_b92_resume_action_triggers_the_hint_without_a_launch_template_start():
     assert "controller" in text and "2000" in text
 
 
+def test_b92_overlong_typed_routes_are_suppressed_not_partially_clipped():
+    """Roborev 5376: exact commands and approval envelopes are all-or-nothing."""
+    action = {
+        "verb": "resume",
+        "item": "research-item",
+        "owner": "controller",
+        "state": "actionable",
+        "next_call": {"cli": "ddflow claim research-item --repo /a/very/long/repository/path"},
+    }
+
+    text, _ = _decide({**_data(1), "actions": [action]}, max_chars=40)
+
+    assert text == ""
+
+
 def test_b92_merged_completion_reaches_nudge_without_start_or_slot():
     """Roborev 5324: finishing landed work needs neither a launch template nor a free slot."""
     action = {
