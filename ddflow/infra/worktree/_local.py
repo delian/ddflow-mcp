@@ -128,15 +128,18 @@ def copy_local_files_report(primary: Path, tree: Path, names: list[str]) -> dict
         if tracks_local_file(root, name):
             out[name] = SKIP_TRACKED
             continue
-        # Written beside it and renamed over it: a refresh that fails half way (a full disk)
-        # keeps the copy the tree already had, and a new copy is never half there.
-        staged = dst.with_name(f"{dst.name}.ddflow-new")
+        refreshing = dst.exists()
         try:
             dst.parent.mkdir(parents=True, exist_ok=True)
-            fsio.copy_file(src, staged)
-            fsio.replace_path(staged, dst)
+            if refreshing:  # a unique temp file renamed over it: a failed refresh keeps the
+                # old copy, and no fixed staging name exists for a planted link to redirect
+                mode = src.stat().st_mode & 0o777
+                fsio.atomic_write(dst, src.read_bytes(), mode=mode, fsync=False)
+            else:
+                fsio.copy_file(src, dst)
         except OSError:
-            staged.unlink(missing_ok=True)
+            if not refreshing:  # a half-written NEW copy would read as present next time
+                dst.unlink(missing_ok=True)
             out[name] = SKIP_FAILED
             continue
         record[name] = _digest(dst)

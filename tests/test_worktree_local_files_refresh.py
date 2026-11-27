@@ -125,10 +125,10 @@ def test_a_failed_refresh_keeps_the_existing_copy(repo, monkeypatch):
     W.copy_local_files(repo, tree, [".roborev.toml"])
     (repo / ".roborev.toml").write_text("model = 'fixed-route'\n")
 
-    def broken(_src, _dst, *a, **k):
+    def broken(*_a, **_k):
         raise PermissionError("read-only copy")
 
-    monkeypatch.setattr(fsio, "copy_file", broken)
+    monkeypatch.setattr(fsio, "atomic_write", broken)
 
     report = W.copy_local_files_report(repo, tree, [".roborev.toml"])
 
