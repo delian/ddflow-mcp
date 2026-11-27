@@ -361,6 +361,7 @@ def _attempt_stop(log, item: str, cfg, agent: str, *, state=None, evidence=None)
         kind = "undated_evidence_review"
         note = f"undated recovery evidence for {item}; operator review is required"
         next_action = f"ddflow recover {item} --all --plan"
+        deadline = CLOCK.wall()
     else:
         if attempts < limit:
             return {}
@@ -370,6 +371,8 @@ def _attempt_stop(log, item: str, cfg, agent: str, *, state=None, evidence=None)
             "operator decision required before any further expiry"
         )
         next_action = f"ddflow claim {item} --approval request"
+        last_attempt = max((at for at in rows.values() if at is not None), default=CLOCK.wall())
+        deadline = last_attempt + recover.grace_s
     return {
         "note": note,
         "cls": RP.OPERATOR,
@@ -377,7 +380,7 @@ def _attempt_stop(log, item: str, cfg, agent: str, *, state=None, evidence=None)
             "kind": kind,
             "resumer": agent or "operator",
             "next_action": next_action,
-            "deadline": iso_at(CLOCK.wall() + recover.grace_s),
+            "deadline": iso_at(deadline),
             "retry_budget": 0,
             "attempts": attempts,
             "max_attempts": limit,
