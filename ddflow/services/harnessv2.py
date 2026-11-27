@@ -114,6 +114,10 @@ class Headless:
     #: The flag that hands over the private task file ({prompt_file}), always the LAST flag (kilo
     #: and opencode take a list); absent = the prompt goes on stdin.
     file_flag: str = ""
+    #: The flag a ONE-SHOT run (a spawn plan's process argv) gives the task text after (copilot's
+    #: `-p <text>`: its positional word is a subcommand); absent = the text is a positional word.
+    #: A launched lane keeps stdin or ``file_flag``.
+    prompt_flag: str = ""
     exit_codes: dict[str, str] = field(default_factory=dict)  #: code -> meaning
 
 
@@ -315,7 +319,7 @@ def _check_headless_table(name: str, table: dict, where: str) -> None:
         return
     if table.get("autonomy") == "":
         raise DescriptorError(f"{where}: headless.autonomy must name an [autonomy].profiles id")
-    for key in ("dir_flag", "file_flag"):
+    for key in ("dir_flag", "file_flag", "prompt_flag"):
         val = table.get(key)
         if val not in (None, "") and not (isinstance(val, str) and _FLAG.fullmatch(val)):
             raise DescriptorError(f"{where}: headless.{key} must be one flag word such as --dir")

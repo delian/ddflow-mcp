@@ -103,7 +103,10 @@ def _descriptor_argv(hl: Any) -> list[str]:
     """The descriptor's command with the executable as a placeholder, the prompt and output flags."""
     argv = list(hl.argv) if BINARY in hl.argv else [BINARY, *list(hl.argv)[1:]]
     if BRIEF not in argv and PROMPT_FILE not in argv:
-        argv.append(BRIEF)  # `grok -p <brief>`: the prompt follows the command the descriptor gives
+        # `copilot -p <brief>` when the descriptor names a prompt flag; else the prompt follows the
+        # command it gives (`grok -p <brief>`)
+        flag = getattr(hl, "prompt_flag", "")
+        argv += [flag, BRIEF] if flag else [BRIEF]
     if hl.output_flag and hl.output_format:
         argv += [hl.output_flag, hl.output_format]
     return argv
