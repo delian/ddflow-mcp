@@ -33,11 +33,11 @@ from .findings import (
     _track_rerun_raised,
 )
 from .records import (
+    _panel_evidence,
     _prior_evidence,
     _reason_of,
     _record,
     _reviewed_findings,
-    _reviewer_families_of,
     _round_evidence,
 )
 from .reviewers import _begin_run, active_files
@@ -318,7 +318,7 @@ def _record_review(  # noqa: PLR0913 -- everything the run knew when it finished
         "diff_chars": diff_chars,
         **_round_evidence(taken, kind, done, best.status, forced, _delta_rounds(it, gate)),
         **(keeps[best.reviewer].evidence() if best.reviewer in keeps else {}),
-        "reviewer_families": _reviewer_families_of(results),
+        **_panel_evidence(results, log.root),
         **(extra_evidence or {}),
         **snapshot,
     }
