@@ -367,6 +367,12 @@ def _other_open_session(st: Any, agent: str, sid: str) -> str:
     return others[0] if others else ""
 
 
+def _sibling_note(st: Any, agent: str, sid: str) -> str:
+    """Why not to pause: another open session of ``agent`` ("" = none)."""
+    other = _other_open_session(st, agent, sid)
+    return f"another open session of {agent} ({other}) started" if other else ""
+
+
 def _stop_at_end(repo: Path, cfg: Config, st: Any, sid: str, agent: str, why: str) -> str:
     """The session-END hook leaves the agent's items correct: `stop --auto` pauses what it holds
     and lands nothing (D-stop-auto-at-session-end-2026-11-26). Never raises: whatever goes wrong
@@ -383,8 +389,17 @@ def _stop_at_end(repo: Path, cfg: Config, st: Any, sid: str, agent: str, why: st
         # The session id and reason come from the harness: the reason is reduced to its fixed
         # word and the note is redacted for the committed log, as `close_ended` does.
         note, _n = S.redact(f"session {sid} ended ({S.end_reason(why)})", cfg)
-        out = _leave(repo, agent=agent, auto=True, note=note)
+        # The sibling question again, on stop's own fresh fold right before each pause: a session
+        # of this agent that started after the check above keeps its item (Be404de308f).
+        out = _leave(
+            repo,
+            agent=agent,
+            auto=True,
+            note=note,
+            guard=lambda fresh: _sibling_note(fresh, agent, sid),
+        )
         paused = list(out.data.get("paused") or [])
+        kept = list(out.data.get("kept") or [])
         left = list(out.data.get("left") or [])
         # a WIP commit a hook or the tree refused stays in the tree: say so, by item
         unsaved = [
@@ -398,6 +413,7 @@ def _stop_at_end(repo: Path, cfg: Config, st: Any, sid: str, agent: str, why: st
     parts = [
         f"paused {', '.join(paused)}" if paused else "",
         f"left {', '.join(left)}" if left else "",
+        f"kept {', '.join(kept)} (a session of {agent} started meanwhile)" if kept else "",
         *unsaved,
     ]
     text = "; ".join(x for x in parts if x)
