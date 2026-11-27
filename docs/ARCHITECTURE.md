@@ -118,8 +118,10 @@ expiry path rechecks the exact claim/tree fence. One shared event read per guard
 evaluation supplies its per-item progress index and deadline checks; cap exhaustion
 returns an operator action
 with a resumer, next call, review deadline and zero automatic retries, rather than
-silently expiring or leaving work in limbo. Undated evidence likewise needs review, not
-a claim of either health or a permanently failed attempt.
+silently expiring or leaving work in limbo. Undated evidence instead gives only that
+item the same bounded review action; unrelated dated recovery continues. The global
+breaker reads a supplied event log, or the existing repository log without writing a
+snapshot when a caller supplies only the repository and configuration.
 
 Time comes from the shipped `adapters/clock.py` port and its system-time default, never
 an untested service-layer `time.time()` call. Time text is normalized by

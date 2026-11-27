@@ -9,6 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ...adapters.clock import DEFAULT as CLOCK
+from ...adapters.clock import Clock
 from ...config import Config
 from ...core import clock
 from ...core import globs as GL
@@ -38,18 +39,21 @@ def _clone_field(log: EventLog, holder: str) -> dict[str, str]:
     return {"clone": clone} if clone else {}
 
 
-def _wall_now() -> float:
-    """Wall time shared by folding and recovery-attempt timestamps, via the existing clock port."""
-    return CLOCK.wall()
+def _wall_now(clock: Clock | None = None) -> float:
+    """Wall time from a supplied clock, or the shared default clock port."""
+    return (CLOCK if clock is None else clock).wall()
 
 
-def _fold(log: EventLog) -> State:
+def _fold(log: EventLog, *, clock: Clock | None = None) -> State:
     """The state of the log as read now: the `decide` that `EventLog.decide_then_append`
     runs outside the append lock, and again under it if the log changed in between."""
-    return localize(fold(log.read_all(), strict=False), log, _wall_now())
+    now = _wall_now() if clock is None else _wall_now(clock)
+    return localize(fold(log.read_all(), strict=False), log, now)
 
 
-def record_resume(log: EventLog, item: str, lease_event: str) -> bool:
+def record_resume(
+    log: EventLog, item: str, lease_event: str, *, clock: Clock | None = None
+) -> bool:
     """Record one actual safe resume/expiry attempt, at most once for this lease event.
 
     The read and the possible append share one optimistic decision. Existing legacy expiry
@@ -59,19 +63,21 @@ def record_resume(log: EventLog, item: str, lease_event: str) -> bool:
     """
     if not isinstance(lease_event, str) or not lease_event:
         raise ValueError("record_resume requires the exact nonempty lease.event")
-    with log.decide_then_append(lambda: _fold(log)) as st:
+    with log.decide_then_append(lambda: _fold(log, clock=clock)) as st:
         seen = attempts_of(st).get(item, {})
         if lease_event in seen:
             return False
         log.append(
             RECOVERY_RESUMED_KIND,
             item,
-            {"at": iso_at(_wall_now()), "lease": lease_event},
+            {"at": iso_at(_wall_now(clock)), "lease": lease_event},
         )
     return True
 
 
-def record_expiry_attempt(log: EventLog, item: str, lease_event: str) -> bool:
+def record_expiry_attempt(
+    log: EventLog, item: str, lease_event: str, *, clock: Clock | None = None
+) -> bool:
     """Record a resume from the actual matching expiry, never just its initial snapshot."""
     for event in reversed(log.read_all()):
         if (
@@ -79,7 +85,7 @@ def record_expiry_attempt(log: EventLog, item: str, lease_event: str) -> bool:
             and event.kind == "lease.expired"
             and event.data.get("event") == lease_event
         ):
-            return record_resume(log, item, lease_event)
+            return record_resume(log, item, lease_event, clock=clock)
     raise ValueError(f"cannot attribute recovery {item} to the intended expiry event {lease_event}")
 
 

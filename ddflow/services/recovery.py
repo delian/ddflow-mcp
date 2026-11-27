@@ -28,6 +28,7 @@ from pathlib import Path
 
 from ..adapters import lifecycle_abandon as abandon_port
 from ..adapters.clock import DEFAULT as CLOCK
+from ..adapters.clock import Clock
 from ..config import Config
 from ..core import recovery_plan as RP
 from ..core.clock import iso_at
@@ -36,6 +37,7 @@ from ..core.model import fold
 from ..core.records import GATE_OUTCOMES
 from ..infra import fsio
 from ..infra import worktree as W
+from ..infra.log import EventLog
 from ..services import leases as L
 from ..services import mergequeue as MQ
 from ..services import treefence as TF
@@ -71,10 +73,8 @@ def stop_reason(repo: Path, cfg=None, log=None) -> str:
         return "recover.enabled=false"
     if kill_switch_path(repo).exists():
         return "recovery.stop present in .ddflow/local"
-    facts = None if log is None else guard_facts(log, cfg)
-    if facts is not None and facts["undated"]:
-        return "undated resume evidence (operator review required)"
-    if facts is not None and facts["breaker_open"]:
+    evidence = log if log is not None else EventLog(repo, cache_writes=False)
+    if guard_facts(evidence, cfg)["breaker_open"]:
         return "circuit-breaker open"
     return ""
 
@@ -101,9 +101,9 @@ def attempt_counts(log) -> dict[str, int]:
     return {item: len(events) for item, events in _attempts(log.read_all()).items()}
 
 
-def record_resume(log, item: str, lease_event: str) -> bool:
-    """Publication boundary for recording a real recovery effect, exactly once per lease."""
-    return _record_resume(log, item, lease_event)
+def record_resume(log, item: str, lease_event: str, *, clock: Clock | None = None) -> bool:
+    """Record one recovery effect through the caller's clock port, or the default."""
+    return _record_resume(log, item, lease_event, clock=clock)
 
 
 def guard_facts(log, cfg, *, now: float | None = None) -> dict:
@@ -117,7 +117,9 @@ def guard_facts(log, cfg, *, now: float | None = None) -> dict:
     progress = _progress_index(events)
     now = CLOCK.wall() if now is None else now
     configured = _config(log.root, cfg).recover
-    undated = any(at is None for rows in entries.values() for at in rows.values())
+    undated_items = sorted(
+        item for item, rows in entries.items() if any(at is None for at in rows.values())
+    )
     failed = 0
     for item, resumes in entries.items():
         for _attempt, at in resumes.items():
@@ -135,7 +137,8 @@ def guard_facts(log, cfg, *, now: float | None = None) -> dict:
             and configured.breaker_window_s > 0
             and failed >= configured.breaker_failures
         ),
-        "undated": undated,
+        "undated": bool(undated_items),
+        "undated_items": undated_items,
     }
 
 
@@ -341,22 +344,31 @@ def _decision_state(log):
 
 
 def _attempt_stop(log, item: str, cfg, agent: str) -> dict:
-    """Name the bounded operator decision when this item's attempts are exhausted."""
+    """Give only the affected item a bounded review, never an unowned global stop."""
     recover = _config(log.root, cfg).recover
-    attempts = attempt_counts(log).get(item, 0)
+    rows = _attempts(log.read_all()).get(item, {})
+    attempts = len(rows)
     limit = recover.max_attempts
-    if attempts < limit:
-        return {}
-    return {
-        "note": (
+    if any(at is None for at in rows.values()):
+        kind = "undated_evidence_review"
+        note = f"undated recovery evidence for {item}; operator review is required"
+        next_action = f"ddflow recover {item} --all --plan"
+    else:
+        if attempts < limit:
+            return {}
+        kind = "resume_decision"
+        note = (
             f"attempt cap {limit} reached ({attempts}/{limit}); "
             "operator decision required before any further expiry"
-        ),
+        )
+        next_action = f"ddflow claim {item} --approval request"
+    return {
+        "note": note,
         "cls": RP.OPERATOR,
         "operator_action": {
-            "kind": "resume_decision",
+            "kind": kind,
             "resumer": agent or "operator",
-            "next_action": f"ddflow claim {item} --approval request",
+            "next_action": next_action,
             "deadline": iso_at(CLOCK.wall() + recover.grace_s),
             "retry_budget": 0,
             "attempts": attempts,

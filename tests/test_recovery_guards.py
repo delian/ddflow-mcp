@@ -285,19 +285,74 @@ def test_cap_exhaustion_returns_bounded_operator_action(repo, monkeypatch):
     assert SR.attempt_counts(log)["T1"] == 1
 
 
-def test_undated_recovery_requires_review_not_permanent_breaker(repo, monkeypatch):
-    log = _pg(repo)
-    undated = Event(
+def test_undated_recovery_scopes_review_to_the_item(repo, monkeypatch):
+    log, action, _claimed = _expired_plan(repo, monkeypatch)
+    imported = Event(
         kind="recovery.resumed",
         subject="T1",
-        lamport=1,
+        lamport=100,
         data={"lease": "undated-legacy"},
         ts="",
     )
-    monkeypatch.setattr(log, "read_all", lambda: [undated])
+    events = [*log.read_all(), imported]
+    monkeypatch.setattr(log, "read_all", lambda: events)
     cfg = _recover_cfg(repo, breaker_failures=1)
-    assert SR.breaker_open(log, cfg, now=1_000_000.0) is False
-    assert SR.stop_reason(repo, cfg, log) == "undated resume evidence (operator review required)"
+    clock = FakeClock(wall=action.evidence["fence"]["renewed_at"] + 11.0)
+    monkeypatch.setattr(SR.CLOCK, "wall", clock.wall)
+
+    assert SR.guard_facts(log, cfg)["undated_items"] == ["T1"]
+    assert SR.attempt_counts(log)["T1"] == 1
+    assert SR.breaker_open(log, cfg, now=clock.wall() + 500) is False
+    assert SR.stop_reason(repo, cfg, log) == ""
+    row = SR.apply(repo, log, "recovery-test", [action], cfg)[0]
+
+    assert row["applied"] is False, row
+    detail = row["operator_action"]
+    assert detail["kind"] == "undated_evidence_review"
+    assert detail["resumer"] == "recovery-test"
+    assert detail["next_action"] == "ddflow recover T1 --all --plan"
+    assert detail["deadline"] == iso_at(clock.wall() + cfg.recover.grace_s)
+    assert detail["retry_budget"] == 0
+    assert not fold(log.read_all()).items["T1"].lease.expired_at
+
+
+def test_guard_evaluation_reads_event_log_once(repo, monkeypatch):
+    log = _pg(repo)
+    for item, at in (("T1", 100), ("T2", 110), ("T3", 120)):
+        _resume(log, item, f"lease-{item}", at)
+    events = log.read_all()
+    reads = 0
+
+    def counted_read():
+        nonlocal reads
+        reads += 1
+        return events
+
+    monkeypatch.setattr(log, "read_all", counted_read)
+    SR.guard_facts(log, _recover_cfg(repo), now=500)
+    assert reads == 1
+
+
+def test_two_argument_kill_switch_reads_repository_breaker(repo, monkeypatch):
+    log = _pg(repo)
+    _resume(log, "T1", "first", 100)
+    _resume(log, "T2", "second", 110)
+    cfg = _recover_cfg(repo, breaker_failures=1)
+    assert SR.breaker_open(log, cfg, now=300)
+    clock = FakeClock(wall=300)
+    monkeypatch.setattr(SR.CLOCK, "wall", clock.wall)
+
+    assert SR.kill_switch(repo, cfg) is True
+
+
+def test_record_resume_uses_the_supplied_clock_port(repo):
+    log = _pg(repo)
+    clock = FakeClock(wall=1_000_000)
+
+    assert SR.record_resume(log, "T1", "clock-port", clock=clock) is True
+    resumed = [event for event in log.read_all() if event.kind == "recovery.resumed"]
+    assert len(resumed) == 1
+    assert resumed[0].data["at"] == iso_at(clock.wall())
 
 
 def test_safe_apply_records_each_resume_once(repo):

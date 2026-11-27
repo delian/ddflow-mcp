@@ -7,10 +7,10 @@ cap, and `recover` (with the recovery-plan imports it alone needs) is one whole 
 
 from __future__ import annotations
 
-import time
 from pathlib import Path
 from typing import Any
 
+from ...adapters.clock import DEFAULT as CLOCK
 from ...core import outcome as O
 from ...core import recovery_plan as RP
 from ...core.model import fold
@@ -63,7 +63,7 @@ def _guarded_expiry(repo, log, cfg, st, swept, agent):
         max_attempts=cfg.recover.max_attempts,
         abandon_stale_behind=cfg.recover.abandon_stale_behind,
     )
-    actions = SR.constrain_actions(RP.triage(facts, time.time(), limits), cfg, repo)
+    actions = SR.constrain_actions(RP.triage(facts, CLOCK.wall(), limits), cfg, repo)
     # Keep plain apply's historical scope: clean expired leases only. Never substitute a
     # different activity (stale-backlog abandonment, proposal, queue or gate repair).
     safe_expiry = [
@@ -184,7 +184,7 @@ def recover(
         max_attempts=cfg.recover.max_attempts,
         abandon_stale_behind=cfg.recover.abandon_stale_behind,
     )
-    actions = SR.constrain_actions(RP.triage(facts, time.time(), limits), cfg, repo)
+    actions = SR.constrain_actions(RP.triage(facts, CLOCK.wall(), limits), cfg, repo)
     # Lease/tree effects carry their exact authorising snapshot into the apply fence;
     # constructing this read-only evidence never performs a recovery action.
     SR.fence_actions(repo, st, actions, recoveries)
