@@ -1958,6 +1958,8 @@
                           state (default), brief <lane>, advise, lead, fleet, resume [<lane>] (no
                           lane: the RESUME LANES plan), ended, owners, adopt <lane>, log <lane>, pty
                           <lane>, parked, park <item>, discard <item> or approve <template>
+                          (auth:<harness> / revoke-auth:<harness>: a person consents to, or
+                          withdraws, a harness's read-only login pass-through)
     lane                  with brief, resume or approve: the lane name (for approve, the template
                           name), or a unique part of it
   

@@ -172,6 +172,15 @@ the generic one, or an `unavailable` Result that names the file and key to add. 
   `error_max_turns`, exit 1) were recorded too; only a multi-block assistant line and an `is_error` result
   with a message are hand-written.
 
+- **auth:** a template's `auth` is `route` (default: the route's key by env NAME, or keyless) or
+  `harness_login` (AA-lane-native-auth, D-any-to-any-answers-2026-11-26): the operator-only
+  `[lanes.auth].<harness>` file list (local layer only) is copied read-only (0400) into the lane's
+  private home once a person consented to exactly that list (`ddflow lanes approve auth:<harness>`,
+  an `approval.granted` under `lane-auth:<harness>`; `revoke-auth:<harness>` records a revocation, and
+  the latest grant decides). The real home is only read; `cleanup` deletes the copies; the launch note
+  and `doctor` name the files, never their contents. The route may be empty: the lane then runs the
+  template's model (or the agent's default) with no key handed over (`services/lanes/auth.py`).
+
 `ext.conformance(prep, params)` grades the lane (levels 1 to 7). Tests drive a stub binary that
 execs `tests/fixtures/lane_driver/fake_agent.py`; `tests/test_lane_launch_generic.py` does so for a
 claude -p shaped descriptor. A template written before the new fields (`autonomy`, `effort`,
