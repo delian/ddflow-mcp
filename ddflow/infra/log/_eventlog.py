@@ -94,6 +94,9 @@ def _reviewer_redact_names(root: Path, models: set[str] | None = None) -> list[s
 #: The field that holds the model a piece of work was written by. Reviewer independence is
 #: judged against it, so it has to be the id itself.
 _MODEL_FIELD = "author_model"
+#: The events that record who wrote an item, in a field of that name: a completion, and the
+#: pull request a PR-flow item is completed from (`services/flow/_sync` judges on it).
+_AUTHOR_EVENTS = ("item.completed", "pr.opened")
 #: Where a row of a batch correction request keeps the value its record held
 #: (`services.correct_batch.Batch.state`: kind, id, field name, old value, evidence).
 _ROW_OLD = 3
@@ -103,14 +106,14 @@ def _declared_model_ids(kind: str, data: dict[str, Any]) -> set[str]:
     """The values an event of ``kind`` DECLARES to be model ids (bug Bb3d708d706): the author
     model of a completion, of a correction of that field, and the old and new values of a
     batch correction request of that field (its canonical record, which the log keeps
-    verbatim, is what the question's text is rendered from).
+    verbatim, is what the question's text is rendered from). A pull request's author model too.
 
     A model id is not a name. The name pass still learns the local reviewers' model strings
     (B8ef0d325ed: they must not leak as review evidence), so without this an author model
     equal to one was written as `[REDACTED:name]`, by a completion and by its correction
     alike. Nothing else is declared: a model string in any other field or event is text."""
     found: list[Any] = []
-    if kind == "item.completed":
+    if kind in _AUTHOR_EVENTS:
         found.append(data.get(_MODEL_FIELD))
     elif kind == "record.corrected":
         fields = data.get("fields")

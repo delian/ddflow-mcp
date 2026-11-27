@@ -165,3 +165,12 @@ def test_a_model_string_that_is_also_a_service_name_stays_a_name(proj):
     first, second = _events(proj, "item.completed")[-2:]
     assert first.data["author_model"] == PLACEHOLDER and NAME not in first.data["note"]
     assert second.data["author_model"] == MODEL, "a model id that is nobody's name stays"
+
+
+def test_the_author_model_of_a_pull_request_is_recorded_as_it_is(proj):
+    """PR flow completes an item from `pr.opened.author_model`: the same field, the same fix."""
+    EventLog(proj, "carol").append(
+        "pr.opened", "T1", {"number": 7, "url": "u", "branch": "b", "author_model": MODEL}
+    )
+    assert _events(proj, "pr.opened")[-1].data["author_model"] == MODEL
+    assert _state(proj).items["T1"].pr.author_model == MODEL
