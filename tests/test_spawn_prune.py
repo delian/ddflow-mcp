@@ -2,8 +2,9 @@
 
 Each spawned lane leaves `.ddflow/local/lanes/<lane>.json`, `.log`, `.events.jsonl` (and its home
 directory); a `{prompt_file}` plan leaves a brief under `.ddflow/local/spawn/briefs/`. Nothing removed
-them. Now `spawn.keep_ended` bounds both: the oldest ENDED lanes' files go first, a live lane is never
-touched, and `ddflow spawn status` with no lane lists the known lanes, newest first, bounded.
+them. Now `spawn.keep_ended` bounds the lanes (the oldest ENDED lanes' files go first, a live lane is
+never touched) and `spawn.brief_max_age_s` the briefs by age; `ddflow spawn status` with no lane
+lists the known lanes, newest first, bounded.
 FALSIFIER: after more ended lanes than the knob keeps, every one is still on disk.
 """
 
@@ -70,7 +71,7 @@ def test_keep_zero_removes_every_ended_lane(tmp_path: Path):
     assert REG.prune(tmp_path, keep=0, now=time.time()) == ["a"]
 
 
-def test_plan_briefs_are_bounded_oldest_first(tmp_path: Path):
+def test_plan_briefs_older_than_the_age_go_and_fresh_ones_stay(tmp_path: Path):
     from ddflow.api import spawn as api
 
     d = tmp_path / api.BRIEFS
@@ -78,9 +79,41 @@ def test_plan_briefs_are_bounded_oldest_first(tmp_path: Path):
     for i in range(6):
         f = d / f"w-{i}.md"
         f.write_text("b")
-        os.utime(f, (1000 + i, 1000 + i))
-    gone = api.prune_briefs(tmp_path, keep=2)
+        os.utime(f, (1000 + i * 100, 1000 + i * 100))
+    gone = api.prune_briefs(tmp_path, max_age_s=250, now=1600.0)
     assert sorted(p.name for p in d.iterdir()) == ["w-4.md", "w-5.md"] and len(gone) == 4
+
+
+def test_a_burst_of_fresh_briefs_never_pushes_out_a_pending_one(tmp_path: Path):
+    """A brief is an input a planned worker may not have read: no count bound removes it."""
+    from ddflow.api import spawn as api
+
+    d = tmp_path / api.BRIEFS
+    d.mkdir(parents=True)
+    for i in range(80):
+        (d / f"w-{i}.md").write_text("b")
+    assert api.prune_briefs(tmp_path, max_age_s=3600, now=time.time()) == []
+    assert len(list(d.iterdir())) == 80
+
+
+def test_a_plan_that_writes_a_brief_removes_the_aged_ones(tmp_path: Path):
+    """Briefs are bounded where they are written, on every route, not only by `spawn --run`."""
+    from types import SimpleNamespace as NS
+
+    from ddflow.api import spawn as api
+    from ddflow.services.spawn import facts as F
+    from ddflow.services.spawn import plan as P
+
+    d = tmp_path / api.BRIEFS
+    d.mkdir(parents=True)
+    old = d / "w-old.md"
+    old.write_text("b")
+    os.utime(old, (1000, 1000))
+    spec = P.Spec(worker="hermes")
+    where, written = api._brief_file(
+        tmp_path, spec, NS(argv=[F.PROMPT_FILE]), "the brief", False, 3600
+    )
+    assert written and Path(where).exists() and not old.exists()
 
 
 def test_status_without_a_lane_lists_lanes_newest_first(repo):
@@ -108,3 +141,76 @@ def test_spawn_run_prunes_before_it_starts_a_lane(tmp_path: Path):
         _lane(tmp_path, f"e-{i}", ended=10.0 + i)
     SRUN._prune(tmp_path, NS(spawn=NS(keep_ended=1)))
     assert [e.lane for e in REG.all_entries(tmp_path)] == ["e-2"]
+
+
+def test_a_lane_whose_home_cannot_go_keeps_its_entry_and_the_sweep_goes_on(
+    tmp_path: Path, monkeypatch
+):
+    """A home left behind would be unbounded and unlisted: its entry stays for the next run."""
+    from ddflow.infra import fsio
+
+    for i in range(3):
+        _lane(tmp_path, f"h-{i}", ended=10.0 + i)
+    real = fsio.rmtree_owned
+    monkeypatch.setattr(
+        fsio, "rmtree_owned", lambda p, **k: None if Path(p).name == "h-0" else real(p, **k)
+    )
+    assert REG.prune(tmp_path, keep=0, now=time.time()) == ["h-1", "h-2"]
+    assert [e.lane for e in REG.all_entries(tmp_path)] == ["h-0"]
+    monkeypatch.setattr(fsio, "rmtree_owned", real)
+    assert REG.prune(tmp_path, keep=0, now=time.time()) == ["h-0"]
+    assert not (tmp_path / REG.DIR / "h-0").exists()
+
+
+def test_a_removal_error_in_one_lane_does_not_stop_the_others(tmp_path: Path, monkeypatch):
+    for i in range(2):
+        _lane(tmp_path, f"r-{i}", ended=10.0 + i)
+    real = Path.unlink
+
+    def unlink(self, missing_ok=False):
+        if self.name == "r-0.log":
+            raise PermissionError(self)
+        return real(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    assert REG.prune(tmp_path, keep=0, now=time.time()) == ["r-1"]
+    assert [e.lane for e in REG.all_entries(tmp_path)] == ["r-0"]
+
+
+def test_no_pruning_error_refuses_the_spawn(tmp_path: Path, monkeypatch):
+    from types import SimpleNamespace as NS
+
+    from ddflow.api import spawn_run as SRUN
+
+    def boom(*a, **k):
+        raise RuntimeError("symlink loop")
+
+    monkeypatch.setattr(REG, "prune", boom)
+    SRUN._prune(tmp_path, NS(spawn=NS(keep_ended=1)))  # returns: the spawn goes on
+
+
+def test_the_listing_reports_a_dead_supervisor_as_gone_like_status_does(repo):
+    import subprocess
+    import sys
+
+    run_cli(repo, "init")
+    child = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
+    child.wait()
+    _lane(repo, "dead", state="running", ended=0.0)
+    REG.update(repo, "dead", supervisor_pid=child.pid, supervisor_start="0")
+    code, out, err = run_cli(repo, "--json", "spawn", "status")
+    assert code == 0, err
+    row = json.loads(out)["lane"]["lanes"][0]
+    code, one, err = run_cli(repo, "--json", "spawn", "status", "dead")
+    assert row["state"] == "gone" == json.loads(one)["lane"]["state"]
+
+
+def test_the_listing_is_bounded_by_its_knob(repo):
+    run_cli(repo, "init")
+    for i in range(4):
+        _lane(repo, f"k-{i}", ended=100.0 + i)
+    run_cli(repo, "config", "spawn.list_rows", "2")
+    code, out, err = run_cli(repo, "--json", "spawn", "status")
+    assert code == 0, err
+    got = json.loads(out)["lane"]
+    assert [x["id"] for x in got["lanes"]] == ["k-3", "k-2"] and got["more"] == 2

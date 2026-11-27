@@ -64,7 +64,17 @@ class SpawnConfig:
     )
     keep_ended: int = knob(
         50,
-        doc="How many ENDED spawned lanes keep their files under `.ddflow/local/lanes/` (entry, log, events file, private home) and how many plan brief files stay under `.ddflow/local/spawn/briefs/`: past it the oldest go first, at each `spawn --run`. A live lane is never touched. The committed record of a run is its `lane.ended` event, which stays. 0 keeps none.",
+        doc="How many ENDED spawned lanes keep their files under `.ddflow/local/lanes/` (entry, log, events file, private home): past it the oldest end goes first, at each `spawn --run`. A live lane is never touched; a lane whose files cannot all be removed keeps its entry until a later run removes them. The committed record of a run is its `lane.ended` event, which stays. 0 keeps none.",
+        check=_whole,
+    )
+    brief_max_age_s: int = knob(
+        604800,
+        doc="Seconds a plan brief under `.ddflow/local/spawn/briefs/` (the file a `{prompt_file}` worker reads) is kept after it was last written: each plan that writes a brief first removes the ones older than this. Age, not a count, so a burst of plans never removes a brief a planned worker has not read yet; planning the same brief again restarts its age. The default is 7 days. 0 removes every earlier brief at each plan.",
+        check=_whole,
+    )
+    list_rows: int = knob(
+        20,
+        doc="Most lanes `ddflow spawn status` with no lane lists, newest first; the rest are counted. 0 lists none (only the count).",
         check=_whole,
     )
     route_order: list[str] = knob(

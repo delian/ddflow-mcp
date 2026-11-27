@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from ..adapters import env as _env
+from ..adapters.clock import DEFAULT as _clock
 from ..adapters import fs as _fs
 from ..core import outcome as O
 from ..core.digest import content_digest
@@ -156,24 +157,34 @@ def _run_info(
     )
 
 
-def prune_briefs(repo: Path, *, keep: int) -> list[Path]:
-    """XA-spawn-prune: keep the newest ``keep`` plan brief files, remove the rest (oldest first)."""
+def prune_briefs(repo: Path, *, max_age_s: int, now: float) -> list[Path]:
+    """XA-spawn-prune: remove the plan brief files last written more than ``max_age_s`` ago,
+    oldest first. Age, not a count: a brief is an INPUT a planned worker may not have read yet,
+    so a burst of plans never pushes out a pending one; planning the same brief again rewrites
+    it and restarts its age. A file that cannot be removed stays for the next plan."""
     d = Path(repo) / BRIEFS
     try:
-        files = sorted((p for p in d.iterdir() if p.is_file()), key=lambda p: p.stat().st_mtime)
+        aged = [(p.stat().st_mtime, p) for p in d.iterdir() if p.is_file()]
     except OSError:
         return []
-    drop = files[: max(0, len(files) - max(0, keep))]
-    for p in drop:
-        p.unlink(missing_ok=True)
-    return drop
+    gone: list[Path] = []
+    for mtime, p in sorted(aged):
+        if now - mtime <= max(0, max_age_s):
+            break
+        try:
+            p.unlink(missing_ok=True)
+        except OSError:
+            continue
+        gone.append(p)
+    return gone
 
 
-def _brief_file(repo: Path, spec: P.Spec, facts: Any, brief: str, remote: bool) -> tuple[str, bool]:
+def _brief_file(
+    repo: Path, spec: P.Spec, facts: Any, brief: str, remote: bool, max_age_s: int = 0
+) -> tuple[str, bool]:
     """(where a `{prompt_file}` argv reads the brief, whether it was written there). Remote: a path
-    relative to the worker's cwd for the caller to write; local: written here, private (0600).
-    Nothing removes them yet: one small file per distinct brief; XA-spawn-prune (open) adds the
-    bound, with the lane files."""
+    relative to the worker's cwd for the caller to write; local: written here, private (0600),
+    after the briefs older than ``max_age_s`` (`spawn.brief_max_age_s`) are removed."""
     if facts is None or F.PROMPT_FILE not in facts.argv:
         return "", False
     # named by its content too: two plans for one worker with different briefs never share a file
@@ -181,6 +192,7 @@ def _brief_file(repo: Path, spec: P.Spec, facts: Any, brief: str, remote: bool) 
     if remote:
         return rel.as_posix(), False
     path = (Path(repo) / rel).resolve()
+    prune_briefs(Path(repo), max_age_s=max_age_s, now=_clock.wall())
     try:
         _fsio.atomic_write(path, brief, mode=0o600)
     except OSError:
@@ -194,7 +206,11 @@ def _inputs(repo: Path, spec: P.Spec, master: str, remote: bool, agent: str) -> 
     facts = F.load(spec.worker)
     item, brief, why = _item_and_brief(repo, cfg, st, spec, agent)
     far = _remote(cfg.spawn.where, remote)
-    brief_file, written = _brief_file(repo, spec, facts, brief, far) if not why else ("", False)
+    brief_file, written = (
+        _brief_file(repo, spec, facts, brief, far, cfg.spawn.brief_max_age_s)
+        if not why
+        else ("", False)
+    )
     return P.Inputs(
         spawn=cfg.spawn,
         repo=str(Path(repo).resolve()),

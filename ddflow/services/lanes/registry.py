@@ -176,12 +176,19 @@ def all_entries(repo: Path | str) -> list[Entry]:
 def prune(repo: Path | str, *, keep: int, now: float) -> list[str]:
     """Remove the files of all but the newest ``keep`` ENDED lanes (by end time): the entry,
     its log, its events file, its stop marker and its private home under the lane directory.
-    A live lane (``live``) is never touched. Returns the lanes removed, oldest first."""
+    A live lane (``live``) is never touched. A lane whose files could not all be removed keeps
+    its entry (it stays listed, and the next prune tries again) and the sweep goes on with the
+    next lane. Returns the lanes removed in full, oldest first."""
     ended = [e for e in all_entries(repo) if not live(e, now) and e.state not in LIVE_STATES]
     ended.sort(key=lambda e: (e.ended_at or e.started_at, e.lane))
     drop = ended[: max(0, len(ended) - max(0, keep))]
     d = directory(repo).resolve()
-    for e in drop:
+    return [e.lane for e in drop if _remove_lane(repo, e, d)]
+
+
+def _remove_lane(repo: Path | str, e: Entry, d: Path) -> bool:
+    """Remove one ended lane's files, its entry last and only when the rest is gone."""
+    try:
         for p in (
             events_path(repo, e.lane),
             stop_path(repo, e.lane),
@@ -189,11 +196,15 @@ def prune(repo: Path | str, *, keep: int, now: float) -> list[str]:
         ):
             if p is not None and _inside(p, d):
                 p.unlink(missing_ok=True)
-        home = Path(e.home) if e.home else None
+        home = Path(e.home).resolve() if e.home else None
         if home is not None and _inside(home, d) and home.is_dir():
             fsio.rmtree_owned(home)
-        path(repo, e.lane).unlink(missing_ok=True)  # last: a half-pruned lane stays listable
-    return [e.lane for e in drop]
+            if home.exists():
+                return False  # a file in it could not go: keep the entry, retry next time
+        path(repo, e.lane).unlink(missing_ok=True)
+    except OSError:
+        return False
+    return True
 
 
 def _inside(p: Path, d: Path) -> bool:
