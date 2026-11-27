@@ -32,7 +32,7 @@ Say, in a few lines: the worker (harness, model, route), the item and its globs,
 
 - `run`: the call returns at once with the lane id. Watch with `ddflow spawn status <lane>` (MCP `ddflow_spawn verb=status lane`): `starting` -> `running` -> `ended` (or `failed`), the lane's recent events, and one `lane.ended` record with its class (`ok`, `no_result`, `budget_stopped`, `operator_stopped`, `transient`, `crash`, ...).
 - `process`: you started it; its exit code and stdout are the result. Record it with the plan's `record` call (it is stored as `agent_reported`, never as verified).
-- `native`: the call returns when the subagent ends. A native call that **blocks** your session for the child's whole run (Kilo's and opencode's `task` tool) is for short work only; anything longer goes through `run` or `process`.
+- `native`: the call returns when the subagent ends. A native call that **blocks** your session for the child's whole run (Kilo's and opencode's `task` tool) is for short work only. For longer work the plan must offer `run` or `process` instead: ask the operator to approve a lane template for the worker (then `run` comes first), or to put `process` before `native` in `[spawn].route_order` (`ddflow config spawn.route_order '["process", "native", "manual"]' --local`); then plan again and use the `run.call` or `agent_action` it returns.
 - Check back between your own steps; do not sit in a loop or in `ddflow wait` for a worker. Every wait is bounded.
 
 ## 5. Stop, finish, report
