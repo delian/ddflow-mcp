@@ -20,6 +20,7 @@ import shlex
 from collections.abc import Callable, Iterable
 
 from .forbidden_discard import _head
+from .forbidden_shell import terminates
 
 #: Reserved words and the brace that open a command position: what follows IS the command.
 _OPENERS = frozenset({"{", "if", "then", "else", "elif", "do", "while", "until", "!", "}"})
@@ -209,10 +210,11 @@ def shell_heredocs(text: str, openers: Callable[[str, str], tuple[list[str], str
         names, quote = openers(line, quote)
         got: list[str] = []
         for name in names:
-            end = next((j for j in range(i, len(lines)) if lines[j].strip() == name), None)
-            if end is not None:
-                got.append("\n".join(lines[i:end]))
-                i = end + 1
+            end = next((j for j in range(i, len(lines)) if terminates(lines[j], name)), None)
+            if end is None:
+                break  # an unterminated body runs to the end: no later marker claims its lines
+            got.append("\n".join(lines[i:end]))
+            i = end + 1
         if got and _line_has_shell(line):
             bodies.extend(got)  # which one the shell reads is not worth parsing: scan each
     return bodies
