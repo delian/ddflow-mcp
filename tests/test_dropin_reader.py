@@ -238,7 +238,7 @@ def test_the_drop_in_load_cost_stays_inside_its_budget(tmp_path, layout, monkeyp
     monkeypatch.setattr(
         _packaged,
         "packaged",
-        _packaged.functools.cache(maxsize=0)(real_packaged.__wrapped__),
+        _packaged.functools.lru_cache(maxsize=0)(real_packaged.__wrapped__),
     )
     _packaged.packaged.cache_clear()
     uncached = [Config.load(repo, env=env) for _ in range(5)]
