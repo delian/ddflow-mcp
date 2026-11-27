@@ -269,3 +269,25 @@ def test_a_batch_is_bounded(proj):
     code, _o, err = run_cli(proj, *_batch(*IDS))
     assert code == 1 and "correct_batch_max" in err, err
     assert not _corrections(proj)
+
+
+def test_a_record_that_already_holds_the_value_is_not_asked_for_and_not_in_the_way(proj):
+    EventLog(proj, "carol").append(
+        "item.completed", "T3", {"kind": "task", "author_model": RIGHT, "model_source": "flag"}
+    )
+    argv = _batch(*IDS)
+    ask_id = _request(proj, argv)
+    row = _asks(proj)[ask_id]
+    assert row["uses"] == 2 and "task T3" not in row["text"], row["text"]
+    _approve(proj, ask_id)
+    # The SAME command is re-run: T3, which the request never listed, is named, not refused.
+    code, out, err = run_cli(proj, "--json", *argv, "--approval", ask_id, agent="bob")
+    assert code == 0, (out, err)
+    data = json.loads(out)
+    assert sorted(data["corrected"]) == ["T1", "T2"]
+    assert [s["id"] for s in data["skipped"]] == ["T3"] and data["uses_left"] == 0
+
+
+def test_an_agent_corrects_a_batch_of_its_own_records_without_asking(proj):
+    assert run_cli(proj, *_batch(*IDS), agent="carol")[0] == 0
+    assert _models(proj) == dict.fromkeys(IDS, RIGHT) and not _asks(proj)

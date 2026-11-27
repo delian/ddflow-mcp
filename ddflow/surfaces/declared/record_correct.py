@@ -64,8 +64,11 @@ def _batch_of(a: dict, nearest: str) -> tuple[dict | None, str]:
                 f"{nearest}"
             )
     evidence: dict[str, str] = {}
+    given = a.get("ids") or []
+    if isinstance(given, str):  # one string where a list was meant: a JSON list, or id,id
+        given = json.loads(given) if given.lstrip().startswith("[") else given.split(",")
     try:
-        ids = [_one_record(r, evidence) for r in [*spec.get("records", []), *(a.get("ids") or [])]]
+        ids = [_one_record(r, evidence) for r in [*spec.get("records", []), *given]]
     except ValueError as exc:
         return None, f"a batch entry is not an id or a JSON object with an id: {exc}. {nearest}"
     out = {"ids": ids, "evidence": evidence}

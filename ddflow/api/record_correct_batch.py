@@ -156,9 +156,14 @@ def _request(loaded, todo: list[_Target], field: str, reason: str, approval: str
     )
 
 
-def _spend(loaded, ids: Sequence[str], field: str, new: Any, reason: str, ask_id: str):
-    """Correct ``ids`` on the approval ``ask_id``: each against the state read under the lock."""
+def _spend(
+    loaded, ids: Sequence[str], same: list[dict[str, str]], spec: tuple[str, Any, str], ask_id: str
+):
+    """Correct ``ids`` on the approval ``ask_id``: each against the state read under the lock.
+    ``same`` are the records that hold the new value already: a request never listed those,
+    so one of them is not a record the approval lacks. ``spec`` is (field, new value, reason)."""
     log, cfg, st = loaded
+    field, new, reason = spec
     batch = CB.stored(asks_of(st).get(ask_id))
     if batch is None:
         return O.refused(
@@ -167,7 +172,9 @@ def _spend(loaded, ids: Sequence[str], field: str, new: Any, reason: str, ask_id
             f"`--approval {CN.REQUEST}`. Nearest verb: {NEAREST}.",
         )
     listed = batch.by_id()
-    extra = [i for i in ids if i not in listed]
+    unlisted = [s for s in same if s["id"] not in listed]
+    extra = [i for i in ids if i not in listed and i not in {s["id"] for s in unlisted}]
+    ids = [i for i in ids if i in listed]
     if extra or batch.field != field or CB.shown(batch.new) != CB.shown(new):
         what = f"does not list {', '.join(extra)}" if extra else "is of another field or value"
         return O.refused(
@@ -210,6 +217,7 @@ def _spend(loaded, ids: Sequence[str], field: str, new: Any, reason: str, ask_id
         for rid in ids
         if rid not in done and rid not in {s["id"] for s in skipped}
     ]
+    skipped += unlisted
     return _result(done, skipped, reason, approval=ask_id, uses_left=left)
 
 
@@ -242,10 +250,10 @@ def correct_batch(
     if refusal is not None:
         return refusal
     new = next(iter(targets[0][1].values()))
-    if approval and approval != CN.REQUEST:
-        return _spend(loaded, ids, field, new, reason, approval)
     held = CB.shown(new)
     same = [_skip(r.id, "already holds the new value") for r, _n, _o in targets if r.old == held]
+    if approval and approval != CN.REQUEST:
+        return _spend(loaded, ids, same, (field, new, reason), approval)
     todo = [t for t in targets if t[0].old != held]
     if not todo:
         return _result([], same, reason)
