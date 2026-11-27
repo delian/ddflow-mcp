@@ -440,3 +440,21 @@ def test_separators_wider_than_one_character_are_still_found():
     assert [f.detector for f in _scan("iban " + "  ".join(iban_groups))] == ["iban"]
     assert [f.detector for f in _scan("iban\t" + "\t".join(iban_groups))] == ["iban"]
     assert [f.detector for f in _scan("call +1 202 555 " + "010 123 456")] == ["phone"]
+
+
+def test_a_number_before_a_card_does_not_hide_it():
+    """deepseek on 47e670372: '12  <card>' was swallowed into one failing match."""
+    assert [f.detector for f in _scan("12  " + CARD_SPACED)] == ["card"]
+    assert [f.detector for f in _scan("12\t\t" + CARD_SPACED)] == ["card"]
+
+
+def test_a_huge_line_costs_a_bounded_number_of_retries():
+    """The next-token retry is capped per detector and line: a greedy pattern over a long line
+    must not rescan the line once per token."""
+    import time
+
+    det = P.Detector(id="wide", group="contact", pattern=r"[A-Z0-9 ]{16,}", validator="iban")
+    line = " ".join(["ABCD"] * 20_000)
+    t0 = time.monotonic()
+    assert list(P.scan_line(line, [det])) == []
+    assert time.monotonic() - t0 < 10

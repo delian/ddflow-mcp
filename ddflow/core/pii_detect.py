@@ -456,7 +456,7 @@ def scan_line(text: str, rules_active: list[Detector]) -> Iterator[tuple[Detecto
         if det.context and not re.search(det.context, text):
             continue
         check = VALIDATORS.get(det.validator)
-        rx, pos = det.compiled(), 0
+        rx, pos, retries = det.compiled(), 0, 0
         while (m := rx.search(text, pos)) is not None:
             if not m.group(0):  # zero-width on real text: the detector is broken, not quiet
                 raise PiiRulesError(
@@ -465,8 +465,18 @@ def scan_line(text: str, rules_active: list[Detector]) -> Iterator[tuple[Detecto
             value = _accepted(m.group(0), check)
             if value:
                 yield det, value
-            # resume after what was accepted (a greedy match may span two values), else move on
-            pos = m.start() + len(value) if value else max(m.end(), m.start() + 1)
+            # resume after what was accepted (a greedy match may span two values); after a
+            # rejected match, at its next token, so a value it swallowed gets its own try
+            if value:
+                pos = m.start() + len(value)
+            elif (
+                retries < MAX_CANDIDATE_TOKENS
+            ):  # bounded: a long greedy match is not rescanned per token
+                retries += 1
+                first = _TOKEN.search(m.group(0))
+                pos = m.start() + max(first.end() if first else 0, 1)
+            else:
+                pos = max(m.end(), m.start() + 1)
 
 
 #: The most whole-token prefixes a candidate is tried with after the full match: above the most
