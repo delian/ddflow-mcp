@@ -54,6 +54,9 @@ class Waiting:
     cost_s: float
     agent: str
     waited_s: float
+    #: This ticket's own aging cap (`overdue_cap` of ITS waiter's wait budget, which the note
+    #: records): every waiter then agrees on who is overdue, whatever budgets they run with.
+    cap_s: float = math.inf
 
 
 def classify(holder: str, patterns: dict[str, list[str]]) -> str:
@@ -85,7 +88,7 @@ def order(
         return w.cost_s if w.cost_s > 0 else default_cost_s
 
     def overdue(w: Waiting) -> bool:
-        return w.waited_s >= min(max_wait_factor * max(cost(w), 1.0), overdue_cap_s)
+        return w.waited_s >= min(max_wait_factor * max(cost(w), 1.0), w.cap_s, overdue_cap_s)
 
     def key(w: Waiting) -> tuple:
         if overdue(w):  # first, oldest first
@@ -173,9 +176,14 @@ def predicted_cost(directory: Path, key: str, *, keep: int) -> float:
 # -- the ticket's note ----------------------------------------------------------------------
 
 
-def write_note(path: Path, klass: str, cost_s: float, agent: str) -> None:
+def write_note(path: Path, klass: str, cost_s: float, agent: str, wait_s: float = 0.0) -> None:
+    """The ticket's note; ``wait_s`` is its waiter's wait budget (0: unknown, the reader's
+    default applies)."""
+    body: dict[str, Any] = {"class": klass, "cost_s": cost_s, "agent": agent}
+    if wait_s > 0:
+        body["wait_s"] = wait_s
     with contextlib.suppress(OSError):
-        fsio.write_in_place(path, json.dumps({"class": klass, "cost_s": cost_s, "agent": agent}))
+        fsio.write_in_place(path, json.dumps(body))
 
 
 def read_note(path: Path) -> dict[str, Any]:

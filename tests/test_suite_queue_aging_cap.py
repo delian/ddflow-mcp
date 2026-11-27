@@ -124,3 +124,32 @@ def test_the_share_is_a_knob():
     cfg = Config()
     assert cfg.suites.overdue_share == 0.5
     assert SQ.overdue_cap(1800.0, 0.2) == 360.0 and SQ.overdue_cap(0, 0.5) == float("inf")
+
+
+def test_an_explicit_short_wait_is_aged_by_its_own_budget(tmp_path):
+    """roborev 5460: a waiter holding with an explicit `wait_s` of 60 s must be overdue at 30 s
+    (share 0.5 of ITS budget), not at 900 s from the configured default -- its note carries
+    the budget, so every waiter judges it the same way."""
+    from ddflow.config import Config
+    from ddflow.services import suitelock as SL
+
+    cfg = Config()
+    now_ns = int(SL.CLOCK.wall() * 1e9)
+    tickets = {
+        f"{now_ns - int(31 * 1e9)}-sh-1.t": ("item", FULL_SUITE, "sh-1", 60.0),
+        f"{now_ns - int(2 * 1e9)}-aa-B.t": ("item", SHORT, "aa-B", 0.0),
+    }
+    for name, (klass, cost, agent, wait) in tickets.items():
+        SQ.write_note(tmp_path / name, klass, cost, agent, wait)
+    line = SL._ordered(cfg, tmp_path, sorted(tickets))
+    assert line[0].agent == "sh-1", [(w.agent, round(w.waited_s), w.cap_s) for w in line]
+    assert line[0].cap_s == 30.0
+
+
+def test_the_ticket_note_records_the_waiters_budget(tmp_path):
+    from ddflow.config import Config
+    from ddflow.services import suitelock as SL
+
+    note = SL._note_of(Config(), tmp_path, "sh-1:gate", None, "ci:full", 60.0)
+    SQ.write_note(tmp_path / "t", *note)
+    assert SQ.read_note(tmp_path / "t")["wait_s"] == 60.0

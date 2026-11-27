@@ -342,15 +342,15 @@ def _say_default(text: str) -> None:
 
 
 def _note_of(
-    cfg: Any, directory: Path, holder: str, klass: str | None, scope: str
-) -> tuple[str, float, str] | None:
-    """The ticket's note: its class, predicted cost and agent; None without a ``[suites]``
-    section (the queue then stays first in, first out)."""
+    cfg: Any, directory: Path, holder: str, klass: str | None, scope: str, wait_s: float = 0.0
+) -> tuple[str, float, str, float] | None:
+    """The ticket's note: its class, predicted cost, agent and wait budget; None without a
+    ``[suites]`` section (the queue then stays first in, first out)."""
     if not hasattr(cfg, "suites"):
         return None
     kind = klass or SQ.classify(holder, cfg.suites.class_patterns)
     cost = SQ.predicted_cost(directory, scope, keep=int(cfg.suites.cost_runs))
-    return (kind, cost or float(cfg.suites.default_cost_s), _key(holder))
+    return (kind, cost or float(cfg.suites.default_cost_s), _key(holder), float(wait_s))
 
 
 def _ordered(cfg: Any, queue: Path, names: list[str]) -> list[SQ.Waiting]:
@@ -371,6 +371,9 @@ def _ordered(cfg: Any, queue: Path, names: list[str]) -> list[SQ.Waiting]:
                 float(note.get("cost_s") or 0.0),
                 str(note.get("agent") or n.split("-", 1)[-1].rsplit(".", 1)[0]),
                 waited,
+                # ITS waiter's budget (an explicit `wait_s` override is shorter); an older
+                # note without one is judged by the configured default
+                SQ.overdue_cap(float(note.get("wait_s") or _wait_budget(cfg)), _overdue_share(cfg)),
             )
         )
     if not hasattr(cfg, "suites"):
@@ -390,7 +393,7 @@ _DEFAULT_SHARE = SuitesConfig().overdue_share
 
 def _overdue_share(cfg: Any) -> float:
     """`[suites].overdue_share`; a hand-built config without it gets the knob's own default."""
-    return float(getattr(cfg.suites, "overdue_share", _DEFAULT_SHARE))
+    return float(getattr(getattr(cfg, "suites", None), "overdue_share", _DEFAULT_SHARE))
 
 
 def _wait_budget(cfg: Any) -> float:
@@ -522,7 +525,7 @@ def hold(  # noqa: PLR0913  -- an entry point with many documented keyword-only 
     tick = _ticker(on_tick, tick_s)
     watch = _Admission(cfg, directory, slots_n, source, cores)
     with contextlib.ExitStack() as stack:
-        mine = _note_of(cfg, directory, holder, klass or _CLASS.get(), scope)
+        mine = _note_of(cfg, directory, holder, klass or _CLASS.get(), scope, wait)
         ticket = stack.enter_context(_Ticket(queue, holder, grace_s, mine))
         name = ticket.name
         head_since: float | None = None  # monotonic when this waiter FIRST reached the head
