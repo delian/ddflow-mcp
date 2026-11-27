@@ -9,6 +9,7 @@ model are `api/record_correct.py` (D-correction-permissions-2).
 from __future__ import annotations
 
 import importlib
+import json
 from pathlib import Path
 
 from ...core import outcome as O
@@ -33,9 +34,87 @@ def _text_of(a: dict, nearest: str) -> tuple[str | None, str]:
     return str(a["text"]), ""
 
 
+def _one_record(raw, evidence: dict) -> str:
+    """The id of one batch entry: an id, or `{"id": ..., "evidence": ...}` (as JSON text over
+    MCP and `--ids`, as an object in a batch file). ``evidence`` collects what it carries."""
+    if isinstance(raw, str) and raw.lstrip().startswith("{"):
+        raw = json.loads(raw)
+    if isinstance(raw, dict):
+        rid = str(raw.get("id") or "")
+        if raw.get("evidence"):
+            evidence[rid] = str(raw["evidence"])
+        return rid
+    return str(raw)
+
+
+def _batch_of(a: dict, nearest: str) -> tuple[dict | None, str]:
+    """(the batch, why not): the list from `--ids` and/or `--batch FILE`; a flag given beside
+    the file wins over the file's own `field`, `text`, `reason` and `kind`."""
+    spec: dict = {}
+    if path := a.get("batch") or "":
+        try:
+            spec = json.loads(Path(path).read_text())
+        except (OSError, ValueError) as exc:
+            why = getattr(exc, "strerror", "") or exc
+            return None, f"cannot read {path} as a JSON batch: {why}. {nearest}"
+        if not isinstance(spec, dict) or not isinstance(spec.get("records"), list):
+            return None, (
+                f'{path} is not a batch: {{"field": ..., "text": ..., "reason": ..., '
+                f'"records": ["ID", {{"id": "ID", "evidence": "where the value comes from"}}]}}. '
+                f"{nearest}"
+            )
+    evidence: dict[str, str] = {}
+    try:
+        ids = [_one_record(r, evidence) for r in [*spec.get("records", []), *(a.get("ids") or [])]]
+    except ValueError as exc:
+        return None, f"a batch entry is not an id or a JSON object with an id: {exc}. {nearest}"
+    out = {"ids": ids, "evidence": evidence}
+    for name in ("field", "text", "reason", "kind"):
+        given = a.get(name)
+        out[name] = given if given not in (None, "") else spec.get(name, "")
+    return out, ""
+
+
+def _batch_call(repo, a: dict, agent: str):
+    RB = importlib.import_module("ddflow.api.record_correct_batch")
+    approval = a.get("approval", "") or ""
+    if a.get("id"):
+        return O.failed(
+            RB.VERB, f"name ONE record, or a list with --ids / --batch, not both. {RB.NEAREST}"
+        )
+    if not (a.get("ids") or a.get("batch")):
+        # Only an approval id: list the batch that request is of (read-only).
+        return RB.batch_show(repo, approval, agent=agent)
+    if a.get("from_file"):
+        return O.failed(RB.VERB, f"a batch takes its text from --text or its file. {RB.NEAREST}")
+    b, why = _batch_of(a, RB.NEAREST)
+    if b is None:
+        return O.failed(RB.VERB, why)
+    if b["text"] in (None, ""):
+        return O.failed(RB.VERB, f"give the new text: --text TEXT. {RB.NEAREST}")
+    return RB.correct_batch(
+        repo,
+        b["ids"],
+        field=str(b["field"] or ""),
+        text=b["text"],
+        reason=str(b["reason"] or ""),
+        kind=str(b["kind"] or ""),
+        secret=bool(a.get("secret")),
+        approval=approval,
+        agent=agent,
+        evidence=b["evidence"],
+    )
+
+
 def correct_call(repo, a: dict, agent: str):
     # By name at call time: the tool table must load without the api (test_declared_commands).
     RC = importlib.import_module("ddflow.api.record_correct")
+    approval = a.get("approval", "") or ""
+    listing = not a.get("id") and approval not in ("", "request")
+    if a.get("ids") or a.get("batch") or listing:
+        return _batch_call(repo, a, agent)
+    if not a.get("id"):
+        return O.failed(RC.VERB, f"name the record to correct. {RC.NEAREST}")
     text, why = _text_of(a, RC.NEAREST)
     if text is None:
         return O.failed(RC.VERB, why)
@@ -47,13 +126,47 @@ def correct_call(repo, a: dict, agent: str):
         reason=a.get("reason", "") or "",
         kind=a.get("kind", "") or "",
         secret=bool(a.get("secret")),
-        approval=a.get("approval", "") or "",
+        approval=approval,
         agent=agent,
     )
 
 
+_ONE = ("id", "record_kind", "fields", "why", "old_text_in_log", "follow_ups")
+_BATCH = ("corrected", "skipped", "why", "approval", "uses_left", "old_text_in_log", "follow_ups")
+_LISTED = ("approval", "field", "request_state", "uses_left", "records")
+
+
+def correct_payload(d: dict) -> tuple[str, ...]:
+    """The fields of the form that ran: one record, a batch, or (an approval id alone) the
+    list of a batch request. The MCP handler asks with the call's ARGUMENTS and the CLI with the
+    outcome's DATA, so the form is read from either."""
+    if "request_state" in d or not (d.get("id") or d.get("ids") or "corrected" in d):
+        return _LISTED
+    return _BATCH if (d.get("ids") or "corrected" in d) else _ONE
+
+
+def _batch_text(d: dict) -> str:
+    if "request_state" in d:
+        rows = [
+            f"  {r['kind']} {r['id']}: {r['old']!r} -> {r['new']!r} ({r['state']}"
+            + (f", now {r['now']!r}" if r["state"] == "changed" else "")
+            + ")"
+            for r in d["records"]
+        ]
+        head = (
+            f"batch correction request {d['approval']} ({d['request_state']}, "
+            f"{d['uses_left']} use(s) left): {len(rows)} record(s), field {d['field']}"
+        )
+        return "\n".join([head, *rows])
+    lines = [f"corrected {len(d['corrected'])} record(s): {', '.join(d['corrected'])}"]
+    lines += [f"  skipped {s['id']}: {s['why']}" for s in d["skipped"]]
+    return "\n".join([*lines, f"  (reason: {d['why']})", f"  {d['follow_ups']}"])
+
+
 def correct_text(out, a) -> str:
     d = out.data
+    if "corrected" in d or "request_state" in d:
+        return _batch_text(d)
     return (
         f"corrected {d['record_kind']} {d['id']}: {', '.join(d['fields'])} (reason: {d['why']})\n"
         f"  {d['follow_ups']}"
@@ -76,24 +189,46 @@ COMMANDS: tuple[Command, ...] = (
             "log, and a leaked secret needs a physical scrub of the log (a person's act) and rotation at "
             "its source. An agent corrects a record it authored and a record on an item it holds a "
             "lease on; anything else needs the operator (approval=request, the person answers "
-            "in chat, then re-run with the approval id). The reason says why it was wrong, "
+            "in chat, then re-run with the approval id; `ids` puts many records in ONE request, "
+            "spent per record, a record changed since then skipped). The reason says why it was wrong, "
             "never what it was. The new text is redacted as every write is. `secret` keeps "
             "digests of the values out of the audit entry."
         ),
         flag_exempt={
-            "--from-file": "reads a local file; over MCP the new text is passed as `text`"
+            "--from-file": "reads a local file; over MCP the new text is passed as `text`",
+            "--batch": "reads a local file; over MCP the records are passed as `ids`",
         },
         call=correct_call,
-        payload=("id", "record_kind", "fields", "why", "old_text_in_log", "follow_ups"),
+        payload=correct_payload,
         render=correct_text,
         cli=CliPolicy(shown=(OK,)),
         params=(
-            Param("id", help="The record to correct.", cli_help="", positional=True),
+            Param(
+                "id",
+                help="The record to correct.",
+                cli_help="the record to correct (a list: --ids or --batch)",
+                positional=True,
+                nargs="?",
+                default="",
+            ),
+            Param(
+                "ids",
+                help="Several records, same field, text and reason: ONE approval request lists them all.",
+                cli_help='a record of a batch (repeat): same field, text and reason for all, ONE approval request listing every record; an entry may be JSON {"id", "evidence"}',
+                repeat=True,
+            ),
+            Param(
+                "batch",
+                help="",
+                cli_help='a JSON batch file: {"field", "text", "reason", "records": [ID | {"id", "evidence"}]}',
+                default="",
+                cli_only=True,
+            ),
             Param(
                 "field",
                 help="The field to replace: title, body, tags, ... or a kind's own.",
                 cli_help="the field to replace (body, title, summary, author_model, ...)",
-                required=True,
+                default="",
             ),
             Param(
                 "text",
@@ -115,7 +250,7 @@ COMMANDS: tuple[Command, ...] = (
                 "reason",
                 help="Why the value was wrong. Required. Never the old value.",
                 cli_help="why it was wrong (required; never the old value)",
-                required=True,
+                default="",
             ),
             Param(
                 "kind",
@@ -132,7 +267,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "approval",
                 help="An agent correcting another agent's record: 'request' asks the operator, then the approval id they answered.",
-                cli_help="an agent: 'request' files an approval request (the operator answers in chat), then the approval id; a person corrects directly",
+                cli_help="an agent: 'request' files an approval request (the operator answers in chat), then the approval id; a person corrects directly. Alone, the id of a batch request lists its records",
                 default="",
             ),
         ),
@@ -142,7 +277,7 @@ COMMANDS: tuple[Command, ...] = (
             ["correct", "NOPE", "--field", "body", "--text", "x", "--reason", "r"],
             {"id": "NOPE", "field": "body", "text": "x", "reason": "r"},
         ),
-        tool_order=("id", "field", "text", "reason", "kind", "secret", "approval"),
+        tool_order=("id", "ids", "field", "text", "reason", "kind", "secret", "approval"),
     ),
 )
 

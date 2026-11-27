@@ -42,3 +42,13 @@ class RecordsConfig:
         doc="Most fields one `ddflow correct` may replace in one event.",
         check=int_at_least(1),
     )
+    correct_batch_max: int = knob(
+        200,
+        doc="Most records one batch `ddflow correct` (`--ids`, `--batch FILE`) may name. One approval request lists them all and carries one use per record, so the bound is also the most uses one answer grants.",
+        check=int_at_least(1),
+    )
+    correct_batch_shown: int = knob(
+        50,
+        doc="Most records the question of a batch correction request shows, each with the value it holds and the value it would get. A longer batch shows this many, counts the rest and names `ddflow correct --approval ID`, which lists every record of the request.",
+        check=int_at_least(1),
+    )
