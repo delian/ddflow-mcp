@@ -331,6 +331,17 @@ def _prepare(req: Request, ext: PR.Extension, binary: OC.Binary, prompt: str) ->
     return prep
 
 
+def _prompt(req: Request, cfg: Config) -> tuple[Any, str]:
+    """(the item's seed, the prompt sent): a resumed session gets its resume prompt, not the seed."""
+    seed = SP.build(
+        SP.from_state(
+            req.state, req.repo, req.item, handoff=req.handoff, handoff_by=req.handoff_by
+        ),
+        SP.Knobs.from_config(cfg),
+    )
+    return seed, (req.resume_prompt if req.session else SP.render(seed))
+
+
 def launch(req: Request) -> Launched | Refused:
     t, cfg = req.template, req.cfg
     if not cfg.swarm.launch_enabled:
@@ -354,13 +365,7 @@ def launch(req: Request) -> Launched | Refused:
         return Refused(
             (f"binary {binary.name!r} is not the approved template's harness {t.harness!r}",)
         )
-    seed = SP.build(
-        SP.from_state(
-            req.state, req.repo, req.item, handoff=req.handoff, handoff_by=req.handoff_by
-        ),
-        SP.Knobs.from_config(cfg),
-    )
-    prompt = req.resume_prompt if req.session else SP.render(seed)
+    seed, prompt = _prompt(req, cfg)
     prep = _prepare(req, ext, binary, prompt)
     if isinstance(prep, Refused):
         return prep

@@ -188,6 +188,29 @@ def _detach(repo: Path, entry: REG.Entry, caller: str) -> O.Outcome:
     return job
 
 
+def _resume_refusals(
+    repo: Path, cfg: Any, st: Any, e: REG.Entry, ended: Any, caller: str
+) -> tuple[list[R.Refusal], T.Template | None]:
+    """Every reason ``e`` may not be resumed (the resume judgement, then every --run refusal),
+    and the template the resume would start."""
+    inp, t = _inputs(
+        repo, cfg, st, template=e.template, item=e.item, caller=caller, depth=max(0, e.depth - 1)
+    )
+    desc = PR.descriptor(t.harness, repo) if t else None
+    flag = desc.headless.resume_flag if desc is not None and desc.headless is not None else ""
+    refs = RSM.refusals(
+        e.lane, e, ended, live=REG.live(e, CLOCK.wall()), resume_flag=flag,
+        max_resumes=cfg.spawn.max_resumes,
+        worktree_exists=bool(e.worktree) and Path(e.worktree).is_dir(),
+    )  # fmt: skip
+    if refs and refs[0].code == "live":
+        return refs, t
+    refs += R.refusals(inp)
+    if t is None and not refs:
+        refs.append(R.Refusal("no_template", f"no lane template {e.template!r}", "ddflow lanes"))
+    return refs, t
+
+
 def resume(repo: Path, lane: str, task: str = "", agent: str = "") -> O.Outcome:
     """``spawn resume <lane> [--task T]``: re-invoke an ended lane's agent session, same identity,
     worktree and lease, through the same supervisor; refused (nothing started) by the resume
@@ -199,23 +222,9 @@ def resume(repo: Path, lane: str, task: str = "", agent: str = "") -> O.Outcome:
         return O.failed("spawn.resume", f"no spawned lane {lane!r} (known: {names})")
     log, cfg, st = _load(repo, agent)
     ended = EN.ended_by_lane(log.read_all()).get(lane, ("", None))[1]
-    inp, t = _inputs(
-        repo, cfg, st, template=e.template, item=e.item, caller=log.agent_id,
-        depth=max(0, e.depth - 1),
-    )  # fmt: skip
-    desc = PR.descriptor(t.harness, repo) if t else None
-    flag = desc.headless.resume_flag if desc is not None and desc.headless is not None else ""
-    refs = RSM.refusals(
-        lane, e, ended, live=REG.live(e, CLOCK.wall()), resume_flag=flag,
-        max_resumes=cfg.spawn.max_resumes, worktree_exists=bool(e.worktree) and Path(e.worktree).is_dir(),
-    )  # fmt: skip
-    if refs and refs[0].code == "live":
-        return _refused(refs)
-    refs += R.refusals(inp)
+    refs, t = _resume_refusals(repo, cfg, st, e, ended, log.agent_id)
     if refs or t is None:
-        return _refused(
-            refs or [R.Refusal("no_template", f"no lane template {e.template!r}", "ddflow lanes")]
-        )
+        return _refused(refs)
     got = claim(repo, e.item, agent=e.holder or lane, note=f"spawn resume {lane} by {log.agent_id}")
     if got.exit != O.OK:
         reason = got.reason or "the claim was refused"
