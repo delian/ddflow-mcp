@@ -568,6 +568,29 @@ def test_b92_recovery_waits_instead_of_exceeding_an_occupied_slot(repo):
     assert "claim STALL" not in row["next_call"]["cli"]
 
 
+def test_b92_no_worktree_recovery_uses_a_free_flight_slot(repo):
+    """Roborev 5363: tree exhaustion does not block an item that takes no worktree."""
+    _init_repo(repo)
+    assert run_cli(repo, "config", "--set", "schedule.parallel", "fixed")[0] == 0
+    assert run_cli(repo, "config", "--set", "schedule.max_parallel_tasks", "3")[0] == 0
+    assert run_cli(repo, "config", "--set", "worktree.max_parallel", "1")[0] == 0
+    assert run_cli(repo, "task", "add", "BUSY", "--title", "busy", "--globs", "b.py")[0] == 0
+    code, out, err = run_cli(repo, "claim", "BUSY", agent="controller")
+    assert code == 0, out + err
+    assert run_cli(repo, "task", "add", "LIGHT", "--title", "research", "--tags", "no-worktree")[0] == 0
+    code, out, err = run_cli(repo, "claim", "LIGHT", agent="controller")
+    assert code == 0, out + err
+    LEASES.expire(EventLog(repo, "tester"), "LIGHT", reason="fixture crash")
+
+    out = dispatch(repo, agent="controller", briefs=False)
+
+    assert out.data["free"] == 0
+    row = next(row for row in out.data["actions"] if row["item"] == "LIGHT")
+    assert row["state"] == "actionable"
+    assert row["next_call"]["mcp"]["tool"] == "ddflow_claim"
+    assert row["next_call"]["mcp"]["arguments"]["id"] == "LIGHT"
+
+
 def test_b92_pending_question_withholds_its_raw_start_but_stays_exact(repo, monkeypatch):
     """Roborev 5352: an approval question must not come with an autonomous same-item start."""
     _committed_paused_worktree(repo)

@@ -19,7 +19,7 @@ from ..adapters.clock import DEFAULT as CLOCK
 from ..config import Config
 from ..core import outcome as O
 from ..core.graph import closure
-from ..core.schedule import caps
+from ..core.schedule import caps, needs_tree
 from ..services import dispatch as PLAN
 from ..services import flowstate as FL
 from ..services import lanes as LN
@@ -55,6 +55,13 @@ def _scope_ids(st, phase: str, phase_only: bool) -> set[str] | None:
     return with_deps
 
 
+def _at_capacity(capacity, item, verb: str) -> bool:
+    if capacity is None or verb not in {"recover", "resume", "fill"}:
+        return False
+    flight_slots, tree_slots = capacity
+    return flight_slots <= 0 or ((item is None or needs_tree(item)) and tree_slots <= 0)
+
+
 def _bounded_action_rows(
     cfg: Config,
     monitored: list[ORCH.Act],
@@ -63,7 +70,8 @@ def _bounded_action_rows(
     remaining: dict[str, int] | None = None,
     repo: Path | None = None,
     recovery_blocks: dict[str, str] | None = None,
-    capacity: int | None = None,
+    capacity: tuple[int, int] | None = None,
+    state=None,
 ) -> list[dict]:
     """Apply action caps to autonomous work, never by hiding the person decision."""
     rows = [
@@ -75,7 +83,9 @@ def _bounded_action_rows(
             remaining=(remaining or {}).get(a.item),
             repo=str(repo) if repo is not None else None,
             recovery_block=(recovery_blocks or {}).get(a.item, ""),
-            capacity_blocked=capacity == 0 and a.verb in {"recover", "resume", "fill"},
+            capacity_blocked=_at_capacity(
+                capacity, state.items.get(a.item) if state is not None else None, a.verb
+            ),
         )
         for i, a in enumerate(monitored)
     ]
@@ -201,7 +211,15 @@ def dispatch(
     remaining = ORCH.remaining_resume_attempts(events, cfg, now)
     recovery_blocks = _foreign_recovery_blocks(log, cfg, repo, st, monitored, me, now)
     actions = _bounded_action_rows(
-        cfg, monitored, me, now, remaining, repo, recovery_blocks, capacity=free
+        cfg,
+        monitored,
+        me,
+        now,
+        remaining,
+        repo,
+        recovery_blocks,
+        capacity=(c.flight_slots, c.tree_slots),
+        state=st,
     )
     withheld = ORCH.withheld_action_items(cfg, monitored, remaining, recovery_blocks)
     rows = [row for row in rows if row["item"] not in withheld]
