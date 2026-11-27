@@ -1,8 +1,9 @@
 """The summary a baseline-red bug is filed with, as a contract both ways (B1f7c53e77e).
 
 `api.gate_baseline` files a bug tagged ``baseline-red`` whose summary names the failing test
-ids; the periodic obsolete-bug pass (`api.roadmap_obsolete`) reads those ids back to recheck
-them on the base. One module writes and reads the text, so a change to the wording cannot
+ids (and records them, with the base, as `bug.found` fields: B1e7a0c907f); the periodic
+obsolete-bug pass (`api.roadmap_obsolete`) prefers those fields and reads the summary back only
+for a bug filed before them. One module writes and reads the text, so a change to the wording cannot
 silently leave the reader finding nothing. PURE: strings in, strings out.
 """
 
