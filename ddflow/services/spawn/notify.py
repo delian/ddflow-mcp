@@ -68,21 +68,13 @@ class Masters:
 
     def of(self, lane: str) -> str | None:
         if lane not in self._seen:
-            if not REG.valid_name(lane):
-                self._seen[lane] = ""
-                return ""
-            e = REG.read(self._repo, lane)
+            e, present = REG.read_checked(self._repo, lane)
             if e is not None:
                 self._seen[lane] = e.master
+            elif present:
+                return None
             else:
-                try:
-                    REG.path(self._repo, lane).stat()
-                except FileNotFoundError:
-                    self._seen[lane] = ""
-                except OSError:
-                    return None
-                else:
-                    return None
+                self._seen[lane] = ""
         return self._seen[lane]
 
 

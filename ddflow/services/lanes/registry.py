@@ -124,21 +124,31 @@ def write(entry: Entry, *, exclusive: bool = False) -> None:
     )
 
 
-def read(repo: Path | str, lane: str) -> Entry | None:
-    """The lane's entry, or None when there is no file or it cannot be read."""
+def read_checked(repo: Path | str, lane: str) -> tuple[Entry | None, bool]:
+    """``(entry, present)`` from one initial open: absence is only an invalid name or a
+    FileNotFoundError opening the file. An entry that opened but cannot be read, decoded or
+    validated is present with no entry, even if it is removed before a later operation finishes."""
     if not valid_name(lane):
-        return None
-    p = path(repo, lane)
+        return None, False
     try:
-        with p.open("rb") as f:
+        f = path(repo, lane).open("rb")
+    except FileNotFoundError:
+        return None, False
+    except OSError:
+        return None, True
+    with f:
+        try:
             data = f.read(MAX_ENTRY_BYTES + 1)  # a hard bound on the read itself
-        if len(data) > MAX_ENTRY_BYTES:
-            return None
+        except OSError:
+            return None, True
+    if len(data) > MAX_ENTRY_BYTES:
+        return None, True
+    try:
         raw = json.loads(data.decode("utf-8"))
-    except (OSError, ValueError):  # UnicodeDecodeError is a ValueError
-        return None
+    except ValueError:  # UnicodeDecodeError is a ValueError
+        return None, True
     if not isinstance(raw, dict) or raw.get("lane") != lane:
-        return None
+        return None, True
     got = {k: v for k, v in raw.items() if k in _FIELDS}
     base = Entry(lane=lane, repo="")
     for k, v in got.items():  # a wrong-typed field is a file that is not ours
@@ -146,8 +156,13 @@ def read(repo: Path | str, lane: str) -> Entry | None:
         if not (isinstance(v, want) or (want is float and isinstance(v, int))) or isinstance(
             v, bool
         ) != (want is bool):
-            return None
-    return Entry(**got)
+            return None, True
+    return Entry(**got), True
+
+
+def read(repo: Path | str, lane: str) -> Entry | None:
+    """The lane's entry, or None when there is no file or it cannot be read."""
+    return read_checked(repo, lane)[0]
 
 
 def entries(repo: Path | str) -> list[Entry]:

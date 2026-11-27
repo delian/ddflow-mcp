@@ -101,6 +101,21 @@ def test_masters_maps_each_lane_to_who_started_it(repo):
                                   binding=True, summary=""), "lead", {LANE: "lead"})  # fmt: skip
 
 
+def test_b007e85f0c9_removal_after_open_does_not_make_unreadable_absent(repo, monkeypatch):
+    """B007e85f0c9: presence comes from the initial open, not a racy second stat."""
+    REG.path(repo, LANE).write_text("{ momentarily unreadable")
+    real_open = Path.open
+
+    def unlink_after_open(file, *args, **kwargs):
+        handle = real_open(file, *args, **kwargs)
+        if file == REG.path(repo, LANE):
+            file.unlink()
+        return handle
+
+    monkeypatch.setattr(Path, "open", unlink_after_open)
+    assert NT.masters(repo).of(LANE) is None
+
+
 @pytest.mark.parametrize("door", ["push", "brief"])
 def test_b007e85f0c9_an_unreadable_registry_entry_holds_the_lane_end(repo, clock, door):
     """B007e85f0c9: an unresolved owner must not acknowledge a lane end as nobody's."""
