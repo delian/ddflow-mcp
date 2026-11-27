@@ -194,3 +194,24 @@ def test_the_mcp_note_carries_the_masters_lane_end_itself(repo, clock):
     assert (
         "ddflow changes" in note and LANE in note and "failed" in note and "recorded DATA" in note
     )
+
+
+def test_a_lane_end_is_listed_before_other_binding_changes():
+    lane = CF.Entry(
+        kind="lane", id=LANE, verb="failed", by=LANE, at="", lamport=1, binding=True, summary="x"
+    )
+    rules = [
+        CF.Entry(
+            kind="rule",
+            id=f"r{i}",
+            verb="edited",
+            by="a",
+            at="",
+            lamport=10 + i,
+            binding=True,
+            summary="y",
+        )
+        for i in range(5)
+    ]
+    shown = HD._lines([*rules, lane], 2)
+    assert LANE in shown[0] and shown[-1].startswith("+4 more")

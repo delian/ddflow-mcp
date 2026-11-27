@@ -79,8 +79,9 @@ def _fence(e: CF.Entry) -> str:
 
 
 def _lines(entries: list[CF.Entry], max_lines: int) -> list[str]:
-    """Binding first (newest first inside each class), at most ``max_lines``, the rest counted."""
-    ranked = sorted(entries, key=lambda e: (not e.binding, -e.lamport))
+    """A reader's own lane ends first (P-spawn.notify: only its master is ever shown one), then
+    binding (newest first inside each class), at most ``max_lines``, the rest counted."""
+    ranked = sorted(entries, key=lambda e: (e.kind != NT.KIND, not e.binding, -e.lamport))
     shown = [f"- {'[binding] ' if e.binding else ''}{_fence(e)}" for e in ranked[:max_lines]]
     more = len(ranked) - len(shown)
     if more > 0:
