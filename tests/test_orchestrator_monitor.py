@@ -151,7 +151,9 @@ def test_b92_same_holder_report_policy_gets_an_approval_route(cfg):
     cfg.lease.resume_own = False
     cfg.lease.reclaim_policy = "report"
 
-    row = action_row(cfg, Act("recover", "STALL", holder="controller"), owner="controller", now=100.0)
+    row = action_row(
+        cfg, Act("recover", "STALL", holder="controller"), owner="controller", now=100.0
+    )
 
     assert row["state"] == "operator_unavailable"
     assert "--approval request" in row["next_call"]["cli"]
@@ -598,8 +600,8 @@ def test_b92_recovery_waits_instead_of_exceeding_an_occupied_slot(repo):
     assert "claim STALL" not in row["next_call"]["cli"]
 
 
-def test_b92_two_recoveries_share_one_free_slot(repo):
-    """Roborev 5369: returned recovery claims must allocate capacity in monitor order."""
+def test_b92_two_recoveries_share_one_free_slot(repo, monkeypatch):
+    """Roborev 5372: starts and recovery claims must allocate the same free slot."""
     _init_repo(repo)
     assert run_cli(repo, "config", "--set", "schedule.parallel", "fixed")[0] == 0
     assert run_cli(repo, "config", "--set", "schedule.max_parallel_tasks", "2")[0] == 0
@@ -609,11 +611,20 @@ def test_b92_two_recoveries_share_one_free_slot(repo):
         assert code == 0, out + err
     for item in ("STALL-A", "STALL-B"):
         LEASES.expire(EventLog(repo, "tester"), item, reason="fixture crash")
+    assert run_cli(repo, "task", "add", "OTHER", "--title", "independent")[0] == 0
+    real_fill = launch_fill
+
+    def legacy_start(*args, **kwargs):
+        starts, world = real_fill(*args, **kwargs)
+        return [*list(starts), LaunchStart("OTHER", "controller")], world
+
+    monkeypatch.setattr("ddflow.api.dispatch.PLAN.fill", legacy_start)
 
     out = dispatch(repo, agent="controller", briefs=False)
     recovery = [row for row in out.data["actions"] if row["item"].startswith("STALL")]
 
     assert out.data["free"] == 1
+    assert out.data["starts"] == []
     assert len(recovery) == 2 and recovery[0]["state"] == "actionable"
     assert recovery[1]["state"] == "operator_unavailable"
     assert recovery[1]["next_call"]["mcp"]["tool"] == "ddflow_wait"

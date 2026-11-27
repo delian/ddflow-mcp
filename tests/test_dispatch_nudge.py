@@ -113,6 +113,24 @@ def test_b92_merged_completion_reaches_nudge_without_start_or_slot():
     assert "ddflow complete merged-item --agent controller" in text
 
 
+def test_b92_actionable_no_worktree_resume_needs_no_aggregate_free_slot():
+    """Roborev 5372: row admission is authoritative when trees are full but flight is free."""
+    action = {
+        "verb": "resume",
+        "item": "research-item",
+        "owner": "controller",
+        "state": "actionable",
+        "deadline_at": 2000,
+        "attempt_budget": 1,
+        "next_call": {"cli": "ddflow claim research-item --agent controller"},
+    }
+
+    text, _ = _decide({**_data(0), "actions": [action]})
+
+    assert "resume research-item" in text
+    assert "ddflow claim research-item --agent controller" in text
+
+
 def test_b92_nudge_knob_documents_zero_slot_continuations():
     """Roborev 5331: the knob help must match the continuation behavior it enables."""
     doc = DispatchConfig.__dataclass_fields__["nudge"].metadata["ddflow.knob"].doc

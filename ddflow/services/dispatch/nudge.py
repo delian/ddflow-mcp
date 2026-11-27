@@ -69,9 +69,7 @@ def _continuation(actions: list[dict], free: int) -> str:
         verb = str(a.get("verb") or "")
         if verb in {"recover", "resume", "complete"} and a.get("state") != "actionable":
             continue
-        if verb not in {"question", "complete"} and not (
-            free > 0 and verb in {"recover", "resume"}
-        ):
+        if verb not in {"question", "recover", "resume", "complete"}:
             continue
         call = str((a.get("next_call") or {}).get("cli") or "")
         approval = a.get("approval") or {}
@@ -126,7 +124,8 @@ def _work_text(data: dict[str, Any], free: int, max_items: int, actions: list[di
     if continuation:
         return continuation
     ready = _ready_ids(data, actions)
-    if free <= 0 or not ready:
+    admitted_fill = any(a.get("verb") == "fill" and a.get("state") == "actionable" for a in actions)
+    if not ready or (free <= 0 and not admitted_fill):
         return _manual_question(actions)
     shown = ready[: max(1, min(free, max_items))]
     return _line(free, shown, len(ready) - len(shown), data.get("moves") or [])

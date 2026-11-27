@@ -145,6 +145,14 @@ def _foreign_recovery_blocks(log, cfg, repo, st, monitored, controller, now) -> 
     return blocks
 
 
+def _admitted_start_items(actions: list[dict]) -> set[str]:
+    return {
+        row["item"]
+        for row in actions
+        if row["state"] == "actionable" and row["verb"] in {"recover", "resume", "fill"}
+    }
+
+
 def dispatch(
     repo: Path,
     *,
@@ -238,7 +246,8 @@ def dispatch(
         state=st,
     )
     withheld = ORCH.withheld_action_items(cfg, monitored, remaining, recovery_blocks)
-    rows = [row for row in rows if row["item"] not in withheld]
+    admitted = _admitted_start_items(actions)
+    rows = [row for row in rows if row["item"] not in withheld and row["item"] in admitted]
     data: dict[str, Any] = {
         "mode": mode,
         "free": free,
