@@ -165,10 +165,12 @@ def test_a_project_descriptor_override_moves_or_drops_the_skill(repo):
         shipped.replace('[skills]\ndir = ".claude/skills"', "[skills]\nnone = true")
     )
     assert SK.skill_path("claude", repo) == ""
+    moved = repo / ".custom" / "skills" / SK.SKILL / "SKILL.md"
+    moved.unlink()  # so a re-adopt that still wrote it (anywhere) would show
     code, out, err = run_cli(repo, "adopt", "--agents", "claude")
     assert code == 0, out + err
     assert SK.SKILL not in out  # nothing written, nothing refused: the agent has no skills
-    assert not (repo / ".claude" / "skills" / SK.SKILL).exists()
+    assert not moved.exists() and not (repo / ".claude" / "skills" / SK.SKILL).exists()
 
 
 @pytest.mark.parametrize("harness", ["claude", "kilo", "opencode", "hermes"])
