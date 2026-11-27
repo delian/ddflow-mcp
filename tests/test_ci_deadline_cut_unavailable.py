@@ -12,6 +12,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
+from ddflow.adapters.fakes.clock import FakeClock
 from ddflow.services.ci import owner_watchdog as OW
 from ddflow.services.ci import runner as R
 from ddflow.services.ci import runner_stages as RS
@@ -19,7 +22,17 @@ from ddflow.services.cmdrunner import CommandRun
 
 CMD = "pre-commit run --hook-stage pre-push"
 SAID = f"ddflow: {OW.DEADLINE_PAST}"  # what the watchdog prints; a test may print it too
-DEADLINE = repr(1234.5)  # the deadline this run handed its suite (long past): the cut file's token
+AT = 1234.5  #: the deadline this run handed its suite, on the fake clock below
+DEADLINE = repr(AT)  # the cut file's token
+
+
+@pytest.fixture(autouse=True)
+def clock(monkeypatch) -> FakeClock:
+    """The watchdog's clock, just past the deadline: a test moves it, the host's uptime does not
+    decide whether a cut counts."""
+    fake = FakeClock(mono=AT + 1)
+    monkeypatch.setattr(OW, "CLOCK", fake)
+    return fake
 
 
 def _hooks(*rows: tuple[str, str, str]) -> str:
@@ -147,8 +160,8 @@ def test_the_watchdog_writes_the_cut_file_only_for_the_deadline(monkeypatch, tmp
     monkeypatch.setattr(OW.PROC, "hard_exit", lambda code: None)
     monkeypatch.setitem(OW._state, "stderr_fd", None)
     gone, past = tmp_path / "gone", tmp_path / "past"
-    OW._abort(OW.OWNER_GONE, str(gone), 1234.5)
-    OW._abort(OW.DEADLINE_PAST, str(past), 1234.5)
+    OW._abort(OW.OWNER_GONE, str(gone), AT)
+    OW._abort(OW.DEADLINE_PAST, str(past), AT)
     assert not gone.exists() and past.read_text().strip() == DEADLINE
     assert OW.was_cut({OW.CUT_FILE_VAR: str(past), OW.DEADLINE_VAR: DEADLINE})
 
@@ -204,15 +217,17 @@ def test_a_stage_that_exits_other_than_the_watchdogs_1_is_never_cut(tmp_path):
     assert RS._mark_cut(CommandRun("ran", code=1, out="x"), env).kind == RS.CUT
 
 
-def test_a_cut_file_written_before_the_deadline_is_no_cut(tmp_path):
-    """A test copying both handed values cannot forge a cut: the run checks, on its own clock,
-    that the deadline has really passed."""
-    import time
-
+def test_a_cut_file_read_before_the_deadline_is_no_cut(tmp_path, monkeypatch):
+    """The run checks, on its own clock, that the deadline has passed: the same file and env are
+    no cut before it and a cut from it on."""
+    fake = FakeClock(mono=AT - 1)
+    monkeypatch.setattr(OW, "CLOCK", fake)
     path = tmp_path / "cut"
-    future = repr(time.monotonic() + 3600)
-    path.write_text(future)
-    assert not OW.was_cut({OW.CUT_FILE_VAR: str(path), OW.DEADLINE_VAR: future})
+    path.write_text(DEADLINE)
+    env = {OW.CUT_FILE_VAR: str(path), OW.DEADLINE_VAR: DEADLINE}
+    assert not OW.was_cut(env)
+    fake.advance(1)
+    assert OW.was_cut(env)
 
 
 def test_a_red_hook_named_like_an_added_check_still_fails_the_run():

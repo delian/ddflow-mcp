@@ -120,6 +120,19 @@ def test_the_deadline_ends_the_suite_with_the_reason(tmp_path):
     assert OW.was_cut(env) and cut.read_text().strip() == env[OW.DEADLINE_VAR]
 
 
+def test_every_later_stages_own_watchdog_writes_the_cut_file_again(tmp_path):
+    """The run clears the cut file before each stage; each stage is its own suite process with its
+    own watchdog, so a stage started after the deadline is told cut too, not failed."""
+    env = _env({
+        OW.OWNER_PID_VAR: str(os.getpid()), OW.DEADLINE_VAR: repr(time.monotonic() - 1),
+        OW.CUT_FILE_VAR: str(tmp_path / "cut"),
+    })  # fmt: skip
+    for _stage in ("selected", "always"):
+        OW.clear_cut(env)
+        run = _pytest(tmp_path, "def test_ok():\n    pass\n", env, timeout=60)
+        assert run.returncode == 1 and OW.was_cut(env), (_stage, run.stdout, run.stderr)
+
+
 def test_a_suite_that_only_prints_the_words_writes_no_cut_file(tmp_path):
     cut = tmp_path / "cut"
     env = _env({
