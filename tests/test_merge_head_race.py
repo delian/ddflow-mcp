@@ -466,6 +466,8 @@ def test_a_merge_head_that_is_not_this_merges_is_never_dropped(tmp_path):
 
     assert problems
     assert G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
+    assert _run(repo, "diff", "--cached", "--name-only") == "other.txt", "the peer's merge lost"
+    assert (repo / "other.txt").read_text() == "other\n"
 
 
 def test_a_conflict_whose_mode_someone_changed_is_left_for_a_person(tmp_path):
@@ -521,3 +523,20 @@ def test_a_deletion_the_winner_made_too_is_put_back_cleanly(tmp_path):
     _paths, problems = RB._put_back(repo, "item", start)
 
     assert problems == []
+    assert not G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok, "own MERGE_HEAD kept"
+
+
+def test_a_merge_file_whose_index_entry_was_dropped_is_reported(tmp_path):
+    """A failed abort (or a hand restore) dropped the index entry of a file the merge added,
+    leaving the file on disk: never counted as put back."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    _run(repo, "rm", "-q", "--cached", "new.py")
+
+    _paths, problems = RB._put_back(repo, "item", start)
+
+    assert any("new.py" in p for p in problems)
+    assert G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok

@@ -154,9 +154,24 @@ def _put_back(tree: Path, source: str, start: str) -> tuple[list[str], list[str]
     problems = [
         m for m in (_put_back_one(tree, p, result, p in unmerged, start) for p in paths) if m
     ]
+    problems += [m for m in (_left_on_disk(tree, p, start) for p in own if p not in touched) if m]
     if not problems:
         problems += _drop_own_merge_head(tree, source)
     return paths, problems
+
+
+def _left_on_disk(tree: Path, path: str, start: str) -> str:
+    """One of the merge's paths that is no longer staged (an index entry dropped by a failed
+    abort or by hand) but whose working copy is neither what ``start`` nor HEAD has: the merge's content
+    may still be on disk, so it is reported, never silently counted as put back."""
+    on_disk = tree / path
+    known = {_blob(tree, f"{start}:{path}"), _blob(tree, f"HEAD:{path}")}  # before, or main now
+    if not on_disk.exists() and not on_disk.is_symlink():
+        return "" if "" in known else f"{path}: missing from disk, not staged; left as found"
+    have = _W.git(tree, "hash-object", "--", path) if on_disk.is_file() else None
+    if have is not None and have.ok and have.out in known - {""}:
+        return ""
+    return f"{path}: not staged but its working copy is neither {start[:12]}'s nor HEAD's; left as found"
 
 
 def _drop_own_merge_head(tree: Path, source: str) -> list[str]:
