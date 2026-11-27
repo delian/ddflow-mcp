@@ -308,6 +308,10 @@ class Rules:
         )
 
 
+#: A line with a word, a digit, a symbol and spaces: a pattern that matches zero-width anywhere
+#: in it matches zero-width in ordinary text too.
+_ZERO_WIDTH_PROBE = " Aa 0+ x@y.z \n"
+
 _DETECTOR_KEYS = {
     "id", "group", "pattern", "validator", "action", "enabled", "country", "summary", "context",
 }  # fmt: skip
@@ -344,11 +348,13 @@ def _detector(n: int, raw: Any) -> Detector:
     if det.validator and det.validator not in VALIDATORS:
         raise PiiRulesError(f"detector {det.id!r}: unknown validator {det.validator!r}")
     try:
-        matches_nothing = det.compiled().fullmatch("") is None
+        rx = det.compiled()
+        # a zero-width match anywhere (``\b``, a lookahead) would flag every line
+        zero_width = any(m.end() == m.start() for m in rx.finditer(_ZERO_WIDTH_PROBE))
         re.compile(det.context)
     except re.error as exc:
         raise PiiRulesError(f"detector {det.id!r}: pattern is not a regex: {exc}") from None
-    if not det.pattern or not matches_nothing:  # an empty match would flag every line
+    if not det.pattern or zero_width:
         raise PiiRulesError(f"detector {det.id!r}: pattern must not match the empty string")
     return det
 
@@ -445,11 +451,30 @@ def scan_line(text: str, rules_active: list[Detector]) -> Iterator[tuple[Detecto
     for det in rules_active:
         if det.context and not re.search(det.context, text):
             continue
+        check = VALIDATORS.get(det.validator)
         for m in det.compiled().finditer(text):
-            value = m.group(0)
-            check = VALIDATORS.get(det.validator)
-            if check is None or check(value):
+            if value := _accepted(m.group(0), check):
                 yield det, value
+
+
+#: How many trailing space-separated tokens a candidate may lose to pass its validator.
+TRIM_MAX = 3
+
+
+def _accepted(value: str, check: Callable[[str], bool] | None) -> str:
+    """``value``, or the longest version of it without up to `TRIM_MAX` trailing tokens, that
+    ``check`` accepts; "" for none. A greedy pattern can absorb a following word (an IBAN then
+    ``EUR``), which would fail the checksum and hide a real value."""
+    if not value:
+        return ""
+    if check is None:
+        return value
+    tokens = value.split(" ")
+    for keep in range(len(tokens), max(len(tokens) - TRIM_MAX, 1) - 1, -1):
+        cand = " ".join(tokens[:keep])
+        if cand and check(cand):
+            return cand
+    return ""
 
 
 def _allowed(rules: Rules, path: str, dig: str) -> str:

@@ -331,3 +331,28 @@ def test_a_twelve_digit_maestro_number_is_found():
     maestro = _luhn_complete("50" + "0000000" + "00")  # 12 digits, issuer range 50
     assert len(maestro) == 12 and P.card(maestro)
     assert [f.detector for f in _scan("m = " + maestro)] == ["card"]
+
+
+def _iban_of(country: str, bban: str) -> str:
+    """A valid IBAN for ``country`` and ``bban`` (its check digits computed)."""
+    moved = bban + country + "00"
+    check = 98 - int("".join(str(int(c, 36)) for c in moved)) % 97
+    return f"{country}{check:02d}{bban}"
+
+
+def test_an_iban_whose_bban_is_whole_groups_is_found_before_a_word():
+    """deepseek on ca28dd082: a BE IBAN (12-char BBAN) then ' EUR' was swallowed and failed."""
+    be = _iban_of("BE", "5390" + "0754" + "7034")
+    grouped = " ".join([be[i : i + 4] for i in range(0, len(be), 4)])
+    assert [f.detector for f in _scan("pay " + grouped + " EUR")] == ["iban"]
+
+
+def test_a_short_value_is_no_iban():
+    assert not P.iban("XX" + "0000000032")  # 12 characters: below the 15 every IBAN has
+
+
+def test_a_zero_width_pattern_is_refused():
+    for pattern in ("\\\\b", "(?=\\\\d)"):
+        bad = f'[[detector]]\nid = "mine"\ngroup = "contact"\npattern = "{pattern}"\n'
+        with pytest.raises(P.PiiRulesError, match="pattern"):
+            P.parse(bad)
