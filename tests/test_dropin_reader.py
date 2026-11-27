@@ -181,6 +181,30 @@ def _effective_values(cfg):
     )
 
 
+def _assert_parse_counts(reads, files, times, reason):
+    assert sum(reads.values()) == len(files) * times, reason
+    assert set(reads) == set(files)
+    assert set(reads.values()) == {times}
+
+
+def _assert_layer_stack(
+    cfg, *, ttl, ttl_source, heartbeat, heartbeat_source, every_days, max_missed
+):
+    assert (cfg.lease.ttl_s, cfg.sources["lease.ttl_s"]) == (ttl, ttl_source)
+    assert (cfg.lease.heartbeat_s, cfg.sources["lease.heartbeat_s"]) == (
+        heartbeat,
+        heartbeat_source,
+    )
+    assert (cfg.cadence.every_days, cfg.sources["cadence.every_days"]) == (
+        every_days,
+        "local",
+    )
+    assert (cfg.cadence.max_missed, cfg.sources["cadence.max_missed"]) == (
+        max_missed,
+        "env",
+    )
+
+
 def test_the_drop_in_load_cost_stays_inside_its_budget(tmp_path, layout, monkeypatch):
     """B1475dffe62: guard the 25 ms budget by parse count, not host wall time."""
     text = DT.render()
@@ -218,20 +242,19 @@ def test_the_drop_in_load_cost_stays_inside_its_budget(tmp_path, layout, monkeyp
     )
     _packaged.packaged.cache_clear()
     uncached = [Config.load(repo, env=env) for _ in range(5)]
-    assert sum(reads.values()) == len(files) * 5
-    assert set(reads) == set(files)
-    assert set(reads.values()) == {5}
+    _assert_parse_counts(reads, files, 5, "disabling the cache must cause 5N reads")
 
     # Restore the production cache and clear that existing cache exactly once.
     monkeypatch.setattr(_packaged, "packaged", real_packaged)
     reads.clear()
     _packaged.packaged.cache_clear()
     cached = [Config.load(repo, env=env) for _ in range(5)]
-    assert sum(reads.values()) == len(files), (
-        f"five applies must parse each file once to preserve the {LOAD_BUDGET_MS} ms budget intent"
+    _assert_parse_counts(
+        reads,
+        files,
+        1,
+        f"five applies must parse each file once to preserve the {LOAD_BUDGET_MS} ms budget intent",
     )
-    assert set(reads) == set(files)
-    assert set(reads.values()) == {1}
 
     uncached_values = [_effective_values(cfg) for cfg in uncached]
     cached_values = [_effective_values(cfg) for cfg in cached]
@@ -239,13 +262,15 @@ def test_the_drop_in_load_cost_stays_inside_its_budget(tmp_path, layout, monkeyp
     assert all(values == cached_values[0] for values in cached_values)
     assert cached_values == uncached_values
     for cfg in (uncached[0], cached[0]):
-        assert cfg.lease.ttl_s == Config().lease.ttl_s  # untouched packaged default
-        assert cfg.lease.heartbeat_s == 42  # project file over packaged
-        assert cfg.cadence.every_days == 2  # machine-local over packaged
-        assert cfg.cadence.max_missed == 6  # environment over machine-local
-        assert cfg.sources["lease.heartbeat_s"] == "file"
-        assert cfg.sources["cadence.every_days"] == "local"
-        assert cfg.sources["cadence.max_missed"] == "env"
+        _assert_layer_stack(
+            cfg,
+            ttl=Config().lease.ttl_s,  # untouched packaged default
+            ttl_source="default",
+            heartbeat=42,  # project file over packaged
+            heartbeat_source="file",
+            every_days=2,  # machine-local over packaged
+            max_missed=6,  # environment over machine-local
+        )
 
 
 def test_cache_invalidation_reloads_new_bytes_without_hiding_later_layer_changes(
@@ -261,10 +286,15 @@ def test_cache_invalidation_reloads_new_bytes_without_hiding_later_layer_changes
 
     env = {"DDFLOW_CADENCE_MAX_MISSED": "6"}
     first = Config.load(repo, env=env)
-    assert first.lease.heartbeat_s == 40
-    assert (first.lease.ttl_s, first.sources["lease.ttl_s"]) == (7000, "file")
-    assert (first.cadence.every_days, first.sources["cadence.every_days"]) == (2, "local")
-    assert (first.cadence.max_missed, first.sources["cadence.max_missed"]) == (6, "env")
+    _assert_layer_stack(
+        first,
+        ttl=7000,
+        ttl_source="file",
+        heartbeat=40,
+        heartbeat_source="default",
+        every_days=2,
+        max_missed=6,
+    )
 
     # Later layers follow their latest bytes on every load, even before invalidation.
     _put(d, "lease.toml", "[lease]\nttl_s = 4100\nheartbeat_s = 41\n")
@@ -272,20 +302,27 @@ def test_cache_invalidation_reloads_new_bytes_without_hiding_later_layer_changes
     _put(repo / ".ddflow" / "local", "config.toml", "[cadence]\nevery_days = 3\n")
     env["DDFLOW_CADENCE_MAX_MISSED"] = "7"
     warm = Config.load(repo, env=env)
-    assert warm.lease.heartbeat_s == 40  # per-process packaged cache is still warm
-    assert warm.lease.ttl_s == 7100
-    assert warm.cadence.every_days == 3
-    assert warm.cadence.max_missed == 7
+    _assert_layer_stack(
+        warm,
+        ttl=7100,
+        ttl_source="file",
+        heartbeat=40,  # per-process packaged cache is still warm
+        heartbeat_source="default",
+        every_days=3,
+        max_missed=7,
+    )
 
     _packaged.packaged.cache_clear()
     refreshed = Config.load(repo, env=env)
-    assert refreshed.lease.heartbeat_s == 41
-    assert refreshed.lease.ttl_s == 7100
-    assert refreshed.sources["lease.ttl_s"] == "file"
-    assert refreshed.cadence.every_days == 3
-    assert refreshed.sources["cadence.every_days"] == "local"
-    assert refreshed.cadence.max_missed == 7
-    assert refreshed.sources["cadence.max_missed"] == "env"
+    _assert_layer_stack(
+        refreshed,
+        ttl=7100,
+        ttl_source="file",
+        heartbeat=41,
+        heartbeat_source="default",
+        every_days=3,
+        max_missed=7,
+    )
 
     # Replacing the layout source takes effect through the same explicit invalidation.
     replacement = tmp_path / "replacement.d"
@@ -295,10 +332,15 @@ def test_cache_invalidation_reloads_new_bytes_without_hiding_later_layer_changes
     env["DDFLOW_CADENCE_MAX_MISSED"] = "8"
     layout(tmp_path / "absent.toml", replacement)
     replaced = Config.load(repo, env=env)
-    assert replaced.lease.heartbeat_s == 52
-    assert replaced.lease.ttl_s == 7200
-    assert replaced.cadence.every_days == 4
-    assert replaced.cadence.max_missed == 8
+    _assert_layer_stack(
+        replaced,
+        ttl=7200,
+        ttl_source="file",
+        heartbeat=52,
+        heartbeat_source="default",
+        every_days=4,
+        max_missed=8,
+    )
 
 
 def test_a_directory_named_like_a_drop_in_does_not_hide_the_single_file(tmp_path, layout):
