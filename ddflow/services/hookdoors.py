@@ -78,17 +78,41 @@ def _fence(e: CF.Entry) -> str:
     )
 
 
-def _acked(
-    found: list[CF.Entry], text: str, mark: int, sizes: tuple[tuple[str, int], ...]
-) -> tuple[int, tuple[tuple[str, int], ...]]:
-    """How far the cursor may move after ``text`` was delivered: past everything, unless a lane's
-    end was cut for length (P-spawn.notify): then only to just before the first one cut, with no
-    shard sizes, so the next door reads again and shows it (a later change may repeat; none is
-    lost). Other kinds keep today's cut-and-count behaviour (B8d6e2961e0)."""
+#: Lane ids remembered as shown while the cursor waits before a cut one (bounded).
+_SHOWN_CAP = 64
+
+
+def _unshown(found: list[CF.Entry], cur: SN.Seen) -> list[CF.Entry]:
+    """``found`` without the lane ends a door already showed while the cursor waits behind a
+    lane end cut for length (P-spawn.notify)."""
+    shown = set(cur.extra.get("lanes_shown") or ())
+    return [e for e in found if not (e.kind == NT.KIND and e.id in shown)]
+
+
+def _ack(
+    repo: Path,
+    reader: str,
+    cur: SN.Seen,
+    found: list[CF.Entry],
+    text: str,
+    mark: int,
+    sizes: tuple[tuple[str, int], ...],
+) -> None:
+    """Move the cursor after ``text`` was delivered: past everything, unless a lane end was cut
+    for length: then only to just before the first one cut, with no shard sizes (the next door
+    reads again), remembering by id the lane ends already shown so none repeats, even at an equal
+    Lamport clock. Other kinds keep today's cut-and-count (B8d6e2961e0)."""
     cut = [e.lamport for e in found if e.kind == NT.KIND and _fence(e) not in text]
-    if not cut:
-        return mark, sizes
-    return min(cut) - 1, ()
+    shown = [e.id for e in found if e.kind == NT.KIND and _fence(e) in text]
+    kinds = CF.summarize(found)["kinds"]
+    if cut:
+        before = list(cur.extra.get("lanes_shown") or ())
+        SN.advance(repo, reader, min(cut) - 1, (), delivered=kinds, pushed=True)
+        SN.set_extra(repo, reader, "lanes_shown", [*before, *shown][-_SHOWN_CAP:])
+        return
+    SN.advance(repo, reader, mark, sizes, delivered=kinds, pushed=True)
+    if cur.extra.get("lanes_shown"):
+        SN.set_extra(repo, reader, "lanes_shown", [])
 
 
 def _lines(entries: list[CF.Entry], max_lines: int) -> list[str]:
@@ -267,11 +291,13 @@ def brief_section(repo: Path, log, cfg: Config, st, reader: str, *, dry_run: boo
         if not dry_run and cur.sizes != sizes:
             SN.advance(repo, reader, mark, sizes)
         return ""
+    found = _unshown(found, cur)
+    if not found:
+        return ""
     head = f"\n## Changed since you last looked ({len(found)})\n{PV.DATA_RULE}"
     text = _cut(_lines(found, cfg.changes.brief_max_lines), head, cfg.session.brief_max_tokens // 4)
     if not dry_run:
-        upto, at = _acked(found, text, mark, sizes)
-        SN.advance(repo, reader, upto, at, delivered=CF.summarize(found)["kinds"], pushed=True)
+        _ack(repo, reader, cur, found, text, mark, sizes)
     return text + "\n"
 
 
@@ -345,6 +371,7 @@ def push(
         )
         if e.binding or not cfg.changes.inject_binding_only
     ]
+    found = _unshown(found, cur)
     if not found:
         SN.advance(
             repo, reader, mark, sizes
@@ -353,8 +380,7 @@ def push(
     n = sum(e.binding for e in found)
     head = f"ddflow: {len(found)} change{'s' if len(found) != 1 else ''} since your last look ({n} binding). {PV.DATA_RULE}"
     text = _cut(_lines(found, cfg.changes.brief_max_lines), head, cfg.changes.hook_max_tokens)
-    upto, at = _acked(found, text, mark, sizes)
-    SN.advance(repo, reader, upto, at, delivered=CF.summarize(found)["kinds"], pushed=True)
+    _ack(repo, reader, cur, found, text, mark, sizes)
     return text
 
 

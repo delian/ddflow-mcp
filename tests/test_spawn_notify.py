@@ -242,3 +242,41 @@ def test_a_lane_end_cut_for_length_is_delivered_by_the_next_door(repo, clock, mo
     second = HD.push(repo, lead, cfg, "lead")
     for lane in (LANE, "zz-lane"):
         assert (lane in first) != (lane in second), (lane, first, second)  # shown exactly once
+
+
+def test_two_lane_ends_at_one_lamport_clock_are_each_shown_once(repo, clock, monkeypatch):
+    cfg = Config.load(repo)
+    monkeypatch.setattr(cfg.changes, "brief_max_lines", 1)
+    lead = EventLog(repo, "lead")
+    REG.write(
+        REG.Entry(
+            lane="zz-lane",
+            repo=str(repo),
+            item="X-2",
+            master="lead",
+            holder="zz-lane",
+            state="ended",
+        )
+    )
+    HD.push(repo, lead, cfg, "lead")
+    same = [
+        CF.Entry(
+            kind="lane",
+            id=lane,
+            verb="finished",
+            by=lane,
+            at="",
+            lamport=50,
+            binding=True,
+            summary=lane,
+        )
+        for lane in (LANE, "zz-lane")
+    ]
+    monkeypatch.setattr(CF, "changes", lambda *a, **k: list(same))
+    _end(repo)  # any append, so the doors read again
+    seen_text = []
+    for _ in range(3):
+        clock.t += cfg.changes.min_interval_s + 1
+        seen_text.append(HD.push(repo, lead, cfg, "lead"))
+    joined = "\n".join(seen_text)
+    assert joined.count(f'id="{LANE}"') == 1 and joined.count('id="zz-lane"') == 1
