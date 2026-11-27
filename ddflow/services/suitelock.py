@@ -39,6 +39,7 @@ from typing import Any
 
 from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.env import DEFAULT as ENV
+from ..config_sections.suites import SuitesConfig
 from ..infra import fsio
 from ..infra import signals as SIG
 from . import slots as SLOTS
@@ -380,10 +381,20 @@ def _ordered(cfg: Any, queue: Path, names: list[str]) -> list[SQ.Waiting]:
         agent_share=float(cfg.suites.agent_share),
         default_cost_s=float(cfg.suites.default_cost_s),
         # aged to the head before the configured wait runs out (B726e5a138c)
-        overdue_cap_s=SQ.overdue_cap(
-            float(getattr(getattr(cfg, "ci", None), "suite_wait_s", 0) or 0)
-        ),
+        overdue_cap_s=SQ.overdue_cap(_wait_budget(cfg), _overdue_share(cfg)),
     )
+
+
+_DEFAULT_SHARE = SuitesConfig().overdue_share
+
+
+def _overdue_share(cfg: Any) -> float:
+    """`[suites].overdue_share`; a hand-built config without it gets the knob's own default."""
+    return float(getattr(cfg.suites, "overdue_share", _DEFAULT_SHARE))
+
+
+def _wait_budget(cfg: Any) -> float:
+    return float(getattr(getattr(cfg, "ci", None), "suite_wait_s", 0) or 0)
 
 
 def _default_cost(cfg: Any) -> float:

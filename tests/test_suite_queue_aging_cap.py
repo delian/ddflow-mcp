@@ -29,13 +29,19 @@ def _line(waited_long: float) -> list[SQ.Waiting]:
 def test_without_a_cap_a_long_run_behind_short_ones_is_never_aged_in_time():
     """The pre-fix behaviour, kept as the default of `order` (no cap): 20 minutes in, a full
     suite still ranks behind every new short run, because aging needs 75 minutes."""
-    got = SQ.order(_line(1200.0), max_wait_factor=FACTOR, agent_share=SHARE, default_cost_s=DEFAULT)
+    got = SQ.order(
+        _line(1200.0),
+        max_wait_factor=FACTOR,
+        agent_share=SHARE,
+        default_cost_s=DEFAULT,
+        overdue_cap_s=float("inf"),
+    )
     assert got[0].name != "long"
 
 
 def test_a_waiter_is_aged_to_the_head_before_its_wait_budget_runs_out():
     wait_budget = 1800.0  # [ci].suite_wait_s
-    cap = SQ.overdue_cap(wait_budget)
+    cap = SQ.overdue_cap(wait_budget, 0.5)
     assert 0 < cap < wait_budget
     got = SQ.order(
         _line(cap + 1),
@@ -48,21 +54,20 @@ def test_a_waiter_is_aged_to_the_head_before_its_wait_budget_runs_out():
 
 
 def test_the_cap_never_lengthens_a_shorter_bound():
-    """A short run's own aging bound (3 x 5 min) is below the cap and stays in force."""
+    """A short run's own aging bound (3 x 5 min = 900 s) stays in force under a LARGER cap:
+    at 901 s it is overdue and beats a red-main run (a higher class) that would otherwise win.
+    Were the cap to replace its own bound, the red-main run would go first."""
+    cap = SQ.overdue_cap(3000.0, 0.5)  # 1500 s, above the short run's own 900 s bound
+    assert cap > 3 * SHORT
     short = SQ.Waiting("short", "item", SHORT, "x", 3 * SHORT + 1)
-    long_new = SQ.Waiting("new", "red_main", FULL_SUITE, "y", 0.0)
-    got = SQ.order(
-        [long_new, short],
-        max_wait_factor=FACTOR,
-        agent_share=SHARE,
-        default_cost_s=DEFAULT,
-        overdue_cap_s=SQ.overdue_cap(1800.0),
-    )
+    red = SQ.Waiting("red", "red_main", SHORT, "y", 0.0)
+    got = SQ.order([red, short], max_wait_factor=FACTOR, agent_share=SHARE,
+                   default_cost_s=DEFAULT, overdue_cap_s=cap)  # fmt: skip
     assert got[0].name == "short"
 
 
 def test_overdue_waiters_go_oldest_first():
-    cap = SQ.overdue_cap(1800.0)
+    cap = SQ.overdue_cap(1800.0, 0.5)
     a = SQ.Waiting("a", "item", FULL_SUITE, "p", cap + 500)
     b = SQ.Waiting("b", "item", FULL_SUITE, "q", cap + 10)
     got = SQ.order([b, a], max_wait_factor=FACTOR, agent_share=SHARE, default_cost_s=DEFAULT,
@@ -84,11 +89,13 @@ def test_the_lock_orders_with_the_cap_from_the_configured_wait(monkeypatch):
 
     monkeypatch.setattr(SL.SQ, "order", spy)
     cfg = SimpleNamespace(
-        suites=SimpleNamespace(max_wait_factor=3.0, agent_share=0.5, default_cost_s=600.0),
+        suites=SimpleNamespace(
+            max_wait_factor=3.0, agent_share=0.5, default_cost_s=600.0, overdue_share=0.5
+        ),
         ci=SimpleNamespace(suite_wait_s=1800),
     )
     SL._ordered(cfg, __import__("pathlib").Path("/nonexistent"), [])
-    assert seen.get("overdue_cap_s") == SQ.overdue_cap(1800.0)
+    assert seen.get("overdue_cap_s") == SQ.overdue_cap(1800.0, 0.5)
 
 
 def test_regression_a_long_waiter_behind_short_arrivals_reaches_the_head_in_time(tmp_path):
@@ -109,3 +116,11 @@ def test_regression_a_long_waiter_behind_short_arrivals_reaches_the_head_in_time
         SQ.write_note(tmp_path / name, klass, cost, agent)
     line = SL._ordered(cfg, tmp_path, sorted(tickets))
     assert line[0].agent == "sh-1", [(w.agent, round(w.waited_s)) for w in line]
+
+
+def test_the_share_is_a_knob():
+    from ddflow.config import Config
+
+    cfg = Config()
+    assert cfg.suites.overdue_share == 0.5
+    assert SQ.overdue_cap(1800.0, 0.2) == 360.0 and SQ.overdue_cap(0, 0.5) == float("inf")
