@@ -362,12 +362,13 @@ def test_one_invocation_or_an_unrelated_tree_over_the_file_guard_still_refuses(
     _small_scan(monkeypatch, 3)
     repo = tmp_path / "proj"
     cfg = _cfg(max_bytes=10**6)
-    lane = TR.lane_dir(repo, cfg, "me", create=True)
-    roots = (
-        lane / "pytest-of-user" / "pytest-1" / "popen-gw2" / "test_overload0",
-        lane / "ordinary" / "test_just_a_name",
+    relative_roots = (
+        Path("pytest-of-user/pytest-1/popen-gw2/test_overload0"),
+        Path("ordinary/test_just_a_name"),
     )
-    for root in roots:
+    for index, relative in enumerate(relative_roots):
+        lane = TR.lane_dir(repo, cfg, f"me{index}", create=True)
+        root = lane / relative
         root.mkdir(parents=True)
         for i in range(4):
             (root / f"f{i}").write_bytes(b"x")
@@ -409,11 +410,15 @@ def test_a_scoped_test_directory_alias_fails_closed_and_no_symlink_is_followed(t
     outside.mkdir()
     (outside / "private").write_bytes(b"x" * 100)
     (run / "test_alias0").symlink_to(outside, target_is_directory=True)
+    escaped = outside / "test_escape0"
+    escaped.mkdir()
+    (escaped / "private-too").write_bytes(b"y" * 100)
+    (run / "test_escapecurrent").symlink_to(escaped, target_is_directory=True)
     (lane / "ordinary-link").symlink_to(outside / "private")
 
     got = TR.usage(lane)
     assert got.error and "alias" in got.error
-    assert got.bytes == 0, "a non-scoped ordinary link is skipped, never followed"
+    assert got.bytes == 0 and got.files == 0, "no ordinary or scoped link is followed"
     assert (outside / "private").read_bytes() == b"x" * 100
     with pytest.raises(TR.TmpError, match="could not be measured"):
         TR.ensure_room(repo, cfg, "me")

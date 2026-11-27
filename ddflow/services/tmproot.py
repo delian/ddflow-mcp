@@ -22,7 +22,6 @@ system temp directory is used only when the operator opts in (``[tmp].allow_syst
 from __future__ import annotations
 
 import contextlib
-import os
 import re
 import stat
 from collections.abc import Callable, Iterator
@@ -247,7 +246,7 @@ def _pytest_current_alias(path: Path) -> bool:
     return stat.S_ISDIR(info.st_mode) and not stat.S_ISLNK(info.st_mode)
 
 
-def _real_root_stat(path: Path) -> os.stat_result | None:
+def _real_root_stat(path: Path) -> Any | None:
     """Stat an admitted root, with absence distinct from an alias or malformed object."""
     try:
         info = path.stat(follow_symlinks=False)
@@ -260,7 +259,7 @@ def _real_root_stat(path: Path) -> os.stat_result | None:
     return info
 
 
-def _directory_version(value: os.stat_result) -> tuple[int, int, int, int]:
+def _directory_version(value: Any) -> tuple[int, int, int, int]:
     return value.st_dev, value.st_ino, value.st_mtime_ns, value.st_ctime_ns
 
 
@@ -276,16 +275,27 @@ def _read_error(exc: OSError) -> str:
     return f"could not read a stable temp tree ({type(exc).__name__}{detail})"
 
 
-def _directory_entries(path: Path) -> list[Path]:
-    """Read one directory without following links and notice a race while it is listed."""
+def _directory_entries(path: Path) -> Iterator[Path]:
+    """Stream one directory without materialising its contents or following links.
+
+    ``max_files`` can therefore stop even a huge single directory without first allocating a
+    list of every entry. A completed listing verifies that the directory did not change while
+    it was read; an early file-cap stop is already unavailable and needs no further validation.
+    """
     before = path.stat(follow_symlinks=False)
     if stat.S_ISLNK(before.st_mode) or not stat.S_ISDIR(before.st_mode):
         raise NotADirectoryError(20, "not a real directory")
-    children = sorted(path.iterdir(), key=lambda entry: entry.name)
+    yield from path.iterdir()
     after = path.stat(follow_symlinks=False)
     if _directory_version(before) != _directory_version(after):
         raise OSError(116, "directory changed while it was listed")
-    return children
+
+
+@dataclass
+class _Budget:
+    """File count shared only by the active traversal slices of one invocation."""
+
+    files: int = 0
 
 
 def usage(path: Path, *, max_files: int = SCAN_MAX_FILES) -> Usage:
@@ -294,13 +304,14 @@ def usage(path: Path, *, max_files: int = SCAN_MAX_FILES) -> Usage:
     ``max_files`` bounds each unscoped tree and each TempPathFactory invocation root separately,
     never the aggregate of thousands of independent retained tests. Nested fixture repositories
     belong to their invocation. Every subtree is read once per explicit call; no process-global
-    cache can hide later modifications. Symlinks are not followed. An unreadable, changing,
-    malformed or aliased invocation tree is an error, never an empty or passing measurement.
+    cache can hide later modifications. Symlinks are not followed. Read/list/stat failures,
+    malformed roots, unexpected aliases and races detected during a listing are errors, never
+    empty or passing measurements; this is not an atomic snapshot of an actively changing tree.
     """
     base = Path(path)
     total = files = 0
     per: dict[str, int] = {}
-    counts: dict[Path | None, int] = {}
+    unscoped = _Budget()
 
     def result(*, truncated: bool = False, error: str = "") -> Usage:
         top = tuple(sorted(per.items(), key=lambda kv: (-kv[1], kv[0]))[:TOP_NAMED])
@@ -315,8 +326,7 @@ def usage(path: Path, *, max_files: int = SCAN_MAX_FILES) -> Usage:
 
     truncated = False
     # (directory, immediate-child grouping, owning TempPathFactory invocation).
-    pending: list[tuple[Path, str, Path | None]] = [(base, "", None)]
-    counts[None] = 0
+    pending: list[tuple[Path, str, _Budget | None]] = [(base, "", None)]
     try:
         while pending:
             directory, group, invocation = pending.pop()
@@ -332,16 +342,16 @@ def usage(path: Path, *, max_files: int = SCAN_MAX_FILES) -> Usage:
                 if stat.S_ISDIR(mode):
                     child_invocation = invocation
                     if invocation is None and _pytest_invocation(child):
-                        child_invocation = child
-                        counts[child_invocation] = 0
+                        child_invocation = _Budget()
                     pending.append((child, child_group, child_invocation))
                     continue
                 if not stat.S_ISREG(mode):
                     continue
-                if counts[invocation] >= max_files:
+                budget = unscoped if invocation is None else invocation
+                if budget.files >= max_files:
                     truncated = True
                     break
-                counts[invocation] += 1
+                budget.files += 1
                 size = info.st_size
                 files += 1
                 total += size
