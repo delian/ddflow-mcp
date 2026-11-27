@@ -39,7 +39,7 @@ COMMANDS: tuple[Command, ...] = (
         description=(
             "Scan for personal data and payment data (cards with Luhn and issuer checks, IBANs, "
             "national ids with checksums, emails and phones) in the staged change, or BASE..HEAD "
-            "with diff. Findings show a mask and a digest, never the value; emails and phones warn."
+            "with diff. Findings show a mask only, never the value; emails and phones warn."
         ),
         call=_call,
         payload=PAYLOAD,

@@ -4,7 +4,7 @@ What to scan is one of: the staged change (the default), a commit range ``A..B``
 files. Only ADDED lines of a change are scanned. The detectors and the rules are
 `services.pii_scan` / `core.pii_detect`; the git reads go through `infra.worktree.git`.
 Exit 0 clean or warnings only, 1 a blocking finding, 2 the scan could not run (unavailable,
-never clean). The report and its JSON carry masks and digests, never a matched value.
+never clean). The report and its JSON carry masks only, never a matched value or its digest.
 """
 
 from __future__ import annotations
@@ -63,6 +63,9 @@ def scan(
         return O.nothing(
             KIND, f"pii scan: UNAVAILABLE -- the rules do not load: {exc}", status="unavailable"
         )
+    if commits and (commits.startswith("-") or any(c.isspace() for c in commits)):
+        # a git option smuggled in as a range (`--output=FILE`) would be obeyed, not scanned
+        return O.refused(KIND, f"not a commit range: {commits!r} (want A..B or a base)")
     groups = [g.strip() for g in detectors.split(",") if g.strip()]
     if bad := sorted(set(groups) - set(P.GROUPS)):
         return O.refused(KIND, f"unknown detector group(s) {', '.join(bad)}: {', '.join(P.GROUPS)}")

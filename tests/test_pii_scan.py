@@ -102,7 +102,7 @@ def test_a_project_layer_may_tighten_but_never_loosen():
     )
     assert P.parse(shipped, raised).detectors["email"].action == "block"
     off = '[[detector]]\nid = "card"\ngroup = "card"\npattern = ' + (
-        "'\\b(?:\\d[ -]?){12,18}\\d\\b'\nvalidator = \"card\"\nenabled = false\n"
+        "'\\b(?:\\d[ -]?){11,18}\\d\\b'\nvalidator = \"card\"\nenabled = false\n"
     )
     with pytest.raises(P.PiiRulesError, match="only tighten"):
         P.parse(shipped, off)
@@ -316,3 +316,18 @@ def test_a_finding_carries_no_digest_that_would_unmask_it(repo):
 def test_a_pattern_must_be_a_string():
     with pytest.raises(P.PiiRulesError, match="pattern"):
         P.parse('[[detector]]\nid = "mine"\ngroup = "contact"\npattern = 42\n')
+
+
+def test_a_range_that_looks_like_an_option_is_refused(repo):
+    """roborev 5565 #1: `--range=--output=FILE` must not reach git as an option."""
+    run_cli(repo, "init")
+    code, out, err = run_cli(repo, "scan", "--range=--output=x..y")
+    assert code == 3, (code, out, err)
+    assert not (repo / "x..y").exists()
+
+
+def test_a_twelve_digit_maestro_number_is_found():
+    """roborev 5565 #2: Maestro issues 12-digit cards; the pattern must reach them."""
+    maestro = _luhn_complete("50" + "0000000" + "00")  # 12 digits, issuer range 50
+    assert len(maestro) == 12 and P.card(maestro)
+    assert [f.detector for f in _scan("m = " + maestro)] == ["card"]

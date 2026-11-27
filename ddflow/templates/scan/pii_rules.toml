@@ -17,7 +17,7 @@
 [[detector]]
 id = "card"
 group = "card"
-pattern = '\b(?:\d[ -]?){12,18}\d\b'
+pattern = '\b(?:\d[ -]?){11,18}\d\b'
 validator = "card"
 action = "block"
 summary = "payment card number: Luhn checksum and a known issuer range"
