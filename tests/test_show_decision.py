@@ -1,9 +1,9 @@
-"""`ddflow show` reads a decision, lesson or memory id instead of saying "no such item or bug"
-(B5781cde177).
+"""`ddflow show` reads a decision, lesson, memory or project-rule id instead of saying "no such
+item or bug" (B5781cde177).
 
 `ddflow show D-x` answered "no such item or bug" for a recorded decision that `ddflow decision
-show` finds. Show now answers every record kind it can name: the record itself (`--json`, MCP),
-its kind, title and text, and the command that has it whole.
+show` finds. Show now answers those record kinds too: the record itself (`--json`, MCP), its kind,
+title and text, and the command that has it whole.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ def test_show_prints_a_recorded_decision(repo):
     _decided(repo)
     code, out, err = run_cli(repo, "show", "D-x")
     assert code == 0, out + err
-    assert "D-x" in out and "decision" in out and "Pick x" in out and "Use x everywhere." in out
+    assert "D-x [decision] Pick x" in out and "Use x everywhere." in out
     assert "ddflow decision show D-x" in out  # the command that has it whole
 
 
@@ -47,10 +47,33 @@ def test_show_prints_a_lesson(repo):
     assert code == 0, out + err
     code, out, err = run_cli(repo, "show", "L-x")
     assert code == 0, out + err
-    assert "L-x" in out and "lesson" in out and "Check the lock first" in out
+    assert "L-x [lesson] Check the lock first" in out
 
 
 def test_an_unknown_id_is_still_refused(repo):
     run_cli(repo, "init")
     code, out, err = run_cli(repo, "show", "NOPE-1")
     assert code == 1 and "no such" in out + err
+
+
+def test_show_prints_a_project_rule(repo):
+    run_cli(repo, "init")
+    code, out, err = run_cli(
+        repo, "rule", "add", "--id", "r-x", "--title", "Keep it small", "--content", "Small files.",
+        "--new",
+    )  # fmt: skip
+    assert code == 0, out + err
+    code, out, err = run_cli(repo, "show", "r-x")
+    assert code == 0, out + err
+    assert "r-x [rule] Keep it small" in out and "ddflow rule show r-x" in out
+
+
+def test_a_superseded_decision_says_so(repo):
+    _decided(repo)
+    code, out, err = run_cli(
+        repo, "decision", "add", "--id", "D-y", "--title", "Pick y", "--decision", "Use y.",
+        "--supersedes", "D-x", "--new",
+    )  # fmt: skip
+    assert code == 0, out + err
+    _code, out, _err = run_cli(repo, "show", "D-x")
+    assert "superseded by D-y" in out, out

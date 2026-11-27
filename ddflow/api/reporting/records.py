@@ -20,6 +20,7 @@ from ...services import reprobundle as RB
 from ...services.completion import changed_paths, fix_task_for
 from ...services.viewers import inherited_need_ids
 from .._base import _load, missing_item_hint
+from ..rules.read import rule_get
 
 #: How much of one record's text a rendering carries. The record is whole in the log and
 #: in `show --json`; a brief is budgeted.
@@ -146,8 +147,8 @@ def show(repo: Path, item: str, *, agent: str = "", history: bool = False) -> O.
         return _show_bug(st, st.bugs[item], repo, cfg, history)
     if it is None and item in st.research:
         return _show_research(st, st.research[item], history)
-    if it is None and (item in st.decisions or item in st.lessons):
-        return _show_record(st, item)
+    if it is None and (other := _show_record(repo, st, item)) is not None:
+        return other
     if it is None or it.removed:
         if it is not None:
             return O.failed(
@@ -198,31 +199,47 @@ def show(repo: Path, item: str, *, agent: str = "", history: bool = False) -> O.
     )
 
 
-#: Where a record kind `show` reads is kept whole (B5781cde177): the verb `show` points at.
-_WHOLE = {"decision": "ddflow decision show {id}", "lesson": "ddflow lesson show {id}"}
+#: The record kinds `show` reads besides items, bugs and research notes (B5781cde177), each
+#: with its pool on the folded state and the command that shows it whole.
+_RECORDS = (
+    ("decision", "decisions", "ddflow decision show {id}"),
+    ("lesson", "lessons", "ddflow lesson show {id}"),
+    ("memory", "memories", "ddflow memory list"),
+)
 
 
-def _show_record(st, rid: str) -> O.Outcome:
-    """A decision or lesson id handed to `show` (B5781cde177): the record itself, with its kind,
-    and the command that shows it whole. It answered "no such item or bug" before."""
-    pool = st.decisions if rid in st.decisions else st.lessons
-    kind = "decision" if rid in st.decisions else "lesson"
-    summary = record_summary(st, rid)
-    record = {
-        **plain(pool[rid]),
-        "id": rid,
-        "kind": kind,
-        **_corrected(st, kind, rid),
-    }
-    whole = _WHOLE[kind].format(id=rid)
-    return O.ok(
-        "show",
-        id=rid,
-        item=record,
-        _render={
-            "record": {**summary, "id": rid, "whole": whole, "status": record.get("status", "")}
-        },
-    )
+def _show_record(repo: Path, st, rid: str) -> O.Outcome | None:
+    """A decision, lesson, memory or project-rule id handed to `show` (B5781cde177): the record
+    itself with its kind, and the command that shows it whole; None when ``rid`` is none of
+    them. It answered "no such item or bug" before."""
+    for kind, attr, whole in _RECORDS:
+        pool = getattr(st, attr)
+        if rid in pool:
+            record = {**plain(pool[rid]), "id": rid, "kind": kind, **_corrected(st, kind, rid)}
+            return _record_outcome(rid, record, record_summary(st, rid), whole.format(id=rid))
+    rule = _rule(repo, rid)
+    if rule is None:
+        return None
+    summary = {"kind": "rule", "title": rule.get("title", ""), "text": rule.get("content", "")}
+    return _record_outcome(rid, {**rule, "kind": "rule"}, summary, f"ddflow rule show {rid}")
+
+
+def _rule(repo: Path, rid: str) -> dict[str, Any] | None:
+    """The project rule ``rid`` as its `rule show` data, or None when there is none."""
+    out = rule_get(repo, rid)
+    return {k: v for k, v in out.data.items() if not k.startswith("_")} if out.exit == 0 else None
+
+
+def _record_outcome(rid: str, record: dict, summary: dict, whole: str) -> O.Outcome:
+    """`show`'s answer for a record: the record is the wire body; the text names its kind,
+    status (with superseded/contested marks) and the command that has it whole."""
+    status = record.get("status", "") or ""
+    if record.get("superseded_by"):
+        status = f"{status} (superseded by {record['superseded_by']})".strip()
+    if record.get("contested"):
+        status = f"{status} CONTESTED: {contested_summary(record['contested'])}".strip()
+    render = {**summary, "id": rid, "whole": whole, "status": status}
+    return O.ok("show", id=rid, item=record, _render={"record": render})
 
 
 def _show_research(st, note, history: bool = False) -> O.Outcome:
