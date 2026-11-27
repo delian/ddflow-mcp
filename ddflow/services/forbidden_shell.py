@@ -176,9 +176,9 @@ def heredoc_substitutions(text: str) -> list[str]:
 
 def _body_substitutions(body: str) -> list[str]:
     """The `$(`...`)` and backquoted interiors of an expanded here-doc body: continuations joined
-    first (bash drops a backslash-newline there too), then each substitution's interior found by
+    first (bash drops a backslash-newline there, quotes or not), then each substitution's interior found by
     the scanner's own `_sub_body` (quotes, `${...}`, nesting and `case` inside it hold)."""
-    text = _strip_continuations(body)
+    text = _join_body_lines(body)
     out: list[str] = []
     i, n = 0, len(text)
     while i < n:
@@ -189,6 +189,22 @@ def _body_substitutions(body: str) -> list[str]:
         else:
             i += 1
     return out
+
+
+def _join_body_lines(body: str) -> str:
+    """An expanded here-doc body with each backslash-newline dropped: unlike a command line,
+    a `'` there is a plain character, so no quote keeps a continuation (roborev 5412)."""
+    out: list[str] = []
+    i, n = 0, len(body)
+    while i < n:
+        if body[i] == "\\" and i + 1 < n:
+            if body[i + 1] != "\n":
+                out.append(body[i : i + 2])
+            i += 2
+        else:
+            out.append(body[i])
+            i += 1
+    return "".join(out)
 
 
 def _strip_continuations(text: str) -> str:
