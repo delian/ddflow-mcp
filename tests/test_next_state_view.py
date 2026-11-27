@@ -27,10 +27,9 @@ def test_the_state_view_is_one_definition_navigate_uses():
 
 
 def test_a_state_listing_renders_from_the_moved_module():
-    class Out:
-        exit = V.OK
-        data = {"ready": [{"id": "T1", "title": "one", "globs": ["a.py"], "needs": []}]}
+    from types import SimpleNamespace
 
-    out = V._state_answer(Out(), "ready", "", ())
+    ready = [{"id": "T1", "title": "one", "globs": ["a.py"], "needs": []}]
+    out = V._state_answer(SimpleNamespace(exit=V.OK, data={"ready": ready}), "ready", "", ())
     assert out.data["count"] == 1 and out.data["state"] == "ready"
     assert V._state_text(out, {}, None).splitlines()[:2] == ["Ready (1):", "  T1  one"]
