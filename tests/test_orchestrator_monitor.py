@@ -146,6 +146,19 @@ def test_b92_dirty_recovery_block_outranks_capacity_metadata(cfg):
     assert row["next_call"]["mcp"]["tool"] == "ddflow_claim"
 
 
+def test_b92_same_holder_report_policy_gets_an_approval_route(cfg):
+    """Roborev 5370: a plain same-holder claim is not actionable when report mode forbids it."""
+    cfg.lease.resume_own = False
+    cfg.lease.reclaim_policy = "report"
+
+    row = action_row(cfg, Act("recover", "STALL", holder="controller"), owner="controller", now=100.0)
+
+    assert row["state"] == "operator_unavailable"
+    assert "--approval request" in row["next_call"]["cli"]
+    assert row["next_call"]["cli"].split()[:3] == ["ddflow", "claim", "STALL"]
+    assert "agent_action" not in row
+
+
 def test_b92_foreign_expired_lease_adopts_via_the_exact_mcp_payload(repo):
     """Critic#6 refutation: adopt is a declared boolean and the real MCP route executes it."""
     _init_repo(repo)
@@ -1010,6 +1023,26 @@ def test_b92_bare_release_preserves_ttl_evidence_for_the_next_acquisition(log, c
         {"holder": "controller", "event": "immediate", "at": immediate_at, "ttl_s": 1800},
     )
     assert remaining_resume_attempts(log.read_all(), cfg, CLOCK.wall())["PAUSED"] == 1
+
+
+def test_b92_metadata_only_retarget_does_not_hide_a_ttl_lapsed_attempt(log, cfg):
+    """Roborev 5370: only a genuine heartbeat at= timestamp renews lapse evidence."""
+    now = CLOCK.wall()
+    log.append("task.added", "STALL", {"title": "stalled"})
+    log.append("item.started", "STALL", {})
+    log.append(
+        "lease.acquired",
+        "STALL",
+        {"holder": "peer", "event": "old", "at": now - 10000, "ttl_s": 10},
+    )
+    log.append("lease.renewed", "STALL", {"holder": "peer", "event": "old", "globs": ["new/**"]})
+    log.append(
+        "lease.acquired",
+        "STALL",
+        {"holder": "controller", "event": "new", "at": now, "ttl_s": 1800},
+    )
+
+    assert remaining_resume_attempts(log.read_all(), cfg, CLOCK.wall())["STALL"] == 1
 
 
 def test_b92_zero_action_budget_preserves_a_live_exact_question(cfg):

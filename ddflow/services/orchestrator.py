@@ -195,8 +195,8 @@ def remaining_resume_attempts(events, cfg: Config, now: float) -> dict[str, int]
         when = _epoch(ev.ts, default=now)
         if ev.kind in {"item.paused", "lease.expired"}:
             awaiting.add(item)
-        elif ev.kind == "lease.renewed" and item in activity:
-            activity[item] = (float(ev.data.get("at", when)), activity[item][1])
+        elif ev.kind == "lease.renewed" and item in activity and ev.data.get("at") is not None:
+            activity[item] = (float(ev.data["at"]), activity[item][1])
         elif ev.kind == "lease.acquired":
             acquired_at = float(ev.data.get("at", when))
             previous = activity.get(item)
@@ -284,6 +284,20 @@ def _blocker_kind(act: Act, recovery_block: str, capacity_blocked: bool) -> str:
     return "clean_pause" if act.verb == "resume" else "queue_action"
 
 
+def _same_holder_block(cfg: Config, act: Act, controller: str) -> str:
+    if (
+        act.verb == "recover"
+        and act.holder == controller
+        and not cfg.lease.resume_own
+        and cfg.lease.reclaim_policy == "report"
+    ):
+        return (
+            "Same-holder plain resumption is disabled by resume_own=false/reclaim_policy=report; "
+            "request approval for the required forced claim. No automatic retry is running."
+        )
+    return ""
+
+
 def action_row(
     cfg: Config,
     act: Act,
@@ -304,6 +318,7 @@ def action_row(
     its local coding agent instead of receiving prose that nobody executes.
     """
     controller = owner or cfg.agent.id or "calling-controller"
+    recovery_block = recovery_block or _same_holder_block(cfg, act, controller)
     if act.verb == "question":
         return _question_row(cfg, act, now, repo)
     attempts = (
