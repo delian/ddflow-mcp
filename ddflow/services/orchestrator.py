@@ -110,9 +110,9 @@ class Act:
     holder: str = ""
 
 
-def _pending_by_item(state: State, now: float) -> dict[str, dict[str, Any]]:
+def _pending_by_item(state: State, now: float) -> dict[str, list[dict[str, Any]]]:
     """Pending asks keyed to their item; expiry is deliberately not pending."""
-    by_item: dict[str, dict[str, Any]] = {}
+    by_item: dict[str, list[dict[str, Any]]] = {}
     for row in ASK.pending(state, now):
         item = ""
         try:
@@ -124,7 +124,7 @@ def _pending_by_item(state: State, now: float) -> dict[str, dict[str, Any]]:
         if not item and row.get("subject") in state.items:
             item = str(row["subject"])
         if item:
-            by_item.setdefault(item, row)
+            by_item.setdefault(item, []).append(row)
     return by_item
 
 
@@ -419,7 +419,7 @@ def continuation_row(
     repo: str | None = None,
 ) -> dict[str, Any]:
     """The stop/pause handoff for one item, sharing the monitor's approval semantics."""
-    approval = _pending_by_item(state, now).get(item.id)
+    approval = _pending_by_item(state, now).get(item.id, [None])[0]
     act = _queue_action(item, note=note)
     if approval is not None and act.verb != "complete":
         act = Act("question", item.id, "an exact operator decision is already pending", approval)
@@ -450,19 +450,33 @@ def _queue_action(item: Item, *, note: str = "") -> Act:
 def _with_pending(state: State, acts: list[Act], now: float) -> list[Act]:
     pending = _pending_by_item(state, now)
     covered = {a.item for a in acts}
-    for item_id, approval in pending.items():
+    result = []
+    for item_id, approvals in pending.items():
         item = state.items.get(item_id)
         if item_id not in covered and item is not None and not item.terminal and not item.removed:
-            # A person can answer without a schedule/worktree slot; readiness must not hide it.
-            acts.append(
-                Act("question", item_id, "an exact operator decision is already pending", approval)
-            )
-    return [
-        Act("question", a.item, "an exact operator decision is already pending", pending[a.item])
-        if a.item in pending and a.verb != "complete"  # landed work never parks on a stale ask
-        else a
-        for a in acts
-    ]
+            for approval in approvals:
+                result.append(
+                    Act(
+                        "question",
+                        item_id,
+                        "an exact operator decision is already pending",
+                        approval,
+                    )
+                )
+    for act in acts:
+        if act.item in pending and act.verb != "complete":  # landed work never parks on stale asks
+            for approval in pending[act.item]:
+                result.append(
+                    Act(
+                        "question",
+                        act.item,
+                        "an exact operator decision is already pending",
+                        approval,
+                    )
+                )
+        else:
+            result.append(act)
+    return result
 
 
 def monitor(

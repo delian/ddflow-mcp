@@ -500,6 +500,25 @@ def test_b92_dispatch_item_scope_is_derived_before_the_bounded_action_cap(repo):
     assert [(r["verb"], r["item"]) for r in phase_out.data["actions"]] == [("resume", "PAUSED")]
 
 
+def test_b92_all_pending_approvals_on_one_item_are_surfaced(repo):
+    """Roborev 5390: independently answerable approvals cannot hide behind the oldest."""
+    _committed_paused_worktree(repo)
+    _request_paused_approval(repo, target="critic")
+    _request_paused_approval(repo, target="standards")
+
+    questions = [
+        row
+        for row in dispatch(repo, agent="controller", briefs=False).data["actions"]
+        if row["verb"] == "question"
+    ]
+
+    assert len(questions) == 2
+    assert all(row["approval"]["id"] and row["approval"]["digest"] for row in questions)
+    assert len({row["approval"]["id"] for row in questions}) == 2
+    assert {row["item"] for row in questions} == {"PAUSED"}
+    assert all(row["state"] == "waiting_operator" for row in questions)
+
+
 def test_b92_item_scope_is_ready_before_the_global_cap_cut(repo):
     """Standards#2: the scoped item must not lose its only slot to an out-of-scope item."""
     _committed_paused_worktree(repo)
@@ -551,7 +570,7 @@ def test_b92_unclean_pause_reclaims_consume_the_same_durable_budget(repo):
     assert "agent_action" not in row and "ddflow claim PAUSED" in row["question"]
 
 
-def _request_paused_approval(repo: Path, item: str = "PAUSED") -> None:
+def _request_paused_approval(repo: Path, item: str = "PAUSED", target: str = "critic") -> None:
     code, out, err = run_cli(
         repo,
         "approvals",
@@ -560,7 +579,7 @@ def _request_paused_approval(repo: Path, item: str = "PAUSED") -> None:
         "--item",
         item,
         "--target",
-        "critic",
+        target,
         "--reason",
         "current paused state",
         agent="controller",

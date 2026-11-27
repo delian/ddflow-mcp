@@ -318,6 +318,31 @@ def test_b92_pending_question_shares_recovery_and_completion_hints():
         assert "ddflow approvals ask Qlater" in text
 
 
+def test_b92_compact_manual_question_never_becomes_an_autonomous_claim():
+    """Roborev 5390: unavailable compaction keeps its manual state and zero budget."""
+    action = {
+        "verb": "fill",
+        "item": "fix-A",
+        "owner": "operator",
+        "state": "operator_unavailable",
+        "attempt_budget": 0,
+        "next_call": {"cli": "ddflow claim fix-A --repo /a/very/long/checkout/path"},
+        "question": (
+            "Fill fix-A manually before 2000: ddflow claim fix-A --repo /a/very/long/checkout/path. "
+            "The configured controller action/attempt budget is zero; no automatic retry is running."
+        ),
+    }
+    data = {**_data(1), "actions": [action]}
+    limit = len(N._plan_text(data, 1, 2)) - 1
+
+    text, _ = _decide(data, max_chars=limit)
+
+    assert "manual question fill fix-A" in text
+    assert "attempt_budget=0" in text
+    assert action["next_call"]["cli"] in text
+    assert "start: fix-A" not in text
+
+
 def test_b92_compact_hint_preserves_exact_question_and_recovery_routes():
     """Duck#14: optional prose shrinks before exact routes or question identity disappear."""
     question = {
@@ -336,8 +361,10 @@ def test_b92_compact_hint_preserves_exact_question_and_recovery_routes():
         "attempt_budget": 1,
         "next_call": {"cli": "locked"},  # replaced below by a target-preserving route
     }
-    recover["next_call"]["cli"] = "ddflow recover --item fix-A --adopt --repo /a/very/long/checkout/path"
-    data={**_data(1), "actions": [recover, question]}
+    recover["next_call"]["cli"] = (
+        "ddflow recover --item fix-A --adopt --repo /a/very/long/checkout/path"
+    )
+    data = {**_data(1), "actions": [recover, question]}
     limit = len("; ".join(N._compact_operation(action) for action in (recover, question)))
     assert limit < len(N._plan_text(data, 1, 2))
 

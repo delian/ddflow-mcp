@@ -150,7 +150,13 @@ def _compact_operation(action: dict) -> str:
     cli = str((action.get("next_call") or {}).get("cli") or "")
     if not cli:
         return ""
-    text = f"{action.get('verb', 'action')} {action.get('item', '')}: {cli}"
+    if action.get("state") == "operator_unavailable":
+        text = (
+            f"manual question {action.get('verb', 'action')} {action.get('item', '')} "
+            f"[state=operator_unavailable, attempt_budget={action.get('attempt_budget', 0)}]: {cli}"
+        )
+    else:
+        text = f"{action.get('verb', 'action')} {action.get('item', '')}: {cli}"
     approval = action.get("approval") or {}
     if approval:
         text += f" [{approval['id']}/{approval['digest']}/{approval['expires_at']}]"
@@ -202,7 +208,7 @@ def decide(
     if not text:
         # Quiet: forget the last line so the same one, when it returns, is news again.
         return "", ({**state, "fp": ""} if state.get("fp") else state)
-    typed = text.startswith(("recover ", "resume ", "complete ", "question "))
+    typed = text.startswith(("recover ", "resume ", "complete ", "question ", "manual question "))
     if max_chars and typed and len(text) > max_chars:
         text = _overlength_hint(data, free, max_items, max_chars)
         if not text:
