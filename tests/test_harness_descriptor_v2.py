@@ -27,7 +27,18 @@ def p(extra: str = ""):
 
 #: Shipped descriptors that declare v2 sections, read from their vendor's docs. Every other one
 #: still loads with them absent, which means not verified. A new one fails below, so it is noticed.
-V2_DECLARED = {"grok", "vibe", "claude", "kilo", "opencode", "hermes", "codex", "gemini", "copilot", "cursor"}
+V2_DECLARED = {
+    "grok",
+    "vibe",
+    "claude",
+    "kilo",
+    "opencode",
+    "hermes",
+    "codex",
+    "gemini",
+    "copilot",
+    "cursor",
+}
 
 #: Shipped descriptors that fill the reserved [acp] section (XA-headless-facts-claude-kilo).
 ACP_DECLARED = {"claude", "kilo", "hermes"}
