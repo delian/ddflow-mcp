@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "continuation.max_consecutive"
+new = "10"
+why = "Continuation must stop on its own, never loop."
+effect = "the most continuations ddflow forces in a row before letting the agent stop; the count resets when the operator speaks."
+impact = "additive"
