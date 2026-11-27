@@ -110,6 +110,24 @@ def test_b92_overlong_typed_routes_are_suppressed_not_partially_clipped():
     assert text == ""
 
 
+def test_b92_suppressed_long_route_does_not_start_a_shown_cooldown():
+    action = {
+        "verb": "resume",
+        "item": "research-item",
+        "owner": "controller",
+        "state": "actionable",
+        "next_call": {"cli": "ddflow claim research-item --repo /a/very/long/repository/path"},
+    }
+    now = 1000.0
+
+    text, state = _decide({**_data(1), "actions": [action]}, now=now, max_chars=40)
+
+    assert text == "" and state.get("at") is None
+    short, _ = _decide({**_data(1, ("SHORT",)), "actions": []}, state=state, now=now + 1)
+    # The cooldown state is passed explicitly: a suppressed hint was never SHOWN.
+    assert "start: SHORT" in short
+
+
 def test_b92_merged_completion_reaches_nudge_without_start_or_slot():
     """Roborev 5324: finishing landed work needs neither a launch template nor a free slot."""
     action = {

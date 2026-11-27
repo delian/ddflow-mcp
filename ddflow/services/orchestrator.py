@@ -161,7 +161,7 @@ def _question_row(cfg: Config, act: Act, now: float, repo: str | None = None) ->
         "approval": exact,
         "question": f"{text} Waiting until {expires_at} for that exact decision.",
         "next_call": {
-            "cli": _cli_in_repo(f"ddflow approvals ask {exact['id']}", repo),
+            "cli": _cli_in_repo(f"ddflow approvals ask {shlex.quote(exact['id'])}", repo),
         },
         "agent_action": {
             "schema": "agent_action@1",
@@ -256,14 +256,14 @@ def _recover_call(act: Act, controller: str, recovery_block: str):
     """The one executable recovery route the measured safety verdict permits."""
     if recovery_block:
         return (
-            f"ddflow claim {act.item} --approval request",
+            f"ddflow claim {shlex.quote(act.item)} --approval request",
             "ddflow_claim",
             {"id": act.item, "approval": "request"},
         )
     if not act.holder or act.holder == controller:
-        return f"ddflow claim {act.item}", "ddflow_claim", {"id": act.item}
+        return f"ddflow claim {shlex.quote(act.item)}", "ddflow_claim", {"id": act.item}
     return (
-        f"ddflow recover --item {act.item} --adopt --reason "
+        f"ddflow recover --item {shlex.quote(act.item)} --adopt --reason "
         f"{shlex.quote('bounded interrupted-item recovery')}",
         "ddflow_recover",
         {"item": act.item, "adopt": True, "reason": "bounded interrupted-item recovery"},
@@ -347,17 +347,17 @@ def action_row(
     calls = {
         "recover": recover_call,
         "complete": (
-            f"ddflow complete {act.item}",
+            f"ddflow complete {shlex.quote(act.item)}",
             "ddflow_complete",
             {"id": act.item},
         ),
-        "resume": (f"ddflow claim {act.item}", "ddflow_claim", {"id": act.item}),
-        "fill": (f"ddflow claim {act.item}", "ddflow_claim", {"id": act.item}),
+        "resume": (f"ddflow claim {shlex.quote(act.item)}", "ddflow_claim", {"id": act.item}),
+        "fill": (f"ddflow claim {shlex.quote(act.item)}", "ddflow_claim", {"id": act.item}),
     }
     cli, tool, arguments = calls[act.verb]
     if capacity_blocked and not recovery_block and act.verb in {"recover", "resume", "fill"}:
         cli, tool, arguments = (
-            f"ddflow wait --item {act.item}",
+            f"ddflow wait --item {shlex.quote(act.item)}",
             "ddflow_wait",
             {"item": act.item},
         )

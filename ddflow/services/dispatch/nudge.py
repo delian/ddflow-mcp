@@ -163,8 +163,10 @@ def decide(
         return "", ({**state, "fp": ""} if state.get("fp") else state)
     typed = text.startswith(("recover ", "resume ", "complete ", "question "))
     if max_chars and typed and len(text) > max_chars:
-        text = ""  # never execute or repeat a clipped operation or approval envelope
-    elif max_chars and len(text) > max_chars:
+        # Suppression is NOT a shown hint: preserve the last-shown timestamp and let the
+        # next valid short route speak immediately, without a blank fingerprinted cooldown.
+        return "", ({**state, "fp": ""} if state.get("fp") else state)
+    if max_chars and len(text) > max_chars:
         text = (
             text[:max_chars]
             if max_chars <= len(ELLIPSIS)

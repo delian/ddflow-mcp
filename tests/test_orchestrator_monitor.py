@@ -161,6 +161,26 @@ def test_b92_same_holder_report_policy_gets_an_approval_route(cfg):
     assert "agent_action" not in row
 
 
+def test_b92_item_id_is_one_safe_argv_element_in_every_cli_branch(cfg):
+    """Roborev 5377: accepted queue text must never become shell syntax in a next_call."""
+    item_id = "X; printf injected; #"
+    for verb, prefix, capacity in (
+        ("recover", ["ddflow", "claim"], False),
+        ("resume", ["ddflow", "claim"], False),
+        ("fill", ["ddflow", "wait", "--item"], True),
+        ("complete", ["ddflow", "complete"], False),
+    ):
+        row = action_row(
+            cfg,
+            Act(verb, item_id),
+            owner="controller",
+            now=100.0,
+            capacity_blocked=capacity,
+        )
+        args = shlex.split(row["next_call"]["cli"])
+        assert args[: len(prefix) + 1] == [*prefix, item_id]
+
+
 def test_b92_foreign_expired_lease_adopts_via_the_exact_mcp_payload(repo):
     """Critic#6 refutation: adopt is a declared boolean and the real MCP route executes it."""
     _init_repo(repo)
