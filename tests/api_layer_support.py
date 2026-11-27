@@ -5,12 +5,12 @@ from __future__ import annotations
 import math
 import re
 import sys
-from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from ddflow import api
+from ddflow.api.dispatch import _render as _render_dispatch
 from ddflow.surfaces.declared import all_commands
 from ddflow.surfaces.mcp import TOOLS
 
@@ -67,6 +67,20 @@ _ABSOLUTE_TIME_KEYS = {"ddflow_dispatch": "deadline_at"}
 _NUMBER = re.compile(r"(\d+)")
 
 
+def _dispatch_text(body):
+    """A dispatch body's `text` as the product renders it from the body's own fields."""
+    return _render_dispatch(
+        body["starts"], body["moves"], body["chains"]["chains"], body["actions"]
+    )
+
+
+#: tool -> (key, how the product derives that string from the REST of the body). A string
+#: that prints a row's clock reading outside the row is never edited number by number: it is
+#: derived again from the aligned fields, and only when the body's own string was exactly
+#: that derivation to begin with.
+_DERIVED_TEXT = {"ddflow_dispatch": ("text", _dispatch_text)}
+
+
 def _clock_pair(ours, theirs, key, bound):
     """(later, earlier) when the two rows hold ONE clock-derived time read ``bound`` whole
     seconds apart at most, else None. A row whose time is FIXED is never one: an operator
@@ -77,30 +91,15 @@ def _clock_pair(ours, theirs, key, bound):
     return (a, b) if ok else None
 
 
-def _clock_pairs(ours, theirs, key, bound):
-    """Every `_clock_pair` of the two bodies, walked together, one per row (with repeats)."""
-    if isinstance(ours, dict) and isinstance(theirs, dict):
-        own = [pair] if (pair := _clock_pair(ours, theirs, key, bound)) else []
-        return own + [
-            p
-            for k in ours.keys() & theirs.keys()
-            for p in _clock_pairs(ours[k], theirs[k], key, bound)
-        ]
-    if isinstance(ours, list) and isinstance(theirs, list) and len(ours) == len(theirs):
-        return [
-            p for x, y in zip(ours, theirs, strict=True) for p in _clock_pairs(x, y, key, bound)
-        ]
-    return []
-
-
-def _reprint(ours, theirs, allowed):
-    """``theirs`` with each number replaced by the one ``ours`` prints at the same position
-    when ``allowed((ours_number, theirs_number))``; the rest of the string is untouched."""
+def _reprint(ours, theirs, pair):
+    """``theirs`` with the earlier number of ``pair`` replaced by the later one wherever
+    ``ours`` prints the later one at the same position; the rest of the string is untouched."""
     a, b = _NUMBER.split(ours), _NUMBER.split(theirs)
     if len(a) != len(b):
         return theirs
+    later, earlier = (str(n) for n in pair)
     return "".join(  # odd places are the numbers
-        x if i % 2 and x != y and allowed((int(x), int(y))) else y
+        x if i % 2 and (x, y) == (later, earlier) else y
         for i, (x, y) in enumerate(zip(a, b, strict=True))
     )
 
@@ -115,30 +114,27 @@ def _on_one_clock(tool, later, earlier, apart_s):
 
     * a row's clock-derived time (`_clock_pair`) that is behind the same row's in ``later``
       by no more than that is replaced by it, and so is that pair of numbers where the
-      row's own strings print it;
-    * a string outside the row (the body's `text`, one line per row) may print each such
-      pair once per row that moved, and no more.
+      row's OWN strings print it;
+    * no string outside a row is edited. The one that prints the rows (`_DERIVED_TEXT`) is
+      derived again from the aligned fields, provided ``earlier``'s was exactly the
+      derivation of its own fields.
 
     Everything else is left alone, so the comparison that follows still fails on it: a
     fixed deadline, a value that is no integer, a time ahead of the later call's, a pair
-    further apart than the calls were, the same two numbers printed once too often.
+    further apart than the calls were, a text that is not what its fields render.
     """
     key = _ABSOLUTE_TIME_KEYS.get(tool)
-    bound = math.ceil(apart_s)
-    left = Counter(_clock_pairs(later, earlier, key, bound)) if key else Counter()
-
-    def spend(pair):
-        left[pair] -= 1
-        return left[pair] >= 0
+    if key is None:
+        return earlier
+    bound, moved = math.ceil(apart_s), []
 
     def align(ours, theirs):
         if isinstance(ours, dict) and isinstance(theirs, dict):
             own = _clock_pair(ours, theirs, key, bound)
+            moved.extend([own] if own else [])
             return {k: field(ours, k, v, own) for k, v in theirs.items()}
         if isinstance(ours, list) and isinstance(theirs, list) and len(ours) == len(theirs):
             return [align(x, y) for x, y in zip(ours, theirs, strict=True)]
-        if isinstance(ours, str) and isinstance(theirs, str):
-            return _reprint(ours, theirs, spend)
         return theirs
 
     def field(ours, k, value, own):
@@ -147,10 +143,19 @@ def _on_one_clock(tool, later, earlier, apart_s):
         if own and k == key:
             return ours[k]
         if own and isinstance(value, str) and isinstance(ours[k], str):
-            return _reprint(ours[k], value, lambda pair: pair == own)
+            return _reprint(ours[k], value, own)
         return align(ours[k], value)
 
-    return align(later, earlier) if left else earlier
+    aligned = align(later, earlier)
+    if not moved:
+        return earlier
+    name, derive = _DERIVED_TEXT.get(tool, ("", None))
+    try:
+        if derive and earlier.get(name) == derive(earlier):
+            aligned[name] = derive(aligned)
+    except (AttributeError, KeyError, TypeError):
+        pass  # a body without the fields the text is derived from: its text stays as it is
+    return aligned
 
 
 def _differing_paths(tool, a, b, apart_s=0, at="$"):

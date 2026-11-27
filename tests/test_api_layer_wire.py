@@ -225,20 +225,30 @@ _T0 = 1795787649  # one clock reading; the bodies below are dispatch plans made 
 
 
 def _plan(deadline, item="T1", budget=8, printed=None):
-    """A dispatch body with one action: its deadline under the key and printed in the texts."""
-    printed = deadline if printed is None else printed
-    return {
+    """A dispatch body with one fill action: its deadline under the key, in the action's
+    own question, and in the body text as the product renders it (``printed`` makes the
+    two texts print another number than the field holds)."""
+    body = {
         "schema": "dispatch@1",
+        "starts": [],
+        "moves": [],
+        "chains": {"chains": []},
         "actions": [
             {
                 "id": f"fill:{item}",
+                "verb": "fill",
                 "item": item,
+                "owner": "a",
                 "deadline_at": deadline,
-                "question": f"Fill {item} manually before {printed}: ddflow claim {item}.",
+                "attempt_budget": budget,
+                "next_call": {"cli": f"ddflow claim {item}"},
             }
         ],
-        "text": f"fill {item} [owner a; deadline {printed}; budget {budget}]: ddflow claim {item}",
     }
+    shown = deadline if printed is None else printed
+    body["actions"][0]["question"] = f"Fill {item} manually before {shown}: ddflow claim {item}."
+    body["text"] = f"fill {item} [owner a; deadline {shown}; budget {budget}]: ddflow claim {item}"
+    return body
 
 
 def _plans_agree(later, earlier, apart_s=2):
@@ -265,32 +275,39 @@ def test_a_dispatch_deadline_read_a_second_apart_is_not_a_disagreement():
 
     # row by row, never by value: an operator question's deadline is FIXED (its approval's
     # expiry), so it is compared as it stands even when it equals the earlier reading, in
-    # the field and in the text; and the text may print a moved pair once per moved row
-    def two(work, fixed=t0, printed_fixed=None):
-        body = plan(work)
+    # the field and in the text
+    def two(work, fixed=t0, printed_fixed=None, printed_work=None):
+        body = plan(work, printed=printed_work)
         body["actions"].append(
             {
                 "id": "question:Q1",
+                "verb": "question",
                 "item": "T9",
+                "owner": "operator",
                 "deadline_at": fixed,
+                "attempt_budget": 0,
+                "next_call": {"cli": "ddflow approvals"},
                 "approval": {"id": "Q1", "expires_at": "2026-11-27T13:14:09Z"},
             }
         )
+        shown = fixed if printed_fixed is None else printed_fixed
         body["text"] += (
-            f"\nquestion T9 [deadline {fixed if printed_fixed is None else printed_fixed}]"
+            f"\nquestion T9 [owner operator; deadline {shown}; budget 0]: ddflow approvals"
         )
         return body
 
     assert agree(two(t0 + 1), two(t0)), "the work action moved, the fixed one did not"
     assert not agree(two(t0 + 1, fixed=t0 + 1), two(t0)), "a fixed deadline one second off"
-    assert _differing_paths("ddflow_dispatch", two(t0 + 1, fixed=t0 + 1), two(t0), 2) == [
-        f"$.actions[1].deadline_at: {t0 + 1} != {t0}",
-        "$.text: 'fill T1 [owner a; deadline 1795787650; budget 8]: ddflow claim T1\\nquestion T9"
-        " [deadline 1795787650]' != 'fill T1 [owner a; deadline 1795787650; budget 8]: ddflow claim"
-        " T1\\nquestion T9 [deadline 1795787649]'",
-    ]
+    assert _differing_paths("ddflow_dispatch", two(t0 + 1, fixed=t0 + 1), two(t0), 2)[0] == (
+        f"$.actions[1].deadline_at: {t0 + 1} != {t0}"
+    )
     assert not agree(two(t0 + 1, printed_fixed=t0 + 1), two(t0)), "printed one second off"
     assert not agree(two(t0 + 1, printed_fixed=t0 - 1), two(t0)), "the fixed text still counts"
+    # an allowance one row earned is not spent on another row's text: the work field moved
+    # but the later text still prints the earlier reading for it, and prints the later one
+    # on the fixed row's line (roborev 5620)
+    crossed = two(t0 + 1, printed_fixed=t0 + 1, printed_work=t0)
+    assert not agree(crossed, two(t0)), "another row's text"
     assert not agree(plan(t0), plan(t0 + 1)), "the EARLIER call cannot be ahead"
     assert not agree(plan(t0 + 1), plan(t0), apart_s=0), "no gap measured, none allowed"
     assert not _surfaces_agree("ddflow_dispatch", plan(t0 + 1), plan(t0)), "0 is the default"
@@ -317,8 +334,9 @@ def test_a_dispatch_deadline_that_is_wrong_still_disagrees():
     assert not agree(plan(t0 + 1, "T2"), plan(t0)), "another item"
     assert not agree(plan(t0 + 1, budget=7), plan(t0)), "another text"
     assert _differing_paths("ddflow_dispatch", plan(t0 + 1, budget=7), plan(t0), 2) == [
+        "$.actions[0].attempt_budget: 7 != 8",
         "$.text: 'fill T1 [owner a; deadline 1795787650; budget 7]: ddflow claim T1'"
-        " != 'fill T1 [owner a; deadline 1795787650; budget 8]: ddflow claim T1'"
+        " != 'fill T1 [owner a; deadline 1795787650; budget 8]: ddflow claim T1'",
     ]
     lost = plan(t0)
     lost["actions"] = []
