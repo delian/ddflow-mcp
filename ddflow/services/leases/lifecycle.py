@@ -22,7 +22,7 @@ from .. import parking as PK
 from .. import waiting as WG
 from ..leaseclock import foreign
 from ..logcoalesce import quiet_renewal, renew_window
-from .common import _clash_text, _clone_field, _fold, glob_clash
+from .common import _assert_scope, _clash_text, _clone_field, _fold, glob_clash
 from .model import LeaseError
 from .remote import _remote_drop, _remote_renew, _remote_take
 
@@ -38,6 +38,7 @@ def _transition(
     refuse: Callable[[State, Item], bool] | None = None,
     quiet: Callable[[Lease], bool] | None = None,
     then: Callable[[State, Item, Lease], None] | None = None,
+    verified_state: State | None = None,
 ) -> bool:
     """Append one lease-lifecycle event, under the lock, if the lease is in a fit state.
 
@@ -51,9 +52,20 @@ def _transition(
     agent's append. That is held by `EventLog.decide_then_append` rather than by folding
     inside the lock: the fold happens outside, and under the lock the log is PROVED not to
     have changed. Where it has, it is re-folded there, which is the old behaviour exactly.
+    A caller already inside that verified transaction may supply ``verified_state`` so a
+    nested expiry/release does not fold the log again while the append lock is held.
     """
+    _assert_scope(log, verified_state, getattr(verified_state, "_recovery_log_mark", None), item_id)
     holder = holder or log.agent_id
-    with log.decide_then_append(lambda: _fold(log)) as state:
+    deciding = (
+        log.transaction()
+        if verified_state is not None
+        else log.decide_then_append(lambda: _fold(log))
+    )
+    with deciding as decided:
+        # Only a caller already holding a verified transaction may supply this snapshot;
+        # it must not smuggle an older read into a write decision.
+        state = verified_state if verified_state is not None else decided
         it = state.items.get(item_id)
         if not it or not it.lease:
             return False
@@ -368,7 +380,13 @@ def transfer(
 
 
 def release(
-    log: EventLog, item_id: str, holder: str = "", note: str = "", forced: bool = False
+    log: EventLog,
+    item_id: str,
+    holder: str = "",
+    note: str = "",
+    forced: bool = False,
+    *,
+    verified_state: State | None = None,
 ) -> bool:
     """Give up a lease. Records WHOSE it was and WHO released it, which can differ —
     an operator releasing a crashed agent's lease is the normal case."""
@@ -385,9 +403,13 @@ def release(
             or _released(lease.holder, lease.event, by, note, forced=forced)
         ),
         then=(lambda _st, it, lease: _park(log, it, lease, "forced", note)) if forced else None,
+        verified_state=verified_state,
     )
     if done:
-        _remote_drop(log, item_id, owner["holder"])
+        if verified_state is None:
+            _remote_drop(log, item_id, owner["holder"])
+        else:
+            verified_state._deferred_remote_drops.append((item_id, owner["holder"]))
     return done
 
 
@@ -495,6 +517,8 @@ def expire(
     cause: str = "expiry",
     restore: PK.Restore | None = None,
     tree: dict[str, Any] | None = None,
+    refuse: Callable[[State, Item], bool] | None = None,
+    verified_state: State | None = None,
 ) -> bool:
     """Record that a lease has expired. Idempotent: a lease whose expiry is already
     recorded gets no second event and the call returns False (WF-lease-expired-once).
@@ -502,7 +526,9 @@ def expire(
     concurrent sweeps cannot both record it.
 
     Carries the worktree forward, because expiry is exactly when someone needs to know
-    where the crashed agent's uncommitted work is.
+    where the crashed agent's uncommitted work is. An optional ``refuse`` gets the same
+    lock-validated current state before this operation appends, for exact scan-measurement
+    fences. It adds a refusal condition; it never bypasses the idempotency check.
     """
     if restore is not None:
         restore.checked()  # refuse a bad condition BEFORE the lease ends: no half park
@@ -513,7 +539,9 @@ def expire(
         "lease.expired",
         mine=False,
         holder="",
-        refuse=lambda _state, it: bool(it.lease and it.lease.expired_at),
+        refuse=lambda state, it: (
+            bool(it.lease and it.lease.expired_at) or (refuse is not None and refuse(state, it))
+        ),
         payload=lambda lease: (
             owner.update(holder=lease.holder)
             or {
@@ -524,10 +552,22 @@ def expire(
             }
         ),
         then=lambda _st, it, lease: _park(log, it, lease, cause, reason, restore, tree),
+        verified_state=verified_state,
     )
     if done:
-        _remote_drop(log, item_id, owner["holder"])
+        if verified_state is None:
+            _remote_drop(log, item_id, owner["holder"])
+        else:
+            verified_state._deferred_remote_drops.append((item_id, owner["holder"]))
     return done
+
+
+def _drain_remote_drops(log: EventLog, state: State) -> None:
+    """Run deferred best-effort remote cleanup AFTER the outer append lock has exited."""
+    pending = list(getattr(state, "_deferred_remote_drops", ()))
+    state._deferred_remote_drops.clear()
+    for item_id, holder in pending:
+        _remote_drop(log, item_id, holder)
 
 
 def _file_conflict(
