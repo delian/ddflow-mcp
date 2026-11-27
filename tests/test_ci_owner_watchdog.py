@@ -117,7 +117,7 @@ def test_the_deadline_ends_the_suite_with_the_reason(tmp_path):
     run = _pytest(tmp_path, "import time\ndef test_slow():\n    time.sleep(30)\n", env, timeout=30)
     assert run.returncode == 1, run.stderr
     assert OW.DEADLINE_PAST in run.stderr
-    assert OW.was_cut(env) and OW.DEADLINE_PAST in cut.read_text()
+    assert OW.was_cut(env) and cut.read_text().strip() == env[OW.DEADLINE_VAR]
 
 
 def test_a_suite_that_only_prints_the_words_writes_no_cut_file(tmp_path):

@@ -19,6 +19,7 @@ from ddflow.services.cmdrunner import CommandRun
 
 CMD = "pre-commit run --hook-stage pre-push"
 SAID = f"ddflow: {OW.DEADLINE_PAST}"  # what the watchdog prints; a test may print it too
+DEADLINE = repr(1234.5)  # the deadline this run handed its suite: the cut file's token
 
 
 def _hooks(*rows: tuple[str, str, str]) -> str:
@@ -71,6 +72,13 @@ def test_a_second_red_hook_beside_the_cut_one_still_fails_the_run():
     assert _result(out, cut=True).status == "failed"
 
 
+def test_a_lone_red_lint_hook_while_the_suite_hook_was_cut_still_fails():
+    """gitleaks failed on its own, then the suite hook was cut (pre-commit prints a hook's output
+    under its own result line once it ends): gitleaks carries no abort, so the run is failed."""
+    out = _hooks(("gitleaks", "Failed", "leaks found: 1"), ("tests", "Failed", f"....{SAID}"))
+    assert _result(out, cut=True).status == "failed"
+
+
 def test_a_second_red_hook_with_no_output_still_fails_the_run():
     out = _hooks(("tests", "Failed", SAID)) + "silent-hook" + "." * 20 + "Failed\n"
     assert _result(out, cut=True).status == "failed"
@@ -97,7 +105,7 @@ def _stages(monkeypatch, tmp_path: Path, outputs: list[tuple[int, str, bool]]):
         def run(self, *_a, **_k):
             code, out, cut = next(runs)
             if cut:
-                cut_file.write_text(OW.DEADLINE_PAST)
+                cut_file.write_text(DEADLINE)
             return CommandRun("ran", command="pytest", code=code, out=out)
 
     monkeypatch.setattr(RS, "CommandRunner", Runner)
@@ -107,7 +115,7 @@ def _stages(monkeypatch, tmp_path: Path, outputs: list[tuple[int, str, bool]]):
     scope.tests, scope.always = ["tests/test_x.py"], ["tests/test_guard.py"]
     scope.command, scope.always_command = "pytest tests/test_x.py", "pytest tests/test_guard.py"
     scope.ok, scope.unran, scope.why = {"hooks": True}, set(), "selected 1 file"
-    env = {OW.CUT_FILE_VAR: str(cut_file)}
+    env = {OW.CUT_FILE_VAR: str(cut_file), OW.DEADLINE_VAR: DEADLINE}
     hooks = _run(_hooks(("ruff check", "Passed", "")), code=0)
     p, prefix, _spent = RS._run_test_stages(None, None, scope, 600, {}, None, (hooks, 1.0), scope.unran, False, env)  # fmt: skip
     scope.result = R._result(p, prefix, CMD, "abc", "main", scope)
@@ -139,9 +147,23 @@ def test_the_watchdog_writes_the_cut_file_only_for_the_deadline(monkeypatch, tmp
     monkeypatch.setattr(OW.PROC, "hard_exit", lambda code: None)
     monkeypatch.setitem(OW._state, "stderr_fd", None)
     gone, past = tmp_path / "gone", tmp_path / "past"
-    OW._abort(OW.OWNER_GONE, str(gone))
-    OW._abort(OW.DEADLINE_PAST, str(past))
-    assert not gone.exists() and past.read_text().strip() == OW.DEADLINE_PAST
+    OW._abort(OW.OWNER_GONE, str(gone), 1234.5)
+    OW._abort(OW.DEADLINE_PAST, str(past), 1234.5)
+    assert not gone.exists() and past.read_text().strip() == DEADLINE
+    assert OW.was_cut({OW.CUT_FILE_VAR: str(past), OW.DEADLINE_VAR: DEADLINE})
+
+
+def test_a_cut_file_some_test_wrote_is_not_this_runs_cut(tmp_path):
+    """Only this run's watchdog writes this run's deadline: another content (a test's write, a
+    watchdog armed with another deadline) is no cut, and a stage starts with no file."""
+    path = tmp_path / "cut"
+    env = {OW.CUT_FILE_VAR: str(path), OW.DEADLINE_VAR: DEADLINE}
+    for other in ("x", repr(99.0)):
+        path.write_text(other)
+        assert not OW.was_cut(env)
+    path.write_text(DEADLINE)
+    OW.clear_cut(env)
+    assert not path.exists() and not OW.was_cut(env)
 
 
 def test_regression_the_watchdog_deadline_starts_after_the_suite_slot_wait(monkeypatch, tmp_path):

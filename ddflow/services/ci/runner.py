@@ -712,7 +712,8 @@ def _cut_by_deadline(out: str, checks: list[Check], scope=None) -> bool:
     for the red exit (Bbf2de58397)? Then it measured nothing: unavailable, never a failure. Any
     verdict of its own keeps it failed: a failing test the output names, a test stage that went
     red without being cut (a red selection followed by cut guards is still a red selection), or a
-    second red hook -- only one hook, the one running the suite, can have been cut."""
+    red hook whose own output does not carry the watchdog's abort -- the cut file proves a cut
+    happened, the abort in a hook's output only says which hook it was."""
     if failed_tests(out):
         return False
     unran = getattr(scope, "unran", set()) or set()
@@ -720,8 +721,11 @@ def _cut_by_deadline(out: str, checks: list[Check], scope=None) -> bool:
         ok is False and label in ("selected", "always") and label not in unran
         for label, ok in (getattr(scope, "ok", None) or {}).items()
     )
-    red_hooks = [c for c in checks if not c.ok and c.id != "command" and not _stage_check(c)]
-    return not stage_red and len(red_hooks) <= 1
+    own_red = any(
+        not c.ok and c.id != "command" and not _stage_check(c) and DEADLINE_PAST not in c.detail
+        for c in checks
+    )
+    return not stage_red and not own_red
 
 
 def _stage_check(c: Check) -> bool:

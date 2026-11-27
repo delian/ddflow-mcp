@@ -18,7 +18,7 @@ from ..cmdrunner import CommandRunner, Declared
 from ..flakes import failed_tests
 from ..gateenv import child_env, own_setting_names
 from . import suite_scope as SUITE_SCOPE
-from .owner_watchdog import was_cut
+from .owner_watchdog import clear_cut, was_cut
 from .precommit import PRE_COMMIT_CONFIG
 from .types import Result
 
@@ -185,6 +185,7 @@ def _run_stages(  # noqa: PLR0913, PLR0917 -- one keyword per stage facet; suite
     (``spent`` is initialized from the first stage's ``elapsed_s`` and accumulated per later
     one, so the selected+always stages are included -- B28537b615d)."""
     on_tick, tick_s = tick or (None, 0)
+    clear_cut(env_extra)
     # The operator's own [ci].command, run as they wrote it; on timeout its whole
     # process group dies, not just the shell (Bed0f5b6d99).
     p = CommandRunner().run(
@@ -254,6 +255,7 @@ def _run_test_stages(  # noqa: PLR0913, PLR0917
     for at, (raw, label) in enumerate(todo):
         cmd_ = _with_workers(raw, cfg, used, label, holding_suite=holding_suite)
         before += f"\n$ {cmd_}\n"
+        clear_cut(env_extra)
         p = CommandRunner().run(
             Declared(cmd_, "the pre-commit `tests` hook"),
             cwd=tree,

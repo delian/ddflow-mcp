@@ -70,9 +70,23 @@ def owner_env(deadline: float, owner_pid: int | None = None, cut_file: str = "")
 
 def was_cut(env: dict[str, str] | None) -> bool:
     """Whether the watchdog of a stage run with ``env`` ended it at the run's deadline: the cut
-    file that env names exists (Bbf2de58397)."""
-    path = (env or {}).get(CUT_FILE_VAR, "")
-    return bool(path) and Path(path).exists()
+    file that env names holds that env's own deadline, as only this run's watchdog writes it
+    (Bbf2de58397) -- a file some test wrote, or one from a watchdog armed with another deadline,
+    is not this run's cut."""
+    env = env or {}
+    path, deadline = env.get(CUT_FILE_VAR, ""), env.get(DEADLINE_VAR, "")
+    if not path or not deadline:
+        return False
+    try:
+        return Path(path).read_text(encoding="utf-8").strip() == deadline
+    except OSError:
+        return False
+
+
+def clear_cut(env: dict[str, str] | None) -> None:
+    """Remove the cut file ``env`` names, so a stage is judged by its own watchdog's write."""
+    if path := (env or {}).get(CUT_FILE_VAR, ""):
+        Path(path).unlink(missing_ok=True)
 
 
 def pid_alive(pid: int) -> bool:
@@ -123,7 +137,7 @@ class _Watchdog:
     def run(self) -> None:
         while not self._stop.wait(POLL_S):
             if reason := abort_reason(self.owner_pid, self.deadline):
-                _abort(reason, self.cut_file)
+                _abort(reason, self.cut_file, self.deadline)
 
     def stop(self) -> None:
         self._stop.set()
@@ -141,17 +155,18 @@ def _save_stderr() -> int | None:
         return None
 
 
-def _abort(reason: str, cut_file: str = "") -> None:
+def _abort(reason: str, cut_file: str = "", deadline: float = 0.0) -> None:
     """End the process now with the reason recorded: written to the stderr fd `_save_stderr` dups at
     arm time, not ``sys.stderr`` (under pytest's default `fd` capture both are the same redirected
     buffer ``os._exit`` would discard before pytest could flush it). The write must not be able to
     fail before the exit -- a closed pipe raises where a signal would not -- so the ``os._exit``
     below always runs. The exit is abrupt on purpose (see the module docstring): the suite cannot
     outlive this moment by one test. A deadline abort first writes ``cut_file`` (when the run named
-    one), best effort: a write that fails only leaves the stage to be read by its exit."""
+    one) with the deadline it was handed, the run's own token (`was_cut` checks it), best effort:
+    a write that fails only leaves the stage to be read by its exit -- failed, never passed."""
     if cut_file and reason == DEADLINE_PAST:
         try:
-            FSIO.atomic_write(cut_file, reason + "\n", fsync=False)
+            FSIO.atomic_write(cut_file, repr(float(deadline)) + "\n", fsync=False)
         except OSError:
             pass
     fd = _state["stderr_fd"]
@@ -195,7 +210,7 @@ def pytest_configure(config) -> None:
         return
     _state["stderr_fd"] = _save_stderr()
     if reason := abort_reason(watchdog.owner_pid, watchdog.deadline):
-        _abort(reason, watchdog.cut_file)  # already triggered at startup: before one test runs
+        _abort(reason, watchdog.cut_file, watchdog.deadline)  # triggered at startup
     _state["active"] = watchdog
     threading.Thread(target=watchdog.run, name="ddflow-owner-watchdog", daemon=True).start()
 
