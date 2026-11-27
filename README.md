@@ -247,7 +247,7 @@ every tool's declared result schema; `tests/golden/json/result_schemas.json` pin
 
 ## Table of contents
 
-<!-- ddflow:begin README/toc sha=1392ab1ee7aa -->
+<!-- ddflow:begin README/toc sha=67e6a1304248 -->
 - [Instruction for an agent reader](#instruction-for-an-agent-reader)
 - [Everything is yours to change, per project](#everything-is-yours-to-change-per-project)
 - [Introduction](#introduction)
@@ -261,6 +261,7 @@ every tool's declared result schema; `tests/golden/json/result_schemas.json` pin
 - [The default workflow at a glance](#the-default-workflow-at-a-glance)
 - [Why it is built this way](#why-it-is-built-this-way)
 - [Where the rest lives](#where-the-rest-lives)
+  - [Bounded recovery controls](#bounded-recovery-controls)
 - [Generated reference tables](#generated-reference-tables)
   - [Every command](#every-command)
   - [Agent portability](#agent-portability)

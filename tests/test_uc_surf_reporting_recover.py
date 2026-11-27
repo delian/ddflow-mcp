@@ -46,7 +46,7 @@ def cli(capsys):
 @pytest.fixture
 def swept(repo, monkeypatch):
     assert run_cli(repo, "init")[0] == 0
-    monkeypatch.setattr(L, "sweep", lambda log, cfg, repo, apply=False: list(FOUND))
+    monkeypatch.setattr(L, "sweep", lambda log, cfg, repo, apply=False, state=None: list(FOUND))
     return repo
 
 
@@ -71,7 +71,7 @@ def test_recover_json_is_the_found_list_and_a_clean_project_exits_2(swept, cli, 
     code, out, err = cli(swept, "--json", "recover")
     assert (code, err) == (0, "")
     assert [r["item"] for r in json.loads(out)] == ["T1", "T2", "T3"]
-    monkeypatch.setattr(L, "sweep", lambda log, cfg, repo, apply=False: [])
+    monkeypatch.setattr(L, "sweep", lambda log, cfg, repo, apply=False, state=None: [])
     assert cli(swept, "recover") == (
         2,
         "Nothing to recover — no expired leases, no orphan worktrees.\n",

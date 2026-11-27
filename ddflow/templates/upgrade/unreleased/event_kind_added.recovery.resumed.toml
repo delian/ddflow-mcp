@@ -1,0 +1,7 @@
+# Event declaration derived from ddflow/templates/events/recovery.toml.
+
+[[change]]
+kind = "event_kind_added"
+key = "recovery.resumed"
+why = "Record one completed bounded expiry/resume for an exact lease event; replaying it consumes no further attempt and preserves the latest-attempt grace deadline."
+impact = "additive"

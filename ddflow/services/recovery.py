@@ -73,7 +73,8 @@ def kill_switch_path(repo: Path) -> Path:
 
 def _emergency_stop_reason(repo, cfg) -> str:
     """Cheap global disable/marker probe, done without reading event history."""
-    rc = _config(repo, cfg).recover
+    cfg = _config(repo, cfg)
+    rc = cfg.recover
     if not rc.enabled:
         return "recover.enabled=false"
     if kill_switch_path(repo).exists():
@@ -85,7 +86,11 @@ def _global_stop_reason(repo: Path, cfg=None, log=None, *, clock: Clock | None =
     """Only a global emergency/circuit stop, not a proposal or operator action mode."""
     if reason := _emergency_stop_reason(repo, cfg):
         return reason
-    log = log if log is not None else EventLog(repo, cache_writes=False)
+    log = (
+        log
+        if log is not None
+        else EventLog(repo, cache_writes=False, log_cfg=_config(repo, cfg).log)
+    )
     if breaker_open(log, cfg, evidence=_guard_evidence(log), clock=clock):
         return "circuit-breaker open"
     return ""
@@ -366,7 +371,10 @@ def _expire(repo: Path, log, a, cfg, agent: str = "", *, clock: Clock | None = N
             return {"item": a.item, "applied": False, "note": changed}
         if blocked := _attempt_stop(log, a.item, cfg, agent, state=snapshot, clock=clock):
             return {"item": a.item, "applied": False, **blocked}
-        already_expired = bool(snapshot.items[a.item].lease.expired_at)
+        lease = snapshot.items[a.item].lease
+        # At the recorded contact instant, only recorded expiry ends the lease,
+        # independently of an aged TTL. Keep that question behind Lease.live.
+        already_expired = not lease.live(lease.renewed_at)
         try:
             recorded = L.expire(
                 log,
@@ -376,7 +384,9 @@ def _expire(repo: Path, log, a, cfg, agent: str = "", *, clock: Clock | None = N
             )
         except LeaseError as error:
             item = snapshot.items.get(a.item)
-            partially_expired = bool(item and item.lease and item.lease.expired_at)
+            partially_expired = bool(
+                item and item.lease and not item.lease.live(item.lease.renewed_at)
+            )
             changed_mark = getattr(snapshot, "_recovery_log_mark", None) != log.mark()
             if (
                 "verified_state needs its owning transaction and matching ledger mark"

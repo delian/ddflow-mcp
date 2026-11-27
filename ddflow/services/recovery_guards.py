@@ -50,7 +50,8 @@ def guard_facts(
         evidence = (_attempts(events), _progress_index(events))
     entries, progress = evidence
     now = _wall_now(clock if clock is not None else CLOCK) if now is None else now
-    configured = _config(log.root, cfg).recover
+    cfg = _config(log.root, cfg)
+    configured = cfg.recover
     undated_items = sorted(
         item for item, rows in entries.items() if any(at is None for at in rows.values())
     )
@@ -114,7 +115,8 @@ def _attempt_stop(
     log, item: str, cfg, agent: str, *, state=None, evidence=None, clock: Clock | None = None
 ) -> dict:
     """Evaluate a bounded review from the same merged evidence as attempt_counts."""
-    recover = _config(log.root, cfg).recover
+    cfg = _config(log.root, cfg)
+    recover = cfg.recover
     if evidence is None and state is not None:
         evidence = getattr(state, "_recovery_attempt_evidence", None)
     if evidence is None:

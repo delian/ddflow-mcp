@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1052 knobs across 102 sections, every one documented in place and listed, with its default
+1059 knobs across 103 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -149,8 +149,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=13c3228dec3f -->
-<details><summary>All 1052 knobs across 102 sections</summary>
+<!-- ddflow:begin README/knobs sha=0f6304f40f4d -->
+<details><summary>All 1059 knobs across 103 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -856,6 +856,13 @@ README, so that a new knob never pushes the front door past its line limit.
 | `records.correct_reason_max_chars` | `500` |  |
 | `records.correct_max_fields` | `8` |  |
 | `records.correct_batch_max` | `200` |  |
+| `recover.enabled` | `true` |  |
+| `recover.auto` | `"safe"` | `safe` \| `propose` |
+| `recover.max_attempts` | `2` |  |
+| `recover.grace_s` | `3600` |  |
+| `recover.breaker_failures` | `3` |  |
+| `recover.breaker_window_s` | `3600` |  |
+| `recover.abandon_stale_behind` | `0` |  |
 | `recovery.session_start` | `"propose"` | `propose` \| `auto` \| `off` |
 | `recovery.max_rows` | `6` |  |
 | `recovery.directive_chars` | `160` |  |
