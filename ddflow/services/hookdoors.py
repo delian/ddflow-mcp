@@ -78,10 +78,30 @@ def _fence(e: CF.Entry) -> str:
     )
 
 
+def _acked(
+    found: list[CF.Entry], text: str, mark: int, sizes: tuple[tuple[str, int], ...]
+) -> tuple[int, tuple[tuple[str, int], ...]]:
+    """How far the cursor may move after ``text`` was delivered: past everything, unless a lane's
+    end was cut for length (P-spawn.notify): then only to just before the first one cut, with no
+    shard sizes, so the next door reads again and shows it (a later change may repeat; none is
+    lost). Other kinds keep today's cut-and-count behaviour (B8d6e2961e0)."""
+    cut = [e.lamport for e in found if e.kind == NT.KIND and _fence(e) not in text]
+    if not cut:
+        return mark, sizes
+    return min(cut) - 1, ()
+
+
 def _lines(entries: list[CF.Entry], max_lines: int) -> list[str]:
-    """A reader's own lane ends first (P-spawn.notify: only its master is ever shown one), then
-    binding (newest first inside each class), at most ``max_lines``, the rest counted."""
-    ranked = sorted(entries, key=lambda e: (e.kind != NT.KIND, not e.binding, -e.lamport))
+    """A reader's own lane ends first, oldest first (P-spawn.notify: only its master is ever shown
+    one), then binding (newest first inside each class), at most ``max_lines``, the rest counted."""
+    ranked = sorted(  # lane ends oldest first: one cut now is the first shown by the next door
+        entries,
+        key=lambda e: (
+            e.kind != NT.KIND,
+            not e.binding,
+            e.lamport if e.kind == NT.KIND else -e.lamport,
+        ),
+    )
     shown = [f"- {'[binding] ' if e.binding else ''}{_fence(e)}" for e in ranked[:max_lines]]
     more = len(ranked) - len(shown)
     if more > 0:
@@ -250,7 +270,8 @@ def brief_section(repo: Path, log, cfg: Config, st, reader: str, *, dry_run: boo
     head = f"\n## Changed since you last looked ({len(found)})\n{PV.DATA_RULE}"
     text = _cut(_lines(found, cfg.changes.brief_max_lines), head, cfg.session.brief_max_tokens // 4)
     if not dry_run:
-        SN.advance(repo, reader, mark, sizes, delivered=CF.summarize(found)["kinds"], pushed=True)
+        upto, at = _acked(found, text, mark, sizes)
+        SN.advance(repo, reader, upto, at, delivered=CF.summarize(found)["kinds"], pushed=True)
     return text + "\n"
 
 
@@ -332,7 +353,8 @@ def push(
     n = sum(e.binding for e in found)
     head = f"ddflow: {len(found)} change{'s' if len(found) != 1 else ''} since your last look ({n} binding). {PV.DATA_RULE}"
     text = _cut(_lines(found, cfg.changes.brief_max_lines), head, cfg.changes.hook_max_tokens)
-    SN.advance(repo, reader, mark, sizes, delivered=CF.summarize(found)["kinds"], pushed=True)
+    upto, at = _acked(found, text, mark, sizes)
+    SN.advance(repo, reader, upto, at, delivered=CF.summarize(found)["kinds"], pushed=True)
     return text
 
 

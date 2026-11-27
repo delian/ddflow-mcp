@@ -215,3 +215,30 @@ def test_a_lane_end_is_listed_before_other_binding_changes():
     ]
     shown = HD._lines([*rules, lane], 2)
     assert LANE in shown[0] and shown[-1].startswith("+4 more")
+
+
+def test_a_lane_end_cut_for_length_is_delivered_by_the_next_door(repo, clock, monkeypatch):
+    cfg = Config.load(repo)
+    monkeypatch.setattr(cfg.changes, "brief_max_lines", 1)
+    lead = EventLog(repo, "lead")
+    REG.write(
+        REG.Entry(
+            lane="zz-lane",
+            repo=str(repo),
+            item="X-2",
+            master="lead",
+            holder="zz-lane",
+            state="ended",
+        )
+    )
+    HD.push(repo, lead, cfg, "lead")
+    _end(repo)
+    EventLog(repo, "zz-lane").append(
+        "lane.ended", "X-2", {"lane": "zz-lane", "item": "X-2", "class": "ok"}
+    )
+    clock.t += cfg.changes.min_interval_s + 1
+    first = HD.push(repo, lead, cfg, "lead")
+    clock.t += cfg.changes.min_interval_s + 1
+    second = HD.push(repo, lead, cfg, "lead")
+    for lane in (LANE, "zz-lane"):
+        assert (lane in first) != (lane in second), (lane, first, second)  # shown exactly once

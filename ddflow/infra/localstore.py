@@ -151,9 +151,10 @@ class LocalStore:
     def read(
         self, name: str, *, schema: int = 1, default: Any = None, derived: bool = False
     ) -> Any:
-        """The value of the document `name`. Missing: `default` (only then). A document of a NEWER
-        schema than `schema` raises `fsio.NewerContent` (it holds what this code cannot
-        interpret); one that cannot be read raises `StoreUnreadable`.
+        """The value of the document `name`. Missing: `default`. For user data (not ``derived``),
+        only then: a document of a NEWER schema than `schema` raises `fsio.NewerContent` (it
+        holds what this code cannot interpret) and one that cannot be read or parsed raises
+        `StoreUnreadable`; a derived one is read as missing in both cases (below).
 
         ``derived=True`` marks a document that can be rebuilt from something else (a cache,
         a queue of work that will be found again): one written by a NEWER schema is IGNORED,
