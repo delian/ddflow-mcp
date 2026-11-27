@@ -344,13 +344,15 @@ def _say_default(text: str) -> None:
 def _note_of(
     cfg: Any, directory: Path, holder: str, klass: str | None, scope: str, wait_s: float = 0.0
 ) -> tuple[str, float, str, float] | None:
-    """The ticket's note: its class, predicted cost, agent and wait budget; None without a
-    ``[suites]`` section (the queue then stays first in, first out)."""
+    """The ticket's note: its class, predicted cost, agent and its own aging cap (from this
+    waiter's wait budget ``wait_s`` -- else `[ci].suite_wait_s` -- and `[suites].overdue_share`);
+    None without a ``[suites]`` section (the queue then stays first in, first out)."""
     if not hasattr(cfg, "suites"):
         return None
     kind = klass or SQ.classify(holder, cfg.suites.class_patterns)
     cost = SQ.predicted_cost(directory, scope, keep=int(cfg.suites.cost_runs))
-    return (kind, cost or float(cfg.suites.default_cost_s), _key(holder), float(wait_s))
+    cap = SQ.overdue_cap(float(wait_s) or _wait_budget(cfg), _overdue_share(cfg))
+    return (kind, cost or float(cfg.suites.default_cost_s), _key(holder), cap)
 
 
 def _ordered(cfg: Any, queue: Path, names: list[str]) -> list[SQ.Waiting]:
@@ -371,9 +373,10 @@ def _ordered(cfg: Any, queue: Path, names: list[str]) -> list[SQ.Waiting]:
                 float(note.get("cost_s") or 0.0),
                 str(note.get("agent") or n.split("-", 1)[-1].rsplit(".", 1)[0]),
                 waited,
-                # ITS waiter's budget (an explicit `wait_s` override is shorter); an older
-                # note without one is judged by the configured default
-                SQ.overdue_cap(float(note.get("wait_s") or _wait_budget(cfg)), _overdue_share(cfg)),
+                # the ticket's OWN cap, as its owner recorded it; a note without one (an older
+                # ddflow, an unreadable note) is judged by this reader's configured cap
+                float(note.get("cap_s") or 0)
+                or SQ.overdue_cap(_wait_budget(cfg), _overdue_share(cfg)),
             )
         )
     if not hasattr(cfg, "suites"):

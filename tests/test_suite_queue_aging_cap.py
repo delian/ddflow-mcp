@@ -76,24 +76,36 @@ def test_overdue_waiters_go_oldest_first():
 
 
 def test_the_lock_takes_each_tickets_cap_from_its_note_not_the_observer(tmp_path):
-    """Every waiter must agree on who is overdue: the cap comes from the TICKET's recorded
-    budget, never from the observing process's own [ci].suite_wait_s or share."""
+    """Every waiter must agree on who is overdue: the cap is the one the TICKET recorded
+    (147 s here), never derived from the observing process's budget, share or default cost."""
     from types import SimpleNamespace
 
     from ddflow.services import suitelock as SL
 
     now_ns = int(SL.CLOCK.wall() * 1e9)
     name = f"{now_ns - int(10 * 1e9)}-sh-1.t"
-    SQ.write_note(tmp_path / name, "item", FULL_SUITE, "sh-1", 600.0)
-    for budget in (60, 1800, 7200):  # observers with different budgets
+    SQ.write_note(tmp_path / name, "item", FULL_SUITE, "sh-1", 147.0)
+    for budget, share, cost in ((60, 0.2, 600.0), (1800, 0.5, 900.0), (7200, 0.9, 30.0)):
         cfg = SimpleNamespace(
             suites=SimpleNamespace(
-                max_wait_factor=3.0, agent_share=0.5, default_cost_s=600.0, overdue_share=0.2
+                max_wait_factor=3.0, agent_share=0.5, default_cost_s=cost, overdue_share=share
             ),
             ci=SimpleNamespace(suite_wait_s=budget),
         )
         (w,) = SL._ordered(cfg, tmp_path, [name])
-        assert w.cap_s == 120.0, (budget, w.cap_s)  # 0.2 x the ticket's own 600 s
+        assert w.cap_s == 147.0, (budget, share, cost, w.cap_s)
+
+
+def test_a_note_without_a_cap_is_judged_by_the_readers_configured_cap(tmp_path):
+    """Finding 8: an older or unreadable note still gets a cap, never an unbounded wait."""
+    from ddflow.config import Config
+    from ddflow.services import suitelock as SL
+
+    now_ns = int(SL.CLOCK.wall() * 1e9)
+    name = f"{now_ns - int(10 * 1e9)}-old.t"
+    (tmp_path / name).write_text("")  # no note at all
+    (w,) = SL._ordered(Config(), tmp_path, [name])
+    assert w.cap_s == SQ.overdue_cap(Config().ci.suite_wait_s, Config().suites.overdue_share)
 
 
 def test_regression_a_long_waiter_behind_short_arrivals_reaches_the_head_in_time(tmp_path):
@@ -134,7 +146,7 @@ def test_an_explicit_short_wait_is_aged_by_its_own_budget(tmp_path):
     cfg = Config()
     now_ns = int(SL.CLOCK.wall() * 1e9)
     tickets = {
-        f"{now_ns - int(31 * 1e9)}-sh-1.t": ("item", FULL_SUITE, "sh-1", 60.0),
+        f"{now_ns - int(31 * 1e9)}-sh-1.t": ("item", FULL_SUITE, "sh-1", SQ.overdue_cap(60.0, 0.5)),
         f"{now_ns - int(2 * 1e9)}-aa-B.t": ("item", SHORT, "aa-B", 0.0),
     }
     for name, (klass, cost, agent, wait) in tickets.items():
@@ -144,10 +156,10 @@ def test_an_explicit_short_wait_is_aged_by_its_own_budget(tmp_path):
     assert line[0].cap_s == 30.0
 
 
-def test_the_ticket_note_records_the_waiters_budget(tmp_path):
+def test_the_ticket_note_records_the_waiters_cap(tmp_path):
     from ddflow.config import Config
     from ddflow.services import suitelock as SL
 
     note = SL._note_of(Config(), tmp_path, "sh-1:gate", None, "ci:full", 60.0)
     SQ.write_note(tmp_path / "t", *note)
-    assert SQ.read_note(tmp_path / "t")["wait_s"] == 60.0
+    assert SQ.read_note(tmp_path / "t")["cap_s"] == 30.0  # 0.5 of this waiter's 60 s

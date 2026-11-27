@@ -54,8 +54,8 @@ class Waiting:
     cost_s: float
     agent: str
     waited_s: float
-    #: This ticket's own aging cap (`overdue_cap` of ITS waiter's wait budget, which the note
-    #: records): every waiter then agrees on who is overdue, whatever budgets they run with.
+    #: This ticket's own aging cap, as its note records it (`overdue_cap` of its OWNER's wait
+    #: budget and share): every waiter then agrees on who is overdue, whatever its own config.
     cap_s: float = math.inf
 
 
@@ -176,12 +176,12 @@ def predicted_cost(directory: Path, key: str, *, keep: int) -> float:
 # -- the ticket's note ----------------------------------------------------------------------
 
 
-def write_note(path: Path, klass: str, cost_s: float, agent: str, wait_s: float = 0.0) -> None:
-    """The ticket's note; ``wait_s`` is its waiter's wait budget (0: unknown, the reader's
-    default applies)."""
+def write_note(path: Path, klass: str, cost_s: float, agent: str, cap_s: float = 0.0) -> None:
+    """The ticket's note; ``cap_s`` is the ticket's own aging cap (`overdue_cap` of its owner's
+    wait budget and share), which every observer reads verbatim (0: none recorded)."""
     body: dict[str, Any] = {"class": klass, "cost_s": cost_s, "agent": agent}
-    if wait_s > 0:
-        body["wait_s"] = wait_s
+    if 0 < cap_s < math.inf:
+        body["cap_s"] = cap_s
     with contextlib.suppress(OSError):
         fsio.write_in_place(path, json.dumps(body))
 
