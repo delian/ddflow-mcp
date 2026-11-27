@@ -1353,7 +1353,7 @@
          },
          "all": {
           "type": "boolean",
-          "description": "List every lane, ghosts too, past the [output].max_rows cap."
+          "description": "Every row (up to the most); bug|lesson also closed ones."
          },
          "mode": {
           "type": "string",

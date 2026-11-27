@@ -20,6 +20,7 @@ from ..adapters import proc as _proc
 from ..adapters.clock import DEFAULT as CLOCK
 from ..core import clock
 from ..core import outcome as O
+from ..services import hookdoors as HD
 from ..services import modelreg
 from ..services import workdir as WD
 from ..services.lanes import capacity as CAP
@@ -112,6 +113,17 @@ def _inputs(
     return inp, t
 
 
+def _hear_the_end(repo: Path, caller: str) -> None:
+    """The master's change cursor starts before its lane can end (P-spawn.notify), so the lane's
+    end reaches it through the change feed. Best effort: a cursor that cannot be written only
+    means the master reads ``spawn status`` itself."""
+    try:
+        log, _cfg, _st = _load(repo, caller)
+        HD.start_cursor(repo, log, caller)
+    except (OSError, RuntimeError):  # RuntimeError: an unreadable store (StoreUnreadable)
+        return
+
+
 def launch_brief(repo: Path, item: str, lane: str, caller: str) -> str:
     """The lane's brief written to its durable work directory at launch (RS-durable-work-dir), so it
     survives a restart that wipes /tmp. Best effort: "" when the brief cannot be rendered or the
@@ -144,6 +156,7 @@ def _start(repo: Path, t: T.Template, item: str, caller: str, depth: int) -> O.O
         started_at=CLOCK.wall(),
     )  # fmt: skip
     REG.write(entry, exclusive=True)
+    _hear_the_end(repo, caller)
     brief_file = launch_brief(repo, item, lane, caller)
     command = " ".join(shlex.quote(a) for a in (sys.executable, "-m", SUPERVISOR, str(here), lane))
     job = job_detach(
