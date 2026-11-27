@@ -141,7 +141,10 @@ it on appends, but recompute grace/window verdicts with current time on every ch
 Coordination refusal and mid-pass stopping carry structured `paused` and `stop_reason`
 fields through reporting; flock contention also has `coordination="flock_busy"` in its
 row. These are refusal outcomes, not a falsely successful empty apply. Deliberate
-stale/fenced no-ops remain distinct from actual safe-step failures.
+stale/fenced no-ops remain distinct from actual safe-step failures. A post-expiry
+bookkeeping or cleanup failure keeps `applied=true` while failing the command; a committed
+expiry is not silently rewritten as unapplied when those later operations fail. Ordinary and legacy expiry paths decide freshness
+before the transition, so an idempotent retry cannot advance an older attempt's deadline.
 
 ## Dependencies are inherited
 

@@ -95,17 +95,23 @@ def record_resume(
 
 
 def record_expiry_attempt(
-    log: EventLog, item: str, lease_event: str, *, clock: Clock | None = None
+    log: EventLog,
+    item: str,
+    lease_event: str,
+    *,
+    clock: Clock | None = None,
+    fresh_expiry: bool = False,
 ) -> bool:
-    """Record a resume from the actual matching expiry, never just its initial snapshot."""
+    """Attribute a matching expiry, preserving legacy deadlines unless explicitly fresh."""
     for event in reversed(log.read_all()):
         if (
             event.subject == item
             and event.kind == "lease.expired"
             and event.data.get("event") == lease_event
         ):
-            # This newly observed expiry still needs its one canonical resume marker.
-            return record_resume(log, item, lease_event, clock=clock, fresh_expiry=True)
+            # Only an explicitly new expiry may supplement the legacy history with its
+            # one canonical resume marker; a retry keeps the original attempt's deadline.
+            return record_resume(log, item, lease_event, clock=clock, fresh_expiry=fresh_expiry)
     raise ValueError(f"cannot attribute recovery {item} to the intended expiry event {lease_event}")
 
 

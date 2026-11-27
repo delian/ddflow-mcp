@@ -465,6 +465,7 @@ def _expire(repo: Path, log, a, cfg, agent: str = "") -> dict:
             return {"item": a.item, "applied": False, "note": changed}
         if blocked := _attempt_stop(log, a.item, cfg, agent, state=snapshot):
             return {"item": a.item, "applied": False, **blocked}
+        already_expired = bool(snapshot.items[a.item].lease.expired_at)
         try:
             recorded = L.expire(
                 log,
@@ -488,9 +489,21 @@ def _expire(repo: Path, log, a, cfg, agent: str = "") -> dict:
                 "applied": False,
                 "note": "ledger changed before expiry; the current claim was left untouched",
             }
-    if recorded and (lease := snapshot.items[a.item].lease) is not None:
-        _record_expiry_attempt(log, a.item, lease.event)
-    _drain_remote_drops(log, snapshot)
+    if recorded:
+        try:
+            if lease := snapshot.items[a.item].lease:
+                _record_expiry_attempt(log, a.item, lease.event, fresh_expiry=not already_expired)
+            _drain_remote_drops(log, snapshot)
+        except (OSError, ValueError, LeaseError) as error:
+            # Expiry is already durable; do not discard that principal effect because a
+            # later resume marker or cleanup failed. The failure is still operator-visible.
+            return {
+                "item": a.item,
+                "applied": True,
+                "note": f"failed: expiry committed; follow-up bookkeeping failed: {error!r}",
+            }
+    else:
+        _drain_remote_drops(log, snapshot)
     return {
         "item": a.item,
         "applied": bool(recorded),

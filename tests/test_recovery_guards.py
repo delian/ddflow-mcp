@@ -404,6 +404,22 @@ def test_undated_recovery_scopes_review_to_the_item(repo, monkeypatch):
     assert not fold(persisted).items["T1"].lease.expired_at
 
 
+def test_marker_failure_reports_committed_expiry(repo, monkeypatch):
+    log, action, _claimed = _expired_plan(repo, monkeypatch)
+
+    def fail_marker(*_args, **_kwargs):
+        raise OSError("marker log unavailable")
+
+    monkeypatch.setattr(SR, "_record_expiry_attempt", fail_marker)
+    rows = SR.apply(repo, log, "recovery-test", [action], _recover_cfg(repo))
+
+    assert rows[0]["applied"] is True, rows
+    assert rows[0]["note"].startswith("failed:")
+    assert fold(log.read_all()).items["T1"].lease.expired_at
+    assert sum(event.kind == "lease.expired" for event in log.read_all()) == 1
+    assert not any(event.kind == "recovery.resumed" for event in log.read_all())
+
+
 def test_plain_apply_reports_safe_step_failure(repo, monkeypatch):
     log, _action, _claimed = _expired_plan(repo, monkeypatch)
     cfg = _recover_cfg(repo)

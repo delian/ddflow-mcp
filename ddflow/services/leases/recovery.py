@@ -676,11 +676,19 @@ def sweep(log: EventLog, cfg: Config, repo: Path, *, apply: bool = False) -> lis
                 lease = state.items[rec.item].lease
                 if lease is not None and lease.expired_at:
                     continue
+                already_expired = bool(
+                    state.items[rec.item].lease and state.items[rec.item].lease.expired_at
+                )
                 if expire(
                     log,
                     rec.item,
                     reason=f"swept: {rec.advice}",
                     refuse=_expiry_guard(log, cfg, repo, state, rec),
                 ):
-                    record_expiry_attempt(log, rec.item, state.items[rec.item].lease.event)
+                    record_expiry_attempt(
+                        log,
+                        rec.item,
+                        state.items[rec.item].lease.event,
+                        fresh_expiry=not already_expired,
+                    )
     return found
