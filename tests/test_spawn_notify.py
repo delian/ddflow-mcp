@@ -150,3 +150,14 @@ def test_an_end_appended_while_the_cursor_starts_is_still_delivered(repo, clock,
     monkeypatch.setattr(lead, "read_all", real)
     clock.t += cfg.changes.min_interval_s + 1
     assert LANE in HD.push(repo, lead, cfg, "lead")
+
+
+def test_every_unparseable_cursor_envelope_is_rebuilt(repo):
+    d = repo / ".ddflow" / "local" / "seen"
+    for bad in ('{"schema": "x", "data": {}}', "[1, 2]", "\udcff"):
+        SN.start(repo, "lead2", 1, ())
+        for doc in d.iterdir():
+            if doc.suffix == ".json" and "lead2" in doc.name:
+                doc.write_bytes(bad.encode("utf-8", "surrogateescape"))
+        assert SN.start(repo, "lead2", 4, ()) is True, bad
+        assert SN.read(repo, "lead2").mark == 4

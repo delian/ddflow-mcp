@@ -202,7 +202,11 @@ class LocalStore:
             text = path.read_text("utf-8")
         except FileNotFoundError:
             return None
-        except (OSError, UnicodeDecodeError) as exc:
+        except UnicodeDecodeError as exc:
+            if derived:
+                return None  # disposable derived data nobody can decode: rebuilt on the next write
+            raise StoreUnreadable(path, str(exc)) from exc
+        except OSError as exc:
             raise StoreUnreadable(path, str(exc)) from exc
         try:
             raw = json.loads(text)
@@ -219,6 +223,8 @@ class LocalStore:
             return Doc(raw, 0)
         found = raw["schema"]
         if not isinstance(found, int) or isinstance(found, bool):
+            if derived:
+                return None
             raise StoreUnreadable(path, f"schema {found!r} is not a number")
         if found > schema:
             if derived:
