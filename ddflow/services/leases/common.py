@@ -13,6 +13,7 @@ from ...core import clock
 from ...core import globs as GL
 from ...core.admission import conflicts, glob_conflict
 from ...core.admission import glob_clashes as _glob_clashes
+from ...core.clock import iso_at
 from ...core.events import RECOVERY_RESUMED_KIND
 from ...core.flow import branch_name, line_key
 from ...core.handlers.recovery import attempts_of
@@ -36,10 +37,15 @@ def _clone_field(log: EventLog, holder: str) -> dict[str, str]:
     return {"clone": clone} if clone else {}
 
 
+def _wall_now() -> float:
+    """Wall time shared by folding and recovery-attempt metadata, via the existing clock port."""
+    return _leases.time.time()
+
+
 def _fold(log: EventLog) -> State:
     """The state of the log as read now: the `decide` that `EventLog.decide_then_append`
     runs outside the append lock, and again under it if the log changed in between."""
-    return localize(fold(log.read_all(), strict=False), log, _leases.time.time())
+    return localize(fold(log.read_all(), strict=False), log, _wall_now())
 
 
 def record_resume(log: EventLog, item: str, lease_event: str) -> bool:
@@ -56,7 +62,11 @@ def record_resume(log: EventLog, item: str, lease_event: str) -> bool:
         seen = attempts_of(st).get(item, {})
         if lease_event in seen:
             return False
-        log.append(RECOVERY_RESUMED_KIND, item, {"lease": lease_event})
+        log.append(
+            RECOVERY_RESUMED_KIND,
+            item,
+            {"at": iso_at(_wall_now()), "lease": lease_event},
+        )
     return True
 
 

@@ -6,8 +6,7 @@ spends another attempt. Timestamp parsing is timestamp-data handling, not a cloc
 
 from __future__ import annotations
 
-from datetime import datetime
-
+from .. import clock
 from ..events import RECOVERY_RESUMED_KIND, Event
 from ..records import State
 
@@ -21,11 +20,7 @@ def epoch(value) -> float | None:
     """Parse a timezone-aware ISO timestamp; never guess the meaning of an unknown time."""
     if not isinstance(value, str) or not value:
         return None
-    try:
-        point = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except (TypeError, ValueError):
-        return None
-    return point.timestamp() if point.tzinfo is not None else None
+    return clock.epoch(value, naive="refuse", default=None)
 
 
 def resumed_at(event: Event) -> float | None:
