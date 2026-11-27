@@ -85,7 +85,8 @@ def _reviewer_redact_names(root: Path, models: set[str] | None = None) -> list[s
         if models is not None:
             # A string that is ALSO some reviewer's service name is a name first: sparing it
             # as a model id would write that service name into the log.
-            models.difference_update(str(n) for n in blocks)
+            taken = {str(n).casefold() for n in blocks}
+            models.difference_update({m for m in models if m.casefold() in taken})
         return out
     except Exception:
         return []
@@ -501,7 +502,8 @@ class EventLog(_GuardMixin, _ReadMixin):
                 models: set[str] = set()
                 protected = set(names)  # configured names: never a model id, whatever says so
                 names.extend(_reviewer_redact_names(self.root, models))
-                self._model_names = frozenset(models - protected)
+                held = {n.casefold() for n in protected}
+                self._model_names = frozenset(m for m in models if m.casefold() not in held)
             except Exception:
                 # an unreadable config: the built-in patterns for THIS write, and the config is
                 # read again on the next one, so a fixed config is not shadowed by the fallback
@@ -526,7 +528,9 @@ class EventLog(_GuardMixin, _ReadMixin):
                 self._redactor = red
         # A reviewer's MODEL string this event declares to be a model id is kept, in this
         # event only; every other name, and that string in any other event, is redacted.
-        spared = frozenset(_declared_model_ids(kind, data)) & self._model_names
+        # The name pass is case-blind, so the comparison is: the CONFIGURED spelling is spared.
+        declared = {v.casefold() for v in _declared_model_ids(kind, data)}
+        spared = frozenset(m for m in self._model_names if m.casefold() in declared)
         if spared:
             red = self._redactor_for(spared)
         try:

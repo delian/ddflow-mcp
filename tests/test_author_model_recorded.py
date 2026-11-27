@@ -186,3 +186,12 @@ def test_a_claim_that_records_its_model_keeps_it_and_an_odd_request_does_not_sto
     canon = {"verb": "record.correct", "target": "author_model", "state": json.dumps(state)}
     log.append("ask.requested", "Q2", {"text": "odd", "canon": json.dumps(canon)})
     assert _events(proj, "ask.requested")[-1].subject == "Q2"
+
+
+def test_the_comparison_is_case_blind_as_the_name_pass_is(proj):
+    log = EventLog(proj, "carol")
+    log.append("item.completed", "T1", {"kind": "task", "author_model": MODEL.lower()})
+    assert _events(proj, "item.completed")[-1].data["author_model"] == MODEL.lower()
+    # ... in both directions: a service name in another case is still a name.
+    log.append("item.completed", "T2", {"kind": "task", "author_model": NAME.upper()})
+    assert _events(proj, "item.completed")[-1].data["author_model"] == PLACEHOLDER
