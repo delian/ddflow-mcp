@@ -25,6 +25,7 @@ import importlib
 import re
 from pathlib import Path
 
+from ..adapters import lifecycle_abandon as abandon_port
 from ..adapters.clock import DEFAULT as CLOCK
 from ..config import Config
 from ..infra import fsio
@@ -360,8 +361,7 @@ def _abandon_result(out, item: str, patch: Path | None) -> dict:
 
 def _abandon_with_patch(repo: Path, agent: str, a, patch: Path | None) -> dict:
     """Settle an already-exported stale-backlog item through the existing guarded abandon."""
-    LC = importlib.import_module("ddflow.api.lifecycle.complete")
-    out = LC.abandon(repo, a.item, reason="stale-backlog", agent=agent)
+    out = abandon_port.abandon(repo, a.item, reason="stale-backlog", agent=agent)
     return _abandon_result(out, a.item, patch)
 
 
@@ -384,7 +384,6 @@ def _abandon_stale_backlog(repo: Path, log, agent: str, a, cfg) -> dict:
         # record. Real logged work never takes this path: every production plan is fenced.
         return _abandon_now(repo, agent, a)
     config = _config(repo, cfg)
-    LC = importlib.import_module("ddflow.api.lifecycle.complete")
     with log.decide_then_append(lambda: _decision_state(log)) as snapshot:
         if changed := _fence_problem(repo, log, a, config, st=snapshot):
             return {"item": a.item, "applied": False, "note": changed}
@@ -393,7 +392,7 @@ def _abandon_stale_backlog(repo: Path, log, agent: str, a, cfg) -> dict:
         patch = _salvage_dirty_diff(repo, a.item, wt)
         if changed := _fence_problem(repo, log, a, config, st=snapshot):
             return {"item": a.item, "applied": False, "note": changed}
-        out = LC.abandon(
+        out = abandon_port.abandon(
             repo,
             a.item,
             reason="stale-backlog",
@@ -402,19 +401,9 @@ def _abandon_stale_backlog(repo: Path, log, agent: str, a, cfg) -> dict:
         )
     # No O(all-events) lifecycle fold or remote-process call is hidden in the outer transaction.
     _drain_remote_drops(log, snapshot)
-    # The API's deferred continuation owns its existing cleanup/disposal checks. Recovery
-    # invokes it without importing another API surface or running remote IO under the lock.
-    finish = getattr(snapshot, "_deferred_disposal", None)
-    if out.exit == 0 and finish is not None:
-        if not callable(finish):
-            raise RuntimeError(
-                "deferred disposal is not callable; the settled state needs inspection"
-            )
-        finish()
-    elif out.exit == 0:
-        raise RuntimeError(
-            "abandon settled without its disposal continuation; inspect before repeating"
-        )
+    # The lifecycle-abandon port owns the continuation/cleanup boundary. Missing cleanup is
+    # always a registration failure, never one of the selectable action semantics.
+    out = abandon_port.dispose(out, snapshot)
     return _abandon_result(out, a.item, patch)
 
 
