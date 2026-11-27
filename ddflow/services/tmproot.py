@@ -259,8 +259,8 @@ def _real_root_stat(path: Path) -> Any | None:
     return info
 
 
-def _directory_version(value: Any) -> tuple[int, int, int, int]:
-    return value.st_dev, value.st_ino, value.st_mtime_ns, value.st_ctime_ns
+def _directory_version(value: Any) -> tuple[int, int, int, int, int]:
+    return value.st_dev, value.st_ino, value.st_nlink, value.st_mtime_ns, value.st_ctime_ns
 
 
 class _AliasedInvocation(OSError):

@@ -481,10 +481,8 @@ def test_a_directory_that_changes_mid_walk_is_not_a_passing_snapshot(tmp_path, m
                 if path == root and armed:
                     armed = False
                     measurements += 1
-                    (root / "created-during-measurement").write_bytes(b"new")
-                    stamp = root.stat().st_mtime_ns
-                    # Some filesystems keep a coarse cached clock during an immediate write.
-                    os.utime(root, ns=(stamp + 1_000_000, stamp + 1_000_000))
+                    # A new directory changes st_nlink even on coarse-timestamp filesystems.
+                    (root / f"created-during-measurement-{measurements}").mkdir()
 
         return entries()
 
