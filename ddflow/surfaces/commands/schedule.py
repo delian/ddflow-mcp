@@ -1,5 +1,5 @@
 """`ddflow schedule` -- manage scheduled jobs like everything else: list, show, search, due, preview,
-add, edit, remove, enable, disable, pause, append, run, tick, trigger, binding. `ddflow jobs` is the
+add, edit, remove, enable, disable, pause, append, run, tick, trigger, watch, binding. `ddflow jobs` is the
 same command under its other name.
 
 The parser is built here (`add_schedule_parser`) and mounted by `surfaces/parsers/schedule.py`. Every
@@ -14,6 +14,7 @@ import argparse
 import sys
 from typing import Any
 
+from ...api.schedule import WHEN_FORM
 from ...core import clock
 from ...core import schedule_spec as SS
 from ...core.outcome import FAIL
@@ -50,10 +51,19 @@ def add_schedule_parser(sub) -> None:
     du.add_argument("--now", default="", help="ISO timestamp to judge at (default: now)")
     pv = verbs.add_parser(
         "preview",
-        help="the next fire times of a time spec in its zone and UTC, with the grammar's warnings; writes nothing",
+        help="the next fire times of a time spec in its zone and UTC, with the grammar's warnings, "
+        "or (form `when`) a condition as it is understood; writes nothing",
     )
-    pv.add_argument("form", choices=SS.FORMS, help="at | in | every | cron | calendar")
-    pv.add_argument("text", help='the spec, e.g. "30 4 * * mon" or "monthly 3rd fri 09:00"')
+    pv.add_argument(
+        "form",
+        choices=(*SS.FORMS, WHEN_FORM),
+        help="at | in | every | cron | calendar, or when (a condition over facts)",
+    )
+    pv.add_argument(
+        "text",
+        help='the spec, e.g. "30 4 * * mon" or "monthly 3rd fri 09:00"; '
+        'for when, e.g. "facts.main_red == false and facts.open_bugs >= 3"',
+    )
     pv.add_argument("--tz", default="", help="IANA zone (default: the machine's)")
     pv.add_argument("--count", type=int, default=5, help="how many fire times (1-50)")
     sh = verbs.add_parser("show", help="one job: definition, source, needs, conflicts, runs")
@@ -79,6 +89,21 @@ def add_schedule_parser(sub) -> None:
     tr_ev.add_argument("--now", default="", help="ISO timestamp to evaluate at (default: now)")
     tr_ev.add_argument("--dry-run", action="store_true", help="decide, write nothing")
     tr.set_defaults(trigger_cmd="list", now="", dry_run=False)
+    # Under `schedule`, not `ddflow watch` (the wait command): a watch is a stage of the schedule tick.
+    wa = verbs.add_parser(
+        "watch",
+        help="upstream-change watches (.ddflow/watches/): list, check (`ddflow watch` waits)",
+    )
+    wa_s = wa.add_subparsers(dest="watch_cmd")
+    wa_s.add_parser("list", help="every watch: source, last value, failures in a row, next read")
+    wa_ck = wa_s.add_parser(
+        "check", help="read one watch (or every enabled one) now, whatever its throttle"
+    )
+    wa_ck.add_argument("id", nargs="?", default="", help="the watch (default: every enabled one)")
+    wa_ck.add_argument(
+        "--dry-run", action="store_true", help="say what it would read, write nothing"
+    )
+    wa.set_defaults(watch_cmd="list", id="", now="", dry_run=False)
     # `ddflow schedule` with no verb lists: its options need defaults on the group too.
     sc.set_defaults(
         fn=cmd_schedule, tag="", enabled=False, due_all=False, now="", tz="", count=5, pairs=[]
@@ -150,10 +175,23 @@ def _add_authoring_verbs(verbs) -> None:
     rm.add_argument("--reason", default="", help="why (required)")
     en = verbs.add_parser("enable", help="switch a job on (a person's act)")
     en.add_argument("id")
-    for name, what in (("disable", "switch a job off"), ("pause", "disable it with a reason")):
+    for name, what in (
+        ("disable", "switch a job off"),
+        (
+            "pause",
+            "disable it with a reason; with --until, hold it until an instant and resume by itself",
+        ),
+    ):
         p = verbs.add_parser(name, help=what)
         p.add_argument("id")
         p.add_argument("--reason", default="", help="why, kept with the change")
+        if name == "pause":
+            p.add_argument(
+                "--until",
+                default=None,
+                help="an instant (2026-12-01T09:00Z) or a duration (2h, 3d): the job stays enabled, "
+                "skips its occurrences until then and resumes by itself",
+            )
     ap = verbs.add_parser(
         "append", help="add ONE entry to a list field: triggers, needs, tags, scope_globs"
     )
@@ -199,6 +237,8 @@ def _tail(o: dict[str, Any]) -> str:
         parts.append(f"{o['failures_in_a_row']} failed")
     if o.get("paused"):
         parts.append("PAUSED")
+    if o.get("paused_until"):
+        parts.append(f"PAUSED until {_minute(o['paused_until'])}")
     return "  " + "  ".join(parts)
 
 
@@ -221,6 +261,10 @@ def _observed_lines(o: dict[str, Any]) -> list[str]:
     if o.get("late_by_s"):
         lines.append(f"  late by   {clock.fmt_age(o['late_by_s'], 'h', places=1)}")
     lines.append(f"  failures in a row  {o.get('failures_in_a_row', 0)}")
+    if o.get("paused_until"):
+        lines.append(
+            f"  PAUSED until {o['paused_until']} (resumes by itself; `ddflow schedule enable` ends it now)"
+        )
     if o.get("paused"):
         lines.append(
             f"  PAUSED    {o.get('last_failure') or 'after repeated failures'} (edit the job to resume)"
@@ -256,6 +300,10 @@ def _show(d: dict[str, Any]) -> str:
             lines.append(f"  {label:<9} {', '.join(d[key])}")
     if d.get("concurrency_group"):
         lines.append(f"  group     {d['concurrency_group']}")
+    if d.get("condition"):
+        lines.append(f"  when      {d['condition']}")
+    if d.get("condition_problem"):
+        lines.append(f"  when does not compile: {d['condition_problem']} (it never fires)")
     if d.get("prompt"):
         lines.append(f"  prompt    {d['prompt']}")
     if d.get("budget"):
@@ -303,6 +351,25 @@ def _trigger_text(verb: str, out) -> str:
     return "\n".join(lines) or out.reason
 
 
+def _watch_text(sub: str, out) -> str:
+    """What `schedule watch <sub>` prints: one line per read, or one line per watch."""
+    d = out.data
+    if sub == "check":
+        lines = [r["line"] for r in d.get("results", [])]
+        if d.get("stopped"):
+            lines.append(f"stopped: {d['stopped']}")
+        return "\n".join(lines) or out.reason
+    lines = []
+    for r in d.get("rows", []):
+        seen = r["value"] if r["value"] is not None else "-"
+        fails = f"  {r['failures']} unavailable in a row: {r['reason']}" if r["failures"] else ""
+        off = "" if r["enabled"] else "  (disabled)"
+        lines.append(
+            f"{r['id']:<22} {r['source']:<40} last {seen}  next {r['next_read']}{off}{fails}"
+        )
+    return "\n".join(lines) or out.reason
+
+
 def _due_lines(data: dict[str, Any]) -> list[str]:
     lines = []
     for d in data.get("due", []):
@@ -316,8 +383,25 @@ def _due_lines(data: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _when_lines(w: dict[str, Any], lead: str = "") -> list[str]:
+    """A condition as it was understood: its canonical text, the facts it reads, its size."""
+    if not w:
+        return []
+    lines = [f"{lead}when: {w.get('canonical', '')}"]
+    if w.get("facts"):
+        lines.append(
+            f"{lead}  reads {', '.join(w['facts'])} ({w.get('nodes', 0)} terms, depth {w.get('depth', 0)})"
+        )
+    if w.get("problem"):
+        lines.append(f"{lead}  problem: {w['problem']}")
+    return lines
+
+
 def _preview_lines(data: dict[str, Any]) -> list[str]:
-    lines = [f"{r['local'] or '-':<28} {r['utc']}" for r in data.get("next_fires", [])]
+    """The fire times and warnings of a time spec, and the condition echo when the reply has one:
+    every part the reply carries is printed, none hides another."""
+    lines = _when_lines(data.get("when") or {})
+    lines += [f"{r['local'] or '-':<28} {r['utc']}" for r in data.get("next_fires", [])]
     lines += [f"warning: {w}" for w in data.get("warnings", [])]
     return lines or ["no fire time ahead"]
 
@@ -342,7 +426,8 @@ def _write_lines(verb: str, out) -> list[str]:
         "edit": f"changed {d.get('id')}: {', '.join(d.get('changed', []))}",
         "enable": f"enabled {d.get('id')}",
         "disable": f"disabled {d.get('id')}",
-        "pause": f"paused {d.get('id')}",
+        "pause": f"paused {d.get('id')}"
+        + (f" until {d['paused_until']} (resumes by itself)" if d.get("paused_until") else ""),
         "remove": f"removed {d.get('id')}",
         "append": f"changed {d.get('id')}: {', '.join(d.get('changed', []))}",
     }.get(verb, "")
@@ -350,6 +435,7 @@ def _write_lines(verb: str, out) -> list[str]:
     if d.get("note"):
         lines.append(d["note"])
     lines += [f"  next: {r['local'] or '-':<28} {r['utc']}" for r in d.get("next_fires", [])]
+    lines += _when_lines(d.get("when") or {}, "  ")
     lines += [f"warning: {w}" for w in d.get("warnings", [])]
     lines += [f"not beside {c['id']}: {'; '.join(c['why'])}" for c in d.get("conflicts", [])]
     lines += [f"{r['state']:<11} {r['job']}: {r['reason'] or r['key']}" for r in d.get("rows", [])]
@@ -357,10 +443,18 @@ def _write_lines(verb: str, out) -> list[str]:
 
 
 def _json_field(verb: str, a) -> str:
+    if verb == "preview" and getattr(a, "form", "") == WHEN_FORM:
+        return (
+            ""  # a condition echo is the whole reply, as MCP returns it (there are no fire times)
+        )
     if verb == "due":
         return "jobs" if a.due_all else "due"
     if verb == "trigger":
         return "rows" if (a.trigger_cmd or "list") == "list" else ""
+    if verb == "watch":
+        return (
+            ""  # the whole reply, as MCP returns it: `errors` (a broken file) and `stopped` matter
+        )
     return _PAYLOADS.get(verb, "")
 
 
@@ -375,6 +469,8 @@ def _print(verb: str, out, a) -> None:
         print("\n".join(_tick_lines(out.data)) or out.reason)
     elif verb == "trigger":
         print(_trigger_text(a.trigger_cmd or "list", out))
+    elif verb == "watch":
+        print(_watch_text(a.watch_cmd or "list", out))
     elif verb in SX.WRITE_VERBS:
         print("\n".join(_write_lines(verb, out)))
     elif out.data.get("rows"):
@@ -385,7 +481,8 @@ def _print(verb: str, out, a) -> None:
 
 def cmd_schedule(a, c: Ctx) -> int:
     verb = a.schedule_cmd or "list"
-    ns = {**vars(a), "sub": a.trigger_cmd if verb == "trigger" else getattr(a, "sub", None)}
+    subs = {"trigger": getattr(a, "trigger_cmd", None), "watch": getattr(a, "watch_cmd", None)}
+    ns = {**vars(a), "sub": subs[verb] if verb in subs else getattr(a, "sub", None)}
     out = SX.run_verb(c.repo, verb, ns, agent=c.requested_agent, via_mcp=False)
     if out.exit == FAIL:
         print(out.reason, file=sys.stderr)

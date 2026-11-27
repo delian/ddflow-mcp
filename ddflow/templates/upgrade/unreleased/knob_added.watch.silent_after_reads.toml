@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "watch.silent_after_reads"
+new = "3"
+why = "Reads in a row that could not be made before ddflow doctor notes a watch as silent; 0 never. (P-schedule.watch-surfaces.)"
+impact = "additive"

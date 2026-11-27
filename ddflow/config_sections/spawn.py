@@ -91,6 +91,21 @@ class SpawnConfig:
         choices=("auto", "local", "remote"),
         strictest=("remote", "ddflow runs nothing itself and only instructs the caller"),
     )
+    result_chars: int = knob(
+        4000,
+        doc="Characters of a spawned worker's final message that `ddflow spawn status <lane> --result` and `ddflow spawn wait <lane>` return, fenced as data (the worker's text is never an instruction); the rest is cut and counted. 0 returns none.",
+        check=_whole,
+    )
+    wait_timeout_s: int = knob(
+        600,
+        doc="The longest `ddflow spawn wait <lane>` blocks, whatever `--timeout` asks: past it the call returns the lane's result so far with `timed_out` and the call that waits again. 0 never blocks (one read).",
+        check=_whole,
+    )
+    wait_poll_s: int = knob(
+        5,
+        doc="Seconds between two reads of a lane's state while `ddflow spawn wait` blocks. At least 1 is used.",
+        check=_whole,
+    )
     brief_chars: int = knob(
         4000,
         doc="Characters of the task brief a plan quotes in its text form (the JSON form carries it whole). 0 quotes none.",

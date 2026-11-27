@@ -120,7 +120,8 @@ def test_an_umbrella_held_by_an_open_bug_says_so_instead_of_completing_silently(
     assert fix in body["umbrella_refused"]
     from ddflow.surfaces.tools import TOOLS
 
-    assert "umbrella_refused" in TOOLS["ddflow_complete"]["payload"]
+    payload = TOOLS["ddflow_complete"]["payload"]  # a tuple, or a function of the result data
+    assert "umbrella_refused" in (payload(out.data) if callable(payload) else payload)
 
 
 def test_next_never_offers_a_settled_umbrella(repo):

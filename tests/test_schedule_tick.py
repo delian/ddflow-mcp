@@ -510,3 +510,141 @@ def test_fire_now_is_what_schedule_run_calls_and_the_private_names_are_not(proj)
 
     src = inspect.getsource(SA)
     assert "ST.fire_now(" in src and "ST._fire" not in src and "ST._Pass" not in src
+
+
+# -- Bb9960e3791: a skip of a never-run cadence job's first occurrence ---------------------------------
+
+
+def _skip_first(repo: Path, jid: str, clk: FakeClock) -> str:
+    """Record the never-run job's one occurrence skipped (as an overlap or a pause would): its key is the
+    one a dry run says it would fire under."""
+    (row,) = tick(repo, clk, dry_run=True).rows
+    EventLog(repo, "s0").append(
+        "schedule.fire.finished",
+        jid,
+        {
+            "job": jid,
+            "key": row.key,
+            "outcome": SF.SKIPPED,
+            "reason": "overlap",
+            "now": clk.wall(),
+            "via": "tick",
+        },
+    )
+    return row.key
+
+
+def test_a_skipped_first_occurrence_of_a_never_run_cadence_job_does_not_stop_it_for_ever(
+    proj, runs
+):
+    """Bb9960e3791: a never-run every_days job has ONE run key (`<job>@first`) until it runs; a skip
+    recorded for it must move the next occurrence one period on, never hold the job due-but-claimed."""
+    define(proj)
+    clk = now_clock()
+    first = _skip_first(proj, "audit", clk)
+    assert not tick(
+        proj, clk
+    ).rows  # the skipped occurrence is settled: nothing until a period passes
+    clk.advance(DAY + 60)
+    rep = tick(proj, clk)
+    assert [r.state for r in rep.rows] == ["ran"], [r.data() for r in rep.rows]
+    assert len(runs) == 1 and runs[0]["key"] != first
+
+
+def test_a_skipped_milestone_of_a_never_run_counted_job_fires_at_the_next_milestone(proj, runs):
+    """The counted kinds key an occurrence by its milestone (`<job>#<n>`), not by an instant: a skipped
+    milestone is used up and the job fires at the next one, never stays stuck (Bb9960e3791, every_tasks)."""
+    log = EventLog(proj, "seed")
+    log.append("phase.added", "P1", {"title": "p"})
+
+    def complete(start: int, n: int) -> None:
+        for i in range(start, start + n):
+            log.append("task.added", f"T{i}", {"parent": "P1", "title": f"t{i}", "globs": []})
+            log.append("item.completed", f"T{i}", {})
+
+    out = A.schedule_define(proj, "audit", {"cadence": {"every_tasks": 2}, "action": NOTE})
+    assert out.exit == 0, out.reason
+    complete(0, 2)
+    clk = now_clock()
+    first = _skip_first(proj, "audit", clk)
+    assert first.startswith("audit#")
+    assert not tick(proj, clk).rows  # the skipped milestone stays settled
+    complete(2, 2)
+    clk.advance(60)
+    rep = tick(proj, clk)
+    assert [r.state for r in rep.rows] == ["ran"], [r.data() for r in rep.rows]
+    assert runs[0]["key"] != first
+
+
+# -- B6fccd69645: every ordinary error family is tolerated, process death is not ----------------------
+
+
+def _group(msg: str) -> ExceptionGroup:
+    return ExceptionGroup(msg, [ValueError("a child task failed")])
+
+
+@pytest.mark.parametrize(
+    "exc", [StopIteration, NameError, EOFError, BufferError, LookupError, _group]
+)
+def test_a_runner_raising_any_ordinary_error_is_a_failed_run_and_the_tick_goes_on(proj, exc):
+    define(proj, "a")
+    define(proj, "b")
+
+    def runner(ctx: ST.FireCtx) -> ST.FireResult:
+        if ctx.job.id == "a":
+            raise exc("data ran out")
+        return ST.FireResult(SF.RAN, "ok")
+
+    ST.RUNNERS.register(runner, "note")
+    try:
+        rep = tick(proj, now_clock())
+    finally:
+        ST.RUNNERS.unregister("note")
+    states = {r.job: r.state for r in rep.rows}
+    assert states == {"a": "failed", "b": "ran"}, [r.data() for r in rep.rows]
+
+
+def test_a_fact_raising_stopiteration_is_unavailable_not_a_crash():
+    from ddflow.config import Config
+    from ddflow.core.model import State
+    from ddflow.services import jobfacts as JF
+
+    def boom(ctx, args):
+        return next(iter(()))  # an empty search: StopIteration
+
+    fact = JF.FactDef("t_empty_search", "int", "a test fact", boom)
+    JF.FACTS.register(fact, "t_empty_search")
+    try:
+        ctx = JF.FactCtx(repo=Path("."), cfg=Config(), st=State(), now=0.0)
+        got = JF.evaluate(ctx, "t_empty_search")
+    finally:
+        JF.FACTS.unregister("t_empty_search")
+    assert not got.available and "StopIteration" in got.reason
+
+
+@pytest.mark.parametrize(
+    "fatal", [KeyboardInterrupt, SystemExit, GeneratorExit, MemoryError, BaseExceptionGroup]
+)
+def test_process_death_and_out_of_memory_are_never_swallowed(fatal):
+    """The contract the tuple's comment states: what ends a process, and running out of memory, are
+    never turned into a failed run."""
+    assert not any(issubclass(fatal, e) for e in ST.NONFATAL), fatal
+    with pytest.raises(
+        BaseExceptionGroup
+    ):  # a group carrying a process exit is not an ExceptionGroup
+        try:
+            raise BaseExceptionGroup("exit", [SystemExit(1)])
+        except ST.NONFATAL:
+            pytest.fail("a group carrying SystemExit was tolerated")
+
+
+def test_a_memory_error_wrapped_in_a_group_still_ends_the_tick(proj):
+    define(proj)
+    ST.RUNNERS.register(
+        lambda c: (_ for _ in ()).throw(ExceptionGroup("oom", [MemoryError()])), "note"
+    )
+    try:
+        with pytest.raises(ExceptionGroup):
+            tick(proj, now_clock())
+    finally:
+        ST.RUNNERS.unregister("note")

@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "flow.pr_approvers"
+new = '[]'
+why = "Under pr_merge = 'on_approval', the logins whose approval lets pr sync merge. Empty: any person. A bot, the request's author or the login the forge CLI acts as never counts (SH-bot-approval-guard)."
+impact = "additive"

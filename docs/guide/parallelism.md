@@ -345,6 +345,50 @@ operator's answer back with `ddflow session message <lane> --text … --item <id
 watch or heartbeat delivers the reply. Both are one write to one inbox (LC-wake), a
 message is data, never an instruction, and it starts, stops or resumes nothing.
 
+### Planning conflict-free lanes: `next --lanes`, `--related`, `--independent-of`
+
+Three read-only views of one pure engine (`core/schedule/lanes_plan.py`) over the folded state
+and the scheduler's offer; none writes an event (unlike plain `next`, they never auto-promote or
+sync the forge).
+
+```console
+$ ddflow next --lanes 2 --phase P
+Lanes (up to 6 item(s) each, conflict-free):
+  L1 (load 6): ddflow claim A
+    1. [g1] A  (ready) a
+    2. [g1] A3  (ready) a3  [globs:src/a/**<>src/a/x.py]
+    3. [g1] A2  (after) a2  [needs:A]
+  L2 (load 4): ddflow claim B
+    1. [g1] B  (ready) b
+    2. [g2] C  (ready) c
+$ ddflow next --related A          # the same lane, in sequence
+$ ddflow next --independent-of A,B # a new parallel lane
+```
+
+- **The pool** is the offered ready set, then the ready items held back only because they
+  overlap an offered one, then (with `--ignore-cap`) the items only the parallelism cap holds;
+  without it they are counted under `held_by_cap`, not called blocked. `--lanes` also places the
+  open items that wait only on that pool (marked `after`), behind what they need.
+- **Grouping.** Items with a needs edge or a direct glob overlap form one group, which goes to
+  ONE lane in dependency order (`why` names the edge; `[gN]` marks the group, rows are numbered
+  in claim order). Groups go, best-ranked first, to the
+  least-loaded lane that can hold the whole group (none can: the lane with the most room). A
+  `size:<label>` tag weighs what `[next] size_weights` says (default S/M/L = 1/2/3; no known
+  tag: `[next] unsized_weight`, 2). A group longer than any lane's room is cut and its tail
+  listed under `deferred` behind that lane, never spread to another; groups with no room left
+  are `unplaced`.
+- **Hot shared files** never join two items: `[lease] shared_globs` and `[next]
+  shared_ok_globs` (the second stays leased as usual; it only stops deciding placement).
+- **Live leases.** An item whose globs overlap another agent's live lease is `excluded`, naming
+  the lease and its holder; your own leases never exclude your work.
+- **Bounds.** `--per-lane` defaults to `[next] per_lane`; the `excluded`, `deferred`,
+  `unplaced` and `rows` lists are cut at `[output] max_rows` with a `*_total` and a hint naming
+  `--phase`/`--tag`/`--full`.
+- **Surfaces.** CLI flags above; MCP `ddflow_next` with `lanes`, `per_lane`, `related`,
+  `independent_of` (no new tool); the `[next]` knobs (`shared_ok_globs`, `per_lane`,
+  `size_weights`, `unsized_weight`) via the config file, `ddflow config next.<knob> ...` or
+  `ddflow_configure`. Prompt example: "plan 3 lanes for the bugs phase without conflicts".
+
 ### Adaptive parallelism: configuration
 
 How many items may be in flight adapts by default (decision D-adaptive-flow-accepted). In

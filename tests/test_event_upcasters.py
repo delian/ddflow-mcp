@@ -586,6 +586,7 @@ VERSION_CONSTANTS = (
     ("ddflow", "FORMAT_LEVEL"),
     ("ddflow.config._core", "CONFIG_FORMAT"),
     ("ddflow.core.events", "SCHEMA_VERSION"),
+    ("ddflow.core.daemons", "SCHEMA_VERSION"),
     ("ddflow.infra.log._parse", "SNAPSHOT_FORMAT"),
     ("ddflow.infra.store._fingerprint", "SCHEMA"),
     ("ddflow.core.textsim", "VERSION"),

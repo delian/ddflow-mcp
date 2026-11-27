@@ -156,6 +156,47 @@ def run(env: ST.TickEnv, now: float) -> list[Result]:
     return done
 
 
+def check_now(env: ST.TickEnv, watches: list[W.Watch], now: float) -> tuple[list[Result], str]:
+    """Read the given watches NOW, whatever their throttle (the explicit `schedule watch check`), at most
+    `[watch].max_per_tick` of them; the throttle is then marked as for a tick. Returns the results and
+    why the pass stopped early ("" when it read them all)."""
+    cap = int(env.cfg.watch.max_per_tick)
+    done = [check(env, w, now) for w in watches[:cap]]
+    if not env.dry_run and done:
+        WS.mark(env.repo, [r.watch for r in done], now)
+    left = len(watches) - len(done)
+    return done, (f"[watch].max_per_tick = {cap}: {left} watch(es) not read" if left else "")
+
+
+def rows(repo: Path, st: State, watches: dict[str, W.Watch], floor: int) -> list[dict[str, Any]]:
+    """What `schedule watch list` shows of each watch: its definition, what it last saw (the log), the
+    failures in a row and when this machine reads it next (the local throttle)."""
+    last_read = WS.checked(repo)
+    out = []
+    for wid, w in sorted(watches.items()):
+        seen = st.watch_state.get(wid) or {}
+        read_at = last_read.get(wid)
+        out.append(
+            {
+                "id": wid,
+                "source": w.target(),
+                "read": w.read,
+                "compare": w.compare,
+                "interval_s": max(w.interval_s, floor),
+                "enabled": w.enabled,
+                "value": seen.get("value"),
+                "failures": int(seen.get("failures", 0)),
+                "reason": seen.get("reason", ""),
+                "last_observed": seen.get("at", ""),
+                "last_read": clock.iso_at(read_at) if read_at is not None else "",
+                "next_read": clock.iso_at(read_at + max(w.interval_s, floor))
+                if read_at is not None
+                else "now",
+            }
+        )
+    return out
+
+
 def watch_stage(env: ST.TickEnv, rep: ST.TickReport) -> None:
     """The tick's `watch` stage: nothing on a project with no watch (one directory check)."""
     if not (Path(env.repo) / WATCHES_DIR).is_dir():

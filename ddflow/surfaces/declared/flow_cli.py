@@ -80,6 +80,19 @@ def pr_threads_text(out, a) -> str:
     return "\n".join(lines)
 
 
+def pr_checks_text(out, a) -> str:
+    d = out.data
+    lines = [f"{a['id']} #{d['number']} {d['url']}", *[f"  {x}" for x in d["summary"]]]
+    for c in d["checks"]:
+        word = c["conclusion"] or c["status"] or "?"
+        ref = f"  [{c['log_ref']}]" if c["log_ref"] else ""
+        lines.append(f"    {word:<16} {c['name']}{ref}")
+    lines += [f"  ({x})" for x in d["cut"]]
+    if d["log"]:
+        lines += ["", d["log"]]
+    return "\n".join(lines)
+
+
 # -- version ---------------------------------------------------------------------------
 
 
