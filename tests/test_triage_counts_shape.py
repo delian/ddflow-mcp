@@ -43,3 +43,20 @@ def test_unhashable_or_non_string_digest_is_not_triageable(digest):
 def test_dict_findings_with_digests_still_count():
     got = G.triage_counts(_item([{"digest": "d1"}, {"digest": "d2"}]), "critic")
     assert got == {"findings": 2, "refuted": 0, "confirmed": 0, "untriaged": 2}
+
+
+def test_b1226573a77_gate_history_without_a_current_record_still_counts():
+    item = SimpleNamespace(
+        gates={},
+        gate_history=[
+            SimpleNamespace(gate="critic", evidence={"chunk_findings": [{"digest": "d1"}]})
+        ],
+        triage={},
+    )
+
+    assert G.triage_counts(item, "critic") == {
+        "findings": 1,
+        "refuted": 0,
+        "confirmed": 0,
+        "untriaged": 1,
+    }
