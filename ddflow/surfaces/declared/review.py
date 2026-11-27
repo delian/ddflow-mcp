@@ -242,7 +242,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "force",
                 type="boolean",
-                help="run a round past [review].max_rounds (a delta with --delta); needs --reason, recorded in the evidence",
+                help="run a round past [review].max_rounds (a delta with --delta); needs --reason, recorded in the evidence; an approved multi-gate force stays combined, while a force without an approval runs gate by gate",
                 cli_only=True,
             ),
             Param("reason", help="why --force", default="", cli_only=True),

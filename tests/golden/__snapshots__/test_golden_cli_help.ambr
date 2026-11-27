@@ -2667,6 +2667,21 @@
   
   '''
 # ---
+# name: test_help[ddflow pr checks]
+  '''
+  usage: ddflow pr checks [-h] [--log LOG] [--max-chars MAX_CHARS] id
+  
+  positional arguments:
+    id
+  
+  options:
+    -h, --help            show this help message and exit
+    --log LOG             show this check's log tail
+    --max-chars MAX_CHARS
+                          log tail length in characters (default 4000)
+  
+  '''
+# ---
 # name: test_help[ddflow pr status]
   '''
   usage: ddflow pr status [-h]
@@ -2703,15 +2718,16 @@
 # ---
 # name: test_help[ddflow pr]
   '''
-  usage: ddflow pr [-h] {sync,status,threads} ...
+  usage: ddflow pr [-h] {sync,status,threads,checks} ...
   
   positional arguments:
-    {sync,status,threads}
+    {sync,status,threads,checks}
       sync                ask the forge about every request in review: complete merged ones, reopen
                           ones with requested changes, merge approved ones
       status              every item's request, from the log (no forge call)
       threads             an item's review threads from the forge; with --thread, reply and/or
                           resolve one
+      checks              an item's checks, bot-review verdicts and reviews, live
   
   options:
     -h, --help            show this help message and exit
@@ -3149,7 +3165,8 @@
                          nothing out)
     --include-pinned     send the files pins.toml owns too, for this review
     --force              run a round past [review].max_rounds (a delta with --delta); needs
-                         --reason, recorded in the evidence
+                         --reason, recorded in the evidence; an approved multi-gate force stays
+                         combined, while a force without an approval runs gate by gate
     --reason REASON      why --force
     --approval APPROVAL  an agent: 'request' files an operator approval for lifting the review-round
                          budget (the operator answers in chat), then the approval id
@@ -3976,11 +3993,12 @@
 # ---
 # name: test_help[ddflow spawn]
   '''
-  usage: ddflow spawn [-h] [--plan] [--run] [--template TEMPLATE] [--worker WORKER] [--master MASTER] [--model MODEL] [--route ROUTE] [--effort EFFORT] [--permissions PERMISSIONS] [--budget-usd BUDGET_USD] [--item ITEM] [--worktree {new,adopt,none}] [--task TASK] [--remote] [--depth DEPTH] [{status,stop}] [lane]
+  usage: ddflow spawn [-h] [--plan] [--run] [--template TEMPLATE] [--worker WORKER] [--master MASTER] [--model MODEL] [--route ROUTE] [--effort EFFORT] [--permissions PERMISSIONS] [--budget-usd BUDGET_USD] [--item ITEM] [--worktree {new,adopt,none}] [--task TASK] [--remote] [--depth DEPTH] [--result] [--timeout TIMEOUT] [{status,wait,stop}] [lane]
   
   positional arguments:
-    {status,stop}         `status <lane>`: read a lane started with --run; `stop <lane>`: interrupt
-                          it, then stop it after lanes.stop_grace_s
+    {status,wait,stop}    `status <lane>`: read a lane started with --run (--result: its result);
+                          `wait <lane>`: block until it ends or --timeout, then its result; `stop
+                          <lane>`: interrupt it, then stop it after lanes.stop_grace_s
     lane                  with status: the lane id a run returned
   
   options:
@@ -4004,6 +4022,8 @@
     --task TASK           Task text for the brief.
     --remote              ddflow cannot touch the caller's shell: only instruct.
     --depth DEPTH         Caller's spawn depth (0 = top).
+    --result              With status: the worker's fenced result.
+    --timeout TIMEOUT     With wait: most seconds to block (capped by spawn.wait_timeout_s).
   
   '''
 # ---
@@ -4872,8 +4892,8 @@
       pair                a PERSON mints a one-time code for a named client with a role (`tokens
                           redeem` spends it)
       spawn               plan a worker agent (--plan: starts nothing) or start one from an approved
-                          template, detached (--run); `status <lane>` reads it, `stop <lane>` stops
-                          it
+                          template, detached (--run); `status <lane>` reads it (--result: its fenced
+                          result), `wait <lane>` waits for it, `stop <lane>` stops it
       stacks              show the stack this repository resolves to and its build, smoke, lock-
                           check and test commands
       submodules          git submodules: which exist, which are unusable in a tree, which an item's
@@ -5069,6 +5089,7 @@
     'ddflow plan confirm',
     'ddflow plan lint',
     'ddflow pr',
+    'ddflow pr checks',
     'ddflow pr status',
     'ddflow pr sync',
     'ddflow pr threads',

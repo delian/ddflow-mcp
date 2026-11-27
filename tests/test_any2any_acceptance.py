@@ -14,7 +14,7 @@ What is pinned, in order:
    goes running -> ended with ONE `lane.ended`; `spawn stop` interrupts, then stops.
 3. The worker's final message comes back to the master.
 4. A usage stream over the template's budget_usd ends the lane `budget_stopped`.
-5. A worker with no launchable descriptor (gemini, copilot) is refused with the exact next call.
+5. A worker with no launchable descriptor (cursor) is refused with the exact next call.
 Four ways: the CLI here, and the EXISTING ddflow_spawn MCP tool over a real stdio server (no new tool).
 
 Parts that wait on another lane's item are STRICT xfails naming the item: when it merges the xfail
@@ -55,16 +55,17 @@ from ddflow.services.swarm import lanehooks_plugin as PL
 
 MASTERS = ("person", "claude", "kilo", "opencode")
 WORKERS = ("claude", "kilo", "opencode", "hermes")
-#: codex left this list with P-agent-parity.descriptor-data.codex (its [headless] is launchable);
+#: codex, gemini and copilot left this list with their P-agent-parity.descriptor-data slices;
 #: joining WORKERS is P-agent-parity.matrix-test (fake codex stream shape in the matrix).
-UNLAUNCHABLE = ("gemini", "copilot")
+#: cursor keeps the refusal path tested: its descriptor has no [headless] yet.
+UNLAUNCHABLE = ("cursor",)
 EXAMPLE = paths.package_dir() / "models" / "routes" / "local.example.toml"
 KEY_NAME = "LAN_ENDPOINT_KEY"  # the example route's key variable; a dummy value, never a real key
 PLACEHOLDER = re.compile(r"\{[A-Za-z0-9_.-]+\}")  # {prompt_file}, {promptFile}, {item.id}, {p-2}
 ITEM = "X-1"
 
 PLAN_FIXES = "AA-spawn-plan-fixes"
-RESULT = "AA-spawn-result"
+EXT_TEXT = "AA-ext-final-text"
 COST_ESTIMATE = "XA-cost-estimate"
 DROPPED_TEMPLATE = "B539e13e9db"
 
@@ -324,7 +325,9 @@ def _find(obj, key: str):
     [
         pytest.param(
             w,
-            marks=(waits(RESULT, "spawn status --result does not exist"),),
+            marks=(waits(EXT_TEXT, "the kilo/opencode stream rules carry no final text"),)
+            if w in ("kilo", "opencode")
+            else (),
         )
         for w in WORKERS
     ],

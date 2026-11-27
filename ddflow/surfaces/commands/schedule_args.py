@@ -148,8 +148,9 @@ def namespace(verb: str, items: Iterable[str]) -> dict[str, Any]:
     items = [str(i) for i in items]
     if verb == "preview" and items and items[0] == A.WHEN_FORM:
         return _condition_preview(items)
+    items, field_pairs = _definition_pairs(verb, items)
     words, pairs, opts = parse_items(items)
-    ns: dict[str, Any] = {"pairs": pairs, **opts}
+    ns: dict[str, Any] = {"pairs": pairs + field_pairs, **opts}
     for name, word in zip(POSITIONALS.get(verb, ()), words, strict=False):
         ns[name] = word
     if len(words) > len(POSITIONALS.get(verb, ())) and verb == "append":
@@ -165,6 +166,28 @@ def _at(ns: dict[str, Any]) -> tuple[float | None, str]:
     if math.isnan(got):
         return None, f"--now {text!r} is not an ISO timestamp"
     return got, ""
+
+
+#: Words that are an OPTION of a read verb (`preview ... tz=`) and a definition FIELD of add/edit: on an
+#: add or edit the MCP word is the same `field=value` PAIR the CLI's `--tz` gives, kept as the raw text, so
+#: `tz=` empties the zone and `tz=null` is refused by the schema, exactly as the CLI (B5380d7a672).
+_DEFINITION_OPTIONS = ("tz",)
+_WRITES_A_DEFINITION = ("add", "edit")
+
+
+def _definition_pairs(verb: str, items: list[str]) -> tuple[list[str], list[tuple[str, str]]]:
+    """For add/edit: the `tz=` / `@tz=` words as pairs (raw text), and the other words."""
+    if verb not in _WRITES_A_DEFINITION:
+        return items, []
+    rest: list[str] = []
+    pairs: list[tuple[str, str]] = []
+    for item in items:
+        key, sep, value = item.removeprefix("@").partition("=")
+        if sep and key.strip().replace("-", "_") in _DEFINITION_OPTIONS:
+            pairs.append((key.strip().replace("-", "_"), value))
+        else:
+            rest.append(item)
+    return rest, pairs
 
 
 def _body(ns: dict[str, Any]) -> dict[str, Any]:

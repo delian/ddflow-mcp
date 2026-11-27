@@ -143,10 +143,10 @@ def test_gitlab_approved_needs_a_named_approver():
     approve, not that somebody did. Merging on it would merge unreviewed work."""
     gl = FG.GitLab(Path("."))
     mr = {"iid": 7, "state": "opened", "target_branch": "main", "source_branch": "x", "sha": "abc"}
-    calls = iter([mr, {"approved": True, "approved_by": []}])
-    gl._api = lambda *a, what: next(calls)  # type: ignore[method-assign]
+    ans = iter([mr, {"approved": True, "approved_by": []}])
+    gl._api = lambda *a, what: next(ans, [])  # type: ignore[method-assign]
     assert gl.view(7).review == "pending"
-    calls = iter([mr, {"approved": True, "approved_by": [{"user": {"username": "bob"}}]}])
+    ans = iter([mr, {"approved": True, "approved_by": [{"user": {"username": "bob"}}]}])
     assert gl.view(7).review == "approved"
     merged = {
         **mr,

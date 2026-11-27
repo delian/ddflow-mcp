@@ -217,7 +217,7 @@ def _route_checks(spec: Spec, inp: Inputs, p: Plan) -> None:
             p,
             "route_unknown",
             f"no model-catalog route {spec.route!r}",
-            "ddflow models --help  (lists the routes; or drop --route)",
+            "ddflow model list  (lists the catalog's routes; or drop --route)",
         )
     elif inp.route and inp.route.key_env and not inp.route.key_ok and not inp.remote:
         _refuse(
