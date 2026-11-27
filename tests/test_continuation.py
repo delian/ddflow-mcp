@@ -123,6 +123,7 @@ def proj(repo, monkeypatch, tmp_path):
     monkeypatch.delenv("DDFLOW_AGENT", raising=False)
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
     (tmp_path / "gitconfig").write_text("[user]\n\tname = t\n\temail = t@example.com\n")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))  # never the operator's quotas
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "X-1", "--title", "work", "--globs", "src/x/*.py")
     return repo
@@ -248,3 +249,32 @@ def test_the_off_phrase_holds_even_when_prompt_capture_fails(proj, monkeypatch):
     H._run_hook(proj, "prompt", "claude", AGENT, payload)
     monkeypatch.undo()
     assert _stop(proj) == {}
+
+
+def test_a_quota_store_that_cannot_be_read_stops_it_and_an_absent_one_does_not(proj, tmp_path):
+    assert _stop(proj).get("decision") == "block"  # no quotas.json at all: nothing declared
+    store = tmp_path / "xdg" / "ddflow" / "quotas.json"
+    store.parent.mkdir(parents=True, exist_ok=True)
+    store.write_text("{broken")
+    code, out, _err = _hook(proj, "stop", {"session_id": "s-2"})
+    assert code == 0 and out.strip() == "", out
+
+
+def test_an_expired_lease_is_not_held_work(proj):
+    _set(proj, "lease.ttl_s", "60")
+    _set(proj, "lease.grace_s", "0")
+    run_cli(
+        proj, "task", "add", "E-1", "--title", "old", "--globs", "src/e/*.py", "--priority", "1"
+    )
+    code, out, err = run_cli(proj, "claim", "E-1", agent=AGENT)
+    assert code == 0, out + err
+    from ddflow.infra.log import EventLog
+
+    EventLog(proj, "reaper").append("lease.expired", "E-1", {"holder": AGENT, "at": 1.0})
+    reason = _stop(proj)["reason"]
+    assert "Continue E-1" not in reason and "X-1" in reason, reason
+
+
+def test_colliding_session_phrases_are_named_not_silently_broken(proj):
+    _set(proj, "continuation.session_on_phrase", "Continue off!")
+    assert "read the same" in _prompt(proj, "continue off")

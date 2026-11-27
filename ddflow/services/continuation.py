@@ -80,9 +80,18 @@ def on_prompt(repo: Path, cfg: Config, sid: str, prompt: str, harness: str = "")
     said = _norm(prompt)
     mode = st.mode
     note = ""
-    if said == _norm(cfg.continuation.session_off_phrase):
+    off_p, on_p = (
+        _norm(cfg.continuation.session_off_phrase),
+        _norm(cfg.continuation.session_on_phrase),
+    )
+    if off_p == on_p:
+        return (
+            "continuation.session_off_phrase and continuation.session_on_phrase read the same; "
+            "set two different phrases"
+        )
+    if said == off_p:
         mode, note = "off", "continuation off for this session"
-    elif said == _norm(cfg.continuation.session_on_phrase):
+    elif said == on_p:
         mode = ""
         now = mode_for(cfg, harness, SessionState(0, ""))
         note = f"continuation for this session follows the configuration again (mode {now})"
@@ -96,12 +105,14 @@ def mode_for(cfg: Config, harness: str, session: SessionState) -> str:
     return session.mode or cfg.continuation.harness_modes.get(harness) or cfg.continuation.mode
 
 
-def _held(st: Any, agent: str) -> tuple[str, ...]:
-    """The open items ``agent`` holds, most urgent first (the queue's priority, then the id)."""
+def _held(st: Any, cfg: Config, agent: str) -> tuple[str, ...]:
+    """The open items ``agent`` holds under a LIVE lease (the scheduler's own test: an expired
+    lease the fold keeps for recovery is not held), most urgent first (priority, then id)."""
+    live = st.active_leases(CLOCK.wall(), cfg.lease.grace_s)
     mine = [
-        it
-        for it in st.items.values()
-        if it.lease and it.lease.holder == agent and not it.removed and not it.terminal
+        st.items[iid]
+        for iid, lease in live.items()
+        if lease.holder == agent and not st.items[iid].removed and not st.items[iid].terminal
     ]
     return tuple(it.id for it in sorted(mine, key=lambda it: (it.priority, it.id)))
 
@@ -141,8 +152,9 @@ def quota_pause(cfg: Config, harness: str) -> str:
             )
             if d.action == "pause":
                 return d.reason
-    except (OSError, ValueError, LookupError, quota.QuotaError):
-        return ""
+    except (OSError, ValueError, LookupError, quota.QuotaError) as exc:
+        # a quota ddflow cannot evaluate may already be at its limit: not a reason to push on
+        return f"the quota could not be read ({type(exc).__name__}: {exc})"
     return ""
 
 
@@ -152,7 +164,7 @@ def gather(
     session = load_state(repo, sid)
     inp = C.Inputs(
         mode=mode_for(cfg, harness, session),
-        held=_held(st, agent),
+        held=_held(st, cfg, agent),
         ready=_ready(st, cfg, agent),
         quota_pause=quota_pause(cfg, harness),
         waiting=_waiting(st, agent),
