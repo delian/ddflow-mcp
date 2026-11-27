@@ -13,8 +13,6 @@ AGENT_HOOKS = HOOKS.with_name("hooks_agents.py")
 LIMIT = Config().quality.max_file_bytes
 GOVERNS = ("ddflow/api/setup/hooks.py", "ddflow/api/setup/hooks_agents.py")
 MOVED_HELPERS = (
-    "_agent_hooks",
-    "_agent_hooks_outcome",
     "_harness_hooks",
     "_hook_line",
     "_hook_remedy",
@@ -25,6 +23,7 @@ MOVED_HELPERS = (
     "_prompt_hook_line",
     "_state_line",
 )
+RETAINED_LEGACY_HELPERS = ("_agent_hooks", "_agent_hooks_outcome")
 
 
 def _modules():
@@ -43,9 +42,13 @@ def test_agent_hook_helpers_move_to_one_component_behind_the_existing_bindings()
     surface, component = _modules()
     assert package.hooks is surface.hooks
     assert surface.hooks.__module__ == "ddflow.api.setup.hooks"
+    for name in (*MOVED_HELPERS, *RETAINED_LEGACY_HELPERS):
+        assert getattr(package, name) is getattr(surface, name), name
     for name in MOVED_HELPERS:
         assert getattr(surface, name) is getattr(component, name), name
         assert getattr(component, name).__module__ == component.__name__, name
+    for name in RETAINED_LEGACY_HELPERS:
+        assert getattr(surface, name).__module__ == surface.__name__, name
 
 
 def test_agent_hook_status_rendering_keeps_its_existing_surface_semantics():

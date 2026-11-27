@@ -14,6 +14,7 @@ from typing import Any
 from ...config import Config
 from ...core import outcome as O
 from ...core.model import fold
+from ...services import claudehooks as CH
 from ...services import continuation as CS
 from ...services import drift_notice as DN
 from ...services import enforce as E
@@ -28,8 +29,6 @@ from ...services.swarm import lanehooks_check as CK
 from .._base import _load
 from ..dispatch import dispatch as _dispatch
 from .hooks_agents import (  # noqa: F401 -- names re-exported by api.setup
-    _agent_hooks,
-    _agent_hooks_outcome,
     _harness_hooks,
     _hook_line,
     _hook_remedy,
@@ -47,6 +46,51 @@ from .session import _check_msg, _record_compaction, _session_start
 
 #: The session-end sibling check, a name tests patch (Be404de308f).
 _other_open_session = _sib
+
+
+def _agent_hooks(repo: Path, action: str, *, claude: bool, gemini: bool) -> list[str]:
+    """Install or remove every table hook of the named harnesses (`claudehooks.HOOKS`)."""
+
+    want = {"claude": claude, "gemini": gemini}
+    msgs: list[str] = []
+    for h in CH.HOOKS:
+        if not want.get(h.agent):
+            continue
+        if action != "install":
+            msgs.append(CH.uninstall_spec(repo, h))
+            continue
+        msgs.append(CH.install_spec(repo, h))
+        # Said once, after the first hook: every line points where this one does.
+        if h.name == "session-start" and (note := E.redirect_note(CH.command(h))):
+            msgs.append(note)
+    return msgs
+
+
+def _agent_hooks_outcome(
+    repo: Path, action: str, claude: bool, gemini: bool, harness: str
+) -> O.Outcome:
+    """`hooks install|uninstall` for the agents' own hooks: the Claude/Gemini flags and any
+    harness the descriptors name, all of them when given together (the first problem
+    stops the rest and is the answer)."""
+    msgs: list[str] = []
+    if claude or gemini:
+        try:
+            msgs += _agent_hooks(repo, action, claude=claude, gemini=gemini)
+        except CH.NewerSettings as exc:  # a newer ddflow's entry: upgrade, not a failure
+            return O.refused("hooks", str(exc), message=str(exc), installed=E.installed(repo))
+        except CH.SettingsError as exc:
+            return O.failed("hooks", str(exc), message=str(exc), installed=E.installed(repo))
+    if harness:
+        got = _harness_hooks(repo, action, harness)
+        if got.exit != O.OK:
+            return got
+        msgs.append(got.data["message"])
+    return O.ok(
+        "hooks",
+        message="\n".join(msgs),
+        installed=E.installed(repo),
+        **({"session_hook": CH.installed(repo)} if claude or gemini else {}),
+    )
 
 
 def _prompt_core(repo: Path, agent: str, session_id: str, text: str, model: str) -> O.Outcome:

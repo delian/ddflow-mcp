@@ -84,51 +84,6 @@ def _pretool_line(repo: Path) -> str:
     )
 
 
-def _agent_hooks(repo: Path, action: str, *, claude: bool, gemini: bool) -> list[str]:
-    """Install or remove every table hook of the named harnesses (`claudehooks.HOOKS`)."""
-
-    want = {"claude": claude, "gemini": gemini}
-    msgs: list[str] = []
-    for h in CH.HOOKS:
-        if not want.get(h.agent):
-            continue
-        if action != "install":
-            msgs.append(CH.uninstall_spec(repo, h))
-            continue
-        msgs.append(CH.install_spec(repo, h))
-        # Said once, after the first hook: every line points where this one does.
-        if h.name == "session-start" and (note := E.redirect_note(CH.command(h))):
-            msgs.append(note)
-    return msgs
-
-
-def _agent_hooks_outcome(
-    repo: Path, action: str, claude: bool, gemini: bool, harness: str
-) -> O.Outcome:
-    """`hooks install|uninstall` for the agents' own hooks: the Claude/Gemini flags and any
-    harness the descriptors name, all of them when given together (the first problem
-    stops the rest and is the answer)."""
-    msgs: list[str] = []
-    if claude or gemini:
-        try:
-            msgs += _agent_hooks(repo, action, claude=claude, gemini=gemini)
-        except CH.NewerSettings as exc:  # a newer ddflow's entry: upgrade, not a failure
-            return O.refused("hooks", str(exc), message=str(exc), installed=E.installed(repo))
-        except CH.SettingsError as exc:
-            return O.failed("hooks", str(exc), message=str(exc), installed=E.installed(repo))
-    if harness:
-        got = _harness_hooks(repo, action, harness)
-        if got.exit != O.OK:
-            return got
-        msgs.append(got.data["message"])
-    return O.ok(
-        "hooks",
-        message="\n".join(msgs),
-        installed=E.installed(repo),
-        **({"session_hook": CH.installed(repo)} if claude or gemini else {}),
-    )
-
-
 def _harness_hooks(repo: Path, action: str, harness: str) -> O.Outcome:
     """`hooks install|uninstall --harness <id>` for an agent the descriptor names: the writer
     its hook style selects (`services.hookwriters`); a style with no writer is refused."""
