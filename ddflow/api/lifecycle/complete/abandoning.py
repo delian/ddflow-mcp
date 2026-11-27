@@ -11,6 +11,7 @@ from ....config import Config
 from ....core import outcome as O
 from ....core.model import DONE, REVIEW, State, fold
 from ....core.stuck import stuck_edges_to
+from ....infra.log._lock import _HELD, _held_key
 from ....services import identity as ID
 from ....services import leases as L
 from ....services.gates import skip_followup as SF
@@ -72,8 +73,11 @@ def _abandon_outcome(repo, cfg, log, item, location, verified_state, data) -> O.
     if verified_state is not None:
 
         def finish_disposal() -> None:
-            # Deferred, in-memory continuation only: no new external schema or transport.
-            outcome.data.update(_dispose(repo, cfg, log, item, location))
+            # The scoped proxy belongs ONLY inside the validated transaction. Deferred
+            # collection/removal uses the ordinary logger for its own fresh folds and locks.
+            if _HELD.get(_held_key(log.lock_path), 0):
+                raise RuntimeError("deferred disposal requires the outer append lock released")
+            outcome.data.update(_dispose(repo, cfg, log._log, item, location))
 
         verified_state._deferred_disposal = finish_disposal
     return outcome

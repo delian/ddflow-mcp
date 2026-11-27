@@ -541,6 +541,35 @@ def test_apply_requeues_only_the_named_orphan_entry(repo):
     assert MQ.get(repo, "T2").state == MQ.RUNNING
 
 
+def test_actual_disposal_after_validation_handles_finished_job_and_new_event(repo):
+    """Deferred cleanup uses fresh transactions: job closure, intervening writes and removal."""
+    log, _wt, _action = _stale_backlog_plan(repo)
+    trail = repo / "disposal-job.log"
+    trail.write_text("done\nddflow-job-exit: 0\n")
+    log.append(
+        "job.started", "J1", {"item": "T1", "command": "x", "pid": 999999, "log": str(trail)}
+    )
+    snapshot = fold(log.read_all())
+    snapshot._recovery_log_mark = log.mark()
+    with log.transaction():
+        out = LC.abandon(
+            repo,
+            "T1",
+            reason="deferred-disposal regression",
+            agent="recovery-test",
+            verified_state=snapshot,
+        )
+    assert out.exit == 0, out.reason
+    # A later ordinary append is irrelevant to the old decision snapshot. Disposal must not
+    # reject it or try to append through the already-released proof wrapper.
+    log.append("phase.added", "PX", {"title": "interleaved after settlement"})
+    snapshot._deferred_disposal()
+
+    events = list(log.read_all())
+    assert any(event.kind == "job.ended" and event.subject == "J1" for event in events)
+    assert any(event.kind == "worktree.removed" and event.subject == "T1" for event in events)
+
+
 def test_propose_and_operator_actions_have_no_effect(repo):
     run_cli(repo, "init")
     log = EventLog(repo, "seed")
