@@ -86,3 +86,41 @@ def test_the_recorded_families_drop_unknown_and_the_panel_names_each_member():
         {"reviewer": "g", "family": "google", "reviewer_digest": "d-g"},
         {"reviewer": "grok", "family": "xai", "reviewer_digest": ""},
     ]
+
+
+def test_an_older_record_without_a_panel_still_counts_its_families(log, cfg, gd):
+    """The legacy path: a record written before `reviewer_panel` keeps B1a30dc3303's rule."""
+    item(log)
+    _passed(log, cfg, gd, {"reviewer": "grok", "model": "grok-4.7", "family": "xai",
+                           "reviewer_families": ["google", "xai"]})  # fmt: skip
+    tier, why = GR.independence_tier(fold(log.read_all()), cfg, "T1", "")
+    assert tier == "family", why
+
+
+def test_a_null_panel_family_is_no_family(log, cfg, gd):
+    item(log)
+    _passed(
+        log, cfg, gd,
+        {"reviewer": "grok", "model": "grok-4.7", "family": "xai",
+         "reviewer_panel": [{"reviewer": "x", "family": None, "reviewer_digest": ""},
+                            {"reviewer": "grok", "family": "xai", "reviewer_digest": ""}]},
+    )  # fmt: skip
+    assert GR.independence_tier(fold(log.read_all()), cfg, "T1", "")[0] == "none"
+
+
+def test_the_review_record_is_written_with_the_panel_evidence(tmp_path, monkeypatch):
+    """The writer: `_record_review` builds its evidence through `_panel_evidence`, which
+    names each member with the digest of its entry."""
+    import inspect
+
+    from ddflow.api.review import gate as RG
+    from ddflow.api.review import records as RR
+    from ddflow.services import reviewer_trust as RT
+
+    assert "_panel_evidence(results" in inspect.getsource(RG._record_review)
+    monkeypatch.setattr(RT, "digest_of", lambda _root, name: f"d-{name}")
+    got = RR._panel_evidence([_result("grok", "xai"), _result("cli", "unknown")], tmp_path)
+    assert got == {
+        "reviewer_families": ["xai"],
+        "reviewer_panel": [{"reviewer": "grok", "family": "xai", "reviewer_digest": "d-grok"}],
+    }

@@ -10,6 +10,7 @@ from ...services import gates as GD
 from ...services import leasekeep as LK
 from ...services import logblobs as LB
 from ...services import review as RV
+from ...services import reviewer_trust as RT
 from ...services.gates import measured as GR
 from ...services.gates.failed_review import _cleared_after_delta
 from ..gates import item_tree
@@ -532,3 +533,13 @@ def _gate_outcome(  # noqa: PLR0913 -- the identifying pass + results + item + c
         f"({converged['floor']}) recorded but not blocking: the re-review passes (converged)"
     )
     return "passed", {**(extra_evidence or {}), "converged": converged}
+
+
+def _panel_evidence(results, root) -> dict[str, Any]:
+    """What a review record carries about its whole panel (`_record_review` writes it): the
+    distinct families (`reviewer_families`, the older form readers still accept) and each
+    member with its entry digest (`reviewer_panel`, B28cca10042)."""
+    return {
+        "reviewer_families": _reviewer_families_of(results),
+        "reviewer_panel": _reviewer_panel_of(results, lambda name: RT.digest_of(root, name)),
+    }

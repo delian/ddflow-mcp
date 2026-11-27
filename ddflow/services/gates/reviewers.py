@@ -178,7 +178,7 @@ def _panel_families(state: State, evidence: dict[str, Any]) -> list[str]:
         ]
     else:
         raw = list(evidence.get("reviewer_families") or [])
-    out = [str(f).strip().lower() for f in raw]
+    out = [str(f or "").strip().lower() for f in raw]  # a JSON null is no family
     return [f for f in out if f and f != "unknown"]
 
 
