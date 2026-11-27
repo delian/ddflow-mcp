@@ -382,6 +382,8 @@ def _pytest_runs(lane_path: Path) -> tuple[list[Path], list[str]]:
             continue
         try:
             children = sorted(base.iterdir())
+        except FileNotFoundError:
+            continue  # removed meanwhile (another clean): nothing left to name
         except OSError:
             unreadable.append(base.name)
             continue
