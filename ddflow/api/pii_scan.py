@@ -55,7 +55,11 @@ def scan(
         return O.refused(KIND, "scan one thing: --staged, --range A..B, or paths")
     try:
         rules = S.load(repo)
-    except P.PiiRulesError as exc:
+    except (
+        P.PiiRulesError,
+        OSError,
+        UnicodeError,
+    ) as exc:  # unreadable: never clean, never blocked
         return O.nothing(
             KIND, f"pii scan: UNAVAILABLE -- the rules do not load: {exc}", status="unavailable"
         )

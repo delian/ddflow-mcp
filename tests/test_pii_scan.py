@@ -251,3 +251,24 @@ def test_the_view_family_scans_the_staged_change(repo):
     body = tool_json(rpc_call(Server(repo), "ddflow_view", action="scan"))
     assert body["status"] == "blocked" and body["findings"][0]["masked"] == "41…11"
     assert VISA_TEST not in json.dumps(body)
+
+
+def test_an_added_line_that_starts_with_plus_plus_is_still_scanned():
+    """roborev 5559 #1: inside a hunk a '+++' row is content (a line starting with '++')."""
+    diff = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -0,0 +1 @@\n+++" + CARD_SPACED + "\n"
+    assert [(p, n) for p, n, _t in P.added_lines(diff)] == [("x", 1)]
+
+
+def test_an_unreadable_project_rules_file_is_unavailable(repo):
+    """roborev 5559 #2: rules that cannot be read are a scan that could not run (exit 2)."""
+    run_cli(repo, "init")
+    (repo / ".ddflow" / "pii_rules.toml").write_bytes(b"\xff\xfe not utf-8")
+    code, out, err = run_cli(repo, "scan", "--staged")
+    assert code == 2 and "UNAVAILABLE" in out + err, (code, out, err)
+
+
+def test_two_doubled_digits_are_no_german_tax_id():
+    """roborev 5559 #3: exactly one digit repeats in the first ten, not two."""
+    body = "1122345678"
+    for check in "0123456789":
+        assert not P.de_tax_id(body + check)

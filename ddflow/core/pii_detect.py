@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import re
 import tomllib
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import date
@@ -154,7 +155,8 @@ def de_tax_id(s: str) -> bool:
     d = _digits(s)
     if len(d) != DE_TAX_ID_DIGITS or d[0] == "0":
         return False
-    if len(set(d[:10])) not in (8, 9):
+    repeated = [n for n in Counter(d[:10]).values() if n > 1]
+    if repeated not in ([2], [3]):  # exactly one digit repeats, two or three times
         return False
     product = 10
     for c in d[:10]:
@@ -492,7 +494,7 @@ def added_lines(diff: str) -> Iterator[tuple[str, int, str]]:
         for raw in section.split("\n"):
             if m := _HUNK.match(raw):
                 line = int(m.group(1))
-            elif line and raw.startswith("+") and not raw.startswith("+++"):
+            elif line and raw.startswith("+"):  # inside a hunk even '+++' is content
                 yield path, line, raw[1:]
                 line += 1
             elif line and raw.startswith(" "):
