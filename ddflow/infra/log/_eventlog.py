@@ -48,7 +48,7 @@ class _LocalReviewer:
     base_url: str = ""
 
 
-def _reviewer_redact_names(root: Path) -> list[str]:
+def _reviewer_redact_names(root: Path, models: set[str] | None = None) -> list[str]:
     """The LOCAL configured reviewers' service names and model strings.
 
     A local reviewer's endpoint names a private address, so its service name and model
@@ -57,6 +57,8 @@ def _reviewer_redact_names(root: Path) -> list[str]:
     (bug B8ef0d325ed). A public reviewer's name and model name a public endpoint and
     stay. Read with ``toilcfg`` (infra), never ``services.review``, so the log stays on
     its own layer; anything unreadable is the caller's fallback, not this write's.
+    ``models`` collects the model strings among them (`_declared_model_ids` spares one
+    only where an event declares it a model id; a service name is never spared).
     """
     try:  # anything failing to load is the caller's fallback, not this write's
         out: list[str] = []
@@ -78,9 +80,59 @@ def _reviewer_redact_names(root: Path) -> list[str]:
             model = str(where.get("model") or "")
             if model and model != name:
                 out.append(model)
+                if models is not None:
+                    models.add(model)
+        if models is not None:
+            # A string that is ALSO some reviewer's service name is a name first: sparing it
+            # as a model id would write that service name into the log.
+            taken = {str(n).casefold() for n in blocks}
+            models.difference_update({m for m in models if m.casefold() in taken})
         return out
     except Exception:
         return []
+
+
+#: The field that holds the model a piece of work was written by. Reviewer independence is
+#: judged against it, so it has to be the id itself.
+_MODEL_FIELD = "author_model"
+#: The events that record who wrote an item, in a field of that name: a completion, and the
+#: pull request a PR-flow item is completed from (`services/flow/_sync` judges on it).
+_AUTHOR_EVENTS = ("item.completed", "pr.opened")
+#: Other events with a field that IS the model a lane runs on (a claim's, Be4a2b5a069).
+_MODEL_EVENTS = {"lease.acquired": "model"}
+#: Where a row of a batch correction request keeps the value its record held
+#: (`services.correct_batch.Batch.state`: kind, id, field name, old value, evidence).
+_ROW_OLD = 3
+
+
+def _declared_model_ids(kind: str, data: dict[str, Any]) -> set[str]:
+    """The values an event of ``kind`` DECLARES to be model ids (bug Bb3d708d706): the author
+    model of a completion, of a correction of that field, and the old and new values of a
+    batch correction request of that field (its canonical record, which the log keeps
+    verbatim, is what the question's text is rendered from). A pull request's author model too.
+
+    A model id is not a name. The name pass still learns the local reviewers' model strings
+    (B8ef0d325ed: they must not leak as review evidence), so without this an author model
+    equal to one was written as `[REDACTED:name]`, by a completion and by its correction
+    alike. Nothing else is declared: a model string in any other field or event is text."""
+    found: list[Any] = []
+    if kind in _AUTHOR_EVENTS:
+        found.append(data.get(_MODEL_FIELD))
+    elif kind in _MODEL_EVENTS:
+        found.append(data.get(_MODEL_EVENTS[kind]))
+    elif kind == "record.corrected":
+        fields = data.get("fields")
+        found.append(fields.get(_MODEL_FIELD) if isinstance(fields, dict) else None)
+    elif kind == "ask.requested" and data.get("canon"):
+        try:
+            canon = json.loads(data["canon"])
+            if canon.get("verb") == "record.correct" and canon.get("target") == _MODEL_FIELD:
+                state = json.loads(canon.get("state") or "null")
+                found.append(state.get("new"))
+                found.extend(r[_ROW_OLD] for r in state.get("rows") or [] if len(r) > _ROW_OLD)
+        except (ValueError, TypeError, AttributeError, LookupError):  # not such a request
+            return set()
+    return {v for v in found if isinstance(v, str) and v}
 
 
 #: Called after each event is on disk, under the append lock: `(log, event, size_before,
@@ -139,6 +191,8 @@ class EventLog(_GuardMixin, _ReadMixin):
         self._fold_retries: int | None = None
         self._meta: SMT.ShardMeta | None = None
         self._redactor: Any = None
+        self._redactor_for: Any = None
+        self._model_names: frozenset[str] = frozenset()
         self._lookup_net = True
         self._caps_active: set[str] | None = None
         self.skipped_lines = 0
@@ -445,23 +499,44 @@ class EventLog(_GuardMixin, _ReadMixin):
                 # `[upstream].redact_extra`, once that section exists (`names_for`)
                 up = getattr(cfg, "upstream", None)
                 names = [str(n) for n in (getattr(up, "redact_extra", None) or [])]
-                names.extend(_reviewer_redact_names(self.root))
+                models: set[str] = set()
+                protected = set(names)  # configured names: never a model id, whatever says so
+                names.extend(_reviewer_redact_names(self.root, models))
+                held = {n.casefold() for n in protected}
+                self._model_names = frozenset(m for m in models if m.casefold() not in held)
             except Exception:
                 # an unreadable config: the built-in patterns for THIS write, and the config is
                 # read again on the next one, so a fixed config is not shadowed by the fallback
                 patterns, cached = session_secret_patterns(SessionConfig()), False
+                self._model_names = frozenset()  # nothing is spared on a fallback
             host = H.hostname()
             # the `log` profile's machine-local inputs, as `services.redact_report.redactor`
             # resolves them: this machine's hostname and $HOME, no repo root
-            red = R.Redactor(
-                "log",
-                secret_patterns=patterns,
-                names=names,
-                hostname=host,
-                home=os.path.expanduser("~"),
-            )
+
+            def build(spared: frozenset[str] = frozenset()) -> Any:
+                return R.Redactor(
+                    "log",
+                    secret_patterns=patterns,
+                    names=[n for n in names if n not in spared],
+                    hostname=host,
+                    home=os.path.expanduser("~"),
+                )
+
+            red = build()
+            self._redactor_for = build
             if cached:
                 self._redactor = red
+        # A reviewer's MODEL string this event declares to be a model id is kept, in this
+        # event only; every other name, and that string in any other event, is redacted.
+        # The name pass is case-blind and cuts a name out of a longer value, so: every
+        # configured MODEL string that occurs in a declared model id is spared, in this event
+        # (the id itself, a shorter model inside it such as `lab/Writer-Pro` in
+        # `lab/Writer-Pro-0813`, or the configured base of a dated or provider-qualified id).
+        # A service name inside one is a name and is not spared.
+        declared = [v.casefold() for v in _declared_model_ids(kind, data)]
+        spared = frozenset(m for m in self._model_names if any(m.casefold() in d for d in declared))
+        if spared:
+            red = self._redactor_for(spared)
         try:
             return R.redact_event_data(kind, data, red, lookup_network=self._lookup_net)
         except PatternError:

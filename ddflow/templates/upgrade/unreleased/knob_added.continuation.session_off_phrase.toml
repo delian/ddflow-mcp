@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "continuation.session_off_phrase"
+new = "\"continue off\""
+why = "The operator needs a one-step way to turn continuation off for a session."
+effect = "a prompt that is exactly this phrase turns continuation off for that session."
+impact = "additive"

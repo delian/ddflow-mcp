@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import contextlib
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -32,6 +32,7 @@ from ..adapters import fsio
 from ..adapters.digest import content_digest
 from ..config import Config
 from ..infra import fsio as IFS
+from ..infra import worktree as _W
 
 #: The AF_UNIX `sun_path` limit on Linux, bytes (108 with the NUL).
 SOCKET_PATH_MAX = 107
@@ -236,13 +237,14 @@ def _check(path: Path, lane: str, cap: int) -> None:
     if got.truncated or got.bytes > cap:
         named = ", ".join(f"{n} ({b} bytes)" for n, b in got.top)
         held = (
-            f"holds more than {got.files} files ({got.bytes}+ bytes counted, the scan stops there)"
+            f"could not be measured: the scan could not finish (more than {got.files} files, "
+            f"{got.bytes} bytes counted when it stopped), so it is held past [tmp].max_bytes {cap}"
             if got.truncated
-            else f"holds {got.bytes} bytes"
+            else f"holds {got.bytes} bytes, past [tmp].max_bytes {cap}"
         )
         raise TmpError(
-            f"the temp folder of lane {lane} {held}, past [tmp].max_bytes {cap}: largest "
-            f"{named or 'files'} (`ddflow work tmp` reports it; remove them or raise the cap)"
+            f"the temp folder of lane {lane} {held}: largest {named or 'files'} "
+            f"(`ddflow work tmp --clean` removes this lane's own leftovers; or raise the cap)"
         )
 
 
@@ -312,6 +314,99 @@ class RunEnd:
             else f" ({'green' if self.green else 'red'}, {fate})"
         )
         return f"tmp: {self.name} holds {human(self.bytes)} in {n}{tail}"
+
+
+@dataclass(frozen=True)
+class ScratchRule:
+    """How a ci scratch tree is recognised and judged, handed in by the caller (the ci package
+    imports this module, so it cannot be imported back): its name prefix, its owner-marker
+    path, and the liveness rule (True alive, False gone, None unknown)."""
+
+    prefix: str
+    marker: Callable[[Path], Path]
+    alive: Callable[[Path], bool | None]
+
+
+def clean_lane(
+    repo: Path, lane: Path, scratch: ScratchRule, *, now: float, quiet_after_s: float
+) -> tuple[list[str], list[dict[str, str]]]:
+    """``(removed, kept)`` in ONE lane folder: the pytest run directories no live process owns,
+    and the ci scratch trees (``scratch.prefix``) whose owner process ``scratch.alive`` reports
+    GONE (False). A scratch tree is a throwaway merge a ci run made, never anyone's work. What stays
+    is named with why: a live or unjudgeable owner, or a removal that failed. A run directory
+    with NO owner marker (a pytest this project's conftest did not start) is only removed once
+    nothing in it changed for ``quiet_after_s``: a marker's absence is not proof of a dead run.
+    Bc79d8ff702."""
+    removed: list[str] = []
+    kept: list[dict[str, str]] = []
+    if not lane.is_dir():
+        return removed, kept
+    runs, unreadable = _pytest_runs(lane)
+    kept += [{"name": n, "why": "could not be read (permissions)"} for n in unreadable]
+    for d in runs:
+        name = str(d.relative_to(lane))
+        if run_in_progress(d):
+            kept.append({"name": name, "why": "a live pytest run owns it"})
+            continue
+        if not any(d.glob(RUN_MARK + "*")) and (
+            quiet_after_s <= 0 or _changed_within(d, now - quiet_after_s)
+        ):  # no quiet period configured: a markerless run is never judged dead
+            kept.append({"name": name, "why": "no owner marker and changed recently"})
+            continue
+        IFS.rmtree_owned(d)
+        _gone(d, name, removed, kept)
+    for d in sorted(lane.glob(f"{scratch.prefix}*")):
+        if not d.is_dir() or d.is_symlink():
+            continue
+        alive = scratch.alive(d)
+        if alive is not False:
+            why = "its ci run is alive" if alive else "its owner cannot be checked"
+            kept.append({"name": d.name, "why": why})
+            continue
+        _W.git(repo, "worktree", "remove", "--force", str(d))  # registered or not
+        IFS.rmtree_owned(d)
+        if _gone(d, d.name, removed, kept):
+            scratch.marker(d).unlink(missing_ok=True)
+    _W.git(repo, "worktree", "prune")
+    return removed, kept
+
+
+def _changed_within(d: Path, since: float) -> bool:
+    """Did anything under ``d`` change after ``since``? Unreadable counts as changed (keep)."""
+    try:
+        return d.lstat().st_mtime > since or any(p.lstat().st_mtime > since for p in d.rglob("*"))
+    except OSError:
+        return True
+
+
+def _gone(d: Path, name: str, removed: list[str], kept: list[dict[str, str]]) -> bool:
+    """Record ``d`` as removed only when it is really gone (a removal can fail silently)."""
+    if d.exists() or d.is_symlink():
+        kept.append({"name": name, "why": "could not be removed (permissions or I/O)"})
+        return False
+    removed.append(name)
+    return True
+
+
+def _pytest_runs(lane_path: Path) -> tuple[list[Path], list[str]]:
+    """``(every pytest run directory, the pytest-of-* folders that could not be listed)`` in one
+    lane folder: an unreadable folder is named, never a reason to stop the whole clean."""
+    out: list[Path] = []
+    unreadable: list[str] = []
+    for base in sorted(Path(lane_path).glob("pytest-of-*")):
+        if base.is_symlink() or not base.is_dir():
+            continue
+        try:
+            children = sorted(base.iterdir())
+        except FileNotFoundError:
+            continue  # removed meanwhile (another clean): nothing left to name
+        except OSError:
+            unreadable.append(base.name)
+            continue
+        out += [
+            d for d in children if _RUN_DIR.fullmatch(d.name) and d.is_dir() and not d.is_symlink()
+        ]
+    return out, unreadable
 
 
 #: The marker a running pytest leaves in its own base temp: ``.run-<pid>``.
