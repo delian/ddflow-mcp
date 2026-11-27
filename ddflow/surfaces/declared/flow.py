@@ -141,6 +141,7 @@ COMMANDS: tuple[Command, ...] = (
         payload="",
         render=L.pr_checks_text,
         cli=CliPolicy(shown=(OK,), body_always=True),
+        tier="standard",
     ),
     Command(
         path=("version", "show"),
