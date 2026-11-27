@@ -10,6 +10,7 @@ from .. import git as G
 from .. import worktree as _W
 from ._locate import Worktree, _ignore_inside, list_worktrees, repo_root, scratch_tree
 from ._mergecore import GIT_REFUSED, _merge_retrying_stash
+from ._mergeroll import _lost_race, _put_back
 from ._state import UNREADABLE, ahead, dirty, unreadable
 
 
@@ -155,6 +156,28 @@ def _premerge(tree: Path) -> tuple[G.GitResult | None, bool | None]:
     return None, False
 
 
+def _after_lost_race(
+    tree: Path,
+    args: list[str],
+    cfg: Config,
+    r: G.GitResult,
+    was_merging: bool | None,
+    source: str,
+    start: str,
+) -> tuple[G.GitResult, str]:
+    """``(r, the head it began on)``, or ONE more attempt when the merge commit lost the race for HEAD to another
+    commit (an agent's event log on shared main): what this merge staged is put back first,
+    so the retry starts from a clean index (Bb7272fbc5d). Bounded: one retry, never a loop.
+    Only a merge this call began (``was_merging`` False) is ever put back."""
+    if r.ok or was_merging is not False or not _lost_race(r.err or r.out):
+        return r, start
+    _, problems = _put_back(tree, source, start)
+    if problems or merging(tree) is not False:  # someone else's merge began meanwhile
+        return r, start
+    again = head_sha(tree)
+    return _merge_retrying_stash(tree, args, cfg), again
+
+
 def _merge_here(tree: Path, cfg: Config, source: str, message: str) -> G.GitResult:
     # NO blanket dirty check here. An earlier version refused whenever the primary had
     # any modified tracked file, on the stated grounds that "a merge would mix them
@@ -175,7 +198,9 @@ def _merge_here(tree: Path, cfg: Config, source: str, message: str) -> G.GitResu
     refusal, was_merging = _premerge(tree)
     if refusal is not None:
         return refusal
+    start = head_sha(tree)  # what this attempt merges into; HEAD may move under it
     r = _merge_retrying_stash(tree, args, cfg)
+    r, start = _after_lost_race(tree, args, cfg, r, was_merging, source, start)
     if not r.ok and was_merging is True:
         r = G.GitResult(r.code, r.out, r.err, attempted=False)  # someone else's merge is open
     # Not `not was_merging`: None ("could not tell" before) still gets the re-probe and
@@ -183,7 +208,7 @@ def _merge_here(tree: Path, cfg: Config, source: str, message: str) -> G.GitResu
     if not r.ok and was_merging is not True:
         now = merging(tree)
         if now and was_merging is False:
-            return _abandon_merge(tree, source, r)
+            return _abandon_merge(tree, source, r, start)
         if now is None or now:
             return G.GitResult(
                 r.code,
@@ -212,17 +237,28 @@ def _merge_here(tree: Path, cfg: Config, source: str, message: str) -> G.GitResu
             # Unstage it, as a failed merge is aborted: left staged, the next commit
             # anyone makes in this tree would carry it (B6926ec1ad9).
             undone = _W.git(tree, "reset", "--merge")
-            state = (
-                f"The squash was unstaged; {tree} is as it was."
-                if undone.ok
-                else f"Unstaging it ALSO failed ({undone.err}): run `git -C {tree} reset "
-                f"--merge` by hand."
-            )
+            state = f"The squash was unstaged; {tree} is as it was."
+            if not undone.ok:  # another agent's dirty file: put back only the squash's paths
+                state = _squash_put_back(tree, source, undone.err, start)
             return G.GitResult(
                 GIT_REFUSED, c.out, f"squash staged but commit failed: {c.err or c.out}\n\n{state}"
             )
         return c
     return r
+
+
+def _squash_put_back(tree: Path, source: str, why: str, start: str) -> str:
+    """What a failed squash commit left, once its own paths were put back (Bb7272fbc5d)."""
+    paths, problems = _put_back(tree, source, start)
+    if not problems:
+        return (
+            f"Unstaging it failed ({why}), so its {len(paths)} path(s) were put back one by "
+            f"one; {tree} is as it was, every other uncommitted change kept."
+        )
+    return (
+        f"Unstaging it failed ({why}) and putting back its paths failed too "
+        f"({'; '.join(problems[:_NAMED])}): {tree} still holds them."
+    )
 
 
 #: Set by `ddflow merge` on the commit that concludes a squash: the squashed commit, so
@@ -246,7 +282,7 @@ def merging(tree: Path) -> bool | None:
 _NAMED = 10
 
 
-def _abandon_merge(tree: Path, source: str, r: G.GitResult) -> G.GitResult:
+def _abandon_merge(tree: Path, source: str, r: G.GitResult, start: str = "") -> G.GitResult:
     """Abort the merge THIS call started and failed, and say why as a refusal.
 
     It used to be left as it stood: MERGE_HEAD set, the merge staged, a conflict
@@ -274,12 +310,20 @@ def _abandon_merge(tree: Path, source: str, r: G.GitResult) -> G.GitResult:
     else:
         head = f"merging {source} was refused before its commit:\n{why}"
         fix = "Fix what refused it, then run merge again."
-    state = (
-        f"The merge was aborted; {tree} is as it was."
-        if aborted.ok
-        else f"Aborting it ALSO failed ({aborted.err}): {tree} is left mid-merge. "
-        f"Run `git -C {tree} merge --abort` by hand."
-    )
+    if aborted.ok:
+        state = f"The merge was aborted; {tree} is as it was."
+    else:  # git could not abort (another agent's dirty file): put back only our own paths
+        paths, problems = _put_back(tree, source, start)
+        state = (
+            f"Aborting it failed ({aborted.err}), so the {len(paths)} path(s) of this merge "
+            f"were put back one by one and MERGE_HEAD dropped; {tree} is as it was, every "
+            f"other uncommitted change kept."
+            if not problems
+            else f"Aborting it failed ({aborted.err}) and putting back its paths failed too "
+            f"({'; '.join(problems[:_NAMED])}): {tree} is left mid-merge. Restore each path "
+            f"from HEAD (`git restore --staged --worktree --source=HEAD -- <path>` in {tree}) "
+            f"and drop MERGE_HEAD with `git -C {tree} merge --quit`."
+        )
     return G.GitResult(GIT_REFUSED, r.out, f"{head}\n\n{state} {fix}")
 
 
