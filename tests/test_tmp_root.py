@@ -465,6 +465,31 @@ def test_a_malformed_unreadable_or_racy_root_is_unavailable_not_empty(tmp_path, 
         monkeypatch.undo()
 
 
+def test_a_directory_that_changes_mid_walk_is_not_a_passing_snapshot(tmp_path, monkeypatch):
+    root = tmp_path / "lane"
+    root.mkdir()
+    (root / "existing").write_bytes(b"data")
+    real_iterdir = Path.iterdir
+    changed = False
+
+    def mutate_after_first_entry(path):
+        def entries():
+            nonlocal changed
+            for entry in real_iterdir(path):
+                yield entry
+                if path == root and not changed:
+                    changed = True
+                    (root / "created-during-measurement").write_bytes(b"new")
+
+        return entries()
+
+    monkeypatch.setattr(Path, "iterdir", mutate_after_first_entry)
+    got = TR.usage(root)
+    assert changed is True and got.error and "changed" in got.error
+    with pytest.raises(TR.TmpError, match="could not be measured"):
+        TR._check(root, "me", 1000)
+
+
 def test_measurement_failures_never_authorize_cache_or_run_removal(tmp_path, monkeypatch):
     repo = tmp_path / "proj"
     cfg = _cfg()
