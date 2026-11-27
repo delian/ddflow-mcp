@@ -131,40 +131,40 @@ def _save(repo: Path, cfg, it) -> Saved:
     return Saved(head=W.head_sha(wt.path), committed=tuple(paths))
 
 
-def _give_back(log, cfg, it) -> None:
-    """End the claim that was paused, by name: the commit can take minutes behind a hook, and
-    the fold leaves alone a newer claim the release does not name. None: already given back
-    (a landing does that itself)."""
-    lease = it.lease
-    if lease is None:
-        return
-    with log.transaction():
-        L.release_claim(log, it.id, holder=lease.holder, event=lease.event, note="paused")
-    L.settle_remote(log, cfg, it.id, dropped=[lease.holder])
-
-
-def _record(repo: Path, log, cfg, it, note: str) -> dict[str, Any]:
+def _record(
+    repo: Path, log, cfg, it, note: str, keep: Callable[[], str] | None = None
+) -> dict[str, Any]:
     """Save the work, record the pause and give the lease back: the item is OPEN after this.
 
     The pause comes before the release, so a crash between them leaves a held item a retry
-    finishes, never a note-less OPEN one."""
+    finishes, never a note-less OPEN one. ``keep`` (an automatic stop's guard) is asked under
+    the log's append lock, right before the pause is written, and only the two appends share
+    that hold: the git save before and the remote settle and fold after stay outside it
+    (Be404de308f). A non-empty answer writes nothing: ``{"kept": why}``."""
     saved = _save(repo, cfg, it)
     waiting = _waiters(repo, it.id)  # before the release: see `release`
-    log.append(
-        EVENT,
-        it.id,
-        {
-            "note": note,
-            "holder": it.lease.holder if it.lease else log.agent_id,
-            "sha": saved.head,
-            "branch": it.branch,
-            "worktree": it.worktree,
-            "committed": len(saved.committed),
-            "uncommitted": len(saved.left),
-            "not_committed": saved.why,
-        },
-    )
-    _give_back(log, cfg, it)
+    lease = it.lease
+    with log.transaction():
+        if keep is not None and (why := keep()):
+            return {"kept": why}
+        log.append(
+            EVENT,
+            it.id,
+            {
+                "note": note,
+                "holder": lease.holder if lease else log.agent_id,
+                "sha": saved.head,
+                "branch": it.branch,
+                "worktree": it.worktree,
+                "committed": len(saved.committed),
+                "uncommitted": len(saved.left),
+                "not_committed": saved.why,
+            },
+        )
+        if lease is not None:
+            L.release_claim(log, it.id, holder=lease.holder, event=lease.event, note="paused")
+    if lease is not None:
+        L.settle_remote(log, cfg, it.id, dropped=[lease.holder])
     result = {
         "id": it.id,
         "paused": True,
@@ -312,7 +312,7 @@ def _lost_row(repo: Path, ctx: Leaving, log, it, *, landed: bool = False) -> dic
     this one take minutes and a lease that lapsed meanwhile is someone else's. No lease also
     means lost, as someone gave it back for us, unless ``landed``: then it was our own landing.
     No lock spans the act: what is left is a claim landing between this and the event, and
-    an act already under way, which nothing can undo (`_give_back` still spares that claim)."""
+    an act already under way, which nothing can undo (the release in `_record` names the paused claim, so it still spares that one)."""
     if (landed and it.lease is None) or _mine(
         repo, it, log.agent_id, _tree_of(ctx.called_from or repo)
     ):
@@ -326,18 +326,18 @@ def _paused_row(
 ) -> dict[str, Any]:
     """Pause ``item`` on the way out; `why` it was not finished goes in the note.
 
-    With a guard (an automatic stop), the fold the guard is asked of and the pause that follows
-    run under ONE hold of the log's append lock: a sibling session cannot start between the
-    check and the write (Be404de308f); one that tries waits, then finds the item paused."""
-    log, _cfg, _st = _load_fresh(repo, ctx.agent)
-    with log.transaction():
-        log, cfg, st = _load_fresh(repo, ctx.agent)
-        if ctx.guard is not None and (keep := ctx.guard(st)):
-            return {"item": item, "did": "kept", "why": keep}
-        if (lost := _lost_row(repo, ctx, log, st.items[item], landed=landed)) is not None:
-            return lost
-        note = " -- ".join(filter(None, [ctx.note, why]))
-        done = _record(repo, log, cfg, st.items[item], note)
+    With a guard (an automatic stop), the guard's fresh fold and the pause's append share ONE
+    hold of the log's append lock (`_record`): a sibling session cannot start between the check
+    and the write (Be404de308f); one that tries waits, then finds the item paused."""
+    log, cfg, st = _load_fresh(repo, ctx.agent)
+    if (lost := _lost_row(repo, ctx, log, st.items[item], landed=landed)) is not None:
+        return lost
+    note = " -- ".join(filter(None, [ctx.note, why]))
+    guard = ctx.guard
+    keep = None if guard is None else (lambda: guard(_load_fresh(repo, ctx.agent)[2]))
+    done = _record(repo, log, cfg, st.items[item], note, keep)
+    if "kept" in done:
+        return {"item": item, "did": "kept", "why": done["kept"]}
     return {
         "item": item,
         "did": "paused",
