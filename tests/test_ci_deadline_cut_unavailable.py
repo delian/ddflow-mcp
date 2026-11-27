@@ -27,7 +27,7 @@ class Suite:
     (exit 1, no test named) or the run's own timeout, at ``takes`` seconds or later."""
 
     def __init__(self, clock: FakeClock, *takes: float):
-        self.clock, self.takes, self.armed = clock, list(takes), []
+        self.clock, self.takes, self.armed, self.timeouts = clock, list(takes), [], []
 
     def __call__(self):
         return self
@@ -35,6 +35,7 @@ class Suite:
     def run(self, _declared, *, env, timeout_s, **_kw):
         started, deadline = self.clock.monotonic(), float(env[OW.DEADLINE_VAR])
         self.armed.append(deadline - started - timeout_s)
+        self.timeouts.append(timeout_s)
         takes = self.takes.pop(0)
         if takes < min(timeout_s, deadline - started):
             self.clock.advance(takes)
@@ -93,6 +94,7 @@ def test_a_later_stage_given_more_than_what_is_left_is_still_ended_by_the_run(mo
         None, None, scope, BUDGET, {}, None, hooks, scope.unran, False
     )
     assert p.kind == TIMEOUT and "selected" in scope.unran
+    assert suite.timeouts == [60]  # 1 s of the budget is left: the floor is what it is given
     assert suite.armed == [OW.PARENT_FIRST_S]
 
 
