@@ -66,6 +66,16 @@ def test_quotes_inside_a_substitution_in_an_unquoted_body_keep_their_meaning():
     assert any("restore" in c and "a b" in c for c in cmds), cmds
 
 
+def test_a_paren_in_a_parameter_expansion_does_not_end_the_substitution():
+    """roborev 5411 #1: `${x:-)}` inside the substitution is not its close."""
+    assert _restores("cat <<EOF\n$(echo ${x:-)}; " + DISCARD + ")\nEOF\n")
+
+
+def test_a_continuation_in_an_unquoted_body_joins_the_substitution():
+    """roborev 5411 #2: bash drops backslash-newline in an unquoted body, forming `$(...)`."""
+    assert _restores("cat <<EOF\n$\\\n(" + DISCARD + ")\nEOF\n")
+
+
 def test_every_heredoc_on_one_line_is_stripped():
     """roborev 5407 #3: `cat <<A <<'B'` has two bodies, both data."""
     text = "cat <<'A' <<'B'\nfirst\nA\n$(" + DISCARD + ")\nB\n"

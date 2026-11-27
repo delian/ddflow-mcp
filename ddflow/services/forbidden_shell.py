@@ -175,50 +175,20 @@ def heredoc_substitutions(text: str) -> list[str]:
 
 
 def _body_substitutions(body: str) -> list[str]:
-    """The `$(`...`)` and backquoted interiors of an expanded here-doc body."""
+    """The `$(`...`)` and backquoted interiors of an expanded here-doc body: continuations joined
+    first (bash drops a backslash-newline there too), then each substitution's interior found by
+    the scanner's own `_sub_body` (quotes, `${...}`, nesting and `case` inside it hold)."""
+    text = _strip_continuations(body)
     out: list[str] = []
-    i, n = 0, len(body)
+    i, n = 0, len(text)
     while i < n:
-        if body[i] == "\\":
+        if text[i] == "\\":
             i += 2
-        elif body[i] == "`":
-            j = i + 1
-            while j < n and body[j] != "`":
-                j += 2 if body[j] == "\\" else 1
-            out.append(body[i + 1 : j])
-            i = j + 1
-        elif body.startswith("$(", i) and not body.startswith("$((", i):
-            j = _paren_close(body, i + 2, n)
-            out.append(body[i + 2 : j])
-            i = j + 1
+        elif text[i] == "`" or text.startswith("$(", i):
+            i = _sub_body(text, n, out, set(), i)
         else:
             i += 1
     return out
-
-
-def _paren_close(text: str, i: int, n: int) -> int:
-    """The index of the `)` closing a `$(` whose interior starts at ``i`` (shell quoting holds
-    inside it), or ``n`` when it never closes."""
-    depth, q = 1, ""
-    while i < n:
-        c = text[i]
-        if q:
-            if c == "\\" and q == '"':
-                i += 1
-            elif c == q:
-                q = ""
-        elif c in "'\"":
-            q = c
-        elif c == "\\":
-            i += 1
-        elif c == "(":
-            depth += 1
-        elif c == ")":
-            depth -= 1
-            if not depth:
-                return i
-        i += 1
-    return n
 
 
 def _strip_continuations(text: str) -> str:
