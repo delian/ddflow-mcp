@@ -60,7 +60,10 @@ def run(source: Source, rules: P.Rules, groups: Iterable[str] = ()) -> Report:
         units = list(source())
     except (OSError, RuntimeError, UnicodeError) as exc:
         return Report([], [], f"could not read what to scan: {exc}")
-    found = P.scan(units, rules, groups)
+    try:
+        found = P.scan(units, rules, groups)
+    except P.PiiRulesError as exc:  # a detector that misbehaves on real text
+        return Report([], [], f"a detector is broken: {exc}")
     return Report(found, P.blocking(found))
 
 

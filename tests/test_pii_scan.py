@@ -412,3 +412,15 @@ def test_a_dangling_rules_symlink_is_unavailable_not_absent(repo):
     (repo / ".ddflow" / "pii_rules.toml").symlink_to(repo / "gone.toml")
     code, out, err = run_cli(repo, "scan", "--staged")
     assert code == 2 and "UNAVAILABLE" in out + err, (code, out, err)
+
+
+def test_a_detector_that_matches_empty_on_real_text_makes_the_scan_unavailable(repo):
+    """roborev 5599: a lookahead no probe foresees must not pass silently: the scan says the
+    detector is broken (unavailable), never clean."""
+    run_cli(repo, "init")
+    (repo / ".ddflow" / "pii_rules.toml").write_text(
+        '[[detector]]\nid = "lookahead"\ngroup = "contact"\npattern = "(?=SECRET)"\n'
+    )
+    (repo / "x.txt").write_text("the SECRET is here\n")
+    code, out, err = run_cli(repo, "scan", "x.txt")
+    assert code == 2 and "lookahead" in out + err and "UNAVAILABLE" in out + err, (code, out, err)

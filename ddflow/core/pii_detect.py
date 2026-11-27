@@ -93,7 +93,7 @@ _ISSUERS: tuple[tuple[int, int, int, tuple[int, ...]], ...] = (
 
 
 def card(s: str) -> bool:
-    """A payment card number: 13-19 digits, the Luhn checksum, and a known issuer range."""
+    """A payment card number: 12-19 digits, the Luhn checksum, and a known issuer range."""
     d = _digits(s)
     if not CARD_DIGITS[0] <= len(d) <= CARD_DIGITS[1] or not luhn(d):
         return False
@@ -457,6 +457,10 @@ def scan_line(text: str, rules_active: list[Detector]) -> Iterator[tuple[Detecto
         check = VALIDATORS.get(det.validator)
         rx, pos = det.compiled(), 0
         while (m := rx.search(text, pos)) is not None:
+            if not m.group(0):  # zero-width on real text: the detector is broken, not quiet
+                raise PiiRulesError(
+                    f"detector {det.id!r} matched the empty string: its pattern is zero-width"
+                )
             value = _accepted(m.group(0), check)
             if value:
                 yield det, value
