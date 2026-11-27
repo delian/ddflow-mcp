@@ -988,7 +988,7 @@
         "properties": {
          "id": {
           "type": "string",
-          "description": "Item or record id."
+          "description": "Item, bug or other record id."
          },
          "report": {
           "type": "boolean",

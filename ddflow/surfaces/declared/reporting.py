@@ -327,7 +327,7 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             Param(
                 "id",
-                help="Item or record id.",
+                help="Item, bug or other record id.",
                 positional=True,
                 required=True,
                 cli_help="",
