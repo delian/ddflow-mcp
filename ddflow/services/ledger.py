@@ -100,6 +100,27 @@ def _na_of(raw: Any) -> dict[str, str]:
     return {str(g): str(w) for g, w in raw.items()} if isinstance(raw, dict) else {}
 
 
+def override_by(stamp: dict[str, Any]) -> str:
+    """Who set a completion's unmet conditions aside, in words (B650483d96e): the standing
+    rule that answered (and its ask), the operator approval that was spent, or --force.
+    ``stamp`` is the completion event's data (or just its ``approval`` part)."""
+    a = stamp.get("approval") or {}
+    if not a:
+        return "--force"
+    ask = f" ({a['ask']})" if a.get("ask") else ""
+    if a.get("via") == "policy" and a.get("policy"):
+        return f"standing rule {a['policy']}{ask}"
+    return f"approval{ask} by {a.get('approved_by') or 'an approver'}"
+
+
+def overrider(data: dict[str, Any]) -> str:
+    """A completion event's ``override_by``; for an event recorded before the field existed,
+    the same words derived from its approval stamp ("" when it set nothing aside)."""
+    if not data.get("forced"):
+        return ""
+    return str(data.get("override_by") or override_by(data))
+
+
 def build(events: Sequence[Event], item_id: str) -> dict[str, Any] | None:
     """The ledger of one completed item, or None when it was never completed."""
     # Only this item's own events: its state at completion depends on nothing else, another
@@ -130,7 +151,7 @@ def build(events: Sequence[Event], item_id: str) -> dict[str, Any] | None:
         "sha": done.data.get("sha", ""),
         "forced": bool(done.data.get("forced")),
         # B650483d96e: who set the conditions aside; older events carry none (said "forced").
-        "override_by": str(done.data.get("override_by") or ""),
+        "override_by": overrider(done.data),
         "imported": bool(done.data.get("imported")),
         "import_evidence": str(done.data.get("evidence") or "")[:200],
         "overridden": list(done.data.get("overridden") or []),

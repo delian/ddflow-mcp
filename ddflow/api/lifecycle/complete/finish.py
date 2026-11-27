@@ -353,20 +353,7 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
 
 def _override_fields(forced: bool, stamp: dict[str, Any]) -> dict[str, str]:
     """``{"override_by": ...}`` for a completion that set conditions aside, else ``{}``."""
-    return {"override_by": override_by(stamp)} if forced else {}
-
-
-def override_by(stamp: dict[str, Any]) -> str:
-    """Who set a completion's unmet conditions aside, in words: the standing rule that
-    answered (and its ask), the operator approval that was spent, or the --force flag."""
-    a = stamp.get("approval") or {}
-    if not a:
-        return "--force"
-    ask = f" ({a['ask']})" if a.get("ask") else ""
-    if a.get("via") == "policy" and a.get("policy"):
-        return f"standing rule {a['policy']}{ask}"
-    by = a.get("approved_by") or "an approver"
-    return f"approval{ask} by {by}"
+    return {"override_by": LG.override_by(stamp)} if forced else {}
 
 
 def _final_report_note(repo: Path, item: str, agent: str) -> str:

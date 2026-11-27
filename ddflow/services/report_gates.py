@@ -161,7 +161,7 @@ def overrides(it, led: dict[str, Any], tests: list[dict], rows_: list[dict]) -> 
     a forced review round and its reason, a regression check that was overridden."""
     out = []
     if led.get("forced"):
-        who = led.get("override_by") or "complete --force"  # an older event names nobody
+        who = led.get("override_by") or "complete --force"
         out.append(f"{who} overrode: " + "; ".join(led.get("overridden") or ["(nothing named)"]))
     for g, rec in it.gates.items():
         if rec.outcome == "skipped":

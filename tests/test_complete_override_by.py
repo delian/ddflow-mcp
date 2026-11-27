@@ -75,3 +75,23 @@ def test_the_overrides_audit_names_the_rule_and_its_approver(repo):
     ]
     assert rows and rows[-1]["approver"] == "policy:complete_unavailable"
     assert "standing rule complete_unavailable" in OV.line(rows[-1])
+
+
+def test_each_kind_of_overrider_is_named():
+    stamp = {"approved_by": "op", "via": "harness", "ask": "Q1"}
+    assert LG.override_by({"approval": stamp}) == "approval (Q1) by op"
+    pol = {"approved_by": "policy:x", "via": "policy", "policy": "x", "ask": "Q2"}
+    assert LG.override_by({"approval": pol}) == "standing rule x (Q2)"
+    assert LG.override_by({}) == "--force"
+
+
+def test_an_event_from_before_the_field_is_still_named_from_its_stamp():
+    pol = {
+        "approved_by": "policy:complete_unavailable",
+        "via": "policy",
+        "policy": "complete_unavailable",
+        "ask": "Q7",
+    }
+    old = {"forced": True, "overridden": ["unit_tests"], "approval": pol}
+    assert LG.overrider(old) == "standing rule complete_unavailable (Q7)"
+    assert LG.overrider({"forced": False}) == ""
