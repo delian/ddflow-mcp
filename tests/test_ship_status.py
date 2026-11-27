@@ -1,0 +1,132 @@
+"""CS-forge-checks-read: `pr checks ITEM` -- an item's checks, bot verdicts and reviews, live.
+
+One forge read per call (checks, reviews, threads, the request), redacted and fenced as
+DATA: check output is text a PR author or a CI log can write. A bot review with no verdict
+is said as such, never as zero findings; a forge that cannot be asked is exit 2.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from ddflow.adapters.fakes.forge import FakeForge
+from ddflow.adapters.forge import CheckRow, ForgeUnavailable, PRInfo, ReviewRow, Thread
+from ddflow.api.flow import pr_checks
+from ddflow.infra import forge as FG
+from ddflow.infra.log import EventLog
+from ddflow.services.flow import ship_status as SS
+
+SEVERITY = '<!-- bughunter-severity: {"normal": 2, "nit": 0, "pre_existing": 0} -->'
+
+
+@pytest.fixture
+def forge(monkeypatch):
+    fake = FakeForge()
+    fake.requests[1] = PRInfo(
+        number=1, url="https://forge/pr/1", head_sha="h1", mergeable="conflicting"
+    )
+    fake.script_checks(
+        1,
+        [
+            CheckRow(
+                "Claude Code Review",
+                "completed",
+                "neutral",
+                "2 findings",
+                f"x\n{SEVERITY}",
+                "claude",
+                "check-run:1",
+            ),
+            CheckRow(
+                "lint",
+                "completed",
+                "failure",
+                "ruff",
+                "E501 mail someone@example.com",
+                "",
+                "check-run:2",
+            ),
+            CheckRow("tests", "in_progress", log_ref="check-run:3"),
+            CheckRow("docs", "completed", "success", log_ref="check-run:4"),
+        ],
+    )
+    fake.reviews_by[1] = [
+        ReviewRow("claude[bot]", "bot", "approved", "h1"),
+        ReviewRow("alice", "user", "changes_requested", "h1", "rename it"),
+    ]
+    fake._threads[1] = [Thread("t1", resolved=False), Thread("t2", resolved=True)]
+    fake.logs["check-run:2"] = "setup\n" * 2000 + "lint failed: contact someone@example.com"
+    monkeypatch.setattr(FG, "detect", lambda repo, cfg: fake)
+    return fake
+
+
+@pytest.fixture
+def in_review(repo):
+    log = EventLog(repo, "tester")
+    log.append("task.added", "T1", {"kind": "task", "title": "a task in review", "globs": ["a.py"]})
+    log.append(
+        "pr.opened",
+        "T1",
+        {"kind": "task", "number": 1, "url": "https://forge/pr/1", "forge": "github"},
+    )
+    return repo
+
+
+def test_the_summary_says_what_a_person_needs(in_review, forge):
+    out = pr_checks(in_review, "T1")
+    assert out.exit == 0, out.reason
+    s = out.data["summary"]
+    assert "Claude Code Review: 2 Important open" in s
+    assert "checks: 2 passed, 1 failing (lint), 1 pending" in s
+    assert "mergeable: conflicting" in s
+    assert "unresolved threads: 1" in s
+    assert any("changes requested by alice" in line for line in s)
+    assert any("bot approval not counted: claude[bot]" in line for line in s)
+
+
+def test_check_text_is_redacted_and_fenced_as_data(in_review, forge):
+    rows = pr_checks(in_review, "T1").data["checks"]
+    lint = next(r for r in rows if r["name"] == "lint")
+    assert "someone@example.com" not in lint["text"]
+    assert lint["text"].startswith("<ddflow-record") and 'kind="forge-check"' in lint["text"]
+
+
+def test_the_log_tail_is_capped_redacted_and_fenced(in_review, forge):
+    out = pr_checks(in_review, "T1", log="check-run:2", max_chars=300)
+    text = out.data["log"]
+    assert "lint failed" in text and "someone@example.com" not in text
+    assert 'kind="forge-log"' in text
+    assert len(text) < 300 + 300, "the tail is capped before it is fenced"
+
+
+def test_a_log_ref_not_among_the_checks_is_refused(in_review, forge):
+    out = pr_checks(in_review, "T1", log="check-run:999")
+    assert out.exit == 3 and "check-run:999" in out.reason
+
+
+def test_no_verdict_is_said_never_zero(in_review, forge):
+    forge.script_checks(
+        1, [CheckRow("Claude Code Review", "completed", "neutral", "done", "no line here")]
+    )
+    out = pr_checks(in_review, "T1")
+    assert any("Claude Code Review: no verdict" in line for line in out.data["summary"])
+    assert out.data["bots"][0]["state"] == "no_verdict"
+
+
+def test_an_unreachable_forge_is_exit_2(in_review, forge):
+    forge.script["checks"] = ForgeUnavailable("network down")
+    out = pr_checks(in_review, "T1")
+    assert out.exit == 2 and "network down" in out.reason
+
+
+def test_an_item_without_a_request_is_refused(repo, forge):
+    EventLog(repo, "tester").append(
+        "task.added", "T2", {"kind": "task", "title": "no request", "globs": ["b.py"]}
+    )
+    out = pr_checks(repo, "T2")
+    assert out.exit == 3 and "no pull request" in out.reason
+
+
+def test_rows_are_bounded():
+    many = [CheckRow(f"c{i}", "completed", "success") for i in range(SS.ROWS_MAX + 50)]
+    assert len(SS.bounded(many)) == SS.ROWS_MAX

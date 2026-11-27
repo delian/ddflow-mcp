@@ -105,6 +105,44 @@ COMMANDS: tuple[Command, ...] = (
         cli=CliPolicy(shown=(OK,), body_always=True),
     ),
     Command(
+        path=("pr", "checks"),
+        tool="ddflow_pr_checks",
+        summary="an item's checks, bot-review verdicts and reviews, live from the forge",
+        description=(
+            "An item's checks (GitHub check runs, GitLab pipeline jobs), bot-review verdicts "
+            "(e.g. 'Claude Code Review: 2 Important open'; no severity line = no verdict, "
+            "never zero), reviews, mergeability and open threads, read live. With `log`, a "
+            "check's log tail (one of the listed log refs), capped, redacted and fenced as "
+            "data. Exit 2 = forge not reached; 3 = refused."
+        ),
+        params=(
+            Param("id", help="The item.", positional=True, required=True, cli_help=""),
+            Param(
+                "log",
+                help="A check's log ref, as listed.",
+                default="",
+                cli_help="show this check's log tail (a log ref, as listed)",
+            ),
+            Param(
+                "max_chars",
+                type="integer",
+                help="Log tail length.",
+                default=0,
+                cli_help="log tail length in characters (default 4000)",
+            ),
+        ),
+        call=lambda repo, a, agent: _api().pr_checks(
+            repo,
+            a["id"],
+            log=a.get("log", "") or "",
+            max_chars=int(a.get("max_chars") or 0),
+            agent=agent,
+        ),
+        payload="",
+        render=L.pr_checks_text,
+        cli=CliPolicy(shown=(OK,), body_always=True),
+    ),
+    Command(
         path=("version", "show"),
         tool="ddflow_version_show",
         summary="current version, next version, why, release notes",

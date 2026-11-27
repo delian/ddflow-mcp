@@ -38,7 +38,7 @@ _LEGACY: dict[str, str] = {
     "workflow": "workflow workflow_drop workflow_gate workflow_pipeline workflow_state flow_choose flow_show",
     "reviewers": (
         "review review_triage reviewers_detect reviewers_list companions companions_add "
-        "companions_verify pr_status pr_sync pr_threads"
+        "companions_verify pr_checks pr_status pr_sync pr_threads"
     ),
     "task": (
         "task_add task_fold update phase_add phase_close research_add resolve split remove "
