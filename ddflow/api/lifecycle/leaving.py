@@ -132,7 +132,7 @@ def _save(repo: Path, cfg, it) -> Saved:
 
 
 def _record(
-    repo: Path, log, cfg, it, note: str, keep: Callable[[], str] | None = None
+    repo: Path, log, cfg, it, note: str, keep: Callable[[], dict[str, Any] | None] | None = None
 ) -> dict[str, Any]:
     """Save the work, record the pause and give the lease back: the item is OPEN after this.
 
@@ -140,13 +140,14 @@ def _record(
     finishes, never a note-less OPEN one. ``keep`` (an automatic stop's guard) is asked under
     the log's append lock, right before the pause is written, and only the two appends share
     that hold: the git save before and the remote settle and fold after stay outside it
-    (Be404de308f). A non-empty answer writes nothing: ``{"kept": why}``."""
+    (Be404de308f). A row from it (the item was lost meanwhile, or the guard keeps it) writes
+    nothing and comes back as ``{"stopped": row}``."""
     saved = _save(repo, cfg, it)
     waiting = _waiters(repo, it.id)  # before the release: see `release`
     lease = it.lease
     with log.transaction():
-        if keep is not None and (why := keep()):
-            return {"kept": why}
+        if keep is not None and (row := keep()) is not None:
+            return {"stopped": row}
         log.append(
             EVENT,
             it.id,
@@ -333,11 +334,20 @@ def _paused_row(
     if (lost := _lost_row(repo, ctx, log, st.items[item], landed=landed)) is not None:
         return lost
     note = " -- ".join(filter(None, [ctx.note, why]))
-    guard = ctx.guard
-    keep = None if guard is None else (lambda: guard(_load_fresh(repo, ctx.agent)[2]))
+
+    def keep() -> dict[str, Any] | None:
+        # Asked under the append lock, on a fold read there: the item still ours (a peer that
+        # claimed or landed it meanwhile wins), and the caller's guard (Be404de308f).
+        flog, _fcfg, fst = _load_fresh(repo, ctx.agent)
+        if (gone := _lost_row(repo, ctx, flog, fst.items[item], landed=landed)) is not None:
+            return gone
+        if ctx.guard is not None and (why_keep := ctx.guard(fst)):
+            return {"item": item, "did": "kept", "why": why_keep}
+        return None
+
     done = _record(repo, log, cfg, st.items[item], note, keep)
-    if "kept" in done:
-        return {"item": item, "did": "kept", "why": done["kept"]}
+    if "stopped" in done:
+        return done["stopped"]
     return {
         "item": item,
         "did": "paused",
