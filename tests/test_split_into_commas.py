@@ -102,7 +102,7 @@ def test_a_split_part_with_spaces_in_its_id_is_refused(repo):
 @pytest.mark.parametrize(
     ("into", "want"),
     [
-        ("P1.a=Use x,y,P1.b=Two", ["P1.a=Use x,y", "P1.b=Two"]),
+        ("P1.a=Use x,y z,P1.b=Two", ["P1.a=Use x,y z", "P1.b=Two"]),
         ("A=One, B=Two,C=Three", ["A=One", "B=Two", "C=Three"]),
         ("P1.a=one, P1.b=two", ["P1.a=one", "P1.b=two"]),
         ("A=Docs for , = and !=, B=Two", ["A=Docs for , = and !=", "B=Two"]),
@@ -113,3 +113,12 @@ def test_specs_are_cut_only_before_the_next_id(into, want):
     from ddflow.surfaces.declared.queue import _into_specs
 
     assert _into_specs(into) == want
+
+
+def test_a_bare_id_glued_into_a_titled_list_is_refused_not_folded(repo):
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "P1", "--title", "parent")
+    res = _mcp(repo, "ddflow_split", id="P1", into="P1.a=one,P1.b,P1.c=three")
+    assert res.get("isError"), res
+    assert "P1.b" in json.dumps(res)
+    assert not {"P1.a", "P1.b", "P1.c"} & set(_items(repo))

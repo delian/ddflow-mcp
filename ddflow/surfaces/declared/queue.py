@@ -72,7 +72,8 @@ def _into_specs(raw) -> list[str]:
     bare ids, cut at every comma; a list with titles is cut only before the next `<id>=` (a
     non-empty id, or `=` right after the comma for an auto-numbered part), so any other comma
     stays in its title. A title holding `, word=` cannot be told from a new part in one line:
-    give one spec per line for it."""
+    give one spec per line for it. A lone word glued after a title comma (`A=one,B,C=three`)
+    may be a bare child id, so it is refused rather than folded into the title."""
     text = str(raw or "")
     if "\n" in text.strip():
         parts = text.splitlines()
@@ -80,6 +81,13 @@ def _into_specs(raw) -> list[str]:
         parts = text.split(",")
     else:
         parts = re.split(r",(?=\s*[^,=\s]+\s*=|=)", text)
+        for part in parts:
+            glued = re.search(r",([^,=\s]+)\s*(?:,|$)", part.partition("=")[2])
+            if glued:
+                raise ValueError(
+                    f"into: is {glued.group(1)!r} part of a title or a bare child id? "
+                    "Give one spec per line."
+                )
     return [p.strip() for p in parts if p.strip()]
 
 
