@@ -558,6 +558,37 @@ def test_untracked_embedded_repo_is_never_mistaken_for_a_measured_gitlink(repo):
     assert tree_snapshot(repo, str(wt), "")[1] == ""
 
 
+def test_gitlink_path_globs_cannot_approve_an_untracked_embedded_repo(repo):
+    """A literal `vendor[1]` path must not borrow vendor1's tracked gitlink identity."""
+    _log, wt, _planned = _stale_backlog_plan(repo)
+    tracked = wt / "vendor1"
+    tracked.mkdir()
+    W.git(tracked, "init", "-q", check=True)
+    (tracked / "file.txt").write_text("tracked gitlink content\n")
+    W.git(tracked, "add", "file.txt", check=True)
+    W.git(tracked, "commit", "-qm", "tracked link", check=True)
+    W.git(
+        wt,
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        str(tracked),
+        "vendor1",
+        check=True,
+    )
+    embedded = wt / "vendor[1]"
+    embedded.mkdir()
+    W.git(embedded, "init", "-q", check=True)
+    (embedded / "file.txt").write_text("untracked embedded content\n")
+    W.git(embedded, "add", "file.txt", check=True)
+    W.git(embedded, "commit", "-qm", "embedded repo", check=True)
+
+    assertion = W.git(wt, "--literal-pathspecs", "ls-files", "--stage", "--", "vendor[1]")
+    assert not assertion.out.startswith("160000 ")
+    assert tree_snapshot(repo, str(wt), "")[1] == ""
+
+
 def test_actual_disposal_after_validation_handles_finished_job_and_new_event(repo):
     """Deferred cleanup uses fresh transactions: job closure, intervening writes and removal."""
     log, _wt, _action = _stale_backlog_plan(repo)
