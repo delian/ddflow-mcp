@@ -3017,6 +3017,9 @@
    "limit",
    "starts",
    "moves",
+   "actions",
+   "actions_total",
+   "actions_omitted",
    "chains",
    "text"
   ],
@@ -3031,6 +3034,9 @@
     "limit": {},
     "starts": {},
     "moves": {},
+    "actions": {},
+    "actions_total": {},
+    "actions_omitted": {},
     "chains": {},
     "text": {},
     "export_refresh": {},
@@ -3166,6 +3172,7 @@
    "committed_count",
    "uncommitted_count",
    "not_committed",
+   "continuation",
    "woke",
    "wake"
   ],
@@ -3185,6 +3192,7 @@
     "committed_count": {},
     "uncommitted_count": {},
     "not_committed": {},
+    "continuation": {},
     "woke": {},
     "wake": {},
     "export_refresh": {},
@@ -3825,7 +3833,8 @@
    "plan",
    "text",
    "refused",
-   "lane"
+   "lane",
+   "engine"
   ],
   "output_schema": {
    "type": "object",
@@ -3837,6 +3846,7 @@
     "text": {},
     "refused": {},
     "lane": {},
+    "engine": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},

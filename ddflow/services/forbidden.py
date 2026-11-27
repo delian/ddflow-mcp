@@ -81,6 +81,7 @@ from .forbidden_shell import (  # noqa: F401  (the names this module's callers a
     _strip_continuations,
     _strip_heredocs,
     _sub_body,
+    heredoc_substitutions,
 )
 from .forbidden_venv import refusal as venv_refusal
 
@@ -227,6 +228,17 @@ def _split(text: str) -> list[list[str]]:
     return cmds
 
 
+def _run_substitutions(text: str) -> list[str]:
+    """The command texts inside `text` the shell RUNS: substitutions outside here-doc bodies,
+    those in an unquoted here-doc's body (a quoted body's are data, B18ba25d47b), and the body
+    of a here-doc a shell reads (`cat <<'EOF' | bash`), at every level of the descent."""
+    return [
+        *_substitutions(_strip_heredocs(text)),
+        *heredoc_substitutions(text),
+        *shell_heredocs(text, _heredoc_openers),
+    ]
+
+
 def _commands(text: str) -> list[list[str]]:
     """Each command of `text` as its words, of the strings given to `sh -c`, and of the
     `$(` ... `)` / backquoted command substitutions. The descent runs until no new command
@@ -235,7 +247,7 @@ def _commands(text: str) -> list[list[str]]:
     past -- B-forbidden-guard-multiline-quote-bypass 16-iteration cap, critic #3)."""
     cmds = _split(text)
     todo = cmds
-    bodies = [*_substitutions(text), *shell_heredocs(text, _heredoc_openers)]
+    bodies = _run_substitutions(text)
     seen: set[str] = set()
     while todo or bodies:
         found: list[list[str]] = []
@@ -249,19 +261,19 @@ def _commands(text: str) -> list[list[str]]:
                     if s not in seen:
                         seen.add(s)
                         found.extend(_split(s))
-                        new_bodies.extend(_substitutions(s))
+                        new_bodies.extend(_run_substitutions(s))
             texts, derived = derive(c, head)  # eval, a script piped to sh, find -exec
             found.extend(derived)
             for s in texts:
                 if s not in seen:
                     seen.add(s)
                     found.extend(_split(s))
-                    new_bodies.extend(_substitutions(s))
+                    new_bodies.extend(_run_substitutions(s))
         for b in bodies:
             if b not in seen:
                 seen.add(b)
                 found.extend(_split(b))
-                new_bodies.extend(_substitutions(b))
+                new_bodies.extend(_run_substitutions(b))
         cmds.extend(found)
         todo = found
         bodies = new_bodies

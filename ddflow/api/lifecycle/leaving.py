@@ -27,16 +27,20 @@ Part of `ddflow.api.lifecycle`, which re-exports the public names defined here."
 
 from __future__ import annotations
 
+import shlex
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from ...adapters import git as G
+from ...adapters.clock import DEFAULT as CLOCK
 from ...core import outcome as O
+from ...core.model import fold
 from ...infra import worktree as W
 from ...services import completion as CM
 from ...services import leases as L
+from ...services import orchestrator as ORCH
 from .._base import _load_fresh
 from ._common import _require
 from .author import _author_model
@@ -73,6 +77,10 @@ class Leaving:
     called_from: Path | None
     shell_cwd: Path | None
     on_progress: Callable[[str], None] | None
+    #: Asked of a FRESH fold just before each automatic pause: a non-empty answer keeps the item
+    #: held and is the row's why (Be404de308f: a sibling session that started after the caller's
+    #: own check must not have its item paused under it).
+    guard: Callable[[Any], str] | None = None
 
 
 def _tree(repo: Path, it) -> W.Worktree | None:
@@ -123,41 +131,42 @@ def _save(repo: Path, cfg, it) -> Saved:
     return Saved(head=W.head_sha(wt.path), committed=tuple(paths))
 
 
-def _give_back(log, cfg, it) -> None:
-    """End the claim that was paused, by name: the commit can take minutes behind a hook, and
-    the fold leaves alone a newer claim the release does not name. None: already given back
-    (a landing does that itself)."""
-    lease = it.lease
-    if lease is None:
-        return
-    with log.transaction():
-        L.release_claim(log, it.id, holder=lease.holder, event=lease.event, note="paused")
-    L.settle_remote(log, cfg, it.id, dropped=[lease.holder])
-
-
-def _record(repo: Path, log, cfg, it, note: str) -> dict[str, Any]:
+def _record(
+    repo: Path, log, cfg, it, note: str, keep: Callable[[], dict[str, Any] | None] | None = None
+) -> dict[str, Any]:
     """Save the work, record the pause and give the lease back: the item is OPEN after this.
 
     The pause comes before the release, so a crash between them leaves a held item a retry
-    finishes, never a note-less OPEN one."""
+    finishes, never a note-less OPEN one. ``keep`` (an automatic stop's guard) is asked under
+    the log's append lock, right before the pause is written, and only the two appends share
+    that hold: the git save before and the remote settle and fold after stay outside it
+    (Be404de308f). A row from it (the item was lost meanwhile, or the guard keeps it) writes
+    nothing and comes back as ``{"stopped": row}``."""
     saved = _save(repo, cfg, it)
     waiting = _waiters(repo, it.id)  # before the release: see `release`
-    log.append(
-        EVENT,
-        it.id,
-        {
-            "note": note,
-            "holder": it.lease.holder if it.lease else log.agent_id,
-            "sha": saved.head,
-            "branch": it.branch,
-            "worktree": it.worktree,
-            "committed": len(saved.committed),
-            "uncommitted": len(saved.left),
-            "not_committed": saved.why,
-        },
-    )
-    _give_back(log, cfg, it)
-    return {
+    lease = it.lease
+    with log.transaction():
+        if keep is not None and (row := keep()) is not None:
+            return {"stopped": row}
+        log.append(
+            EVENT,
+            it.id,
+            {
+                "note": note,
+                "holder": lease.holder if lease else log.agent_id,
+                "sha": saved.head,
+                "branch": it.branch,
+                "worktree": it.worktree,
+                "committed": len(saved.committed),
+                "uncommitted": len(saved.left),
+                "not_committed": saved.why,
+            },
+        )
+        if lease is not None:
+            L.release_claim(log, it.id, holder=lease.holder, event=lease.event, note="paused")
+    if lease is not None:
+        L.settle_remote(log, cfg, it.id, dropped=[lease.holder])
+    result = {
         "id": it.id,
         "paused": True,
         "sha": saved.head,
@@ -171,6 +180,52 @@ def _record(repo: Path, log, cfg, it, note: str) -> dict[str, Any]:
         "not_committed": saved.why,
         "woke": waiting,
     }
+    events = log.read_all()
+    current = fold(events, strict=False)
+    now = CLOCK.wall()
+    remaining = ORCH.remaining_resume_attempts(events, cfg, now)
+    current_item = current.items.get(it.id, it)
+    continuation = ORCH.continuation_row(
+        cfg,
+        current,
+        current_item,
+        note=note,
+        owner=log.agent_id,
+        now=now,
+        remaining=remaining.get(it.id),
+        repo=str(repo),
+    )
+    lease = current_item.lease
+    peer = lease and lease.live(now, cfg.lease.grace_s) and lease.holder != log.agent_id
+    if continuation["verb"] != "question" and (
+        peer or current_item.terminal or current_item.removed
+    ):
+        holder = lease.holder if peer else "operator"
+        state = "already_claimed" if peer else "terminal"
+        detail = f"owned by live peer {holder}" if peer else "terminal or removed in the fresh fold"
+        continuation = {
+            "schema": "dispatch_action@1",
+            "id": f"owned:{it.id}",
+            "kind": "ownership",
+            "state": state,
+            "verb": "none",
+            "item": it.id,
+            "owner": holder,
+            "blocker": {"kind": "peer_lease" if peer else "terminal", "detail": detail},
+            "deadline_at": int(now + cfg.lease.ttl_s),
+            "attempt_budget": 0,
+            "next_call": {
+                "cli": ORCH._cli_in_repo(
+                    f"ddflow show {shlex.quote(it.id)}", str(repo), owner=log.agent_id
+                ),
+                "mcp": {
+                    "tool": "ddflow_show",
+                    "arguments": {"id": it.id, "as_agent": log.agent_id},
+                },
+            },
+        }
+    result["continuation"] = continuation
+    return result
 
 
 def pause(
@@ -258,7 +313,7 @@ def _lost_row(repo: Path, ctx: Leaving, log, it, *, landed: bool = False) -> dic
     this one take minutes and a lease that lapsed meanwhile is someone else's. No lease also
     means lost, as someone gave it back for us, unless ``landed``: then it was our own landing.
     No lock spans the act: what is left is a claim landing between this and the event, and
-    an act already under way, which nothing can undo (`_give_back` still spares that claim)."""
+    an act already under way, which nothing can undo (the release in `_record` names the paused claim, so it still spares that one)."""
     if (landed and it.lease is None) or _mine(
         repo, it, log.agent_id, _tree_of(ctx.called_from or repo)
     ):
@@ -270,18 +325,36 @@ def _lost_row(repo: Path, ctx: Leaving, log, it, *, landed: bool = False) -> dic
 def _paused_row(
     repo: Path, ctx: Leaving, item: str, why: str, *, landed: bool = False
 ) -> dict[str, Any]:
-    """Pause ``item`` on the way out; `why` it was not finished goes in the note."""
+    """Pause ``item`` on the way out; `why` it was not finished goes in the note.
+
+    With a guard (an automatic stop), the guard's fresh fold and the pause's append share ONE
+    hold of the log's append lock (`_record`): a sibling session cannot start between the check
+    and the write (Be404de308f); one that tries waits, then finds the item paused."""
     log, cfg, st = _load_fresh(repo, ctx.agent)
     if (lost := _lost_row(repo, ctx, log, st.items[item], landed=landed)) is not None:
         return lost
     note = " -- ".join(filter(None, [ctx.note, why]))
-    done = _record(repo, log, cfg, st.items[item], note)
+
+    def keep() -> dict[str, Any] | None:
+        # Asked under the append lock, on a fold read there: the item still ours (a peer that
+        # claimed or landed it meanwhile wins), and the caller's guard (Be404de308f).
+        flog, _fcfg, fst = _load_fresh(repo, ctx.agent)
+        if (gone := _lost_row(repo, ctx, flog, fst.items[item], landed=landed)) is not None:
+            return gone
+        if ctx.guard is not None and (why_keep := ctx.guard(fst)):
+            return {"item": item, "did": "kept", "why": why_keep}
+        return None
+
+    done = _record(repo, log, cfg, st.items[item], note, keep)
+    if "stopped" in done:
+        return done["stopped"]
     return {
         "item": item,
         "did": "paused",
         "why": why,
         "committed": done["committed_count"],
         "not_committed": done["not_committed"],
+        "continuation": done["continuation"],
     }
 
 
@@ -344,8 +417,11 @@ def stop(
     called_from: Path | None = None,
     shell_cwd: Path | None = None,
     on_progress: Callable[[str], None] | None = None,
+    guard: Callable[[Any], str] | None = None,
 ) -> O.Outcome:
-    """Leave: everything held is finished (gates allowing) or paused. Pushes nothing."""
+    """Leave: everything held is finished (gates allowing) or paused. Pushes nothing.
+    ``guard`` (automatic stops) is asked of a fresh fold before each pause; what it answers
+    keeps that item held (`kept`)."""
     log, cfg, st = _load_fresh(repo, agent)
     held = _held(repo, st, log.agent_id, _tree_of(called_from or repo))
     if not held:
@@ -358,8 +434,9 @@ def stop(
             paused=[],
             left=[],
             lost=[],
+            kept=[],
         )
-    ctx = Leaving(note.strip(), model, agent, auto, called_from, shell_cwd, on_progress)
+    ctx = Leaving(note.strip(), model, agent, auto, called_from, shell_cwd, on_progress, guard)
     rows = [_leave(repo, ctx, item) for item in held]
 
     def did(what: str) -> list[str]:
@@ -372,6 +449,7 @@ def stop(
         "paused": did("paused"),
         "left": did("left"),
         "lost": did("lost"),
+        "kept": did("kept"),
         **_commit_events(log, cfg, "stop", "stop"),
     }
     if body["left"]:

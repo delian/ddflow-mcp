@@ -249,10 +249,10 @@ def test_cli_spawn_plan_returns_the_plan_as_json(repo):
     assert plan["agent_action"]["argv"][plan["agent_action"]["argv"].index("--model") + 1] == "m"
 
 
-def test_cli_without_plan_is_refused_naming_the_next_call(repo):
-    code, out, err = run_cli(repo, "spawn", "--worker", "kilo", "--model", "m")
+def test_cli_without_a_worker_is_refused_naming_the_next_call(repo):
+    code, out, err = run_cli(repo, "spawn")
     assert code == 3
-    assert "ddflow spawn --plan" in out + err
+    assert "ddflow spawn --worker" in out + err
 
 
 def test_cli_a_refused_plan_exits_3_and_names_the_next_call(repo):

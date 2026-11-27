@@ -343,9 +343,7 @@ def bound_list(body: Any, args: dict[str, Any]) -> tuple[Any, str | None]:
         return out, note
     if body.get("truncated") is True and isinstance(body.get("rows"), list):
         # Only the record lists page; a search or session list carries no `next`.
-        cap = {"search": L.SEARCH_MAX_LIMIT, "session": L.SESSION_MAX_LIMIT}.get(
-            str(body.get("record_kind")), L.LIST_MAX_LIMIT
-        )
+        cap = L.max_limit(str(body.get("record_kind")))
         if body.get("next") is not None:
             how = f"repeat the call with limit={body.get('limit')} offset={body['next']}"
         elif isinstance(body.get("limit"), int) and (body["limit"] == 0 or body["limit"] >= cap):

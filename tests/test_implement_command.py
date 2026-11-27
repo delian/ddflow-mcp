@@ -20,6 +20,12 @@ from ddflow.services import prompts as P
 from ddflow.services.adopt import AGENT_COMMANDS, MANAGED_MARK
 
 CMD = ".claude/commands/implement.md"
+KILO_WAVE = ".kilo/command/ddflow-wave.md"
+KILO_ORCHESTRATOR = ".kilo/agent/ddflow-orchestrator.md"
+KILO_TEMPLATE_FILES = (
+    "commands/kilo/ddflow-wave.md",
+    "agents/kilo/ddflow-orchestrator.md",
+)
 
 
 def _get(repo, arguments):
@@ -66,6 +72,33 @@ def test_the_loop_carries_the_rules_an_unattended_run_depends_on(must_say):
     assert must_say in P.render(P.resolve_command("implement"), scope="")
 
 
+def test_b92_the_loop_consumes_bounded_monitor_actions_instead_of_abandoning_paused_work():
+    """B92d56a6af6: typed dispatch actions must reach the actual unattended calling path."""
+    text = P.render(P.resolve_command("implement"), scope="")
+    for needle in (
+        "ddflow_dispatch",
+        "agent_action",
+        "resume",
+        "question",
+        "operator_unavailable",
+        "deadline_at",
+        "attempt_budget",
+    ):
+        assert needle in text
+    scoped = P.render(P.resolve_command("implement"), scope="fix-X finish the remaining gates")
+    assert "verified leading task/phase id" in scoped
+    assert "item` parameter set to `fix-X finish the remaining gates" not in scoped
+    assert "guidance-only scope omits `item`" in scoped
+
+
+def test_b92_phase_prompt_consumes_dispatch_child_actions_without_a_second_id_filter():
+    """Roborev 5340: dispatch(item=P1) already scopes actions to P1's descendants."""
+    text = P.render(P.resolve_command("implement"), scope="P1")
+
+    assert "already scoped to the requested task or phase and its descendants" in text
+    assert "ignoring every action outside that resolved id" not in text
+
+
 def test_the_reviewer_rules_live_once_in_the_driver_not_in_the_loop():
     """A copied rule drifts. The loop defers to the driver for everything per-item."""
     from ddflow.infra.paths import templates_dir
@@ -106,7 +139,31 @@ def test_adopt_for_claude_writes_implement_which_hands_the_command_to_loop(repo)
 def test_adopt_writes_no_slash_command_for_an_agent_that_has_none(repo):
     run_cli(repo, "adopt", "--agents", "cursor")
     assert not (repo / CMD).exists()
-    assert set(AGENT_COMMANDS) == {"claude", "kilo"}
+    assert set(AGENT_COMMANDS) == {"claude"}
+
+
+def test_adopt_for_kilo_emits_no_dedicated_orchestrator(repo):
+    code, _out, err = run_cli(repo, "adopt", "--agents", "kilo")
+
+    assert code == 0, err
+    assert not (repo / KILO_WAVE).exists()
+    assert not (repo / KILO_ORCHESTRATOR).exists()
+    delta = " ".join((repo / "docs/ddflow/drivers/deltas/kilo-cline.md").read_text().split())
+    assert "standard `implement` MCP prompt" in delta
+    assert "BACKGROUND `task` subagent" in delta
+    assert "FOREGROUND session goal" in delta
+    assert "operator's main chat" in delta
+    assert "MCP prompt is not a slash-command file" in delta
+    # roborev 5438: ordinary bugs-first ordering is not a bug-only queue filter.
+    assert "bug-only refill" not in delta
+    assert "ddflow-wave" not in delta
+    assert "ddflow-orchestrator" not in delta
+
+
+def test_the_kilo_dedicated_orchestrator_templates_are_gone():
+    root = Path(__file__).resolve().parents[1] / "ddflow" / "templates"
+
+    assert all(not (root / rel).exists() for rel in KILO_TEMPLATE_FILES)
 
 
 def test_adopt_keeps_a_projects_own_implement_command(repo):

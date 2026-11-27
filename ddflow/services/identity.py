@@ -187,9 +187,44 @@ def via_mcp() -> Iterator[None]:
         _MCP_CALL.reset(token)
 
 
-def _marker(requested_agent: str) -> str:
-    if requested_agent:
+#: What the CLI resolved for THIS invocation: (name, origin). ``resolved`` when the caller named
+#: nobody (the tree-derived default, `[agent].id`, an alias); ``declared`` when a harness above
+#: the shell declared it with `ddflow_identify`. ("", "") outside a CLI invocation.
+RESOLVED = "resolved"
+DECLARED = "declared"
+_CLI_SELF: ContextVar[tuple[str, str]] = ContextVar("ddflow_cli_self", default=("", ""))
+
+
+def note_cli_identity(name: str, origin: str) -> None:
+    """The CLI context says who this invocation resolved to WITHOUT being asked (``origin``
+    `RESOLVED`) or through a harness's declaration (`DECLARED`); ``name`` "" clears it (the
+    caller typed `--agent`).
+
+    A command handed the resolved id as its ``agent`` made a person at their own terminal look
+    like an agent that typed `--agent <host>-<repo>-<hash>` and refused them every person-only
+    act (B317f564e82). The name alone cannot say whether anybody asked for it, so the one place
+    that knows records it and `_marker` reads it: no caller has to pass the right string."""
+    _CLI_SELF.set((name, origin) if name else ("", ""))
+
+
+def _named_marker(requested_agent: str) -> str:
+    """Why ``requested_agent`` marks an agent's call, or "" when it is only this invocation's
+    own resolved identity, which nobody typed."""
+    name, origin = _CLI_SELF.get()
+    if requested_agent != name:
         return f"--agent {requested_agent}"
+    if origin == DECLARED:
+        return (
+            f"identity {requested_agent}, declared with ddflow_identify by an agent harness "
+            "that is a parent process of this shell; no --agent was typed, and that harness "
+            "withdraws it with ddflow_identify without a name"
+        )
+    return ""
+
+
+def _marker(requested_agent: str) -> str:
+    if requested_agent and (why := _named_marker(requested_agent)):
+        return why
     if os.environ.get("DDFLOW_AGENT"):
         return f"DDFLOW_AGENT={os.environ['DDFLOW_AGENT']}"
     for var in HARNESS_MARKERS:
@@ -230,9 +265,18 @@ def is_agent(requested_agent: str = "", via_mcp: bool = False) -> str:
     return agent_marker(requested_agent)  # marker: MCP call too
 
 
-def bind(cfg: Config, who: AgentId) -> None:
+def bind(cfg: Config, who: AgentId, *, cli_asked: str | None = None) -> None:
     """Record the resolved identity on ``cfg`` (value and the layer that won), as one
-    invocation's fact that every surface must agree on."""
+    invocation's fact that every surface must agree on. ``cli_asked``: given by the CLI context
+    alone, the name its caller asked for ("" for nobody), which says whether the resolved id
+    is anybody's request (`note_cli_identity`). The layer cannot say it: a typed `--agent`
+    that is a live alias resolves under the layer ``alias``, and is an agent's all the same.
+    """
+    if cli_asked is not None:
+        if who.source == "ddflow_identify":
+            note_cli_identity(who.id, DECLARED)
+        else:
+            note_cli_identity("" if cli_asked else who.id, RESOLVED)
     if who.id != cfg.agent.id:
         cfg.agent.id = who.id
         cfg.sources["agent.id"] = who.source

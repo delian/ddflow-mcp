@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 from ddflow.config import Config
+from ddflow.config_sections.dispatch import DispatchConfig
 from ddflow.services.dispatch import nudge as N
 
 H = importlib.import_module("ddflow.api.setup.hooks")
@@ -76,6 +77,388 @@ def test_cap_respected_lists_no_more_than_free_slots_and_max_items():
 def test_text_is_token_capped():
     text, _ = _decide(_data(2, ("x" * 300, "y" * 300)), max_chars=80)
     assert 0 < len(text) <= 80
+
+
+def test_b92_resume_action_triggers_the_hint_without_a_launch_template_start():
+    """B92d56a6af6: starts=[] used to hide the only continuation the queue offered."""
+    action = {
+        "verb": "resume",
+        "item": "paused-item",
+        "owner": "controller",
+        "state": "actionable",
+        "deadline_at": 2000,
+        "attempt_budget": 2,
+        "next_call": {"cli": "ddflow claim paused-item"},
+    }
+    text, _ = _decide({**_data(1), "actions": [action]})
+    assert "resume paused-item" in text and "ddflow claim paused-item" in text
+    assert "controller" in text and "2000" in text
+
+
+def test_b92_overlong_instruction_does_not_hide_independent_fill():
+    resume = {
+        "verb": "resume",
+        "item": "research-item",
+        "owner": "controller",
+        "state": "actionable",
+        "next_call": {"cli": "ddflow claim research-item --repo /a/very/long/repository/path"},
+    }
+    fill = {
+        "verb": "fill",
+        "item": "OTHER",
+        "owner": "controller",
+        "state": "actionable",
+        "next_call": {"cli": "ddflow claim OTHER"},
+    }
+
+    text, _ = _decide({**_data(1, ("OTHER",)), "actions": [resume, fill]}, max_chars=40)
+
+    assert "start: OTHER" in text
+    assert "research-item --repo" not in text
+
+
+def test_b92_overlong_typed_routes_are_suppressed_not_partially_clipped():
+    """Roborev 5376: exact commands and approval envelopes are all-or-nothing."""
+    action = {
+        "verb": "resume",
+        "item": "research-item",
+        "owner": "controller",
+        "state": "actionable",
+        "next_call": {"cli": "ddflow claim research-item --repo /a/very/long/repository/path"},
+    }
+
+    text, _ = _decide({**_data(1), "actions": [action]}, max_chars=40)
+
+    assert text == ""
+
+
+def test_b92_suppressed_long_route_does_not_start_a_shown_cooldown():
+    action = {
+        "verb": "resume",
+        "item": "research-item",
+        "owner": "controller",
+        "state": "actionable",
+        "next_call": {"cli": "ddflow claim research-item --repo /a/very/long/repository/path"},
+    }
+    now = 1000.0
+
+    text, state = _decide({**_data(1), "actions": [action]}, now=now, max_chars=40)
+
+    assert text == "" and state.get("at") is None
+    short, _ = _decide({**_data(1, ("SHORT",)), "actions": []}, state=state, now=now + 1)
+    # The cooldown state is passed explicitly: a suppressed hint was never SHOWN.
+    assert "start: SHORT" in short
+
+
+def test_b92_merged_completion_reaches_nudge_without_start_or_slot():
+    """Roborev 5324: finishing landed work needs neither a launch template nor a free slot."""
+    action = {
+        "verb": "complete",
+        "item": "merged-item",
+        "owner": "controller",
+        "state": "actionable",
+        "deadline_at": 2000,
+        "attempt_budget": 1,
+        "next_call": {"cli": "ddflow complete merged-item --agent controller"},
+    }
+
+    text, _ = _decide({**_data(0), "actions": [action]})
+
+    assert "complete merged-item" in text
+    assert "ddflow complete merged-item --agent controller" in text
+
+
+def test_b92_actionable_no_worktree_resume_needs_no_aggregate_free_slot():
+    """Roborev 5372: row admission is authoritative when trees are full but flight is free."""
+    action = {
+        "verb": "resume",
+        "item": "research-item",
+        "owner": "controller",
+        "state": "actionable",
+        "deadline_at": 2000,
+        "attempt_budget": 1,
+        "next_call": {"cli": "ddflow claim research-item --agent controller"},
+    }
+
+    text, _ = _decide({**_data(0), "actions": [action]})
+
+    assert "resume research-item" in text
+    assert "ddflow claim research-item --agent controller" in text
+
+
+def test_b92_no_worktree_fill_text_does_not_claim_zero_usable_slots():
+    action = {
+        "verb": "fill",
+        "item": "LIGHT",
+        "owner": "controller",
+        "state": "actionable",
+        "next_call": {"cli": "ddflow claim LIGHT"},
+    }
+
+    text, _ = _decide({**_data(0), "actions": [action]})
+
+    assert "start no-worktree: LIGHT" in text
+    assert "0 slots free" not in text
+
+
+def test_b92_nudge_knob_documents_zero_slot_continuations():
+    """Roborev 5331: the knob help must match the continuation behavior it enables."""
+    doc = DispatchConfig.__dataclass_fields__["nudge"].metadata["ddflow.knob"].doc
+
+    assert "without a free slot" in doc
+    assert "completion" in doc
+    assert "question" in doc
+
+
+def test_b92_zero_global_budget_never_falls_back_to_raw_starts():
+    action = {
+        "verb": "fill",
+        "item": "fix-A",
+        "owner": "operator",
+        "state": "operator_unavailable",
+        "deadline_at": 2000,
+        "attempt_budget": 0,
+        "next_call": {"cli": "ddflow claim fix-A --agent controller"},
+        "question": "Fill fix-A manually; no automatic retry is running.",
+    }
+
+    text, _ = _decide({**_data(2, ("fix-A",)), "actions": [action]})
+
+    assert "start:" not in text
+    assert "question fix-A" in text
+
+
+def test_b92_bounded_fill_actions_trim_raw_start_fallback():
+    actions = [
+        {
+            "verb": "fill",
+            "item": item,
+            "owner": "controller",
+            "state": "actionable",
+            "next_call": {"cli": f"ddflow claim {item}"},
+        }
+        for item in ("a", "b")
+    ]
+
+    text, _ = _decide({**_data(3, ("a", "b", "c")), "actions": actions})
+
+    assert "start: a, b" in text and "start: a, b, c" not in text
+
+
+def test_b92_output_budget_help_matches_typed_and_zero_slot_routes():
+    chars = DispatchConfig.__dataclass_fields__["nudge_max_chars"].metadata["ddflow.knob"].doc
+    items = DispatchConfig.__dataclass_fields__["nudge_max_items"].metadata["ddflow.knob"].doc
+    assert "compact" in chars or "compaction" in chars
+    assert "suppress" in chars
+    assert "pending" in items.lower()
+    assert "completion" in items and "no-worktree" in items
+    assert "ordinary" in items
+
+
+def test_b92_shared_resume_budget_help_covers_both_consumers():
+    doc = DispatchConfig.__dataclass_fields__["resume_per_lane_h"].metadata["ddflow.knob"].doc
+
+    assert "per-item acquisitions" in doc
+    assert "item.paused" in doc and "lease.expired" in doc
+    assert "lane.resume" in doc and "session_start=auto" in doc
+    assert "0 disables both" in doc
+
+
+def test_b92_pending_question_reaches_chat_even_when_no_slot_is_free():
+    action = {
+        "verb": "question",
+        "item": "paused-item",
+        "owner": "operator",
+        "state": "waiting_operator",
+        "deadline_at": 2000,
+        "attempt_budget": 0,
+        "next_call": {"cli": "ddflow approvals ask Qexact"},
+        "approval": {"id": "Qexact", "digest": "abc123", "expires_at": "2026-11-26T18:00:00Z"},
+    }
+    text, _ = _decide({**_data(0), "actions": [action]})
+    assert "question paused-item" in text and "ddflow approvals ask Qexact" in text
+    for needle in ("Qexact", "abc123", "2026-11-26T18:00:00Z"):
+        assert needle in text
+
+
+def test_b92_pending_question_shares_the_hint_with_independent_work():
+    question = {
+        "verb": "question",
+        "item": "fix-A",
+        "owner": "operator",
+        "deadline_at": 2000,
+        "attempt_budget": 0,
+        "next_call": {"cli": "ddflow approvals ask Qexact"},
+        "approval": {"id": "Qexact", "digest": "abc123", "expires_at": "2026-11-26T18:00:00Z"},
+    }
+    fill = {
+        "verb": "fill",
+        "item": "fix-B",
+        "owner": "controller",
+        "state": "actionable",
+        "next_call": {"cli": "ddflow claim fix-B"},
+    }
+
+    text, _ = _decide({**_data(1, ("fix-B",)), "actions": [question, fill]})
+
+    assert "question fix-A" in text and "Qexact/abc123" in text
+    assert "start: fix-B" in text
+
+
+def test_b92_pending_question_shares_recovery_and_completion_hints():
+    question = {
+        "verb": "question",
+        "item": "fix-B",
+        "owner": "operator",
+        "next_call": {"cli": "ddflow approvals ask Qlater"},
+        "approval": {"id": "Qlater", "digest": "def456", "expires_at": "2026-11-28T00:00:00Z"},
+    }
+    for verb in ("recover", "complete"):
+        action = {
+            "verb": verb,
+            "item": "fix-A",
+            "owner": "controller",
+            "state": "actionable",
+            "next_call": {"cli": f"ddflow {verb} fix-A"},
+        }
+        text, _ = _decide({**_data(1), "actions": [action, question]})
+        assert f"{verb} fix-A" in text
+        assert "question fix-B" in text
+        assert "Qlater/def456/2026-11-28T00:00:00Z" in text
+        assert "ddflow approvals ask Qlater" in text
+
+
+def test_b92_compact_manual_question_never_becomes_an_autonomous_claim():
+    """Roborev 5390: unavailable compaction keeps its manual state and zero budget."""
+    action = {
+        "verb": "fill",
+        "item": "fix-A",
+        "owner": "operator",
+        "state": "operator_unavailable",
+        "attempt_budget": 0,
+        "next_call": {"cli": "ddflow claim fix-A --repo /a/very/long/checkout/path"},
+        "question": (
+            "Fill fix-A manually before 2000: ddflow claim fix-A --repo /a/very/long/checkout/path. "
+            "The configured controller action/attempt budget is zero; no automatic retry is running."
+        ),
+    }
+    data = {**_data(1), "actions": [action]}
+    limit = len(N._plan_text(data, 1, 2)) - 1
+
+    text, _ = _decide(data, max_chars=limit)
+
+    assert "manual question fill fix-A" in text
+    assert "attempt_budget=0" in text
+    assert action["next_call"]["cli"] in text
+    assert "start: fix-A" not in text
+
+
+def test_b92_compact_hint_preserves_exact_question_and_recovery_routes():
+    """Duck#14: optional prose shrinks before exact routes or question identity disappear."""
+    question = {
+        "verb": "question",
+        "item": "fix-B",
+        "owner": "operator",
+        "next_call": {"cli": "ddflow approvals ask Qcompact"},
+        "approval": {"id": "Qcompact", "digest": "abc123", "expires_at": "2026-11-28T00:00:00Z"},
+    }
+    recover = {
+        "verb": "recover",
+        "item": "fix-A",
+        "owner": "controller",
+        "state": "actionable",
+        "deadline_at": 2000,
+        "attempt_budget": 1,
+        "next_call": {"cli": "locked"},  # replaced below by a target-preserving route
+    }
+    recover["next_call"]["cli"] = (
+        "ddflow recover --item fix-A --adopt --repo /a/very/long/checkout/path"
+    )
+    data = {**_data(1), "actions": [recover, question]}
+    limit = len("; ".join(N._compact_operation(action) for action in (recover, question)))
+    assert limit < len(N._plan_text(data, 1, 2))
+
+    text, _ = _decide(data, max_chars=limit)
+
+    assert "Qcompact/abc123/2026-11-28T00:00:00Z" in text
+    assert "ddflow approvals ask Qcompact" in text
+    assert recover["next_call"]["cli"] in text
+    assert len(text) <= limit
+
+
+def test_b92_route_less_question_does_not_hide_an_executable_recovery():
+    """RD#2: an empty route is not a continuation and must not suppress independent work."""
+    empty = {
+        "verb": "question",
+        "item": "fix-A",
+        "owner": "op",
+        "next_call": {"tool": "AskUserQuestion"},
+    }
+    recover = {
+        "verb": "recover",
+        "item": "fix-B",
+        "owner": "controller",
+        "state": "actionable",
+        "next_call": {"cli": "ddflow recover --item fix-B --plan"},
+    }
+    text, _ = _decide({**_data(1), "actions": [empty, recover], "starts": [{"item": "fix-C"}]})
+    assert "recover fix-B" in text and "ddflow recover --item fix-B --plan" in text
+
+
+def test_b92_exact_question_surfaces_even_without_a_cli_route():
+    """Delta-RD#8: a valid person decision is not route-less merely because the transport differs."""
+    action = {
+        "verb": "question",
+        "item": "fix-A",
+        "owner": "op",
+        "deadline_at": 2000,
+        "attempt_budget": 0,
+        "question": "Approve exactly this state?",
+        "next_call": {"tool": "AskUserQuestion"},
+        "approval": {"id": "ap-77", "digest": "d1", "expires_at": "2026-11-26T18:00:00Z"},
+    }
+    text, _ = _decide({**_data(0), "actions": [action]})
+    assert "question fix-A" in text and "Approve exactly this state?" in text
+    for needle in ("ap-77", "d1", "2026-11-26T18:00:00Z"):
+        assert needle in text
+
+
+def _unavailable_resume():
+    return {
+        "verb": "resume",
+        "item": "PAUSED",
+        "owner": "operator",
+        "state": "operator_unavailable",
+        "question": "Resume PAUSED manually before 2000: ddflow claim PAUSED; no automatic retry.",
+        "next_call": {"cli": "ddflow claim PAUSED"},
+    }
+
+
+def test_b92_unavailable_resume_falls_through_to_independent_work():
+    text, _ = _decide(
+        {**_data(1), "actions": [_unavailable_resume()], "starts": [{"item": "fix-C"}]}
+    )
+    assert "fix-C" in text and "resume PAUSED" not in text and "question PAUSED" not in text
+
+
+def test_b92_unavailable_resume_cannot_reappear_as_its_raw_start():
+    text, _ = _decide({**_data(1, ("PAUSED",)), "actions": [_unavailable_resume()]})
+
+    assert "start: PAUSED" not in text
+    assert "question PAUSED" in text
+
+
+def test_b92_unavailable_resume_does_not_hide_unrelated_raw_starts():
+    text, _ = _decide({**_data(1, ("PAUSED", "OTHER")), "actions": [_unavailable_resume()]})
+
+    assert "start: OTHER" in text and "start: PAUSED" not in text
+    assert "question PAUSED" not in text
+
+
+def test_b92_unavailable_resume_degrades_to_manual_question_without_independent_work():
+    text, _ = _decide({**_data(1), "actions": [_unavailable_resume()]})
+    assert "question PAUSED" in text and "no automatic retry" in text
+    assert "resume PAUSED" not in text
 
 
 def test_steer_moves_ride_along_but_never_trigger():

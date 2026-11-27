@@ -25,10 +25,15 @@ import importlib
 import re
 from pathlib import Path
 
+from ..adapters import lifecycle_abandon as abandon_port
+from ..adapters.clock import DEFAULT as CLOCK
+from ..config import Config
 from ..infra import fsio
 from ..infra import worktree as W
 from ..services import leases as L
 from ..services import mergequeue as MQ
+from ..services import treefence as TF
+from ..services.leases.lifecycle import _drain_remote_drops
 
 #: Marker file that stops `recover --apply` from running anything (plan stays dry).
 KILL_SWITCH = "recovery.stop"
@@ -101,7 +106,7 @@ def job_rows(st, jobs) -> list[dict]:
 def apply(repo: Path, log, agent: str, actions, cfg=None) -> list[dict]:
     """Run each SAFE_AUTO action, once, under the flock; PROPOSE/OPERATOR are shown only.
 
-    Returns one row per action: ``applied`` True/False and what was recorded. An action
+    Returns one row per action, IN INPUT ORDER: ``applied`` True/False and what was recorded. An action
     whose precondition no longer holds (already expired, job already ended, the queue
     entry moved) is applied=False with its reason, never an error: folding twice is a
     no-op by the doc's design, so re-applying is the expected and safe outcome.
@@ -109,7 +114,13 @@ def apply(repo: Path, log, agent: str, actions, cfg=None) -> list[dict]:
     The kill switch is read again under the flock, immediately before acting: the
     operator can pull the brake after the caller's own pre-check, and the pointer check
     is cheap enough to mean it."""
-    rows = []
+    # Tree repairs come AFTER lease/commit effects. Their own config writes must not make a
+    # later fenced action look externally changed. Execution priority does NOT change the
+    # public result contract: each result remains at the supplied action's original index.
+    ordered = sorted(
+        enumerate(actions), key=lambda pair: pair[1].evidence.get("effect") == "repair_base_ref"
+    )
+    results = []
     with pass_lock(repo) as lock:
         if not lock:
             return [
@@ -120,36 +131,143 @@ def apply(repo: Path, log, agent: str, actions, cfg=None) -> list[dict]:
                 }
                 for a in actions
             ]
-        for i, a in enumerate(actions):
+        for executed, (position, a) in enumerate(ordered):
             if kill_switch(repo, cfg):
                 # Re-read per action: the operator can pull the brake mid-pass and the
                 # remaining SAFE_AUTO must stop. The note says which of the two it was.
                 note = (
                     "the kill switch was pulled mid-pass"
-                    if i
+                    if executed
                     else "the kill switch is on: nothing ran"
                 )
-                rows += [{"item": x.item, "applied": False, "note": note} for x in actions[i:]]
+                results += [
+                    (index, {"item": x.item, "applied": False, "note": note})
+                    for index, x in ordered[executed:]
+                ]
                 break
             try:
-                rows.append(_one_safe(repo, log, agent, a, L, MQ))
+                results.append((position, _one_safe(repo, log, agent, a, L, MQ, cfg)))
             except Exception as e:  # one bad step must not sink the pass
-                rows.append({"item": a.item, "applied": False, "note": f"failed: {e!r}"})
-    return rows
+                results.append(
+                    (position, {"item": a.item, "applied": False, "note": f"failed: {e!r}"})
+                )
+    return [row for _position, row in sorted(results)]
 
 
-def _one_safe(repo, log, agent, a, L, MQ) -> dict:
+def fence_actions(repo: Path, st, actions, recoveries) -> None:
+    """Bind lease/tree effects to the exact measurements that authorised them.
+
+    ``recoveries`` and ``st`` are the same snapshot the plan was triaged from. The fence is
+    data, not a capability: ``apply`` proves every field again under the log's append lock.
+    """
+    rows = {r.item: r for r in recoveries}
+    for action in actions:
+        if action.evidence.get("effect") not in ("expire", "abandon_stale_backlog"):
+            continue
+        rec = rows.get(action.item)
+        if rec is None:
+            continue
+        it = st.items.get(rec.item)
+        action.evidence["fence"] = {
+            **TF.claim_snapshot(it.lease if it is not None else None),
+            **TF.tree_evidence(rec),
+        }
+
+
+def _config(repo: Path, cfg):
+    if cfg is not None:
+        return cfg
+    return Config.load(repo)
+
+
+def _lease_fence_problem(log, lease, expected, cfg) -> str:
+    """Compare the current claim with the exact claim the recovery scan measured."""
+    if changed := TF.claim_mismatch(lease, expected, CLOCK.wall(), cfg.lease.grace_s):
+        return changed
+    if lease is not None and L.foreign(lease, log.clone_id(create=False)):
+        return "claim changed or is foreign: its tree cannot be measured safely here"
+    return ""
+
+
+def _fence_problem(repo: Path, log, a, cfg, *, st) -> str:
+    """Why the original lease/tree measurement no longer authorises this effect.
+
+    The caller holds ``log.transaction()`` for this check and its effect. A missing fence,
+    an unknown owner, a live/renewed/different lease, an adopted/foreign tree, or an
+    unmeasurable/changed tree all fail closed. ``None`` is never read as clean.
+    """
+    expected = a.evidence.get("fence")
+    required = {
+        "lease_event",
+        "holder",
+        "renewed_at",
+        "worktree",
+        "adopted",
+        "dirty_files",
+        "unmerged_commits",
+        "behind",
+        "code_behind",
+        "head",
+        "dirty_digest",
+    }
+    if not isinstance(expected, dict) or not required <= expected.keys():
+        return "stale action has no complete claim/tree fence; rescan instead of expiring"
+    it = st.items.get(a.item)
+    if it is None:
+        return "item changed since the recovery scan: it no longer exists"
+    lease = it.lease
+    if changed := _lease_fence_problem(log, lease, expected, cfg):
+        return changed
+    kind = "expired_lease" if lease is not None else "orphan_worktree"
+    rec = L.Recovery(
+        it.id,
+        lease.holder if lease is not None else "(none)",
+        kind,
+        (lease.worktree if lease is not None else "") or it.worktree,
+        branch=(lease.branch if lease is not None else it.branch) or it.branch,
+        adopted=it.adopted,
+    )
+    L._measure(rec, repo, cfg, capture_fence=True)
+    return TF.tree_mismatch(
+        rec, expected, check_drift=a.evidence.get("effect") == "abandon_stale_backlog"
+    )
+
+
+def _decision_state(log):
+    """A fold whose private, in-memory mark proves the successful optimistic decision."""
+    mark = log.mark()
+    state = L._fold(log)
+    state._recovery_log_mark = mark
+    return state
+
+
+def _expire(repo: Path, log, a, cfg) -> dict:
+    """Expire only the exact expired lease and unchanged tree named by the plan."""
+    config = _config(repo, cfg)
+    with log.decide_then_append(lambda: _decision_state(log)) as snapshot:
+        if changed := _fence_problem(repo, log, a, config, st=snapshot):
+            return {"item": a.item, "applied": False, "note": changed}
+        recorded = L.expire(
+            log,
+            a.item,
+            reason="recovery-plan sweep: clean tree",
+            verified_state=snapshot,
+        )
+    _drain_remote_drops(log, snapshot)
+    return {
+        "item": a.item,
+        "applied": bool(recorded),
+        "note": a.reason if recorded else "an expiry is already recorded",
+    }
+
+
+def _one_safe(repo, log, agent, a, L, MQ, cfg=None) -> dict:
     """One action under the flock, its own precondition re-checked immediately before it
     acts. PROPOSE/OPERATOR come back shown-only; an unexpected step reports, never sinks."""
     if a.cls != "safe_auto":
         return {"item": a.item, "applied": False, "note": f"{a.cls} is shown only"}
     if a.evidence.get("effect") == "expire":
-        recorded = L.expire(log, a.item, reason="recovery-plan sweep: clean tree")
-        return {
-            "item": a.item,
-            "applied": bool(recorded),
-            "note": a.reason if recorded else "an expiry is already recorded",
-        }
+        return _expire(repo, log, a, cfg)
     if a.evidence.get("effect") == "record_unavailable":
         GA = importlib.import_module("ddflow.api.gates")
         swept = GA.sweep_dead_runs(repo, agent, a.item)
@@ -169,7 +287,7 @@ def _one_safe(repo, log, agent, a, L, MQ) -> dict:
     if a.evidence.get("effect") == "repair_base_ref":
         return _repair_base_ref(repo, a)
     if a.evidence.get("effect") == "abandon_stale_backlog":
-        return _abandon_stale_backlog(repo, agent, a)
+        return _abandon_stale_backlog(repo, log, agent, a, cfg)
     return {
         "item": a.item,
         "applied": False,
@@ -231,23 +349,62 @@ def _salvage_dirty_diff(repo: Path, item: str, wt) -> Path | None:
     return patch
 
 
-def _abandon_stale_backlog(repo: Path, agent: str, a) -> dict:
-    """Export the dirty diff, then abandon the stale-backlog item (DX-orphan-auto-abandon).
-
-    The diff is written FIRST: `abandon` disposes the tree right after the record, and the
-    patch is the proof the uncommitted work was preserved (the disposal guard then keeps a
-    truly-dirty tree, so nothing is lost either way)."""
-    item = a.item
-    wt = W.load_path(repo, a.evidence.get("worktree", "")) if a.evidence.get("worktree") else None
-    patch = _salvage_dirty_diff(repo, item, wt)
-    LC = importlib.import_module("ddflow.api.lifecycle.complete")
-    out = LC.abandon(repo, item, reason="stale-backlog", agent=agent)
+def _abandon_result(out, item: str, patch: Path | None) -> dict:
+    """Turn an existing abandon outcome into the recovery result, including its disposal."""
     if out.exit != 0:
         return {"item": item, "applied": False, "note": f"abandon refused: {out.reason}"}
     note = "abandoned (stale-backlog)"
     if patch is not None:
         note += f"; dirty diff exported to {patch}"
     return {"item": item, "applied": True, "note": note}
+
+
+def _abandon_with_patch(repo: Path, agent: str, a, patch: Path | None) -> dict:
+    """Settle an already-exported stale-backlog item through the existing guarded abandon."""
+    out = abandon_port.abandon(repo, a.item, reason="stale-backlog", agent=agent)
+    return _abandon_result(out, a.item, patch)
+
+
+def _abandon_now(repo: Path, agent: str, a) -> dict:
+    """Export the dirty diff, then run the existing guarded abandon operation."""
+    wt = W.load_path(repo, a.evidence.get("worktree", "")) if a.evidence.get("worktree") else None
+    patch = _salvage_dirty_diff(repo, a.item, wt)
+    return _abandon_with_patch(repo, agent, a, patch)
+
+
+def _abandon_stale_backlog(repo: Path, log, agent: str, a, cfg) -> dict:
+    """Revalidate the stale measurement, then abandon that same stale-backlog state.
+
+    The append lock spans measurement, one export and settlement. The final measurement is
+    immediately adjacent to settlement: there is no second export in between to reopen the
+    check/effect gap or silently delete a live peer's newly committed state.
+    """
+    if "fence" not in a.evidence and a.item not in L._fold(log).items:
+        # Preserve the legacy isolated-helper contract for a fake item with no owner/tree
+        # record. Real logged work never takes this path: every production plan is fenced.
+        return _abandon_now(repo, agent, a)
+    config = _config(repo, cfg)
+    with log.decide_then_append(lambda: _decision_state(log)) as snapshot:
+        if changed := _fence_problem(repo, log, a, config, st=snapshot):
+            return {"item": a.item, "applied": False, "note": changed}
+        wt_text = a.evidence.get("worktree", "")
+        wt = W.load_path(repo, wt_text) if wt_text else None
+        patch = _salvage_dirty_diff(repo, a.item, wt)
+        if changed := _fence_problem(repo, log, a, config, st=snapshot):
+            return {"item": a.item, "applied": False, "note": changed}
+        out = abandon_port.abandon(
+            repo,
+            a.item,
+            reason="stale-backlog",
+            agent=agent,
+            verified_state=snapshot,
+        )
+    # No O(all-events) lifecycle fold or remote-process call is hidden in the outer transaction.
+    _drain_remote_drops(log, snapshot)
+    # The lifecycle-abandon port owns the continuation/cleanup boundary. Missing cleanup is
+    # always a registration failure, never one of the selectable action semantics.
+    out = abandon_port.dispose(out, snapshot)
+    return _abandon_result(out, a.item, patch)
 
 
 def _requeue(repo, agent, a, MQ) -> dict:

@@ -31,6 +31,7 @@ COMMANDS: tuple[Command, ...] = (
             "committed_count",
             "uncommitted_count",
             "not_committed",
+            "continuation",
             "woke",
             "wake",
         ),

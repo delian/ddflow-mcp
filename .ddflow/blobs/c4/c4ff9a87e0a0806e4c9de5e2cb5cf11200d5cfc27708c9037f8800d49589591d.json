@@ -1,0 +1,1 @@
+{"ids":["tests/test_compat_json.py::test_the_result_schemas_are_pinned","tests/test_log_read_cache_datawrites.py::test_nothing_in_the_package_mutates_an_events_data_dict"],"sha":"ed33ee5e395d25bcc2399d2b6825074d170f9182"}

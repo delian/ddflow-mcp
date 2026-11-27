@@ -90,10 +90,17 @@ def test_configured_reviewer_name_uses_its_declared_family(repo, log):
     cfg, names = _config_with_named_reviewer(repo, name, "deepseek")
     _item(log)
     G.record(log, cfg, "T1", "critic", "passed", evidence={"model": name})
-    ok, why = G.reviewer_independence(
-        fold(log.read_all()), cfg, "T1", "claude-opus-5", named_families=names
+    from ddflow.services.completion.rules import _independence
+
+    state = fold(log.read_all())
+    why, blockers = _independence(
+        state, cfg, state.items["T1"], "claude-opus-5", None, None, None, repo=repo
     )
-    assert ok and "deepseek" in why, why
+    assert blockers == [], (why, blockers)
+    ok, direct_why = G.reviewer_independence(
+        state, cfg, "T1", "claude-opus-5", named_families=names
+    )
+    assert ok and "deepseek" in direct_why, direct_why
 
 
 def test_configured_name_in_author_family_is_not_independent(repo, log):

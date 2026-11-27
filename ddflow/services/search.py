@@ -572,9 +572,10 @@ def search(
         raise SearchError(f"unknown mode {mode!r}: one of {', '.join(MODES)}")
     if not (query or "").strip():
         raise SearchError("nothing to search for: give some text")
-    if limit < 1:
-        raise SearchError(f"limit must be at least 1, got {limit}")
-    limit = min(limit, MAX_LIMIT)
+    cap = L.max_limit("search")
+    if limit < 0:
+        raise SearchError(f"limit must be 0 (the most, {cap}) or more, got {limit}")
+    limit = min(limit, cap) if limit else cap
     kinds = _sources(f)
     names = _source_names(f)
     rx = check_regex(query) if mode == "regex" else None

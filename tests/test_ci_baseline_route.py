@@ -12,7 +12,21 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from ddflow.api import cirun
+from ddflow.services import archifaces as I
 from ddflow.services import testscope
+
+
+def test_cirun_running_gate_env_stays_at_two_read_sites():
+    """B1c6ebc2f6a: this env interface cannot grow regardless of other interface failures."""
+    census = I.scan(Path(__file__).resolve().parents[1])
+    sites = [
+        site
+        for family in census.families
+        if family.kind == "env" and family.family == cirun.IN_GATE_ENV
+        for site in family.sites
+        if site.path == "ddflow/api/cirun.py"
+    ]
+    assert len(sites) == 2
 
 
 def _item(outcome: str) -> SimpleNamespace:
@@ -46,10 +60,9 @@ def test_no_baseline_note_without_failing_tests_or_an_item(monkeypatch):
     assert "failing_ids_note" not in data
 
 
-def test_no_baseline_note_under_gate_run_ci(monkeypatch):
-    monkeypatch.setenv(cirun.IN_GATE_ENV, "ci")
+def test_no_baseline_note_under_gate_run_ci():
     data = {"failing_ids": "blob"}
-    cirun._note_unmeasured_baseline("T1", data)
+    cirun._note_unmeasured_baseline("T1", data, in_ci_gate=True)
     assert "failing_ids_note" not in data
 
 
