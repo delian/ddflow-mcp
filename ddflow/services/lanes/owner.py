@@ -497,22 +497,44 @@ def _stale(recs: list[Owned] | None, lane: str, here: PO.Instance) -> str:
     )
 
 
-def other_session(
+def not_the_claimer(
     events: Sequence[Event], cfg: Config, lane: str, here: PO.Instance | None
-) -> Owned | None:
-    """The owner record of ``lane`` when ``here`` is NOT that owner, else None.
+) -> str:
+    """Why ``here`` is not the control session whose claim ``lane`` holds, '' when it is or
+    when nothing says otherwise.
 
     For a caller that carries a lane's NAME without having said who it is (Bb065a37591): a
     tree-derived default name is shared by every process standing in that tree, so the name
-    does not show that the caller is the session whose claim it was. A caller under no known
-    control session has nothing to show and is not the owner either. None when the lane has no
-    owner on record (nothing to compare with) or ``[lane_owner] fence = off``."""
-    if cfg.lane_owner.fence == "off":
-        return None
+    does not show that the caller made the claim. A claim records its control session with the
+    lease (`record_claim`, under the grant's lock hold: Bd7bb244b65), so:
+
+    * an owner on record that is another session, or a caller under no session ddflow can
+      see: not the claimer;
+    * NO owner on record and a caller that has a visible session: not the claimer either. Had
+      this session claimed, the claim would say so; the claim was made under no visible
+      session, or before owners were recorded;
+    * no owner on record and a caller under no visible session: '' -- two session-less callers
+      under one name cannot be told apart, and the name stands as it did.
+
+    '' as well when ``[lane_owner] fence = off`` or ``record_on_claim`` is off (then no claim
+    says who made it, and an absent record says nothing)."""
+    if cfg.lane_owner.fence == "off" or not cfg.lane_owner.record_on_claim:
+        return ""
     rec = latest(events).get(lane)
-    if rec is None or (here is not None and _same(rec, here)):
-        return None
-    return rec
+    if rec is None:
+        if here is None:
+            return ""
+        return (
+            f"no control session is on record for the claim under it, and this command runs "
+            f"under session {PV.clean(here.session) or '?'}: had this session claimed, the claim "
+            f"would say so"
+        )
+    if here is not None and _same(rec, here):
+        return ""
+    return (
+        f"the claim under it was made by control session {PV.clean(rec.session) or '?'} "
+        f"(epoch {rec.epoch}), not by this one"
+    )
 
 
 def heartbeat_check(log: Any, cfg: Config, events: Sequence[Event], lane: str) -> str:

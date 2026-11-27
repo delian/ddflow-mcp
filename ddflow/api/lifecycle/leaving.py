@@ -269,7 +269,11 @@ def pause(
             f"holder's. Ask them, or inspect the tree and `ddflow release {item}`.",
             **empty,
         )
-    done = _record(repo, log, cfg, it, note.strip())
+    done = _record(
+        repo, log, cfg, it, note.strip(), lambda: _taken_meanwhile(repo, agent, item, here)
+    )
+    if (lost := done.get("stopped")) is not None:
+        return O.refused(EVENT, lost["why"], **empty)
     return O.ok(
         EVENT,
         **done,
@@ -278,12 +282,36 @@ def pause(
     )
 
 
+def _taken_meanwhile(repo: Path, agent: str, item: str, here: Path | None) -> dict[str, Any] | None:
+    """Asked under the append lock, on a fold read there, right before a pause is written
+    (Bd7bb244b65): is the claim still the caller's to pause? A claim that landed since the
+    first look -- the holder's own session claiming again, a take-over -- wins, and the pause
+    writes nothing. None while it is still the caller's."""
+    log, cfg, st = _load_fresh(repo, agent)
+    it = st.items.get(item)
+    lease = it.lease if it is not None else None
+    if lease is None:
+        return {
+            "item": item,
+            "did": "lost",
+            "why": f"no lease on {item} any more: nothing to pause",
+        }
+    if lease.holder == _acts_as(log, cfg) or _tree_speaks(repo, cfg, lease, here):
+        return None
+    why = _not_its_session(log, cfg, item) if lease.holder == log.agent_id else ""
+    return {
+        "item": item,
+        "did": "lost",
+        "why": why or f"{item} is held by {lease.holder} now, not by {log.agent_id}: not paused",
+    }
+
+
 def _now() -> float:
     return CLOCK.wall()
 
 
-def _wears(log, cfg) -> OW.Owned | None:
-    """The owner record of the caller's NAME when the caller only wears that name (Bb065a37591).
+def _wears(log, cfg) -> str:
+    """Why the caller only WEARS its name, "" when the name is its own (Bb065a37591).
 
     A caller that named nobody resolves to the tree-derived default, which every process in
     that tree shares: the holder that claimed with no `--agent`, and a reviewer agent run there
@@ -296,26 +324,25 @@ def _wears(log, cfg) -> OW.Owned | None:
     files through `infra.procowner`, the environment through the Env port, the session
     variables from the harness descriptors). Nothing here reads the environment itself."""
     if cfg.sources.get("agent.id", "default") != "derived":
-        return None
-    return OW.other_session(log.read_all(), cfg, log.agent_id, OW.current_instance(cfg))
+        return ""
+    return OW.not_the_claimer(log.read_all(), cfg, log.agent_id, OW.current_instance(cfg))
 
 
 def _acts_as(log, cfg) -> str:
     """Whose leases the caller may leave: its own identity's, or nobody's while it only wears
     the name of a claim another control session made."""
-    return "" if _wears(log, cfg) is not None else log.agent_id
+    return "" if _wears(log, cfg) else log.agent_id
 
 
 def _not_its_session(log, cfg, item: str = "") -> str:
     """What to tell a caller that wears a holder's name from another control session, "" for
     any other caller. Names the two ways on: say who you are, or claim from this session."""
-    rec = _wears(log, cfg)
-    if rec is None:
+    why = _wears(log, cfg)
+    if not why:
         return ""
     again = f"`ddflow claim {item}`" if item else "`ddflow claim <item>`"
     return (
-        f"{log.agent_id} is this tree's default name, and the claim under it was made by control "
-        f"session {rec.session or '?'} (epoch {rec.epoch}), not by this one: a live claim is left "
+        f"{log.agent_id} is this tree's default name, and {why}: a live claim is left "
         f"only by the session that made it. A reviewer or tool run in the tree has nothing to "
         f"stop. If the work is yours from a new session, {again} again here (this session "
         f"becomes the owner), or name yourself with --agent."
