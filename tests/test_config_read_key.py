@@ -76,3 +76,13 @@ def test_a_renamed_keys_old_spelling_reads_the_current_key(repo, monkeypatch, ca
         code = exc.code
     out = capsys.readouterr()
     assert code in (0, None) and "tree.depth = 3" in out.out, out
+
+
+def test_a_strict_fallback_from_the_local_file_names_that_file(repo):
+    run_cli(repo, "init")
+    local = repo / ".ddflow" / "local" / "config.toml"
+    local.parent.mkdir(parents=True, exist_ok=True)
+    local.write_text('[triggers]\nmax_fires_per_hour = "ten"\n')
+    code, out, err = run_cli(repo, "config", "triggers.max_fires_per_hour")
+    assert code == 0, out + err
+    assert "local (strictest fallback)" in out and "local/config.toml" in out, out

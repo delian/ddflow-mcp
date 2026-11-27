@@ -324,7 +324,7 @@ def _config_read_key(a, c: Ctx) -> int:
             row = rows[0]
             # A file:line names where the value came from only when a file layer won: under
             # an env or default value, the stamped file line is a value that lost.
-            won_in_file = row.get("source") in ("file", "local")
+            won_in_file = str(row.get("source", "")).split(" ")[0] in ("file", "local")
             origin = f"   (from {row['origin']})" if won_in_file and row.get("origin") else ""
             c.out(
                 f"{row['key']} = {row['value']!r}   [{row['source']}]{origin}",
