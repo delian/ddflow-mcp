@@ -470,15 +470,17 @@ def test_a_directory_that_changes_mid_walk_is_not_a_passing_snapshot(tmp_path, m
     root.mkdir()
     (root / "existing").write_bytes(b"data")
     real_iterdir = Path.iterdir
-    changed = False
+    measurements = 0
 
     def mutate_after_first_entry(path):
         def entries():
-            nonlocal changed
+            nonlocal measurements
+            armed = True  # _check measures again: arm independently for that second scan too.
             for entry in real_iterdir(path):
                 yield entry
-                if path == root and not changed:
-                    changed = True
+                if path == root and armed:
+                    armed = False
+                    measurements += 1
                     (root / "created-during-measurement").write_bytes(b"new")
                     stamp = root.stat().st_mtime_ns
                     # Some filesystems keep a coarse cached clock during an immediate write.
@@ -488,9 +490,10 @@ def test_a_directory_that_changes_mid_walk_is_not_a_passing_snapshot(tmp_path, m
 
     monkeypatch.setattr(Path, "iterdir", mutate_after_first_entry)
     got = TR.usage(root)
-    assert changed is True and got.error and "changed" in got.error
+    assert measurements == 1 and got.error and "changed" in got.error
     with pytest.raises(TR.TmpError, match="could not be measured"):
         TR._check(root, "me", 1000)
+    assert measurements == 2
 
 
 def test_measurement_failures_never_authorize_cache_or_run_removal(tmp_path, monkeypatch):
