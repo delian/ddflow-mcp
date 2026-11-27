@@ -256,6 +256,28 @@ def _recover_call(act: Act, controller: str, recovery_block: str):
     )
 
 
+def _action_available(
+    cfg: Config, attempts: int, recovery_block: str, capacity_blocked: bool
+) -> bool:
+    return (
+        not recovery_block
+        and not capacity_blocked
+        and cfg.dispatch.actions_max > 0
+        and attempts > 0
+    )
+
+
+def _blocked_reason(recovery_block: str, capacity_blocked: bool) -> str:
+    if recovery_block:
+        return recovery_block
+    if capacity_blocked:
+        return (
+            "No free schedule/worktree slot exists for autonomous work; wait for the active "
+            "holder to release. No automatic retry is running."
+        )
+    return "The configured controller action/attempt budget is zero; no automatic retry is running."
+
+
 def action_row(
     cfg: Config,
     act: Act,
@@ -285,12 +307,7 @@ def action_row(
     )
     if remaining is not None and act.verb in {"recover", "resume"}:
         attempts = min(attempts, max(0, remaining))
-    available = (
-        not recovery_block
-        and not capacity_blocked
-        and cfg.dispatch.actions_max > 0
-        and attempts > 0
-    )
+    available = _action_available(cfg, attempts, recovery_block, capacity_blocked)
     recover_call = _recover_call(act, controller, recovery_block)
     calls = {
         "recover": recover_call,
@@ -349,12 +366,7 @@ def action_row(
             },
         }
     if not available:
-        reason = recovery_block or (
-            "No free schedule/worktree slot exists for autonomous work; wait for the active "
-            "holder to release. No automatic retry is running."
-            if capacity_blocked
-            else "The configured controller action/attempt budget is zero; no automatic retry is running."
-        )
+        reason = _blocked_reason(recovery_block, capacity_blocked)
         row["question"] = (
             f"{act.verb.capitalize()} {act.item} manually before {row['deadline_at']}: "
             f"{row['next_call']['cli']}. {reason}"
