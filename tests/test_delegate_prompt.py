@@ -52,7 +52,7 @@ def test_the_command_names_only_spawn_arguments_the_tool_declares(tmp_path):
     used = set()
     for call in re.findall(r"`ddflow_spawn ([^`]*)`", text):
         used |= {tok.split("=", 1)[0] for tok in re.split(r"[\s,]+", call) if tok}
-    assert used, "the prompt shows no ddflow_spawn call"
+    assert {"plan", "worker", "model", "item", "master"} <= used, used  # the planning call
     assert used <= declared, used - declared
 
 

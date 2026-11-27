@@ -13,7 +13,7 @@ You are the **master**. ddflow plans and, where allowed, starts and supervises t
 
     ddflow spawn --plan --worker <harness> --model <model> --item <id> --master auto
 
-MCP: `ddflow_spawn` with `plan=true, worker, model, item, master="auto"` (in a lean tool list it is `ddflow_admin action=spawn`). The plan names the route, first usable wins (`[spawn].route_order`):
+MCP: `ddflow_spawn plan=true worker model item master=auto` (in a lean tool list it is `ddflow_admin action=spawn`). The plan names the route, first usable wins (`[spawn].route_order`):
 
 | `plan.route` | what it means | what you do |
 |---|---|---|
