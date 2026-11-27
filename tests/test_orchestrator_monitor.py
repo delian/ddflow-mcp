@@ -729,6 +729,54 @@ def test_b92_recovery_respects_ordinary_vs_reserved_slots(repo):
     assert by_item["RES"]["state"] == "actionable"
 
 
+def test_b92_live_resource_shortfall_blocks_recovery_under_both_policies(repo):
+    """Roborev 5386: physical resources are admission, regardless of readiness display policy."""
+    _init_repo(repo)
+    for key, value in (
+        ("schedule.resources", '["gpu=2"]'),
+        ("schedule.parallel", "fixed"),
+        ("schedule.max_parallel_tasks", "2"),
+    ):
+        assert run_cli(repo, "config", "--set", key, value)[0] == 0
+    for item, holder in (("STALL", "controller"), ("HOLDER", "peer")):
+        assert run_cli(repo, "task", "add", item, "--title", item, "--resources", "gpu:1")[0] == 0
+        code, out, err = run_cli(repo, "claim", item, "--no-worktree", agent=holder)
+        assert code == 0, out + err
+    LEASES.expire(EventLog(repo, "tester"), "STALL", reason="fixture crash")
+    assert run_cli(repo, "config", "--set", "schedule.resources", '["gpu=1"]')[0] == 0
+
+    for policy in ("deps_and_lease", "deps_only"):
+        assert run_cli(repo, "config", "--set", "schedule.ready_policy", policy)[0] == 0
+        row = next(
+            row
+            for row in dispatch(repo, agent="controller", briefs=False).data["actions"]
+            if row["item"] == "STALL"
+        )
+        assert row["state"] == "operator_unavailable"
+        assert row["next_call"]["mcp"]["tool"] == "ddflow_wait"
+
+
+def test_b92_same_pass_recovery_resources_are_allocated(repo):
+    """Roborev 5386: earlier admitted resource claims spend the same-pass capacity."""
+    _init_repo(repo)
+    assert run_cli(repo, "config", "--set", "schedule.resources", '["gpu=1"]')[0] == 0
+    assert run_cli(repo, "config", "--set", "schedule.parallel", "fixed")[0] == 0
+    assert run_cli(repo, "config", "--set", "schedule.max_parallel_tasks", "3")[0] == 0
+    for item in ("A", "B"):
+        assert run_cli(repo, "task", "add", item, "--title", item, "--resources", "gpu:1")[0] == 0
+        code, out, err = run_cli(repo, "claim", item, "--no-worktree", agent="controller")
+        assert code == 0, out + err
+        LEASES.expire(EventLog(repo, "tester"), item, reason="fixture crash")
+    assert run_cli(repo, "task", "add", "OTHER", "--title", "no GPU")[0] == 0
+
+    out = dispatch(repo, agent="controller", briefs=False)
+    by_item = {row["item"]: row for row in out.data["actions"]}
+
+    assert by_item["A"]["state"] == "actionable"
+    assert by_item["B"]["state"] == "operator_unavailable"
+    assert by_item["OTHER"]["state"] == "actionable"
+
+
 def test_b92_no_worktree_recovery_uses_a_free_flight_slot(repo):
     """Roborev 5363: tree exhaustion does not block an item that takes no worktree."""
     _init_repo(repo)

@@ -15,6 +15,7 @@ from __future__ import annotations
 import shlex
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from ..adapters.clock import DEFAULT as CLOCK
@@ -39,7 +40,7 @@ from .lane_chains import lane_chains
 from .lifecycle.planning import plan_for
 from .lifecycle.pull import _source as _lane_source
 from .lifecycle.pull import _world_and_items
-from .lifecycle.reservations import _reservation_hold
+from .lifecycle.reservations import _reservation_hold, _resource_blocker
 
 #: The two modes; `--tick` is `--plan` plus one auditable `dispatch.planned` event.
 MODES = ("plan", "tick")
@@ -78,6 +79,12 @@ def _at_capacity(capacity, item, verb: str, reserved: frozenset[str]) -> bool:
 def _at_conflict(state, cfg, item, controller: str, live: dict, offered: list) -> bool:
     if item is None:
         return False
+    occupied = dict(live)
+    for accepted in offered:
+        if accepted is not None:
+            occupied[accepted.id] = SimpleNamespace(resources=accepted.resources)
+    if _resource_blocker(cfg, item, occupied) is not None:
+        return True
     return bool(
         glob_clashes(state, cfg, item, item.globs, holder=controller, against="live", live=live)
         or glob_clashes(state, cfg, item, item.globs, against="offered", others=offered)
