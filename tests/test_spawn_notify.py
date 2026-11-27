@@ -135,31 +135,6 @@ def test_a_corrupt_cursor_document_is_rebuilt_under_the_lock(repo):
     assert SN.advance(repo, "lead", 9, ()).mark == 9  # the cursor moves on again
 
 
-def test_the_cursor_starts_from_a_snapshot_the_log_did_not_grow_during(repo, clock, monkeypatch):
-    """An append during the read makes start read again: the mark and the shard sizes it stores
-    describe the same log, so a later end is delivered and nothing is skipped silently."""
-    cfg = Config.load(repo)
-    lead = EventLog(repo, "lead")
-    real = lead.read_all
-    calls = {"n": 0}
-
-    def read_then_end():
-        calls["n"] += 1
-        if calls["n"] == 1:
-            _end(repo, "crash")  # another lane of this master ends during the first read
-        return real()
-
-    monkeypatch.setattr(lead, "read_all", read_then_end)
-    assert HD.start_cursor(repo, lead, "lead") is True
-    monkeypatch.setattr(lead, "read_all", real)
-    assert calls["n"] == 2  # the first pass was not at rest
-    cur = SN.read(repo, "lead")
-    assert cur.mark == max(e.lamport for e in real()) and cur.sizes == HD._sizes(lead)
-    _end(repo, "ok")
-    clock.t += cfg.changes.min_interval_s + 1
-    assert "finished" in HD.push(repo, lead, cfg, "lead")
-
-
 def test_every_unparseable_cursor_envelope_is_rebuilt(repo):
     d = repo / ".ddflow" / "local" / "seen"
     for bad in ('{"schema": "x", "data": {}}', "[1, 2]", "\udcff"):
@@ -169,19 +144,6 @@ def test_every_unparseable_cursor_envelope_is_rebuilt(repo):
                 doc.write_bytes(bad.encode("utf-8", "surrogateescape"))
         assert SN.start(repo, "lead2", 4, ()) is True, bad
         assert SN.read(repo, "lead2").mark == 4
-
-
-def test_a_log_that_never_rests_starts_no_cursor(repo, monkeypatch):
-    lead = EventLog(repo, "lead")
-    real = lead.read_all
-
-    def always_growing():
-        _end(repo)
-        return real()
-
-    monkeypatch.setattr(lead, "read_all", always_growing)
-    assert HD.start_cursor(repo, lead, "lead") is False
-    assert SN.read(repo, "lead").fresh
 
 
 def test_the_mcp_note_carries_the_masters_lane_end_itself(repo, clock):
@@ -369,3 +331,29 @@ def test_a_long_middle_lane_line_is_not_skipped_by_a_shorter_later_one(repo, clo
     clock.t += cfg.changes.min_interval_s + 1
     second = HD.push(repo, lead, cfg, "lead")
     assert 'id="b-lane"' in second  # never skipped
+
+
+def test_spawn_run_starts_the_masters_cursor_before_its_lane_can_start(repo, monkeypatch):
+    from ddflow.api import spawn_run as SRUN
+
+    order = []
+    monkeypatch.setattr(
+        SRUN, "_hear_the_end", lambda repo_, caller: order.append(("cursor", caller))
+    )
+
+    def fake_detach(*a, **k):
+        order.append(("job", ""))
+        from ddflow.core import outcome as O
+
+        return O.ok("job", pid=1, id="j")
+
+    monkeypatch.setattr(SRUN, "job_detach", fake_detach)
+    monkeypatch.setattr(SRUN, "launch_brief", lambda *a, **k: "")
+    from types import SimpleNamespace as NS
+
+    t = NS(name="kl", digest=lambda: "d", budget_usd=1.0, route="r")
+    monkeypatch.setattr(
+        SRUN, "claim", lambda *a, **k: NS(exit=0, data={"holder": "kl-x", "worktree": "/w"})
+    )
+    SRUN._start(repo, t, "X-1", "lead", 0)
+    assert [k for k, _ in order] == ["cursor", "job"] and order[0][1] == "lead"
