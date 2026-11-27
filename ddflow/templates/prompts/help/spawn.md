@@ -151,7 +151,8 @@ a live lane is never touched, and a lane whose files cannot all be removed keeps
 later run removes them. A brief is an input a planned worker may not have read yet, so it is bounded
 by age, not by count: each plan that writes a brief first removes the briefs last written more than
 `spawn.brief_max_age_s` ago (7 days by default; planning the same brief again restarts its age), on
-every route, also when nothing is ever run. The committed record of a run, its `lane.ended` event,
+every route, also when nothing is ever run (a remote caller's copy on its own machine is its own
+to remove). The committed record of a run, its `lane.ended` event,
 stays. A lane's agent identity writes its own committed event shard (`.ddflow/events/<lane>.jsonl`,
 a few events per run): accepted and measured here, not pruned (it is the log). `ddflow spawn status`
 with no lane lists the known lanes, newest first, each in the state `spawn status <lane>` reports

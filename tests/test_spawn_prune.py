@@ -214,3 +214,21 @@ def test_the_listing_is_bounded_by_its_knob(repo):
     assert code == 0, err
     got = json.loads(out)["lane"]
     assert [x["id"] for x in got["lanes"]] == ["k-3", "k-2"] and got["more"] == 2
+
+
+def test_a_remote_plan_bounds_the_briefs_here_too(tmp_path: Path):
+    from types import SimpleNamespace as NS
+
+    from ddflow.api import spawn as api
+    from ddflow.services.spawn import facts as F
+    from ddflow.services.spawn import plan as P
+
+    d = tmp_path / api.BRIEFS
+    d.mkdir(parents=True)
+    old = d / "w-old.md"
+    old.write_text("b")
+    os.utime(old, (1000, 1000))
+    where, written = api._brief_file(
+        tmp_path, P.Spec(worker="hermes"), NS(argv=[F.PROMPT_FILE]), "the brief", True, 3600
+    )
+    assert where and not written and not old.exists()
