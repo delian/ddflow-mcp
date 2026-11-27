@@ -167,14 +167,16 @@ def _request(loaded, todo: list[_Target], field: str, reason: str, approval: str
     )
 
 
-def _spend(
-    loaded, ids: Sequence[str], same: list[dict[str, str]], spec: tuple[str, Any, str], ask_id: str
-):
+def _spend(loaded, ids: Sequence[str], spec: tuple[str, Any, str], ask_id: str):
     """Correct ``ids`` on the approval ``ask_id``: each against the state read under the lock.
-    ``same`` are the records that hold the new value already: a request never listed those,
-    so one of them is not a record the approval lacks. ``spec`` is (field, new value, reason)."""
+
+    The list is the REQUEST's, not a fresh resolution of the ids: a record removed since the
+    request must reach the plan and be named as skipped, not fail the run for the records
+    still there. An id the request does not list is in the way only when it does not hold the
+    new value already (a request never lists a record that needs no change). ``spec`` is
+    (field, new text, reason)."""
     log, cfg, st = loaded
-    field, new, reason = spec
+    field, text, reason = spec
     batch = CB.stored(asks_of(st).get(ask_id))
     if batch is None:
         return O.refused(
@@ -183,10 +185,21 @@ def _spend(
             f"`--approval {CN.REQUEST}`. Nearest verb: {NEAREST}.",
         )
     listed = batch.by_id()
-    unlisted = [s for s in same if s["id"] not in listed]
-    extra = [i for i in ids if i not in listed and i not in {s["id"] for s in unlisted}]
-    ids = [i for i in ids if i in listed]
-    if extra or batch.field != field or CB.shown(batch.new) != CB.shown(new):
+    want = CB.shown(batch.new)
+    kind = batch.rows[0].kind if batch.rows else ""
+    new, refusal = RC._new_values(kind, {field: text}) if kind else ({}, None)
+    unlisted, extra = [], []
+    for rid in ids:
+        if rid in listed:
+            continue
+        held = [
+            k
+            for k in RC._kinds_of(st, rid)
+            if CB.shown(getattr(RU._record_of(st, k, rid), RC._field_name(k, field), "")) == want
+        ]
+        (unlisted if held else extra).append(rid)
+    same_value = refusal is None and [CB.shown(v) for v in new.values()] == [want]
+    if extra or batch.field != field or not same_value:
         what = f"does not list {', '.join(extra)}" if extra else "is of another field or value"
         return O.refused(
             VERB,
@@ -194,6 +207,7 @@ def _spend(
             f"operator read. Request a new approval (`--approval {CN.REQUEST}`).",
             approval=ask_id,
         )
+    ids = [i for i in ids if i in listed]
     skipped: list[dict[str, str]] = []
 
     def plan(state: Any, stamp: dict[str, Any]) -> list[CB.Effect]:
@@ -228,7 +242,7 @@ def _spend(
         for rid in ids
         if rid not in done and rid not in {s["id"] for s in skipped}
     ]
-    skipped += unlisted
+    skipped += [_skip(rid, "already holds the new value") for rid in unlisted]
     return _result(done, skipped, reason, approval=ask_id, uses_left=left)
 
 
@@ -255,15 +269,14 @@ def correct_batch(
         return refusal
     if (refusal := _check_list(rc, ids, secret)) is not None:
         return refusal
+    if approval and approval != CN.REQUEST:
+        return _spend(loaded, ids, (field, text, reason), approval)
     targets, refusal = _targets(
         loaded, ids, field, text, reason=reason, kind=kind, agent=agent, evidence=evidence or {}
     )
     if refusal is not None:
         return refusal
-    new = next(iter(targets[0][1].values()))
     same = [_skip(t[0].id, "already holds the new value") for t in targets if t[3]]
-    if approval and approval != CN.REQUEST:
-        return _spend(loaded, ids, same, (field, new, reason), approval)
     todo = [t for t in targets if not t[3]]
     if not todo:
         return _result([], same, reason)

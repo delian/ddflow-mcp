@@ -88,9 +88,11 @@ def _batch_of(a: dict, nearest: str) -> tuple[dict | None, str]:
     except ValueError as exc:
         return None, f"a batch entry is not an id or a JSON object with an id: {exc}. {nearest}"
     out = {"ids": ids, "evidence": evidence}
-    for name in ("field", "text", "reason", "kind"):
+    for name in ("field", "reason", "kind"):
         given = a.get(name)
         out[name] = given if given not in (None, "") else spec.get(name, "")
+    # The text is the one value where "" is a value (clear the field): only ABSENT is missing.
+    out["text"] = a["text"] if a.get("text") is not None else spec.get("text")
     return out, ""
 
 
@@ -109,7 +111,7 @@ def _batch_call(repo, a: dict, agent: str):
     b, why = _batch_of(a, RB.NEAREST)
     if b is None:
         return O.failed(RB.VERB, why)
-    if b["text"] in (None, ""):
+    if b["text"] is None:
         return O.failed(RB.VERB, f"give the new text: --text TEXT. {RB.NEAREST}")
     return RB.correct_batch(
         repo,
@@ -209,7 +211,8 @@ COMMANDS: tuple[Command, ...] = (
             "its source. An agent corrects a record it authored and a record on an item it holds a "
             "lease on; anything else needs the operator (approval=request, the person answers "
             "in chat, then re-run with the approval id; `ids` puts many records in ONE request, "
-            "spent per record, a record changed since then skipped). The reason says why it was wrong, "
+            "spent per record, a record changed since then skipped; `approval` alone lists that "
+            "request). The reason says why it was wrong, "
             "never what it was. The new text is redacted as every write is. `secret` keeps "
             "digests of the values out of the audit entry."
         ),
@@ -248,7 +251,6 @@ COMMANDS: tuple[Command, ...] = (
                 help="The field to replace: title, body, tags, ... or a kind's own.",
                 cli_help="the field to replace (body, title, summary, author_model, ...)",
                 default="",
-                tool_required=True,
             ),
             Param(
                 "text",
@@ -256,7 +258,6 @@ COMMANDS: tuple[Command, ...] = (
                 cli_help="the new text (or --from-file)",
                 default=None,
                 exclusive="source",
-                tool_required=True,
             ),
             Param(
                 "from_file",
@@ -271,7 +272,6 @@ COMMANDS: tuple[Command, ...] = (
                 help="Why the value was wrong. Required. Never the old value.",
                 cli_help="why it was wrong (required; never the old value)",
                 default="",
-                tool_required=True,
             ),
             Param(
                 "kind",

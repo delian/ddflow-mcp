@@ -208,6 +208,10 @@ def test_a_batch_works_end_to_end_over_mcp(proj):
     out = _call(proj, "bob", **args, approval=ask_id)
     assert isinstance(out, dict) and sorted(out.get("corrected", [])) == list(IDS), out
     assert _models(proj) == dict.fromkeys(IDS, RIGHT)
+    # The approval id alone lists the request, over MCP too: nothing else is required.
+    out = _call(proj, "bob", approval=ask_id)
+    assert [r["id"] for r in out["records"]] == list(IDS), out
+    assert {r["state"] for r in out["records"]} == {"corrected"} and out["uses_left"] == 0
     # No new always-listed tool: the batch is the existing action of the existing family.
     from ddflow.surfaces.tools import TOOLS
 
@@ -405,3 +409,29 @@ def test_a_long_old_value_is_kept_as_head_and_digest_and_still_compared_exactly(
     data = json.loads(out)
     assert data["corrected"] == ["T1"] and [s["id"] for s in data["skipped"]] == ["T2"], data
     assert _state(proj).items["T2"].body == long_b
+
+
+def test_a_record_removed_since_the_request_is_skipped_and_the_rest_corrected(proj):
+    argv = _batch(*IDS)
+    ask_id = _request(proj, argv)
+    _approve(proj, ask_id)
+    EventLog(proj, "carol").append("task.removed", "T2", {})
+    assert "T2" not in _state(proj).items or _state(proj).items["T2"].removed
+    code, out, err = run_cli(proj, "--json", *argv, "--approval", ask_id, agent="bob")
+    assert code == 0, (out, err)
+    data = json.loads(out)
+    assert sorted(data["corrected"]) == ["T1", "T3"]
+    assert [s["id"] for s in data["skipped"]] == ["T2"] and "any more" in data["skipped"][0]["why"]
+
+
+def test_a_batch_may_clear_a_field_and_a_missing_text_is_still_refused(proj, tmp_path):
+    argv = ["correct", "--ids", "T1", "--ids", "T2", "--field", "body", "--reason", WHY]
+    code, _o, err = run_cli(proj, *argv)
+    assert code == 1 and "give the new text" in err, err
+    code, out, err = run_cli(proj, *argv, "--text", "")
+    assert code == 0, (out, err)
+    assert _state(proj).items["T1"].body == "" and _state(proj).items["T2"].body == ""
+    spec = tmp_path / "b.json"
+    spec.write_text(json.dumps({"field": "body", "text": "", "reason": WHY, "records": ["T3"]}))
+    assert run_cli(proj, "correct", "--batch", str(spec))[0] == 0
+    assert _state(proj).items["T3"].body == ""
