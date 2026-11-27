@@ -54,6 +54,11 @@ def test_a_quoted_body_a_shell_runs_is_still_commands():
     assert _restores("cat <<'EOF' | bash\n$(" + DISCARD + ")\nEOF\n")
 
 
+def test_a_shell_fed_body_inside_a_sh_c_payload_is_still_commands():
+    """deepseek on 0edde91e9: the `sh -c` descent also scans a body a shell reads."""
+    assert _restores('bash -c \'cat <<"EOF" | bash\n$(' + DISCARD + ")\nEOF\n'")
+
+
 def test_a_hash_in_an_unquoted_body_is_no_comment():
     """roborev 5407 #1: in a heredoc body `#` is data, so a later substitution still runs."""
     assert _restores("cat <<EOF\n# note $(" + DISCARD + ")\nEOF\n")

@@ -229,9 +229,14 @@ def _split(text: str) -> list[list[str]]:
 
 
 def _run_substitutions(text: str) -> list[str]:
-    """The command substitutions of `text` the shell RUNS: those outside here-doc bodies, and
-    those in an unquoted here-doc's body; a quoted body's are data (B18ba25d47b)."""
-    return [*_substitutions(_strip_heredocs(text)), *heredoc_substitutions(text)]
+    """The command texts inside `text` the shell RUNS: substitutions outside here-doc bodies,
+    those in an unquoted here-doc's body (a quoted body's are data, B18ba25d47b), and the body
+    of a here-doc a shell reads (`cat <<'EOF' | bash`), at every level of the descent."""
+    return [
+        *_substitutions(_strip_heredocs(text)),
+        *heredoc_substitutions(text),
+        *shell_heredocs(text, _heredoc_openers),
+    ]
 
 
 def _commands(text: str) -> list[list[str]]:
@@ -242,9 +247,7 @@ def _commands(text: str) -> list[list[str]]:
     past -- B-forbidden-guard-multiline-quote-bypass 16-iteration cap, critic #3)."""
     cmds = _split(text)
     todo = cmds
-    # a quoted here-doc's body is data, its substitutions never run; an unquoted one's do
-    # (B18ba25d47b)
-    bodies = [*_run_substitutions(text), *shell_heredocs(text, _heredoc_openers)]
+    bodies = _run_substitutions(text)
     seen: set[str] = set()
     while todo or bodies:
         found: list[list[str]] = []
