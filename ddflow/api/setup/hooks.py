@@ -248,16 +248,18 @@ def _on_prompt(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _Ho
         return _HookResult(result="skipped")  # silent, as the prompt hook always was
     if dry_run:  # the probe records nothing: the reply is shaped, the log stays untouched
         return _HookResult(result="not recorded (dry-run)")
+    # first, whatever capture does: the operator spoke, so the continuation count restarts and
+    # a session phrase sets its mode (B: an off phrase must hold even when capture fails)
     try:
-        out = _prompt_core(repo, agent, p.session_id, p.prompt, p.model)
-    except Exception:  # a hook must not break the prompt it observes
-        return _HookResult(result="skipped")
-    try:  # the operator spoke: the continuation count restarts; the session phrase sets its mode
         switched = CS.on_prompt(
             repo, Config.load(repo), S.harness_sid(p.session_id), p.prompt, plan.harness
         )
     except (OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError) as exc:
         switched = f"the continuation switch could not be read ({type(exc).__name__}: {exc})"
+    try:
+        out = _prompt_core(repo, agent, p.session_id, p.prompt, p.model)
+    except Exception:  # a hook must not break the prompt it observes
+        return _HookResult(result="skipped", context=switched and f"ddflow: {switched}.")
     hint = N.for_hook(
         repo, "prompt", agent, plan=_dispatch
     )  # "" unless [dispatch].nudge is on; never raises

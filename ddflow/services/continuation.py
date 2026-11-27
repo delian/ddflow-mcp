@@ -44,9 +44,14 @@ def _path(repo: Path, sid: str) -> Path:
 
 
 def load_state(repo: Path, sid: str) -> SessionState:
-    got = read_json(_path(repo, sid))
+    path = _path(repo, sid)
+    if not path.exists():
+        return SessionState()  # a session ddflow has not continued yet
+    got = read_json(path)
     if isinstance(got, Unreadable) or not isinstance(got, dict):
-        return SessionState()
+        # a cache that is there but unreadable may have held `off` or a reached cap: the safe
+        # reading is off for this session until the operator says the on phrase
+        return SessionState(count=0, mode="off")
     count = got.get("count")
     mode = got.get("mode")
     return SessionState(
@@ -92,13 +97,13 @@ def mode_for(cfg: Config, harness: str, session: SessionState) -> str:
 
 
 def _held(st: Any, agent: str) -> tuple[str, ...]:
-    return tuple(
-        sorted(
-            iid
-            for iid, it in st.items.items()
-            if it.lease and it.lease.holder == agent and not it.removed and not it.terminal
-        )
-    )
+    """The open items ``agent`` holds, most urgent first (the queue's priority, then the id)."""
+    mine = [
+        it
+        for it in st.items.values()
+        if it.lease and it.lease.holder == agent and not it.removed and not it.terminal
+    ]
+    return tuple(it.id for it in sorted(mine, key=lambda it: (it.priority, it.id)))
 
 
 def _ready(st: Any, cfg: Config, agent: str) -> tuple[str, ...]:

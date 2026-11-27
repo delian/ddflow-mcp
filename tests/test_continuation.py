@@ -209,3 +209,42 @@ def test_a_harness_without_a_continuation_mechanism_is_never_blocked(proj):
     assert gemini.continuation is None or gemini.continuation.mechanism != "stop-hook-block"
     code, out, _err = _hook(proj, "stop", {"session_id": "s-1"}, harness="gemini")
     assert code == 0 and "decision" not in out
+
+
+def test_the_most_urgent_held_item_is_named(proj):
+    run_cli(
+        proj, "task", "add", "A-1", "--title", "low", "--globs", "src/a/*.py", "--priority", "200"
+    )
+    run_cli(
+        proj, "task", "add", "Z-1", "--title", "urgent", "--globs", "src/z/*.py", "--priority", "5"
+    )
+    for item in ("A-1", "Z-1"):
+        code, out, err = run_cli(proj, "claim", item, agent=AGENT)
+        assert code == 0, out + err
+    assert "Continue Z-1" in _stop(proj)["reason"]
+
+
+def test_an_unreadable_session_cache_reads_as_off_until_the_on_phrase(proj):
+    from ddflow.services import continuation as CS
+
+    path = proj / CS.STATE_DIR / "h-s-1.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{not json")
+    assert _stop(proj) == {}
+    _prompt(proj, "continue on")
+    assert _stop(proj).get("decision") == "block"
+
+
+def test_the_off_phrase_holds_even_when_prompt_capture_fails(proj, monkeypatch):
+    import importlib
+
+    H = importlib.import_module("ddflow.api.setup.hooks")
+
+    def broken(*_a, **_k):
+        raise OSError("capture failed")
+
+    monkeypatch.setattr(H, "_prompt_core", broken)
+    payload = json.dumps({"session_id": "s-1", "prompt": "continue off"})
+    H._run_hook(proj, "prompt", "claude", AGENT, payload)
+    monkeypatch.undo()
+    assert _stop(proj) == {}
