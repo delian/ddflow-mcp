@@ -7138,9 +7138,10 @@
           .roborev.toml. A copy ddflow made and nobody edited follows a later change
           to the primary's file (at every claim and before every gate run), so fixing
           a tool config reaches every live worktree; a file edited in the worktree, or
-          not copied by ddflow, is never overwritten (an edited copy that now differs
-          is named in the gate's evidence). Never copies a path git tracks (that one
-          arrives with the checkout). A copy that fails is skipped, not raised.
+          not copied by ddflow, is never overwritten (a kept copy that differs from
+          the primary's is named in the gate's evidence, `local_files_differ`). Never
+          copies a path git tracks (that one arrives with the checkout). A copy that
+          fails is skipped, not raised.
       worktree.behind_ignore_globs = ['.ddflow/']   [default]
           Paths that do not make a tree 'behind' its base. A tree is behind in CODE
           when a commit it lacks touches a path outside this list: three quarters of
