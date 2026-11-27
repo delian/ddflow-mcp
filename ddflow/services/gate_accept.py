@@ -270,8 +270,12 @@ def _failed_suite_step(it: Item, item_id: str, gate: str) -> str:
 
 
 def next_step(it: Item, item_id: str, gate: str, cfg=None) -> str:
-    """What to say after a measured baseline-red partial that is still unsettled ("" for any
-    other gate): never "request an approval" (D-baseline-red-auto-accept)."""
+    """Guide an unsettled baseline-red partial ("" for any other gate).
+
+    Ordinary partials do not seek an approval request (D-baseline-red-auto-accept); when config
+    supersedes an earlier automatic acceptance, the agent instead surfaces the person's explicit
+    ``approve.partial`` decision (B143e8471a4).
+    """
     if it.gate_outcome(gate) == "failed" and gate in SUITE_GATES:
         return _failed_suite_step(it, item_id, gate)
     if it.gate_outcome(gate) != ACCEPTABLE or refusal(it, gate):
