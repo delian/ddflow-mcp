@@ -328,12 +328,15 @@ class ScratchRule:
 
 
 def clean_lane(
-    repo: Path, lane: Path, scratch: ScratchRule
+    repo: Path, lane: Path, scratch: ScratchRule, *, now: float, quiet_after_s: float
 ) -> tuple[list[str], list[dict[str, str]]]:
     """``(removed, kept)`` in ONE lane folder: the pytest run directories no live process owns,
     and the ci scratch trees (``scratch.prefix``) whose owner process ``scratch.alive`` reports
     GONE (False). A scratch tree is a throwaway merge a ci run made, never anyone's work. What stays
-    is named with why: a live or unjudgeable owner, or a removal that failed. Bc79d8ff702."""
+    is named with why: a live or unjudgeable owner, or a removal that failed. A run directory
+    with NO owner marker (a pytest this project's conftest did not start) is only removed once
+    nothing in it changed for ``quiet_after_s``: a marker's absence is not proof of a dead run.
+    Bc79d8ff702."""
     removed: list[str] = []
     kept: list[dict[str, str]] = []
     if not lane.is_dir():
@@ -344,6 +347,9 @@ def clean_lane(
         name = str(d.relative_to(lane))
         if run_in_progress(d):
             kept.append({"name": name, "why": "a live pytest run owns it"})
+            continue
+        if not any(d.glob(RUN_MARK + "*")) and _changed_within(d, now - quiet_after_s):
+            kept.append({"name": name, "why": "no owner marker and changed recently"})
             continue
         IFS.rmtree_owned(d)
         _gone(d, name, removed, kept)
@@ -361,6 +367,14 @@ def clean_lane(
             scratch.marker(d).unlink(missing_ok=True)
     _W.git(repo, "worktree", "prune")
     return removed, kept
+
+
+def _changed_within(d: Path, since: float) -> bool:
+    """Did anything under ``d`` change after ``since``? Unreadable counts as changed (keep)."""
+    try:
+        return any(p.lstat().st_mtime > since for p in (d, *d.rglob("*")))
+    except OSError:
+        return True
 
 
 def _gone(d: Path, name: str, removed: list[str], kept: list[dict[str, str]]) -> bool:

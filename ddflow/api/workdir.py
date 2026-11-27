@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ..adapters.clock import DEFAULT as CLOCK
 from ..core import outcome as O
 from ..services import ci as CI
 from ..services import tmproot as TR
@@ -60,7 +61,10 @@ def work_tmp(repo: Path, *, agent: str = "", clean: bool = False) -> O.Outcome:
         else:
             lane = TR.lane_dir(Path(repo), cfg, who)
             rule = TR.ScratchRule(CI.SCRATCH_PREFIX, CI.owner_marker, PL._owner_alive)
-            removed, kept = TR.clean_lane(Path(repo), lane, rule)
+            quiet = int(cfg.tmp.keep_failed_hours) * 3600.0  # a markerless run: left this long
+            removed, kept = TR.clean_lane(
+                Path(repo), lane, rule, now=CLOCK.wall(), quiet_after_s=quiet
+            )
             extra = {"removed": removed, "kept": kept}
     rep = TR.report(Path(repo), cfg, who)
     return O.ok("work.tmp", lane=who, **rep, **extra)

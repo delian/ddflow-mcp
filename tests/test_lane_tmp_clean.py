@@ -149,7 +149,9 @@ def test_a_removal_that_fails_is_kept_not_reported_removed(repo, monkeypatch):
     monkeypatch.setattr(IFS, "rmtree_owned", lambda *_a, **_k: None)  # a silent failure
     from ddflow.services.cleanup import plan as PL
 
-    removed, kept = TR.clean_lane(repo, lane, TR.ScratchRule("ddflow-ci.", Path, PL._owner_alive))
+    removed, kept = TR.clean_lane(
+        repo, lane, TR.ScratchRule("ddflow-ci.", Path, PL._owner_alive), now=1e12, quiet_after_s=0
+    )
 
     assert removed == []
     assert kept and "could not be removed" in kept[0]["why"]
@@ -183,7 +185,11 @@ def test_an_unreadable_pytest_folder_is_named_and_the_clean_goes_on(repo):
     locked.chmod(0o111)
     try:
         _removed, kept = TR.clean_lane(
-            repo, lane, TR.ScratchRule("ddflow-ci.", Path, lambda _d: None)
+            repo,
+            lane,
+            TR.ScratchRule("ddflow-ci.", Path, lambda _d: None),
+            now=1e12,
+            quiet_after_s=0,
         )
     finally:
         locked.chmod(0o755)
@@ -191,3 +197,18 @@ def test_an_unreadable_pytest_folder_is_named_and_the_clean_goes_on(repo):
     if os.geteuid() == 0:  # root reads it anyway
         return
     assert {"name": "pytest-of-locked", "why": "could not be read (permissions)"} in kept
+
+
+def test_a_markerless_pytest_run_that_changed_recently_is_kept(repo):
+    """Another project's pytest writes no .run-<pid> marker: absence is not proof it is dead."""
+    _init(repo)
+    lane = _lane(repo)
+    fresh = lane / "pytest-of-other" / "pytest-1"
+    fresh.mkdir(parents=True)
+    (fresh / "in-use").write_text("x")
+
+    code, out, err = run_cli(repo, "work", "tmp", "--clean", agent="lane-a")
+
+    assert code == 0, out + err
+    assert fresh.exists()
+    assert "no owner marker and changed recently" in out
