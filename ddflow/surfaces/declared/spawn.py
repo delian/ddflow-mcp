@@ -38,6 +38,7 @@ def _call(repo, a, agent):
         depth=int(a.get("depth") or 0),
         result=bool(a.get("result")),
         timeout_s=a.get("timeout"),
+        blocking=bool(a.get("blocking")),
         agent=agent,
     )
 
@@ -68,7 +69,7 @@ COMMANDS: tuple[Command, ...] = (
             "unless spawn.enabled, no kill file, template approved, caps and key names allow it."
         ),
         call=_call,
-        payload=("plan", "text", "refused", "lane"),
+        payload=("plan", "text", "refused", "lane", "engine"),
         render=_text,
         params=(
             Param("plan", type="boolean", help="Plan a worker (starts nothing)."),
@@ -139,6 +140,11 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param("depth", type="integer", help="Caller's spawn depth (0 = top).", default=0),
             Param("result", type="boolean", help="With status: the worker's fenced result."),
+            Param(
+                "blocking",
+                type="boolean",
+                help="Engine call: start the lane, then wait for it (spawn.allow_blocking).",
+            ),
             Param(
                 "timeout",
                 type="number",

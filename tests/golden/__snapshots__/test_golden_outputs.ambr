@@ -3190,6 +3190,18 @@
           usage, no tool events, conformance level 1 cannot see `started`) and the
           launch says so; a harness that registers its own prepare carries its own
           rules and ignores it.
+      lanes.auth = {}   [default]
+          Login files a lane may take READ-ONLY from the operator's home, per harness
+          (AA-lane-native-auth): a table `[lanes.auth]` whose keys are harness ids and
+          values lists of `~/` paths, e.g. `<harness> = ["~/.<agent dir>/<login
+          file>"]` (`ddflow help lanes` has an example). A template with `auth =
+          "harness_login"` copies them 0400 into the lane's private home (the real
+          home is only read; the copies go with the lane) once a PERSON consented to
+          exactly that list (`ddflow lanes approve auth:<harness>`; `revoke-
+          auth:<harness>` withdraws it; `doctor` lists every pass-through). Empty (the
+          default): no lane uses a harness login, only routes. Operator-only: a
+          committed project file cannot set it, so a cloned project cannot make ddflow
+          read a credential.
       lanes.endpoint_slots = 1   [default]
           Lanes a local endpoint serves at once when its route declares no
           `concurrency` fact and `[schedule] resources` names no capacity for it (pool
@@ -6221,6 +6233,12 @@
           `.ddflow/local/lanes/` for `ddflow spawn status`; events past it are
           counted, not kept. The committed record of the run is its `lane.ended`
           event.
+      spawn.allow_blocking = False   [default]
+          Whether `ddflow spawn --worker W --item I --blocking` may start a supervised
+          lane and then wait for it (at most `wait_timeout_s`). false (the default)
+          refuses `--blocking` and names this knob: a master that blocks on a long
+          worker holds its own session; start the lane and read it with `ddflow spawn
+          wait <lane>` instead.
       spawn.route_order = ['native', 'process', 'manual']   [default]
           The routes `ddflow spawn --plan` tries, first usable wins: `native` (the
           caller's own harness starts a subagent with its built-in call), `process`
