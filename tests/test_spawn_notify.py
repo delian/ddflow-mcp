@@ -1,0 +1,98 @@
+"""P-spawn.notify: a spawned lane's end reaches the master that started it, without polling.
+
+The supervisor's ONE `lane.ended` event becomes a change-feed entry (kind `lane`, verb finished,
+failed or stalled by its end class), BINDING (the master acts on it), and the doors that already
+deliver binding changes (the hook push, the MCP note, the brief) deliver it to the lane's MASTER
+only, once, fenced as data and bounded like every other change. No new door, no daemon.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from ddflow.config import Config
+from ddflow.core.model import fold
+from ddflow.infra.log import EventLog
+from ddflow.services import changefeed as CF
+from ddflow.services import hookdoors as HD
+from ddflow.services import seen as SN
+from ddflow.services.lanes import registry as REG
+from ddflow.services.spawn import notify as NT
+
+LANE = "kl-20261127T100000"
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.t = 1_000_000.0
+
+    def wall(self) -> float:
+        return self.t
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    c = _Clock()
+    monkeypatch.setattr(HD, "CLOCK", c)
+    monkeypatch.setattr(SN, "CLOCK", c)
+    return c
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    (tmp_path / ".ddflow").mkdir()
+    REG.write(
+        REG.Entry(
+            lane=LANE, repo=str(tmp_path), item="X-1", master="lead", holder=LANE, state="ended"
+        )
+    )
+    return tmp_path
+
+
+def _end(repo: Path, klass: str = "ok", **over) -> None:
+    data = {"lane": LANE, "item": "X-1", "class": klass, "exit_code": 0, "exit_meaning": "success",
+            "detail": "", "cost_usd": 0.01, "tokens": 10, **over}  # fmt: skip
+    EventLog(repo, LANE).append("lane.ended", "X-1", data)
+
+
+def test_a_lane_end_is_a_binding_change_named_by_its_class():
+    from types import SimpleNamespace as NS
+
+    for klass, verb in (("ok", "finished"), ("crash", "failed"), ("idle_timeout", "stalled")):
+        ev = NS(kind="lane.ended", subject="X-1", agent=LANE, ts="t", lamport=5,
+                data={"lane": LANE, "item": "X-1", "class": klass, "exit_meaning": "m"})  # fmt: skip
+        e = CF.entry_of(ev)
+        assert e.kind == "lane" and e.id == LANE and e.verb == verb and e.binding
+        assert "X-1" in e.summary and klass in e.summary
+
+
+def test_the_master_is_told_once_and_nobody_else(repo, clock):
+    cfg = Config.load(repo)
+    lead, other = EventLog(repo, "lead"), EventLog(repo, "other")
+    HD.push(repo, lead, cfg, "lead")  # fresh readers start their cursors
+    HD.push(repo, other, cfg, "other")
+    _end(repo)
+    clock.t += cfg.changes.min_interval_s + 1
+    text = HD.push(repo, lead, cfg, "lead")
+    assert LANE in text and "finished" in text and "recorded DATA" in text
+    assert text.count("<ddflow-record kind=") >= 1
+    assert HD.push(repo, other, cfg, "other") == ""
+    clock.t += cfg.changes.min_interval_s + 1
+    assert HD.push(repo, lead, cfg, "lead") == ""  # delivered once
+
+
+def test_the_brief_lists_the_masters_lanes(repo, clock):
+    cfg = Config.load(repo)
+    lead = EventLog(repo, "lead")
+    HD.brief_section(repo, lead, cfg, fold(lead.read_all(), strict=False), "lead")
+    _end(repo, "budget_stopped")
+    text = HD.brief_section(repo, lead, cfg, fold(lead.read_all(), strict=False), "lead")
+    assert LANE in text and "failed" in text and "budget_stopped" in text
+
+
+def test_masters_maps_each_lane_to_who_started_it(repo):
+    assert NT.masters(repo) == {LANE: "lead"}
+    assert NT.is_masters(CF.Entry(kind="lane", id=LANE, verb="finished", by=LANE, at="", lamport=1,
+                                  binding=True, summary=""), "lead", {LANE: "lead"})  # fmt: skip
