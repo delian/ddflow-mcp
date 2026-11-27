@@ -22,9 +22,12 @@ from pathlib import Path
 import pytest
 from conftest import run_cli
 
+from ddflow.api import lifecycle as LC
 from ddflow.infra import harness_identity as HI
+from ddflow.infra.log import EventLog
 from ddflow.services import harnessreg as HR
 from ddflow.services import identity as ID
+from ddflow.services import identity_alias as AL
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -163,6 +166,21 @@ def test_an_explicit_agent_flag_is_still_refused(proj):
     env = person_env()
     code, out, err = cli(proj, "--agent", "impl-x", "lanes", "approve", "ds", env=env)
     assert code == 3 and "--agent impl-x" in err, (out, err)
+
+
+def test_a_typed_agent_that_is_a_live_alias_is_still_refused(proj):
+    """`--agent <alias>` resolves to the lease holder under the layer ``alias``: the command
+    is handed the holder's name, which the caller did ask for, through its alias."""
+    log = EventLog(proj, "seed")
+    log.append("phase.added", "P1", {"title": "p"})
+    log.append("task.added", "T1", {"parent": "P1", "title": "T1", "globs": ["t1/*"]})
+    assert LC.claim(proj, "T1", agent="lane-a", no_worktree=True).exit == 0
+    ok, msg = AL.declare(proj, "T1", "shell-a", by="lane-a")
+    assert ok, msg
+    code, out, err = cli(proj, "--agent", "shell-a", "lanes", "approve", "ds", env=person_env())
+    assert code == 3 and "person's act" in err and "--agent lane-a" in err, (code, out, err)
+    granted = [e for e in EventLog(proj, "seed").read_all() if e.kind == "approval.granted"]
+    assert granted == []
 
 
 def test_ddflow_agent_in_the_environment_is_still_refused(proj):

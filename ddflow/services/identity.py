@@ -265,16 +265,18 @@ def is_agent(requested_agent: str = "", via_mcp: bool = False) -> str:
     return agent_marker(requested_agent)  # marker: MCP call too
 
 
-def bind(cfg: Config, who: AgentId, *, cli: bool = False) -> None:
+def bind(cfg: Config, who: AgentId, *, cli_asked: str | None = None) -> None:
     """Record the resolved identity on ``cfg`` (value and the layer that won), as one
-    invocation's fact that every surface must agree on. ``cli``: the CLI context's own
-    resolution, whose layer also says whether anybody asked for the name (`note_cli_identity`).
+    invocation's fact that every surface must agree on. ``cli_asked``: given by the CLI context
+    alone, the name its caller asked for ("" for nobody), which says whether the resolved id
+    is anybody's request (`note_cli_identity`). The layer cannot say it: a typed `--agent`
+    that is a live alias resolves under the layer ``alias``, and is an agent's all the same.
     """
-    if cli:
-        if who.source == "explicit":
-            note_cli_identity("", RESOLVED)
+    if cli_asked is not None:
+        if who.source == "ddflow_identify":
+            note_cli_identity(who.id, DECLARED)
         else:
-            note_cli_identity(who.id, DECLARED if who.source == "ddflow_identify" else RESOLVED)
+            note_cli_identity("" if cli_asked else who.id, RESOLVED)
     if who.id != cfg.agent.id:
         cfg.agent.id = who.id
         cfg.sources["agent.id"] = who.source
