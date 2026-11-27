@@ -7,10 +7,12 @@ records expiry for the un-salvageable ones only.
 from __future__ import annotations
 
 import importlib
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
 from ...adapters import git as G
+from ...adapters.clock import DEFAULT as CLOCK
 from ...config import Config
 from ...config_sections._layers import read_toml
 from ...core import schedule
@@ -21,6 +23,7 @@ from ...infra.log import EventLog
 from .. import branchsync as BS
 from .. import drift as DRIFT
 from .. import leases as _leases
+from .. import treefence as TF
 from ..leaseclock import foreign
 from .common import _fold
 from .lifecycle import expire
@@ -48,6 +51,7 @@ def scan(
     now: float | None = None,
     state: State | None = None,
     view: bool = False,
+    capture_fence: bool | None = None,
 ) -> list[Recovery]:
     """Find everything a crash could have left behind, and say what to do with each.
 
@@ -71,7 +75,7 @@ def scan(
     ``budget_capped = True`` -- unknown, never clean, but counted quietly by the brief.
     ``recover`` and ``sweep`` are never capped.
     """
-    now = _leases.time.time() if now is None else now
+    now = CLOCK.wall() if now is None else now
     if (
         state is None
     ):  # a caller that already folded this log passes its State (one fold per command)
@@ -161,7 +165,11 @@ def scan(
     ]
     rank_keyed.sort(key=lambda x: (x[0], x[1]))
     for _sig, _idx, rec, it in rank_keyed:
-        _measure(rec, repo, cfg, facts, budget)
+        # Reporting-only view scans never hash working content; plan/apply scans do the
+        # optional exact-content measurement only when a fenced decision actually needs it.
+        _measure(
+            rec, repo, cfg, facts, budget, not view if capture_fence is None else capture_fence
+        )
         _note_landed(rec, it, state, cfg, repo, facts, budget, cache=cache)
         out.append(rec)
     return sorted(out, key=lambda r: (r.kind, r.item))
@@ -489,6 +497,7 @@ def _measure(
     cfg: Config,
     facts: RepoFacts | None = None,
     budget: _Budget | None = None,
+    capture_fence: bool = False,
 ) -> None:
     """Measure the worktree rather than trusting the item's recorded state.
 
@@ -503,6 +512,9 @@ def _measure(
     unmerged-commit count into ``rev-list HEAD..HEAD`` = 0, so a tree holding unmerged
     work was reported "safe to remove" — the one error this function must never make.
     """
+    # Never carry a captured identity into a later view or an early unmeasurable result.
+    rec.head_sha = ""
+    rec.dirty_digest = ""
     # Only an expired lease is still there to release. An orphan's lease is already
     # null, and telling someone to release it sends them to an exit 2 (B4f9019c0d7).
     held = rec.kind == "expired_lease"
@@ -544,6 +556,19 @@ def _measure(
     if rec.merge_back and (note := BS.merge_back_note(rec.merge_back)):
         rec.advice += f" ({note})"
     _note_stale_base_ref(rec)
+    _note_tree_fence(rec, repo, budget, capture_fence)
+
+
+def _note_tree_fence(
+    rec: Recovery, repo: Path, budget: _Budget | None, capture_fence: bool = False
+) -> None:
+    """Attach the safe-action fence only when a consumer authorized its capture."""
+    if not capture_fence or (budget is not None and budget.trees is not None):
+        return
+    # Capture the fence as part of THIS full measurement, never during later plan attachment.
+    rec.head_sha, rec.dirty_digest = TF.tree_snapshot(repo, rec.worktree, rec.branch)
+    if rec.worktree and not rec.dirty_digest:
+        rec.salvageable = None
 
 
 def _measured_advice(rec: Recovery, base: str, wt, held: bool) -> str:
@@ -591,6 +616,38 @@ def _measured_advice(rec: Recovery, base: str, wt, held: bool) -> str:
     )
 
 
+def _expiry_guard(log, cfg, repo, initial_state, original) -> Callable[[State, Item], bool]:
+    """Build the final exact-state refusal for plain sweep's normal expire operation.
+
+    All measurement happens through this module's existing single-tree scanner. The shared
+    ``treefence`` comparisons are identical to services.recovery's plan-apply route, so the
+    no-flags CLI cannot accidentally bypass a renewal/takeover/content fence.
+    """
+    owner = TF.claim_snapshot(initial_state.items[original.item].lease)
+    tree = TF.tree_evidence(original)
+
+    def refuse(state, item: Item) -> bool:
+        lease = item.lease
+        if lease is None or lease.expired_at or item.state == DONE:
+            return True
+        if foreign(lease, log.clone_id(create=False)):
+            return True
+        if TF.claim_mismatch(lease, owner, CLOCK.wall(), cfg.lease.grace_s):
+            return True
+        current = Recovery(
+            item.id,
+            lease.holder,
+            "expired_lease",
+            lease.worktree or item.worktree,
+            branch=lease.branch or item.branch,
+            adopted=item.adopted,
+        )
+        _measure(current, repo, cfg, capture_fence=True)
+        return bool(TF.tree_mismatch(current, tree))
+
+    return refuse
+
+
 def sweep(log: EventLog, cfg: Config, repo: Path, *, apply: bool = False) -> list[Recovery]:
     """Report recoverable state; with ``apply``, record expiry for an expired lease whose
     tree holds NO uncommitted files (``dirty_files == 0``). A dirty tree is never touched
@@ -599,7 +656,7 @@ def sweep(log: EventLog, cfg: Config, repo: Path, *, apply: bool = False) -> lis
     frees only the claim and the branch keeps the commits, so the item re-enters the
     ready/resume set (B4e7c440b3d)."""
     state = _fold(log)
-    found = scan(log, cfg, repo, state=state)
+    found = scan(log, cfg, repo, state=state, capture_fence=apply)
     if apply:
         for rec in found:
             # `dirty_files == 0` and `salvageable is not None` NOT `salvageable is False`:
@@ -619,5 +676,10 @@ def sweep(log: EventLog, cfg: Config, repo: Path, *, apply: bool = False) -> lis
                 lease = state.items[rec.item].lease
                 if lease is not None and lease.expired_at:
                     continue
-                expire(log, rec.item, reason=f"swept: {rec.advice}")
+                expire(
+                    log,
+                    rec.item,
+                    reason=f"swept: {rec.advice}",
+                    refuse=_expiry_guard(log, cfg, repo, state, rec),
+                )
     return found
