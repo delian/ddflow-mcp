@@ -453,7 +453,8 @@ def _record_lines(r: dict) -> str:
         head += f"\n  status {r['status']}"
     text = (r.get("text") or "").strip()
     body = f"\n  {text}" if text else ""
-    return f"{head}{body}\n  (`{r['whole']}` has it whole)"
+    lines = [f"{head}{body}\n  (`{r['whole']}` has it whole)", *addenda_lines(r)]
+    return "\n".join(lines)
 
 
 def _research_lines(r: dict) -> str:

@@ -98,3 +98,16 @@ def test_an_unreadable_rule_is_not_called_missing(repo):
             f.write_text("{not valid")
     code, out, err = run_cli(repo, "show", "r-x")
     assert code == 1 and "could not be read" in out + err and "no such item" not in out + err
+
+
+def test_a_corrected_decision_shows_its_corrections_and_history(repo):
+    _decided(repo)
+    for text in ("Pick x now", "Pick x today"):
+        code, out, err = run_cli(
+            repo, "correct", "D-x", "--field", "title", "--text", text, "--reason", "clearer",
+        )  # fmt: skip
+        assert code == 0, out + err
+    _c, latest, _e = run_cli(repo, "show", "D-x")
+    _c, every, _e = run_cli(repo, "show", "D-x", "--history")
+    assert "Pick x today" in latest and "corrected title" in latest, latest
+    assert "corrections (2):" in every, every

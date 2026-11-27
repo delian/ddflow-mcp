@@ -147,7 +147,7 @@ def show(repo: Path, item: str, *, agent: str = "", history: bool = False) -> O.
         return _show_bug(st, st.bugs[item], repo, cfg, history)
     if it is None and item in st.research:
         return _show_research(st, st.research[item], history)
-    if it is None and (other := _show_record(repo, st, item)) is not None:
+    if it is None and (other := _show_record(repo, st, item, history)) is not None:
         return other
     if it is None or it.removed:
         if it is not None:
@@ -208,7 +208,7 @@ _RECORDS = (
 )
 
 
-def _show_record(repo: Path, st, rid: str) -> O.Outcome | None:
+def _show_record(repo: Path, st, rid: str, history: bool = False) -> O.Outcome | None:
     """A decision, lesson, memory or project-rule id handed to `show` (B5781cde177): the record
     itself with its kind, and the command that shows it whole; None when ``rid`` is none of
     them. It answered "no such item or bug" before."""
@@ -216,13 +216,22 @@ def _show_record(repo: Path, st, rid: str) -> O.Outcome | None:
         pool = getattr(st, attr)
         if rid in pool:
             record = {**plain(pool[rid]), "id": rid, "kind": kind, **_corrected(st, kind, rid)}
-            return _record_outcome(rid, record, record_summary(st, rid), whole.format(id=rid))
+            extra = {**addenda(st, rid), **_corrected(st, kind, rid), "history": history}
+            return _record_outcome(
+                rid, record, {**record_summary(st, rid), **extra}, whole.format(id=rid)
+            )
     rule = _rule(repo, rid)
     if rule is None:
         return None
     if isinstance(rule, O.Outcome):
         return rule  # the rule exists but could not be read: say so, not "no such item"
-    summary = {"kind": "rule", "title": rule.get("title", ""), "text": rule.get("content", "")}
+    summary = {
+        "kind": "rule",
+        "title": rule.get("title", ""),
+        "text": rule.get("content", ""),
+        **addenda(st, rid),
+        "history": history,
+    }
     return _record_outcome(rid, {**rule, "kind": "rule"}, summary, f"ddflow rule show {rid}")
 
 
