@@ -371,7 +371,7 @@ COMMANDS: tuple[Command, ...] = (
             Param("id", help="The item to split.", cli_help="", positional=True),
             Param(
                 "into",
-                help="'sub-id=title' pairs, one per line or comma-separated; at least two.",
+                help="2+ 'sub-id=title' pairs by comma; by line if a title has ', x='.",
                 cli_help="repeatable: 'sub-id=title', or just 'sub-id'",
                 tool_required=True,
                 action="append",
