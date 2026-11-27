@@ -76,6 +76,8 @@ def _batch_of(a: dict, nearest: str) -> tuple[dict | None, str]:
     the file wins over the file's own `field`, `text`, `reason` and `kind`."""
     spec: dict = {}
     if path := a.get("batch") or "":
+        if not isinstance(path, str):  # a caller with no file sends the list itself: `edits`
+            return None, f"--batch names a file; pass the records themselves as `edits`. {nearest}"
         try:
             spec = json.loads(Path(path).read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:

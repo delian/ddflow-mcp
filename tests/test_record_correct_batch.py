@@ -358,6 +358,9 @@ def test_one_string_of_ids_is_a_list_and_a_bad_one_is_a_refusal_not_a_traceback(
     for scalar in (42, True):
         got, why = S._batch_of({"edits": scalar}, "")
         assert got is None and "not an id or a JSON object" in why
+    for not_a_path in (42, {"field": "author_model", "records": ["T1"]}):
+        got, why = S._batch_of({"batch": not_a_path}, "")
+        assert got is None and "`edits`" in why
 
 
 def test_nothing_in_the_request_can_add_a_line_to_the_question(proj):
