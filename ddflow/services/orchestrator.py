@@ -369,7 +369,7 @@ def action_row(
         cli, tool, arguments = (
             f"ddflow dispatch --item {shlex.quote(act.item)}",
             "ddflow_dispatch",
-            {"item": act.item, "briefs": False},
+            {"item": act.item},
         )
     cli = _cli_in_repo(cli, repo, owner=controller)
     arguments["as_agent"] = controller

@@ -167,7 +167,7 @@ def test_b92_item_id_is_one_safe_argv_element_in_every_cli_branch(cfg):
     for verb, prefix, capacity in (
         ("recover", ["ddflow", "claim"], False),
         ("resume", ["ddflow", "claim"], False),
-        ("fill", ["ddflow", "wait", "--item"], True),
+        ("fill", ["ddflow", "dispatch", "--item"], True),
         ("complete", ["ddflow", "complete"], False),
     ):
         row = action_row(
@@ -676,6 +676,16 @@ def _assert_deferred_recovery_lifecycle(repo: Path, recovery: list[dict]):
     )
     deferred = dispatch(repo, agent="controller", item="STALL-B", briefs=False).data["actions"][0]
     assert deferred["state"] != "actionable"
+    call = deferred["next_call"]["mcp"]
+    reply = Server(repo, agent="controller").handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": call["tool"], "arguments": call["arguments"]},
+        }
+    )["result"]
+    assert not reply.get("isError"), reply
     after = sum(
         e.kind == "lease.acquired" and e.subject == "STALL-B" for e in EventLog(repo).read_all()
     )
