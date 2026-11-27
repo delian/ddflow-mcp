@@ -236,7 +236,6 @@ COMMANDS: tuple[Command, ...] = (
                 cli_help="the new text (or --from-file)",
                 default=None,
                 exclusive="source",
-                tool_required=True,
             ),
             Param(
                 "from_file",

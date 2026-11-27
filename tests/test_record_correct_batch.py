@@ -201,6 +201,10 @@ def test_a_batch_works_end_to_end_over_mcp(proj):
     out = _call(proj, "bob", **args, approval=ask_id)
     assert isinstance(out, dict) and sorted(out.get("corrected", [])) == list(IDS), out
     assert _models(proj) == dict.fromkeys(IDS, RIGHT)
+    # The approval id alone lists the batch, over MCP too (what a long question points at).
+    out = _call(proj, "bob", approval=ask_id)
+    assert [r["id"] for r in out["records"]] == list(IDS), out
+    assert {r["state"] for r in out["records"]} == {"corrected"} and out["uses_left"] == 0
     # No new always-listed tool: the batch is the existing action of the existing family.
     from ddflow.surfaces.tools import TOOLS
 
