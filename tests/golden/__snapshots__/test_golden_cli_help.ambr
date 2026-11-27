@@ -1111,12 +1111,13 @@
 # ---
 # name: test_help[ddflow dispatch]
   '''
-  usage: ddflow dispatch [-h] [--tick] [--phase PHASE]
+  usage: ddflow dispatch [-h] [--tick] [--phase PHASE] [--item ITEM]
   
   options:
     -h, --help     show this help message and exit
     --tick         record one audit note (advise + audit)
     --phase PHASE  restrict the ready set to this phase
+    --item ITEM    restrict monitor actions to this item or phase
   
   '''
 # ---
