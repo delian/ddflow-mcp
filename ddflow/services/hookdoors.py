@@ -78,15 +78,23 @@ def _fence(e: CF.Entry) -> str:
     )
 
 
-#: Lane ids remembered as shown while the cursor waits before a cut one (bounded).
-_SHOWN_CAP = 64
+def _lane_key(e: CF.Entry) -> tuple[int, str]:
+    """The stable order lane ends are shown in: Lamport clock, then lane id."""
+    return (e.lamport, e.id)
 
 
 def _unshown(found: list[CF.Entry], cur: SN.Seen) -> list[CF.Entry]:
     """``found`` without the lane ends a door already showed while the cursor waits behind a
-    lane end cut for length (P-spawn.notify)."""
-    shown = set(cur.extra.get("lanes_shown") or ())
-    return [e for e in found if not (e.kind == NT.KIND and e.id in shown)]
+    lane end cut for length (P-spawn.notify): those at or before the remembered position."""
+    after = cur.extra.get("lane_after")
+    if not isinstance(after, list):
+        return found
+    try:
+        lamport, lane = after
+        at = (int(lamport), str(lane))
+    except (TypeError, ValueError):  # a hand-edited value: show everything again
+        return found
+    return [e for e in found if not (e.kind == NT.KIND and _lane_key(e) <= at)]
 
 
 def _ack(
@@ -100,21 +108,22 @@ def _ack(
 ) -> None:
     """Move the cursor after ``text`` was delivered: past everything, unless a lane end was cut
     for length: then only to just before the first one cut, with no shard sizes (the next door
-    reads again), remembering by id the lane ends already shown so none repeats, even at an equal
-    Lamport clock. Other kinds keep today's cut-and-count (B8d6e2961e0)."""
-    cut = [e.lamport for e in found if e.kind == NT.KIND and _fence(e) not in text]
-    shown = [e.id for e in found if e.kind == NT.KIND and _fence(e) in text]
+    reads again), and the position of the last lane end shown (Lamport clock, id: two values,
+    bounded) so the next door starts after it; every lane end drains in order, none repeats. A
+    count-only output (no record shown at all) is the configured delivery and moves on. Other
+    kinds keep today's cut-and-count (B8d6e2961e0)."""
+    lanes = [e for e in found if e.kind == NT.KIND]
+    shown = [e for e in lanes if _fence(e) in text]
+    cut = [e for e in lanes if _fence(e) not in text]
     kinds = CF.summarize(found)["kinds"]
-    before = list(cur.extra.get("lanes_shown") or ())
-    # hold back only behind a LENGTH cut: a count-only output (no record shown at all) was the
-    # configured delivery, and a remembered set past its cap would never drain (move on instead)
-    if cut and shown and len(before) + len(shown) <= _SHOWN_CAP:
-        SN.advance(repo, reader, min(cut) - 1, (), delivered=kinds, pushed=True)
-        SN.set_extra(repo, reader, "lanes_shown", [*before, *shown])
+    if cut and shown:
+        last = max(shown, key=_lane_key)
+        SN.advance(repo, reader, min(e.lamport for e in cut) - 1, (), delivered=kinds, pushed=True)
+        SN.set_extra(repo, reader, "lane_after", [last.lamport, last.id])
         return
     SN.advance(repo, reader, mark, sizes, delivered=kinds, pushed=True)
-    if cur.extra.get("lanes_shown"):
-        SN.set_extra(repo, reader, "lanes_shown", [])
+    if cur.extra.get("lane_after"):
+        SN.set_extra(repo, reader, "lane_after", None)
 
 
 def _lines(entries: list[CF.Entry], max_lines: int) -> list[str]:
@@ -123,9 +132,7 @@ def _lines(entries: list[CF.Entry], max_lines: int) -> list[str]:
     ranked = sorted(  # lane ends oldest first: one cut now is the first shown by the next door
         entries,
         key=lambda e: (
-            e.kind != NT.KIND,
-            not e.binding,
-            e.lamport if e.kind == NT.KIND else -e.lamport,
+            (0, False, *_lane_key(e)) if e.kind == NT.KIND else (1, not e.binding, -e.lamport, "")
         ),
     )
     shown = [f"- {'[binding] ' if e.binding else ''}{_fence(e)}" for e in ranked[:max_lines]]

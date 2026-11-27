@@ -298,7 +298,6 @@ def test_count_only_output_acknowledges_normally(repo, clock, monkeypatch):
 def test_the_remembered_set_never_livelocks_past_its_cap(repo, clock, monkeypatch):
     cfg = Config.load(repo)
     monkeypatch.setattr(cfg.changes, "brief_max_lines", 5)
-    monkeypatch.setattr(HD, "_SHOWN_CAP", 8)
     lead = EventLog(repo, "lead")
     ids = [f"lane-{i:02d}" for i in range(12)]
     for lane in ids:
@@ -323,10 +322,14 @@ def test_the_remembered_set_never_livelocks_past_its_cap(repo, clock, monkeypatc
     ]
     monkeypatch.setattr(CF, "changes", lambda *a, **k: list(same))
     _end(repo)
-    pushes = 0
+    texts = []
     for _ in range(10):
         clock.t += cfg.changes.min_interval_s + 1
-        if not HD.push(repo, lead, cfg, "lead"):
+        got = HD.push(repo, lead, cfg, "lead")
+        if not got:
             break
-        pushes += 1
-    assert pushes < 10  # it settles
+        texts.append(got)
+    assert len(texts) < 10  # it settles
+    joined = "\n".join(texts)
+    for lane in ids:
+        assert joined.count(f'id="{lane}"') == 1, lane  # every end shown exactly once
