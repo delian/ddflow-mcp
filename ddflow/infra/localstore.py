@@ -19,9 +19,12 @@ would add more code than the move removes. It gives:
 
 Compatibility (D-compat 2): a document written by a NEWER schema is refused for what would
 lose its content (`NewerContent`, exit 3, "upgrade ddflow to >= X"); keys this version does
-not know are kept when it rewrites a document of its own schema. Unreadable state is never
+not know are kept when it rewrites a document of its own schema. Unreadable USER data is never
 silently an empty store: `read` raises `StoreUnreadable` (its `default` is for a MISSING
-document only), because a quota or lease that "loses" its file grants itself everything.
+document only), because a quota or lease that "loses" its file grants itself everything. A
+``derived`` document (a cache, a cursor: rebuildable) that nobody can parse, or that a newer
+schema wrote, is read as missing and rebuilt on the next write; a real OS I/O failure still
+raises `StoreUnreadable` for both.
 
 Every time comes from the injected `clock` (default `time.time`), so debounce and retention
 are testable without sleeping. The directory ignores itself (`fsio.ensure_ignored_dir`).
@@ -151,13 +154,16 @@ class LocalStore:
     def read(
         self, name: str, *, schema: int = 1, default: Any = None, derived: bool = False
     ) -> Any:
-        """The value of the document `name`. Missing: `default` (only then). A document of a NEWER
-        schema than `schema` raises `fsio.NewerContent` (it holds what this code cannot
-        interpret); one that cannot be read raises `StoreUnreadable`.
+        """The value of the document `name`. Missing: `default`. For user data (not ``derived``),
+        only then: a document of a NEWER schema than `schema` raises `fsio.NewerContent` (it
+        holds what this code cannot interpret) and one that cannot be read or parsed raises
+        `StoreUnreadable`; a derived one is read as missing in both cases (below).
 
         ``derived=True`` marks a document that can be rebuilt from something else (a cache,
         a queue of work that will be found again): one written by a NEWER schema is IGNORED,
-        read as missing, and replaced by the next write, instead of refused (D-compat). User
+        read as missing, and replaced by the next write, instead of refused (D-compat); so is
+        one nobody can parse (not JSON, not an object, a non-numeric schema, bad encoding),
+        rebuilt on the next write. A real I/O failure still raises `StoreUnreadable`. User
         data (a quota, a decision) is never derived: it keeps the refusal."""
         doc = self._load(name, schema, derived)
         return default if doc is None else doc.data
@@ -189,7 +195,7 @@ class LocalStore:
     ) -> Any:
         """Read-modify-write under the lock: `fn(current or default)` is the new value,
         which is returned. Two agents updating at once both land. A ``derived`` document of
-        a newer schema is started afresh from ``default``."""
+        a newer schema, or one nobody can parse, is started afresh from ``default``."""
         with self.lock(name):
             doc = self._load(name, schema, derived)
             new = fn(default if doc is None else doc.data)
@@ -202,19 +208,29 @@ class LocalStore:
             text = path.read_text("utf-8")
         except FileNotFoundError:
             return None
-        except (OSError, UnicodeDecodeError) as exc:
+        except UnicodeDecodeError as exc:
+            if derived:
+                return None  # disposable derived data nobody can decode: rebuilt on the next write
+            raise StoreUnreadable(path, str(exc)) from exc
+        except OSError as exc:
             raise StoreUnreadable(path, str(exc)) from exc
         try:
             raw = json.loads(text)
         except json.JSONDecodeError as exc:
+            if derived:
+                return None  # disposable derived data nobody can parse: rebuilt on the next write
             raise StoreUnreadable(path, f"not JSON ({exc})") from exc
         if not isinstance(raw, dict):
+            if derived:
+                return None
             raise StoreUnreadable(path, "not a JSON object")
         # A file with no envelope predates the store: schema 0, its whole value is the data.
         if "schema" not in raw:
             return Doc(raw, 0)
         found = raw["schema"]
         if not isinstance(found, int) or isinstance(found, bool):
+            if derived:
+                return None
             raise StoreUnreadable(path, f"schema {found!r} is not a number")
         if found > schema:
             if derived:

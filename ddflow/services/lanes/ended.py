@@ -177,6 +177,23 @@ def _matches(patterns: Iterable[str], text: str) -> bool:
     return False
 
 
+#: The token parts a usage event may carry instead of a total. Claude's result line reports them
+#: separately and additively: ``input_tokens`` excludes the cache reads and writes, so the total
+#: the model processed is all four (the packaged claude rules name the cache ones cache_read and
+#: cache_write).
+TOKEN_PARTS = ("input_tokens", "output_tokens", "cache_read", "cache_write")
+
+
+def _tokens(fields: Mapping[str, Any]) -> float | None:
+    """A usage event's token count: its ``tokens`` total, else the sum of its readable
+    ``TOKEN_PARTS`` (AA-lane-ended-token-parts), else None (unavailable, never 0)."""
+    total = _num(fields.get("tokens"))
+    if total is not None:
+        return total
+    parts = [p for p in (_num(fields.get(k)) for k in TOKEN_PARTS) if p is not None]
+    return sum(parts) if parts else None
+
+
 def usage_of(events: Iterable[Any], model_patterns: Iterable[str] = ()) -> Usage:
     """Fold a lane's canonical events: the sum of ``usage`` cost and tokens, and whether an
     ``error`` event reads like a missing model (``model_patterns``)."""
@@ -189,7 +206,7 @@ def usage_of(events: Iterable[Any], model_patterns: Iterable[str] = ()) -> Usage
         fields = getattr(ev, "fields", None)
         fields = fields if isinstance(fields, Mapping) else {}
         if name == "usage":
-            c, t = _num(fields.get("cost")), _num(fields.get("tokens"))
+            c, t = _num(fields.get("cost")), _tokens(fields)
             if c is not None:
                 cost = (cost or 0.0) + c
             if t is not None:

@@ -20,6 +20,7 @@ from typing import Any
 
 from ...api import setup as A
 from ...api import surf_setup as SS
+from ...config import RENAMED
 from ..context import FAIL, NOTHING, OK, REFUSED, Ctx, _wrap
 from ..render import emit_json
 
@@ -305,13 +306,48 @@ def _config_defaults(a, c: Ctx) -> int:
     return OK
 
 
+def _config_read_key(a, c: Ctx) -> int:
+    """`ddflow config KEY`: the key's effective value and the layer that set it (B667022a1bb),
+    read through the same `config --filter KEY --origin` rows; an unknown key is refused with
+    the read route, never answered with nothing."""
+    words = list(getattr(a, "value", None) or [])
+    asked = words[0] if len(words) == 1 else ""
+    # A renamed knob's old spelling reads the current key, as a write of it does.
+    want = RENAMED.get(asked, (asked, "", ""))[0] if asked else ""
+    if want and not (a.append_toml or a.filter or a.explain):
+        edit = A.ConfigEdit(filter=want, origin=True)
+        out = A.configure(c.repo, edit, agent=c.requested_agent)
+        rows = (
+            [r for r in out.data.get("rows", []) if r.get("key") == want] if out.exit == OK else []
+        )
+        if rows:
+            row = rows[0]
+            # A file:line names where the value came from only when a file layer won: under
+            # an env or default value, the stamped file line is a value that lost.
+            won_in_file = str(row.get("source", "")).split(" ")[0] in ("file", "local")
+            origin = f"   (from {row['origin']})" if won_in_file and row.get("origin") else ""
+            c.out(
+                f"{row['key']} = {row['value']!r}   [{row['source']}]{origin}",
+                {"key": row["key"], "value": row["value"], "layer": row["source"],
+                 "origin": row.get("origin", "") if won_in_file else ""},
+            )  # fmt: skip
+            return OK
+        print(
+            f"no config key {asked!r}: `ddflow config --filter {asked}` lists the keys that match, "
+            "and `ddflow config KEY VALUE [--local]` sets one",
+            file=sys.stderr,
+        )
+        return FAIL
+    print("a value alone sets nothing: ddflow config KEY VALUE [--local]", file=sys.stderr)
+    return FAIL
+
+
 def cmd_config(a, c: Ctx) -> int:
     if _names_defaults(a):
         return _config_defaults(a, c)
     key, value = _config_key_value(a)
     if getattr(a, "value", None) and not key:
-        print("a value alone sets nothing: ddflow config KEY VALUE [--local]", file=sys.stderr)
-        return FAIL
+        return _config_read_key(a, c)
     edit = A.ConfigEdit(
         set=key,
         value=value,
