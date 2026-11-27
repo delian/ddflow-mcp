@@ -139,7 +139,8 @@ def test_the_readme_table_has_a_row_per_descriptor_and_names_the_blocking_calls(
 
 
 def test_a_blocking_fact_nobody_read_is_said_so_not_left_blank():
-    unknown = [r for r in DT.rows() if DT.native_call(r[1])[0] and DT.native_call(r[1])[1] == "unknown"]
+    unknown = [
+        r for r in DT.rows() if DT.native_call(r[1])[0] and DT.native_call(r[1])[1] == "unknown"
     ]
     if not unknown:
         pytest.skip("no descriptor records a native call with unknown blocking")
