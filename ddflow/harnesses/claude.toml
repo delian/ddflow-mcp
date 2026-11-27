@@ -214,6 +214,25 @@ unverified = [
   "[autonomy] that --permission-mode dontAsk with --allowedTools mcp__ddflow lets an MCP call run and denies the rest in a -p run; probe: claude -p --permission-mode dontAsk --allowedTools mcp__ddflow \"list the ddflow tools\" (one model call)",
 ]
 
+# P-agent-parity.continuation.claude: how ddflow keeps the session going at a Stop.
+[continuation]
+mechanism = "stop-hook-block"
+loop_guard = "stop_hook_active"
+
+[facts."continuation.mechanism"]
+s = "documented"
+src = "https://code.claude.com/docs/en/hooks.md"
+d = "2026-11-27"
+by = "docs read, aa-D"
+note = "a Stop hook that prints {\"decision\": \"block\", \"reason\": ...} (exit 0) keeps Claude from stopping and gives it the reason as its next instruction; not observed here (no real session was run)"
+
+[facts."continuation.loop_guard"]
+s = "documented"
+src = "https://code.claude.com/docs/en/hooks.md"
+d = "2026-11-27"
+by = "docs read, aa-D"
+note = "the Stop hook input carries stop_hook_active = true when Claude is already continuing because of a stop hook; no cap of the harness's own is documented, so none is recorded"
+
 # P-spawn.facts: how delegation behaves (research doc: docs/ddflow/research/spawn-semantics.md).
 [spawn]
 "native.tool" = "Agent"

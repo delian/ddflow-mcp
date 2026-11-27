@@ -153,8 +153,6 @@
   "claude:permission-mode",
   "claude:post-tool-recording",
   "claude:pre-tool-enforcement",
-  "claude:resume",
-  "claude:session-ingest",
   "claude:skills-and-commands",
   "claude:state-dir-isolation",
   "claude:steer",
