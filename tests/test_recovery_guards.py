@@ -12,6 +12,7 @@ from conftest import run_cli
 from test_recovery_safe_pass import _expired_plan
 
 from ddflow.adapters.fakes.clock import FakeClock
+from ddflow.api import lifecycle as LC
 from ddflow.api.reporting import recovery as REPORTING
 from ddflow.config import Config
 from ddflow.core import recovery_plan as RP
@@ -212,13 +213,33 @@ def test_plain_apply_when_disabled_keeps_lease_and_emits_stop_reason(repo, monke
     assert not any(e.kind in {"lease.expired", "recovery.resumed"} for e in log.read_all())
 
 
-def _gone_orphan(repo, monkeypatch):
+def _gone_orphan(repo, monkeypatch, *, extra_expired=False):
     log, _action, claimed = _expired_plan(repo, monkeypatch)
+    if extra_expired:
+        log.append("task.added", "T2", {"parent": "P1", "title": "expired", "globs": ["src/*"]})
+        LC.claim(repo, "T2", agent="second-owner")
+        monkeypatch.setattr(L.time, "time", lambda: datetime.now(UTC).timestamp() + 500)
     assert L.release(log, "T1", holder="old-owner")
     W.git(repo, "worktree", "remove", "--force", claimed.data["worktree"], check=True)
     cfg = _recover_cfg(repo)
     monkeypatch.setattr(REPORTING, "_load", lambda _repo, _agent: (log, cfg, fold(log.read_all())))
     return log
+
+
+def test_cleanup_failure_keeps_committed_expiry(repo, monkeypatch):
+    log = _gone_orphan(repo, monkeypatch, extra_expired=True)
+
+    def fail_record(*_args, **_kwargs):
+        raise OSError("cleanup log unavailable")
+
+    monkeypatch.setattr(REPORTING, "record_item_removed", fail_record)
+    result = REPORTING.recover(repo, apply=True, agent="guard-test")
+
+    assert result.exit == 1, result.data
+    assert result.data["cleanup_error"].startswith("failed:")
+    assert result.data["paused"] is False
+    assert any(row["item"] == "T2" and row["applied"] for row in result.data["applied_rows"])
+    assert any(event.kind == "lease.expired" and event.subject == "T2" for event in log.read_all())
 
 
 def test_gone_orphan_cleanup_runs_under_owned_recovery_lock(repo, monkeypatch):

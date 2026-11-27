@@ -341,8 +341,11 @@ def apply(
                 )
                 status.update({"paused": True, "stop_reason": paused_reason})
             else:
-                after_effects()
-                status["cleanup_recorded"] = True
+                try:
+                    after_effects()
+                    status["cleanup_recorded"] = True
+                except (OSError, ValueError, LeaseError) as error:
+                    status["cleanup_error"] = f"failed: gone-orphan cleanup failed: {error!r}"
     return [row for _position, row in sorted(results)]
 
 

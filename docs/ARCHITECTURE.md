@@ -151,7 +151,8 @@ effect in the same recovery lock and runs only when safe recovery completes unpa
 contention or a mid-pass stop therefore cannot append `worktree.removed`. Deliberate
 stale/fenced no-ops remain distinct from actual safe-step failures. A post-expiry
 bookkeeping or cleanup failure keeps `applied=true` while failing the command; a committed
-expiry is not silently rewritten as unapplied when those later operations fail. Ordinary and legacy expiry paths decide freshness
+expiry is not silently rewritten as unapplied when those later operations fail. Its separate
+`cleanup_error` is not a global pause, and a blocker still prevents all cleanup effects. Ordinary and legacy expiry paths decide freshness
 before the transition, so an idempotent retry cannot advance an older attempt's deadline.
 
 ## Dependencies are inherited

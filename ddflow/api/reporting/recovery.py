@@ -121,6 +121,8 @@ def _guarded_expiry(repo, log, cfg, st, swept, agent, *, status=None, clock=None
 
 def _sweep_outcome(found, harness, data: dict[str, Any]) -> O.Outcome:
     """Render the plain sweep/failure outcome after guarded effects have finished."""
+    if data.get("cleanup_error"):
+        return O.failed("recover", data["cleanup_error"], **data)
     if not found:
         said = "Nothing to recover — no expired leases, no orphan worktrees."
         return O.nothing(
@@ -195,6 +197,7 @@ def _sweep_view(repo: Path, item: str, apply: bool, agent: str) -> O.Outcome:
         "applied": apply,
         "paused": bool(paused_reason),
         "stop_reason": paused_reason or stop_status.get("stop_reason", ""),
+        "cleanup_error": stop_status.get("cleanup_error", ""),
         "harness": harness,
         "released": released,
         "applied_rows": applied_rows,
