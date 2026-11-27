@@ -259,9 +259,8 @@ def _one(sha: str) -> tuple[int, int, list[str], list[str]] | None:
     return None if rows is None else _replayed(sha, *rows)
 
 
-def test_the_selection_holds_the_tests_recent_merges_changed_with_their_source():
-    shas = _merges()
-    assert len(shas) <= SCAN, f"{len(shas)} merges replayed, the bound is {SCAN}"
+def _replay_results(shas: list[str]) -> list[tuple[int, int, list[str], list[str]]]:
+    """Replay every merge, or skip an xdist run before its partial window can be scored."""
     if os.environ.get("PYTEST_XDIST_WORKER"):
         started = CLOCK.monotonic()
         results = []
@@ -275,9 +274,15 @@ def test_the_selection_holds_the_tests_recent_merges_changed_with_their_source()
             result = _one(sha)
             if result is not None:
                 results.append(result)
-    else:
-        with ProcessPoolExecutor(max_workers=WORKERS) as pool:
-            results = [r for r in pool.map(_one, shas) if r is not None]
+        return results
+    with ProcessPoolExecutor(max_workers=WORKERS) as pool:
+        return [r for r in pool.map(_one, shas) if r is not None]
+
+
+def test_the_selection_holds_the_tests_recent_merges_changed_with_their_source():
+    shas = _merges()
+    assert len(shas) <= SCAN, f"{len(shas)} merges replayed, the bound is {SCAN}"
+    results = _replay_results(shas)
     total = sum(r[0] for r in results)
     held = sum(r[1] for r in results)
     lost = [x for r in results for x in r[2]]
