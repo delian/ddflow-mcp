@@ -497,6 +497,24 @@ def _stale(recs: list[Owned] | None, lane: str, here: PO.Instance) -> str:
     )
 
 
+def other_session(
+    events: Sequence[Event], cfg: Config, lane: str, here: PO.Instance | None
+) -> Owned | None:
+    """The owner record of ``lane`` when ``here`` is NOT that owner, else None.
+
+    For a caller that carries a lane's NAME without having said who it is (Bb065a37591): a
+    tree-derived default name is shared by every process standing in that tree, so the name
+    does not show that the caller is the session whose claim it was. A caller under no known
+    control session has nothing to show and is not the owner either. None when the lane has no
+    owner on record (nothing to compare with) or ``[lane_owner] fence = off``."""
+    if cfg.lane_owner.fence == "off":
+        return None
+    rec = latest(events).get(lane)
+    if rec is None or (here is not None and _same(rec, here)):
+        return None
+    return rec
+
+
 def heartbeat_check(log: Any, cfg: Config, events: Sequence[Event], lane: str) -> str:
     """What a lane's heartbeat does about owners: the fence's refusal text ('' to go on), and for
     a lane that has no owner yet, record this session as its first (epoch 1). One pass over the
