@@ -58,7 +58,8 @@ class Row:
     id: str
     #: The record's own name of the field (a generic `body` is a bug's `summary`).
     name: str
-    #: The value it held when the request was filed, as text (`shown`).
+    #: The value it held when the request was filed, as text (`held`: whole when short, else
+    #: its head and a digest, so a request stays small whatever the field holds).
     old: str
     #: Where the requester says the new value comes from. Their words: shown quoted, untrusted.
     evidence: str = ""
@@ -69,12 +70,15 @@ class Batch:
     field: str
     new: Any
     rows: tuple[Row, ...]
+    #: The length up to which a row keeps its old value whole (`held`); kept with the request,
+    #: so a later read is compared the way the request recorded it whatever the config says then.
+    clip: int = 0
 
     def state(self) -> str:
         """The canonical text the request binds: the field, the new value and every row."""
         rows = sorted([r.kind, r.id, r.name, r.old, r.evidence] for r in self.rows)
         return json.dumps(
-            {"v": MARK, "field": self.field, "new": self.new, "rows": rows},
+            {"v": MARK, "field": self.field, "new": self.new, "clip": self.clip, "rows": rows},
             sort_keys=True,
             separators=(",", ":"),
         )
@@ -86,6 +90,16 @@ class Batch:
 def shown(value: Any) -> str:
     """A field's value as the one text a question shows and a later read is compared with."""
     return value if isinstance(value, str) else D.canonical(value)
+
+
+def held(value: Any, clip: int) -> str:
+    """What a request keeps of the value a record holds: the text itself up to ``clip``
+    characters, else its head, its length and a digest. Two reads are the same value exactly
+    when this is the same, and a batch of long texts does not become a request of that size."""
+    text = shown(value)
+    if clip <= 0 or len(text) <= clip:
+        return text
+    return f"{text[:clip]} (+{len(text) - clip} more characters, digest {D.content_digest(text)})"
 
 
 def canon_of(agent: str, batch: Batch, reason: str) -> Canon:
@@ -112,8 +126,8 @@ def stored(row: dict[str, Any] | None) -> Batch | None:
         return None
     try:
         rows = tuple(Row(*(str(c) for c in r)) for r in state["rows"])
-        return Batch(str(state["field"]), state["new"], rows)
-    except (KeyError, TypeError):
+        return Batch(str(state["field"]), state["new"], rows, int(state.get("clip", 0)))
+    except (KeyError, TypeError, ValueError):
         return None
 
 

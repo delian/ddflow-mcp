@@ -355,3 +355,23 @@ def test_the_bound_is_checked_before_any_work_on_the_list(proj):
     ids = Counted(f"X{i}" for i in range(5000))
     out = RB._check_list(Config().records, ids, False)
     assert out is not None and "correct_batch_max" in out.reason and Counted.scans == 0
+
+
+def test_a_long_old_value_is_kept_as_head_and_digest_and_still_compared_exactly(proj):
+    """A batch of long texts must not become a request of that size, nor compare loosely."""
+    long_a, long_b = "a" * 5000, "a" * 4999 + "b"
+    carol = EventLog(proj, "carol")
+    for rid in ("T1", "T2"):
+        carol.append("task.updated", rid, {"body": long_a})
+    argv = ["correct", "--ids", "T1", "--ids", "T2", "--field", "body", "--text", "short"]
+    argv += ["--reason", WHY]
+    ask_id = _request(proj, argv)
+    row = _asks(proj)[ask_id]
+    assert len(row["canon"]) < 3000 and "digest" in row["canon"], len(row["canon"])
+    _approve(proj, ask_id)
+    carol.append("task.updated", "T2", {"body": long_b})  # same head, same length, other text
+    code, out, err = run_cli(proj, "--json", *argv, "--approval", ask_id, agent="bob")
+    assert code == 0, (out, err)
+    data = json.loads(out)
+    assert data["corrected"] == ["T1"] and [s["id"] for s in data["skipped"]] == ["T2"], data
+    assert _state(proj).items["T2"].body == long_b

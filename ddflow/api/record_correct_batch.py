@@ -29,8 +29,9 @@ from . import record_correct as RC
 VERB = RC.VERB
 NEAREST = "ddflow correct --ids ID --ids ID --field NAME --text TEXT --reason WHY"
 
-#: One record of the batch: its row, the event's fields, and whether the operator must approve.
-_Target = tuple[CB.Row, dict[str, Any], bool]
+#: One record of the batch: its row, the event's fields, whether the operator must approve,
+#: and whether it holds the new value already.
+_Target = tuple[CB.Row, dict[str, Any], bool, bool]
 
 
 class _ReadOnce:
@@ -79,9 +80,11 @@ def _targets(
     agent: str,
     evidence: Mapping[str, str],
 ) -> tuple[list[_Target], O.Outcome | None]:
-    """Every record as (row, fields, operator needed), or the refusal of the whole batch."""
+    """Every record as (row, fields, operator needed, holds the new value), or the refusal of
+    the whole batch."""
     log, cfg, st = loaded
     once = _ReadOnce(log)
+    clip = cfg.approvals.reason_chars
     out: list[_Target] = []
     for rid in ids:
         k, refusal = RC._resolve_kind(st, rid, kind)
@@ -97,15 +100,16 @@ def _targets(
                 "characters ([records].correct_reason_max_chars): name the source, do not paste it.",
             )
         (name,) = new
-        old = CB.shown(getattr(RU._record_of(st, k, rid), name, ""))
+        value = getattr(RU._record_of(st, k, rid), name, "")
+        same = CB.shown(value) == CB.shown(new[name])
         stamp, _ = RC._permission(
             (once, cfg, st), k, rid, new,
             reason=reason, secret=False, approval="", agent=agent,
             operator=lambda: ({"operator": True}, None),
         )  # fmt: skip
-        row = CB.Row(k, rid, name, old, str(evidence.get(rid, "")))
-        out.append((row, new, bool(stamp.get("operator"))))
-    values = {CB.shown(next(iter(new.values()))) for _row, new, _op in out}
+        row = CB.Row(k, rid, name, CB.held(value, clip), str(evidence.get(rid, "")))
+        out.append((row, new, bool(stamp.get("operator")), same))
+    values = {CB.shown(next(iter(new.values()))) for _row, new, _op, _same in out}
     if len(values) > 1:
         return [], O.failed(
             VERB,
@@ -134,12 +138,17 @@ def _request(loaded, todo: list[_Target], field: str, reason: str, approval: str
     if approval != CN.REQUEST:
         return O.refused(
             VERB,
-            f"refusing: {sum(op for _r, _n, op in todo)} of these {len(todo)} record(s) were "
+            f"refusing: {sum(t[2] for t in todo)} of these {len(todo)} record(s) were "
             "recorded by another agent and are on items you do not hold: only the operator "
             f"corrects them. Re-run with `--approval {CN.REQUEST}`: ONE request for the whole "
             f"list comes back and the operator answers it in chat. Nearest verb: {NEAREST}.",
         )
-    batch = CB.Batch(field, next(iter(todo[0][1].values())), tuple(r for r, _n, _o in todo))
+    batch = CB.Batch(
+        field,
+        next(iter(todo[0][1].values())),
+        tuple(t[0] for t in todo),
+        cfg.approvals.reason_chars,
+    )
     filed = CB.file(log, cfg, st, me, batch, reason, show=cfg.records.correct_batch_shown)
     return O.refused(
         VERB,
@@ -193,12 +202,12 @@ def _spend(
         for rid in ids:
             row = listed[rid]
             rec = RU._record_of(state, row.kind, rid)
-            now = CB.shown(getattr(rec, row.name, "")) if rec is not None else ""
+            now = getattr(rec, row.name, "") if rec is not None else ""
             if rec is None:
                 skipped.append(_skip(rid, f"no {row.kind} {rid} any more"))
-            elif now == CB.shown(batch.new):
+            elif CB.shown(now) == CB.shown(batch.new):
                 skipped.append(_skip(rid, "already holds the new value"))
-            elif now != row.old:
+            elif CB.held(now, batch.clip) != row.old:
                 skipped.append(
                     _skip(rid, "changed since the request: the operator approved another value")
                 )
@@ -252,17 +261,16 @@ def correct_batch(
     if refusal is not None:
         return refusal
     new = next(iter(targets[0][1].values()))
-    held = CB.shown(new)
-    same = [_skip(r.id, "already holds the new value") for r, _n, _o in targets if r.old == held]
+    same = [_skip(t[0].id, "already holds the new value") for t in targets if t[3]]
     if approval and approval != CN.REQUEST:
         return _spend(loaded, ids, same, (field, new, reason), approval)
-    todo = [t for t in targets if t[0].old != held]
+    todo = [t for t in targets if not t[3]]
     if not todo:
         return _result([], same, reason)
-    if any(op for _r, _n, op in todo):
+    if any(t[2] for t in todo):
         return _request(loaded, todo, field, reason, approval)
-    log.append_many([(RU.KIND, r.id, RC.event_data(rc, r.kind, n, reason)) for r, n, _op in todo])
-    return _result([r.id for r, _n, _o in todo], same, reason)
+    log.append_many([(RU.KIND, t[0].id, RC.event_data(rc, t[0].kind, t[1], reason)) for t in todo])
+    return _result([t[0].id for t in todo], same, reason)
 
 
 def batch_show(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
@@ -280,10 +288,11 @@ def batch_show(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
     records = []
     for r in sorted(batch.rows, key=lambda r: (r.kind, r.id)):
         rec = RU._record_of(st, r.kind, r.id)
-        now = CB.shown(getattr(rec, r.name, "")) if rec is not None else ""
+        value = getattr(rec, r.name, "") if rec is not None else ""
+        now = CB.held(value, batch.clip)
         state = (
             "gone" if rec is None
-            else "corrected" if now == new
+            else "corrected" if CB.shown(value) == new
             else "waiting" if now == r.old
             else "changed"
         )  # fmt: skip
