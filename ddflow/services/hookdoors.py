@@ -146,13 +146,10 @@ def _masters_lanes(
     repo: Path, reader: str, inner: Callable[[CF.Entry], bool] | None
 ) -> Callable[[CF.Entry], bool]:
     """``inner`` with a lane's end kept only for the master that started it (P-spawn.notify)."""
-    lanes: dict[str, str] | None = None
+    lanes = NT.masters(repo)
 
     def keep(e: CF.Entry) -> bool:
-        nonlocal lanes
         if e.kind == NT.KIND:
-            if lanes is None:
-                lanes = NT.masters(repo)
             return NT.is_masters(e, reader, lanes)
         return inner(e) if inner is not None else True
 
@@ -185,19 +182,17 @@ def relevance(
     reader: str,
     path: str = "",
     globs: list[str] | None = None,
-    repo: Path | None = None,
+    *,
+    repo: Path,
 ):
     """A predicate: does the change's record apply to the reader's held item, the path being
     edited, or everywhere (no globs)? ``globs`` overrides the held item's."""
     mine = list(globs) if globs is not None else _held_globs(st, cfg, reader)
     shared = list(cfg.lease.shared_globs)
-    lanes: dict[str, str] | None = None
+    lanes = NT.masters(repo)
 
     def keep(e: CF.Entry) -> bool:
-        nonlocal lanes
         if e.kind == NT.KIND:  # a lane's end is its master's to hear, nobody else's
-            if lanes is None:
-                lanes = NT.masters(repo) if repo else {}
             return NT.is_masters(e, reader, lanes)
         theirs = _record_globs(st, e)
         if theirs is None:

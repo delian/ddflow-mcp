@@ -60,12 +60,15 @@ def _end(repo: Path, klass: str = "ok", **over) -> None:
 def test_a_lane_end_is_a_binding_change_named_by_its_class():
     from types import SimpleNamespace as NS
 
-    for klass, verb in (("ok", "finished"), ("crash", "failed"), ("idle_timeout", "stalled")):
+    for klass, verb in (
+        ("ok", "finished"), ("crash", "failed"), ("idle_timeout", "stalled"),
+        ("transient", "interrupted"), ("unchecked", "ended"), ("", "ended"),
+    ):  # fmt: skip
         ev = NS(kind="lane.ended", subject="X-1", agent=LANE, ts="t", lamport=5,
                 data={"lane": LANE, "item": "X-1", "class": klass, "exit_meaning": "m"})  # fmt: skip
         e = CF.entry_of(ev)
         assert e.kind == "lane" and e.id == LANE and e.verb == verb and e.binding
-        assert "X-1" in e.summary and klass in e.summary
+        assert "X-1" in e.summary and (klass or "unchecked") in e.summary
 
 
 def test_the_master_is_told_once_and_nobody_else(repo, clock):
@@ -93,6 +96,11 @@ def test_the_brief_lists_the_masters_lanes(repo, clock):
 
 
 def test_masters_maps_each_lane_to_who_started_it(repo):
-    assert NT.masters(repo) == {LANE: "lead"}
+    assert NT.masters(repo).of(LANE) == "lead" and NT.masters(repo).of("nope") == ""
     assert NT.is_masters(CF.Entry(kind="lane", id=LANE, verb="finished", by=LANE, at="", lamport=1,
                                   binding=True, summary=""), "lead", {LANE: "lead"})  # fmt: skip
+
+
+def test_a_master_is_found_past_the_registry_listing_cap(repo, monkeypatch):
+    monkeypatch.setattr(REG, "MAX_ENTRIES", 0)  # a listing would see no lane at all
+    assert NT.masters(repo).of(LANE) == "lead"

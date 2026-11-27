@@ -20,14 +20,23 @@ EVENT = "lane.ended"
 KIND = "lane"
 #: End classes that mean the worker stopped making progress rather than failed outright.
 STALLED = frozenset({"idle_timeout", "permission_stall", "quota_limit"})
+#: Ends that are neither a success nor a failure: a restartable stop, or an end nobody could read.
+INTERRUPTED = frozenset({"transient", "operator_stopped"})
+UNKNOWN = frozenset({"", "unchecked"})
 
 
 def verb_of(klass: str) -> str:
-    """``finished`` for a clean end, ``stalled`` for a stop on silence or a limit, else
-    ``failed`` (the class itself is in the summary)."""
+    """``finished`` (ok), ``stalled`` (silence or a limit), ``interrupted`` (transient or an
+    operator's stop: restartable), ``ended`` (no readable class: nothing is claimed), else
+    ``failed``; the class itself is in the summary."""
+    klass = klass or ""
     if klass == "ok":
         return "finished"
-    return "stalled" if klass in STALLED else "failed"
+    if klass in STALLED:
+        return "stalled"
+    if klass in INTERRUPTED:
+        return "interrupted"
+    return "ended" if klass in UNKNOWN else "failed"
 
 
 def summary_of(data: Mapping[str, Any]) -> str:
@@ -39,11 +48,26 @@ def summary_of(data: Mapping[str, Any]) -> str:
     )
 
 
-def masters(repo: Path | str) -> dict[str, str]:
-    """lane -> the agent that started it, from this machine's lane registry."""
-    return {e.lane: e.master for e in REG.entries(repo) if e.master}
+class Masters:
+    """lane -> the master its registry entry names, read per lane (one small file each, no
+    listing cap) and remembered for the call."""
+
+    def __init__(self, repo: Path | str) -> None:
+        self._repo, self._seen = repo, {}
+
+    def of(self, lane: str) -> str:
+        if lane not in self._seen:
+            e = REG.read(self._repo, lane) if REG.valid_name(lane) else None
+            self._seen[lane] = e.master if e is not None else ""
+        return self._seen[lane]
 
 
-def is_masters(entry: Any, reader: str, lane_masters: Mapping[str, str]) -> bool:
+def masters(repo: Path | str) -> Masters:
+    """The master lookup for ``repo``'s lanes."""
+    return Masters(repo)
+
+
+def is_masters(entry: Any, reader: str, lanes: Masters | Mapping[str, str]) -> bool:
     """Whether a ``lane`` change is the reader's to hear: it started that lane."""
-    return bool(reader) and lane_masters.get(entry.id) == reader
+    who = lanes.of(entry.id) if isinstance(lanes, Masters) else lanes.get(entry.id, "")
+    return bool(reader) and who == reader

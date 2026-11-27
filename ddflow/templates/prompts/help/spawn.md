@@ -129,10 +129,13 @@ did" -> `ddflow spawn wait L`.
 
 ## Being told when a lane ends (P-spawn.notify)
 
-A master never has to poll: the supervisor's one `lane.ended` event is a BINDING change in the change
-feed (`lane <id> finished|failed|stalled`, with the item, the end class and the exit meaning, and the
-call that reads the result). The doors that already deliver binding changes hand it to the lane's
-MASTER only (the agent that ran `spawn --run`, from this machine's lane registry), once: the hook
+A master need not poll: the supervisor's one `lane.ended` event (written while `lanes.end_record` is
+on, the default; off, the master reads `spawn status` itself) is a BINDING change in the change feed
+(`lane <id> finished|failed|stalled|interrupted|ended`, with the item, the end class and the exit
+meaning, and the call that reads the result). The doors that already deliver binding changes hand it to the lane's
+MASTER only (the master the lane's registry entry names: the agent that ran `spawn --run`, on this
+machine; a master that is gone hears nothing, and the end stays readable with `spawn status` and
+`ddflow changes`), once: the hook
 push at the master's next tool call where its harness has a hook, the note on its next MCP reply,
 and its brief's "Changed since you last looked". It is fenced as data and bounded by `[changes]`
 like every other change (`changes.enabled`, `changes.min_interval_s`, `changes.hook_max_tokens`).
