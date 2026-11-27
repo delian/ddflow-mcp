@@ -19,7 +19,7 @@ from ddflow.services.cmdrunner import CommandRun
 
 CMD = "pre-commit run --hook-stage pre-push"
 SAID = f"ddflow: {OW.DEADLINE_PAST}"  # what the watchdog prints; a test may print it too
-DEADLINE = repr(1234.5)  # the deadline this run handed its suite: the cut file's token
+DEADLINE = repr(1234.5)  # the deadline this run handed its suite (long past): the cut file's token
 
 
 def _hooks(*rows: tuple[str, str, str]) -> str:
@@ -202,3 +202,20 @@ def test_a_stage_that_exits_other_than_the_watchdogs_1_is_never_cut(tmp_path):
     env = {OW.CUT_FILE_VAR: str(cut), OW.DEADLINE_VAR: DEADLINE}
     assert RS._mark_cut(CommandRun("ran", code=2, out="x"), env).kind == ""
     assert RS._mark_cut(CommandRun("ran", code=1, out="x"), env).kind == RS.CUT
+
+
+def test_a_cut_file_written_before_the_deadline_is_no_cut(tmp_path):
+    """A test copying both handed values cannot forge a cut: the run checks, on its own clock,
+    that the deadline has really passed."""
+    import time
+
+    path = tmp_path / "cut"
+    future = repr(time.monotonic() + 3600)
+    path.write_text(future)
+    assert not OW.was_cut({OW.CUT_FILE_VAR: str(path), OW.DEADLINE_VAR: future})
+
+
+def test_a_red_hook_named_like_an_added_check_still_fails_the_run():
+    for name in ("command", "selected tests (lint)"):
+        out = _hooks((name, "Failed", "boom"), ("tests", "Failed", SAID))
+        assert _result(out, cut=True).status == "failed", name

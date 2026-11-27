@@ -638,6 +638,7 @@ def _result(p, out_prefix: str, cmd: str, sha: str, base: str, scope) -> Result:
     # line is not a verdict).
     killed = _killed(p)
     checks = parse_checks(out) if not killed else []
+    hooks = list(checks)  # the hooks pre-commit reported, apart from the checks added below
     if out_prefix and not killed:  # the hooks passed and the selected tests ran after them
         for label, count in (("selected", len(scope.tests)), ("always", len(scope.always))):
             if label in scope.ok:
@@ -645,7 +646,7 @@ def _result(p, out_prefix: str, cmd: str, sha: str, base: str, scope) -> Result:
                 checks.append(Check(name, scope.ok[label]))
     if p.code != 0 and not killed and not any(not c.ok for c in checks):
         checks.append(Check("command", False, f"exit {p.code}"))
-    if not killed and (why := _no_verdict(p.code, out, cmd, scope, checks, p.kind == CUT)):
+    if not killed and (why := _no_verdict(p.code, out, cmd, scope, checks, p.kind == CUT, hooks)):
         if p.code != 0:  # cut at the deadline: its red checks and stages are no verdict either
             checks = _without_cut(scope, checks)
         return Result(
@@ -675,7 +676,9 @@ def _result(p, out_prefix: str, cmd: str, sha: str, base: str, scope) -> Result:
     )
 
 
-def _no_verdict(code, out: str, cmd: str, scope, checks: list[Check], cut: bool = False) -> str:
+def _no_verdict(
+    code, out: str, cmd: str, scope, checks: list[Check], cut: bool = False, hooks=()
+) -> str:
     """Why a run that was not killed still measured nothing ("" when it gave a verdict): a full
     run whose test hook was skipped passed vacuously (B717b798547), and a suite the owner
     watchdog cut at the run's deadline failed without a verdict (Bbf2de58397)."""
@@ -684,7 +687,7 @@ def _no_verdict(code, out: str, cmd: str, scope, checks: list[Check], cut: bool 
             "the pre-commit `tests` hook was skipped (the diff matched no test file), so no "
             "test ran: running none passes vacuously, and the gate is unavailable, not passed"
         )
-    if code != 0 and cut and _cut_by_deadline(out, checks, scope):
+    if code != 0 and cut and _cut_by_deadline(out, list(hooks), scope):
         return (
             f"{cmd} was cut by the run's overall deadline ({DEADLINE_PAST}) before it "
             "reached a verdict: it measured nothing; raise [ci].timeout_s or re-run"
@@ -707,7 +710,7 @@ def _without_cut(scope, checks: list[Check]) -> list[Check]:
     return [c for c in checks if c.ok]
 
 
-def _cut_by_deadline(out: str, checks: list[Check], scope=None) -> bool:
+def _cut_by_deadline(out: str, hooks: list[Check], scope=None) -> bool:
     """A run the watchdog cut at the deadline (its cut file says so): did it show nothing else
     for the red exit (Bbf2de58397)? Then it measured nothing: unavailable, never a failure. Any
     verdict of its own keeps it failed: a failing test the output names, a test stage that went
@@ -721,16 +724,10 @@ def _cut_by_deadline(out: str, checks: list[Check], scope=None) -> bool:
         ok is False and label in ("selected", "always") and label not in unran
         for label, ok in (getattr(scope, "ok", None) or {}).items()
     )
-    own_red = any(
-        not c.ok and c.id != "command" and not _stage_check(c) and DEADLINE_PAST not in c.detail
-        for c in checks
-    )
+    # ``hooks`` are the checks pre-commit itself reported -- never the ones `_result` adds for
+    # the exit or the test stages, whatever a project names its hooks.
+    own_red = any(not c.ok and DEADLINE_PAST not in c.detail for c in hooks)
     return not stage_red and not own_red
-
-
-def _stage_check(c: Check) -> bool:
-    """Is ``c`` the check `_result` adds for a test stage run after the hooks?"""
-    return c.id.startswith(("selected tests (", "always tests ("))
 
 
 def _full_run_ran_no_test(cmd: str, scope, checks: list[Check]) -> bool:

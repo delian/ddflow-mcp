@@ -78,8 +78,10 @@ def was_cut(env: dict[str, str] | None) -> bool:
     if not path or not deadline:
         return False
     try:
+        if not deadline_passed(float(deadline)):  # checked on the run's own clock: a write made
+            return False  # before the deadline (a test copying both values) is no cut
         return Path(path).read_bytes().strip() == deadline.encode()  # any other bytes: no cut
-    except OSError:
+    except (OSError, ValueError):
         return False
 
 
