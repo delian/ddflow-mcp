@@ -215,8 +215,9 @@ def _named_marker(requested_agent: str) -> str:
         return f"--agent {requested_agent}"
     if origin == DECLARED:
         return (
-            f"identity {requested_agent}, declared with ddflow_identify by the agent harness "
-            "this shell runs under; no --agent was typed"
+            f"identity {requested_agent}, declared with ddflow_identify by an agent harness "
+            "that is a parent process of this shell; no --agent was typed, and that harness "
+            "withdraws it with ddflow_identify without a name"
         )
     return ""
 

@@ -66,16 +66,20 @@ def proj(repo, tmp_path):
     return repo
 
 
-def declare_above(repo: Path, name: str, scope: str = "") -> None:
-    """A harness identity record keyed to THIS process, as `ddflow_identify` leaves one for
-    the harness: every CLI this test starts descends from it."""
+def declare_for(repo: Path, pid: int, name: str, scope: str = "") -> None:
+    """A harness identity record keyed to process ``pid``, as `ddflow_identify` leaves one."""
     d = HI._dir(repo)
     assert d is not None
     d.mkdir(exist_ok=True)
-    st = HI._stat(os.getpid())
+    st = HI._stat(pid)
     assert st is not None
     tag = HI.scope_marker(scope) + "\n" if scope else ""
-    (d / f"{os.getpid()}-{st[2]}").write_text(name + "\n" + tag)
+    (d / f"{pid}-{st[2]}").write_text(name + "\n" + tag)
+
+
+def declare_above(repo: Path, name: str, scope: str = "") -> None:
+    """A record keyed to THIS process: every CLI this test starts descends from it."""
+    declare_for(repo, os.getpid(), name, scope)
 
 
 # -- the bug --------------------------------------------------------------------------------
@@ -130,6 +134,20 @@ def test_a_declared_identity_is_an_agent_and_says_where_it_came_from(bare):
     ID.note_cli_identity("kilo-lane", ID.DECLARED)
     why = ID.agent_marker("kilo-lane")
     assert "kilo-lane" in why and "ddflow_identify" in why and not why.startswith("--agent")
+
+
+def test_an_untagged_declaration_of_a_harness_elsewhere_does_not_reach_a_persons_terminal(proj):
+    """The operator's situation: agents' untagged declarations are on record, for harness
+    processes the person's terminal does not descend from. They name nobody here."""
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+    try:
+        declare_for(proj, other.pid, "kilo-lane")
+        code, out, err = cli(proj, "lanes", "approve", "ds", env=person_env())
+    finally:
+        other.kill()
+        other.wait()
+    assert code == 0, (out, err)
+    assert "approved at digest" in out
 
 
 # -- the security side: every real marker still refuses ---------------------------------------
@@ -190,5 +208,7 @@ def test_a_tagged_declaration_names_its_own_session_only(proj):
     err = refused(proj, env={**person_env(), var: "s-1"})
     assert "sess-lane" in err and "ddflow_identify" in err
     # another session, and a shell with none, do not inherit it
+    code, out, err = cli(proj, "lanes", "approve", "ds", env={**person_env(), var: "s-2"})
+    assert code == 0, (out, err)
     code, out, err = cli(proj, "lanes", "approve", "ds", env=person_env())
     assert code == 0, (out, err)
