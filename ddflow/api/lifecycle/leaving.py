@@ -289,7 +289,12 @@ def _wears(log, cfg) -> OW.Owned | None:
     that tree shares: the holder that claimed with no `--agent`, and a reviewer agent run there
     afterwards. The control session that made the claim tells them apart (`lane.owned`). A
     caller that says who it is (`--agent`, `DDFLOW_AGENT`, a declaration, config) is not asked:
-    a lane resumed in a new session under its own name is still itself."""
+    a lane resumed in a new session under its own name is still itself.
+
+    Ports: the owner records come from the event log this command holds, and the caller's
+    control session from `owner.current_instance` (the process tree and the harness session
+    files through `infra.procowner`, the environment through the Env port, the session
+    variables from the harness descriptors). Nothing here reads the environment itself."""
     if cfg.sources.get("agent.id", "default") != "derived":
         return None
     return OW.other_session(log.read_all(), cfg, log.agent_id, OW.current_instance(cfg))
