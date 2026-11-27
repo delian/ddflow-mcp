@@ -15,7 +15,7 @@ as "no verdict", never as zero findings; a forge that cannot be asked is `unavai
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +53,13 @@ class ChecksReport:
 
 def bounded(rows: list[Any]) -> list[Any]:
     return rows[:ROWS_MAX]
+
+
+def _plain(cfg: Config, text: str) -> str:
+    """An untrusted one-line label (a check's name): redacted, control characters and
+    newlines dropped, clipped -- it is shown bare in summary lines."""
+    clean = redact_text(text, cfg).text
+    return "".join(ch if ch.isprintable() else " " for ch in clean).strip()[:NAME_MAX]
 
 
 def _safe(cfg: Config, kind: str, ident: str, text: str, url: str, inline: bool = False) -> str:
@@ -121,9 +128,10 @@ def _fill(
         if len(rows) > ROWS_MAX
     ]
     rows = [c.as_dict() for c in bounded(checks)]
+    for row in rows:  # names first: a verdict's label is the check's (untrusted) name
+        row["name"] = _plain(cfg, row["name"])
     rep.bots = [v.as_dict() for v in BR.verdicts(rows, cfg.flow.pr_review_apps)]
     for row in rows:
-        row["name"] = redact_text(row["name"], cfg).text[:NAME_MAX]
         row["title"] = _safe(cfg, "forge-check-title", row["name"], row["title"], rep.url, True)
         row["text"] = _safe(cfg, "forge-check", row["name"], row["text"], rep.url)
     rep.checks = rows
@@ -132,7 +140,8 @@ def _fill(
         for r in bounded(reviews)
     ]
     rep.log = _safe(cfg, "forge-log", log, text, rep.url) if log else ""
-    rep.summary = _summary(rep, info, bounded(checks), bounded(reviews))
+    clean = [replace(c, name=row["name"]) for c, row in zip(bounded(checks), rows, strict=True)]
+    rep.summary = _summary(rep, info, clean, bounded(reviews))
 
 
 def _summary(

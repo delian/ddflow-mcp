@@ -110,7 +110,7 @@ COMMANDS: tuple[Command, ...] = (
         description=(
             "An item's checks, bot-review verdicts (no verdict is never zero), reviews, "
             "mergeability and open threads, live. `log`: a listed check's log tail, redacted "
-            "and fenced. Exit 2 = forge not reached."
+            "and fenced. Exit 2 = forge not reached; 3 = refused."
         ),
         params=(
             Param("id", help="The item.", positional=True, required=True, cli_help=""),
@@ -120,11 +120,19 @@ COMMANDS: tuple[Command, ...] = (
                 default="",
                 cli_help="show this check's log tail",
             ),
+            Param(
+                "max_chars",
+                type="integer",
+                help="Log tail length.",
+                default=0,
+                cli_help="log tail length in characters (default 4000)",
+            ),
         ),
         call=lambda repo, a, agent: _api().pr_checks(
             repo,
             a["id"],
             log=a.get("log", "") or "",
+            max_chars=int(a.get("max_chars") or 0),
             agent=agent,
         ),
         payload="",
