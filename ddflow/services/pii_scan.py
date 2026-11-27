@@ -2,9 +2,9 @@
 
 ``ddflow/templates/scan/pii_rules.toml`` is the shipped layer; ``<repo>/.ddflow/pii_rules.toml``
 adds detectors and allow entries and may only tighten (`core.pii_detect.parse`). Where the text
-comes from is a port (`Source`): the staged change, a commit range, or named files, each with a
-fake in the tests. Detection is `core.pii_detect`; this module only joins the two and bounds
-what is reported.
+comes from is an injected callable (`Source`), not a port of its own: the api feeds it from the
+existing git port (the staged change, a commit range) or a file read, and the tests from a
+fake. Detection is `core.pii_detect`; this module only joins the two and bounds what is reported.
 """
 
 from __future__ import annotations
@@ -21,8 +21,8 @@ PROJECT_FILE = ".ddflow/pii_rules.toml"
 #: How many findings a report lists before it says how many more there are.
 REPORT_MAX = 50
 
-#: A source of text to scan: (path, line number, text) units, or raises OSError/RuntimeError
-#: when it cannot be read (the scan is then unavailable, never clean).
+#: A callable giving the text to scan: (path, line number, text) units, or raising
+#: OSError/RuntimeError when it cannot be read (the scan is then unavailable, never clean).
 Source = Callable[[], Iterable[tuple[str, int, str]]]
 
 

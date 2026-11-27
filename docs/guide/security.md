@@ -56,7 +56,7 @@ A refusal names the command that matched, not the whole line. Look-alike data is
 
 `ddflow scan` looks for personal data and payment data beside gitleaks, which finds credentials but has no rules for card numbers or personal data. It scans what the staged change adds (the default), what a range adds (`--range A..B`, or a bare base meaning `BASE..HEAD`), or named files, and the `ddflow_view` MCP family runs the same scan as its `scan` action (`diff` for the range, `kind` for detector groups).
 
-The detectors are data, not code: `ddflow/templates/scan/pii_rules.toml` ships them and a project adds its own in `.ddflow/pii_rules.toml`. A project layer may add detectors and allow entries, switch a detector on or raise it from warn to block, and never loosen one. Each detector pairs a pattern with a checksum, so a random number is not a finding:
+The detectors are data, not code: `ddflow/templates/scan/pii_rules.toml` ships them and a project adds its own in `.ddflow/pii_rules.toml`. A project layer may add detectors and allow entries, switch a detector on or raise it from warn to block, and never loosen one. The card, IBAN and national-id detectors pair a pattern with a checksum, so a random number is not a finding; the contact detectors (emails, phones) are pattern-only, which is why they only warn:
 
 | group | detectors | action |
 |---|---|---|
@@ -68,6 +68,10 @@ The detectors are data, not code: `ddflow/templates/scan/pii_rules.toml` ships t
 Bare digit shapes that ordinary numbers would trip (the EGN, the German tax id, the BSN) also need a keyword on the same line (`context` in the rules file). The operator's answers that set these defaults are decision D-pd-commit-scan-answers-2026-11-27.
 
 A finding prints the file, the line, the detector, its action, a mask (at most the first and last two characters) and a digest. It never prints or records the matched value. An `[[allow]]` entry names a `digest` or a `path` glob, a `reason` and a `since` date. A digest of a low-entropy value such as a card number can be guessed, so allowlist only test values by digest, and remove real data instead of allowlisting it. Exit codes: 0 clean or warnings only, 1 a blocking finding, 2 the scan could not run, which is never reported as clean.
+
+### Ports and adapters
+
+No new port. The staged change and a range are read with `git diff -U0` through the existing git port (`infra.worktree.git`), and named files are read in the api layer (`api/pii_scan.py`). The service (`services/pii_scan.py`) takes its text as an injected callable, which the tests replace with a fake, and the detectors (`core/pii_detect.py`) are pure functions over text. Nothing is written: the scan records no event, so no matched value can reach the event log.
 
 ### Limits
 

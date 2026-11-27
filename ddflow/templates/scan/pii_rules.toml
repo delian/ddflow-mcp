@@ -25,7 +25,7 @@ summary = "payment card number: Luhn checksum and a known issuer range"
 [[detector]]
 id = "iban"
 group = "iban"
-pattern = '\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]){11,30}\b'
+pattern = '\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b'
 validator = "iban"
 action = "block"
 summary = "IBAN: the national length where known and the mod-97 check"

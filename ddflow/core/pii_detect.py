@@ -340,10 +340,12 @@ def _detector(n: int, raw: Any) -> Detector:
     if det.validator and det.validator not in VALIDATORS:
         raise PiiRulesError(f"detector {det.id!r}: unknown validator {det.validator!r}")
     try:
-        det.compiled()
+        matches_nothing = det.compiled().fullmatch("") is None
         re.compile(det.context)
     except re.error as exc:
         raise PiiRulesError(f"detector {det.id!r}: pattern is not a regex: {exc}") from None
+    if not det.pattern or not matches_nothing:  # an empty match would flag every line
+        raise PiiRulesError(f"detector {det.id!r}: pattern must not match the empty string")
     return det
 
 
@@ -357,6 +359,10 @@ def _tightened(old: Detector, new: Detector, layer: int) -> Detector:
     if ACTIONS.index(new.action) < ACTIONS.index(old.action):
         raise PiiRulesError(
             f"layer {layer} lowers detector {old.id!r} to warn: a layer may only tighten"
+        )
+    if new.group != old.group:
+        raise PiiRulesError(
+            f"layer {layer} moves detector {old.id!r} to group {new.group!r}: add a new detector instead"
         )
     if (new.pattern, new.validator, new.context) != (old.pattern, old.validator, old.context):
         raise PiiRulesError(

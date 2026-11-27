@@ -272,3 +272,30 @@ def test_two_doubled_digits_are_no_german_tax_id():
     body = "1122345678"
     for check in "0123456789":
         assert not P.de_tax_id(body + check)
+
+
+def test_a_layer_may_not_move_a_detector_to_another_group():
+    shipped = S.PACKAGED.read_text(encoding="utf-8")
+    moved = '[[detector]]\nid = "iban"\ngroup = "contact"\npattern = ' + (
+        "'\\b[A-Z]{2}\\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\\b'\nvalidator = \"iban\"\n"
+    )
+    with pytest.raises(P.PiiRulesError, match="group"):
+        P.parse(shipped, moved)
+
+
+def test_a_detector_needs_a_pattern_that_matches_something():
+    for pattern in ("", "x?"):
+        bad = f'[[detector]]\nid = "mine"\ngroup = "contact"\npattern = "{pattern}"\n'
+        with pytest.raises(P.PiiRulesError, match="pattern"):
+            P.parse(bad)
+
+
+def test_an_allow_that_is_not_a_list_of_tables_is_a_rules_error():
+    for bad in ('[allow]\npath = "x"\n', 'allow = ["tests/*"]\n'):
+        with pytest.raises(P.PiiRulesError):
+            P.parse(bad)
+
+
+def test_an_iban_followed_by_a_currency_word_is_still_found():
+    grouped = " ".join([IBAN_GOOD[i : i + 4] for i in range(0, 22, 4)])
+    assert [f.detector for f in _scan("payment: " + grouped + " EUR")] == ["iban"]
