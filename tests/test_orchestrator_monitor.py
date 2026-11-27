@@ -742,7 +742,7 @@ def test_b92_monitor_does_not_duplicate_recovery_when_admission_revisits_interru
     real_plan = monitor.__globals__["plan"]
 
     def revisiting_plan(state, *args, **kwargs):
-        result = real_plan(state, *args, **kwargs)
+        real_plan(state, *args, **kwargs)
         return SimpleNamespace(ready=(state.items["W"],), bugs=())
 
     monkeypatch.setattr("ddflow.services.orchestrator.plan", revisiting_plan)

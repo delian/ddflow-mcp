@@ -87,7 +87,7 @@ kind by `[roadmap].max_proposals`. A proposal changes the queue only through
 The verb is `roadmap.apply`: an agent's `--yes --reason` is NOT accepted, it must spend an approval the
 operator gave (`--approval request` files one). The proposal is checked against the queue as it is NOW; a
 finding that no longer holds is refused. After it applies, the proposal is `accepted` and the change has
-a run id that `rollback` undoes. Reject a proposal with `ddflow proposal edit <id> --state rejected`; a
+a run id that `rollback` undoes. Reject a proposal with `ddflow update <id> --set state=rejected`; a
 rejected one is not filed again. Completing a phase, rewriting a description, combining tasks and closing
 a bug are never applied by the review: they stay the operator's, by hand.
 
