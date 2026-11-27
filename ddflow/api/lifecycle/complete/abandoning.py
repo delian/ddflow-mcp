@@ -7,11 +7,15 @@ from __future__ import annotations
 import importlib
 from pathlib import Path
 
+from ....config import Config
 from ....core import outcome as O
-from ....core.model import DONE, REVIEW, fold
+from ....core.model import DONE, REVIEW, State, fold
 from ....core.stuck import stuck_edges_to
+from ....infra.log._lock import _HELD, _held_key
+from ....services import identity as ID
 from ....services import leases as L
 from ....services.gates import skip_followup as SF
+from ....services.leases.common import _ProvenLog
 from ... import items as _items
 from ..._base import _load_fresh
 from .._common import _require
@@ -37,6 +41,53 @@ def _drop_needed_edges(repo: Path, item: str, stranded, agent: str) -> O.Outcome
     return None
 
 
+def _abandon_state(repo: Path, agent: str, repoint_to: str, drop_edges: bool, verified_state):
+    """Reuse a lock-verified state, or load exactly as an ordinary abandon always has."""
+    if verified_state is not None and (repoint_to or drop_edges):
+        raise ValueError("a prevalidated abandon cannot repoint or drop dependency edges")
+    if verified_state is None:
+        return _load_fresh(repo, agent)
+    cfg = Config.load(repo)
+    log, _who = ID.open_log(repo, cfg, agent, bind_cfg=True)
+    return _ProvenLog(log, verified_state), cfg, verified_state
+
+
+def _abandon_disposal(repo, cfg, log, item: str, cwd, verified_state) -> dict:
+    """Dispose normally, unless the recovery transaction delegated disposal to its caller."""
+    return {} if verified_state is not None else _dispose(repo, cfg, log, item, cwd)
+
+
+def _abandon_release(log, item: str, reason: str, verified_state) -> None:
+    """Release from a caller-verified snapshot only; always re-decide ordinary ownership."""
+    if verified_state is not None:
+        # _ProvenLog has projected each own append, including any new claim epochs, so the
+        # release is made from CURRENT ownership rather than assigning proof to stale state.
+        L.release(log, item, note=f"abandoned: {reason}", verified_state=verified_state)
+    else:
+        L.release(log, item, note=f"abandoned: {reason}")
+
+
+def _abandon_outcome(repo, cfg, log, item, location, verified_state, data) -> O.Outcome:
+    """Return outcome plus a documented guarded-disposal continuation for prevalidated state.
+
+    On every successful verified abandonment, the SAME supplied State receives one callable
+    ``_deferred_disposal``. Its mandatory companion behavior, outside the original append
+    lock, is part of this internal contract; its absence is an error, not a green outcome.
+    """
+    out = O.Outcome(kind="item.abandoned", data=data)
+    if verified_state is not None:
+
+        def finish_disposal() -> None:
+            # The scoped proxy belongs ONLY inside the validated transaction. Deferred
+            # collection/removal uses the ordinary logger for its own fresh folds and locks.
+            if _HELD.get(_held_key(log.lock_path), 0):
+                raise RuntimeError("deferred disposal requires the outer append lock released")
+            out.data.update(_dispose(repo, cfg, log._log, item, location))
+
+        verified_state._deferred_disposal = finish_disposal
+    return out
+
+
 def abandon(
     repo: Path,
     item: str,
@@ -48,6 +99,7 @@ def abandon(
     agent: str = "",
     called_from: Path | None = None,
     shell_cwd: Path | None = None,
+    verified_state: State | None = None,
 ) -> O.Outcome:
     """Stop work without completing, with a recorded reason.
 
@@ -55,8 +107,13 @@ def abandon(
     abandoned one will not. The phase completion check treats only `done` and `abandoned`
     as settled, so an item you decided against stops holding its phase open — which it
     otherwise does forever, since nothing else can ever finish it.
+
+    ``verified_state`` is internal: a caller already in the validated event-log append
+    transaction supplies it to avoid another full-log fold. Supplying it also defers disposal
+    to that caller immediately after the transaction. Normal callers keep the default load,
+    state checks and disposal.
     """
-    log, cfg, st = _load_fresh(repo, agent)
+    log, cfg, st = _abandon_state(repo, agent, repoint_to, drop_edges, verified_state)
     it = _require(st, item, "item.abandoned", cfg.lease.grace_s, log.clone_id(create=False))
     if isinstance(it, O.Outcome):
         return it
@@ -101,18 +158,16 @@ def abandon(
     log.append("item.abandoned", item, {"reason": reason, "kind": it.kind})
     SF.settle(log, st, cfg, item)
     if it.lease:
-        L.release(log, item, note=f"abandoned: {reason}")
-    return O.Outcome(
-        kind="item.abandoned",
-        data={
-            "id": item,
-            "reason": reason,
-            "stranded": [i for i, _ in stranded],
-            "drop_edges": [c for _, c in stranded],
-            "repointed": repointed,
-            **_dispose(repo, cfg, log, item, (called_from, shell_cwd)),
-        },
-    )
+        _abandon_release(log, item, reason, verified_state)
+    data = {
+        "id": item,
+        "reason": reason,
+        "stranded": [i for i, _ in stranded],
+        "drop_edges": [c for _, c in stranded],
+        "repointed": repointed,
+    }
+    data.update(_abandon_disposal(repo, cfg, log, item, (called_from, shell_cwd), verified_state))
+    return _abandon_outcome(repo, cfg, log, item, (called_from, shell_cwd), verified_state, data)
 
 
 def _rename():
