@@ -255,7 +255,7 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
     forced = bool(v.blockers and force)
     # Who set the conditions aside (B650483d96e): a standing rule, an operator's approval or
     # the --force flag -- `forced` alone read as the agent forcing what a rule answered.
-    who = _override_fields(forced, stamp)
+    who = {"override_by": LG.override_by(stamp)} if forced else {}
     if closing:
         # Only now, with the completion going through: a refusal above closed nothing.
 
@@ -349,11 +349,6 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
     extra.update(_commit_events(log, cfg, f"complete {item}", "complete"))
     extra.update(_inbox(repo, cfg, cfg.agent.id or log.agent_id, consume=False))
     return O.ok("item.completed", forced=forced, woke=waiting, **who, **base, **extra)
-
-
-def _override_fields(forced: bool, stamp: dict[str, Any]) -> dict[str, str]:
-    """``{"override_by": ...}`` for a completion that set conditions aside, else ``{}``."""
-    return {"override_by": LG.override_by(stamp)} if forced else {}
 
 
 def _final_report_note(repo: Path, item: str, agent: str) -> str:
