@@ -59,7 +59,7 @@ at first use and followed from then on.
   says what a person needs in a few lines: `Claude Code Review: 2 Important open`,
   `checks: 4 passed, 1 failing (lint), 1 pending`, `mergeable: conflicting`, who approved
   and which bot approval does not count. A bot reviewer's verdict is read from its check's
-  machine-readable LAST line (anything after it, even a quoted marker, voids it); a check
+  machine-readable last line, the only one of its kind (two, or anything after it, void it); a check
   with none is **no verdict**, never "zero findings", and a check that merely carries the
   bot's NAME but was posted by an app not on `[flow].pr_review_apps` (default
   `["claude"]`; any workflow can name a check) is **unverified**, never believed.

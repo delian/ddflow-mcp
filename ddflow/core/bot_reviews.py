@@ -7,7 +7,8 @@ an entry added with `register`, never an edit to the code that reads the rows.
 
 Defensive by construction (CS-forge-checks-read): the text is written by a bot a PR can
 influence, so a parser trusts nothing it cannot check. Claude Code Review's verdict is the
-LAST non-empty line of the output, ``<!-- bughunter-severity: {...} -->``, whose JSON gives
+last non-empty line of the output, ``<!-- bughunter-severity: {...} -->`` (the only such
+line: two are ambiguous), whose JSON gives
 counts of ``normal`` (shown as Important), ``nit`` and ``pre_existing``; a title starting
 "Code review not repeated" means earlier Important findings are still open (count
 unknown); anything else -- no line, a malformed one, a negative count -- is NO VERDICT,
@@ -101,6 +102,7 @@ CLAUDE_REVIEW = "Claude Code Review"
 #: verdict. Any other is UNVERIFIED.
 UNVERIFIED = "unverified"
 _SEVERITY = re.compile(r"^<!--\s*bughunter-severity:\s*(\{.*\})\s*-->$")
+_MARKER = "bughunter-severity"
 _NOT_REPEATED = "code review not repeated"
 
 
@@ -126,10 +128,14 @@ def _claude_parse(row: Row, trusted: frozenset[str]) -> BotVerdict:
 
 
 def _severity(text: str) -> BotVerdict:
-    """The verdict in the LAST non-empty line, or NO VERDICT. Strictly the last: the output
-    quotes PR content, so a marker anywhere earlier -- or a quoted one after the real
-    verdict -- must never be taken for it; anything after the marker voids the verdict."""
+    """The verdict when the text holds EXACTLY ONE marker line and it is the last non-empty
+    line; otherwise NO VERDICT. The output quotes PR content, so two markers (the bot's and
+    a quoted or forged one) are ambiguous, and a marker anywhere but last may be quoted:
+    either errs to "no verdict", never to a verdict someone else wrote."""
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    marked = [ln for ln in lines if _MARKER in ln]
+    if len(marked) > 1:
+        return BotVerdict(CLAUDE_REVIEW, NO_VERDICT, note="more than one severity line")
     found = _SEVERITY.match(lines[-1]) if lines else None
     if not found:
         return BotVerdict(CLAUDE_REVIEW, NO_VERDICT, note="no severity line")
