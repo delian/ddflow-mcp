@@ -564,3 +564,5 @@
 {"agent":"aa-C","data":{"at":1795773220.270396,"holder":"aa-C"},"id":"e43b7783a855609e7d8439c2c","kind":"lease.renewed","lamport":241627,"schema":1,"subject":"AA-lane-native-auth","ts":"2026-11-27T09:53:40.671278Z"}
 {"agent":"aa-C","data":{"gate":"unit_tests"},"id":"e3d79661b081a841e7c73add6","kind":"gate.started","lamport":241628,"schema":1,"subject":"AA-lane-native-auth","ts":"2026-11-27T09:53:44.233473Z"}
 {"agent":"aa-C","data":{"at":1795773804.2645855,"holder":"aa-C"},"id":"e8dd40dc6bcece344f5d856a6","kind":"lease.renewed","lamport":241703,"schema":1,"subject":"AA-lane-native-auth","ts":"2026-11-27T10:03:25.487704Z"}
+{"agent":"aa-C","data":{"at":1795774129.542773,"holder":"aa-C"},"id":"e31c33d79c228809dc8f9cd9b","kind":"lease.renewed","lamport":241759,"schema":1,"subject":"AA-lane-native-auth","ts":"2026-11-27T10:08:49.721827Z"}
+{"agent":"aa-C","data":{"at":1795774442.2303386,"holder":"aa-C"},"id":"e4dfb82f7b38a86916310ff2e","kind":"lease.renewed","lamport":241807,"schema":1,"subject":"AA-lane-native-auth","ts":"2026-11-27T10:14:02.626285Z"}
