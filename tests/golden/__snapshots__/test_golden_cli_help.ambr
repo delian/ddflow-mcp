@@ -928,13 +928,18 @@
 # ---
 # name: test_help[ddflow correct]
   '''
-  usage: ddflow correct [-h] --field FIELD [--text TEXT | --from-file FROM_FILE] --reason REASON [--kind KIND] [--secret] [--approval APPROVAL] id
+  usage: ddflow correct [-h] [--ids IDS] [--edits EDITS] [--batch BATCH] [--field FIELD] [--text TEXT | --from-file FROM_FILE] [--reason REASON] [--kind KIND] [--secret] [--approval APPROVAL] [id]
   
   positional arguments:
-    id
+    id                    the record to correct (a list: --ids or --batch)
   
   options:
     -h, --help            show this help message and exit
+    --ids IDS             a record of a batch (repeat): same field, text and reason for all, ONE
+                          approval request listing every record
+    --edits EDITS         the records of a batch as JSON text: [{"id": ..., "evidence": ...}]
+    --batch BATCH         a JSON batch file: {"field", "text", "reason", "records": [ID | {"id",
+                          "evidence"}]}
     --field FIELD         the field to replace (body, title, summary, author_model, ...)
     --text TEXT           the new text (or --from-file)
     --from-file FROM_FILE
@@ -943,7 +948,8 @@
     --kind KIND           the record kind, when the id names more than one
     --secret              the value may be a secret: keep digests of it out of the audit entry
     --approval APPROVAL   an agent: 'request' files an approval request (the operator answers in
-                          chat), then the approval id; a person corrects directly
+                          chat), then the approval id; a person corrects directly. Alone, the id of
+                          a batch request lists its records
   
   '''
 # ---
@@ -1951,7 +1957,7 @@
 # ---
 # name: test_help[ddflow lanes]
   '''
-  usage: ddflow lanes [-h] [--coordinator] [--all] [--item ITEM] [--text TEXT] [--text-file TEXT_FILE] [--agent-id AGENT_ID] [--brief-path BRIEF_PATH] [--epoch EPOCH] [--tail TAIL] [--since SINCE] [--kind KIND] [--max-tokens MAX_TOKENS] [--check] [--reason REASON] [--restore RESTORE] [--cmd CMD] [--attach] [--watch] [{state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive,owners,adopt,log,pty,parked,park,discard}] [lane]
+  usage: ddflow lanes [-h] [--approval APPROVAL] [--coordinator] [--all] [--item ITEM] [--text TEXT] [--text-file TEXT_FILE] [--agent-id AGENT_ID] [--brief-path BRIEF_PATH] [--epoch EPOCH] [--tail TAIL] [--since SINCE] [--kind KIND] [--max-tokens MAX_TOKENS] [--check] [--reason REASON] [--restore RESTORE] [--cmd CMD] [--attach] [--watch] [{state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive,owners,adopt,log,pty,parked,park,discard}] [lane]
   
   positional arguments:
     {state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive,owners,adopt,log,pty,parked,park,discard}
@@ -1965,6 +1971,8 @@
   
   options:
     -h, --help            show this help message and exit
+    --approval APPROVAL   with approve, an agent: 'request' files an operator approval request (the
+                          operator answers in chat), then the approval id; a person passes none
     --coordinator         the coordinator's screen: suites, lease holders, pending approvals, ready
                           work per phase
     --all                 list the gone lanes too and lift the row cap ([output].max_rows)
@@ -1988,7 +1996,8 @@
                           with log: most tokens to render ([lane_io] max_tokens)
     --check               with log: walk the whole hash chain and the anchors in the event log, and
                           say what breaks
-    --reason REASON       with park or discard: why (recorded; a discard needs one)
+    --reason REASON       with park or discard: why (recorded; a discard needs one); with approve: a
+                          note recorded with the approval
     --restore RESTORE     with park: what restores it: operator (default), free, item:ID, glob:GLOB
                           or time:ISO
     --cmd CMD             with pty: start a pty supervisor running this command (split into an argv,

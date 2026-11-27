@@ -19,6 +19,7 @@ from ..services import fleet as FR
 from ..services import flowstate as FL
 from ..services import lanes as LN
 from ..services import suitelock as SL
+from ..services.approvals import consume as CN
 from ..services.gates import running
 from ..services.lanes import auth as AU
 from ..services.lanes import ended as EN
@@ -98,6 +99,31 @@ def _lead_outcome(
     return O.ok("lanes", **data)
 
 
+#: Said with every refusal of `lanes approve`: the route is for agents, a person needs none.
+PERSON = (
+    " A person at their own terminal needs no id: `ddflow lanes approve <name>` with no "
+    "--approval records the approval directly."
+)
+
+
+def _stamp(log, cfg, canon_of, agent: str, approval: str, note: str):
+    """None for a person; for an agent the stamp of the operator's approval of exactly this
+    act, or the refusal that names the route (`--approval request` files the ask, the operator
+    answers it in chat, `--approval ID` spends it). ``canon_of(agent)`` builds the canonical
+    command, so the request shows what is approved and binds its current digest."""
+    why = AP.agent_marker(agent)
+    if not why:
+        return None
+    decision = CN.operator_gate(log, cfg, canon_of(log.agent_id), approval_id=approval, reason=note)
+    if decision.ok:
+        return decision.stamp
+    return O.refused(
+        "lanes.approve",
+        AP.refusal(why) + " " + decision.message + PERSON,
+        approval=decision.ask_id,
+    )
+
+
 def lane_template_approve(
     repo: Path,
     name: str,
@@ -106,25 +132,31 @@ def lane_template_approve(
     st,
     *,
     agent: str = "",
+    approval: str = "",
+    note: str = "",
 ) -> O.Outcome:
     """`lanes approve <name>`: a PERSON approves the lane template as it is now (B8647b69e06).
 
-    The only writer of `approval.granted` under the subject ``lane-template:<name>``; until this
-    command was wired, `launch_template.approve` had no caller and `approved()` could never pass
-    outside a test. Refused under an agent identity."""
+    The only writer of `approval.granted` under the subject ``lane-template:<name>``. An agent
+    is refused, and told the route that exists (B0136d30f33): ``approval="request"`` files a
+    request showing the template (name, digest, harness, route, budget), the operator answers
+    it in chat, and the same call with ``approval=<id>`` records the approval as theirs."""
     if not name:
         return O.failed("lanes", "a template name is required: `ddflow lanes approve <name>`")
     if name.startswith((AU.GRANT_NAME, AU.REVOKE_NAME)):
-        return _login_consent(name, cfg, log, agent)
+        return _login_consent(name, cfg, log, agent, approval, note)
     templates, _notes = T.load(Path(repo) / cfg.swarm.launch_templates_file)
     t = templates.get(name)
     if t is None:
         known = ", ".join(sorted(templates)) or "none"
         return O.failed("lanes", f"no template {name!r} (templates: {known})")
+    proxy = _stamp(log, cfg, lambda who: T.canon(who, t), agent, approval, note)
+    if isinstance(proxy, O.Outcome):
+        return proxy
     try:
-        granted = T.approve(log, t, requested_agent=agent)
+        granted = T.approve(log, t, requested_agent=agent, note=note, proxy=proxy)
     except AP.ApprovalRefused as exc:  # a person's act: refused under an agent identity
-        return O.refused("lanes.approve", str(exc))
+        return O.refused("lanes.approve", str(exc) + PERSON)
     return O.ok(
         "lanes.approve",
         name=name,
@@ -134,23 +166,41 @@ def lane_template_approve(
     )
 
 
-def _login_consent(name: str, cfg, log, agent: str) -> O.Outcome:
+def _login_consent(
+    name: str, cfg, log, agent: str, approval: str = "", note: str = ""
+) -> O.Outcome:
     """`lanes approve auth:<harness>` / `revoke-auth:<harness>`: a PERSON consents to (or
-    withdraws) the harness's read-only login pass-through (AA-lane-native-auth). Refused under
-    an agent identity, like a template approval."""
+    withdraws) the harness's read-only login pass-through (AA-lane-native-auth). An agent is
+    refused with the same route as a template approval; its request names the exact files."""
     revoking = name.startswith(AU.REVOKE_NAME)
     harness = name[len(AU.REVOKE_NAME if revoking else AU.GRANT_NAME) :]
     if not harness:
         prefix = AU.REVOKE_NAME if revoking else AU.GRANT_NAME
         return O.failed("lanes", f"name the harness: `ddflow lanes approve {prefix}<harness>`")
     files = AU.files_for(cfg.lanes.auth, harness)
+    if not revoking and not files:  # before any request: there is nothing a person could approve
+        return O.refused(
+            "lanes.approve",
+            f"[lanes].auth.{harness} lists no file: set it in the local layer first "
+            f"(`ddflow config --set lanes.auth.{harness} ... --local`)",
+        )
+    proxy = _stamp(
+        log,
+        cfg,
+        lambda who: AU.canon(who, harness, files, revoking=revoking),
+        agent,
+        approval,
+        note,
+    )
+    if isinstance(proxy, O.Outcome):
+        return proxy
     try:
         if revoking:
-            granted = AU.revoke(log, harness, requested_agent=agent)
+            granted = AU.revoke(log, harness, requested_agent=agent, proxy=proxy, note=note)
         else:
-            granted = AU.grant(log, harness, files, requested_agent=agent)
+            granted = AU.grant(log, harness, files, requested_agent=agent, proxy=proxy, note=note)
     except AP.ApprovalRefused as exc:
-        return O.refused("lanes.approve", str(exc))
+        return O.refused("lanes.approve", str(exc) + PERSON)
     what = "revoked" if revoking else f"consented for {', '.join(files)}"
     return O.ok(
         "lanes.approve",
@@ -249,6 +299,7 @@ def lanes(  # noqa: PLR0913 - one keyword per view's own arguments (directive, i
     pty: Mapping[str, object] = NO_ARGS,
     reason: str = "",
     restore: str = "",
+    approval: str = "",
 ) -> O.Outcome:
     """The ledger (``state``), one lane's first prompt (``brief``) or the moves (``advise``).
 
@@ -256,6 +307,8 @@ def lanes(  # noqa: PLR0913 - one keyword per view's own arguments (directive, i
     ``directive`` (view ``directive``, the one write besides ``approve``): text, text_file,
     item, agent_id and brief of the launch directive to record for ``lane``. ``iolog`` (view ``log``):
     tail, since, kind, grep, max_tokens and check of the lane's io log read (RS-lane-io-log).
+    ``approval`` (view ``approve``, an agent): ``request`` files the operator's approval request,
+    then the id they answered; ``reason`` is recorded with it.
     ``reason`` and ``restore`` (views ``park``, ``discard``): why, and what restores a parked lane
     (DX-park-record). ``pty`` (view ``pty``): cmd, text, kind, attach, tail, max_tokens of the lane's
     pty supervisor (RS-pty-supervisor); it needs no folded log, so it answers before the load."""
@@ -267,7 +320,9 @@ def lanes(  # noqa: PLR0913 - one keyword per view's own arguments (directive, i
         return early
     log, cfg, st = _load(repo, agent)
     if view == "approve":
-        return lane_template_approve(Path(repo), lane, cfg, log, st, agent=agent)
+        return lane_template_approve(
+            Path(repo), lane, cfg, log, st, agent=agent, approval=approval, note=reason
+        )
     if view == "log":
         return lanes_log(Path(repo), lane, cfg, log.read_all(), iolog)
     at = time.time() if now is None else now

@@ -20,6 +20,7 @@ from typing import Any
 
 from ...core.digest import content_digest
 from .. import approval
+from ..approvals.canon import Canon
 from . import auth as AU
 from . import prepare
 
@@ -154,11 +155,46 @@ def approved(state: Any, t: Template) -> approval.Verdict:
     return approval.check(state, t.subject, t.digest())
 
 
+#: The gated verb an agent spends a person's approval of ONE template on (`approvals/sites`).
+VERB = "lanes.approve_template"
+
+
+def canon(agent: str, t: Template) -> Canon:
+    """The canonical command of approving ``t`` as it is now: the arguments are what the person
+    reads in the request (harness, route, family, budget, trust, auth), the state its digest,
+    so an approval of one digest cannot be spent on an edited template."""
+    return Canon(
+        verb=VERB,
+        agent=agent,
+        target=t.name,  # a template is no queue item: `item` stays empty
+        args={
+            "harness": t.harness,
+            "route": t.route,
+            "family": t.family,
+            "model": t.model or "the route's",
+            "budget_usd": f"{t.budget_usd:g}",
+            "trust": str(t.trust),
+            "auth": t.auth,
+            "template_digest": t.digest(),
+        },
+        state=t.digest(),
+    )
+
+
 def approve(
-    log: Any, t: Template, *, requested_agent: str = "", note: str = ""
+    log: Any,
+    t: Template,
+    *,
+    requested_agent: str = "",
+    note: str = "",
+    proxy: dict[str, Any] | None = None,
 ) -> approval.Approval:
-    """A PERSON approves the template as it is now. Raises ``ApprovalRefused`` under an agent."""
-    return approval.grant(log, t.subject, t.digest(), note=note, requested_agent=requested_agent)
+    """A PERSON approves the template as it is now. Raises ``ApprovalRefused`` under an agent,
+    unless it carries ``proxy``: the stamp of the person's approval of exactly this template
+    that the agent spent (`approvals.consume.operator_gate` on `canon`)."""
+    return approval.grant(
+        log, t.subject, t.digest(), note=note, requested_agent=requested_agent, proxy=proxy
+    )
 
 
 def _bad_type(raw: dict[str, Any]) -> str:
