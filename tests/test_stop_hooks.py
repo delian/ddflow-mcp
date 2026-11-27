@@ -191,3 +191,65 @@ def test_an_agent_that_holds_nothing_ends_quietly(held):
     code, _o, err = _hook(held, "session_end", "claude", "s-other", agent="someone-else")
     assert code == 0 and "Traceback" not in err, err
     assert (_show(held).get("lease") or {}).get("holder") == AGENT
+
+
+def test_a_sibling_that_starts_after_the_check_keeps_its_work(held, monkeypatch):
+    """Be404de308f: the end hook found no open sibling, then a new session of the same agent
+    started before `stop --auto` paused the shared item. `stop` re-asks the sibling question on
+    its own fresh fold just before each pause, so the late sibling keeps the item."""
+    import importlib
+
+    H = importlib.import_module("ddflow.api.setup.hooks")
+    from ddflow.infra.log import EventLog
+
+    real = H._other_open_session
+    calls = []
+
+    def race(st, agent, sid):
+        calls.append(sid)
+        if len(calls) == 1:  # the hook's own check: nobody else yet ...
+            EventLog(held, AGENT).append(
+                "session.started", H.S.harness_sid("s-late"), {"tool": "hook", "cwd": str(held)}
+            )  # ... and the sibling starts right after it
+            return ""
+        return real(st, agent, sid)
+
+    monkeypatch.setattr(H, "_other_open_session", race)
+    stdin = json.dumps({"session_id": "s-me", "reason": "exit", "cwd": str(held)})
+    got = H._run_hook(held, "session_end", "claude", AGENT, stdin)
+    note = str(getattr(got, "note", got))
+    assert "failed" not in note, note  # the guard ran, it did not raise
+    assert f"kept {ITEM}" in note, note
+    assert len(calls) >= 2, calls  # asked again inside stop
+    assert (_show(held).get("lease") or {}).get("holder") == AGENT
+    assert _paused(held) == []
+
+
+def test_a_peer_that_claims_the_item_after_the_check_is_not_paused_under(held, monkeypatch):
+    """The ownership check is asked again under the append lock: a peer that took the item after
+    stop's first fold (while the WIP was being saved) keeps it, and no pause is written."""
+    import importlib
+
+    H = importlib.import_module("ddflow.api.setup.hooks")
+    LV = importlib.import_module("ddflow.api.lifecycle.leaving")
+    real = LV._save
+
+    from ddflow.core.model import fold
+    from ddflow.infra.log import EventLog
+    from ddflow.services import leases as L
+
+    def save_then_peer_claims(repo, cfg, it):
+        out = real(repo, cfg, it)
+        # the claim is given back without a CLI call of AGENT (which would open a session)...
+        log = EventLog(held, AGENT)
+        lease = fold(log.read_all(), strict=False).items[ITEM].lease
+        L.release_claim(log, ITEM, holder=AGENT, event=lease.event, note="handed over")
+        # ... and a peer takes it before this stop takes the append lock
+        assert run_cli(held, "--json", "claim", ITEM, agent="lane-b")[0] == 0
+        return out
+
+    monkeypatch.setattr(LV, "_save", save_then_peer_claims)
+    stdin = json.dumps({"session_id": "s-me", "reason": "exit", "cwd": str(held)})
+    H._run_hook(held, "session_end", "claude", AGENT, stdin)
+    assert (_show(held).get("lease") or {}).get("holder") == "lane-b"
+    assert [e for e in _paused(held) if e["subject"] == ITEM] == []
