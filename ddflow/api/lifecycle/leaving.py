@@ -27,16 +27,20 @@ Part of `ddflow.api.lifecycle`, which re-exports the public names defined here."
 
 from __future__ import annotations
 
+import shlex
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from ...adapters import git as G
+from ...adapters.clock import DEFAULT as CLOCK
 from ...core import outcome as O
+from ...core.model import fold
 from ...infra import worktree as W
 from ...services import completion as CM
 from ...services import leases as L
+from ...services import orchestrator as ORCH
 from .._base import _load_fresh
 from ._common import _require
 from .author import _author_model
@@ -157,7 +161,7 @@ def _record(repo: Path, log, cfg, it, note: str) -> dict[str, Any]:
         },
     )
     _give_back(log, cfg, it)
-    return {
+    result = {
         "id": it.id,
         "paused": True,
         "sha": saved.head,
@@ -171,6 +175,52 @@ def _record(repo: Path, log, cfg, it, note: str) -> dict[str, Any]:
         "not_committed": saved.why,
         "woke": waiting,
     }
+    events = log.read_all()
+    current = fold(events, strict=False)
+    now = CLOCK.wall()
+    remaining = ORCH.remaining_resume_attempts(events, cfg, now)
+    current_item = current.items.get(it.id, it)
+    continuation = ORCH.continuation_row(
+        cfg,
+        current,
+        current_item,
+        note=note,
+        owner=log.agent_id,
+        now=now,
+        remaining=remaining.get(it.id),
+        repo=str(repo),
+    )
+    lease = current_item.lease
+    peer = lease and lease.live(now, cfg.lease.grace_s) and lease.holder != log.agent_id
+    if continuation["verb"] != "question" and (
+        peer or current_item.terminal or current_item.removed
+    ):
+        holder = lease.holder if peer else "operator"
+        state = "already_claimed" if peer else "terminal"
+        detail = f"owned by live peer {holder}" if peer else "terminal or removed in the fresh fold"
+        continuation = {
+            "schema": "dispatch_action@1",
+            "id": f"owned:{it.id}",
+            "kind": "ownership",
+            "state": state,
+            "verb": "none",
+            "item": it.id,
+            "owner": holder,
+            "blocker": {"kind": "peer_lease" if peer else "terminal", "detail": detail},
+            "deadline_at": int(now + cfg.lease.ttl_s),
+            "attempt_budget": 0,
+            "next_call": {
+                "cli": ORCH._cli_in_repo(
+                    f"ddflow show {shlex.quote(it.id)}", str(repo), owner=log.agent_id
+                ),
+                "mcp": {
+                    "tool": "ddflow_show",
+                    "arguments": {"id": it.id, "as_agent": log.agent_id},
+                },
+            },
+        }
+    result["continuation"] = continuation
+    return result
 
 
 def pause(
@@ -282,6 +332,7 @@ def _paused_row(
         "why": why,
         "committed": done["committed_count"],
         "not_committed": done["not_committed"],
+        "continuation": done["continuation"],
     }
 
 

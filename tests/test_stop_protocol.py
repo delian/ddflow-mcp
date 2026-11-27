@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -402,6 +403,78 @@ def test_stop_merges_and_completes_what_is_done_and_pauses_the_rest(repo):
                    for i in fold(EventLog(repo).read_all(), strict=False).items.values())  # fmt: skip
 
 
+def test_b92_standalone_pause_exposes_continuation_over_json_and_mcp(repo):
+    """Roborev: the declared projections must not drop the API's only resume route."""
+    _claimed(repo)
+    code, out, err = run_cli(repo, "--json", "pause", "T1", "--note", NOTE, agent=AGENT)
+    assert code == 0, out + err
+    cli = json.loads(out)
+    assert cli["continuation"]["verb"] == "resume"
+    assert (
+        cli["continuation"]["next_call"]["cli"] == f"ddflow claim T1 --agent lane-a --repo {repo}"
+    )
+
+    code, out, err = run_cli(repo, "claim", "T1", agent=AGENT)
+    assert code == 0, out + err
+    reply = Server(repo).handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "ddflow_pause",
+                "arguments": {"id": "T1", "note": NOTE, "as_agent": AGENT},
+            },
+        }
+    )["result"]
+    assert not reply.get("isError"), reply
+    body = json.loads(reply["content"][0]["text"])
+    assert body["continuation"]["verb"] == "resume"
+    assert body["continuation"]["agent_action"]["call"]["tool"] == "ddflow_claim"
+
+
+def test_b92_stop_returns_a_bounded_executable_continuation_for_paused_work(repo):
+    """B92d56a6af6: local execution may stop; queue continuation may not become prose-free."""
+    _claimed(repo)
+    code, body, err = _stop(repo, "--note", NOTE)
+
+    assert code == 0, (body, err)
+    assert body["paused"] == ["T1"]
+    continuation = body["actions"][0].get("continuation", {})
+    assert continuation.get("verb") == "resume" and continuation["item"] == "T1"
+    assert continuation["owner"] == AGENT
+    assert continuation["deadline_at"] > 0 and continuation["attempt_budget"] > 0
+    assert continuation["next_call"]["cli"] == f"ddflow claim T1 --agent lane-a --repo {repo}"
+    assert continuation["agent_action"]["call"]["tool"] == "ddflow_claim"
+
+
+def test_b92_stop_surfaces_an_existing_approval_instead_of_resuming_past_it(repo):
+    """B92d56a6af6: stop must not turn a person-only wait into an automatic claim."""
+    _claimed(repo)
+    code, out, err = _as(
+        repo,
+        AGENT,
+        "approvals",
+        "request",
+        "gate.skip.failed_review",
+        "--item",
+        "T1",
+        "--target",
+        "critic",
+        "--reason",
+        "current-tree review",
+    )
+    assert code == 0, out + err
+
+    code, body, err = _stop(repo)
+
+    assert code == 0, (body, err)
+    continuation = body["actions"][0]["continuation"]
+    assert continuation["state"] == "waiting_operator" and continuation["owner"] == "operator"
+    assert continuation["approval"]["id"].startswith("Q")
+    assert continuation["approval"]["digest"] and continuation["approval"]["expires_at"]
+
+
 def test_stop_says_what_it_did(repo):
     _ready_to_land(repo, "DONE", name="a.py")
     _claimed(repo, "WIP", globs="b.py")
@@ -598,9 +671,35 @@ def test_a_lease_taken_during_a_slow_commit_is_not_released(repo, monkeypatch):
         return P.Saved()
 
     monkeypatch.setattr(P, "_save", taken_meanwhile)
-    assert A.pause(repo, "T1", note=NOTE, agent=AGENT).exit == O.OK
+    out = A.pause(repo, "T1", note=NOTE, agent=AGENT)
+    assert out.exit == O.OK
     it = _item(repo)
     assert it.lease is not None and it.lease.holder == OTHER and it.state == "running"
+    continuation = out.data["continuation"]
+    assert continuation["state"] == "already_claimed"
+    assert continuation["owner"] == OTHER and continuation["attempt_budget"] == 0
+    assert "agent_action" not in continuation
+    assert "claim T1" not in continuation["next_call"]["cli"]
+
+
+def test_b92_pause_fallback_quotes_the_existing_item_for_inspection(repo, monkeypatch):
+    """Roborev 5380: already-claimed inspection is shell-safe for accepted item text."""
+    item = "X; printf injected; #"
+    _claimed(repo, item)
+
+    def taken_meanwhile(*_args):
+        assert _as(repo, AGENT, "release", item)[0] == 0
+        assert _as(repo, OTHER, "claim", item)[0] == 0
+        return P.Saved()
+
+    monkeypatch.setattr(P, "_save", taken_meanwhile)
+    out = A.pause(repo, item, note=NOTE, agent=AGENT)
+
+    assert out.exit == O.OK
+    continuation = out.data["continuation"]
+    args = shlex.split(continuation["next_call"]["cli"])
+    assert continuation["state"] == "already_claimed"
+    assert args[:3] == ["ddflow", "show", item]
 
 
 def test_an_unreadable_tree_is_not_called_uncommitted_work(repo):
