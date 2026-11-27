@@ -98,6 +98,7 @@ MARKER_CALLS: dict[str, int] = {
     "ddflow/api/pin_files.py:_regenerate_tail": 1,  # routes an agent's regenerate to the approval
     "ddflow/services/leases/claim.py:_take_over": 1,  # names the claim take-over route owed
     "ddflow/services/repairs/accepted.py:gate": 1,
+    "ddflow/api/lane_views.py:_stamp": 1,  # lanes approve: a template, a login consent, its revocation
 }
 
 MARKER_NAMES = frozenset({"agent_marker", "is_agent", "_is_agent", "reviewer_agent_marker"})
@@ -171,6 +172,36 @@ SITES: tuple[Site, ...] = (
         "the current [chore].globs and skip_gates",
         ("ddflow/services/approval.py:grant", "ddflow/api/chore.py:chore_approve"),
         "ddflow chore approve",
+    ),
+    # `lanes approve`: what a lane may be started from, and whose login files it may read. T2 as
+    # `reviewers.approve` and `chore.approve` are: a person approves each instance, on any person
+    # channel, seeing the template's harness, route and budget, or the exact files (B0136d30f33).
+    Site(
+        "lanes.approve_template",
+        "A",
+        T2,
+        L1,
+        "the lane template as it is now: harness, route, family, model, budget, trust and auth at its digest",
+        ("ddflow/api/lane_views.py:_stamp", "ddflow/services/approval.py:grant"),
+        "ddflow lanes approve <template> --approval request|ID",
+    ),
+    Site(
+        "lanes.auth_consent",
+        "A",
+        T2,
+        L1,
+        "the harness and the exact [lanes].auth login files a lane may copy read-only",
+        ("ddflow/api/lane_views.py:_stamp", "ddflow/services/approval.py:grant"),
+        "ddflow lanes approve auth:<harness> --approval request|ID",
+    ),
+    Site(
+        "lanes.auth_revoke",
+        "A",
+        T2,
+        L1,
+        "the harness whose login pass-through consent is withdrawn",
+        ("ddflow/api/lane_views.py:_stamp", "ddflow/services/approval.py:grant"),
+        "ddflow lanes approve revoke-auth:<harness> --approval request|ID",
     ),
     Site(
         "reviewers.approve",

@@ -284,7 +284,15 @@ template and the model catalog, and nothing is defaulted: with no template, a te
 has not approved at its digest, no declared `trust`, or a family or model the catalog cannot
 vouch for, the answer is `unavailable` and offers nothing (a locally named model needs its row
 in `.ddflow/local/models.toml`). A person approves a template at its current digest with
-`ddflow lanes approve NAME` (refused under an agent identity). Exit 0 is an offer; exit 2 is
+`ddflow lanes approve NAME`; at their own terminal that needs no id. An agent is refused and
+has the approval route: `ddflow lanes approve NAME --approval request` (MCP: `ddflow_lanes`
+with `view=approve`, `lane=NAME`, `approval=request`) files a request that shows the template's
+name, digest, harness, route, family, budget and trust; the operator answers it in chat
+(`ddflow approvals ask ID` prints the question) or with `ddflow approvals approve ID`, and the
+same call with `--approval ID` records the approval as theirs, once, and only while the
+template still has that digest. The login pass-through consents take the same route
+(`auth:<harness>`, whose request lists the exact files, and `revoke-auth:<harness>`), so
+nobody needs a terminal to approve. Prompt: "ask me to approve lane template NAME". Exit 0 is an offer; exit 2 is
 `unavailable`, `hold` (the parallel limit or paused admission) or `none` (nothing eligible, with
 the first `swarm.dispatch_why_items` refusals). It starts nothing: launching is a separate step.
 
