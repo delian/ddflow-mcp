@@ -667,6 +667,26 @@ def test_b92_recovery_waits_instead_of_exceeding_an_occupied_slot(repo):
     assert "claim STALL" not in row["next_call"]["cli"]
 
 
+def _assert_deferred_recovery_lifecycle(repo: Path, recovery: list[dict]):
+    # Deferred admission re-evaluates instead of claiming or claiming to wait.
+    code, out, err = run_cli(repo, *shlex.split(recovery[0]["next_call"]["cli"])[1:])
+    assert code == 0, out + err
+    before = sum(
+        e.kind == "lease.acquired" and e.subject == "STALL-B" for e in EventLog(repo).read_all()
+    )
+    deferred = dispatch(repo, agent="controller", item="STALL-B", briefs=False).data["actions"][0]
+    assert deferred["state"] != "actionable"
+    after = sum(
+        e.kind == "lease.acquired" and e.subject == "STALL-B" for e in EventLog(repo).read_all()
+    )
+    assert after == before
+    assert run_cli(repo, "release", "STALL-A", agent="controller")[0] == 0
+    admitted = dispatch(repo, agent="controller", item="STALL-B", briefs=False).data["actions"][0]
+    assert admitted["state"] == "actionable" and admitted["verb"] == "recover"
+
+
+
+
 def test_b92_two_recoveries_share_one_free_slot(repo, monkeypatch):
     """Roborev 5372: starts and recovery claims must allocate the same free slot."""
     _init_repo(repo)
@@ -697,21 +717,7 @@ def test_b92_two_recoveries_share_one_free_slot(repo, monkeypatch):
     assert recovery[1]["next_call"]["mcp"]["tool"] == "ddflow_dispatch"
     assert "agent_action" not in recovery[1]
 
-    # Deferred admission re-evaluates instead of claiming or claiming to wait.
-    code, out, err = run_cli(repo, *shlex.split(recovery[0]["next_call"]["cli"])[1:])
-    assert code == 0, out + err
-    before = sum(
-        e.kind == "lease.acquired" and e.subject == "STALL-B" for e in EventLog(repo).read_all()
-    )
-    deferred = dispatch(repo, agent="controller", item="STALL-B", briefs=False).data["actions"][0]
-    assert deferred["state"] != "actionable"
-    after = sum(
-        e.kind == "lease.acquired" and e.subject == "STALL-B" for e in EventLog(repo).read_all()
-    )
-    assert after == before
-    assert run_cli(repo, "release", "STALL-A", agent="controller")[0] == 0
-    admitted = dispatch(repo, agent="controller", item="STALL-B", briefs=False).data["actions"][0]
-    assert admitted["state"] == "actionable" and admitted["verb"] == "recover"
+    _assert_deferred_recovery_lifecycle(repo, recovery)
 
 
 def test_b92_overlapping_recovery_globs_are_serialized(repo):
