@@ -1324,12 +1324,13 @@
           How the harness's own loop flag (the descriptor's `[continuation]
           loop_guard`, a flag in the stop event's payload) is read: `honor` stops when
           it is set, so at most one forced continuation follows each stop the agent
-          made itself; `count` counts it against `max_consecutive` instead. An
-          unrecognised value in a config file is warned about, reported by `doctor`
-          and falls back to 'honor', the strictest (the harness's guard is never
-          overridden); `config --set`, `ddflow_configure` and the environment refuse
-          it, and so does loading ddflow's own source tree, where the file and the
-          code are one commit.
+          made itself; `count` counts it against `max_consecutive` instead (with
+          `max_consecutive = 0` the guard is honored anyway: it is then the only
+          bound). An unrecognised value in a config file is warned about, reported by
+          `doctor` and falls back to 'honor', the strictest (the harness's guard is
+          never overridden); `config --set`, `ddflow_configure` and the environment
+          refuse it, and so does loading ddflow's own source tree, where the file and
+          the code are one commit.
       continuation.session_off_phrase = 'continue off'   [default]
           What the operator says (as a whole prompt) to turn continuation off for the
           current session; every continuation prompt names it. `session_on_phrase`
