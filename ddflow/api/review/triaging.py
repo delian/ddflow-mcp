@@ -16,6 +16,7 @@ from ...services import review_exclude as REX
 from ...services.completion import changed_paths
 from ...services.gates import evidence as GE
 from ...services.gates import reviewed_paths as RP
+from ...services.gates.failed_review import _complete_full_review, _findings_payload
 from ...services.gates.outcomes import _review_evidence
 from ...services.gates.rounds import rounds_used as _rounds_used
 from .._base import _load
@@ -27,6 +28,7 @@ from .records import _prior_evidence, _unrechecked_confirmed
 from .triaging_settle import (  # noqa: F401  (the names this module's callers and tests still read here)
     _confirmed_files,
     _movement_is_confirmed_fix,
+    _release_settled,
     _revoke_refutation_pass,
     _settle_after_cap,
     _settle_mark,
@@ -529,42 +531,6 @@ def _why_outcome(log, cfg, it, gate: str, how: str, why: str, sargs: dict[str, A
     )
 
 
-def _release_settled(
-    log, cfg, it, gate: str, how: str, why: str, counts: dict[str, int]
-) -> O.Outcome:
-    """Record ``gate`` passed from settled triage (the ''held pass'' or ''confirmed-finding'' shape
-    `_unchanged_delta` re-evaluates): no round was counted for the unchanged delta, and every
-    recorded finding has a verdict with its probe."""
-    rec = it.gates.get(gate) if it is not None else None
-    mark = _settle_mark(counts, _rounds_used(it, gate), cfg.review.max_rounds)
-    GD.record(
-        log,
-        cfg,
-        it.id,
-        gate,
-        "passed",
-        reason="",
-        evidence={**((rec.evidence or {}) if rec is not None else {}), **mark},
-        by=rec.by if rec is not None else "",
-    )
-    flag = "ON REFUTATION (flagged)" if counts.get("refuted") else "(findings fixed)"
-    tag = f"{it.id}.{gate}" if it is not None else gate
-    text = (
-        f"{why} No round was counted: recorded {tag} = passed {flag}: every one of the "
-        f"{counts.get('findings', 0)} finding(s) has a verdict with its probe "
-        f"({counts.get('refuted', 0)} refuted, {counts.get('confirmed', 0)} confirmed)"
-    )
-    return O.ok(
-        "review",
-        id=getattr(it, "id", ""),
-        gate=gate,
-        outcome="passed",
-        findings=[],
-        how=how,
-        text=text,
-    )
-
-
 def _dropped_unrechecked(it, gate: str) -> list[tuple[str, str]]:
     """Unchecked confirmed findings (`_unrechecked_confirmed`) the gate's LATEST record no
     longer carries -- a later round reviewed the tree and did not raise them again. Only a
@@ -576,10 +542,17 @@ def _dropped_unrechecked(it, gate: str) -> list[tuple[str, str]]:
     if unreadable or not unrechecked:
         return []
     rec = it.gates.get(gate)
-    carried: set[str] = set()
-    found = LB.full((rec.evidence or {}) if rec is not None else {}).get("chunk_findings")
-    if GD.is_triageable(found):
-        carried = {f["digest"] for f in found}
+    evidence = (rec.evidence or {}) if rec is not None else {}
+    if (
+        rec is None
+        or rec.outcome not in ("failed", "passed")
+        or not _complete_full_review(evidence)
+    ):
+        return []
+    found = _findings_payload(evidence)
+    if found is None:
+        return []  # no readable verdict payload is not an explicit clean review
+    carried = {f["digest"] for f in found}
     dropped = [(d, fam) for d, fam in unrechecked if d not in carried]
     return dropped if len(dropped) == len(unrechecked) else []
 
@@ -598,12 +571,18 @@ def _unchanged_delta(log, cfg, it, gate: str, how: str, why: str) -> O.Outcome:
     stays = rec.outcome if rec is not None else "unreviewed"
     counts = GD.triage_counts(it, gate) or {} if it is not None else {}
     dropped = _dropped_unrechecked(it, gate) if it is not None else []
-    # B-tk-delta-round-empty: a FAILED gate over a CONFIRMED finding whose fix is now AT the
-    # reviewed head. `_delta_scope` already said nothing changed since the reviewed head, so
-    # the reviewed head answers it; a delta round that re-checks the fix is impossible because
-    # the fix IS that head (a `--delta` re-checks only what changed since it). Untriaged
-    # findings still need `ddflow review triage`, not a round this path can settle.
-    if rec is not None and rec.outcome == "failed" and dropped and not counts.get("untriaged"):
+    # B-tk-delta-round-empty: a FAILED gate -- or a clean PASS whose historical confirmed
+    # finding still blocks merge -- over a CONFIRMED finding whose fix is now AT the reviewed
+    # head. `_delta_scope` already said nothing changed since that head, so its complete full
+    # review answers exactly the dropped digests; a delta round that re-checks the fix is
+    # impossible because the fix IS that head. Untriaged findings still need triage, and no
+    # unavailable/partial/no-response record can produce this resolution.
+    if (
+        rec is not None
+        and rec.outcome in ("failed", "passed")
+        and dropped
+        and not counts.get("untriaged")
+    ):
         fix_counts = dict(counts)
         # name the released CONFIRMED findings (the dropped list), not triage_counts' latest-
         # record count: the pass is emitted because those findings were fixed, and reading 0
@@ -611,7 +590,16 @@ def _unchanged_delta(log, cfg, it, gate: str, how: str, why: str) -> O.Outcome:
         fix_counts["confirmed"] = len(dropped)
         if not fix_counts.get("findings"):
             fix_counts["findings"] = len(dropped)
-        return _release_settled(log, cfg, it, gate, how, why, fix_counts)
+        return _release_settled(
+            log,
+            cfg,
+            it,
+            gate,
+            how,
+            why,
+            fix_counts,
+            resolved=[digest for digest, _family in dropped],
+        )
     tag = f"{it.id}.{gate}" if it is not None else gate
     reason = f"{why} No round was counted; {tag} stays {stays}."
     untriaged = counts.get("untriaged", 0)

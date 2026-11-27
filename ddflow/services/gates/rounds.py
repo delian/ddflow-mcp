@@ -40,10 +40,27 @@ def kept_copy(run) -> bool:
     return "round_kept" in run.evidence or "unavailable_deltas" in run.evidence
 
 
+def _settlement_marker(evidence: dict, key: str, total: str) -> bool:
+    """The structured verdict/accounting object `_settle_mark` writes, never a key's presence."""
+    mark = evidence.get(key)
+    return isinstance(mark, dict) and all(
+        type(mark.get(field)) is int and mark[field] >= 0
+        for field in ("rounds", "max_rounds", total)
+    )
+
+
 def settled_pass(run) -> bool:
-    """A pass `api.review._settle_after_cap` recorded: it carries the settled review's
-    evidence, `review_kind` included, but is no review round (roborev on 1e5dab6e)."""
-    return bool(run.evidence.get("passed_on_refutation"))
+    """A triage-settled pass is no review round. Accept the historical boolean/integer-one
+    ``passed_on_refutation`` and today's structured marker; every other scalar/container and
+    partial dictionary counts its round. ``findings_fixed`` has no legacy scalar form."""
+    evidence = run.evidence
+    legacy = evidence.get("passed_on_refutation")
+    return run.outcome == "passed" and (
+        legacy is True
+        or (type(legacy) is int and legacy == 1)
+        or _settlement_marker(evidence, "passed_on_refutation", "refuted")
+        or _settlement_marker(evidence, "findings_fixed", "confirmed")
+    )
 
 
 def full_rounds(it, gate: str) -> int:

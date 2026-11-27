@@ -22,6 +22,7 @@ FLOW_FORGES = ("auto", "github", "gitlab")
 FLOW_CLAIMS = ("local", "remote")
 FLOW_PR_MERGE = ("on_approval", "auto", "human")
 FLOW_ON_CHANGES = ("reopen", "block")
+FLOW_BOT_APPROVALS = ("never", "signal")
 FLOW_PORT_STRATEGIES = ("forward-merge", "cherry-pick")
 
 
@@ -109,6 +110,17 @@ class FlowConfig:
         choices=FLOW_PR_MERGE,
         strictest=("human", "ddflow never merges; a person does"),
         outward=frozenset({"on_approval", "auto"}),  # a merge on the forge
+    )
+    pr_approvers: list[str] = knob(
+        factory=list,
+        doc="Under `pr_merge = 'on_approval'`: the logins whose approval lets `pr sync` merge (case-insensitive). Empty (default): any person -- never a bot, the request's author, or the login the forge CLI acts as, whatever this list says (SH-bot-approval-guard). A list only narrows who counts; a forge that cannot say who approved merges nothing.",
+    )
+    #: never | signal
+    pr_bot_approvals: str = knob(
+        "never",
+        doc="What a bot's approving review (an approvals app, a review bot, any app account) is to `pr sync`. 'never' (default): it does not count, and the waiting row says 'approved by a bot only'. 'signal': it still never counts as a person's approval -- nothing merges on it -- but each sync lists it in the waiting row's `bot_approvals`, for a merge policy or a person to read. No value lets a bot approval merge.",
+        choices=FLOW_BOT_APPROVALS,
+        strictest=("never", "a bot approval is ignored and not reported as a signal"),
     )
     pr_draft: bool = knob(
         False,
