@@ -207,6 +207,14 @@ def advice_text(item_id: str, advice: dict[str, Any], keep: list[str]) -> str:
     )
 
 
+def _ask(state, item_id: str, globs: list[str]) -> list[str]:
+    """``globs`` without those the item's own lease already holds, sorted: the files the ask
+    really demands, so a full widening target and its fresh-only retry compare equal."""
+    it = state.items.get(item_id)
+    held = set(it.lease.globs) if it is not None and it.lease is not None else set()
+    return sorted(g for g in globs if g not in held)
+
+
 def queued_ahead(
     state, cfg, item_id: str, holder: str, globs: list[str], now: float
 ) -> list[Waiter]:
@@ -217,8 +225,14 @@ def queued_ahead(
     held = standing(state, cfg, now)
     mine = held.get(item_id)
     # Its place is its recorded ask -- but only while it is the same ask: a changed request
-    # starts again at the back (`register` restarts `since`), so it is judged as new.
-    same = mine is not None and mine["holder"] == holder and sorted(mine["globs"]) == sorted(globs)
+    # starts again at the back (`register` restarts `since`), so it is judged as new. A
+    # widening records its full target while a retry names only the files it lacks: the
+    # globs the item already holds are set aside on both sides (Be5f55e423a).
+    same = (
+        mine is not None
+        and mine["holder"] == holder
+        and _ask(state, item_id, mine["globs"]) == _ask(state, item_id, globs)
+    )
     cutoff = mine["since"] if same else float("inf")
     # A shared glob (`[lease] shared_globs`) is not exclusive, so an earlier waiter that asked
     # for it is not "ahead" of a request that merely re-states it (B-update-queue-ignores-
