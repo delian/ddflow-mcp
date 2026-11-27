@@ -164,10 +164,21 @@ like every other change (`changes.enabled`, `changes.min_interval_s`, `changes.h
 `ddflow spawn wait <lane>` stays for a master that wants to block. `ddflow changes` lists the lane
 entries too.
 
+## Bounded lane files (XA-spawn-prune)
+
+Each spawned lane leaves `.ddflow/local/lanes/<lane>.json`, its `.log`, its `.events.jsonl` and its
+private home; each `{prompt_file}` plan leaves a brief under `.ddflow/local/spawn/briefs/`. At every
+`spawn --run`, all but the newest `spawn.keep_ended` ended lanes lose those files (oldest end first)
+and all but the newest `spawn.keep_ended` briefs go; a live lane is never touched. The committed
+record of a run, its `lane.ended` event, stays. A lane's agent identity writes its own committed
+event shard (`.ddflow/events/<lane>.jsonl`, a few events per run): accepted and measured here, not
+pruned (it is the log). `ddflow spawn status` with no lane lists the known lanes, newest first (at
+most 20, with a count of the rest).
+
 ## Knobs
 
 `[spawn]`: `enabled`, `max_total_budget_usd`, `kill_file`, `event_log_bytes`, `route_order`, `max_children`, `max_depth`, `default_profile`, `require_model`,
-`require_budget_cap`, `where`, `brief_chars`, `result_chars`, `wait_timeout_s`, `wait_poll_s` and `allow_blocking`. Set them in the config file at any layer, with
+`require_budget_cap`, `where`, `brief_chars`, `result_chars`, `wait_timeout_s`, `wait_poll_s`, `keep_ended` and `allow_blocking`. Set them in the config file at any layer, with
 `ddflow config spawn.<knob> <value>`, or over MCP with `ddflow_configure`. A harness descriptor's `[headless]` section is the source of its argv and flags (it wins);
 `templates/spawn_facts.toml` tops up what a descriptor has no field for (budget flag, cwd flag, native
 call) and answers alone for a harness whose descriptor has no `[headless]`.

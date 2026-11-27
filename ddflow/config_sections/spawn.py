@@ -62,6 +62,11 @@ class SpawnConfig:
         False,
         doc="Whether `ddflow spawn --worker W --item I --blocking` may start a supervised lane and then wait for it (at most `wait_timeout_s`). false (the default) refuses `--blocking` and names this knob: a master that blocks on a long worker holds its own session; start the lane and read it with `ddflow spawn wait <lane>` instead.",
     )
+    keep_ended: int = knob(
+        50,
+        doc="How many ENDED spawned lanes keep their files under `.ddflow/local/lanes/` (entry, log, events file, private home) and how many plan brief files stay under `.ddflow/local/spawn/briefs/`: past it the oldest go first, at each `spawn --run`. A live lane is never touched. The committed record of a run is its `lane.ended` event, which stays. 0 keeps none.",
+        check=_whole,
+    )
     route_order: list[str] = knob(
         factory=lambda: ["native", "process", "manual"],
         doc="The routes `ddflow spawn --plan` tries, first usable wins: `native` (the caller's own harness starts a subagent with its built-in call), `process` (an argv run as a separate process, through the shell tool of the caller or by ddflow itself), `manual` (a printed brief a person carries to the worker). A route left out is never chosen. `manual` is the last resort a plan may always fall back to.",

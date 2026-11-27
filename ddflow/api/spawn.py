@@ -156,6 +156,19 @@ def _run_info(
     )
 
 
+def prune_briefs(repo: Path, *, keep: int) -> list[Path]:
+    """XA-spawn-prune: keep the newest ``keep`` plan brief files, remove the rest (oldest first)."""
+    d = Path(repo) / BRIEFS
+    try:
+        files = sorted((p for p in d.iterdir() if p.is_file()), key=lambda p: p.stat().st_mtime)
+    except OSError:
+        return []
+    drop = files[: max(0, len(files) - max(0, keep))]
+    for p in drop:
+        p.unlink(missing_ok=True)
+    return drop
+
+
 def _brief_file(repo: Path, spec: P.Spec, facts: Any, brief: str, remote: bool) -> tuple[str, bool]:
     """(where a `{prompt_file}` argv reads the brief, whether it was written there). Remote: a path
     relative to the worker's cwd for the caller to write; local: written here, private (0600).

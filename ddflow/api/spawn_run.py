@@ -10,6 +10,7 @@ event; it is a separate process, so the lane outlives its caller and the MCP ser
 
 from __future__ import annotations
 
+import importlib
 import shlex
 import signal
 import sys
@@ -196,12 +197,44 @@ def run(repo: Path, *, template: str, item: str, depth: int = 0, agent: str = ""
         return _refused(refs)
     if t is None:  # refusals() names a missing template; this only narrows the type
         return O.failed("spawn", f"no lane template {template!r}")
+    _prune(repo, cfg)
     return _start(repo, t, item, log.agent_id, inp.caller_depth)
+
+
+def _prune(repo: Path, cfg: Any) -> None:
+    """XA-spawn-prune: bound the ended lanes' files and the plan briefs (spawn.keep_ended) before a
+    new lane adds its own. Best effort: a file that cannot be removed stays for the next run."""
+    try:
+        REG.prune(repo, keep=cfg.spawn.keep_ended, now=CLOCK.wall())
+        importlib.import_module("ddflow.api.spawn").prune_briefs(repo, keep=cfg.spawn.keep_ended)
+    except OSError:
+        return
+
+
+#: Lanes `spawn status` with no lane lists (newest first).
+LIST_ROWS = 20
+
+
+def _listing(repo: Path) -> O.Outcome:
+    """`spawn status` with no lane: the known lanes, newest first, at most ``LIST_ROWS``."""
+    every = sorted(REG.all_entries(repo), key=lambda e: (e.started_at, e.lane), reverse=True)
+    rows = [
+        {"id": e.lane, "state": e.state, "item": e.item, "template": e.template, "master": e.master}
+        for e in every[:LIST_ROWS]
+    ]
+    more = len(every) - len(rows)
+    lines = [f"{r['id']}: {r['state']} (item {r['item']}, template {r['template']})" for r in rows]
+    if more > 0:
+        lines.append(f"+{more} older lane(s)")
+    text = "\n".join(lines) or "no spawned lanes"
+    return O.ok("spawn.status", text=text, lane={"lanes": rows, "more": max(0, more)})
 
 
 def status(repo: Path, lane: str, agent: str = "") -> O.Outcome:
     """What the registry and the lane's events file say about ``lane``; read-only."""
     repo = Path(repo)
+    if not lane:
+        return _listing(repo)
     e = REG.read(repo, lane)
     if e is None:
         names = ", ".join(x.lane for x in REG.entries(repo)[-5:]) or "none"

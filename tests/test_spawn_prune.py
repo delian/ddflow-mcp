@@ -95,5 +95,16 @@ def test_status_without_a_lane_lists_lanes_newest_first(repo):
 
 def test_the_knob_is_declared(repo):
     run_cli(repo, "init")
-    code, out, _ = run_cli(repo, "config", "--explain")
+    _code, out, _ = run_cli(repo, "config", "--explain")
     assert "spawn.keep_ended" in out
+
+
+def test_spawn_run_prunes_before_it_starts_a_lane(tmp_path: Path):
+    from types import SimpleNamespace as NS
+
+    from ddflow.api import spawn_run as SRUN
+
+    for i in range(3):
+        _lane(tmp_path, f"e-{i}", ended=10.0 + i)
+    SRUN._prune(tmp_path, NS(spawn=NS(keep_ended=1)))
+    assert [e.lane for e in REG.all_entries(tmp_path)] == ["e-2"]
