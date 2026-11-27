@@ -23,7 +23,6 @@ was put back; otherwise it stays, so the half-merge stays visible to a person an
 
 from __future__ import annotations
 
-import os
 import re
 from pathlib import Path
 
@@ -167,7 +166,7 @@ def _disk_blob(tree: Path, path: str) -> str:
     path's filters (`hash-object` applies them by default)."""
     on_disk = tree / path
     if on_disk.is_symlink():
-        target = os.readlink(os.fsencode(on_disk))  # raw bytes: a target need not be text
+        target = bytes(on_disk.readlink())  # raw bytes: a target need not be text
         r = _W.git(tree, "hash-object", "--stdin", input=target)
     elif on_disk.is_file():
         r = _W.git(tree, "hash-object", "--", path)
