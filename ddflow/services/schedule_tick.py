@@ -488,6 +488,7 @@ def _fire(p: _Pass, d: SV.Defined, v: JD.Verdict, runner: FireRunner) -> None:
         if outcome not in (SF.RAN, SF.FAILED, SF.AWAITING_APPROVAL, SF.UNAVAILABLE):
             outcome, reason = SF.FAILED, f"the runner answered {result.outcome!r}, not an outcome"
     except NONFATAL as exc:  # a runner that raises is a run that failed, never a tick that did
+        SF.raise_if_fatal(exc)
         outcome, reason = SF.FAILED, f"{type(exc).__name__}: {exc}"
     _finish(env, d.job.id, key, outcome, reason, env.clock.wall(), env.clock.monotonic() - began)
     if outcome in SF.RECORDED_AS_RUN:
@@ -664,6 +665,7 @@ def run(env: TickEnv, *, stages: list[str] | None = None) -> TickReport:
         try:
             STAGES[name](env, rep)
         except NONFATAL as exc:
+            SF.raise_if_fatal(exc)
             rep.notes.append(f"stage {name} failed: {type(exc).__name__}: {exc}")
         if rep.stopped.startswith(("budget", "unreadable", "clock")):
             break
