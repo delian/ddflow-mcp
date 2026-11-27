@@ -57,7 +57,7 @@ def test_the_run_timeout_does_not_override_the_suite_wait(monkeypatch):
     monkeypatch.setattr(
         runner,
         "_execute",
-        lambda cfg=None, tree=None, cmd=None, scope=None, budget=None, tick=None, holding_suite=False, used=None, env_extra=None: (
+        lambda cfg=None, tree=None, cmd=None, scope=None, budget=None, tick=None, holding_suite=False, used=None: (
             NS(kind="", ran=True),
             "",
             0.0,

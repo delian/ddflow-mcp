@@ -18,7 +18,7 @@ from ..cmdrunner import CommandRunner, Declared
 from ..flakes import failed_tests
 from ..gateenv import child_env, own_setting_names
 from . import suite_scope as SUITE_SCOPE
-from .owner_watchdog import clear_cut, was_cut
+from .owner_watchdog import watch_env
 from .precommit import PRE_COMMIT_CONFIG
 from .types import Result
 
@@ -36,20 +36,6 @@ def stage_env(cfg: Config) -> dict[str, str]:
     keep = set(getattr(cfg.ci, "keep_env", ()))  # a bare test double has no such field
     own = own_setting_names()
     return {k: v for k, v in child_env(cfg, ci=True).items() if k in keep or k not in own}
-
-
-#: ``CommandRun.kind`` of a stage that ran and was ended by the suite's owner watchdog at the run's
-#: overall deadline: it gave no verdict (Bbf2de58397).
-CUT = "deadline-cut"
-
-
-def _mark_cut(p, env_extra):
-    """``p``, marked `CUT` when it exited 1 -- the watchdog's own exit, which pre-commit passes on
-    -- and its watchdog wrote the cut file its env names: the side channel, never the stage's
-    output, which a test may fill with the same words. Another exit is the command's own."""
-    if p.ran and p.code == 1 and was_cut(env_extra):
-        return replace(p, kind=CUT)
-    return p
 
 
 def _killed(p) -> bool:
@@ -186,7 +172,6 @@ def _run_stages(  # noqa: PLR0913, PLR0917 -- one keyword per stage facet; suite
     (``spent`` is initialized from the first stage's ``elapsed_s`` and accumulated per later
     one, so the selected+always stages are included -- B28537b615d)."""
     on_tick, tick_s = tick or (None, 0)
-    clear_cut(env_extra)
     # The operator's own [ci].command, run as they wrote it; on timeout its whole
     # process group dies, not just the shell (Bed0f5b6d99).
     p = CommandRunner().run(
@@ -195,6 +180,7 @@ def _run_stages(  # noqa: PLR0913, PLR0917 -- one keyword per stage facet; suite
         env={
             **stage_env(cfg),
             **(env_extra or {}),
+            **watch_env(budget),
             **({"SKIP": scope.skip} if selected else {}),
             **DU.stage_env(),
         },
@@ -204,7 +190,6 @@ def _run_stages(  # noqa: PLR0913, PLR0917 -- one keyword per stage facet; suite
         tick_s=tick_s,
         suite_scope=(suite or SUITE_SCOPE.ScopePlan("off")).next_unit(),
     )
-    p = _mark_cut(p, env_extra)
     spent = p.elapsed_s  # the run's own wall time, summed across its stages (B28537b615d)
     unran: set[str] = set()  # stages whose process never started, or was killed: not a failure
     if selected:
@@ -256,12 +241,12 @@ def _run_test_stages(  # noqa: PLR0913, PLR0917
     for at, (raw, label) in enumerate(todo):
         cmd_ = _with_workers(raw, cfg, used, label, holding_suite=holding_suite)
         before += f"\n$ {cmd_}\n"
-        clear_cut(env_extra)
+        left = max(min(budget, 60), budget - int(spent))  # what is left, 60 s at least
         p = CommandRunner().run(
             Declared(cmd_, "the pre-commit `tests` hook"),
             cwd=tree,
-            env={**stage_env(cfg), **(env_extra or {}), **DU.stage_env()},
-            timeout_s=max(min(budget, 60), budget - int(spent)),  # what is left, 60 s at least
+            env={**stage_env(cfg), **(env_extra or {}), **watch_env(left), **DU.stage_env()},
+            timeout_s=left,
             check_installed=True,  # a missing runner is unavailable, not a failed test
             on_tick=on_tick,
             tick_s=tick_s,
@@ -269,10 +254,7 @@ def _run_test_stages(  # noqa: PLR0913, PLR0917
         )
         spent += p.elapsed_s
         scope.ok[label] = p.ran and p.code == 0
-        # Killed by a signal (B512a5d7f35) or ended by the owner watchdog at the run's deadline
-        # (Bbf2de58397): either way this stage gave no verdict.
-        p = _mark_cut(p, env_extra)
-        if not p.ran or _killed(p) or p.kind == CUT:
+        if not p.ran or _killed(p):  # killed by a signal: not a verdict (B512a5d7f35)
             unran.add(label)
         if label == "always":
             scope.always_s = p.elapsed_s

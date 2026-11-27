@@ -247,9 +247,7 @@ def test_the_ci_run_budget_starts_at_admission_after_a_load_wait(tmp_path: Path,
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     seen: dict[str, float] = {}
 
-    def execute(
-        cfg, tree, cmd, scope, budget, tick=None, holding_suite=False, used=None, env_extra=None
-    ):
+    def execute(cfg, tree, cmd, scope, budget, tick=None, holding_suite=False, used=None):
         seen["budget"] = budget
         seen["load_reads"] = src.calls  # the run starts only after the last load reading
         began = time.monotonic()

@@ -12,7 +12,6 @@ from collections.abc import Callable, Sequence
 from contextlib import nullcontext
 from pathlib import Path
 
-from ...adapters import fsio as FSIO
 from ...adapters.clock import DEFAULT as CLOCK
 from ...config import Config
 from ...infra import worktree as W
@@ -20,17 +19,15 @@ from .. import ci_scope as CS
 from .. import durations as DU
 from .. import suitelock as SL
 from ..cmdrunner import TIMEOUT
-from ..flakes import failed_tests, failure_evidence
+from ..flakes import failure_evidence
 from ..pins import pin_files
 from ..pins import regenerate as regenerate_pins
 from ..pins_refresh_main import precheck_note
 from . import admission as AD
 from . import guards as GD
-from .owner_watchdog import DEADLINE_PAST, owner_env
 from .precommit import DEFAULT_COMMAND, PRE_PUSH_RUN, resolve_command
 from .runner_stages import (  # noqa: F401  (the names this module's callers and tests still read here)
     _STAGE_NAMES,
-    CUT,
     TESTS_FAILED,
     _execute,
     _holder,
@@ -308,8 +305,6 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
     holder = _holder(repo, ref)
     override = bool(command.strip())
     used: dict[str, dict] = {}
-    # The suite-side watchdog handoff (owner pid + OVERALL deadline) is armed by `_armed` where
-    # the run starts, after any suite-slot wait (B897491a4c6).
     env_extra = {**_merged_range_env(repo, changed_from), **(extra_env or {})}
 
     def plan(tree):
@@ -446,11 +441,10 @@ def _run_under_slot(  # noqa: PLR0913 -- the run's whole context, one parameter 
             if isinstance(planned, Result):
                 return None, planned, waited, cmd, None, None
             cmd, scope = planned
-            with FSIO.scratch_dir(prefix="ddflow-ci-cut.") as cut_dir:
-                p, out_prefix, elapsed = _execute(
-                    cfg, tree, cmd, scope, budget, tick, holding_suite=True, used=used,
-                    **_extra(_armed(env_extra, budget, cut_dir)),
-                )  # fmt: skip
+            p, out_prefix, elapsed = _execute(
+                cfg, tree, cmd, scope, budget, tick, holding_suite=True, used=used,
+                **_extra(env_extra),
+            )  # fmt: skip
             return p, out_prefix, waited, cmd, scope, elapsed
     raise AssertionError("unreachable: SL.hold raises SuiteBusy instead of yielding past here")
 
@@ -470,28 +464,11 @@ def _run_locked(  # noqa: PLR0913, PLR0917 -- a suite slot already held: builder
     with SL.hold(cfg, holder, scope="ci:full", klass=klass) if full_suite else nullcontext():
         if full_suite:  # the slot is held: everything before this was queueing
             waited = round(CLOCK.monotonic() - queued_at, 6)
-        with FSIO.scratch_dir(prefix="ddflow-ci-cut.") as cut_dir:
-            p, out_prefix, elapsed = _execute(
-                cfg, tree, cmd, scope, budget, tick, holding_suite=full_suite, used=used,
-                **_extra(_armed(env_extra, budget, cut_dir)),
-            )  # fmt: skip
+        p, out_prefix, elapsed = _execute(
+            cfg, tree, cmd, scope, budget, tick, holding_suite=full_suite, used=used,
+            **_extra(env_extra),
+        )  # fmt: skip
     return p, out_prefix, waited, elapsed
-
-
-#: The cut file's name in the run's private scratch directory (`owner_watchdog.CUT_FILE_VAR`).
-CUT_FILE = "cut"
-
-
-def _armed(env_extra, budget: int, cut_dir=None) -> dict:
-    """``env_extra`` with the suite-side watchdog handoff: the owner pid, the run's OVERALL
-    deadline (now + budget), so a pytest session ends when its run is gone or over even where
-    this process's own timeout could not reach it (DX-ci-suite-owner-watchdog), and the cut file
-    the watchdog writes when the deadline ends it -- in ``cut_dir``, a directory private to this
-    run and outside the checkout, so no project file is touched (Bbf2de58397). Taken as the checks
-    start -- after any suite-slot wait, which never comes off the budget (B4f35548c0a,
-    B897491a4c6) -- so the watchdog and the command's own timeout measure the same budget."""
-    cut = str(Path(cut_dir) / CUT_FILE) if cut_dir is not None else ""
-    return {**(env_extra or {}), **owner_env(CLOCK.monotonic() + budget, cut_file=cut)}
 
 
 def _unfinished(p, cmd: str, sha: str, scope) -> Result | None:
@@ -638,7 +615,6 @@ def _result(p, out_prefix: str, cmd: str, sha: str, base: str, scope) -> Result:
     # line is not a verdict).
     killed = _killed(p)
     checks = parse_checks(out) if not killed else []
-    hooks = list(checks)  # the hooks pre-commit reported, apart from the checks added below
     if out_prefix and not killed:  # the hooks passed and the selected tests ran after them
         for label, count in (("selected", len(scope.tests)), ("always", len(scope.always))):
             if label in scope.ok:
@@ -646,16 +622,17 @@ def _result(p, out_prefix: str, cmd: str, sha: str, base: str, scope) -> Result:
                 checks.append(Check(name, scope.ok[label]))
     if p.code != 0 and not killed and not any(not c.ok for c in checks):
         checks.append(Check("command", False, f"exit {p.code}"))
-    if not killed and (why := _no_verdict(p.code, out, cmd, scope, checks, p.kind == CUT, hooks)):
-        if p.code != 0:  # cut at the deadline: its red checks and stages are no verdict either
-            checks = _without_cut(scope, checks)
+    if not killed and p.code == 0 and _full_run_ran_no_test(cmd, scope, checks):
         return Result(
             "unavailable",
             checks=checks,
             sha=sha,
             merged_with=base,
             command=cmd,
-            reason=why,
+            reason=(
+                "the pre-commit `tests` hook was skipped (the diff matched no test file), so no "
+                "test ran: running none passes vacuously, and the gate is unavailable, not passed"
+            ),
             output_tail=out[-TAIL_CHARS:],
             output=out,
             scope=_scope_evidence(scope, sha),
@@ -674,60 +651,6 @@ def _result(p, out_prefix: str, cmd: str, sha: str, base: str, scope) -> Result:
         failures=failure_evidence(out) if p.code != 0 and not killed else {},
         scope=_scope_evidence(scope, sha),
     )
-
-
-def _no_verdict(
-    code, out: str, cmd: str, scope, checks: list[Check], cut: bool = False, hooks=()
-) -> str:
-    """Why a run that was not killed still measured nothing ("" when it gave a verdict): a full
-    run whose test hook was skipped passed vacuously (B717b798547), and a suite the owner
-    watchdog cut at the run's deadline failed without a verdict (Bbf2de58397)."""
-    if code == 0 and _full_run_ran_no_test(cmd, scope, checks):
-        return (
-            "the pre-commit `tests` hook was skipped (the diff matched no test file), so no "
-            "test ran: running none passes vacuously, and the gate is unavailable, not passed"
-        )
-    if code != 0 and cut and _cut_by_deadline(out, list(hooks), scope):
-        return (
-            f"{cmd} was cut by the run's overall deadline ({DEADLINE_PAST}) before it "
-            "reached a verdict: it measured nothing; raise [ci].timeout_s or re-run"
-        )
-    return ""
-
-
-def _without_cut(scope, checks: list[Check]) -> list[Check]:
-    """A deadline-cut run's checks with the cut taken out (Bbf2de58397): only those that passed.
-    `_cut_by_deadline` already ruled out a red check of its own, and the cut test stages were
-    marked no-verdict where they ran (``scope.ran`` "unavailable", ``scope.why`` "could not
-    run"), so no consumer reads a failure the status denies. The hook stage of a selected run is
-    marked here, where the whole-run cut is established (a hook can only be told cut once no hook
-    failed on its own). The raw output stays in ``output``."""
-    unran = getattr(scope, "unran", None)
-    if unran is not None and scope.ok.get("hooks") is False and "hooks" not in unran:
-        unran.add("hooks")
-        name = _STAGE_NAMES["hooks"]
-        scope.why = scope.why.replace(f"{name} failed", f"{name} could not run")
-    return [c for c in checks if c.ok]
-
-
-def _cut_by_deadline(out: str, hooks: list[Check], scope=None) -> bool:
-    """A run the watchdog cut at the deadline (its cut file says so): did it show nothing else
-    for the red exit (Bbf2de58397)? Then it measured nothing: unavailable, never a failure. Any
-    verdict of its own keeps it failed: a failing test the output names, a test stage that went
-    red without being cut (a red selection followed by cut guards is still a red selection), or a
-    red hook whose own output does not carry the watchdog's abort -- the cut file proves a cut
-    happened, the abort in a hook's output only says which hook it was."""
-    if failed_tests(out):
-        return False
-    unran = getattr(scope, "unran", set()) or set()
-    stage_red = any(
-        ok is False and label in ("selected", "always") and label not in unran
-        for label, ok in (getattr(scope, "ok", None) or {}).items()
-    )
-    # ``hooks`` are the checks pre-commit itself reported -- never the ones `_result` adds for
-    # the exit or the test stages, whatever a project names its hooks.
-    own_red = any(not c.ok and DEADLINE_PAST not in c.detail for c in hooks)
-    return not stage_red and not own_red
 
 
 def _full_run_ran_no_test(cmd: str, scope, checks: list[Check]) -> bool:

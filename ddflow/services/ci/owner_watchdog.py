@@ -7,7 +7,9 @@ the process-group kill -- keeps running for hours and loads the host (`ddflow do
 The run hands the suite two facts in the environment:
 
 * ``DDFLOW_CI_OWNER_PID`` -- the pid of the `ddflow ci run` process;
-* ``DDFLOW_CI_DEADLINE`` -- a ``time.monotonic()`` instant past which the run is over.
+* ``DDFLOW_CI_DEADLINE`` -- a ``time.monotonic()`` instant past which the run is over. It lies
+  `PARENT_FIRST_S` after the run's own timeout of that stage, so the run, which records
+  "unavailable", always ends an overlong suite first (Bbf2de58397).
 
 This module is also a pytest plugin (`tests/conftest.py` registers it). When BOTH variables are
 present it polls the pid and the deadline on a daemon thread and ends the session the moment the
@@ -28,7 +30,6 @@ import threading
 from pathlib import Path
 
 from ...adapters import env as ENV
-from ...adapters import fsio as FSIO
 from ...adapters import proc as PROC
 from ...adapters.clock import DEFAULT as CLOCK
 
@@ -42,53 +43,34 @@ OWNER_PID_VAR = "DDFLOW_CI_OWNER_PID"
 DEADLINE_VAR = "DDFLOW_CI_DEADLINE"
 #: Poll period of the watchdog thread: bounds how long an orphaned suite runs before it notices.
 POLL_S = 0.5
+#: How long after the run's own timeout of a stage its watchdog is armed. The run kills the
+#: stage's process group at the timeout and records "unavailable"; the watchdog ends only what
+#: the run did not (an orphan, a child that escaped), so nothing in the measured process ever
+#: has to say a run was cut (Bbf2de58397, D-ci-deadline-cut-parent-timeout).
+PARENT_FIRST_S = 60.0
 #: The reason written for each trigger; a failing check's cause must be readable (never an exit
 #: code alone).
 OWNER_GONE = "the ddflow ci run that owns this suite is gone"
 DEADLINE_PAST = "the ddflow ci run's overall deadline has passed"
-#: A file the run names for the suite: the watchdog writes it when it ends the session at the
-#: deadline, so the run knows the stage was cut without parsing the stage's output, where a test
-#: may print the same words (Bbf2de58397). Not in the env: nothing is written.
-CUT_FILE_VAR = "DDFLOW_CI_CUT_FILE"
 
 
-def owner_env(deadline: float, owner_pid: int | None = None, cut_file: str = "") -> dict[str, str]:
-    """The environment variables that arm the suite's watchdog for one run.
+def owner_env(deadline: float, owner_pid: int | None = None) -> dict[str, str]:
+    """The two environment variables that arm the suite's watchdog for one run.
 
     ``deadline`` is a ``time.monotonic()`` instant; ``owner_pid`` defaults to this process's pid
-    (the `ddflow ci run` that hands the deadline over is the owner); ``cut_file``, when given, is
-    the file the watchdog writes if the deadline ends the session. ``repr`` of the float keeps
+    (the `ddflow ci run` that hands the deadline over is the owner). ``repr`` of the float keeps
     the value exact across the process boundary."""
-    env = {
+    return {
         OWNER_PID_VAR: str(PROC.current_pid() if owner_pid is None else owner_pid),
         DEADLINE_VAR: repr(float(deadline)),
     }
-    if cut_file:
-        env[CUT_FILE_VAR] = cut_file
-    return env
 
 
-def was_cut(env: dict[str, str] | None) -> bool:
-    """Whether the watchdog of a stage run with ``env`` ended it at the run's deadline: the cut
-    file that env names holds that env's own deadline, as only this run's watchdog writes it
-    (Bbf2de58397) -- a file some test wrote, or one from a watchdog armed with another deadline,
-    is not this run's cut."""
-    env = env or {}
-    path, deadline = env.get(CUT_FILE_VAR, ""), env.get(DEADLINE_VAR, "")
-    if not path or not deadline:
-        return False
-    try:
-        if not deadline_passed(float(deadline)):  # checked on the run's own clock: a write made
-            return False  # before the deadline (a test copying both values) is no cut
-        return Path(path).read_bytes().strip() == deadline.encode()  # any other bytes: no cut
-    except (OSError, ValueError):
-        return False
-
-
-def clear_cut(env: dict[str, str] | None) -> None:
-    """Remove the cut file ``env`` names, so a stage is judged by its own watchdog's write."""
-    if path := (env or {}).get(CUT_FILE_VAR, ""):
-        Path(path).unlink(missing_ok=True)
+def watch_env(timeout_s: float) -> dict[str, str]:
+    """The handoff of a stage the run starts now and times out after ``timeout_s``: its watchdog
+    is due `PARENT_FIRST_S` later. Taken per stage, so a suite-slot wait and earlier stages
+    never move it before the stage's timeout (B897491a4c6)."""
+    return owner_env(CLOCK.monotonic() + timeout_s + PARENT_FIRST_S)
 
 
 def pid_alive(pid: int) -> bool:
@@ -130,16 +112,15 @@ def abort_reason(owner_pid: int, deadline: float, now: float | None = None) -> s
 class _Watchdog:
     """One armed session: the handoff it was given and the thread that keeps watching it."""
 
-    def __init__(self, owner_pid: int, deadline: float, cut_file: str = "") -> None:
+    def __init__(self, owner_pid: int, deadline: float) -> None:
         self.owner_pid = owner_pid
         self.deadline = deadline
-        self.cut_file = cut_file
         self._stop = threading.Event()
 
     def run(self) -> None:
         while not self._stop.wait(POLL_S):
             if reason := abort_reason(self.owner_pid, self.deadline):
-                _abort(reason, self.cut_file, self.deadline)
+                _abort(reason)
 
     def stop(self) -> None:
         self._stop.set()
@@ -157,20 +138,13 @@ def _save_stderr() -> int | None:
         return None
 
 
-def _abort(reason: str, cut_file: str = "", deadline: float = 0.0) -> None:
+def _abort(reason: str) -> None:
     """End the process now with the reason recorded: written to the stderr fd `_save_stderr` dups at
     arm time, not ``sys.stderr`` (under pytest's default `fd` capture both are the same redirected
     buffer ``os._exit`` would discard before pytest could flush it). The write must not be able to
     fail before the exit -- a closed pipe raises where a signal would not -- so the ``os._exit``
     below always runs. The exit is abrupt on purpose (see the module docstring): the suite cannot
-    outlive this moment by one test. A deadline abort first writes ``cut_file`` (when the run named
-    one) with the deadline it was handed, the run's own token (`was_cut` checks it), best effort:
-    a write that fails only leaves the stage to be read by its exit -- failed, never passed."""
-    if cut_file and reason == DEADLINE_PAST:
-        try:
-            FSIO.atomic_write(cut_file, repr(float(deadline)) + "\n", fsync=False)
-        except OSError:
-            pass
+    outlive this moment by one test."""
     fd = _state["stderr_fd"]
     if fd is not None:
         try:
@@ -188,7 +162,7 @@ def _handoff() -> _Watchdog | None:
     if raw_pid is None or raw_deadline is None:
         return None
     try:
-        return _Watchdog(int(raw_pid), float(raw_deadline), ENV.DEFAULT.get(CUT_FILE_VAR) or "")
+        return _Watchdog(int(raw_pid), float(raw_deadline))
     except ValueError:
         return None
 
@@ -212,7 +186,7 @@ def pytest_configure(config) -> None:
         return
     _state["stderr_fd"] = _save_stderr()
     if reason := abort_reason(watchdog.owner_pid, watchdog.deadline):
-        _abort(reason, watchdog.cut_file, watchdog.deadline)  # triggered at startup
+        _abort(reason)  # already triggered at startup: end before one test runs
     _state["active"] = watchdog
     threading.Thread(target=watchdog.run, name="ddflow-owner-watchdog", daemon=True).start()
 
