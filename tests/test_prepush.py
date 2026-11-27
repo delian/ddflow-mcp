@@ -71,11 +71,10 @@ def _scratch_worktrees(origin: Path) -> list[str]:
     """The worktrees the hook left behind: every one git lists except the checkout itself.
     By path, never by a name searched in the whole listing: the checkout's own path can
     hold the hook's folder name (B8195c51b7a)."""
-    listed = _git(origin, "worktree", "list", "--porcelain").splitlines()
-    trees = [
-        Path(line.split(" ", 1)[1]).resolve() for line in listed if line.startswith("worktree ")
-    ]
-    assert origin.resolve() in trees, f"the listing was not read: {listed}"  # never vacuously empty
+    from ddflow.infra.worktree import list_worktrees
+
+    trees = [Path(w["worktree"]).resolve() for w in list_worktrees(origin)]
+    assert origin.resolve() in trees, f"the listing was not read: {trees}"  # never vacuously empty
     return [str(t) for t in trees if t != origin.resolve()]
 
 
