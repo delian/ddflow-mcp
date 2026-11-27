@@ -65,7 +65,6 @@ PLACEHOLDER = re.compile(r"\{[A-Za-z0-9_.-]+\}")  # {prompt_file}, {promptFile},
 ITEM = "X-1"
 
 PLAN_FIXES = "AA-spawn-plan-fixes"
-EXT_TEXT = "AA-ext-final-text"
 COST_ESTIMATE = "XA-cost-estimate"
 DROPPED_TEMPLATE = "B539e13e9db"
 
@@ -320,18 +319,7 @@ def _find(obj, key: str):
     return None
 
 
-@pytest.mark.parametrize(
-    "worker",
-    [
-        pytest.param(
-            w,
-            marks=(waits(EXT_TEXT, "the kilo/opencode stream rules carry no final text"),)
-            if w in ("kilo", "opencode")
-            else (),
-        )
-        for w in WORKERS
-    ],
-)
+@pytest.mark.parametrize("worker", WORKERS)
 def test_the_workers_final_message_comes_back_to_the_master(proj, worker):
     proj.templates((worker, worker))
     lane = proj.start(worker, "opencode-lead")
