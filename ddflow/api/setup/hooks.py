@@ -261,7 +261,11 @@ def _on_prompt(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _Ho
     # a session phrase sets its mode (B: an off phrase must hold even when capture fails)
     try:
         switched = CS.on_prompt(
-            repo, Config.load(repo), S.harness_sid(p.session_id), p.prompt, plan.harness
+            repo,
+            Config.load(repo),
+            S.harness_sid(p.session_id),
+            p.prompt,
+            getattr(plan, "harness", ""),
         )
     except (OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError) as exc:
         switched = f"the continuation switch could not be read ({type(exc).__name__}: {exc})"
