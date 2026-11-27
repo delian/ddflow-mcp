@@ -40,7 +40,16 @@ def _of_event(ev) -> dict[str, Any] | None:
     d = ev.data or {}
     if ev.kind == "item.completed" and d.get("forced"):
         named = "; ".join(str(x) for x in d.get("overridden") or []) or "(nothing named)"
-        return _row(FORCED, ev.subject, "", ev.agent, ev.ts, d, f"overrode: {named}")
+        who = f"{d['override_by']} " if d.get("override_by") else ""
+        return _row(
+            FORCED,
+            ev.subject,
+            "",
+            ev.agent,
+            ev.ts,
+            d.get("approval") or d,
+            f"{who}overrode: {named}",
+        )
     if ev.kind == "gate.skipped":
         stamp = (d.get("evidence") or {}).get("approval") or {}
         return _row(APPROVED_SKIP if stamp else SKIP, ev.subject, str(d.get("gate", "")),

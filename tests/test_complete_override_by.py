@@ -1,0 +1,60 @@
+"""B650483d96e: a completion a STANDING RULE answered (no `--force`, no `--approval`) said
+`forced: true` and the report called it "complete --force overrode", blaming the agent for an
+override nobody made. The record now names who set the conditions aside (`override_by`):
+the standing rule and its ask, an operator approval, or `--force`. `forced` stays true (the
+conditions WERE set aside, and the overrides audit lists it) -- only the "who" is new.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from approvals_policy_support import _a_person_fixture, _only_unavailable_repo  # noqa: F401
+from conftest import run_cli
+
+from ddflow.core.model import fold
+from ddflow.infra.log import EventLog
+from ddflow.services import ledger as LG
+from ddflow.services import report_gates as RG
+
+
+def _completed(repo):
+    return [e for e in EventLog(repo, "bot").read_all() if e.kind == "item.completed"][-1]
+
+
+def test_a_standing_rule_completion_names_the_rule_not_force(repo):
+    _only_unavailable_repo(repo, "unavailable")
+    code, out, err = run_cli(
+        repo, "--json", "complete", "T1", "--model", "claude-opus-4", agent="bot"
+    )
+    assert code == 0, (out, err)
+    body = json.loads(out)
+    ask = _completed(repo).data["approval"]["ask"]
+    assert body["override_by"] == f"standing rule complete_unavailable ({ask})"
+    ev = _completed(repo)
+    assert ev.data["override_by"] == body["override_by"] and ev.data["forced"] is True
+
+
+def test_the_report_says_the_rule_answered_not_complete_force(repo):
+    _only_unavailable_repo(repo, "unavailable")
+    assert run_cli(repo, "complete", "T1", "--model", "claude-opus-4", agent="bot")[0] == 0
+    events = EventLog(repo, "bot").read_all()
+    it = fold(events, strict=False).items["T1"]
+    led = LG.build(events, "T1")
+    said = RG.overrides(it, led, [], [])
+    assert said and said[0].startswith("standing rule complete_unavailable"), said
+    assert not any("--force" in s for s in said)
+
+
+def test_a_real_force_is_still_called_force(repo):
+    _only_unavailable_repo(repo, "failed")
+    code, out, err = run_cli(
+        repo, "--json", "complete", "T1", "--model", "claude-opus-4", "--force", agent="bot"
+    )
+    if code != 0:  # an agent's --force needs an approval here; then nothing completed
+        assert "approval" in (out + err).lower()
+        return
+    assert json.loads(out)["override_by"] == "--force"

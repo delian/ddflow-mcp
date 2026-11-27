@@ -129,6 +129,8 @@ def build(events: Sequence[Event], item_id: str) -> dict[str, Any] | None:
         "completed_by": done.agent,
         "sha": done.data.get("sha", ""),
         "forced": bool(done.data.get("forced")),
+        # B650483d96e: who set the conditions aside; older events carry none (said "forced").
+        "override_by": str(done.data.get("override_by") or ""),
         "imported": bool(done.data.get("imported")),
         "import_evidence": str(done.data.get("evidence") or "")[:200],
         "overridden": list(done.data.get("overridden") or []),
