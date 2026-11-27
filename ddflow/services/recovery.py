@@ -67,15 +67,16 @@ def stop_reason(repo: Path, cfg=None, log=None) -> str:
 
     The configured disable is primary, the existing marker remains a valid emergency stop,
     and the circuit breaker is reported only after the first two are ruled out. '' means
-    recovery can proceed; a per-item attempt cap is not a global reason to stop other items.
+    no global stop is known, never that an individual item is healthy. Per-item caps and
+    undated evidence are handled by that item's bounded operator review.
     """
     rc = _config(repo, cfg).recover
     if not rc.enabled:
         return "recover.enabled=false"
     if kill_switch_path(repo).exists():
         return "recovery.stop present in .ddflow/local"
-    evidence = log if log is not None else EventLog(repo, cache_writes=False)
-    if guard_facts(evidence, cfg)["breaker_open"]:
+    log = log if log is not None else EventLog(repo, cache_writes=False)
+    if breaker_open(log, cfg, evidence=_guard_evidence(log)):
         return "circuit-breaker open"
     return ""
 
@@ -107,15 +108,28 @@ def record_resume(log, item: str, lease_event: str, *, clock: Clock | None = Non
     return _record_resume(log, item, lease_event, clock=clock)
 
 
-def guard_facts(log, cfg, *, now: float | None = None) -> dict:
+def _guard_evidence(log):
+    """Cache parsed evidence by log mark, never a time-sensitive stop/health verdict."""
+    mark = log.mark()
+    cached = getattr(log, "_recovery_guard_evidence", None)
+    if cached is not None and cached[0] == mark:
+        return cached[1]
+    events = log.read_all()
+    evidence = (_attempts(events), _progress_index(events))
+    log._recovery_guard_evidence = (mark, evidence)
+    return evidence
+
+
+def guard_facts(log, cfg, *, now: float | None = None, evidence=None) -> dict:
     """Evaluate one shared evidence fold in O(events + unique attempts).
 
     Missing time metadata requires review; it is neither a durable failed attempt nor
     evidence that the recovered item is healthy. Timed-out attempts age out by deadline.
     """
-    events = log.read_all()
-    entries = _attempts(events)
-    progress = _progress_index(events)
+    if evidence is None:
+        events = log.read_all()
+        evidence = (_attempts(events), _progress_index(events))
+    entries, progress = evidence
     now = CLOCK.wall() if now is None else now
     configured = _config(log.root, cfg).recover
     undated_items = sorted(
@@ -167,9 +181,9 @@ def _has_progress(
     return any(started <= at <= deadline for at in progress.get(item, []))
 
 
-def breaker_open(log, cfg, *, now: float | None = None) -> bool:
-    """Whether confirmed progressless recovery attempts inside the bounded window open the circuit."""
-    return bool(guard_facts(log, cfg, now=now)["breaker_open"])
+def breaker_open(log, cfg, *, now: float | None = None, evidence=None) -> bool:
+    """Whether confirmed progressless attempts open the circuit at the current time."""
+    return bool(guard_facts(log, cfg, now=now, evidence=evidence)["breaker_open"])
 
 
 def constrain_actions(actions, cfg, repo):
@@ -228,27 +242,54 @@ def apply(repo: Path, log, agent: str, actions, cfg=None) -> list[dict]:
     results = []
     with pass_lock(repo) as lock:
         if not lock:
+            reason = "another recovery pass holds the flock; nothing ran here"
             return [
                 {
                     "item": a.item,
                     "applied": False,
-                    "note": "another recovery pass holds the flock; nothing ran here",
+                    "note": reason,
+                    "paused": True,
+                    "stop_reason": reason,
+                    "coordination": "flock_busy",
                 }
                 for a in actions
             ]
+        paused_reason = ""
         for executed, (position, a) in enumerate(ordered):
+            if a.cls != RP.SAFE_AUTO:
+                results.append(
+                    (
+                        position,
+                        {
+                            "item": a.item,
+                            "applied": False,
+                            "note": f"{a.cls} is shown only (no effect is applied)",
+                        },
+                    )
+                )
+                continue
             if kill_switch(repo, cfg, log):
-                # Re-read per action: the operator can pull the brake mid-pass and the
-                # remaining SAFE_AUTO must stop. The note says which of the two it was.
+                paused_reason = stop_reason(repo, cfg, log) or (
+                    "recovery stop observed; current cause requires inspection"
+                )
                 note = (
                     "the kill switch was pulled mid-pass"
                     if executed
                     else "the kill switch is on: nothing ran"
                 )
-                results += [
-                    (index, {"item": x.item, "applied": False, "note": note})
-                    for index, x in ordered[executed:]
-                ]
+                for index, x in ordered[executed:]:
+                    results.append(
+                        (
+                            index,
+                            {
+                                "item": x.item,
+                                "applied": False,
+                                "note": note,
+                                "paused": True,
+                                "stop_reason": paused_reason,
+                            },
+                        )
+                    )
                 break
             try:
                 results.append((position, _one_safe(repo, log, agent, a, L, MQ, cfg)))

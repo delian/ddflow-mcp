@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -209,6 +210,46 @@ def test_plain_apply_when_disabled_keeps_lease_and_emits_stop_reason(repo, monke
     assert not any(e.kind in {"lease.expired", "recovery.resumed"} for e in log.read_all())
 
 
+def test_plain_apply_flock_contention_is_refused(repo, monkeypatch):
+    log, _action, _claimed = _expired_plan(repo, monkeypatch)
+    cfg = _recover_cfg(repo)
+    monkeypatch.setattr(REPORTING, "_load", lambda _repo, _agent: (log, cfg, fold(log.read_all())))
+
+    @contextlib.contextmanager
+    def busy(_repo):
+        yield False
+
+    monkeypatch.setattr(SR, "pass_lock", busy)
+    result = REPORTING.recover(repo, apply=True, agent="guard-test")
+
+    assert result.exit == 3
+    assert result.data["paused"] is True
+    assert "another recovery pass holds the flock" in result.data["stop_reason"]
+    assert result.data["applied_rows"][0]["coordination"] == "flock_busy"
+    assert not fold(log.read_all()).items["T1"].lease.expired_at
+
+
+def test_plain_apply_mid_pass_stop_has_real_cause(repo, monkeypatch):
+    log, _action, _claimed = _expired_plan(repo, monkeypatch)
+    cfg = _recover_cfg(repo)
+    monkeypatch.setattr(REPORTING, "_load", lambda _repo, _agent: (log, cfg, fold(log.read_all())))
+
+    @contextlib.contextmanager
+    def stop_after_precheck(_repo):
+        marker = repo / ".ddflow" / "local" / "recovery.stop"
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch()
+        yield True
+
+    monkeypatch.setattr(SR, "pass_lock", stop_after_precheck)
+    result = REPORTING.recover(repo, apply=True, agent="guard-test")
+
+    assert result.exit == 3, result.data
+    assert result.data["paused"] is True
+    assert result.data["stop_reason"] == "recovery.stop present in .ddflow/local"
+    assert not fold(log.read_all()).items["T1"].lease.expired_at
+
+
 def test_plain_apply_propose_and_zero_cap_never_expire(repo, monkeypatch):
     log, _action, _claimed = _expired_plan(repo, monkeypatch)
     cfg = _recover_cfg(repo, auto="propose")
@@ -409,6 +450,33 @@ def test_operator_deadline_uses_latest_attempt_not_read_clock(repo, monkeypatch)
         state=SR._decision_state(log),
     )
     assert row["operator_action"]["deadline"] == iso_at(210)
+
+
+def test_safe_apply_reuses_evidence_under_recovery_lock(repo, monkeypatch):
+    log = _pg(repo)
+    _resume(log, "T1", "lease-history", 100)
+    clock = FakeClock(wall=100)
+    monkeypatch.setattr(SR.CLOCK, "wall", clock.wall)
+    events = log.read_all()
+    reads = 0
+
+    def counted_read():
+        nonlocal reads
+        reads += 1
+        return events
+
+    monkeypatch.setattr(log, "read_all", counted_read)
+    actions = [
+        RP.Action(f"T{i}", RP.SAFE_AUTO, "probe", "probe", 0, {"effect": "probe"}) for i in range(2)
+    ]
+    cfg = _recover_cfg(repo, breaker_failures=1)
+    rows = SR.apply(repo, log, "recovery-test", actions, cfg)
+
+    assert len(rows) == 2
+    assert reads == 1
+    clock.advance(110)
+    assert SR.stop_reason(repo, cfg, log) == "circuit-breaker open"
+    assert reads == 1
 
 
 def test_guard_evaluation_reads_event_log_once(repo, monkeypatch):

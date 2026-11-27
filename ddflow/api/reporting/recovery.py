@@ -49,6 +49,11 @@ def _release_gone(log, rows) -> list[str]:
     return released
 
 
+def _apply_stop_reason(rows) -> str:
+    """First structured not-run cause, rather than guessing from human-readable notes."""
+    return next((r.get("stop_reason", "") for r in rows if r.get("paused")), "")
+
+
 def _operator_actions(actions) -> dict:
     """Machine-readable per-item decisions carried by the shared guarded plan."""
     return {
@@ -132,12 +137,15 @@ def _sweep_view(repo: Path, item: str, apply: bool, agent: str) -> O.Outcome:
         paused_reason, applied_rows, released, plan_actions = _guarded_expiry(
             repo, log, cfg, st, swept, agent
         )
-        if paused_reason:
+        paused_reason = paused_reason or _apply_stop_reason(applied_rows)
+        if paused_reason and not any(r["note"].startswith("failed:") for r in applied_rows):
             return O.refused(
                 "recover",
-                f"{paused_reason}; no clean recovery ran. The plan remains visible: "
+                f"{paused_reason}; remaining safe effects were not run. The plan remains visible: "
                 "`ddflow recover --all --plan`.",
                 paused=True,
+                applied=True,
+                applied_rows=applied_rows,
                 plan_actions=plan_actions,
                 operator_actions={
                     r["item"]: r["evidence"]["operator_action"]
@@ -237,6 +245,7 @@ def recover(
             "salvageable": len(salvageable),
             "applied": False,
             "paused": facts.kill_switch,
+            "stop_reason": SR.stop_reason(repo, cfg, log) if facts.kill_switch else "",
             "operator_actions": _operator_actions(actions),
             "_render": {"plan": True, "actions": actions, "recoveries": recoveries},
         }
@@ -252,11 +261,16 @@ def recover(
             "recover",
             f"{stop_reason}; nothing ran. The plan stays visible: `ddflow recover --all --plan`.",
             paused=True,
+            applied_rows=[],
             plan_actions=[a.as_dict() for a in actions],
             operator_actions=_operator_actions(actions),
             stop_reason=stop_reason,
         )
-    applied_rows = SR.apply(repo, log, agent, actions, cfg=cfg) if apply else []
+    stop_reason = ""
+    applied_rows = []
+    if apply:
+        applied_rows = SR.apply(repo, log, agent, actions, cfg=cfg)
+        stop_reason = _apply_stop_reason(applied_rows)
     failures = [r for r in applied_rows if r["note"].startswith("failed:")]
     data: dict[str, Any] = {
         "found": [absolutise(repo, plain(r)) for r in recoveries],
@@ -266,9 +280,17 @@ def recover(
         "plan_actions": [a.as_dict() for a in actions],
         "operator_actions": _operator_actions(actions),
         "applied_rows": applied_rows,
-        "paused": facts.kill_switch,
+        "paused": facts.kill_switch or bool(stop_reason),
+        "stop_reason": stop_reason,
         "_render": {"found": recoveries, "salvageable": salvageable, "applied_rows": applied_rows},
     }
+    if stop_reason and not failures:
+        return O.refused(
+            "recover",
+            f"{stop_reason}; remaining recovery effects were not run. "
+            "The plan remains visible: `ddflow recover --all --plan`.",
+            **data,
+        )
     if failures:
         return O.failed(
             "recover",

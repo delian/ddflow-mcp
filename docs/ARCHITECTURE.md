@@ -134,7 +134,14 @@ reporting plan/apply surfaces return the same structured operator decisions, and
 apply reports caught safe-step failures rather than exit 0. Its triage disables only
 stale-backlog diversion, preserving literal expiry. Resume recording also deduplicates
 existing legacy expiries without moving an old attempt's deadline. The API layer supplies the
-same guarded plan/apply behavior to CLI and MCP callers.
+same guarded plan/apply behavior to CLI and MCP callers. An apply skips shown-only rows
+without another guard read. Safe effects cache parsed evidence by log mark and invalidate
+it on appends, but recompute grace/window verdicts with current time on every check.
+
+Coordination refusal and mid-pass stopping carry structured `paused` and `stop_reason`
+fields through reporting; flock contention also has `coordination="flock_busy"` in its
+row. These are refusal outcomes, not a falsely successful empty apply. Deliberate
+stale/fenced no-ops remain distinct from actual safe-step failures.
 
 ## Dependencies are inherited
 
