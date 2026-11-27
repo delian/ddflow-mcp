@@ -129,10 +129,10 @@ def _pending_by_item(state: State, now: float) -> dict[str, dict[str, Any]]:
 
 
 def _cli_in_repo(cli: str, repo: str | None, *, owner: str = "") -> str:
-    """Preserve the target checkout and owner in a local-agent CLI handoff, shell-safely."""
+    """Append the known target checkout and owner, shell-safely, to an untargeted builder call."""
     if owner:
         cli = f"{cli} --agent {shlex.quote(owner)}"
-    if not repo or " --repo " in cli or cli.endswith(" --repo"):
+    if not repo:
         return cli
     return f"{cli} --repo {shlex.quote(repo)}"
 

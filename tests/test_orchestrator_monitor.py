@@ -181,6 +181,21 @@ def test_b92_item_id_is_one_safe_argv_element_in_every_cli_branch(cfg):
         assert args[: len(prefix) + 1] == [*prefix, item_id]
 
 
+def test_b92_item_repo_text_never_replaces_the_actual_target(cfg):
+    """Roborev 5384: quoted item content cannot masquerade as the actual target-option."""
+    row = action_row(
+        cfg,
+        Act("fill", "X --repo Y"),
+        owner="controller",
+        now=100.0,
+        repo="/a/target checkout",
+    )
+
+    args = shlex.split(row["next_call"]["cli"])
+    assert args[2] == "X --repo Y"
+    assert args[-4:] == ["--agent", "controller", "--repo", "/a/target checkout"]
+
+
 def test_b92_foreign_expired_lease_adopts_via_the_exact_mcp_payload(repo):
     """Critic#6 refutation: adopt is a declared boolean and the real MCP route executes it."""
     _init_repo(repo)
