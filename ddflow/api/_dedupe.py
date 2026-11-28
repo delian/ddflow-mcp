@@ -366,6 +366,69 @@ def _named_cross_kind(shown: list[dict[str, Any]], rec: Record) -> Answer:
     )
 
 
+def _choose_answer(
+    answer: Answer,
+    found: Any,
+    shown: list[dict[str, Any]],
+    rec: Record,
+    cfg: Config,
+) -> tuple[Answer, bool, O.Outcome | None]:
+    """Choose the named relation or the exact duplicate; "" means no explicit answer."""
+    if answer:
+        return answer, False, None
+    named = _named_cross_kind(shown, rec)
+    if named.target:
+        return named, True, None
+    if found.action != "ask":
+        return Answer(), False, None
+    exact = found.identical
+    if exact is None or exact.kind != rec.kind:
+        return (
+            Answer(),
+            False,
+            O.refused(
+                rec.event_kind,
+                _reason(shown, min(cfg.dedupe.show_floor, cfg.dedupe.ask_threshold)),
+                id=rec.rid,
+                candidates=shown,
+                options=options(shown),
+            ),
+        )
+    return Answer("duplicate_of", exact.id), True, None
+
+
+def _apply_answer(
+    st,
+    rec: Record,
+    chosen: Answer,
+    auto: bool,
+    shown: list[dict[str, Any]],
+    out: Checked,
+    score: float | None,
+    found_action: str,
+    grace_s: int,
+) -> Checked:
+    cands = [{"id": r["id"], "score": r["score"]} for r in shown]
+    if not chosen:
+        if found_action == "warn":
+            out.fields["dedupe"] = {"answer": "new", "score": score, "candidates": cands}
+            out.fields["dedupe"]["warned"] = True
+        return out
+    if chosen.relation == "new":
+        out.fields["dedupe"] = {"answer": "new", "score": score, "candidates": cands}
+        return out
+    hit = next((r for r in shown if r["id"] == chosen.target), None)
+    note: dict[str, Any] = {
+        "answer": chosen.relation,
+        "target": chosen.target,
+        "score": hit["score"] if hit else None,
+        "candidates": cands,
+    }
+    if auto:
+        note["auto"] = True
+    return _point(st, rec, chosen, note, out, grace_s)
+
+
 def check_add(
     repo: Path, log, cfg: Config, st, rec: Record, answer: Answer | None = None
 ) -> Checked:
@@ -387,43 +450,11 @@ def check_add(
         return Checked()
     found, shown, unavailable = _assess(repo, log, cfg, st, rec)
     out = Checked(shown=shown, unavailable=unavailable)
-    cands = [{"id": r["id"], "score": r["score"]} for r in shown]
     score = shown[0]["score"] if shown else None
-    chosen, auto = answer, False
-    if not chosen:
-        named = _named_cross_kind(shown, rec)
-        if named.target:
-            chosen, auto = named, True
-    if not chosen and found.action == "ask":
-        exact = found.identical
-        if exact is None or exact.kind != rec.kind:
-            out.refusal = O.refused(
-                rec.event_kind,
-                _reason(shown, min(cfg.dedupe.show_floor, cfg.dedupe.ask_threshold)),
-                id=rec.rid,
-                candidates=shown,
-                options=options(shown),
-            )
-            return out
-        chosen, auto = Answer("duplicate_of", exact.id), True
-    if not chosen:
-        if found.action == "warn":
-            out.fields["dedupe"] = {"answer": "new", "score": score, "candidates": cands}
-            out.fields["dedupe"]["warned"] = True
-        return out
-    if chosen.relation == "new":
-        out.fields["dedupe"] = {"answer": "new", "score": score, "candidates": cands}
-        return out
-    hit = next((r for r in shown if r["id"] == chosen.target), None)
-    note: dict[str, Any] = {
-        "answer": chosen.relation,
-        "target": chosen.target,
-        "score": hit["score"] if hit else None,
-        "candidates": cands,
-    }
-    if auto:
-        note["auto"] = True
-    return _point(st, rec, chosen, note, out, cfg.lease.grace_s)
+    chosen, auto, refusal = _choose_answer(answer, found, shown, rec, cfg)
+    if refusal is not None:
+        return Checked(refusal=refusal)
+    return _apply_answer(st, rec, chosen, auto, shown, out, score, found.action, cfg.lease.grace_s)
 
 
 def _dry_run(repo: Path, log, cfg: Config, st, rec: Record, taken: bool) -> Checked:
