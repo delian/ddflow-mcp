@@ -448,6 +448,17 @@ def test_beef4acf93d_scoped_pytest_roots_are_one_baseline_signature() -> None:
     cut_first = "Report(source='/tmp/pytest-of-u/pytest-3/test_a0/20240101T1010107...', exit=1)"
     cut_second = "Report(source='/tmp/pytest-of-u/pytest-8/test_a0/20240102T2020201...', exit=1)"
     assert BR._same_failure(cut_first, cut_second) is True
+    private_direct = (
+        "Report(source='/ci/lane-a/pytest-of-ci/pytest-12/"
+        "20261127T000000000000Z-0123abcd/reports/run.json', exit=1)"
+    )
+    private_direct_base = private_direct.replace("lane-a", "lane-b").replace(
+        "20261127T000000000000Z-0123abcd", "20261128T010101010101Z-deadbeef"
+    )
+    assert BR._same_failure(private_direct, private_direct_base) is True
+    from ddflow.services.ci.failure_text import normalise
+
+    assert normalise(bare_root + ".") == "basetemp=<pytest-tmp>."
 
 
 def test_beef4acf93d_scoped_normalization_keeps_real_offenders() -> None:
@@ -487,6 +498,8 @@ def test_beef4acf93d_scoped_normalization_keeps_real_offenders() -> None:
 
     unadmitted = "/pytest-of-old/pytest-0/a/test_a1"
     assert normalise(unadmitted) == unadmitted
+    direct_other = "/ci/lane-a/pytest-of-ci/pytest-12/not-a-run/reports/run.json"
+    assert normalise(direct_other) == direct_other
     assert BR._tally([ID], {ID: False}, {ID: matching}, {})["red"] is False
     assert BR.candidate_ids("ci", "pytest", {"failed_tests": []}, False) == []
     assert BR._tally([ID], {}, {ID: matching}, {})["unmeasured"] == [ID]
