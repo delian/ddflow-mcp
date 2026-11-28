@@ -53,6 +53,7 @@ _FILE = re.compile(
 _COMMIT = re.compile(r"\b(?=[a-f]*[0-9])(?=[0-9]*[a-f])[0-9a-f]{7,40}\b")
 #: A span between backticks, on one line, and an unterminated span through end of line.
 _QUOTED = re.compile(r"`([^`\n]*)`")
+_MULTILINE_QUOTED = re.compile(r"`[^`]*\n[^`]*`", re.DOTALL)
 _UNTERMINATED_QUOTED = re.compile(r"`[^`\n]*$", re.MULTILINE)
 #: A report about a command, rather than a command to run again. Backticks are evidence markup;
 #: wrapping a negation or prose in them does not turn it into a real command.
@@ -450,15 +451,17 @@ def _quotes_a_command(probe: str) -> bool:
 
 def _evidence_text(probe: str) -> str:
     """Hide invalid multiword commands from the other evidence shapes: an executable's own
-    path must not certify that a command missing its operand actually ran. An unterminated
-    command span is not a file path either: its missing delimiter hides the operand check."""
+    path must not certify that a command missing its operand actually ran. A multiline or
+    unterminated command span is wholly hidden: no file-looking content inside it certifies
+    the malformed command, while evidence outside the span remains visible."""
+    text = _MULTILINE_QUOTED.sub(" ", probe)
     text = _QUOTED.sub(
         lambda match: (
             " "
             if len(match.group(1).split()) > 1 and not _quotes_a_command(match.group(0))
             else match.group(0)
         ),
-        probe,
+        text,
     )
     return _UNTERMINATED_QUOTED.sub(" ", text)
 

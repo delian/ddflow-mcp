@@ -311,3 +311,10 @@ def test_runner_script_wrappers_preserve_required_argument_guards(repo, tmp_path
     out = _refute(repo, probe)
     assert out.exit == FAIL, out
     assert _triaged(repo) == []
+
+
+def test_multiline_command_span_does_not_leak_file_evidence(repo, tmp_path):
+    _setup(repo, tmp_path, gates=("critic",))
+    out = _refute(repo, "`python -m\n/usr/bin/python`")
+    assert out.exit == FAIL, out
+    assert _triaged(repo) == []
