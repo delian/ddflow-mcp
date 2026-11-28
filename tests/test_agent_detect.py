@@ -75,6 +75,21 @@ def test_disagreeing_signals_keep_the_stronger_and_say_low():
     assert (d.id, d.confidence, d.conflict) == ("claude", "low", ("grok",))
 
 
+def test_corroborating_direct_signals_stay_high_over_a_process_only_conflict():
+    d = AG.resolve(
+        client={"name": "claude-code"},
+        environ={"CLAUDECODE": "1"},
+        processes=["grok"],
+        descriptors=DS,
+    )
+    assert (d.id, d.confidence, d.sources, d.conflict) == (
+        "claude",
+        "high",
+        ("client", "env"),
+        ("grok",),
+    )
+
+
 def test_a_name_two_descriptors_share_names_nobody():
     assert AG.resolve(client={"name": "shared"}, descriptors=DS).id == AG.GENERIC
 
