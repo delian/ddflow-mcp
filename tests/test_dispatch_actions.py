@@ -624,6 +624,66 @@ def test_tick_fingerprint_cannot_escape_index_directory(repo):
         _tick_paths(repo, "../escape")
 
 
+def test_append_forward_requires_lamport_not_just_bytes():
+    from ddflow.api.dispatch import _append_only_forward
+
+    log = SimpleNamespace(mark=lambda **_kwargs: SimpleNamespace(shards=[("worker.jsonl", 101, 8)]))
+    before = [("worker.jsonl", 100, 9)]
+    assert _append_only_forward(before, log) is False
+    lag = SimpleNamespace(mark=lambda **_kwargs: SimpleNamespace(shards=[("worker.jsonl", 100, 8)]))
+    assert _append_only_forward(before, lag) is False
+
+
+def test_resume_after_lost_cache_update_is_reconciled_from_durable_log(repo):
+    from ddflow.api.dispatch import _index_dir
+    from ddflow.infra import fsio as FS
+
+    assert dispatch(repo, agent="controller", pause=True, briefs=False).exit == 0
+    marker_path = _index_dir(repo) / "paused.json"
+    stale = FS.read_json(marker_path)
+    assert dispatch(repo, agent="controller", pause=False, briefs=False).exit == 0
+    # Restore only the earlier valid checkpoint, as if resume's cache update crashed.
+    FS.atomic_write(marker_path, json.dumps(stale))
+
+    result = dispatch(repo, agent="controller", pause=True, briefs=False)
+
+    assert result.exit == 0
+    assert [e.data["paused"] for e in EventLog(repo).read_all() if e.kind == "dispatch.paused"] == [
+        True,
+        False,
+        True,
+    ]
+    assert FS.read_json(marker_path)["paused"] is True
+
+
+@pytest.mark.parametrize("raw", ["null", "[]", '"string"'])
+def test_malformed_done_marker_recovers_from_event_not_marker(repo, raw):
+    from ddflow.api.dispatch import _begin_tick, _tick_paths
+    from ddflow.infra import fsio as FS
+
+    fingerprint = "a" * 24
+    stream = {"fingerprint": fingerprint, "tick_id": f"tick:{fingerprint}", "state": "work"}
+    log = EventLog(repo, "controller")
+    log.append(
+        "dispatch.acted",
+        "dispatch",
+        {
+            "fingerprint": fingerprint,
+            "tick_id": stream["tick_id"],
+            "controller": "controller",
+            "state": "work",
+            "actions": 0,
+        },
+    )
+    _pending, done = _tick_paths(repo, fingerprint)
+    FS.atomic_write(done, raw)
+
+    assert _begin_tick(log, stream) == "done"
+    assert len([e for e in log.read_all() if e.kind == "dispatch.acted"]) == 1
+    FS.atomic_write(done, json.dumps({"fingerprint": 42, "mark": 8}))
+    assert _begin_tick(log, stream) is None
+
+
 def test_cold_pause_and_resume_keep_log_order(repo, monkeypatch):
     import ddflow.api.dispatch as dispatch_api
 

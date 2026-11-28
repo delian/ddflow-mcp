@@ -12,7 +12,6 @@ Read-only except the explicit tick audit and pause/resume flag writes. See dispa
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import shlex
@@ -22,6 +21,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from ..adapters import digest as DG
 from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.proc import current_pid
 from ..config import Config
@@ -293,7 +293,7 @@ def _pending_document(path: Path) -> tuple[dict[str, Any] | None, str | None]:
         return None, None
     if not isinstance(material, dict):
         return None, None
-    return material, hashlib.sha256(raw).hexdigest()
+    return material, DG.content_digest(raw)
 
 
 def _delete_if_same(pending: Path, fingerprint: str | None) -> bool:
@@ -354,7 +354,9 @@ def _begin_tick(log, stream: dict[str, Any]) -> str | None:
             and material.get("mark") == _shard_mark(log)
         ):
             return "done"
-        if _append_only_forward(material.get("mark"), log):
+        if isinstance(material, dict) and material.get("fingerprint") not in {None, fingerprint}:
+            return None
+        if _append_only_forward(material.get("mark") if isinstance(material, dict) else None, log):
             # The append-only history preserves old events after unrelated writes. Advance
             # only this derived checkpoint, not a second audit and not a full-log rescan.
             _complete_marker(log, stream, done)
@@ -437,9 +439,39 @@ def _append_only_forward(before: Any, log) -> bool:
     try:
         current = {name: (size, high) for name, size, high in _shard_mark(log)}
         previous = {name: (size, high) for name, size, high in before}
-        return all(name in current and current[name] >= value for name, value in previous.items())
+        return all(
+            name in current
+            and current[name][0] >= size_high[0]
+            and current[name][1] >= size_high[1]
+            for name, size_high in previous.items()
+        )
     except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
         return False
+
+
+def _shard_file(log, marker_name: str) -> Path:
+    """Resolve LogMark's shard NAME to a live path; do not read a same-named other file."""
+    expected = Path(marker_name).name
+    for path in log.shards():
+        if path.name == expected:
+            return path
+    raise FileNotFoundError(f"marked shard is no longer present: {expected!r}")
+
+
+def _newer_pause_flag(log, before: Any, default: bool) -> bool:
+    """Read only changed shards for the newest durable flag; never infer from bytes alone."""
+    previous = {name: (size, high) for name, size, high in before}
+    changed = [name for name, size, high in _shard_mark(log) if previous.get(name) != (size, high)]
+    candidates = []
+    for name in changed:
+        for ev in log._read_shard(_shard_file(log, name))[0]:
+            if ev.kind == "dispatch.paused" and ev.subject == "dispatch":
+                if type(ev.data.get("paused")) is not bool:
+                    raise ValueError("malformed dispatch.paused flag in durable log")
+                candidates.append(ev)
+    if not candidates:
+        return default
+    return max(candidates, key=lambda ev: (ev.lamport, ev.ts)).data["paused"]
 
 
 def _pause_state(log) -> bool | None:
@@ -447,7 +479,12 @@ def _pause_state(log) -> bool | None:
     marker = FS.read_json(_index_dir(log.root) / "paused.json")
     if not isinstance(marker, dict) or type(marker.get("paused")) is not bool:
         return None
-    return marker["paused"] if _append_only_forward(marker.get("mark"), log) else None
+    before = marker.get("mark")
+    if not _append_only_forward(before, log):
+        return None
+    if before != _shard_mark(log):
+        return _newer_pause_flag(log, before, marker["paused"])
+    return marker["paused"]
 
 
 def _set_pause(log, cfg, st, controller: str, pause: bool | None) -> None:
