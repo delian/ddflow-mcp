@@ -320,13 +320,24 @@ def _ast_sites() -> dict[str, list[str]]:
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
+def _explicit_all_names(node: ast.expr | None) -> set[str]:
+    """Names named explicitly by an `__all__` list/tuple."""
+    if not isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        return set()
+    return {
+        elt.value
+        for elt in node.elts
+        if isinstance(elt, ast.Constant) and isinstance(elt.value, str)
+    }
+
+
 def _unreferenced(sources: dict[str, str]) -> list[str]:
     """`path:line name` of each module-level function that has no AST reference.
 
-    Names in string literals, including dict keys, are data rather than Python
-    references. Count Name, Attribute and import alias nodes only. By name, not by
-    binding: a name used anywhere counts as used everywhere, so this under-reports
-    and never calls live code dead."""
+    Plain names and dict keys in string literals are data, not Python references.
+    Import/dotted strings and explicit `__all__` lists are reference-shaped and count.
+    By name, not by binding: a name used anywhere counts as used everywhere, so this
+    under-reports and never calls live code dead."""
     defs: list[tuple[str, int, str]] = []
     used: set[str] = set()
     for path, text in sources.items():
@@ -343,6 +354,15 @@ def _unreferenced(sources: dict[str, str]) -> list[str]:
                 used.add(n.attr)
             elif isinstance(n, ast.alias):
                 used.update(filter(None, (n.name.rpartition(".")[2], n.asname)))
+            elif isinstance(n, ast.Assign):
+                if any(isinstance(t, ast.Name) and t.id == "__all__" for t in n.targets):
+                    used.update(_explicit_all_names(n.value))
+            elif isinstance(n, ast.AnnAssign):
+                if isinstance(n.target, ast.Name) and n.target.id == "__all__":
+                    used.update(_explicit_all_names(n.value))
+            elif isinstance(n, ast.Constant) and isinstance(n.value, str):
+                if " import " in f" {n.value.strip()} " or "." in n.value:
+                    used.update(_IDENTIFIER.findall(n.value))
     return [
         f"{path}:{line} {name}"
         for path, line, name in defs
