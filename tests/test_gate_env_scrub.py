@@ -53,7 +53,11 @@ def test_regression_gate_does_not_inherit_primary_checkout_code_roots(monkeypatc
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join(("src", str(primary))))
     monkeypatch.setenv("DDFLOW_LAUNCH_ROOT", str(primary))
     show_roots = 'printf "[%s|%s]" "${PYTHONPATH-unset}" "${DDFLOW_LAUNCH_ROOT-unset}"'
-    outcome, ev = G.run_command_gate(G.GateDef(id="regression_check", command=show_roots), tmp_path)
+    outcome, ev = G.run_command_gate(
+        G.GateDef(id="regression_check", command=show_roots),
+        tmp_path,
+        code_root=primary,
+    )
     assert outcome == "passed", ev
     assert "[src|unset]" in ev["tail"], ev
 

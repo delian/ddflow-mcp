@@ -211,8 +211,7 @@ def _isolate_regression_code_roots(env: dict[str, str], cwd: Path) -> None:
     """Remove primary-checkout code roots from a fixed/pre-fix scratch gate.
 
     Relative PYTHONPATH entries and unrelated absolute entries stay useful. Only entries
-    that resolve to DDFLOW_LAUNCH_ROOT or a separate primary worktree repository are
-    dropped, so src-layout scratch tests keep their relative package path.
+    that resolve to DDFLOW_LAUNCH_ROOT or the caller's repository are dropped.
     """
     candidates: list[Path] = []
     launch = env.pop("DDFLOW_LAUNCH_ROOT", "").strip()
@@ -221,19 +220,12 @@ def _isolate_regression_code_roots(env: dict[str, str], cwd: Path) -> None:
             candidates.append(Path(launch).resolve())
         except (OSError, RuntimeError):
             pass
-    try:
-        common = W.git(cwd, "rev-parse", "--git-common-dir")
-        if common.ok and common.out.strip():
-            common_path = Path(common.out.strip())
-            if not common_path.is_absolute():
-                common_path = cwd / common_path
-            common_path = common_path.resolve()
-            if common_path.name == ".git":
-                primary = common_path.parent
-                if primary.resolve() != cwd.resolve():
-                    candidates.append(primary)
-    except (W.GitError, OSError, RuntimeError):
-        pass
+    code_root = env.pop("__DDFLOW_REGRESSION_CODE_ROOT", "").strip()
+    if code_root:
+        try:
+            candidates.append(Path(code_root).resolve())
+        except (OSError, RuntimeError):
+            pass
 
     raw = env.get("PYTHONPATH")
     if raw is not None:
@@ -350,6 +342,7 @@ def run_command_gate(
     cwd: Path,
     *,
     env: dict[str, str] | None = None,
+    code_root: Path | None = None,
     on_tick: Callable[[], None] | None = None,
     tick_s: float = 0,
     keep_output: Callable[[str], str] | None = None,
@@ -396,7 +389,24 @@ def run_command_gate(
                 "tree_sha": tree_at_request,
             }
         outcome, ev = _run_command_gate_uncached(
-            gdef, cwd, env, on_tick, tick_s, keep_output, log_host, nested_caller, conf, rc_key
+            gdef,
+            cwd,
+            (
+                {**env, "__DDFLOW_REGRESSION_CODE_ROOT": str(code_root)}
+                if env is not None and code_root is not None
+                else (
+                    {"__DDFLOW_REGRESSION_CODE_ROOT": str(code_root)}
+                    if code_root is not None
+                    else env
+                )
+            ),
+            on_tick,
+            tick_s,
+            keep_output,
+            log_host,
+            nested_caller,
+            conf,
+            rc_key,
         )
         ticket.publish(outcome, ev)  # the waiters take it, a failure included
         return outcome, ev
