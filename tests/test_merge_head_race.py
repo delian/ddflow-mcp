@@ -944,6 +944,40 @@ def test_a_peer_squash_after_the_final_snapshot_is_never_reset(tmp_path, monkeyp
     assert not r.ok and "another merge" in r.err.casefold(), r.err
 
 
+def test_unchanged_peer_output_after_the_final_snapshot_is_left_untouched(tmp_path, monkeypatch):
+    """A retry refused over same-source peer output did not create that output."""
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    original = W.git
+    real_retry = M._merge_retrying_stash
+
+    def retry(tree, args, cfg):
+        assert original(repo, "merge", "--no-ff", "--no-commit", "item").ok
+        return real_retry(tree, args, cfg)
+
+    monkeypatch.setattr(M, "_merge_retrying_stash", retry)
+
+    r, start, protected = M._after_lost_race(
+        repo,
+        ["merge", "--no-ff", "-m", "retry", "item"],
+        Config(),
+        G.GitResult(128, "", RACE),
+        False,
+        "item",
+        start,
+    )
+    finished = M._finish_failed_merge(repo, "item", r, False, start, protected)
+    if finished is not None:
+        r = finished
+
+    assert (repo / "code.py").read_text() == "item\n"
+    assert _run(repo, "show", ":code.py") == "item"
+    assert (repo / "new.py").read_text() == "added by the item\n"
+    assert _run(repo, "rev-parse", "MERGE_HEAD") == _run(repo, "rev-parse", "item")
+    assert not r.ok and "not this retry's" in r.err.casefold(), r.err
+
+
 def test_a_peer_merge_after_a_clean_second_put_back_is_not_reported_clean(tmp_path, monkeypatch):
     repo = _repo(tmp_path)
     _run(repo, "checkout", "-q", "-b", "other")

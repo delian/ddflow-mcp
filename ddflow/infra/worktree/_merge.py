@@ -198,9 +198,21 @@ def _after_lost_race(
     if before_retry is not None:
         return before_retry, again, True
     retry = _merge_retrying_stash(tree, args, cfg)
+    if not retry.ok and not _lost_race(retry.err or retry.out):
+        return (
+            G.GitResult(
+                GIT_REFUSED,
+                retry.out,
+                f"{retry.err or retry.out}\n\nThe failed retry's checkout state is not this "
+                "retry's to alter: another merge or writer may own it. No put-back, "
+                f"MERGE_HEAD removal, abort, or reset was run; inspect `git -C {tree} status`.",
+            ),
+            again,
+            True,
+        )
     if not retry.ok:
-        # No HEAD/error-shape can prove retry ownership after the check-and-use gap. Retry
-        # failures NEVER take a whole-tree abort/reset: put back only proven own paths.
+        # A lost commit race positively proves THIS retry staged the merge output. Any other
+        # failure is left untouched above: identical peer output cannot prove ownership.
         refusal = _put_back_refusal(tree, source, again, retry) or _merge_open_refusal(tree, retry)
         if refusal is not None:
             return refusal, again, True
