@@ -126,7 +126,19 @@ def _missing_required_argument(words: list[str]) -> bool:
     pytest = False
     for index, word in enumerate(words):
         runner = word.rsplit("/", 1)[-1]
-        if runner in {"pytest", "py.test"}:
+        if runner in {"pytest", "py.test"} and (
+            index == 0
+            or (
+                words[0].rsplit("/", 1)[-1] in {"python", "python3"}
+                and index > 1
+                and words[index - 1] == "-m"
+            )
+            or (
+                index > 1
+                and (words[index - 2].rsplit("/", 1)[-1], words[index - 1])
+                in _RUN_NEEDS_SCRIPT
+            )
+        ):
             pytest = True
         if (
             runner in {"python", "python3"}
