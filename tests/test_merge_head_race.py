@@ -1551,6 +1551,37 @@ def test_capture_creation_without_execute_only_open_uses_process_local_umask(tmp
     assert candidate.stat().st_mode & 0o777 == 0o700
 
 
+def test_capture_fallback_rejects_a_directory_replaced_after_child_creation(tmp_path, monkeypatch):
+    """The child's inode evidence, not a peer's matching mode, admits fallback creation."""
+    if os.name == "nt":
+        pytest.skip("POSIX process umask and inode semantics are required")
+    import subprocess
+
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    for option in ("O_PATH", "O_EXEC", "O_SEARCH"):
+        monkeypatch.delattr(os, option, raising=False)
+    candidate = tmp_path / ".ddflow-put-back-fallback-race"
+    moved = tmp_path / "moved-fallback-capture"
+    real_run = subprocess.run
+    swapped = []
+
+    def create_then_replace(*args, **kwargs):
+        result = real_run(*args, **kwargs)
+        if not swapped:
+            candidate.rename(moved)
+            candidate.mkdir(mode=0o700)
+            swapped.append((candidate, moved))
+        return result
+
+    monkeypatch.setattr(RB.subprocess, "run", create_then_replace)
+    with pytest.raises(OSError, match="replaced"):
+        RB._new_capture_dir(candidate)
+
+    assert swapped, "the post-child fallback replacement window was not exercised"
+    assert candidate.is_dir() and moved.is_dir()
+
+
 def test_capture_permission_failure_preserves_an_empty_peer_replacement(tmp_path, monkeypatch):
     """Identity failure is never permission to rmdir the peer's replacement directory."""
     if os.name == "nt":

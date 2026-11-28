@@ -314,7 +314,9 @@ def _new_capture_dir(path: Path) -> None:
                 [
                     sys.executable,
                     "-c",
-                    "import os,sys; os.umask(0); os.mkdir(sys.argv[1], 0o700)",
+                    "import os,sys; os.umask(0); os.mkdir(sys.argv[1], 0o700); "
+                    "st=os.stat(sys.argv[1], follow_symlinks=False); "
+                    "print(st.st_dev, st.st_ino)",
                     str(path),
                 ],
                 check=False,
@@ -326,12 +328,20 @@ def _new_capture_dir(path: Path) -> None:
             raise OSError(f"isolated capture directory creation failed ({exc})") from exc
         if made.returncode:
             raise OSError(f"isolated capture directory creation failed: {made.stderr.strip()}")
+        try:
+            created_identity = tuple(int(field) for field in made.stdout.split())
+            reported_dev, reported_ino = created_identity
+        except ValueError as exc:
+            raise OSError("isolated capture directory creation reported invalid identity") from exc
+        created_identity = (reported_dev, reported_ino)
     else:
         path.mkdir(mode=_CAPTURE_DIR_MODE)
     created = path.lstat()
     if not stat.S_ISDIR(created.st_mode):
         raise OSError(f"new capture path is not a directory: {path}")
     if execute_only is None:
+        if (created.st_dev, created.st_ino) != created_identity:
+            raise OSError(f"new capture directory was replaced during permission setup: {path}")
         if stat.S_IMODE(created.st_mode) != _CAPTURE_DIR_MODE:
             raise OSError(f"could not make new capture directory owner-readable: {path}")
         return
