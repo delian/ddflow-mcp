@@ -7,10 +7,10 @@ verb's level, and the standing limits of the channels in use). All read the fold
 
 from __future__ import annotations
 
-import time
 from datetime import timedelta
 from typing import Any
 
+from ...adapters.clock import DEFAULT as CLOCK
 from ...config import Config
 from ...core import clock
 from ...core.handlers.asks import ANSWERED, asks_of
@@ -37,7 +37,7 @@ def rows(
     since: float = 0.0,
     now: float | None = None,
 ) -> list[dict[str, Any]]:
-    now = time.time() if now is None else now
+    now = CLOCK.wall() if now is None else now
     out = []
     for r in _commands(state):
         if (verb and r["verb"] != verb) or (agent and r["requested_by"] != agent):
@@ -96,7 +96,7 @@ def findings(state, cfg: Config, *, now: float | None = None, events=()) -> list
     """What an operator should be told, one line each. ``events``: the log's events, so a relayed
     consent (D-RA-Q2: `upgrade --self`, `plan confirm`, the skew override) is warned about once
     per use; without them only the skew overrides, which the fold holds, are."""
-    now = time.time() if now is None else now
+    now = CLOCK.wall() if now is None else now
     out: list[str] = []
     for r in _commands(state):
         if r["state"] != ANSWERED or r["outcome"] != E.APPROVED:
@@ -145,7 +145,7 @@ def expiring(state, cfg: Config, *, now: float | None = None, agent: str = "") -
     the command form that spends the answer. Expired approvals are omitted, never relabeled
     as commands the lane should still try.
     """
-    now = time.time() if now is None else now
+    now = CLOCK.wall() if now is None else now
     warning = cfg.approvals.expiry_warn_s
     if warning <= 0:
         return []
@@ -168,6 +168,14 @@ def expiring(state, cfg: Config, *, now: float | None = None, agent: str = "") -
             f"`{command} --approval {r['id']}`"
         )
     return out
+
+
+def expiring_brief(state, cfg: Config, *, now: float | None = None, agent: str = "") -> str:
+    """The lane/brief block for answered approvals nearing their use window."""
+    lines = expiring(state, cfg, now=now, agent=agent)
+    if not lines:
+        return ""
+    return "\n\n## Approvals nearing expiry\n\n" + "\n".join(f"- {line}" for line in lines)
 
 
 def standing_notes(cfg: Config, state) -> list[str]:

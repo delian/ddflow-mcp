@@ -22,6 +22,7 @@ from ddflow.services import approval as AP
 from ddflow.services.approvals import audit as AU
 from ddflow.services.approvals import consume as C
 from ddflow.services.approvals import request as R
+from ddflow.services.approvals import view as V
 from ddflow.services.approvals.canon import Canon
 from ddflow.services.ask import engine as E
 
@@ -103,7 +104,7 @@ def test_an_approval_left_unspent_is_reported_when_its_window_runs_out(log):
     assert not [f for f in AU.findings(_state(log), cfg, now=now + 10**6) if filed.id in f]
 
 
-def test_near_expiry_names_the_requesting_lane_and_spend_command(log, monkeypatch):
+def test_near_expiry_names_the_requesting_lane_and_spend_command(log):
     cfg = Config()
     filed = _file(log, cfg)
     _approve(log, cfg, filed)
@@ -122,10 +123,7 @@ def test_near_expiry_names_the_requesting_lane_and_spend_command(log, monkeypatc
         AU.expiring(_state(log), cfg, now=soon + cfg.approvals.use_ttl_s, agent=row["requested_by"])
         == []
     )
-    monkeypatch.setattr(AU.time, "time", lambda: soon)
-    from ddflow.api.lifecycle.brief import _operator_lines
-
-    brief = _operator_lines(_state(log), cfg, agent=row["requested_by"])
+    brief = V.expiring_brief(_state(log), cfg, agent=row["requested_by"], now=soon)
     assert "Approvals nearing expiry" in brief
     assert filed.id in brief and "--approval " + filed.id in brief
 

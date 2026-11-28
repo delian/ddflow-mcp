@@ -12,6 +12,7 @@ from ...core import clock
 from ...core.handlers.asks import asks_of
 from ..actors import Actor
 from ..ask import engine as E
+from . import audit as AU
 
 AskRefused = E.AskRefused
 
@@ -104,3 +105,8 @@ def pending_line(state, shown: int = 3) -> str:
         "approval with `ddflow approvals approve ID`, a question in chat (`ddflow approvals "
         "ask ID` surfaces it, `ddflow approvals attest ID` records the answer)."
     )
+
+
+def expiring_brief(state, cfg, *, now: float | None = None, agent: str = "") -> str:
+    """The compact lane-targeted near-expiry block reused by brief/status surfaces."""
+    return AU.expiring_brief(state, cfg, now=now, agent=agent)
