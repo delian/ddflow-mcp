@@ -176,24 +176,13 @@ def _after_lost_race(
     refusal = _put_back_refusal(tree, source, start, r)
     if refusal is not None:
         return refusal, start, True
-    now = merging(tree)
-    if now is not False:  # someone else's merge began meanwhile, or ownership is unknown
-        state = "another merge is open" if now else "git could not prove no other merge is open"
-        return (
-            G.GitResult(
-                GIT_REFUSED,
-                r.out,
-                f"{r.err or r.out}\n\nAfter put-back, {state}. Whole-tree abort was NOT run: "
-                f"it could discard that other merge's index, resolutions, or paths. "
-                f"Leave {tree} to its owner; inspect `git -C {tree} status`.",
-            ),
-            start,
-            True,
-        )
+    refusal = _merge_open_refusal(tree, r)
+    if refusal is not None:
+        return refusal, start, True
     again = head_sha(tree)
     retry = _merge_retrying_stash(tree, args, cfg)
     if not retry.ok and _lost_race(retry.err or retry.out):
-        refusal = _put_back_refusal(tree, source, again, retry)
+        refusal = _put_back_refusal(tree, source, again, retry) or _merge_open_refusal(tree, retry)
         if refusal is not None:
             return refusal, again, True
         retry = G.GitResult(
@@ -220,7 +209,22 @@ def _put_back_refusal(tree: Path, source: str, start: str, r: G.GitResult) -> G.
     )
 
 
-def _foreign_merge_head(tree: Path, source: str) -> bool:
+def _merge_open_refusal(tree: Path, r: G.GitResult) -> G.GitResult | None:
+    """Do not report a clean put-back when another merge is open or ownership is unknown."""
+    now = merging(tree)
+    if now is False:
+        return None
+    state = "another merge is open" if now else "git could not prove no other merge is open"
+    return G.GitResult(
+        GIT_REFUSED,
+        r.out,
+        f"{r.err or r.out}\n\nAfter put-back, {state}. Whole-tree abort was NOT run: "
+        f"it could discard that other merge's index, resolutions, or paths. "
+        f"Leave {tree} to its owner; inspect `git -C {tree} status`.",
+    )
+
+
+def _foreign_merge_head(tree: Path, source: str, r: G.GitResult) -> bool:
     """MERGE_HEAD is another merge's or unreadable: never treat unknown ownership as ours.
 
     Absent is safe to answer False: squash conflicts have no MERGE_HEAD and their established
@@ -229,6 +233,8 @@ def _foreign_merge_head(tree: Path, source: str) -> bool:
     probe = _W.git(tree, "rev-parse", "-q", "--verify", "MERGE_HEAD")
     if not probe.ok:
         return not (probe.code == 1 and not probe.unavailable)
+    if _lost_race(r.err or r.out):
+        return True  # protected put-back has run: a remaining head is not ours to abort
     want = _W.git(tree, "rev-parse", "--verify", "--quiet", f"{source}^{{commit}}")
     return not want.ok or probe.out != want.out
 
@@ -249,7 +255,7 @@ def _finish_failed_merge(
     if not r.ok and was_merging is not True:
         now = merging(tree)
         if now and was_merging is False:
-            if _foreign_merge_head(tree, source):
+            if _foreign_merge_head(tree, source, r):
                 return G.GitResult(
                     GIT_REFUSED,
                     r.out,

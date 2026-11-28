@@ -791,6 +791,54 @@ def test_a_peer_merge_opened_just_before_retry_is_never_aborted(tmp_path, monkey
     assert not r.ok and "another merge" in r.err.casefold(), r.err
 
 
+def test_a_peer_merge_after_a_clean_second_put_back_is_not_reported_clean(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    _run(repo, "checkout", "-q", "-b", "other")
+    (repo / "other.txt").write_text("other\n")
+    _run(repo, "add", "-A")
+    _run(repo, "commit", "-qm", "other work")
+    _run(repo, "checkout", "-q", "main")
+    original = W.git
+    quits = 0
+
+    def git(where, *args, **kw):
+        nonlocal quits
+        if args[:1] == ("merge",) and args[1:2] not in (("--abort",), ("--quit",)):
+            assert original(where, "merge", "--no-ff", "--no-commit", "item").ok
+            return G.GitResult(128, "", RACE)
+        r = original(where, *args, **kw)
+        if args[:2] == ("merge", "--quit") and r.ok:
+            quits += 1
+            if quits == 2:
+                assert original(repo, "merge", "--no-ff", "--no-commit", "other").ok
+        return r
+
+    monkeypatch.setattr(W, "git", git)
+
+    r = M._merge_here(repo, Config(), "item", "merge item")
+
+    assert not r.ok and "another merge" in r.err.casefold(), r.err
+    assert "is as it was" not in r.err
+    assert _run(repo, "rev-parse", "MERGE_HEAD") == _run(repo, "rev-parse", "other")
+    assert (repo / "other.txt").read_text() == "other\n"
+
+
+def test_a_lost_race_result_never_claims_a_same_sha_peer_merge(tmp_path):
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    (repo / "code.py").write_text("peer's same-branch resolution\n")
+    _run(repo, "add", "code.py")
+    lost = G.GitResult(128, "", RACE)
+
+    r = M._finish_failed_merge(repo, "item", lost, False, start, False)
+
+    assert not r.ok and "another merge" in r.err.casefold(), r.err
+    assert (repo / "code.py").read_text() == "peer's same-branch resolution\n"
+    assert _run(repo, "show", ":code.py") == "peer's same-branch resolution"
+    assert _run(repo, "rev-parse", "MERGE_HEAD") == _run(repo, "rev-parse", "item")
+
+
 def test_no_retry_while_another_merge_is_open(tmp_path, monkeypatch):
     repo = _repo(tmp_path)
     _run(repo, "checkout", "-q", "-b", "other")
