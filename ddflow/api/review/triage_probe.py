@@ -42,7 +42,9 @@ def _checkable(probe: str) -> bool:
 #: A file path: a directory part and an extension (``n/a`` is not one).
 _FILE = re.compile(r"[\w.-]+/[\w./-]*\.\w+")
 #: What was run without naming its tool: ``./script`` or "ran the suite twice".
-_RUN = re.compile(r"(?:^|\s)\./\S+|(?<!never )(?<!not )\bran (?:the |all |every |both )?(?:(?!(?:no|none|zero|not)\b)\w+ )?(?:suite|tests?)\b")
+_RUN = re.compile(
+    r"(?:^|\s)\./\S+|(?<!never )(?<!not )\bran (?:the |all |every |both )?(?:(?!(?:no|none|zero|not)\b)\w+ )?(?:suite|tests?)\b"
+)
 #: What an argument looks like, as opposed to the next word of a sentence: a flag, a target or
 #: path or dotted name, a test, or ``HEAD``.
 _ARG = r"(?!v?\d+(?:\.\d+)*(?![\w/:=*]))(?:-{1,2}\w|[\w@-]*[/.:=_*]+[\w/.:=_*-]*\w|HEAD\b)"
