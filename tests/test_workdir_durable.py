@@ -143,8 +143,8 @@ def test_the_handoff_pack_names_a_running_lane_whose_brief_is_only_in_tmp(tmp_pa
         brief = str(system_tmp / "pad" / "brief.md")
         assert 80 < len(brief) < _cfg().handoff_pack.note_chars
         pack = _pack_with_directive(brief)
-        risk = next(r for r in pack["risks"] if "WORK_ONLY_IN_TMP" in r)
-        assert "lane-gone" in risk and brief in risk
+        risks = [r for r in pack["risks"] if "WORK_ONLY_IN_TMP" in r and "lane-gone" in r]
+        assert len(risks) == 1 and brief in risks[0], pack["risks"]
     ok = _pack_with_directive("/home/x/.ddflow/local/work/lane-gone/brief.md")
     assert not any("WORK_ONLY_IN_TMP" in r for r in ok["risks"])
 
