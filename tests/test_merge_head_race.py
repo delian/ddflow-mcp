@@ -1450,8 +1450,8 @@ def test_capture_never_reuses_or_removes_a_preexisting_peer_scratch(tmp_path, mo
     assert (repo / "code.py").read_text() == "item\n"
 
 
-def test_capture_permission_failure_removes_the_fresh_empty_directory(tmp_path, monkeypatch):
-    """An unsupported directory chmod cannot strand the same unreadable scratch again."""
+def test_capture_permission_failure_is_explicit_without_unsafe_cleanup(tmp_path, monkeypatch):
+    """A failed fresh setup is named, never removed through a replaceable pathname."""
     if os.name == "nt":
         pytest.skip("POSIX directory permission denial is required")
     from ddflow.infra.worktree import _mergeroll as RB
@@ -1462,10 +1462,11 @@ def test_capture_permission_failure_removes_the_fresh_empty_directory(tmp_path, 
         raise PermissionError("directory permissioning unsupported")
 
     monkeypatch.setattr(RB, "_chmod_capture_fd", denied)
-    with pytest.raises(PermissionError, match="unsupported"):
+    with pytest.raises(PermissionError, match="unsupported") as caught:
         RB._new_capture_dir(candidate)
 
-    assert not candidate.exists()
+    assert candidate.exists()
+    assert any("automatic removal" in note for note in caught.value.__notes__)
 
 
 def test_capture_permissioning_never_chmods_a_replacement_symlink_target(tmp_path, monkeypatch):
