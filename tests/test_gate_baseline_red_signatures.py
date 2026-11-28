@@ -438,6 +438,8 @@ def test_beef4acf93d_scoped_pytest_roots_are_one_baseline_signature() -> None:
         "report=/tmp/pytest-of-u/pytest-1/20240102T130000999999Z-1234abcd/reports/run.json"
     )
     assert BR._same_failure(direct_first, direct_second) is True
+    short_root = "scope=/bt/pytest-of-runner/pytest-0/test_upgrade_dry_run_diagnost0/x"
+    assert BR._same_failure(short_root, short_root.replace("pytest-0", "pytest-1")) is True
 
 
 def test_beef4acf93d_scoped_normalization_keeps_real_offenders() -> None:
