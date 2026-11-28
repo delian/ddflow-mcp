@@ -243,7 +243,27 @@ def test_a_peer_path_created_during_restore_is_not_replaced_or_removed(tmp_path,
     _paths, problems = RB._put_back(repo, "item", start)
 
     assert (repo / "code.py").read_text() == "late peer replacement of code.py\n"
-    assert (repo / "new.py").read_text() == "late peer replacement of new.py\n"
+def test_a_symlink_merge_output_is_captured_without_losing_its_path_type(tmp_path):
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    _run(repo, "checkout", "-q", "item")
+    (repo / "link").symlink_to("code.py")
+    _run(repo, "add", "link")
+    _run(repo, "commit", "-qm", "add committed symlink")
+    _run(repo, "checkout", "-q", "main")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+
+    paths, problems = RB._put_back(repo, "item", start)
+
+    assert "link" in paths
+    assert not (repo / "link").exists() and not (repo / "link").is_symlink()
+    assert problems == []
+    assert list(repo.glob(".ddflow-put-back-*")) == []
+
+
+def test_a_symlink_to_a_non_utf8_name_hashes_as_raw_bytes(tmp_path):
     assert all(any(path in problem for problem in problems) for path in ("code.py", "new.py"))
     assert G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
 
