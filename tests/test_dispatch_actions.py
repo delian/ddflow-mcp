@@ -75,7 +75,10 @@ def _assert_typed_actions(stream):
         assert {"id", "lane", "item", "why", "evidence", "next_call"} <= action.keys()
         assert action["evidence"]
         assert action["next_call"]["cli"].startswith("ddflow ")
+        assert {"tool", "arguments"} <= action["next_call"]["mcp"].keys()
+        assert "m" not in action["next_call"]["mcp"]
         assert action["next_call"]["mcp"]["tool"].startswith("ddflow_")
+        assert isinstance(action["next_call"]["mcp"]["arguments"], dict)
     refill = next(a for a in stream["actions"] if a["verb"] == "refill")
     assert refill["lane"] == "template-neutral"
     assert refill["send"]["bounded"] is True
@@ -466,9 +469,9 @@ def test_foreign_live_pending_tick_is_never_stolen(repo, sleeper, monkeypatch):
         json.dumps(
             {
                 "fingerprint": fingerprint,
-                    "tick_id": stream["tick_id"],
-                    "reservation_id": "foreign-reserver-resume-incident",
-                    "reservation": asdict(owner),
+                "tick_id": stream["tick_id"],
+                "reservation_id": "foreign-reserver-resume-incident",
+                "reservation": asdict(owner),
             }
         ),
     )
@@ -521,6 +524,8 @@ def _assert_pending_wait(read, owner, blocked, waiter):
     assert waiter["evidence"][0]["reserver"]["pid"] == owner.pid
     assert waiter["next_call"]["mcp"]["tool"] == "ddflow_lanes"
     assert waiter["next_call"]["mcp"]["arguments"]["view"] == "owners"
+
+
 def test_stale_cleanup_never_deletes_a_newer_reservation(repo, monkeypatch):
     from dataclasses import asdict
 
@@ -1150,6 +1155,79 @@ def test_ownerless_label_does_not_block_fresh_independent_refill(repo, monkeypat
     refill = next(a for a in result.data["actions"] if a["item"] == "OTHER")
     assert refill["verb"] == "refill" and refill["state"] == "actionable"
     assert refill["next_call"]["mcp"]["arguments"]["as_agent"] == "controller"
+
+
+def test_owned_template_survives_unsafe_control_lane(repo, monkeypatch):
+    from test_orchestrator_monitor import _init_repo
+
+    from ddflow.services.dispatch.plan import Start as LaunchStart
+    from ddflow.services.dispatch.plan import fill as launch_fill
+
+    _init_repo(repo)
+    assert run_cli(repo, "task", "add", "READY", "--title", "ready")[0] == 0
+    real_fill = launch_fill
+
+    def candidate_starts(*args, **kwargs):
+        _starts, world = real_fill(*args, **kwargs)
+        return [LaunchStart("READY", "owned-lane")], world
+
+    monkeypatch.setattr("ddflow.api.dispatch.PLAN.fill", candidate_starts)
+    monkeypatch.setattr(
+        "ddflow.api.dispatch.OW.view",
+        lambda *args, **kwargs: {
+            "rows": [
+                {
+                    "lane": "controller",
+                    "class": "peer",
+                    "session": "other-session",
+                    "items": ["OTHER"],
+                    "epoch": 1,
+                },
+                {
+                    "lane": "owned-lane",
+                    "class": "mine",
+                    "session": "controller-session",
+                    "items": ["READY"],
+                    "epoch": 1,
+                },
+            ]
+        },
+    )
+    monkeypatch.setattr(
+        "ddflow.api.dispatch._brief_text", lambda _repo, _item, recipient, _agent: recipient
+    )
+
+    result = dispatch(repo, agent="controller", briefs=True)
+    refill = next(a for a in result.data["actions"] if a["verb"] == "refill")
+
+    assert refill["item"] == "READY"
+    assert refill["lane"] == "owned-lane"
+    assert refill["state"] == "actionable" and refill["mode"] == "auto"
+    assert refill["next_call"]["mcp"]["arguments"]["as_agent"] == "owned-lane"
+    assert "owned-lane" in refill["send"]["text"]
+    assert [row["lane"] for row in result.data["starts"]] == ["owned-lane"]
+
+
+def test_legacy_monitor_mcp_key_is_normalized_without_rewriting_route(cfg):
+    from ddflow.services.dispatch.actions import contract
+
+    row = {
+        "verb": "recover",
+        "item": "ITEM",
+        "owner": "controller",
+        "state": "actionable",
+        "next_call": {
+            "cli": "ddflow recover ITEM --adopt --agent controller --repo /work/tree",
+            "mcp": {"m": "claim", "arguments": {"id": "ITEM", "adopt": True}},
+        },
+    }
+    action = contract(cfg, [row], controller="controller")["actions"][0]
+    assert action["next_call"]["cli"] == row["next_call"]["cli"]
+    assert action["next_call"]["mcp"] == {
+        "tool": "claim",
+        "arguments": {"id": "ITEM", "adopt": True},
+    }
+    assert "m" not in action["next_call"]["mcp"]
 
 
 def test_peer_owned_launch_template_is_never_a_refill_target(repo, monkeypatch):

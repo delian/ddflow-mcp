@@ -280,7 +280,13 @@ def _monitor_call(
         return _call(cli, "ddflow_claim", args)
     call = row.get("next_call")
     if isinstance(call, dict) and call.get("cli") and call.get("mcp"):
-        return call
+        mcp = call["mcp"]
+        if not isinstance(mcp, dict):
+            raise ValueError("monitor call MCP payload is not an object")
+        tool = mcp.get("tool") or mcp.get("m")
+        if not tool or not isinstance(mcp.get("arguments"), dict):
+            raise ValueError("monitor call MCP payload lacks tool and arguments")
+        return _call(call["cli"], tool, dict(mcp["arguments"]))
     return mechanical_action(
         cfg,
         verb,

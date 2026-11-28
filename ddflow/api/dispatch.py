@@ -682,13 +682,16 @@ def _launches(
         if action["verb"] == "fill" and action["state"] == "actionable":
             lane = str(action.get("lane") or read.me or "control-session")
             if not _launch_allowed(lane, owners, read.me, fresh_control_session=True):
-                launches[action["item"]] = {
-                    "blocked": {
-                        "requested_lane": lane,
-                        "owner": owners.get(lane, ""),
-                        "epoch": int(epochs.get(lane, 0)),
-                    }
-                }
+                launches.setdefault(
+                    action["item"],
+                    {
+                        "blocked": {
+                            "requested_lane": lane,
+                            "owner": owners.get(lane, ""),
+                            "epoch": int(epochs.get(lane, 0)),
+                        }
+                    },
+                )
                 continue
             facts = lane_facts.get(lane)
             launches.setdefault(
