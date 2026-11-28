@@ -100,11 +100,18 @@ def _union(family: Family, rare: frozenset[str] = RARE_TOOLS) -> dict[str, tuple
                 continue
             if arg == ACTION:
                 types, said = union.get(OP, (set(), ""))
-                union[OP] = (types | {kind}, f"{said} {act}: {text}".strip())
+                union[OP] = (types | {kind}, f"{said} {act}".strip())
                 continue
             types, best = union.get(arg, (set(), ""))
             if arg in joined:
-                union[arg] = (types | {kind}, f"{best} {act}: {text}".strip())
+                choices = None
+                cmd = DECLARED.get(tool)
+                if cmd is not None:
+                    param = next((p for p in cmd.params if p.name == arg), None)
+                    if param is not None:
+                        choices = param.choices
+                clause = f"{act}: {','.join(map(str, choices))}" if choices else f"{act}: {text}"
+                union[arg] = (types | {kind}, f"{best} {clause}".strip())
             else:
                 union[arg] = (types | {kind}, text if len(text) > len(best) else best)
     return union
@@ -123,6 +130,19 @@ def _joined_params(family: Family) -> set[str]:
         for p in cmd.params:
             values.setdefault(p.name, set()).add(tuple(p.choices) if p.choices else None)
     return {n for n, seen in values.items() if len(seen) > 1}
+
+
+def _joined_choices(family: Family, arg: str) -> tuple[str, ...]:
+    """All bounded choices a joined parameter can take across its actions."""
+    choices: set[str] = set()
+    for tool in family.members.values():
+        cmd = DECLARED.get(tool)
+        if cmd is None:
+            continue
+        param = next((p for p in cmd.params if p.name == arg), None)
+        if param is not None:
+            choices.update(param.choices or ())
+    return tuple(sorted(choices))
 
 
 def _listed(text: str) -> str:
@@ -178,7 +198,7 @@ def family_entry(name: str, rare: frozenset[str] = RARE_TOOLS) -> dict[str, Any]
         Param(
             n,
             type="string" if len(types) > 1 else next(iter(types)),
-            help=_listed(text) if n not in (OP, *joined) else text,
+            help=_listed(text),
         )
         for n, (types, text) in union.items()
     )
@@ -186,6 +206,10 @@ def family_entry(name: str, rare: frozenset[str] = RARE_TOOLS) -> dict[str, Any]
     for n, (types, _text) in union.items():
         if len(types) > 1:
             schema["properties"][n]["type"] = sorted(types)
+        if n in joined:
+            choices = _joined_choices(family, n)
+            if choices:
+                schema["properties"][n]["enum"] = list(choices)
     schema["properties"][ACTION] = {
         "type": "string",
         "enum": list(family.actions()),

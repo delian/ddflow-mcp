@@ -18,6 +18,8 @@ from ...services import testselect as TS
 from ...services.gates import kill_facts as KF
 from ...services.gates import measured as R
 from ...services.gates.reviewers import run_watching_git
+from ...services.gates.suite_shape import _runs_nested_ci
+from .. import tmp_scope
 from .._base import _load
 from ..gate_baseline import apply as baseline_apply
 from ..gate_baseline_notice import notify as notify_auto
@@ -225,6 +227,13 @@ def _refresh_local_files(repo, cfg, cwd) -> list[str]:
     return sorted(n for n, why in report.items() if why in kept and (Path(cwd) / n).exists())
 
 
+def _nested_ci_caller_env(gdef, agent: str, caller: str) -> dict[str, str] | None:
+    """The resolved no-flag caller for a nested CLI, unless its gate pins an identity."""
+    if agent or "DDFLOW_AGENT" in gdef.env or not _runs_nested_ci(gdef.command):
+        return None
+    return {"DDFLOW_AGENT": caller}
+
+
 def _execute(  # noqa: PLR0913 -- everything `run` resolved, handed on whole
     log,
     cfg,
@@ -247,19 +256,27 @@ def _execute(  # noqa: PLR0913 -- everything `run` resolved, handed on whole
     ``(outcome, evidence, reason)``, or the refusal when the run was superseded."""
     keeper = _lease_keeper(log, cfg, it)
     edited = _refresh_local_files(repo, cfg, cwd)
-    result, ev = run_watching_git(
-        gdef,
-        cwd,
-        lambda: G.run_command_gate(
-            gdef,
-            cwd,
+    caller = agent or (it.lease.holder if it.lease is not None else log.agent_id)
+
+    def run_resolved(g, where=None, keep_output=None):
+        return G.run_command_gate(
+            g,
+            where or cwd,
             on_tick=keeper,
             tick_s=max(1, cfg.lease.heartbeat_s) if keeper else 0,
-            keep_output=G.run_log_writer(repo, item, gate),
+            keep_output=keep_output,
             log_host=log.agent_id,
+            nested_caller=caller,
             cfg=cfg,
-        ),
-    )
+            env=_nested_ci_caller_env(g, agent, caller),
+        )
+
+    with tmp_scope.scope_for(repo, caller):
+        result, ev = run_watching_git(
+            gdef,
+            cwd,
+            lambda: run_resolved(gdef, keep_output=G.run_log_writer(repo, item, gate)),
+        )
     if scope is not None:
         ev.update(scope.evidence())
     if edited:  # the run read a tool config that no longer matches the primary's
@@ -270,18 +287,9 @@ def _execute(  # noqa: PLR0913 -- everything `run` resolved, handed on whole
     if stale:
         return O.refused("gate.run", stale, id=item, gate=gate, outcome="", evidence=ev)
 
-    def rerun(g, where=None):
-        return G.run_command_gate(
-            g,
-            where or cwd,
-            on_tick=keeper,
-            tick_s=max(1, cfg.lease.heartbeat_s) if keeper else 0,
-            cfg=cfg,
-        )
-
-    _account_flakes(repo, cfg, it, gate, gdef, cwd, result, ev, rerun, rerun_failed)
+    _account_flakes(repo, cfg, it, gate, gdef, cwd, result, ev, run_resolved, rerun_failed)
     result, red = baseline_apply(
-        repo, cfg, agent, it, gate, gdef, result, ev, rerun, _fail_fast(gdef.command), cwd
+        repo, cfg, agent, it, gate, gdef, result, ev, run_resolved, _fail_fast(gdef.command), cwd
     )
     reason = red or _failure_reason(gdef, result, ev)
     # Unmeasured here: `run_command_gate` measured the tree the command ran on.

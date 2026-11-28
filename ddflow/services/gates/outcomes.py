@@ -27,7 +27,7 @@ from .evidence import (
     tree_fingerprint,
     worktree_entries,
 )
-from .failed_gate import skipped_after_failure
+from .failed_gate import _skip_after_failure_note
 from .hand_approve import approve, record  # noqa: F401  (re-exported: `outcomes.approve`/`outcomes.record` stay reachable)
 from .kinds import DiffPaths, kind_pipeline, not_applicable
 from .rounds import delta_rounds, full_rounds
@@ -67,7 +67,7 @@ class GateStatus:
     not_applicable: dict[str, str] = field(default_factory=dict)
     #: gate -> "passed with a local-only command" for a PASS run from the git-ignored layer (B924bdc92d7).
     local_command: dict[str, str] = field(default_factory=dict, metadata={"omit_empty": True})
-    #: gate -> "skipped after a failed run" for a skip that replaced a failure.
+    #: gate -> the approval and failure counts for an approved skip, else "skipped after a failed run".
     after_failure: dict[str, str] = field(default_factory=dict, metadata={"omit_empty": True})
     #: gate -> its recorded reason when `unavailable` or `partial` (B305db5608b), else how
     #: long its recorded run queued before it ran (`queued Xm of Ym elapsed`).
@@ -417,9 +417,7 @@ def status(
         not_applicable=na,
         local_command=local_command_notes(it, rows),
         why=_why_notes(it, rows),
-        after_failure={
-            g: "skipped after a failed run" for g, o in rows if skipped_after_failure(it, g)
-        },
+        after_failure={g: note for g, _o in rows if (note := _skip_after_failure_note(it, g))},
         stale=_stale_mark(stale_notes),
         answered=answered,
     )
