@@ -1581,6 +1581,46 @@ def test_capture_permission_failure_preserves_an_empty_peer_replacement(tmp_path
     assert moved.stat().st_mode & 0o777 == 0o700
 
 
+def test_capture_setup_failure_preserves_a_replaced_payload_tree(tmp_path, monkeypatch):
+    """Caller cleanup must not recursively remove a replacement it did not create."""
+    if os.name == "nt":
+        pytest.skip("POSIX directory descriptors and inode semantics are required")
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    real_open = os.open
+    replaced = []
+
+    def open_then_replace_payload(path, *args, **kwargs):
+        fd = real_open(path, *args, **kwargs)
+        candidate = Path(path) if isinstance(path, (str, os.PathLike)) else None
+        if (
+            candidate is not None
+            and candidate.name == RB._CAPTURE_PAYLOAD
+            and candidate.parent.name.startswith(".ddflow-put-back-")
+            and not replaced
+        ):
+            moved = candidate.with_name("moved-payload")
+            candidate.rename(moved)
+            candidate.mkdir(mode=0o750)
+            (candidate / "peer.txt").write_text("peer payload survives\n")
+            replaced.append((candidate, moved))
+        return fd
+
+    monkeypatch.setattr(os, "open", open_then_replace_payload)
+    capture, problem = RB._capture_for_put_back(repo, "code.py", result, False, start)
+
+    assert capture is None and "could not create protected capture" in problem
+    assert replaced, "the caller-level payload replacement was not exercised"
+    peer = replaced[0][0]
+    assert (peer / "peer.txt").read_text() == "peer payload survives\n"
+    assert peer.stat().st_mode & 0o777 == 0o750
+
+
 def test_executable_restore_never_chmods_a_peer_replacement_after_publication(
     tmp_path, monkeypatch
 ):

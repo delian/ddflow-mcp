@@ -399,13 +399,12 @@ def _capture_for_put_back(
             current /= part
             _new_capture_dir(current)
     except OSError as exc:
-        if scratch is not None:
-            RFS.rmtree_owned(scratch)
+        # Setup is uncertain after any replacement error: recursive cleanup could remove a
+        # peer's new payload. Only successful captures have their ownership settled for cleanup.
         return None, f"{path}: could not create protected capture ({exc}); left as found"
     try:
         move_path_nofollow(on_disk, captured)  # same filesystem; atomic capture of this entry
     except OSError as exc:
-        RFS.rmtree_owned(scratch)
         return None, f"{path}: could not capture for protected put-back ({exc}); left as found"
     try:
         exact, problem = _capture_matches(tree, path, result, conflicted, start, captured)
