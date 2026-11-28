@@ -70,6 +70,13 @@ def test_b6416ba95fb_proven_end_stops_an_unreleased_open_item_lease():
     assert lane.end_class == EN.OK
 
 
+def test_b6416ba95fb_session_teardown_does_not_invalidate_a_run_end():
+    g = _ended_run(terminal=False, released=False)
+    g.add("session.ended", "historical-session", "rec-a", T0 + 4, summary="session closed")
+    lane = next(ln for ln in _lanes(g) if ln.name == "rec-a")
+    assert lane.state == S.STOPPED_UNKNOWN and lane.end_class == EN.OK
+
+
 def test_b6416ba95fb_later_lane_activity_invalidates_an_older_run_end():
     g = _ended_run()
     g.add("lane.blocked", "G", "rec-a", T0 + 10, detail="waiting for a live holder")

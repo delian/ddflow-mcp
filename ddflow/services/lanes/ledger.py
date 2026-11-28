@@ -127,7 +127,7 @@ def _note_lane_end(facts: dict[str, _Facts], e: Event) -> None:
 def _note_activity(f: _Facts, e: Event) -> None:
     """Keep the newest live-session/lane activity as a boundary for stale end records. Later
     item completion, merge and release bookkeeping does not erase a still-live ownership epoch."""
-    if e.kind.startswith("session.") or (e.kind.startswith("lane.") and e.kind != "lane.ended"):
+    if e.kind not in ("session.ended", "lane.ended") and e.kind.startswith(("session.", "lane.")):
         f.activity_ts = max(f.activity_ts, e.ts)
 
 
