@@ -65,6 +65,9 @@ def test_a_checkable_refutation_is_recorded(repo, tmp_path, probe):
         "uv run it: green",
         "npm run it: green",
         "do not npm run",
+        "ran no tests",
+        "ran zero tests",
+        "never ran the tests",
     ],
 )
 def test_a_tool_name_in_prose_is_not_a_command_that_ran(repo, tmp_path, probe):
