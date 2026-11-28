@@ -45,7 +45,7 @@ _FILE = re.compile(r"[\w.-]+/[\w./-]*\.\w+")
 _RUN = re.compile(r"(?:^|\s)\./\S+|\bran (?:the |all |every |both )?(?:\w+ )?(?:suite|tests?)\b")
 #: What an argument looks like, as opposed to the next word of a sentence: a flag, a target or
 #: path or dotted name, a test, or ``HEAD``.
-_ARG = r"(?:-{1,2}\w|[\w@-]*[/.:=_*]+[\w/.:=_*-]*\w|HEAD\b)"
+_ARG = r"(?!v?\d+(?:\.\d+)*(?![\w/:=*]))(?:-{1,2}\w|[\w@-]*[/.:=_*]+[\w/.:=_*-]*\w|HEAD\b)"
 
 
 def _invokes(text: str, commands: Sequence[str]) -> bool:

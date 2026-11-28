@@ -59,6 +59,10 @@ def test_a_checkable_refutation_is_recorded(repo, tmp_path, probe):
         "make sure the nit is fine",
         "python is fine",
         "the git history is clean",
+        "this is not a python 3.11 problem",
+        "does not reproduce on python 3.12",
+        "make v1.2 the default",
+        "uv run it: green",
     ],
 )
 def test_a_tool_name_in_prose_is_not_a_command_that_ran(repo, tmp_path, probe):
@@ -72,7 +76,17 @@ def test_a_tool_name_in_prose_is_not_a_command_that_ran(repo, tmp_path, probe):
 
 @pytest.mark.parametrize(
     "probe",
-    ["bazel test //svc:all", "mvn -q test", "git show HEAD shows the guard", "uv run it: green"],
+    [
+        "bazel test //svc:all",
+        "mvn -q test",
+        "git show HEAD shows the guard",
+        "uv run pytest is green",
+        "npm test is green",
+        "git log has the fix",
+        "git status is clean",
+        "ruff check is clean",
+        "python -m ddflow doctor",
+    ],
 )
 def test_a_configured_command_with_its_argument_is_recorded(repo, tmp_path, probe):
     _setup(repo, tmp_path, gates=("critic",))

@@ -5367,7 +5367,7 @@
           path block. Change it for the project (`ddflow config
           review.triage_ignore_globs ...`), for this machine (add --local), or over
           MCP with `ddflow_configure`.
-      review.probe_commands = ['pytest', 'python', 'make', 'ddflow', 'git', 'grep', 'rg', 'ruff', 'bandit', 'tox', 'uv', 'npm', 'cargo', 'go', 'bazel', 'mvn', 'gradle', 'jest', 'dotnet', 'phpunit', 'uv run', 'make test', 'make check', 'npm test', 'npm run', 'cargo test', 'go test', 'mvn test', 'bazel test', 'dotnet test', 'git show', 'git log', 'git diff', 'git grep', 'git blame', 'git status', 'ddflow show', 'ddflow gate', 'ddflow search', 'ruff check', 'ruff format']   [default]
+      review.probe_commands = ['pytest', 'python', 'make', 'ddflow', 'git', 'grep', 'rg', 'ruff', 'bandit', 'tox', 'uv', 'npm', 'cargo', 'go', 'bazel', 'mvn', 'gradle', 'jest', 'dotnet', 'phpunit', 'uv run pytest', 'uv run python', 'make test', 'make check', 'npm test', 'npm run', 'cargo test', 'go test', 'mvn test', 'bazel test', 'dotnet test', 'git show', 'git log', 'git diff', 'git grep', 'git blame', 'git status', 'ddflow show', 'ddflow gate', 'ddflow search', 'ruff check', 'ruff format']   [default]
           The commands `ddflow review triage --refuted --probe` recognises as a run
           that can be repeated (bug Be259c1167a): a refutation must name a test, a
           file, a commit or one of these. An entry of one word (`make`) counts only
