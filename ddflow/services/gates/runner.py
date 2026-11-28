@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import signal
 import time
 from collections.abc import Callable
@@ -164,7 +165,7 @@ def command_layer_evidence(gdef: GateDef, cwd: Path) -> dict[str, Any]:
     return ev
 
 
-def _run_holding_the_suite_lock(gdef, cwd, cfg, env, on_tick, tick_s):
+def _run_holding_the_suite_lock(gdef, cwd, cfg, env, on_tick, tick_s, log_host=""):
     """(the run, the command run, its workers, seconds queued for the lock or None) of a gate's
     command. A gate that starts a whole suite holds the host-wide full-suite lock `ci run`
     takes (several agents' unit_tests gates ran suites at once: Bf37f016693) and reads its
@@ -200,6 +201,7 @@ def _run_holding_the_suite_lock(gdef, cwd, cfg, env, on_tick, tick_s):
             # 0 like the `SL.hold` consumer that applies it does, so a negative
             # [ci].suite_wait_s cannot SHRINK the run budget it is meant to extend.
             timeout_s += max(0, int(cfg.ci.suite_wait_s))
+        command = _with_ci_caller_argv(command, log_host)
         p = cmdrunner.CommandRunner().run(
             cmdrunner.Declared(command, f"gates.toml [gate.{gdef.id}]"),
             cwd=cwd,
@@ -250,16 +252,38 @@ def _run_evidence(
     return ev
 
 
-def _with_ci_caller_env(gdef: GateDef, env: dict[str, str], log_host: str) -> dict[str, str]:
-    """Bind a nested ``ddflow ci`` process to the outer caller (B29b9b538f8).
+def _with_ci_caller_argv(command: str, log_host: str) -> str:
+    """Bind only the EXECUTED nested-ci argv, preserving its configured shell text elsewhere.
 
-    The configured command, cache key and CI/timeout detection stay unchanged. The nested
-    loader uses this identity for its CLI temp scope, then scrubs it from the actual test
-    command as usual. Explicit gate/caller environment still wins over the inherited default.
+    The runner's own `_runs_ddflow_ci` decides supported commands. A tokenizer locates the
+    ddflow word, then its raw byte offset is found without re-serialising the command (so shell
+    expansions, globs and comments stay as written). Existing ``--agent``/``-a`` stays
+    authoritative. Used after timeout/suite-lock decisions, never for the cache or evidence key.
     """
-    if not log_host or not _runs_ddflow_ci(gdef.command) or "DDFLOW_AGENT" in gdef.env:
-        return env
-    return {**env, "DDFLOW_AGENT": log_host}
+    if not log_host or not _runs_ddflow_ci(command):
+        return command
+    try:
+        words = shlex.split(command, comments=True)
+        executable = next(i for i, word in enumerate(words) if word.rsplit("/", 1)[-1] == "ddflow")
+    except (ValueError, StopIteration):
+        return command
+    options = words[executable + 1 :]
+    if "--" in options:
+        options = options[: options.index("--")]
+    if any(w in ("--agent", "-a") or w.startswith("--agent=") for w in options):
+        return command
+    for found in re.finditer(r"(?<![\w.+=-])ddflow(?![\w.+=-])", command):
+        try:
+            before = command[: found.start()]
+            previous = len(shlex.split(before, comments=True))
+            previous -= bool(before and not before[-1].isspace())
+            if previous != executable:
+                continue
+        except ValueError:
+            continue
+        at = found.end()
+        return command[:at] + f" --agent={shlex.quote(log_host)}" + command[at:]
+    return command
 
 
 def run_command_gate(
@@ -360,7 +384,6 @@ def _run_command_gate_uncached(
             "PYTHONDONTWRITEBYTECODE": "1",
             "PYTHONPYCACHEPREFIX": str(no_cache),
         }
-        full_env = _with_ci_caller_env(gdef, full_env, log_host)
         full_env.update(gdef.env)
         full_env.update(env or {})
         # A gate command that runs `ddflow ...` must get THIS tree's code, not the primary
@@ -376,7 +399,13 @@ def _run_command_gate_uncached(
         # group (Bed0f5b6d99).
         try:
             p, command, auto, lock_wait = _run_holding_the_suite_lock(
-                gdef, cwd, cfg if cfg is not None else Config.load(cwd), full_env, on_tick, tick_s
+                gdef,
+                cwd,
+                cfg if cfg is not None else Config.load(cwd),
+                full_env,
+                on_tick,
+                tick_s,
+                log_host,
             )
         except SL.SuiteBusy as busy:
             return "unavailable", {

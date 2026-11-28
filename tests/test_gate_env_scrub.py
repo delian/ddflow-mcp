@@ -214,6 +214,7 @@ def test_b29b9b538f8_nested_ci_uses_the_typed_agents_temp_lane(repo, monkeypatch
     )
     inner = f"{shlex.quote(sys.executable)} -c {shlex.quote(probe)}"
     ci_command = f"ddflow ci run --command {shlex.quote(inner)}"
+    (repo / ".ddflow" / "config.toml").write_text('[agent]\nid = "team-agent"\n')
     (repo / ".ddflow" / "gates.toml").write_text(f"[gate.ci]\ncommand = {json.dumps(ci_command)}\n")
     subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
     subprocess.run(["git", "-C", str(repo), "commit", "-qm", "adopt"], check=True)
@@ -262,20 +263,17 @@ def test_b29b9b538f8_nested_ci_uses_the_typed_agents_temp_lane(repo, monkeypatch
     assert {p.name for p in lane.parent.iterdir() if p.is_dir() and p.name != "cache"} == before
 
 
-def test_b29b9b538f8_nested_caller_env_preserves_command_identity_and_fixed_env():
+def test_b29b9b538f8_execution_binding_preserves_shell_and_fixed_identity():
     from ddflow.services.gates import runner as R
 
     configured = 'A=B ddflow ci run --root "$TMPDIR"/*.py'
-    gate = G.GateDef(id="full-ci", command=configured)
-    env = R._with_ci_caller_env(gate, {"PATH": "/x"}, "lane / space")
-    assert env == {"PATH": "/x", "DDFLOW_AGENT": "lane / space"}
-    assert gate.command == configured
-
-    other_gate = G.GateDef(id="unit_tests", command="ddflow ci run --full")
-    assert R._with_ci_caller_env(other_gate, {}, "lane-7")["DDFLOW_AGENT"] == "lane-7"
-
-    fixed = G.GateDef(id="ci", command="ddflow ci run", env={"DDFLOW_AGENT": "chosen"})
-    chosen = {"DDFLOW_AGENT": "chosen"}
-    assert R._with_ci_caller_env(fixed, chosen, "lane-7") == chosen
-    ordinary = G.GateDef(id="ci", command="pytest")
-    assert R._with_ci_caller_env(ordinary, {}, "lane-7") == {}
+    assert R._with_ci_caller_argv(configured, "lane / space") == (
+        "A=B ddflow --agent='lane / space' ci run --root \"$TMPDIR\"/*.py"
+    )
+    assert R._with_ci_caller_argv("A=B /opt/ddflow ci run --full", "lane-7") == (
+        "A=B /opt/ddflow --agent=lane-7 ci run --full"
+    )
+    assert R._with_ci_caller_argv("ddflow ci run --agent=config-lane", "lane-7") == (
+        "ddflow ci run --agent=config-lane"
+    )
+    assert R._with_ci_caller_argv("pytest", "lane-7") == "pytest"

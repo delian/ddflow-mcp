@@ -16,20 +16,30 @@ from ddflow.services.gates.defs import GateDef
 
 
 def _captured_timeout(
-    tmp_path, monkeypatch, *, gate: GateDef, suite_wait_s: int, log_host: str = ""
-) -> float:
+    tmp_path,
+    monkeypatch,
+    *,
+    gate: GateDef,
+    suite_wait_s: int,
+    log_host: str = "",
+    details: bool = False,
+):
     cfg = Config()
     cfg.ci.suite_wait_s = suite_wait_s
-    seen: dict[str, float] = {}
+    seen: dict[str, float | str] = {}
 
     def fake_run(self, declared, **kw):
-        seen["timeout_s"] = kw["timeout_s"]
+        seen.update(
+            timeout_s=kw["timeout_s"],
+            line=declared.line,
+            agent=kw["env"].get("DDFLOW_AGENT", "unset"),
+        )
         return cmdrunner.CommandRun("ran", declared.line, code=0, elapsed_s=0.0)
 
     monkeypatch.setattr(cmdrunner.CommandRunner, "run", fake_run)
     outcome, _ = R.run_command_gate(gate, tmp_path, cfg=cfg, log_host=log_host)
     assert outcome == "passed"
-    return seen["timeout_s"]
+    return seen if details else seen["timeout_s"]
 
 
 def test_the_ci_gate_timeout_budget_does_not_count_the_suite_queue_wait(tmp_path, monkeypatch):
@@ -75,10 +85,14 @@ def test_b29b9b538f8_caller_binding_does_not_hide_the_nested_ci_from_timeout_bud
     tmp_path, monkeypatch
 ):
     gate = GateDef(id="ci", title="ci", command="ddflow ci run", timeout_s=3600)
-    assert (
-        _captured_timeout(tmp_path, monkeypatch, gate=gate, suite_wait_s=900, log_host="lane-7")
-        == 4500
+    seen = _captured_timeout(
+        tmp_path, monkeypatch, gate=gate, suite_wait_s=900, log_host="lane-7", details=True
     )
+    assert seen == {
+        "timeout_s": 4500,
+        "line": "ddflow --agent=lane-7 ci run",
+        "agent": "unset",
+    }
 
 
 if __name__ == "__main__":
