@@ -137,7 +137,7 @@ def _pack_with_directive(brief: str):
 
 def test_the_handoff_pack_names_a_running_lane_whose_brief_is_only_in_tmp(tmp_path, monkeypatch):
     """B9f59d8ff30: a project-local temp scope must not change which system temp a restart wipes."""
-    system_tmp = Path("/tmp") / ("handoff-" + "x" * 96)
+    system_tmp = tmp_path / ("system-temp-" + "x" * 16)
     monkeypatch.setattr(fsio, "system_temp_root", lambda: system_tmp)
     with TR.active(tmp_path, _cfg(), "handoff-fixture"):
         brief = str(system_tmp / "pad" / "brief.md")
