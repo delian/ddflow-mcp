@@ -1,0 +1,119 @@
+"""B6416ba95fb: a proven ended run is not scheduled as an active or waiting lane.
+
+The public ledger reads only recorded events and item state: no PID, worktree or process heuristic
+can turn ambiguous evidence into a death sentence. ``lane.ended`` is the launched-lane completion
+record; it is distinct from an optional control ``session.ended`` record.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from lanes_fixture import T0, Log, build_inputs
+
+from ddflow.services import lanes as LN
+from ddflow.services.lanes import ended as EN
+from ddflow.services.lanes import states as S
+
+NOW = T0 + 500
+
+
+def _ended_run(*, terminal: bool = True, ready: bool = False, klass: str = EN.OK) -> Log:
+    g = Log()
+    g.task("L", "l.py")
+    g.task("X", "x.py")
+    g.task("B", "b.py")
+    if ready:
+        g.task("R", "r.py")
+    g.claim("rec-a", "L", T0, "l.py")
+    if terminal:
+        g.complete("rec-a", "L", T0 + 1)
+    g.release("rec-a", "L", T0 + 2)
+    g.add("lane.ended", "L", "supervisor", T0 + 3, lane="rec-a", item="L", **{"class": klass})
+    g.claim("busy", "B", T0 + 4, "x.py")
+    return g
+
+
+def _lanes(g: Log, now: float = NOW):
+    st, cfg, plan = build_inputs(g.events, now)
+    return LN.build(g.events, st, cfg, now, plan)
+
+
+@pytest.mark.parametrize("ready", [False, True], ids=["waits-on-glob", "idle-with-ready-work"])
+def test_b6416ba95fb_final_completed_item_and_lane_end_is_finished(ready):
+    lanes = {lane.name: lane for lane in _lanes(_ended_run(ready=ready))}
+    assert lanes["rec-a"].state == S.STOPPED_DONE
+    assert lanes["rec-a"].end_class == EN.OK
+    assert lanes["rec-a"].ready == () and lanes["rec-a"].stalls == ()
+    assert lanes["busy"].state == S.WORKING  # a different active role stays active
+
+
+def test_b6416ba95fb_released_unfinished_work_is_ended_not_forced_done():
+    (lane,) = [ln for ln in _lanes(_ended_run(terminal=False)) if ln.name == "rec-a"]
+    assert lane.state == S.STOPPED_ENDED
+    assert lane.end_class == EN.OK
+    assert lane.ready == () and lane.stalls == ()
+
+
+def test_b6416ba95fb_an_older_end_does_not_stop_the_newer_ownership_epoch():
+    g = _ended_run()
+    g.task("N", "n.py")
+    g.claim("rec-a", "N", NOW - 20, "n.py")
+    lane = next(ln for ln in _lanes(g) if ln.name == "rec-a")
+    assert lane.item == "N" and lane.state == S.WORKING
+    assert lane.end_class == ""
+
+
+def test_b6416ba95fb_unchecked_end_evidence_does_not_fabricate_a_stop():
+    lane = next(ln for ln in _lanes(_ended_run(klass=EN.UNCHECKED)) if ln.name == "rec-a")
+    assert lane.state not in (S.STOPPED_DONE, S.STOPPED_ENDED, S.GONE)
+    assert lane.end_class == ""
+
+
+def test_b6416ba95fb_lane_attribution_does_not_erase_supervisor_recency():
+    g = _ended_run()
+    g.session("supervisor", "control", T0)
+    lane = next(ln for ln in _lanes(g) if ln.name == "supervisor")
+    assert lane.last_event == T0 + 3 and lane.session == "control"
+
+
+def test_b6416ba95fb_unresolved_dependency_waits_remain_waiting():
+    g = Log()
+    g.task("Z", "z.py")
+    g.task("W", "w.py", needs="Z")
+    g.claim("owner", "Z", T0, "z.py")
+    g.claim("dependent", "W", T0 + 1, "w.py")
+    g.release("dependent", "W", T0 + 2)
+    lane = next(ln for ln in _lanes(g) if ln.name == "dependent")
+    assert lane.state == S.WAIT_DEP and lane.ready == ()
+
+
+def test_b6416ba95fb_control_session_end_preserves_released_unfinished_work():
+    g = Log()
+    g.task("L", "l.py")
+    g.session("master", "s1", T0, ended=T0 + 3)
+    g.claim("master", "L", T0 + 1, "l.py")
+    g.release("master", "L", T0 + 2)
+    (lane,) = _lanes(g)
+    assert lane.state == S.STOPPED_ENDED
+
+
+@pytest.mark.parametrize(
+    ("silence_s", "expected"),
+    [(7199, S.STOPPED_DONE), (7200, S.GONE)],
+    ids=["inside-ghost-ttl", "at-ghost-ttl"],
+)
+def test_b6416ba95fb_lane_end_respects_the_normal_ghost_ttl(silence_s, expected):
+    now = T0 + 20_000
+    g = _ended_run()
+    g.release("rec-a", "L", now - silence_s - 1)
+    g.add(
+        "lane.ended", "L", "supervisor", now - silence_s, lane="rec-a", item="L", **{"class": EN.OK}
+    )
+    lane = next(ln for ln in _lanes(g, now) if ln.name == "rec-a")
+    assert lane.state == expected

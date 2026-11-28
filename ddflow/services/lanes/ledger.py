@@ -19,7 +19,7 @@ from ...core.records import Item, State
 from ...core.schedule import Plan
 from .. import waiting as WG
 from ..gates import pipeline_for, required_gates
-from .ended import CLASSES, ended_by_lane, move_for
+from .ended import CLASSES, UNCHECKED, ended_by_lane, move_for
 from .safe import safe
 
 #: The event kinds that make an agent a lane.
@@ -113,6 +113,13 @@ class _Facts:
 def _scan(events: Iterable[Event]) -> dict[str, _Facts]:
     facts: dict[str, _Facts] = {}
     for e in events:
+        if e.kind == "lane.ended" and isinstance(e.data, dict):
+            lane = e.data.get("lane")
+            if e.data.get("class") in CLASSES and isinstance(lane, str) and lane:
+                f = facts.setdefault(lane, _Facts())
+                f.lane = True  # the supervisor writes for data.lane, not under its own identity
+                if e.ts >= f.last_ts:
+                    f.last_ts, f.last_kind = e.ts, e.kind
         who = e.agent
         f = facts.setdefault(who, _Facts())
         if e.ts >= f.last_ts:  # the newest event by timestamp names the step a stop left off
@@ -261,6 +268,16 @@ def _heard_from(cfg: Config, quiet_s: float) -> bool:
     return limit <= 0 or quiet_s < limit
 
 
+def _proven_run_end(f: _Facts, end: tuple[str, dict[str, Any]] | None) -> bool:
+    """Whether ``end`` proves THIS ownership epoch ended. ``unchecked`` is not an end, and a
+    later acquisition or heartbeat starts a newer epoch. A release may legitimately precede or
+    follow its supervisor's end record, so it is deliberately not an epoch boundary."""
+    if end is None or end[1].get("class") == UNCHECKED:
+        return False
+    ownership = max((epoch(ts) for ts in (f.item_ts, f.beat_ts) if ts), default=0.0)
+    return epoch(end[0]) >= ownership
+
+
 def _free(
     name: str, f: _Facts, st: State, plan: Plan, ended: bool, last: float, cfg: Config, now: float
 ) -> Lane:
@@ -299,25 +316,34 @@ def _free(
 
 
 def _lane(
-    name: str, f: _Facts, st: State, cfg: Config, now: float, plan: Plan, mid_gates: dict[str, str]
+    name: str,
+    f: _Facts,
+    st: State,
+    cfg: Config,
+    now: float,
+    plan: Plan,
+    mid_gates: dict[str, str],
+    run_end: tuple[str, dict[str, Any]] | None,
 ) -> Lane:
     sess = st.sessions.get(f.session)
-    ended = bool(sess and sess.ended_at)
+    session_ended = bool(sess and sess.ended_at)
     last = epoch(f.last_ts)
     held = _held(st, name)
     held_live = held if (held is not None and held.lease is not None) else None
     if held is None or held.lease is None:
+        ended = session_ended or _proven_run_end(f, run_end)
         lane = _free(name, f, st, plan, ended, last, cfg, now)
     else:
         ls = held.lease
         stale_after = cfg.lanes.stale_after_s or cfg.lease.ttl_s
-        # A session that ended BEFORE the last heartbeat did not end this work.
-        ended_at = epoch(sess.ended_at) if ended and sess else 0.0
+        # A session that ended BEFORE the last heartbeat did not end this work. A lane.ended
+        # never overrides the still-held item of a newer live ownership epoch.
+        ended_at = epoch(sess.ended_at) if session_ended and sess else 0.0
         state = S.held_state(
             age_s=now - ls.renewed_at,
             stale_after_s=stale_after,
             lapsed=not ls.live(now, cfg.lease.grace_s),
-            session_ended=ended and ended_at >= ls.renewed_at,
+            session_ended=session_ended and ended_at >= ls.renewed_at,
         )
         began = {
             S.WORKING: ls.acquired_at,
@@ -451,7 +477,7 @@ def build(
         if live or epoch(f.last_ts) >= horizon:
             if wait_rows is None:  # one scan for the whole ledger, and none for an empty one
                 wait_rows = WG.rows(st, cfg, now)
-            lane = _with_end(_lane(name, f, st, cfg, now, plan, mid_gates), ends)
+            lane = _with_end(_lane(name, f, st, cfg, now, plan, mid_gates, ends.get(name)), ends)
             lanes.append(_with_waits(lane, wait_rows))
     return with_no_claim(sorted(lanes, key=lambda ln: ln.name), st, cfg, probe)
 
