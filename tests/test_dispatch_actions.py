@@ -105,9 +105,7 @@ def test_since_is_a_read_only_unchanged_cursor_and_tick_writes_once(repo):
     assert first.data["schema"] == "dispatch@2"
 
     again = dispatch(repo, agent="controller", mode="tick", briefs=False)
-    assert [a["id"] for a in again.data["actions"]] == [
-        a["id"] for a in first.data["actions"]
-    ]
+    assert [a["id"] for a in again.data["actions"]] == [a["id"] for a in first.data["actions"]]
     cursor = dispatch(
         repo,
         agent="controller",
@@ -308,7 +306,9 @@ def test_recover_complete_and_park_fallbacks_have_the_exact_target(cfg):
 
     recover = mechanical_action(cfg, "recover", item="STALL", controller="controller")
     complete = mechanical_action(cfg, "complete", item="MERGED", controller="controller")
-    parked = mechanical_action(cfg, "park", lane="stopped-lane", item="STOPPED", controller="controller")
+    parked = mechanical_action(
+        cfg, "park", lane="stopped-lane", item="STOPPED", controller="controller"
+    )
 
     assert recover["next_call"]["cli"] == "ddflow claim STALL --agent controller"
     assert recover["next_call"]["mcp"] == {

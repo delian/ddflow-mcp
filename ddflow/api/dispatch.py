@@ -452,7 +452,9 @@ def _launches(read: _Read, lane_facts: dict[str, Any]) -> dict[str, dict[str, An
         read.cfg, read.monitored, read.remaining, read.recovery_blocks
     )
     admitted = _admitted_start_items(read.monitored_rows)
-    read.rows = [row for row in read.rows if row["item"] not in withheld and row["item"] in admitted]
+    read.rows = [
+        row for row in read.rows if row["item"] not in withheld and row["item"] in admitted
+    ]
     launches = {
         row["item"]: {
             "lane": row["lane"],
@@ -471,7 +473,9 @@ def _launches(read: _Read, lane_facts: dict[str, Any]) -> dict[str, dict[str, An
                     "brief": _brief_text(read.repo, action["item"], read.me, read.me)
                     if read.briefs
                     else "",
-                    "harness": HR.get(lane_facts[read.me].harness) if read.me in lane_facts else None,
+                    "harness": HR.get(lane_facts[read.me].harness)
+                    if read.me in lane_facts
+                    else None,
                 },
             )
     return launches
@@ -512,7 +516,11 @@ def _stream(read: _Read) -> dict[str, Any]:
     )
     lane_facts = {lane.name: lane for lane in read.ledger}
     lane_facts.update(
-        {lane: {"item": item} for lane, item in peer_items.items() if item and lane not in lane_facts}
+        {
+            lane: {"item": item}
+            for lane, item in peer_items.items()
+            if item and lane not in lane_facts
+        }
     )
     return ACT.contract(
         read.cfg,

@@ -155,9 +155,7 @@ def mechanical_action(
         tool, args = "ddflow_claim", {"id": item}
     elif verb == "complete":
         reason = why or "merged work was not completed"
-        cli = (
-            f"ddflow complete {shlex.quote(item)} --auto --reason {shlex.quote(reason)}"
-        )
+        cli = f"ddflow complete {shlex.quote(item)} --auto --reason {shlex.quote(reason)}"
         tool, args = "ddflow_complete", {"id": item, "auto": True, "reason": reason}
     elif verb == "verify":
         cli = f"ddflow verify {shlex.quote(item)}"
@@ -220,9 +218,9 @@ def _monitor_call(
     call = row.get("next_call")
     if isinstance(call, dict) and call.get("cli") and call.get("mcp"):
         return call
-    return mechanical_action(
-        cfg, verb, item=item, lane=lane, controller=controller, repo=repo
-    )["next_call"]
+    return mechanical_action(cfg, verb, item=item, lane=lane, controller=controller, repo=repo)[
+        "next_call"
+    ]
 
 
 def _monitor_evidence(row: dict[str, Any], why: str) -> list[dict[str, Any]]:
@@ -259,9 +257,9 @@ def _monitor_action(
     result = {
         **row,
         "schema": ACTION_SCHEMA,
-        "id": str(row.get("id") or _action_id(verb, lane, item)).replace(
-            "fill:", "refill:", 1
-        ).replace("question:", "approve-relay:", 1),
+        "id": str(row.get("id") or _action_id(verb, lane, item))
+        .replace("fill:", "refill:", 1)
+        .replace("question:", "approve-relay:", 1),
         "verb": verb,
         "mode": _mode(cfg, verb),
         "lane": lane,
@@ -464,7 +462,9 @@ def _bounded(
     waits = [a for a in actions if a["verb"] == "wait"]
     work = [a for a in actions if a["verb"] not in {"approve-relay", "wait"}]
     available = [a for a in work if a.get("state") == "actionable"]
-    manual = [a for a in work if a["verb"] in {"recover", "resume"} and a.get("state") != "actionable"]
+    manual = [
+        a for a in work if a["verb"] in {"recover", "resume"} and a.get("state") != "actionable"
+    ]
     cap = max(0, int(cfg.dispatch.actions_max))
     if cap:
         kept = relays + available[:cap] + manual[:1] + waits
@@ -511,7 +511,9 @@ def _result(
         state = (
             "paused"
             if rest.paused
-            else ("work" if actionable else ("blocked" if actions[0]["verb"] != "wait" else "waiting"))
+            else (
+                "work" if actionable else ("blocked" if actions[0]["verb"] != "wait" else "waiting")
+            )
         )
     body = {
         "schema": SCHEMA,

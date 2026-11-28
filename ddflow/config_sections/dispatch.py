@@ -17,7 +17,10 @@ def _whole(v: object) -> str:
 
 def _action_modes(v: object) -> str:
     ok = isinstance(v, dict) and all(
-        isinstance(k, str) and k in VERBS and isinstance(mode, str) and mode in {"ask", "auto", "off"}
+        isinstance(k, str)
+        and k in VERBS
+        and isinstance(mode, str)
+        and mode in {"ask", "auto", "off"}
         for k, mode in v.items()
     )
     return "" if ok else f"a table of dispatch verb ({', '.join(VERBS)}) = ask, auto or off"

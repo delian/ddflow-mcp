@@ -1,6 +1,5 @@
 """The actor-neutral dispatch action vocabulary shared by config and services."""
 
-
 VERBS = (
     "recover",
     "complete",
