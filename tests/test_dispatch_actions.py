@@ -452,6 +452,10 @@ def test_dispatch_uses_control_session_owner_view_not_lane_event_verb(repo, monk
             ]
         },
     )
+    monkeypatch.setattr(
+        "ddflow.api.dispatch.PLAN.steer",
+        lambda _view: [Move("RESUME", "peer-lane", "peer must remain read-only")],
+    )
     out = dispatch(repo, agent="controller", briefs=False)
     assert out.data["peers"] == [
         {
@@ -463,6 +467,9 @@ def test_dispatch_uses_control_session_owner_view_not_lane_event_verb(repo, monk
         }
     ]
     assert not any(a["lane"] == "peer-lane" for a in out.data["actions"])
+    assert out.data["moves"] == []
+    assert "steer RESUME peer-lane" not in out.data["text"]
+    assert "peer-lane" not in out.data["text"]
 
 
 def test_actions_accept_json_safe_data_without_event_objects():

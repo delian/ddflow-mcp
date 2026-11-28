@@ -569,8 +569,10 @@ def _apply_drain(read: _Read) -> None:
 
 
 def _dispatch_result(read: _Read, since: str) -> O.Outcome:
-    _apply_drain(read)
     stream = _stream(read)
+    foreign = {row["lane"] for row in stream.get("peers") or []}
+    read.move_rows = [row for row in read.move_rows if row.get("lane") not in foreign]
+    _apply_drain(read)
     if since and not read.monitor_dirty and since == stream["fingerprint"]:
         stream["unchanged"] = True
         stream["actions"] = []
