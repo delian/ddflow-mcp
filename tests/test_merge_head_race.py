@@ -112,6 +112,30 @@ def test_write_beneath_keeps_a_real_directory_fsync(tmp_path, monkeypatch):
     assert (root / "restored.txt").read_bytes() == b"restored\n"
 
 
+def test_write_beneath_keeps_execute_only_root_refusal(tmp_path):
+    """The shared write caller must not inherit merge-only execute-only traversal."""
+    from ddflow.adapters import fsio_beneath as B
+
+    if os.name == "nt":
+        pytest.skip("mode-bit traversal denial is POSIX-specific")
+    root = tmp_path / "execute-only"
+    root.mkdir()
+    root.chmod(0o300)
+    try:
+        try:
+            with os.scandir(root):
+                pass
+        except PermissionError:
+            pass
+        else:
+            pytest.skip("this filesystem or privilege level cannot manufacture directory denial")
+        with pytest.raises(PermissionError):
+            B.write_beneath(root, "restored.txt", b"must not be written\n")
+        assert not (root / "restored.txt").exists()
+    finally:
+        root.chmod(0o700)
+
+
 def test_a_lost_race_with_a_failed_abort_leaves_only_the_other_agents_change(tmp_path, monkeypatch):
     repo = _repo(tmp_path)
     head = _run(repo, "rev-parse", "HEAD")
@@ -669,6 +693,13 @@ def test_an_unreadable_abandoned_payload_is_retained_not_raised(tmp_path):
     previous_mode = payload.stat().st_mode & 0o777
     payload.chmod(0)
     try:
+        try:
+            with os.scandir(payload):
+                pass
+        except PermissionError:
+            pass
+        else:
+            pytest.skip("this filesystem or privilege level cannot manufacture directory denial")
         _paths, problems = RB._put_back(repo, "item", start)
     finally:
         payload.chmod(previous_mode)
@@ -819,6 +850,23 @@ def test_scratch_setup_oserror_is_a_problem_not_an_exception(tmp_path, monkeypat
     assert _run(repo, "show", ":code.py") == "item"
 
 
+def test_an_error_after_lock_entry_is_not_misreported_as_acquisition_failure(tmp_path, monkeypatch):
+    """Only an actual lock-entry OSError may claim that nothing was put back."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+
+    def fail_after_entry(*_args, **_kwargs):
+        raise PermissionError("fault after the lock was acquired")
+
+    monkeypatch.setattr(RB, "_put_back_locked", fail_after_entry)
+
+    with pytest.raises(PermissionError, match="after the lock was acquired"):
+        RB._put_back(repo, "item", start)
+
+
 def test_put_back_lock_oserror_is_a_problem_not_an_exception(tmp_path, monkeypatch):
     """An unavailable repository lock is a bounded refusal, not a traceback."""
     from ddflow.infra.worktree import _mergeroll as RB
@@ -925,6 +973,12 @@ def test_an_unreadable_capture_marker_is_unknown_not_anonymous(tmp_path):
     previous_mode = marker.stat().st_mode & 0o777
     marker.chmod(0)
     try:
+        try:
+            marker.read_bytes()
+        except PermissionError:
+            pass
+        else:
+            pytest.skip("this filesystem or privilege level cannot manufacture marker denial")
         _paths, problems = RB._put_back(repo, "item", start)
     finally:
         marker.chmod(previous_mode)
@@ -1202,6 +1256,36 @@ def test_put_back_uses_git_owner_execute_and_core_file_mode_semantics(tmp_path):
 
     assert problems == []
     assert not (repo / "tool.sh").exists()
+
+
+def test_file_mode_probe_stays_in_the_destination_directory(tmp_path, monkeypatch):
+    """A destination's ACL/mount defaults cannot be inferred from unrelated temp storage."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    (repo / "nested").mkdir()
+    (repo / "nested" / "tool.py").write_text("base nested\n")
+    _run(repo, "add", "nested/tool.py")
+    _run(repo, "commit", "-qm", "main adds nested tool")
+    _run(repo, "checkout", "-q", "item")
+    _run(repo, "merge", "-q", "main", "-m", "sync nested tool")
+    (repo / "nested" / "tool.py").write_text("item nested\n")
+    _run(repo, "add", "nested/tool.py")
+    _run(repo, "commit", "-qm", "item changes nested tool")
+    _run(repo, "checkout", "-q", "main")
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+
+    def wrong_probe_directory(*_args, **_kwargs):
+        raise AssertionError("mode must be probed at the destination, not unrelated scratch")
+
+    monkeypatch.setattr(RB.RFS, "scratch_dir", wrong_probe_directory)
+    problem = RB._put_back_one(repo, "nested/tool.py", result, False, start)
+
+    assert problem == ""
+    assert (repo / "nested" / "tool.py").read_text() == "base nested\n"
 
 
 def test_restoring_a_long_git_leaf_does_not_enlarge_its_name(tmp_path):
