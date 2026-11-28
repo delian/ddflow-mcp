@@ -13,7 +13,7 @@ entry into each agent's own config: `.mcp.json` (Claude Code), `.gemini/settings
   call to forget. They are state-aware: what is ready, what is in flight, what setup is
   missing, whether this project has history worth importing, whether an import was left
   unfinished. The text is `.ddflow/prompts/mcp_instructions.md` if you have ejected it.
-- **Tools** — the default `lean` profile lists 16 tools: direct tools plus family tools
+- **Tools** — the default `lean` profile lists 17 tools: direct tools plus family tools
   whose `action` enum selects one of that family's commands. `tools/list` is authoritative
   for the profile actually selected by `[mcp].tools` or the overriding `DDFLOW_MCP_TOOLS`
   environment variable at server start. Commands hidden by
