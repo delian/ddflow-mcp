@@ -152,9 +152,7 @@ def test_the_charter_requires_one_startup_companion_permission_check(repo):
 
     run_cli(repo, "init")
     vars_ = _instruction_vars(repo)
-    vars_["actionable_companions"] = [
-        {"id": "context7", "state_word": "installed, not registered"}
-    ]
+    vars_["actionable_companions"] = [{"id": "context7", "state_word": "installed, not registered"}]
     text = P.render(P.resolve("mcp_instructions", repo), **vars_)
     assert "At first connection" in text
     assert "ask the operator once" in text
