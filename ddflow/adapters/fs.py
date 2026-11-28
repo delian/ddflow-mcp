@@ -87,6 +87,16 @@ def read_link_bytes(path: Path | str) -> bytes:
     return os.fsencode(os.readlink(path))
 
 
+def link_file_exclusive(src: Path | str, dst: Path | str) -> None:
+    """Give an existing file entry another name without replacing `dst` or copying its inode.
+
+    `FileExistsError` means a peer already owns `dst`; any unsupported-hard-link error is
+    surfaced rather than silently degrading to a metadata-losing copy. `follow_symlinks=False`
+    keeps a link entry itself when a caller uses this primitive on one.
+    """
+    os.link(src, dst, follow_symlinks=False)
+
+
 def is_executable_file(path: Path | str) -> bool:
     """Whether ``path`` is a file this process may execute (`Path.is_file` and `os.access`)."""
     p = Path(path)

@@ -225,9 +225,7 @@ def test_baebe9d55e9_peer_writes_between_validation_and_put_back_survive(tmp_pat
 
 
 @pytest.mark.parametrize("path", ["code.py", "new.py"])
-def test_a_peer_stage_after_index_ownership_check_is_never_overwritten(
-    tmp_path, monkeypatch, path
-):
+def test_a_peer_stage_after_index_ownership_check_is_never_overwritten(tmp_path, monkeypatch, path):
     """The index ownership check and its mutation must be one Git-lock transaction."""
     from ddflow.infra.worktree import _mergeroll as RB
 
@@ -266,9 +264,7 @@ def test_a_peer_stage_after_index_ownership_check_is_never_overwritten(
         assert (repo / path).read_bytes() == b"unique peer index bytes\n"
 
 
-def test_put_back_uses_one_immutable_head_for_index_kind_and_worktree_bytes(
-    tmp_path, monkeypatch
-):
+def test_put_back_uses_one_immutable_head_for_index_kind_and_worktree_bytes(tmp_path, monkeypatch):
     """A HEAD transition cannot combine an old file kind with a new symlink blob."""
     from ddflow.infra.worktree import _mergeroll as RB
 
@@ -896,7 +892,7 @@ def test_a_failed_head_lookup_never_turns_into_a_deletion(tmp_path, monkeypatch)
     real = W.git
 
     def git(where, *args, **kw):
-        if args[:2] == ("ls-tree", "HEAD"):
+        if args[:1] == ("ls-tree",) and args[1:2] in (("HEAD",), (start,)):
             return G.GitResult(-1, "", "git timed out", unavailable=True)
         if args[:2] == ("cat-file", "-e"):
             return G.GitResult(-1, "", "git timed out", unavailable=True)

@@ -24,9 +24,10 @@ was put back; otherwise it stays, so the half-merge stays visible to a person an
 from __future__ import annotations
 
 import re
+from itertools import islice
 from pathlib import Path
 
-from ddflow.adapters.fs import read_link_bytes
+from ddflow.adapters.fs import link_file_exclusive, read_link_bytes
 
 from .. import fsio as RFS
 from .. import git as G
@@ -36,6 +37,9 @@ from .. import worktree as _W
 _OID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 #: git's words for a merge commit that lost the race for HEAD to another commit.
 _RACE = ("cannot lock ref 'HEAD'", "update_ref failed for ref 'HEAD'")
+#: Crash recovery is deliberately bounded; reaching either limit leaves named recovery state.
+_RECOVERY_DIRS = 32
+_RECOVERY_ENTRIES = 64
 
 
 def _literal(path: str) -> str:
@@ -210,19 +214,26 @@ def _capture_for_put_back(
     except OSError as exc:
         RFS.rmtree_owned(scratch)
         return None, f"{path}: could not capture for protected put-back ({exc}); left as found"
-    mode = _result_entry(tree, result, path)[0]
-    ordinary = mode in {"100644", "100755"} and captured.is_file() and not captured.is_symlink()
-    linked = mode == "120000"
-    executable = _owner_executable(tree, captured) if ordinary else None
-    expected = _expected_blob(tree, path, result, start, conflicted)
-    exact = (
-        bool(expected)
-        and (linked or (ordinary and (executable is None or executable == (mode == "100755"))))
-        and (
-            _regular_link_matches(tree, path, result, captured)
-            or _captured_blob(tree, path, captured, link=linked) == expected
+    try:
+        mode = _result_entry(tree, result, path)[0]
+        ordinary = mode in {"100644", "100755"} and captured.is_file() and not captured.is_symlink()
+        linked = mode == "120000"
+        executable = _owner_executable(tree, captured) if ordinary else None
+        expected = _expected_blob(tree, path, result, start, conflicted)
+        exact = (
+            bool(expected)
+            and (linked or (ordinary and (executable is None or executable == (mode == "100755"))))
+            and (
+                _regular_link_matches(tree, path, result, captured)
+                or _captured_blob(tree, path, captured, link=linked) == expected
+            )
         )
-    )
+    except BaseException as exc:
+        reason = f"{path}: put-back was interrupted after capture"
+        problem = _return_capture(tree, path, (scratch, captured), reason)
+        if scratch.exists():
+            exc.add_note(problem)
+        raise
     if exact:
         return (scratch, captured), ""
     return (
@@ -249,15 +260,10 @@ def _return_capture(tree: Path, path: str, capture: tuple[Path, Path] | None, re
     if not captured.is_file():
         return f"{reason}; the captured entry remains at {captured} for a person to restore"
     try:
-        # The adapter's exclusive link/O_EXCL is one no-clobber operation. The source snapshot
-        # stays untouched; cleanup is scoped to this helper's own ignored scratch directory.
-        RFS.atomic_write(
-            on_disk,
-            captured.read_bytes(),
-            mode=captured.stat().st_mode & 0o7777,
-            exclusive=True,
-            fsync=False,
-        )
+        on_disk.parent.mkdir(parents=True, exist_ok=True)
+        # Preserve the exact entry: hard-link relationships, timestamps and inode metadata all
+        # stay intact. Unsupported links keep an actionable capture instead of substituting a copy.
+        link_file_exclusive(captured, on_disk)
     except OSError as exc:
         return (
             f"{reason}; could not return it without replacing another path ({exc}); kept {captured}"
@@ -266,13 +272,125 @@ def _return_capture(tree: Path, path: str, capture: tuple[Path, Path] | None, re
     return reason
 
 
+def _recover_captures(tree: Path) -> list[str]:
+    """Return captures stranded by process/host termination, bounded to recent own scratch dirs.
+
+    The capture's path below its scratch dir is its original repository-relative name. A
+    replacement at that name is never overwritten: both it and the capture stay explicitly named.
+    """
+    problems = []
+    directories = list(
+        islice(
+            (p for p in tree.glob(".ddflow-put-back-*") if p.is_dir() and not p.is_symlink()),
+            _RECOVERY_DIRS + 1,
+        )
+    )
+    if len(directories) > _RECOVERY_DIRS:
+        problems.append(
+            f"more than {_RECOVERY_DIRS} interrupted put-back directories; "
+            "recovery stopped at its bound"
+        )
+    for scratch in directories[:_RECOVERY_DIRS]:
+        found = list(islice(scratch.rglob("*"), _RECOVERY_ENTRIES + 1))
+        if len(found) > _RECOVERY_ENTRIES:
+            problems.append(f"{scratch}: recovery entry limit reached; left for a person")
+            continue
+        entries = [p for p in found if p.name != ".gitignore" and (p.is_file() or p.is_symlink())]
+        if not entries:
+            continue
+        if len(entries) != 1:
+            problems.append(f"{scratch}: ambiguous interrupted put-back; left for a person")
+            continue
+        captured = entries[0]
+        path = captured.relative_to(scratch).as_posix()
+        reason = f"{path}: interrupted put-back recovery from {captured}"
+        problem = _return_capture(tree, path, (scratch, captured), reason)
+        if scratch.exists():
+            problems.append(problem)
+    return problems
+
+
 def _head_entry_kind(head: G.GitResult) -> str:
     fields = head.out.split("\t", 1)[0].split()
     return fields[1] if head.ok and len(fields) > 1 else "invalid"
 
 
-def _restore_head_exclusive(tree: Path, path: str, head: G.GitResult) -> str:
-    """Create HEAD's working bytes without ever replacing a path a peer created meanwhile."""
+def _restore_owned_index(
+    tree: Path, path: str, result: str, conflicted: bool, source: str, head_present: bool
+) -> str:
+    """Validate and restore one index entry inside Git's own ``index.lock`` transaction.
+
+    Git commands cannot mutate a private index while the real index's lock is held. Copy the
+    locked real index, mutate that copy through Git, then publish it by same-directory rename.
+    Cooperative writers therefore either stage before this lock (the ownership check refuses)
+    or after its commit; neither their index bytes nor an in-flight private copy is overwritten.
+    """
+    location = _W.git(tree, "rev-parse", "--path-format=absolute", "--git-path", "index")
+    if not location.ok or not location.out:
+        return f"git could not locate the index ({location.err})"
+    index = Path(location.out)
+    lock = index.with_name(f"{index.name}.lock")
+    candidate = index.with_name(f"{index.name}.ddflow-put-back")
+    try:
+        RFS.atomic_write(lock, b"", mode=0o600, exclusive=True, fsync=False)
+    except OSError as exc:
+        return f"could not lock the index for protected put-back ({exc})"
+    problem = ""
+    try:
+        staged = _staged_entry(tree, path)
+        owned = not any(staged) if conflicted else staged == _result_entry(tree, result, path)
+        if not owned:
+            problem = "its index changed after validation; no index or path was restored"
+        else:
+            try:
+                RFS.copy_file(index, candidate)
+            except OSError as exc:
+                problem = f"could not copy the locked index ({exc})"
+            else:
+                env = {"GIT_INDEX_FILE": str(candidate)}
+                if head_present:
+                    r = _W.git(
+                        tree,
+                        "restore",
+                        "--staged",
+                        f"--source={source}",
+                        "--",
+                        _literal(path),
+                        env=env,
+                    )
+                else:
+                    r = _W.git(
+                        tree,
+                        "rm",
+                        "--cached",
+                        "-f",
+                        "--quiet",
+                        "--ignore-unmatch",
+                        "--",
+                        _literal(path),
+                        env=env,
+                    )
+                if not r.ok:
+                    problem = r.err or r.out or f"git index put-back failed ({r.code})"
+                else:
+                    try:
+                        RFS.replace_path(candidate, index)
+                    except OSError as exc:
+                        problem = f"could not publish the restored index ({exc})"
+    finally:
+        try:
+            candidate.unlink(missing_ok=True)
+        except OSError as exc:
+            problem = problem or f"could not remove private index {candidate} ({exc})"
+        try:
+            lock.unlink(missing_ok=True)
+        except OSError as exc:
+            problem = problem or f"could not release index lock {lock} ({exc})"
+    return problem
+
+
+def _restore_head_exclusive(tree: Path, path: str, head: G.GitResult, source: str) -> str:
+    """Create the immutable source's working bytes without replacing a peer's path."""
     kind = _head_entry_kind(head)
     if kind != "blob":
         return f"HEAD has {kind} entry, not one file/symlink; protected put-back refused"
@@ -284,9 +402,9 @@ def _restore_head_exclusive(tree: Path, path: str, head: G.GitResult) -> str:
         return f"unsupported HEAD entry mode {mode}; path not restored"
     # Link targets are raw blobs; their regular-file working representation is filtered.
     args = ("-p",) if symlink else ("--filters", f"--path={path}")
-    content = _W.git(tree, "cat-file", *args, f"HEAD:{path}", binary=True)
+    content = _W.git(tree, "cat-file", *args, f"{source}:{path}", binary=True)
     if not content.ok or content.out_bytes is None:
-        return f"git could not read HEAD's working bytes ({content.err})"
+        return f"git could not read the resolved HEAD's working bytes ({content.err})"
     try:
         if symlink:
             # Symlink creation is exclusive too: a peer target raises FileExistsError.
@@ -311,9 +429,13 @@ def _put_back_one(tree: Path, path: str, result: str, conflicted: bool, start: s
     capture, problem = _capture_for_put_back(tree, path, result, conflicted, start)
     if problem:
         return _return_capture(tree, path, capture, problem)
-    head = _W.git(tree, "ls-tree", "HEAD", "--", _literal(path))
+    source = _blob(tree, "HEAD^{commit}")
+    if not source:
+        reason = f"{path}: git could not resolve HEAD once for put-back; left as found"
+        return _return_capture(tree, path, capture, reason) if capture else reason
+    head = _W.git(tree, "ls-tree", source, "--", _literal(path))
     if not head.ok:  # could not tell whether HEAD has it: never guess a deletion
-        reason = f"{path}: git could not read HEAD ({head.err}); left as found"
+        reason = f"{path}: git could not read the resolved HEAD ({head.err}); left as found"
         return _return_capture(tree, path, capture, reason) if capture else reason
     if head.out and _head_entry_kind(head) != "blob":
         reason = (
@@ -321,23 +443,15 @@ def _put_back_one(tree: Path, path: str, result: str, conflicted: bool, start: s
             "index and path left for a person"
         )
         return _return_capture(tree, path, capture, reason)
-    staged = _staged_entry(tree, path)
-    owned = not any(staged) if conflicted else staged == _result_entry(tree, result, path)
-    if not owned:
-        reason = f"{path}: its index changed after validation; no index or path was restored"
-        return _return_capture(tree, path, capture, reason)
+    problem = _restore_owned_index(tree, path, result, conflicted, source, bool(head.out))
+    if problem:
+        reason = f"{path}: {problem}"
+        return _return_capture(tree, path, capture, reason) if capture else reason
     if head.out:
-        r = _W.git(tree, "restore", "--staged", "--source=HEAD", "--", _literal(path))
-        problem = r.err if not r.ok else _restore_head_exclusive(tree, path, head)
-    else:
-        # Only the owned index entry is removed. A new peer file reusing the name is never
-        # deleted by filesystem cleanup or by git rm's worktree side.
-        r = _W.git(
-            tree, "rm", "--cached", "-f", "--quiet", "--ignore-unmatch", "--", _literal(path)
-        )
-        problem = r.err if not r.ok else ""
-        if not problem and ((tree / path).exists() or (tree / path).is_symlink()):
-            problem = "a new working path appeared during put-back; its index entry is gone, but it was not deleted"
+        problem = _restore_head_exclusive(tree, path, head, source)
+    elif (tree / path).exists() or (tree / path).is_symlink():
+        # A new peer file reusing the name is never deleted: its old index entry alone was removed.
+        problem = "a new working path appeared during put-back; its index entry is gone, but it was not deleted"
     if problem:
         recovery = f"; pre-restore entry kept at {capture[1]}" if capture else ""
         return f"{path}: {problem}{recovery}"
@@ -351,6 +465,7 @@ def _put_back(tree: Path, source: str, start: str) -> tuple[list[str], list[str]
     commit ``start``, that git could not commit or abort. ``start`` is the head the caller
     read just before that attempt (after a lost race HEAD is the WINNER's commit, and
     ORIG_HEAD is a shared slot any agent's git command rewrites); "" puts nothing back."""
+    recovery = _recover_captures(tree)
     result = _merge_result(tree, start, source) if start else None
     own = _own_paths(tree, start, result) if result else None
     staged = _W.git(
@@ -360,10 +475,13 @@ def _put_back(tree: Path, source: str, start: str) -> tuple[list[str], list[str]
         tree, "diff", "--name-only", "--diff-filter=U", z=True, timeout=G.LISTING_TIMEOUT
     ).paths()
     if own is None or staged is None or unmerged is None or result is None:
-        return [], ["git could not list or recompute the merge's own paths; nothing put back"]
+        return [], [
+            *recovery,
+            "git could not list or recompute the merge's own paths; nothing put back",
+        ]
     touched = set(staged) | set(unmerged)
     paths = [p for p in own if p in touched]
-    problems = [
+    problems = recovery + [
         m for m in (_put_back_one(tree, p, result, p in unmerged, start) for p in paths) if m
     ]
     problems += [m for m in (_left_on_disk(tree, p, start) for p in own if p not in touched) if m]
