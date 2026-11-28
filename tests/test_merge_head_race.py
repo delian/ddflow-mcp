@@ -888,6 +888,62 @@ def test_a_conflicting_peer_squash_before_retry_is_never_reset(tmp_path, monkeyp
     assert not r.ok and "another merge" in r.err.casefold(), r.err
 
 
+def test_a_peer_squash_after_the_final_snapshot_is_never_reset(tmp_path, monkeypatch):
+    """Check-and-use is not atomic: a failed retry still has no right to global reset."""
+    repo = _repo(tmp_path)
+    (repo / "peer.txt").write_text("base peer\n")
+    _run(repo, "add", "peer.txt")
+    _run(repo, "commit", "-qm", "shared peer file")
+    _run(repo, "checkout", "-q", "-b", "other")
+    (repo / "peer.txt").write_text("other peer\n")
+    (repo / "shard.jsonl").write_text("other shard\n")
+    _run(repo, "commit", "-qam", "other work")
+    _run(repo, "checkout", "-q", "main")
+    (repo / "peer.txt").write_text("main peer\n")
+    (repo / "shard.jsonl").write_text("main shard\n")
+    _run(repo, "commit", "-qam", "main work")
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    original = W.git
+    real_retry = M._merge_retrying_stash
+    destructive = []
+
+    def git(where, *args, **kw):
+        if args[:2] in (("merge", "--abort"), ("reset", "--merge")):
+            destructive.append(args)
+        return original(where, *args, **kw)
+
+    def retry(tree, args, cfg):
+        # This is strictly after the final status comparison and before the real retry.
+        conflict = original(repo, "merge", "--squash", "other")
+        assert not conflict.ok
+        (repo / "peer.txt").write_text("late peer resolution\n")
+        assert G.run(repo, "add", "peer.txt").ok  # shard stays unresolved
+        return real_retry(tree, args, cfg)
+
+    monkeypatch.setattr(W, "git", git)
+    monkeypatch.setattr(M, "_merge_retrying_stash", retry)
+
+    r, start, protected = M._after_lost_race(
+        repo,
+        ["merge", "--no-ff", "-m", "retry", "item"],
+        Config(),
+        G.GitResult(128, "", RACE),
+        False,
+        "item",
+        start,
+    )
+    finished = M._finish_failed_merge(repo, "item", r, False, start, protected)
+    if finished is not None:
+        r = finished
+
+    assert (repo / "peer.txt").read_text() == "late peer resolution\n", r.err
+    assert _run(repo, "show", ":peer.txt") == "late peer resolution"
+    assert _run(repo, "diff", "--name-only", "--diff-filter=U") == "shard.jsonl"
+    assert destructive == []
+    assert not r.ok and "another merge" in r.err.casefold(), r.err
+
+
 def test_a_peer_merge_after_a_clean_second_put_back_is_not_reported_clean(tmp_path, monkeypatch):
     repo = _repo(tmp_path)
     _run(repo, "checkout", "-q", "-b", "other")

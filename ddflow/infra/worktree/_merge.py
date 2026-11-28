@@ -198,7 +198,9 @@ def _after_lost_race(
     if before_retry is not None:
         return before_retry, again, True
     retry = _merge_retrying_stash(tree, args, cfg)
-    if not retry.ok and _lost_race(retry.err or retry.out):
+    if not retry.ok:
+        # No HEAD/error-shape can prove retry ownership after the check-and-use gap. Retry
+        # failures NEVER take a whole-tree abort/reset: put back only proven own paths.
         refusal = _put_back_refusal(tree, source, again, retry) or _merge_open_refusal(tree, retry)
         if refusal is not None:
             return refusal, again, True
@@ -208,6 +210,7 @@ def _after_lost_race(
             f"{retry.err or retry.out}\n\nThe retry's paths were put back one by one and "
             f"MERGE_HEAD dropped; {tree} is as it was.",
         )
+        return retry, again, True
     return retry, again, False
 
 
