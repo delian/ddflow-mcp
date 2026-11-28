@@ -37,6 +37,7 @@ from ...services import upgrade_notice as UN
 from ...services import upgrade_start as US
 from ...services import waiting as WG
 from ...services.approvals import view as V
+from ...services.approvals import audit as AU
 from ...services.brief_drift import block as drift_block
 from ...services.export import select as export_select
 from ...services.guidance import charter as CH
@@ -286,11 +287,18 @@ def _refuted_line(st) -> str:
     )
 
 
-def _operator_lines(st) -> str:
+def _operator_lines(st, cfg, *, agent: str = "") -> str:
     """What waits on or is flagged for the OPERATOR: gates passed on refutation, approval
     requests (RA-cli)."""
     pending = V.pending_line(st)
-    return _refuted_line(st) + ("\n" + pending if pending else "")
+    expiring = AU.expiring(st, cfg, agent=agent)
+    expiring_text = (
+        "\n\n## Approvals nearing expiry\n\n"
+        + "\n".join(f"- {line}" for line in expiring)
+        if expiring
+        else ""
+    )
+    return _refuted_line(st) + ("\n" + pending if pending else "") + expiring_text
 
 
 def _upgrade_notices(repo: Path, log, cfg, st, agent: str) -> str:
@@ -569,7 +577,7 @@ def brief(
     # threshold (silent while it is unknown -- B-gap-spend is the feed).
     if hint := LROT2.brief_hint(cfg):
         text += "\n" + hint
-    text += _operator_lines(st)
+    text += _operator_lines(st, cfg, agent=log.agent_id)
     if notice := _upgrade_notices(repo, log, cfg, st, agent):
         text = notice + "\n\n" + text
     if item and item in st.items:

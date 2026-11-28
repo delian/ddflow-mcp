@@ -18,6 +18,7 @@ from ..ask import engine as E
 from . import harness as H
 from . import policy as PO
 from . import relayed as RL
+from . import sites
 from . import why as WH
 
 
@@ -134,6 +135,38 @@ def findings(state, cfg: Config, *, now: float | None = None, events=()) -> list
     out.extend(_red_base_note(cfg, state, now))
     out.extend(RL.uses(events, state))
     out.extend(standing_notes(cfg, state))
+    return out
+
+
+def expiring(state, cfg: Config, *, now: float | None = None, agent: str = "") -> list[str]:
+    """Answered approvals still usable, within the configured warning window.
+
+    Unlike audit findings, this is lane-targeted: it names only the requesting lane and
+    the command form that spends the answer. Expired approvals are omitted, never relabeled
+    as commands the lane should still try.
+    """
+    now = time.time() if now is None else now
+    warning = cfg.approvals.expiry_warn_s
+    if warning <= 0:
+        return []
+    out: list[str] = []
+    for r in _commands(state):
+        if r["state"] != ANSWERED or r["outcome"] != E.APPROVED:
+            continue
+        if r["used"] >= r["uses"] or r["use_ttl_s"] <= 0:
+            continue
+        if agent and r["requested_by"] != agent:
+            continue
+        left = clock.epoch(r["answered_at"], default=0.0) + r["use_ttl_s"] - now
+        if left <= 0 or left > warning:
+            continue
+        site = sites.BY_VERB.get(r["verb"])
+        command = site.command if site and site.command else r["verb"]
+        out.append(
+            f"{r['requested_by']} has approval {r['id']} ({r['verb']}) usable for "
+            f"{max(1, round(left / 60))} more minute(s); spend it by rerunning "
+            f"`{command} --approval {r['id']}`"
+        )
     return out
 
 
