@@ -241,7 +241,7 @@ def _runs_nested_ci(command: str) -> bool:
     if (
         not words
         or "\n" in command
-        or any(word in _SHELL_OPERATORS for word in words)
+        or any(word in _SHELL_OPERATORS or word == "|&" for word in words)
         or any("$(" in word or "`" in word for word in words)
     ):
         return False

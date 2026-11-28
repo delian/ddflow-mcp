@@ -271,11 +271,15 @@ def test_nested_caller_env_rejects_compound_shell_commands():
         "ddflow ci run ;ddflow item release --force",
         "ddflow ci run ||ddflow item release --force",
         "ddflow ci run |tee out",
+        "ddflow ci run |&ddflow item release --force",
         'ddflow ci run --command "$(ddflow item release --force)"',
     ):
         assert _nested_ci_caller_env(G.GateDef(id="ci", command=command), "", "lane-7") is None
-    assert _nested_ci_caller_env(
-        G.GateDef(id="ci", command="ddflow ci run --command `ddflow item release --force`"),
-        "",
-        "lane-7",
-    ) is None
+    assert (
+        _nested_ci_caller_env(
+            G.GateDef(id="ci", command="ddflow ci run --command `ddflow item release --force`"),
+            "",
+            "lane-7",
+        )
+        is None
+    )
