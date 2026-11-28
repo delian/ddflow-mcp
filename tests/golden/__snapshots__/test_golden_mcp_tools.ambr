@@ -426,7 +426,7 @@
          },
          "op": {
           "type": "string",
-          "description": "ci: run | status (default) | failed-first | log."
+          "description": "ci"
          },
          "ref": {
           "type": "string",
@@ -957,7 +957,13 @@
          },
          "reason": {
           "type": "string",
-          "description": "ask: Why (shown to the person as untrusted). message: Why it wakes the receiver."
+          "description": "ask: Why (shown to the person as untrusted). message: message,ready,merge_offer,yield",
+          "enum": [
+           "merge_offer",
+           "message",
+           "ready",
+           "yield"
+          ]
          },
          "all": {
           "type": "boolean",
@@ -1297,7 +1303,7 @@
         "properties": {
          "op": {
           "type": "string",
-          "description": "queue: add|run|status (default)|remove. perf: env (fingerprint), run (measure a command), ingest (a sample line) or report. roadmap: lint (default)|check|run|plan|apply|rollback|list|prepare|full|collect|stop"
+          "description": "queue perf roadmap"
          },
          "id": {
           "type": "string",
@@ -1453,7 +1459,42 @@
          },
          "view": {
           "type": "string",
-          "description": "lanes: state (default), brief, advise, lead, fleet, resume, ended, owners, adopt, log, pty or approve <template>. metrics: summary (default), forecast, retro, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo, batch, suitewaste, killed or contention. tree: up|down|critical|mermaid."
+          "description": "lanes: ...",
+          "enum": [
+           "adopt",
+           "advise",
+           "approve",
+           "batch",
+           "brief",
+           "contention",
+           "coordinator",
+           "directive",
+           "discard",
+           "ended",
+           "fleet",
+           "forecast",
+           "killed",
+           "lanes",
+           "lead",
+           "locks",
+           "log",
+           "owners",
+           "park",
+           "parked",
+           "paths",
+           "pty",
+           "resume",
+           "retro",
+           "skips",
+           "slo",
+           "stages",
+           "state",
+           "suitewaste",
+           "summary",
+           "swarm",
+           "tiny",
+           "variants"
+          ]
          },
          "lane": {
           "type": "string",
