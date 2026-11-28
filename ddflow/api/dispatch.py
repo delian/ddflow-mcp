@@ -224,15 +224,22 @@ def _tick_paths(repo: Path, fingerprint: str) -> tuple[Path, Path]:
     return parent / f"{fingerprint}.pending", parent / f"{fingerprint}.json"
 
 
-def _write_pause(repo: Path, paused: bool, controller: str) -> None:
+def _write_pause(repo: Path, log, paused: bool, controller: str) -> None:
     FS.atomic_write(
         _index_dir(repo) / "paused.json",
-        json.dumps({"paused": paused, "controller": controller}, sort_keys=True),
+        json.dumps(
+            {
+                "paused": paused,
+                "controller": controller,
+                "mark": list(log.mark(clock=False).shards),
+            },
+            sort_keys=True,
+        ),
     )
 
 
 def _rebuild_index(log) -> bool:
-    """One cold bootstrap; warm tick/pause paths never read full history under the lock."""
+    """One cold bootstrap, always under the append transaction which decides its order."""
     repo = log.root
     events = log.read_all()
     for fingerprint in ACT.acted_fingerprints(events):
@@ -241,7 +248,7 @@ def _rebuild_index(log) -> bool:
             done, json.dumps({"fingerprint": fingerprint, "tick_id": f"tick:{fingerprint}"})
         )
     paused = ACT.is_paused(events)
-    _write_pause(repo, paused, "migrated")
+    _write_pause(repo, log, paused, "migrated")
     FS.atomic_write(
         _index_dir(repo) / "ready.json",
         json.dumps({"schema": "dispatch-index@1", "covered": len(events)}),
@@ -249,11 +256,17 @@ def _rebuild_index(log) -> bool:
     return paused
 
 
-def _pause_state(log) -> bool:
+def _pause_state(log) -> bool | None:
+    """Return a proven-fresh cached flag, or None for a locked reconstruction."""
     marker = FS.read_json(_index_dir(log.root) / "paused.json")
-    if isinstance(marker, dict) and type(marker.get("paused")) is bool:
-        return marker["paused"]
-    return _rebuild_index(log)
+    if (
+        not isinstance(marker, dict)
+        or type(marker.get("paused")) is not bool
+        or not isinstance(marker.get("mark"), list)
+        or [list(shard) for shard in log.mark(clock=False).shards] != marker["mark"]
+    ):
+        return None
+    return marker["paused"]
 
 
 def _begin_tick(log, stream: dict[str, Any]) -> bool:
@@ -283,13 +296,16 @@ def _set_pause(log, cfg, st, controller: str, pause: bool | None) -> None:
     if _pause_state(log) == pause:
         return
     with log.transaction():
-        if _pause_state(log) != pause:
+        current = _pause_state(log)
+        if current is None:
+            current = _rebuild_index(log)
+        if current != pause:
             log.append(
                 "dispatch.paused",
                 "dispatch",
                 {"paused": pause, "controller": controller},
             )
-            _write_pause(log.root, pause, controller)
+            _write_pause(log.root, log, pause, controller)
 
 
 @dataclass
@@ -656,7 +672,11 @@ def _audit_tick(read: _Read, stream: dict[str, Any]) -> None:
     with read.log.transaction():
         if not (_index_dir(read.repo) / "ready.json").exists():
             _rebuild_index(read.log)
+        paused = _pause_state(read.log)
+        if paused is None:
+            paused = _rebuild_index(read.log)
         if _begin_tick(read.log, stream):
+            _write_pause(read.repo, read.log, paused, read.me)
             return
         read.log.append(
             "dispatch.acted",
@@ -672,6 +692,7 @@ def _audit_tick(read: _Read, stream: dict[str, Any]) -> None:
         pending, done = _tick_paths(read.repo, stream["fingerprint"])
         pending.replace(done)
         FS.fsync_dir(done.parent)
+        _write_pause(read.repo, read.log, paused, read.me)
 
 
 def _apply_drain(read: _Read) -> None:

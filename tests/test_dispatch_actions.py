@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -255,6 +256,16 @@ def test_wait_off_produces_a_bounded_empty_idle_stream(repo):
     assert result.data["state"] == "waiting"
 
 
+def test_idle_zero_action_budget_emits_no_automatic_wait(repo):
+    code, out, err = run_cli(repo, "config", "dispatch.actions_max", "0")
+    assert code == 0, out + err
+
+    result = dispatch(repo, agent="controller", briefs=False)
+
+    assert result.data["actions"] == []
+    assert result.data["state"] == "waiting"
+
+
 def test_since_is_a_read_only_unchanged_cursor_and_tick_writes_once(repo):
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "READY", "--title", "ready")
@@ -341,6 +352,51 @@ def test_warm_tick_and_pause_use_bounded_index_under_lock(repo, monkeypatch):
     resumed = dispatch(repo, agent="controller", pause=False, briefs=False)
     assert resumed.data["state"] == "work"
     assert entered[0] > 0, calls
+
+
+def test_cold_pause_and_resume_keep_log_order(repo, monkeypatch):
+    import ddflow.api.dispatch as dispatch_api
+
+    pause_started = threading.Event()
+    resume_started = threading.Event()
+    original_rebuild = dispatch_api._rebuild_index
+    original_tx = EventLog.transaction
+
+    def rebuilt_paused_index(log):
+        if threading.current_thread().name == "pause":
+            pause_started.set()
+            assert resume_started.wait(10), "resume did not reach its locked recheck"
+        return original_rebuild(log)
+
+    def ordered_tx(self):
+        if threading.current_thread().name == "resume":
+            resume_started.set()
+        return original_tx(self)
+
+    monkeypatch.setattr(dispatch_api, "_rebuild_index", rebuilt_paused_index)
+    monkeypatch.setattr(EventLog, "transaction", ordered_tx)
+    outcomes = {}
+    errors = {}
+
+    def call(name, paused):
+        try:
+            outcomes[name] = dispatch(repo, agent="controller", pause=paused, briefs=False)
+        except Exception as exc:
+            errors[name] = repr(exc)
+
+    first = threading.Thread(target=call, args=("pause", True), name="pause")
+    second = threading.Thread(target=call, args=("resume", False), name="resume")
+    first.start()
+    assert pause_started.wait(10), "cold pause did not reach rebuilding"
+    second.start()
+    first.join(45)
+    second.join(45)
+    assert not first.is_alive() and not second.is_alive()
+    assert not errors, errors
+    assert all(outcome.exit == 0 for outcome in outcomes.values())
+    assert dispatch(repo, agent="controller", pause=False, briefs=False).data["state"] != "paused"
+    events = [e for e in EventLog(repo).read_all() if e.kind == "dispatch.paused"]
+    assert [e.data["paused"] for e in events] == [True, False]
 
 
 def test_pending_tick_marker_recovers_authoritatively(repo):
@@ -603,9 +659,9 @@ def test_recover_complete_and_park_fallbacks_have_the_exact_target(cfg):
     assert complete["next_call"]["mcp"]["tool"] == "ddflow_complete"
     assert complete["next_call"]["mcp"]["arguments"]["id"] == "MERGED"
     assert complete["next_call"]["mcp"]["arguments"]["auto"] is True
-    assert parked["next_call"]["cli"].startswith("ddflow lanes park stopped-lane ")
+    assert parked["next_call"]["cli"].startswith("ddflow lanes park STOPPED ")
     assert parked["next_call"]["mcp"]["tool"] == "ddflow_lanes"
-    assert parked["next_call"]["mcp"]["arguments"]["lane"] == "stopped-lane"
+    assert parked["next_call"]["mcp"]["arguments"]["lane"] == "STOPPED"
     assert parked["next_call"]["mcp"]["arguments"]["item"] == "STOPPED"
 
 
@@ -645,6 +701,49 @@ def test_unowned_stopped_lane_requires_explicit_adoption_not_a_fake_peer(cfg):
         "lane": "orphan-lane",
         "as_agent": "controller",
     }
+
+
+@pytest.mark.parametrize("surface", ["cli", "mcp"])
+def test_park_action_executes_against_its_real_item(repo, surface):
+    from ddflow.config import Config
+    from ddflow.services.dispatch.actions import Rest, contract
+    from ddflow.surfaces.mcp import Server
+
+    assert run_cli(repo, "task", "add", "PARKME", "--title", "park this item")[0] == 0
+    code, out, err = run_cli(repo, "claim", "PARKME", agent="own-lane")
+    assert code == 0, out + err
+    action = contract(
+        Config.load(repo),
+        [],
+        rest=Rest(
+            moves=[Move("YIELD", "own-lane", "over capacity")],
+            lanes={"own-lane": {"item": "PARKME", "owner": "controller"}},
+            owners={"own-lane": "controller"},
+        ),
+        controller="controller",
+    )["actions"][0]
+    assert action["verb"] == "park" and action["mode"] == "ask"
+    assert action["next_call"]["mcp"]["arguments"]["lane"] == "PARKME"
+
+    if surface == "cli":
+        code, out, error = run_cli(repo, *shlex.split(action["next_call"]["cli"])[1:])
+        assert code == 0, out + error
+        assert "PARKME parked" in out
+    else:
+        response = Server(repo, agent="controller").handle(
+            {
+                "jsonrpc": "2.0",
+                "id": "park",
+                "method": "tools/call",
+                "params": {
+                    "name": "ddflow_lanes",
+                    "arguments": action["next_call"]["mcp"]["arguments"],
+                },
+            }
+        )
+        assert "result" in response, response
+        payload = json.loads(response["result"]["content"][0]["text"])
+        assert "PARKME parked" in payload["text"]
 
 
 @pytest.mark.parametrize("surface", ["cli", "mcp"])

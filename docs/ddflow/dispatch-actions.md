@@ -145,9 +145,10 @@ an error: it returns the current full stream with `unchanged=false`.
 append are one locked unit, so concurrent ticks for the same semantic fingerprint produce **at
 most one** audit event. The event carries `fingerprint`, `tick_id`, `controller`, `state` and the
 action count. A small derived index under `.ddflow/local/dispatch-state-v1` makes that lookup and
-the pause-flag read bounded inside the writer lock: once initialized it needs no historical scan,
-and an interrupted pending marker uses a one-off authoritative-log recovery. It is cache state,
-not a second source of truth; the ordered event log remains authoritative. Audit is not execution:
+the pause-flag read bounded inside the writer lock: it carries a cheap per-shard size mark. A
+missing/stale mark is rebuilt once inside the append transaction, and a tick advances the cache
+mark after its own write; an interrupted pending tick uses the authoritative-log recovery. This
+is cache state, not a second source of truth; the ordered event log remains authoritative. Audit is not execution:
 claims, recovery and completion still revalidate their own isolation, approval and lease
 preconditions. Ordinary `--plan` is read-only. `--plan` is the explicit alias for the default mode;
 no new `tick` command or MCP tool was added.

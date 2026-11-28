@@ -198,8 +198,9 @@ def mechanical_action(
         tool, args = "ddflow_digest", {"ask": f"{queue_kind}:{approved['id']}"}
     elif verb == "park":
         why = why or "dispatch parking requested"
-        target = lane or item
-        cli = f"ddflow lanes park {shlex.quote(target)} --reason {shlex.quote(why)}"
+        target = item or lane
+        command = f"ddflow lanes park {shlex.quote(target)} --reason {shlex.quote(why)}"
+        cli = command
         tool, args = "ddflow_lanes", {"view": "park", "lane": target, "item": item, "text": why}
     elif verb == "resume":
         cli = f"ddflow lanes resume {shlex.quote(lane)}"
@@ -687,7 +688,7 @@ def _bounded(
             *waits[:wait_budget],
         ]
     omitted = len(actions) - len(kept)
-    if not kept and _mode(cfg, "wait") != "off":
+    if not kept and cap and _mode(cfg, "wait") != "off":
         kept = [
             mechanical_action(
                 cfg,
