@@ -63,6 +63,10 @@ The top-level fields are:
 Every action has `id`, `verb`, `mode`, `state`, `lane`, `item`, `owner`, `why`, `evidence`, `actor`,
 and `next_call`. `next_call.cli` and `next_call.mcp` are equivalent, exact routes. Queue monitor
 actions retain their bounded deadline, remaining attempt budget and applicable `agent_action`.
+Pre-@2 `{m, a}` MCP aliases and omitted MCP arguments are normalized without dropping sibling
+call instruction fields. A malformed or legacy string MCP payload falls back to the matching
+generic action instead of aborting the other actions.
+
 A refill's optional `send.text` is truncated inside a closing `<ddflow-record>` fence, so item or
 brief text cannot become an instruction outside that data fence. `send.chars`, `send.bounded` and
 `send.truncated` are measured, never merely asserted. If the full event id/author fence does not
@@ -149,10 +153,11 @@ an error: it returns the current full stream with `unchanged=false`.
 
 `--tick` additionally records `dispatch.acted` through the log's optimistic
 `decide_then_append` guard: reservation and target-history checks happen outside the append lock
-when possible, and it re-proves the mark before committing under contention. Audit append and
-final marker advances happen only in its guarded body. Concurrent ticks for the same semantic
-fingerprint produce **at most one** audit event. The event carries `fingerprint`, `tick_id`, `controller`, `state` and the
-action count. A small derived index under `.ddflow/local/dispatch-state-v1` makes that lookup and
+when possible, and it re-proves the mark before committing under contention. Every reservation,
+conditional cleanup and done/pending marker update is serialized through the same append
+transaction. The durable audit append always precedes done-marker publication. Concurrent ticks
+for the same semantic fingerprint produce **at most one** audit event. The event carries
+`fingerprint`, `tick_id`, `controller`, `state` and the action count. A small derived index under `.ddflow/local/dispatch-state-v1` makes that lookup and
 the pause-flag read bounded inside the writer lock: it carries a cheap per-shard size/lamport
 mark. Because the logger is append-only, a normal heartbeat, claim or unrelated/new-shard write
 advances the derived dedup/pause checkpoint without rescanning history or adding a second audit.

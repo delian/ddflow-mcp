@@ -411,6 +411,63 @@ def test_since_is_a_read_only_unchanged_cursor_and_tick_writes_once(repo):
     assert acted[0].data["actions"] == len(first.data["actions"])
 
 
+def test_marker_reservation_and_finalization_are_serialized(repo, monkeypatch):
+    from ddflow.api import dispatch as api
+
+    log = EventLog(repo, "controller")
+    pending, done = api._tick_paths(repo, "f" * 24)
+    stream = {"fingerprint": "f" * 24, "tick_id": "tick:" + "f" * 24}
+    original_tx = log.transaction
+    original_write = api.FS.atomic_write
+    held = [0]
+
+    @contextmanager
+    def observed_tx():
+        with original_tx():
+            held[0] += 1
+            try:
+                yield log
+            finally:
+                held[0] -= 1
+
+    def guarded_write(path, text, **kwargs):
+        if pending.parent == path.parent:
+            assert held[0], f"marker write escaped append lock: {path.name}"
+        return original_write(path, text, **kwargs)
+
+    monkeypatch.setattr(log, "transaction", observed_tx)
+    monkeypatch.setattr(api.FS, "atomic_write", guarded_write)
+
+    assert api._begin_tick(log, stream) == "reserve"
+    assert pending.exists() and not done.exists()
+    api._complete_marker(log, stream, done, pending)
+    assert done.exists() and not pending.exists()
+    assert held[0] == 0
+
+
+def test_pending_marker_uses_bounded_nofollow_port(repo, monkeypatch):
+    from ddflow.api import dispatch as api
+
+    pending, _done = api._tick_paths(repo, "e" * 24)
+    pending.parent.mkdir(parents=True, exist_ok=True)
+    actual = api.FS.read_regular_file_nofollow
+    calls = []
+
+    def capped(path, *, limit=None):
+        calls.append(limit)
+        return actual(path, limit=limit)
+
+    monkeypatch.setattr(api.FS, "read_regular_file_nofollow", capped)
+    pending.write_bytes(b"{}" + b"x" * api._PENDING_MAX_BYTES)
+    assert api._pending_document(pending) == (None, None)
+    assert calls == [api._PENDING_MAX_BYTES + 1]
+
+    pending.write_text('{"reservation_id":"resident"}', encoding="utf-8")
+    document, version = api._pending_document(pending)
+    assert document == {"reservation_id": "resident"}
+    assert version == api.DG.content_digest(pending.read_bytes())
+
+
 def test_lost_done_marker_does_not_duplicate_durable_audit(repo):
     from ddflow.api.dispatch import _tick_paths
 
@@ -1482,16 +1539,61 @@ def test_legacy_monitor_mcp_key_is_normalized_without_rewriting_route(cfg):
         "state": "actionable",
         "next_call": {
             "cli": "ddflow recover ITEM --adopt --agent controller --repo /work/tree",
-            "mcp": {"m": "claim", "arguments": {"id": "ITEM", "adopt": True}},
+            "mcp": {
+                "m": "claim",
+                "a": {"id": "ITEM", "adopt": True},
+                "expected_outcome": "owner adopted",
+            },
+            "instruction": "run this in the owning session",
         },
     }
     action = contract(cfg, [row], controller="controller")["actions"][0]
     assert action["next_call"]["cli"] == row["next_call"]["cli"]
+    assert action["next_call"]["instruction"] == "run this in the owning session"
     assert action["next_call"]["mcp"] == {
         "tool": "claim",
         "arguments": {"id": "ITEM", "adopt": True},
+        "expected_outcome": "owner adopted",
     }
     assert "m" not in action["next_call"]["mcp"]
+
+
+def test_legacy_monitor_mcp_with_no_arguments_is_normalized(cfg):
+    from ddflow.services.dispatch.actions import contract
+
+    row = {
+        "verb": "recover",
+        "item": "ITEM",
+        "state": "actionable",
+        "next_call": {
+            "cli": "ddflow recover ITEM --adopt --agent controller",
+            "mcp": {"tool": "claim"},
+        },
+    }
+    action = contract(cfg, [row], controller="controller")["actions"][0]
+    assert action["next_call"] == {
+        "cli": "ddflow recover ITEM --adopt --agent controller",
+        "mcp": {"tool": "claim", "arguments": {}},
+    }
+
+
+@pytest.mark.parametrize("mcp", ['ddflow_claim {"id":"ITEM"}', {"tool": 42}])
+def test_malformed_legacy_monitor_mcp_degrades_instead_of_aborting(cfg, mcp):
+    from ddflow.services.dispatch.actions import contract
+
+    row = {
+        "verb": "recover",
+        "item": "ITEM",
+        "state": "actionable",
+        "next_call": {
+            "cli": "legacy monitor invocation",
+            "mcp": mcp,
+        },
+    }
+    action = contract(cfg, [row], controller="controller")["actions"][0]
+    assert action["next_call"]["mcp"]["tool"] == "ddflow_claim"
+    assert action["next_call"]["mcp"]["arguments"]["id"] == "ITEM"
+    assert action["next_call"]["mcp"]["arguments"]["as_agent"] == "controller"
 
 
 def test_peer_owned_launch_template_is_never_a_refill_target(repo, monkeypatch):

@@ -281,12 +281,16 @@ def _monitor_call(
     call = row.get("next_call")
     if isinstance(call, dict) and call.get("cli") and call.get("mcp"):
         mcp = call["mcp"]
-        if not isinstance(mcp, dict):
-            raise ValueError("monitor call MCP payload is not an object")
-        tool = mcp.get("tool") or mcp.get("m")
-        if not tool or not isinstance(mcp.get("arguments"), dict):
-            raise ValueError("monitor call MCP payload lacks tool and arguments")
-        return _call(call["cli"], tool, dict(mcp["arguments"]))
+        if isinstance(mcp, dict):
+            tool = mcp.get("tool") or mcp.get("m")
+            arguments = mcp.get("arguments", mcp.get("a", {}))
+            if isinstance(tool, str) and tool and isinstance(arguments, dict):
+                details = {k: v for k, v in mcp.items() if k not in {"m", "a"}}
+                return {
+                    **call,
+                    "mcp": {**details, "tool": tool, "arguments": dict(arguments)},
+                }
+    # Malformed or pre-@2 monitor calls degrade this row; they never abort the other rows.
     return mechanical_action(
         cfg,
         verb,

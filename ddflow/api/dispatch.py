@@ -13,7 +13,6 @@ Read-only except the explicit tick audit and pause/resume flag writes. See dispa
 from __future__ import annotations
 
 import json
-import os
 import shlex
 import uuid
 from dataclasses import asdict, dataclass, replace
@@ -259,6 +258,15 @@ def _tick_paths(repo: Path, fingerprint: str) -> tuple[Path, Path]:
 
 
 def _complete_marker(log, stream: dict[str, Any], done: Path, pending: Path | None = None) -> None:
+    # The optimistic decide callback and post-append finalization share this lock.
+    # Neither may observe/delete another writer's still-unrecorded reservation.
+    with log.transaction():
+        _complete_marker_locked(log, stream, done, pending)
+
+
+def _complete_marker_locked(
+    log, stream: dict[str, Any], done: Path, pending: Path | None = None
+) -> None:
     material = FS.read_json(done)
     if not isinstance(material, dict):
         material = {}
@@ -278,16 +286,11 @@ def _complete_marker(log, stream: dict[str, Any], done: Path, pending: Path | No
 
 
 def _pending_document(path: Path) -> tuple[dict[str, Any] | None, str | None]:
-    """Read and validate a bounded marker version without a replace-in-flight blind spot."""
+    """Read and validate a bounded no-follow marker version."""
+    raw = FS.read_regular_file_nofollow(path, limit=_PENDING_MAX_BYTES + 1)
+    if raw is None or len(raw) > _PENDING_MAX_BYTES:
+        return None, None
     try:
-        with path.open("rb") as stream:
-            raw = stream.read(_PENDING_MAX_BYTES + 1)
-            current = path.stat()
-            descriptor = os.fstat(stream.fileno())
-            if (current.st_dev, current.st_ino) != (descriptor.st_dev, descriptor.st_ino):
-                return None, None
-        if len(raw) > _PENDING_MAX_BYTES:
-            return None, None
         material = json.loads(raw)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None, None
@@ -343,6 +346,25 @@ def _pending_process(log, pending: Path) -> tuple[str, str | None]:
 
 
 def _begin_tick(log, stream: dict[str, Any]) -> str | None:
+    """Recover lost markers outside the append lock; serialize every marker mutation."""
+    fingerprint = stream["fingerprint"]
+    pending, done = _tick_paths(log.root, fingerprint)
+    # An absent pair might mean that a completed audit lost its derived markers. The
+    # authoritative search stays outside the writer lock; append-only history cannot
+    # turn a positive result back into unaudited work.
+    lost = (
+        not pending.exists()
+        and not done.exists()
+        and fingerprint in ACT.acted_fingerprints(log.read_all())
+    )
+    with log.transaction():
+        if lost:
+            _complete_marker(log, stream, done, pending)
+            return "done"
+        return _begin_tick_locked(log, stream)
+
+
+def _begin_tick_locked(log, stream: dict[str, Any]) -> str | None:
     """Reserve only after source-of-truth checks and demonstrable reserver cleanup."""
     fingerprint = stream["fingerprint"]
     pending, done = _tick_paths(log.root, fingerprint)
@@ -377,10 +399,6 @@ def _begin_tick(log, stream: dict[str, Any]) -> str | None:
         if not _delete_if_same(pending, marker_digest):
             return None
         # A provably dead reservation was removed; fall through to a fresh reservation.
-    # A lost done marker protects at-most-once semantics only via authoritative events.
-    if fingerprint in ACT.acted_fingerprints(log.read_all()):
-        _complete_marker(log, stream, done)
-        return "done"
     try:
         FS.atomic_write(
             pending,

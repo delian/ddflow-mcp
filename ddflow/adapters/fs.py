@@ -113,13 +113,16 @@ def _verify_parent(path: Path | str, identity: os.stat_result) -> None:
         raise OSError(f"parent directory changed during exclusive write: {parent}")
 
 
-def read_regular_file_nofollow(path: Path | str) -> bytes | None:
-    """Read one current regular file beneath a verified parent; any race or error means no match.
+def read_regular_file_nofollow(path: Path | str, *, limit: int | None = None) -> bytes | None:
+    """Read one current regular file beneath a verified parent, with an optional byte cap.
 
-    The no-follow descriptor and inode observations close the check/read gap without following a
+    A limit of N reads at most N bytes, allowing the caller to identify oversize input. The
+    no-follow descriptor and inode observations close the check/read gap without following a
     substituted symlink. Disappearance, denial and descriptor failures are unavailable evidence,
     not exceptions that can abort a caller's remaining filesystem work.
     """
+    if limit is not None and limit < 0:
+        raise ValueError("read limit must be non-negative")
     try:
         dfd, name, identity = _safe_parent(path, make=False)
         try:
@@ -134,8 +137,15 @@ def read_regular_file_nofollow(path: Path | str) -> bytes | None:
                 if not stat.S_ISREG(opened.st_mode):
                     return None
                 chunks = []
-                while chunk := os.read(fd, 1 << 20):
+                remaining = limit
+                while remaining is None or remaining > 0:
+                    maximum = 1 << 20 if remaining is None else min(1 << 20, remaining)
+                    chunk = os.read(fd, maximum)
+                    if not chunk:
+                        break
                     chunks.append(chunk)
+                    if remaining is not None:
+                        remaining -= len(chunk)
                 current = os.stat(name, dir_fd=dfd, follow_symlinks=False)
                 if (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino):
                     return None

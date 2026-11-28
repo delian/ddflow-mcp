@@ -120,6 +120,17 @@ def test_fake_conforms():
     fs_conformance(_Mem())
 
 
+def test_regular_file_read_honors_cap_without_changing_default(tmp_path):
+    target = tmp_path / "marker.json"
+    target.write_bytes(b"a" * 5000)
+
+    assert F.read_regular_file_nofollow(target, limit=4097) == b"a" * 4097
+    assert F.read_regular_file_nofollow(target) == b"a" * 5000
+    assert F.read_regular_file_nofollow(target, limit=0) == b""
+    with pytest.raises(ValueError, match="non-negative"):
+        F.read_regular_file_nofollow(target, limit=-1)
+
+
 def test_fake_records_calls_and_moves_directories():
     f = FakeFs({"/r/x/a": b"A", "/r/x/b/c": b"C"})
     f.move("/r/x", "/r/y")
