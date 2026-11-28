@@ -1,0 +1,53 @@
+"""Stale MCP gate decisions must use the checkout's current rule engine."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from ddflow.surfaces import mcp_codeskew as CS
+from ddflow.surfaces.mcp import Server
+
+
+def _call(srv: Server, name: str, arguments: dict) -> dict:
+    reply = srv.handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": {"as_agent": "me", **arguments}},
+        }
+    )
+    return reply["result"]
+
+
+@pytest.mark.parametrize("name", ["ddflow_complete", "ddflow_merge"])
+def test_gate_writing_call_on_stale_server_runs_fresh_process(
+    tmp_path: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    root = tmp_path / "pkg"
+    root.mkdir()
+    gate = root / "gate.py"
+    gate.write_text("RULE = 'old'\n", encoding="utf-8")
+    monkeypatch.setattr(CS, "_START", {})
+    CS.arm(root)
+    gate.write_text("RULE = 'current'\n", encoding="utf-8")
+
+    calls: list[list[str]] = []
+
+    def fresh(argv: list[str], timeout_s: float) -> tuple[int, str, str]:
+        calls.append(argv)
+        return 3, '{"result": "fresh-current-rule"}', ""
+
+    monkeypatch.setattr(CS, "fresh_cli", fresh)
+
+    arguments = {"id": "T1"}
+    if name == "ddflow_complete":
+        arguments["check"] = True
+    res = _call(Server(repo), name, arguments)
+    text = "\n".join(c["text"] for c in res["content"])
+    assert "fresh-current-rule" in text
+    assert calls
+    assert "-m" in calls[0] and "ddflow" in calls[0]
+    assert "--repo" in calls[0] and str(repo) in calls[0]

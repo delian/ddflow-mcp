@@ -28,6 +28,10 @@ a call into an error.
 from __future__ import annotations
 
 import threading
+import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -158,6 +162,107 @@ def refusal(name: str, args: dict[str, Any], exc: Exception) -> dict[str, Any] |
     )
     meta = {"exit": 3, "restart_required": True, "changed_files": len(files)}
     return {"content": [{"type": "text", "text": body}], "isError": False, "_meta": meta}
+
+
+GATE_WRITES = frozenset({"ddflow_complete", "ddflow_merge"})
+
+
+def _cli_argv(name: str, repo: Path, agent: str, args: dict[str, Any]) -> list[str]:
+    command = "complete" if name == "ddflow_complete" else "merge"
+    argv = [sys.executable, "-m", "ddflow", "--repo", str(repo), "--agent", agent, "--json", command]
+    item = str(args.get("id") or "")
+    if item:
+        argv.append(item)
+    if name == "ddflow_complete":
+        for key, flag in (
+            ("sha", "--sha"),
+            ("model", "--model"),
+            ("changelog", "--changelog"),
+            ("regression_test", "--regression-test"),
+            ("lint_exempt", "--lint-exempt"),
+            ("approval", "--approval"),
+        ):
+            value = args.get(key)
+            if value:
+                argv.extend([flag, str(value)])
+        for key, flag in (("force", "--force"), ("check", "--check")):
+            if args.get(key):
+                argv.append(flag)
+        mutation = args.get("mutation")
+        if mutation:
+            argv.extend(["--mutation", json.dumps(mutation, separators=(",", ":"))])
+    else:
+        for key, flag in (
+            ("message", "--message"),
+            ("approval", "--approval"),
+            ("branch", "--branch"),
+            ("model", "--model"),
+        ):
+            value = args.get(key)
+            if value:
+                argv.extend([flag, str(value)])
+        for key, flag in (
+            ("queue", "--queue"),
+            ("keep", "--keep"),
+            ("allow_dirty", "--allow-dirty"),
+            ("allow_empty", "--allow-empty"),
+            ("force", "--force"),
+        ):
+            if args.get(key):
+                argv.append(flag)
+    return argv
+
+
+def fresh_cli(argv: list[str], timeout_s: float) -> tuple[int, str, str]:
+    """Run the current ddflow CLI in a fresh process. Never reuses loaded gate modules."""
+    try:
+        env = dict(os.environ)
+        root = str(package_root())
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, (root, env.get("PYTHONPATH", ""))))
+        proc = subprocess.run(
+            argv,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            check=False,
+        )
+        return proc.returncode, proc.stdout, proc.stderr
+    except subprocess.TimeoutExpired as exc:
+        stdout = exc.stdout if isinstance(exc.stdout, str) else ""
+        stderr = exc.stderr if isinstance(exc.stderr, str) else "fresh process timed out"
+        return 2, stdout, str(stderr)
+    except OSError as exc:
+        return 2, "", f"fresh process unavailable: {exc}"
+
+
+def fresh_gate_decision(
+    srv: Any, name: str, args: dict[str, Any], agent: str, timeout_s: float = 300.0
+) -> dict[str, Any] | None:
+    """On stale gate writes, decide through a fresh CLI process on disk-current code."""
+    if name not in GATE_WRITES:
+        return None
+    files = changed()
+    if not files:
+        return None
+    argv = _cli_argv(name, srv.repo, agent, args)
+    code, stdout, stderr = fresh_cli(argv, timeout_s)
+    text = stdout.strip() or stderr.strip()
+    if not text:
+        text = "fresh ddflow process completed without output"
+    available = code in (0, 2)
+    meta = {"exit": code, "fresh_process": True, "changed_files": len(files)}
+    if code not in (0, 1, 2, 3):
+        code = 2
+        meta["exit"] = code
+    if code == 2:
+        meta["unavailable"] = True
+        available = True
+    return {
+        "content": [{"type": "text", "text": text}],
+        "isError": code not in (0, 2) and not available,
+        "_meta": meta,
+    }
 
 
 def append_note(result: dict[str, Any]) -> dict[str, Any]:
