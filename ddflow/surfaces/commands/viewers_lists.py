@@ -266,7 +266,7 @@ def cmd_list(a, c: Ctx) -> int:
         )
     if "rows" in out.data and kind == "phase":
         st = c.store.ensure(c.log)
-        annotate_phase_rows(st, c.cfg, out.data["rows"])
+        annotate_phase_rows(st, c.cfg, out.data["rows"], agent=c.requested_agent or c.log.agent_id)
     if c.json:
         emit_json(_json_body(out))
         if out.exit not in (OK, NOTHING):

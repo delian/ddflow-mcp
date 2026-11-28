@@ -139,7 +139,7 @@ def test_phase_status_all_and_selector_refusals(repo: Path):
         assert json.loads(out)["reason"]
 
 
-def test_mcp_expansion_reuses_list_and_status_is_only_a_view_action(repo: Path):
+def test_mcp_expansion_reuses_list_and_status_is_only_a_view_action(repo: Path, monkeypatch):
     from ddflow.surfaces.mcp import Server
     from ddflow.surfaces.tools import TOOLS
     from ddflow.surfaces.tools.families import FAMILIES, HOT_SINGLES
@@ -158,6 +158,11 @@ def test_mcp_expansion_reuses_list_and_status_is_only_a_view_action(repo: Path):
     assert status["phases"][0]["id"] == "P1"
     assert status["phases"][0]["ready"] == 1
 
+    for profile in ("lean", "families"):
+        monkeypatch.setenv("DDFLOW_MCP_TOOLS", profile)
+        listed = Server(repo).handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+        names = {tool["name"] for tool in listed["result"]["tools"]}
+        assert "ddflow_phase_status" not in names and "ddflow_view" in names
     assert FAMILIES["ddflow_view"].members["phase_status"] == "ddflow_phase_status"
     assert "ddflow_phase_status" not in HOT_SINGLES
     assert "ddflow_phase_status" not in {
@@ -187,6 +192,25 @@ def test_phase_view_adds_no_always_listed_tool_and_stays_within_measured_budget(
     # Main measured 59,047 before this action; 353 bytes cover its listing delta and slack.
     assert families + singles <= 59_400
     assert len(HOT_SINGLES) == 10
+
+
+def test_ready_count_uses_the_callers_agent_on_cli_and_mcp(repo: Path):
+    from ddflow.surfaces.tools import TOOLS
+
+    run_cli(repo, "init")
+    _phase(repo, "P1", "Core")
+    _task(repo, "P1.T1", "P1", "held", "shared/*")
+    _task(repo, "P1.T2", "P1", "free for the holder", "shared/*")
+    assert run_cli(repo, "claim", "P1.T1", "--no-worktree", agent="holder")[0] == OK
+    offered = _json(*run_cli(repo, "next", "--phase", "P1", "--json", agent="holder"))
+    assert [r["id"] for r in offered["ready"]] == ["P1.T2"]
+
+    listed = _json(*run_cli(repo, "phase", "list", "--json", agent="holder"))["rows"][0]
+    status = TOOLS["ddflow_phase_status"]["api"](repo, {"id": "P1"}, "holder").data["phases"][0]
+    mcp = TOOLS["ddflow_list"]["api"](repo, {"kind": "phase"}, "holder").data["rows"][0]
+
+    # The holder's own overlapping lease does not block T2; an anonymous tally wrongly does.
+    assert listed["ready"] == status["ready"] == mcp["ready"] == 1
 
 
 def test_phase_list_uses_one_shared_planner_projection(repo: Path, monkeypatch):

@@ -68,6 +68,7 @@ TOOLS: dict[str, dict[str, Any]] = {
             mode=a.get("mode", "") or "ranked",
             sources=a.get("sources", "") or "",
             source=a.get("source", "") or "",
+            requested_agent=agent,
         ),
         "payload": "",
     },

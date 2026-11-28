@@ -94,9 +94,11 @@ def phase_progress(st: Any, phase_id: str) -> tuple[int, int]:
     return n.done, n.live
 
 
-def annotate_phase_rows(st: Any, cfg: Any, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Add done/ready/total to phase rows using one planner read for the whole page."""
-    ready, _blocked = V.phase_view_tally(st, cfg)
+def annotate_phase_rows(
+    st: Any, cfg: Any, rows: list[dict[str, Any]], *, agent: str = ""
+) -> list[dict[str, Any]]:
+    """Add done/ready/total using one planner read in the caller's agent context."""
+    ready, _blocked = V.phase_view_tally(st, cfg, agent=agent)
     for row in rows:
         row["done"], row["total"] = phase_progress(st, row["id"])
         row["ready"] = ready.get(row["id"], 0)
@@ -198,6 +200,7 @@ def view_read(  # noqa: PLR0913 -- one tool carries every viewer filter
     sources: str = "",
     source: str = "",
     offset: int = 0,
+    requested_agent: str = "",
 ) -> O.Outcome:
     """The one read over every viewer (task|phase|bug|research|session|search): the same
     rows and shape as the CLI's `list` / `session list|show` / `search` with `--json`.
@@ -256,8 +259,8 @@ def view_read(  # noqa: PLR0913 -- one tool carries every viewer filter
     if "filters" in out.data:
         out.data["filters"] = _filters(out.data["filters"])
     if kind == "phase" and "rows" in out.data:
-        _log, cfg, st = _load(repo)
-        annotate_phase_rows(st, cfg, out.data["rows"])
+        log, cfg, st = _load(repo, requested_agent)
+        annotate_phase_rows(st, cfg, out.data["rows"], agent=log.agent_id)
     return out
 
 
