@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from conftest import pass_pipeline, run_cli
 from helpers import git as _git
 from test_na_required_gate import _worktree_with_change
+from test_verify_shas import _repo_with_rewrite
 
 from ddflow.api.lifecycle.complete import finish
 from ddflow.core.model import fold
@@ -65,23 +66,66 @@ def test_complete_accepts_an_abbreviated_recorded_landing(repo):
     assert json.loads(out)["sha"] == merged
 
 
+def test_complete_without_sha_preserves_an_unavailable_recorded_landing(repo):
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "note", "--globs", "docs/**")
+    landing = "deadbeef" * 5
+    EventLog(repo, "legacy").append(
+        "worktree.merged", "T1", {"sha": landing, "landed_after": landing}
+    )
+    pass_pipeline(repo, "T1", omit=("merge",))
+    run_cli(
+        repo,
+        "gate",
+        "record",
+        "T1",
+        "merge",
+        "--outcome",
+        "passed",
+        "--evidence",
+        "legacy merge event",
+    )
+
+    code, out, err = run_cli(repo, "complete", "T1", "--model", "claude-sonnet-5-5", agent="a1")
+
+    assert code == 0, out + err
+    assert fold(EventLog(repo).read_all(), strict=False).items["T1"].merged_sha == landing
+
+
 def test_landed_after_is_an_accepted_landing_spelling(repo):
     landing = _git(repo, "rev-parse", "HEAD")
     item = SimpleNamespace(merged_sha="", landed_after=landing)
 
-    assert finish._validated_completion_sha(repo, item, landing[:12]) == (landing, "")
+    assert finish._validated_completion_sha(repo, item, landing[:12]) == (landing, "", "")
+
+
+def test_an_on_base_patch_equivalent_of_the_landing_is_accepted(repo):
+    old, twin = _repo_with_rewrite(repo)
+    item = SimpleNamespace(id="T1", base="main", merged_sha=old, landed_after="")
+
+    assert finish._validated_completion_sha(repo, item, twin) == (twin, "", "")
+
+
+def test_an_unavailable_recorded_landing_warns_without_a_vacuous_match(repo):
+    other = _git(repo, "rev-parse", "HEAD")
+    item = SimpleNamespace(id="T1", base="main", merged_sha="deadbeef" * 5, landed_after="")
+
+    resolved, error, warning = finish._validated_completion_sha(repo, item, other)
+    assert resolved == other and not error
+    assert "does not match" in warning
+    assert "ddflow correct T1 --field sha" in warning
 
 
 def test_a_non_commit_object_is_not_an_explicit_completion_sha(repo):
     tree = _git(repo, "rev-parse", "HEAD^{tree}")
     item = SimpleNamespace(merged_sha="", landed_after="")
 
-    resolved, error = finish._validated_completion_sha(repo, item, tree)
-    assert not resolved and "names no commit" in error
+    resolved, error, warning = finish._validated_completion_sha(repo, item, tree)
+    assert not resolved and not warning and "names no commit" in error
 
 
-def test_complete_refuses_a_real_commit_that_is_not_the_landing(repo):
-    _merged(repo)
+def test_complete_warns_on_a_real_non_landing_and_allows_immediate_correction(repo):
+    merged = _merged(repo)
     _git(repo, "commit", "--allow-empty", "-qm", "unrelated later commit")
     unrelated = _git(repo, "rev-parse", "HEAD")
 
@@ -91,13 +135,28 @@ def test_complete_refuses_a_real_commit_that_is_not_the_landing(repo):
         "T1",
         "--sha",
         unrelated,
-        "--force",
         "--model",
         "claude-sonnet-5-5",
         agent="a1",
     )
 
-    assert code == 3, out + err
-    assert "not this item's landing" in err
+    assert code == 0, out + err
+    assert "does not match" in err
     assert "ddflow correct T1 --field sha" in err
-    assert fold(EventLog(repo).read_all(), strict=False).items["T1"].state != "done"
+    assert fold(EventLog(repo).read_all(), strict=False).items["T1"].state == "done"
+    assert LG.build(EventLog(repo).read_all(), "T1")["sha"] == unrelated
+
+    code, out, err = run_cli(
+        repo,
+        "correct",
+        "T1",
+        "--field",
+        "sha",
+        "--text",
+        merged,
+        "--reason",
+        "wrong explicit completion commit",
+    )
+    assert code == 0, out + err
+    assert fold(EventLog(repo).read_all(), strict=False).items["T1"].merged_sha == merged
+    assert LG.build(EventLog(repo).read_all(), "T1")["sha"] == merged

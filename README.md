@@ -176,9 +176,11 @@ and land the change. ddflow cannot make an agent follow instructions, but it mak
 skipping them visible: the commit hook `adopt` installs flags a commit made without a
 lease (or refuses it, if you set `[enforce].commit_without_lease = "block"`), and
 `ddflow complete` refuses an item whose gates carry no outcome. An explicit completion
-`--sha` must resolve to a commit and match the item's recorded landing; if an older log
-already holds a wrong completion SHA, `ddflow correct <id> --field sha --text SHA --reason
-WHY` replaces what the item and its completion report show while keeping the original event.
+`--sha` must resolve to a commit; a real commit that does not match the recorded landing gets
+an explicit warning. A shallow or partial clone that cannot resolve an explicit object cannot
+use that flag, but `complete` without it keeps using the recorded merge as before. If a log
+already holds a wrong completion SHA, `ddflow correct <id> --field sha --text SHA --reason WHY`
+replaces what the item and its completion report show while keeping the original event.
 Watch it with `ddflow board`, and ask `ddflow doctor` at any point whether the project is healthy.
 
 ---
