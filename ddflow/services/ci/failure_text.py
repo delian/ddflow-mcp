@@ -36,6 +36,22 @@ _PYTEST = re.compile(
     + r")/pytest-of-[^/\s]+/pytest-\d+"
     + _END
 )
+#: A scoped private basetemp, whose root may be outside a checkout or a conventional temp folder.
+#: It is admitted only with pytest's own run directory and a following test-work directory: an
+#: arbitrary path above ``pytest-of-*`` (or a lookalike string with no test below it) is not erased.
+#: The whole location through ``pytest-N`` is replaced; the test-work path and diagnostic text stay.
+_SCOPED_PYTEST = re.compile(
+    r"(?<![\w.\-/\\])"
+    r"(?:(?:[A-Za-z]:)?[/\\]|"
+    + re.escape(TREE)
+    + r"[/\\])"
+    + r"(?:[^\s:'\",)\]]*?[/\\])?"
+    + r"[^/\\\s:'\",)\]]+[/\\][^/\\\s:'\",)\]]+[/\\]"
+    + r"pytest-of-[^/\\\s]+[/\\]pytest-\d+"
+    + r"(?=[/\\](?:popen-gw\d+|test_[^/\\\s]*\d+)[/\\])"
+)
+#: Normalise separators in the matched path alone, ending at the same boundary as the other roots.
+_PYTEST_TAIL = re.compile(re.escape(PYTEST_TMP) + r"(?P<tail>[/\\][^\s:'\")\],]*)")
 
 
 def normalise(text: str, roots: Iterable[str] = ()) -> str:
@@ -53,7 +69,9 @@ def normalise(text: str, roots: Iterable[str] = ()) -> str:
     text = re.sub(
         "(?:" + re.escape(TREE) + "){2,}", TREE, text
     )  # a scratch tree holding a worktree: one root
-    return _PYTEST.sub(PYTEST_TMP, text)  # last: a pytest temp may sit inside a tree
+    text = _SCOPED_PYTEST.sub(PYTEST_TMP, text)
+    text = _PYTEST.sub(PYTEST_TMP, text)  # last: a pytest temp may sit inside a tree
+    return _PYTEST_TAIL.sub(lambda m: PYTEST_TMP + m["tail"].replace("\\", "/"), text)
 
 
 def digest(text: str, roots: Iterable[str] = ()) -> str:
