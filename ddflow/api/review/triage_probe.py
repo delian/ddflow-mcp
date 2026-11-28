@@ -125,8 +125,16 @@ def _missing_required_argument(words: list[str]) -> bool:
     """Do the parts after a runner or pytest selection flag still lack its operand?"""
     pytest = False
     for index, word in enumerate(words):
-        if word.rsplit("/", 1)[-1] in {"pytest", "py.test"}:
+        runner = word.rsplit("/", 1)[-1]
+        if runner in {"pytest", "py.test"}:
             pytest = True
+        if (
+            runner in {"python", "python3"}
+            and index + 1 < len(words)
+            and words[index + 1] in {"-m", "-c"}
+            and (index + 2 == len(words) or words[index + 2].startswith("-"))
+        ):
+            return True
         if (
             pytest
             and word in {"-k", "-m"}
@@ -156,7 +164,7 @@ def _quotes_a_command(probe: str) -> bool:
             return True
         if len(words) == 1 or _missing_required_argument(words):
             continue
-        if words[0] in _COMMAND_WORDS or FS.which(words[0]) is not None:
+        if words[0].rsplit("/", 1)[-1] in _COMMAND_WORDS or FS.which(words[0]) is not None:
             return True
 
     return False
