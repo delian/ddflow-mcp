@@ -12,8 +12,11 @@ Read-only except the explicit tick audit and pause/resume flag writes. See dispa
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import shlex
+import uuid
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -53,6 +56,7 @@ from .lifecycle.reservations import _reservation_hold, _resource_blocker
 
 _FINGERPRINT_LENGTH = 24
 _FINGERPRINT_CHARS = frozenset("0123456789abcdef")
+_PENDING_MAX_BYTES = 4096
 
 #: The two modes; `--tick` is `--plan` plus one lock-collapsed `dispatch.acted` event.
 MODES = ("plan", "tick")
@@ -262,20 +266,54 @@ def _complete_marker(log, stream: dict[str, Any], done: Path, pending: Path | No
     # never a way to cancel another process's still-unrecorded reservation.
     FS.atomic_write(done, json.dumps(material))
     if pending is not None:
-        pending.unlink()
+        pending.unlink(missing_ok=True)
     FS.fsync_dir(done.parent)
 
 
-def _pending_process(log, pending: Path) -> str:
-    material = FS.read_json(pending)
-    reservation = material.get("reservation") if isinstance(material, dict) else None
+def _pending_document(path: Path) -> tuple[dict[str, Any] | None, str | None]:
+    """Read and validate a bounded marker version without a replace-in-flight blind spot."""
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(_PENDING_MAX_BYTES + 1)
+            current = path.stat()
+            descriptor = os.fstat(stream.fileno())
+            if (current.st_dev, current.st_ino) != (descriptor.st_dev, descriptor.st_ino):
+                return None, None
+        if len(raw) > _PENDING_MAX_BYTES:
+            return None, None
+        material = json.loads(raw)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None, None
+    if not isinstance(material, dict):
+        return None, None
+    return material, hashlib.sha256(raw).hexdigest()
+
+
+def _delete_if_same(pending: Path, fingerprint: str | None) -> bool:
+    """Unlink only the exact earlier version; another reserver's work disappears never."""
+    if not pending.exists():
+        return True
+    _current, actual = _pending_document(pending)
+    if actual is None:
+        return False
+    if actual != fingerprint:
+        return False
+    pending.unlink(missing_ok=True)
+    return True
+
+
+def _pending_process(log, pending: Path) -> tuple[str, str | None]:
+    material, marker_fingerprint = _pending_document(pending)
+    if material is None or not material.get("reservation_id"):
+        return "unknown", None
+    reservation = material.get("reservation")
     if not isinstance(reservation, dict) or type(reservation.get("pid")) is not int:
-        return "unknown"
+        return "unknown", marker_fingerprint
     if not all(
         isinstance(reservation.get(key), str) and reservation.get(key)
         for key in ("session", "boot_id", "pidns", "start")
     ):
-        return "unknown"
+        return "unknown", marker_fingerprint
     fields = ("session", "boot_id", "pidns", "host", "start")
     resident = _resident(log)
     same = (
@@ -283,7 +321,7 @@ def _pending_process(log, pending: Path) -> str:
         and reservation["pid"] == resident.pid
     )
     if same:
-        return "ours"
+        return "ours", marker_fingerprint
     try:
         owner = PO.Instance(
             **{
@@ -292,9 +330,9 @@ def _pending_process(log, pending: Path) -> str:
             }
         )
     except (TypeError, ValueError):
-        return "unknown"
+        return "unknown", marker_fingerprint
     verdict, _why = PO.verdict(owner, resident)
-    return verdict
+    return verdict, marker_fingerprint
 
 
 def _begin_tick(log, stream: dict[str, Any]) -> str | None:
@@ -317,24 +355,29 @@ def _begin_tick(log, stream: dict[str, Any]) -> str | None:
         if fingerprint in ACT.acted_fingerprints(log.read_all()):
             _complete_marker(log, stream, done, pending)
             return "done"
-        state = _pending_process(log, pending)
-        if state == "dead":
-            pending.unlink()
-        elif state != "ours":
-            return None
-        else:
+        state, marker_digest = _pending_process(log, pending)
+        if state == "ours":
             return "reserve"
-    FS.atomic_write(
-        pending,
-        json.dumps(
-            {
-                "fingerprint": fingerprint,
-                "tick_id": stream["tick_id"],
-                "reservation": asdict(_resident(log)),
-            }
-        ),
-        exclusive=True,
-    )
+        if not state == "dead":
+            return None
+        if not _delete_if_same(pending, marker_digest):
+            return None
+        # A provably dead reservation was removed; fall through to a fresh reservation.
+    try:
+        FS.atomic_write(
+            pending,
+            json.dumps(
+                {
+                    "fingerprint": fingerprint,
+                    "tick_id": stream["tick_id"],
+                    "reservation_id": uuid.uuid4().hex,
+                    "reservation": asdict(_resident(log)),
+                }
+            ),
+            exclusive=True,
+        )
+    except FileExistsError:
+        return None
     return "reserve"
 
 
@@ -792,6 +835,52 @@ def _audit_tick(read: _Read, stream: dict[str, Any]) -> bool:
     return True
 
 
+def _pending_wait_action(read: _Read, stream: dict[str, Any]) -> dict[str, Any]:
+    fingerprint = stream["fingerprint"]
+    pending, _done = _tick_paths(read.repo, fingerprint)
+    marker = FS.read_json(pending)
+    if not isinstance(marker, dict):
+        marker = {}
+    owner = marker.get("reservation") if isinstance(marker.get("reservation"), dict) else {}
+    who = {
+        key: owner.get(key, "") for key in ("session", "boot_id", "pidns", "host", "pid", "start")
+    }
+    why = (
+        f"pending tick reservation {fingerprint} cannot be proven finished. Inspect its reserver "
+        f"before retrying; never remove/replace a live or unobservable reservation. Retry once after "
+        f"{read.cfg.dispatch.next_check_s}s when provably finished or already durably acted."
+    )
+    evidence = [
+        {
+            "kind": "pending_reservation",
+            "fingerprint": fingerprint,
+            "reservation_id": str(marker.get("reservation_id") or ""),
+            "path": str(pending),
+            "reserver": who,
+        }
+    ]
+    args = {"view": "owners"}
+    cli = ACT._target("ddflow lanes owners", args, read.me, read.repo)
+    return {
+        "schema": "dispatch_action@2",
+        "id": f"wait:reservation:{fingerprint}",
+        "verb": "wait",
+        "mode": "ask",
+        "state": "waiting_operator",
+        "lane": "",
+        "item": "",
+        "owner": "operator",
+        "why": why,
+        "evidence": evidence,
+        "actor": dict(ACT.ACTOR),
+        "blocker": {"kind": "pending_reservation", "detail": why, "reserver": who},
+        "question": why,
+        "attempt_budget": 1,
+        "retry_after_s": read.cfg.dispatch.next_check_s,
+        "next_call": ACT._call(cli, "ddflow_lanes", args),
+    }
+
+
 def _apply_drain(read: _Read) -> None:
     """A drain covers the legacy projections too, not just dispatch@2 actions."""
     if not (ACT.is_paused(read.events) or not read.cfg.dispatch.enabled):
@@ -832,13 +921,19 @@ def _dispatch_result(read: _Read, since: str) -> O.Outcome:
     if read.mode == "tick" and not stream["unchanged"] and not read.monitor_dirty:
         if not _audit_tick(read, stream):
             data["state"] = "blocked"
-            data["actions"] = []
-            data["actions_omitted"] = data["actions_total"]
+            total = int(data["actions_total"])
+            data["actions"] = (
+                []
+                if read.cfg.dispatch.act.get("wait") == "off"
+                else [_pending_wait_action(read, stream)]
+            )
+            data["actions_total"] = total + len(data["actions"])
+            data["actions_omitted"] = total
             data["starts"] = []
             data["moves"] = []
             data["chains"] = {"chains": []}
-            data["text"] = _render([], [], [], [])
-            blocked_fp = ACT.fingerprint([], data["peers"], "blocked", data["caps"])
+            data["text"] = _render([], [], [], data["actions"])
+            blocked_fp = ACT.fingerprint(data["actions"], data["peers"], "blocked", data["caps"])
             data["fingerprint"] = blocked_fp
             data["tick_id"] = f"tick:{blocked_fp}"
             pending, _done = _tick_paths(read.repo, stream["fingerprint"])

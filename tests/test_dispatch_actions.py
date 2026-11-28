@@ -235,6 +235,21 @@ def test_passive_recovery_and_wait_rows_share_cap(cfg):
     assert out["actions_omitted"] == 1
 
 
+def test_second_operator_unavailable_lanes_stay_visible_inside_cap(cfg):
+    from ddflow.services.dispatch.actions import contract, mechanical_action
+
+    cfg.dispatch.actions_max = 8
+    rows = [
+        mechanical_action(cfg, "recover", item="A", lane="lane-a", controller="controller"),
+        mechanical_action(cfg, "resume", item="B", lane="lane-b", controller="controller"),
+    ]
+    for row in rows:
+        row["state"] = "operator_unavailable"
+    out = contract(cfg, rows, controller="controller")
+    assert [row["item"] for row in out["actions"]] == ["A", "B"]
+    assert out["actions_omitted"] == 0
+
+
 def test_launch_allowance_uses_actual_recent_launch_history(repo):
     from test_orchestrator_monitor import _init_repo
 
@@ -451,8 +466,9 @@ def test_foreign_live_pending_tick_is_never_stolen(repo, sleeper, monkeypatch):
         json.dumps(
             {
                 "fingerprint": fingerprint,
-                "tick_id": stream["tick_id"],
-                "reservation": asdict(owner),
+                    "tick_id": stream["tick_id"],
+                    "reservation_id": "foreign-reserver-resume-incident",
+                    "reservation": asdict(owner),
             }
         ),
     )
@@ -475,7 +491,9 @@ def test_foreign_live_pending_tick_is_never_stolen(repo, sleeper, monkeypatch):
     blocked = api._dispatch_result(read, "")
     assert blocked.exit == 2
     assert blocked.data["state"] == "blocked"
-    assert blocked.data["actions"] == []
+    assert len(blocked.data["actions"]) == 1
+    waiter = blocked.data["actions"][0]
+    _assert_pending_wait(read, owner, blocked, waiter)
     assert pending.exists() and not done.exists()
     assert not [e for e in read.log.read_all() if e.kind == "dispatch.acted"]
 
@@ -491,6 +509,58 @@ def test_foreign_live_pending_tick_is_never_stolen(repo, sleeper, monkeypatch):
     assert finished.data["fingerprint"] == stream["fingerprint"]
     assert any(a["item"] == "READY" for a in finished.data["actions"])
     assert len([e for e in read.log.read_all() if e.kind == "dispatch.acted"]) == 1
+
+
+def _assert_pending_wait(read, owner, blocked, waiter):
+    assert waiter["verb"] == "wait" and waiter["mode"] == "ask"
+    assert waiter["state"] == "waiting_operator" and waiter["owner"] == "operator"
+    assert waiter["attempt_budget"] == 1
+    assert waiter["retry_after_s"] == read.cfg.dispatch.next_check_s
+    assert blocked.data["actions_total"] == 2
+    assert blocked.data["actions_omitted"] == 1
+    assert waiter["evidence"][0]["reserver"]["pid"] == owner.pid
+    assert waiter["next_call"]["mcp"]["tool"] == "ddflow_lanes"
+    assert waiter["next_call"]["mcp"]["arguments"]["view"] == "owners"
+def test_stale_cleanup_never_deletes_a_newer_reservation(repo, monkeypatch):
+    from dataclasses import asdict
+
+    import ddflow.api.dispatch as api
+    from ddflow.infra import fsio as FS
+    from ddflow.infra import procowner as PO
+
+    fingerprint = "c" * 24
+    pending, done = api._tick_paths(repo, fingerprint)
+    stale = {
+        "fingerprint": fingerprint,
+        "tick_id": f"tick:{fingerprint}",
+        "reservation_id": "old-reservation",
+        "reservation": asdict(api._resident(EventLog(repo, "controller"))),
+    }
+    stale["reservation"]["pid"] += 10
+    FS.atomic_write(pending, json.dumps(stale))
+    monkeypatch.setattr(PO, "verdict", lambda _rec, _here: ("dead", "known-dead fixture"))
+    stream = {"fingerprint": fingerprint, "tick_id": stale["tick_id"]}
+    original_delete = api._delete_if_same
+
+    def replaced_while_deleting(path, digest):
+        destination = pending
+        if path == destination:
+            FS.atomic_write(
+                destination,
+                json.dumps({**stale, "reservation_id": "fresh-live-reservation"}),
+            )
+        return original_delete(path, digest)
+
+    monkeypatch.setattr(api, "_delete_if_same", replaced_while_deleting)
+    assert api._begin_tick(EventLog(repo, "controller"), stream) is None
+    assert FS.read_json(pending)["reservation_id"] == "fresh-live-reservation"
+    assert not done.exists()
+
+    pending.unlink()
+    api._complete_marker(
+        EventLog(repo, "controller"), stream, done, pending
+    )  # another actor already removed it: no spurious failure
+    assert done.exists()
 
 
 def test_tick_fingerprint_cannot_escape_index_directory(repo):

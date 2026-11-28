@@ -686,7 +686,7 @@ def _passive_groups(manual: list[dict[str, Any]], explicit: list[dict[str, Any]]
         ),
         None,
     )
-    deferred = [a for a in manual if a not in explicit and a.get("state") != "operator_unavailable"]
+    deferred = [a for a in manual if a not in explicit and a is not unsafe]
     return unsafe, deferred
 
 
