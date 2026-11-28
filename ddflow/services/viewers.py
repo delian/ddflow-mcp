@@ -322,6 +322,11 @@ def phase_view_tally(
     trims it. The cap is an offer policy, not a phase property, so its configurable limit
     must not make ready work disappear from a stable progress view (Bdcce70d036). A cap-held
     item also appears in ``Plan.blocked`` and is excluded from the blocked count here.
+
+    ``overlapped`` is different: it conflicts with an item in the planner's independent
+    offer, so it stays in this view's blocked count rather than being presented as ready
+    work (unlike a merely cap-held item). This is the accepted ready/blocked view, not a
+    verbatim copy of ``Plan.summary``'s diagnostic buckets.
     """
     p = plan(st, cfg, kind="task", now=now, agent=agent)
     ready: dict[str, int] = {}

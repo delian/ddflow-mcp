@@ -52,6 +52,22 @@ def test_phase_list_ready_is_the_uncapped_runnable_count(repo: Path):
     assert "0/2" in out and "ready 2" in out
 
 
+def test_same_plan_overlap_is_a_blocked_conflict_not_uncapped_ready(repo: Path):
+    from ddflow.api.viewers import phase_status
+
+    run_cli(repo, "init")
+    _phase(repo, "P1", "Core")
+    _task(repo, "P1.T1", "P1", "offered", "shared/*")
+    _task(repo, "P1.T2", "P1", "overlapped", "shared/*")
+
+    offered = _json(*run_cli(repo, "next", "--phase", "P1", "--json"))
+    assert len(offered["ready"]) == 1
+    assert _phase_rows(repo)["P1"]["ready"] == 1
+    row = phase_status(repo, "P1").data["phases"][0]
+    # Unlike a cap, a same-plan glob conflict means the items are not independent ready work.
+    assert (row["ready"], row["blocked"], row["next_blocking_dep"]) == (1, 1, "")
+
+
 def test_phase_ready_and_blocked_counts_respect_inherited_phase_needs(repo: Path):
     run_cli(repo, "init")
     _phase(repo, "P1", "Upstream")
