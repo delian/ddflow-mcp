@@ -262,3 +262,20 @@ def test_b29b9b538f8_nested_ci_uses_the_typed_agents_temp_lane(
     after = {p.name for p in lane.parent.iterdir() if p.is_dir() and p.name != "cache"}
     expected_outer = set() if typed_agent else {"ambient-must-not-leak"}
     assert after - before == expected_outer
+
+
+def test_nested_caller_env_rejects_compound_shell_commands():
+    from ddflow.api.gates._execute import _nested_ci_caller_env
+
+    for command in (
+        "ddflow ci run ;ddflow item release --force",
+        "ddflow ci run ||ddflow item release --force",
+        "ddflow ci run |tee out",
+        'ddflow ci run --command "$(ddflow item release --force)"',
+    ):
+        assert _nested_ci_caller_env(G.GateDef(id="ci", command=command), "", "lane-7") is None
+    assert _nested_ci_caller_env(
+        G.GateDef(id="ci", command="ddflow ci run --command `ddflow item release --force`"),
+        "",
+        "lane-7",
+    ) is None

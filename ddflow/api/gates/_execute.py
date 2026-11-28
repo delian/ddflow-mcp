@@ -233,10 +233,17 @@ _NESTED_CI_VALUE_OPTIONS = frozenset({"--repo", "--agent", "-a", "--reason"})
 def _runs_nested_ci(command: str) -> bool:
     """One nested `ddflow [global options] ci run`, with no additional shell command."""
     try:
-        words = shlex.split(command, comments=True, posix=True)
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        words = list(lexer)
     except ValueError:
         return False
-    if "\n" in command or any(word in _SHELL_OPERATORS for word in words) or not words:
+    if (
+        not words
+        or "\n" in command
+        or any(word in _SHELL_OPERATORS for word in words)
+        or any("$(" in word or "`" in word for word in words)
+    ):
         return False
     while words and (words[0] in ("uv", "run", "env") or "=" in words[0]):
         words = words[1:]
