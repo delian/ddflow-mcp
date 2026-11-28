@@ -14,12 +14,13 @@ from __future__ import annotations
 
 import json
 import shlex
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 from ..adapters.clock import DEFAULT as CLOCK
+from ..adapters.proc import current_pid
 from ..config import Config
 from ..core import clock as KLOCK
 from ..core import outcome as O
@@ -27,6 +28,7 @@ from ..core.admission import glob_clashes
 from ..core.graph import closure
 from ..core.schedule import caps, needs_tree, open_slots
 from ..infra import fsio as FS
+from ..infra import procowner as PO
 from ..services import dispatch as PLAN
 from ..services import flowstate as FL
 from ..services import harnessreg as HR
@@ -48,6 +50,9 @@ from .lifecycle.planning import plan_for
 from .lifecycle.pull import _source as _lane_source
 from .lifecycle.pull import _world_and_items
 from .lifecycle.reservations import _reservation_hold, _resource_blocker
+
+_FINGERPRINT_LENGTH = 24
+_FINGERPRINT_CHARS = frozenset("0123456789abcdef")
 
 #: The two modes; `--tick` is `--plan` plus one lock-collapsed `dispatch.acted` event.
 MODES = ("plan", "tick")
@@ -219,9 +224,118 @@ def _index_dir(repo: Path) -> Path:
     return repo / ".ddflow" / "local" / "dispatch-state-v1"
 
 
+def _shard_mark(log) -> list[list[Any]]:
+    return [list(shard) for shard in log.mark(clock=False).shards]
+
+
+def _resident(log) -> PO.Instance:
+    pid = current_pid()
+    return PO.Instance(
+        session=log.agent_id,
+        boot_id=PO.boot_id(),
+        pidns=PO.pid_namespace(),
+        host=PO.hostname(),
+        pid=pid,
+        start=PO.proc_start(pid),
+    )
+
+
 def _tick_paths(repo: Path, fingerprint: str) -> tuple[Path, Path]:
+    if len(fingerprint) != _FINGERPRINT_LENGTH or not set(fingerprint) <= _FINGERPRINT_CHARS:
+        raise ValueError(f"invalid dispatch fingerprint in index: {fingerprint[:40]!r}")
     parent = _index_dir(repo) / fingerprint[:2]
     return parent / f"{fingerprint}.pending", parent / f"{fingerprint}.json"
+
+
+def _complete_marker(log, stream: dict[str, Any], done: Path, pending: Path | None = None) -> None:
+    material = FS.read_json(done)
+    if not isinstance(material, dict):
+        material = {}
+    material.update(
+        {
+            "fingerprint": stream["fingerprint"],
+            "tick_id": stream["tick_id"],
+            "mark": _shard_mark(log),
+        }
+    )
+    # Complete only after proving the event exists in the authoritative log. This is
+    # never a way to cancel another process's still-unrecorded reservation.
+    FS.atomic_write(done, json.dumps(material))
+    if pending is not None:
+        pending.unlink()
+    FS.fsync_dir(done.parent)
+
+
+def _pending_process(log, pending: Path) -> str:
+    material = FS.read_json(pending)
+    reservation = material.get("reservation") if isinstance(material, dict) else None
+    if not isinstance(reservation, dict) or type(reservation.get("pid")) is not int:
+        return "unknown"
+    if not all(
+        isinstance(reservation.get(key), str) and reservation.get(key)
+        for key in ("session", "boot_id", "pidns", "start")
+    ):
+        return "unknown"
+    fields = ("session", "boot_id", "pidns", "host", "start")
+    resident = _resident(log)
+    same = (
+        all(reservation.get(key) == getattr(resident, key) for key in fields)
+        and reservation["pid"] == resident.pid
+    )
+    if same:
+        return "ours"
+    try:
+        owner = PO.Instance(
+            **{
+                key: reservation.get(key, "")
+                for key in ("session", "boot_id", "pidns", "host", "pid", "start")
+            }
+        )
+    except (TypeError, ValueError):
+        return "unknown"
+    verdict, _why = PO.verdict(owner, resident)
+    return verdict
+
+
+def _begin_tick(log, stream: dict[str, Any]) -> str | None:
+    """Reserve only after source-of-truth checks and demonstrable reserver cleanup."""
+    fingerprint = stream["fingerprint"]
+    pending, done = _tick_paths(log.root, fingerprint)
+    if done.exists():
+        material = FS.read_json(done)
+        if (
+            isinstance(material, dict)
+            and material.get("fingerprint") == fingerprint
+            and material.get("mark") == _shard_mark(log)
+        ):
+            return "done"
+        if fingerprint in ACT.acted_fingerprints(log.read_all()):
+            _complete_marker(log, stream, done)
+            return "done"
+        return None
+    if pending.exists():
+        if fingerprint in ACT.acted_fingerprints(log.read_all()):
+            _complete_marker(log, stream, done, pending)
+            return "done"
+        state = _pending_process(log, pending)
+        if state == "dead":
+            pending.unlink()
+        elif state != "ours":
+            return None
+        else:
+            return "reserve"
+    FS.atomic_write(
+        pending,
+        json.dumps(
+            {
+                "fingerprint": fingerprint,
+                "tick_id": stream["tick_id"],
+                "reservation": asdict(_resident(log)),
+            }
+        ),
+        exclusive=True,
+    )
+    return "reserve"
 
 
 def _write_pause(repo: Path, log, paused: bool, controller: str) -> None:
@@ -267,26 +381,6 @@ def _pause_state(log) -> bool | None:
     ):
         return None
     return marker["paused"]
-
-
-def _begin_tick(log, stream: dict[str, Any]) -> bool:
-    """Return True for an earlier durable audit; otherwise reserve its marker."""
-    fingerprint = stream["fingerprint"]
-    pending, done = _tick_paths(log.root, fingerprint)
-    if done.exists():
-        return True
-    if pending.exists():
-        if fingerprint in ACT.acted_fingerprints(log.read_all()):
-            pending.replace(done)
-            FS.fsync_dir(done.parent)
-            return True
-        pending.unlink()
-    FS.atomic_write(
-        pending,
-        json.dumps({"fingerprint": fingerprint, "tick_id": stream["tick_id"]}),
-        exclusive=True,
-    )
-    return False
 
 
 def _set_pause(log, cfg, st, controller: str, pause: bool | None) -> None:
@@ -666,7 +760,7 @@ def _stream(read: _Read) -> dict[str, Any]:
     )
 
 
-def _audit_tick(read: _Read, stream: dict[str, Any]) -> None:
+def _audit_tick(read: _Read, stream: dict[str, Any]) -> bool:
     # Indexed check + append stays under the exact same append lock. Reading history is
     # reserved for cold bootstrap or repairing an interrupted pending marker.
     with read.log.transaction():
@@ -675,9 +769,12 @@ def _audit_tick(read: _Read, stream: dict[str, Any]) -> None:
         paused = _pause_state(read.log)
         if paused is None:
             paused = _rebuild_index(read.log)
-        if _begin_tick(read.log, stream):
+        decision = _begin_tick(read.log, stream)
+        if decision is None:
+            return False
+        if decision == "done":
             _write_pause(read.repo, read.log, paused, read.me)
-            return
+            return True
         read.log.append(
             "dispatch.acted",
             "dispatch",
@@ -690,9 +787,9 @@ def _audit_tick(read: _Read, stream: dict[str, Any]) -> None:
             },
         )
         pending, done = _tick_paths(read.repo, stream["fingerprint"])
-        pending.replace(done)
-        FS.fsync_dir(done.parent)
+        _complete_marker(read.log, stream, done, pending)
         _write_pause(read.repo, read.log, paused, read.me)
+    return True
 
 
 def _apply_drain(read: _Read) -> None:
@@ -733,7 +830,17 @@ def _dispatch_result(read: _Read, since: str) -> O.Outcome:
         "text": _render(read.rows, read.move_rows, read.lane_plan["chains"], stream["actions"]),
     }
     if read.mode == "tick" and not stream["unchanged"] and not read.monitor_dirty:
-        _audit_tick(read, stream)
+        if not _audit_tick(read, stream):
+            data["state"] = "blocked"
+            data["actions"] = []
+            data["actions_omitted"] = data["actions_total"]
+            data["text"] = _render([], [], [], [])
+            pending, _done = _tick_paths(read.repo, stream["fingerprint"])
+            return O.nothing(
+                "dispatch",
+                f"pending tick reservation cannot be proven finished: {pending}; audit unavailable",
+                **data,
+            )
     if read.monitor_dirty:
         return O.nothing("dispatch", "tick disabled; reconciliation only", **data)
     return O.ok("dispatch", **data)

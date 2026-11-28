@@ -304,7 +304,7 @@ def _launch_budget_row(action: dict[str, Any], remaining: int | None) -> dict[st
     if action["verb"] != "refill" or action.get("state") != "actionable" or remaining != 0:
         return action
     detail = "dispatch.launches_per_h allowance is exhausted; no automatic refill may launch"
-    return {
+    bounded = {
         **action,
         "mode": "ask",
         "state": "waiting_operator",
@@ -312,6 +312,8 @@ def _launch_budget_row(action: dict[str, Any], remaining: int | None) -> dict[st
         "blocker": {"kind": "launch_budget", "detail": detail},
         "question": f"{detail}. To start it explicitly: {action['next_call']['cli']}",
     }
+    bounded.pop("agent_action", None)
+    return bounded
 
 
 def _blocked_launch(
@@ -353,6 +355,28 @@ def _blocked_launch(
     }
 
 
+def _off_action(row: dict[str, Any], verb: str, lane: str, item: str) -> dict[str, Any]:
+    result = dict(row)
+    result.pop("agent_action", None)
+    source_verb = str(row.get("verb") or "")
+    why = str(row.get("why") or (row.get("blocker") or {}).get("detail") or source_verb)
+    result.update(
+        {
+            "schema": ACTION_SCHEMA,
+            "id": str(row.get("id") or _action_id(verb, lane, item))
+            .replace("fill:", "refill:", 1)
+            .replace("question:", "approve-relay:", 1),
+            "verb": verb,
+            "mode": "off",
+            "lane": lane,
+            "item": item,
+            "why": why,
+            "actor": dict(ACTOR),
+        }
+    )
+    return result
+
+
 def _monitor_action(
     cfg: Any,
     row: dict[str, Any],
@@ -366,6 +390,8 @@ def _monitor_action(
     verb = {"fill": "refill", "question": "approve-relay"}.get(source_verb, source_verb)
     item = str(row.get("item") or "")
     lane = str(launch.get("lane") or row.get("lane") or "")
+    if _mode(cfg, verb) == "off":
+        return _off_action(row, verb, lane, item)
     if verb == "refill":
         lane = lane or controller
     call = _monitor_call(cfg, row, verb, item, lane, controller, repo)
@@ -620,8 +646,8 @@ def _zero_cap(selected: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _wait_budget(relays: list[Any], explicit: list[Any], cap: int, selected: list[Any]) -> int:
-    return 0 if relays or explicit else max(0, cap - len(selected))
+def _wait_budget(relays: list[Any], explicit: list[Any], passive_budget: int) -> int:
+    return 0 if relays or explicit else passive_budget
 
 
 def _passive_zero_fallback(work: list[dict[str, Any]], explicit: list[dict[str, Any]]):
@@ -651,6 +677,27 @@ def _auto_select(
     return selected
 
 
+def _passive_groups(manual: list[dict[str, Any]], explicit: list[dict[str, Any]]):
+    unsafe = next(
+        (
+            a
+            for a in manual
+            if a["verb"] in {"recover", "resume"} and a.get("state") == "operator_unavailable"
+        ),
+        None,
+    )
+    deferred = [a for a in manual if a not in explicit and a.get("state") != "operator_unavailable"]
+    return unsafe, deferred
+
+
+def _positive_rows(relays, selected, unsafe, deferred, explicit, waits, budget):
+    visible = deferred[:budget]
+    wait_budget = _wait_budget(relays, explicit, budget - len(visible))
+    return (
+        relays + selected + ([unsafe] if unsafe else []) + visible + explicit + waits[:wait_budget]
+    )
+
+
 def _bounded(
     cfg: Any,
     actions: list[dict[str, Any]],
@@ -673,11 +720,12 @@ def _bounded(
     cap = max(0, int(cfg.dispatch.actions_max))
     selected = _auto_select(cfg, available, cap, launches_remaining)
     explicit = [a for a in manual if a.get("state") == "waiting_operator"]
-    # Person decisions never hide. Mechanical waits share the automatic cap and are
-    # omitted when exact person routes already carry this pass's next work.
-    wait_budget = _wait_budget(relays, explicit, cap, selected)
+    passive_budget = max(0, cap - len(selected))
+    # One unsafe manual recovery preserves the old independent-work guarantee. Other
+    # deferred rows still share the remaining cap with waits, never exceed it silently.
+    unsafe, deferred = _passive_groups(manual, explicit)
     if cap:
-        kept = relays + selected + manual + waits[:wait_budget]
+        kept = _positive_rows(relays, selected, unsafe, deferred, explicit, waits, passive_budget)
     else:
         # Preserve the dispatch@1 single visible fallback for passive unavailable work.
         fallback = _passive_zero_fallback(work, explicit)
@@ -685,7 +733,7 @@ def _bounded(
             *relays,
             *explicit,
             *([fallback] if fallback is not None else []),
-            *waits[:wait_budget],
+            *waits[: _wait_budget(relays, explicit, passive_budget)],
         ]
     omitted = len(actions) - len(kept)
     if not kept and cap and _mode(cfg, "wait") != "off":

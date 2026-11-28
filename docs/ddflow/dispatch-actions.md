@@ -148,8 +148,14 @@ action count. A small derived index under `.ddflow/local/dispatch-state-v1` make
 the pause-flag read bounded inside the writer lock: it carries a cheap per-shard size mark. A
 missing/stale mark is rebuilt once inside the append transaction, and a tick advances the cache
 mark after its own write; an interrupted pending tick uses the authoritative-log recovery. This
-is cache state, not a second source of truth; the ordered event log remains authoritative. Audit is not execution:
-claims, recovery and completion still revalidate their own isolation, approval and lease
+is cache state, not a second source of truth; the ordered event log remains authoritative. An
+interrupted tick reservation is reserved through `infra.procowner` process metadata (host, boot,
+pid namespace, pid and start time). A pending marker cannot be removed merely because none of us
+has seen its event yet: it must show a provably dead reserver, be resumable by that same process,
+or already have an authoritative durable audit. Otherwise return exit 2 with `state=blocked` and
+no emitted work actions; unknown/remote liveness is unavailable, not a safe duplicate or silent
+wait. Audit is not execution: claims, recovery and completion still revalidate their own
+isolation, approval and lease
 preconditions. Ordinary `--plan` is read-only. `--plan` is the explicit alias for the default mode;
 no new `tick` command or MCP tool was added.
 
