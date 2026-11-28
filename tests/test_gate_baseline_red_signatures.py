@@ -445,6 +445,9 @@ def test_beef4acf93d_scoped_pytest_roots_are_one_baseline_signature() -> None:
     assert BR._same_failure(bare_root, changed_root) is True
     partial_workdir = bare_root + "/test_upgrade_dry_ru"
     assert BR._same_failure(partial_workdir, changed_root + "/test_upgrade_dry_ru") is True
+    cut_first = "Report(source='/tmp/pytest-of-u/pytest-3/test_a0/20240101T1010107...', exit=1)"
+    cut_second = "Report(source='/tmp/pytest-of-u/pytest-8/test_a0/20240102T2020201...', exit=1)"
+    assert BR._same_failure(cut_first, cut_second) is True
 
 
 def test_beef4acf93d_scoped_normalization_keeps_real_offenders() -> None:
