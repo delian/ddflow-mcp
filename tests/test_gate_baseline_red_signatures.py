@@ -360,9 +360,9 @@ def test_beef4acf93d_scoped_pytest_roots_are_one_baseline_signature() -> None:
         ),
     }
     onbase = {
-        _PASSING_DRY_RUN: _scoped_report_reason(base_root).replace(
-            "Z-0123abcd.json", "Z-cafebabe.json"
-        ),
+        _PASSING_DRY_RUN: _scoped_report_reason(base_root)
+        .replace("popen-gw0", "popen-gw3")
+        .replace("Z-0123abcd.json", "Z-cafebabe.json"),
         _MISSING_OLD_DDFLOW: _scoped_report_reason(
             candidate_root, leaf="test_a_rehearsal_that_could_no0"
         ).replace("Z-0123abcd.json", "Z-deadbeef.json"),
