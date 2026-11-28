@@ -719,8 +719,9 @@ def test_put_back_uses_git_owner_execute_and_core_file_mode_semantics(tmp_path):
     assert not (repo / "tool.sh").exists()
 
 
-def test_head_executable_restore_honours_umask(tmp_path):
-    """Executable creation adds x bits to Git's umask-masked regular-file permissions."""
+@pytest.mark.parametrize(("mask", "expected"), [(0o077, 0o700), (0o400, 0o377)])
+def test_head_executable_restore_honours_umask(tmp_path, mask, expected):
+    """Executable creation applies 0777 through the process umask before publication."""
     from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
@@ -738,15 +739,57 @@ def test_head_executable_restore_honours_umask(tmp_path):
     assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
     result = RB._merge_result(repo, start, "item")
     assert result
-    before = os.umask(0o077)
+    before = os.umask(mask)
     try:
         problem = RB._put_back_one(repo, "tool.sh", result, False, start)
     finally:
         os.umask(before)
 
     assert problem == ""
-    assert (repo / "tool.sh").read_text() == "base executable\n"
-    assert (repo / "tool.sh").stat().st_mode & 0o777 == 0o700
+    assert _run(repo, "show", "HEAD:tool.sh") == "base executable"
+    assert (repo / "tool.sh").stat().st_mode & 0o777 == expected
+
+
+def test_executable_restore_never_chmods_a_peer_replacement_after_publication(
+    tmp_path, monkeypatch
+):
+    """Permissions are finished privately; no pathname stat/chmod follows publication."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    (repo / "tool.sh").write_text("base executable\n")
+    (repo / "tool.sh").chmod(0o755)
+    _run(repo, "add", "tool.sh")
+    _run(repo, "commit", "-qm", "main adds executable")
+    _run(repo, "checkout", "-q", "item")
+    _run(repo, "merge", "-q", "main", "-m", "sync executable")
+    (repo / "tool.sh").write_text("item executable\n")
+    _run(repo, "add", "tool.sh")
+    _run(repo, "commit", "-qm", "item changes executable")
+    _run(repo, "checkout", "-q", "main")
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    real_atomic_write = RB.RFS.atomic_write
+    victim = tmp_path / "peer-target"
+    victim.write_text("peer bytes\n")
+    victim.chmod(0o640)
+    target = repo / "tool.sh"
+
+    def peer_replaces_immediately_after_publish(path, *args, **kw):
+        real_atomic_write(path, *args, **kw)
+        if Path(path) == target:
+            target.unlink()
+            target.symlink_to(victim)
+
+    monkeypatch.setattr(RB.RFS, "atomic_write", peer_replaces_immediately_after_publish)
+
+    problem = RB._put_back_one(repo, "tool.sh", result, False, start)
+
+    assert problem == ""
+    assert target.is_symlink() and victim.read_text() == "peer bytes\n"
+    assert victim.stat().st_mode & 0o777 == 0o640
 
 
 def test_put_back_restores_a_conflicted_path_of_the_merge(tmp_path):
