@@ -550,7 +550,44 @@ def test_recovery_ignores_an_unowned_binary_marker_without_reading_it_as_text(tm
     assert not (repo / "design.md").exists()
 
 
-def test_an_unreadable_abandoned_payload_is_retained_not_raised(tmp_path, monkeypatch):
+def test_a_suppressed_capture_type_probe_is_not_confirmed_empty_recovery(tmp_path, monkeypatch):
+    """A false-looking captured entry is unknown, not permission to delete an empty scratch."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    (repo / "code.py").write_text("only known peer bytes\n")
+    capture, problem = RB._capture_for_put_back(repo, "code.py", result, False, start)
+    assert capture and problem
+    real_rglob = Path.rglob
+    real_is_file = Path.is_file
+
+    def include_capture(self, *args, **kwargs):
+        if self == capture[0] / "payload":
+            return iter([capture[1]])
+        return real_rglob(self, *args, **kwargs)
+
+    def suppressed_type_probe(self):
+        if self == capture[1]:
+            return False
+        return real_is_file(self)
+
+    monkeypatch.setattr(Path, "rglob", include_capture)
+    monkeypatch.setattr(Path, "is_file", suppressed_type_probe)
+
+    _paths, problems = RB._put_back(repo, "item", start)
+
+    assert problems
+    if capture[0].exists():
+        assert (capture[1]).read_text() == "only known peer bytes\n"
+    else:
+        assert (repo / "code.py").read_text() == "only known peer bytes\n"
+
+
+def test_an_unreadable_abandoned_payload_is_retained_not_raised(tmp_path):
     """A denied capture scan is an actionable retained recovery, never an empty cleanup."""
     from ddflow.infra.worktree import _mergeroll as RB
 
@@ -562,16 +599,13 @@ def test_an_unreadable_abandoned_payload_is_retained_not_raised(tmp_path, monkey
     (repo / "code.py").write_text("peer capture whose payload becomes unreadable\n")
     capture, problem = RB._capture_for_put_back(repo, "code.py", result, False, start)
     assert capture and problem
-    real_rglob = Path.rglob
-
-    def denied(self, *args, **kwargs):
-        if self == capture[0] / "payload":
-            raise PermissionError("injected payload scan denial")
-        return real_rglob(self, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "rglob", denied)
-
-    _paths, problems = RB._put_back(repo, "item", start)
+    payload = capture[0] / "payload"
+    previous_mode = payload.stat().st_mode & 0o777
+    payload.chmod(0)
+    try:
+        _paths, problems = RB._put_back(repo, "item", start)
+    finally:
+        payload.chmod(previous_mode)
 
     assert any(str(capture[0]) in message and "for a person" in message for message in problems)
     assert (capture[1]).read_text() == "peer capture whose payload becomes unreadable\n"
@@ -777,6 +811,49 @@ def test_restore_refuses_a_symlinked_parent_instead_of_writing_outside(tmp_path,
     assert not (external / "tool.py").exists()
 
 
+def test_capture_refuses_source_parent_symlink_instead_of_moving_external_file(
+    tmp_path, monkeypatch
+):
+    """The capture source parent needs the same no-follow guarantee as publication."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    (repo / "nested").mkdir()
+    (repo / "nested" / "tool.py").write_text("base nested\n")
+    _run(repo, "add", "nested/tool.py")
+    _run(repo, "commit", "-qm", "main adds nested tool")
+    _run(repo, "checkout", "-q", "item")
+    _run(repo, "merge", "-q", "main", "-m", "sync nested tool")
+    (repo / "nested" / "tool.py").write_text("item nested\n")
+    _run(repo, "add", "nested/tool.py")
+    _run(repo, "commit", "-qm", "item changes nested tool")
+    _run(repo, "checkout", "-q", "main")
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    original = RB._is_merge_output
+    external = tmp_path / "external-source"
+    external.mkdir()
+    victim = external / "tool.py"
+    victim.write_text("unique external file that must not move\n")
+
+    def replace_source_parent(tree, path, result, conflicted, start="HEAD"):
+        valid = original(tree, path, result, conflicted, start)
+        if valid and path == "nested/tool.py":
+            (repo / "nested").rename(repo / "nested-original")
+            (repo / "nested").symlink_to(external, target_is_directory=True)
+        return valid
+
+    monkeypatch.setattr(RB, "_is_merge_output", replace_source_parent)
+
+    problem = RB._put_back_one(repo, "nested/tool.py", result, False, start)
+
+    assert problem
+    assert victim.read_text() == "unique external file that must not move\n"
+    assert (repo / "nested-original" / "tool.py").read_text() == "item nested\n"
+
+
 def test_unsupported_hardlink_fallback_cannot_chmod_a_peer_replacement(tmp_path, monkeypatch):
     """No-hardlink restoration retains capture and never chmods a pathname owned by a peer."""
     from ddflow.infra.worktree import _mergeroll as RB
@@ -972,6 +1049,36 @@ def test_put_back_uses_git_owner_execute_and_core_file_mode_semantics(tmp_path):
 
     assert problems == []
     assert not (repo / "tool.sh").exists()
+
+
+def test_restoring_the_only_file_recreates_a_git_mode_directory(tmp_path):
+    """A HEAD directory pruned by the merge returns as 0777 filtered by umask."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    (repo / "nested").mkdir()
+    (repo / "nested" / "only.py").write_text("only base file\n")
+    _run(repo, "add", "nested/only.py")
+    _run(repo, "commit", "-qm", "main adds sole nested file")
+    _run(repo, "checkout", "-q", "item")
+    _run(repo, "merge", "-q", "main", "-m", "sync sole nested file")
+    _run(repo, "rm", "-q", "nested/only.py")
+    _run(repo, "commit", "-qm", "item deletes sole nested file")
+    _run(repo, "checkout", "-q", "main")
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    assert not (repo / "nested").exists()
+    before = os.umask(0o027)
+    try:
+        problem = RB._put_back_one(repo, "nested/only.py", result, False, start)
+    finally:
+        os.umask(before)
+
+    assert problem == ""
+    assert (repo / "nested" / "only.py").read_text() == "only base file\n"
+    assert (repo / "nested").stat().st_mode & 0o777 == 0o750
 
 
 @pytest.mark.parametrize(("mask", "expected"), [(0o077, 0o700), (0o400, 0o377)])
