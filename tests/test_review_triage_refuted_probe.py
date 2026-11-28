@@ -62,6 +62,7 @@ def _refute(repo, probe):
         "make sure the nit is fine",
         "make test passes",
         "not a python 3.11 problem",
+        "not a python 3.x problem",
         "did not run pytest -k missing",
         "never ran the tests",
         "ran no tests",

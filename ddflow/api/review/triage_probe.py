@@ -43,7 +43,7 @@ def _checkable(probe: str) -> bool:
 #: A file path: slash-separated words, optional absolute root and extension, or a root filename
 #: with a nonnumeric extension. ``n/a`` and version numbers are not paths.
 _FILE = re.compile(
-    r"(?<![\w./-])(?!(?:n/a)\b)(?:/?[\w.-]+(?:/[\w.-]+)+|[\w.-]*\.[A-Za-z]\w*)\b",
+    r"(?<![\w./-])(?!(?:n/a)\b)(?:/?[\w.-]+(?:/[\w.-]+)+|(?!\d+(?:\.\d+)*\.)[\w.-]*\.[A-Za-z]\w*)\b",
     re.IGNORECASE,
 )
 #: A commit sha in a refutation: letters and digits, so neither a word ("defaced") nor a
