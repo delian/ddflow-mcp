@@ -147,8 +147,13 @@ def _runner_script_index(args: list[str]) -> int | None:
     return None
 
 
-def _runner_script_missing(args: list[str]) -> bool:
-    return _runner_script_index(args) is None
+def _runner_invocation(words: list[str]) -> tuple[int | None, int | None]:
+    """The launched runner's run subcommand and script positions, if they exist."""
+    run_index = _runner_run_index(words, 0)
+    if run_index is None:
+        return None, None
+    script = _runner_script_index(words[run_index + 1 :])
+    return run_index, run_index + 1 + script if script is not None else None
 
 
 def _invokes_pytest(words: list[str], index: int) -> bool:
@@ -164,23 +169,15 @@ def _invokes_pytest(words: list[str], index: int) -> bool:
         and words[index - 1] == "-m"
     ):
         return True
-    for runner_index in range(index):
-        run_index = _runner_run_index(words, runner_index)
-        if run_index is None or run_index >= index:
-            continue
-        script = _runner_script_index(words[run_index + 1 :])
-        if script is None:
-            continue
-        script_index = run_index + 1 + script
-        if script_index == index:
-            return True
-        if (
-            script_index < index - 1
-            and words[script_index].rsplit("/", 1)[-1] in {"python", "python3"}
-            and words[index - 1] == "-m"
-        ):
-            return True
-    return False
+    _run_index, script_index = _runner_invocation(words)
+    if script_index == index:
+        return True
+    return (
+        script_index is not None
+        and script_index < index - 1
+        and words[script_index].rsplit("/", 1)[-1] in {"python", "python3"}
+        and words[index - 1] == "-m"
+    )
 
 
 def _python_operand_missing(words: list[str], python_index: int) -> bool:
@@ -203,18 +200,15 @@ def _invokes_python(words: list[str], index: int) -> bool:
         return False
     if index == 0:
         return True
-    for runner_index in range(index):
-        run_index = _runner_run_index(words, runner_index)
-        if run_index is None or run_index >= index:
-            continue
-        script = _runner_script_index(words[run_index + 1 :])
-        if script is not None and run_index + 1 + script == index:
-            return True
-    return False
+    _run_index, script_index = _runner_invocation(words)
+    return script_index == index
 
 
 def _missing_required_argument(words: list[str]) -> bool:
     """Do the parts after a runner or pytest selection flag still lack its operand?"""
+    run_index, script_index = _runner_invocation(words)
+    if run_index is not None and script_index is None:
+        return True
     pytest = False
     for index, word in enumerate(words):
         if _invokes_pytest(words, index):
@@ -226,9 +220,6 @@ def _missing_required_argument(words: list[str]) -> bool:
             and word in {"-k", "-m"}
             and (index + 1 == len(words) or words[index + 1].startswith("-"))
         ):
-            return True
-        run_index = _runner_run_index(words, index)
-        if run_index is not None and _runner_script_missing(words[run_index + 1 :]):
             return True
     return False
 
