@@ -379,9 +379,20 @@ def _launched_words(words: list[str]) -> list[str]:
         _run_index, script_index = _runner_invocation(current)
         if script_index is None:
             return current
-        if current[script_index].rsplit("/", 1)[-1] == "env":
-            current = current[:script_index] + _env_words(current[script_index:])
-        elif (current[script_index].rsplit("/", 1)[-1], "run") not in _RUN_NEEDS_SCRIPT:
+        script_name = current[script_index].rsplit("/", 1)[-1]
+        if script_name in {"env", "time", "sudo"}:
+            if script_name == "env":
+                unwrapped = _env_words(current[script_index:])
+            elif script_name == "time":
+                unwrapped = _wrapper_words(
+                    current[script_index:], _TIME_OPTIONS_WITH_VALUE, _TIME_FLAGS
+                )
+            else:
+                unwrapped = _wrapper_words(
+                    current[script_index:], _SUDO_OPTIONS_WITH_VALUE, _SUDO_FLAGS
+                )
+            current = current[:script_index] + unwrapped
+        elif (script_name, "run") not in _RUN_NEEDS_SCRIPT:
             return current
         else:
             current = current[script_index:]

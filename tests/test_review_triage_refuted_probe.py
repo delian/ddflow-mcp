@@ -303,3 +303,11 @@ def test_shell_parentheses_are_not_simple_command_evidence(repo, tmp_path, probe
     out = _refute(repo, probe)
     assert out.exit == FAIL, out
     assert _triaged(repo) == []
+
+
+@pytest.mark.parametrize("probe", ["`uv run time pytest -k`", "`uv run sudo python -m`"])
+def test_runner_script_wrappers_preserve_required_argument_guards(repo, tmp_path, probe):
+    _setup(repo, tmp_path, gates=("critic",))
+    out = _refute(repo, probe)
+    assert out.exit == FAIL, out
+    assert _triaged(repo) == []
