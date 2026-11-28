@@ -64,6 +64,7 @@ def test_a_checkable_refutation_is_recorded(repo, tmp_path, probe):
         "make v1.2 the default",
         "uv run it: green",
         "npm run it: green",
+        "do not npm run",
     ],
 )
 def test_a_tool_name_in_prose_is_not_a_command_that_ran(repo, tmp_path, probe):
@@ -85,6 +86,8 @@ def test_a_tool_name_in_prose_is_not_a_command_that_ran(repo, tmp_path, probe):
         "npm test is green",
         "npm run test:unit",
         "npm run lint is green",
+        "npm run dev",
+        "npm run serve exits 0",
         "git log has the fix",
         "git status is clean",
         "ruff check is clean",

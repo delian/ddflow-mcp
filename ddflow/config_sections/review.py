@@ -20,7 +20,7 @@ GENERATED_EXCLUDE_DEFAULTS = ["tests/golden/**", "*transcript*.json", "uv.lock",
 PROBE_COMMAND_DEFAULTS = [
     "pytest", "python", "make", "ddflow", "git", "grep", "rg", "ruff", "bandit", "tox", "uv",
     "npm", "cargo", "go", "bazel", "mvn", "gradle", "jest", "dotnet", "phpunit",
-    "uv run pytest", "uv run python", "make test", "make check", "npm test", "npm run test", "npm run lint", "npm run build", "cargo test", "go test",
+    "uv run", "make test", "make check", "npm test", "npm run", "cargo test", "go test",
     "mvn test", "bazel test", "dotnet test", "git show", "git log", "git diff", "git grep", "git blame",
     "git status", "ddflow show", "ddflow gate", "ddflow search", "ruff check", "ruff format",
 ]  # fmt: skip
@@ -77,7 +77,7 @@ class ReviewConfig:
     )
     probe_commands: list[str] = knob(
         factory=lambda: list(PROBE_COMMAND_DEFAULTS),
-        doc="The commands `ddflow review triage --refuted --probe` recognises as a run that can be repeated (bug Be259c1167a): a refutation must name a test, a file, a commit or one of these. An entry of one word (`make`) counts only with an argument after it (a flag, a path, target or dotted name, or HEAD; `run` may stand between, as in `npm run test:unit`), so that a tool's name in a sentence is not a run; an entry of several words (`git show`, `make test`) counts by itself. Add your own runner here; the list replaces the default, and an empty one leaves tests, files, commits, `./script` and 'ran the tests'. Change it for the project (`ddflow config --set review.probe_commands ...`), for this machine (add --local), per run (DDFLOW_REVIEW_PROBE_COMMANDS), or over MCP with `ddflow_configure` (the operator is told when an agent does).",
+        doc="The commands `ddflow review triage --refuted --probe` recognises as a run that can be repeated (bug Be259c1167a): a refutation must name a test, a file, a commit or one of these. An entry of one word (`make`) counts only with an argument after it (a flag, a path, target or dotted name, or HEAD, so that a tool's name in a sentence is not a run; an entry of several words (`git show`, `make test`) counts by itself, and one ending in `run` (`npm run`, `uv run`) needs the name of what it ran after it. Add your own runner here; the list replaces the default, and an empty one leaves tests, files, commits, `./script` and 'ran the tests'. Change it for the project (`ddflow config --set review.probe_commands ...`), for this machine (add --local), per run (DDFLOW_REVIEW_PROBE_COMMANDS), or over MCP with `ddflow_configure` (the operator is told when an agent does).",
     )
     doc_globs: list[str] = knob(
         factory=lambda: ["docs/**", "README*", "CHANGELOG*"],

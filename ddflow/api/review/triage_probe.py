@@ -48,16 +48,23 @@ _RUN = re.compile(r"(?:^|\s)\./\S+|\bran (?:the |all |every |both )?(?:\w+ )?(?:
 _ARG = r"(?!v?\d+(?:\.\d+)*(?![\w/:=*]))(?:-{1,2}\w|[\w@-]*[/.:=_*]+[\w/.:=_*-]*\w|HEAD\b)"
 
 
+#: The script a ``... run`` entry ran: one name, not a word that opens a clause (``it:``).
+_SCRIPT = r"\s+[\w@./-]+(?::[\w@./-]+)*(?![\w:@./-])"
+
+
 def _invokes(text: str, commands: Sequence[str]) -> bool:
     """Does ``text`` show one of ``commands`` being run. An entry of several words ("git show")
-    is a run by itself; a single word ("make") is one only with an argument after it, so that
+    is a run by itself (one ending in "run" needs the name of what it ran); a single word ("make") is one only with an argument after it, so that
     "make sure" and "not a python problem" name nothing."""
     for command in commands:
         words = command.split()
         if not words:
             continue
         body = r"\s+".join(map(re.escape, words))
-        tail = r"(?![\w-])" if len(words) > 1 else rf"\s+(?:run\s+)?{_ARG}"
+        if len(words) == 1:
+            tail = rf"\s+{_ARG}"
+        else:  # `npm run`, `uv run`: a runner is a run only with the name of what it ran
+            tail = _SCRIPT if words[-1] == "run" else r"(?![\w-])"
         if re.search(rf"(?:^|[\s`(]){body}{tail}", text):
             return True
     return False
