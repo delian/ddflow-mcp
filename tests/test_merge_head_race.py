@@ -264,6 +264,49 @@ def test_a_peer_stage_after_index_ownership_check_is_never_overwritten(tmp_path,
         assert (repo / path).read_bytes() == b"unique peer index bytes\n"
 
 
+def test_an_unavailable_ownership_listing_never_overwrites_a_peer_stage(tmp_path, monkeypatch):
+    """An unreadable index is unknown, not a stage-0 absence owned by this put-back."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    _run(repo, "checkout", "-q", "item")
+    _run(repo, "rm", "-q", "shard.jsonl")
+    _run(repo, "commit", "-qm", "item deletes shard")
+    _run(repo, "checkout", "-q", "main")
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    real = W.git
+    real_atomic_write = RB.RFS.atomic_write
+    calls = 0
+    peer = b"unique peer bytes staged despite the failed ownership read\n"
+
+    def stage_immediately_before_lock(path, *args, **kw):
+        if Path(path).name == "index.lock":
+            (repo / "shard.jsonl").write_bytes(peer)
+            assert real(repo, "add", "shard.jsonl").ok
+        return real_atomic_write(path, *args, **kw)
+
+    def fail_ownership_listing(where, *args, **kw):
+        nonlocal calls
+        if args[:2] == ("ls-files", "-s") and args[-1:] == (RB._literal("shard.jsonl"),):
+            calls += 1
+            if calls == 2:  # locked ownership validation, after the peer has staged
+                return G.GitResult(-1, "", "ls-files unavailable", unavailable=True)
+        return real(where, *args, **kw)
+
+    monkeypatch.setattr(RB.RFS, "atomic_write", stage_immediately_before_lock)
+    monkeypatch.setattr(W, "git", fail_ownership_listing)
+
+    problem = RB._put_back_one(repo, "shard.jsonl", result, False, start)
+
+    assert problem
+    assert calls >= 2
+    assert _run(repo, "show", ":shard.jsonl") == peer.decode().rstrip("\n")
+    assert (repo / "shard.jsonl").read_bytes() == peer
+
+
 def test_put_back_uses_one_immutable_head_for_index_kind_and_worktree_bytes(tmp_path, monkeypatch):
     """A HEAD transition cannot combine an old file kind with a new symlink blob."""
     from ddflow.infra.worktree import _mergeroll as RB
