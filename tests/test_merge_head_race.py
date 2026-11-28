@@ -591,12 +591,16 @@ def test_a_peer_symlink_created_after_validation_returns_to_its_own_path(tmp_pat
     start = _run(repo, "rev-parse", "HEAD")
     assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
     original = RB._is_merge_output
+    alias = tmp_path / "peer-symlink-alias"
+    expected = {}
 
     def checked(tree, path, result, conflicted, start="HEAD"):
         valid = original(tree, path, result, conflicted, start)
         if valid and path == "code.py":
             (repo / path).unlink()
             (repo / path).symlink_to("./peer-target")
+            os.link(repo / path, alias, follow_symlinks=False)
+            expected["inode"] = (repo / path).lstat().st_ino
         return valid
 
     monkeypatch.setattr(RB, "_is_merge_output", checked)
@@ -605,7 +609,39 @@ def test_a_peer_symlink_created_after_validation_returns_to_its_own_path(tmp_pat
 
     assert (repo / "code.py").is_symlink()
     assert os.readlink(repo / "code.py") == "./peer-target"
+    assert (repo / "code.py").lstat().st_ino == expected["inode"] == alias.lstat().st_ino
     assert any("code.py" in problem for problem in problems)
+    assert not list(repo.glob(".ddflow-put-back-*"))
+
+
+def test_crash_recovery_recreates_a_nested_symlink_parent(tmp_path):
+    """The exact link entry can return even after its original parent disappeared."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    _run(repo, "checkout", "-q", "item")
+    (repo / "nested").mkdir()
+    (repo / "nested" / "link").symlink_to("./item-target")
+    _run(repo, "add", "nested/link")
+    _run(repo, "commit", "-qm", "item adds nested link")
+    _run(repo, "checkout", "-q", "main")
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    link = repo / "nested" / "link"
+    link.unlink()
+    link.symlink_to("./peer-target")
+
+    capture, problem = RB._capture_for_put_back(repo, "nested/link", result, False, start)
+    assert capture and problem
+    (repo / "nested").rmdir()
+
+    _paths, problems = RB._put_back(repo, "item", start)
+
+    assert any("nested/link" in message for message in problems)
+    assert link.is_symlink() and os.readlink(link) == "./peer-target"
+    assert capture[0] not in list(repo.glob(".ddflow-put-back-*"))
 
 
 def test_put_back_uses_git_owner_execute_and_core_file_mode_semantics(tmp_path):
