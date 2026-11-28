@@ -11,7 +11,7 @@ impact = "additive"
 kind = "knob_added"
 key = "recover.abandon_stale_behind"
 new = "0"
-why = "How many additional commits behind main a stale backlog item must be before safe abandonment; zero preserves the prior no-automatic-abandonment default."
+why = "Minimum positive branch-behind count before safe stale-backlog abandonment is considered. Zero permits behind > 0 only when code_behind and unmerged_commits are both zero, with every other fence unchanged."
 impact = "additive"
 
 [[change]]
