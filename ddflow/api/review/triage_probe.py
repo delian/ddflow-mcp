@@ -59,7 +59,7 @@ _UNTERMINATED_QUOTED = re.compile(r"`[^`\n]*$", re.MULTILINE)
 _PROSE_COMMAND_START = re.compile(
     r"^(?:a|an|the|this|that|it|not|no|never|did|ran|running|works)\b", re.IGNORECASE
 )
-_SHELL_OPERATOR = re.compile(r"&&|\|\||[|><;]")
+_SHELL_OPERATOR = re.compile(r"&&|\|\||[|><;()]")
 
 
 def _has_shell_operators(command: str) -> bool:
