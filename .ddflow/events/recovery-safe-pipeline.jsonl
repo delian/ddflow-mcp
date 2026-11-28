@@ -739,3 +739,4 @@
 {"agent":"recovery-safe-pipeline","data":{},"id":"e19336c8d138cb5b15ab42087","kind":"item.started","lamport":248498,"schema":1,"subject":"DX-recovery-guards","ts":"2026-11-28T07:58:52.951999Z"}
 {"agent":"recovery-safe-pipeline","data":{"at":1795852840.1099198,"holder":"recovery-safe-pipeline"},"id":"e45d1d68e754d62046afab249","kind":"lease.renewed","lamport":248520,"schema":1,"subject":"DX-recovery-guards","ts":"2026-11-28T08:00:42.891822Z"}
 {"agent":"recovery-safe-pipeline","data":{"at":1795852960.2115326,"holder":"recovery-safe-pipeline"},"id":"e3460926fd8d3334064dcc5f2","kind":"lease.renewed","lamport":248546,"schema":1,"subject":"DX-recovery-guards","ts":"2026-11-28T08:02:41.571119Z"}
+{"agent":"recovery-safe-pipeline","data":{"at":1795853474.6779706,"holder":"recovery-safe-pipeline"},"id":"efea68c19f3174b6bbeeafab2","kind":"lease.renewed","lamport":248583,"schema":1,"subject":"DX-recovery-guards","ts":"2026-11-28T08:11:14.965366Z"}
