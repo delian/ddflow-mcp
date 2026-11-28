@@ -176,6 +176,20 @@ def test_a_keyless_route_names_no_credential_variable_in_codex_config(tmp_path, 
     assert seen["values"]["CODEX_API_KEY"] is None
 
 
+def test_a_setting_mixing_the_endpoint_with_an_absent_key_is_refused_not_dropped():
+    from types import SimpleNamespace
+
+    from ddflow.services.lanes import home_config as HC
+
+    mcp = SimpleNamespace(
+        config_key="mcp_servers",
+        config_settings={},
+        config_route={"gw.url": "{base_url}#{key_env}"},
+    )
+    with pytest.raises(HC.HomeConfigError, match="no value"):
+        HC.document(mcp, {}, route={"base_url": ROUTE_URL, "key_env": None})
+
+
 def test_a_descriptor_without_key_env_keeps_the_route_name(tmp_path, tree):
     repo, _, _ = tree
     descriptor(repo)  # the claude-shaped override: base_url_env, no key_env

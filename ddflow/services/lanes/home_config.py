@@ -79,8 +79,10 @@ def document(
         _set(doc, key, scalar(literal), where)
     if route is not None:  # a route lane: [mcp].config_route, filled from the route
         for key, template in mcp.config_route.items():
-            if any(v is None and "{" + slot + "}" in template for slot, v in route.items()):
-                continue  # the route has no such thing (a keyless route has no key variable)
+            # only a setting that is nothing BUT an absent slot is left out (a keyless route's key
+            # variable); one that also carries the endpoint falls to the "no value" refusal below
+            if any(v is None and template == "{" + slot + "}" for slot, v in route.items()):
+                continue
             value = template
             for slot, filled in route.items():
                 if filled is not None:
