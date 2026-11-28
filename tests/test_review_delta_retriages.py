@@ -87,7 +87,7 @@ def test_the_same_claim_raised_again_at_a_shifted_line_inherits_the_refutation(r
     wording = _setup(repo, tmp_path)
     out = _review(repo)
     assert out.exit == OK and _ev(repo)["review_kind"] == "full", out.reason
-    probe = "ran the suite: the limit is guarded on every path"
+    probe = "ran `pytest -q`: the limit is guarded on every path"
     assert (
         api.triage(repo, "T1", gate="critic", finding=1, verdict="refuted", probe=probe).exit == OK
     )
@@ -138,7 +138,7 @@ def test_a_different_claim_at_the_same_place_is_not_carried(repo, tmp_path):
             gate="critic",
             finding=1,
             verdict="refuted",
-            probe="pytest -k probe: ran it: p",
+            probe="`pytest -k probe` ran it: p",
         ).exit
         == OK
     )

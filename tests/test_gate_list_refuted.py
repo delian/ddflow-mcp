@@ -35,7 +35,7 @@ def _flag(repo, tmp_path):
             gate="critic",
             finding=1,
             verdict="refuted",
-            probe="pytest -k probe: ran it: ok",
+            probe="`pytest -k probe` ran it: ok",
         ).exit
         == 0
     )
@@ -104,7 +104,12 @@ def test_status_counts_them_and_stays_quiet_when_there_are_none(repo, tmp_path):
     for _ in (1, 2):
         api.review(repo, gate="critic", item="T1")
     api.triage(
-        repo, "T1", gate="critic", finding=1, verdict="refuted", probe="pytest -k probe: ran it: ok"
+        repo,
+        "T1",
+        gate="critic",
+        finding=1,
+        verdict="refuted",
+        probe="`pytest -k probe` ran it: ok",
     )
     data = A.status(repo).data
     assert data["refuted_passes"]["gates"] == 1 and data["refuted_passes"]["items"] == 1
@@ -118,7 +123,12 @@ def test_the_brief_names_an_unfinished_items_flagged_gate(repo, tmp_path):
     for _ in (1, 2):
         api.review(repo, gate="critic", item="T1")
     api.triage(
-        repo, "T1", gate="critic", finding=1, verdict="refuted", probe="pytest -k probe: ran it: ok"
+        repo,
+        "T1",
+        gate="critic",
+        finding=1,
+        verdict="refuted",
+        probe="`pytest -k probe` ran it: ok",
     )
     text = A.brief(repo).data["text"]
     assert "Passed on refutation, not yet completed: T1.critic" in text

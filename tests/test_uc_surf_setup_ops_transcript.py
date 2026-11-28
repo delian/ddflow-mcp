@@ -59,7 +59,7 @@ SCRIPT: tuple[tuple[str, ...], ...] = (
     # review
     ("review",), ("review","T1"), ("--json","review","T1"), ("review","nosuch"), ("review","triage","T1"),
     ("review","triage","T1","--gate","critic","--finding","1","--refuted"),
-    ("review","triage","T1","--gate","critic","--finding","1","--refuted","--probe","pytest -k probe: ran it: p","--reason","r"),
+    ("review","triage","T1","--gate","critic","--finding","1","--refuted","--probe","`pytest -k probe` ran it: p","--reason","r"),
     ("review","T1","--gate","nosuch"),
     # reviewers
     ("reviewers",), ("reviewers","list"), ("--json","reviewers","list"), ("reviewers","presets"), ("--json","reviewers","presets"),

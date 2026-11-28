@@ -66,7 +66,12 @@ def test_every_confirmed_finding_settles_despite_the_fix_moving_the_tree(repo, t
     _git(wt, "add", "-A")
     _git(wt, "commit", "-qm", "fix")
     out = api.triage(
-        repo, "T1", gate="critic", finding=1, verdict="confirmed", probe="pytest -k probe: t passes"
+        repo,
+        "T1",
+        gate="critic",
+        finding=1,
+        verdict="confirmed",
+        probe="`pytest -k probe`: t passes",
     )
     assert out.exit == OK, out.reason
     assert out.data["passed_on_refutation"] is False
@@ -88,11 +93,21 @@ def test_mixed_refuted_and_confirmed_settle_despite_the_fix_moving_the_tree(repo
     _git(wt, "add", "-A")
     _git(wt, "commit", "-qm", "fix")
     first = api.triage(
-        repo, "T1", gate="critic", finding=1, verdict="confirmed", probe="pytest -k probe: t passes"
+        repo,
+        "T1",
+        gate="critic",
+        finding=1,
+        verdict="confirmed",
+        probe="`pytest -k probe`: t passes",
     )
     assert first.exit == OK and first.data["passed_on_refutation"] is False
     last = api.triage(
-        repo, "T1", gate="critic", finding=2, verdict="refuted", probe="pytest -k probe: ran it: ok"
+        repo,
+        "T1",
+        gate="critic",
+        finding=2,
+        verdict="refuted",
+        probe="`pytest -k probe` ran it: ok",
     )
     assert last.exit == OK, last.reason
     assert last.data["passed_on_refutation"] is True
@@ -110,7 +125,12 @@ def test_refutations_over_a_moved_tree_still_do_not_pass(repo, tmp_path):
     _git(wt, "add", "-A")
     _git(wt, "commit", "-qm", "edit")
     out = api.triage(
-        repo, "T1", gate="critic", finding=1, verdict="refuted", probe="pytest -k probe: ran it: ok"
+        repo,
+        "T1",
+        gate="critic",
+        finding=1,
+        verdict="refuted",
+        probe="`pytest -k probe` ran it: ok",
     )
     assert out.exit == OK and out.data["passed_on_refutation"] is False
     assert _gate(repo).outcome == "failed", out.data["text"]
@@ -131,11 +151,21 @@ def test_a_refutation_blocks_over_a_refuted_files_own_move_even_mixed_with_a_con
     _git(wt, "add", "-A")
     _git(wt, "commit", "-qm", "fix")
     first = api.triage(
-        repo, "T1", gate="critic", finding=1, verdict="confirmed", probe="pytest -k probe: t passes"
+        repo,
+        "T1",
+        gate="critic",
+        finding=1,
+        verdict="confirmed",
+        probe="`pytest -k probe`: t passes",
     )
     assert first.exit == OK and first.data["passed_on_refutation"] is False
     last = api.triage(
-        repo, "T1", gate="critic", finding=2, verdict="refuted", probe="pytest -k probe: ran it: ok"
+        repo,
+        "T1",
+        gate="critic",
+        finding=2,
+        verdict="refuted",
+        probe="`pytest -k probe` ran it: ok",
     )
     assert last.exit == OK, last.reason
     assert last.data["passed_on_refutation"] is False
@@ -153,7 +183,12 @@ def test_an_unsettled_finding_never_settles_a_stale_round(repo, tmp_path):
     _git(wt, "add", "-A")
     _git(wt, "commit", "-qm", "fix")
     out = api.triage(
-        repo, "T1", gate="critic", finding=1, verdict="confirmed", probe="pytest -k probe: t passes"
+        repo,
+        "T1",
+        gate="critic",
+        finding=1,
+        verdict="confirmed",
+        probe="`pytest -k probe`: t passes",
     )
     assert out.exit == OK and out.data["passed_on_refutation"] is False
     assert "have no verdict" in out.data["text"]

@@ -175,7 +175,7 @@ def test_a_clean_delta_does_not_clear_findings_nobody_triaged(repo, tmp_path):
     assert "no triage verdict" in held.data["text"]
     assert (
         api.triage(
-            repo, "T1", gate="critic", finding=1, verdict="confirmed", probe="pytest -k probe: p"
+            repo, "T1", gate="critic", finding=1, verdict="confirmed", probe="`pytest -k probe`: p"
         ).exit
         == OK
     )
@@ -205,7 +205,7 @@ def test_an_unchanged_delta_after_settled_triage_passes_the_gate_and_counts_no_r
             gate="critic",
             finding=1,
             verdict="refuted",
-            probe="pytest -k probe: ran it: p",
+            probe="`pytest -k probe` ran it: p",
         ).exit
         == OK
     )
@@ -261,7 +261,7 @@ def test_a_failed_delta_that_is_not_the_hold_is_never_released(repo, tmp_path):
             gate="critic",
             finding=1,
             verdict="refuted",
-            probe="pytest -k probe: ran it: p",
+            probe="`pytest -k probe` ran it: p",
         ).exit
         == OK
     )
@@ -272,7 +272,7 @@ def test_a_failed_delta_that_is_not_the_hold_is_never_released(repo, tmp_path):
             gate="critic",
             finding=2,
             verdict="refuted",
-            probe="pytest -k probe: ran it: p",
+            probe="`pytest -k probe` ran it: p",
         ).exit
         == OK
     )
@@ -314,7 +314,7 @@ def test_a_held_record_from_before_the_marker_releases_by_shape(repo, tmp_path):
             gate="critic",
             finding=1,
             verdict="refuted",
-            probe="pytest -k probe: ran it: p",
+            probe="`pytest -k probe` ran it: p",
         ).exit
         == OK
     )

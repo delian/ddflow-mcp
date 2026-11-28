@@ -35,7 +35,7 @@ def _confirmed_then_a_clean_full_round(repo: Path) -> None:
         gate="critic",
         finding=1,
         verdict="refuted",
-        probe="pytest -k probe: ran it: fine",
+        probe="`pytest -k probe` ran it: fine",
     )
     assert t.exit == 0, t.reason
 

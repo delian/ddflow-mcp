@@ -36,7 +36,7 @@ def _spent_gate_with_every_finding_triaged(repo, tmp_path, monkeypatch):
             gate="critic",
             finding=n,
             verdict=verdict,
-            probe="pytest -k probe: ran it, ok",
+            probe="`pytest -k probe`: ran it, ok",
         )
         assert out.exit == 0, out.reason
     (wt / "f1.py").write_text("x = 2  # fixed\n")
@@ -70,7 +70,7 @@ def test_the_hint_is_the_truth_the_retriage_does_settle_the_gate(repo, tmp_path,
     _spent_gate_with_every_finding_triaged(repo, tmp_path, monkeypatch)
     assert _gate(repo).outcome == "failed"
     out = api.triage(
-        repo, "T1", gate="critic", finding=1, verdict="confirmed", probe="pytest -k probe: fixed"
+        repo, "T1", gate="critic", finding=1, verdict="confirmed", probe="`pytest -k probe`: fixed"
     )
     assert out.exit == 0 and _gate(repo).outcome == "passed", out.data.get("text")
 

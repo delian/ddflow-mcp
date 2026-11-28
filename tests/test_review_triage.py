@@ -56,7 +56,7 @@ def _state(repo: Path):
 
 
 def _triage(
-    repo: Path, n: int, verdict: str = "refuted", probe: str = "pytest -k one: no such bug"
+    repo: Path, n: int, verdict: str = "refuted", probe: str = "`pytest -k one`: no such bug"
 ):
     return api.triage(repo, "T1", gate="critic", finding=n, verdict=verdict, probe=probe)
 
@@ -87,7 +87,7 @@ def test_a_triage_is_its_own_event_and_the_gate_stays_failed(repo, tmp_path):
     events = [e for e in EventLog(repo).read_all() if e.kind == "review.triaged"]
     assert len(events) == 1 and events[0].subject == "T1"
     assert events[0].data["verdict"] == "refuted" and events[0].data["probe"].startswith(
-        "pytest -k one"
+        "`pytest -k one`"
     )
     it = _state(repo)
     assert it.gates["critic"].outcome == "failed", "triage must not rewrite the outcome"
@@ -141,7 +141,7 @@ def test_refusals_say_why_and_record_nothing(repo, tmp_path):
         assert out.exit == FAIL and needle in out.reason, (needle, out.reason)
     assert (
         api.triage(
-            repo, "NOPE", finding=1, verdict="refuted", probe="pytest -k probe: ran it: p"
+            repo, "NOPE", finding=1, verdict="refuted", probe="`pytest -k probe` ran it: p"
         ).exit
         == FAIL
     )
@@ -209,9 +209,9 @@ def test_the_cli_verb_and_an_item_named_triage(repo, tmp_path):
     )
     assert code == OK and "T1.critic finding #1 [HIGH] refuted" in out, (out, err)
     for argv in (
-        ["--finding", "1", "--probe", "pytest -k probe: p"],  # no verdict
-        ["--finding", "1", "--refuted", "--confirmed", "--probe", "pytest -k probe: p"],  # both
-        ["--finding", "9", "--refuted", "--probe", "pytest -k probe: ran it: p"],  # out of range
+        ["--finding", "1", "--probe", "`pytest -k probe`: p"],  # no verdict
+        ["--finding", "1", "--refuted", "--confirmed", "--probe", "`pytest -k probe`: p"],  # both
+        ["--finding", "9", "--refuted", "--probe", "`pytest -k probe` ran it: p"],  # out of range
         ["--finding", "1", "--refuted"],  # no probe
     ):
         code, _out, err = run_cli(repo, "review", "triage", "T1", "--gate", "critic", *argv)
@@ -301,7 +301,7 @@ def test_triage_finding_by_digest_prefix_and_clear_errors(repo, tmp_path):
         gate="critic",
         finding=digests[1][:8],
         verdict="refuted",
-        probe="pytest -k probe: ran it",
+        probe="`pytest -k probe`: ran it",
     )
     assert out.exit == OK, out.reason
     assert out.data["finding"] == 2
@@ -316,7 +316,7 @@ def test_triage_finding_by_digest_prefix_and_clear_errors(repo, tmp_path):
         digests[0],
         "--confirmed",
         "--probe",
-        "pytest -k probe: fixed",
+        "`pytest -k probe`: fixed",
     )
     assert code == OK, err
     bad = api.triage(
@@ -325,7 +325,7 @@ def test_triage_finding_by_digest_prefix_and_clear_errors(repo, tmp_path):
         gate="critic",
         finding="ffffff",
         verdict="refuted",
-        probe="pytest -k probe: ran it: x",
+        probe="`pytest -k probe` ran it: x",
     )
     assert bad.exit == FAIL
     assert "digest" in bad.reason and "#1" in bad.reason and digests[0] in bad.reason
@@ -335,7 +335,7 @@ def test_triage_finding_by_digest_prefix_and_clear_errors(repo, tmp_path):
         gate="critic",
         finding="2f40",
         verdict="refuted",
-        probe="pytest -k probe: ran it: x",
+        probe="`pytest -k probe` ran it: x",
     )
     assert short.exit == FAIL and "at least 6" in short.reason
 

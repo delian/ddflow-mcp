@@ -15,16 +15,6 @@ from ._docs import declare, int_at_least, knob
 #: reviewer-independence rule (B-lockfile-only-item-cannot-complete).
 GENERATED_EXCLUDE_DEFAULTS = ["tests/golden/**", "*transcript*.json", "uv.lock", "*.ambr"]
 
-#: The `[review].probe_commands` default. One word: a run only with an argument after it;
-#: several words: a run by themselves.
-PROBE_COMMAND_DEFAULTS = [
-    "pytest", "python", "make", "ddflow", "git", "grep", "rg", "ruff", "bandit", "tox", "uv",
-    "npm", "cargo", "go", "bazel", "mvn", "gradle", "jest", "dotnet", "phpunit",
-    "uv run", "make test", "make check", "npm test", "npm run", "cargo test", "go test",
-    "mvn test", "bazel test", "dotnet test", "git show", "git log", "git diff", "git grep", "git blame",
-    "git status", "ddflow show", "ddflow gate", "ddflow search", "ruff check", "ruff format",
-]  # fmt: skip
-
 
 @declare("review")
 @dataclass
@@ -74,10 +64,6 @@ class ReviewConfig:
     triage_ignore_globs: list[str] = knob(
         factory=lambda: ["tests/**", "**/test_*.py", "**/*_test.py", "**/conftest.py"],
         doc="Globs of files whose change after a review round does not void a triage pass (bugs B-review-pass-on-refutation-invalidated-by-test-only-commit, B4ab42dbedb): answering a refuted finding with a regression test used to change the item's reviewed paths, so the settled round 'held other content now' and cost another round. A path that moved since the round and matches one of these is not new work; any other moved path still blocks the pass and is named. Default: tests and conftest files. An empty list makes every moved path block. Change it for the project (`ddflow config review.triage_ignore_globs ...`), for this machine (add --local), or over MCP with `ddflow_configure`.",
-    )
-    probe_commands: list[str] = knob(
-        factory=lambda: list(PROBE_COMMAND_DEFAULTS),
-        doc="The commands `ddflow review triage --refuted --probe` recognises as a run that can be repeated (bug Be259c1167a): a refutation must name a test, a file, a commit or one of these. An entry of one word (`make`) counts only with an argument after it (a flag, a path, target or dotted name, or HEAD, so that a tool's name in a sentence is not a run; an entry of several words (`git show`, `make test`) counts by itself, and one ending in `run` (`npm run`, `uv run`) needs the name of what it ran after it. Add your own runner here; the list replaces the default, and an empty one leaves tests, files, commits, `./script` and 'ran the tests'. Change it for the project (`ddflow config --set review.probe_commands ...`), for this machine (add --local), per run (DDFLOW_REVIEW_PROBE_COMMANDS), or over MCP with `ddflow_configure` (the operator is told when an agent does).",
     )
     doc_globs: list[str] = knob(
         factory=lambda: ["docs/**", "README*", "CHANGELOG*"],

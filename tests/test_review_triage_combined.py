@@ -75,7 +75,7 @@ def test_triaging_one_gate_of_a_combined_review_answers_the_other(repo, tmp_path
         gate="rubber_duck",
         finding=1,
         verdict="refuted",
-        probe="pytest -k probe: x = 1 is intended",
+        probe="`pytest -k probe`: x = 1 is intended",
     )
     assert out.exit == OK, out.reason
 
@@ -96,7 +96,7 @@ def test_a_confirmed_verdict_is_mirrored_to_each_gate_too(repo, tmp_path):
         gate="critic",
         finding=1,
         verdict="confirmed",
-        probe="pytest -k probe: fixed in abc123",
+        probe="`pytest -k probe`: fixed in abc123",
     )
     assert out.exit == OK, out.reason
 
@@ -120,7 +120,7 @@ def test_mirroring_also_settles_the_sibling_gate_once_its_budget_is_spent(repo, 
         gate="rubber_duck",
         finding=1,
         verdict="refuted",
-        probe="pytest -k probe: combo line is harmless",
+        probe="`pytest -k probe`: combo line is harmless",
     )
     assert out.exit == OK, out.reason
 
@@ -146,7 +146,7 @@ def test_the_mirrored_sibling_settles_on_refutation_without_the_budget_spent(rep
         gate="rubber_duck",
         finding=1,
         verdict="refuted",
-        probe="pytest -k probe: combo line is harmless",
+        probe="`pytest -k probe`: combo line is harmless",
     )
     assert out.exit == OK, out.reason
 
@@ -175,7 +175,7 @@ def test_the_budget_spent_triage_keeps_its_passed_on_refutation_flag(repo, tmp_p
         gate="rubber_duck",
         finding=1,
         verdict="refuted",
-        probe="pytest -k probe: combo line is harmless",
+        probe="`pytest -k probe`: combo line is harmless",
     )
     assert out.exit == OK, out.reason
     assert out.data["passed_on_refutation"] is True
@@ -235,7 +235,7 @@ def test_a_refuted_triage_carries_to_a_sibling_same_point_under_another_digest(r
         gate="rubber_duck",
         finding=1,
         verdict="refuted",
-        probe="pytest -k probe: combo line is harmless",
+        probe="`pytest -k probe`: combo line is harmless",
     )
     assert out.exit == OK, out.reason
 

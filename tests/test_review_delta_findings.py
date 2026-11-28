@@ -130,7 +130,7 @@ def test_a_byte_identical_finding_is_not_duplicated_and_stays_triaged(repo, tmp_
     _setup(repo, tmp_path)
     _review(repo)
     api.triage(
-        repo, "T1", gate="critic", finding=1, verdict="refuted", probe="pytest -k probe: ran it: p"
+        repo, "T1", gate="critic", finding=1, verdict="refuted", probe="`pytest -k probe` ran it: p"
     )
     _fix(repo, "x2.py", "x = 1  # FINDME\n")  # the reviewer repeats the same finding text
     _review(repo)
@@ -145,7 +145,7 @@ def test_a_changed_finding_is_not_carried(repo, tmp_path):
     _setup(repo, tmp_path)
     _review(repo)
     api.triage(
-        repo, "T1", gate="critic", finding=1, verdict="refuted", probe="pytest -k probe: ran it: p"
+        repo, "T1", gate="critic", finding=1, verdict="refuted", probe="`pytest -k probe` ran it: p"
     )
     _fix(repo, "y.py", "y = 1  # FINDME-B\n")
     _review(repo)

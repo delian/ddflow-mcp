@@ -49,7 +49,7 @@ def _round_doc(repo: Path, tmp_path: Path) -> Path:
 
 def _tri(repo: Path, n: int):
     return ST.triage(
-        repo, "T1", gate="critic", finding=n, verdict="refuted", probe="pytest -k probe: ran it"
+        repo, "T1", gate="critic", finding=n, verdict="refuted", probe="`pytest -k probe`: ran it"
     )
 
 

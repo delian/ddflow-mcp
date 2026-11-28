@@ -74,7 +74,7 @@ def _cli(repo, *extra):
         "1",
         "--refuted",
         "--probe",
-        "pytest -k probe: ran it",
+        "`pytest -k probe`: ran it",
         *extra,
     )
 
@@ -84,7 +84,7 @@ def test_omitted_gate_is_refused_when_two_gates_have_findings(repo, tmp_path):
     code, _out, err = _cli(repo)
     assert code == FAIL and "critic" in err and "rubber_duck" in err and "--gate" in err, err
     assert _triaged(repo) == []
-    out = api.triage(repo, "T1", finding=1, verdict="refuted", probe="pytest -k probe: ran it")
+    out = api.triage(repo, "T1", finding=1, verdict="refuted", probe="`pytest -k probe`: ran it")
     assert out.exit == FAIL and "rubber_duck" in out.reason and "critic" in out.reason
     assert _triaged(repo) == []
 
@@ -111,7 +111,7 @@ def test_mcp_omitted_gate_is_refused_with_two_gates(repo, tmp_path):
     from ddflow.surfaces.mcp import Server
 
     _setup(repo, tmp_path)
-    args = {"id": "T1", "finding": 1, "verdict": "refuted", "probe": "pytest -k one: ran it"}
+    args = {"id": "T1", "finding": 1, "verdict": "refuted", "probe": "`pytest -k one`: ran it"}
     call = {"name": "ddflow_review_triage", "arguments": args}
     reply = Server(repo).handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call})
     assert reply["result"].get("isError") and "per gate" in str(reply), reply
@@ -128,7 +128,7 @@ def test_a_gate_with_undigested_findings_still_counts_as_having_findings(repo, t
     ev = dict(st.gates["rubber_duck"].evidence)
     ev["chunk_findings"] = [{"severity": "LOW", "title": "old"}]  # no digest
     log.append("gate.failed", "T1", {"gate": "rubber_duck", "evidence": ev})
-    out = api.triage(repo, "T1", finding=1, verdict="refuted", probe="pytest -k probe: ran it")
+    out = api.triage(repo, "T1", finding=1, verdict="refuted", probe="`pytest -k probe`: ran it")
     assert out.exit == FAIL and "critic" in out.reason and "rubber_duck" in out.reason
     assert _triaged(repo) == []
 
@@ -136,7 +136,7 @@ def test_a_gate_with_undigested_findings_still_counts_as_having_findings(repo, t
 def test_omitted_gate_with_no_findings_anywhere_is_refused_without_naming_a_default(repo, tmp_path):
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "*.py")
-    out = api.triage(repo, "T1", finding=1, verdict="refuted", probe="pytest -k probe: ran it")
+    out = api.triage(repo, "T1", finding=1, verdict="refuted", probe="`pytest -k probe`: ran it")
     assert out.exit == FAIL and "any gate" in out.reason and "critic" not in out.reason
 
 

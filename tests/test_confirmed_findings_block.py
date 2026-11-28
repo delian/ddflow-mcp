@@ -64,7 +64,7 @@ def test_a_confirmed_finding_filed_as_a_bug_stops_blocking(repo, tmp_path):
 
 def test_a_probe_naming_nothing_that_exists_is_not_a_filing(repo, tmp_path):
     _setup(repo, tmp_path)
-    _confirmed(repo, probe="pytest -k probe: filed as B0000000000")
+    _confirmed(repo, probe="`pytest -k probe`: filed as B0000000000")
     _passed_over_it(repo)
     assert BLOCKER in _complete(repo)[1]
 
@@ -87,7 +87,7 @@ def test_a_refuted_finding_never_blocks(repo, tmp_path):
         gate="critic",
         finding=1,
         verdict="refuted",
-        probe="pytest -k probe: ran it: fine",
+        probe="`pytest -k probe` ran it: fine",
     )
     assert t.exit == 0, t.reason
     _passed_over_it(repo)

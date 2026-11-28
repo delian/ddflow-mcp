@@ -58,7 +58,7 @@ def test_a_refuted_failed_review_is_marked_not_blocking(repo, tmp_path):
         gate="critic",
         finding=1,
         verdict="refuted",
-        probe="pytest -k probe: ran it: fine",
+        probe="`pytest -k probe` ran it: fine",
     )
     assert t.exit == 0, t.reason
     code, text, err = run_cli(repo, "gate", "status", "T1")

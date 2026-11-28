@@ -31,6 +31,7 @@ from .triage_probe import (  # noqa: F401  (read here by callers and tests)
     _PY_PATH,
     _RUN_ARG,
     _SHA,
+    REFUTATION_FORM,
     _checkable,
     _refutable,
 )
@@ -221,13 +222,10 @@ def triage(
     if not finding:
         return bad(why, findings=len(found))
     f = found[finding - 1]
-    if verdict == "refuted" and not _refutable(
-        probe, cfg.review.probe_commands
-    ):  # a refutation can pass a gate (Be259c1167a)
+    if verdict == "refuted" and not _refutable(probe):  # a refutation can pass a gate (Be259c1167a)
         return bad(
-            f"a refutation needs a probe that can be checked later -- a test (tests/test_x.py::test_y), "
-            f"a file path, a commit sha, or a command that ran with its argument "
-            f"([review].probe_commands) -- not {probe.strip()!r}"
+            f"a refutation needs a probe that can be checked later -- {REFUTATION_FORM} -- "
+            f"not {probe.strip()!r}"
         )
     settled = _settled_answer(it, item, gate, finding, f["digest"], verdict, probe.strip(), bad)
     if settled is not None:

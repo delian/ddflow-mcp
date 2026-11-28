@@ -6,7 +6,6 @@ B9ce0128a19) and `_refutable` (every refutation, Be259c1167a)."""
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
 
 _NODE = re.compile(r"[\w./-]+\.py::\S+")
 
@@ -41,49 +40,22 @@ def _checkable(probe: str) -> bool:
 
 #: A file path: a directory part and an extension (``n/a`` is not one).
 _FILE = re.compile(r"[\w.-]+/[\w./-]*\.\w+")
-#: What was run without naming its tool: ``./script`` or "ran the suite twice".
-_RUN = re.compile(
-    r"(?:^|\s)\./\S+|(?<!never )(?<!not )\bran (?:the |all |every |both )?(?:(?!(?:no|none|zero|not)\b)\w+ )?(?:suite|tests?)\b"
+#: A commit sha in a refutation: it has a digit, so a word such as "defaced" is not one.
+_COMMIT = re.compile(r"\b(?=[a-f]*[0-9])[0-9a-f]{7,40}\b")
+#: A command the author marked as one: `make test` between backticks, on one line.
+_QUOTED = re.compile(r"`[^`\n]*[A-Za-z][^`\n]*`")
+#: What the refusal asks for.
+REFUTATION_FORM = (
+    "a test id (tests/test_x.py::test_y), a file path, a commit sha, or the command that ran "
+    "between backticks (in a shell, single-quote the probe so the backticks reach ddflow)"
 )
-#: What an argument looks like, as opposed to the next word of a sentence: a flag, a target or
-#: path or dotted name, a test, or ``HEAD``.
-_ARG = r"(?!v?\d+(?:\.\d+)*(?![\w/:=*]))(?:-{1,2}\w|[\w@-]*[/.:=_*]+[\w/.:=_*-]*\w|HEAD\b)"
 
 
-#: The script a ``... run`` entry ran: one name, not a word that opens a clause (``it:``).
-_SCRIPT = r"\s+[\w@./-]+(?::[\w@./-]+)*(?![\w:@./-])"
-
-
-def _invokes(text: str, commands: Sequence[str]) -> bool:
-    """Does ``text`` show one of ``commands`` being run. An entry of several words ("git show")
-    is a run by itself (one ending in "run" needs the name of what it ran); a single word ("make") is one only with an argument after it, so that
-    "make sure" and "not a python problem" name nothing."""
-    for command in commands:
-        words = command.split()
-        if not words:
-            continue
-        body = r"\s+".join(map(re.escape, words))
-        if len(words) == 1:
-            tail = rf"\s+{_ARG}"
-        else:  # `npm run`, `uv run`: a runner is a run only with the name of what it ran
-            tail = _SCRIPT if words[-1] == "run" else r"(?![\w-])"
-        if re.search(rf"(?:^|[\s`(]){body}{tail}", text):
-            return True
-    return False
-
-
-def _refutable(probe: str, commands: Sequence[str]) -> bool:
-    """Can a REFUTATION be checked later (Be259c1167a): it names a test, a file path or a commit
-    sha, or the command that was run (``commands`` is ``[review].probe_commands``). Unlike
-    `_checkable` there is no word-count allowance: a refutation can pass a gate, and "not true",
-    "ran it: x" or "n/a" name nothing to re-run."""
-    text = probe.strip()
-    return bool(
-        _NODE.search(text)
-        or _BARE_TEST.search(text)
-        or _PY_PATH.search(text)
-        or _FILE.search(text)
-        or _SHA.search(text)
-        or _RUN.search(text)
-        or _invokes(text, commands)
+def _refutable(probe: str) -> bool:
+    """Can a REFUTATION be checked later (Be259c1167a): it names a test, a file, a commit, or a
+    command between backticks (D-refutation-structured-form-2026-11-28). Prose is never read for
+    commands, and there is no word-count allowance (unlike `_checkable`): a refutation can pass
+    a gate."""
+    return any(
+        shape.search(probe) for shape in (_NODE, _BARE_TEST, _PY_PATH, _FILE, _COMMIT, _QUOTED)
     )

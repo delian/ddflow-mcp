@@ -24,24 +24,46 @@ def _refute(repo, probe):
 
 
 @pytest.mark.parametrize(
-    "probe", ["x", "ok", "p", "not true", "x y", "ran it: x", "n/a", "? ?", "I read it"]
+    "probe",
+    [
+        "x",
+        "ok",
+        "p",
+        "not true",
+        "x y",
+        "ran it: x",
+        "n/a",
+        "? ?",
+        "I read it",
+        "make sure the nit is fine",
+        "make test passes",
+        "not a python 3.11 problem",
+        "did not run pytest -k missing",
+        "never ran the tests",
+        "ran no tests",
+        "the word defaced is not a commit",
+        "an empty `` span",
+        "a blank `  ` span",
+    ],
 )
 def test_a_refutation_on_an_uncheckable_probe_is_refused_and_records_nothing(repo, tmp_path, probe):
     _setup(repo, tmp_path, gates=("critic",))
     out = _refute(repo, probe)
     assert out.exit == FAIL, out
-    assert "refut" in out.reason and "test" in out.reason, out.reason
+    assert "refut" in out.reason and "backticks" in out.reason, out.reason
     assert _triaged(repo) == []
 
 
 @pytest.mark.parametrize(
     "probe",
     [
-        "ran pytest tests/test_a.py -k one: it passes",
+        "tests/test_a.py passes",
+        "`pytest -k one` shows it cannot happen",
         "the function is in ddflow/api/review/triaging.py and never reaches that branch",
         "already fixed in 4f2a9c1",
-        "make test passes",
-        "./scripts/check.sh exits 0",
+        "`make lint` is clean",
+        "`go build` succeeds",
+        "ran `uv sync`: nothing to change",
     ],
 )
 def test_a_checkable_refutation_is_recorded(repo, tmp_path, probe):
@@ -49,63 +71,3 @@ def test_a_checkable_refutation_is_recorded(repo, tmp_path, probe):
     out = _refute(repo, probe)
     assert out.exit == 0, out.reason
     assert [e.data["verdict"] for e in _triaged(repo)] == ["refuted"]
-
-
-@pytest.mark.parametrize(
-    "probe",
-    [
-        "not a python problem",
-        "make no difference",
-        "make sure the nit is fine",
-        "python is fine",
-        "the git history is clean",
-        "this is not a python 3.11 problem",
-        "does not reproduce on python 3.12",
-        "make v1.2 the default",
-        "uv run it: green",
-        "npm run it: green",
-        "do not npm run",
-        "ran no tests",
-        "ran zero tests",
-        "never ran the tests",
-    ],
-)
-def test_a_tool_name_in_prose_is_not_a_command_that_ran(repo, tmp_path, probe):
-    """A tool's name is a mention, not a run: the word needs an argument that looks like one."""
-    _setup(repo, tmp_path, gates=("critic",))
-    out = _refute(repo, probe)
-    assert out.exit == FAIL, out
-    assert "probe_commands" in out.reason, out.reason
-    assert _triaged(repo) == []
-
-
-@pytest.mark.parametrize(
-    "probe",
-    [
-        "bazel test //svc:all",
-        "mvn -q test",
-        "git show HEAD shows the guard",
-        "uv run pytest is green",
-        "npm test is green",
-        "npm run test:unit",
-        "npm run lint is green",
-        "npm run dev",
-        "npm run serve exits 0",
-        "git log has the fix",
-        "git status is clean",
-        "ruff check is clean",
-        "python -m ddflow doctor",
-    ],
-)
-def test_a_configured_command_with_its_argument_is_recorded(repo, tmp_path, probe):
-    _setup(repo, tmp_path, gates=("critic",))
-    out = _refute(repo, probe)
-    assert out.exit == 0, out.reason
-
-
-def test_the_recognised_commands_are_the_projects_to_set(repo, tmp_path, monkeypatch):
-    _setup(repo, tmp_path, gates=("critic",))
-    assert _refute(repo, "justx check is green").exit == FAIL
-    monkeypatch.setenv("DDFLOW_REVIEW_PROBE_COMMANDS", "justx check")
-    assert _refute(repo, "pytest -k one passes").exit == FAIL  # the list replaces the default
-    assert _refute(repo, "justx check is green").exit == 0
