@@ -65,7 +65,7 @@ _PYTEST_TAIL = re.compile(re.escape(PYTEST_TMP) + r"(?P<tail>[/\\]{1,2}[^\s:'\")
 _PYTEST_RUN_NAME = re.compile(
     re.escape(PYTEST_TMP)
     + r"(?P<head>/(?:[^/\s:'\"),\]]+/)*)"
-    + r"\d{8}T\d{7,12}(?:Z-[0-9a-f]{8})?(?:\.json)?(?=[/\\\s:'\")\],]|$)"
+    + r"\d{8}T\d{7,12}(?:Z-[0-9a-f]{8})?(?:\.json)?(?=[/\\\s:'\")\],]|$|\.\.\.|(?<=\.json)\.)"
 )
 
 
