@@ -414,6 +414,23 @@ def test_beef4acf93d_scoped_pytest_roots_are_one_baseline_signature() -> None:
     bare_base = bare_candidate.replace("B435", "B436").replace("pytest-7", "pytest-0")
     assert BR._same_failure(bare_candidate, bare_base) is True
 
+    from ddflow.services import upgrade_dryrun as DR
+
+    windows = DR.Report(
+        source=r"D:\base\private\lane-c\pytest-of-cid\pytest-12\popen-gw0\dry0\diag\x.json",
+        from_commit="same-source",
+        new_label="new",
+        old_label="old",
+    )
+    posix = DR.Report(
+        source="/srv/base/private/lane-d/pytest-of-cid/pytest-0/popen-gw3/dry0/diag/x.json",
+        from_commit="same-source",
+        new_label="new",
+        old_label="old",
+    )
+    assert r"\\popen-gw0" in repr(windows)  # the real Report repr escapes every separator
+    assert BR._same_failure(repr(windows), repr(posix)) is True
+
 
 def test_beef4acf93d_scoped_normalization_keeps_real_offenders() -> None:
     """Beef4acf93d: no diagnostic, root, name or warning change is hidden by path normalizing."""
