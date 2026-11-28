@@ -550,6 +550,33 @@ def test_recovery_ignores_an_unowned_binary_marker_without_reading_it_as_text(tm
     assert not (repo / "design.md").exists()
 
 
+def test_an_unreadable_abandoned_payload_is_retained_not_raised(tmp_path, monkeypatch):
+    """A denied capture scan is an actionable retained recovery, never an empty cleanup."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    (repo / "code.py").write_text("peer capture whose payload becomes unreadable\n")
+    capture, problem = RB._capture_for_put_back(repo, "code.py", result, False, start)
+    assert capture and problem
+    real_rglob = Path.rglob
+
+    def denied(self, *args, **kwargs):
+        if self == capture[0] / "payload":
+            raise PermissionError("injected payload scan denial")
+        return real_rglob(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "rglob", denied)
+
+    _paths, problems = RB._put_back(repo, "item", start)
+
+    assert any(str(capture[0]) in message and "for a person" in message for message in problems)
+    assert (capture[1]).read_text() == "peer capture whose payload becomes unreadable\n"
+
+
 def test_restart_recovery_does_not_steal_a_live_capture(tmp_path, monkeypatch):
     """A concurrent put-back's in-flight capture is not mistaken for a crashed one."""
     import threading
