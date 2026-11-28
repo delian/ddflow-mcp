@@ -31,6 +31,7 @@ from ..perf import testtimes
 from .defs import DEFAULT_GATES, GateDef, command_provenance
 from .drift import _account_for_drift
 from .evidence import diff_stat, digest, tree_identity
+from .regression_env import isolate_regression_code_roots
 from .suite_shape import _runs_nested_ci, _runs_whole_suite
 from .testcmd import suggested_test_command, summary_lines
 
@@ -205,66 +206,6 @@ def _run_holding_the_suite_lock(
             tick_s=tick_s if ticking else 0,
         )
     return p, command, auto, lock_wait
-
-
-def _regression_root_candidates(env: dict[str, str], cwd: Path) -> list[Path]:
-    """Primary roots an isolated regression subprocess must not inherit."""
-    candidates: list[Path] = []
-    launch = env.pop("DDFLOW_LAUNCH_ROOT", "").strip()
-    if launch:
-        try:
-            candidates.append(Path(launch).resolve())
-        except (OSError, RuntimeError):
-            pass
-    code_root = env.pop("__DDFLOW_REGRESSION_CODE_ROOT", "").strip()
-    if code_root:
-        try:
-            root = Path(code_root).resolve()
-            if root != cwd.resolve():
-                candidates.append(root)
-        except (OSError, RuntimeError):
-            pass
-    try:
-        common = W.git(cwd, "rev-parse", "--git-common-dir")
-        if common.ok and common.out.strip():
-            common_path = Path(common.out.strip())
-            if not common_path.is_absolute():
-                common_path = cwd / common_path
-            common_path = common_path.resolve()
-            primary = common_path.parent if common_path.name == ".git" else common_path
-            if primary.resolve() != cwd.resolve():
-                candidates.append(primary)
-    except (W.GitError, OSError, RuntimeError):
-        pass
-    return candidates
-
-
-def _isolate_regression_code_roots(env: dict[str, str], cwd: Path) -> None:
-    """Remove primary-checkout code roots while preserving relative/unrelated entries."""
-    candidates = _regression_root_candidates(env, cwd)
-    raw = env.get("PYTHONPATH")
-    if raw is not None:
-        kept: list[str] = []
-        for entry in raw.split(os.pathsep):
-            if not entry:
-                kept.append(entry)
-                continue
-            entry_path = Path(entry)
-            if not entry_path.is_absolute():
-                kept.append(entry)
-                continue
-            try:
-                resolved = entry_path.resolve()
-            except (OSError, RuntimeError):
-                kept.append(entry)
-                continue
-            if any(resolved == root or root in resolved.parents for root in candidates):
-                continue
-            kept.append(entry)
-        if kept:
-            env["PYTHONPATH"] = os.pathsep.join(kept)
-        else:
-            env.pop("PYTHONPATH", None)
 
 
 def _run_evidence(
@@ -451,7 +392,7 @@ def _run_command_gate_uncached(
         # logic (runner, baseline, ci_marker) is what its own gate runs exercise (B627636de73).
         full_env = TB.with_shim_on_path(full_env, cwd)
         if gdef.id == "regression_check":
-            _isolate_regression_code_roots(full_env, cwd)
+            isolate_regression_code_roots(full_env, cwd)
         # CommandRunner distinguishes a missing binary from a suite's exit 127, ticks on
         # this thread (process-global bookkeeping is unlocked; roborev 827), and kills the
         # whole process group on timeout (Bed0f5b6d99).
