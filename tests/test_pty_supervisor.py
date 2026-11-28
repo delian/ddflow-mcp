@@ -392,6 +392,52 @@ def test_a_client_that_never_reads_cannot_block_the_lane_and_is_dropped(repo, tm
     link.close()
 
 
+def flood_complete(work: Path) -> bool:
+    path = work / IO.FILE
+    if not path.exists():
+        return False
+    try:
+        return "flood done" in path.read_text()
+    except FileNotFoundError:
+        return False
+
+
+def assert_log_caps(sizes: list[int]) -> None:
+    assert len(sizes) <= 2 and all(s <= 65536 + 9000 for s in sizes)
+
+
+def test_b6d40b5c666_rotation_during_flood_readiness_is_not_an_error(monkeypatch, tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    path = work / IO.FILE
+    path.write_text("flood done\n")
+    assert flood_complete(work)
+
+    path.write_text("still flooding\n")
+    rotated = work / "io.jsonl.rotated"
+    real_read_text = Path.read_text
+
+    def rotate_before_read(self: Path, *args, **kwargs):
+        if self == path:
+            self.rename(rotated)
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", rotate_before_read)
+    assert not flood_complete(work)
+    assert rotated.read_text() == "still flooding\n"
+    assert not path.exists()
+
+    monkeypatch.setattr(Path, "read_text", real_read_text)
+    path.write_text("flood done\n")
+    assert flood_complete(work)
+
+
+def test_log_cap_assertion_rejects_a_genuine_overflow():
+    for size in (65536 + 9001, 2 * 65536 + 9000, 10 * 65536):
+        with pytest.raises(AssertionError):
+            assert_log_caps([size])
+
+
 def test_the_log_stays_inside_its_caps_under_a_flood(repo, tmp_path, request):
     (repo / ".ddflow").mkdir(exist_ok=True)
     cfg = configured(repo)
@@ -401,15 +447,9 @@ def test_the_log_stays_inside_its_caps_under_a_flood(repo, tmp_path, request):
     cfg = Config.load(repo)
     work = started(repo, cfg, tmp_path, FLOOD)
     request.node.work_dirs.append(work)
-    until(
-        lambda: (
-            "flood done" in (work / IO.FILE).read_text() if (work / IO.FILE).exists() else False
-        ),
-        "flood",
-        30,
-    )
+    until(lambda: flood_complete(work), "flood", 30)
     sizes = [p.stat().st_size for p in IO.segment_paths(work)]
-    assert len(sizes) <= 2 and all(s <= 65536 + 9000 for s in sizes)
+    assert_log_caps(sizes)
     assert any(f["kind"] == "truncated" for f in frames(work)) or len(sizes) == 2
 
 

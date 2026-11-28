@@ -80,7 +80,7 @@ def test_copy_local_files_report_names_each_skip_reason(repo):
     report = W.copy_local_files_report(
         repo, tree, [".roborev.toml", "tracked.toml", "missing.toml", "../outside.toml"]
     )
-    assert report[".roborev.toml"] == W.SKIP_PRESENT
+    assert report[".roborev.toml"] == W.SKIP_DIFFERS
     assert report["tracked.toml"] == W.SKIP_TRACKED
     assert report["missing.toml"] == W.SKIP_ABSENT
     assert report["../outside.toml"] == W.SKIP_OUTSIDE

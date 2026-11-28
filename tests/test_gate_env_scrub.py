@@ -203,8 +203,12 @@ def test_a_machine_local_scrub_env_reaches_a_gate_run_in_the_items_worktree(repo
     assert "[unset|unset|unset]" in json.loads(out)["evidence"]["tail"], out
 
 
-def test_b29b9b538f8_nested_ci_uses_the_typed_agents_temp_lane(repo, monkeypatch):
-    """The nested CLI binds its caller before opening its temp scope; ambient identity stays scrubbed."""
+@pytest.mark.parametrize("global_json", [False, True])
+@pytest.mark.parametrize("typed_agent", [False, True])
+def test_b29b9b538f8_nested_ci_uses_the_typed_agents_temp_lane(
+    repo, monkeypatch, typed_agent, global_json
+):
+    """The nested CLI uses the caller's lane, with or without an outer --agent."""
     run_cli(repo, "init")
     probe = (
         "import json,os; from pathlib import Path; "
@@ -213,8 +217,10 @@ def test_b29b9b538f8_nested_ci_uses_the_typed_agents_temp_lane(repo, monkeypatch
         "'agent':os.environ.get('DDFLOW_AGENT','unset')}))"
     )
     inner = f"{shlex.quote(sys.executable)} -c {shlex.quote(probe)}"
-    ci_command = f"ddflow ci run --command {shlex.quote(inner)}"
-    (repo / ".ddflow" / "config.toml").write_text('[agent]\nid = "team-agent"\n')
+    ci_cli = "ddflow --json" if global_json else "ddflow"
+    ci_command = f"{ci_cli} ci run --command {shlex.quote(inner)}"
+    if typed_agent:
+        (repo / ".ddflow" / "config.toml").write_text('[agent]\nid = "team-agent"\n')
     (repo / ".ddflow" / "gates.toml").write_text(f"[gate.ci]\ncommand = {json.dumps(ci_command)}\n")
     subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
     subprocess.run(["git", "-C", str(repo), "commit", "-qm", "adopt"], check=True)
@@ -228,25 +234,16 @@ def test_b29b9b538f8_nested_ci_uses_the_typed_agents_temp_lane(repo, monkeypatch
 
     env = {
         **os.environ,
+        "DDFLOW_HOME": str(Path(__file__).resolve().parents[1]),
         "PYTHONPATH": os.pathsep.join(
             filter(None, (os.environ.get("PYTHONPATH"), str(Path(__file__).resolve().parents[1])))
         ),
     }
+    argv = [sys.executable, "-m", "ddflow", "--repo", str(repo.resolve())]
+    if typed_agent:
+        argv += ["--agent", "lane-7"]
     run = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "ddflow",
-            "--repo",
-            str(repo.resolve()),
-            "--agent",
-            "lane-7",
-            "--json",
-            "gate",
-            "run",
-            "T1",
-            "ci",
-        ],
+        [*argv, "--json", "gate", "run", "T1", "ci"],
         cwd=repo,
         env=env,
         capture_output=True,
@@ -257,10 +254,14 @@ def test_b29b9b538f8_nested_ci_uses_the_typed_agents_temp_lane(repo, monkeypatch
     code, out, err = run.returncode, run.stdout, run.stderr
 
     assert code == 0, (out, err)
+    output_host = json.loads(out)["evidence"]["output_log_host"]
+    assert output_host == ("lane-7" if typed_agent else "ambient-must-not-leak")
     seen = json.loads((repo / "seen.json").read_text())
-    lane = repo / ".ddflow" / "local" / "tmp" / "lane-7"
+    lane = repo.resolve() / ".ddflow" / "local" / "tmp" / "lane-7"
     assert seen == {"temp": str(lane), "agent": "unset"}, seen
-    assert {p.name for p in lane.parent.iterdir() if p.is_dir() and p.name != "cache"} == before
+    after = {p.name for p in lane.parent.iterdir() if p.is_dir() and p.name != "cache"}
+    expected_outer = set() if typed_agent else {"ambient-must-not-leak"}
+    assert after - before == expected_outer
 
 
 def test_b29b9b538f8_execution_binding_preserves_shell_and_fixed_identity():
@@ -290,10 +291,9 @@ def test_b29b9b538f8_real_executable_wins_over_a_ddflow_valued_assignment():
 def test_b29b9b538f8_gate_pinned_agent_env_remains_authoritative():
     from ddflow.services.gates import runner as R
 
-    command = "ddflow ci run"
-    assert (
-        R._with_ci_caller_argv(command, "lane-7", fixed_env={"DDFLOW_AGENT": "chosen"}) == command
-    )
+    assert R._with_ci_caller_argv(
+        "ddflow ci run", "lane-7", fixed_env={"DDFLOW_AGENT": "chosen"}
+    ) == "ddflow --agent=chosen ci run"
 
 
 def test_b29b9b538f8_rejected_compound_shell_is_never_mangled():
@@ -306,3 +306,24 @@ def test_b29b9b538f8_rejected_compound_shell_is_never_mangled():
     ):
         assert not R._runs_ddflow_ci(command)
         assert R._with_ci_caller_argv(command, "lane-7") == command
+
+
+def test_nested_caller_env_rejects_compound_shell_commands():
+    from ddflow.api.gates._execute import _nested_ci_caller_env
+
+    for command in (
+        "ddflow ci run ;ddflow item release --force",
+        "ddflow ci run ||ddflow item release --force",
+        "ddflow ci run |tee out",
+        "ddflow ci run |&ddflow item release --force",
+        'ddflow ci run --command "$(ddflow item release --force)"',
+    ):
+        assert _nested_ci_caller_env(G.GateDef(id="ci", command=command), "", "lane-7") is None
+    assert (
+        _nested_ci_caller_env(
+            G.GateDef(id="ci", command="ddflow ci run --command `ddflow item release --force`"),
+            "",
+            "lane-7",
+        )
+        is None
+    )

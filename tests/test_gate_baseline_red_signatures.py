@@ -328,3 +328,178 @@ def test_a_command_that_is_no_pytest_stays_failed_and_claims_nothing_new(repo) -
     outcome, why = GB.apply(repo, cfg, "w", it, "unit_tests", gdef, "failed", ev, None, False)
     assert outcome == "failed" and "new failure" not in why
     assert "new_failures" not in ev["baseline"] and not ev["baseline"].get("unmeasured")
+
+
+_PASSING_DRY_RUN = (
+    "tests/test_upgrade_dry_run_diagnostics.py::test_a_passing_dry_run_writes_no_diagnostics"
+)
+_MISSING_OLD_DDFLOW = (
+    "tests/test_upgrade_dry_run_diagnostics.py::"
+    "test_a_rehearsal_that_could_not_run_explains_itself_too_but_a_missing_old_ddflow_does_not"
+)
+
+
+def _scoped_report_reason(root: str, *, separator: str = "/", leaf: str = "dry0") -> str:
+    """A Report public failure signature whose only location is a private pytest basetemp."""
+    parts = [root.rstrip("/\\"), "popen-gw0", leaf, "diag", "20261127T000000000000Z-0123abcd.json"]
+    source = separator.join(parts) + "'.exit_code"
+    return f"+  where 1 = Report(source='{source}"
+
+
+def test_beef4acf93d_scoped_pytest_roots_are_one_baseline_signature() -> None:
+    """Beef4acf93d: lane/run-index/private-root variants of one Report are not new offenders."""
+    from ddflow.services.gates import baseline_red as BR
+
+    candidate_root = "$HOME/src/ddflow/nested/private/lane-a/pytest-of-ana/pytest-6"
+    base_root = "/srv/base/other-scope/lane-b/pytest-of-bob/pytest-0"
+    windows_root = r"D:\base\private\lane-c\pytest-of-cid\pytest-12"
+    before = {
+        _PASSING_DRY_RUN: _scoped_report_reason(candidate_root),
+        _MISSING_OLD_DDFLOW: _scoped_report_reason(
+            windows_root, separator="\\", leaf="test_a_rehearsal_that_could_no0"
+        ),
+    }
+    onbase = {
+        _PASSING_DRY_RUN: _scoped_report_reason(base_root)
+        .replace("popen-gw0", "popen-gw3")
+        .replace("Z-0123abcd.json", "Z-cafebabe.json"),
+        _MISSING_OLD_DDFLOW: _scoped_report_reason(
+            candidate_root, leaf="test_a_rehearsal_that_could_no0"
+        ).replace("Z-0123abcd.json", "Z-deadbeef.json"),
+    }
+    ids = [_MISSING_OLD_DDFLOW, _PASSING_DRY_RUN]
+
+    # The exact public test ids, exit-1 Report shape, severity and diagnostic payload are unchanged;
+    # only admitted scoped locations (including POSIX and Windows spellings) vary.
+    assert list(before) != ids  # input order cannot make the comparison pass accidentally
+    assert BR._tally(ids, dict.fromkeys(ids, True), before, onbase) == {
+        "red": True,
+        "still_failing": ids,
+        "different": [],
+        "unmeasured": [],
+        "uncompared": [],
+    }
+
+    # The exact preserved public-signature shapes additionally contain home redaction, pytest's
+    # own ellipsis and a truncated generated diagnostic timestamp. They are still one defect.
+    preserved_candidate = {
+        _PASSING_DRY_RUN: "+  where 1 = Report(source='$HOME/src/ddflow/.ddflow/local/"
+        "tmp-b435-finalci/kilo-bug-lanes-coordinator/pytest-of-delian/pyte...finalci/"
+        "kilo-bug-lanes-coordinator/pytest-of-delian/pytest-6/popen-gw0/dry0/diag/20261127T2346380",
+        _MISSING_OLD_DDFLOW: "+  where 1 = Report(source='$HOME/src/ddflow/.ddflow/local/"
+        "tmp-b435-finalci/kilo-bug-lanes-coordinator/pytest-of-delian/pyte...dinator/"
+        "kilo-bug-lanes-coordinator/pytest-of-delian/pytest-6/popen-gw0/"
+        "test_a_rehearsal_that_could_no0/diag/20261127T2345124",
+    }
+    preserved_base = {
+        _PASSING_DRY_RUN: "+  where 1 = Report(source='$HOME/src/ddflow/.ddflow/local/"
+        "tmp-b435-baseline2be/fix-b435-bounded-temp/pytest-of-delian/pytes...-baseline2be/"
+        "fix-b435-bounded-temp/pytest-of-delian/pytest-0/popen-gw0/dry0/diag/20261127T2325576",
+        _MISSING_OLD_DDFLOW: "+  where 1 = Report(source='$HOME/src/ddflow/.ddflow/local/"
+        "tmp-b435-baseline2be/fix-b435-bounded-temp/pytest-of-delian/pytes...ed-temp/"
+        "fix-b435-bounded-temp/pytest-of-delian/pytest-0/popen-gw0/"
+        "test_a_rehearsal_that_could_no0/diag/20261127T2324354",
+    }
+    assert BR._tally(ids, dict.fromkeys(ids, True), preserved_candidate, preserved_base) == {
+        "red": True,
+        "still_failing": ids,
+        "different": [],
+        "unmeasured": [],
+        "uncompared": [],
+    }
+    bare_candidate = (
+        "report dir PosixPath('/ci/lanes/B435/private/scoped/pytest-of-runner/pytest-7/"
+        "test_upgrade_dry_run_diagnostics0')"
+    )
+    bare_base = bare_candidate.replace("B435", "B436").replace("pytest-7", "pytest-0")
+    assert BR._same_failure(bare_candidate, bare_base) is True
+
+    from ddflow.services import upgrade_dryrun as DR
+
+    windows = DR.Report(
+        source=r"D:\base\private\lane-c\pytest-of-cid\pytest-12\popen-gw0\dry0\diag\x.json",
+        from_commit="same-source",
+        new_label="new",
+        old_label="old",
+    )
+    posix = DR.Report(
+        source="/srv/base/private/lane-d/pytest-of-cid/pytest-0/popen-gw3/dry0/diag/x.json",
+        from_commit="same-source",
+        new_label="new",
+        old_label="old",
+    )
+    assert r"\\popen-gw0" in repr(windows)  # the real Report repr escapes every separator
+    assert BR._same_failure(repr(windows), repr(posix)) is True
+
+    direct_first = (
+        "report=/tmp/pytest-of-u/pytest-0/20240101T120000123456Z-abcd1234/reports/run.json"
+    )
+    direct_second = (
+        "report=/tmp/pytest-of-u/pytest-1/20240102T130000999999Z-1234abcd/reports/run.json"
+    )
+    assert BR._same_failure(direct_first, direct_second) is True
+    short_root = "scope=/bt/pytest-of-runner/pytest-0/test_upgrade_dry_run_diagnost0/x"
+    assert BR._same_failure(short_root, short_root.replace("pytest-0", "pytest-1")) is True
+    bare_root = "basetemp=/ci/lane-a/pytest-of-ci/pytest-12"
+    changed_root = bare_root.replace("lane-a", "lane-b").replace("pytest-12", "pytest-37")
+    assert BR._same_failure(bare_root, changed_root) is True
+    partial_workdir = bare_root + "/test_upgrade_dry_ru"
+    assert BR._same_failure(partial_workdir, changed_root + "/test_upgrade_dry_ru") is True
+    cut_first = "Report(source='/tmp/pytest-of-u/pytest-3/test_a0/20240101T1010107...', exit=1)"
+    cut_second = "Report(source='/tmp/pytest-of-u/pytest-8/test_a0/20240102T2020201...', exit=1)"
+    assert BR._same_failure(cut_first, cut_second) is True
+    private_direct = (
+        "Report(source='/ci/lane-a/pytest-of-ci/pytest-12/"
+        "20261127T000000000000Z-0123abcd/reports/run.json', exit=1)"
+    )
+    private_direct_base = private_direct.replace("lane-a", "lane-b").replace(
+        "20261127T000000000000Z-0123abcd", "20261128T010101010101Z-deadbeef"
+    )
+    assert BR._same_failure(private_direct, private_direct_base) is True
+    from ddflow.services.ci.failure_text import normalise
+
+    assert normalise(bare_root + ".") == "basetemp=<pytest-tmp>."
+
+
+def test_beef4acf93d_scoped_normalization_keeps_real_offenders() -> None:
+    """Beef4acf93d: no diagnostic, root, name or warning change is hidden by path normalizing."""
+    from ddflow.services.gates import baseline_red as BR
+
+    root = "/workspace/candidate/private/lane-a/pytest-of-ana/pytest-6"
+    matching = _scoped_report_reason(root)
+    variants = {
+        "exit": matching.replace("where 1 =", "where 2 ="),
+        "report_shape": matching.replace("Report(", "Result("),
+        "source_text": matching.replace("dry0", "other0"),
+        "diagnostic_file": matching.replace("20261127T000000000000Z-0123abcd", "changed"),
+        "warning_pair": matching + "\nUserWarning: a different warningPair(value)",
+        "unadmitted_root": "+  where 1 = Report(source='/etc/not-a-scoped-temp/"
+        "pytest-of-ana/pytest-6/dry0/diag/20261127T000000000000Z-run.json').exit_code",
+    }
+    for name, changed in variants.items():
+        assert BR._same_failure(matching, changed) is False, name
+    worker_prefix = matching.replace("popen-gw0", "popen-gw0-old")
+    assert BR._same_failure(worker_prefix, worker_prefix.replace("gw0-old", "gw1-old")) is False
+    timestamp_prefix = matching.replace(".json", ".extra")
+    assert (
+        BR._same_failure(
+            timestamp_prefix,
+            timestamp_prefix.replace("20261127", "20261128").replace("0123abcd", "deadbeef"),
+        )
+        is False
+    )
+    worker_branch = (
+        "/private/a/pytest-of-u/pytest-3/worker0/test_example0/diag/"
+        "20261127T000000000000Z-0123abcd.json"
+    )
+    worker_base = worker_branch.replace("worker0", "worker1").replace("0123abcd", "deadbeef")
+    assert BR._same_failure(worker_branch, worker_base) is False
+    from ddflow.services.ci.failure_text import normalise
+
+    unadmitted = "/pytest-of-old/pytest-0/a/test_a1"
+    assert normalise(unadmitted) == unadmitted
+    direct_other = "/ci/lane-a/pytest-of-ci/pytest-12/not-a-run/reports/run.json"
+    assert normalise(direct_other) == direct_other
+    assert BR._tally([ID], {ID: False}, {ID: matching}, {})["red"] is False
+    assert BR.candidate_ids("ci", "pytest", {"failed_tests": []}, False) == []
+    assert BR._tally([ID], {}, {ID: matching}, {})["unmeasured"] == [ID]
