@@ -168,6 +168,7 @@ def mechanical_action(
     why: str = "",
     evidence: list[dict[str, Any]] | None = None,
     approval: dict[str, Any] | None = None,
+    queue_kind: str = "approval",
 ) -> dict[str, Any]:
     """One protocol action with a real CLI and MCP route for the control session."""
 
@@ -189,10 +190,10 @@ def mechanical_action(
         tool, args = "ddflow_verify", {"id": item}
     elif verb == "approve-relay":
         approved = _approval_identity(approval)
-        # Re-reading the existing stream is safe; asking for a brand-new approval with no
-        # old id/digest/expiry is neither a relay nor an idempotent actor operation.
-        cli = "ddflow dispatch --plan"
-        tool, args = "ddflow_dispatch", {"plan": True}
+        # These are the existing read-only harness/digest ask channels: the control session
+        # puts their rendered payload to the operator. No approval is created or consumed.
+        cli = f"ddflow approvals ask {shlex.quote(approved['id'])}"
+        tool, args = "ddflow_digest", {"ask": f"{queue_kind}:{approved['id']}"}
     elif verb == "park":
         why = why or "dispatch parking requested"
         target = lane or item
@@ -214,7 +215,7 @@ def mechanical_action(
     detail = why or {
         "wait": "no admitted action; re-read after next_check_s",
         "stop": "dispatch is stopped; inspect the recorded stop reason",
-        "approve-relay": "relay the pending person decision; do not create a fresh approval",
+        "approve-relay": "surface the exact pending ask; do not create or consume an approval",
     }.get(verb, verb)
     result = {
         "schema": ACTION_SCHEMA,
@@ -256,6 +257,17 @@ def _mode(cfg: Any, verb: str) -> str:
 def _monitor_call(
     cfg: Any, row: dict[str, Any], verb: str, item: str, lane: str, controller: str, repo: Any
 ) -> dict[str, Any]:
+    if verb == "approve-relay":
+        return mechanical_action(
+            cfg,
+            verb,
+            item=item,
+            lane=lane,
+            controller=controller,
+            repo=repo,
+            approval=row.get("approval"),
+            queue_kind=row.get("queue_kind", "approval"),
+        )["next_call"]
     if verb == "refill":
         # A launch-template lane is advice, not a provider/model assumption. Its stable
         # identity receives the same generic claim and launch brief as a self lane.
@@ -317,6 +329,13 @@ def _monitor_action(
         "actor": dict(ACTOR),
         "next_call": call,
     }
+    if verb == "approve-relay":
+        approved = _approval_identity(row.get("approval"))
+        result["approval"] = approved
+        result["question"] = (
+            f"{result.get('question') or why} Relay approval {approved['id']} "
+            f"with exact digest {approved['digest']} before it expires at {approved['expires_at']}."
+        )
     if launch.get("brief"):
         result["send"] = bounded_send(launch["brief"], max_chars=send_max_chars)
     if launch.get("harness") is not None:

@@ -8,6 +8,7 @@ fingerprint-collapsed ``dispatch.acted`` audit event.
 from __future__ import annotations
 
 import json
+import shlex
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
@@ -365,10 +366,11 @@ def test_unowned_stopped_lane_requires_explicit_adoption_not_a_fake_peer(cfg):
 
 def test_fallback_launch_preserves_action_lane_and_declared_harness(log, cfg):
     from ddflow.api.dispatch import _launches
-    from ddflow.services.harnessreg import default_id, get
+    from ddflow.services.harnessreg import default_id, get, ids
 
-    harness_id = default_id()
-    assert get(harness_id) is not None
+    default = default_id()
+    harness_id = next(h for h in ids() if h != default and get(h) is not None)
+    assert harness_id != default
     read = SimpleNamespace(
         cfg=cfg,
         monitored=[],
@@ -427,13 +429,56 @@ def test_generic_approval_relay_requires_full_identity_and_expiry(cfg):
     assert action["approval"] == approval
     assert action["question"].startswith("Pending approval ap-7")
     assert approval["expires_at"] in action["question"] and "ab12" in action["question"]
-    assert action["next_call"]["cli"] == "ddflow dispatch --plan"
-    assert action["next_call"]["mcp"]["tool"] == "ddflow_dispatch"
+    assert action["next_call"]["cli"] == "ddflow approvals ask ap-7"
+    assert action["next_call"]["mcp"]["tool"] == "ddflow_digest"
+    assert action["next_call"]["mcp"]["arguments"]["ask"] == "approval:ap-7"
     assert (
         _monitor_evidence({"approval": approval}, "why")[1]["expires_at"] == approval["expires_at"]
     )
     with pytest.raises(ValueError, match="id, digest and expires_at"):
         _monitor_evidence({"approval": {"id": "ap-7", "digest": ""}}, "why")
+    for malformed in ({}, {"id": "ap-7", "digest": approval["digest"]}):
+        with pytest.raises(ValueError, match="id, digest and expires_at"):
+            mechanical_action(cfg, "approve-relay", item="ITEM", approval=malformed)
+
+
+def test_pending_approval_relay_executes_real_cli_and_mcp_read_routes(repo):
+    from test_orchestrator_monitor import _committed_paused_worktree, _request_paused_approval
+
+    _committed_paused_worktree(repo)
+    _request_paused_approval(repo)
+    out = dispatch(repo, agent="controller", briefs=False)
+    action = next(a for a in out.data["actions"] if a["verb"] == "approve-relay")
+    approval = action["approval"]
+    ident, digest, expiry = approval["id"], approval["digest"], approval["expires_at"]
+    assert all((ident, digest, expiry))
+    assert ident in action["question"] and digest in action["question"]
+    assert expiry in action["question"]
+
+    code, cli, error = run_cli(repo, *shlex.split(action["next_call"]["cli"])[1:])
+    assert code == 0, cli + error
+    # The existing harness resolves, renders and expiry-checks the pending id from state;
+    # the action/question above carries the full digest for the courier's exact relay.
+    assert ident in cli and "AskUserQuestion" in cli
+
+    import ddflow.surfaces.cli  # noqa: F401
+    from ddflow.surfaces.mcp import Server
+
+    response = Server(repo, agent="controller").handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "ddflow_digest",
+                "arguments": action["next_call"]["mcp"]["arguments"],
+            },
+        }
+    )
+    payload = response["result"]["content"][0]["text"]
+    assert "result" in response
+    assert f"gate_skip:{ident}" in payload
+    assert action["next_call"]["mcp"]["tool"] == "ddflow_digest"
 
 
 def test_person_adoptions_survive_and_wait_rows_share_auto_cap(cfg):

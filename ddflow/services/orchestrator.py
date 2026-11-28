@@ -35,6 +35,7 @@ from ..core.graph import find_cycles
 from ..core.model import Item, State
 from ..core.schedule import Blocked, PlanCtx, bug_items, interrupted, order_key, plan
 from .ask import engine as ASK
+from .digest import collect_asks as ASK_KIND
 
 #: The fill tiers, highest-value first (their proxies: recover, bug, unphased, ready).
 FILL_ORDER: tuple[str, ...] = ("recover", "bug", "unphased", "ready")
@@ -159,6 +160,12 @@ def _question_row(cfg: Config, act: Act, now: float, repo: str | None = None) ->
         "deadline_at": deadline,
         "attempt_budget": 0,
         "approval": exact,
+        # The MCP payload channel addresses this same pending entry by its digest-queue kind.
+        "queue_kind": (
+            ASK_KIND.kind_of(approval)
+            if approval.get("type") == "question" or "verb" in approval
+            else "approval"
+        ),
         "question": f"{text} Waiting until {expires_at} for that exact decision.",
         "next_call": {
             "cli": _cli_in_repo(f"ddflow approvals ask {shlex.quote(exact['id'])}", repo),
