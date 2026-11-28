@@ -33,7 +33,9 @@ from ddflow.adapters.fs import (
     move_path_nofollow,
     new_file_mode,
     read_link_bytes,
+    read_regular_file_nofollow,
     scan_capture_entries,
+    set_regular_file_mode_nofollow,
     symlink_file_exclusive,
     write_file_exclusive,
 )
@@ -210,13 +212,10 @@ def _regular_link_matches(tree: Path, path: str, result: str, on_disk: Path | No
     content = _W.git(
         tree, "cat-file", "--filters", f"--path={path}", f"{result}:{path}", binary=True
     )
-    return (
-        content.ok
-        and content.out_bytes is not None
-        and target.is_file()
-        and not target.is_symlink()
-        and target.read_bytes() == content.out_bytes
-    )
+    if not content.ok or content.out_bytes is None:
+        return False
+    body = read_regular_file_nofollow(target)
+    return body is not None and body == content.out_bytes
 
 
 def _captured_blob(tree: Path, path: str, captured: Path, *, link: bool = False) -> str:
@@ -225,17 +224,17 @@ def _captured_blob(tree: Path, path: str, captured: Path, *, link: bool = False)
     if link and disabled is None:
         return ""
     if link and disabled:
-        if not captured.is_file() or captured.is_symlink():
+        body = read_regular_file_nofollow(captured)
+        if body is None:
             return ""
-        body = captured.read_bytes()
     elif link and captured.is_symlink():
         body = read_link_bytes(captured)  # raw './target' and non-UTF-8 bytes
     elif link:
         return ""  # native symlinks are enabled: a regular peer file is not merge output
-    elif captured.is_file() and not captured.is_symlink():
-        body = captured.read_bytes()
     else:
-        return ""
+        body = read_regular_file_nofollow(captured)
+        if body is None:
+            return ""
     # Link objects have no filters; their regular-file core.symlinks=false WORKING form does.
     options = ("--no-filters",) if link and captured.is_symlink() else (f"--path={path}",)
     return _W.git(tree, "hash-object", "--stdin", *options, input=body).out
@@ -349,12 +348,18 @@ def _recover_one_capture(tree: Path, scratch: Path) -> str:
             return ""  # successful inspection proves this is not the capture marker
         if marker.read_bytes() != _CAPTURE_FORMAT:
             return ""
-        if not stat.S_ISDIR(payload.lstat().st_mode):
-            return ""  # symlinks and non-directories are never valid payloads
     except FileNotFoundError:
-        return ""  # absent marker/payload is confirmed non-ownership; no captured entry exists
+        return ""  # no marker means this prefix is not owned put-back recovery state
     except OSError as exc:
         return f"{scratch}: could not inspect capture ownership ({exc}); left for a person"
+    try:
+        payload_mode = payload.lstat().st_mode
+    except FileNotFoundError:
+        return f"{scratch}: marked capture payload is missing; left for a person"
+    except OSError as exc:
+        return f"{scratch}: could not inspect marked capture payload ({exc}); left for a person"
+    if not stat.S_ISDIR(payload_mode):
+        return f"{scratch}: marked capture payload is not a directory; left for a person"
     try:
         entries, seen = scan_capture_entries(payload, _RECOVERY_ENTRIES)
     except OSError as exc:
@@ -452,19 +457,31 @@ def _restore_owned_index(
         return f"git could not locate the index ({location.err})"
     index = Path(location.out)
     lock = index.with_name(f"{index.name}.lock")
-    candidate = index.with_name(f"{index.name}.ddflow-put-back")
+    try:
+        candidate = Path(RFS.unused_dir(f"{index.name}.ddflow-put-back-", index.parent))
+    except OSError as exc:
+        return f"could not choose a private index for protected put-back ({exc})"
     try:
         RFS.atomic_write(lock, b"", mode=0o600, exclusive=True, fsync=False)
     except OSError as exc:
         return f"could not lock the index for protected put-back ({exc})"
     problem = ""
+    candidate_copied = False
     try:
         owned, problem = _index_ownership(tree, path, result, conflicted, unmerged)
         if not owned:
             pass  # the ownership helper's explicit reason is already in ``problem``
         else:
             try:
-                RFS.copy_file(index, candidate)
+                index_mode = stat.S_IMODE(index.stat().st_mode)
+                RFS.atomic_write(
+                    candidate,
+                    index.read_bytes(),
+                    mode=index_mode,
+                    exclusive=True,
+                    fsync=False,
+                )
+                candidate_copied = True
             except OSError as exc:
                 problem = f"could not copy the locked index ({exc})"
             else:
@@ -495,14 +512,16 @@ def _restore_owned_index(
                     problem = r.err or r.out or f"git index put-back failed ({r.code})"
                 else:
                     try:
+                        set_regular_file_mode_nofollow(candidate, index_mode)
                         RFS.replace_path(candidate, index)
                     except OSError as exc:
                         problem = f"could not publish the restored index ({exc})"
     finally:
-        try:
-            candidate.unlink(missing_ok=True)
-        except OSError as exc:
-            problem = problem or f"could not remove private index {candidate} ({exc})"
+        if candidate_copied:
+            try:
+                candidate.unlink(missing_ok=True)
+            except OSError as exc:
+                problem = problem or f"could not remove private index {candidate} ({exc})"
         try:
             lock.unlink(missing_ok=True)
         except OSError as exc:

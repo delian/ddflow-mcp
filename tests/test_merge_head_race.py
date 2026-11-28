@@ -54,6 +54,8 @@ def _repo(tmp_path: Path) -> Path:
 
 def _slow_git(monkeypatch, tmp_path: Path) -> None:
     """A real Git launcher slow enough to exercise subprocess timeouts on bounded test calls."""
+    if os.name == "nt":
+        pytest.skip("the slow-Git fixture uses a POSIX shell launcher")
     import shlex
     import shutil
 
@@ -1380,7 +1382,7 @@ def test_head_executable_restore_honours_umask(tmp_path, mask, expected):
         os.umask(before)
 
     assert problem == ""
-    assert _run(repo, "show", "HEAD:tool.sh") == "base executable"
+    assert _run(repo, "show", ":tool.sh") == "base executable"
     assert (repo / "tool.sh").stat().st_mode & 0o777 == expected
 
 
@@ -1762,3 +1764,105 @@ def test_a_failed_squash_commit_with_a_failed_reset_puts_back_its_paths(tmp_path
     assert not r.ok and "put back" in r.err
     assert _run(repo, "diff", "--cached", "--name-only") == ""
     assert (repo / "code.py").read_text() == "base\n" and not (repo / "new.py").exists()
+
+
+def test_preplanted_private_index_symlink_is_never_followed_or_removed(tmp_path, monkeypatch):
+    """A private-index collision must preserve both the planted path and its target."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    index = Path(_run(repo, "rev-parse", "--path-format=absolute", "--git-path", "index"))
+    candidate = index.with_name(f"{index.name}.ddflow-put-back")
+    victim = tmp_path / "victim"
+    victim.write_bytes(b"do not overwrite\n")
+    candidate.symlink_to(victim)
+    monkeypatch.setattr(RB.RFS, "unused_dir", lambda *_args, **_kw: candidate)
+
+    problem = RB._restore_owned_index(repo, "code.py", result, False, (), start, True)
+
+    assert problem
+    assert candidate.is_symlink()
+    assert victim.read_bytes() == b"do not overwrite\n"
+
+
+@pytest.mark.parametrize("payload_kind", ["missing", "regular-file"])
+def test_marked_capture_with_a_damaged_payload_is_named_and_retained(tmp_path, payload_kind):
+    """Once the marker proves ownership, missing payload evidence is never silently skipped."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    scratch = tmp_path / ".ddflow-put-back-damaged"
+    scratch.mkdir()
+    (scratch / RB._CAPTURE_MARKER).write_bytes(RB._CAPTURE_FORMAT)
+    if payload_kind == "regular-file":
+        (scratch / RB._CAPTURE_PAYLOAD).write_text("not a capture directory\n")
+
+    problem = RB._recover_one_capture(tmp_path, scratch)
+
+    assert "payload" in problem and "for a person" in problem
+    assert scratch.is_dir()
+
+
+def test_regular_symlink_representation_disappearance_is_a_named_problem(
+    tmp_path, monkeypatch
+):
+    """A read-race in core.symlinks=false cannot abort restoration of the other paths."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    (repo / "setup.ps1").symlink_to("./base.ps1")
+    _run(repo, "add", "setup.ps1")
+    _run(repo, "commit", "-qm", "main adds a symlink")
+    _run(repo, "checkout", "-q", "item")
+    _run(repo, "merge", "-q", "main", "-m", "sync the shared symlink")
+    (repo / "setup.ps1").unlink()
+    (repo / "setup.ps1").symlink_to("./item.ps1")
+    _run(repo, "add", "setup.ps1")
+    _run(repo, "commit", "-qm", "item changes the symlink")
+    _run(repo, "checkout", "-q", "main")
+    assert G.run(repo, "config", "--bool", "core.symlinks", "false").ok
+    _run(repo, "checkout", "-q", "item")
+    _run(repo, "checkout", "-q", "main")
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    target = repo / "setup.ps1"
+    captured = {}
+    real_move = RB.move_path_nofollow
+    real_read = Path.read_bytes
+    real_open = os.open
+
+    def note_capture(source, destination):
+        real_move(source, destination)
+        if Path(source) == target:
+            captured["path"] = Path(destination)
+
+    def disappear_at_path_read(file):
+        if file == captured.get("path"):
+            file.unlink()
+        return real_read(file)
+
+    def disappear_at_fd_open(file, flags, *args, **kwargs):
+        saved = captured.get("path")
+        if (
+            saved is not None
+            and kwargs.get("dir_fd") is not None
+            and Path(file).name == saved.name
+            and saved.exists()
+        ):
+            saved.unlink()
+        return real_open(file, flags, *args, **kwargs)
+
+    monkeypatch.setattr(RB, "move_path_nofollow", note_capture)
+    monkeypatch.setattr(Path, "read_bytes", disappear_at_path_read)
+    monkeypatch.setattr(os, "open", disappear_at_fd_open)
+
+    _paths, problems = RB._put_back(repo, "item", start)
+
+    assert any("setup.ps1" in problem and "for a person" in problem for problem in problems)
+    assert (repo / "code.py").read_text() == "base\n"
+    assert not (repo / "new.py").exists()

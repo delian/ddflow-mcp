@@ -113,6 +113,67 @@ def _verify_parent(path: Path | str, identity: os.stat_result) -> None:
         raise OSError(f"parent directory changed during exclusive write: {parent}")
 
 
+def read_regular_file_nofollow(path: Path | str) -> bytes | None:
+    """Read one current regular file beneath a verified parent; any race or error means no match.
+
+    The no-follow descriptor and inode observations close the check/read gap without following a
+    substituted symlink. Disappearance, denial and descriptor failures are unavailable evidence,
+    not exceptions that can abort a caller's remaining filesystem work.
+    """
+    try:
+        dfd, name, identity = _safe_parent(path, make=False)
+        try:
+            _verify_parent(path, identity)
+            fd = os.open(
+                name,
+                os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0),
+                dir_fd=dfd,
+            )
+            try:
+                opened = os.fstat(fd)
+                if not stat.S_ISREG(opened.st_mode):
+                    return None
+                chunks = []
+                while chunk := os.read(fd, 1 << 20):
+                    chunks.append(chunk)
+                current = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+                if (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino):
+                    return None
+                _verify_parent(path, identity)
+                return b"".join(chunks)
+            finally:
+                os.close(fd)
+        finally:
+            os.close(dfd)
+    except OSError:
+        return None
+
+
+def set_regular_file_mode_nofollow(path: Path | str, mode: int) -> None:
+    """Set a regular file's exact mode through its no-follow descriptor before publication."""
+    dfd, name, identity = _safe_parent(path, make=False)
+    try:
+        _verify_parent(path, identity)
+        fd = os.open(
+            name,
+            os.O_WRONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0),
+            dir_fd=dfd,
+        )
+        try:
+            opened = os.fstat(fd)
+            if not stat.S_ISREG(opened.st_mode):
+                raise OSError(f"not a regular file: {path}")
+            os.fchmod(fd, mode)
+            current = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+            if (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino):
+                raise OSError(f"file changed while restoring its mode: {path}")
+            _verify_parent(path, identity)
+        finally:
+            os.close(fd)
+    finally:
+        os.close(dfd)
+
+
 def move_path_nofollow(src: Path | str, dst: Path | str) -> None:
     """Rename one entry between verified, no-follow parents without touching external targets."""
     src_fd, src_name, src_identity = _safe_parent(src, make=False)
