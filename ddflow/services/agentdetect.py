@@ -9,8 +9,10 @@ Signals, each mapped through the descriptors' ``[detect]`` tables (`harnessv2.De
 
 The answer is ``(descriptor id, version, confidence)``. A signal that fits two descriptors names
 nobody (a host that runs several agents shares one ``clientInfo``); signals that disagree lower the
-confidence to ``low`` and keep the loser in ``conflict``. A client no descriptor names is the
-``generic`` agent: MCP only, so the ladder is ``first-call``, ``mcp-text``, ``instruction text``.
+confidence to ``low`` and keep the loser in ``conflict``, except that corroborating non-process
+signals stay ``high`` over a conflicting process-only signal (the server's ancestry may be its
+host, not the client). A client no descriptor names is the ``generic`` agent: MCP only, so the
+ladder is ``first-call``, ``mcp-text``, ``instruction text``.
 
 What is recorded is an OBSERVATION. It is never proof that the agent is onboarded: that is
 `onboard verify`'s to say."""
@@ -110,7 +112,9 @@ def resolve(
     won = ranked[0]
     srcs = tuple(votes[won])
     if len(ranked) > 1:
-        conf = "low"
+        direct = len({"hook", "client", "env"}.intersection(srcs)) > 1
+        process_only_conflicts = all(set(votes[i]) == {"process"} for i in ranked[1:])
+        conf = "high" if direct and process_only_conflicts else "low"
     elif "hook" in srcs:
         conf = "certain"
     elif len(srcs) > 1:

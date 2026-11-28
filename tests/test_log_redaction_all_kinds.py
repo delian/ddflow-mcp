@@ -94,6 +94,35 @@ def test_ids_and_paths_stay(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     assert SECRET not in shard and LAN not in shard
 
 
+@pytest.mark.parametrize(
+    ("kind", "name", "value"),
+    (
+        ("lease.acquired", "clone", "abc123"),
+        ("lease.acquired", "mode", "declared"),
+        ("lease.acquired", "optimistic", ["src/a.py", "tests/test_a.py"]),
+        ("worktree.created", "base_sha", SHA),
+    ),
+)
+def test_claim_lookup_fields_survive_without_making_unknown_text_safe(
+    kind: str, name: str, value, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B698f7af2b0: declared lookups replay exactly; undeclared text stays fail-closed."""
+    assert (kind, name) in R.LOG_VERBATIM_FIELDS
+    monkeypatch.setattr(socket, "gethostname", lambda: HOST)
+    monkeypatch.setenv("HOME", "/home/zedd")
+    log = EventLog(tmp_path, "T")
+    log.stamp = False
+    log.append(kind, "x", {name: value, "undeclared": PROBE})
+    events = [
+        json.loads(line)
+        for path in (tmp_path / ".ddflow" / "events").glob("*.jsonl")
+        for line in path.read_text().splitlines()
+    ]
+    event = next(ev for ev in events if ev["kind"] == kind)
+    assert event["data"][name] == value
+    assert all(leak not in json.dumps(event) for leak in LEAKS)
+
+
 @pytest.mark.parametrize("kind", sorted(KINDS))
 def test_every_text_looking_field_is_accounted_for(kind: str) -> None:
     declared = set(R.LOG_TEXT_FIELDS.get(kind, ()))
