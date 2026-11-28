@@ -169,8 +169,8 @@ def _interrupted(ctx: PlanCtx, it: Item) -> bool:
 
 
 def _unphased(ctx: PlanCtx, it: Item) -> bool:
-    """True for a task under no phase (a sub-task whose root was removed, or filed none)."""
-    return it.kind == "task" and not any(a.kind == "phase" for a in ctx.state.ancestors(it.id))
+    """True for work under no phase (task, doc, research or job)."""
+    return it.is_work and not any(a.kind == "phase" for a in ctx.state.ancestors(it.id))
 
 
 register_key("recover_first", lambda ctx, it: not _interrupted(ctx, it))
