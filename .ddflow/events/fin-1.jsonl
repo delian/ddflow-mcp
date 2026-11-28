@@ -297,3 +297,7 @@
 {"agent":"fin-1","data":{"at":1795877627.859135,"holder":"fin-1"},"id":"e931acb8f64c71e5faef831ca","kind":"lease.renewed","lamport":250070,"schema":1,"subject":"fix-B7921b946e6","ts":"2026-11-28T14:53:50.107214Z"}
 {"agent":"fin-1","data":{"at":1795877842.129253,"holder":"fin-1"},"id":"e1aff9e156f11d87511f994d9","kind":"lease.renewed","lamport":250121,"schema":1,"subject":"fix-B7921b946e6","ts":"2026-11-28T14:57:22.359530Z"}
 {"agent":"fin-1","data":{"at":1795878263.5006282,"holder":"fin-1"},"id":"e93bb3e1d4b06dafbffb12b24","kind":"lease.renewed","lamport":250159,"schema":1,"subject":"fix-B7921b946e6","ts":"2026-11-28T15:04:24.891196Z"}
+{"agent":"fin-1","data":{"at":1795878749.330592,"holder":"fin-1"},"id":"ebfffe1ce4d09dd7236f9ad5a","kind":"lease.renewed","lamport":250212,"schema":1,"subject":"fix-B7921b946e6","ts":"2026-11-28T15:12:29.558139Z"}
+{"agent":"fin-1","data":{"at":1795878894.175281,"holder":"fin-1"},"id":"e7296446ceb0df4dc20f594dc","kind":"lease.renewed","lamport":250220,"schema":1,"subject":"fix-B7921b946e6","ts":"2026-11-28T15:14:54.562958Z"}
+{"agent":"fin-1","data":{"at":1795879524.428451,"holder":"fin-1"},"id":"e1d74f17a06a445842936ece3","kind":"lease.renewed","lamport":250268,"schema":1,"subject":"fix-B7921b946e6","ts":"2026-11-28T15:25:25.740092Z"}
+{"agent":"fin-1","data":{"at":1795879659.3750532,"holder":"fin-1"},"id":"e92d323231794541300ebd1d3","kind":"lease.renewed","lamport":250278,"schema":1,"subject":"fix-B7921b946e6","ts":"2026-11-28T15:27:39.577869Z"}
