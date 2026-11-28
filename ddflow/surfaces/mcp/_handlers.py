@@ -371,6 +371,8 @@ class _Handlers:
     def _call_api(self, mid: Any, call: _Call) -> dict[str, Any]:
         """Run a tool's typed `api` and shape its reply, footers last."""
         name, spec, args, agent = call.name, call.spec, call.args, call.agent
+        if fresh := _codeskew.fresh_gate_decision(self, name, args, agent):
+            return _ok(mid, fresh)
         try:
             if call.allow_older is not None:
                 self._override_skew(call.allow_older, agent)
