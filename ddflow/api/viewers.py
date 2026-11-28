@@ -8,7 +8,7 @@ from typing import Any
 from ..core import limits as LIM
 from ..core import outcome as O
 from ..core import progress as PR
-from ..core.schedule import plan
+from ..core.schedule import blocking_dependencies
 from ..services import search as S
 from ..services import session_view as SV
 from ..services import viewers as V
@@ -47,9 +47,11 @@ def view_list(  # noqa: PLR0913 -- one reader carries every viewer filter
     match: str = "",
     limit: int = V.DEFAULT_LIMIT,
     offset: int = 0,
+    requested_agent: str = "",
+    _loaded: tuple[Any, Any, Any] | None = None,
 ) -> O.Outcome:
     """Filtered, bounded rows of `kind` (task|phase|bug|research|lesson|session)."""
-    _log, cfg, st = _load(repo)
+    _log, cfg, st = _loaded if _loaded is not None else _load(repo, requested_agent)
     try:
         view = V.list_view(
             st,
@@ -105,12 +107,6 @@ def annotate_phase_rows(
     return rows
 
 
-def _next_blocking_dep(st: Any, cfg: Any, phase_id: str, *, agent: str) -> str:
-    """The first ready upstream item ``next --phase`` offers to unblock this phase."""
-    p = plan(st, cfg, kind="task", phase=phase_id, with_deps=True, agent=agent)
-    return p.blocking_deps[0].id if p.blocking_deps else ""
-
-
 def phase_status(
     repo: Path, phase_id: str = "", *, agent: str = "", all_phases: bool = False
 ) -> O.Outcome:
@@ -142,10 +138,13 @@ def phase_status(
         return O.nothing("view.phase_status", "No phases.", phases=[], total=0)
     me = agent or log.agent_id
     ready, blocked = V.phase_view_tally(st, cfg, agent=me)
+    blocked_ids = [ph.id for ph in phases if blocked.get(ph.id, 0)]
+    upstream = blocking_dependencies(st, cfg, blocked_ids, agent=me) if blocked_ids else {}
     rows: list[dict[str, Any]] = []
     for ph in phases:
         done, total = phase_progress(st, ph.id)
         blocked_count = blocked.get(ph.id, 0)
+        next_deps = upstream.get(ph.id, [])
         rows.append(
             {
                 "id": ph.id,
@@ -155,9 +154,7 @@ def phase_status(
                 "ready": ready.get(ph.id, 0),
                 "total": total,
                 "blocked": blocked_count,
-                "next_blocking_dep": (
-                    _next_blocking_dep(st, cfg, ph.id, agent=me) if blocked_count else ""
-                ),
+                "next_blocking_dep": next_deps[0].id if next_deps else "",
             }
         )
     return O.ok("view.phase_status", phases=rows, total=len(rows))
@@ -243,6 +240,7 @@ def view_read(  # noqa: PLR0913 -- one tool carries every viewer filter
         # Live lessons unless `all`: a superseded one is kept, not current, exactly as a
         # fixed bug is. The same default the CLI applies, so both surfaces agree.
         state = "live"
+    loaded = _load(repo, requested_agent) if kind == "phase" else None
     out = view_list(
         repo,
         kind,
@@ -255,11 +253,14 @@ def view_read(  # noqa: PLR0913 -- one tool carries every viewer filter
         match=match,
         limit=limit,
         offset=offset,
+        requested_agent=requested_agent,
+        _loaded=loaded,
     )
     if "filters" in out.data:
         out.data["filters"] = _filters(out.data["filters"])
     if kind == "phase" and "rows" in out.data:
-        log, cfg, st = _load(repo, requested_agent)
+        assert loaded is not None  # kind=phase loaded above; one snapshot for rows and tally.
+        log, cfg, st = loaded
         annotate_phase_rows(st, cfg, out.data["rows"], agent=log.agent_id)
     return out
 

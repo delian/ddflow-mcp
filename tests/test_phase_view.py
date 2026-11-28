@@ -231,6 +231,51 @@ def test_phase_view_adds_no_always_listed_tool_and_stays_within_measured_budget(
     assert len(HOT_SINGLES) == 10
 
 
+def test_phase_status_all_computes_blocking_dependencies_in_one_batch(repo: Path, monkeypatch):
+    from ddflow.api.viewers import phase_status
+    from ddflow.core import schedule as S
+
+    run_cli(repo, "init")
+    _phase(repo, "P-up", "Upstream")
+    _task(repo, "P-up.T1", "P-up", "prereq", "a/*")
+    for name in ("P1", "P2", "P3"):
+        _phase(repo, name, name, "--needs", "P-up", "--needs-apply", "tasks")
+        _task(repo, f"{name}.T1", name, "blocked", f"{name}/*")
+    calls = []
+
+    def counted(*args, **kwargs):
+        calls.append((args, kwargs))
+        return S.blocking_dependencies(*args, **kwargs)
+
+    monkeypatch.setattr("ddflow.api.viewers.blocking_dependencies", counted, raising=False)
+    out = phase_status(repo, all_phases=True)
+    assert out.exit == OK
+
+    assert len(calls) == 1
+    blocked = [row for row in out.data["phases"] if row["id"] != "P-up"]
+    assert [row["next_blocking_dep"] for row in blocked] == ["P-up.T1"] * 3
+
+
+def test_phase_list_loads_one_snapshot_with_agent(repo: Path, monkeypatch):
+    from ddflow.api import viewers as AV
+
+    run_cli(repo, "init")
+    _phase(repo, "P1", "Core")
+    _task(repo, "P1.T1", "P1", "one", "a/*")
+    calls = 0
+    real_load = AV._load
+
+    def counted(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return real_load(*args, **kwargs)
+
+    monkeypatch.setattr(AV, "_load", counted)
+    out = AV.view_read(repo, "phase", requested_agent="holder")
+    assert out.exit == OK
+    assert calls == 1
+
+
 def test_ready_count_uses_the_callers_agent_on_cli_and_mcp(repo: Path):
     from ddflow.surfaces.tools import TOOLS
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
 from ...adapters.optimizer import Candidate, Slots, get_optimizer
@@ -245,6 +245,33 @@ def with_tags(items: list[Item], tags: Sequence[str]) -> list[Item]:
     return [i for i in items if set(tags) <= set(i.tags)] if tags else items
 
 
+def _plan_context(state: State, cfg: Config, agent: str, now: float, p: Plan) -> PlanCtx:
+    """The cycle/lease/readiness context shared by every candidate set in one plan."""
+    p.cycles = find_cycles(state.live_by_id())
+    live = state.active_leases(now, cfg.lease.grace_s)
+    bugs = frozenset(bug_items(state, cfg)) if cfg.schedule.bugs_first else frozenset()
+    return PlanCtx(state, cfg, agent, now, live, {n for c in p.cycles for n in c}, p.cycles, bugs)
+
+
+def blocking_dependencies(
+    state: State,
+    cfg: Config,
+    phases: Iterable[str],
+    *,
+    now: float | None = None,
+    agent: str = "",
+) -> dict[str, list[Item]]:
+    """The pre-cap ready upstream items for each phase, from ONE scheduler context.
+
+    ``_blocking_dependency_items`` already implements ``next --phase``'s ordering and
+    candidate selection. Reusing one cycle/lease context across phases avoids a full
+    ``plan()`` (including cap cutting and the finished-phase audit) per requested row.
+    """
+    p = Plan()
+    ctx = _plan_context(state, cfg, agent, time.time() if now is None else now, p)
+    return {phase: _blocking_dependency_items(state, cfg, phase, ctx) for phase in phases}
+
+
 def plan(
     state: State,
     cfg: Config,
@@ -275,7 +302,6 @@ def plan(
     """
     now = time.time() if now is None else now
     p = Plan()
-    grace = cfg.lease.grace_s
 
     if kind == "task":
         # `state.tasks(phase)` walks DESCENDANTS, so sub-tasks nested below a task are
@@ -290,12 +316,8 @@ def plan(
             if i.kind == kind and not i.removed and (not phase or phase in (i.parent, i.id))
         ]
     candidates = with_tags(candidates, tags)
-    p.cycles = find_cycles(state.live_by_id())
-    in_cycle = {n for c in p.cycles for n in c}
-    live = state.active_leases(now, grace)
-
-    bugs = frozenset(bug_items(state, cfg)) if cfg.schedule.bugs_first else frozenset()
-    ctx = PlanCtx(state, cfg, agent, now, live, in_cycle, p.cycles, bugs)
+    ctx = _plan_context(state, cfg, agent, now, p)
+    live = ctx.live
     _classify(state, cfg, ctx, candidates, p)
     if with_deps and phase:
         p.blocking_deps = _blocking_dependency_items(state, cfg, phase, ctx)
