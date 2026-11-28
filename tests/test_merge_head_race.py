@@ -224,6 +224,162 @@ def test_baebe9d55e9_peer_writes_between_validation_and_put_back_survive(tmp_pat
     assert list(repo.glob(".ddflow-put-back-*")) == []
 
 
+@pytest.mark.parametrize("path", ["code.py", "new.py"])
+def test_a_peer_stage_after_index_ownership_check_is_never_overwritten(
+    tmp_path, monkeypatch, path
+):
+    """The index ownership check and its mutation must be one Git-lock transaction."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    original = RB._staged_entry
+    calls = 0
+    peer_stage = []
+
+    def checked(tree, candidate):
+        nonlocal calls
+        entry = original(tree, candidate)
+        calls += 1
+        if candidate == path and calls == 2:  # the ownership check after capture
+            (repo / path).write_bytes(b"unique peer index bytes\n")
+            staged = G.run(repo, "add", path)
+            peer_stage.append(staged)
+            if staged.ok:  # the unfixed code has no index lock: make index/worktree differ
+                (repo / path).write_bytes(b"different peer working bytes\n")
+        return entry
+
+    monkeypatch.setattr(RB, "_staged_entry", checked)
+
+    problem = RB._put_back_one(repo, path, result, False, start)
+
+    assert problem
+    assert peer_stage and len(peer_stage) == 1
+    if peer_stage[0].ok:
+        assert _run(repo, "show", f":{path}") == "unique peer index bytes\n"
+        assert (repo / path).read_bytes() == b"different peer working bytes\n"
+    else:
+        assert "index.lock" in peer_stage[0].err
+        assert (repo / path).read_bytes() == b"unique peer index bytes\n"
+
+
+def test_put_back_uses_one_immutable_head_for_index_kind_and_worktree_bytes(
+    tmp_path, monkeypatch
+):
+    """A HEAD transition cannot combine an old file kind with a new symlink blob."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    real = W.git
+    moved = False
+
+    def move_head_after_listing(where, *args, **kw):
+        nonlocal moved
+        r = real(where, *args, **kw)
+        if args[:1] == ("ls-tree",) and args[1:2] in (("HEAD",), (start,)) and not moved:
+            moved = True
+            winner = tmp_path / "winner"
+            assert real(repo, "worktree", "add", "-q", "--detach", str(winner), start).ok
+            (winner / "code.py").unlink()
+            (winner / "code.py").symlink_to("winner-target")
+            assert real(winner, "add", "code.py").ok
+            assert real(winner, "commit", "-qm", "winner changes file type").ok
+            sha = real(winner, "rev-parse", "HEAD").out
+            assert real(repo, "update-ref", "refs/heads/main", sha, start).ok
+        return r
+
+    monkeypatch.setattr(W, "git", move_head_after_listing)
+
+    problem = RB._put_back_one(repo, "code.py", result, False, start)
+
+    assert moved and problem == ""
+    assert _run(repo, "ls-files", "-s", "--", "code.py").startswith("100644")
+    assert not (repo / "code.py").is_symlink()
+    assert (repo / "code.py").read_text() == "base\n"
+
+
+def test_returning_a_peer_capture_preserves_its_inode_and_metadata(tmp_path, monkeypatch):
+    """Protected non-merge output is returned, not copied into a different inode."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    original = RB._is_merge_output
+    alias = tmp_path / "peer-hard-link"
+    expected = {}
+
+    def checked(tree, path, result, conflicted, start="HEAD"):
+        valid = original(tree, path, result, conflicted, start)
+        if valid and path == "code.py":
+            (repo / path).write_text("peer replacement with inode metadata\n")
+            (repo / path).chmod(0o640)
+            os.utime(repo / path, ns=(1_234_567_890_000_000_000, 1_234_567_890_000_000_000))
+            os.link(repo / path, alias)
+            expected["stat"] = (repo / path).stat()
+        return valid
+
+    monkeypatch.setattr(RB, "_is_merge_output", checked)
+
+    _paths, problems = RB._put_back(repo, "item", start)
+    after = (repo / "code.py").stat()
+    before = expected["stat"]
+
+    assert any("code.py" in problem for problem in problems)
+    assert after.st_ino == before.st_ino == alias.stat().st_ino
+    assert after.st_mtime_ns == before.st_mtime_ns
+    assert after.st_mode == before.st_mode
+    assert not list(repo.glob(".ddflow-put-back-*"))
+
+
+def test_an_interrupt_after_capture_returns_the_entry_before_propagating(tmp_path, monkeypatch):
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+
+    def interrupt(*_args, **_kw):
+        raise KeyboardInterrupt()
+
+    monkeypatch.setattr(RB, "_result_entry", interrupt)
+
+    with pytest.raises(KeyboardInterrupt):
+        RB._capture_for_put_back(repo, "code.py", result, False, start)
+
+    assert (repo / "code.py").read_text() == "item\n"
+    assert not list(repo.glob(".ddflow-put-back-*"))
+
+
+def test_put_back_recovers_an_entry_left_by_an_uncatchable_termination(tmp_path):
+    """The original relative path is recoverable even without an in-process exception."""
+    from ddflow.infra import fsio as RFS
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    (repo / "code.py").write_text("unique peer bytes captured before a crash\n")
+    scratch = RFS.ensure_ignored_dir(RFS.unused_dir(".ddflow-put-back-", repo))
+    captured = scratch / "code.py"
+    RFS.replace_path(repo / "code.py", captured)
+
+    _paths, problems = RB._put_back(repo, "item", start)
+
+    assert any("code.py" in problem for problem in problems)
+    assert (repo / "code.py").read_text() == "unique peer bytes captured before a crash\n"
+    assert not list(repo.glob(".ddflow-put-back-*"))
+
+
 def test_a_peer_path_created_during_restore_is_not_replaced_or_removed(tmp_path, monkeypatch):
     """The still-later capture-to-restore boundary is protected by the final operations too."""
     from ddflow.infra.worktree import _mergeroll as RB
