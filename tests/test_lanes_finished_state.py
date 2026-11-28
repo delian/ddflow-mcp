@@ -161,6 +161,25 @@ def test_b6416ba95fb_end_matches_the_selected_lease_not_the_newest_claim():
     assert lane.item == "L" and lane.state == S.WORKING and lane.end_class == ""
 
 
+@pytest.mark.parametrize("released", [False, True], ids=["held", "released-completed"])
+def test_b6416ba95fb_old_other_item_end_does_not_shadow_current_item_end(released):
+    g = Log()
+    g.task("A", "a.py")
+    g.task("B", "b.py")
+    g.claim("rec-a", "A", T0, "a.py")
+    g.release("rec-a", "A", T0 + 1)
+    g.claim("rec-a", "B", T0 + 2, "b.py")
+    if released:
+        g.complete("rec-a", "B", T0 + 3)
+        g.release("rec-a", "B", T0 + 4)
+    for item, ts in (("B", T0 + 5), ("A", T0 + 6)):
+        g.add("lane.ended", item, "supervisor", ts, lane="rec-a", item=item, **{"class": EN.OK})
+    lane = next(ln for ln in _lanes(g, NOW) if ln.name == "rec-a")
+    assert lane.item == "B"
+    assert lane.state == (S.STOPPED_DONE if released else S.STOPPED_ENDED)
+    assert lane.end_class == EN.OK
+
+
 def test_b6416ba95fb_an_older_end_does_not_stop_the_newer_ownership_epoch():
     g = _ended_run()
     g.task("N", "n.py")

@@ -19,7 +19,7 @@ from ...core.records import Item, State
 from ...core.schedule import Plan
 from .. import waiting as WG
 from ..gates import pipeline_for, required_gates
-from .ended import CLASSES, UNCHECKED, ended_by_lane, move_for
+from .ended import CLASSES, UNCHECKED, ends_by_lane_item, move_for
 from .safe import safe
 
 #: The event kinds that make an agent a lane.
@@ -404,12 +404,11 @@ def _lane(
     return _with_session(lane, f, st, cfg, held_live, mid_gates.get(lane.name, ""))
 
 
-def _with_end(lane: Lane, ends: dict[str, tuple[str, dict[str, Any]]], proven_end: bool) -> Lane:
+def _with_end(lane: Lane, end: tuple[str, dict[str, Any]] | None, proven_end: bool) -> Lane:
     """``lane`` with end metadata only from the same item's unique current ownership attempt."""
-    got = ends.get(lane.name)
-    if got is None or not proven_end or lane.state not in S.STOPPED:
+    if end is None or not proven_end or lane.state not in S.STOPPED:
         return lane
-    ts, data = got
+    ts, data = end
     if lane.heartbeat and epoch(ts) < lane.heartbeat:
         return lane
     klass = str(data.get("class") or "")
@@ -506,7 +505,7 @@ def build(
     ``probe`` is the liveness probe `with_no_claim` asks (none: no process is known)."""
     horizon = now - cfg.lanes.window_s
     mid_gates = _mid_gates(events)
-    ends = ended_by_lane(events)
+    ends = ends_by_lane_item(events)
     lanes = []
     wait_rows: list[dict[str, Any]] | None = None
     for name, f in _scan(events).items():
@@ -517,10 +516,11 @@ def build(
         if live or epoch(f.last_ts) >= horizon:
             if wait_rows is None:  # one scan for the whole ledger, and none for an empty one
                 wait_rows = WG.rows(st, cfg, now)
-            end = ends.get(name)
+            displayed_item = held.id if held is not None and held.lease is not None else f.item
+            end = ends.get(name, {}).get(displayed_item)
             lane = _lane(name, f, st, cfg, now, plan, mid_gates, end)
             matches = _proven_run_end(f, end, lane.item, include_unchecked=True)
-            lanes.append(_with_waits(_with_end(lane, ends, matches), wait_rows))
+            lanes.append(_with_waits(_with_end(lane, end, matches), wait_rows))
     return with_no_claim(sorted(lanes, key=lambda ln: ln.name), st, cfg, probe)
 
 
