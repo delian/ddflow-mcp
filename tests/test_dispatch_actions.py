@@ -127,6 +127,55 @@ def test_off_before_cap_does_not_starve_ready_work(log):
     assert result.data["actions_omitted"] == 1
 
 
+def _one_slot_capacity():
+    from ddflow.adapters.optimizer import Slots
+
+    return (Slots(flight=1, tree=1, ordinary_flight=1, ordinary_tree=1), frozenset(), {})
+
+
+def test_disabled_recovery_does_not_consume_slot_before_refill(cfg):
+    from ddflow.api.dispatch import _admit_rows, _admitted_start_items
+    from ddflow.services.dispatch.actions import contract
+
+    cfg.dispatch.act = {**cfg.dispatch.act, "recover": "off"}
+    rows = _admit_rows(
+        cfg,
+        [Act("recover", "STALL"), Act("fill", "READY")],
+        owner="controller",
+        now=100.0,
+        capacity=_one_slot_capacity(),
+        state=SimpleNamespace(items={}),
+    )
+    assert [row["item"] for row in rows if row["verb"] != "recover"] == ["READY"]
+    assert next(row for row in rows if row["item"] == "READY")["state"] == "actionable"
+    assert _admitted_start_items(rows) == {"READY"}
+    kept = contract(cfg, rows, controller="controller")["actions"]
+    assert [(row["verb"], row["item"]) for row in kept] == [("refill", "READY")]
+    assert contract(cfg, rows, controller="controller")["actions_omitted"] == 1
+
+
+def test_auto_resume_off_preserves_smaller_independent_refill_slot(cfg):
+    from ddflow.api.dispatch import _admit_rows, _admitted_start_items
+    from ddflow.services.dispatch.actions import contract
+
+    cfg.lanes.auto_resume = "off"
+    rows = _admit_rows(
+        cfg,
+        [Act("resume", "PAUSED"), Act("fill", "READY")],
+        owner="controller",
+        now=100.0,
+        remaining={"PAUSED": 1},
+        capacity=_one_slot_capacity(),
+        state=SimpleNamespace(items={}),
+    )
+    assert [row["item"] for row in rows if row["verb"] != "resume"] == ["READY"]
+    assert next(row for row in rows if row["item"] == "READY")["state"] == "actionable"
+    assert _admitted_start_items(rows) == {"READY"}
+    kept = contract(cfg, rows, controller="controller")["actions"]
+    assert [(row["verb"], row["item"]) for row in kept] == [("refill", "READY")]
+    assert contract(cfg, rows, controller="controller")["actions_omitted"] == 1
+
+
 def test_starts_follow_final_refill_cap_and_off_mode(repo, monkeypatch):
     from test_orchestrator_monitor import _init_repo
 

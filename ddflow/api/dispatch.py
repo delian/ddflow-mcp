@@ -148,6 +148,9 @@ def _admit_rows(
     offered = []
     rows = []
     for a in monitored:
+        enabled = not ACT._disabled(cfg, a.verb) and not (
+            a.verb == "resume" and cfg.lanes.auto_resume == "off"
+        )
         item = state.items.get(a.item) if state is not None else None
         row = ORCH.action_row(
             cfg,
@@ -157,13 +160,17 @@ def _admit_rows(
             remaining=(remaining or {}).get(a.item),
             repo=str(repo) if repo is not None else None,
             recovery_block=(recovery_blocks or {}).get(a.item, ""),
-            capacity_blocked=_at_capacity(slots, item, a.verb, reserved)
+            capacity_blocked=not enabled
+            or _at_capacity(slots, item, a.verb, reserved)
             or _at_conflict(state, cfg, item, owner, live, offered, a.verb),
         )
+        if enabled:
+            slots = _consume_capacity(slots, row, item, reserved)
+            if row["state"] == "actionable" and row["verb"] in {"recover", "resume", "fill"}:
+                offered.append(item)
+        else:
+            row["mode"] = "off"
         rows.append(row)
-        slots = _consume_capacity(slots, row, item, reserved)
-        if row["state"] == "actionable" and row["verb"] in {"recover", "resume", "fill"}:
-            offered.append(item)
     return rows
 
 

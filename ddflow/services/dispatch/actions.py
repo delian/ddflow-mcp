@@ -393,10 +393,10 @@ def _monitor_action(
     send_max_chars: int,
 ) -> dict[str, Any]:
     source_verb = str(row.get("verb") or "")
-    verb = {"fill": "refill", "question": "approve-relay"}.get(source_verb, source_verb)
+    verb = _contract_verb(source_verb)
     item = str(row.get("item") or "")
     lane = str(launch.get("lane") or row.get("lane") or "")
-    if _mode(cfg, verb) == "off":
+    if row.get("mode") == "off" or _mode(cfg, verb) == "off":
         return _off_action(row, verb, lane, item)
     if verb == "refill":
         lane = lane or controller
@@ -482,6 +482,15 @@ def fingerprint(
     )
 
 
+def _contract_verb(source: str) -> str:
+    return {"fill": "refill", "question": "approve-relay"}.get(source, source)
+
+
+def _disabled(cfg: Any, source: str) -> bool:
+    """Permission-off is resolved before admission/capacity use, not after it."""
+    return _mode(cfg, _contract_verb(source)) == "off"
+
+
 def _monitored(
     cfg: Any, rows: list[dict[str, Any]], rest: Rest, controller: str, repo: Any
 ) -> tuple[list[dict[str, Any]], int]:
@@ -489,7 +498,7 @@ def _monitored(
     omitted = 0
     for row in rows:
         source_verb = str(row.get("verb") or "")
-        verb = {"fill": "refill", "question": "approve-relay"}.get(source_verb, source_verb)
+        verb = _contract_verb(source_verb)
         if rest.paused and verb in {"recover", "resume", "refill"}:
             omitted += 1
             continue
