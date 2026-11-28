@@ -314,9 +314,11 @@ def _mkdir_capture_isolated(path: Path) -> tuple[int, int]:
     if made.returncode:
         raise OSError(f"isolated capture directory creation failed: {made.stderr.strip()}")
     try:
-        return tuple(int(field) for field in made.stdout.split())
+        fields = tuple(int(field) for field in made.stdout.split())
+        reported_dev, reported_ino = fields
     except ValueError as exc:
         raise OSError("isolated capture directory creation reported invalid identity") from exc
+    return reported_dev, reported_ino
 
 
 def _new_capture_dir(path: Path) -> None:
