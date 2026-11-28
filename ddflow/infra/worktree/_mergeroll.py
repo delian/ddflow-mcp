@@ -349,6 +349,24 @@ def _head_entry_kind(head: G.GitResult) -> str:
     return fields[1] if head.ok and len(fields) > 1 else "invalid"
 
 
+def _index_ownership(
+    tree: Path,
+    path: str,
+    result: str,
+    conflicted: bool,
+    unmerged: tuple[tuple[str, str, str], ...],
+) -> tuple[bool, str]:
+    """Whether the locked index is still ours, with an explicit unknown-state refusal."""
+    staged = _unmerged_entries(tree, path) if conflicted else _staged_entry(tree, path)
+    if staged is None:
+        return False, "could not read its index entry; no index or path was restored"
+    if conflicted and bool(unmerged) and staged == unmerged:
+        return True, ""
+    if not conflicted and staged == _result_entry(tree, result, path):
+        return True, ""
+    return False, "its index changed after validation; no index or path was restored"
+
+
 def _restore_owned_index(
     tree: Path,
     path: str,
@@ -377,18 +395,9 @@ def _restore_owned_index(
         return f"could not lock the index for protected put-back ({exc})"
     problem = ""
     try:
-        staged = _unmerged_entries(tree, path) if conflicted else _staged_entry(tree, path)
-        owned = staged is not None and (
-            bool(unmerged) and staged == unmerged
-            if conflicted
-            else staged == _result_entry(tree, result, path)
-        )
+        owned, problem = _index_ownership(tree, path, result, conflicted, unmerged)
         if not owned:
-            problem = (
-                "could not read its index entry; no index or path was restored"
-                if staged is None
-                else "its index changed after validation; no index or path was restored"
-            )
+            pass  # the ownership helper's explicit reason is already in ``problem``
         else:
             try:
                 RFS.copy_file(index, candidate)
@@ -477,6 +486,34 @@ def _restore_head_exclusive(tree: Path, path: str, head: G.GitResult, source: st
     return ""
 
 
+def _finish_put_back(
+    tree: Path,
+    path: str,
+    result: str,
+    conflicted: bool,
+    unmerged: tuple[tuple[str, str, str], ...],
+    source: str,
+    head: G.GitResult,
+    capture: tuple[Path, Path] | None,
+) -> str:
+    """Commit the owned index transaction, then create HEAD's path without clobbering."""
+    problem = _restore_owned_index(tree, path, result, conflicted, unmerged, source, bool(head.out))
+    if problem:
+        reason = f"{path}: {problem}"
+        return _return_capture(tree, path, capture, reason) if capture else reason
+    if head.out:
+        problem = _restore_head_exclusive(tree, path, head, source)
+    elif (tree / path).exists() or (tree / path).is_symlink():
+        # A new peer file reusing the name is never deleted: its old index entry alone was removed.
+        problem = "a new working path appeared during put-back; its index entry is gone, but it was not deleted"
+    if problem:
+        reason = f"{path}: {problem}"
+        return _return_capture(tree, path, capture, reason) if capture else reason
+    if capture:
+        RFS.rmtree_owned(capture[0])
+    return ""
+
+
 def _put_back_one(tree: Path, path: str, result: str, conflicted: bool, start: str) -> str:
     """Put back one of the merge's paths; the reason it could not, or ""."""
     if not _is_merge_output(tree, path, result, conflicted, start):
@@ -502,21 +539,7 @@ def _put_back_one(tree: Path, path: str, result: str, conflicted: bool, start: s
             "index and path left for a person"
         )
         return _return_capture(tree, path, capture, reason)
-    problem = _restore_owned_index(tree, path, result, conflicted, unmerged, source, bool(head.out))
-    if problem:
-        reason = f"{path}: {problem}"
-        return _return_capture(tree, path, capture, reason) if capture else reason
-    if head.out:
-        problem = _restore_head_exclusive(tree, path, head, source)
-    elif (tree / path).exists() or (tree / path).is_symlink():
-        # A new peer file reusing the name is never deleted: its old index entry alone was removed.
-        problem = "a new working path appeared during put-back; its index entry is gone, but it was not deleted"
-    if problem:
-        reason = f"{path}: {problem}"
-        return _return_capture(tree, path, capture, reason) if capture else reason
-    if capture:
-        RFS.rmtree_owned(capture[0])
-    return ""
+    return _finish_put_back(tree, path, result, conflicted, unmerged, source, head, capture)
 
 
 def _put_back(tree: Path, source: str, start: str) -> tuple[list[str], list[str]]:
