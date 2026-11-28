@@ -132,6 +132,17 @@ def test_b2fdc79eed6_count_free_review_failure_does_not_fabricate_zeros(repo):
             "failed count unavailable",
             False,
         ),
+        (
+            {"failed_tests": ["tests/a.py::test_a"], "failed_tests_more": -1},
+            "failed count unavailable",
+            False,
+        ),
+        ({"failed_tests": None}, "failed count unavailable", False),
+        (
+            {"failed_tests": ["tests/a.py::test_a"], "failed_tests_more": None},
+            "failed count unavailable",
+            False,
+        ),
     ],
     ids=[
         "failed_int",
@@ -139,6 +150,9 @@ def test_b2fdc79eed6_count_free_review_failure_does_not_fabricate_zeros(repo):
         "still_failing_int",
         "blobbed_ids_string",
         "failed_more_bool",
+        "failed_more_negative",
+        "failed_null",
+        "failed_more_null",
     ],
 )
 def test_b2fdc79eed6_malformed_count_values_are_unavailable(repo, evidence, counts, blobbed):

@@ -27,6 +27,10 @@ def skipped_after_failure(it, gate: str) -> bool:
     return _failed_run_before_skip(it, gate) is not None
 
 
+def _valid_failed_tests_more(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
 def _approved_skip_note(approval: str, evidence: dict) -> str:
     """Include only counts the failed run actually recorded, resolving evidence blobs."""
     parts = []
@@ -36,9 +40,8 @@ def _approved_skip_note(approval: str, evidence: dict) -> str:
         if (
             isinstance(failed_tests, B.Unavailable)
             or isinstance(failed_more, B.Unavailable)
-            or (failed_tests is not None and not isinstance(failed_tests, (list, tuple, dict)))
-            or isinstance(failed_more, bool)
-            or (failed_more is not None and not isinstance(failed_more, int))
+            or ("failed_tests" in evidence and not isinstance(failed_tests, (list, tuple, dict)))
+            or ("failed_tests_more" in evidence and not _valid_failed_tests_more(failed_more))
         ):
             parts.append("failed count unavailable")
         else:
