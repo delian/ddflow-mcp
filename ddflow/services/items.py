@@ -245,9 +245,13 @@ def unknown_needs(st: State, needs: list[str] | None) -> str:
     `update --needs`/`--add-needs`, where an unknown id was accepted silently and the
     dependent then waited forever (B4d23497469)."""
     for need in needs or []:
-        if need not in st.items:
-            near = difflib.get_close_matches(need, sorted(st.items), n=1, cutoff=0.6)
+        it = st.items.get(need)
+        if it is None or it.removed:
+            candidates = sorted(i for i, item in st.items.items() if not item.removed)
+            near = difflib.get_close_matches(need, candidates, n=1, cutoff=0.6)
             hint = f" Did you mean '{near[0]}'?" if near else ""
+            if it is not None and it.removed:
+                return f"id {need!r} was removed from the queue. Re-add it first.{hint}"
             return f"no such id {need!r}. Add it first, or fix the typo.{hint}"
     return ""
 
