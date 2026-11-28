@@ -54,6 +54,11 @@ class DispatchConfig:
         doc="At most this many item names on one ordinary autonomous-start hint (default 5); the rest are counted as `(+N more)`. Pending questions, merged completions, and admitted no-worktree continuations are outside that ordinary-start count because they need different/no schedule slots.",
         check=_whole,
     )
+    verify_window_s: int = knob(
+        3600,
+        doc="Age of completed work eligible for a dispatch verify action (default 3600, one hour). 0 disables the producer, not `ddflow verify` itself. Only scope-matching item.completed events in this window are bound and re-derived through the existing verifier; their FAILED, unavailable and cannot-tell results are never treated as passes. 0 event age defaults to a fresh window, conservatively bounding the calls inside actions_max.",
+        check=_whole,
+    )
     actions_max: int = knob(
         8,
         doc="Most actions one control-session pass takes unattended (default 8): the cap `[recovery] session_start = auto` applies to the lanes it adopts at a session start, and the one a later dispatch tick shares (D-autodrive-answers). 0 takes none.",

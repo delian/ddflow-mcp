@@ -178,6 +178,7 @@ nudge = false
 nudge_cooldown_s = 1200
 nudge_max_chars = 400
 nudge_max_items = 5
+verify_window_s = 3600
 actions_max = 8
 resume_per_lane_h = 2
 launches_per_h = 4

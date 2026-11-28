@@ -633,6 +633,86 @@ def test_adoption_routes_execute_with_observed_epoch(repo, monkeypatch, tmp_path
         assert payload["owner"]["lane"] == lane
 
 
+def test_peer_owned_launch_template_is_never_a_refill_target(repo, monkeypatch):
+    from test_orchestrator_monitor import _init_repo
+
+    from ddflow.services.dispatch.plan import Start as LaunchStart
+    from ddflow.services.dispatch.plan import fill as launch_fill
+
+    _init_repo(repo)
+    assert run_cli(repo, "task", "add", "READY", "--title", "ready")[0] == 0
+    real_fill = launch_fill
+
+    def candidate_starts(*args, **kwargs):
+        _starts, world = real_fill(*args, **kwargs)
+        return [
+            LaunchStart("READY", "peer-lane"),
+            LaunchStart("READY", "owned-lane"),
+        ], world
+
+    monkeypatch.setattr("ddflow.api.dispatch.PLAN.fill", candidate_starts)
+    monkeypatch.setattr(
+        "ddflow.api.dispatch.OW.view",
+        lambda *args, **kwargs: {
+            "rows": [
+                {
+                    "lane": "peer-lane",
+                    "class": "peer",
+                    "session": "other-session",
+                    "items": ["PEER"],
+                    "epoch": 1,
+                },
+                {
+                    "lane": "owned-lane",
+                    "class": "mine",
+                    "session": "controller-session",
+                    "items": ["READY"],
+                    "epoch": 1,
+                },
+            ]
+        },
+    )
+    monkeypatch.setattr(
+        "ddflow.api.dispatch._brief_text", lambda _repo, _item, recipient, _agent: recipient
+    )
+
+    result = dispatch(repo, agent="controller", briefs=True)
+    refill = next(a for a in result.data["actions"] if a["verb"] == "refill")
+
+    assert refill["lane"] == "owned-lane"
+    assert refill["next_call"]["mcp"]["arguments"]["as_agent"] == "owned-lane"
+    assert "owned-lane" in refill["send"]["text"]
+    assert "peer-lane" not in refill["send"]["text"]
+    assert [row["lane"] for row in result.data["starts"]] == ["owned-lane"]
+    assert any(row["lane"] == "peer-lane" and row["read_only"] for row in result.data["peers"])
+    assert "peer-lane" not in result.data["text"]
+
+
+def test_recent_completion_produces_real_verify_action(repo):
+    import ddflow.surfaces.cli  # noqa: F401
+
+    run_cli(repo, "task", "add", "DONE", "--title", "completed")
+    EventLog(repo, "fixture").append("item.completed", "DONE", {"kind": "task"})
+
+    result = dispatch(repo, agent="controller", briefs=False)
+    action = next(a for a in result.data["actions"] if a["verb"] == "verify")
+
+    assert action["item"] == "DONE" and action["mode"] == "auto"
+    assert action["verification"]["item"] == "DONE"
+    assert action["next_call"]["cli"].startswith("ddflow verify DONE")
+    code, out, err = run_cli(repo, *shlex.split(action["next_call"]["cli"])[1:])
+    assert code in {1, 2}, out + err
+    assert out or err
+    again = dispatch(repo, agent="controller", briefs=False, since=result.data["fingerprint"])
+    assert again.data["unchanged"] is True
+    assert again.data["actions"] == []
+
+    code, out, err = run_cli(repo, "config", "dispatch.verify_window_s", "0")
+    assert code == 0, out + err
+    disabled = dispatch(repo, agent="controller", briefs=False)
+    assert not any(a["verb"] == "verify" for a in disabled.data["actions"])
+
+
 def test_fallback_launch_preserves_action_lane_and_declared_harness(log, cfg, monkeypatch):
     from ddflow.api.dispatch import _launches
     from ddflow.services.dispatch.actions import _monitor_action

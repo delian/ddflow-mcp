@@ -13,7 +13,8 @@ harness facts—it does not read a clock, a filesystem or the event store. `ddfl
 reuses the existing `Config`/config-knob store, `adapters.clock` wall clock, `infra.log` ordered
 event append/read + transaction lock, `Path` kill-file check, ordinary OS worktree/process types,
 `services.lanes.owner`/`procowner` control-session ownership, `services.harnessreg.v2` descriptor
-capabilities, and existing monitor/lease/launch-plan ports. The declared CLI/MCP surfaces serialize
+capabilities, `services.verify`/`ledger` re-derived completion evidence, the shared core clock
+parser for freshness, and existing monitor/lease/launch-plan ports. The declared CLI/MCP surfaces serialize
 the result; `dispatch.acted` and `dispatch.paused` are existing log-backed storage, not a new storage
 service. There is no new launch, socket, daemon-scheduling or native-session-resume port. Online
 inspectors may call MCP; offline local callers use the same event log and exact CLI routes without
@@ -98,6 +99,7 @@ The caps are set by config file, `ddflow config`, or the existing configuration 
 | Knob | Default | Effect |
 |---|---:|---|
 | `dispatch.enabled` | `true` | false drains new recover/resume/refill advice without killing running work |
+| `dispatch.verify_window_s` | `3600` | Completed items inside this window, in scope and still done, get an executable verify action through `services.verify.check` (at most `actions_max` candidates); 0 disables this producer. Failures, unknown evidence and unavailable git remain honest |
 | `dispatch.actions_max` | `8` | Automatic work *and waits* per pass (automatic work fills the cap first). Pending approvals and explicit person-only recovery/adoption questions stay exact and visible; passive zero-cap fallback preserves the established single manual route |
 | `dispatch.resume_per_lane_h` | `2` | Durable per-item/lane recovery and resume attempt circuit |
 | `dispatch.launches_per_h` | `4` | Global fresh-refill allowance in the last hour, measured from first-ever `lease.acquired` records with no preceding `item.started`. Recovery/resume uses its separate circuit. Legacy `starts` is filtered by the same final allowance, cap and permissions |
@@ -114,8 +116,11 @@ A zero action budget produces a visible `operator_unavailable` manual route, not
 At positive budgets all explicit adoption questions remain; the cap never starves a later person's
 exact `ddflow lanes adopt` route. Automatic wait rows are admitted only in remaining automatic
 capacity, with real over-cap rows counted by `actions_omitted`. A pending approval never hides. Other controllers' lanes are listed only
-under `peers`, never steered or counted as free capacity. Lane chains still use the existing
-`[lanes] chain_max_items` and token-budget cuts. While paused, no refill, resume or chain successor
+under `peers`, never steered or counted as free capacity. A live foreign, orphan or unowned launch
+template likewise cannot supply a refill recipient, a verbatim claim, legacy start column or fenced
+brief; an owned template or the control-session fallback is selected instead. Thus the same owner
+classification controls every retained projection, not just steering moves. Lane chains still use
+the existing `[lanes] chain_max_items` and token-budget cuts. While paused, no refill, resume or chain successor
 is emitted.
 
 ## Idempotence and tick concurrency

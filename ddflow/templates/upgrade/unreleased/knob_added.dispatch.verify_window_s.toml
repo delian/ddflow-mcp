@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "dispatch.verify_window_s"
+new = '3600'
+why = "Only a completed item inside the configurable freshness window is offered for dispatch verification, so re-checking a claim cannot sweep the whole project on every read; 0 disables this producer without disabling ddflow verify."
+impact = "additive"

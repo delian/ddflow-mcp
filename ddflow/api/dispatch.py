@@ -20,6 +20,7 @@ from typing import Any
 
 from ..adapters.clock import DEFAULT as CLOCK
 from ..config import Config
+from ..core import clock as KLOCK
 from ..core import outcome as O
 from ..core.admission import glob_clashes
 from ..core.graph import closure
@@ -30,6 +31,7 @@ from ..services import harnessreg as HR
 from ..services import lanes as LN
 from ..services import leases as L
 from ..services import orchestrator as ORCH
+from ..services import verify as VERIFY
 from ..services.dispatch import actions as ACT
 from ..services.lanes import advise as AD
 from ..services.lanes import launch_template as T
@@ -154,37 +156,6 @@ def _admit_rows(
     return rows
 
 
-def _bounded_action_rows(
-    cfg: Config,
-    monitored: list[ORCH.Act],
-    owner: str,
-    now: float,
-    remaining: dict[str, int] | None = None,
-    repo: Path | None = None,
-    recovery_blocks: dict[str, str] | None = None,
-    capacity=None,
-    state=None,
-) -> list[dict]:
-    """Apply action caps to autonomous work, never by hiding the person decision."""
-    rows = _admit_rows(
-        cfg, monitored, owner, now, remaining, repo, recovery_blocks, capacity, state
-    )
-    questions = [i for i, a in enumerate(monitored) if a.verb == "question"]
-    work = [i for i, a in enumerate(monitored) if a.verb != "question"]
-    manual = [
-        i
-        for i in work
-        if rows[i]["verb"] in {"recover", "resume"} and rows[i]["state"] == "operator_unavailable"
-    ]
-    available = [i for i in work if rows[i]["state"] == "actionable"]
-    count = cfg.dispatch.actions_max
-    if count:
-        chosen = questions + available[:count] + manual[:1]
-    else:
-        chosen = questions + (manual[:1] or work[:1])
-    return [rows[i] for i in sorted(chosen)]
-
-
 def _foreign_recovery_blocks(log, cfg, repo, st, monitored, controller, now) -> dict[str, str]:
     """Measured reasons a foreign interrupted lease cannot use autonomous adoption."""
     foreign = {
@@ -284,6 +255,7 @@ class _Read:
     ledger: list[Any]
     moves: list[Any]
     lane_plan: dict[str, Any]
+    scope_ids: set[str] | None
     launch_remaining: int
     slot_shares: int = 0
     reserved: int = 0
@@ -430,6 +402,7 @@ def dispatch(
         ledger=ledger,
         moves=moves,
         lane_plan=lane_plan,
+        scope_ids={item} if item else _scope_ids(st, phase, phase_only),
         launch_remaining=ORCH.remaining_launches(events, cfg, now),
         slot_shares=slot_shares,
         reserved=reserved,
@@ -443,17 +416,32 @@ def _row_harness(read: _Read, row: dict[str, Any], lane_facts: dict[str, Any]) -
     if row["lane"] in read.templates:
         return HR.get(read.templates[row["lane"]].harness)
     if row["lane"] in lane_facts:
-        return HR.get(lane_facts[row["lane"]].harness)
+        facts = lane_facts[row["lane"]]
+        if isinstance(facts, dict):
+            return HR.get(facts["harness"]) if facts.get("harness") else None
+        return HR.get(facts.harness)
     return None
 
 
-def _launches(read: _Read, lane_facts: dict[str, Any]) -> dict[str, dict[str, Any]]:
+def _launch_allowed(lane: str, owners: dict[str, str], controller: str) -> bool:
+    """An absent owner is not a live peer; adoptable/foreign lanes are not launch targets."""
+    return owners.get(lane, "") in {"", controller}
+
+
+def _launches(
+    read: _Read, lane_facts: dict[str, Any], owners: dict[str, str] | None = None
+) -> dict[str, dict[str, Any]]:
     withheld = ORCH.withheld_action_items(
         read.cfg, read.monitored, read.remaining, read.recovery_blocks
     )
     admitted = _admitted_start_items(read.monitored_rows)
+    owners = owners or {}
     read.rows = [
-        row for row in read.rows if row["item"] not in withheld and row["item"] in admitted
+        row
+        for row in read.rows
+        if row["item"] not in withheld
+        and row["item"] in admitted
+        and _launch_allowed(row["lane"], owners, read.me)
     ]
     launches = {
         row["item"]: {
@@ -467,6 +455,8 @@ def _launches(read: _Read, lane_facts: dict[str, Any]) -> dict[str, dict[str, An
     for action in read.monitored_rows:
         if action["verb"] == "fill" and action["state"] == "actionable":
             lane = str(action.get("lane") or read.me or "control-session")
+            if not _launch_allowed(lane, owners, read.me):
+                lane = read.me or "control-session"
             facts = lane_facts.get(lane)
             launches.setdefault(
                 action["item"],
@@ -479,6 +469,42 @@ def _launches(read: _Read, lane_facts: dict[str, Any]) -> dict[str, dict[str, An
                 },
             )
     return launches
+
+
+def _verification_rows(read: _Read) -> list[dict[str, Any]]:
+    window = read.cfg.dispatch.verify_window_s
+    if window <= 0 or read.cfg.dispatch.actions_max <= 0:
+        return []
+    completed: list[str] = []
+    for ev in reversed(read.events):
+        if (
+            ev.kind != "item.completed"
+            or ev.subject in completed
+            or (read.scope_ids is not None and ev.subject not in read.scope_ids)
+        ):
+            continue
+        item = read.st.items.get(ev.subject)
+        if item is None or item.removed or item.state != "done" or not item.is_work:
+            continue
+        if not read.now - window <= KLOCK.epoch(ev.ts, default=read.now) <= read.now:
+            continue
+        completed.append(item.id)
+        if len(completed) >= read.cfg.dispatch.actions_max:
+            break
+    rows: list[dict[str, Any]] = []
+    for item_id in completed:
+        report = VERIFY.check(read.repo, read.cfg, read.st, read.events, item_id)
+        if not report.completed:
+            continue
+        row = ORCH.action_row(
+            read.cfg,
+            ORCH.Act("verify", item_id, f"completed in verify window: {report.verdict}"),
+            owner=read.me,
+            now=read.now,
+        )
+        row["verification"] = report.as_data()
+        rows.append(row)
+    return rows
 
 
 def _owners(read: _Read) -> tuple[dict[str, str], dict[str, str], dict[str, int]]:
@@ -526,11 +552,11 @@ def _stream(read: _Read) -> dict[str, Any]:
     )
     return ACT.contract(
         read.cfg,
-        read.monitored_rows,
+        [*read.monitored_rows, *_verification_rows(read)],
         rest=ACT.Rest(
             moves=scoped_moves,
             lanes=lane_facts,
-            launches=_launches(read, lane_facts),
+            launches=_launches(read, lane_facts, owners),
             owners=owners,
             epochs=epochs,
             launches_remaining=read.launch_remaining,

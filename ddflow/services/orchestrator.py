@@ -391,6 +391,7 @@ def action_row(
             {"id": act.item},
         ),
         "resume": (f"ddflow claim {shlex.quote(act.item)}", "ddflow_claim", {"id": act.item}),
+        "verify": (f"ddflow verify {shlex.quote(act.item)}", "ddflow_verify", {"id": act.item}),
         "fill": (f"ddflow claim {shlex.quote(act.item)}", "ddflow_claim", {"id": act.item}),
     }
     cli, tool, arguments = calls[act.verb]

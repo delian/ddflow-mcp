@@ -24,7 +24,7 @@ Useful operator prompts:
 - "Show the foreign lanes without resuming them."
 
 Knobs live under `[dispatch]`: `enabled`, `actions_max`, `act.<verb>`, `resume_per_lane_h`,
-`launches_per_h`, `next_check_s` and `send_max_chars`. Set them in the normal config file, with
+`launches_per_h`, `verify_window_s`, `next_check_s` and `send_max_chars`. Set them in the normal config file, with
 `ddflow config <key> <value>`, or through the existing config MCP route. The hard stop is the
 operator file `.ddflow/local/dispatch.stop`; dispatch refuses while it exists and never removes it.
 
