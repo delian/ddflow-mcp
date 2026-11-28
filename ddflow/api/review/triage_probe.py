@@ -6,6 +6,7 @@ B9ce0128a19) and `_refutable` (every refutation, Be259c1167a)."""
 from __future__ import annotations
 
 import re
+import shlex
 
 from ...adapters import fs as FS
 
@@ -43,7 +44,7 @@ def _checkable(probe: str) -> bool:
 #: A file path: slash-separated words, optional absolute root and extension, or a root filename
 #: with a nonnumeric extension. ``n/a``, common prose alternatives and version numbers are not paths.
 _FILE = re.compile(
-    r"(?<![\w./-])(?!(?:n/a|yes/no|and/or|true/false|on/off)\b)(?:/?[\w.-]+(?:/[\w.-]+)+|(?!\d+(?:\.\d+)*\.)[\w.-]*\.[A-Za-z]\w*)\b",
+    r"(?<![\w./-])(?!(?:n/a|yes/no|and/or|true/false|on/off|read/write|e\.g\.?|i\.e\.?)\b)(?:/?[\w.-]+(?:/[\w.-]+)+|(?!\d+(?:\.\d+)*\.)[\w.-]*\.[A-Za-z]\w*)\b",
     re.IGNORECASE,
 )
 #: A commit sha in a refutation: letters and digits, so neither a word ("defaced") nor a
@@ -58,6 +59,7 @@ _PROSE_COMMAND_START = re.compile(
 )
 #: Runners whose `run` subcommand always needs a script name (unlike e.g. `cargo run`).
 _RUN_NEEDS_SCRIPT = {
+    ("go", "run"),
     ("npm", "run"),
     ("pnpm", "run"),
     ("yarn", "run"),
@@ -303,8 +305,11 @@ def _quotes_a_command(probe: str) -> bool:
     missing their required argument remain uncheckable."""
     for span in _QUOTED.findall(probe):
         command = span.strip()
-        words = command.split()
-        if not re.search("[A-Za-z]", command) or _PROSE_COMMAND_START.match(command):
+        try:
+            words = shlex.split(command)
+        except ValueError:
+            continue
+        if not words or not re.search("[A-Za-z]", command) or _PROSE_COMMAND_START.match(command):
             continue
         path = len(words) == 1 and _FILE.fullmatch(command) is not None
         if path:
