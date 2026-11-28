@@ -48,7 +48,7 @@ _LEGACY: dict[str, str] = {
     "lease": "abandon block unblock release wait",
     "view": (
         "board cadence docs health history lanes list loops metrics pins progress queue "
-        "render status"
+        "render status phase_status"
     ),
     "doctor": "doctor bisect cleanup hooks precommit rebuild record recover replay verify",
     "admin": (

@@ -23,7 +23,7 @@ from ..core import clock
 from ..core import limits as L
 from ..core import progress as PR
 from ..core.model import Bug, Item, Lesson, ResearchNote, Session, State
-from ..core.schedule import inherited_deps
+from ..core.schedule import inherited_deps, plan
 from .export.query import ExportError, _cutoff
 from .export.safe import redact_text
 
@@ -311,3 +311,35 @@ def list_view(  # noqa: PLR0913 -- one reader carries every viewer filter
         offset=offset,
         clamped_from=clamped_from,
     )
+
+
+def phase_view_tally(
+    st: State, cfg: Config, *, agent: str = "", now: float | None = None
+) -> tuple[dict[str, int], dict[str, int]]:
+    """Per-phase ready and blocked task counts from one whole-queue planner read.
+
+    Ready includes ``capped``: a dependency-clean task remains ready when an offer cap
+    trims it. The cap is an offer policy, not a phase property, so its configurable limit
+    must not make ready work disappear from a stable progress view (Bdcce70d036). A cap-held
+    item also appears in ``Plan.blocked`` and is excluded from the blocked count here.
+    """
+    p = plan(st, cfg, kind="task", now=now, agent=agent)
+    ready: dict[str, int] = {}
+    blocked: dict[str, int] = {}
+    for it in p.ready:
+        if ph := _phase_of(st, it):
+            ready[ph] = ready.get(ph, 0) + 1
+    capped = set(p.capped)
+    for cid in capped:
+        it = st.items.get(cid)
+        ph = _phase_of(st, it) if it is not None else ""
+        if ph:
+            ready[ph] = ready.get(ph, 0) + 1
+    for b in p.blocked:
+        if b.item in capped:
+            continue
+        it = st.items.get(b.item)
+        ph = _phase_of(st, it) if it is not None else ""
+        if ph:
+            blocked[ph] = blocked.get(ph, 0) + 1
+    return ready, blocked

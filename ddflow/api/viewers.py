@@ -8,6 +8,7 @@ from typing import Any
 from ..core import limits as LIM
 from ..core import outcome as O
 from ..core import progress as PR
+from ..core.schedule import plan
 from ..services import search as S
 from ..services import session_view as SV
 from ..services import viewers as V
@@ -91,6 +92,73 @@ def phase_progress(st: Any, phase_id: str) -> tuple[int, int]:
     abandoned task is out of the total as on the board (B01281f654e)."""
     n = PR.phase_tally(st, phase_id)
     return n.done, n.live
+
+
+def annotate_phase_rows(st: Any, cfg: Any, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Add done/ready/total to phase rows using one planner read for the whole page."""
+    ready, _blocked = V.phase_view_tally(st, cfg)
+    for row in rows:
+        row["done"], row["total"] = phase_progress(st, row["id"])
+        row["ready"] = ready.get(row["id"], 0)
+    return rows
+
+
+def _next_blocking_dep(st: Any, cfg: Any, phase_id: str, *, agent: str) -> str:
+    """The first ready upstream item ``next --phase`` offers to unblock this phase."""
+    p = plan(st, cfg, kind="task", phase=phase_id, with_deps=True, agent=agent)
+    return p.blocking_deps[0].id if p.blocking_deps else ""
+
+
+def phase_status(
+    repo: Path, phase_id: str = "", *, agent: str = "", all_phases: bool = False
+) -> O.Outcome:
+    """Name, state, done/ready/total, blocked count, and next ready blocking dependency."""
+    log, cfg, st = _load(repo, agent)
+    if phase_id and all_phases:
+        return O.refused(
+            "view.phase_status",
+            "--all lists every phase: give either --all or one id, not both",
+            phases=[],
+            total=0,
+        )
+    if phase_id:
+        it = st.items.get(phase_id)
+        if it is None or it.removed or it.kind != "phase":
+            return O.refused("view.phase_status", f"no phase {phase_id!r}", phases=[], total=0)
+        phases = [it]
+    elif not all_phases:
+        return O.refused(
+            "view.phase_status",
+            "give a phase id, or --all for every phase",
+            phases=[],
+            total=0,
+        )
+    else:
+        phases = list(st.phases())
+
+    # Reuse the normal redacted one-line phase rows, never a second record projection.
+    base = {r["id"]: r for r in V.list_view(st, cfg, "phase", limit=0).rows}
+    me = agent or log.agent_id
+    ready, blocked = V.phase_view_tally(st, cfg, agent=me)
+    rows: list[dict[str, Any]] = []
+    for ph in phases:
+        done, total = phase_progress(st, ph.id)
+        blocked_count = blocked.get(ph.id, 0)
+        rows.append(
+            {
+                "id": ph.id,
+                "name": base[ph.id]["title"],
+                "state": ph.state,
+                "done": done,
+                "ready": ready.get(ph.id, 0),
+                "total": total,
+                "blocked": blocked_count,
+                "next_blocking_dep": (
+                    _next_blocking_dep(st, cfg, ph.id, agent=me) if blocked_count else ""
+                ),
+            }
+        )
+    return O.ok("view.phase_status", phases=rows, total=len(rows))
 
 
 #: The selector arguments each kind takes, beyond the state/owner/since filters, which the
@@ -188,9 +256,8 @@ def view_read(  # noqa: PLR0913 -- one tool carries every viewer filter
     if "filters" in out.data:
         out.data["filters"] = _filters(out.data["filters"])
     if kind == "phase" and "rows" in out.data:
-        _log, _cfg, st = _load(repo)
-        for r in out.data["rows"]:
-            r["done"], r["total"] = phase_progress(st, r["id"])
+        _log, cfg, st = _load(repo)
+        annotate_phase_rows(st, cfg, out.data["rows"])
     return out
 
 

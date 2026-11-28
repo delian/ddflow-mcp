@@ -1,0 +1,212 @@
+"""Phase progress ready counts, task expansion, and status through the existing views."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from conftest import run_cli
+from helpers import rpc_call, tool_json
+
+OK = 0
+REFUSED = 3
+
+
+def _phase(repo: Path, pid: str, title: str, *extra: str) -> None:
+    assert run_cli(repo, "phase", "add", pid, "--title", title, *extra)[0] == OK
+
+
+def _task(repo: Path, tid: str, phase: str, title: str, globs: str, *extra: str) -> None:
+    code, out, err = run_cli(
+        repo, "task", "add", tid, "--phase", phase, "--title", title, "--globs", globs, *extra
+    )
+    assert code == OK, out + err
+
+
+def _json(code: int, out: str, err: str = "") -> dict:
+    assert code == OK, out + err
+    return json.loads(out)
+
+
+def _phase_rows(repo: Path) -> dict[str, dict]:
+    return {r["id"]: r for r in _json(*run_cli(repo, "phase", "list", "--json"))["rows"]}
+
+
+def test_phase_list_ready_is_the_uncapped_runnable_count(repo: Path):
+    run_cli(repo, "init")
+    assert run_cli(repo, "config", "--set", "schedule.parallel", "fixed")[0] == OK
+    assert run_cli(repo, "config", "--set", "schedule.max_parallel_tasks", "1")[0] == OK
+    _phase(repo, "P1", "Core")
+    _task(repo, "P1.T1", "P1", "one", "a/*")
+    _task(repo, "P1.T2", "P1", "two", "b/*")
+
+    row = _phase_rows(repo)["P1"]
+
+    # One task is offered and the other is cap-held; both are ready work, neither blocked.
+    assert (row["done"], row["ready"], row["total"]) == (0, 2, 2)
+    code, out, err = run_cli(repo, "phase", "list")
+    assert code == OK, err
+    assert "0/2" in out and "ready 2" in out
+
+
+def test_phase_ready_and_blocked_counts_respect_inherited_phase_needs(repo: Path):
+    run_cli(repo, "init")
+    _phase(repo, "P1", "Upstream")
+    _task(repo, "P1.T1", "P1", "prereq", "a/*")
+    _phase(repo, "P2", "Downstream", "--needs", "P1", "--needs-apply", "tasks")
+    _task(repo, "P2.T1", "P2", "child", "b/*")
+
+    rows = _phase_rows(repo)
+
+    assert rows["P1"]["ready"] == 1
+    assert rows["P2"]["ready"] == 0
+
+
+def test_phase_list_tasks_expands_only_one_phase_with_inline_needs(repo: Path):
+    run_cli(repo, "init")
+    _phase(repo, "P1", "Core")
+    _phase(repo, "P2", "Other")
+    _task(repo, "P1.T2", "P1", "free", "b/*")
+    _task(repo, "P1.T1", "P1", "dep", "a/*", "--needs", "P1.T2")
+    _task(repo, "P2.T1", "P2", "elsewhere", "c/*")
+
+    body = _json(*run_cli(repo, "phase", "list", "--tasks", "P1", "--json"))
+    by_id = {r["id"]: r for r in body["rows"]}
+    assert set(by_id) == {"P1.T1", "P1.T2"}
+    assert by_id["P1.T1"]["needs"] == ["P1.T2"]
+    assert by_id["P1.T2"]["needs"] == []
+    filtered = _json(*run_cli(repo, "phase", "list", "--tasks", "P1", "--match", "free", "--json"))
+    assert [r["id"] for r in filtered["rows"]] == ["P1.T2"]
+
+    code, out, err = run_cli(repo, "phase", "list", "--tasks", "P1")
+    assert code == OK, err
+    assert "P1.T1" in out and "needs: P1.T2" in out and "P2.T1" not in out
+
+
+def test_phase_task_expansion_keeps_the_generic_cut_notice(repo: Path):
+    run_cli(repo, "init")
+    _phase(repo, "P1", "Core")
+    _task(repo, "P1.T1", "P1", "one", "a/*")
+    _task(repo, "P1.T2", "P1", "two", "b/*")
+
+    code, out, err = run_cli(repo, "phase", "list", "--tasks", "P1", "--limit", "1")
+    assert code == OK, err
+    assert "showing 1 of 2" in out
+    body = _json(*run_cli(repo, "phase", "list", "--tasks", "P1", "--limit", "1", "--json"))
+    assert (body["shown"], body["total"], body["next"]) == (1, 2, 1)
+
+
+def test_phase_status_matches_next_for_a_blocked_phase(repo: Path):
+    run_cli(repo, "init")
+    _phase(repo, "P1", "Upstream")
+    _task(repo, "P1.T1", "P1", "prereq", "a/*")
+    _phase(repo, "P2", "Downstream", "--needs", "P1", "--needs-apply", "tasks")
+    _task(repo, "P2.T1", "P2", "child", "b/*")
+
+    row = _json(*run_cli(repo, "phase", "status", "P2", "--json"))["phases"][0]
+    next_body = _json(*run_cli(repo, "next", "--phase", "P2", "--json"))
+
+    assert {
+        "id": "P2",
+        "name": "Downstream",
+        "state": "open",
+        "done": 0,
+        "ready": 0,
+        "total": 1,
+        "blocked": 1,
+        "next_blocking_dep": "P1.T1",
+    } == row
+    assert [r["id"] for r in next_body["blocking_deps"]] == [row["next_blocking_dep"]]
+
+    code, out, err = run_cli(repo, "phase", "status", "P2")
+    assert code == OK, err
+    assert "Downstream" in out and "blocked 1" in out and "next P1.T1" in out
+
+
+def test_phase_status_all_and_selector_refusals(repo: Path):
+    run_cli(repo, "init")
+    _phase(repo, "P1", "Core")
+    _phase(repo, "P2", "Later")
+
+    body = _json(*run_cli(repo, "phase", "status", "--all", "--json"))
+    assert {r["id"] for r in body["phases"]} == {"P1", "P2"}
+    assert body["total"] == 2
+    for args in ((), ("P1", "--all"), ("NOPE",)):
+        code, out, err = run_cli(repo, "phase", "status", *args, "--json")
+        assert code == REFUSED, (args, out, err)
+        assert json.loads(out)["reason"]
+
+
+def test_mcp_expansion_reuses_list_and_status_is_only_a_view_action(repo: Path):
+    from ddflow.surfaces.mcp import Server
+    from ddflow.surfaces.tools import TOOLS
+    from ddflow.surfaces.tools.families import FAMILIES, HOT_SINGLES
+
+    run_cli(repo, "init")
+    _phase(repo, "P1", "Core")
+    _task(repo, "P1.T2", "P1", "free", "b/*")
+    _task(repo, "P1.T1", "P1", "dep", "a/*", "--needs", "P1.T2")
+
+    expanded = tool_json(
+        rpc_call(Server(repo), "ddflow_view", action="list", kind="task", phase="P1")
+    )
+    assert {r["id"] for r in expanded["rows"]} == {"P1.T1", "P1.T2"}
+    assert next(r for r in expanded["rows"] if r["id"] == "P1.T1")["needs"] == ["P1.T2"]
+    status = tool_json(rpc_call(Server(repo), "ddflow_view", action="phase_status", id="P1"))
+    assert status["phases"][0]["id"] == "P1"
+    assert status["phases"][0]["ready"] == 1
+
+    assert FAMILIES["ddflow_view"].members["phase_status"] == "ddflow_phase_status"
+    assert "ddflow_phase_status" not in HOT_SINGLES
+    assert "ddflow_phase_status" not in {
+        e["name"]
+        for e in __import__(
+            "ddflow.surfaces.tools.family_schema", fromlist=["family_listing"]
+        ).family_listing()
+    }
+    assert "tasks" not in TOOLS["ddflow_list"]["properties"]
+
+
+def test_phase_view_adds_no_always_listed_tool_and_stays_within_measured_budget():
+    from ddflow.surfaces.registry import properties_schema
+    from ddflow.surfaces.tools import TOOLS
+    from ddflow.surfaces.tools import family_schema as FS
+    from ddflow.surfaces.tools.families import HOT_SINGLES
+
+    def flat(tool):
+        return {
+            "name": tool,
+            "description": TOOLS[tool]["description"],
+            "inputSchema": properties_schema(FS.member_props(tool)),
+        }
+
+    families = sum(len(json.dumps(e, separators=(",", ":")).encode()) for e in FS.family_listing())
+    singles = sum(len(json.dumps(flat(t), separators=(",", ":")).encode()) for t in HOT_SINGLES)
+    # Main measured 59,047 before this action; 353 bytes cover its listing delta and slack.
+    assert families + singles <= 59_400
+    assert len(HOT_SINGLES) == 10
+
+
+def test_phase_list_uses_one_shared_planner_projection(repo: Path, monkeypatch):
+    from ddflow.api import view_read
+    from ddflow.services import viewers as V
+
+    run_cli(repo, "init")
+    _phase(repo, "P1", "Core")
+    _phase(repo, "P2", "Other")
+    _task(repo, "P1.T1", "P1", "one", "a/*")
+    _task(repo, "P2.T1", "P2", "two", "b/*")
+    calls = 0
+    real_plan = V.plan
+
+    def counted(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return real_plan(*args, **kwargs)
+
+    monkeypatch.setattr(V, "plan", counted)
+    out = view_read(repo, "phase")
+    assert out.exit == OK
+    assert calls == 1
