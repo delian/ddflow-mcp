@@ -90,8 +90,9 @@ _PYTHON_NAME = re.compile(r"python\d*(?:\.\d+)*")
 _ENV_OPTIONS_WITH_VALUE = {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"}
 _ENV_FLAGS = {"-0", "--null", "-i", "--ignore-environment", "-v", "--debug"}
 _ENV_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
-#: Common command names keep the validation deterministic when a developer has not installed an
-#: optional runner. Any other real runner is accepted through PATH, not a configurable name list.
+#: D-refutation-structured-form-2026-11-28 rejected [review].probe_commands and free-text
+#: configurable matching. These common names plus PATH validate only backticked commands;
+#: the deterministic defaults remain available when an optional runner is not installed.
 _COMMAND_WORDS = {
     "ddflow",
     "git",
@@ -228,10 +229,7 @@ def _invokes_python(words: list[str], index: int) -> bool:
     return script_index == index
 
 
-def _launched_words(words: list[str]) -> list[str]:
-    """Unwrap env's supported leading options and assignments to the command it launches."""
-    if words[0].rsplit("/", 1)[-1] != "env":
-        return words
+def _env_words(words: list[str]) -> list[str]:
     index = 1
     while index < len(words):
         arg = words[index]
@@ -251,6 +249,22 @@ def _launched_words(words: list[str]) -> list[str]:
         else:
             return []
     return words[index:]
+
+
+def _launched_words(words: list[str]) -> list[str]:
+    """Unwrap env at the command or runner-script boundary, bounded by input length."""
+    current = words
+    for _ in range(len(words)):
+        if not current:
+            return []
+        if current[0].rsplit("/", 1)[-1] == "env":
+            current = _env_words(current)
+            continue
+        _run_index, script_index = _runner_invocation(current)
+        if script_index is None or current[script_index].rsplit("/", 1)[-1] != "env":
+            return current
+        current = current[:script_index] + _env_words(current[script_index:])
+    return []
 
 
 def _missing_required_argument(words: list[str]) -> bool:
