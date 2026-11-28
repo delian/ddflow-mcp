@@ -88,6 +88,30 @@ def _racing_git(repo: Path, races: int):
     return git
 
 
+def test_write_beneath_keeps_a_real_directory_fsync(tmp_path, monkeypatch):
+    """O_PATH traversal must not silently disable the existing rename durability step."""
+    import stat
+
+    from ddflow.adapters import fsio_beneath as B
+
+    root = tmp_path / "durable"
+    root.mkdir()
+    synced = []
+    real_fsync = os.fsync
+
+    def observe(fd):
+        real_fsync(fd)
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            synced.append(Path(os.readlink(f"/proc/self/fd/{fd}")).resolve())
+
+    monkeypatch.setattr(os, "fsync", observe)
+
+    B.write_beneath(root, "restored.txt", b"restored\n", mode=0o640)
+
+    assert root.resolve() in synced
+    assert (root / "restored.txt").read_bytes() == b"restored\n"
+
+
 def test_a_lost_race_with_a_failed_abort_leaves_only_the_other_agents_change(tmp_path, monkeypatch):
     repo = _repo(tmp_path)
     head = _run(repo, "rev-parse", "HEAD")
@@ -1073,6 +1097,37 @@ def test_crash_recovery_recreates_a_nested_symlink_parent(tmp_path):
     assert any("nested/link" in message for message in problems)
     assert link.is_symlink() and os.readlink(link) == "./peer-target"
     assert capture[0] not in list(repo.glob(".ddflow-put-back-*"))
+
+
+def test_unavailable_core_file_mode_is_not_silently_treated_as_enabled(tmp_path, monkeypatch):
+    """A timed-out capability query refuses with the exact unknown configuration name."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    assert G.run(repo, "config", "--bool", "core.fileMode", "false").ok
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    (repo / "code.py").chmod(0o755)  # Git ignores this when fileMode is confirmed false
+    real = W.git
+    outcomes = []
+    _slow_git(monkeypatch, tmp_path)
+
+    def timeout_file_mode(where, *args, **kw):
+        if args[:3] == ("config", "--type=bool", "core.fileMode"):
+            outcome = real(where, *args, **{**kw, "timeout": 0.001})
+            outcomes.append(outcome)
+            return outcome
+        return real(where, *args, **kw)
+
+    monkeypatch.setattr(W, "git", timeout_file_mode)
+
+    problem = RB._put_back_one(repo, "code.py", result, False, start)
+
+    assert "core.fileMode" in problem
+    assert outcomes and outcomes[0].unavailable and outcomes[0].timed_out
+    assert (repo / "code.py").read_text() == "item\n"
 
 
 def test_put_back_uses_git_owner_execute_and_core_file_mode_semantics(tmp_path):
