@@ -104,7 +104,7 @@ def test_a_failed_head_lookup_never_turns_into_a_deletion(tmp_path, monkeypatch)
     real = W.git
 
     def git(where, *args, **kw):
-        if args[:2] == ("ls-tree", "HEAD"):
+        if args[:1] == ("ls-tree",) and args[1:2] in (("HEAD",), (start,)):
             return G.GitResult(-1, "", "git timed out", unavailable=True)
         if args[:2] == ("cat-file", "-e"):
             return G.GitResult(-1, "", "git timed out", unavailable=True)
