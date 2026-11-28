@@ -261,9 +261,14 @@ def _launched_words(words: list[str]) -> list[str]:
             current = _env_words(current)
             continue
         _run_index, script_index = _runner_invocation(current)
-        if script_index is None or current[script_index].rsplit("/", 1)[-1] != "env":
+        if script_index is None:
             return current
-        current = current[:script_index] + _env_words(current[script_index:])
+        if current[script_index].rsplit("/", 1)[-1] == "env":
+            current = current[:script_index] + _env_words(current[script_index:])
+        elif (current[script_index].rsplit("/", 1)[-1], "run") not in _RUN_NEEDS_SCRIPT:
+            return current
+        else:
+            current = current[script_index:]
     return []
 
 
