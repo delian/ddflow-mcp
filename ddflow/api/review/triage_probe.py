@@ -207,8 +207,18 @@ def _python_operand_missing(words: list[str], python_index: int) -> bool:
             return False
         if arg in {"-m", "-c"}:
             return index + 1 == len(words) or words[index + 1].startswith("-")
-        option, equals, _value = arg.partition("=")
-        index += 1 if equals or option not in _PYTHON_OPTIONS_WITH_VALUE else 2
+        option, equals, value = arg.partition("=")
+        if option in _PYTHON_OPTIONS_WITH_VALUE:
+            if equals:
+                if not value:
+                    return True
+                index += 1
+            else:
+                if index + 1 == len(words) or words[index + 1].startswith("-"):
+                    return True
+                index += 2
+        else:
+            index += 1
     return False
 
 

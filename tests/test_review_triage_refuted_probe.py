@@ -146,6 +146,7 @@ def test_a_refutation_on_an_uncheckable_probe_is_refused_and_records_nothing(rep
         "`uv run --python 3.11 pytest -q` passes",
         "`uv run python -m pytest -q` passes",
         "`python -I -m pytest -q` passes",
+        "`python -W error -m pytest -q` passes",
         "`uv --no-project run pytest -q` passes",
         "`uv --python 3.11 run pytest -q` passes",
         "`/usr/bin/env pytest -q` passes",
@@ -235,6 +236,16 @@ def test_environment_assignments_preserve_required_argument_guards(repo, tmp_pat
 
 @pytest.mark.parametrize("probe", ["`uv --python`", "`uv --python= run pytest -q`"])
 def test_runner_options_require_their_values(repo, tmp_path, probe):
+    _setup(repo, tmp_path, gates=("critic",))
+    out = _refute(repo, probe)
+    assert out.exit == FAIL, out
+    assert _triaged(repo) == []
+
+
+@pytest.mark.parametrize(
+    "probe", ["`python -W`", "`python -W -m pytest`", "`python --check-hash-based-pycs=`"]
+)
+def test_python_options_require_their_values(repo, tmp_path, probe):
     _setup(repo, tmp_path, gates=("critic",))
     out = _refute(repo, probe)
     assert out.exit == FAIL, out
