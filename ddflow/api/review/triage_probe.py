@@ -139,8 +139,10 @@ def _malformed_runner_run(words: list[str]) -> bool:
         width = _runner_option_width(arg)
         if width is None:
             return "run" in words[index + 1 :]
-        option, _equals, value = arg.partition("=")
-        if option in _RUN_OPTIONS_WITH_VALUE and value == "run":
+        if index + width > len(words):
+            return True
+        option, equals, value = arg.partition("=")
+        if option in _RUN_OPTIONS_WITH_VALUE and ((equals and not value) or value == "run"):
             return True
         if words[index + 1 : index + width] == ["run"]:
             return True
