@@ -127,8 +127,19 @@ def test_b2fdc79eed6_count_free_review_failure_does_not_fabricate_zeros(repo):
             "1 failed, known-red count unavailable",
             True,
         ),
+        (
+            {"failed_tests": ["tests/a.py::test_a"], "failed_tests_more": True},
+            "failed count unavailable",
+            False,
+        ),
     ],
-    ids=["failed_int", "blobbed_failed_string", "still_failing_int", "blobbed_ids_string"],
+    ids=[
+        "failed_int",
+        "blobbed_failed_string",
+        "still_failing_int",
+        "blobbed_ids_string",
+        "failed_more_bool",
+    ],
 )
 def test_b2fdc79eed6_malformed_count_values_are_unavailable(repo, evidence, counts, blobbed):
     log_cfg = (

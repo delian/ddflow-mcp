@@ -37,6 +37,7 @@ def _approved_skip_note(approval: str, evidence: dict) -> str:
             isinstance(failed_tests, B.Unavailable)
             or isinstance(failed_more, B.Unavailable)
             or (failed_tests is not None and not isinstance(failed_tests, (list, tuple, dict)))
+            or isinstance(failed_more, bool)
             or (failed_more is not None and not isinstance(failed_more, int))
         ):
             parts.append("failed count unavailable")
