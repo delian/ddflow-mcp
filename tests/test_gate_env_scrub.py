@@ -277,3 +277,32 @@ def test_b29b9b538f8_execution_binding_preserves_shell_and_fixed_identity():
         "ddflow ci run --agent=config-lane"
     )
     assert R._with_ci_caller_argv("pytest", "lane-7") == "pytest"
+
+
+def test_b29b9b538f8_real_executable_wins_over_a_ddflow_valued_assignment():
+    from ddflow.services.gates import runner as R
+
+    assert R._with_ci_caller_argv("DDFLOW_BIN=/opt/ddflow ddflow ci run", "lane-7") == (
+        "DDFLOW_BIN=/opt/ddflow ddflow --agent=lane-7 ci run"
+    )
+
+
+def test_b29b9b538f8_gate_pinned_agent_env_remains_authoritative():
+    from ddflow.services.gates import runner as R
+
+    command = "ddflow ci run"
+    assert (
+        R._with_ci_caller_argv(command, "lane-7", fixed_env={"DDFLOW_AGENT": "chosen"}) == command
+    )
+
+
+def test_b29b9b538f8_rejected_compound_shell_is_never_mangled():
+    from ddflow.services.gates import runner as R
+
+    for command in (
+        "which ddflow && ddflow ci run",
+        "ddflow ci run unit 2>&1 | tee -a .ddflow/local/gate.log",
+        "cd /repo  # run nested ddflow ci\nddflow ci run",
+    ):
+        assert not R._runs_ddflow_ci(command)
+        assert R._with_ci_caller_argv(command, "lane-7") == command

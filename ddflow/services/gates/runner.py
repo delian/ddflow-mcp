@@ -201,7 +201,7 @@ def _run_holding_the_suite_lock(gdef, cwd, cfg, env, on_tick, tick_s, log_host="
             # 0 like the `SL.hold` consumer that applies it does, so a negative
             # [ci].suite_wait_s cannot SHRINK the run budget it is meant to extend.
             timeout_s += max(0, int(cfg.ci.suite_wait_s))
-        command = _with_ci_caller_argv(command, log_host)
+        command = _with_ci_caller_argv(command, log_host, gdef.env)
         p = cmdrunner.CommandRunner().run(
             cmdrunner.Declared(command, f"gates.toml [gate.{gdef.id}]"),
             cwd=cwd,
@@ -252,7 +252,9 @@ def _run_evidence(
     return ev
 
 
-def _with_ci_caller_argv(command: str, log_host: str) -> str:
+def _with_ci_caller_argv(
+    command: str, log_host: str, fixed_env: dict[str, str] | None = None
+) -> str:
     """Bind only the EXECUTED nested-ci argv, preserving its configured shell text elsewhere.
 
     The runner's own `_runs_ddflow_ci` decides supported commands. A tokenizer locates the
@@ -260,11 +262,15 @@ def _with_ci_caller_argv(command: str, log_host: str) -> str:
     expansions, globs and comments stay as written). Existing ``--agent``/``-a`` stays
     authoritative. Used after timeout/suite-lock decisions, never for the cache or evidence key.
     """
-    if not log_host or not _runs_ddflow_ci(command):
+    if not log_host or "DDFLOW_AGENT" in (fixed_env or {}) or not _runs_ddflow_ci(command):
         return command
     try:
         words = shlex.split(command, comments=True)
-        executable = next(i for i, word in enumerate(words) if word.rsplit("/", 1)[-1] == "ddflow")
+        executable = next(
+            i
+            for i, word in enumerate(words)
+            if "=" not in word and word.rsplit("/", 1)[-1] == "ddflow"
+        )
     except (ValueError, StopIteration):
         return command
     options = words[executable + 1 :]
