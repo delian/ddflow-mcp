@@ -203,7 +203,7 @@ def test_a_machine_local_scrub_env_reaches_a_gate_run_in_the_items_worktree(repo
     assert "[unset|unset|unset]" in json.loads(out)["evidence"]["tail"], out
 
 
-@pytest.mark.parametrize("global_json", [False, True])
+@pytest.mark.parametrize("global_json", [False, True, "between"])
 @pytest.mark.parametrize("typed_agent", [False, True])
 @pytest.mark.parametrize("gate_agent", [None, "chosen"])
 def test_b29b9b538f8_nested_ci_uses_the_typed_agents_temp_lane(
@@ -221,8 +221,11 @@ def test_b29b9b538f8_nested_ci_uses_the_typed_agents_temp_lane(
     executable = {(True, None, False): "dd\\flow"}.get(
         (typed_agent, gate_agent, global_json), "ddflow"
     )
-    ci_cli = f"{executable} --json" if global_json else executable
-    ci_command = f"{ci_cli} ci run --command {shlex.quote(inner)}"
+    ci_command = {
+        False: f"{executable} ci run",
+        True: f"{executable} --json ci run",
+        "between": f"{executable} ci --json run",
+    }[global_json] + f" --command {shlex.quote(inner)}"
     if typed_agent or gate_agent:
         (repo / ".ddflow" / "config.toml").write_text(
             '[agent]\nid = "team-agent"\n[gates]\nkeep_env = ["DDFLOW_AGENT"]\n'

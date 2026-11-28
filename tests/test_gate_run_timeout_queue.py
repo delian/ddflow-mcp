@@ -88,6 +88,7 @@ def test_the_overridden_ci_run_timeout_is_extended_too(tmp_path, monkeypatch):
     [
         ("ddflow ci run", "ddflow --agent=lane-7 ci run"),
         ("ddflow --json ci run", "ddflow --agent=lane-7 --json ci run"),
+        ("ddflow ci --json run", "ddflow --agent=lane-7 ci --json run"),
     ],
 )
 def test_b29b9b538f8_caller_binding_does_not_hide_the_nested_ci_from_timeout_budget(
@@ -135,6 +136,27 @@ def test_single_quoted_nested_command_does_not_take_the_outer_suite_lock(tmp_pat
     assert seen == {
         "timeout_s": 1020,
         "line": "ddflow --agent=lane-7 ci run --command 'pytest $(cat names)'",
+        "agent": "unset",
+        "configured": configured,
+    }
+
+
+@pytest.mark.parametrize("comment", ["# $(date)", "# `date`"])
+def test_comment_substitution_text_does_not_take_the_outer_suite_lock(
+    tmp_path, monkeypatch, comment
+):
+    def no_outer_lock(*args, **kwargs):
+        raise AssertionError("comments are not outer-shell command substitutions")
+
+    monkeypatch.setattr(R.SL, "hold", no_outer_lock)
+    configured = f"ddflow ci run {comment}"
+    gate = GateDef(id="unit_tests", title="unit", command=configured, timeout_s=120)
+    seen = _captured_timeout(
+        tmp_path, monkeypatch, gate=gate, suite_wait_s=900, log_host="lane-7", details=True
+    )
+    assert seen == {
+        "timeout_s": 1020,
+        "line": f"ddflow --agent=lane-7 ci run {comment}",
         "agent": "unset",
         "configured": configured,
     }

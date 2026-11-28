@@ -68,9 +68,11 @@ def _runs_ddflow_ci(command: str) -> bool:
 
 def _has_outer_substitution(command: str) -> bool:
     """Whether command substitution executes in the outer shell, not a single-quoted child."""
-    single = double = escaped = False
+    single = double = escaped = comment = False
     for at, char in enumerate(command):
-        if escaped:
+        if comment:
+            comment = char != "\n"
+        elif escaped:
             escaped = False
         elif char == "\\" and not single:
             escaped = True
@@ -78,6 +80,8 @@ def _has_outer_substitution(command: str) -> bool:
             single = not single
         elif char == '"' and not single:
             double = not double
+        elif char == "#" and not single and not double and (at == 0 or command[at - 1].isspace()):
+            comment = True
         elif not single and (char == "`" or (char == "$" and command[at + 1 : at + 2] == "(")):
             return True
     return False
@@ -125,4 +129,6 @@ def _without_nested_global_options(words: list[str]) -> list[str]:
 def _runs_nested_ci(command: str) -> bool:
     """One nested `ddflow [global options] ci run`, with no additional shell command."""
     words = _without_nested_global_options(_nested_ci_tokens(command))
-    return words[:2] == ["ci", "run"]
+    if words[:1] != ["ci"]:
+        return False
+    return _without_nested_global_options(words[1:])[:1] == ["run"]
