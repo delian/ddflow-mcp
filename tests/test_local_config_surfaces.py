@@ -327,6 +327,16 @@ def test_repo_linked_worktree_empty_local_set_is_still_a_write(repo):
     assert not (repo / ".ddflow" / "local" / "config.toml").exists()
 
 
+def test_repo_linked_worktree_lone_key_is_a_read_not_a_write(repo):
+    from helpers import git_quiet as _git
+
+    tree = repo.parent / "lane-read"
+    _git(repo, "worktree", "add", "-q", "-b", "lane-read", str(tree))
+    code, out, err = _worktree_cli(tree, "config", "review.priority_default", "--local")
+    assert code == 0, out + err
+    assert "priority_default" in out
+
+
 def test_mcp_configure_route_refuses_the_same_worktree_local_write(repo):
     """The MCP `ddflow_configure` route (`_configure_reported`) forwards the caller's
     `called_from` into `refuse_local_from_worktree`, so a linked-worktree `local=true` write
