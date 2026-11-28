@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1052 knobs across 102 sections, every one documented in place and listed, with its default
+1053 knobs across 102 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -149,8 +149,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=13c3228dec3f -->
-<details><summary>All 1052 knobs across 102 sections</summary>
+<!-- ddflow:begin README/knobs sha=f35d50bb7f29 -->
+<details><summary>All 1053 knobs across 102 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -893,6 +893,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `review.require_new_work` | `true` |  |
 | `review.combined_under_lines` | `150` |  |
 | `review.triage_ignore_globs` | (long: see `ddflow config --explain`) |  |
+| `review.probe_commands` | (long: see `ddflow config --explain`) |  |
 | `review.doc_globs` | `["docs/**", "README*", "CHANGELOG*"]` |  |
 | `review.exclude_globs` | (long: see `ddflow config --explain`) |  |
 | `review.manifest_max_files` | `40` |  |
