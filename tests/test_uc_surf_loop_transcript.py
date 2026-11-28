@@ -16,6 +16,7 @@ from pathlib import Path
 
 from conftest import append_config, run_cli, write_config
 
+from ddflow.infra.log import EventLog
 from ddflow.surfaces import cli
 from ddflow.surfaces.registry import Notices
 from tests.pin_norm import rerecord, stable
@@ -258,7 +259,18 @@ def transcript(repo: Path, run=run_inproc) -> list[tuple[tuple[str, ...], int, s
             (_worktree(repo, argv[1]) / argv[2]).write_text("wip\n")
             continue
         who, words = (argv[0][1:], argv[1:]) if argv[0].startswith("@") else (ME, argv)
-        code, so, se = run(repo, *words, agent=who)
+        run_words = words
+        if words[:2] == ("complete", "T3") and "abc1234" in words:
+            # The pin's historic SHA placeholder now stands for the recorded landing:
+            # complete correctly refuses the literal nonexistent object. Keep the argv and
+            # every diagnostic pinned while making this non-SHA scenario executable.
+            landing = next(
+                e.data["sha"]
+                for e in EventLog(repo).read_all()
+                if e.kind == "worktree.merged" and e.subject == "T3"
+            )
+            run_words = tuple(landing if w == "abc1234" else w for w in words)
+        code, so, se = run(repo, *run_words, agent=who)
         out.append((words, code, normalise(so, repo), normalise(se, repo)))
     return out
 

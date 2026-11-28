@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from helpers import git as _git
 
+from ddflow.infra.log import EventLog
 from ddflow.services import verify_shas as VS
 
 
@@ -69,7 +70,8 @@ def test_verify_shas_cli_names_the_equivalent_and_fails_on_missing(repo):
     assert code == 0, out + err
     assert "rewritten, equivalent " + twin[:10] in out
     run_cli(repo, "task", "add", "T-GONE", "--title", "T-GONE fixture", "--globs", "gone.py")
-    run_cli(repo, "complete", "T-GONE", "--sha", "1" * 40, "--force")
+    # A pre-validation historical event is the case this checker exists to diagnose.
+    EventLog(repo).append("item.completed", "T-GONE", {"kind": "task", "sha": "1" * 40})
     code, out, err = run_cli(repo, "verify", "--shas", "T-GONE")
     assert code == 1 and "missing" in out + err
 

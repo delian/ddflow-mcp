@@ -17,6 +17,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import finish, run_cli
+from helpers import git as _git
 
 OK, FAIL, NOTHING, REFUSED = 0, 1, 2, 3
 
@@ -303,7 +304,8 @@ def test_recall_respects_its_character_budget(proj):
 
 def test_status_answers_what_has_been_completed(proj):
     run_cli(proj, "claim", "P1.T1", "--no-worktree")
-    assert finish(proj, "P1.T1", "--sha", "abc1234")[0] == OK
+    sha = _git(proj, "rev-parse", "HEAD")
+    assert finish(proj, "P1.T1", "--sha", sha)[0] == OK
 
     data = json.loads(run_cli(proj, "--json", "status")[1])
     assert data["tasks"]["done"] == 1

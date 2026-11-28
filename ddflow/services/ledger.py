@@ -149,7 +149,9 @@ def build(events: Sequence[Event], item_id: str) -> dict[str, Any] | None:
     return {
         "completed_at": done.ts,
         "completed_by": done.agent,
-        "sha": done.data.get("sha", ""),
+        # Read the corrected item projection: the original completion event stays append-only,
+        # so ``correct --field sha`` must be visible here without rewriting that event.
+        "sha": (now.merged_sha if now is not None else done.data.get("sha", "")),
         "forced": bool(done.data.get("forced")),
         # B650483d96e: who set the conditions aside; older events carry none (said "forced").
         "override_by": overrider(done.data),
