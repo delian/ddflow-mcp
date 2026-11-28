@@ -57,7 +57,7 @@ def _invokes(text: str, commands: Sequence[str]) -> bool:
         if not words:
             continue
         body = r"\s+".join(map(re.escape, words))
-        tail = r"(?![\w-])" if len(words) > 1 else rf"\s+{_ARG}"
+        tail = r"(?![\w-])" if len(words) > 1 else rf"\s+(?:run\s+)?{_ARG}"
         if re.search(rf"(?:^|[\s`(]){body}{tail}", text):
             return True
     return False

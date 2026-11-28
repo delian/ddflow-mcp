@@ -83,6 +83,8 @@ def test_a_tool_name_in_prose_is_not_a_command_that_ran(repo, tmp_path, probe):
         "git show HEAD shows the guard",
         "uv run pytest is green",
         "npm test is green",
+        "npm run test:unit",
+        "npm run lint is green",
         "git log has the fix",
         "git status is clean",
         "ruff check is clean",
