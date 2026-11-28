@@ -43,8 +43,12 @@ def declared_words(commands: tuple[Command, ...]) -> set[str]:
 
 
 def flag_exemptions(commands: tuple[Command, ...]) -> dict[tuple[str, str], str]:
-    """``(tool, flag) -> reason`` for every flag a tool omits on purpose."""
-    return {(c.tool, f): r for c in commands for f, r in c.flag_exempt.items()}
+    """``(tool, flag) -> reason`` under the same covering tool as parity resolution."""
+    return {
+        (c.tool or (c.via[0] if c.via else ""), f): r
+        for c in commands
+        for f, r in c.flag_exempt.items()
+    }
 
 
 def prose_reasons(commands: tuple[Command, ...]) -> dict[str, str]:

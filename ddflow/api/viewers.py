@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import time
 from pathlib import Path
 from typing import Any
 
+from ..adapters import clock as CLOCK
 from ..core import limits as LIM
 from ..core import outcome as O
 from ..core import progress as PR
@@ -143,7 +143,7 @@ def phase_status(
     if not phases:
         return O.nothing("view.phase_status", "No phases.", phases=[], total=0)
     me = log.agent_id
-    at = time.time() if now is None else now
+    at = CLOCK.DEFAULT.wall() if now is None else now
     ready, blocked = V.phase_view_tally(st, cfg, agent=me, now=at)
     blocked_ids = [ph.id for ph in phases if blocked.get(ph.id, 0)]
     upstream = blocking_dependencies(st, cfg, blocked_ids, agent=me, now=at) if blocked_ids else {}

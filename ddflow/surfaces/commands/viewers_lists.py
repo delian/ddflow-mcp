@@ -332,6 +332,10 @@ def cmd_phase_status(a, c: Ctx) -> int:
     return OK
 
 
+_EXPANSION_FLAG_EXEMPT = {
+    "--tasks": "MCP uses the existing task view: action=list, kind=task, phase=P; no new list schema property"
+}
+
 #: `<kind> list` for the kinds whose group another module declares: the CLI half of `ddflow_list`.
 #: `bug show`: `show`, for a bug. Over MCP the same reader is ddflow_show, which takes a bug id.
 BUG_SHOW = Command(
@@ -373,6 +377,7 @@ COMMANDS = (
             handler=cmd_list,
             defaults={"list_kind": kind},
             via=("ddflow_list", kind),
+            flag_exempt=_EXPANSION_FLAG_EXEMPT,
         )
         for kind in ("task", "phase", "bug", "lesson")
     ),
@@ -477,6 +482,7 @@ LIST_COMMAND = Command(
     ),
     handler=cmd_list_any,
     via=("ddflow_list", "task"),
+    flag_exempt=_EXPANSION_FLAG_EXEMPT,
 )
 
 
