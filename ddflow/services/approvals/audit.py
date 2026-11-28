@@ -18,7 +18,10 @@ from ..ask import engine as E
 from . import harness as H
 from . import policy as PO
 from . import relayed as RL
+from . import sites
 from . import why as WH
+
+_SECONDS_PER_MINUTE = 60
 
 
 def _commands(state) -> list[dict[str, Any]]:
@@ -135,6 +138,47 @@ def findings(state, cfg: Config, *, now: float | None = None, events=()) -> list
     out.extend(RL.uses(events, state))
     out.extend(standing_notes(cfg, state))
     return out
+
+
+def expiring(state, cfg: Config, *, now: float, agent: str = "") -> list[str]:
+    """Answered approvals still usable, within the configured warning window.
+
+    Unlike audit findings, this is lane-targeted: it names only the requesting lane and
+    the command form that spends the answer. Expired approvals are omitted, never relabeled
+    as commands the lane should still try.
+    """
+    warning = cfg.approvals.expiry_warn_s
+    if warning <= 0:
+        return []
+    out: list[str] = []
+    for r in _commands(state):
+        if r["state"] != ANSWERED or r["outcome"] != E.APPROVED:
+            continue
+        if r["used"] >= r["uses"] or r["use_ttl_s"] <= 0:
+            continue
+        left = clock.epoch(r["answered_at"], default=0.0) + r["use_ttl_s"] - now
+        if left <= 0 or left > warning:
+            continue
+        site = sites.BY_VERB.get(r["verb"])
+        command = site.command if site and site.command else r["verb"]
+        remaining = (
+            f"{max(1, int(left))} more second(s)"
+            if left < _SECONDS_PER_MINUTE
+            else f"{max(1, int(left // _SECONDS_PER_MINUTE))} more minute(s)"
+        )
+        out.append(
+            f"{r['requested_by']} has approval {r['id']} ({r['verb']}) usable for "
+            f"{remaining}; spend it by rerunning `{command} --approval {r['id']}`"
+        )
+    return out
+
+
+def expiring_brief(state, cfg: Config, *, now: float, agent: str = "") -> str:
+    """The lane/brief block for answered approvals nearing their use window."""
+    lines = expiring(state, cfg, now=now, agent=agent)
+    if not lines:
+        return ""
+    return "\n\n## Approvals nearing expiry\n\n" + "\n".join(f"- {line}" for line in lines)
 
 
 def standing_notes(cfg: Config, state) -> list[str]:

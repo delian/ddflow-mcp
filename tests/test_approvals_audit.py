@@ -22,6 +22,7 @@ from ddflow.services import approval as AP
 from ddflow.services.approvals import audit as AU
 from ddflow.services.approvals import consume as C
 from ddflow.services.approvals import request as R
+from ddflow.services.approvals import view as V
 from ddflow.services.approvals.canon import Canon
 from ddflow.services.ask import engine as E
 
@@ -101,6 +102,30 @@ def test_an_approval_left_unspent_is_reported_when_its_window_runs_out(log):
     assert any("expired unused" in f for f in late)
     C.operator_gate(log, cfg, _canon(), approval_id=filed.id, now=now + 5)
     assert not [f for f in AU.findings(_state(log), cfg, now=now + 10**6) if filed.id in f]
+
+
+def test_near_expiry_names_the_requesting_lane_and_spend_command(log):
+    cfg = Config()
+    filed = _file(log, cfg)
+    _approve(log, cfg, filed)
+    row = asks_of(_state(log))[filed.id]
+    now = clock.epoch(row["answered_at"], default=0.0)
+    soon = now + cfg.approvals.use_ttl_s - 60
+
+    got = AU.expiring(_state(log), cfg, now=soon, agent=row["requested_by"])
+    assert len(got) == 1
+    assert filed.id in got[0]
+    assert row["requested_by"] in got[0]
+    assert "ddflow gate skip" in got[0]
+    assert "--approval " + filed.id in got[0]
+    assert len(AU.expiring(_state(log), cfg, now=soon, agent="other-lane")) == 1
+    assert (
+        AU.expiring(_state(log), cfg, now=soon + cfg.approvals.use_ttl_s, agent=row["requested_by"])
+        == []
+    )
+    brief = V.pending_line(_state(log), cfg=cfg, agent=row["requested_by"], now=soon)
+    assert "Approvals nearing expiry" in brief
+    assert filed.id in brief and "--approval " + filed.id in brief
 
 
 def test_the_standing_limits_are_said_once_each(log):
