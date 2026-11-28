@@ -354,6 +354,11 @@ def _begin_tick(log, stream: dict[str, Any]) -> str | None:
             and material.get("mark") == _shard_mark(log)
         ):
             return "done"
+        if _append_only_forward(material.get("mark"), log):
+            # The append-only history preserves old events after unrelated writes. Advance
+            # only this derived checkpoint, not a second audit and not a full-log rescan.
+            _complete_marker(log, stream, done)
+            return "done"
         if fingerprint in ACT.acted_fingerprints(log.read_all()):
             _complete_marker(log, stream, done)
             return "done"
@@ -420,17 +425,29 @@ def _rebuild_index(log) -> bool:
     return paused
 
 
+def _append_only_forward(before: Any, log) -> bool:
+    """Whether known shards only gained data, in an append-only writer model.
+
+    The event log compacts by appending: every writer keeps old events unchanged. Missing
+    shards or a size/lamport rewind demands reconstruction; unrelated note/claim appends
+    do not force one. A malformed mark never gets accepted as proof (r-read-proof-validity).
+    """
+    if not isinstance(before, list) or not before:
+        return False
+    try:
+        current = {name: (size, high) for name, size, high in _shard_mark(log)}
+        previous = {name: (size, high) for name, size, high in before}
+        return all(name in current and current[name] >= value for name, value in previous.items())
+    except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
+        return False
+
+
 def _pause_state(log) -> bool | None:
-    """Return a proven-fresh cached flag, or None for a locked reconstruction."""
+    """Use a valid forward-compatible cached flag, or reconstruct under the append lock."""
     marker = FS.read_json(_index_dir(log.root) / "paused.json")
-    if (
-        not isinstance(marker, dict)
-        or type(marker.get("paused")) is not bool
-        or not isinstance(marker.get("mark"), list)
-        or [list(shard) for shard in log.mark(clock=False).shards] != marker["mark"]
-    ):
+    if not isinstance(marker, dict) or type(marker.get("paused")) is not bool:
         return None
-    return marker["paused"]
+    return marker["paused"] if _append_only_forward(marker.get("mark"), log) else None
 
 
 def _set_pause(log, cfg, st, controller: str, pause: bool | None) -> None:
@@ -904,6 +921,7 @@ def _dispatch_result(read: _Read, since: str) -> O.Outcome:
     stream = _stream(read)
     foreign = {row["lane"] for row in stream.get("peers") or []}
     read.move_rows = [row for row in read.move_rows if row.get("lane") not in foreign]
+    read.move_rows = _allowed_resume_moves(read.move_rows, stream["actions"])
     _apply_drain(read)
     if since and not read.monitor_dirty and since == stream["fingerprint"]:
         stream["unchanged"] = True
@@ -965,6 +983,26 @@ def _brief_text(repo: Path, item: str, for_agent: str, agent: str) -> str:
     the pin-file rule is stated (decisions over these files), so a start row carries both."""
     brief = _agent_brief(repo, item=item, for_agent=for_agent, agent=agent)
     return brief.data.get("brief") or "" if not brief.exit else ""
+
+
+def _allowed_resume_moves(move_rows, actions):
+    allowed = {
+        (row.get("lane"), row.get("item"))
+        for row in actions
+        if row.get("mode") == "auto"
+        and row.get("state") == "actionable"
+        and row.get("verb") in {"resume", "recover", "refill"}
+    }
+
+    def keep(move):
+        if move.get("verb") != "RESUME":
+            return True
+        return any(
+            (lane and lane == move.get("lane")) or (not lane and item and item == move.get("item"))
+            for lane, item in allowed
+        )
+
+    return [row for row in move_rows if keep(row)]
 
 
 def _render(

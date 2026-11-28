@@ -120,7 +120,10 @@ A zero action budget produces a visible `operator_unavailable` manual route, not
 At positive budgets all explicit adoption questions remain; the cap never starves a later person's
 exact `ddflow lanes adopt` route. Automatic wait rows are admitted only in remaining automatic
 capacity, with real over-cap rows counted by `actions_omitted`. A pending approval never hides. Other controllers' lanes are listed only
-under `peers`, never steered or counted as free capacity. A live foreign, orphan or unowned launch
+under `peers`, never steered or counted as free capacity. The retained legacy `moves` projection
+mirrors the final actions: `resume=off`, a required person-only resume/adoption, or a blocked owner
+has no executable legacy RESUME row or rendered instruction. Allowed auto recover/refill/resume and
+unrelated NUDGE/YIELD/park work retains its route and evidence. A live foreign, orphan or unowned launch
 template likewise cannot supply a refill recipient, a verbatim claim, legacy start column or fenced
 brief; an owned template or an owned control-session fallback is selected instead. If that same
 controller label belongs to a live peer or an orphan, autonomous refill is withheld: the operator
@@ -148,10 +151,13 @@ an error: it returns the current full stream with `unchanged=false`.
 append are one locked unit, so concurrent ticks for the same semantic fingerprint produce **at
 most one** audit event. The event carries `fingerprint`, `tick_id`, `controller`, `state` and the
 action count. A small derived index under `.ddflow/local/dispatch-state-v1` makes that lookup and
-the pause-flag read bounded inside the writer lock: it carries a cheap per-shard size mark. A
-missing/stale mark is rebuilt once inside the append transaction, and a tick advances the cache
-mark after its own write; an interrupted pending tick uses the authoritative-log recovery. This
-is cache state, not a second source of truth; the ordered event log remains authoritative. An
+the pause-flag read bounded inside the writer lock: it carries a cheap per-shard size/lamport
+mark. Because the logger is append-only, a normal heartbeat, claim or unrelated/new-shard write
+advances the derived dedup/pause checkpoint without rescanning history or adding a second audit.
+Only missing shards, rewind, invalid format or interrupted marker reservation take the authoritative
+reconstruction/recovery path; this is cache state, not a second source of truth. A forward-compatible
+retained done marker proves durable prior auditing without a membership scan on every unrelated
+append. The ordered event log remains authoritative. An
 interrupted tick reservation is reserved through `infra.procowner` process metadata (host, boot,
 pid namespace, pid and start time). A pending marker cannot be removed merely because none of us
 has seen its event yet: it must show a provably dead reserver, be resumable by that same process,

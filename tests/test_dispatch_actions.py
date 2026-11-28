@@ -758,6 +758,86 @@ def test_pause_drains_all_legacy_projection_kinds(cfg):
         cfg.dispatch.enabled = True
 
 
+def test_unrelated_appends_keep_dedupe_and_pause_index_bounded(repo, monkeypatch):
+    run_cli(repo, "init")
+    assert dispatch(repo, agent="controller", mode="tick", briefs=False).exit == 0
+    log = EventLog(repo, "controller")
+    depth = [0]
+    original_tx = EventLog.transaction
+
+    @contextmanager
+    def observed_tx(self):
+        with original_tx(self):
+            depth[0] += 1
+            try:
+                yield self
+            finally:
+                depth[0] -= 1
+
+    original_read = EventLog.read_all
+
+    def guarded_read(self, *args, **kwargs):
+        assert not depth[0], "unrelated appends forced full log reads inside the writer lock"
+        return original_read(self, *args, **kwargs)
+
+    monkeypatch.setattr(EventLog, "transaction", observed_tx)
+    monkeypatch.setattr(EventLog, "read_all", guarded_read)
+    for agent in ("controller", "other-controller"):
+        EventLog(repo, agent).append("session.note", "worker", {"text": "unrelated heartbeat"})
+    assert dispatch(repo, agent="controller", mode="tick", briefs=False).exit == 0
+    assert len([e for e in log.read_all() if e.kind == "dispatch.acted"]) == 1
+    marker = log.root / ".ddflow" / "local" / "dispatch-state-v1" / "paused.json"
+    from ddflow.infra import fsio as FS
+
+    assert FS.read_json(marker)["paused"] is False
+
+
+def _steering_fixture(repo, monkeypatch, owner_kind, resume_mode):
+    run_cli(repo, "init")
+    run_cli(repo, "config", "dispatch.act.resume", resume_mode)
+    monkeypatch.setattr(
+        "ddflow.api.dispatch.OW.view",
+        lambda *args, **kwargs: {
+            "rows": [
+                {
+                    "lane": "own-lane",
+                    "item": "PAUSED",
+                    "class": owner_kind,
+                    "session": "owner-session",
+                    "epoch": 1,
+                }
+            ]
+        },
+    )
+    monkeypatch.setattr(
+        "ddflow.api.dispatch.PLAN.steer",
+        lambda _view: [Move("RESUME", "own-lane", "stopped checkpoint")],
+    )
+
+
+def test_legacy_resume_off_cannot_leave_raw_move(repo, monkeypatch):
+    _steering_fixture(repo, monkeypatch, "mine", "off")
+    result = dispatch(repo, agent="controller", briefs=False)
+    assert not any(a["verb"] == "resume" for a in result.data["actions"])
+    assert result.data["moves"] == []
+    assert "steer RESUME" not in result.data["text"]
+
+
+def test_legacy_resume_and_orphan_adoption_are_projection_consistent(repo, monkeypatch):
+    _steering_fixture(repo, monkeypatch, "mine", "auto")
+    allowed = dispatch(repo, agent="controller", briefs=False)
+    assert any(a["verb"] == "resume" and a["mode"] == "auto" for a in allowed.data["actions"])
+    assert [row["lane"] for row in allowed.data["moves"]] == ["own-lane"]
+
+    _steering_fixture(repo, monkeypatch, "orphan", "auto")
+    result = dispatch(repo, agent="controller", briefs=False)
+    adoption = next(a for a in result.data["actions"] if a["verb"] == "resume")
+    assert adoption["mode"] == "ask"
+    assert adoption["next_call"]["mcp"]["arguments"]["view"] == "adopt"
+    assert result.data["moves"] == []
+    assert "steer RESUME" not in result.data["text"]
+
+
 @pytest.mark.parametrize("mode", ["plan", "tick"])
 def test_dispatch_stop_file_is_a_hard_bounded_refusal(repo, mode):
     run_cli(repo, "init")
