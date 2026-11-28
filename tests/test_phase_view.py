@@ -115,6 +115,25 @@ def test_phase_task_expansion_keeps_the_generic_cut_notice(repo: Path):
     assert (body["shown"], body["total"], body["next"]) == (1, 2, 1)
 
 
+def test_empty_dependent_phase_still_names_its_ready_upstream(repo: Path):
+    from ddflow.api.viewers import phase_status
+
+    run_cli(repo, "init")
+    _phase(repo, "P-up", "Upstream")
+    _task(repo, "P-up.T1", "P-up", "prereq", "a/*")
+    _phase(repo, "P-down", "Empty downstream", "--needs", "P-up")
+
+    offered = _json(*run_cli(repo, "next", "--phase", "P-down", "--json"))["blocking_deps"]
+    row = phase_status(repo, "P-down").data["phases"][0]
+    assert [r["id"] for r in offered] == ["P-up.T1"]
+    assert (row["ready"], row["total"], row["blocked"], row["next_blocking_dep"]) == (
+        0,
+        0,
+        0,
+        "P-up.T1",
+    )
+
+
 def test_phase_status_matches_next_for_a_blocked_phase(repo: Path):
     run_cli(repo, "init")
     _phase(repo, "P1", "Upstream")

@@ -145,8 +145,7 @@ def phase_status(
     me = log.agent_id
     at = CLOCK.DEFAULT.wall() if now is None else now
     ready, blocked = V.phase_view_tally(st, cfg, agent=me, now=at)
-    blocked_ids = [ph.id for ph in phases if blocked.get(ph.id, 0)]
-    upstream = blocking_dependencies(st, cfg, blocked_ids, agent=me, now=at) if blocked_ids else {}
+    upstream = blocking_dependencies(st, cfg, [ph.id for ph in phases], agent=me, now=at)
     rows: list[dict[str, Any]] = []
     for ph in phases:
         done, total = phase_progress(st, ph.id)
