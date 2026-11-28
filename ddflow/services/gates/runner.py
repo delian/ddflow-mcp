@@ -31,6 +31,7 @@ from ..perf import testtimes
 from .defs import DEFAULT_GATES, GateDef, command_provenance
 from .drift import _account_for_drift
 from .evidence import diff_stat, digest, tree_identity
+from .regression_env import isolate_regression_code_roots
 from .suite_shape import _runs_nested_ci, _runs_whole_suite
 from .testcmd import suggested_test_command, summary_lines
 
@@ -297,6 +298,7 @@ def run_command_gate(
     cwd: Path,
     *,
     env: dict[str, str] | None = None,
+    code_root: Path | None = None,
     on_tick: Callable[[], None] | None = None,
     tick_s: float = 0,
     keep_output: Callable[[str], str] | None = None,
@@ -343,7 +345,24 @@ def run_command_gate(
                 "tree_sha": tree_at_request,
             }
         outcome, ev = _run_command_gate_uncached(
-            gdef, cwd, env, on_tick, tick_s, keep_output, log_host, nested_caller, conf, rc_key
+            gdef,
+            cwd,
+            (
+                {**env, "__DDFLOW_REGRESSION_CODE_ROOT": str(code_root)}
+                if env is not None and code_root is not None
+                else (
+                    {"__DDFLOW_REGRESSION_CODE_ROOT": str(code_root)}
+                    if code_root is not None
+                    else env
+                )
+            ),
+            on_tick,
+            tick_s,
+            keep_output,
+            log_host,
+            nested_caller,
+            conf,
+            rc_key,
         )
         ticket.publish(outcome, ev)  # the waiters take it, a failure included
         return outcome, ev
@@ -372,6 +391,8 @@ def _run_command_gate_uncached(
         # checkout's on PATH: the shim only shadows the `ddflow` name, so the branch's gate
         # logic (runner, baseline, ci_marker) is what its own gate runs exercise (B627636de73).
         full_env = TB.with_shim_on_path(full_env, cwd)
+        if gdef.id == "regression_check":
+            isolate_regression_code_roots(full_env, cwd)
         # CommandRunner distinguishes a missing binary from a suite's exit 127, ticks on
         # this thread (process-global bookkeeping is unlocked; roborev 827), and kills the
         # whole process group on timeout (Bed0f5b6d99).

@@ -41,6 +41,7 @@ def tree_provides(
     *,
     scan: bool = True,
     cfg: Any = None,
+    code_root: Path | None = None,
 ) -> bool:
     """Does ``root`` provide every named test?
 
@@ -65,6 +66,6 @@ def tree_provides(
             title="collect the named tests",
             command=f"{command} --collect-only -q",
         )
-        if run_command_gate(probe, root, cfg=cfg)[0] == "passed":
+        if run_command_gate(probe, root, cfg=cfg, code_root=code_root)[0] == "passed":
             return True
     return scan and _scan(root, tests)
