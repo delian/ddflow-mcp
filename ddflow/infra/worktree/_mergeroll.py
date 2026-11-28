@@ -133,11 +133,15 @@ def _core_symlinks_disabled(tree: Path) -> bool | None:
     return bool(r.ok and r.out == "false")
 
 
-def _owner_executable(tree: Path, on_disk: Path) -> bool | None:
-    """Git's owner-exec interpretation, or None when core.fileMode ignores filesystem bits."""
-    if _W.git(tree, "config", "--type=bool", "core.fileMode").out == "false":
-        return None
-    return bool(on_disk.stat().st_mode & 0o100)
+def _owner_executable(tree: Path, on_disk: Path) -> tuple[bool, bool | None]:
+    """``(known, owner-exec)``; None ignores bits when fileMode is confirmed false."""
+    r = _W.git(tree, "config", "--type=bool", "core.fileMode")
+    unset = r.code == 1 and not r.unavailable and not r.out and not r.err
+    if not r.ok and not unset:
+        return False, None
+    if r.ok and r.out == "false":
+        return True, None
+    return True, bool(on_disk.stat().st_mode & 0o100)
 
 
 def _conflict_as_written(tree: Path, path: str, result: str, start: str, want: str) -> bool:
@@ -151,7 +155,9 @@ def _conflict_as_written(tree: Path, path: str, result: str, start: str, want: s
     if result_entry is None:
         return False
     executable = result_entry[0] == "100755"
-    on_disk_executable = _owner_executable(tree, on_disk)
+    filemode_known, on_disk_executable = _owner_executable(tree, on_disk)
+    if not filemode_known:
+        return False
     if on_disk_executable is not None and on_disk_executable != executable:
         return False  # someone changed its mode
     expected = _expected_blob(tree, path, result, start, conflicted=True)
@@ -245,7 +251,9 @@ def _capture_matches(
     mode = result_entry[0]
     ordinary = mode in {"100644", "100755"} and captured.is_file() and not captured.is_symlink()
     linked = mode == "120000"
-    executable = _owner_executable(tree, captured) if ordinary else None
+    filemode_known, executable = _owner_executable(tree, captured) if ordinary else (True, None)
+    if not filemode_known:
+        return False, f"{path}: could not read core.fileMode; original entry protected"
     expected = _expected_blob(tree, path, result, start, conflicted)
     exact = (
         bool(expected)

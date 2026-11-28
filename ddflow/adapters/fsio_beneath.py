@@ -27,6 +27,7 @@ _DIR_FLAGS = (
     | os.O_NOFOLLOW
     | getattr(os, "O_CLOEXEC", 0)
 )
+_SYNC_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
 
 
 def _walk_beneath(
@@ -96,8 +97,12 @@ def write_beneath(
             os.unlink(tmp, dir_fd=dfd)
         os.close(dfd)
         raise
-    with contextlib.suppress(OSError):  # best effort: some filesystems refuse a directory fsync
-        os.fsync(dfd)  # the rename itself survives a power loss where they allow it
+    with contextlib.suppress(OSError):  # best effort only where a readable dir cannot be synced
+        sync_fd = os.open(".", _SYNC_DIR_FLAGS, dir_fd=dfd)
+        try:
+            os.fsync(sync_fd)  # real directory fsync: fsync(O_PATH) alone always fails on Linux
+        finally:
+            os.close(sync_fd)
     os.close(dfd)
 
 
