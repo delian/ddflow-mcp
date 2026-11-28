@@ -36,7 +36,7 @@ _LEGACY_CORE = frozenset(
         # The flat `core` tier only: the default LEAN profile reaches them through the `rule` family
         # (profiles.py). release and review_triage stay in `standard`: only the role definitions name
         # them, and those must name tools per profile (follow-up fix-B07c4286c92).
-        "rule_show rule_search"
+        "rule_show rule_search companions"
     ).split()
 )
 
@@ -44,7 +44,7 @@ _LEGACY_CORE = frozenset(
 _LEGACY_STANDARD = frozenset(
     "ddflow_" + n
     for n in (
-        "abandon block unblock release board progress doctor recover configure companions "
+        "abandon block unblock release board progress doctor recover configure "
         "decision_applicable decision_list decision_show decision_supersede lesson_search "
         "flow_show pr_status pr_threads reviewers_list version_show research_add phase_add split resolve "
         "remove tests review_triage memory_add memory_list history cleanup render list "
