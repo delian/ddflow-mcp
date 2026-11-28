@@ -473,6 +473,10 @@ def test_beef4acf93d_scoped_normalization_keeps_real_offenders() -> None:
     )
     worker_base = worker_branch.replace("worker0", "worker1").replace("0123abcd", "deadbeef")
     assert BR._same_failure(worker_branch, worker_base) is False
+    from ddflow.services.ci.failure_text import normalise
+
+    unadmitted = "/pytest-of-old/pytest-0/a/test_a1"
+    assert normalise(unadmitted) == unadmitted
     assert BR._tally([ID], {ID: False}, {ID: matching}, {})["red"] is False
     assert BR.candidate_ids("ci", "pytest", {"failed_tests": []}, False) == []
     assert BR._tally([ID], {}, {ID: matching}, {})["unmeasured"] == [ID]
