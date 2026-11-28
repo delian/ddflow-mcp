@@ -142,8 +142,17 @@ def _invokes_pytest(words: list[str], index: int) -> bool:
     for run_index in range(1, index):
         if (words[run_index - 1].rsplit("/", 1)[-1], words[run_index]) not in _RUN_NEEDS_SCRIPT:
             continue
-        script = _runner_script_index(words[run_index + 1 : index + 1])
-        if script is not None and run_index + 1 + script == index:
+        script = _runner_script_index(words[run_index + 1 :])
+        if script is None:
+            continue
+        script_index = run_index + 1 + script
+        if script_index == index:
+            return True
+        if (
+            script_index < index - 1
+            and words[script_index].rsplit("/", 1)[-1] in {"python", "python3"}
+            and words[index - 1] == "-m"
+        ):
             return True
     return False
 
