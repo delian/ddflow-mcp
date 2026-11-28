@@ -168,7 +168,13 @@ GATE_WRITES = frozenset({"ddflow_complete", "ddflow_merge"})
 
 def _cli_argv(name: str, repo: Path, agent: str, args: dict[str, Any]) -> list[str]:
     command = "complete" if name == "ddflow_complete" else "merge"
-    argv = [sys.executable, "-m", "ddflow", "--repo", str(repo), "--agent", agent, "--json", command]
+    code = (
+        "import runpy,sys;"
+        f"sys.path.insert(0,{str(repo)!r});"
+        "sys.argv[0]='ddflow';"
+        "runpy.run_module('ddflow',run_name='__main__',alter_sys=True)"
+    )
+    argv = [sys.executable, "-c", code, "--repo", str(repo), "--agent", agent, "--json", command]
     item = str(args.get("id") or "")
     if item:
         argv.append(item)

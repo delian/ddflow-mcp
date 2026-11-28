@@ -49,7 +49,7 @@ def test_gate_writing_call_on_stale_server_runs_fresh_process(
     text = "\n".join(c["text"] for c in res["content"])
     assert "fresh-current-rule" in text
     assert calls
-    assert "-m" in calls[0] and "ddflow" in calls[0]
+    assert "-c" in calls[0] and "sys.path.insert" in calls[0][2]
     assert "--repo" in calls[0] and str(repo) in calls[0]
     assert "--agent" in calls[0] and "me" in calls[0]
     assert "T1" in calls[0]
