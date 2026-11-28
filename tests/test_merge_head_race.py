@@ -107,10 +107,9 @@ def test_write_beneath_keeps_a_real_directory_fsync(tmp_path, monkeypatch):
     def observe(fd):
         real_fsync(fd)
         observed = os.fstat(fd)
-        if (
-            stat.S_ISDIR(observed.st_mode)
-            and (observed.st_dev, observed.st_ino)
-            == (root_identity.st_dev, root_identity.st_ino)
+        if stat.S_ISDIR(observed.st_mode) and (observed.st_dev, observed.st_ino) == (
+            root_identity.st_dev,
+            root_identity.st_ino,
         ):
             synced.append(fd)
 
@@ -1806,9 +1805,7 @@ def test_marked_capture_with_a_damaged_payload_is_named_and_retained(tmp_path, p
     assert scratch.is_dir()
 
 
-def test_regular_symlink_representation_disappearance_is_a_named_problem(
-    tmp_path, monkeypatch
-):
+def test_regular_symlink_representation_disappearance_is_a_named_problem(tmp_path, monkeypatch):
     """A read-race in core.symlinks=false cannot abort restoration of the other paths."""
     from ddflow.infra.worktree import _mergeroll as RB
 
@@ -1866,3 +1863,52 @@ def test_regular_symlink_representation_disappearance_is_a_named_problem(
     assert any("setup.ps1" in problem and "for a person" in problem for problem in problems)
     assert (repo / "code.py").read_text() == "base\n"
     assert not (repo / "new.py").exists()
+
+
+def test_capture_descriptor_close_error_cannot_delete_captured_peer_bytes(tmp_path, monkeypatch):
+    """A close error after rename must not turn a successful capture into data loss."""
+    from ddflow.adapters import fs as adapter
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    target = repo / "code.py"
+    real_is_merge_output = RB._is_merge_output
+
+    def replace_after_validation(tree, path, outcome, conflicted, start="HEAD"):
+        valid = real_is_merge_output(tree, path, outcome, conflicted, start)
+        if valid and path == "code.py":
+            target.write_text("unique peer bytes across close failure\n")
+        return valid
+
+    monkeypatch.setattr(RB, "_is_merge_output", replace_after_validation)
+    real_rename = adapter.os.rename
+    real_close = adapter.os.close
+    renamed = False
+    failed = False
+
+    def observed_rename(*args, **kwargs):
+        nonlocal renamed
+        real_rename(*args, **kwargs)
+        renamed = True
+
+    def close_after_capture(fd):
+        nonlocal failed
+        if renamed and not failed:
+            failed = True
+            real_close(fd)
+            raise OSError("injected close failure after capture")
+        real_close(fd)
+
+    monkeypatch.setattr(adapter.os, "rename", observed_rename)
+    monkeypatch.setattr(adapter.os, "close", close_after_capture)
+
+    problem = RB._put_back_one(repo, "code.py", result, False, start)
+
+    assert failed, "the post-rename close fault was never exercised"
+    assert problem
+    assert target.read_text() == "unique peer bytes across close failure\n"
+    assert list(repo.glob(".ddflow-put-back-*")) == []

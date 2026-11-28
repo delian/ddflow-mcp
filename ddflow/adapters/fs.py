@@ -176,6 +176,7 @@ def set_regular_file_mode_nofollow(path: Path | str, mode: int) -> None:
 
 def move_path_nofollow(src: Path | str, dst: Path | str) -> None:
     """Rename one entry between verified, no-follow parents without touching external targets."""
+    published = False
     src_fd, src_name, src_identity = _safe_parent(src, make=False)
     try:
         dst_fd, dst_name, dst_identity = _safe_parent(dst, make=True, mode=0o700)
@@ -183,12 +184,20 @@ def move_path_nofollow(src: Path | str, dst: Path | str) -> None:
             _verify_parent(src, src_identity)
             _verify_parent(dst, dst_identity)
             os.rename(src_name, dst_name, src_dir_fd=src_fd, dst_dir_fd=dst_fd)
-            # Do not add a post-rename exception path: the capture has already moved and its
-            # caller must retain it, not incorrectly treat the operation as never attempted.
+            published = True
+            # Close failure cannot undo the rename: suppress it so the caller retains the capture.
         finally:
-            os.close(dst_fd)
+            if published:
+                with contextlib.suppress(OSError):
+                    os.close(dst_fd)
+            else:
+                os.close(dst_fd)
     finally:
-        os.close(src_fd)
+        if published:
+            with contextlib.suppress(OSError):
+                os.close(src_fd)
+        else:
+            os.close(src_fd)
 
 
 def scan_capture_entries(root: Path | str, limit: int) -> tuple[list[Path], int]:
