@@ -101,7 +101,7 @@ def latest(events: Sequence[Event], cfg: Config) -> dict[str, dict[str, Any]]:
             "item": PV.clean(str(e.data.get("item") or "")),
             "text": body,
             "agent_id": PV.clean(str(e.data.get("agent_id") or "")),
-            "brief": PV.clean(str(e.data.get("brief") or "")),
+            "brief": _line(cfg, str(e.data.get("brief") or "")),
             "cut": cut or bool(e.data.get("cut")),
             "id": e.id,
         }
