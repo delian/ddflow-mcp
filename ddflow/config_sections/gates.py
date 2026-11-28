@@ -182,8 +182,10 @@ class GatesConfig:
             "DDFLOW_SESSION_ID",
             "CLAUDE_SESSION_ID",
             "CLAUDE_CODE_SESSION_ID",
+            "PYTHONPATH",
+            "DDFLOW_LAUNCH_ROOT",
         ],
-        doc="Environment variables removed from the environment a gate command and the CI command run with. Default: the identity variables ddflow reads (`DDFLOW_AGENT` and the session ids `DDFLOW_SESSION_ID`, `CLAUDE_SESSION_ID`, `CLAUDE_CODE_SESSION_ID`): they name the caller, not the suite, and a shell that exports one made tests that read the caller's identity fail in the gate while passing without it. Add a variable a project's tests must not inherit; list one in `keep_env` to preserve it.",
+        doc="Environment variables removed from the environment a gate command and the CI command run with. Default: the caller identity variables ddflow reads (`DDFLOW_AGENT` and the session ids `DDFLOW_SESSION_ID`, `CLAUDE_SESSION_ID`, `CLAUDE_CODE_SESSION_ID`) plus `PYTHONPATH` and `DDFLOW_LAUNCH_ROOT`, which can repoint imports at the primary checkout instead of the isolated gate or scratch tree. These name the caller, not the suite. Add a variable a project's tests must not inherit; list one in `keep_env` to preserve it.",
     )
     keep_env: list[str] = knob(
         factory=list,

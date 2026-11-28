@@ -44,6 +44,19 @@ def test_a_gate_command_does_not_see_the_callers_identity(tmp_path, monkeypatch)
     assert "[unset|unset|unset]" in _gate(tmp_path, monkeypatch)
 
 
+def test_regression_gate_does_not_inherit_primary_checkout_code_roots(monkeypatch, tmp_path):
+    """A scratch/fixed-tree pytest must not import or discover ddflow through the caller's
+    primary checkout. Bug B73837f4cf7: PYTHONPATH and DDFLOW_LAUNCH_ROOT made landed
+    --fixed/pre-fix checks observe live primary state instead of the isolated scratch tree."""
+    primary = tmp_path / "primary"
+    primary.mkdir()
+    monkeypatch.setenv("PYTHONPATH", str(primary))
+    monkeypatch.setenv("DDFLOW_LAUNCH_ROOT", str(primary))
+    env = child_env(Config(), os.environ)
+    assert "PYTHONPATH" not in env
+    assert "DDFLOW_LAUNCH_ROOT" not in env
+
+
 def test_a_gate_command_does_not_see_the_callers_active_venv(tmp_path, monkeypatch):
     """B682472298e: a shell that activates a venv (the primary checkout's `.venv`, which
     every fleet agent's shell does) hands `VIRTUAL_ENV` to the gate command; a `uv run

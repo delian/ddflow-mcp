@@ -96,6 +96,17 @@ def test_a_fix_landed_elsewhere_is_verified_against_its_landing_commit(repo):
     assert [e.data["landed"] for e in EventLog(repo).read_all() if e.kind == "bug.fixed"] == [sha]
 
 
+def test_landed_regression_check_scrubs_primary_code_roots(repo, monkeypatch):
+    """Bug B73837f4cf7: the fixed/pre-fix pytest runs must not import ddflow or read
+    .ddflow state through PYTHONPATH/DDFLOW_LAUNCH_ROOT pointing at the primary checkout."""
+    sha = _landed_elsewhere(repo)
+    monkeypatch.setenv("PYTHONPATH", str(repo))
+    monkeypatch.setenv("DDFLOW_LAUNCH_ROOT", str(repo))
+    res = api.bug_fixed(repo, "B1", regression_test="tests/test_f.py::test_f", landed=sha)
+    assert res.exit == OK, res.reason
+    assert res.data["regression_verified"] == "verified", res.data
+
+
 def test_a_landing_whose_committed_config_is_invalid_uses_the_callers_config(repo):
     """B20cfd41344: the fixed/pre-fix run must not reload config from a historical commit
     it checks out. One that committed `base_ref = "--local"` makes `Config.load` raise
