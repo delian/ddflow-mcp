@@ -52,6 +52,8 @@ _SCOPED_PYTEST = re.compile(
     + r"pytest-of-[^/\\\s]+[/\\]pytest-\d+"
     + r"(?=[/\\](?:popen-gw\d+|test_[^/\\\s]*\d+)(?:[/\\]|\.?(?=[\s:'\")\],]|$)))"
 )
+#: An xdist worker is a scheduling detail of that run, not part of the failing test's identity.
+_PYTEST_WORKER = re.compile(re.escape(PYTEST_TMP) + r"[/\\]popen-gw\d+")
 #: Normalise separators in the matched path alone, ending at the same boundary as the other roots.
 _PYTEST_TAIL = re.compile(re.escape(PYTEST_TMP) + r"(?P<tail>[/\\][^\s:'\")\],]*)")
 #: A generated run's filename below that scoped root. pytest may cut a public summary after the
@@ -81,6 +83,7 @@ def normalise(text: str, roots: Iterable[str] = ()) -> str:
     )  # a scratch tree holding a worktree: one root
     text = _SCOPED_PYTEST.sub(PYTEST_TMP, text)
     text = _PYTEST.sub(PYTEST_TMP, text)  # last: a pytest temp may sit inside a tree
+    text = _PYTEST_WORKER.sub(PYTEST_TMP, text)
     text = _PYTEST_TAIL.sub(lambda m: PYTEST_TMP + m["tail"].replace("\\", "/"), text)
     return _PYTEST_RUN_NAME.sub(lambda m: PYTEST_TMP + m["head"] + "<run>", text)
 
