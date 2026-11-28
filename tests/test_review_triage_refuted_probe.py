@@ -50,6 +50,7 @@ def _refute(repo, probe):
         "`pytest -k -q`",
         "`python -m pytest -k`",
         "`uv run pytest -k`",
+        "`uv run --python 3.11 pytest -k`",
         "`n/a`",
         "the theory in `review` is wrong",
         "not reproducible on 20261127",

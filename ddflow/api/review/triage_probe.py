@@ -105,20 +105,25 @@ _COMMAND_WORDS = {
 }
 
 
-def _runner_script_missing(args: list[str]) -> bool:
+def _runner_script_index(args: list[str]) -> int | None:
+    """The script's position after runner options, or None when it is absent or invalid."""
     index = 0
     while index < len(args):
         arg = args[index]
         if not arg.startswith("-"):
-            return False
+            return index
         option, equals, _value = arg.partition("=")
         if option in _RUN_OPTIONS_WITH_VALUE:
             index += 1 if equals else 2
         elif arg in _RUN_FLAGS and not equals:
             index += 1
         else:
-            return True
-    return True
+            return None
+    return None
+
+
+def _runner_script_missing(args: list[str]) -> bool:
+    return _runner_script_index(args) is None
 
 
 def _invokes_pytest(words: list[str], index: int) -> bool:
@@ -129,12 +134,18 @@ def _invokes_pytest(words: list[str], index: int) -> bool:
         return True
     if index == 1:
         return False
-    return (
+    if (
         words[0].rsplit("/", 1)[-1] in {"python", "python3"}
         and words[index - 1] == "-m"
-    ) or (
-        (words[index - 2].rsplit("/", 1)[-1], words[index - 1]) in _RUN_NEEDS_SCRIPT
-    )
+    ):
+        return True
+    for run_index in range(1, index):
+        if (words[run_index - 1].rsplit("/", 1)[-1], words[run_index]) not in _RUN_NEEDS_SCRIPT:
+            continue
+        script = _runner_script_index(words[run_index + 1 : index + 1])
+        if script is not None and run_index + 1 + script == index:
+            return True
+    return False
 
 
 def _missing_required_argument(words: list[str]) -> bool:
