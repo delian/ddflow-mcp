@@ -184,7 +184,7 @@ def write_file_exclusive(path: Path | str, data: bytes, *, mode: int) -> None:
     remains a refusal with recovery, rather than a chmod/unlink race against a peer.
     """
     dfd, name, identity = _safe_parent(path, make=True)
-    tmp = f".{name}.{secrets.token_hex(6)}.tmp"
+    tmp = f".ddflow-{secrets.token_hex(6)}.tmp"
     try:
         _verify_parent(path, identity)
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
