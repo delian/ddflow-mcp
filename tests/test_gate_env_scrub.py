@@ -259,17 +259,23 @@ def test_b29b9b538f8_nested_ci_uses_the_typed_agents_temp_lane(
 
     assert code == 0, (out, err)
     output_host = json.loads(out)["evidence"]["output_log_host"]
-    expected_host = (
-        "lane-7" if typed_agent else "team-agent" if gate_agent else "ambient-must-not-leak"
-    )
+    expected_host = {
+        (False, None): "ambient-must-not-leak",
+        (False, "chosen"): "team-agent",
+        (True, None): "lane-7",
+        (True, "chosen"): "lane-7",
+    }[(typed_agent, gate_agent)]
     assert output_host == expected_host
     seen = json.loads((repo / "seen.json").read_text())
     lane = repo.resolve() / ".ddflow" / "local" / "tmp" / (gate_agent or "lane-7")
     assert seen == {"temp": str(lane), "agent": "unset"}, seen
     after = {p.name for p in lane.parent.iterdir() if p.is_dir() and p.name != "cache"}
-    expected_outer = (
-        {gate_agent} if gate_agent else set() if typed_agent else {expected_host}
-    )
+    expected_outer = {
+        (False, None): {"ambient-must-not-leak"},
+        (False, "chosen"): {"chosen"},
+        (True, None): set(),
+        (True, "chosen"): {"chosen"},
+    }[(typed_agent, gate_agent)]
     assert after - before == expected_outer
 
 
