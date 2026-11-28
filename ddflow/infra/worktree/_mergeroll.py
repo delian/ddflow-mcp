@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 from itertools import islice
 from pathlib import Path
 
@@ -316,7 +317,6 @@ def _return_capture(tree: Path, path: str, capture: tuple[Path, Path] | None, re
     if not captured.is_symlink() and not captured.is_file():
         return f"{reason}; the captured entry remains at {captured} for a person to restore"
     try:
-        on_disk.parent.mkdir(parents=True, exist_ok=True)
         # Preserve the exact entry: hard-link relationships, timestamps and inode metadata all
         # stay intact. Unsupported links keep an actionable capture instead of substituting a copy.
         link_file_exclusive(captured, on_disk)
@@ -333,18 +333,17 @@ def _recover_one_capture(tree: Path, scratch: Path) -> str:
     payload = scratch / _CAPTURE_PAYLOAD
     marker = scratch / _CAPTURE_MARKER
     try:
-        owned = (
-            not marker.is_symlink()
-            and marker.is_file()
-            and marker.stat().st_size == len(_CAPTURE_FORMAT)
-            and marker.read_bytes() == _CAPTURE_FORMAT
-            and payload.is_dir()
-            and not payload.is_symlink()
-        )
-    except OSError:
-        owned = False
-    if not owned:
-        return ""  # a lookalike directory supplies no ownership evidence
+        marker_stat = marker.lstat()
+        if not stat.S_ISREG(marker_stat.st_mode) or marker_stat.st_size != len(_CAPTURE_FORMAT):
+            return ""  # successful inspection proves this is not the capture marker
+        if marker.read_bytes() != _CAPTURE_FORMAT:
+            return ""
+        if not stat.S_ISDIR(payload.lstat().st_mode):
+            return ""  # symlinks and non-directories are never valid payloads
+    except FileNotFoundError:
+        return ""  # absent marker/payload is confirmed non-ownership; no captured entry exists
+    except OSError as exc:
+        return f"{scratch}: could not inspect capture ownership ({exc}); left for a person"
     try:
         entries, seen = scan_capture_entries(payload, _RECOVERY_ENTRIES)
     except OSError as exc:
