@@ -84,12 +84,12 @@ def _merge_result(tree: Path, start: str, source: str) -> str | None:
     return first if r.code in (0, 1) and _OID.fullmatch(first) else None
 
 
-def _staged_entry(tree: Path, path: str) -> tuple[str, str]:
-    """``(mode, blob)`` of the stage-0 index entry of ``path``, ("", "") when none."""
+def _staged_entry(tree: Path, path: str) -> tuple[str, str] | None:
+    """``(mode, blob)`` of the stage-0 index entry, ("", "") for absence, None if unreadable."""
     r = _W.git(tree, "ls-files", "-s", "--", _literal(path))
-    mode, blob, stage = ([*r.out.split("\t", 1)[0].split(), "", "", ""] if r.ok else ["", "", ""])[
-        :3
-    ]
+    if not r.ok:
+        return None
+    mode, blob, stage = [*r.out.split("\t", 1)[0].split(), "", "", ""][:3]
     return (mode, blob) if stage == "0" else ("", "")
 
 
@@ -359,9 +359,15 @@ def _restore_owned_index(
     problem = ""
     try:
         staged = _staged_entry(tree, path)
-        owned = not any(staged) if conflicted else staged == _result_entry(tree, result, path)
+        owned = staged is not None and (
+            not any(staged) if conflicted else staged == _result_entry(tree, result, path)
+        )
         if not owned:
-            problem = "its index changed after validation; no index or path was restored"
+            problem = (
+                "could not read its index entry; no index or path was restored"
+                if staged is None
+                else "its index changed after validation; no index or path was restored"
+            )
         else:
             try:
                 RFS.copy_file(index, candidate)
