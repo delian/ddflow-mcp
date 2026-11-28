@@ -82,6 +82,21 @@ def test_b6416ba95fb_delayed_same_item_end_does_not_stop_a_live_reclaim():
     assert lane.item == "L" and lane.state == S.WORKING and lane.end_class == ""
 
 
+def test_b6416ba95fb_reordered_shards_still_preserve_repeated_claim_history():
+    g = Log()
+    g.task("L", "l.py")
+    g.claim("rec-a", "L", T0, "l.py")
+    g.release("rec-a", "L", T0 + 1)
+    g.claim("rec-a", "L", T0 + 2, "l.py")
+    g.add("lane.ended", "L", "supervisor", T0 + 3, lane="rec-a", item="L", **{"class": EN.OK})
+    st, cfg, plan = build_inputs(g.events, NOW)
+    second = g.events[-3]  # end is last; acquisition precedes item.started immediately before it
+    g.events.remove(second)
+    g.events.insert(1, second)  # the t2 acquisition arrives before the t0 acquisition
+    lane = next(ln for ln in LN.build(g.events, st, cfg, NOW, plan) if ln.name == "rec-a")
+    assert lane.item == "L" and lane.state == S.WORKING and lane.end_class == ""
+
+
 def test_b6416ba95fb_session_teardown_does_not_invalidate_a_run_end():
     g = _ended_run()
     g.add("session.ended", "historical-session", "rec-a", T0 + 4, summary="session closed")

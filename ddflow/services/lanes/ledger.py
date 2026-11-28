@@ -152,10 +152,10 @@ def _scan(events: Iterable[Event]) -> dict[str, _Facts]:
             holder = str(e.data.get("holder") or who)
             h = facts.setdefault(holder, _Facts())
             h.lane = True
+            h.claims[e.subject] = h.claims.get(e.subject, 0) + 1  # also reordered shards
             if e.ts >= h.last_ts:
                 h.last_ts, h.last_kind = e.ts, e.kind
             if e.ts >= h.item_ts:
-                h.claims[e.subject] = h.claims.get(e.subject, 0) + 1
                 h.item, h.item_ts = e.subject, e.ts
         elif e.kind == "lease.renewed":
             h = facts.setdefault(str(e.data.get("holder") or who), _Facts())
