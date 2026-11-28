@@ -50,7 +50,7 @@ _SCOPED_PYTEST = re.compile(
     + r"(?:[^\s:'\",)\]]*?[/\\])?"
     + r"[^/\\\s:'\",)\]]+[/\\][^/\\\s:'\",)\]]+[/\\]"
     + r"pytest-of-[^/\\\s]+[/\\]pytest-\d+"
-    + r"(?=[/\\](?:popen-gw\d+|test_[^/\\\s]*\d+)[/\\])"
+    + r"(?=[/\\](?:popen-gw\d+|test_[^/\\\s]*\d+)(?:[/\\]|\.?(?=[\s:'\")\],]|$)))"
 )
 #: Normalise separators in the matched path alone, ending at the same boundary as the other roots.
 _PYTEST_TAIL = re.compile(re.escape(PYTEST_TMP) + r"(?P<tail>[/\\][^\s:'\")\],]*)")
