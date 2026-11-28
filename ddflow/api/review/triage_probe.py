@@ -41,9 +41,9 @@ def _checkable(probe: str) -> bool:
 
 
 #: A file path: slash-separated words, optional absolute root and extension, or a root filename
-#: with a nonnumeric extension. ``n/a`` and version numbers are not paths.
+#: with a nonnumeric extension. ``n/a``, common prose alternatives and version numbers are not paths.
 _FILE = re.compile(
-    r"(?<![\w./-])(?!(?:n/a)\b)(?:/?[\w.-]+(?:/[\w.-]+)+|(?!\d+(?:\.\d+)*\.)[\w.-]*\.[A-Za-z]\w*)\b",
+    r"(?<![\w./-])(?!(?:n/a|yes/no|and/or|true/false|on/off)\b)(?:/?[\w.-]+(?:/[\w.-]+)+|(?!\d+(?:\.\d+)*\.)[\w.-]*\.[A-Za-z]\w*)\b",
     re.IGNORECASE,
 )
 #: A commit sha in a refutation: letters and digits, so neither a word ("defaced") nor a
@@ -86,6 +86,7 @@ _RUN_OPTIONS_WITH_VALUE = {
 }
 _RUN_FLAGS = {"--frozen", "--if-present", "--locked", "--no-project", "--no-sync", "--silent"}
 _PYTHON_OPTIONS_WITH_VALUE = {"-W", "-X", "--check-hash-based-pycs"}
+_PYTHON_NAME = re.compile(r"python\d*(?:\.\d+)*")
 #: Common command names keep the validation deterministic when a developer has not installed an
 #: optional runner. Any other real runner is accepted through PATH, not a configurable name list.
 _COMMAND_WORDS = {
@@ -133,6 +134,20 @@ def _runner_run_index(words: list[str], runner_index: int) -> int | None:
     return None
 
 
+def _malformed_runner_run(words: list[str]) -> bool:
+    """Did a known runner try to use run after an option this parser cannot validate?"""
+    if (words[0].rsplit("/", 1)[-1], "run") not in _RUN_NEEDS_SCRIPT:
+        return False
+    if _runner_run_index(words, 0) is not None:
+        return False
+    for arg in words[1:]:
+        if arg == "run":
+            return True
+        if not arg.startswith("-"):
+            return False
+    return False
+
+
 def _runner_script_index(args: list[str]) -> int | None:
     """The script's position after runner options, or None when it is absent or invalid."""
     index = 0
@@ -156,6 +171,10 @@ def _runner_invocation(words: list[str]) -> tuple[int | None, int | None]:
     return run_index, run_index + 1 + script if script is not None else None
 
 
+def _is_python(word: str) -> bool:
+    return _PYTHON_NAME.fullmatch(word.rsplit("/", 1)[-1]) is not None
+
+
 def _invokes_pytest(words: list[str], index: int) -> bool:
     """Is this token the invoked pytest, rather than another command's argument?"""
     if words[index].rsplit("/", 1)[-1] not in {"pytest", "py.test"}:
@@ -165,7 +184,7 @@ def _invokes_pytest(words: list[str], index: int) -> bool:
     if index == 1:
         return False
     if (
-        words[0].rsplit("/", 1)[-1] in {"python", "python3"}
+        _is_python(words[0])
         and words[index - 1] == "-m"
     ):
         return True
@@ -175,7 +194,7 @@ def _invokes_pytest(words: list[str], index: int) -> bool:
     return (
         script_index is not None
         and script_index < index - 1
-        and words[script_index].rsplit("/", 1)[-1] in {"python", "python3"}
+        and _is_python(words[script_index])
         and words[index - 1] == "-m"
     )
 
@@ -196,7 +215,7 @@ def _python_operand_missing(words: list[str], python_index: int) -> bool:
 
 def _invokes_python(words: list[str], index: int) -> bool:
     """Is this token the launched interpreter, rather than another command's argument?"""
-    if words[index].rsplit("/", 1)[-1] not in {"python", "python3"}:
+    if not _is_python(words[index]):
         return False
     if index == 0:
         return True
@@ -206,6 +225,8 @@ def _invokes_python(words: list[str], index: int) -> bool:
 
 def _missing_required_argument(words: list[str]) -> bool:
     """Do the parts after a runner or pytest selection flag still lack its operand?"""
+    if _malformed_runner_run(words):
+        return True
     run_index, script_index = _runner_invocation(words)
     if run_index is not None and script_index is None:
         return True
@@ -240,6 +261,7 @@ def _quotes_a_command(probe: str) -> bool:
             continue
         if (
             words[0].rsplit("/", 1)[-1] in _COMMAND_WORDS
+            or _is_python(words[0])
             or "/" in words[0]
             or FS.which(words[0]) is not None
         ):
