@@ -252,20 +252,78 @@ def test_a_symlink_merge_output_is_captured_without_losing_its_path_type(tmp_pat
     from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
+    (repo / ".gitattributes").write_text("*.ps1 working-tree-encoding=UTF-16LE\n")
+    _run(repo, "add", ".gitattributes")
+    _run(repo, "commit", "-qm", "configure path filters")
     start = _run(repo, "rev-parse", "HEAD")
     _run(repo, "checkout", "-q", "item")
-    (repo / "link").symlink_to("code.py")
-    _run(repo, "add", "link")
-    _run(repo, "commit", "-qm", "add committed symlink")
+    (repo / "setup.ps1").symlink_to("real.ps1")
+    _run(repo, "add", "setup.ps1")
+    _run(repo, "commit", "-qm", "add filtered-path symlink")
     _run(repo, "checkout", "-q", "main")
     assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
 
     paths, problems = RB._put_back(repo, "item", start)
 
-    assert "link" in paths
-    assert not (repo / "link").exists() and not (repo / "link").is_symlink()
+    assert "setup.ps1" in paths
+    assert not (repo / "setup.ps1").exists() and not (repo / "setup.ps1").is_symlink()
     assert problems == []
     assert list(repo.glob(".ddflow-put-back-*")) == []
+
+
+def test_a_peer_symlink_created_after_validation_returns_to_its_own_path(tmp_path, monkeypatch):
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    original = RB._is_merge_output
+
+    def checked(tree, path, result, conflicted, start="HEAD"):
+        valid = original(tree, path, result, conflicted, start)
+        if valid and path == "code.py":
+            (repo / path).unlink()
+            (repo / path).symlink_to("peer-target")
+        return valid
+
+    monkeypatch.setattr(RB, "_is_merge_output", checked)
+
+    _paths, problems = RB._put_back(repo, "item", start)
+
+    assert (repo / "code.py").is_symlink()
+    assert (repo / "code.py").readlink().as_posix() == "peer-target"
+    assert any("code.py" in problem for problem in problems)
+
+
+def test_put_back_uses_git_owner_execute_and_core_file_mode_semantics(tmp_path):
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    (repo / "code.py").chmod(0o654)  # group/other x is not Git's executable bit
+
+    paths, problems = RB._put_back(repo, "item", start)
+
+    assert "code.py" in paths
+    assert problems == []
+    assert (repo / "code.py").read_text() == "base\n"
+
+    assert G.run(repo, "config", "--bool", "core.fileMode", "false").ok
+    _run(repo, "checkout", "-q", "item")
+    (repo / "tool.sh").write_text("#!/bin/sh\n")
+    (repo / "tool.sh").chmod(0o755)
+    _run(repo, "add", "tool.sh")
+    _run(repo, "commit", "-qm", "add executable tool")
+    _run(repo, "checkout", "-q", "main")
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    (repo / "tool.sh").chmod(0o644)
+
+    _paths, problems = RB._put_back(repo, "item", start)
+
+    assert problems == []
+    assert not (repo / "tool.sh").exists()
 
 
 def test_put_back_restores_a_conflicted_path_of_the_merge(tmp_path):

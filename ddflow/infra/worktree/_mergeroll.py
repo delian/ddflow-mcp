@@ -148,7 +148,9 @@ def _captured_blob(tree: Path, path: str, captured: Path) -> str:
         body = captured.read_bytes()
     else:
         return ""
-    return _W.git(tree, "hash-object", "--stdin", f"--path={path}", input=body).out
+    # A git link stores its target VERBATIM: path clean/encoding filters are not applied.
+    options = ("--no-filters",) if captured.is_symlink() else (f"--path={path}",)
+    return _W.git(tree, "hash-object", "--stdin", *options, input=body).out
 
 
 def _capture_for_put_back(
@@ -177,11 +179,12 @@ def _capture_for_put_back(
     mode = _result_entry(tree, result, path)[0]
     ordinary = mode in {"100644", "100755"} and captured.is_file() and not captured.is_symlink()
     linked = mode == "120000" and captured.is_symlink()
-    executable = bool(captured.stat().st_mode & 0o111) if ordinary else False
+    executable = bool(captured.stat().st_mode & 0o100) if ordinary else False
+    honors_mode = _W.git(tree, "config", "--type=bool", "core.fileMode").out != "false"
     expected = _expected_blob(tree, path, result, start, conflicted)
     exact = (
         bool(expected)
-        and (linked or (ordinary and executable == (mode == "100755")))
+        and (linked or (ordinary and (not honors_mode or executable == (mode == "100755"))))
         and _captured_blob(tree, path, captured) == expected
     )
     if exact:
@@ -200,7 +203,14 @@ def _return_capture(tree: Path, path: str, capture: tuple[Path, Path] | None, re
     on_disk = tree / path
     if on_disk.exists() or on_disk.is_symlink():
         return f"{reason}; {on_disk} appeared too, so both it and recovery {captured} were kept"
-    if not captured.is_file() or captured.is_symlink():
+    if captured.is_symlink():
+        try:
+            on_disk.symlink_to(captured.readlink())  # exclusive; never replaces a peer entry
+        except OSError as exc:
+            return f"{reason}; could not return captured symlink ({exc}); kept {captured}"
+        RFS.rmtree_owned(scratch)
+        return reason
+    if not captured.is_file():
         return f"{reason}; the captured entry remains at {captured} for a person to restore"
     try:
         # The adapter's exclusive link/O_EXCL is one no-clobber operation. The source snapshot
