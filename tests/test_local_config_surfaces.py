@@ -316,6 +316,27 @@ def test_repo_linked_worktree_config_local_refuses_the_shared_primary_layer(repo
     )
 
 
+def test_repo_linked_worktree_empty_local_set_is_still_a_write(repo):
+    from helpers import git_quiet as _git
+
+    tree = repo.parent / "lane-empty"
+    _git(repo, "worktree", "add", "-q", "-b", "lane-empty", str(tree))
+    code, out, err = _worktree_cli(tree, "config", "--set", "mcp.lane_tools", "", "--local")
+    assert code == 3, out + err
+    assert ".ddflow/local/config.toml" in out + err
+    assert not (repo / ".ddflow" / "local" / "config.toml").exists()
+
+
+def test_repo_linked_worktree_lone_key_is_a_read_not_a_write(repo):
+    from helpers import git_quiet as _git
+
+    tree = repo.parent / "lane-read"
+    _git(repo, "worktree", "add", "-q", "-b", "lane-read", str(tree))
+    code, out, err = _worktree_cli(tree, "config", "review.priority_default", "--local")
+    assert code == 0, out + err
+    assert "priority_default" in out
+
+
 def test_mcp_configure_route_refuses_the_same_worktree_local_write(repo):
     """The MCP `ddflow_configure` route (`_configure_reported`) forwards the caller's
     `called_from` into `refuse_local_from_worktree`, so a linked-worktree `local=true` write
@@ -334,6 +355,9 @@ def test_mcp_configure_route_refuses_the_same_worktree_local_write(repo):
     # a lone key (read/explain) has ``set`` but no ``value`` and writes nothing: not refused.
     read = AS.ConfigEdit(set="review.priority_default", local=True)
     assert AS.refuse_local_from_worktree(repo, read, tree) is None
+    empty = AS.ConfigEdit(set="mcp.lane_tools", value="", value_set=True, local=True)
+    refused_empty = AS.refuse_local_from_worktree(repo, empty, tree)
+    assert refused_empty is not None and refused_empty.exit == 3
     refused = TC._configure_reported(
         repo,
         {"set": "review.priority_default", "value": '["kimi-k3.1-pro"]', "local": True},

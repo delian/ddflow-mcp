@@ -48,6 +48,9 @@ class ConfigEdit:
     local: bool = False
     defaults: bool = False
     write: bool = False
+    #: Whether a `set` operation explicitly supplied a value. `value=""` is a real write
+    #: (clear a string knob), distinct from a lone key used as a read.
+    value_set: bool = False
 
 
 def _set_value(key: str, value: str) -> object:
@@ -173,7 +176,7 @@ def refuse_local_from_worktree(
         return None
     # Only an actual WRITE is judged: ``set`` reads with no ``value`` (a lone key, or
     # ``--explain``/``--origin``) write nothing. ``append_toml`` names its text, a write.
-    if not edit.append_toml and not (edit.set and edit.value):
+    if not edit.append_toml and not (edit.set and (edit.value_set or edit.value != "")):
         return None
     tree = W.current(where)
     if tree is None:
