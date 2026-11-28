@@ -86,16 +86,31 @@ def harness_capabilities(harness: Any = None) -> dict[str, str]:
 def bounded_send(text: str, *, event: Any = None, max_chars: int = 4000) -> dict[str, Any]:
     """A bounded prompt whose potentially agent-authored text remains fenced data."""
 
-    maximum = max(128, int(max_chars))
+    maximum = max(0, int(max_chars))
     ident = str(getattr(event, "subject", "") or getattr(event, "id", "") or "dispatch")
     by = str(getattr(event, "agent", "") or "dispatch")
     raw = str(text or "")
-    truncated = False
+    full = True
 
     def fenced(body: str) -> str:
-        return PV.fence("dispatch-send", ident, body, PV.Origin(PV.AGENT, by=by))
+        if full:
+            return PV.fence("dispatch-send", ident, body, PV.Origin(PV.AGENT, by=by))
+        # A tiny cap cannot carry the full event id/by. Keep those outside this payload in
+        # `source`, but still return a complete, closing ddflow data fence, never raw text.
+        return f'<ddflow-record origin="AGENT" lang="text">\n{PV.escape(body)}\n</ddflow-record>'
 
+    if len(fenced("")) > maximum:
+        full = False
+    if not maximum or len(fenced("")) > maximum:
+        return {
+            "text": "",
+            "chars": 0,
+            "bounded": False,
+            "truncated": True,
+            "reason": "configured send cap is smaller than the provenance fence",
+        }
     candidate = raw
+    truncated = False
     if len(fenced(candidate)) > maximum:
         truncated = True
         keep = max(0, len(raw) - (len(fenced(candidate)) - maximum))
@@ -107,11 +122,13 @@ def bounded_send(text: str, *, event: Any = None, max_chars: int = 4000) -> dict
                 break
             candidate = candidate[:-overflow]
     result = fenced(candidate)
+    bounded = len(result) <= maximum
     return {
         "text": result,
         "chars": len(result),
-        "bounded": True,
-        "truncated": truncated or len(result) > maximum,
+        "bounded": bounded,
+        "truncated": truncated or not bounded,
+        **({"source": {"id": ident, "by": by}} if not full else {}),
     }
 
 
@@ -132,6 +149,14 @@ def _action_id(verb: str, lane: str, item: str) -> str:
     return f"{verb}:{lane}:{item}" if lane else f"{verb}:{item}"
 
 
+def _approval_identity(value: Any) -> dict[str, str]:
+    data = dict(value or {})
+    identity = {key: str(data.get(key) or "") for key in ("id", "digest", "expires_at")}
+    if not all(identity.values()):
+        raise ValueError("approve-relay requires an approval with id, digest and expires_at")
+    return identity
+
+
 def mechanical_action(
     cfg: Any,
     verb: str,
@@ -142,12 +167,14 @@ def mechanical_action(
     repo: Path | str | None = None,
     why: str = "",
     evidence: list[dict[str, Any]] | None = None,
+    approval: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """One protocol action with a real CLI and MCP route for the control session."""
 
     if verb not in VERBS:
         raise ValueError(f"unknown dispatch action {verb!r}")
     args: dict[str, Any] = {}
+    approved: dict[str, str] | None = None
     if verb == "recover":
         # Unsafe/adopt cases keep the monitor's more specific --adopt call. This generic
         # fallback is only the same/missing-holder claim the monitor allows directly.
@@ -161,8 +188,11 @@ def mechanical_action(
         cli = f"ddflow verify {shlex.quote(item)}"
         tool, args = "ddflow_verify", {"id": item}
     elif verb == "approve-relay":
-        cli = f"ddflow approvals ask {shlex.quote(item)}"
-        tool, args = "ddflow_approvals", {"action": "ask", "id": item}
+        approved = _approval_identity(approval)
+        # Re-reading the existing stream is safe; asking for a brand-new approval with no
+        # old id/digest/expiry is neither a relay nor an idempotent actor operation.
+        cli = "ddflow dispatch --plan"
+        tool, args = "ddflow_dispatch", {"plan": True}
     elif verb == "park":
         why = why or "dispatch parking requested"
         target = lane or item
@@ -184,8 +214,9 @@ def mechanical_action(
     detail = why or {
         "wait": "no admitted action; re-read after next_check_s",
         "stop": "dispatch is stopped; inspect the recorded stop reason",
+        "approve-relay": "relay the pending person decision; do not create a fresh approval",
     }.get(verb, verb)
-    return {
+    result = {
         "schema": ACTION_SCHEMA,
         "id": _action_id(verb, lane, item),
         "verb": verb,
@@ -199,6 +230,23 @@ def mechanical_action(
         "actor": dict(ACTOR),
         "next_call": _call(cli, tool, args),
     }
+    if approved is not None:
+        reason = (
+            f"Pending approval {approved['id']} (digest {approved['digest']}, "
+            f"expires {approved['expires_at']}): {detail}"
+        )
+        result.update(
+            {
+                "why": reason,
+                "approval": approved,
+                "evidence": [
+                    {"kind": "orchestrator.monitor", "detail": detail},
+                    {"kind": "approval", **approved},
+                ],
+                "question": reason,
+            }
+        )
+    return result
 
 
 def _mode(cfg: Any, verb: str) -> str:
@@ -218,22 +266,22 @@ def _monitor_call(
     call = row.get("next_call")
     if isinstance(call, dict) and call.get("cli") and call.get("mcp"):
         return call
-    return mechanical_action(cfg, verb, item=item, lane=lane, controller=controller, repo=repo)[
-        "next_call"
-    ]
+    return mechanical_action(
+        cfg,
+        verb,
+        item=item,
+        lane=lane,
+        controller=controller,
+        repo=repo,
+        approval=row.get("approval"),
+    )["next_call"]
 
 
 def _monitor_evidence(row: dict[str, Any], why: str) -> list[dict[str, Any]]:
     evidence = [{"kind": "orchestrator.monitor", "detail": why}]
     approval = row.get("approval") or {}
     if approval:
-        evidence.append(
-            {
-                "kind": "approval",
-                "id": str(approval.get("id") or ""),
-                "digest": str(approval.get("digest") or ""),
-            }
-        )
+        evidence.append({"kind": "approval", **_approval_identity(approval)})
     return evidence
 
 
@@ -466,12 +514,21 @@ def _bounded(
         a for a in work if a["verb"] in {"recover", "resume"} and a.get("state") != "actionable"
     ]
     cap = max(0, int(cfg.dispatch.actions_max))
+    selected = available[:cap]
+    explicit = [a for a in manual if a.get("state") == "waiting_operator"]
+    people = relays + explicit
+    # Person decisions never hide. Mechanical waits share the automatic cap and are
+    # omitted when exact person routes already carry this pass's next work.
+    wait_budget = 0 if people else max(0, cap - len(selected))
     if cap:
-        kept = relays + available[:cap] + manual[:1] + waits
-    elif work:
-        kept = [*relays, _zero_cap((manual or work)[0]), *waits]
+        kept = relays + selected + manual + waits[:wait_budget]
     else:
-        kept = relays + waits
+        # Preserve the dispatch@1 single visible fallback for passive unavailable work.
+        # Explicit adoptions are people, all kept, but do not duplicate themselves here.
+        explicit_ids = {id(action) for action in explicit}
+        remaining_work = [action for action in work if id(action) not in explicit_ids]
+        fallback = _zero_cap(remaining_work[0]) if remaining_work else None
+        kept = people + ([fallback] if fallback is not None else []) + waits[:wait_budget]
     omitted = len(actions) - len(kept)
     if not kept:
         kept = [

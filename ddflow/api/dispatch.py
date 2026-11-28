@@ -466,16 +466,16 @@ def _launches(read: _Read, lane_facts: dict[str, Any]) -> dict[str, dict[str, An
     # No launch template is required: `next`'s own ready fallback is a first-class refill.
     for action in read.monitored_rows:
         if action["verb"] == "fill" and action["state"] == "actionable":
+            lane = str(action.get("lane") or read.me or "control-session")
+            facts = lane_facts.get(lane)
             launches.setdefault(
                 action["item"],
                 {
-                    "lane": read.me,
-                    "brief": _brief_text(read.repo, action["item"], read.me, read.me)
+                    "lane": lane,
+                    "brief": _brief_text(read.repo, action["item"], read.me, lane)
                     if read.briefs
                     else "",
-                    "harness": HR.get(lane_facts[read.me].harness)
-                    if read.me in lane_facts
-                    else None,
+                    "harness": HR.get(facts.harness) if facts is not None else None,
                 },
             )
     return launches

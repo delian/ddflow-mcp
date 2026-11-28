@@ -63,7 +63,10 @@ and `next_call`. `next_call.cli` and `next_call.mcp` are equivalent, exact route
 actions retain their bounded deadline, remaining attempt budget and applicable `agent_action`.
 A refill's optional `send.text` is truncated inside a closing `<ddflow-record>` fence, so item or
 brief text cannot become an instruction outside that data fence. `send.chars`, `send.bounded` and
-`send.truncated` make the bound visible.
+`send.truncated` are measured, never merely asserted. If the full event id/author fence does not
+fit, a compact closing fence is used and `send.source` carries id/author separately. A cap too
+small even for that fence returns empty text with `bounded=false`; a small limit is never silently
+raised to a larger floor.
 
 The verbs are:
 
@@ -73,7 +76,7 @@ The verbs are:
 | `complete` | Record an item that merged but was not completed |
 | `resume` | Claim a clean paused item, or perform the advisor's existing stopped-lane route |
 | `verify` | The ordinary `ddflow verify <item>` route; verification itself still reports failures/unavailability |
-| `approve-relay` | Surface the exact existing approval id/digest/expiry in chat; never consume it automatically |
+| `approve-relay` | Surface the exact existing approval id/digest/expiry plus visible waiting reason. Malformed/missing identity is rejected. The exact read-only route never invents a fresh approval, and ids let the control session avoid duplicate relays |
 | `refill` | A ready item from the same `next`/monitor schedule and slot/conflict admission, assigned to an admitted template or the generic self/next fallback |
 | `park` | The existing `ddflow lanes park <item>` route for an over-limit lane |
 | `wait` | No admitted action: re-read later, with a named reason and no silent empty result |
@@ -95,14 +98,16 @@ The caps are set by config file, `ddflow config`, or the existing configuration 
 | Knob | Default | Effect |
 |---|---:|---|
 | `dispatch.enabled` | `true` | false drains new recover/resume/refill advice without killing running work |
-| `dispatch.actions_max` | `8` | Autonomous work per pass; approval relays and one unsafe manual recovery stay visible |
+| `dispatch.actions_max` | `8` | Automatic work *and waits* per pass (automatic work fills the cap first). Pending approvals and explicit person-only recovery/adoption questions stay exact and visible; passive zero-cap fallback preserves the established single manual route |
 | `dispatch.resume_per_lane_h` | `2` | Durable per-item/lane recovery and resume attempt circuit |
 | `dispatch.launches_per_h` | `4` | The accepted refill-launch budget carried to the harness-neutral launcher/later actor |
 | `dispatch.next_check_s` | `240` | Idle re-read delay; no timer is installed |
 | `dispatch.send_max_chars` | `4000` | Maximum fenced send text, including the fence |
 
 A zero action budget produces a visible `operator_unavailable` manual route, not an empty success.
-A pending approval never hides behind the autonomous cap. Other controllers' lanes are listed only
+At positive budgets all explicit adoption questions remain; the cap never starves a later person's
+exact `ddflow lanes adopt` route. Automatic wait rows are admitted only in remaining automatic
+capacity, with real over-cap rows counted by `actions_omitted`. A pending approval never hides. Other controllers' lanes are listed only
 under `peers`, never steered or counted as free capacity. Lane chains still use the existing
 `[lanes] chain_max_items` and token-budget cuts. While paused, no refill, resume or chain successor
 is emitted.

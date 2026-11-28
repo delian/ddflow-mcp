@@ -328,7 +328,7 @@ def test_recover_complete_and_park_fallbacks_have_the_exact_target(cfg):
 def test_resume_merging_requires_nonempty_item_and_one_lane_identity():
     from ddflow.services.dispatch.actions import _merge_resume
 
-    refill = {"verb": "refill", "item": "", "lane": "controller", "evidence": []}
+    refill = {"verb": "refill", "item": "", "lane": "stopped", "evidence": []}
     assert not _merge_resume([refill], "stopped", "", "stopped without assigned item")
     recover = {"verb": "recover", "item": "ITEM", "lane": "lane-a", "evidence": []}
     assert not _merge_resume([recover], "lane-b", "ITEM", "another lane holding ITEM")
@@ -363,7 +363,110 @@ def test_unowned_stopped_lane_requires_explicit_adoption_not_a_fake_peer(cfg):
     }
 
 
-@pytest.mark.parametrize("verb", ["verify", "approve-relay", "wait"])
+def test_fallback_launch_preserves_action_lane_and_declared_harness(log, cfg):
+    from ddflow.api.dispatch import _launches
+    from ddflow.services.harnessreg import default_id, get
+
+    harness_id = default_id()
+    assert get(harness_id) is not None
+    read = SimpleNamespace(
+        cfg=cfg,
+        monitored=[],
+        remaining={},
+        recovery_blocks={},
+        monitored_rows=[{"verb": "fill", "state": "actionable", "item": "READY", "lane": "lane-b"}],
+        rows=[],
+        me="ctl",
+        briefs=False,
+        templates={},
+        repo=log.root,
+    )
+    lane_facts = {"lane-b": SimpleNamespace(harness=harness_id), "ctl": None}
+
+    launch = _launches(read, lane_facts)["READY"]
+
+    assert launch["lane"] == "lane-b"
+    assert launch["harness"].id == harness_id
+
+
+def test_send_cap_includes_long_identifiers_and_never_fakes_a_bound():
+    from ddflow.services.dispatch.actions import bounded_send
+
+    event = Event(
+        kind="session.note",
+        subject="an exceptionally long item identifier whose descriptive subject fills a fence",
+        agent="a-long-controller-identity-from-a-different-host",
+        data={"text": "halt"},
+    )
+    for maximum in (64, 128, 300):
+        sent = bounded_send("x" * 400, event=event, max_chars=maximum)
+        assert sent["chars"] <= maximum
+        assert len(sent["text"]) <= maximum
+        assert sent["bounded"] is (sent["chars"] <= maximum and bool(sent["text"]))
+        assert sent["text"].endswith("</ddflow-record>")
+    rejected = bounded_send("x", event=event, max_chars=20)
+    assert rejected["chars"] == 0
+    assert rejected["text"] == ""
+    assert rejected["bounded"] is False
+    assert rejected["truncated"] is True
+
+
+def test_generic_approval_relay_requires_full_identity_and_expiry(cfg):
+    from ddflow.services.dispatch.actions import _monitor_evidence, mechanical_action
+
+    with pytest.raises(ValueError, match="id, digest and expires_at"):
+        mechanical_action(cfg, "approve-relay", item="ITEM")
+    approval = {"id": "ap-7", "digest": "ab12" * 8, "expires_at": "2026-11-30T10:00:00Z"}
+    action = mechanical_action(
+        cfg,
+        "approve-relay",
+        item="ITEM",
+        approval=approval,
+        why="a person must choose whether to continue",
+    )
+    assert action["approval"] == approval
+    assert action["question"].startswith("Pending approval ap-7")
+    assert approval["expires_at"] in action["question"] and "ab12" in action["question"]
+    assert action["next_call"]["cli"] == "ddflow dispatch --plan"
+    assert action["next_call"]["mcp"]["tool"] == "ddflow_dispatch"
+    assert (
+        _monitor_evidence({"approval": approval}, "why")[1]["expires_at"] == approval["expires_at"]
+    )
+    with pytest.raises(ValueError, match="id, digest and expires_at"):
+        _monitor_evidence({"approval": {"id": "ap-7", "digest": ""}}, "why")
+
+
+def test_person_adoptions_survive_and_wait_rows_share_auto_cap(cfg):
+    from ddflow.services.dispatch.actions import Rest, contract
+
+    cfg.dispatch.actions_max = 2
+    moves = [
+        Move("RESUME", "orphan-a", "adopt a"),
+        Move("RESUME", "orphan-b", "adopt b"),
+        *[Move("NUDGE", f"own-{n}", "nudge") for n in range(3)],
+    ]
+    lanes = {
+        "orphan-a": {"item": "A", "owner": ""},
+        "orphan-b": {"item": "B", "owner": ""},
+        **{f"own-{n}": {"item": f"I{n}", "owner": "controller"} for n in range(3)},
+    }
+    out = contract(cfg, [], rest=Rest(moves=moves, lanes=lanes), controller="controller")
+    resumes = [a for a in out["actions"] if a["verb"] == "resume"]
+    assert [a["lane"] for a in resumes] == ["orphan-a", "orphan-b"]
+    assert not [a for a in out["actions"] if a["verb"] == "wait"]
+
+    out = contract(
+        cfg,
+        _rows(cfg)[:1],
+        rest=Rest(moves=moves[2:], lanes=lanes),
+        controller="controller",
+    )
+    automatic = [a for a in out["actions"] if a.get("mode") == "auto"]
+    assert len(automatic) == 2
+    assert out["actions_omitted"] == 2
+
+
+@pytest.mark.parametrize("verb", ["verify", "wait"])
 def test_mechanical_verb_calls_have_cli_and_mcp_routes(cfg, verb):
     from ddflow.services.dispatch.actions import mechanical_action
 
