@@ -164,7 +164,11 @@ def _quotes_a_command(probe: str) -> bool:
             return True
         if len(words) == 1 or _missing_required_argument(words):
             continue
-        if words[0].rsplit("/", 1)[-1] in _COMMAND_WORDS or FS.which(words[0]) is not None:
+        if (
+            words[0].rsplit("/", 1)[-1] in _COMMAND_WORDS
+            or "/" in words[0]
+            or FS.which(words[0]) is not None
+        ):
             return True
 
     return False

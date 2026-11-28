@@ -95,6 +95,7 @@ def test_a_refutation_on_an_uncheckable_probe_is_refused_and_records_nothing(rep
         "`/definitely-not-installed/python -m pytest` passes",
         "`/definitely-not-installed/python3 -c pass` succeeds",
         "`/definitely-not-installed/pytest -q` passes",
+        "`./scripts/check --all` runs from the target repo, not the process cwd",
         "`pytest -q -k expression` passes",
         "ran `uv sync`: nothing to change",
     ],
