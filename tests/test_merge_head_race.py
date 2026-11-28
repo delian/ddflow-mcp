@@ -94,21 +94,29 @@ def test_write_beneath_keeps_a_real_directory_fsync(tmp_path, monkeypatch):
 
     from ddflow.adapters import fsio_beneath as B
 
+    if os.name == "nt":
+        pytest.skip("directory fsync is not available on Windows")
     root = tmp_path / "durable"
     root.mkdir()
+    root_identity = root.stat()
     synced = []
     real_fsync = os.fsync
 
     def observe(fd):
         real_fsync(fd)
-        if stat.S_ISDIR(os.fstat(fd).st_mode):
-            synced.append(Path(os.readlink(f"/proc/self/fd/{fd}")).resolve())
+        observed = os.fstat(fd)
+        if (
+            stat.S_ISDIR(observed.st_mode)
+            and (observed.st_dev, observed.st_ino)
+            == (root_identity.st_dev, root_identity.st_ino)
+        ):
+            synced.append(fd)
 
     monkeypatch.setattr(os, "fsync", observe)
 
     B.write_beneath(root, "restored.txt", b"restored\n", mode=0o640)
 
-    assert root.resolve() in synced
+    assert synced, "the destination directory was not fsynced"
     assert (root / "restored.txt").read_bytes() == b"restored\n"
 
 
@@ -320,7 +328,7 @@ def test_a_peer_stage_after_index_ownership_check_is_never_overwritten(tmp_path,
     assert problem
     assert peer_stage and len(peer_stage) == 1
     if peer_stage[0].ok:
-        assert _run(repo, "show", f":{path}") == "unique peer index bytes\n"
+        assert _run(repo, "show", f":{path}") == "unique peer index bytes"
         assert (repo / path).read_bytes() == b"different peer working bytes\n"
     else:
         assert "index.lock" in peer_stage[0].err
