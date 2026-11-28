@@ -55,7 +55,7 @@ The top-level fields are:
 | `actions` | Bounded `dispatch_action@2` rows |
 | `actions_total`, `actions_omitted` | Accounting for the bounded derivation, including off/over-cap rows |
 | `peers` | Read-only lanes belonging to other controllers |
-| `actor`, `caps` | Actor assumptions and the effective action/resume/launch budgets |
+| `actor`, `caps` | Actor assumptions and effective action/resume budgets, configured launch allowance and its remaining durable hourly count (`launches_remaining`) |
 | `next_in_s`, `next_check_s` | Idle re-read advice, not a timer or daemon registration |
 
 Every action has `id`, `verb`, `mode`, `state`, `lane`, `item`, `owner`, `why`, `evidence`, `actor`,
@@ -100,9 +100,15 @@ The caps are set by config file, `ddflow config`, or the existing configuration 
 | `dispatch.enabled` | `true` | false drains new recover/resume/refill advice without killing running work |
 | `dispatch.actions_max` | `8` | Automatic work *and waits* per pass (automatic work fills the cap first). Pending approvals and explicit person-only recovery/adoption questions stay exact and visible; passive zero-cap fallback preserves the established single manual route |
 | `dispatch.resume_per_lane_h` | `2` | Durable per-item/lane recovery and resume attempt circuit |
-| `dispatch.launches_per_h` | `4` | The accepted refill-launch budget carried to the harness-neutral launcher/later actor |
+| `dispatch.launches_per_h` | `4` | Global fresh-refill allowance in the last hour, measured from first-ever `lease.acquired` records with no preceding `item.started`. Recovery/resume uses its separate circuit. Legacy `starts` is filtered by the same final allowance, cap and permissions |
 | `dispatch.next_check_s` | `240` | Idle re-read delay; no timer is installed |
 | `dispatch.send_max_chars` | `4000` | Maximum fenced send text, including the fence |
+
+A zero launch allowance never admits an auto refill. The ready item instead carries an exact
+person-only claim route, `waiting_operator` state and `launch_budget` evidence. Remaining allowance
+is spent only by selected auto refills; legacy `starts` contains only their final actionable items.
+`off` also suppresses generated wait/stop actions (the hard-stop exit 3 and reason remain), and an
+ask-mode monitor action has `owner=operator` without changing its exact call.
 
 A zero action budget produces a visible `operator_unavailable` manual route, not an empty success.
 At positive budgets all explicit adoption questions remain; the cap never starves a later person's

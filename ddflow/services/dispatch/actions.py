@@ -36,6 +36,7 @@ class Rest:
     lanes: dict[str, Any] = field(default_factory=dict)
     launches: dict[str, dict[str, Any]] = field(default_factory=dict)
     owners: dict[str, str] = field(default_factory=dict)
+    launches_remaining: int | None = None
     next_in_s: int = 270
     paused: bool = False
     killed: bool = False
@@ -297,6 +298,20 @@ def _monitor_evidence(row: dict[str, Any], why: str) -> list[dict[str, Any]]:
     return evidence
 
 
+def _launch_budget_row(action: dict[str, Any], remaining: int | None) -> dict[str, Any]:
+    if action["verb"] != "refill" or action.get("state") != "actionable" or remaining != 0:
+        return action
+    detail = "dispatch.launches_per_h allowance is exhausted; no automatic refill may launch"
+    return {
+        **action,
+        "mode": "ask",
+        "state": "waiting_operator",
+        "owner": "operator",
+        "blocker": {"kind": "launch_budget", "detail": detail},
+        "question": f"{detail}. To start it explicitly: {action['next_call']['cli']}",
+    }
+
+
 def _monitor_action(
     cfg: Any,
     row: dict[str, Any],
@@ -329,6 +344,8 @@ def _monitor_action(
         "actor": dict(ACTOR),
         "next_call": call,
     }
+    if result["mode"] == "ask" and result.get("state") == "actionable":
+        result["owner"] = "operator"
     if verb == "approve-relay":
         approved = _approval_identity(row.get("approval"))
         result["approval"] = approved
@@ -409,7 +426,7 @@ def _monitored(
         if action["mode"] == "off":
             omitted += 1
         else:
-            actions.append(action)
+            actions.append(_launch_budget_row(action, rest.launches_remaining))
     return actions, omitted
 
 
@@ -535,8 +552,28 @@ def _passive_zero_fallback(work: list[dict[str, Any]], explicit: list[dict[str, 
     return _zero_cap(selected) if selected is not None else None
 
 
+def _auto_select(
+    cfg: Any, available: list[dict[str, Any]], cap: int, remaining: int | None
+) -> list[dict[str, Any]]:
+    selected: list[dict[str, Any]] = []
+    budget = cfg.dispatch.launches_per_h if remaining is None else remaining
+    for action in available:
+        if len(selected) >= cap:
+            break
+        if action["verb"] == "refill":
+            if budget <= 0:
+                continue
+            budget -= 1
+        selected.append(action)
+    return selected
+
+
 def _bounded(
-    cfg: Any, actions: list[dict[str, Any]], controller: str, repo: Any
+    cfg: Any,
+    actions: list[dict[str, Any]],
+    controller: str,
+    repo: Any,
+    launches_remaining: int | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
     # Person questions never hide behind the autonomous cap. Other rows share the cap;
     # with none left one visible wait replaces an empty/silent result.
@@ -545,10 +582,13 @@ def _bounded(
     work = [a for a in actions if a["verb"] not in {"approve-relay", "wait"}]
     available = [a for a in work if a.get("state") == "actionable"]
     manual = [
-        a for a in work if a["verb"] in {"recover", "resume"} and a.get("state") != "actionable"
+        a
+        for a in work
+        if a.get("state") == "waiting_operator"
+        or (a["verb"] in {"recover", "resume"} and a.get("state") != "actionable")
     ]
     cap = max(0, int(cfg.dispatch.actions_max))
-    selected = available[:cap]
+    selected = _auto_select(cfg, available, cap, launches_remaining)
     explicit = [a for a in manual if a.get("state") == "waiting_operator"]
     # Person decisions never hide. Mechanical waits share the automatic cap and are
     # omitted when exact person routes already carry this pass's next work.
@@ -578,11 +618,13 @@ def _bounded(
     return kept, omitted
 
 
-def _caps(cfg: Any) -> dict[str, int]:
+def _caps(cfg: Any, rest: Rest) -> dict[str, int]:
+    remaining = rest.launches_remaining
     return {
         "actions_max": max(0, int(cfg.dispatch.actions_max)),
         "resume_per_lane_h": max(0, int(cfg.dispatch.resume_per_lane_h)),
         "launches_per_h": max(0, int(cfg.dispatch.launches_per_h)),
+        "launches_remaining": cfg.dispatch.launches_per_h if remaining is None else remaining,
     }
 
 
@@ -616,7 +658,7 @@ def _result(
         "actions_omitted": omitted,
         "peers": sorted(peers, key=lambda p: p["lane"]),
         "actor": dict(ACTOR),
-        "caps": _caps(cfg),
+        "caps": _caps(cfg, rest),
         "next_in_s": max(0, int(rest.next_in_s)),
         "next_check_s": max(0, int(rest.next_in_s)),
     }
@@ -643,10 +685,12 @@ def contract(
             why=str(stop_path(repo or ".")),
             evidence=[{"kind": "kill_file", "path": str(stop_path(repo or "."))}],
         )
+        if stop["mode"] == "off":
+            return _result(cfg, [], [], 1, rest=rest, state="killed")
         return _result(cfg, [stop], [], 0, rest=rest, state="killed")
     actions, omitted = _monitored(cfg, rows, rest, controller, repo)
     actions, peers, skipped = _steered(cfg, rest, controller, repo, actions)
-    actions, capped = _bounded(cfg, actions, controller, repo)
+    actions, capped = _bounded(cfg, actions, controller, repo, rest.launches_remaining)
     return _result(cfg, actions, peers, omitted + skipped + capped, rest=rest)
 
 

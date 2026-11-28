@@ -284,6 +284,7 @@ class _Read:
     ledger: list[Any]
     moves: list[Any]
     lane_plan: dict[str, Any]
+    launch_remaining: int
     slot_shares: int = 0
     reserved: int = 0
     live: dict[str, Any] | None = None
@@ -429,6 +430,7 @@ def dispatch(
         ledger=ledger,
         moves=moves,
         lane_plan=lane_plan,
+        launch_remaining=ORCH.remaining_launches(events, cfg, now),
         slot_shares=slot_shares,
         reserved=reserved,
         live=live,
@@ -528,6 +530,7 @@ def _stream(read: _Read) -> dict[str, Any]:
             lanes=lane_facts,
             launches=_launches(read, lane_facts),
             owners=owners,
+            launches_remaining=read.launch_remaining,
             next_in_s=read.cfg.dispatch.next_check_s,
             paused=ACT.is_paused(read.events) or not read.cfg.dispatch.enabled,
             send_max_chars=read.cfg.dispatch.send_max_chars,
@@ -573,6 +576,14 @@ def _dispatch_result(read: _Read, since: str) -> O.Outcome:
         stream["actions"] = []
         read.rows = []
         read.move_rows = []
+    admitted = {
+        action["item"]
+        for action in stream["actions"]
+        if action.get("mode") == "auto"
+        and action.get("state") == "actionable"
+        and action["verb"] in {"refill", "recover", "resume"}
+    }
+    read.rows = [row for row in read.rows if row["item"] in admitted]
     data: dict[str, Any] = {
         "mode": read.mode,
         "free": read.free,

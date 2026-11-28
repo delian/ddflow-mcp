@@ -244,6 +244,28 @@ def remaining_resume_attempts(events, cfg: Config, now: float) -> dict[str, int]
     return {item: max(0, cap - count) for item, count in used.items()}
 
 
+def remaining_launches(events, cfg: Config, now: float) -> int:
+    """Remaining fresh refill claims inside one hour of the durable event log.
+
+    A first-ever acquisition with no prior item.started is a fresh launch. An acquisition
+    following interrupted/paused work is a recovery/resume and consumes that separate budget.
+    Unreadable timestamps count conservatively at ``now`` rather than bypassing the cap.
+    """
+    started: set[str] = set()
+    acquired: set[str] = set()
+    used = 0
+    for ev in events:
+        item = ev.subject
+        if ev.kind == "item.started":
+            started.add(item)
+        elif ev.kind == "lease.acquired":
+            when = _epoch(ev.ts, default=now)
+            if item not in started and item not in acquired and now - 3600 <= when <= now:
+                used += 1
+            acquired.add(item)
+    return max(0, max(0, cfg.dispatch.launches_per_h) - used)
+
+
 def withheld_action_items(
     cfg: Config,
     acts: list[Act],

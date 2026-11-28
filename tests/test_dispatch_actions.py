@@ -118,6 +118,104 @@ def test_off_before_cap_does_not_starve_ready_work(log):
     assert result.data["actions_omitted"] == 1
 
 
+def test_starts_follow_final_refill_cap_and_off_mode(repo, monkeypatch):
+    from test_orchestrator_monitor import _init_repo
+
+    from ddflow.services.dispatch.nudge import _plan_text
+    from ddflow.services.dispatch.plan import Start as LaunchStart
+    from ddflow.services.dispatch.plan import fill as launch_fill
+
+    _init_repo(repo)
+    for item in ("R1", "R2"):
+        assert run_cli(repo, "task", "add", item, "--title", item)[0] == 0
+    real_fill = launch_fill
+
+    def both_starts(*args, **kwargs):
+        starts, world = real_fill(*args, **kwargs)
+        existing = {start.item for start in starts}
+        extra = [LaunchStart(item, "controller") for item in ("R1", "R2") if item not in existing]
+        return [*list(starts), *extra], world
+
+    monkeypatch.setattr("ddflow.api.dispatch.PLAN.fill", both_starts)
+    code, out, err = run_cli(repo, "config", "dispatch.actions_max", "1")
+    assert code == 0, out + err
+    result = dispatch(repo, agent="controller", briefs=False)
+    refilled = {a["item"] for a in result.data["actions"] if a["verb"] == "refill"}
+    assert len(refilled) == 1
+    assert [row["item"] for row in result.data["starts"]] == list(refilled)
+    assert not ({"R1", "R2"} - refilled) & set(_plan_text(result.data, 4, 5).split())
+
+    code, out, err = run_cli(repo, "config", "dispatch.act.refill", "off")
+    assert code == 0, out + err
+    disabled = dispatch(repo, agent="controller", briefs=False)
+    assert disabled.data["starts"] == []
+    assert not any(a["verb"] == "refill" for a in disabled.data["actions"])
+    assert "R1" not in _plan_text(disabled.data, 4, 5)
+    assert "R2" not in _plan_text(disabled.data, 4, 5)
+
+
+@pytest.mark.parametrize("verb", ["recover", "complete", "resume", "verify", "refill"])
+def test_ask_mode_monitor_work_belongs_to_operator(cfg, verb):
+    from ddflow.services.dispatch.actions import contract, mechanical_action
+
+    cfg.dispatch.act = {**cfg.dispatch.act, verb: "ask"}
+    if verb == "verify":
+        action = mechanical_action(cfg, verb, item="ITEM", controller="controller")
+        expected_call = mechanical_action(cfg, verb, item="ITEM", controller="controller")[
+            "next_call"
+        ]
+    else:
+        source_verb = "fill" if verb == "refill" else verb
+        row = action_row(cfg, Act(source_verb, "ITEM", "test"), owner="controller", now=100)
+        expected_call = row["next_call"]
+        action = contract(cfg, [row], controller="controller")["actions"][0]
+    assert action["item"] == "ITEM"
+    assert action["mode"] == "ask"
+    assert action["owner"] == "operator"
+    assert action["next_call"] == expected_call
+
+
+def test_launch_allowance_uses_actual_recent_launch_history(repo):
+    from test_orchestrator_monitor import _init_repo
+
+    _init_repo(repo)
+    assert run_cli(repo, "task", "add", "SPENT", "--title", "spent")[0] == 0
+    assert run_cli(repo, "task", "add", "READY", "--title", "ready")[0] == 0
+    code, out, err = run_cli(repo, "claim", "SPENT", agent="another-lane")
+    assert code == 0, out + err
+    code, out, err = run_cli(repo, "config", "dispatch.launches_per_h", "1")
+    assert code == 0, out + err
+
+    result = dispatch(repo, agent="controller", briefs=False)
+
+    assert result.data["caps"]["launches_per_h"] == 1
+    assert result.data["caps"]["launches_remaining"] == 0
+    assert not any(a["verb"] == "refill" and a["mode"] == "auto" for a in result.data["actions"])
+    blocked = [a for a in result.data["actions"] if a["verb"] == "refill"]
+    assert len(blocked) == 1
+    assert blocked[0]["mode"] == "ask"
+    assert blocked[0]["state"] == "waiting_operator"
+    assert blocked[0]["owner"] == "operator"
+    assert blocked[0]["blocker"]["kind"] == "launch_budget"
+
+
+def test_stop_off_omits_action_but_keeps_hard_refusal(repo):
+    run_cli(repo, "init")
+    code, out, err = run_cli(repo, "config", "dispatch.act.stop", "off")
+    assert code == 0, out + err
+    stop = repo / ".ddflow" / "local" / "dispatch.stop"
+    stop.parent.mkdir(parents=True, exist_ok=True)
+    stop.write_text("operator stopped", encoding="utf-8")
+
+    result = dispatch(repo, agent="controller", briefs=False)
+
+    assert result.exit == 3
+    assert result.data["state"] == "killed"
+    assert result.data["actions"] == []
+    assert result.data["actions_omitted"] == 1
+    assert "dispatch.stop" in result.reason
+
+
 def test_wait_off_produces_a_bounded_empty_idle_stream(repo):
     run_cli(repo, "init")
     code, out, err = run_cli(repo, "config", "dispatch.act.wait", "off")

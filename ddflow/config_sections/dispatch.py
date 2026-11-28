@@ -66,7 +66,7 @@ class DispatchConfig:
     )
     launches_per_h: int = knob(
         4,
-        doc="Most control-session refill launches per hour (default 4, D-autodrive-answers). The contract carries this budget for the harness-neutral launcher; a later mechanical actor must consume the same bound and no daemon schedule is assumed.",
+        doc="Most fresh refill claims per rolling hour (default 4, D-autodrive-answers), counted from first-ever lease.acquired records with no earlier item.started; pause/interruption recovery uses resume_per_lane_h instead. Configurable by file, CLI or MCP; no daemon schedule, harness or provider is assumed. This is a mechanical-advice allowance, not permission for a person to stop necessary work.",
         check=_whole,
     )
     next_check_s: int = knob(
