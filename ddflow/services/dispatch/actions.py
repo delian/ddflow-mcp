@@ -313,6 +313,45 @@ def _launch_budget_row(action: dict[str, Any], remaining: int | None) -> dict[st
     }
 
 
+def _blocked_launch(
+    action: dict[str, Any], blocked: dict[str, Any], controller: str, repo: Any
+) -> dict[str, Any]:
+    requested = str(blocked.get("requested_lane") or "")
+    owner = str(blocked.get("owner") or "")
+    epoch = int(blocked.get("epoch") or 0)
+    adopt = owner.startswith("adoptable:") or owner in {"unowned", "orphan"}
+    if adopt:
+        why = f"launch lane {requested} is orphaned/unowned; explicit adoption is required"
+        command = f"ddflow lanes adopt {shlex.quote(requested)}"
+        args: dict[str, Any] = {"view": "adopt", "lane": requested}
+        if epoch > 0:
+            command += f" --epoch {epoch}"
+            args["epoch"] = epoch
+    else:
+        why = f"launch lane {requested} is controlled by another live session; choose an owned lane"
+        command = "ddflow lanes owners"
+        args = {"view": "owners"}
+    cli = _target(command, args, controller, repo)
+    why += "; automatic refill withheld"
+    return {
+        **action,
+        "mode": "ask",
+        "state": "waiting_operator",
+        "owner": "operator",
+        "lane": "",
+        "requested_lane": requested,
+        "why": why,
+        "attempt_budget": 0,
+        "blocker": {"kind": "launch_ownership", "detail": why, **blocked},
+        "evidence": [
+            *action.get("evidence", []),
+            {"kind": "launch_ownership", **blocked},
+        ],
+        "question": f"{why}. {('Adopt explicitly, then re-read dispatch' if adopt else 'Choose an owned lane')}: {cli}",
+        "next_call": _call(cli, "ddflow_lanes", args),
+    }
+
+
 def _monitor_action(
     cfg: Any,
     row: dict[str, Any],
@@ -345,6 +384,9 @@ def _monitor_action(
         "actor": dict(ACTOR),
         "next_call": call,
     }
+    if launch.get("blocked") and result["mode"] != "off":
+        result = _blocked_launch(result, launch["blocked"], controller, repo)
+        result.pop("agent_action", None)
     if result["mode"] == "ask":
         result.pop("agent_action", None)
         if result.get("state") == "actionable":

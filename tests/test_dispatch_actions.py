@@ -687,6 +687,77 @@ def test_ask_mode_removes_executable_agent_action(cfg, verb):
     assert action["next_call"] == row["next_call"]
 
 
+@pytest.mark.parametrize("owner_kind", ["peer", "orphan"])
+def test_same_name_unsafe_control_lane_withholds_auto_refill(repo, monkeypatch, owner_kind):
+    from test_orchestrator_monitor import _init_repo
+
+    _init_repo(repo)
+    assert run_cli(repo, "task", "add", "READY", "--title", "ready")[0] == 0
+    monkeypatch.setattr(
+        "ddflow.api.dispatch.OW.view",
+        lambda *args, **kwargs: {
+            "rows": [
+                {
+                    "lane": "controller",
+                    "class": owner_kind,
+                    "session": "other-session",
+                    "items": ["READY"],
+                    "epoch": 1,
+                }
+            ]
+        },
+    )
+
+    result = dispatch(repo, agent="controller", briefs=True)
+    refill = next(a for a in result.data["actions"] if a["verb"] == "refill")
+    call = refill["next_call"]
+
+    assert refill["mode"] == "ask" and refill["owner"] == "operator"
+    assert refill["state"] == "waiting_operator"
+    assert refill["blocker"]["kind"] == "launch_ownership"
+    assert refill["requested_lane"] == "controller"
+    assert refill["lane"] == ""
+    assert "agent_action" not in refill and "send" not in refill
+    assert result.data["starts"] == []
+    assert "ddflow claim READY" not in result.data["text"]
+    if owner_kind == "peer":
+        assert "lanes owners" in call["cli"]
+        assert call["mcp"]["arguments"]["view"] == "owners"
+    else:
+        assert "lanes adopt controller --epoch 1" in call["cli"]
+        assert call["mcp"]["arguments"] == {
+            "view": "adopt",
+            "lane": "controller",
+            "epoch": 1,
+            "as_agent": "controller",
+        }
+
+
+def test_ownerless_label_does_not_block_fresh_independent_refill(repo, monkeypatch):
+    from test_orchestrator_monitor import _init_repo
+
+    _init_repo(repo)
+    assert run_cli(repo, "task", "add", "OTHER", "--title", "independent")[0] == 0
+    monkeypatch.setattr(
+        "ddflow.api.dispatch.OW.view",
+        lambda *args, **kwargs: {
+            "rows": [
+                {
+                    "lane": "controller",
+                    "class": "unowned",
+                    "session": "",
+                    "items": ["OLDER"],
+                    "epoch": 0,
+                }
+            ]
+        },
+    )
+    result = dispatch(repo, agent="controller", briefs=False)
+    refill = next(a for a in result.data["actions"] if a["item"] == "OTHER")
+    assert refill["verb"] == "refill" and refill["state"] == "actionable"
+    assert refill["next_call"]["mcp"]["arguments"]["as_agent"] == "controller"
+
+
 def test_peer_owned_launch_template_is_never_a_refill_target(repo, monkeypatch):
     from test_orchestrator_monitor import _init_repo
 
@@ -797,6 +868,45 @@ def test_umbrella_scope_verifies_children_and_repo_is_pinned(repo):
     )
     assert proc.returncode in {1, 2}, proc.stdout + proc.stderr
     assert f"no such item {action['item']!r}" not in proc.stdout + proc.stderr
+
+
+def test_fallback_launch_handles_dictionary_backed_owned_facts(log, cfg):
+    from ddflow.api.dispatch import _launches
+    from ddflow.services.dispatch.actions import _monitor_action
+
+    read = SimpleNamespace(
+        cfg=cfg,
+        monitored=[],
+        remaining={},
+        recovery_blocks={},
+        monitored_rows=[
+            {"verb": "fill", "state": "actionable", "item": "READY", "lane": "controller"}
+        ],
+        rows=[],
+        me="controller",
+        briefs=False,
+        templates={},
+        repo=log.root,
+    )
+    launch = _launches(
+        read,
+        {"controller": {"item": "READY"}},
+        owners={"controller": "controller"},
+        epochs={"controller": 1},
+    )["READY"]
+    assert launch["harness"] is None
+    action = _monitor_action(
+        cfg,
+        {"verb": "fill", "item": "READY", "state": "actionable"},
+        controller="controller",
+        repo=log.root,
+        launch=launch,
+        send_max_chars=4000,
+    )
+    assert action["verb"] == "refill" and action["mode"] == "auto"
+    assert action["state"] == "actionable"
+    assert action["next_call"]["mcp"]["arguments"]["as_agent"] == "controller"
+    assert "harness" not in action
 
 
 def test_fallback_launch_preserves_action_lane_and_declared_harness(log, cfg, monkeypatch):

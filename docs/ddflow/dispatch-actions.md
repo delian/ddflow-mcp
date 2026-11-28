@@ -118,7 +118,12 @@ exact `ddflow lanes adopt` route. Automatic wait rows are admitted only in remai
 capacity, with real over-cap rows counted by `actions_omitted`. A pending approval never hides. Other controllers' lanes are listed only
 under `peers`, never steered or counted as free capacity. A live foreign, orphan or unowned launch
 template likewise cannot supply a refill recipient, a verbatim claim, legacy start column or fenced
-brief; an owned template or the control-session fallback is selected instead. Thus the same owner
+brief; an owned template or an owned control-session fallback is selected instead. If that same
+controller label belongs to a live peer or an orphan, autonomous refill is withheld: the operator
+receives an owner-inspection route, or the explicit epoch-checked adoption route for an orphan, with
+no automatic claim or launch brief. An older label with **no owner record and epoch 0** does not
+block an unrelated new refill; the new claim revalidates its own worktree. That exception is only
+for a fresh independent item, never for resuming the old logical lane. Thus the same owner
 classification controls every retained projection, not just steering moves. Lane chains still use
 the existing `[lanes] chain_max_items` and token-budget cuts. While paused, no refill, resume or chain successor
 is emitted.

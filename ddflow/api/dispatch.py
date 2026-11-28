@@ -412,30 +412,41 @@ def dispatch(
     return _dispatch_result(read, since)
 
 
+def _fact_harness(facts: Any) -> Any:
+    identifier = (
+        facts.get("harness") if isinstance(facts, dict) else getattr(facts, "harness", None)
+    )
+    return HR.get(identifier) if identifier else None
+
+
 def _row_harness(read: _Read, row: dict[str, Any], lane_facts: dict[str, Any]) -> Any:
     if row["lane"] in read.templates:
         return HR.get(read.templates[row["lane"]].harness)
-    if row["lane"] in lane_facts:
-        facts = lane_facts[row["lane"]]
-        if isinstance(facts, dict):
-            return HR.get(facts["harness"]) if facts.get("harness") else None
-        return HR.get(facts.harness)
-    return None
+    return _fact_harness(lane_facts.get(row["lane"]))
 
 
-def _launch_allowed(lane: str, owners: dict[str, str], controller: str) -> bool:
-    """An absent owner is not a live peer; adoptable/foreign lanes are not launch targets."""
-    return owners.get(lane, "") in {"", controller}
+def _launch_allowed(
+    lane: str, owners: dict[str, str], controller: str, *, fresh_control_session: bool = False
+) -> bool:
+    """Only actual owners constrain a fresh claim; ownerless labels are not live peers."""
+    owner = owners.get(lane, "")
+    if owner in {"", controller}:
+        return True
+    return fresh_control_session and owner in {"unowned", "adoptable:unowned"}
 
 
 def _launches(
-    read: _Read, lane_facts: dict[str, Any], owners: dict[str, str] | None = None
+    read: _Read,
+    lane_facts: dict[str, Any],
+    owners: dict[str, str] | None = None,
+    epochs: dict[str, int] | None = None,
 ) -> dict[str, dict[str, Any]]:
     withheld = ORCH.withheld_action_items(
         read.cfg, read.monitored, read.remaining, read.recovery_blocks
     )
     admitted = _admitted_start_items(read.monitored_rows)
     owners = owners or {}
+    epochs = epochs or {}
     read.rows = [
         row
         for row in read.rows
@@ -455,8 +466,15 @@ def _launches(
     for action in read.monitored_rows:
         if action["verb"] == "fill" and action["state"] == "actionable":
             lane = str(action.get("lane") or read.me or "control-session")
-            if not _launch_allowed(lane, owners, read.me):
-                lane = read.me or "control-session"
+            if not _launch_allowed(lane, owners, read.me, fresh_control_session=True):
+                launches[action["item"]] = {
+                    "blocked": {
+                        "requested_lane": lane,
+                        "owner": owners.get(lane, ""),
+                        "epoch": int(epochs.get(lane, 0)),
+                    }
+                }
+                continue
             facts = lane_facts.get(lane)
             launches.setdefault(
                 action["item"],
@@ -465,7 +483,7 @@ def _launches(
                     "brief": _brief_text(read.repo, action["item"], lane, read.me)
                     if read.briefs
                     else "",
-                    "harness": HR.get(facts.harness) if facts is not None else None,
+                    "harness": _fact_harness(facts),
                 },
             )
     return launches
@@ -557,7 +575,7 @@ def _stream(read: _Read) -> dict[str, Any]:
         rest=ACT.Rest(
             moves=scoped_moves,
             lanes=lane_facts,
-            launches=_launches(read, lane_facts, owners),
+            launches=_launches(read, lane_facts, owners, epochs),
             owners=owners,
             epochs=epochs,
             launches_remaining=read.launch_remaining,
