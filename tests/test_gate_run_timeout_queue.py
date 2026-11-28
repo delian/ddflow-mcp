@@ -81,16 +81,37 @@ def test_the_overridden_ci_run_timeout_is_extended_too(tmp_path, monkeypatch):
     assert _captured_timeout(tmp_path, monkeypatch, gate=gate, suite_wait_s=900) == 990
 
 
+@pytest.mark.parametrize(
+    ("command", "bound"),
+    [
+        ("ddflow ci run", "ddflow --agent=lane-7 ci run"),
+        ("ddflow --json ci run", "ddflow --agent=lane-7 --json ci run"),
+    ],
+)
 def test_b29b9b538f8_caller_binding_does_not_hide_the_nested_ci_from_timeout_budget(
+    tmp_path, monkeypatch, command, bound
+):
+    gate = GateDef(id="ci", title="ci", command=command, timeout_s=3600)
+    seen = _captured_timeout(
+        tmp_path, monkeypatch, gate=gate, suite_wait_s=900, log_host="lane-7", details=True
+    )
+    assert seen == {"timeout_s": 4500, "line": bound, "agent": "unset"}
+
+
+def test_b29b9b538f8_global_nested_ci_does_not_take_the_outer_suite_lock(
     tmp_path, monkeypatch
 ):
-    gate = GateDef(id="ci", title="ci", command="ddflow ci run", timeout_s=3600)
+    def no_outer_lock(*args, **kwargs):
+        raise AssertionError("nested CI must acquire the suite lock itself")
+
+    monkeypatch.setattr(R.SL, "hold", no_outer_lock)
+    gate = GateDef(id="unit_tests", title="unit", command="ddflow --json ci run", timeout_s=120)
     seen = _captured_timeout(
         tmp_path, monkeypatch, gate=gate, suite_wait_s=900, log_host="lane-7", details=True
     )
     assert seen == {
-        "timeout_s": 4500,
-        "line": "ddflow --agent=lane-7 ci run",
+        "timeout_s": 1020,
+        "line": "ddflow --agent=lane-7 --json ci run",
         "agent": "unset",
     }
 

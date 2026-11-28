@@ -170,7 +170,7 @@ def _run_holding_the_suite_lock(gdef, cwd, cfg, env, on_tick, tick_s, log_host="
     command. A gate that starts a whole suite holds the host-wide full-suite lock `ci run`
     takes (several agents' unit_tests gates ran suites at once: Bf37f016693) and reads its
     worker count once the slot is held, with the holder's floor. `SuiteBusy` when none frees."""
-    holds = _runs_whole_suite(gdef)
+    holds = _runs_whole_suite(gdef) and not _runs_ci_with_global_options(gdef.command)
     queued_at = time.monotonic()
     who = os.environ.get("DDFLOW_AGENT") or f"{gdef.id} in {cwd}"
     ticking = on_tick is not None and tick_s > 0
@@ -188,7 +188,7 @@ def _run_holding_the_suite_lock(gdef, cwd, cfg, env, on_tick, tick_s, log_host="
         lock_wait = round(time.monotonic() - queued_at, 6) if holds else None
         command, auto = WK.resolve(gdef.command, cfg, holding_suite=holds)
         timeout_s = WK.timeout_for(gdef.timeout_s, auto, cfg)
-        if timeout_s > 0 and _runs_ddflow_ci(command):
+        if timeout_s > 0 and _runs_ci_with_global_options(command):
             # A `ddflow ci run` command queues for the host suite lock ITSELF (this runner
             # never takes it: `_runs_whole_suite` leaves `ci` alone, and taking it here too
             # would wait on ourselves) and budgets the run after the wait alone, printing its
