@@ -590,7 +590,7 @@ on_detect = "warn"
 
 [mcp]
 tools = "auto"
-rare_tools = ["ddflow_hooks", "ddflow_metrics", "ddflow_perf", "ddflow_vigil", "ddflow_digest", "ddflow_dispatch", "ddflow_restart", "ddflow_kill", "ddflow_bug_duplicate", "ddflow_paths", "ddflow_archdeps", "ddflow_constellation", "ddflow_watch", "ddflow_render", "ddflow_correct", "ddflow_spawn", "ddflow_checkpoint", "ddflow_submodules", "ddflow_handoff"]
+rare_tools = ["ddflow_hooks", "ddflow_metrics", "ddflow_perf", "ddflow_vigil", "ddflow_digest", "ddflow_dispatch", "ddflow_restart", "ddflow_kill", "ddflow_bug_duplicate", "ddflow_paths", "ddflow_archdeps", "ddflow_constellation", "ddflow_watch", "ddflow_render", "ddflow_correct", "ddflow_spawn", "ddflow_checkpoint", "ddflow_submodules", "ddflow_handoff", "ddflow_scan"]
 worker_tools = "core"
 lane_tools = ""
 profile_lean_budget_tokens = 16000

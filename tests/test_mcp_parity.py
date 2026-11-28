@@ -11,7 +11,8 @@ reason it is not a gap.
 
 from __future__ import annotations
 
-import os
+import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -170,21 +171,20 @@ def test_every_tool_description_is_substantial():
 
 
 def _cli_flags(argv: list[str]) -> set[str]:
-    """Every long option the CLI accepts for one subcommand path."""
-    import re as _re
-    import subprocess as _sp
-    import sys as _sys
-    from pathlib import Path as _Path
+    """Every long option the `--help` of one subcommand path names.
 
-    root = _Path(__file__).resolve().parents[1]
-    p = _sp.run(
-        [_sys.executable, "-m", "ddflow", *argv, "--help"],
-        capture_output=True,
-        text=True,
-        env={"PYTHONPATH": str(root), "PATH": os.environ.get("PATH", "")},
-        timeout=120,
-    )
-    return set(_re.findall(r"(--[a-z][a-z0-9-]+)", p.stdout)) - {
+    Read from the parser in this process: `--help` prints `format_help()`, and one interpreter
+    per command was most of the guard tier's cost (Bae3366fc63). A path the parser does not
+    have raises, where a failed child used to give no flags and pass.
+    """
+    parser = build_parser()
+    for word in argv:
+        subs = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+        parser = subs.choices[word]
+    with pytest.MonkeyPatch.context() as env:
+        env.setenv("COLUMNS", "80")  # the width a piped `--help` wraps at
+        text = parser.format_help()
+    return set(re.findall(r"(--[a-z][a-z0-9-]+)", text)) - {
         "--help",
         "--json",
         "--repo",

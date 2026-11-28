@@ -331,17 +331,38 @@ def record(
     return data
 
 
+def _end_payload(e: Any) -> tuple[str, dict[str, Any]] | None:
+    """A canonical lane/data payload from a well-formed end event, else None."""
+    if e.kind != EVENT or not isinstance(e.data, dict):
+        return None
+    lane = e.data.get("lane")
+    if not isinstance(lane, str) or not lane or e.data.get("class") not in CLASSES:
+        return None
+    return lane, e.data
+
+
 def ended_by_lane(events: Iterable[Any]) -> dict[str, tuple[str, dict[str, Any]]]:
     """lane -> (ts, payload) of its NEWEST ``lane.ended`` event, for the ledger."""
     out: dict[str, tuple[str, dict[str, Any]]] = {}
     for e in events:
-        if e.kind != EVENT or not isinstance(e.data, dict):
+        got = _end_payload(e)
+        if got is not None and e.ts >= out.get(got[0], ("", {}))[0]:
+            out[got[0]] = (e.ts, got[1])
+    return out
+
+
+def ends_by_lane_item(events: Iterable[Any]) -> dict[str, dict[str, tuple[str, dict[str, Any]]]]:
+    """lane -> item -> that item's newest typed end record. Keeping the candidate per item stops
+    a delayed end for an older item from shadowing the current item's attributable end record."""
+    out: dict[str, dict[str, tuple[str, dict[str, Any]]]] = {}
+    for e in events:
+        got = _end_payload(e)
+        if got is None:
             continue
-        lane = e.data.get("lane")
-        if e.data.get("class") not in CLASSES:
-            continue
-        if isinstance(lane, str) and lane and e.ts >= out.get(lane, ("", {}))[0]:
-            out[lane] = (e.ts, e.data)
+        lane, data = got
+        item = data.get("item") if isinstance(data.get("item"), str) else ""
+        if e.ts >= out.setdefault(lane, {}).get(item, ("", {}))[0]:
+            out[lane][item] = (e.ts, data)
     return out
 
 
