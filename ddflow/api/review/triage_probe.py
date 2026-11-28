@@ -52,7 +52,7 @@ _FILE = re.compile(
 _COMMIT = re.compile(r"\b(?=[a-f]*[0-9])(?=[0-9]*[a-f])[0-9a-f]{7,40}\b")
 #: A span between backticks, on one line, and an unterminated span through end of line.
 _QUOTED = re.compile(r"`([^`\n]*)`")
-_UNTERMINATED_QUOTED = re.compile(r"`[^`\n]*$")
+_UNTERMINATED_QUOTED = re.compile(r"`[^`\n]*$", re.MULTILINE)
 #: A report about a command, rather than a command to run again. Backticks are evidence markup;
 #: wrapping a negation or prose in them does not turn it into a real command.
 _PROSE_COMMAND_START = re.compile(
@@ -156,6 +156,11 @@ def _malformed_runner_run(words: list[str]) -> bool:
         width = _runner_option_width(arg)
         if width is None:
             return "run" in words[index + 1 :]
+        option, _equals, value = arg.partition("=")
+        if option in _RUN_OPTIONS_WITH_VALUE and value == "run":
+            return True
+        if words[index + 1 : index + width] == ["run"]:
+            return True
         index += width
     return False
 
