@@ -136,7 +136,8 @@ def copy_local_files_report(primary: Path, tree: Path, names: list[str]) -> dict
                 mode = src.stat().st_mode & 0o777
                 fsio.atomic_write(dst, src.read_bytes(), mode=mode, fsync=False)
             else:
-                fsio.copy_file(src, dst)
+                mode = src.stat().st_mode & 0o777
+                fsio.atomic_write(dst, src.read_bytes(), mode=mode, fsync=False)
         except OSError:
             if not refreshing:  # a half-written NEW copy would read as present next time
                 dst.unlink(missing_ok=True)
