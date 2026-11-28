@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 
-from ddflow.surfaces.mcp import Server, TOOLS, _schema, serve
+from ddflow.surfaces.mcp import TOOLS, Server, _schema, serve
 
 
 @pytest.fixture
