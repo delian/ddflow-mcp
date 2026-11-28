@@ -23,7 +23,6 @@ was put back; otherwise it stays, so the half-merge stays visible to a person an
 
 from __future__ import annotations
 
-import os
 import re
 import stat
 from itertools import islice
@@ -32,6 +31,7 @@ from pathlib import Path
 from ddflow.adapters.fs import (
     link_file_exclusive,
     move_path_nofollow,
+    new_file_mode,
     read_link_bytes,
     scan_capture_entries,
     symlink_file_exclusive,
@@ -510,17 +510,6 @@ def _restore_owned_index(
     return problem
 
 
-def _new_git_file_mode(executable: bool) -> int:
-    """Observe Git's native 0777/0666 creation mode under the process umask."""
-    with RFS.scratch_dir("ddflow-git-mode-") as directory:
-        probe = directory / "probe"
-        fd = os.open(probe, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o777 if executable else 0o666)
-        try:
-            return os.fstat(fd).st_mode & 0o777
-        finally:
-            os.close(fd)
-
-
 def _restore_head_exclusive(tree: Path, path: str, head: G.GitResult, source: str) -> str:
     """Create the immutable source's working bytes without replacing a peer's path."""
     kind = _head_entry_kind(head)
@@ -545,7 +534,7 @@ def _restore_head_exclusive(tree: Path, path: str, head: G.GitResult, source: st
             target = tree / path
             # Apply Git's native creation mode in a private temp, before exclusive publication.
             write_file_exclusive(
-                target, content.out_bytes, mode=_new_git_file_mode(mode == "100755")
+                target, content.out_bytes, mode=new_file_mode(target, mode == "100755")
             )
     except OSError as exc:
         return f"could not restore without replacing another path ({exc})"
@@ -615,12 +604,16 @@ def _put_back(tree: Path, source: str, start: str) -> tuple[list[str], list[str]
         return [], [f"git could not locate its put-back lock ({location.err}); nothing put back"]
     lock = Path(location.out).parent / "ddflow-put-back.lock"
     try:
-        with RFS.file_lock(lock, timeout_s=0):
-            return _put_back_locked(tree, source, start)
+        manager = RFS.file_lock(lock, timeout_s=0)
+        manager.__enter__()
     except RFS.LockTimeout:
         return [], ["another merge put-back is active; its live captures were left untouched"]
     except OSError as exc:
         return [], [f"could not hold the merge put-back lock ({exc}); nothing put back"]
+    try:
+        return _put_back_locked(tree, source, start)
+    finally:
+        manager.__exit__(None, None, None)
 
 
 def _put_back_locked(tree: Path, source: str, start: str) -> tuple[list[str], list[str]]:

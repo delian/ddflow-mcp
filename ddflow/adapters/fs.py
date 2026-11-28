@@ -16,7 +16,7 @@ import stat
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
-from .fsio_beneath import _walk_beneath
+from .fsio_beneath import _EXEC_DIR_FLAGS, _walk_beneath
 from .ports import port
 
 #: Re-exported so `FakeFs` raises the exact exceptions `LocalFs` raises (via `shutil`)
@@ -101,7 +101,7 @@ def _safe_parent(
     absolute = p.is_absolute()
     root = p.anchor if absolute else "."
     parts = p.parts[1:-1] if absolute else p.parts[:-1]
-    fd = _walk_beneath(root, parts, make=make, mode=mode)
+    fd = _walk_beneath(root, parts, make=make, mode=mode, flags=_EXEC_DIR_FLAGS)
     return fd, p.name, os.fstat(fd)
 
 
@@ -175,6 +175,28 @@ def link_file_exclusive(src: Path | str, dst: Path | str) -> None:
     finally:
         os.close(src_fd)
     # Unsupported hard links are surfaced: the caller keeps exact recovery, never a copy.
+
+
+def new_file_mode(path: Path | str, executable: bool) -> int:
+    """Native mode for a new file beneath the destination's own ACL/mount defaults."""
+    dfd, _, identity = _safe_parent(path, make=True)
+    tmp = f".ddflow-mode-{secrets.token_hex(6)}.tmp"
+    try:
+        _verify_parent(path, identity)
+        fd = os.open(
+            tmp,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            0o777 if executable else 0o666,
+            dir_fd=dfd,
+        )
+        try:
+            return os.fstat(fd).st_mode & 0o777
+        finally:
+            os.close(fd)
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp, dir_fd=dfd)
+        os.close(dfd)
 
 
 def write_file_exclusive(path: Path | str, data: bytes, *, mode: int) -> None:

@@ -19,25 +19,31 @@ class NotRemoved(OSError):
     file's place (only regular files and symlinks are removed)."""
 
 
-#: O_PATH traverses execute-only directories produced by a umask that removes read permission;
-#: its descriptor still authorizes open/mkdir/rename beneath that exact directory, never its target.
-_DIR_FLAGS = (
+_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+#: Only callers explicitly using execute-only traversal get O_PATH. Shared write_beneath keeps
+#: its prior read requirement before any write/rename, including its durability semantics.
+_EXEC_DIR_FLAGS = (
     getattr(os, "O_PATH", os.O_RDONLY)
     | os.O_DIRECTORY
     | os.O_NOFOLLOW
     | getattr(os, "O_CLOEXEC", 0)
 )
-_SYNC_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+_SYNC_DIR_FLAGS = _DIR_FLAGS
 
 
 def _walk_beneath(
-    root: Path | str, parts: tuple[str, ...], *, make: bool, mode: int = 0o700
+    root: Path | str,
+    parts: tuple[str, ...],
+    *,
+    make: bool,
+    mode: int = 0o700,
+    flags: int = _DIR_FLAGS,
 ) -> int:
     """An fd of ``root``/``parts`` (directories), each opened RELATIVE to its parent's fd with
     O_NOFOLLOW: a component that is (or becomes) a symlink is ELOOP, never followed. ``make``
     creates missing components with the caller's mode through umask (private default 0700).
     The caller closes the returned fd."""
-    fd = os.open(str(root), _DIR_FLAGS)
+    fd = os.open(str(root), flags)
     try:
         for name in parts:
             if name in ("", ".", "..") or "/" in name:
@@ -45,7 +51,7 @@ def _walk_beneath(
             if make:
                 with contextlib.suppress(FileExistsError):
                     os.mkdir(name, mode, dir_fd=fd)
-            nxt = os.open(name, _DIR_FLAGS, dir_fd=fd)
+            nxt = os.open(name, flags, dir_fd=fd)
             os.close(fd)
             fd = nxt
         return fd
