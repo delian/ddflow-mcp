@@ -18,7 +18,7 @@ from ...services import testselect as TS
 from ...services.gates import kill_facts as KF
 from ...services.gates import measured as R
 from ...services.gates.reviewers import run_watching_git
-from ...services.gates.suite_shape import _SHELL_OPERATORS
+from ...services.gates.suite_shape import _runs_nested_ci
 from .. import tmp_scope
 from .._base import _load
 from ..gate_baseline import apply as baseline_apply
@@ -225,51 +225,6 @@ def _refresh_local_files(repo, cfg, cwd) -> list[str]:
     report = W.copy_local_files_report(Path(repo), Path(cwd), names)
     kept = (W.SKIP_EDITED, W.SKIP_DIFFERS, W.SKIP_FAILED)  # a failed refresh left the old copy
     return sorted(n for n, why in report.items() if why in kept and (Path(cwd) / n).exists())
-
-
-_NESTED_CI_VALUE_OPTIONS = frozenset({"--repo", "--agent", "-a", "--reason"})
-
-
-def _nested_ci_tokens(command: str) -> list[str]:
-    """The ddflow tail of one shell command, without prefixes or unsafe composition."""
-    try:
-        lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
-        lexer.whitespace_split = True
-        words = list(lexer)
-    except ValueError:
-        return []
-    if (
-        not words
-        or "\n" in command
-        or any(word in _SHELL_OPERATORS or word == "|&" for word in words)
-        or any("$(" in word or "`" in word for word in words)
-    ):
-        return []
-    while words and (words[0] in ("uv", "run", "env") or "=" in words[0]):
-        words = words[1:]
-    if not words or words[0].rsplit("/", 1)[-1] != "ddflow":
-        return []
-    return words[1:]
-
-
-def _without_nested_global_options(words: list[str]) -> list[str]:
-    """The subcommand tail after the CLI's supported global options."""
-    while words and words[0].startswith("-"):
-        if words[0] in ("--json", "--allow-older-version"):
-            words = words[1:]
-        elif words[0] in _NESTED_CI_VALUE_OPTIONS and len(words) > 1:
-            words = words[2:]
-        elif words[0].split("=", 1)[0] in _NESTED_CI_VALUE_OPTIONS:
-            words = words[1:]
-        else:
-            break
-    return words
-
-
-def _runs_nested_ci(command: str) -> bool:
-    """One nested `ddflow [global options] ci run`, with no additional shell command."""
-    words = _without_nested_global_options(_nested_ci_tokens(command))
-    return words[:2] == ["ci", "run"]
 
 
 def _nested_ci_caller_env(gdef, agent: str, caller: str) -> dict[str, str] | None:

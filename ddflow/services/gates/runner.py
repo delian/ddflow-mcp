@@ -31,7 +31,7 @@ from ..perf import testtimes
 from .defs import DEFAULT_GATES, GateDef, command_provenance
 from .drift import _account_for_drift
 from .evidence import diff_stat, digest, tree_identity
-from .suite_shape import _SHELL_OPERATORS, _runs_ddflow_ci, _runs_whole_suite
+from .suite_shape import _runs_nested_ci, _runs_whole_suite
 from .testcmd import suggested_test_command, summary_lines
 
 #: Where `gate run` keeps each run's full output, under the primary's `.ddflow/`.
@@ -170,7 +170,7 @@ def _run_holding_the_suite_lock(gdef, cwd, cfg, env, on_tick, tick_s, log_host="
     command. A gate that starts a whole suite holds the host-wide full-suite lock `ci run`
     takes (several agents' unit_tests gates ran suites at once: Bf37f016693) and reads its
     worker count once the slot is held, with the holder's floor. `SuiteBusy` when none frees."""
-    holds = _runs_whole_suite(gdef) and not _runs_ci_with_global_options(gdef.command)
+    holds = _runs_whole_suite(gdef) and not _runs_nested_ci(gdef.command)
     queued_at = time.monotonic()
     who = os.environ.get("DDFLOW_AGENT") or f"{gdef.id} in {cwd}"
     ticking = on_tick is not None and tick_s > 0
@@ -188,7 +188,7 @@ def _run_holding_the_suite_lock(gdef, cwd, cfg, env, on_tick, tick_s, log_host="
         lock_wait = round(time.monotonic() - queued_at, 6) if holds else None
         command, auto = WK.resolve(gdef.command, cfg, holding_suite=holds)
         timeout_s = WK.timeout_for(gdef.timeout_s, auto, cfg)
-        if timeout_s > 0 and _runs_ci_with_global_options(command):
+        if timeout_s > 0 and _runs_nested_ci(command):
             # Nested CI takes the suite lock itself and budgets only its post-queue run.
             # Add its bounded queue wait to a finite outer budget; zero stays unlimited and
             # negative waits clamp to zero (B4f35548c0a, B2efda94671, B83c7a5eb50).
@@ -234,51 +234,12 @@ def _run_evidence(
     return ev
 
 
-def _without_ci_global_options(words: list[str]) -> list[str]:
-    """The subcommand tail after the nested CLI's supported global options."""
-    value_options = {"--repo", "--agent", "-a", "--reason"}
-    while words and words[0].startswith("-"):
-        if words[0] in ("--json", "--allow-older-version"):
-            words = words[1:]
-        elif words[0] in value_options and len(words) > 1:
-            words = words[2:]
-        elif words[0].split("=", 1)[0] in value_options:
-            words = words[1:]
-        else:
-            break
-    return words
-
-
-def _runs_ci_with_global_options(command: str) -> bool:
-    """Whether one compound-free command is ``ddflow [global options] ci run``."""
-    if _runs_ddflow_ci(command):
-        return True
-    try:
-        lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
-        lexer.whitespace_split = True
-        words = list(lexer)
-    except ValueError:
-        return False
-    if (
-        not words
-        or "\n" in command
-        or any(word in _SHELL_OPERATORS or word == "|&" for word in words)
-        or any("$(" in word or "`" in word for word in words)
-    ):
-        return False
-    while words and (words[0] in ("uv", "run", "env") or "=" in words[0]):
-        words = words[1:]
-    if not words or words[0].rsplit("/", 1)[-1] != "ddflow":
-        return False
-    return _without_ci_global_options(words[1:])[:2] == ["ci", "run"]
-
-
 def _with_ci_caller_argv(
     command: str, log_host: str, fixed_env: dict[str, str] | None = None
 ) -> str:
     """Bind only the EXECUTED nested-ci argv, preserving its configured shell text elsewhere.
 
-    The runner's own `_runs_ddflow_ci` decides supported commands. A tokenizer locates the
+    The shared `_runs_nested_ci` decides supported commands. A tokenizer locates the
     ddflow word, then its raw byte offset is found without re-serialising the command (so shell
     expansions, globs and comments stay as written). Existing ``--agent``/``-a`` stays
     authoritative; otherwise a gate-pinned ``DDFLOW_AGENT`` is made explicit so configured
@@ -286,7 +247,7 @@ def _with_ci_caller_argv(
     cache or evidence key.
     """
     caller = (fixed_env or {}).get("DDFLOW_AGENT", log_host)
-    if not caller or not _runs_ci_with_global_options(command):
+    if not caller or not _runs_nested_ci(command):
         return command
     try:
         words = shlex.split(command, comments=True)

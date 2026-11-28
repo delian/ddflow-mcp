@@ -355,7 +355,7 @@ def test_b29b9b538f8_rejected_compound_shell_is_never_mangled():
         "ddflow ci run unit 2>&1 | tee -a .ddflow/local/gate.log",
         "cd /repo  # run nested ddflow ci\nddflow ci run",
     ):
-        assert not R._runs_ddflow_ci(command)
+        assert not R._runs_nested_ci(command)
         assert R._with_ci_caller_argv(command, "lane-7") == command
 
 

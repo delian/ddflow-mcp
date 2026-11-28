@@ -37,7 +37,9 @@ def _captured_timeout(
         return cmdrunner.CommandRun("ran", declared.line, code=0, elapsed_s=0.0)
 
     monkeypatch.setattr(cmdrunner.CommandRunner, "run", fake_run)
-    outcome, _ = R.run_command_gate(gate, tmp_path, cfg=cfg, log_host=log_host)
+    outcome, ev = R.run_command_gate(gate, tmp_path, cfg=cfg, log_host=log_host)
+    if details:
+        seen["configured"] = ev["command"]
     assert outcome == "passed"
     return seen if details else seen["timeout_s"]
 
@@ -95,7 +97,12 @@ def test_b29b9b538f8_caller_binding_does_not_hide_the_nested_ci_from_timeout_bud
     seen = _captured_timeout(
         tmp_path, monkeypatch, gate=gate, suite_wait_s=900, log_host="lane-7", details=True
     )
-    assert seen == {"timeout_s": 4500, "line": bound, "agent": "unset"}
+    assert seen == {
+        "timeout_s": 4500,
+        "line": bound,
+        "agent": "unset",
+        "configured": command,
+    }
 
 
 def test_b29b9b538f8_global_nested_ci_does_not_take_the_outer_suite_lock(tmp_path, monkeypatch):
@@ -111,6 +118,7 @@ def test_b29b9b538f8_global_nested_ci_does_not_take_the_outer_suite_lock(tmp_pat
         "timeout_s": 1020,
         "line": "ddflow --agent=lane-7 --json ci run",
         "agent": "unset",
+        "configured": "ddflow --json ci run",
     }
 
 
