@@ -41,6 +41,7 @@ _PYTEST = re.compile(
 #: the basetemp itself: an arbitrary lookalike with an unrelated file below it is not erased.
 #: The whole location through ``pytest-N`` is replaced; the test-work path and diagnostic text stay.
 #: Separator runs are capped at two: one literal path delimiter or its repr-escaped spelling.
+_PYTEST_RUN = r"\d{8}T\d{7,12}(?:Z-[0-9a-f]{8})?"
 _SCOPED_PYTEST = re.compile(
     r"(?<![\w.\-/\\])"
     r"(?:(?:[A-Za-z]:)?[/\\]{1,2}|"
@@ -50,8 +51,10 @@ _SCOPED_PYTEST = re.compile(
     + r"[/\\]{1,2})"
     + r"(?:[^/\\\s:'\",)\]]+[/\\]{1,2})*"
     + r"pytest-of-[^/\\\s]+[/\\]{1,2}pytest-\d+"
-    + r"(?:(?=[/\\]{1,2}(?:popen-gw\d+|test_[^/\\\s]*)(?:[/\\]{1,2}|\.?(?=[\s:'\")\],]|$)))"
-    + r"|\.?(?=[\s:'\")\],]|$))"
+    + r"(?:(?=[/\\]{1,2}(?:popen-gw\d+|test_[^/\\\s]*|"
+    + _PYTEST_RUN
+    + r")(?:[/\\]{1,2}|\.?(?=[\s:'\")\],]|$)))"
+    + r"|(?=\.?(?=[\s:'\")\],]|$)))"
 )
 #: An xdist worker is a scheduling detail of that run, not part of the failing test's identity.
 _PYTEST_WORKER = re.compile(
@@ -65,7 +68,8 @@ _PYTEST_TAIL = re.compile(re.escape(PYTEST_TMP) + r"(?P<tail>[/\\]{1,2}[^\s:'\")
 _PYTEST_RUN_NAME = re.compile(
     re.escape(PYTEST_TMP)
     + r"(?P<head>/(?:[^/\s:'\"),\]]+/)*)"
-    + r"\d{8}T\d{7,12}(?:Z-[0-9a-f]{8})?(?:\.json)?(?=[/\\\s:'\")\],]|$|\.\.\.|(?<=\.json)\.)"
+    + _PYTEST_RUN
+    + r"(?:\.json)?(?=[/\\\s:'\")\],]|$|\.\.\.|(?<=\.json)\.)"
 )
 
 
