@@ -36,7 +36,7 @@ _LEGACY_CORE = frozenset(
         # The flat `core` tier only: the default LEAN profile reaches them through the `rule` family
         # (profiles.py). release and review_triage stay in `standard`: only the role definitions name
         # them, and those must name tools per profile (follow-up fix-B07c4286c92).
-        "rule_show rule_search"
+        "rule_show rule_search companions"
     ).split()
 )
 
