@@ -193,6 +193,61 @@ def test_b2f629796fa_a_kept_peer_path_is_never_lost_to_a_whole_tree_abort(tmp_pa
     assert (repo / "ignored-peer.bin").read_bytes() == b"ignored peer state\x00"
 
 
+def test_baebe9d55e9_peer_writes_between_validation_and_put_back_survive(tmp_path, monkeypatch):
+    """The check and the restore/delete are separate: preserve both staged and untracked peers."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    original = RB._is_merge_output
+
+    def checked(tree, path, result, conflicted, start="HEAD"):
+        valid = original(tree, path, result, conflicted, start)
+        if valid and path == "code.py":
+            (repo / path).write_text("peer staged after validation\n")
+            assert G.run(repo, "add", path).ok
+        if valid and path == "new.py":
+            (repo / path).write_text("peer replacement after validation\n")
+        return valid
+
+    monkeypatch.setattr(RB, "_is_merge_output", checked)
+
+    _paths, problems = RB._put_back(repo, "item", start)
+
+    assert (repo / "new.py").read_text() == "peer replacement after validation\n"
+    assert (repo / "code.py").read_text() == "peer staged after validation\n"
+    assert _run(repo, "show", ":code.py") == "peer staged after validation"
+    assert all(any(path in problem for problem in problems) for path in ("code.py", "new.py"))
+    assert G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
+    assert list(repo.glob(".ddflow-put-back-*")) == []
+
+
+def test_a_peer_path_created_during_restore_is_not_replaced_or_removed(tmp_path, monkeypatch):
+    """The still-later capture-to-restore boundary is protected by the final operations too."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    original = RB._capture_for_put_back
+
+    def capture(tree, path, result, conflicted, start):
+        saved, problem = original(tree, path, result, conflicted, start)
+        if not problem and path in {"code.py", "new.py"}:
+            (repo / path).write_text(f"late peer replacement of {path}\n")
+        return saved, problem
+
+    monkeypatch.setattr(RB, "_capture_for_put_back", capture)
+
+    _paths, problems = RB._put_back(repo, "item", start)
+
+    assert (repo / "code.py").read_text() == "late peer replacement of code.py\n"
+    assert (repo / "new.py").read_text() == "late peer replacement of new.py\n"
+    assert all(any(path in problem for problem in problems) for path in ("code.py", "new.py"))
+    assert G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
+
+
 def test_put_back_restores_a_conflicted_path_of_the_merge(tmp_path):
     from ddflow.infra.worktree import _mergeroll as RB
 

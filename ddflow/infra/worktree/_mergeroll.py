@@ -26,6 +26,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from .. import fsio as RFS
 from .. import git as G
 from .. import worktree as _W
 
@@ -102,13 +103,20 @@ def _conflict_as_written(tree: Path, path: str, result: str, start: str, want: s
     executable = _result_entry(tree, result, path)[0] == "100755"
     if bool(on_disk.stat().st_mode & 0o111) != executable:  # someone changed its mode
         return False
+    expected = _expected_blob(tree, path, result, start, conflicted=True)
+    have = _W.git(tree, "hash-object", "--", path)
+    return bool(expected) and have.ok and expected == have.out
+
+
+def _expected_blob(tree: Path, path: str, result: str, start: str, conflicted: bool) -> str:
+    """The merge result's blob, with the conflict labels git itself writes to disk."""
+    if not conflicted:
+        return _blob(tree, f"{result}:{path}")
     blob = _W.git(tree, "cat-file", "-p", f"{result}:{path}", binary=True)
     if not blob.ok or blob.out_bytes is None:
-        return False
-    body = blob.out_bytes.replace(f"<<<<<<< {start}".encode(), b"<<<<<<< HEAD")  # raw bytes
-    expected = _W.git(tree, "hash-object", "--stdin", f"--path={path}", input=body)
-    have = _W.git(tree, "hash-object", "--", path)
-    return expected.ok and have.ok and expected.out == have.out
+        return ""
+    body = blob.out_bytes.replace(f"<<<<<<< {start}".encode(), b"<<<<<<< HEAD")
+    return _W.git(tree, "hash-object", "--stdin", f"--path={path}", input=body).out
 
 
 def _is_merge_output(
@@ -132,19 +140,147 @@ def _is_merge_output(
     return _W.git(tree, "diff", "--quiet", "--", _literal(path)).ok
 
 
+def _captured_blob(tree: Path, path: str, captured: Path) -> str:
+    """Hash captured bytes exactly as git would hash the ORIGINAL working path."""
+    if captured.is_symlink():
+        body = bytes(captured.readlink())
+    elif captured.is_file():
+        body = captured.read_bytes()
+    else:
+        return ""
+    return _W.git(tree, "hash-object", "--stdin", f"--path={path}", input=body).out
+
+
+def _capture_for_put_back(
+    tree: Path, path: str, result: str, conflicted: bool, start: str
+) -> tuple[tuple[Path, Path] | None, str]:
+    """Atomically capture a working-path candidate, then independently validate that capture.
+
+    Returns ``((scratch, captured), error)``. A peer replacement in the old validation window
+    fails the second validation and is returned or kept as recovery, never restored/deleted.
+    """
+    on_disk = tree / path
+    if not on_disk.exists() and not on_disk.is_symlink():
+        if _blob(tree, f"{result}:{path}"):
+            return None, f"{path}: disappeared after validation; no path was restored"
+        return None, ""
+    if not (on_disk.is_file() or on_disk.is_symlink()):
+        return None, f"{path}: not an ordinary file or symlink; left as found"
+    scratch = RFS.ensure_ignored_dir(RFS.unused_dir(".ddflow-put-back-", tree))
+    captured = scratch / path
+    captured.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        RFS.replace_path(on_disk, captured)  # same filesystem; atomic capture of this entry
+    except OSError as exc:
+        RFS.rmtree_owned(scratch)
+        return None, f"{path}: could not capture for protected put-back ({exc}); left as found"
+    mode = _result_entry(tree, result, path)[0]
+    ordinary = mode in {"100644", "100755"} and captured.is_file() and not captured.is_symlink()
+    linked = mode == "120000" and captured.is_symlink()
+    executable = bool(captured.stat().st_mode & 0o111) if ordinary else False
+    expected = _expected_blob(tree, path, result, start, conflicted)
+    exact = (
+        bool(expected)
+        and (linked or (ordinary and executable == (mode == "100755")))
+        and _captured_blob(tree, path, captured) == expected
+    )
+    if exact:
+        return (scratch, captured), ""
+    return (
+        (scratch, captured),
+        f"{path}: changed after validation; its original entry is protected, not put back",
+    )
+
+
+def _return_capture(tree: Path, path: str, capture: tuple[Path, Path] | None, reason: str) -> str:
+    """Return a changed entry without replacing any new path, or keep an explicit recovery."""
+    if capture is None:
+        return reason
+    scratch, captured = capture
+    on_disk = tree / path
+    if on_disk.exists() or on_disk.is_symlink():
+        return f"{reason}; {on_disk} appeared too, so both it and recovery {captured} were kept"
+    if not captured.is_file() or captured.is_symlink():
+        return f"{reason}; the captured entry remains at {captured} for a person to restore"
+    try:
+        # The adapter's exclusive link/O_EXCL is one no-clobber operation. The source snapshot
+        # stays untouched; cleanup is scoped to this helper's own ignored scratch directory.
+        RFS.atomic_write(
+            on_disk,
+            captured.read_bytes(),
+            mode=captured.stat().st_mode & 0o7777,
+            exclusive=True,
+            fsync=False,
+        )
+    except OSError as exc:
+        return (
+            f"{reason}; could not return it without replacing another path ({exc}); kept {captured}"
+        )
+    RFS.rmtree_owned(scratch)
+    return reason
+
+
+def _restore_head_exclusive(tree: Path, path: str, head: G.GitResult) -> str:
+    """Create HEAD's working bytes without ever replacing a path a peer created meanwhile."""
+    mode = head.out.split("\t", 1)[0].split()[0]
+    symlink = mode == "120000"
+    if not symlink and mode not in {"100644", "100755"}:
+        return f"unsupported HEAD entry mode {mode}; path not restored"
+    args = ("-p",) if symlink else ("--filters", f"--path={path}")
+    content = _W.git(tree, "cat-file", *args, f"HEAD:{path}", binary=True)
+    if not content.ok or content.out_bytes is None:
+        return f"git could not read HEAD's working bytes ({content.err})"
+    try:
+        if symlink:
+            # Symlink creation is exclusive too: a peer target raises FileExistsError.
+            (tree / path).symlink_to(content.out_bytes)
+        else:
+            RFS.atomic_write(
+                tree / path,
+                content.out_bytes,
+                mode=0o755 if mode == "100755" else None,
+                exclusive=True,
+                fsync=False,
+            )
+    except OSError as exc:
+        return f"could not restore without replacing another path ({exc})"
+    return ""
+
+
 def _put_back_one(tree: Path, path: str, result: str, conflicted: bool, start: str) -> str:
     """Put back one of the merge's paths; the reason it could not, or ""."""
     if not _is_merge_output(tree, path, result, conflicted, start):
         return f"{path}: not exactly what the merge wrote; left as found for a person"
+    capture, problem = _capture_for_put_back(tree, path, result, conflicted, start)
+    if problem:
+        return _return_capture(tree, path, capture, problem)
     head = _W.git(tree, "ls-tree", "HEAD", "--", _literal(path))
     if not head.ok:  # could not tell whether HEAD has it: never guess a deletion
-        return f"{path}: git could not read HEAD ({head.err}); left as found"
+        reason = f"{path}: git could not read HEAD ({head.err}); left as found"
+        return _return_capture(tree, path, capture, reason) if capture else reason
+    staged = _staged_entry(tree, path)
+    owned = not any(staged) if conflicted else staged == _result_entry(tree, result, path)
+    if not owned:
+        reason = f"{path}: its index changed after validation; no index or path was restored"
+        return _return_capture(tree, path, capture, reason)
     if head.out:
-        r = _W.git(tree, "restore", "--staged", "--worktree", "--source=HEAD", "--", _literal(path))
-        return "" if r.ok else f"{path}: {r.err}"
-    # Added by the merge and untouched since: git removes the index entry and the file.
-    r = _W.git(tree, "rm", "-f", "--quiet", "--ignore-unmatch", "--", _literal(path))
-    return "" if r.ok else f"{path}: {r.err}"
+        r = _W.git(tree, "restore", "--staged", "--source=HEAD", "--", _literal(path))
+        problem = r.err if not r.ok else _restore_head_exclusive(tree, path, head)
+    else:
+        # Only the owned index entry is removed. A new peer file reusing the name is never
+        # deleted by filesystem cleanup or by git rm's worktree side.
+        r = _W.git(
+            tree, "rm", "--cached", "-f", "--quiet", "--ignore-unmatch", "--", _literal(path)
+        )
+        problem = r.err if not r.ok else ""
+        if not problem and ((tree / path).exists() or (tree / path).is_symlink()):
+            problem = "a new working path appeared during put-back; its index entry is gone, but it was not deleted"
+    if problem:
+        recovery = f"; pre-restore entry kept at {capture[1]}" if capture else ""
+        return f"{path}: {problem}{recovery}"
+    if capture:
+        RFS.rmtree_owned(capture[0])
+    return ""
 
 
 def _put_back(tree: Path, source: str, start: str) -> tuple[list[str], list[str]]:
