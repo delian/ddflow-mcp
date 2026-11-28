@@ -19,7 +19,7 @@ from ...core.records import Item, State
 from ...core.schedule import Plan
 from .. import waiting as WG
 from ..gates import pipeline_for, required_gates
-from .ended import CLASSES, ended_by_lane, move_for
+from .ended import CLASSES, UNCHECKED, ends_by_lane_item, move_for
 from .safe import safe
 
 #: The event kinds that make an agent a lane.
@@ -106,17 +106,41 @@ class _Facts:
     model: str = ""
     item: str = ""
     item_ts: str = ""
+    claims: dict[str, int] = field(default_factory=dict)  #: acquisition count for each item
+    activity_ts: str = ""  #: latest session/live-lane activity, excluding queue-end bookkeeping
     released_ts: str = ""
     beat_ts: str = ""
+
+
+def _note_lane_end(facts: dict[str, _Facts], e: Event) -> None:
+    """Attribute a supervisor's end event to its lane without erasing the supervisor's own acts."""
+    if e.kind != "lane.ended" or not isinstance(e.data, dict):
+        return
+    lane = e.data.get("lane")
+    if e.data.get("class") not in CLASSES or not isinstance(lane, str) or not lane:
+        return
+    f = facts.setdefault(lane, _Facts())
+    f.lane = True  # the supervisor writes for data.lane, not under its own identity
+    if e.ts >= f.last_ts:
+        f.last_ts, f.last_kind = e.ts, e.kind
+
+
+def _note_activity(f: _Facts, e: Event) -> None:
+    """Keep the newest live-session/lane activity as a boundary for stale end records. Later
+    item completion, merge and release bookkeeping does not erase a still-live ownership epoch."""
+    if e.kind not in ("session.ended", "lane.ended") and e.kind.startswith(("session.", "lane.")):
+        f.activity_ts = max(f.activity_ts, e.ts)
 
 
 def _scan(events: Iterable[Event]) -> dict[str, _Facts]:
     facts: dict[str, _Facts] = {}
     for e in events:
+        _note_lane_end(facts, e)
         who = e.agent
         f = facts.setdefault(who, _Facts())
         if e.ts >= f.last_ts:  # the newest event by timestamp names the step a stop left off
             f.last_ts, f.last_kind = e.ts, e.kind
+        _note_activity(f, e)
         if not e.kind.startswith(_LANE_KINDS):
             continue
         f.lane = True
@@ -128,6 +152,7 @@ def _scan(events: Iterable[Event]) -> dict[str, _Facts]:
             holder = str(e.data.get("holder") or who)
             h = facts.setdefault(holder, _Facts())
             h.lane = True
+            h.claims[e.subject] = h.claims.get(e.subject, 0) + 1  # also reordered shards
             if e.ts >= h.last_ts:
                 h.last_ts, h.last_kind = e.ts, e.kind
             if e.ts >= h.item_ts:
@@ -261,8 +286,33 @@ def _heard_from(cfg: Config, quiet_s: float) -> bool:
     return limit <= 0 or quiet_s < limit
 
 
+def _proven_run_end(
+    f: _Facts, end: tuple[str, dict[str, Any]] | None, item: str, *, include_unchecked: bool = False
+) -> bool:
+    """Whether ``end`` proves THIS ownership epoch ended. ``unchecked`` is not an end, and a
+    later acquisition, heartbeat or live lane/session activity starts a newer epoch. A release,
+    completion or merge may legally follow the supervisor's end record and is not live activity.
+    ``include_unchecked`` is only for annotating an already stopped lane, never for stopping one."""
+    if end is None or (end[1].get("class") == UNCHECKED and not include_unchecked):
+        return False
+    if not isinstance(end[1].get("item"), str) or end[1]["item"] != item:
+        return False  # a delayed end belongs to its recorded item, never to a replacement claim
+    if f.claims.get(item, 0) != 1:
+        return False  # a repeated same-item claim has no attempt id linking it to this end
+    ownership = max((epoch(ts) for ts in (f.item_ts, f.beat_ts, f.activity_ts) if ts), default=0.0)
+    return epoch(end[0]) >= ownership
+
+
 def _free(
-    name: str, f: _Facts, st: State, plan: Plan, ended: bool, last: float, cfg: Config, now: float
+    name: str,
+    f: _Facts,
+    st: State,
+    plan: Plan,
+    ended: bool,
+    last: float,
+    cfg: Config,
+    now: float,
+    detail: str = "its last session ended",
 ) -> Lane:
     it = st.items.get(f.item)
     finished = it is None or it.terminal
@@ -279,9 +329,9 @@ def _free(
     if ended:
         if ghost:
             # A stop past the ghost TTL is history, done or unfinished: its resume signal is stale.
-            return Lane(state=S.GONE, detail="its last session ended", **base)
+            return Lane(state=S.GONE, detail=detail, **base)
         state = S.STOPPED_DONE if finished else S.STOPPED_ENDED
-        return Lane(state=state, detail="its last session ended", **base)
+        return Lane(state=state, detail=detail, **base)
     if ghost:
         return Lane(state=S.GONE, **base)
     ready = tuple(i.id for i in plan.ready)
@@ -299,26 +349,43 @@ def _free(
 
 
 def _lane(
-    name: str, f: _Facts, st: State, cfg: Config, now: float, plan: Plan, mid_gates: dict[str, str]
+    name: str,
+    f: _Facts,
+    st: State,
+    cfg: Config,
+    now: float,
+    plan: Plan,
+    mid_gates: dict[str, str],
+    run_end: tuple[str, dict[str, Any]] | None,
 ) -> Lane:
     sess = st.sessions.get(f.session)
-    ended = bool(sess and sess.ended_at)
+    session_ended = bool(sess and sess.ended_at)
     last = epoch(f.last_ts)
     held = _held(st, name)
     held_live = held if (held is not None and held.lease is not None) else None
+    displayed_item = held.id if held is not None and held.lease is not None else f.item
+    proven_end = _proven_run_end(f, run_end, displayed_item)
     if held is None or held.lease is None:
-        lane = _free(name, f, st, plan, ended, last, cfg, now)
+        ended = session_ended or proven_end
+        detail = "its last session ended" if session_ended else "its recorded run ended"
+        lane = _free(name, f, st, plan, ended, last, cfg, now, detail=detail)
     else:
         ls = held.lease
         stale_after = cfg.lanes.stale_after_s or cfg.lease.ttl_s
-        # A session that ended BEFORE the last heartbeat did not end this work.
-        ended_at = epoch(sess.ended_at) if ended and sess else 0.0
+        # Only a unique current item claim can bind a run end to a still-held lease. A
+        # delayed predecessor end remains ambiguous after a repeated claim of the same item.
+        ended_at = max(
+            epoch(sess.ended_at) if session_ended and sess else 0.0,
+            epoch(run_end[0]) if proven_end and run_end else 0.0,
+        )
         state = S.held_state(
             age_s=now - ls.renewed_at,
             stale_after_s=stale_after,
             lapsed=not ls.live(now, cfg.lease.grace_s),
-            session_ended=ended and ended_at >= ls.renewed_at,
+            session_ended=session_ended and ended_at >= ls.renewed_at,
         )
+        if proven_end and ls.live(now, cfg.lease.grace_s):
+            state = S.STOPPED_ENDED
         began = {
             S.WORKING: ls.acquired_at,
             S.STALE: ls.renewed_at + stale_after,
@@ -337,13 +404,11 @@ def _lane(
     return _with_session(lane, f, st, cfg, held_live, mid_gates.get(lane.name, ""))
 
 
-def _with_end(lane: Lane, ends: dict[str, tuple[str, dict[str, Any]]]) -> Lane:
-    """``lane`` with how its newest run ended, when a ``lane.ended`` record is newer than its
-    last heartbeat (an older one belongs to an earlier run of the same name)."""
-    got = ends.get(lane.name)
-    if got is None or lane.state not in S.STOPPED:
+def _with_end(lane: Lane, end: tuple[str, dict[str, Any]] | None, proven_end: bool) -> Lane:
+    """``lane`` with end metadata only from the same item's unique current ownership attempt."""
+    if end is None or not proven_end or lane.state not in S.STOPPED:
         return lane
-    ts, data = got
+    ts, data = end
     if lane.heartbeat and epoch(ts) < lane.heartbeat:
         return lane
     klass = str(data.get("class") or "")
@@ -440,7 +505,7 @@ def build(
     ``probe`` is the liveness probe `with_no_claim` asks (none: no process is known)."""
     horizon = now - cfg.lanes.window_s
     mid_gates = _mid_gates(events)
-    ends = ended_by_lane(events)
+    ends = ends_by_lane_item(events)
     lanes = []
     wait_rows: list[dict[str, Any]] | None = None
     for name, f in _scan(events).items():
@@ -451,8 +516,11 @@ def build(
         if live or epoch(f.last_ts) >= horizon:
             if wait_rows is None:  # one scan for the whole ledger, and none for an empty one
                 wait_rows = WG.rows(st, cfg, now)
-            lane = _with_end(_lane(name, f, st, cfg, now, plan, mid_gates), ends)
-            lanes.append(_with_waits(lane, wait_rows))
+            displayed_item = held.id if held is not None and held.lease is not None else f.item
+            end = ends.get(name, {}).get(displayed_item)
+            lane = _lane(name, f, st, cfg, now, plan, mid_gates, end)
+            matches = _proven_run_end(f, end, lane.item, include_unchecked=True)
+            lanes.append(_with_waits(_with_end(lane, end, matches), wait_rows))
     return with_no_claim(sorted(lanes, key=lambda ln: ln.name), st, cfg, probe)
 
 
