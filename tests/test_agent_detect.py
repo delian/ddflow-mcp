@@ -80,12 +80,13 @@ def test_corroborating_direct_signals_stay_high_over_a_process_only_conflict():
         client={"name": "claude-code"},
         environ={"CLAUDECODE": "1"},
         processes=["grok"],
+        hook="claude",
         descriptors=DS,
     )
     assert (d.id, d.confidence, d.sources, d.conflict) == (
         "claude",
         "high",
-        ("client", "env"),
+        ("hook", "client", "env"),
         ("grok",),
     )
 

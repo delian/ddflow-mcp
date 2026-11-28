@@ -112,8 +112,8 @@ def resolve(
     won = ranked[0]
     srcs = tuple(votes[won])
     if len(ranked) > 1:
-        direct = set(srcs) == {"client", "env"}
-        process_only_conflicts = all(votes[i] == ["process"] for i in ranked[1:])
+        direct = {"client", "env"}.issubset(srcs)
+        process_only_conflicts = all(set(votes[i]) == {"process"} for i in ranked[1:])
         conf = "high" if direct and process_only_conflicts else "low"
     elif "hook" in srcs:
         conf = "certain"
