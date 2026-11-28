@@ -85,6 +85,7 @@ _RUN_OPTIONS_WITH_VALUE = {
     "--workspace",
 }
 _RUN_FLAGS = {"--frozen", "--if-present", "--locked", "--no-project", "--no-sync", "--silent"}
+_PYTHON_OPTIONS_WITH_VALUE = {"-W", "-X", "--check-hash-based-pycs"}
 #: Common command names keep the validation deterministic when a developer has not installed an
 #: optional runner. Any other real runner is accepted through PATH, not a configurable name list.
 _COMMAND_WORDS = {
@@ -105,6 +106,33 @@ _COMMAND_WORDS = {
 }
 
 
+def _runner_option_width(arg: str) -> int | None:
+    option, equals, _value = arg.partition("=")
+    if option in _RUN_OPTIONS_WITH_VALUE:
+        return 1 if equals else 2
+    if arg in _RUN_FLAGS and not equals:
+        return 1
+    return None
+
+
+def _runner_run_index(words: list[str], runner_index: int) -> int | None:
+    """The run subcommand after a known runner's leading options."""
+    if (words[runner_index].rsplit("/", 1)[-1], "run") not in _RUN_NEEDS_SCRIPT:
+        return None
+    index = runner_index + 1
+    while index < len(words):
+        arg = words[index]
+        if arg == "run":
+            return index
+        if not arg.startswith("-"):
+            return None
+        width = _runner_option_width(arg)
+        if width is None:
+            return None
+        index += width
+    return None
+
+
 def _runner_script_index(args: list[str]) -> int | None:
     """The script's position after runner options, or None when it is absent or invalid."""
     index = 0
@@ -112,13 +140,10 @@ def _runner_script_index(args: list[str]) -> int | None:
         arg = args[index]
         if not arg.startswith("-"):
             return index
-        option, equals, _value = arg.partition("=")
-        if option in _RUN_OPTIONS_WITH_VALUE:
-            index += 1 if equals else 2
-        elif arg in _RUN_FLAGS and not equals:
-            index += 1
-        else:
+        width = _runner_option_width(arg)
+        if width is None:
             return None
+        index += width
     return None
 
 
@@ -139,8 +164,9 @@ def _invokes_pytest(words: list[str], index: int) -> bool:
         and words[index - 1] == "-m"
     ):
         return True
-    for run_index in range(1, index):
-        if (words[run_index - 1].rsplit("/", 1)[-1], words[run_index]) not in _RUN_NEEDS_SCRIPT:
+    for runner_index in range(index):
+        run_index = _runner_run_index(words, runner_index)
+        if run_index is None or run_index >= index:
             continue
         script = _runner_script_index(words[run_index + 1 :])
         if script is None:
@@ -157,6 +183,20 @@ def _invokes_pytest(words: list[str], index: int) -> bool:
     return False
 
 
+def _python_operand_missing(words: list[str], python_index: int) -> bool:
+    """Does Python -m or -c lack its argument after any interpreter options?"""
+    index = python_index + 1
+    while index < len(words):
+        arg = words[index]
+        if not arg.startswith("-"):
+            return False
+        if arg in {"-m", "-c"}:
+            return index + 1 == len(words) or words[index + 1].startswith("-")
+        option, equals, _value = arg.partition("=")
+        index += 1 if equals or option not in _PYTHON_OPTIONS_WITH_VALUE else 2
+    return False
+
+
 def _missing_required_argument(words: list[str]) -> bool:
     """Do the parts after a runner or pytest selection flag still lack its operand?"""
     pytest = False
@@ -164,12 +204,7 @@ def _missing_required_argument(words: list[str]) -> bool:
         runner = word.rsplit("/", 1)[-1]
         if _invokes_pytest(words, index):
             pytest = True
-        if (
-            runner in {"python", "python3"}
-            and index + 1 < len(words)
-            and words[index + 1] in {"-m", "-c"}
-            and (index + 2 == len(words) or words[index + 2].startswith("-"))
-        ):
+        if runner in {"python", "python3"} and _python_operand_missing(words, index):
             return True
         if (
             pytest
@@ -177,11 +212,8 @@ def _missing_required_argument(words: list[str]) -> bool:
             and (index + 1 == len(words) or words[index + 1].startswith("-"))
         ):
             return True
-        if (
-            index + 1 < len(words)
-            and (word.rsplit("/", 1)[-1], words[index + 1]) in _RUN_NEEDS_SCRIPT
-            and _runner_script_missing(words[index + 2 :])
-        ):
+        run_index = _runner_run_index(words, index)
+        if run_index is not None and _runner_script_missing(words[run_index + 1 :]):
             return True
     return False
 

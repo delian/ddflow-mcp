@@ -1,8 +1,8 @@
 """Be259c1167a: `review triage --refuted --probe x` recorded a HIGH finding refuted on a probe that names
 no test, no file, no commit and no run, while a full probe naming a test file by its stem was refused. A
 refutation can pass a gate (passed on refutation), so its probe must be one that can be checked later: a
-test, a file path, a commit sha or a described run -- the bar a flip to confirmed already had
-(B9ce0128a19)."""
+test, a file path, a commit sha or a command with its argument between backticks -- with no
+word-count allowance for a refutation (B9ce0128a19)."""
 
 from __future__ import annotations
 
@@ -38,6 +38,8 @@ def _refute(repo, probe):
         "`uv run --python 3.11`",
         "`python -m`",
         "`python -m -q`",
+        "`python -I -m`",
+        "`uv --no-project run`",
         "`python -c`",
         "`python -c -q`",
         "`python3 -m`",
@@ -99,6 +101,8 @@ def test_a_refutation_on_an_uncheckable_probe_is_refused_and_records_nothing(rep
         "`npm run lint --silent` is clean",
         "`uv run --python 3.11 pytest -q` passes",
         "`uv run python -m pytest -q` passes",
+        "`python -I -m pytest -q` passes",
+        "`uv --no-project run pytest -q` passes",
         "`/definitely-not-installed/python -m pytest` passes",
         "`/definitely-not-installed/python3 -c pass` succeeds",
         "`/definitely-not-installed/pytest -q` passes",
