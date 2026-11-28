@@ -319,6 +319,42 @@ def _return_capture(tree: Path, path: str, capture: tuple[Path, Path] | None, re
     return reason
 
 
+def _recover_one_capture(tree: Path, scratch: Path) -> str:
+    """Recover one marked directory, or return the explicit reason it must be retained."""
+    payload = scratch / _CAPTURE_PAYLOAD
+    marker = scratch / _CAPTURE_MARKER
+    try:
+        owned = (
+            not marker.is_symlink()
+            and marker.is_file()
+            and marker.stat().st_size == len(_CAPTURE_FORMAT)
+            and marker.read_bytes() == _CAPTURE_FORMAT
+            and payload.is_dir()
+            and not payload.is_symlink()
+        )
+    except OSError:
+        owned = False
+    if not owned:
+        return ""  # a lookalike directory supplies no ownership evidence
+    try:
+        found = list(islice(payload.rglob("*"), _RECOVERY_ENTRIES + 1))
+    except OSError as exc:
+        return f"{scratch}: could not enumerate capture ({exc}); left for a person"
+    if len(found) > _RECOVERY_ENTRIES:
+        return f"{scratch}: recovery entry limit reached; left for a person"
+    entries = [p for p in found if p.is_file() or p.is_symlink()]
+    if not entries:
+        RFS.rmtree_owned(scratch)  # marked before capture: no unique entry can be stranded
+        return ""
+    if len(entries) != 1:
+        return f"{scratch}: ambiguous interrupted put-back; left for a person"
+    captured = entries[0]
+    path = captured.relative_to(payload).as_posix()
+    reason = f"{path}: interrupted put-back recovery from {captured}"
+    problem = _return_capture(tree, path, (scratch, captured), reason)
+    return problem if scratch.exists() else ""
+
+
 def _recover_captures(tree: Path) -> list[str]:
     """Return marked captures stranded by process/host termination, within explicit bounds.
 
@@ -338,39 +374,11 @@ def _recover_captures(tree: Path) -> list[str]:
             f"more than {_RECOVERY_DIRS} interrupted put-back directories; "
             "recovery stopped at its bound"
         )
-    for scratch in directories[:_RECOVERY_DIRS]:
-        payload = scratch / _CAPTURE_PAYLOAD
-        marker = scratch / _CAPTURE_MARKER
-        try:
-            owned = (
-                not marker.is_symlink()
-                and marker.is_file()
-                and marker.stat().st_size == len(_CAPTURE_FORMAT)
-                and marker.read_bytes() == _CAPTURE_FORMAT
-                and payload.is_dir()
-                and not payload.is_symlink()
-            )
-        except OSError:
-            owned = False
-        if not owned:
-            continue  # a lookalike directory supplies no ownership evidence
-        found = list(islice(payload.rglob("*"), _RECOVERY_ENTRIES + 1))
-        if len(found) > _RECOVERY_ENTRIES:
-            problems.append(f"{scratch}: recovery entry limit reached; left for a person")
-            continue
-        entries = [p for p in found if p.is_file() or p.is_symlink()]
-        if not entries:
-            RFS.rmtree_owned(scratch)  # marked before capture: no unique entry can be stranded
-            continue
-        if len(entries) != 1:
-            problems.append(f"{scratch}: ambiguous interrupted put-back; left for a person")
-            continue
-        captured = entries[0]
-        path = captured.relative_to(payload).as_posix()
-        reason = f"{path}: interrupted put-back recovery from {captured}"
-        problem = _return_capture(tree, path, (scratch, captured), reason)
-        if scratch.exists():
-            problems.append(problem)
+    problems.extend(
+        problem
+        for scratch in directories[:_RECOVERY_DIRS]
+        if (problem := _recover_one_capture(tree, scratch))
+    )
     return problems
 
 
