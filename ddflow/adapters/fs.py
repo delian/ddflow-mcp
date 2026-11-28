@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import tempfile
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
@@ -95,6 +96,22 @@ def link_file_exclusive(src: Path | str, dst: Path | str) -> None:
     keeps a link entry itself when a caller uses this primitive on one.
     """
     os.link(src, dst, follow_symlinks=False)
+
+
+def new_git_file_mode(executable: bool) -> int:
+    """Permission bits Git gives a newly-created working file under the current umask.
+
+    Observe them from a private probe created as 0777 (executable) or 0666 (regular);
+    the OS applies umask atomically at creation. The caller can apply this final mode to
+    its own temporary file before exclusive publication, with no post-publication chmod.
+    """
+    with tempfile.TemporaryDirectory(prefix="ddflow-git-mode-") as directory:
+        probe = Path(directory) / "probe"
+        fd = os.open(probe, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o777 if executable else 0o666)
+        try:
+            return os.fstat(fd).st_mode & 0o777
+        finally:
+            os.close(fd)
 
 
 def is_executable_file(path: Path | str) -> bool:

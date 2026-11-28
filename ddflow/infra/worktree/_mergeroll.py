@@ -27,7 +27,7 @@ import re
 from itertools import islice
 from pathlib import Path
 
-from ddflow.adapters.fs import link_file_exclusive, read_link_bytes
+from ddflow.adapters.fs import link_file_exclusive, new_git_file_mode, read_link_bytes
 
 from .. import fsio as RFS
 from .. import git as G
@@ -475,12 +475,15 @@ def _restore_head_exclusive(tree: Path, path: str, head: G.GitResult, source: st
             (tree / path).symlink_to(content.out_bytes)
         else:
             target = tree / path
-            RFS.atomic_write(target, content.out_bytes, exclusive=True, fsync=False)
-            if mode == "100755":
-                created = target.stat().st_mode
-                # atomic_write's default creates 0666 & ~umask. Git's executable form turns
-                # each surviving read bit into its matching execute bit: 0777 & ~umask.
-                target.chmod(created | ((created & 0o444) >> 2))
+            # Apply Git's native creation mode in the atomic writer's private temp, before
+            # publication. No pathname stat/chmod follows it or can reach a peer replacement.
+            RFS.atomic_write(
+                target,
+                content.out_bytes,
+                mode=new_git_file_mode(mode == "100755"),
+                exclusive=True,
+                fsync=False,
+            )
     except OSError as exc:
         return f"could not restore without replacing another path ({exc})"
     return ""
