@@ -3,6 +3,6 @@
 [[change]]
 kind = "knob_added"
 key = "mcp.rare_tools"
-new = '["ddflow_hooks", "ddflow_metrics", "ddflow_perf", "ddflow_vigil", "ddflow_digest", "ddflow_dispatch", "ddflow_restart", "ddflow_kill", "ddflow_bug_duplicate", "ddflow_paths", "ddflow_archdeps", "ddflow_constellation", "ddflow_watch", "ddflow_render", "ddflow_correct", "ddflow_spawn", "ddflow_checkpoint", "ddflow_submodules", "ddflow_handoff"]'
+new = '["ddflow_hooks", "ddflow_metrics", "ddflow_perf", "ddflow_vigil", "ddflow_digest", "ddflow_dispatch", "ddflow_restart", "ddflow_kill", "ddflow_bug_duplicate", "ddflow_paths", "ddflow_archdeps", "ddflow_constellation", "ddflow_watch", "ddflow_render", "ddflow_correct", "ddflow_spawn", "ddflow_checkpoint", "ddflow_submodules", "ddflow_handoff", "ddflow_scan"]'
 why = "The rarely used tools: out of the flat `all` tier and their optional arguments out of their family schema, so the always-on tools/list stays inside its budget; every one stays callable by name and by family action, and `[mcp].tools = full` lists them."
 impact = "additive"

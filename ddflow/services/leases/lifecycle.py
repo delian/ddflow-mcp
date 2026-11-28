@@ -406,10 +406,7 @@ def release(
         verified_state=verified_state,
     )
     if done:
-        if verified_state is None:
-            _remote_drop(log, item_id, owner["holder"])
-        else:
-            verified_state._deferred_remote_drops.append((item_id, owner["holder"]))
+        _drop_remote_or_defer(log, item_id, owner["holder"], verified_state)
     return done
 
 
@@ -555,11 +552,21 @@ def expire(
         verified_state=verified_state,
     )
     if done:
-        if verified_state is None:
-            _remote_drop(log, item_id, owner["holder"])
-        else:
-            verified_state._deferred_remote_drops.append((item_id, owner["holder"]))
+        _drop_remote_or_defer(log, item_id, owner["holder"], verified_state)
     return done
+
+
+def _drop_remote_or_defer(
+    log: EventLog, item_id: str, holder: str, verified_state: State | None
+) -> None:
+    """Give back ``holder``'s remote claim ref now, or, when the caller validated
+    ``verified_state`` under an outer append lock, queue it there for `_drain_remote_drops`.
+    One place for `release` and `expire`, which hold no write of their own
+    (B230f38a7be)."""
+    if verified_state is None:
+        _remote_drop(log, item_id, holder)
+    else:
+        verified_state._deferred_remote_drops.append((item_id, holder))
 
 
 def _drain_remote_drops(log: EventLog, state: State) -> None:

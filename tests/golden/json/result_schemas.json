@@ -3781,6 +3781,39 @@
   },
   "array_schema": null
  },
+ "ddflow_scan": {
+  "command": "scan",
+  "schema": "scan@1",
+  "shape": "object",
+  "payload": [
+   "status",
+   "findings",
+   "total",
+   "blocking",
+   "text"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "scan@1"
+    },
+    "status": {},
+    "findings": {},
+    "total": {},
+    "blocking": {},
+    "text": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
+  "array_schema": null
+ },
  "ddflow_schedule": {
   "command": "schedule",
   "schema": "schedule@1",
@@ -4062,7 +4095,9 @@
    "truncated",
    "over",
    "top",
-   "system"
+   "system",
+   "removed",
+   "kept"
   ],
   "output_schema": {
    "type": "object",
@@ -4085,6 +4120,8 @@
     "over": {},
     "top": {},
     "system": {},
+    "removed": {},
+    "kept": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},

@@ -142,6 +142,16 @@ default_name = "default"
 default_trust = "external"
 max_members = 100
 
+[continuation]
+mode = "auto"
+harness_modes = {}
+max_consecutive = 10
+loop_guard = "honor"
+session_off_phrase = "continue off"
+session_on_phrase = "continue on"
+check_quota = true
+quota_pause_at = 0.95
+
 [daemon]
 enabled = false
 restart_max = 3
@@ -580,7 +590,7 @@ on_detect = "warn"
 
 [mcp]
 tools = "auto"
-rare_tools = ["ddflow_hooks", "ddflow_metrics", "ddflow_perf", "ddflow_vigil", "ddflow_digest", "ddflow_dispatch", "ddflow_restart", "ddflow_kill", "ddflow_bug_duplicate", "ddflow_paths", "ddflow_archdeps", "ddflow_constellation", "ddflow_watch", "ddflow_render", "ddflow_correct", "ddflow_spawn", "ddflow_checkpoint", "ddflow_submodules", "ddflow_handoff"]
+rare_tools = ["ddflow_hooks", "ddflow_metrics", "ddflow_perf", "ddflow_vigil", "ddflow_digest", "ddflow_dispatch", "ddflow_restart", "ddflow_kill", "ddflow_bug_duplicate", "ddflow_paths", "ddflow_archdeps", "ddflow_constellation", "ddflow_watch", "ddflow_render", "ddflow_correct", "ddflow_spawn", "ddflow_checkpoint", "ddflow_submodules", "ddflow_handoff", "ddflow_scan"]
 worker_tools = "core"
 lane_tools = ""
 profile_lean_budget_tokens = 16000
@@ -1046,6 +1056,9 @@ max_total_budget_usd = 20.0
 kill_file = ".ddflow/local/spawn.off"
 event_log_bytes = 1000000
 allow_blocking = false
+keep_ended = 50
+brief_max_age_s = 604800
+list_rows = 20
 route_order = ["native", "process", "manual"]
 max_children = 3
 max_depth = 1
