@@ -67,25 +67,31 @@ def assess(repo: Path, cfg: Any, st: Any, item: str) -> Assessment:
     person_only = {
         g: it.gate_outcome(g) or "not run"
         for g in v.unmet_gates
-        if g != _SELF and GA.person_only(it, g)
+        if g != _SELF and GA.person_only(it, g, cfg)
     }
     return Assessment(
         mode=mode_of(cfg),
         unmet=unmet,
         person_only=person_only,
-        why=why_not_accepted(it, person_only),
+        why=why_not_accepted(it, person_only, cfg),
         states=gate_states(it, unmet),
     )
 
 
-def why_not_accepted(it: Any, gates: Any) -> dict[str, str]:
+def why_not_accepted(it: Any, gates: Any, cfg: Any = None) -> dict[str, str]:
     """gate -> the reason the automatic acceptance (D-baseline-red-auto-accept) did not take that
     measured baseline-red partial, from the gate run's own evidence ("" when it recorded none)."""
     out: dict[str, str] = {}
     for g in gates:
         rec = it.gates.get(g)
         base = LB.full((rec.evidence or {}) if rec else {}).get("baseline") or {}
-        out[g] = str((base.get("auto") or {}).get("why") or NO_REASON)
+        auto = base.get("auto") or {}
+        why = (
+            "automatic acceptance superseded because [gates].baseline_red_auto is off"
+            if GA.auto_superseded(auto, cfg)
+            else auto.get("why")
+        )
+        out[g] = str(why or NO_REASON)
     return out
 
 
