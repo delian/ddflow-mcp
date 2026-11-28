@@ -153,6 +153,26 @@ def test_the_ring_is_trimmed_to_six_hours(repo):
     assert [json.loads(ln)["at"] for ln in _lines(repo)] == [clock.t]
 
 
+def test_fixed_doctor_note_names_fixed_fallback_not_auto(repo, monkeypatch):
+    assert run_cli(repo, "init")[0] == 0
+    assert run_cli(repo, "config", "schedule.parallel", "fixed")[0] == 0
+    ring = F.ring_path(repo)
+    ring.parent.mkdir(parents=True, exist_ok=True)
+    ring.write_text("", encoding="utf-8")
+    real_access = os.access
+
+    def unreadable(path, mode=0, *args, **kwargs):
+        if Path(path) == ring:
+            return False
+        return real_access(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(F.os, "access", unreadable)
+    notes = F.doctor_notes(repo)
+    matching = "\n".join(notes)
+    assert "fixed holds at schedule.max_parallel_tasks=" in matching
+    assert "auto holds" not in matching
+
+
 def test_fixed_mode_still_samples_and_holds_the_number_when_one_sample_cannot_move_it(repo):
     cfg = Config()
     cfg.schedule.parallel = "fixed"
