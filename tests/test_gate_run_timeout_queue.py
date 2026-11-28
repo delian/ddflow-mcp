@@ -122,5 +122,11 @@ def test_b29b9b538f8_global_nested_ci_does_not_take_the_outer_suite_lock(tmp_pat
     }
 
 
+def test_compound_nested_ci_keeps_the_outer_suite_lock():
+    gate = GateDef(id="unit_tests", command="ddflow ci run |tee out")
+    assert R._runs_whole_suite(gate)
+    assert not R._runs_nested_ci(gate.command)
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))

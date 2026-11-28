@@ -62,19 +62,8 @@ _SHELL_OPERATORS = frozenset({";", "&&", "||", "|", "&", "(", ")"})
 
 
 def _runs_ddflow_ci(command: str) -> bool:
-    """Is the WHOLE command one `ddflow ci ...` invocation (optionally via `uv run` or a path)?
-    Such a command takes the suite lock itself; taking it here too would wait on ourselves. A
-    command that also does anything else (`pytest; ddflow ci run`) is not exempt: its other
-    parts run a suite that needs the lock held for it."""
-    try:
-        words = shlex.split(command, comments=True, posix=True)
-    except ValueError:
-        return False
-    if "\n" in command or any(w in _SHELL_OPERATORS for w in words) or not words:
-        return False
-    while words and (words[0] in ("uv", "run", "env") or "=" in words[0]):
-        words = words[1:]
-    return bool(words[:1]) and words[0].rsplit("/", 1)[-1] == "ddflow" and words[1:2] == ["ci"]
+    """Is the whole compound-free command one `ddflow [globals] ci ...` invocation?"""
+    return _without_nested_global_options(_nested_ci_tokens(command))[:1] == ["ci"]
 
 
 _NESTED_CI_VALUE_OPTIONS = frozenset({"--repo", "--agent", "-a", "--reason"})
