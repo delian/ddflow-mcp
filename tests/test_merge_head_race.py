@@ -791,6 +791,43 @@ def test_a_peer_merge_opened_just_before_retry_is_never_aborted(tmp_path, monkey
     assert not r.ok and "another merge" in r.err.casefold(), r.err
 
 
+def test_a_same_source_merge_opened_just_before_retry_is_never_aborted(tmp_path, monkeypatch):
+    """Git's already-open refusal is not ownership evidence, even for the same branch SHA."""
+    repo = _repo(tmp_path)
+    original = W.git
+    racing = _racing_git(repo, races=1)
+    real_head = M.head_sha
+    heads = 0
+    aborts = []
+
+    def git(where, *args, **kw):
+        if args[:2] == ("merge", "--abort"):
+            aborts.append(args)
+            return original(where, *args, **kw)
+        return racing(where, *args, **kw)
+
+    def head(where):
+        nonlocal heads
+        heads += 1
+        sha = real_head(where)
+        if heads == 2:
+            assert original(repo, "merge", "--no-ff", "--no-commit", "item").ok
+            (repo / "code.py").write_text("peer's same-source retry resolution\n")
+            assert G.run(repo, "add", "code.py").ok
+        return sha
+
+    monkeypatch.setattr(W, "git", git)
+    monkeypatch.setattr(M, "head_sha", head)
+
+    r = M._merge_here(repo, Config(), "item", "merge item")
+
+    assert (repo / "code.py").read_text() == "peer's same-source retry resolution\n"
+    assert _run(repo, "show", ":code.py") == "peer's same-source retry resolution"
+    assert _run(repo, "rev-parse", "MERGE_HEAD") == _run(repo, "rev-parse", "item")
+    assert aborts == []
+    assert not r.ok and "another merge" in r.err.casefold(), r.err
+
+
 def test_a_peer_merge_after_a_clean_second_put_back_is_not_reported_clean(tmp_path, monkeypatch):
     repo = _repo(tmp_path)
     _run(repo, "checkout", "-q", "-b", "other")

@@ -13,6 +13,10 @@ from ._mergecore import GIT_REFUSED, _merge_retrying_stash
 from ._mergeroll import _lost_race, _put_back
 from ._state import UNREADABLE, ahead, dirty, unreadable
 
+#: git's refusal before it starts a merge over an already-open one. Unlike a conflict, this
+#: result gives this attempt no ownership of the existing index, paths, or MERGE_HEAD.
+_ALREADY_OPEN = "You have not concluded your merge (MERGE_HEAD exists)"
+
 
 def commit(
     wt: Worktree,
@@ -233,8 +237,8 @@ def _foreign_merge_head(tree: Path, source: str, r: G.GitResult) -> bool:
     probe = _W.git(tree, "rev-parse", "-q", "--verify", "MERGE_HEAD")
     if not probe.ok:
         return not (probe.code == 1 and not probe.unavailable)
-    if _lost_race(r.err or r.out):
-        return True  # protected put-back has run: a remaining head is not ours to abort
+    if _lost_race(r.err or r.out) or _ALREADY_OPEN in (r.err or r.out):
+        return True  # no remaining head belongs to this attempt, whatever source SHA it names
     want = _W.git(tree, "rev-parse", "--verify", "--quiet", f"{source}^{{commit}}")
     return not want.ok or probe.out != want.out
 
