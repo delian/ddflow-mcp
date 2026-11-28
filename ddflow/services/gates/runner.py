@@ -4,12 +4,10 @@ from __future__ import annotations
 
 import os
 import re
-import shlex
 import signal
 import time
 from collections.abc import Callable
 from contextlib import nullcontext
-from dataclasses import replace
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -252,35 +250,16 @@ def _run_evidence(
     return ev
 
 
-def _with_ci_caller(gdef: GateDef, log_host: str) -> GateDef:
-    """Bind a nested ``ddflow ci`` to the caller resolved by the outer CLI (B29b9b538f8).
+def _with_ci_caller_env(gdef: GateDef, env: dict[str, str], log_host: str) -> dict[str, str]:
+    """Bind a nested ``ddflow ci`` process to the outer caller (B29b9b538f8).
 
-    Ambient identity is deliberately scrubbed from the command environment. Do not restore it:
-    re-declare it in the nested argv, before ``ci``, so its own temp scope starts with the same
-    lane. Only plain single-process commands are projected; compound operator shell stays as
-    written and can declare its own identity. An existing ``--agent`` stays authoritative.
+    The configured command, cache key and CI/timeout detection stay unchanged. The nested
+    loader uses this identity for its CLI temp scope, then scrubs it from the actual test
+    command as usual. Explicit gate/caller environment still wins over the inherited default.
     """
-    if not log_host or not _runs_ddflow_ci(gdef.command):
-        return gdef
-    matched = re.match(
-        r"^(\s*(?:(?:uv\s+run|env)(?:\s+\S+)*?\s+)?(?:\S*/)?ddflow)(?=\s+ci(?:\s|$))",
-        gdef.command,
-    )
-    if matched is None:  # an executable spelling this conservative splice cannot place
-        return gdef
-    try:
-        words = shlex.split(gdef.command)
-        executable = next(i for i, word in enumerate(words) if word.rsplit("/", 1)[-1] == "ddflow")
-    except (ValueError, StopIteration):
-        return gdef
-    options = words[executable + 1 :]
-    if "--" in options:
-        options = options[: options.index("--")]
-    if any(w in ("--agent", "-a") or w.startswith("--agent=") for w in options):
-        return gdef
-    at = matched.end(1)
-    command = gdef.command[:at] + f" --agent={shlex.quote(log_host)}" + gdef.command[at:]
-    return replace(gdef, command=command)
+    if not log_host or not _runs_ddflow_ci(gdef.command) or "DDFLOW_AGENT" in gdef.env:
+        return env
+    return {**env, "DDFLOW_AGENT": log_host}
 
 
 def run_command_gate(
@@ -317,7 +296,6 @@ def run_command_gate(
         return "unavailable", {"reason": f"working directory {cwd} does not exist"}
 
     conf = cfg if cfg is not None else Config.load(cwd)
-    gdef = _with_ci_caller(gdef, log_host)
     rc_key = RC.key(
         gdef.id, f"{gdef.command}\0timeout={gdef.timeout_s}", cwd, conf
     )  # a shorter limit may fail
@@ -381,9 +359,10 @@ def _run_command_gate_uncached(
             "DDFLOW_RUNNING_GATE": gdef.id,  # a nested `ddflow ci run` leaves recording to us
             "PYTHONDONTWRITEBYTECODE": "1",
             "PYTHONPYCACHEPREFIX": str(no_cache),
-            **gdef.env,
-            **(env or {}),
         }
+        full_env = _with_ci_caller_env(gdef, full_env, log_host)
+        full_env.update(gdef.env)
+        full_env.update(env or {})
         # A gate command that runs `ddflow ...` must get THIS tree's code, not the primary
         # checkout's on PATH: the shim only shadows the `ddflow` name, so the branch's gate
         # logic (runner, baseline, ci_marker) is what its own gate runs exercise (B627636de73).

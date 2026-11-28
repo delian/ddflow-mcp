@@ -262,28 +262,20 @@ def test_b29b9b538f8_nested_ci_uses_the_typed_agents_temp_lane(repo, monkeypatch
     assert {p.name for p in lane.parent.iterdir() if p.is_dir() and p.name != "cache"} == before
 
 
-def test_b29b9b538f8_projection_preserves_fixed_commands_and_user_identities():
+def test_b29b9b538f8_nested_caller_env_preserves_command_identity_and_fixed_env():
     from ddflow.services.gates import runner as R
 
-    for command in (
-        "ddflow --agent=config-lane ci run",
-        "ddflow ci run --agent=config-lane",
-        "ddflow ci run -a config-lane",
-        "ddflow ci run && pytest",
-        "pytest",
-    ):
-        gate = G.GateDef(id="ci", command=command)
-        assert R._with_ci_caller(gate, "lane-7") is gate
+    configured = 'A=B ddflow ci run --root "$TMPDIR"/*.py'
+    gate = G.GateDef(id="full-ci", command=configured)
+    env = R._with_ci_caller_env(gate, {"PATH": "/x"}, "lane / space")
+    assert env == {"PATH": "/x", "DDFLOW_AGENT": "lane / space"}
+    assert gate.command == configured
 
-    gate = G.GateDef(id="ci", command="ddflow ci run --full")
-    projected = R._with_ci_caller(gate, "lane / space")
-    assert projected.command == "ddflow --agent='lane / space' ci run --full"
-    assert gate.command == "ddflow ci run --full"
+    other_gate = G.GateDef(id="unit_tests", command="ddflow ci run --full")
+    assert R._with_ci_caller_env(other_gate, {}, "lane-7")["DDFLOW_AGENT"] == "lane-7"
 
-
-def test_b29b9b538f8_projection_splices_without_requoting_and_is_not_gate_name_limited():
-    from ddflow.services.gates import runner as R
-
-    gate = G.GateDef(id="full-ci", command='ddflow ci run --root "$TMPDIR"/*.py')
-    projected = R._with_ci_caller(gate, "lane 7")
-    assert projected.command == "ddflow --agent='lane 7' ci run --root \"$TMPDIR\"/*.py"
+    fixed = G.GateDef(id="ci", command="ddflow ci run", env={"DDFLOW_AGENT": "chosen"})
+    chosen = {"DDFLOW_AGENT": "chosen"}
+    assert R._with_ci_caller_env(fixed, chosen, "lane-7") == chosen
+    ordinary = G.GateDef(id="ci", command="pytest")
+    assert R._with_ci_caller_env(ordinary, {}, "lane-7") == {}

@@ -15,7 +15,9 @@ from ddflow.services.gates import runner as R
 from ddflow.services.gates.defs import GateDef
 
 
-def _captured_timeout(tmp_path, monkeypatch, *, gate: GateDef, suite_wait_s: int) -> float:
+def _captured_timeout(
+    tmp_path, monkeypatch, *, gate: GateDef, suite_wait_s: int, log_host: str = ""
+) -> float:
     cfg = Config()
     cfg.ci.suite_wait_s = suite_wait_s
     seen: dict[str, float] = {}
@@ -25,7 +27,7 @@ def _captured_timeout(tmp_path, monkeypatch, *, gate: GateDef, suite_wait_s: int
         return cmdrunner.CommandRun("ran", declared.line, code=0, elapsed_s=0.0)
 
     monkeypatch.setattr(cmdrunner.CommandRunner, "run", fake_run)
-    outcome, _ = R.run_command_gate(gate, tmp_path, cfg=cfg)
+    outcome, _ = R.run_command_gate(gate, tmp_path, cfg=cfg, log_host=log_host)
     assert outcome == "passed"
     return seen["timeout_s"]
 
@@ -67,6 +69,16 @@ def test_the_overridden_ci_run_timeout_is_extended_too(tmp_path, monkeypatch):
     wrapping budget is still the run budget plus the queue wait, not only N."""
     gate = GateDef(id="ci", title="ci", command="ddflow ci run --timeout 90", timeout_s=90)
     assert _captured_timeout(tmp_path, monkeypatch, gate=gate, suite_wait_s=900) == 990
+
+
+def test_b29b9b538f8_caller_binding_does_not_hide_the_nested_ci_from_timeout_budget(
+    tmp_path, monkeypatch
+):
+    gate = GateDef(id="ci", title="ci", command="ddflow ci run", timeout_s=3600)
+    assert (
+        _captured_timeout(tmp_path, monkeypatch, gate=gate, suite_wait_s=900, log_host="lane-7")
+        == 4500
+    )
 
 
 if __name__ == "__main__":
