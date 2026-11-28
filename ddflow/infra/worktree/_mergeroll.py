@@ -419,13 +419,21 @@ def _capture_for_put_back(
         )
     except OSError as exc:
         # Setup is uncertain after any replacement error: recursive cleanup could remove a
-        # peer's new payload. Only successful captures have their ownership settled for cleanup.
-        return None, f"{path}: could not create protected capture ({exc}); left as found"
+        # peer's new payload. Name the ignored partial tree so its cleanup is a person decision.
+        retained = f"; partial scratch retained at {scratch}" if scratch is not None else ""
+        return None, (
+            f"{path}: could not create protected capture ({exc}); "
+            f"original entry left as found{retained}"
+        )
     try:
         move_path_nofollow(on_disk, captured)  # same filesystem; atomic capture of this entry
-        RFS.atomic_write(scratch / _CAPTURE_MARKER, _CAPTURE_FORMAT, mode=0o600)
     except OSError as exc:
         return None, f"{path}: could not capture for protected put-back ({exc}); left as found"
+    try:
+        RFS.atomic_write(scratch / _CAPTURE_MARKER, _CAPTURE_FORMAT, mode=0o600)
+    except OSError as exc:
+        reason = f"{path}: could not finalize capture marker ({exc})"
+        return None, _return_capture(tree, path, (scratch, captured), reason)
     try:
         exact, problem = _capture_matches(tree, path, result, conflicted, start, captured)
     except BaseException as exc:

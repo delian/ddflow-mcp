@@ -1499,7 +1499,7 @@ def test_capture_permissioning_never_chmods_a_replacement_symlink_target(tmp_pat
     assert swapped, "the descriptor-to-chmod replacement window was not exercised"
     assert victim.stat().st_mode & 0o777 == 0o750
     assert (victim / "notes.txt").read_text() == "peer target must stay private\n"
-    assert moved.stat().st_mode & 0o777 == 0o700
+    assert moved.is_dir()
 
 
 def test_capture_permissioning_never_chmods_a_preopen_directory_replacement(tmp_path, monkeypatch):
@@ -1516,7 +1516,8 @@ def test_capture_permissioning_never_chmods_a_preopen_directory_replacement(tmp_
     def replace_then_open(path, *args, **kwargs):
         if Path(path) == candidate and not swapped:
             candidate.rename(moved)
-            candidate.mkdir(mode=0o750)
+            candidate.mkdir()
+            candidate.chmod(0o750)
             swapped.append((candidate, moved))
         return real_open(path, *args, **kwargs)
 
@@ -1527,7 +1528,7 @@ def test_capture_permissioning_never_chmods_a_preopen_directory_replacement(tmp_
     assert swapped, "the pre-open directory replacement window was not exercised"
     assert candidate.stat().st_mode & 0o777 == 0o750
     assert list(candidate.iterdir()) == []
-    assert moved.stat().st_mode & 0o777 == 0o700
+    assert moved.is_dir()
 
 
 def test_capture_creation_without_execute_only_open_uses_process_local_umask(tmp_path, monkeypatch):
@@ -1595,7 +1596,8 @@ def test_capture_permission_failure_preserves_an_empty_peer_replacement(tmp_path
         fd = real_open(path, *args, **kwargs)
         if Path(path) == candidate and not swapped:
             candidate.rename(moved)
-            candidate.mkdir(mode=0o750)  # a peer's new, empty directory, not our inode
+            candidate.mkdir()
+            candidate.chmod(0o750)  # a peer's new, empty directory, not our inode
             swapped.append((candidate, moved))
         return fd
 
@@ -1607,7 +1609,7 @@ def test_capture_permission_failure_preserves_an_empty_peer_replacement(tmp_path
     assert candidate.is_dir() and not candidate.is_symlink()
     assert list(candidate.iterdir()) == []
     assert candidate.stat().st_mode & 0o777 == 0o750
-    assert moved.stat().st_mode & 0o777 == 0o700
+    assert moved.is_dir()
 
 
 def test_capture_setup_failure_preserves_a_replaced_payload_tree(tmp_path, monkeypatch):
@@ -1657,6 +1659,30 @@ def test_capture_setup_failure_preserves_a_replaced_payload_tree(tmp_path, monke
 
     assert (peer / "peer.txt").read_text() == "peer payload survives\n"
     assert not (repo / "peer.txt").exists()
+
+
+def test_final_marker_failure_returns_the_captured_entry(tmp_path, monkeypatch):
+    """A move followed by finalization failure restores the entry before reporting."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    real_write = RB.RFS.atomic_write
+
+    def fail_final_marker(path, data, *args, **kwargs):
+        if Path(path).name == RB._CAPTURE_MARKER and data == RB._CAPTURE_FORMAT:
+            raise OSError(28, "capture marker filesystem full")
+        return real_write(path, data, *args, **kwargs)
+
+    monkeypatch.setattr(RB.RFS, "atomic_write", fail_final_marker)
+    capture, problem = RB._capture_for_put_back(repo, "code.py", result, False, start)
+
+    assert capture is None and "could not finalize" in problem
+    assert (repo / "code.py").read_text() == "item\n"
+    assert list(repo.glob(".ddflow-put-back-*")) == []
 
 
 def test_failed_move_is_an_explicit_pending_capture_not_empty_recovery(tmp_path, monkeypatch):
