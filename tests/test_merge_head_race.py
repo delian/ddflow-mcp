@@ -719,6 +719,36 @@ def test_put_back_uses_git_owner_execute_and_core_file_mode_semantics(tmp_path):
     assert not (repo / "tool.sh").exists()
 
 
+def test_head_executable_restore_honours_umask(tmp_path):
+    """Executable creation adds x bits to Git's umask-masked regular-file permissions."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    (repo / "tool.sh").write_text("base executable\n")
+    (repo / "tool.sh").chmod(0o755)
+    _run(repo, "add", "tool.sh")
+    _run(repo, "commit", "-qm", "main adds executable")
+    _run(repo, "checkout", "-q", "item")
+    _run(repo, "merge", "-q", "main", "-m", "sync executable")
+    (repo / "tool.sh").write_text("item executable\n")
+    _run(repo, "add", "tool.sh")
+    _run(repo, "commit", "-qm", "item changes executable")
+    _run(repo, "checkout", "-q", "main")
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    before = os.umask(0o077)
+    try:
+        problem = RB._put_back_one(repo, "tool.sh", result, False, start)
+    finally:
+        os.umask(before)
+
+    assert problem == ""
+    assert (repo / "tool.sh").read_text() == "base executable\n"
+    assert (repo / "tool.sh").stat().st_mode & 0o777 == 0o700
+
+
 def test_put_back_restores_a_conflicted_path_of_the_merge(tmp_path):
     from ddflow.infra.worktree import _mergeroll as RB
 
@@ -733,6 +763,38 @@ def test_put_back_restores_a_conflicted_path_of_the_merge(tmp_path):
     assert (repo / "code.py").read_text() == "main\n"
     assert _run(repo, "status", "--porcelain", "--untracked-files=no") == ""
     assert not G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
+
+
+def test_a_peer_deleting_conflict_stages_is_not_rewritten_as_head(tmp_path, monkeypatch):
+    """Stage-0 absence is not ownership when the peer removed all conflict stages."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    (repo / "code.py").write_text("main\n")
+    _run(repo, "commit", "-qam", "main edit")
+    start = _run(repo, "rev-parse", "HEAD")
+    assert not G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    conflict = (repo / "code.py").read_bytes()
+    assert b"<<<<<<<" in conflict
+    real = W.git
+    real_atomic_write = RB.RFS.atomic_write
+    removed = False
+
+    def delete_conflict_before_lock(path, *args, **kw):
+        nonlocal removed
+        if Path(path).name == "index.lock" and not removed:
+            removed = True
+            assert real(repo, "update-index", "--force-remove", "code.py").ok
+        return real_atomic_write(path, *args, **kw)
+
+    monkeypatch.setattr(RB.RFS, "atomic_write", delete_conflict_before_lock)
+
+    _paths, problems = RB._put_back(repo, "item", start)
+
+    assert any("code.py" in message for message in problems)
+    assert _run(repo, "ls-files", "-s", "--", "code.py") == ""
+    assert (repo / "code.py").read_bytes() == conflict
+    assert G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
 
 
 def test_conflict_validation_uses_git_owner_execute_not_group_or_other_bits(tmp_path):
