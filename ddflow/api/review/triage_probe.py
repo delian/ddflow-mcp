@@ -121,24 +121,28 @@ def _runner_script_missing(args: list[str]) -> bool:
     return True
 
 
+def _invokes_pytest(words: list[str], index: int) -> bool:
+    """Is this token the invoked pytest, rather than another command's argument?"""
+    if words[index].rsplit("/", 1)[-1] not in {"pytest", "py.test"}:
+        return False
+    if index == 0:
+        return True
+    if index == 1:
+        return False
+    return (
+        words[0].rsplit("/", 1)[-1] in {"python", "python3"}
+        and words[index - 1] == "-m"
+    ) or (
+        (words[index - 2].rsplit("/", 1)[-1], words[index - 1]) in _RUN_NEEDS_SCRIPT
+    )
+
+
 def _missing_required_argument(words: list[str]) -> bool:
     """Do the parts after a runner or pytest selection flag still lack its operand?"""
     pytest = False
     for index, word in enumerate(words):
         runner = word.rsplit("/", 1)[-1]
-        if runner in {"pytest", "py.test"} and (
-            index == 0
-            or (
-                words[0].rsplit("/", 1)[-1] in {"python", "python3"}
-                and index > 1
-                and words[index - 1] == "-m"
-            )
-            or (
-                index > 1
-                and (words[index - 2].rsplit("/", 1)[-1], words[index - 1])
-                in _RUN_NEEDS_SCRIPT
-            )
-        ):
+        if _invokes_pytest(words, index):
             pytest = True
         if (
             runner in {"python", "python3"}
