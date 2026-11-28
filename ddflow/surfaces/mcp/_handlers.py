@@ -399,8 +399,6 @@ class _Handlers:
         payload = spec.get("payload", "")
         if callable(wants_text):
             wants_text = wants_text(args)
-        if callable(payload):
-            payload = payload(args)
         out = _outcome_result(
             result,
             payload,
