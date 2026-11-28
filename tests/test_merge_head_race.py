@@ -309,12 +309,13 @@ def test_put_back_uses_git_owner_execute_and_core_file_mode_semantics(tmp_path):
     assert problems == []
     assert (repo / "code.py").read_text() == "base\n"
 
-    assert G.run(repo, "config", "--bool", "core.fileMode", "false").ok
     _run(repo, "checkout", "-q", "item")
     (repo / "tool.sh").write_text("#!/bin/sh\n")
     (repo / "tool.sh").chmod(0o755)
     _run(repo, "add", "tool.sh")
     _run(repo, "commit", "-qm", "add executable tool")
+    assert _run(repo, "ls-files", "-s", "tool.sh").startswith("100755")
+    assert G.run(repo, "config", "--bool", "core.fileMode", "false").ok
     _run(repo, "checkout", "-q", "main")
     start = _run(repo, "rev-parse", "HEAD")
     assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
