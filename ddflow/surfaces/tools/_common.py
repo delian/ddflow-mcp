@@ -170,6 +170,7 @@ def _configure_reported(repo, a, agent, called_from=None):
     edit = _api().ConfigEdit(
         set=a.get("set", "") or "",
         value=a.get("value", "") or "",
+        value_set="value" in a,
         append_toml=a.get("toml", "") or "",
         filter=a.get("filter", "") or "",
         explain=True,

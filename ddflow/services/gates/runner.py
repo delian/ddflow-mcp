@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import signal
 import time
 from collections.abc import Callable
@@ -30,7 +31,7 @@ from ..perf import testtimes
 from .defs import DEFAULT_GATES, GateDef, command_provenance
 from .drift import _account_for_drift
 from .evidence import diff_stat, digest, tree_identity
-from .suite_shape import _runs_ddflow_ci, _runs_whole_suite
+from .suite_shape import _runs_nested_ci, _runs_whole_suite
 from .testcmd import suggested_test_command, summary_lines
 
 #: Where `gate run` keeps each run's full output, under the primary's `.ddflow/`.
@@ -164,12 +165,14 @@ def command_layer_evidence(gdef: GateDef, cwd: Path) -> dict[str, Any]:
     return ev
 
 
-def _run_holding_the_suite_lock(gdef, cwd, cfg, env, on_tick, tick_s):
+def _run_holding_the_suite_lock(
+    gdef, cwd, cfg, env, on_tick, tick_s, log_host="", fixed_env=None, nested_caller=""
+):
     """(the run, the command run, its workers, seconds queued for the lock or None) of a gate's
     command. A gate that starts a whole suite holds the host-wide full-suite lock `ci run`
     takes (several agents' unit_tests gates ran suites at once: Bf37f016693) and reads its
     worker count once the slot is held, with the holder's floor. `SuiteBusy` when none frees."""
-    holds = _runs_whole_suite(gdef)
+    holds = _runs_whole_suite(gdef) and not _runs_nested_ci(gdef.command)
     queued_at = time.monotonic()
     who = os.environ.get("DDFLOW_AGENT") or f"{gdef.id} in {cwd}"
     ticking = on_tick is not None and tick_s > 0
@@ -187,19 +190,12 @@ def _run_holding_the_suite_lock(gdef, cwd, cfg, env, on_tick, tick_s):
         lock_wait = round(time.monotonic() - queued_at, 6) if holds else None
         command, auto = WK.resolve(gdef.command, cfg, holding_suite=holds)
         timeout_s = WK.timeout_for(gdef.timeout_s, auto, cfg)
-        if timeout_s > 0 and _runs_ddflow_ci(command):
-            # A `ddflow ci run` command queues for the host suite lock ITSELF (this runner
-            # never takes it: `_runs_whole_suite` leaves `ci` alone, and taking it here too
-            # would wait on ourselves) and budgets the run after the wait alone, printing its
-            # queue time as `ddflow-suite-wait` (B4f35548c0a). The queue wait is bounded by
-            # `[ci].suite_wait_s` and never comes off the run budget, so the wrapping gate
-            # timeout must ADD that wait to the budget it enforces: a run that queued near
-            # the gate's own limit was killed at 3600s before it started (B2efda94671), and
-            # `[ci].suite_wait_s`/`DDFLOW_CI_SUITE_WAIT_S` was unreachable past that
-            # (B83c7a5eb50). A `0`/negative budget stays unlimited; the wait is clamped to
-            # 0 like the `SL.hold` consumer that applies it does, so a negative
-            # [ci].suite_wait_s cannot SHRINK the run budget it is meant to extend.
+        if timeout_s > 0 and _runs_nested_ci(command):
+            # Nested CI takes the suite lock itself and budgets only its post-queue run.
+            # Add its bounded queue wait to a finite outer budget; zero stays unlimited and
+            # negative waits clamp to zero (B4f35548c0a, B2efda94671, B83c7a5eb50).
             timeout_s += max(0, int(cfg.ci.suite_wait_s))
+        command = _with_ci_caller_argv(command, nested_caller or log_host, fixed_env)
         p = cmdrunner.CommandRunner().run(
             cmdrunner.Declared(command, f"gates.toml [gate.{gdef.id}]"),
             cwd=cwd,
@@ -233,21 +229,67 @@ def _run_evidence(
         # How much of elapsed_s was queueing for the host suite lock or an admission slot,
         # not running (B1d51fb9da1); absent when the run waited for nothing it can name.
         **_wait_evidence(gdef, p, out, lock_wait),
-        # WHICH tree this is evidence about. Without it "the tests passed" names
-        # nothing: a concurrent agent can move the tree underneath a running probe, and
-        # one agent editing between two gates makes the earlier gate's evidence describe
-        # source that no longer exists.
-        # One identity: the commit plus the tree's exact content, so `complete` can compare
-        # it with the branch that landed once the worktree is gone (`tree_identity`).
+        # Bind the verdict to exact tree content and expose change size for audit.
         "tree_sha": tree_identity(cwd),
-        # HOW MUCH this gate was looking at. `tree_sha` answers "which tree" and is
-        # opaque; this answers "how big was the change", which is what makes a recorded
-        # pass auditable after the fact. A review gate that passed over 4,000 changed
-        # lines in two minutes is a different claim from one that passed over 12, and
-        # without this the log cannot tell them apart.
         "diff_stat": diff_stat(cwd),
     }
     return ev
+
+
+def _raw_token_ends(command: str) -> list[tuple[str, int]]:
+    """Shell-decoded words paired with their raw token ends."""
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    spans = []
+    while token := lexer.read_token():
+        at = lexer.instream.tell()
+        while at and command[at - 1].isspace():
+            at -= 1
+        spans.append((token, at))
+    return spans
+
+
+def _with_ci_caller_argv(
+    command: str, log_host: str, fixed_env: dict[str, str] | None = None
+) -> str:
+    """Bind only the EXECUTED nested-ci argv, preserving its configured shell text elsewhere.
+
+    The shared `_runs_nested_ci` decides supported commands. A tokenizer locates the
+    ddflow word, then its raw byte offset is found without re-serialising the command (so shell
+    expansions, globs and comments stay as written). Existing ``--agent``/``-a`` stays
+    authoritative; otherwise a gate-pinned ``DDFLOW_AGENT`` is made explicit so configured
+    ``[agent].id`` cannot outrank it. Used after timeout/suite-lock decisions, never for the
+    cache or evidence key.
+    """
+    caller = (fixed_env or {}).get("DDFLOW_AGENT", log_host)
+    if not _runs_nested_ci(command):
+        return command
+    try:
+        spans = _raw_token_ends(command)
+        words = [word for word, _ in spans]
+        executable = next(
+            i
+            for i, word in enumerate(words)
+            if "=" not in word and word.rsplit("/", 1)[-1] == "ddflow"
+        )
+    except (ValueError, StopIteration):
+        return command
+    options = words[executable + 1 :]
+    if "--" in options:
+        options = options[: options.index("--")]
+    if any(w in ("--agent", "-a") or w.startswith("--agent=") for w in options):
+        return command
+    assignment = next(
+        (word for word in reversed(words[:executable]) if word.startswith("DDFLOW_AGENT=")), ""
+    )
+    if assignment:
+        caller = assignment.partition("=")[2]
+        if not caller or "$" in caller or "`" in caller:
+            return command
+    if not caller:
+        return command
+    at = spans[executable][1]
+    return command[:at] + f" --agent={shlex.quote(caller)}" + command[at:]
 
 
 def run_command_gate(
@@ -259,20 +301,13 @@ def run_command_gate(
     tick_s: float = 0,
     keep_output: Callable[[str], str] | None = None,
     log_host: str = "",
+    nested_caller: str = "",
     cfg: Any = None,
 ) -> tuple[str, dict[str, Any]]:
-    """Execute a command gate. Returns (outcome, evidence).
-
-    ``keep_output`` stores the WHOLE output and returns where (`gate run` passes
-    `run_log_writer`): without it the evidence holds only the tail, and its digest
-    names bytes nobody kept. ``log_host`` (the running agent's id) is recorded as
-    `output_log_host`: `.ddflow/runs` is git-ignored, so the log is on that agent's
-    machine and a teammate's checkout has a dangling path.
-
-    The distinction this function exists to preserve: a command that *ran and failed*
-    is ``failed``; a command that *could not run* — binary missing, cwd gone, timed out —
-    is ``unavailable``. Collapsing them lets a tool that quietly stopped being installed
-    read as a suite that quietly started passing.
+    """Execute a command gate, returning its outcome and evidence. ``keep_output`` retains
+    the whole output behind its digest and ``log_host`` names the machine holding that local
+    log. A command that ran and failed is ``failed``; one that could not run is
+    ``unavailable``, never a pass.
     """
     if not gdef.is_command_gate:
         reason = "no command configured for this gate"
@@ -308,62 +343,49 @@ def run_command_gate(
                 "tree_sha": tree_at_request,
             }
         outcome, ev = _run_command_gate_uncached(
-            gdef, cwd, env, on_tick, tick_s, keep_output, log_host, cfg, conf, rc_key
+            gdef, cwd, env, on_tick, tick_s, keep_output, log_host, nested_caller, conf, rc_key
         )
         ticket.publish(outcome, ev)  # the waiters take it, a failure included
         return outcome, ev
 
 
 def _run_command_gate_uncached(
-    gdef, cwd, env, on_tick, tick_s, keep_output, log_host, cfg, conf, rc_key
+    gdef, cwd, env, on_tick, tick_s, keep_output, log_host, nested_caller, conf, rc_key
 ):
     """The run itself (after the cache and the in-flight registry said nothing could be taken)."""
-    # No bytecode cache in either direction. CPython invalidates a `.pyc` on the
-    # source's mtime and SIZE -- and an agent editing in a loop produces same-second,
-    # same-size edits by accident, which leaves a stale cache that looks valid. The run
-    # AFTER a patch then executes the code from BEFORE it and reports a pass about
-    # source that is no longer there: the worst possible failure for a verification step.
-    #
-    # PYTHONDONTWRITEBYTECODE alone only stops the gate WRITING a cache; it still READ
-    # the one the agent's own test run left in `__pycache__`, and executed stale code
-    # (tests/test_gates.py::test_a_gate_never_runs_a_stale_pyc_someone_else_wrote).
-    # Pointing PYTHONPYCACHEPREFIX at an empty directory makes the interpreter look
-    # there instead, so every module compiles from the source actually on disk.
-    #
-    # Set AFTER os.environ, so an ambient shell variable cannot quietly undo it, and
-    # BEFORE the gate's own env, so an operator can still override it deliberately.
-    #
-    # The cost is real, and the override is the escape hatch for it: every interpreter
-    # the gate starts compiles from source (measured ~0.2s -> ~1.0s for a heavy import
-    # set), and a gate that INSTALLS packages (`pip install -e . && pytest`, tox) records
-    # bytecode paths inside this throwaway directory in the venv's RECORD. A gate that
-    # pays too much sets `env = { PYTHONPYCACHEPREFIX = "" }` -- empty disables the
-    # prefix -- and accepts the stale-cache hazard for itself, knowingly.
+    # Same-second, same-size edits can leave valid-looking stale bytecode. Writing no cache
+    # is insufficient: an empty PYTHONPYCACHEPREFIX also prevents reading one (see
+    # tests/test_gates.py::test_a_gate_never_runs_a_stale_pyc_someone_else_wrote). Defaults
+    # override the ambient shell but yield to the gate's deliberate env override. Compiling
+    # every import has a cost, and installers may record this temporary prefix; setting the
+    # gate override to empty accepts that stale-cache hazard knowingly.
     with fsio.scratch_dir("ddflow-pyc-", ignore_cleanup_errors=True) as no_cache:
         full_env = {
-            **child_env(
-                cfg if cfg is not None else Config.load(cwd)
-            ),  # minus the caller's identity (`[gates].scrub_env`)
+            **child_env(conf),  # minus the caller's identity (`[gates].scrub_env`)
             "DDFLOW_RUNNING_GATE": gdef.id,  # a nested `ddflow ci run` leaves recording to us
             "PYTHONDONTWRITEBYTECODE": "1",
             "PYTHONPYCACHEPREFIX": str(no_cache),
-            **gdef.env,
-            **(env or {}),
         }
+        full_env.update(gdef.env)
+        full_env.update(env or {})
         # A gate command that runs `ddflow ...` must get THIS tree's code, not the primary
         # checkout's on PATH: the shim only shadows the `ddflow` name, so the branch's gate
         # logic (runner, baseline, ci_marker) is what its own gate runs exercise (B627636de73).
         full_env = TB.with_shim_on_path(full_env, cwd)
-        # A command gate IS a shell command line the operator wrote in gates.toml, run by the
-        # one CommandRunner: it checks the executable is installed BEFORE running (under
-        # `shell=True` a missing binary exits 127, indistinguishable from a suite that chose
-        # to exit 127), ticks on THIS thread (the first keep-alive renewed the lease from a
-        # background thread, and the log's parse cache and lock bookkeeping are
-        # process-global and unlocked: roborev 827) and, on timeout, kills the whole process
-        # group (Bed0f5b6d99).
+        # CommandRunner distinguishes a missing binary from a suite's exit 127, ticks on
+        # this thread (process-global bookkeeping is unlocked; roborev 827), and kills the
+        # whole process group on timeout (Bed0f5b6d99).
         try:
             p, command, auto, lock_wait = _run_holding_the_suite_lock(
-                gdef, cwd, cfg if cfg is not None else Config.load(cwd), full_env, on_tick, tick_s
+                gdef,
+                cwd,
+                conf,
+                full_env,
+                on_tick,
+                tick_s,
+                log_host,
+                {**(env or {}), **gdef.env},
+                nested_caller,
             )
         except SL.SuiteBusy as busy:
             return "unavailable", {

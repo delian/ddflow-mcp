@@ -75,7 +75,7 @@ def _measured_baseline_red(it, gate: str, cfg: Config) -> bool:
     a file the item changed or reaches, or the knob is off; `GA.person_only`) is a person's call
     (`gate_accept.next_step`, D-baseline-red-auto-accept), so the standing rule steps aside for it
     through the SAME helper `complete_unavailable` reads (B7657fc26be)."""
-    return not GA.refusal(it, gate) and not GA.person_only(it, gate)
+    return not GA.refusal(it, gate) and not GA.person_only(it, gate, cfg)
 
 
 #: The required-gate outcomes a ROUTINE completion may finish over without a person: the ONE
@@ -113,7 +113,7 @@ def _unavailable_unmet_only(it, target: str, cfg: Config) -> bool:
         g in required
         and not it.gate_satisfied(g, True)
         and it.gate_outcome(g) in _COVERAGE_GAP_OUTCOMES
-        and not GA.person_only(it, g)
+        and not GA.person_only(it, g, cfg)
         for g in names
     )
 
@@ -350,14 +350,14 @@ def _approved(
     return stamp
 
 
-def person_only_target(it, verb: str, target: str) -> bool:
+def person_only_target(it, verb: str, target: str, cfg: Config | None = None) -> bool:
     """Does ``verb`` over ``target`` name a measured baseline-red partial only a person accepts
     (`GA.person_only`)? `approve.partial` targets one gate, `complete.force` the comma-joined
     unmet gates; no other verb accepts a partial. The retry-threshold rule, which answers the
     generic T2 verbs without a per-rule predicate, steps aside for it (B1bc4733e43)."""
     if verb not in ("approve.partial", "complete.force"):
         return False
-    return any(GA.person_only(it, g) for g in (target or "").split(",") if g and g in it.gates)
+    return any(GA.person_only(it, g, cfg) for g in (target or "").split(",") if g and g in it.gates)
 
 
 def _rule_stamp(
@@ -433,7 +433,7 @@ def apply(
         return None
     if canon.site.min_level <= 1:  # the retry rule, like every policy answer, never above L1
         threshold = cfg.approvals.auto_approve_after_retries
-        if retry_armed(cfg, canon) and not person_only_target(it, canon.verb, canon.target):
+        if retry_armed(cfg, canon) and not person_only_target(it, canon.verb, canon.target, cfg):
             n = refusals(state, canon)
             if n >= threshold:
                 # COUNT-based, never window-gated, always notifies: record and tell the operator.

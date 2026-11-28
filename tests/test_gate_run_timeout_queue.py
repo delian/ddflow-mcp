@@ -15,19 +15,36 @@ from ddflow.services.gates import runner as R
 from ddflow.services.gates.defs import GateDef
 
 
-def _captured_timeout(tmp_path, monkeypatch, *, gate: GateDef, suite_wait_s: int) -> float:
+def _captured_timeout(
+    tmp_path,
+    monkeypatch,
+    *,
+    gate: GateDef,
+    suite_wait_s: int,
+    log_host: str = "",
+    nested_caller: str = "",
+    details: bool = False,
+):
     cfg = Config()
     cfg.ci.suite_wait_s = suite_wait_s
-    seen: dict[str, float] = {}
+    seen: dict[str, float | str] = {}
 
     def fake_run(self, declared, **kw):
-        seen["timeout_s"] = kw["timeout_s"]
+        seen.update(
+            timeout_s=kw["timeout_s"],
+            line=declared.line,
+            agent=kw["env"].get("DDFLOW_AGENT", "unset"),
+        )
         return cmdrunner.CommandRun("ran", declared.line, code=0, elapsed_s=0.0)
 
     monkeypatch.setattr(cmdrunner.CommandRunner, "run", fake_run)
-    outcome, _ = R.run_command_gate(gate, tmp_path, cfg=cfg)
+    outcome, ev = R.run_command_gate(
+        gate, tmp_path, cfg=cfg, log_host=log_host, nested_caller=nested_caller
+    )
+    if details:
+        seen["configured"] = ev["command"]
     assert outcome == "passed"
-    return seen["timeout_s"]
+    return seen if details else seen["timeout_s"]
 
 
 def test_the_ci_gate_timeout_budget_does_not_count_the_suite_queue_wait(tmp_path, monkeypatch):
@@ -67,6 +84,127 @@ def test_the_overridden_ci_run_timeout_is_extended_too(tmp_path, monkeypatch):
     wrapping budget is still the run budget plus the queue wait, not only N."""
     gate = GateDef(id="ci", title="ci", command="ddflow ci run --timeout 90", timeout_s=90)
     assert _captured_timeout(tmp_path, monkeypatch, gate=gate, suite_wait_s=900) == 990
+
+
+@pytest.mark.parametrize(
+    ("command", "bound"),
+    [
+        ("ddflow ci run", "ddflow --agent=lane-7 ci run"),
+        ("ddflow --json ci run", "ddflow --agent=lane-7 --json ci run"),
+        ("ddflow ci --json run", "ddflow --agent=lane-7 ci --json run"),
+    ],
+)
+def test_b29b9b538f8_caller_binding_does_not_hide_the_nested_ci_from_timeout_budget(
+    tmp_path, monkeypatch, command, bound
+):
+    gate = GateDef(id="ci", title="ci", command=command, timeout_s=3600)
+    seen = _captured_timeout(
+        tmp_path, monkeypatch, gate=gate, suite_wait_s=900, log_host="lane-7", details=True
+    )
+    assert seen == {
+        "timeout_s": 4500,
+        "line": bound,
+        "agent": "unset",
+        "configured": command,
+    }
+
+
+def test_nested_caller_is_distinct_from_output_log_provenance(tmp_path, monkeypatch):
+    gate = GateDef(id="ci", title="ci", command="ddflow ci run", timeout_s=3600)
+    seen = _captured_timeout(
+        tmp_path,
+        monkeypatch,
+        gate=gate,
+        suite_wait_s=900,
+        log_host="operator-token",
+        nested_caller="lane-7",
+        details=True,
+    )
+    assert seen == {
+        "timeout_s": 4500,
+        "line": "ddflow --agent=lane-7 ci run",
+        "agent": "unset",
+        "configured": "ddflow ci run",
+    }
+
+
+def test_b29b9b538f8_global_nested_ci_does_not_take_the_outer_suite_lock(tmp_path, monkeypatch):
+    def no_outer_lock(*args, **kwargs):
+        raise AssertionError("nested CI must acquire the suite lock itself")
+
+    monkeypatch.setattr(R.SL, "hold", no_outer_lock)
+    gate = GateDef(id="unit_tests", title="unit", command="ddflow --json ci run", timeout_s=120)
+    seen = _captured_timeout(
+        tmp_path, monkeypatch, gate=gate, suite_wait_s=900, log_host="lane-7", details=True
+    )
+    assert seen == {
+        "timeout_s": 1020,
+        "line": "ddflow --agent=lane-7 --json ci run",
+        "agent": "unset",
+        "configured": "ddflow --json ci run",
+    }
+
+
+def test_single_quoted_nested_command_does_not_take_the_outer_suite_lock(tmp_path, monkeypatch):
+    def no_outer_lock(*args, **kwargs):
+        raise AssertionError("nested CI must acquire the suite lock itself")
+
+    monkeypatch.setattr(R.SL, "hold", no_outer_lock)
+    configured = "ddflow ci run --command 'pytest $(cat names)'"
+    gate = GateDef(id="unit_tests", title="unit", command=configured, timeout_s=120)
+    seen = _captured_timeout(
+        tmp_path, monkeypatch, gate=gate, suite_wait_s=900, log_host="lane-7", details=True
+    )
+    assert seen == {
+        "timeout_s": 1020,
+        "line": "ddflow --agent=lane-7 ci run --command 'pytest $(cat names)'",
+        "agent": "unset",
+        "configured": configured,
+    }
+
+
+@pytest.mark.parametrize("comment", ["# $(date)", "# `date`"])
+def test_comment_substitution_text_does_not_take_the_outer_suite_lock(
+    tmp_path, monkeypatch, comment
+):
+    def no_outer_lock(*args, **kwargs):
+        raise AssertionError("comments are not outer-shell command substitutions")
+
+    monkeypatch.setattr(R.SL, "hold", no_outer_lock)
+    configured = f"ddflow ci run {comment}"
+    gate = GateDef(id="unit_tests", title="unit", command=configured, timeout_s=120)
+    seen = _captured_timeout(
+        tmp_path, monkeypatch, gate=gate, suite_wait_s=900, log_host="lane-7", details=True
+    )
+    assert seen == {
+        "timeout_s": 1020,
+        "line": f"ddflow --agent=lane-7 ci run {comment}",
+        "agent": "unset",
+        "configured": configured,
+    }
+
+
+def test_trailing_semicolon_does_not_take_the_outer_suite_lock(tmp_path, monkeypatch):
+    def no_outer_lock(*args, **kwargs):
+        raise AssertionError("a single trailing terminator is not compound composition")
+
+    monkeypatch.setattr(R.SL, "hold", no_outer_lock)
+    gate = GateDef(id="unit_tests", title="unit", command="ddflow ci run;", timeout_s=120)
+    seen = _captured_timeout(
+        tmp_path, monkeypatch, gate=gate, suite_wait_s=900, log_host="lane-7", details=True
+    )
+    assert seen == {
+        "timeout_s": 1020,
+        "line": "ddflow --agent=lane-7 ci run;",
+        "agent": "unset",
+        "configured": "ddflow ci run;",
+    }
+
+
+def test_compound_nested_ci_keeps_the_outer_suite_lock():
+    gate = GateDef(id="unit_tests", command="ddflow ci run |tee out")
+    assert R._runs_whole_suite(gate)
+    assert not R._runs_nested_ci(gate.command)
 
 
 if __name__ == "__main__":
