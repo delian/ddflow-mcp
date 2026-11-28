@@ -135,3 +135,4 @@
 {"agent":"fin-2","data":{"at":1795831239.3462918,"holder":"fin-2"},"id":"efc10352bf8774e1c0257ac01","kind":"lease.renewed","lamport":247673,"schema":1,"subject":"PD-commit-scan-registry","ts":"2026-11-28T02:00:39.649511Z"}
 {"agent":"fin-2","data":{"at":1795831820.205654,"holder":"fin-2"},"id":"e8ec15c0b7ce15a57519c7602","kind":"lease.renewed","lamport":247708,"schema":1,"subject":"PD-commit-scan-registry","ts":"2026-11-28T02:10:20.473293Z"}
 {"agent":"fin-2","data":{"at":1795831987.5178962,"holder":"fin-2"},"id":"e5618e2fa76c7694b6bf10440","kind":"lease.renewed","lamport":247718,"schema":1,"subject":"PD-commit-scan-registry","ts":"2026-11-28T02:13:07.743164Z"}
+{"agent":"fin-2","data":{"at":1795832401.3365593,"holder":"fin-2"},"id":"e89fbea2ab0ea4da8d3fbac1e","kind":"lease.renewed","lamport":247759,"schema":1,"subject":"PD-commit-scan-registry","ts":"2026-11-28T02:20:01.637496Z"}
