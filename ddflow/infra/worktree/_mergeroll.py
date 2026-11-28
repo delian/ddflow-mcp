@@ -23,11 +23,12 @@ was put back; otherwise it stays, so the half-merge stays visible to a person an
 
 from __future__ import annotations
 
+import os
 import re
 from itertools import islice
 from pathlib import Path
 
-from ddflow.adapters.fs import link_file_exclusive, new_git_file_mode, read_link_bytes
+from ddflow.adapters.fs import link_file_exclusive, read_link_bytes
 
 from .. import fsio as RFS
 from .. import git as G
@@ -106,13 +107,22 @@ def _unmerged_entries(tree: Path, path: str) -> tuple[tuple[str, str, str], ...]
     return tuple(entries)
 
 
-def _result_entry(tree: Path, result: str, path: str) -> tuple[str, str]:
-    """``(mode, blob)`` of ``path`` in the merge result tree, ("", "") when it has none."""
+def _result_entry(tree: Path, result: str, path: str) -> tuple[str, str] | None:
+    """``(mode, blob)`` of ``path``, ("", "") for confirmed absence, None if unreadable."""
     r = _W.git(tree, "ls-tree", result, "--", _literal(path))
-    mode, _kind, blob = ([*r.out.split("\t", 1)[0].split(), "", "", ""] if r.ok else ["", "", ""])[
-        :3
-    ]
+    if not r.ok:
+        return None
+    mode, _kind, blob = [*r.out.split("\t", 1)[0].split(), "", "", ""][:3]
     return (mode, blob)
+
+
+def _core_symlinks_disabled(tree: Path) -> bool | None:
+    """Git's core.symlinks value (unset = enabled), or None when it cannot be read."""
+    r = _W.git(tree, "config", "--type=bool", "core.symlinks")
+    unset = r.code == 1 and not r.unavailable and not r.out and not r.err
+    if not r.ok and not unset:
+        return None
+    return bool(r.ok and r.out == "false")
 
 
 def _owner_executable(tree: Path, on_disk: Path) -> bool | None:
@@ -129,7 +139,10 @@ def _conflict_as_written(tree: Path, path: str, result: str, start: str, want: s
     on_disk = tree / path
     if not want or not on_disk.is_file() or on_disk.is_symlink():
         return False
-    executable = _result_entry(tree, result, path)[0] == "100755"
+    result_entry = _result_entry(tree, result, path)
+    if result_entry is None:
+        return False
+    executable = result_entry[0] == "100755"
     on_disk_executable = _owner_executable(tree, on_disk)
     if on_disk_executable is not None and on_disk_executable != executable:
         return False  # someone changed its mode
@@ -163,9 +176,10 @@ def _is_merge_output(
     want = _blob(tree, f"{result}:{path}")
     if conflicted:
         return _conflict_as_written(tree, path, result, start, want)
-    if _staged_entry(tree, path) != _result_entry(tree, result, path):
+    result_entry = _result_entry(tree, result, path)
+    if result_entry is None or _staged_entry(tree, path) != result_entry:
         return False
-    if want and _result_entry(tree, result, path)[0] == "120000":
+    if want and result_entry[0] == "120000":
         if _regular_link_matches(tree, path, result):
             return True
     if not want:  # a deletion: gone from the index, so it must be gone from disk too
@@ -175,9 +189,8 @@ def _is_merge_output(
 
 def _regular_link_matches(tree: Path, path: str, result: str, on_disk: Path | None = None) -> bool:
     """For core.symlinks=false, compare Git's filtered regular-file representation directly."""
-    if _result_entry(tree, result, path)[0] != "120000":
-        return False
-    if _W.git(tree, "config", "--type=bool", "core.symlinks").out != "false":
+    entry = _result_entry(tree, result, path)
+    if entry is None or entry[0] != "120000" or _core_symlinks_disabled(tree) is not True:
         return False
     target = tree / path if on_disk is None else on_disk
     content = _W.git(
@@ -194,17 +207,49 @@ def _regular_link_matches(tree: Path, path: str, result: str, on_disk: Path | No
 
 def _captured_blob(tree: Path, path: str, captured: Path, *, link: bool = False) -> str:
     """Hash captured bytes as the ORIGINAL Git result type, preserving literal link targets."""
-    if link and captured.is_symlink():
+    disabled = _core_symlinks_disabled(tree) if link else None
+    if link and disabled is None:
+        return ""
+    if link and disabled:
+        if not captured.is_file() or captured.is_symlink():
+            return ""
+        body = captured.read_bytes()
+    elif link and captured.is_symlink():
         body = read_link_bytes(captured)  # raw './target' and non-UTF-8 bytes
-    elif link and _W.git(tree, "config", "--type=bool", "core.symlinks").out == "false":
-        body = captured.read_bytes() if captured.is_file() else b""
-    elif not link and captured.is_file() and not captured.is_symlink():
+    elif link:
+        return ""  # native symlinks are enabled: a regular peer file is not merge output
+    elif captured.is_file() and not captured.is_symlink():
         body = captured.read_bytes()
     else:
         return ""
     # Link objects have no filters; their regular-file core.symlinks=false WORKING form does.
     options = ("--no-filters",) if link and captured.is_symlink() else (f"--path={path}",)
     return _W.git(tree, "hash-object", "--stdin", *options, input=body).out
+
+
+def _capture_matches(
+    tree: Path, path: str, result: str, conflicted: bool, start: str, captured: Path
+) -> tuple[bool, str]:
+    """Whether captured bytes, entry type and mode are exactly this merge's output."""
+    result_entry = _result_entry(tree, result, path)
+    if result_entry is None:
+        return False, f"{path}: merge result unreadable; original entry protected"
+    mode = result_entry[0]
+    ordinary = mode in {"100644", "100755"} and captured.is_file() and not captured.is_symlink()
+    linked = mode == "120000"
+    executable = _owner_executable(tree, captured) if ordinary else None
+    expected = _expected_blob(tree, path, result, start, conflicted)
+    exact = (
+        bool(expected)
+        and (linked or (ordinary and (executable is None or executable == (mode == "100755"))))
+        and (
+            _regular_link_matches(tree, path, result, captured)
+            or _captured_blob(tree, path, captured, link=linked) == expected
+        )
+    )
+    if exact:
+        return True, ""
+    return False, f"{path}: changed after validation; its original entry is protected, not put back"
 
 
 def _capture_for_put_back(
@@ -239,19 +284,7 @@ def _capture_for_put_back(
         RFS.rmtree_owned(scratch)
         return None, f"{path}: could not capture for protected put-back ({exc}); left as found"
     try:
-        mode = _result_entry(tree, result, path)[0]
-        ordinary = mode in {"100644", "100755"} and captured.is_file() and not captured.is_symlink()
-        linked = mode == "120000"
-        executable = _owner_executable(tree, captured) if ordinary else None
-        expected = _expected_blob(tree, path, result, start, conflicted)
-        exact = (
-            bool(expected)
-            and (linked or (ordinary and (executable is None or executable == (mode == "100755"))))
-            and (
-                _regular_link_matches(tree, path, result, captured)
-                or _captured_blob(tree, path, captured, link=linked) == expected
-            )
-        )
+        exact, problem = _capture_matches(tree, path, result, conflicted, start, captured)
     except BaseException as exc:
         reason = f"{path}: put-back was interrupted after capture"
         problem = _return_capture(tree, path, (scratch, captured), reason)
@@ -260,10 +293,7 @@ def _capture_for_put_back(
         raise
     if exact:
         return (scratch, captured), ""
-    return (
-        (scratch, captured),
-        f"{path}: changed after validation; its original entry is protected, not put back",
-    )
+    return (scratch, captured), problem
 
 
 def _return_capture(tree: Path, path: str, capture: tuple[Path, Path] | None, reason: str) -> str:
@@ -362,7 +392,10 @@ def _index_ownership(
         return False, "could not read its index entry; no index or path was restored"
     if conflicted and bool(unmerged) and staged == unmerged:
         return True, ""
-    if not conflicted and staged == _result_entry(tree, result, path):
+    expected = None if conflicted else _result_entry(tree, result, path)
+    if not conflicted and expected is None:
+        return False, "could not read its merge-result entry; no index or path was restored"
+    if not conflicted and staged == expected:
         return True, ""
     return False, "its index changed after validation; no index or path was restored"
 
@@ -446,22 +479,27 @@ def _restore_owned_index(
     return problem
 
 
+def _new_git_file_mode(executable: bool) -> int:
+    """Observe Git's native 0777/0666 creation mode under the process umask."""
+    with RFS.scratch_dir("ddflow-git-mode-") as directory:
+        probe = directory / "probe"
+        fd = os.open(probe, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o777 if executable else 0o666)
+        try:
+            return os.fstat(fd).st_mode & 0o777
+        finally:
+            os.close(fd)
+
+
 def _restore_head_exclusive(tree: Path, path: str, head: G.GitResult, source: str) -> str:
     """Create the immutable source's working bytes without replacing a peer's path."""
     kind = _head_entry_kind(head)
     if kind != "blob":
         return f"HEAD has {kind} entry, not one file/symlink; protected put-back refused"
     mode = head.out.split("\t", 1)[0].split()[0]
-    capability = _W.git(tree, "config", "--type=bool", "core.symlinks")
-    unset = (
-        capability.code == 1
-        and not capability.unavailable
-        and not capability.out
-        and not capability.err
-    )
-    if not capability.ok and not unset:
-        return f"could not read core.symlinks; refusing to choose a path type ({capability.err})"
-    symlink = mode == "120000" and capability.out != "false"
+    disabled = _core_symlinks_disabled(tree)
+    if disabled is None:
+        return "could not read core.symlinks; refusing to choose a path type"
+    symlink = mode == "120000" and not disabled
     if not symlink and mode not in {"100644", "100755", "120000"}:
         return f"unsupported HEAD entry mode {mode}; path not restored"
     # Link targets are raw blobs; their regular-file working representation is filtered.
@@ -480,7 +518,7 @@ def _restore_head_exclusive(tree: Path, path: str, head: G.GitResult, source: st
             RFS.atomic_write(
                 target,
                 content.out_bytes,
-                mode=new_git_file_mode(mode == "100755"),
+                mode=_new_git_file_mode(mode == "100755"),
                 exclusive=True,
                 fsync=False,
             )
