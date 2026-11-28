@@ -6,6 +6,7 @@ records expiry for the un-salvageable ones only.
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -30,9 +31,15 @@ from .model import Recovery
 from .recovery_notes import _no_git_entry, _note_no_git, _note_stale_base_ref
 
 # Compatibility re-exports: the scanner owns callers' import location, not the helper's home.
+_SHOWN_BLOCKERS = RM._SHOWN_BLOCKERS
 _landed_on_base = RM._landed_on_base
-_note_landed = RM._note_landed
 open_session_model = RM.open_session_model
+
+
+def _note_landed(*args, **kwargs) -> None:
+    """Keep patching the lazy package's legacy constant visible to the measurement helper."""
+    facade = sys.modules[__package__]
+    RM._note_landed(*args, shown_blockers=facade._SHOWN_BLOCKERS, **kwargs)
 
 
 def _expired_lease(it: Item, lease: Lease | None, now: float, grace_s: int) -> bool:

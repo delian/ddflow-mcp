@@ -54,10 +54,12 @@ def _note_landed(
     facts: RepoFacts | None = None,
     budget=None,
     cache: dict | None = None,
+    shown_blockers: int | None = None,
 ) -> None:
     """An item whose merge gate is done and whose commit is on the base, with nothing left in
     its tree, needs COMPLETING, not releasing (Ba2eff5726b): `release` only returned it to the
     queue to be claimed and merged again. Says what `complete` still wants, if anything."""
+    shown = _SHOWN_BLOCKERS if shown_blockers is None else shown_blockers
     if rec.salvageable is not False or rec.adopted or it.terminal:
         return  # a finished item is owed nothing: `complete` would record it twice
     sha = _landed_on_base(repo, cfg, it, facts)
@@ -93,12 +95,8 @@ def _note_landed(
         rec.advice = (
             head
             + f"`ddflow complete {it.id}` is refused for now: "
-            + "; ".join(b.split("\n")[0][:200] for b in v.blockers[:_SHOWN_BLOCKERS])
-            + (
-                f" (+{len(v.blockers) - _SHOWN_BLOCKERS} more)"
-                if len(v.blockers) > _SHOWN_BLOCKERS
-                else ""
-            )
+            + "; ".join(b.split("\n")[0][:200] for b in v.blockers[:shown])
+            + (f" (+{len(v.blockers) - shown} more)" if len(v.blockers) > shown else "")
             + f". Settle what `ddflow gate status {it.id}` shows, then "
             + f"`ddflow complete {it.id} --model <author model>`."
         )

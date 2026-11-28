@@ -20,8 +20,21 @@ from ddflow.infra.log import EventLog
 from ddflow.infra.log import _lock as event_locks
 from ddflow.services import leases as L
 from ddflow.services import recovery as SR
+from ddflow.services import recovery_measurement as RM
 from ddflow.services.leases import lifecycle as lease_lifecycle
+from ddflow.services.leases import recovery as scanner
 from ddflow.services.treefence import tree_snapshot
+
+
+def test_legacy_blocker_limit_patch_reaches_measurement(monkeypatch):
+    """The split must retain monkeypatch compatibility without owning a second default."""
+    seen = {}
+    monkeypatch.setattr(L, "_SHOWN_BLOCKERS", 1)
+    monkeypatch.setattr(RM, "_note_landed", lambda *args, **kwargs: seen.update(kwargs))
+
+    scanner._note_landed()
+
+    assert seen["shown_blockers"] == 1
 
 
 def test_propose_and_operator_actions_have_no_effect(repo):
