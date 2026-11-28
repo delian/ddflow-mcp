@@ -146,6 +146,51 @@ def test_a_merge_path_changed_since_it_was_written_is_reported_not_claimed_clean
     assert G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok, "marker kept for a person"
 
 
+def test_b2f629796fa_a_kept_peer_path_is_never_lost_to_a_whole_tree_abort(tmp_path, monkeypatch):
+    """A peer changed a merge-modified path before put-back, so that path is preserved.
+
+    Unlike the older failed-abort fixtures, this abort really succeeds on the unfixed code
+    and silently removes the peer's file. Protected rollback must refuse before calling it.
+    """
+    repo = _repo(tmp_path)
+    (repo / ".gitignore").write_text("ignored-peer.bin\n")
+    _run(repo, "add", ".gitignore")
+    _run(repo, "commit", "-qm", "ignore peer scratch")
+    real = W.git
+    aborts = []
+
+    def git(where, *args, **kw):
+        if args[:1] == ("merge",) and args[1:2] not in (("--abort",), ("--quit",)):
+            staged = real(where, "merge", "--no-ff", "--no-commit", "item")
+            assert staged.ok, staged.err
+            (repo / "code.py").write_text("the peer's replacement\n")
+            assert G.run(repo, "add", "code.py").ok
+            (repo / "peer-staged.py").write_text("independent staged work\n")
+            assert G.run(repo, "add", "peer-staged.py").ok
+            (repo / "peer-untracked.txt").write_text("untracked work\n")
+            (repo / "ignored-peer.bin").write_bytes(b"ignored peer state\x00")
+            return G.GitResult(128, "", RACE)
+        if args[:2] == ("merge", "--abort"):
+            aborts.append(args)
+        return real(where, *args, **kw)
+
+    monkeypatch.setattr(W, "git", git)
+
+    r = M._merge_here(repo, Config(), "item", "merge item")
+
+    assert (repo / "code.py").read_text() == "the peer's replacement\n"
+    assert _run(repo, "show", ":code.py") == "the peer's replacement"
+    assert aborts == [], "whole-tree abort discarded a path put-back had preserved"
+    assert not r.ok and "code.py" in r.err, r.err
+    assert "is as it was" not in r.err, "the protected failure was misreported as clean"
+    assert G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok, "failure left visible"
+    assert (repo / "new.py").exists() is False, "owned merge output was not restored"
+    assert (repo / "shard.jsonl").read_text() == "1\n", "committed peer state changed"
+    assert _run(repo, "show", ":peer-staged.py") == "independent staged work"
+    assert (repo / "peer-untracked.txt").read_text() == "untracked work\n"
+    assert (repo / "ignored-peer.bin").read_bytes() == b"ignored peer state\x00"
+
+
 def test_put_back_restores_a_conflicted_path_of_the_merge(tmp_path):
     from ddflow.infra.worktree import _mergeroll as RB
 
