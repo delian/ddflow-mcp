@@ -63,13 +63,27 @@ def _line(free: int, ids: list[str], more: int, moves: list[dict]) -> str:
     return text
 
 
+def _manual_refill(action: dict) -> bool:
+    return action.get("verb") in {"fill", "refill"} and action.get("mode") == "ask"
+
+
+def _auto_refill(action: dict) -> bool:
+    return action.get("verb") in {"fill", "refill"} and (action.get("mode") or "auto") == "auto"
+
+
 def _continuation(actions: list[dict], free: int) -> str:
     """The highest-value resume/question a bare launch plan would otherwise drop."""
     for a in actions:
         verb = str(a.get("verb") or "")
         if verb in {"recover", "resume", "complete"} and a.get("state") != "actionable":
             continue
-        if verb not in {"question", "approve-relay", "recover", "resume", "complete"}:
+        if verb not in {
+            "question",
+            "approve-relay",
+            "recover",
+            "resume",
+            "complete",
+        } and not _manual_refill(a):
             continue
         call = str((a.get("next_call") or {}).get("cli") or "")
         approval = a.get("approval") or {}
@@ -82,7 +96,7 @@ def _continuation(actions: list[dict], free: int) -> str:
             else ""
         )
         detail = call or str(a.get("question") or "")
-        spoken = "question" if verb == "approve-relay" else verb
+        spoken = "question" if verb == "approve-relay" or _manual_refill(a) else verb
         return (
             f"{spoken} {a.get('item', '')} [owner {a.get('owner', '')}; "
             f"deadline {a.get('deadline_at', '')}; budget {a.get('attempt_budget', '')}{exact}]: {detail}"
@@ -104,7 +118,11 @@ def _ready_ids(data: dict[str, Any], actions: list[dict]) -> list[str]:
     """Starts the bounded action rows actually permit, excluding same-item blocked recovery."""
     fills = [a for a in actions if a.get("verb") in {"fill", "refill"}]
     if fills:
-        return [str(a["item"]) for a in fills if a.get("state") == "actionable" and a.get("item")]
+        return [
+            str(a["item"])
+            for a in fills
+            if _auto_refill(a) and a.get("state") == "actionable" and a.get("item")
+        ]
     blocked = {
         str(a.get("item"))
         for a in actions
@@ -125,9 +143,7 @@ def _work_text(data: dict[str, Any], free: int, max_items: int, actions: list[di
     if continuation:
         return continuation
     ready = _ready_ids(data, actions)
-    admitted_fill = any(
-        a.get("verb") in {"fill", "refill"} and a.get("state") == "actionable" for a in actions
-    )
+    admitted_fill = any(_auto_refill(a) and a.get("state") == "actionable" for a in actions)
     if not ready or (free <= 0 and not admitted_fill):
         return _manual_question(actions)
     shown = ready[: max(1, min(free, max_items))]
@@ -140,14 +156,19 @@ def _work_text(data: dict[str, Any], free: int, max_items: int, actions: list[di
 def _plan_text(data: dict[str, Any], free: int, max_items: int) -> str:
     actions = data.get("actions") or []
     question = _continuation(
-        [a for a in actions if a.get("verb") in {"question", "approve-relay"}], free
+        [a for a in actions if a.get("verb") in {"question", "approve-relay"} or _manual_refill(a)],
+        free,
     )
     if question:
         work = _work_text(
             data,
             free,
             max_items,
-            [a for a in actions if a.get("verb") not in {"question", "approve-relay"}],
+            [
+                a
+                for a in actions
+                if not (a.get("verb") in {"question", "approve-relay"} or _manual_refill(a))
+            ],
         )
         return f"{question}; {work}" if work else question
     continuation = _continuation(actions, free)

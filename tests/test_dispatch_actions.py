@@ -220,6 +220,29 @@ def test_stop_off_omits_action_but_keeps_hard_refusal(repo):
     assert "dispatch.stop" in result.reason
 
 
+def test_ask_mode_refill_never_becomes_an_automatic_nudge_start(repo):
+    from ddflow.services.dispatch.nudge import _plan_text, decide
+
+    run_cli(repo, "task", "add", "READY", "--title", "ready")
+    code, out, err = run_cli(repo, "config", "dispatch.act.refill", "ask")
+    assert code == 0, out + err
+    result = dispatch(repo, agent="controller", briefs=False)
+    action = next(a for a in result.data["actions"] if a["verb"] == "refill")
+    assert action["mode"] == "ask"
+
+    text = _plan_text(result.data, result.data["free"], 5)
+    hint, _state = decide(result.data, {}, 100.0)
+
+    assert text.startswith("question READY")
+    assert "owner operator" in text
+    assert "start no-worktree:" not in text
+    assert "start:" not in text
+    assert action["next_call"]["cli"] in text
+    assert "start no-worktree:" not in hint
+    assert "start:" not in hint
+    assert "ddflow claim READY" in hint
+
+
 def test_wait_off_produces_a_bounded_empty_idle_stream(repo):
     run_cli(repo, "init")
     code, out, err = run_cli(repo, "config", "dispatch.act.wait", "off")
@@ -610,8 +633,9 @@ def test_adoption_routes_execute_with_observed_epoch(repo, monkeypatch, tmp_path
         assert payload["owner"]["lane"] == lane
 
 
-def test_fallback_launch_preserves_action_lane_and_declared_harness(log, cfg):
+def test_fallback_launch_preserves_action_lane_and_declared_harness(log, cfg, monkeypatch):
     from ddflow.api.dispatch import _launches
+    from ddflow.services.dispatch.actions import _monitor_action
     from ddflow.services.harnessreg import default_id, get, ids
 
     default = default_id()
@@ -625,16 +649,35 @@ def test_fallback_launch_preserves_action_lane_and_declared_harness(log, cfg):
         monitored_rows=[{"verb": "fill", "state": "actionable", "item": "READY", "lane": "lane-b"}],
         rows=[],
         me="ctl",
-        briefs=False,
+        briefs=True,
         templates={},
         repo=log.root,
     )
+    participants = {}
+
+    def brief(repo, item, for_agent, agent):
+        participants.update(for_agent=for_agent, agent=agent, item=item)
+        return f"for-agent:{for_agent}; requested-by:{agent}"
+
+    monkeypatch.setattr("ddflow.api.dispatch._brief_text", brief)
     lane_facts = {"lane-b": SimpleNamespace(harness=harness_id), "ctl": None}
 
     launch = _launches(read, lane_facts)["READY"]
 
     assert launch["lane"] == "lane-b"
     assert launch["harness"].id == harness_id
+    assert participants == {"for_agent": "lane-b", "agent": "ctl", "item": "READY"}
+    assert (
+        "for-agent:lane-b"
+        in _monitor_action(
+            cfg,
+            {"verb": "fill", "item": "READY", "state": "actionable", "next_call": {}},
+            controller="ctl",
+            repo=log.root,
+            launch=launch,
+            send_max_chars=4000,
+        )["send"]["text"]
+    )
 
 
 def test_send_cap_includes_long_identifiers_and_never_fakes_a_bound():

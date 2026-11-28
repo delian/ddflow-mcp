@@ -1472,10 +1472,12 @@
           respective count is exhausted; 0 disables both unattended routes. Guidance-
           only dispatch scope and person questions remain separate.
       dispatch.launches_per_h = 4   [default]
-          Most control-session refill launches per hour (default 4, D-autodrive-
-          answers). The contract carries this budget for the harness-neutral launcher;
-          a later mechanical actor must consume the same bound and no daemon schedule
-          is assumed.
+          Most fresh refill claims per rolling hour (default 4, D-autodrive-answers),
+          counted from first-ever lease.acquired records with no earlier item.started;
+          pause/interruption recovery uses resume_per_lane_h instead. Configurable by
+          file, CLI or MCP; no daemon schedule, harness or provider is assumed. This
+          is a mechanical-advice allowance, not permission for a person to stop
+          necessary work.
       dispatch.next_check_s = 240   [default]
           Seconds after which the control session should re-read an idle dispatch
           stream (default 240). The stream is advice, not a timer: a wait action names

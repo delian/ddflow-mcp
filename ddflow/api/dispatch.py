@@ -472,7 +472,7 @@ def _launches(read: _Read, lane_facts: dict[str, Any]) -> dict[str, dict[str, An
                 action["item"],
                 {
                     "lane": lane,
-                    "brief": _brief_text(read.repo, action["item"], read.me, lane)
+                    "brief": _brief_text(read.repo, action["item"], lane, read.me)
                     if read.briefs
                     else "",
                     "harness": HR.get(facts.harness) if facts is not None else None,
