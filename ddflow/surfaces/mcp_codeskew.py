@@ -245,12 +245,14 @@ def fresh_gate_decision(
     if not text:
         text = "fresh ddflow process completed without output"
     meta = {"exit": code, "fresh_process": True, "changed_files": len(files)}
-    unavailable = code == 2
+    unavailable = code == 2 and (
+        "fresh process unavailable" in text or "fresh process timed out" in text
+    )
     if unavailable:
         meta["unavailable"] = True
     return {
         "content": [{"type": "text", "text": text}],
-        "isError": code != 0,
+        "isError": code not in (0, 2) or unavailable,
         "_meta": meta,
     }
 

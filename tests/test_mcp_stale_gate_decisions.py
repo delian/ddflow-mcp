@@ -81,14 +81,16 @@ def test_fresh_cli_smoke_runs_checkout_code(repo: Path, monkeypatch: pytest.Monk
 
     assert run_cli(repo, "init")[0] == 0
     monkeypatch.setattr(CS, "_START", {})
-    CS.arm(repo / "ddflow")
     argv = CS._cli_argv(
         "ddflow_complete",
         repo,
         "me",
         {"id": "missing-stale-check", "check": True},
     )
+    assert str(CS.package_root().parent) in argv[2]
+    assert "--check" in argv
+    assert "missing-stale-check" in argv
     code, stdout, stderr = CS.fresh_cli(argv, timeout_s=30)
     text = stdout + stderr
-    assert code != 0
-    assert "missing-stale-check" in text or "missing" in text.lower()
+    assert code == 2
+    assert "missing-stale-check" in text
