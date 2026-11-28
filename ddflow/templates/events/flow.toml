@@ -80,7 +80,8 @@ exempt = "a state change of a record that already exists; it adds no text to com
 [[kind]]
 name = "worktree.created"
 doc = "A worktree was created for an item."
-fields = { "base" = ["str"], "branch" = ["str"], "path" = ["str"] }
+fields = { "base" = ["str"], "base_sha" = ["str"], "branch" = ["str"], "path" = ["str"] }
+lookup = { "base_sha" = "the commit sha the worktree forked from" }
 exempt = "a state change of a record that already exists; it adds no text to compare"
 
 [[kind]]

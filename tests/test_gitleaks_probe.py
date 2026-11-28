@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import stat
 from pathlib import Path
+from types import SimpleNamespace
 
 import _gitleaks
 from _gitleaks import find, skip_reason
@@ -34,6 +35,48 @@ def _env(monkeypatch, tmp_path: Path, *dirs: Path) -> None:
     monkeypatch.setenv("PRE_COMMIT_HOME", str(tmp_path / "no-cache"))
     monkeypatch.delenv("GOBIN", raising=False)
     monkeypatch.setattr(_gitleaks, "_real_home", lambda: tmp_path / "home")
+
+
+def _missing_passwd_entry(monkeypatch) -> None:
+    def missing(account: object) -> None:
+        raise KeyError(account)
+
+    monkeypatch.setattr(_gitleaks.pwd, "getpwuid", missing)
+    monkeypatch.setattr(_gitleaks.pwd, "getpwnam", missing)
+
+
+def test_missing_uid_uses_username_home(monkeypatch, tmp_path):
+    home = tmp_path / "home"
+    good = _fake(home / "go" / "bin", WORKING)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    monkeypatch.setenv("PRE_COMMIT_HOME", str(tmp_path / "no-cache"))
+    monkeypatch.delenv("GOBIN", raising=False)
+    _missing_passwd_entry(monkeypatch)
+    monkeypatch.setattr(_gitleaks.getpass, "getuser", lambda: "account")
+    monkeypatch.setattr(
+        _gitleaks.pwd,
+        "getpwnam",
+        lambda name: SimpleNamespace(pw_dir=str(home)),
+    )
+    assert find() == str(good)
+
+
+def test_missing_passwd_entry_still_uses_path(monkeypatch, tmp_path):
+    good = _fake(tmp_path / "path", WORKING)
+    monkeypatch.setenv("PATH", str(good.parent))
+    monkeypatch.setenv("PRE_COMMIT_HOME", str(tmp_path / "no-cache"))
+    monkeypatch.delenv("GOBIN", raising=False)
+    _missing_passwd_entry(monkeypatch)
+    assert find() == str(good)
+
+
+def test_missing_passwd_entry_without_candidates_skips_cleanly(monkeypatch, tmp_path):
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    monkeypatch.setenv("PRE_COMMIT_HOME", str(tmp_path / "no-cache"))
+    monkeypatch.delenv("GOBIN", raising=False)
+    _missing_passwd_entry(monkeypatch)
+    assert find() is None
+    assert "not installed" in skip_reason()
 
 
 def test_a_broken_candidate_first_on_path_is_passed_over(monkeypatch, tmp_path):
