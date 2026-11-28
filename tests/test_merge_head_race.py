@@ -1449,6 +1449,39 @@ def test_capture_never_reuses_or_removes_a_preexisting_peer_scratch(tmp_path, mo
     assert (repo / "code.py").read_text() == "item\n"
 
 
+def test_capture_permissioning_never_chmods_a_replacement_symlink_target(tmp_path, monkeypatch):
+    """The chmod retains its opened directory even if a peer replaces its pathname."""
+    if os.name == "nt":
+        pytest.skip("POSIX directory descriptors and symlink mode semantics are required")
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    candidate = tmp_path / ".ddflow-put-back-race"
+    moved = tmp_path / "moved-capture"
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    (victim / "notes.txt").write_text("peer target must stay private\n")
+    victim.chmod(0o750)
+    real_open = os.open
+    swapped = []
+
+    def open_then_replace(path, *args, **kwargs):
+        fd = real_open(path, *args, **kwargs)
+        if Path(path) == candidate and not swapped:
+            candidate.rename(moved)
+            candidate.symlink_to(victim, target_is_directory=True)
+            swapped.append((candidate, moved))
+        return fd
+
+    monkeypatch.setattr(os, "open", open_then_replace)
+    with pytest.raises(OSError, match="replaced"):
+        RB._new_capture_dir(candidate)
+
+    assert swapped, "the descriptor-to-chmod replacement window was not exercised"
+    assert victim.stat().st_mode & 0o777 == 0o750
+    assert (victim / "notes.txt").read_text() == "peer target must stay private\n"
+    assert moved.stat().st_mode & 0o777 == 0o700
+
+
 def test_executable_restore_never_chmods_a_peer_replacement_after_publication(
     tmp_path, monkeypatch
 ):

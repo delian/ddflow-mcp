@@ -23,6 +23,7 @@ was put back; otherwise it stays, so the half-merge stays visible to a person an
 
 from __future__ import annotations
 
+import os
 import re
 import stat
 from itertools import islice
@@ -54,6 +55,7 @@ _RECOVERY_ENTRIES = 64
 _CAPTURE_MARKER = "CAPTURE"
 _CAPTURE_PAYLOAD = "payload"
 _CAPTURE_FORMAT = b"ddflow merge put-back capture v1\n"
+_CAPTURE_DIR_MODE = 0o700
 
 
 def _literal(path: str) -> str:
@@ -271,16 +273,51 @@ def _capture_matches(
     return False, f"{path}: changed after validation; its original entry is protected, not put back"
 
 
+def _chmod_capture_fd(fd: int) -> None:
+    """Permission one open capture directory, never the path a peer may have substituted."""
+    try:
+        os.fchmod(fd, _CAPTURE_DIR_MODE)
+    except OSError as original:
+        # Linux O_PATH descriptors reject fchmod. Their stable proc/devfd name still names
+        # the OPEN directory even when the capture pathname has become somebody else's link.
+        for root in ("/proc/self/fd", "/dev/fd"):
+            try:
+                Path(root, str(fd)).chmod(_CAPTURE_DIR_MODE)
+            except OSError:
+                continue
+            return
+        raise original
+
+
 def _new_capture_dir(path: Path) -> None:
     """Create one fresh owner-readable capture directory without reusing a peer's path.
 
     Capture metadata is private implementation state, not a restored worktree file: an umask
     that removes owner read must not make crash recovery or temp-tree measurement impossible.
-    ``mkdir`` without ``exist_ok`` is the ownership boundary; a pre-existing entry is refused
-    before any chmod, which is therefore unprivileged and limited to the directory just made.
+    ``mkdir`` without ``exist_ok`` is the ownership boundary. Permissioning uses a no-follow
+    descriptor and verifies its identity, never a pathname chmod through a replacement link.
     """
-    path.mkdir(mode=0o700)
-    path.chmod(0o700)
+    path.mkdir(mode=_CAPTURE_DIR_MODE)
+    if os.name == "nt":
+        return
+    execute_only = getattr(
+        os, "O_PATH", getattr(os, "O_EXEC", getattr(os, "O_SEARCH", os.O_RDONLY))
+    )
+    flags = execute_only | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(path, flags)
+    try:
+        _chmod_capture_fd(fd)
+        opened = os.fstat(fd)
+        current = path.lstat()
+        if not stat.S_ISDIR(current.st_mode) or (current.st_dev, current.st_ino) != (
+            opened.st_dev,
+            opened.st_ino,
+        ):
+            raise OSError(f"new capture directory was replaced during permission setup: {path}")
+        if stat.S_IMODE(opened.st_mode) != _CAPTURE_DIR_MODE:
+            raise OSError(f"could not make new capture directory owner-readable: {path}")
+    finally:
+        os.close(fd)
 
 
 def _capture_for_put_back(
