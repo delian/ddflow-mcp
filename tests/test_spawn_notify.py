@@ -101,6 +101,58 @@ def test_masters_maps_each_lane_to_who_started_it(repo):
                                   binding=True, summary=""), "lead", {LANE: "lead"})  # fmt: skip
 
 
+def test_b007e85f0c9_removal_after_open_does_not_make_unreadable_absent(repo, monkeypatch):
+    """B007e85f0c9: presence comes from the initial open, not a racy second stat."""
+    REG.path(repo, LANE).write_text("{ momentarily unreadable")
+    real_open = Path.open
+
+    def unlink_after_open(file, *args, **kwargs):
+        handle = real_open(file, *args, **kwargs)
+        if file == REG.path(repo, LANE):
+            file.unlink()
+        return handle
+
+    monkeypatch.setattr(Path, "open", unlink_after_open)
+    assert NT.masters(repo).of(LANE) is None
+
+
+def test_b007e85f0c9_a_nul_lane_id_is_absent_not_unresolved(repo):
+    """B007e85f0c9: an impossible registry path preserves read()'s invalid/absent result."""
+    assert NT.masters(repo).of("bad\0lane") == ""
+
+
+@pytest.mark.parametrize("door", ["push", "brief"])
+@pytest.mark.parametrize("invalid_entry", ["{ not json", f'{{"lane": "{LANE}"}}'])
+def test_b007e85f0c9_an_unreadable_registry_entry_holds_the_lane_end(
+    repo, clock, door, invalid_entry
+):
+    """B007e85f0c9: an unresolved owner must not acknowledge a lane end as nobody's."""
+    cfg = Config.load(repo)
+    lead = EventLog(repo, "lead")
+    HD.push(repo, lead, cfg, "lead")
+    before = SN.read(repo, "lead").mark
+    entry = REG.read(repo, LANE)
+    assert entry is not None
+    REG.path(repo, LANE).write_text(invalid_entry)
+    _end(repo)
+
+    def open_door() -> str:
+        if door == "brief":
+            return HD.brief_section(repo, lead, cfg, fold(lead.read_all(), strict=False), "lead")
+        return HD.push(repo, lead, cfg, "lead")
+
+    clock.t += cfg.changes.min_interval_s + 1
+    with pytest.raises(NT.MasterUnavailable, match=LANE) as failure:
+        open_door()
+    assert "restore a valid lane registry entry" in str(failure.value)
+    assert SN.read(repo, "lead").mark == before
+
+    REG.write(entry)
+    clock.t += cfg.changes.min_interval_s + 1
+    assert LANE in open_door()
+    assert SN.read(repo, "lead").mark > before
+
+
 def test_a_master_is_found_past_the_registry_listing_cap(repo, monkeypatch):
     monkeypatch.setattr(REG, "MAX_ENTRIES", 0)  # a listing would see no lane at all
     assert NT.masters(repo).of(LANE) == "lead"
