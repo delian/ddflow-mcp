@@ -482,6 +482,50 @@ def _adopt_resume(
     return action
 
 
+def _steered_step(
+    cfg: Any,
+    rest: Rest,
+    controller: str,
+    repo: Any,
+    actions: list[dict[str, Any]],
+    move: Any,
+    lane: str,
+    facts: dict[str, Any],
+    owner: str,
+) -> tuple[dict[str, Any] | None, int]:
+    kind = str(getattr(move, "verb", "") or "").upper()
+    why = str(getattr(move, "text", "") or kind.lower())
+    item = str(facts.get("item") or "")
+    verb = {"RESUME": "resume", "YIELD": "park", "NUDGE": "wait"}.get(kind, "wait")
+    adopt = verb == "resume" and lane != controller and _adoptable(owner)
+    if rest.paused and verb == "resume":
+        return None, 1
+    if verb == "resume" and _merge_resume(actions, lane, item, why):
+        return None, 0
+    if adopt:
+        action = _adopt_resume(
+            cfg,
+            lane,
+            item,
+            controller,
+            repo,
+            why,
+            epoch=rest.epochs.get(lane, int(facts.get("owner_epoch") or 0)),
+        )
+    else:
+        action = mechanical_action(
+            cfg,
+            verb,
+            item=item,
+            lane=lane,
+            controller=controller,
+            repo=repo,
+            why=why,
+            evidence=[{"kind": "lanes.advise", "detail": why}],
+        )
+    return (None, 1) if action["mode"] == "off" else (action, 0)
+
+
 def _steered(
     cfg: Any, rest: Rest, controller: str, repo: Any, actions: list[dict[str, Any]]
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
@@ -492,44 +536,16 @@ def _steered(
         facts = _lane_facts(rest.lanes, lane)
         owner = rest.owners.get(lane) or str(facts.get("owner") or facts.get("controller") or "")
         kind = str(getattr(move, "verb", "") or "").upper()
-        why = str(getattr(move, "text", "") or kind.lower())
-        item = str(facts.get("item") or "")
-        verb = {"RESUME": "resume", "YIELD": "park", "NUDGE": "wait"}.get(kind, "wait")
-        adopt = verb == "resume" and lane != controller and _adoptable(owner)
+        adopt = kind == "RESUME" and lane != controller and _adoptable(owner)
         if controller not in (owner, lane) and not adopt:
             peers.append(_peer(lane, facts, owner))
             continue
-        if rest.paused and verb == "resume":
-            omitted += 1
-        elif verb == "resume" and _merge_resume(actions, lane, item, why):
-            pass
-        else:
-            action = (
-                _adopt_resume(
-                    cfg,
-                    lane,
-                    item,
-                    controller,
-                    repo,
-                    why,
-                    epoch=rest.epochs.get(lane, int(facts.get("owner_epoch") or 0)),
-                )
-                if adopt
-                else mechanical_action(
-                    cfg,
-                    verb,
-                    item=item,
-                    lane=lane,
-                    controller=controller,
-                    repo=repo,
-                    why=why,
-                    evidence=[{"kind": "lanes.advise", "detail": why}],
-                )
-            )
-            if action["mode"] == "off":
-                omitted += 1
-            else:
-                actions.append(action)
+        action, skipped = _steered_step(
+            cfg, rest, controller, repo, actions, move, lane, facts, owner
+        )
+        omitted += skipped
+        if action is not None:
+            actions.append(action)
     return actions, peers, omitted
 
 
