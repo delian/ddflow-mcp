@@ -278,7 +278,10 @@ def _capture_for_put_back(
     """
     on_disk = tree / path
     if not on_disk.exists() and not on_disk.is_symlink():
-        if _blob(tree, f"{result}:{path}"):
+        result_entry = _result_entry(tree, result, path)
+        if result_entry is None:
+            return None, f"{path}: merge result unreadable; no path was restored"
+        if any(result_entry):
             return None, f"{path}: disappeared after validation; no path was restored"
         return None, ""
     if not (on_disk.is_file() or on_disk.is_symlink()):
