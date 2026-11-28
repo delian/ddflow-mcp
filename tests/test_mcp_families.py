@@ -36,6 +36,8 @@ def test_a_shared_choice_parameter_lists_every_actions_values():
     view = FS.family_entry("ddflow_view")["inputSchema"]["properties"]["view"]["description"]
     assert len(view) <= FS.LISTED_TEXT_MAX
     assert "lanes:" in view
+    view_enum = FS.family_entry("ddflow_view")["inputSchema"]["properties"]["view"]["enum"]
+    assert {"state", "brief", "summary", "forecast", "fleet", "resume"} <= set(view_enum)
 
 
 @pytest.mark.parametrize("family", FAMILY_NAMES)

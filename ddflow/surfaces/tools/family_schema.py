@@ -136,6 +136,19 @@ def _joined_params(family: Family) -> set[str]:
     return {n for n, seen in values.items() if len(seen) > 1}
 
 
+def _joined_choices(family: Family, arg: str) -> tuple[str, ...]:
+    """All bounded choices a joined parameter can take across its actions."""
+    choices: set[str] = set()
+    for tool in family.members.values():
+        cmd = DECLARED.get(tool)
+        if cmd is None:
+            continue
+        param = next((p for p in cmd.params if p.name == arg), None)
+        if param is not None:
+            choices.update(param.choices or ())
+    return tuple(sorted(choices))
+
+
 def _listed(text: str) -> str:
     """``text`` as a family lists it: whole when short, else cut at the last sentence end that
     fits, or at a word, and marked as cut."""
@@ -184,6 +197,7 @@ def family_entry(name: str, rare: frozenset[str] = RARE_TOOLS) -> dict[str, Any]
     """The ``tools/list`` entry of family ``name``."""
     family = FAMILIES[name]
     union = _union(family, rare)
+    joined = _joined_params(family)
     params = tuple(
         Param(
             n,
@@ -196,6 +210,10 @@ def family_entry(name: str, rare: frozenset[str] = RARE_TOOLS) -> dict[str, Any]
     for n, (types, _text) in union.items():
         if len(types) > 1:
             schema["properties"][n]["type"] = sorted(types)
+        if n in joined:
+            choices = _joined_choices(family, n)
+            if choices:
+                schema["properties"][n]["enum"] = list(choices)
     schema["properties"][ACTION] = {
         "type": "string",
         "enum": list(family.actions()),
