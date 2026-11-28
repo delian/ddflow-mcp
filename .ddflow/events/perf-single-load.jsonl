@@ -149,3 +149,4 @@
 {"agent":"perf-single-load","data":{"tags":["perf","scalability","priority-high","prio-p1","wave:2"]},"id":"ea62fa0fc2d7a8bd14b4296d3","kind":"task.updated","lamport":248664,"schema":1,"subject":"PS-state-checkpoint","ts":"2026-11-28T08:30:14.492387Z"}
 {"agent":"perf-single-load","data":{"tags":["perf","scalability","tiering","wave:3"]},"id":"e9d4bbc5b4bf4ebf41c5e3e17","kind":"task.updated","lamport":248665,"schema":1,"subject":"PS-tier-writer","ts":"2026-11-28T08:30:14.638313Z"}
 {"agent":"perf-single-load","data":{"at":1795854638.9543977,"holder":"perf-single-load"},"id":"e465023c552ef1ffab4e3b6ed","kind":"lease.renewed","lamport":248669,"schema":1,"subject":"PS-single-load","ts":"2026-11-28T08:30:39.131361Z"}
+{"agent":"perf-single-load","data":{"at":1795856545.2624094,"holder":"perf-single-load"},"id":"e4aff958e74d8539799de5dab","kind":"lease.renewed","lamport":248810,"schema":1,"subject":"PS-single-load","ts":"2026-11-28T09:02:25.581143Z"}
