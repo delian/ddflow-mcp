@@ -8,8 +8,6 @@ from __future__ import annotations
 import re
 import shlex
 
-from ...adapters import fs as FS
-
 _NODE = re.compile(r"[\w./-]+\.py::[^\s`]+")
 
 
@@ -41,11 +39,13 @@ def _checkable(probe: str) -> bool:
     )
 
 
-#: A file path: slash-separated words, optional absolute root and extension, or a root filename
-#: with a nonnumeric extension. ``n/a``, common prose alternatives and version numbers are not paths.
+#: A file path: an explicit root, at least two relative directories, an uppercase basename such
+#: as docs/README, or a nonnumeric extension. Bare ratios and prose alternatives are not paths.
 _FILE = re.compile(
-    r"(?<![\w./-])(?!(?:n/a|yes/no|and/or|true/false|on/off|read/write|e\.g\.?|i\.e\.?)\b)(?:/?[\w.-]+(?:/[\w.-]+)+|(?!\d+(?:\.\d+)*\.)[\w.-]*\.[A-Za-z]\w*)\b",
-    re.IGNORECASE,
+    r"(?<![\w./-])(?!(?i:n/a|yes/no|and/or|true/false|on/off|read/write|e\.g\.?|i\.e\.?)\b)"
+    r"(?:(?:/|\.{1,2}/)[\w.-]+(?:/[\w.-]+)*|/?(?:[\w.-]+/){2,}[\w.-]+|"
+    r"/?[\w.-]+/[A-Z][A-Z0-9_-]+|"
+    r"(?!\d+(?:\.\d+)*\.)/?(?:[\w.-]+/)*[\w.-]*\.[A-Za-z]\w*)\b"
 )
 #: A commit sha in a refutation: letters and digits, so neither a word ("defaced") nor a
 #: number (a date) is one.
@@ -59,6 +59,7 @@ _PROSE_COMMAND_START = re.compile(
 )
 #: Runners whose `run` subcommand always needs a script name (unlike e.g. `cargo run`).
 _RUN_NEEDS_SCRIPT = {
+    ("bun", "run"),
     ("go", "run"),
     ("npm", "run"),
     ("pnpm", "run"),
@@ -93,12 +94,14 @@ _ENV_OPTIONS_WITH_VALUE = {"-u", "--unset", "-C", "--chdir"}
 _ENV_FLAGS = {"-0", "--null", "-i", "--ignore-environment", "-v", "--debug"}
 _ENV_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
 #: D-refutation-structured-form-2026-11-28 rejected [review].probe_commands and free-text
-#: configurable matching. These common names plus PATH validate only backticked commands;
-#: the deterministic defaults remain available when an optional runner is not installed.
+#: configurable matching. These common names validate backticked commands without consulting
+#: the host's PATH; another executable can always be named explicitly by its path.
 _COMMAND_WORDS = {
+    "bun",
     "ddflow",
     "git",
     "go",
+    "just",
     "make",
     "npm",
     "pnpm",
@@ -191,10 +194,7 @@ def _invokes_pytest(words: list[str], index: int) -> bool:
         return True
     if index == 1:
         return False
-    if (
-        _is_python(words[0])
-        and words[index - 1] == "-m"
-    ):
+    if _is_python(words[0]) and words[index - 1] == "-m":
         return True
     _run_index, script_index = _runner_invocation(words)
     if script_index == index:
@@ -329,12 +329,7 @@ def _quotes_a_command(probe: str) -> bool:
             return True
         if len(words) == 1 or _missing_required_argument(words):
             continue
-        if (
-            words[0].rsplit("/", 1)[-1] in _COMMAND_WORDS
-            or _is_python(words[0])
-            or "/" in words[0]
-            or FS.which(words[0]) is not None
-        ):
+        if words[0].rsplit("/", 1)[-1] in _COMMAND_WORDS or _is_python(words[0]) or "/" in words[0]:
             return True
 
     return False

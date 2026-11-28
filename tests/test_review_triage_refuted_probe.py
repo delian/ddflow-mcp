@@ -33,6 +33,7 @@ def _refute(repo, probe):
         "`the tests pass`",
         "`works for me`",
         "`npm run`",
+        "`bun run`",
         "`npm run --silent`",
         "`npm run --prefix 3.11`",
         "`uv run --python 3.11`",
@@ -64,8 +65,8 @@ def _refute(repo, probe):
         "`/usr/bin/npm run`",
         "`/usr/bin/uv run --python 3.11`",
         "`pytest -k`",
-        "`pytest \"-k\"`",
-        "`python \"-m\"`",
+        '`pytest "-k"`',
+        '`python "-m"`',
         "`pytest -k -q`",
         "`python -m pytest -k`",
         "`uv run pytest -k`",
@@ -88,6 +89,12 @@ def _refute(repo, probe):
         "and/or",
         "true/false",
         "on/off",
+        "not reproducible: A/B runs both pass",
+        "pass/fail",
+        "input/output",
+        "1/2",
+        "24/7",
+        "`sort order`",
         "`yes/no`",
         "`and/or`",
         "`true/false`",
@@ -151,12 +158,23 @@ def test_a_refutation_on_an_uncheckable_probe_is_refused_and_records_nothing(rep
         "`./scripts/check` succeeds",
         "`/definitely-not-installed/python` succeeds",
         "`pytest -q -k expression` passes",
-        "`pytest -q -k \"not slow\"` passes",
+        '`pytest -q -k "not slow"` passes',
         "ran `uv sync`: nothing to change",
+        "`bun test` passes",
+        "`just test` passes",
     ],
 )
 def test_a_checkable_refutation_is_recorded(repo, tmp_path, probe):
     _setup(repo, tmp_path, gates=("critic",))
+    out = _refute(repo, probe)
+    assert out.exit == 0, out.reason
+    assert [e.data["verdict"] for e in _triaged(repo)] == ["refuted"]
+
+
+@pytest.mark.parametrize("probe", ["`pytest -q`", "`bun test`", "`just test`"])
+def test_a_command_probe_does_not_depend_on_the_host_path(repo, tmp_path, monkeypatch, probe):
+    _setup(repo, tmp_path, gates=("critic",))
+    monkeypatch.setenv("PATH", "")
     out = _refute(repo, probe)
     assert out.exit == 0, out.reason
     assert [e.data["verdict"] for e in _triaged(repo)] == ["refuted"]
