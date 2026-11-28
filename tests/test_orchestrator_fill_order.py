@@ -18,16 +18,19 @@ ready work. The fill order is now an explicit, testable selection:
 
 from __future__ import annotations
 
+import time
+
 from ddflow.core.model import fold
 from ddflow.core.schedule import plan
 from ddflow.services.orchestrator import fill_order
 
 
-def _task(log, tid, *, parent, priority, tags=(), globs=None):
+def _task(log, tid, *, parent, priority, tags=(), globs=None, kind="task"):
     log.append(
         "task.added",
         tid,
         {
+            "kind": kind,
             "parent": parent,
             "priority": priority,
             "tags": list(tags),
@@ -51,6 +54,17 @@ def _ready_ids(st, cfg):
     return [i.id for i in plan(st, cfg).ready]
 
 
+def test_research_doc_and_job_count_as_unphased_work(log, cfg):
+    log.append("phase.added", "P1", {"title": "phase"})
+    _task(log, "TASK", parent="P1", priority=1)
+    _task(log, "DOC", parent="", priority=100, kind="doc")
+    _task(log, "RESEARCH", parent="", priority=100, kind="research")
+    _task(log, "JOB", parent="", priority=100, kind="job")
+    st = fold(log.read_all())
+    assert _ready_ids(st, cfg)[:3] == ["DOC", "JOB", "RESEARCH"]
+    assert _ready_ids(st, cfg)[-1] == "TASK"
+
+
 def test_interrupted_bug_unphased_generic_are_offered_in_fill_order(log, cfg):
     st = _state(log)
     p = plan(st, cfg)
@@ -60,7 +74,7 @@ def test_interrupted_bug_unphased_generic_are_offered_in_fill_order(log, cfg):
 
 def test_fill_order_is_the_same_policy_as_a_named_function(log, cfg):
     st = _state(log)
-    live = st.active_leases(cfg.lease.grace_s)
+    live = st.active_leases(time.time(), cfg.lease.grace_s)
     items = [st.items[i] for i in ("FEAT", "LOOSE", "STALLED", "FIXBUG")]  # scrambled
     assert [i.id for i in fill_order(cfg, st, items, live=live)] == [
         "STALLED",
