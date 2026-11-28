@@ -93,6 +93,19 @@ def _staged_entry(tree: Path, path: str) -> tuple[str, str] | None:
     return (mode, blob) if stage == "0" else ("", "")
 
 
+def _unmerged_entries(tree: Path, path: str) -> tuple[tuple[str, str, str], ...] | None:
+    """All stage-1/2/3 ``(mode, blob, stage)`` entries, or None when unreadable."""
+    r = _W.git(tree, "ls-files", "-s", "--", _literal(path))
+    if not r.ok:
+        return None
+    entries = []
+    for line in r.out.splitlines():
+        mode, blob, stage = [*line.split("\t", 1)[0].split(), "", "", ""][:3]
+        if stage in {"1", "2", "3"}:
+            entries.append((mode, blob, stage))
+    return tuple(entries)
+
+
 def _result_entry(tree: Path, result: str, path: str) -> tuple[str, str]:
     """``(mode, blob)`` of ``path`` in the merge result tree, ("", "") when it has none."""
     r = _W.git(tree, "ls-tree", result, "--", _literal(path))
@@ -337,7 +350,13 @@ def _head_entry_kind(head: G.GitResult) -> str:
 
 
 def _restore_owned_index(
-    tree: Path, path: str, result: str, conflicted: bool, source: str, head_present: bool
+    tree: Path,
+    path: str,
+    result: str,
+    conflicted: bool,
+    unmerged: tuple[tuple[str, str, str], ...],
+    source: str,
+    head_present: bool,
 ) -> str:
     """Validate and restore one index entry inside Git's own ``index.lock`` transaction.
 
@@ -358,9 +377,11 @@ def _restore_owned_index(
         return f"could not lock the index for protected put-back ({exc})"
     problem = ""
     try:
-        staged = _staged_entry(tree, path)
+        staged = _unmerged_entries(tree, path) if conflicted else _staged_entry(tree, path)
         owned = staged is not None and (
-            not any(staged) if conflicted else staged == _result_entry(tree, result, path)
+            bool(unmerged) and staged == unmerged
+            if conflicted
+            else staged == _result_entry(tree, result, path)
         )
         if not owned:
             problem = (
@@ -444,13 +465,13 @@ def _restore_head_exclusive(tree: Path, path: str, head: G.GitResult, source: st
             # Symlink creation is exclusive too: a peer target raises FileExistsError.
             (tree / path).symlink_to(content.out_bytes)
         else:
-            RFS.atomic_write(
-                tree / path,
-                content.out_bytes,
-                mode=0o755 if mode == "100755" else None,
-                exclusive=True,
-                fsync=False,
-            )
+            target = tree / path
+            RFS.atomic_write(target, content.out_bytes, exclusive=True, fsync=False)
+            if mode == "100755":
+                created = target.stat().st_mode
+                # atomic_write's default creates 0666 & ~umask. Git's executable form turns
+                # each surviving read bit into its matching execute bit: 0777 & ~umask.
+                target.chmod(created | ((created & 0o444) >> 2))
     except OSError as exc:
         return f"could not restore without replacing another path ({exc})"
     return ""
@@ -460,6 +481,10 @@ def _put_back_one(tree: Path, path: str, result: str, conflicted: bool, start: s
     """Put back one of the merge's paths; the reason it could not, or ""."""
     if not _is_merge_output(tree, path, result, conflicted, start):
         return f"{path}: not exactly what the merge wrote; left as found for a person"
+    unmerged = _unmerged_entries(tree, path) if conflicted else ()
+    if conflicted and not unmerged:
+        detail = "could not be read" if unmerged is None else "are absent"
+        return f"{path}: its conflict stage entries {detail}; left for a person"
     capture, problem = _capture_for_put_back(tree, path, result, conflicted, start)
     if problem:
         return _return_capture(tree, path, capture, problem)
@@ -477,7 +502,7 @@ def _put_back_one(tree: Path, path: str, result: str, conflicted: bool, start: s
             "index and path left for a person"
         )
         return _return_capture(tree, path, capture, reason)
-    problem = _restore_owned_index(tree, path, result, conflicted, source, bool(head.out))
+    problem = _restore_owned_index(tree, path, result, conflicted, unmerged, source, bool(head.out))
     if problem:
         reason = f"{path}: {problem}"
         return _return_capture(tree, path, capture, reason) if capture else reason
