@@ -1,11 +1,17 @@
 """The application layer: wire-shape parity between the CLI and MCP surfaces.
 
 Split from tests/test_api_layer.py (rule r-small-files); helpers live in api_layer_support.py.
+
+Slow tier (Bae3366fc63): a case per migrated tool, each a CLI start, is too dear for every selected
+ci. The one check no import closure reaches, a typed tool without its wire-shape row, runs always
+through tests/test_wire_shape_rows_always.py; these cases run when a change reaches them and in
+every whole-suite run.
 """
 
 from __future__ import annotations
 
 import re
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -24,10 +30,6 @@ from api_layer_support import (
 from conftest import run_cli
 
 from ddflow.surfaces.mcp import TOOLS
-
-#: A contract test of generated or shared content (a new typed tool without its wire-shape row): a change to files no import reaches
-#: can break it, so every selected ci runs it (GM-guard-tier).
-ALWAYS = True
 
 #: How far apart the CLI's and the MCP call's readings of one clock age may be (seconds):
 #: they run one after the other, so a loaded host gives seconds, never minutes.
@@ -56,22 +58,8 @@ def _same_document(tool: str, cli_out: str, text: str) -> None:
     )
 
 
-@pytest.mark.parametrize("tool", sorted(MIGRATED_WIRE_SHAPES))
-def test_a_migrated_tool_reproduces_its_CLI_json_exactly(repo, tool):
-    """One test for every migration, present and future.
-
-    Compares the two payloads WITHOUT indexing into either. The bespoke version of this
-    reached for `["findings"]` on the MCP side, which validated the contents while
-    accommodating the exact shape change it was written to prevent -- so the
-    generalisation is not tidiness, it is the thing that makes the check honest.
-    """
-    import json as _json
-
-    # A real `ddflow mcp` runs through cli.main, which registers the command table `doctor`
-    # checks references against (Bc782b6c724); an in-process server needs the import too.
-    import ddflow.surfaces.cli  # noqa: F401
-    from ddflow.surfaces.mcp import Server
-
+def _seed(repo: Path) -> None:
+    """The records every wire case reads, written through the real CLI."""
     run_cli(repo, "init")
     run_cli(repo, "phase", "add", "P1", "--title", "P")
     run_cli(repo, "task", "add", "T1", "--title", "T1 fixture", "--phase", "P1", "--globs", "a.py")
@@ -118,6 +106,42 @@ def test_a_migrated_tool_reproduces_its_CLI_json_exactly(repo, tool):
         "--how",
         "b",
     )
+
+
+def _seeded_repo(repo: Path, template: Path) -> None:
+    """Make ``repo`` the seeded repository. The first case seeds its own and keeps a copy at
+    ``template``; later cases copy that back, so the eight CLI starts of the setup are paid once
+    per worker and not once per tool (Bae3366fc63). Every case still gets a tree of its own."""
+    if template.is_dir():
+        shutil.rmtree(repo)
+        shutil.copytree(template, repo, symlinks=True)
+    else:
+        _seed(repo)
+        shutil.copytree(repo, template, symlinks=True)
+
+
+@pytest.fixture(scope="module")
+def seed_template(tmp_path_factory) -> Path:
+    return tmp_path_factory.mktemp("wire-seed") / "proj"
+
+
+@pytest.mark.parametrize("tool", sorted(MIGRATED_WIRE_SHAPES))
+def test_a_migrated_tool_reproduces_its_CLI_json_exactly(repo, seed_template, tool):
+    """One test for every migration, present and future.
+
+    Compares the two payloads WITHOUT indexing into either. The bespoke version of this
+    reached for `["findings"]` on the MCP side, which validated the contents while
+    accommodating the exact shape change it was written to prevent -- so the
+    generalisation is not tidiness, it is the thing that makes the check honest.
+    """
+    import json as _json
+
+    # A real `ddflow mcp` runs through cli.main, which registers the command table `doctor`
+    # checks references against (Bc782b6c724); an in-process server needs the import too.
+    import ddflow.surfaces.cli  # noqa: F401
+    from ddflow.surfaces.mcp import Server
+
+    _seeded_repo(repo, seed_template)
     # A fixed probe result for every companion, so neither surface shells out to detect
     # one. Each probe runs the real tool (npx, docker, ...) with a timeout, and two live
     # probes need not agree: under load one times out (`unknown`) while the other
