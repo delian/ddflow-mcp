@@ -152,6 +152,9 @@ the generic one, or an `unavailable` Result that names the file and key to add. 
   `{key_env}` are left out (not run against a real codex without a key). `[headless] lane_env` sets fixed non-secret values (copilot
   `COPILOT_PROVIDER_TYPE = openai`). A route endpoint none of these can carry REFUSES the lane,
   naming the route (never its address) and the key to add; it is never dropped.
+  NOT checked yet (bug Bfin1-route-wire-protocol): that the endpoint speaks the agent's protocol (a
+  ddflow route is OpenAI-compatible; claude and gemini need an Anthropic or Gemini endpoint, such as
+  a gateway) and that gemini gets https or a loopback host. Such a lane starts and fails in the agent.
 - **worktree and task file as flags** (XA-headless-dir-file-fields): `[headless] dir_flag` (kilo and
   opencode: `--dir`) carries the lane worktree `{dir}`, added only when the descriptor names it (the
   process cwd is the worktree anyway); `[headless] file_flag` (`--file`) hands over the private task
