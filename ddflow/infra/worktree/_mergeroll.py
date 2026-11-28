@@ -26,6 +26,8 @@ from __future__ import annotations
 import os
 import re
 import stat
+import subprocess
+import sys
 from itertools import islice
 from pathlib import Path
 
@@ -56,6 +58,7 @@ _CAPTURE_MARKER = "CAPTURE"
 _CAPTURE_PAYLOAD = "payload"
 _CAPTURE_FORMAT = b"ddflow merge put-back capture v1\n"
 _CAPTURE_DIR_MODE = 0o700
+_CAPTURE_MKDIR_TIMEOUT_S = 30
 
 
 def _literal(path: str) -> str:
@@ -298,16 +301,52 @@ def _new_capture_dir(path: Path) -> None:
     descriptor and verifies its identity, never a pathname chmod through a replacement link.
     Failed setup stays in place: a later pathname removal could delete a peer's replacement.
     """
-    path.mkdir(mode=_CAPTURE_DIR_MODE)
     if os.name == "nt":
+        path.mkdir(mode=_CAPTURE_DIR_MODE)
         return
-    execute_only = getattr(
-        os, "O_PATH", getattr(os, "O_EXEC", getattr(os, "O_SEARCH", os.O_RDONLY))
+    execute_only = next(
+        (flag for name in ("O_PATH", "O_EXEC", "O_SEARCH") if (flag := getattr(os, name, None))),
+        None,
     )
+    if execute_only is None:
+        try:
+            made = subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    "import os,sys; os.umask(0); os.mkdir(sys.argv[1], 0o700)",
+                    str(path),
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=_CAPTURE_MKDIR_TIMEOUT_S,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise OSError(f"isolated capture directory creation failed ({exc})") from exc
+        if made.returncode:
+            raise OSError(f"isolated capture directory creation failed: {made.stderr.strip()}")
+    else:
+        path.mkdir(mode=_CAPTURE_DIR_MODE)
+    created = path.lstat()
+    if not stat.S_ISDIR(created.st_mode):
+        raise OSError(f"new capture path is not a directory: {path}")
+    if execute_only is None:
+        if stat.S_IMODE(created.st_mode) != _CAPTURE_DIR_MODE:
+            raise OSError(f"could not make new capture directory owner-readable: {path}")
+        return
     flags = execute_only | os.O_DIRECTORY | os.O_NOFOLLOW
     try:
         fd = os.open(path, flags)
         try:
+            opened = os.fstat(fd)
+            current = path.lstat()
+            if (
+                not stat.S_ISDIR(current.st_mode)
+                or (current.st_dev, current.st_ino) != (created.st_dev, created.st_ino)
+                or (opened.st_dev, opened.st_ino) != (created.st_dev, created.st_ino)
+            ):
+                raise OSError(f"new capture directory was replaced during permission setup: {path}")
             _chmod_capture_fd(fd)
             opened = os.fstat(fd)
             current = path.lstat()

@@ -1502,6 +1502,55 @@ def test_capture_permissioning_never_chmods_a_replacement_symlink_target(tmp_pat
     assert moved.stat().st_mode & 0o777 == 0o700
 
 
+def test_capture_permissioning_never_chmods_a_preopen_directory_replacement(tmp_path, monkeypatch):
+    """A peer directory swapped in before open is rejected before its mode can change."""
+    if os.name == "nt":
+        pytest.skip("POSIX directory descriptors and inode semantics are required")
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    candidate = tmp_path / ".ddflow-put-back-before-open"
+    moved = tmp_path / "moved-capture"
+    real_open = os.open
+    swapped = []
+
+    def replace_then_open(path, *args, **kwargs):
+        if Path(path) == candidate and not swapped:
+            candidate.rename(moved)
+            candidate.mkdir(mode=0o750)
+            swapped.append((candidate, moved))
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", replace_then_open)
+    with pytest.raises(OSError, match="replaced"):
+        RB._new_capture_dir(candidate)
+
+    assert swapped, "the pre-open directory replacement window was not exercised"
+    assert candidate.stat().st_mode & 0o777 == 0o750
+    assert list(candidate.iterdir()) == []
+    assert moved.stat().st_mode & 0o777 == 0o700
+
+
+def test_capture_creation_without_execute_only_open_uses_process_local_umask(tmp_path, monkeypatch):
+    """Portable creation never changes the parent's or another thread's umask."""
+    if os.name == "nt":
+        pytest.skip("POSIX process umask semantics are required")
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    for option in ("O_PATH", "O_EXEC", "O_SEARCH"):
+        monkeypatch.delattr(os, option, raising=False)
+    candidate = tmp_path / ".ddflow-put-back-fallback"
+    before = os.umask(0o400)
+    try:
+        RB._new_capture_dir(candidate)
+        active_mask = os.umask(before)
+        os.umask(active_mask)
+    finally:
+        os.umask(before)
+
+    assert active_mask == 0o400
+    assert candidate.stat().st_mode & 0o777 == 0o700
+
+
 def test_capture_permission_failure_preserves_an_empty_peer_replacement(tmp_path, monkeypatch):
     """Identity failure is never permission to rmdir the peer's replacement directory."""
     if os.name == "nt":
