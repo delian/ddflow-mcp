@@ -238,7 +238,7 @@ def _inside(p: Path, d: Path) -> bool:
 
 
 def update(repo: Path | str, lane: str, **changes: Any) -> Entry | None:
-    """Rewrite the lane's entry with ``changes`` (None when it is gone)."""
+    """Rewrite the lane's file with ``changes`` (None when it is gone)."""
     e = read(repo, lane)
     if e is None:
         return None
@@ -247,6 +247,26 @@ def update(repo: Path | str, lane: str, **changes: Any) -> Entry | None:
             setattr(e, k, v)
     write(e)
     return e
+
+
+def update_if_current(repo: Path | str, lane: str, expected: Entry, **changes: Any) -> Entry | None:
+    """Apply ``changes`` only if the entry still equals ``expected``; one bounded, locked step.
+
+    A competing state transition (or a lost lock race) returns None, so the caller starts nothing
+    from its stale admission judgement.
+    """
+    try:
+        with fsio.file_lock(fsio.lock_path_for(path(repo, lane))):
+            current = read(repo, lane)
+            if current is None or current.to_dict() != expected.to_dict():
+                return None
+            for k, v in changes.items():
+                if k in _FIELDS:
+                    setattr(current, k, v)
+            write(current)
+            return current
+    except fsio.LockTimeout:
+        return None
 
 
 def supervisor_alive(e: Entry) -> bool:

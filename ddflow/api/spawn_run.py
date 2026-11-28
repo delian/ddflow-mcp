@@ -251,12 +251,22 @@ def resume(repo: Path, lane: str, task: str = "", agent: str = "") -> O.Outcome:
             "spawn.resume", f"the claim was refused: {reason}", refused=[], text=reason
         )
     session = RSM.session_of(ended)
-    entry = REG.update(
-        repo, lane, state=REG.STARTING, session=session, task=RSM.prompt(e.item, task),
+    entry = REG.update_if_current(
+        repo, lane, e, state=REG.STARTING, session=session, task=RSM.prompt(e.item, task),
         resumes=e.resumes + 1, digest=t.digest(), supervisor_pid=0, supervisor_start="",
         lane_pid=0, started_at=CLOCK.wall(), ended_at=0.0, detail=f"resuming session {session}",
     )  # fmt: skip
-    job = _detach(repo, entry or e, log.agent_id)
+    if entry is None:
+        return _refused(
+            [
+                R.Refusal(
+                    "superseded",
+                    f"lane {lane} changed while its resume was being admitted; nothing was started",
+                    f"ddflow spawn status {lane}",
+                )
+            ]
+        )
+    job = _detach(repo, entry, log.agent_id)
     if job.exit != O.OK:
         return job
     pid = int(job.data["pid"])

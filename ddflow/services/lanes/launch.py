@@ -339,7 +339,8 @@ def _prompt(req: Request, cfg: Config) -> tuple[Any, str]:
         ),
         SP.Knobs.from_config(cfg),
     )
-    return seed, (req.resume_prompt if req.session else SP.render(seed))
+    prompt = (req.resume_prompt or SP.render(seed)) if req.session else SP.render(seed)
+    return seed, prompt
 
 
 def launch(req: Request) -> Launched | Refused:

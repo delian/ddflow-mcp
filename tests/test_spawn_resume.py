@@ -139,6 +139,30 @@ def test_resume_reinvokes_the_session_in_the_same_worktree_and_identity(proj, tm
     assert lane_holder(proj, "X-1") == lane, "resume replaced the lane's original lease"
 
 
+def test_concurrent_resume_detaches_only_one_supervisor(proj, tmp_path, monkeypatch):
+    """Both callers judge the same ended snapshot; one atomic transition wins, the other starts nothing."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from ddflow.api import spawn_run as SR
+
+    lane = _run_to_end(proj)
+    barrier = threading.Barrier(2)
+    judged = SR._resume_refusals
+
+    def same_snapshot(*args):
+        got = judged(*args)
+        barrier.wait(timeout=scaled(10))
+        return got
+
+    monkeypatch.setattr(SR, "_resume_refusals", same_snapshot)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(lambda _: SR.resume(proj, lane, agent="master"), range(2)))
+    assert sum(o.exit == 0 for o in outcomes) == 1, [(o.exit, o.reason) for o in outcomes]
+    wait_until(lambda: len(_starts(tmp_path)) == 2 and _ended(proj, lane), scaled(60))
+    assert len(_starts(tmp_path)) == 2 and REG.read(proj, lane).resumes == 1
+
+
 def test_a_live_lane_is_not_resumed(proj, tmp_path):
     lane = _run_to_end(proj)
     import subprocess
@@ -203,6 +227,28 @@ def test_resume_is_capped_by_the_knob(proj, tmp_path):
     _cfg(proj, max_resumes=0)
     code, _got, raw = spawn(proj, "resume", lane)
     assert code == 3 and "spawn.max_resumes" in raw
+
+
+def test_a_session_request_cannot_send_an_empty_prompt(monkeypatch):
+    from types import SimpleNamespace as NS
+
+    from ddflow.config import Config
+    from ddflow.services.lanes import launch as LN
+
+    monkeypatch.setattr(LN.SP, "from_state", lambda *args, **kwargs: "input")
+    monkeypatch.setattr(LN.SP, "build", lambda *args: "seed")
+    monkeypatch.setattr(LN.SP, "render", lambda seed: "rendered item seed")
+    req = NS(
+        session="s-77",
+        resume_prompt="",
+        state=None,
+        repo=Path("."),
+        item="X-1",
+        handoff="",
+        handoff_by="",
+    )
+    _seed, got = LN._prompt(req, Config())
+    assert got == "rendered item seed"
 
 
 def test_the_kilo_lane_argv_gets_its_session_flag_before_the_message():
