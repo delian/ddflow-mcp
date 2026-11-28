@@ -80,6 +80,16 @@ def _alive(pid: int) -> bool:
         return True
 
 
+def _wait_dead(pid: int, timeout_s: float = 10.0) -> bool:
+    """Wait for an asynchronously killed orphan to become a zombie or disappear."""
+    deadline = time.monotonic() + timeout_s
+    while _alive(pid):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+    return True
+
+
 def _read(log: Path) -> str:
     return log.read_text() if log.exists() else ""
 
@@ -330,10 +340,7 @@ def test_detach_stop_command_kills_the_review_child_not_only_the_leader(tmp_path
         # reach the review child, which proves it is a group kill and not the bug's shape.
         # The child is reaped by init after its parent dies, so poll rather than assert at
         # once: the leader exiting first is not the child outliving the group kill.
-        deadline = time.monotonic() + 5
-        while _alive(review) and time.monotonic() < deadline:
-            time.sleep(0.05)
-        assert _alive(review) is False
+        assert _wait_dead(review), "the review child stayed alive after the process-group kill"
     finally:
         with contextlib.suppress(ProcessLookupError):
             os.kill(leader.pid, signal.SIGKILL)
