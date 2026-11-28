@@ -178,6 +178,17 @@ _TAKES: dict[str, frozenset[str]] = {
 READ_KINDS = ("task", "phase", "bug", "research", "lesson", "session", "search")
 
 
+def _finish_list_read(out: O.Outcome, kind: str, loaded: tuple[Any, Any, Any] | None) -> O.Outcome:
+    if "filters" in out.data:
+        out.data["filters"] = _filters(out.data["filters"])
+    if kind != "phase" or "rows" not in out.data:
+        return out
+    assert loaded is not None  # kind=phase loaded above; one snapshot for rows and tally.
+    log, cfg, st = loaded
+    annotate_phase_rows(st, cfg, out.data["rows"], agent=log.agent_id)
+    return out
+
+
 def view_read(  # noqa: PLR0913 -- one tool carries every viewer filter
     repo: Path,
     kind: str,
@@ -256,13 +267,7 @@ def view_read(  # noqa: PLR0913 -- one tool carries every viewer filter
         requested_agent=requested_agent,
         _loaded=loaded,
     )
-    if "filters" in out.data:
-        out.data["filters"] = _filters(out.data["filters"])
-    if kind == "phase" and "rows" in out.data:
-        assert loaded is not None  # kind=phase loaded above; one snapshot for rows and tally.
-        log, cfg, st = loaded
-        annotate_phase_rows(st, cfg, out.data["rows"], agent=log.agent_id)
-    return out
+    return _finish_list_read(out, kind, loaded)
 
 
 def _filters(given: dict[str, str]) -> dict[str, str]:
