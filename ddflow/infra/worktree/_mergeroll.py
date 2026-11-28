@@ -292,6 +292,33 @@ def _chmod_capture_fd(fd: int) -> None:
         raise original
 
 
+def _mkdir_capture_isolated(path: Path) -> tuple[int, int]:
+    """Create in a child's own umask and return the fresh directory's device and inode."""
+    try:
+        made = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import os,sys; os.umask(0); os.mkdir(sys.argv[1], 0o700); "
+                "st=os.stat(sys.argv[1], follow_symlinks=False); "
+                "print(st.st_dev, st.st_ino)",
+                str(path),
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=_CAPTURE_MKDIR_TIMEOUT_S,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise OSError(f"isolated capture directory creation failed ({exc})") from exc
+    if made.returncode:
+        raise OSError(f"isolated capture directory creation failed: {made.stderr.strip()}")
+    try:
+        return tuple(int(field) for field in made.stdout.split())
+    except ValueError as exc:
+        raise OSError("isolated capture directory creation reported invalid identity") from exc
+
+
 def _new_capture_dir(path: Path) -> None:
     """Create one fresh owner-readable capture directory without reusing a peer's path.
 
@@ -309,31 +336,7 @@ def _new_capture_dir(path: Path) -> None:
         None,
     )
     if execute_only is None:
-        try:
-            made = subprocess.run(
-                [
-                    sys.executable,
-                    "-c",
-                    "import os,sys; os.umask(0); os.mkdir(sys.argv[1], 0o700); "
-                    "st=os.stat(sys.argv[1], follow_symlinks=False); "
-                    "print(st.st_dev, st.st_ino)",
-                    str(path),
-                ],
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=_CAPTURE_MKDIR_TIMEOUT_S,
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            raise OSError(f"isolated capture directory creation failed ({exc})") from exc
-        if made.returncode:
-            raise OSError(f"isolated capture directory creation failed: {made.stderr.strip()}")
-        try:
-            created_identity = tuple(int(field) for field in made.stdout.split())
-            reported_dev, reported_ino = created_identity
-        except ValueError as exc:
-            raise OSError("isolated capture directory creation reported invalid identity") from exc
-        created_identity = (reported_dev, reported_ino)
+        created_identity = _mkdir_capture_isolated(path)
     else:
         path.mkdir(mode=_CAPTURE_DIR_MODE)
     created = path.lstat()
