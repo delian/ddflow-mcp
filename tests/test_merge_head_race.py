@@ -423,6 +423,26 @@ def test_recovery_ignores_an_unowned_matching_directory(tmp_path):
     assert not (repo / "design.md").exists()
 
 
+def test_recovery_ignores_an_unowned_binary_marker_without_reading_it_as_text(tmp_path):
+    """Unknown marker bytes/types are not ownership evidence and cannot abort the put-back."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    unknown = repo / ".ddflow-put-back-binary"
+    payload = unknown / "payload"
+    payload.mkdir(parents=True)
+    (unknown / "CAPTURE").write_bytes(b"\xff" * 100_000)
+    (payload / "design.md").write_text("unknown large binary marker\n")
+
+    _paths, problems = RB._put_back(repo, "item", start)
+
+    assert problems == []
+    assert (payload / "design.md").read_text() == "unknown large binary marker\n"
+    assert not (repo / "design.md").exists()
+
+
 def test_restart_recovery_does_not_steal_a_live_capture(tmp_path, monkeypatch):
     """A concurrent put-back's in-flight capture is not mistaken for a crashed one."""
     import threading
