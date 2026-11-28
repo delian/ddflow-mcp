@@ -268,7 +268,7 @@ def test_b92_dirty_foreign_lapsed_lease_is_manual_not_an_adopt_loop(repo, monkey
     assert "--adopt" not in stalled["next_call"]["cli"]
     assert "approval request" in stalled["next_call"]["cli"]
     assert "uncommitted" in stalled["question"]
-    assert by_item["OTHER"]["verb"] == "fill"
+    assert by_item["OTHER"]["verb"] == "refill"
     assert by_item["OTHER"]["state"] == "actionable"
 
 

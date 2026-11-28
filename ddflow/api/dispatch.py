@@ -3,17 +3,17 @@
 DX-dispatch-plan. The read half of the planner: it reads the queue (`ddflow next`), the
 fleet (lanes + templates + catalog) and the scheduler world, then asks the pure planner
 (`services.dispatch.plan`) which items to start right now, in order, on which lane. Advise
-only -- nothing starts, nothing is claimed, nothing writes. `--tick` records the plan as
-one `session.note` audit note so the advice is auditable. The dispatch item act itself is
-still `ddflow claim`.
+only -- nothing starts and nothing is claimed. `--tick` records at most one `dispatch.acted`
+per semantic fingerprint; `--pause/--resume` records the drain flag. The control session's
+dispatch act itself remains the exact claim/recover/complete call in each action.
 
-Read-only by construction (r-read-verbs-read-only).
+Read-only except the explicit tick audit and pause/resume flag writes. See dispatch@2.
 """
 
 from __future__ import annotations
 
 import shlex
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -26,11 +26,14 @@ from ..core.graph import closure
 from ..core.schedule import caps, needs_tree, open_slots
 from ..services import dispatch as PLAN
 from ..services import flowstate as FL
+from ..services import harnessreg as HR
 from ..services import lanes as LN
 from ..services import leases as L
 from ..services import orchestrator as ORCH
+from ..services.dispatch import actions as ACT
 from ..services.lanes import advise as AD
 from ..services.lanes import launch_template as T
+from ..services.lanes import owner as OW
 from ..services.swarm import dispatch as D
 from ..services.swarm import score
 from ..services.swarm.score_config import Weights
@@ -42,7 +45,7 @@ from .lifecycle.pull import _source as _lane_source
 from .lifecycle.pull import _world_and_items
 from .lifecycle.reservations import _reservation_hold, _resource_blocker
 
-#: The two modes; `--tick` is `--plan` plus one auditable `dispatch.planned` event.
+#: The two modes; `--tick` is `--plan` plus one lock-collapsed `dispatch.acted` event.
 MODES = ("plan", "tick")
 
 
@@ -220,6 +223,73 @@ def _admitted_start_items(actions: list[dict]) -> set[str]:
     }
 
 
+def enabled(repo: Path) -> bool:
+    """Whether dispatch service work is allowed by config and the hard-stop file."""
+    return Config.load(repo).dispatch.enabled and not ACT.stop_path(repo).exists()
+
+
+def _with_legacy_view(stream: dict[str, Any], *, mode: str = "plan") -> dict[str, Any]:
+    """Keep the pre-existing JSON read fields beside the versioned action stream."""
+    return {
+        "mode": mode,
+        "free": 0,
+        "limit": 0,
+        "starts": [],
+        "moves": [],
+        "chains": {"chains": []},
+        **stream,
+        "text": _render([], [], [], stream.get("actions") or []),
+    }
+
+
+def _set_pause(log, cfg, st, controller: str, pause: bool | None) -> None:
+    """Set/clear the replay-safe drain flag only when its value actually changes."""
+    if pause is None:
+        return
+    wanted = pause
+    events = log.read_all()
+    if ACT.is_paused(events) == wanted:
+        return
+    with log.transaction():
+        if ACT.is_paused(log.read_all()) != wanted:
+            log.append(
+                "dispatch.paused",
+                "dispatch",
+                {"paused": wanted, "controller": controller},
+            )
+
+
+@dataclass
+class _Read:
+    """The planner/monitor products consumed by the dispatch@2 result assembly."""
+
+    log: Any
+    cfg: Config
+    st: Any
+    repo: Path
+    mode: str
+    briefs: bool
+    now: float
+    me: str
+    rows: list[dict[str, Any]]
+    move_rows: list[dict[str, Any]]
+    monitored: list[Any]
+    remaining: dict[str, int]
+    recovery_blocks: dict[str, dict[str, Any]]
+    monitored_rows: list[dict[str, Any]]
+    events: list[Any]
+    free: int
+    parallel: Any
+    templates: dict[str, Any]
+    ledger: list[Any]
+    moves: list[Any]
+    lane_plan: dict[str, Any]
+    slot_shares: int = 0
+    reserved: int = 0
+    live: dict[str, Any] | None = None
+    monitor_dirty: bool = False
+
+
 def dispatch(
     repo: Path,
     *,
@@ -230,6 +300,8 @@ def dispatch(
     item: str = "",
     briefs: bool = True,
     now: float | None = None,
+    since: str = "",
+    pause: bool | None = None,
 ) -> O.Outcome:
     """The plan. ``mode`` is ``plan`` (advise) or ``tick`` (advise + one event)."""
     if mode not in MODES:
@@ -237,6 +309,24 @@ def dispatch(
     log, cfg, st = _load(repo, agent)
     now = CLOCK.wall() if now is None else now
     me = cfg.agent.id or log.agent_id
+    if ACT.stop_path(repo).exists():
+        stream = ACT.contract(
+            cfg,
+            [],
+            rest=ACT.Rest(killed=True, next_in_s=cfg.dispatch.next_check_s),
+            controller=me,
+            repo=repo,
+        )
+        return O.refused(
+            "dispatch",
+            f"dispatch is stopped by {ACT.stop_path(repo)}; inspect it before resuming",
+            **_with_legacy_view(stream, mode=mode),
+        )
+    try:
+        _set_pause(log, cfg, st, me, pause)
+    except ValueError as exc:
+        stream = ACT.contract(cfg, [], controller=me, repo=repo)
+        return O.refused("dispatch", str(exc), **_with_legacy_view(stream, mode=mode))
     p = plan_for(
         repo,
         log,
@@ -304,38 +394,172 @@ def dispatch(
     )
     remaining = ORCH.remaining_resume_attempts(events, cfg, now)
     recovery_blocks = _foreign_recovery_blocks(log, cfg, repo, st, monitored, me, now)
-    actions = _bounded_action_rows(
-        cfg,
-        monitored,
-        me,
-        now,
-        remaining,
-        repo,
-        recovery_blocks,
-        capacity=(slot_shares, reserved, live),
-        state=st,
+    # A dirty/stopped tick gets a reconciliation read, not another monitor service action.
+    # A plain plan remains useful for enabling/reporting the controller's next step.
+    monitor_dirty = mode == "tick" and not enabled(repo)
+    if monitor_dirty:
+        monitored = []
+    read = _Read(
+        log=log,
+        cfg=cfg,
+        st=st,
+        repo=repo,
+        mode=mode,
+        briefs=briefs,
+        now=now,
+        me=me,
+        rows=rows,
+        move_rows=move_rows,
+        monitored=monitored,
+        remaining=remaining,
+        recovery_blocks=recovery_blocks,
+        monitored_rows=_bounded_action_rows(
+            cfg,
+            monitored,
+            me,
+            now,
+            remaining,
+            repo,
+            recovery_blocks,
+            capacity=(slot_shares, reserved, live),
+            state=st,
+        ),
+        events=events,
+        free=free,
+        parallel=parallel,
+        templates=templates,
+        ledger=ledger,
+        moves=moves,
+        lane_plan=lane_plan,
+        slot_shares=slot_shares,
+        reserved=reserved,
+        live=live,
+        monitor_dirty=monitor_dirty,
     )
-    withheld = ORCH.withheld_action_items(cfg, monitored, remaining, recovery_blocks)
-    admitted = _admitted_start_items(actions)
-    rows = [row for row in rows if row["item"] not in withheld and row["item"] in admitted]
-    data: dict[str, Any] = {
-        "mode": mode,
-        "free": free,
-        "limit": parallel.limit,
-        "starts": rows,
-        "moves": move_rows,
-        "actions": actions,
-        "actions_total": len(monitored),
-        "actions_omitted": max(0, len(monitored) - len(actions)),
-        "chains": lane_plan,
-        "text": _render(rows, move_rows, lane_plan["chains"], actions),
+    return _dispatch_result(read, since)
+
+
+def _row_harness(read: _Read, row: dict[str, Any], lane_facts: dict[str, Any]) -> Any:
+    if row["lane"] in read.templates:
+        return HR.get(read.templates[row["lane"]].harness)
+    if row["lane"] in lane_facts:
+        return HR.get(lane_facts[row["lane"]].harness)
+    return None
+
+
+def _launches(read: _Read, lane_facts: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    withheld = ORCH.withheld_action_items(
+        read.cfg, read.monitored, read.remaining, read.recovery_blocks
+    )
+    admitted = _admitted_start_items(read.monitored_rows)
+    read.rows = [row for row in read.rows if row["item"] not in withheld and row["item"] in admitted]
+    launches = {
+        row["item"]: {
+            "lane": row["lane"],
+            "brief": row["brief"],
+            "harness": _row_harness(read, row, lane_facts),
+        }
+        for row in read.rows
     }
-    if mode == "tick":
-        log.append(
-            "session.note",
-            me or "swarm",
-            {"text": data["text"], "source": "dispatch"},
-        )
+    # No launch template is required: `next`'s own ready fallback is a first-class refill.
+    for action in read.monitored_rows:
+        if action["verb"] == "fill" and action["state"] == "actionable":
+            launches.setdefault(
+                action["item"],
+                {
+                    "lane": read.me,
+                    "brief": _brief_text(read.repo, action["item"], read.me, read.me)
+                    if read.briefs
+                    else "",
+                    "harness": HR.get(lane_facts[read.me].harness) if read.me in lane_facts else None,
+                },
+            )
+    return launches
+
+
+def _owners(read: _Read) -> dict[str, str]:
+    view = OW.view(
+        read.events,
+        read.st,
+        read.cfg,
+        read.now,
+        OW.current_instance(read.cfg),
+        show_all=True,
+    )
+    return {
+        row["lane"]: read.me if row["class"] == "mine" else (row["session"] or row["class"])
+        for row in view["rows"]
+    }
+
+
+def _stream(read: _Read) -> dict[str, Any]:
+    owners = _owners(read)
+    scoped_moves = list(read.moves)
+    moved = {move.lane for move in read.moves}
+    # A controller sees every named peer but never counts or steers one as idle capacity.
+    scoped_moves.extend(
+        PLAN.Move("PEER", lane, "peer lane (read only)")
+        for lane, owner in sorted(owners.items())
+        if owner != read.me and lane not in moved
+    )
+    lane_facts = {lane.name: lane for lane in read.ledger}
+    return ACT.contract(
+        read.cfg,
+        read.monitored_rows,
+        rest=ACT.Rest(
+            moves=scoped_moves,
+            lanes=lane_facts,
+            launches=_launches(read, lane_facts),
+            owners=owners,
+            next_in_s=read.cfg.dispatch.next_check_s,
+            paused=ACT.is_paused(read.events) or not read.cfg.dispatch.enabled,
+            send_max_chars=read.cfg.dispatch.send_max_chars,
+        ),
+        controller=read.me,
+        repo=read.repo,
+    )
+
+
+def _audit_tick(read: _Read, stream: dict[str, Any]) -> None:
+    # The log lock makes the check-and-append one unit: concurrent ticks for the same
+    # semantic stream collapse rather than writing an event per caller.
+    with read.log.transaction():
+        fresh = read.log.read_all()
+        if stream["fingerprint"] not in ACT.acted_fingerprints(fresh):
+            read.log.append(
+                "dispatch.acted",
+                "dispatch",
+                {
+                    "fingerprint": stream["fingerprint"],
+                    "tick_id": stream["tick_id"],
+                    "controller": read.me,
+                    "state": stream["state"],
+                    "actions": len(stream["actions"]),
+                },
+            )
+
+
+def _dispatch_result(read: _Read, since: str) -> O.Outcome:
+    stream = _stream(read)
+    if since and not read.monitor_dirty and since == stream["fingerprint"]:
+        stream["unchanged"] = True
+        stream["actions"] = []
+        read.rows = []
+        read.move_rows = []
+    data: dict[str, Any] = {
+        "mode": read.mode,
+        "free": read.free,
+        "limit": read.parallel.limit,
+        "starts": read.rows,
+        "moves": read.move_rows,
+        "chains": read.lane_plan,
+        **stream,
+        "text": _render(read.rows, read.move_rows, read.lane_plan["chains"], stream["actions"]),
+    }
+    if read.mode == "tick" and not stream["unchanged"] and not read.monitor_dirty:
+        _audit_tick(read, stream)
+    if read.monitor_dirty:
+        return O.nothing("dispatch", "tick disabled; reconciliation only", **data)
     return O.ok("dispatch", **data)
 
 
@@ -359,9 +583,12 @@ def _render(
         for i, r in enumerate(rows)
     ]
     for a in actions or []:
+        deadline = a.get("deadline_at", "-")
+        budget = a.get("attempt_budget", 0)
+        owner = a.get("owner", "control-session")
         lines.append(
-            f"{a['verb']} {a['item']} [owner {a['owner']}; deadline {a['deadline_at']}; "
-            f"budget {a['attempt_budget']}]: {a['next_call']['cli']}"
+            f"{a['verb']} {a.get('lane') or a['item']} [owner {owner}; deadline {deadline}; "
+            f"budget {budget}; mode {a.get('mode', 'ask')}]: {a['next_call']['cli']}"
         )
     if moves:
         lines.append("steer " + "; ".join(f"{m['verb']} {m['lane']}" for m in moves))

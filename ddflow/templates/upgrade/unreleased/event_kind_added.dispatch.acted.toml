@@ -1,0 +1,7 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "event_kind_added"
+key = "dispatch.acted"
+why = "One locked tick audit per distinct semantic dispatch fingerprint, carrying tick_id, controller, state and action count."
+impact = "additive"

@@ -1,0 +1,7 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "event_kind_added"
+key = "dispatch.paused"
+why = "The replay-safe global control-session drain flag, set or cleared by dispatch --pause/--resume; running work is not killed."
+impact = "additive"

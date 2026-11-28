@@ -69,21 +69,22 @@ def _continuation(actions: list[dict], free: int) -> str:
         verb = str(a.get("verb") or "")
         if verb in {"recover", "resume", "complete"} and a.get("state") != "actionable":
             continue
-        if verb not in {"question", "recover", "resume", "complete"}:
+        if verb not in {"question", "approve-relay", "recover", "resume", "complete"}:
             continue
         call = str((a.get("next_call") or {}).get("cli") or "")
         approval = a.get("approval") or {}
-        if not call and not (verb == "question" and approval):
+        if not call and not (verb in {"question", "approve-relay"} and approval):
             continue
         exact = (
             f"; approval {approval.get('id', '')}/{approval.get('digest', '')}"
             f"/{approval.get('expires_at', '')}"
-            if verb == "question" and approval
+            if verb in {"question", "approve-relay"} and approval
             else ""
         )
         detail = call or str(a.get("question") or "")
+        spoken = "question" if verb == "approve-relay" else verb
         return (
-            f"{verb} {a.get('item', '')} [owner {a.get('owner', '')}; "
+            f"{spoken} {a.get('item', '')} [owner {a.get('owner', '')}; "
             f"deadline {a.get('deadline_at', '')}; budget {a.get('attempt_budget', '')}{exact}]: {detail}"
         )
     return ""
@@ -101,14 +102,14 @@ def _manual_question(actions: list[dict]) -> str:
 
 def _ready_ids(data: dict[str, Any], actions: list[dict]) -> list[str]:
     """Starts the bounded action rows actually permit, excluding same-item blocked recovery."""
-    fills = [a for a in actions if a.get("verb") == "fill"]
+    fills = [a for a in actions if a.get("verb") in {"fill", "refill"}]
     if fills:
         return [str(a["item"]) for a in fills if a.get("state") == "actionable" and a.get("item")]
     blocked = {
         str(a.get("item"))
         for a in actions
         if a.get("state") == "operator_unavailable"
-        and a.get("verb") in {"recover", "resume", "fill", "question"}
+        and a.get("verb") in {"recover", "resume", "fill", "refill", "question", "approve-relay"}
         and a.get("item")
     }
     # Legacy launch plans retain only starts not explicitly withheld by an action.
@@ -124,7 +125,9 @@ def _work_text(data: dict[str, Any], free: int, max_items: int, actions: list[di
     if continuation:
         return continuation
     ready = _ready_ids(data, actions)
-    admitted_fill = any(a.get("verb") == "fill" and a.get("state") == "actionable" for a in actions)
+    admitted_fill = any(
+        a.get("verb") in {"fill", "refill"} and a.get("state") == "actionable" for a in actions
+    )
     if not ready or (free <= 0 and not admitted_fill):
         return _manual_question(actions)
     shown = ready[: max(1, min(free, max_items))]
@@ -136,10 +139,15 @@ def _work_text(data: dict[str, Any], free: int, max_items: int, actions: list[di
 
 def _plan_text(data: dict[str, Any], free: int, max_items: int) -> str:
     actions = data.get("actions") or []
-    question = _continuation([a for a in actions if a.get("verb") == "question"], free)
+    question = _continuation(
+        [a for a in actions if a.get("verb") in {"question", "approve-relay"}], free
+    )
     if question:
         work = _work_text(
-            data, free, max_items, [a for a in actions if a.get("verb") != "question"]
+            data,
+            free,
+            max_items,
+            [a for a in actions if a.get("verb") not in {"question", "approve-relay"}],
         )
         return f"{question}; {work}" if work else question
     continuation = _continuation(actions, free)
@@ -164,8 +172,8 @@ def _compact_operation(action: dict) -> str:
 
 
 def _compact_hint(actions: list[dict], max_chars: int) -> str:
-    ordered = [a for a in actions if a.get("verb") == "question"] + [
-        a for a in actions if a.get("verb") != "question"
+    ordered = [a for a in actions if a.get("verb") in {"question", "approve-relay"}] + [
+        a for a in actions if a.get("verb") not in {"question", "approve-relay"}
     ]
     parts = [part for a in ordered if (part := _compact_operation(a))]
     if not parts:
@@ -184,7 +192,7 @@ def _overlength_hint(data: dict[str, Any], free: int, max_items: int, max_chars:
         data,
         max(0, free),
         max_items,
-        [a for a in data.get("actions") or [] if a.get("verb") == "fill"],
+        [a for a in data.get("actions") or [] if a.get("verb") in {"fill", "refill"}],
     )
     if independent and not independent.startswith(
         ("recover ", "resume ", "complete ", "question ")
@@ -208,7 +216,9 @@ def decide(
     if not text:
         # Quiet: forget the last line so the same one, when it returns, is news again.
         return "", ({**state, "fp": ""} if state.get("fp") else state)
-    typed = text.startswith(("recover ", "resume ", "complete ", "question ", "manual question "))
+    typed = text.startswith(
+        ("recover ", "resume ", "complete ", "question ", "approve-relay ", "manual question ")
+    )
     if max_chars and typed and len(text) > max_chars:
         text = _overlength_hint(data, free, max_items, max_chars)
         if not text:

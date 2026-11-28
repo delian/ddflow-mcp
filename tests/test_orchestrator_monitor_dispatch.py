@@ -17,7 +17,7 @@ from ddflow.services.dispatch.plan import fill as launch_fill
 
 
 def test_b92_dispatch_turns_real_clean_pause_into_executable_resume(repo):
-    """B92d56a6af6: dispatch@1 must expose the monitor's resume route to the local agent."""
+    """B92d56a6af6: dispatch@2 must expose the monitor's resume route to the local agent."""
     _committed_paused_worktree(repo)
 
     out = dispatch(repo, agent="controller", briefs=False)
@@ -72,7 +72,7 @@ def test_b92_all_pending_approvals_on_one_item_are_surfaced(repo):
     questions = [
         row
         for row in dispatch(repo, agent="controller", briefs=False).data["actions"]
-        if row["verb"] == "question"
+        if row["verb"] == "approve-relay"
     ]
 
     assert len(questions) == 2
@@ -143,7 +143,7 @@ def test_b92_zero_action_budget_keeps_question_and_named_unavailable(repo):
 
     out = dispatch(repo, agent="controller", briefs=False)
 
-    assert any(r["verb"] == "question" and r["item"] == "PAUSED" for r in out.data["actions"])
+    assert any(r["verb"] == "approve-relay" and r["item"] == "PAUSED" for r in out.data["actions"])
     assert any(
         r["state"] == "operator_unavailable" and r["item"] == "OTHER" for r in out.data["actions"]
     )
@@ -152,7 +152,7 @@ def test_b92_zero_action_budget_keeps_question_and_named_unavailable(repo):
     for cap in (0, 1):
         assert run_cli(repo, "config", "--set", "dispatch.actions_max", str(cap))[0] == 0
         rows = dispatch(repo, agent="controller", briefs=False).data["actions"]
-        assert {r["item"] for r in rows if r["verb"] == "question"} == {"PAUSED", "SECOND"}
+        assert {r["item"] for r in rows if r["verb"] == "approve-relay"} == {"PAUSED", "SECOND"}
 
 
 def test_b92_zero_global_budget_withholds_start_even_when_its_fill_row_is_omitted(
@@ -188,5 +188,5 @@ def test_b92_task_scope_includes_ready_children(repo):
     out = dispatch(repo, agent="controller", item="UMB", briefs=False)
 
     row = out.data["actions"][0]
-    assert row["verb"] == "fill" and row["item"] == "CHILD"
+    assert row["verb"] == "refill" and row["item"] == "CHILD"
     assert row["state"] == "actionable"

@@ -1117,11 +1117,15 @@
 # ---
 # name: test_help[ddflow dispatch]
   '''
-  usage: ddflow dispatch [-h] [--tick] [--phase PHASE] [--item ITEM]
+  usage: ddflow dispatch [-h] [--plan] [--tick] [--since SINCE] [--pause] [--resume] [--phase PHASE] [--item ITEM]
   
   options:
     -h, --help     show this help message and exit
-    --tick         record one audit note (advise + audit)
+    --plan         derive the read-only action stream (the default)
+    --tick         record at most one dispatch.acted audit for this fingerprint
+    --since SINCE  a prior fingerprint: suppress repeated actions when unchanged
+    --pause        record the drain flag (running work finishes; no new starts)
+    --resume       clear the drain flag (no native session resumption is assumed)
     --phase PHASE  restrict the ready set to this phase
     --item ITEM    restrict monitor actions to this item or phase
   

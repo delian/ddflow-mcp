@@ -1425,6 +1425,11 @@
       digest.spotcheck_min = 1   [default]
           How many gates passed on refutation, not yet completed, make one spot-check
           entry in the operator queue. 0 turns that entry off.
+      dispatch.enabled = True   [default]
+          Whether `ddflow dispatch` derives the control-session action stream (default
+          true). False pauses refill/recovery/resume advice without cancelling running
+          work. The operator file .ddflow/local/dispatch.stop is the independent hard
+          stop and returns a refusal; it is never removed automatically.
       dispatch.nudge = False   [default]
           Turn the dispatch hint on (default off). When on, the SessionStart and
           UserPromptSubmit hooks `ddflow hooks install` writes ask `ddflow dispatch`
@@ -1466,6 +1471,25 @@
           window_s`. Both use this same value and become unavailable when their
           respective count is exhausted; 0 disables both unattended routes. Guidance-
           only dispatch scope and person questions remain separate.
+      dispatch.launches_per_h = 4   [default]
+          Most control-session refill launches per hour (default 4, D-autodrive-
+          answers). The contract carries this budget for the harness-neutral launcher;
+          a later mechanical actor must consume the same bound and no daemon schedule
+          is assumed.
+      dispatch.next_check_s = 240   [default]
+          Seconds after which the control session should re-read an idle dispatch
+          stream (default 240). The stream is advice, not a timer: a wait action names
+          this delay and an unchanged --since fingerprint remains a cheap no-op.
+      dispatch.send_max_chars = 4000   [default]
+          Maximum characters, including the provenance fence, in one refill action's
+          bounded send text (default 4000). The text is truncated inside the closing
+          fence, never allowed to escape as agent-authored instructions.
+      dispatch.act = {'recover': 'auto', 'complete': 'auto', 'resume': 'auto', 'verify': 'auto', 'approve-relay': 'ask', 'refill': 'auto', 'park': 'ask', 'wait': 'auto', 'stop': 'ask'}   [default]
+          Control-session permission per dispatch verb: auto may be performed inside
+          the action and per-lane caps, ask is relayed to the operator, and off is
+          omitted. Mechanical recover/complete/verify/refill/resume/wait default auto;
+          approval relay, park and stop default ask (D-autodrive-answers). No
+          provider, model or native resume method is implied.
       docs.severity = 'warn'   [default]
           What a finding from `ddflow docs check` costs. 'warn' (default) reports it
           and leaves the docs gate skippable with a reason. 'block' keeps the docs

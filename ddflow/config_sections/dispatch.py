@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ..core.dispatch_action import VERBS
 from ._docs import declare, knob
 
 
@@ -14,11 +15,23 @@ def _whole(v: object) -> str:
     return "" if ok else "a whole number of zero or more"
 
 
+def _action_modes(v: object) -> str:
+    ok = isinstance(v, dict) and all(
+        isinstance(k, str) and k in VERBS and isinstance(mode, str) and mode in {"ask", "auto", "off"}
+        for k, mode in v.items()
+    )
+    return "" if ok else f"a table of dispatch verb ({', '.join(VERBS)}) = ask, auto or off"
+
+
 @declare("dispatch")
 @dataclass
 class DispatchConfig:
     """`ddflow dispatch` and the hint its hook rung gives the master session."""
 
+    enabled: bool = knob(
+        True,
+        doc="Whether `ddflow dispatch` derives the control-session action stream (default true). False pauses refill/recovery/resume advice without cancelling running work. The operator file .ddflow/local/dispatch.stop is the independent hard stop and returns a refusal; it is never removed automatically.",
+    )
     nudge: bool = knob(
         False,
         doc="Turn the dispatch hint on (default off). When on, the SessionStart and UserPromptSubmit hooks `ddflow hooks install` writes ask `ddflow dispatch` what could start now and show the session one short line. Ordinary ready-start lines, `N slots free; start: A, B`, require a free slot, a ready item, and a changed line since the last one shown. Recovery/resume lines need no launch-template start; actionable completion, pending operator questions, and unavailable-work manual questions can appear without a free slot. It starts nothing: the session spawns the agents with its own tools. It never nags when nothing is startable, honours `schedule` caps and reserved slots (the plan already does), and a failure inside it is swallowed. Set it per project in .ddflow/config.toml, per machine in .ddflow/local/config.toml, or with `ddflow config --set dispatch.nudge=true`.",
@@ -47,4 +60,34 @@ class DispatchConfig:
         2,
         doc="Shared unattended resume budget (default 2): `[recovery] session_start=auto` counts `lane.resume` events per lane, while dispatch recovery counts per-item acquisitions following `item.paused`, `lease.expired`, a bare release of still-running work, or a measured wall-clock TTL lapse inside `[recovery] window_s`. Both use this same value and become unavailable when their respective count is exhausted; 0 disables both unattended routes. Guidance-only dispatch scope and person questions remain separate.",
         check=_whole,
+    )
+    launches_per_h: int = knob(
+        4,
+        doc="Most control-session refill launches per hour (default 4, D-autodrive-answers). The contract carries this budget for the harness-neutral launcher; a later mechanical actor must consume the same bound and no daemon schedule is assumed.",
+        check=_whole,
+    )
+    next_check_s: int = knob(
+        240,
+        doc="Seconds after which the control session should re-read an idle dispatch stream (default 240). The stream is advice, not a timer: a wait action names this delay and an unchanged --since fingerprint remains a cheap no-op.",
+        check=_whole,
+    )
+    send_max_chars: int = knob(
+        4000,
+        doc="Maximum characters, including the provenance fence, in one refill action's bounded send text (default 4000). The text is truncated inside the closing fence, never allowed to escape as agent-authored instructions.",
+        check=_whole,
+    )
+    act: dict[str, str] = knob(
+        factory=lambda: {
+            "recover": "auto",
+            "complete": "auto",
+            "resume": "auto",
+            "verify": "auto",
+            "approve-relay": "ask",
+            "refill": "auto",
+            "park": "ask",
+            "wait": "auto",
+            "stop": "ask",
+        },
+        doc="Control-session permission per dispatch verb: auto may be performed inside the action and per-lane caps, ask is relayed to the operator, and off is omitted. Mechanical recover/complete/verify/refill/resume/wait default auto; approval relay, park and stop default ask (D-autodrive-answers). No provider, model or native resume method is implied.",
+        check=_action_modes,
     )

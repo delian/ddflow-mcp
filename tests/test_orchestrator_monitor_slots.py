@@ -315,7 +315,7 @@ def test_b92_pending_question_withholds_its_raw_start_but_stays_exact(repo, monk
     out = dispatch(repo, agent="controller", item="PAUSED", briefs=False)
 
     row = out.data["actions"][0]
-    assert row["verb"] == "question" and row["state"] == "waiting_operator"
+    assert row["verb"] == "approve-relay" and row["state"] == "waiting_operator"
     assert row["approval"]["id"] and row["approval"]["digest"]
     assert out.data["starts"] == []
     text, _ = N.decide(out.data, {}, CLOCK.wall())
@@ -333,7 +333,7 @@ def test_b92_item_scoped_lower_priority_fill_is_not_cut_by_unrelated_work(repo):
     out = dispatch(repo, agent="controller", item="LOW", briefs=False)
 
     row = out.data["actions"][0]
-    assert row["verb"] == "fill" and row["item"] == "LOW"
+    assert row["verb"] == "refill" and row["item"] == "LOW"
     assert row["state"] == "actionable"
 
 
@@ -379,7 +379,7 @@ def test_b92_waiter_reserved_item_is_not_an_actionable_fill(repo):
     out = dispatch(repo, agent="controller", briefs=False)
 
     by_item = {row["item"]: row for row in out.data["actions"]}
-    assert by_item["Z"]["verb"] == "fill" and by_item["Z"]["state"] == "actionable"
+    assert by_item["Z"]["verb"] == "refill" and by_item["Z"]["state"] == "actionable"
     assert "W" not in by_item
 
 
@@ -394,9 +394,9 @@ def test_b92_pending_question_does_not_consume_an_independent_scheduling_slot(re
     out = dispatch(repo, agent="controller", briefs=False)
     by_item = {row["item"]: row for row in out.data["actions"]}
 
-    assert by_item["OTHER"]["verb"] == "fill"
+    assert by_item["OTHER"]["verb"] == "refill"
     assert by_item["OTHER"]["state"] == "actionable"
-    assert by_item["PAUSED"]["verb"] == "question"
+    assert by_item["PAUSED"]["verb"] == "approve-relay"
     assert by_item["PAUSED"]["state"] == "waiting_operator"
 
 
@@ -417,4 +417,4 @@ def test_b92_full_parallel_slots_do_not_hide_pending_question(repo):
     out = dispatch(repo, agent="controller", briefs=False)
 
     assert out.data["free"] == 0
-    assert any(r["verb"] == "question" and r["item"] == "PAUSED" for r in out.data["actions"])
+    assert any(r["verb"] == "approve-relay" and r["item"] == "PAUSED" for r in out.data["actions"])

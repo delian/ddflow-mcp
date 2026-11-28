@@ -1,8 +1,8 @@
 """The `dispatch` command, declared once: the dispatcher's plan (DX-dispatch-plan).
 
 `surfaces/parsers/` registers the command line half and `surfaces/tools/__init__.py`
-takes the MCP entry. Read-only by construction unless `--tick` records the plan as one
-audit note; it starts nothing (D-sched-no-daemon).
+takes the MCP entry. Plan is read-only; tick writes a fingerprint-collapsed audit and
+pause/resume records a drain flag. It starts nothing (D-sched-no-daemon).
 """
 
 from __future__ import annotations
@@ -20,6 +20,8 @@ def _call(repo, a, agent):
         phase=a.get("phase") or "",
         item=a.get("item") or "",
         agent=agent,
+        since=a.get("since") or "",
+        pause=True if a.get("pause") else (False if a.get("resume") else None),
     )
 
 
@@ -31,7 +33,7 @@ def _text(out, a) -> str:
 COMMANDS: tuple[Command, ...] = (
     Command(
         path=("dispatch",),
-        summary="the dispatcher's plan: what to start now, in order, on which lane (advise only)",
+        summary="bounded dispatch@2 actions with exact calls, stable cursors and peer-safe refill",
         tool="ddflow_dispatch",
         family="ddflow_view",
         action="dispatch",
@@ -39,16 +41,25 @@ COMMANDS: tuple[Command, ...] = (
         tier="all",
         help_group="Doing the work",
         description=(
-            "Compute which queue items to start right now from the free slots, the ready "
-            "set, conflicts and pin waits: the ordered items (bug fixes first, then "
-            "priority), each with the lane to run it, its globs and why; and the lanes to "
-            "RESUME, YIELD or NUDGE. Its bounded actions recover, resume, complete or fill "
-            "work with an owner, deadline, attempt budget and exact CLI/MCP call. Advise only, "
-            "idempotent. tick=true also records one audit note. Never starts or claims an agent."
+            "Return the bounded, actor-neutral dispatch@2 action stream: recover, complete, "
+            "resume, verify, approve-relay, refill, park, wait and stop, each with a stable id, "
+            "mode, lane, item, evidence and exact CLI/MCP call. The control session performs "
+            "refill/resume; no daemon or native session-resume primitive is assumed. Reuse a "
+            "fingerprint with since to suppress unchanged actions. tick records at most one "
+            "dispatch.acted event per fingerprint; pause records a drain flag. Hard stop: "
+            ".ddflow/local/dispatch.stop. Never starts or claims an agent itself."
         ),
         call=_call,
         payload=(
             "mode",
+            "state",
+            "fingerprint",
+            "tick_id",
+            "unchanged",
+            "actor",
+            "caps",
+            "next_in_s",
+            "next_check_s",
             "free",
             "limit",
             "starts",
@@ -56,16 +67,40 @@ COMMANDS: tuple[Command, ...] = (
             "actions",
             "actions_total",
             "actions_omitted",
+            "peers",
             "chains",
             "text",
         ),
         render=_text,
         params=(
             Param(
+                "plan",
+                type="boolean",
+                help="Derive the read-only action stream (explicit alias for the default).",
+                cli_help="derive the read-only action stream (the default)",
+            ),
+            Param(
                 "tick",
                 type="boolean",
-                help="Record the plan as one audit note (advise + audit).",
-                cli_help="record one audit note (advise + audit)",
+                help="Record at most one dispatch.acted audit for this fingerprint.",
+                cli_help="record at most one dispatch.acted audit for this fingerprint",
+            ),
+            Param(
+                "since",
+                help="A prior fingerprint: return unchanged=true and no repeated actions.",
+                cli_help="a prior fingerprint: suppress repeated actions when unchanged",
+            ),
+            Param(
+                "pause",
+                type="boolean",
+                help="Record the drain flag: no new recover, resume or refill actions.",
+                cli_help="record the drain flag (running work finishes; no new starts)",
+            ),
+            Param(
+                "resume",
+                type="boolean",
+                help="Clear the recorded drain flag without resuming a native session.",
+                cli_help="clear the drain flag (no native session resumption is assumed)",
             ),
             Param(
                 "phase",

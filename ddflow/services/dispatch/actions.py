@@ -1,0 +1,523 @@
+"""The actor-neutral ``dispatch@2`` action stream (AD-tick-contract).
+
+The control session performs the returned calls; ddflow does not assume a daemon, a
+harness-native session-resume primitive, a provider or a model. This module is pure:
+all queue, lane and harness facts arrive as arguments and equal facts produce equal ids
+and fingerprints. Only the API's locked tick audit has a side effect.
+"""
+
+from __future__ import annotations
+
+import shlex
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from ...adapters import digest as DG
+from ...core import provenance as PV
+from ...core.dispatch_action import VERBS
+
+SCHEMA = "dispatch@2"
+ACTION_SCHEMA = "dispatch_action@2"
+AUTO = frozenset({"recover", "complete", "resume", "verify", "refill", "wait"})
+ASK = frozenset(VERBS) - AUTO
+ACTOR = {
+    "kind": "control_session",
+    "native_session_resume": "not_assumed",
+    "daemon_scheduling": "not_assumed",
+}
+
+
+@dataclass(frozen=True)
+class Rest:
+    """The lane/launch/controller state around one monitor action list."""
+
+    moves: list[Any] = field(default_factory=list)
+    lanes: dict[str, Any] = field(default_factory=dict)
+    launches: dict[str, dict[str, Any]] = field(default_factory=dict)
+    owners: dict[str, str] = field(default_factory=dict)
+    next_in_s: int = 270
+    paused: bool = False
+    killed: bool = False
+    send_max_chars: int = 4000
+
+
+def stop_path(repo: Path | str) -> Path:
+    """The operator's hard stop, independent of configuration and harness."""
+    return Path(repo) / ".ddflow" / "local" / "dispatch.stop"
+
+
+def harness_capabilities(harness: Any = None) -> dict[str, str]:
+    """Only capabilities the descriptor actually declares; unknown is ``unavailable``.
+
+    In particular, native resumption is never inferred from a spawn/subagent capability.
+    """
+
+    if harness is None:
+        return {
+            "id": "generic",
+            "delegate": "unavailable",
+            "loop": "unavailable",
+            "keepalive": "unavailable",
+            "native_session_resume": "not_assumed",
+            "daemon_scheduling": "not_assumed",
+        }
+    cap = getattr(harness, "capabilities", None)
+    patterns = tuple(getattr(cap, "patterns", ()) or ()) if cap is not None else ()
+    delegate = (
+        "subagents"
+        if cap is not None and not getattr(cap, "none", False) and "subagents" in patterns
+        else "unavailable"
+    )
+    orch = getattr(harness, "orchestration", None)
+    enabled = orch is not None and not getattr(orch, "none", False)
+    return {
+        "id": str(getattr(harness, "id", "generic") or "generic"),
+        "delegate": delegate,
+        "loop": str(getattr(orch, "loop", "") or "unavailable") if enabled else "unavailable",
+        "keepalive": (
+            str(getattr(orch, "keepalive", "") or "unavailable") if enabled else "unavailable"
+        ),
+        "native_session_resume": "not_assumed",
+        "daemon_scheduling": "not_assumed",
+    }
+
+
+def bounded_send(text: str, *, event: Any = None, max_chars: int = 4000) -> dict[str, Any]:
+    """A bounded prompt whose potentially agent-authored text remains fenced data."""
+
+    maximum = max(128, int(max_chars))
+    ident = str(getattr(event, "subject", "") or getattr(event, "id", "") or "dispatch")
+    by = str(getattr(event, "agent", "") or "dispatch")
+    raw = str(text or "")
+    truncated = False
+
+    def fenced(body: str) -> str:
+        return PV.fence("dispatch-send", ident, body, PV.Origin(PV.AGENT, by=by))
+
+    candidate = raw
+    if len(fenced(candidate)) > maximum:
+        truncated = True
+        keep = max(0, len(raw) - (len(fenced(candidate)) - maximum))
+        candidate = raw[:keep]
+        # Escaping can expand '<' and '&'. Shrink by the measured excess, never cut a tag.
+        for _ in range(16):
+            overflow = len(fenced(candidate)) - maximum
+            if overflow <= 0 or not candidate:
+                break
+            candidate = candidate[:-overflow]
+    result = fenced(candidate)
+    return {
+        "text": result,
+        "chars": len(result),
+        "bounded": True,
+        "truncated": truncated or len(result) > maximum,
+    }
+
+
+def _call(cli: str, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    return {"cli": cli, "mcp": {"tool": tool, "arguments": arguments}}
+
+
+def _target(cli: str, arguments: dict[str, Any], controller: str, repo: Path | str | None):
+    if controller:
+        cli += f" --agent {shlex.quote(controller)}"
+        arguments["as_agent"] = controller
+    if repo:
+        cli += f" --repo {shlex.quote(str(repo))}"
+    return cli
+
+
+def _action_id(verb: str, lane: str, item: str) -> str:
+    return f"{verb}:{lane}:{item}" if lane else f"{verb}:{item}"
+
+
+def mechanical_action(
+    cfg: Any,
+    verb: str,
+    *,
+    item: str = "",
+    lane: str = "",
+    controller: str = "",
+    repo: Path | str | None = None,
+    why: str = "",
+    evidence: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """One protocol action with a real CLI and MCP route for the control session."""
+
+    if verb not in VERBS:
+        raise ValueError(f"unknown dispatch action {verb!r}")
+    args: dict[str, Any] = {}
+    if verb == "verify":
+        cli = f"ddflow verify {shlex.quote(item)}"
+        tool, args = "ddflow_verify", {"id": item}
+    elif verb == "approve-relay":
+        cli = f"ddflow approvals ask {shlex.quote(item)}"
+        tool, args = "ddflow_approvals", {"action": "ask", "id": item}
+    elif verb == "park":
+        why = why or "dispatch parking requested"
+        cli = f"ddflow lanes park {shlex.quote(item)} --reason {shlex.quote(why)}"
+        tool, args = "ddflow_lanes", {"view": "park", "lane": item, "text": why}
+    elif verb == "resume":
+        cli = f"ddflow lanes resume {shlex.quote(lane)}"
+        tool, args = "ddflow_lanes", {"view": "resume", "lane": lane}
+    elif verb == "refill":
+        cli = f"ddflow claim {shlex.quote(item)}"
+        tool, args = "ddflow_claim", {"id": item}
+    else:
+        # wait and stop both re-read the state. Removing a stop file is deliberately a
+        # person's act, not a hidden self-clearing command.
+        cli = "ddflow dispatch --plan"
+        tool, args = "ddflow_dispatch", {"plan": True}
+    cli = _target(cli, args, controller, repo)
+    mode = str(getattr(cfg.dispatch, "act", {}).get(verb) or ("auto" if verb in AUTO else "ask"))
+    detail = why or {
+        "wait": "no admitted action; re-read after next_check_s",
+        "stop": "dispatch is stopped; inspect the recorded stop reason",
+    }.get(verb, verb)
+    return {
+        "schema": ACTION_SCHEMA,
+        "id": _action_id(verb, lane, item),
+        "verb": verb,
+        "mode": mode,
+        "state": "actionable" if verb not in {"wait", "stop"} else verb,
+        "lane": lane,
+        "item": item,
+        "owner": "operator" if mode == "ask" else (controller or "control-session"),
+        "why": detail,
+        "evidence": evidence or [{"kind": "orchestrator.monitor", "detail": detail}],
+        "actor": dict(ACTOR),
+        "next_call": _call(cli, tool, args),
+    }
+
+
+def _mode(cfg: Any, verb: str) -> str:
+    return str(getattr(cfg.dispatch, "act", {}).get(verb) or ("auto" if verb in AUTO else "ask"))
+
+
+def _monitor_call(
+    cfg: Any, row: dict[str, Any], verb: str, item: str, lane: str, controller: str, repo: Any
+) -> dict[str, Any]:
+    if verb == "refill":
+        # A launch-template lane is advice, not a provider/model assumption. Its stable
+        # identity receives the same generic claim and launch brief as a self lane.
+        lane = lane or controller
+        args = {"id": item, "as_agent": lane}
+        cli = _target(f"ddflow claim {shlex.quote(item)}", args, lane, repo)
+        return _call(cli, "ddflow_claim", args)
+    call = row.get("next_call")
+    if isinstance(call, dict) and call.get("cli") and call.get("mcp"):
+        return call
+    return mechanical_action(
+        cfg, verb, item=item, lane=lane, controller=controller, repo=repo
+    )["next_call"]
+
+
+def _monitor_evidence(row: dict[str, Any], why: str) -> list[dict[str, Any]]:
+    evidence = [{"kind": "orchestrator.monitor", "detail": why}]
+    approval = row.get("approval") or {}
+    if approval:
+        evidence.append(
+            {
+                "kind": "approval",
+                "id": str(approval.get("id") or ""),
+                "digest": str(approval.get("digest") or ""),
+            }
+        )
+    return evidence
+
+
+def _monitor_action(
+    cfg: Any,
+    row: dict[str, Any],
+    *,
+    controller: str,
+    repo: Path | str | None,
+    launch: dict[str, Any],
+    send_max_chars: int,
+) -> dict[str, Any]:
+    source_verb = str(row.get("verb") or "")
+    verb = {"fill": "refill", "question": "approve-relay"}.get(source_verb, source_verb)
+    item = str(row.get("item") or "")
+    lane = str(launch.get("lane") or row.get("lane") or "")
+    if verb == "refill":
+        lane = lane or controller
+    call = _monitor_call(cfg, row, verb, item, lane, controller, repo)
+    why = str(row.get("why") or (row.get("blocker") or {}).get("detail") or source_verb)
+    result = {
+        **row,
+        "schema": ACTION_SCHEMA,
+        "id": str(row.get("id") or _action_id(verb, lane, item)).replace(
+            "fill:", "refill:", 1
+        ).replace("question:", "approve-relay:", 1),
+        "verb": verb,
+        "mode": _mode(cfg, verb),
+        "lane": lane,
+        "item": item,
+        "why": why,
+        "evidence": _monitor_evidence(row, why),
+        "actor": dict(ACTOR),
+        "next_call": call,
+    }
+    if launch.get("brief"):
+        result["send"] = bounded_send(launch["brief"], max_chars=send_max_chars)
+    if launch.get("harness") is not None:
+        result["harness"] = harness_capabilities(launch["harness"])
+    return result
+
+
+def _lane_facts(lanes: dict[str, Any], lane: str) -> dict[str, Any]:
+    row = lanes.get(lane) or {}
+    if hasattr(row, "as_dict"):
+        try:
+            return dict(row.as_dict(0))
+        except TypeError:
+            return dict(row.as_dict())
+    if hasattr(row, "__dict__"):
+        return dict(row.__dict__)
+    return dict(row)
+
+
+def _peer(lane: str, facts: dict[str, Any], controller: str) -> dict[str, Any]:
+    return {
+        "lane": lane,
+        "item": str(facts.get("item") or ""),
+        "controller": controller,
+        "read_only": True,
+        "why": "controlled by another session; never steered",
+    }
+
+
+def _stable(value: Any) -> Any:
+    """Strip per-call deadline/render noise before fingerprinting a semantic stream."""
+
+    if isinstance(value, dict):
+        return {
+            k: _stable(v)
+            for k, v in sorted(value.items())
+            if k not in {"deadline_at", "question", "tick_id", "unchanged"}
+        }
+    if isinstance(value, (list, tuple)):
+        return [_stable(v) for v in value]
+    return value
+
+
+def fingerprint(
+    actions: list[dict[str, Any]], peers: list[dict[str, Any]], state: str, caps: dict[str, int]
+) -> str:
+    return DG.of_obj(
+        _stable({"actions": actions, "peers": peers, "state": state, "caps": caps}), length=24
+    )
+
+
+def _monitored(
+    cfg: Any, rows: list[dict[str, Any]], rest: Rest, controller: str, repo: Any
+) -> tuple[list[dict[str, Any]], int]:
+    actions: list[dict[str, Any]] = []
+    omitted = 0
+    for row in rows:
+        source_verb = str(row.get("verb") or "")
+        verb = {"fill": "refill", "question": "approve-relay"}.get(source_verb, source_verb)
+        if rest.paused and verb in {"recover", "resume", "refill"}:
+            omitted += 1
+            continue
+        action = _monitor_action(
+            cfg,
+            row,
+            controller=controller,
+            repo=repo,
+            launch=rest.launches.get(str(row.get("item") or ""), {}),
+            send_max_chars=rest.send_max_chars,
+        )
+        if action["mode"] == "off":
+            omitted += 1
+        else:
+            actions.append(action)
+    return actions, omitted
+
+
+def _merge_resume(actions: list[dict[str, Any]], lane: str, item: str, why: str) -> bool:
+    existing = next(
+        (a for a in actions if a["verb"] in {"recover", "resume", "refill"} and a["item"] == item),
+        None,
+    )
+    if existing is None:
+        return False
+    # One lane/item is one act. The advisor adds why the lane stopped, but must not race
+    # the monitor's recovery/continuation call against the same worktree.
+    existing["evidence"].append({"kind": "lanes.advise", "detail": why})
+    if not existing.get("lane"):
+        existing["lane"] = lane
+    return True
+
+
+def _steered(
+    cfg: Any, rest: Rest, controller: str, repo: Any, actions: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
+    peers: list[dict[str, Any]] = []
+    omitted = 0
+    for move in rest.moves:
+        lane = str(getattr(move, "lane", "") or "")
+        facts = _lane_facts(rest.lanes, lane)
+        owner = rest.owners.get(lane) or str(facts.get("owner") or facts.get("controller") or "")
+        if controller not in (owner, lane):
+            peers.append(_peer(lane, facts, owner))
+            continue
+        kind = str(getattr(move, "verb", "") or "").upper()
+        why = str(getattr(move, "text", "") or kind.lower())
+        item = str(facts.get("item") or "")
+        verb = {"RESUME": "resume", "YIELD": "park", "NUDGE": "wait"}.get(kind, "wait")
+        if rest.paused and verb == "resume":
+            omitted += 1
+        elif verb == "resume" and _merge_resume(actions, lane, item, why):
+            pass
+        else:
+            action = mechanical_action(
+                cfg,
+                verb,
+                item=item,
+                lane=lane,
+                controller=controller,
+                repo=repo,
+                why=why,
+                evidence=[{"kind": "lanes.advise", "detail": why}],
+            )
+            if action["mode"] == "off":
+                omitted += 1
+            else:
+                actions.append(action)
+    return actions, peers, omitted
+
+
+def _zero_cap(selected: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **selected,
+        "mode": "ask",
+        "state": "operator_unavailable",
+        "owner": "operator",
+        "blocker": {
+            "kind": "action_budget",
+            "detail": "dispatch.actions_max is zero; no automatic retry is running",
+        },
+        "question": (
+            f"{selected['verb'].capitalize()} {selected['item']} manually: "
+            f"{selected['next_call']['cli']}. dispatch.actions_max is zero."
+        ),
+    }
+
+
+def _bounded(
+    cfg: Any, actions: list[dict[str, Any]], controller: str, repo: Any
+) -> tuple[list[dict[str, Any]], int]:
+    # Person questions never hide behind the autonomous cap. Other rows share the cap;
+    # with none left one visible wait replaces an empty/silent result.
+    relays = [a for a in actions if a["verb"] == "approve-relay"]
+    waits = [a for a in actions if a["verb"] == "wait"]
+    work = [a for a in actions if a["verb"] not in {"approve-relay", "wait"}]
+    available = [a for a in work if a.get("state") == "actionable"]
+    manual = [a for a in work if a["verb"] in {"recover", "resume"} and a.get("state") != "actionable"]
+    cap = max(0, int(cfg.dispatch.actions_max))
+    if cap:
+        kept = relays + available[:cap] + manual[:1] + waits
+    elif work:
+        kept = [*relays, _zero_cap((manual or work)[0]), *waits]
+    else:
+        kept = relays + waits
+    omitted = len(actions) - len(kept)
+    if not kept:
+        kept = [
+            mechanical_action(
+                cfg,
+                "wait",
+                controller=controller,
+                repo=repo,
+                evidence=[{"kind": "queue.next", "detail": "no ready or monitored work"}],
+            )
+        ]
+    return kept, omitted
+
+
+def _caps(cfg: Any) -> dict[str, int]:
+    return {
+        "actions_max": max(0, int(cfg.dispatch.actions_max)),
+        "resume_per_lane_h": max(0, int(cfg.dispatch.resume_per_lane_h)),
+        "launches_per_h": max(0, int(cfg.dispatch.launches_per_h)),
+    }
+
+
+def _result(
+    cfg: Any,
+    actions: list[dict[str, Any]],
+    peers: list[dict[str, Any]],
+    omitted: int,
+    *,
+    rest: Rest,
+    state: str = "",
+) -> dict[str, Any]:
+    if not state:
+        actionable = any(
+            a.get("state") in {"actionable", "waiting_operator"} and a["verb"] != "wait"
+            for a in actions
+        )
+        state = (
+            "paused"
+            if rest.paused
+            else ("work" if actionable else ("blocked" if actions[0]["verb"] != "wait" else "waiting"))
+        )
+    body = {
+        "schema": SCHEMA,
+        "state": state,
+        "actions": actions,
+        "actions_total": len(actions) + omitted,
+        "actions_omitted": omitted,
+        "peers": sorted(peers, key=lambda p: p["lane"]),
+        "actor": dict(ACTOR),
+        "caps": _caps(cfg),
+        "next_in_s": max(0, int(rest.next_in_s)),
+        "next_check_s": max(0, int(rest.next_in_s)),
+    }
+    fp = fingerprint(actions, body["peers"], state, body["caps"])
+    return {**body, "fingerprint": fp, "tick_id": f"tick:{fp}", "unchanged": False}
+
+
+def contract(
+    cfg: Any,
+    rows: list[dict[str, Any]],
+    *,
+    rest: Rest | None = None,
+    controller: str = "",
+    repo: Path | str | None = None,
+) -> dict[str, Any]:
+    """Compose monitor, steer/park and next-fallback rows under the protocol bounds."""
+    rest = rest or Rest()
+    if rest.killed:
+        stop = mechanical_action(
+            cfg,
+            "stop",
+            controller=controller,
+            repo=repo,
+            why=str(stop_path(repo or ".")),
+            evidence=[{"kind": "kill_file", "path": str(stop_path(repo or "."))}],
+        )
+        return _result(cfg, [stop], [], 0, rest=rest, state="killed")
+    actions, omitted = _monitored(cfg, rows, rest, controller, repo)
+    actions, peers, skipped = _steered(cfg, rest, controller, repo, actions)
+    actions, capped = _bounded(cfg, actions, controller, repo)
+    return _result(cfg, actions, peers, omitted + skipped + capped, rest=rest)
+
+
+def is_paused(events: Any) -> bool:
+    """The newest global ``dispatch.paused`` flag, default false on old logs."""
+
+    for event in reversed(list(events)):
+        if event.kind == "dispatch.paused":
+            return bool(event.data.get("paused"))
+    return False
+
+
+def acted_fingerprints(events: Any) -> set[str]:
+    return {
+        str(event.data.get("fingerprint") or "")
+        for event in events
+        if event.kind == "dispatch.acted" and event.data.get("fingerprint")
+    }

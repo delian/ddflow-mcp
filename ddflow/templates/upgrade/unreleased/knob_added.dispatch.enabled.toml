@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "dispatch.enabled"
+new = 'true'
+why = "Enable the action derivation by default; false drains new recover/resume/refill advice while the independent dispatch.stop file remains the hard kill."
+impact = "additive"

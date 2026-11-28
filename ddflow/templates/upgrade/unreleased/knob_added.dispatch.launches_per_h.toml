@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "dispatch.launches_per_h"
+new = '4'
+why = "The accepted control-session refill-launch budget, carried in dispatch@2 caps for the generic launcher and any later mechanical actor."
+impact = "additive"

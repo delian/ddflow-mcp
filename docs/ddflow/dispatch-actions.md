@@ -1,0 +1,137 @@
+# The `dispatch@2` control-session action stream
+
+`ddflow dispatch --json` returns one bounded, typed read model for a control session. It is the
+same answer through MCP `ddflow_view action=dispatch` (and the compatibility `ddflow_dispatch`
+tool), with `starts`, `moves` and `chains` retained beside the new `actions` stream. ddflow only
+advises: it does not claim an item or start an agent while deriving the stream.
+
+## Actor and offline behavior
+
+The current actor is the **control session**, per `D-autodrive-answers`. A later mechanical actor
+consumes the same ids, caps and modes. The response says this explicitly:
+
+```json
+{
+  "kind": "control_session",
+  "native_session_resume": "not_assumed",
+  "daemon_scheduling": "not_assumed"
+}
+```
+
+There is no provider/model assumption and no guarantee that a daemon will poll again or that a
+harness can reopen a native session. A refill can always fall back to its exact `ddflow claim`
+and the ordinary scoped implement route. A stopped-lane `resume` points at the existing
+`ddflow lanes resume` route; the caller must perform it through the capabilities its local
+harness actually exposes. A harness descriptor's delegation, loop and keepalive facts appear on
+an applicable refill action. Unknown facts are `unavailable`, not silently treated as supported.
+All queue/lease derivation is local and works offline. A refused call remains `operator_unavailable`
+or an approval question, never a simulated pass.
+
+## Envelope and action schema
+
+The top-level fields are:
+
+| Field | Meaning |
+|---|---|
+| `schema` | `dispatch@2` |
+| `state` | `work`, `waiting`, `blocked`, `paused` or `killed` |
+| `tick_id` | `tick:<fingerprint>`; deterministic for one semantic stream |
+| `fingerprint` | Stable digest of actions, peer scope, state and caps; render text and per-call deadlines are excluded |
+| `unchanged` | True only when the supplied `since` fingerprint still matches |
+| `actions` | Bounded `dispatch_action@2` rows |
+| `actions_total`, `actions_omitted` | Accounting for the bounded derivation, including off/over-cap rows |
+| `peers` | Read-only lanes belonging to other controllers |
+| `actor`, `caps` | Actor assumptions and the effective action/resume/launch budgets |
+| `next_in_s`, `next_check_s` | Idle re-read advice, not a timer or daemon registration |
+
+Every action has `id`, `verb`, `mode`, `state`, `lane`, `item`, `owner`, `why`, `evidence`, `actor`,
+and `next_call`. `next_call.cli` and `next_call.mcp` are equivalent, exact routes. Queue monitor
+actions retain their bounded deadline, remaining attempt budget and applicable `agent_action`.
+A refill's optional `send.text` is truncated inside a closing `<ddflow-record>` fence, so item or
+brief text cannot become an instruction outside that data fence. `send.chars`, `send.bounded` and
+`send.truncated` make the bound visible.
+
+The verbs are:
+
+| Verb | Source and exact behavior |
+|---|---|
+| `recover` | `orchestrator.monitor`: claim same/missing-holder work or use measured `recover --adopt`; unsafe/dirty cases ask |
+| `complete` | Record an item that merged but was not completed |
+| `resume` | Claim a clean paused item, or perform the advisor's existing stopped-lane route |
+| `verify` | The ordinary `ddflow verify <item>` route; verification itself still reports failures/unavailability |
+| `approve-relay` | Surface the exact existing approval id/digest/expiry in chat; never consume it automatically |
+| `refill` | A ready item from the same `next`/monitor schedule and slot/conflict admission, assigned to an admitted template or the generic self/next fallback |
+| `park` | The existing `ddflow lanes park <item>` route for an over-limit lane |
+| `wait` | No admitted action: re-read later, with a named reason and no silent empty result |
+| `stop` | The hard kill file/disabled lifecycle stop; inspecting/clearing the stop is a person's act |
+
+Advisor and monitor rows for the same lane/item are coalesced, not issued as competing recover and
+resume actions. Both evidence records remain attached.
+
+## Modes, caps and peers
+
+`[dispatch] act.<verb>` is `auto`, `ask` or `off`:
+
+- `recover`, `complete`, `resume`, `verify`, `refill`, and the non-mutating `wait` default to `auto`.
+- `approve-relay`, `park`, and `stop` default to `ask`.
+- `off` omits the row and counts it under `actions_omitted`.
+
+The caps are set by config file, `ddflow config`, or the existing configuration MCP route:
+
+| Knob | Default | Effect |
+|---|---:|---|
+| `dispatch.enabled` | `true` | false drains new recover/resume/refill advice without killing running work |
+| `dispatch.actions_max` | `8` | Autonomous work per pass; approval relays and one unsafe manual recovery stay visible |
+| `dispatch.resume_per_lane_h` | `2` | Durable per-item/lane recovery and resume attempt circuit |
+| `dispatch.launches_per_h` | `4` | The accepted refill-launch budget carried to the harness-neutral launcher/later actor |
+| `dispatch.next_check_s` | `240` | Idle re-read delay; no timer is installed |
+| `dispatch.send_max_chars` | `4000` | Maximum fenced send text, including the fence |
+
+A zero action budget produces a visible `operator_unavailable` manual route, not an empty success.
+A pending approval never hides behind the autonomous cap. Other controllers' lanes are listed only
+under `peers`, never steered or counted as free capacity. Lane chains still use the existing
+`[lanes] chain_max_items` and token-budget cuts. While paused, no refill, resume or chain successor
+is emitted.
+
+## Idempotence and tick concurrency
+
+Without `since`, an unchanged state returns the same action ids, so a caller can reconcile what it
+already did. With it:
+
+```sh
+ddflow dispatch --plan --since '<the previous fingerprint>' --json
+```
+
+an unchanged response has `unchanged=true` and `actions=[]`. A different/unknown fingerprint is not
+an error: it returns the current full stream with `unchanged=false`.
+
+`--tick` additionally records `dispatch.acted` under the event log's append lock. The check and
+append are one locked unit, so concurrent ticks for the same semantic fingerprint produce **at
+most one** audit event. The event carries `fingerprint`, `tick_id`, `controller`, `state` and the
+action count. Audit is not execution: claims, recovery and completion still revalidate their own
+isolation, approval and lease preconditions. Ordinary `--plan` is read-only. `--plan` is the explicit
+alias for the default mode; no new `tick` command or MCP tool was added.
+
+## Pause and hard stop
+
+```sh
+ddflow dispatch --pause       # replay-safe dispatch.paused=true; running work drains
+ddflow dispatch --resume      # dispatch.paused=false; does not resume a native session
+```
+
+The pause write happens only when the value changes. The newest flag is global and replay-safe.
+`dispatch.enabled=false` has equivalent drain behavior without recording a flag.
+
+Create `.ddflow/local/dispatch.stop` for the operator's hard stop. Dispatch exits 3 with
+`state=killed` and one bounded `stop` action; it never starts replacement work and never deletes
+that file automatically. Configuration cannot override the kill file.
+
+## Prompt and configuration examples
+
+- “Show the bounded dispatch actions with exact calls, read peers without steering them, and make
+  the ready fallback start refill work” → `ddflow dispatch --json`.
+- “Run the tick, then re-read only if state changed” → `ddflow --json dispatch --tick`, followed by
+  `--since` with the returned fingerprint.
+- “Allow only two autonomous actions per pass and require approval before resume” →
+  `ddflow config dispatch.actions_max 2` and `ddflow config dispatch.act.resume ask`.
+- “Prompt for a local control-session tick” → `ddflow help swarm`.

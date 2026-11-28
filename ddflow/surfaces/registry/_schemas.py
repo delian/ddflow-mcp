@@ -19,7 +19,11 @@ TOOL_PREFIX = "ddflow_"
 #: ``command -> n`` for a command whose result shape changed incompatibly (a field removed
 #: or retyped) since schema 1. Adding a field never bumps it; the old shape stays available
 #: for one minor release. Absent means 1.
-SCHEMA_VERSIONS: dict[str, int] = {}
+SCHEMA_VERSIONS: dict[str, int] = {
+    # AD-tick-contract: actions changed from dispatch@1 monitor/fill/question rows
+    # to the actor-neutral dispatch@2 verb and envelope contract.
+    "dispatch": 2,
+}
 #: The key a non-zero exit's body leads with (`mcp._refusal_body`): any schema may carry it.
 REFUSAL_KEY = "refusal"
 #: Payload keys whose value is a bare array. These bodies keep their exact shape (no tag);

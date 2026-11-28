@@ -5,12 +5,24 @@ queue still left to a person or a master agent: *what do I start right now?* The
 is pure (`plan` and the `steer` mapping): nothing starts, nothing writes, no clock and no
 model -- the same inputs give the same plan, so a second call returns nothing new until
 the state changes. The API half (`ddflow.api.dispatch`) reads the queue and the fleet and
-renders the result; `--tick` records one `session.note` audit note so an advised plan is
-auditable.
+renders the result; `--tick` records one fingerprint-collapsed `dispatch.acted` audit.
+`services.dispatch.actions` composes the actor-neutral dispatch@2 control-session stream.
 """
 
 from __future__ import annotations
 
+from .actions import ACTION_SCHEMA, SCHEMA, contract
 from .plan import Move, Plan, Start, fill, plan, sort_ready, steer
 
-__all__ = ["Move", "Plan", "Start", "fill", "plan", "sort_ready", "steer"]
+__all__ = [
+    "ACTION_SCHEMA",
+    "SCHEMA",
+    "Move",
+    "Plan",
+    "Start",
+    "contract",
+    "fill",
+    "plan",
+    "sort_ready",
+    "steer",
+]

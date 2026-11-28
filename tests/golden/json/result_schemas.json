@@ -3009,10 +3009,18 @@
  },
  "ddflow_dispatch": {
   "command": "dispatch",
-  "schema": "dispatch@1",
+  "schema": "dispatch@2",
   "shape": "object",
   "payload": [
    "mode",
+   "state",
+   "fingerprint",
+   "tick_id",
+   "unchanged",
+   "actor",
+   "caps",
+   "next_in_s",
+   "next_check_s",
    "free",
    "limit",
    "starts",
@@ -3020,6 +3028,7 @@
    "actions",
    "actions_total",
    "actions_omitted",
+   "peers",
    "chains",
    "text"
   ],
@@ -3027,9 +3036,17 @@
    "type": "object",
    "properties": {
     "schema": {
-     "const": "dispatch@1"
+     "const": "dispatch@2"
     },
     "mode": {},
+    "state": {},
+    "fingerprint": {},
+    "tick_id": {},
+    "unchanged": {},
+    "actor": {},
+    "caps": {},
+    "next_in_s": {},
+    "next_check_s": {},
     "free": {},
     "limit": {},
     "starts": {},
@@ -3037,6 +3054,7 @@
     "actions": {},
     "actions_total": {},
     "actions_omitted": {},
+    "peers": {},
     "chains": {},
     "text": {},
     "export_refresh": {},
