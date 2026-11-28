@@ -148,7 +148,18 @@ def mechanical_action(
     if verb not in VERBS:
         raise ValueError(f"unknown dispatch action {verb!r}")
     args: dict[str, Any] = {}
-    if verb == "verify":
+    if verb == "recover":
+        # Unsafe/adopt cases keep the monitor's more specific --adopt call. This generic
+        # fallback is only the same/missing-holder claim the monitor allows directly.
+        cli = f"ddflow claim {shlex.quote(item)}"
+        tool, args = "ddflow_claim", {"id": item}
+    elif verb == "complete":
+        reason = why or "merged work was not completed"
+        cli = (
+            f"ddflow complete {shlex.quote(item)} --auto --reason {shlex.quote(reason)}"
+        )
+        tool, args = "ddflow_complete", {"id": item, "auto": True, "reason": reason}
+    elif verb == "verify":
         cli = f"ddflow verify {shlex.quote(item)}"
         tool, args = "ddflow_verify", {"id": item}
     elif verb == "approve-relay":
@@ -156,8 +167,9 @@ def mechanical_action(
         tool, args = "ddflow_approvals", {"action": "ask", "id": item}
     elif verb == "park":
         why = why or "dispatch parking requested"
-        cli = f"ddflow lanes park {shlex.quote(item)} --reason {shlex.quote(why)}"
-        tool, args = "ddflow_lanes", {"view": "park", "lane": item, "text": why}
+        target = lane or item
+        cli = f"ddflow lanes park {shlex.quote(target)} --reason {shlex.quote(why)}"
+        tool, args = "ddflow_lanes", {"view": "park", "lane": target, "item": item, "text": why}
     elif verb == "resume":
         cli = f"ddflow lanes resume {shlex.quote(lane)}"
         tool, args = "ddflow_lanes", {"view": "resume", "lane": lane}
@@ -338,7 +350,14 @@ def _monitored(
 
 def _merge_resume(actions: list[dict[str, Any]], lane: str, item: str, why: str) -> bool:
     existing = next(
-        (a for a in actions if a["verb"] in {"recover", "resume", "refill"} and a["item"] == item),
+        (
+            a
+            for a in actions
+            if a["verb"] in {"recover", "resume", "refill"}
+            and item
+            and a["item"] == item
+            and (not a.get("lane") or a["lane"] == lane)
+        ),
         None,
     )
     if existing is None:
@@ -351,6 +370,31 @@ def _merge_resume(actions: list[dict[str, Any]], lane: str, item: str, why: str)
     return True
 
 
+def _adoptable(owner: str) -> bool:
+    return not owner or owner in {"unowned", "orphan"} or owner.startswith("adoptable:")
+
+
+def _adopt_resume(
+    cfg: Any, lane: str, item: str, controller: str, repo: Any, why: str
+) -> dict[str, Any]:
+    action = mechanical_action(
+        cfg, "resume", lane=lane, item=item, controller=controller, repo=repo, why=why
+    )
+    args = {"view": "adopt", "sid": lane}
+    cli = _target(f"ddflow lanes adopt --sid {shlex.quote(lane)}", args, controller, repo)
+    action.update(
+        {
+            "mode": "off" if _mode(cfg, "resume") == "off" else "ask",
+            "state": "waiting_operator",
+            "owner": "operator",
+            "why": f"{why}; unowned/orphan lane requires explicit adoption, never automatic steering",
+            "next_call": _call(cli, "ddflow_lanes", args),
+            "question": f"Adopt {lane} explicitly, then let the control session resume it: {cli}",
+        }
+    )
+    return action
+
+
 def _steered(
     cfg: Any, rest: Rest, controller: str, repo: Any, actions: list[dict[str, Any]]
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
@@ -360,27 +404,32 @@ def _steered(
         lane = str(getattr(move, "lane", "") or "")
         facts = _lane_facts(rest.lanes, lane)
         owner = rest.owners.get(lane) or str(facts.get("owner") or facts.get("controller") or "")
-        if controller not in (owner, lane):
-            peers.append(_peer(lane, facts, owner))
-            continue
         kind = str(getattr(move, "verb", "") or "").upper()
         why = str(getattr(move, "text", "") or kind.lower())
         item = str(facts.get("item") or "")
         verb = {"RESUME": "resume", "YIELD": "park", "NUDGE": "wait"}.get(kind, "wait")
+        adopt = verb == "resume" and lane != controller and _adoptable(owner)
+        if controller not in (owner, lane) and not adopt:
+            peers.append(_peer(lane, facts, owner))
+            continue
         if rest.paused and verb == "resume":
             omitted += 1
         elif verb == "resume" and _merge_resume(actions, lane, item, why):
             pass
         else:
-            action = mechanical_action(
-                cfg,
-                verb,
-                item=item,
-                lane=lane,
-                controller=controller,
-                repo=repo,
-                why=why,
-                evidence=[{"kind": "lanes.advise", "detail": why}],
+            action = (
+                _adopt_resume(cfg, lane, item, controller, repo, why)
+                if adopt
+                else mechanical_action(
+                    cfg,
+                    verb,
+                    item=item,
+                    lane=lane,
+                    controller=controller,
+                    repo=repo,
+                    why=why,
+                    evidence=[{"kind": "lanes.advise", "detail": why}],
+                )
             )
             if action["mode"] == "off":
                 omitted += 1

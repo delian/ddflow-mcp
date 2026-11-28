@@ -477,7 +477,7 @@ def _launches(read: _Read, lane_facts: dict[str, Any]) -> dict[str, dict[str, An
     return launches
 
 
-def _owners(read: _Read) -> dict[str, str]:
+def _owners(read: _Read) -> tuple[dict[str, str], dict[str, str]]:
     view = OW.view(
         read.events,
         read.st,
@@ -486,14 +486,22 @@ def _owners(read: _Read) -> dict[str, str]:
         OW.current_instance(read.cfg),
         show_all=True,
     )
-    return {
-        row["lane"]: read.me if row["class"] == "mine" else (row["session"] or row["class"])
-        for row in view["rows"]
-    }
+    owners: dict[str, str] = {}
+    items: dict[str, str] = {}
+    for row in view["rows"]:
+        lane = row["lane"]
+        cls = row["class"]
+        owners[lane] = (
+            read.me
+            if cls == "mine"
+            else (f"adoptable:{cls}" if cls in {"unowned", "orphan"} else (row["session"] or cls))
+        )
+        items[lane] = sorted(row.get("items") or [""])[0]
+    return owners, items
 
 
 def _stream(read: _Read) -> dict[str, Any]:
-    owners = _owners(read)
+    owners, peer_items = _owners(read)
     scoped_moves = list(read.moves)
     moved = {move.lane for move in read.moves}
     # A controller sees every named peer but never counts or steers one as idle capacity.
@@ -503,6 +511,9 @@ def _stream(read: _Read) -> dict[str, Any]:
         if owner != read.me and lane not in moved
     )
     lane_facts = {lane.name: lane for lane in read.ledger}
+    lane_facts.update(
+        {lane: {"item": item} for lane, item in peer_items.items() if item and lane not in lane_facts}
+    )
     return ACT.contract(
         read.cfg,
         read.monitored_rows,

@@ -5,6 +5,20 @@ same answer through MCP `ddflow_view action=dispatch` (and the compatibility `dd
 tool), with `starts`, `moves` and `chains` retained beside the new `actions` stream. ddflow only
 advises: it does not claim an item or start an agent while deriving the stream.
 
+## Ports and adapters
+
+No new port was added or assumed. `ddflow/core/dispatch_action.py` is pure protocol vocabulary;
+`ddflow/services/dispatch/actions.py` is a pure composer over supplied actions, lane facts and
+harness facts—it does not read a clock, a filesystem or the event store. `ddflow/api/dispatch.py`
+reuses the existing `Config`/config-knob store, `adapters.clock` wall clock, `infra.log` ordered
+event append/read + transaction lock, `Path` kill-file check, ordinary OS worktree/process types,
+`services.lanes.owner`/`procowner` control-session ownership, `services.harnessreg.v2` descriptor
+capabilities, and existing monitor/lease/launch-plan ports. The declared CLI/MCP surfaces serialize
+the result; `dispatch.acted` and `dispatch.paused` are existing log-backed storage, not a new storage
+service. There is no new launch, socket, daemon-scheduling or native-session-resume port. Online
+inspectors may call MCP; offline local callers use the same event log and exact CLI routes without
+network access.
+
 ## Actor and offline behavior
 
 The current actor is the **control session**, per `D-autodrive-answers`. A later mechanical actor

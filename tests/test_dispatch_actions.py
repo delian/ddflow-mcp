@@ -157,14 +157,15 @@ def test_pause_drains_and_resume_reopens_without_native_session_assumption(repo)
     assert any(a["verb"] == "refill" for a in resumed.data["actions"])
 
 
-def test_dispatch_stop_file_is_a_hard_bounded_refusal(repo):
+@pytest.mark.parametrize("mode", ["plan", "tick"])
+def test_dispatch_stop_file_is_a_hard_bounded_refusal(repo, mode):
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "READY", "--title", "ready")
     stop = repo / ".ddflow" / "local" / "dispatch.stop"
     stop.parent.mkdir(parents=True, exist_ok=True)
     stop.write_text("operator stopped\n", encoding="utf-8")
 
-    out = dispatch(repo, agent="controller", briefs=False)
+    out = dispatch(repo, agent="controller", briefs=False, mode=mode)
 
     assert out.exit == 3
     assert out.data["state"] == "killed"
@@ -280,7 +281,7 @@ def test_dispatch_uses_control_session_owner_view_not_lane_event_verb(repo, monk
     assert out.data["peers"] == [
         {
             "lane": "peer-lane",
-            "item": "",
+            "item": "PEER",
             "controller": "other-session",
             "read_only": True,
             "why": "controlled by another session; never steered",
@@ -300,6 +301,66 @@ def test_actions_accept_json_safe_data_without_event_objects():
     assert sent["text"].endswith("</ddflow-record>")
     assert len(sent["text"]) <= 300
     json.dumps(sent)
+
+
+def test_recover_complete_and_park_fallbacks_have_the_exact_target(cfg):
+    from ddflow.services.dispatch.actions import mechanical_action
+
+    recover = mechanical_action(cfg, "recover", item="STALL", controller="controller")
+    complete = mechanical_action(cfg, "complete", item="MERGED", controller="controller")
+    parked = mechanical_action(cfg, "park", lane="stopped-lane", item="STOPPED", controller="controller")
+
+    assert recover["next_call"]["cli"] == "ddflow claim STALL --agent controller"
+    assert recover["next_call"]["mcp"] == {
+        "tool": "ddflow_claim",
+        "arguments": {"id": "STALL", "as_agent": "controller"},
+    }
+    assert complete["next_call"]["cli"].startswith("ddflow complete MERGED --auto --reason ")
+    assert complete["next_call"]["mcp"]["tool"] == "ddflow_complete"
+    assert complete["next_call"]["mcp"]["arguments"]["id"] == "MERGED"
+    assert complete["next_call"]["mcp"]["arguments"]["auto"] is True
+    assert parked["next_call"]["cli"].startswith("ddflow lanes park stopped-lane ")
+    assert parked["next_call"]["mcp"]["tool"] == "ddflow_lanes"
+    assert parked["next_call"]["mcp"]["arguments"]["lane"] == "stopped-lane"
+    assert parked["next_call"]["mcp"]["arguments"]["item"] == "STOPPED"
+
+
+def test_resume_merging_requires_nonempty_item_and_one_lane_identity():
+    from ddflow.services.dispatch.actions import _merge_resume
+
+    refill = {"verb": "refill", "item": "", "lane": "controller", "evidence": []}
+    assert not _merge_resume([refill], "stopped", "", "stopped without assigned item")
+    recover = {"verb": "recover", "item": "ITEM", "lane": "lane-a", "evidence": []}
+    assert not _merge_resume([recover], "lane-b", "ITEM", "another lane holding ITEM")
+    assert _merge_resume([recover], "lane-a", "ITEM", "same lane and item")
+
+
+def test_unowned_stopped_lane_requires_explicit_adoption_not_a_fake_peer(cfg):
+    from ddflow.services.dispatch.actions import Rest, contract
+
+    out = contract(
+        cfg,
+        [],
+        rest=Rest(
+            moves=[Move("RESUME", "orphan-lane", "crashed controller")],
+            lanes={"orphan-lane": {"item": "ORPHAN", "owner": ""}},
+        ),
+        controller="controller",
+    )
+
+    assert out["peers"] == []
+    assert len(out["actions"]) == 1
+    action = out["actions"][0]
+    assert action["verb"] == "resume" and action["mode"] == "ask"
+    assert action["state"] == "waiting_operator"
+    assert action["lane"] == "orphan-lane" and action["item"] == "ORPHAN"
+    assert action["next_call"]["cli"].endswith("lanes adopt --sid orphan-lane --agent controller")
+    assert action["next_call"]["mcp"]["tool"] == "ddflow_lanes"
+    assert action["next_call"]["mcp"]["arguments"] == {
+        "view": "adopt",
+        "sid": "orphan-lane",
+        "as_agent": "controller",
+    }
 
 
 @pytest.mark.parametrize("verb", ["verify", "approve-relay", "wait"])
