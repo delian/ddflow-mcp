@@ -431,6 +431,14 @@ def test_beef4acf93d_scoped_pytest_roots_are_one_baseline_signature() -> None:
     assert r"\\popen-gw0" in repr(windows)  # the real Report repr escapes every separator
     assert BR._same_failure(repr(windows), repr(posix)) is True
 
+    direct_first = (
+        "report=/tmp/pytest-of-u/pytest-0/20240101T120000123456Z-abcd1234/reports/run.json"
+    )
+    direct_second = (
+        "report=/tmp/pytest-of-u/pytest-1/20240102T130000999999Z-1234abcd/reports/run.json"
+    )
+    assert BR._same_failure(direct_first, direct_second) is True
+
 
 def test_beef4acf93d_scoped_normalization_keeps_real_offenders() -> None:
     """Beef4acf93d: no diagnostic, root, name or warning change is hidden by path normalizing."""
