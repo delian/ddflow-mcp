@@ -80,6 +80,16 @@ def _alive(pid: int) -> bool:
         return True
 
 
+def _wait_dead(pid: int, timeout_s: float = 10.0) -> bool:
+    """Wait for an asynchronously killed orphan to become a zombie or disappear."""
+    deadline = time.monotonic() + timeout_s
+    while _alive(pid):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+    return True
+
+
 def _read(log: Path) -> str:
     return log.read_text() if log.exists() else ""
 
@@ -217,12 +227,14 @@ def test_detach_relaunches_the_review_as_the_resolved_holder(monkeypatch):
         return SimpleNamespace(exit=0, data={"id": "j", "pid": 1, "log": "/tmp/l"}, reason="")
 
     monkeypatch.setattr(CR.AJ, "job_detach", fake_detach)
+    monkeypatch.setattr(CR.AJ, "watch_detached", lambda *a, **k: CR.AJ.Watched("started"))
     a = SimpleNamespace(_argv=["--detach", "T1", "--gate", "critic"], id=["T1"])
     c = SimpleNamespace(
         repo=Path("."),
         called_from=Path("."),
         log=SimpleNamespace(agent_id="role"),
         out=lambda *a, **k: None,
+        json=False,
     )
     assert CR._detach(a, c) == CR.OK
     assert "--agent=role" in called["command"], called
@@ -275,6 +287,8 @@ def test_detach_emits_a_stop_command_in_the_prose_and_the_data(monkeypatch):
         )
 
     monkeypatch.setattr(CR.AJ, "job_detach", fake_detach)
+    # the pid is made up: the watch (B48e878f20c) is told the run started reviewing
+    monkeypatch.setattr(CR.AJ, "watch_detached", lambda *a, **k: CR.AJ.Watched("started"))
 
     def out(human, data=None):
         captured.update(human=human, data=data)
@@ -285,6 +299,7 @@ def test_detach_emits_a_stop_command_in_the_prose_and_the_data(monkeypatch):
         called_from=Path("."),
         log=SimpleNamespace(agent_id="role"),
         out=out,
+        json=False,
     )
     assert CR._detach(a, c) == CR.OK
     assert "kill -TERM -2618834" in captured["human"]
@@ -325,10 +340,7 @@ def test_detach_stop_command_kills_the_review_child_not_only_the_leader(tmp_path
         # reach the review child, which proves it is a group kill and not the bug's shape.
         # The child is reaped by init after its parent dies, so poll rather than assert at
         # once: the leader exiting first is not the child outliving the group kill.
-        deadline = time.monotonic() + 5
-        while _alive(review) and time.monotonic() < deadline:
-            time.sleep(0.05)
-        assert _alive(review) is False
+        assert _wait_dead(review), "the review child stayed alive after the process-group kill"
     finally:
         with contextlib.suppress(ProcessLookupError):
             os.kill(leader.pid, signal.SIGKILL)

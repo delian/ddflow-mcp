@@ -163,7 +163,10 @@ def test_bad_input_is_refused(repo):
     _fixture(repo)
     assert run_cli(repo, "search", "zirconium", "--kind", "nope")[0] == 3
     assert run_cli(repo, "search", "zirconium", "--phase", "NOPE")[0] == 3
-    assert run_cli(repo, "search", "zirconium", "--limit", "0")[0] == 3
+    assert run_cli(repo, "search", "zirconium", "--limit", "-1")[0] == 3
+    # 0 is "the most a search gives", as over MCP (B3b3ba22d4b), not a refusal
+    code, out, err = run_cli(repo, "search", "zirconium", "--limit", "0")
+    assert code == 0 and "T1" in out, (code, out, err)
     assert run_cli(repo, "search", "zirconium", "--since", "garbage")[0] == 3
     assert run_cli(repo, "search", "   ")[0] == 3
     assert run_cli(repo, "search", "the of and")[0] == 3  # only stop words in ranked mode

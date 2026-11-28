@@ -139,6 +139,22 @@ the generic one, or an `unavailable` Result that names the file and key to add. 
   `[lanes] run_wall_s` (default 0, off) and records class `idle_timeout` (the end record's detail says
   which bound): an agent can hide a rate-limit retry inside itself for minutes, so its own stream cannot
   be trusted to end (`services/lanes/watchdog.py`, a pure verdict and one timer loop).
+- **the route reaches the agent under the agent's own names** (fix-B7921b946e6): a route lane hands
+  its key, by variable NAME only (read live at launch, never written into a file), under the
+  descriptor's `[headless] key_env` (codex `CODEX_API_KEY`, gemini `GEMINI_API_KEY`, qwen
+  `OPENAI_API_KEY`, copilot `COPILOT_PROVIDER_API_KEY`), and under the route's own variable only when
+  the agent names none. The endpoint goes through `base_url_flag`, a whole `{base_url}` word in
+  `[headless] argv` (filled with the route's endpoint), `[headless] base_url_env`
+  (gemini `GOOGLE_GEMINI_BASE_URL`, copilot `COPILOT_PROVIDER_BASE_URL`, qwen `OPENAI_BASE_URL`) or
+  a `{base_url}` setting in `[mcp].config_route`, written into the lane's home config with
+  `{key_env}` (the key variable's NAME): codex gets a custom provider there, since it ignores
+  `OPENAI_BASE_URL`. A keyless route (`api_key_env = ""`) hands no key over, so the settings naming
+  `{key_env}` are left out (not run against a real codex without a key). `[headless] lane_env` sets fixed non-secret values (copilot
+  `COPILOT_PROVIDER_TYPE = openai`). A route endpoint none of these can carry REFUSES the lane,
+  naming the route (never its address) and the key to add; it is never dropped.
+  NOT checked yet (bug Bfin1-route-wire-protocol): that the endpoint speaks the agent's protocol (a
+  ddflow route is OpenAI-compatible; claude and gemini need an Anthropic or Gemini endpoint, such as
+  a gateway) and that gemini gets https or a loopback host. Such a lane starts and fails in the agent.
 - **worktree and task file as flags** (XA-headless-dir-file-fields): `[headless] dir_flag` (kilo and
   opencode: `--dir`) carries the lane worktree `{dir}`, added only when the descriptor names it (the
   process cwd is the worktree anyway); `[headless] file_flag` (`--file`) hands over the private task
@@ -171,6 +187,15 @@ the generic one, or an `unavailable` Result that names the file and key to add. 
   come last. A Read tool call and a turn-capped run (`--max-turns`, accepted though `--help` omits it:
   `error_max_turns`, exit 1) were recorded too; only a multi-block assistant line and an `is_error` result
   with a message are hand-written.
+
+- **auth:** a template's `auth` is `route` (default: the route's key by env NAME, or keyless) or
+  `harness_login` (AA-lane-native-auth, D-any-to-any-answers-2026-11-26): the operator-only
+  `[lanes.auth].<harness>` file list (local layer only) is copied read-only (0400) into the lane's
+  private home once a person consented to exactly that list (`ddflow lanes approve auth:<harness>`,
+  an `approval.granted` under `lane-auth:<harness>`; `revoke-auth:<harness>` records a revocation, and
+  the latest grant decides). The real home is only read; `cleanup` deletes the copies; the launch note
+  and `doctor` name the files, never their contents. The route may be empty: the lane then runs the
+  template's model (or the agent's default) with no key handed over (`services/lanes/auth.py`).
 
 `ext.conformance(prep, params)` grades the lane (levels 1 to 7). Tests drive a stub binary that
 execs `tests/fixtures/lane_driver/fake_agent.py`; `tests/test_lane_launch_generic.py` does so for a

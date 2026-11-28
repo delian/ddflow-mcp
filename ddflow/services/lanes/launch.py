@@ -351,6 +351,11 @@ def launch(req: Request) -> Launched | Refused:
     verdict = T.approved(req.state, t)
     if not verdict.ok:
         return Refused((verdict.reason,), T.consent(t))
+    if (plugin_missing := LH.missing_consent(t.harness, req.state)) is not None:
+        return Refused(
+            (f"the lane's hook plugin needs a person's approval: {plugin_missing.how}",),
+            plugin_missing,
+        )
     if req.item not in req.state.items:
         return Refused((f"no such item {req.item!r}",))
     if why := _constraints(req, Weights.from_config(cfg)):

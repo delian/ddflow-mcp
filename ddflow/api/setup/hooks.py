@@ -15,90 +15,37 @@ from ...config import Config
 from ...core import outcome as O
 from ...core.model import fold
 from ...services import claudehooks as CH
+from ...services import continuation as CS
 from ...services import drift_notice as DN
 from ...services import enforce as E
 from ...services import forbidden as FB
 from ...services import harnessreg as HR
 from ...services import hookdoors as HD
 from ...services import hookio as HI
-from ...services import hookwriters as HW
 from ...services import identity as ID
-from ...services import launchers as LA
 from ...services import sessions as S
 from ...services.dispatch import nudge as N
 from ...services.swarm import lanehooks_check as CK
 from .._base import _load
 from ..dispatch import dispatch as _dispatch
-from ..lifecycle.leaving import stop as _leave
+from .hooks_agents import (  # noqa: F401 -- names re-exported by api.setup
+    _harness_hooks,
+    _hook_line,
+    _hook_remedy,
+    _hook_spec,
+    _hooks_status,
+    _precompact_line,
+    _pretool_line,
+    _prompt_hook_line,
+    _state_line,
+)
+from .hooks_continuation import _continuation as _decide_continuation
+from .hooks_continuation import _other_open_session as _sib
+from .hooks_continuation import _stop_at_end as _decide_stop_at_end
 from .session import _check_msg, _record_compaction, _session_start
 
-
-def _hook_line(name: str, armed) -> str:
-    """`<name> hook: installed|NOT installed`, and how -- or why not -- when it is not
-    ddflow's own hook file, where an operator would otherwise look for it."""
-    line = f"{name} hook: {'installed' if armed.via else 'NOT installed'}"
-    return f"{line} -- {armed.detail}" if armed.detail else line
-
-
-def _hook_remedy(armed, check: str) -> str:
-    """How to arm `ddflow hooks <check>`. Over a pre-commit-framework hook, `armed.remedy`
-    is about the config: `hooks install` refuses a foreign hook, and an edit to the
-    generated file is lost at the next `pre-commit install` (B259fd32dbd)."""
-    if armed.remedy:
-        return armed.remedy
-    if check == "check-msg":
-        return (
-            'Run `ddflow hooks install`, or add `ddflow hooks check-msg "$1"` to '
-            "your own commit-msg hook"
-        )
-    return "Run `ddflow hooks install`"
-
-
-def _state_line(known: tuple[bool | None, str], missing: str) -> str:
-    """One hook's status from its `claudehooks.state_spec` result: installed, UNKNOWN
-    (with why), or `missing`."""
-    on, why = known
-    if on is None:
-        return f"UNKNOWN -- {why}"
-    return "installed" if on else missing
-
-
-def _hook_spec(agent: str, name: str) -> CH.HookSpec | None:
-    """`CH.spec(agent, name)` without its KeyError: only claude carries the
-    session-start/pre-compact/pre-tool hooks, so a non-claude default harness has none."""
-
-    for h in CH.HOOKS:
-        if h.agent == agent and h.name == name:
-            return h
-    return None
-
-
-def _prompt_hook_line(repo: Path) -> str:
-
-    return "; ".join(
-        f"{HR.title_of(h.agent)}: {_state_line(CH.state_spec(repo, h), 'not installed')}"
-        for h in CH.HOOKS
-        if h.name == "prompt"
-    )
-
-
-def _precompact_line(repo: Path) -> str:
-    h = _hook_spec(HR.default_id(), "pre-compact")
-    if h is None:
-        return "not installed (ddflow has no PreCompact hook for this harness)"
-    return _state_line(CH.state_spec(repo, h), f"not installed (`ddflow hooks install {h.flag}`)")
-
-
-def _pretool_line(repo: Path) -> str:
-
-    h = _hook_spec(HR.default_id(), "pre-tool")
-    if h is None:
-        return "not installed (ddflow has no PreToolUse hook for this harness)"
-    return _state_line(
-        CH.state_spec(repo, h),
-        f"not installed (`ddflow hooks install {h.flag}` refuses pkill, git stash, git push and "
-        "force flags before they run)",
-    )
+#: The session-end sibling check, a name tests patch (Be404de308f).
+_other_open_session = _sib
 
 
 def _agent_hooks(repo: Path, action: str, *, claude: bool, gemini: bool) -> list[str]:
@@ -146,24 +93,6 @@ def _agent_hooks_outcome(
     )
 
 
-def _harness_hooks(repo: Path, action: str, harness: str) -> O.Outcome:
-    """`hooks install|uninstall --harness <id>` for an agent the descriptor names: the writer
-    its hook style selects (`services.hookwriters`); a style with no writer is refused."""
-    h = HR.get(harness)
-    if h is None:
-        return O.failed("hooks", f"no harness {harness!r}; known: {', '.join(HR.ids())}")
-    try:
-        msgs = HW.apply(repo, h, action)
-    except HW.Unsupported as exc:
-        why = f"no hook writer for harness {harness!r} yet: {exc}"
-        return O.failed("hooks", why, message=why, installed=E.installed(repo))
-    except CH.NewerSettings as exc:
-        return O.refused("hooks", str(exc), message=str(exc), installed=E.installed(repo))
-    except CH.SettingsError as exc:
-        return O.failed("hooks", str(exc), message=str(exc), installed=E.installed(repo))
-    return O.ok("hooks", message="\n".join(msgs), installed=E.installed(repo))
-
-
 def _prompt_core(repo: Path, agent: str, session_id: str, text: str, model: str) -> O.Outcome:
     """Record one operator prompt (redacted inside `sessions.capture_prompt`). Raises on a
     problem; both callers turn that into a quiet `skipped`."""
@@ -200,7 +129,16 @@ def _capture_prompt(repo: Path, stdin: str, agent: str) -> O.Outcome:
         if not isinstance(text, str):
             return O.ok("hooks", message="", result="skipped", why="no prompt in the hook JSON")
         sid = str(payload.get("session_id") or payload.get("conversation_id") or "")
-        return _prompt_core(repo, agent, sid, text, str(payload.get("model") or ""))
+        problem = ""
+        try:  # the legacy alias resets the continuation count and reads the session phrase too
+            CS.on_prompt(repo, Config.load(repo), S.harness_sid(sid), text)
+        except (OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError) as exc:
+            # capture still runs (a hook must not break the prompt it observes), but say it
+            problem = f"the continuation switch could not be written ({type(exc).__name__}: {exc})"
+        out = _prompt_core(repo, agent, sid, text, str(payload.get("model") or ""))
+        if problem:
+            out.data["why"] = "; ".join(x for x in (out.data.get("why"), problem) if x)
+        return out
     except Exception as exc:  # a hook must not break the prompt it observes
         return O.ok("hooks", message="", result="skipped", why=f"{type(exc).__name__}: {exc}")
 
@@ -213,6 +151,9 @@ class _HookResult:
     note: str = ""  #: a diagnostic for stderr; never a decision
     result: str = ""  #: what the handler did, for tests and `--json`
     deny: str = ""  #: pre_tool only: refuse the tool call, showing the agent this reason
+    #: stop only: keep the agent going with this prompt (the continuation decision, its
+    #: harness's `[continuation].mechanism` shapes the reply)
+    proceed: str = ""
 
 
 def _synth_stdin(p) -> str:
@@ -243,17 +184,30 @@ def _on_prompt(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _Ho
         return _HookResult(result="skipped")  # silent, as the prompt hook always was
     if dry_run:  # the probe records nothing: the reply is shaped, the log stays untouched
         return _HookResult(result="not recorded (dry-run)")
+    # first, whatever capture does: the operator spoke, so the continuation count restarts and
+    # a session phrase sets its mode (B: an off phrase must hold even when capture fails)
+    try:
+        switched = CS.on_prompt(
+            repo,
+            Config.load(repo),
+            S.harness_sid(p.session_id),
+            p.prompt,
+            getattr(plan, "harness", ""),
+        )
+    except (OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError) as exc:
+        switched = f"the continuation switch could not be read ({type(exc).__name__}: {exc})"
     try:
         out = _prompt_core(repo, agent, p.session_id, p.prompt, p.model)
     except Exception:  # a hook must not break the prompt it observes
-        return _HookResult(result="skipped")
+        return _HookResult(result="skipped", context=switched and f"ddflow: {switched}.")
     hint = N.for_hook(
         repo, "prompt", agent, plan=_dispatch
     )  # "" unless [dispatch].nudge is on; never raises
     here = getattr(p, "cwd", "")  # the tree the agent works in; "" when the harness names none
     moved = DN.for_tree(repo, Path(here), "hook") if here else ""  # once per change of the base
     return _HookResult(
-        context="\n".join(filter(None, (moved, hint))), result=str(out.data.get("result", ""))
+        context="\n".join(filter(None, (moved, hint, switched and f"ddflow: {switched}."))),
+        result=str(out.data.get("result", "")),
     )
 
 
@@ -351,61 +305,26 @@ def _on_lifecycle(
         # of one agent ending at once, the later reader sees the other ended and pauses, so the
         # work is never left to a lapsing lease by both skipping (roborev 5202).
         fresh = fold(log.read_all(), strict=False)
-        note = _stop_at_end(repo, cfg, fresh, sid, who.id, str(p.raw.get("reason") or ""))
+        note = _decide_stop_at_end(
+            repo, cfg, fresh, sid, who.id, str(p.raw.get("reason") or ""),
+            check=lambda st, a, s: _other_open_session(st, a, s),  # noqa: PLW0108 -- read at call time
+        )  # fmt: skip
         return _HookResult(result=closed, note=note)
     return _HookResult(result=S.record_inflight(log, cfg, sid, events, st, who.id))
 
 
-def _other_open_session(st: Any, agent: str, sid: str) -> str:
-    """Another session of ``agent`` that has not ended ("" = none). Two sessions sharing one
-    identity (the tree-derived default does) must not pause each other's work, and a quiet one
-    (a long test run, a person reading) is still alive, so ANY open sibling counts: a crashed one
-    that never ended only means the item waits for its lease to lapse, as before this hook."""
-    others = sorted(
-        s.id for s in st.sessions.values() if s.agent == agent and s.id != sid and not s.ended_at
-    )
-    return others[0] if others else ""
-
-
-def _stop_at_end(repo: Path, cfg: Config, st: Any, sid: str, agent: str, why: str) -> str:
-    """The session-END hook leaves the agent's items correct: `stop --auto` pauses what it holds
-    and lands nothing (D-stop-auto-at-session-end-2026-11-26). Never raises: whatever goes wrong
-    becomes the hook's stderr note, because a hook must not fail the harness's exit."""
-    try:
-        if cfg.session.stop_at_end == "off":
-            return ""
-        other = _other_open_session(st, agent, sid)
-        if other:
-            return (
-                f"ddflow hooks: another open session of {agent} ({other}) has not ended: nothing "
-                f"paused at the end of {sid}"
-            )
-        # The session id and reason come from the harness: the reason is reduced to its fixed
-        # word and the note is redacted for the committed log, as `close_ended` does.
-        note, _n = S.redact(f"session {sid} ended ({S.end_reason(why)})", cfg)
-        out = _leave(repo, agent=agent, auto=True, note=note)
-        paused = list(out.data.get("paused") or [])
-        left = list(out.data.get("left") or [])
-        # a WIP commit a hook or the tree refused stays in the tree: say so, by item
-        unsaved = [
-            f"{r.get('item')} kept its work uncommitted in its tree ({r.get('not_committed')})"
-            for r in out.data.get("actions") or []
-            if isinstance(r, dict) and r.get("not_committed")
-        ]
-    except (OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError) as exc:
-        # a hook never fails the harness's exit
-        return f"ddflow hooks: stop --auto at the session end failed: {type(exc).__name__}: {exc}"
-    parts = [
-        f"paused {', '.join(paused)}" if paused else "",
-        f"left {', '.join(left)}" if left else "",
-        *unsaved,
-    ]
-    text = "; ".join(x for x in parts if x)
-    return f"ddflow hooks: stop --auto at the session end: {text}" if text else ""
-
-
 def _on_stop(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _HookResult:
-    return _on_lifecycle(repo, agent, p, plan, dry_run=dry_run, ending=False)
+    """After a turn: the in-flight note, then the continuation decision (P-agent-parity.continuation):
+    ddflow, not the agent, says whether it goes on. Never raises: a problem is the hook's note."""
+    res = _on_lifecycle(repo, agent, p, plan, dry_run=dry_run, ending=False)
+    if dry_run or p.malformed:
+        return res
+    try:
+        text, why = _decide_continuation(repo, agent, p, plan)
+    except (OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError) as exc:
+        text, why = "", f"ddflow hooks: continuation not decided: {type(exc).__name__}: {exc}"
+    note = "\n".join(x for x in (res.note, why) if x)
+    return _HookResult(context=res.context, note=note, result=res.result, proceed=text)
 
 
 def _on_session_end(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _HookResult:
@@ -495,6 +414,10 @@ def _run_hook(
         if event in _PUSH_EVENTS:
             res = _with_changes(repo, agent, event, payload, plan, res, dry_run=dry_run)
         out = HI.emit(plan, event, res.context)
+        if res.proceed:  # the continuation's reply replaces the (empty) stop reply
+            h = HR.get(harness)
+            mech = h.continuation.mechanism if h is not None and h.continuation else ""
+            out = CS.emit(mech, res.proceed) or out
         if res.deny:
             denied = HI.emit_deny(plan, event, res.deny)
             if denied is None:
@@ -514,88 +437,6 @@ def _run_hook(
             dry_run=dry_run,
         )
     return O.ok("hooks", message=out, stdout=out, result=res.result, note=res.note, dry_run=dry_run)
-
-
-def _hooks_status(repo: Path, cfg) -> O.Outcome:
-    """What is installed, and whether the installed hook and the policy agree."""
-
-    commit_hook = E.armed(repo, "pre-commit")
-    on = bool(commit_hook.via)
-    mode = cfg.enforce.commit_without_lease
-    # The two halves must AGREE or neither enforces anything, and each mismatch reads
-    # differently: a hook with a `warn` policy reports and allows, while a `block` policy
-    # with no hook is a rule nothing applies.
-    note = ""
-    if on and mode == "warn":
-        note = (
-            "\n\nNOTE: the hook is installed but the policy is 'warn', so it reports and "
-            "allows. Set it to 'block' to refuse."
-        )
-    elif not on and mode == "block":
-        # Over a pre-commit-framework hook a hook IS installed; what is missing is ddflow's
-        # check in it, and "no hook" would send the operator to reinstall the framework.
-        missing = (
-            "NO HOOK RUNS ddflow's check (the pre-commit framework's hook does not)"
-            if commit_hook.framework
-            else "NO HOOK IS INSTALLED"
-        )
-        note = (
-            f"\n\nNOTE: the policy is 'block' but {missing}, so nothing enforces "
-            f"it. {_hook_remedy(commit_hook, 'check-commit')}."
-        )
-    start = _hook_spec(HR.default_id(), "session-start")
-    if start is None:
-        known = (False, "")
-        session_line = "not installed (ddflow has no SessionStart hook for this harness)"
-    else:
-        known = CH.state_spec(repo, start)
-        session_line = _state_line(
-            known,
-            f"not installed (`ddflow hooks install {start.flag}` puts the brief in every session)",
-        )
-    session = known[0]
-    msg_armed = E.armed(repo, "commit-msg")
-    msg_hook = bool(msg_armed.via)
-    trailer_line = _hook_line("commit-msg", msg_armed)
-    if cfg.enforce.require_item_trailer and not msg_hook:
-        # The rule lives in the commit-msg hook now; a required trailer with no hook
-        # to check it is a rule nothing applies (roborev 827).
-        trailer_line += (
-            " -- but [enforce].require_item_trailer is ON, so NOTHING checks it. "
-            f"{_hook_remedy(msg_armed, 'check-msg')}."
-        )
-    # The SessionStart/PreCompact/PreToolUse hook specs come from the DEFAULT harness
-    # (`CH.spec(HR.default_id(), ...)`), so their label must follow the same source rather
-    # than hard-coding one harness (bug B-setup-hooks-status-claude-label).
-    hr_title = HR.title_of(HR.default_id())
-    message = (
-        f"{_hook_line('pre-commit', commit_hook)}\n"
-        f"policy [enforce].commit_without_lease = {mode!r}{note}\n"
-        f"{trailer_line}\n"
-        f"{hr_title} SessionStart hook: {session_line}\n"
-        f"{hr_title} PreCompact hook: {_precompact_line(repo)}\n"
-        f"{hr_title} PreToolUse hook: {_pretool_line(repo)}\n"
-        f"prompt capture hook: {_prompt_hook_line(repo)}"
-    )
-
-    dangling = LA.findings(repo)
-    if dangling:
-        message += "\nDANGLING LAUNCHER: " + "\nDANGLING LAUNCHER: ".join(
-            d.render() for d in dangling
-        )
-    data = {
-        "installed": on,
-        "policy": mode,
-        "session_hook": session,
-        "trailer_hook": msg_hook,
-        # How each is armed: "ddflow", "pre-commit", "pre-commit legacy", or "".
-        "armed_via": {"pre-commit": commit_hook.via, "commit-msg": msg_armed.via},
-        "dangling": [d.render() for d in dangling],
-        "message": message,
-    }
-    if on or mode == "off":
-        return O.ok("hooks", **data)
-    return O.nothing("hooks", message, **data)
 
 
 def _installed_hooks(E: Any, repo: Path, msg: str) -> O.Outcome:

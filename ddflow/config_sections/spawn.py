@@ -63,6 +63,25 @@ class SpawnConfig:
         doc="Most times `ddflow spawn resume <lane>` may re-invoke one lane's agent session (its stream's session id, the descriptor's `[headless].resume_flag`), same identity, worktree and lease. 0 refuses every resume.",
         check=_whole,
     )
+    allow_blocking: bool = knob(
+        False,
+        doc="Whether `ddflow spawn --worker W --item I --blocking` may start a supervised lane and then wait for it (at most `wait_timeout_s`). false (the default) refuses `--blocking` and names this knob: a master that blocks on a long worker holds its own session; start the lane and read it with `ddflow spawn wait <lane>` instead.",
+    )
+    keep_ended: int = knob(
+        50,
+        doc="How many ENDED spawned lanes keep their files under `.ddflow/local/lanes/` (entry, log, events file, private home): past it the oldest end goes first, at each `spawn --run`. A live lane is never touched; a lane whose files cannot all be removed keeps its entry until a later run removes them. The committed record of a run is its `lane.ended` event, which stays. 0 keeps none.",
+        check=_whole,
+    )
+    brief_max_age_s: int = knob(
+        604800,
+        doc="Seconds a plan brief under `.ddflow/local/spawn/briefs/` (the file a `{prompt_file}` worker reads) is kept after it was last written: each plan that writes a brief first removes the ones older than this. Age, not a count, so a burst of plans never removes a brief a planned worker has not read yet; planning the same brief again restarts its age. The default is 7 days. 0 never removes a brief (no bound).",
+        check=_whole,
+    )
+    list_rows: int = knob(
+        20,
+        doc="Most lanes `ddflow spawn status` with no lane lists, newest first; the rest are counted. 0 lists none (only the count).",
+        check=_whole,
+    )
     route_order: list[str] = knob(
         factory=lambda: ["native", "process", "manual"],
         doc="The routes `ddflow spawn --plan` tries, first usable wins: `native` (the caller's own harness starts a subagent with its built-in call), `process` (an argv run as a separate process, through the shell tool of the caller or by ddflow itself), `manual` (a printed brief a person carries to the worker). A route left out is never chosen. `manual` is the last resort a plan may always fall back to.",

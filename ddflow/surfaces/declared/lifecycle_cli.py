@@ -482,6 +482,8 @@ COMPLETE_OPTIONAL = (
     "chore",
     "release",
     "wake",
+    # B650483d96e: who set the conditions aside (a standing rule, an approval, --force)
+    "override_by",
 )
 
 
@@ -500,6 +502,8 @@ def complete_notes(out, a, ctx) -> Iterator[str]:
     if out.data.get("author_family") and out.data.get("model_source"):
         # A family-only author is said out loud too (DX-author-family), from the same sources.
         yield f"author family: {out.data['author_family']} (from {where})"
+    if out.data.get("override_by"):
+        yield f"unmet conditions set aside by {out.data['override_by']} (see `ddflow gate list --overrides`)"
     if out.data.get("export_refresh"):
         yield f"  {out.data['export_refresh']['summary']}"
     for up in out.data.get("umbrellas_completed", []):
@@ -522,7 +526,8 @@ def complete_mcp_payload(data: dict[str, Any]) -> tuple[str, ...]:
         "kept_reason",
         "chore",
     )
-    return keys + (("release",) if "release" in data else ())
+    optional = tuple(k for k in ("release", "override_by") if k in data)
+    return keys + optional
 
 
 def complete_body(out, a) -> Any:

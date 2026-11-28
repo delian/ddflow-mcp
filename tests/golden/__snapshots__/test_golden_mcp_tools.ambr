@@ -4,7 +4,7 @@
     'ddflow_brief': '''
       {
        "name": "ddflow_brief",
-       "description": "START HERE every session. Returns a budgeted pack: work recoverable after a crash, the current item, what is ready to start now, why everything else is blocked, and the past lessons ranked as relevant to this task. Use this INSTEAD of reading the project's lesson or rule files: same information, ranked for the task, far fewer tokens.",
+       "description": "START HERE every session. Return a budgeted recovery, queue and lesson pack instead of reading project lesson or rule files.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -266,6 +266,26 @@
        }
       }
     ''',
+    'ddflow_companions': '''
+      {
+       "name": "ddflow_companions",
+       "description": "Which companion MCP servers serve this project's gates, which are installed, which an agent launches. Without them, agent gates pass on assertion. Exit 2: a default one is missing or unregistered. Read-only; never installs or launches.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "no_probe": {
+          "type": "boolean",
+          "description": "Skip the detection probes (faster, less certain)."
+         },
+         "as_agent": {
+          "type": "string",
+          "description": "Subagent name, this call only."
+         }
+        },
+        "additionalProperties": false
+       }
+      }
+    ''',
     'ddflow_complete': '''
       {
        "name": "ddflow_complete",
@@ -465,7 +485,7 @@
     'ddflow_help': '''
       {
        "name": "ddflow_help",
-       "description": "What ddflow IS, what it can do, and what the workflow is. Call this first if you have not used it: neither the tool descriptions (one tool each) nor the connection instructions (THIS repository) say how to work here. No argument: the work loop, the exit codes, and every capability by purpose. Read-only; a project may override the pages.",
+       "description": "Describe ddflow, its workflow and capabilities. Read-only; with no topic, show the overview.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -485,7 +505,7 @@
     'ddflow_identify': '''
       {
        "name": "ddflow_identify",
-       "description": "Declare WHO you are on this connection before anything that writes. Call it first when 2+ agents or subagents work this repository at once: identity attributes every claim, gate outcome and review; the tree-derived default merges agents in one tree into one (a review would pass independence against itself). Pick a short stable name (your role). Idempotent. A SUBAGENT sharing its parent's connection must NOT call this; it passes `as_agent` (CLI `--agent`) per call. Stateless 2026-07-28 requests: name yourself per call (as_agent or _meta ddflow/agent).",
+       "description": "Declare an identity before writes. Use a short stable role name when sharing a repository. Identity follows claims, gate outcomes and reviews. Subagents share the parent's connection and pass `as_agent` (`--agent` on CLI) instead.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -955,6 +975,10 @@
           "type": "boolean",
           "description": "Temp folder."
          },
+         "clean": {
+          "type": "boolean",
+          "description": "Purge."
+         },
          "action": {
           "type": "string",
           "enum": [
@@ -982,13 +1006,13 @@
     'ddflow_show': '''
       {
        "name": "ddflow_show",
-       "description": "Everything known about one phase, task, bug or research note: state, dependencies, globs, the lease holder, the worktree path, and every gate's outcome with evidence. Check your work with it before ddflow_complete.",
+       "description": "Everything known about one item (state, needs, globs, lease, worktree, every gate's outcome with evidence), or one bug, research note, decision, lesson, memory or rule. Check your work with it before ddflow_complete.",
        "inputSchema": {
         "type": "object",
         "properties": {
          "id": {
           "type": "string",
-          "description": "Item, bug or research-note id."
+          "description": "Item, bug or other record id."
          },
          "report": {
           "type": "boolean",
@@ -1013,7 +1037,7 @@
     'ddflow_task': '''
       {
        "name": "ddflow_task",
-       "description": "Tasks, phases and research notes. Set `action`; required arguments in brackets: phase_add(id), split(id,into), add(id), research_add(question,verdict), update(id), remove(id), resolve(id,keep), phase_close(id), batch, fold(dup,keep), rename(old,new), phase_complete(id), phase_lift(id), correct(id,field,text,reason), schedule.",
+       "description": "Tasks, phases and research notes. Set `action`; required arguments in brackets: phase_add(id), split(id,into), add(id), research_add(question,verdict), update(id), remove(id), resolve(id,keep), phase_close(id), batch, fold(dup,keep), rename(old,new), phase_complete(id), phase_lift(id), correct(field,text,reason), schedule.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -1075,7 +1099,7 @@
          },
          "into": {
           "type": "string",
-          "description": "Comma-separated 'sub-id=title' pairs. At least two."
+          "description": "2+ 'id=title' by comma; by line if a title has ', x='."
          },
          "phase": {
           "type": "string",
@@ -1267,7 +1291,7 @@
     'ddflow_view': '''
       {
        "name": "ddflow_view",
-       "description": "Read the queue, history and reports. Set `action`; required arguments in brackets: queue, board, progress, loops, status, render, list(kind), history, cadence, pins(document), lanes, metrics, health, docs, archdeps, changes, dispatch, handoff, vigil, paths, perf, digest, roadmap, rules_inventory, stacks, submodules, tree, waves.",
+       "description": "Read the queue, history and reports. Set `action`; required arguments in brackets: queue, board, progress, loops, status, render, list(kind), history, cadence, pins(document), lanes, metrics, health, docs, archdeps, changes, dispatch, handoff, vigil, paths, perf, digest, roadmap, rules_inventory, scan, stacks, submodules, tree, waves.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -1353,7 +1377,7 @@
          },
          "all": {
           "type": "boolean",
-          "description": "List every lane, ghosts too, past the [output].max_rows cap."
+          "description": "Every row (up to the most); bug|lesson also closed ones."
          },
          "mode": {
           "type": "string",
@@ -1506,6 +1530,7 @@
            "digest",
            "roadmap",
            "rules_inventory",
+           "scan",
            "stacks",
            "submodules",
            "tree",
@@ -1528,6 +1553,7 @@
     'ddflow_brief',
     'ddflow_bug',
     'ddflow_claim',
+    'ddflow_companions',
     'ddflow_complete',
     'ddflow_gate',
     'ddflow_heartbeat',

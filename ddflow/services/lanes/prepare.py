@@ -48,9 +48,11 @@ from ..lane_headless import TRANSPORT as HEADLESS_TRANSPORT
 from ..lane_headless import ProcessHeadless
 from ..swarm import conformance as cf
 from ..swarm import lanehooks as LH
+from . import auth as AU
 from . import endpoint as E
 from . import home_config as HC
 from . import opencode as OC
+from .auth import AuthError
 
 #: The private files of a generic lane, under ``<home>/<PRIVATE_DIR>``.
 PRIVATE_DIR = "ddflow-lane"
@@ -84,6 +86,7 @@ class PrepareRequest:
     cfg: Config = field(default_factory=Config)
     binary: OC.Binary | None = None
     template: Any = None  #: the approved ``launch_template.Template`` (autonomy/effort/max_turns)
+    session: str = ""  #: resume this agent session ([headless].resume_flag); "" = a fresh run
 
 
 @dataclass(frozen=True)
@@ -320,7 +323,9 @@ def _mcp_file(r: PrepareRequest, shape: str, home: Path) -> Path:
     return target
 
 
-def _home_config(r: PrepareRequest, mcp: HR.Mcp, home: Path) -> dict[str, str]:
+def _home_config(
+    r: PrepareRequest, mcp: HR.Mcp, home: Path, route: dict[str, str | None] | None = None
+) -> dict[str, str]:
     """The agent's own home with ddflow's MCP entry in its config file, as the one variable that
     points the agent there (``{}`` for an agent given its MCP config at launch). The directory is
     inside the lane's private files, so ``cleanup`` removes it with the lane."""
@@ -328,7 +333,7 @@ def _home_config(r: PrepareRequest, mcp: HR.Mcp, home: Path) -> dict[str, str]:
         return {}
     argv = OC.mcp_entry(r.repo, r.agent, worktree=r.worktree)["command"]
     entry = {"command": argv[0], "args": argv[1:], "env": {"DDFLOW_AGENT": r.agent}}
-    return {mcp.home_env: str(HC.write(mcp, home / PRIVATE_DIR, entry))}
+    return {mcp.home_env: str(HC.write(mcp, home / PRIVATE_DIR, entry, route=route))}
 
 
 def _route_args(h: HR.Harness, ep: Any, t: Any) -> dict[str, Any]:
@@ -338,17 +343,138 @@ def _route_args(h: HR.Harness, ep: Any, t: Any) -> dict[str, Any]:
     hl = h.headless
     return {
         "max_turns": getattr(t, "max_turns", 0) or hl.max_turns_default,
-        "base_url": ep.base_url if hl.base_url_flag else "",
+        # the endpoint fills base_url_flag or a {base_url} argv word (endpoint_gap names the others)
+        "base_url": ep.base_url
+        if ep is not None and (hl.base_url_flag or "{base_url}" in hl.argv)
+        else "",
     }
 
 
-def _mcp_door(r: PrepareRequest, h: HR.Harness, home: Path) -> tuple[str, dict[str, str]] | Result:
+def _auth(r: PrepareRequest) -> tuple[Any, Any, tuple[str, ...] | None] | Result:
+    """``(endpoint, key, login files)``: the template's route (none for a harness login that
+    names no route; a harness login may still name one, for its model and URL) and the consented
+    login files (``None`` for a route template), or why the lane cannot start."""
+    login = _login_files(r)
+    if isinstance(login, Result):
+        return login
+    if login is not None and not r.route:
+        return None, None, login
+    ep = E.resolve(r.cat, r.route, r.model, require_tools=False)
+    if isinstance(ep, Result):
+        return ep
+    key = E.resolve_key(ep) if ep.api_key_env else None
+    if ep.api_key_env and not key:
+        return unavailable(key.reason or f"no API key: set ${ep.api_key_env} in the environment")
+    return ep, key, login
+
+
+def _place_login(r: PrepareRequest, home: Path, login: tuple[str, ...] | None) -> str | Result:
+    """The launch note of the read-only login copies placed in ``home`` ("" for none). A route
+    template still clears the copies an earlier harness-login launch left in a reused home."""
+    if login is None:
+        try:
+            AU.remove(home, home / PRIVATE_DIR)
+        except AuthError as e:
+            return unavailable(f"earlier login copies in the lane's home cannot be removed: {e}")
+        return ""
+    try:
+        placed = AU.place(home, home / PRIVATE_DIR, login, _real_home())
+    except AuthError as e:
+        return unavailable(f"login pass-through for {r.harness}: {e}")
+    return AU.note(r.harness, placed)
+
+
+def _route_values(ep: Any, key: Any, r: PrepareRequest) -> dict[str, Any]:
+    """The served model and the key's ``env``/``secret_env``; a harness login with no route
+    serves the template's model (or the agent's own default) and hands over no key."""
+    if ep is None:
+        return {"model": r.model or getattr(r.template, "model", ""), "env": {}, "secret_env": {}}
+    names = _key_names(r)
+    return {
+        "model": ep.model,
+        "env": E.launch_env(ep, key, names),
+        "secret_env": E.secret_env(ep, key, names),
+    }
+
+
+def _key_names(r: PrepareRequest) -> tuple[str, ...]:
+    """The agent's own key variables (``[headless].key_env``), from the descriptor ``r`` sees."""
+    h = descriptor(r.harness, r.repo)
+    return tuple(h.headless.key_env) if h is not None and h.headless is not None else ()
+
+
+def _route_env(h: HR.Harness, ep: Any) -> dict[str, str]:
+    """The non-secret route values a route lane sets: the endpoint under ``base_url_env`` and
+    the descriptor's fixed ``lane_env`` ({} for a harness login with no route)."""
+    hl = h.headless
+    if ep is None:
+        return {}
+    out = dict(hl.lane_env)
+    if hl.base_url_env and ep.base_url:
+        out[hl.base_url_env] = ep.base_url
+    return out
+
+
+def _route_slots(h: HR.Harness, ep: Any) -> dict[str, str | None] | None:
+    """The values a ``[mcp].config_route`` setting is filled from (``None`` without a route).
+    A slot holding ``None`` drops the settings naming it: a keyless route hands no key over."""
+    if ep is None:
+        return None
+    slots: dict[str, str | None] = {"base_url": ep.base_url or ""}
+    if h.headless.key_env:
+        slots["key_env"] = h.headless.key_env[0] if ep.api_key_env else None
+    return slots
+
+
+def endpoint_gap(h: HR.Harness, ep: Any) -> str:
+    """Why the route's endpoint cannot reach the agent, naming the descriptor keys to add, or "".
+    It is carried by ``[headless].base_url_flag`` (or a ``{base_url}`` argv word),
+    ``base_url_env``, or a ``{base_url}`` setting in ``[mcp].config_route``; never dropped."""
+    if ep is None or not ep.base_url:
+        return ""
+    hl = h.headless
+    in_config = any("{base_url}" in v for v in h.mcp.config_route.values())
+    if hl.base_url_flag or "{base_url}" in hl.argv or hl.base_url_env or in_config:
+        return ""
+    over = f".ddflow/harnesses.d/{h.id}.toml"
+    return (
+        # named by route, never by address: this refusal is stored in the lane's end record
+        f"route {ep.route}'s endpoint has no way to reach {h.id}: add [headless] base_url_env "
+        f"(the variable the agent reads its endpoint from), base_url_flag, or a {{base_url}} "
+        f"setting in [mcp].config_route, in {over}; it is never dropped silently"
+    )
+
+
+def _real_home() -> Path:
+    """The operator's home (the ``env`` port's ``HOME``), which a pass-through only READS;
+    ``AuthError`` when it is unset (it is never guessed)."""
+    home = ENV.DEFAULT.get("HOME") or ""
+    if not home:
+        raise AuthError("HOME is not set, so the operator's login files cannot be found")
+    return Path(home)
+
+
+def _login_files(r: PrepareRequest) -> tuple[str, ...] | Result | None:
+    """The consented login files of a ``harness_login`` template, ``None`` for a route template,
+    or an ``unavailable`` Result naming the call that fixes it (no list, no consent)."""
+    if getattr(r.template, "auth", AU.ROUTE) != AU.HARNESS_LOGIN:
+        return None
+    files = AU.files_for(r.cfg.lanes.auth, r.harness)
+    v = AU.consent(r.state, r.harness, files)
+    if not v.ok:
+        return unavailable(f"login pass-through refused: {v.why}")
+    return files
+
+
+def _mcp_door(
+    r: PrepareRequest, h: HR.Harness, home: Path, route: dict[str, str | None] | None = None
+) -> tuple[str, dict[str, str]] | Result:
     """How the lane reaches the ddflow MCP server: ``(the file an mcp flag is given, the variable
     that points the agent at its private home)``. An agent given its MCP config at launch gets the
     file and no variable; one with a home config door gets the variable and no file."""
     mcp_file = _mcp_file(r, h.mcp.shape, home) if has_mcp_flag(h.headless) else None
     try:
-        agent_home = _home_config(r, h.mcp, home)
+        agent_home = _home_config(r, h.mcp, home, route)
     except HC.HomeConfigError as e:
         return unavailable(str(e))
     return str(mcp_file or ""), agent_home
@@ -375,14 +501,17 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
     if isinstance(got_rules, Result):
         return got_rules
     rules, rules_note = got_rules
-    ep = E.resolve(r.cat, r.route, r.model, require_tools=False)
-    if isinstance(ep, Result):
-        return ep
-    key = E.resolve_key(ep) if ep.api_key_env else None
-    if ep.api_key_env and not key:
-        return unavailable(key.reason or f"no API key: set ${ep.api_key_env} in the environment")
+    got_auth = _auth(r)
+    if isinstance(got_auth, Result):
+        return got_auth
+    ep, key, login = got_auth
+    if gap := endpoint_gap(h, ep):
+        return unavailable(f"harness {r.harness!r} cannot be launched on route {r.route!r}: {gap}")
     home = Path(r.home)
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
+    login_note = _place_login(r, home, login)
+    if isinstance(login_note, Result):
+        return login_note
     hooks = LH.prepare(r.repo, r.worktree, home, r.harness, r.agent, state=r.state)
     if not isinstance(hooks, LH.Prepared):
         return hooks
@@ -390,7 +519,7 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
         tmp_env = lane_tmp_env(r.repo, r.cfg, r.agent)
     except TR.TmpError as e:
         return unavailable(str(e))
-    door = _mcp_door(r, h, home)
+    door = _mcp_door(r, h, home, _route_slots(h, ep))
     if isinstance(door, Result):
         return door
     mcp_config, agent_home = door
@@ -409,15 +538,14 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
         hl,
         autonomy=h.autonomy,
         stream_rules=rules,
-        model=ep.model,
         effort=getattr(t, "effort", ""),
         **_route_args(h, ep, t),
+        **_route_values(ep, key, r),
         mcp_config=mcp_config,
+        session=r.session,
         cwd=str(r.worktree),
         prompt=f"{text}\n{r.prompt}",
-        env=E.launch_env(ep, key),
-        secret_env=E.secret_env(ep, key),
-        fixed_env={**hooks.env, **tmp_env, **agent_home},
+        fixed_env={**_route_env(h, ep), **hooks.env, **tmp_env, **agent_home},
         home=home,
         pass_env=pass_env,
         io_log=IV.for_launch(r.repo, r.cfg, r.agent),
@@ -427,7 +555,9 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
         return spec
     spec = replace(spec, argv=(*spec.argv, *hooks.args))
     fact = h.facts.get("headless.argv", {}).get("s", "unrecorded")
-    notes = (f"headless.argv fact: {fact}", rules_note, hooks.note)
+    notes = tuple(
+        n for n in (f"headless.argv fact: {fact}", rules_note, hooks.note, login_note) if n
+    )
     return Prep(b, spec, hooks, None, home, notes)
 
 
@@ -436,6 +566,10 @@ def cleanup(home: Path) -> str:
     (the home itself is the caller's)."""
     out = LH.remove(Path(home))
     private = Path(home) / PRIVATE_DIR
+    try:
+        AU.remove(Path(home), private)  # the read-only login copies, before their manifest goes
+    except AuthError as e:  # the manifest stays: it is the only record of the copies to remove
+        return f"{out}; login copies not removed, {private} kept: {e}".lstrip("; ")
     if private.is_dir():
         fsio.rmtree_owned(private)
     return out
@@ -482,6 +616,7 @@ def _opencode_prepare(r: PrepareRequest) -> Any:
         binary=r.binary,
         require_tools=False,
         cfg=r.cfg,
+        session=r.session,
     )
 
 

@@ -23,7 +23,8 @@ Six conditions, each with evidence and the command that corrects it:
 * ORPHAN_WAIT  a lane showing no progress for ``orphan_s`` whose newest registered run (a
                 gate, review, ci or pins run in the live-run registry) is already finished
                 -- its outcome recorded -- or whose process is gone with no outcome: the
-                lane is 'waiting on nothing' and the run must be rerun.
+                lane is 'waiting on nothing' and the run must be rerun. A holder that renewed
+                its lease after the outcome landed has moved on, and is not reported.
 * LAPSED_ALIVE a lease that lapsed while its holder's process still lives (a long gate or
                 review outlived the TTL, or its heartbeat thread died): NEVER a crash, the
                 holder resumes with ``resume_own``, and nothing is recorded expired.
@@ -526,6 +527,11 @@ def _orphans(lanes: list[Lane], runs: list[Run], now: float, limits: Limits) -> 
             continue
         if now - ln.progress_at < limits.orphan_s:
             continue  # progress since the run: not waiting on nothing
+        if r.outcome and r.ended_at and ln.renewed_at > r.ended_at:
+            # The holder renewed its lease after the outcome landed: a run's own heartbeat
+            # thread stops with the run, so that renewal is the lane's, which has seen the
+            # outcome and moved on to later work (Be7622f23fc). Not waiting on that run.
+            continue
         if r.outcome or r.alive is False:
             out.append(_orphan(ln, r, now))
     return out

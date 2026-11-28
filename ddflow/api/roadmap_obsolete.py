@@ -2,8 +2,10 @@
 
 `services.roadmap_review.obsolete` JUDGES; this module reads the queue and runs the tests:
 
-* ``findings`` picks the open bugs tagged ``baseline-red``, reads each one's failing test ids
-  back from the summary the baseline-red filer wrote (`services.baseline_summary`), and
+* ``findings`` picks the open bugs tagged ``baseline-red``, takes each one's failing test ids
+  and base from the fields the filer recorded on `bug.found` (B1e7a0c907f), or, for a bug
+  filed before those fields existed, reads them back from its summary
+  (`services.baseline_summary`), and
   hands them with a recheck runner to the detector. Every candidate becomes a PROPOSAL filed
   on the bug's live fix task (the roadmap review's queue holds work items, not bugs). Bounded:
   at most `[roadmap].max_proposals` fix tasks and `[roadmap].max_bugs_per_run` bugs per pass
@@ -74,7 +76,8 @@ def candidates(st, snap: Mapping[str, Mapping[str, Any]]) -> tuple[list[dict[str
     for bug in sorted(st.bugs.values(), key=lambda b: b.id):
         if bug.fixed_at or bug.invalid_at or TAG not in bug.tags:
             continue
-        ids = BSUM.ids_of_summary(bug.summary)
+        # The recorded field first (B1e7a0c907f); the summary parser only for an older bug.
+        ids = list(bug.test_ids) or BSUM.ids_of_summary(bug.summary)
         if not ids:
             notes.append(f"{bug.id}: cannot read a failing test id from its summary")
             continue
@@ -89,7 +92,7 @@ def candidates(st, snap: Mapping[str, Mapping[str, Any]]) -> tuple[list[dict[str
                 "tags": list(bug.tags),
                 "regression_tests": ids,
                 "target": bug.fix_task,
-                "base": BSUM.base_of_summary(bug.summary),
+                "base": bug.test_base or BSUM.base_of_summary(bug.summary),
             }
         )
     return rows, notes
@@ -116,8 +119,8 @@ def _open(st, rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[st
         state = st.defs[D.key(PR.KIND, f"RRP-{key}")].fields.get("state", "open") or "open"
         if state != "open":
             notes.append(
-                f"{r['id']}: not rechecked: its obsolete proposal RRP-{key} was {state}; "
-                f"expire it (`ddflow proposal edit RRP-{key} --state expired`) to recheck"
+                f"{r['id']}: not rechecked: its obsolete proposal RRP-{key} was {state}; "  # nosec B608 -- CLI advice text, not SQL
+                f"expire it (`ddflow update RRP-{key} --set state=expired`) to recheck"
             )
     return todo, notes
 

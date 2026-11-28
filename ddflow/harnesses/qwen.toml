@@ -7,7 +7,12 @@ delta = "qwen-code.md"
 [mcp]
 path = ".qwen/settings.json"
 shape = "mcpServers"
-note = "A Gemini CLI fork: same settings shape, its own directory. Default context file is QWEN.md; it reads AGENTS.md when present."
+note = "A Gemini CLI fork: same settings shape, its own directory. Default context file is QWEN.md; it reads AGENTS.md when present. Lane door (DOCUMENTED, not run; docs read 2026-11-27): QWEN_HOME customizes the global configuration directory (default ~/.qwen, https://qwenlm.github.io/qwen-code-docs/en/users/configuration/settings/), so a lane gets a lane-private QWEN_HOME whose settings.json holds ddflow's one mcpServers entry plus security.auth.selectedType = openai (the OpenAI-compatible protocol, https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/; selectedType names the protocol used on startup). Folder trust is off by default (security.folderTrust.enabled = false), so the user-level server is not suppressed as Gemini's is in an untrusted folder. A private home holds no Qwen login: a lane needs OPENAI_API_KEY (and OPENAI_BASE_URL); a route lane hands its key as OPENAI_API_KEY and its endpoint as OPENAI_BASE_URL ([headless].key_env, base_url_env; fix-B7921b946e6). Whether the server actually loads headless was not run: no qwen probe consent (D-any-to-any-answers-2026-11-26)."
+config_file = "settings.json"
+config_format = "json"
+config_key = "mcpServers"
+home_env = "QWEN_HOME"
+config_settings = { "security.auth.selectedType" = "openai" }
 
 [instructions]
 reads = ["QWEN.md", "AGENTS.md", ".qwen/rules/*.md"]
@@ -54,6 +59,115 @@ dir = ".qwen/worktrees"
 
 [env]
 session_id = ["QWEN_CODE_SESSION_ID"]
+
+[detect]
+process_names = ["qwen"]
+
+[headless]
+argv = ["qwen"]
+model_flag = "--model"
+output_flag = "--output-format"
+output_format = "stream-json"
+key_env = ["OPENAI_API_KEY"]
+base_url_env = "OPENAI_BASE_URL"
+resume_flag = "--resume"
+max_turns_flag = "--max-session-turns"
+autonomy = "yolo"
+exit_codes = { "0" = "the run completed", "53" = "the session turn cap (--max-session-turns) was exceeded", "55" = "a run-level budget was exceeded (FatalBudgetExceededError)", "130" = "SIGINT" }
+
+[autonomy]
+profiles = { yolo = "--approval-mode yolo" }
+
+[facts."headless.argv"]
+s = "documented"
+src = "https://qwenlm.github.io/qwen-code-docs/en/users/features/headless/"
+d = "2026-11-27"
+by = "docs read, aa-B"
+note = "headless with -p/--prompt or a piped stdin (echo ... | qwen); the lane sends the task on stdin"
+
+[facts."headless.model_flag"]
+s = "documented"
+src = "https://qwenlm.github.io/qwen-code-docs/en/users/features/headless/"
+d = "2026-11-27"
+by = "docs read, aa-B"
+note = "--model / -m"
+
+[facts."headless.output_flag"]
+s = "documented"
+src = "https://qwenlm.github.io/qwen-code-docs/en/users/features/headless/"
+d = "2026-11-27"
+by = "docs read, aa-B"
+note = "-o / --output-format: text (default), json, stream-json"
+
+[facts."headless.output_format"]
+s = "documented"
+src = "https://qwenlm.github.io/qwen-code-docs/en/users/features/headless/"
+d = "2026-11-27"
+by = "docs read, aa-B"
+note = "stream-json: one JSON object per line; events system (subtype session_start), assistant, result (subtype success), stream_event (a Goal change is event.type goal_state); --include-partial-messages adds message_start and content_block_delta. Field names of usage were not read: cost unavailable, never 0"
+
+[facts."headless.resume_flag"]
+s = "documented"
+src = "https://qwenlm.github.io/qwen-code-docs/en/users/features/headless/"
+d = "2026-11-27"
+by = "docs read, aa-B"
+note = "--resume [sessionId]; --continue resumes the most recent session of the project"
+
+[facts."headless.max_turns_flag"]
+s = "documented"
+src = "https://qwenlm.github.io/qwen-code-docs/en/users/features/headless/"
+d = "2026-11-27"
+by = "docs read, aa-B"
+note = "--max-session-turns caps user, model and tool turns in a run; exceeding it exits 53. No default cap is set by ddflow (a template names one); the lane watchdog bounds a run meanwhile"
+
+[facts."headless.exit_codes"]
+s = "documented"
+src = "https://qwenlm.github.io/qwen-code-docs/en/users/features/headless/"
+d = "2026-11-27"
+by = "docs read, aa-B"
+note = "53 turn cap, 55 run budget, 130 SIGINT; the code of an auth or API failure is not documented there"
+
+[facts."headless.effort_flag"]
+s = "unverified"
+src = "https://qwenlm.github.io/qwen-code-docs/en/users/features/headless/"
+d = "2026-11-27"
+by = "docs read, aa-B"
+note = "no effort flag on the headless page"
+
+[facts."headless.autonomy"]
+s = "documented"
+src = "https://qwenlm.github.io/qwen-code-docs/en/users/features/headless/"
+d = "2026-11-27"
+by = "docs read, aa-B"
+note = "approval modes plan, default, auto-edit, auto, yolo; --yolo/-y auto-approves all actions and does not enable a sandbox (shell, write and edit run with host privileges). yolo is the lane default as for Gemini (its fork), where headless auto_edit hid the shell and MCP tools: for qwen that behaviour is not run"
+
+[facts."autonomy.profiles"]
+s = "documented"
+src = "https://qwenlm.github.io/qwen-code-docs/en/users/features/headless/"
+d = "2026-11-27"
+by = "docs read, aa-B"
+note = "only yolo is offered: the other modes may prompt or deny headless (not run)"
+
+[facts."detect.process_names"]
+s = "documented"
+src = "https://qwenlm.github.io/qwen-code-docs/en/users/features/headless/"
+d = "2026-11-27"
+by = "docs read, aa-B"
+note = "command name qwen; the running process (a Node.js entry point) was not inspected"
+
+[facts."headless.key_env"]
+s = "documented"
+src = "https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/"
+d = "2026-11-27"
+by = "aa-B"
+note = "OPENAI_API_KEY for the OpenAI-compatible protocol (selectedType openai); not run"
+
+[facts."headless.base_url_env"]
+s = "documented"
+src = "https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/"
+d = "2026-11-27"
+by = "aa-B"
+note = "OPENAI_BASE_URL for the OpenAI-compatible endpoint; not run"
 
 [verified]
 date = "2026-10-09"

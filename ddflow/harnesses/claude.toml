@@ -82,6 +82,8 @@ output_flag = "--output-format"
 output_format = "stream-json"
 resume_flag = "--resume"
 max_turns_flag = "--max-turns"
+key_env = ["ANTHROPIC_API_KEY"]
+base_url_env = "ANTHROPIC_BASE_URL"
 exit_codes = { "0" = "the turn completed", "1" = "the turn failed or stopped at the turn cap (result subtype error_max_turns), or -p stream-json ran without --verbose" }
 autonomy = "scoped"
 
@@ -115,6 +117,20 @@ src = "docs/ddflow/research/mcp-client-matrix.md (R-soft-claude-listchanged)"
 d = "2026-11-14"
 ver = "2.1.296"
 note = "clientInfo.name claude-code, title Claude Code, read at an initialize handshake by an earlier probe; not re-read on 2.1.323"
+
+[facts."headless.key_env"]
+s = "documented"
+src = "https://docs.claude.com/en/docs/claude-code/settings (environment variables: ANTHROPIC_API_KEY)"
+d = "2026-11-27"
+by = "docs read, aa-B"
+note = "a route lane hands the route key under this name only, by name (fix-B7921b946e6); a harness-login lane (AA-lane-native-auth) uses its copied login instead and gets no route key. Not run against the real service"
+
+[facts."headless.base_url_env"]
+s = "documented"
+src = "https://docs.claude.com/en/docs/claude-code/settings (environment variables: ANTHROPIC_BASE_URL)"
+d = "2026-11-27"
+by = "docs read, aa-B"
+note = "the route endpoint reaches claude through this variable (fix-B7921b946e6); an OpenAI-compatible route is not an Anthropic API, so a working claude route must speak the Anthropic API (or a gateway). Not run"
 
 [facts."headless.argv"]
 s = "verified"
@@ -213,6 +229,25 @@ unverified = [
   "[headless] exit code of a permission-denied -p run (success 0 and turn cap 1 were probed 2026-11-26); probe: claude -p --tools Bash --permission-mode dontAsk \"run ls\"; echo $? (one model call)",
   "[autonomy] that --permission-mode dontAsk with --allowedTools mcp__ddflow lets an MCP call run and denies the rest in a -p run; probe: claude -p --permission-mode dontAsk --allowedTools mcp__ddflow \"list the ddflow tools\" (one model call)",
 ]
+
+# P-agent-parity.continuation.claude: how ddflow keeps the session going at a Stop.
+[continuation]
+mechanism = "stop-hook-block"
+loop_guard = "stop_hook_active"
+
+[facts."continuation.mechanism"]
+s = "documented"
+src = "https://code.claude.com/docs/en/hooks.md"
+d = "2026-11-27"
+by = "docs read, aa-D"
+note = "a Stop hook that prints {\"decision\": \"block\", \"reason\": ...} (exit 0) keeps Claude from stopping and gives it the reason as its next instruction; not observed here (no real session was run)"
+
+[facts."continuation.loop_guard"]
+s = "documented"
+src = "https://code.claude.com/docs/en/hooks.md"
+d = "2026-11-27"
+by = "docs read, aa-D"
+note = "the Stop hook input carries stop_hook_active = true when Claude is already continuing because of a stop hook; no cap of the harness's own is documented, so none is recorded"
 
 # P-spawn.facts: how delegation behaves (research doc: docs/ddflow/research/spawn-semantics.md).
 [spawn]

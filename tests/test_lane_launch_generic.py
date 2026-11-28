@@ -89,6 +89,7 @@ effort_flag = "--effort"
 output_flag = "--output-format"
 output_format = "stream-json"
 resume_flag = "--resume"
+base_url_env = "ANTHROPIC_BASE_URL"
 autonomy = "unattended"
 {extra}
 [verified]

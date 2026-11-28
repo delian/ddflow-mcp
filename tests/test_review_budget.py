@@ -466,6 +466,27 @@ def test_a_ref_inside_the_items_range_is_a_delta_one_before_it_is_full(repo, tmp
 
 
 def test_config_with_a_lone_value_is_refused_not_ignored(repo, tmp_path):
+    """B44677c9b88: MCP must not ignore a value whose key is missing; a known KEY reads."""
+    from ddflow.surfaces.mcp import Server
+
     _setup(repo, tmp_path)
-    code, _out, err = run_cli(repo, "config", "review.max_rounds")
+    config_path = repo / ".ddflow" / "config.toml"
+    before = config_path.read_bytes()
+
+    code, out, err = run_cli(repo, "config", "review.max_rounds")
+    assert code == OK and "review.max_rounds = 2" in out, out + err
+    code, _out, err = run_cli(repo, "config", "4")
     assert code == FAIL and "KEY VALUE" in err
+
+    for value in ("4", ""):
+        reply = Server(repo).handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "ddflow_configure", "arguments": {"value": value}},
+            }
+        )["result"]
+        assert reply["_meta"]["exit"] == FAIL, json.dumps({"value": value, "reply": reply})
+        assert "KEY VALUE" in json.dumps(reply)
+    assert config_path.read_bytes() == before

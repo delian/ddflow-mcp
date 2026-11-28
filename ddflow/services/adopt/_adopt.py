@@ -11,6 +11,7 @@ from ._launch import _launch_entry, _register_mcp
 from ._native import _claude_extras, _write_native_rule
 from ._rules import project_section
 from ._scaffold import init_files
+from ._skills import write_delegate_skill
 from ._targets import AGENT_TARGETS, NATIVE_RULES
 from ._upsert import _upsert_block
 
@@ -88,6 +89,7 @@ def adopt(
         if key in NATIVE_RULES:
             actions.append(_write_native_rule(repo, key, docs_dir))
         actions.extend(_write_harness_files(repo, key, templates))
+        actions.extend(write_delegate_skill(repo, key))
         actions.extend(_claude_extras(repo, key, templates, launch, image))
     # Only when a line written here carries a path: a uvx or docker entry has none, and
     # the hooks' own install message already says it for the hooks.

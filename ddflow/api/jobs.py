@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import re
 import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..adapters.clock import DEFAULT as CLOCK
+from ..adapters.clock import Clock
 from ..core import clock
 from ..core import ids as IDS
 from ..core import outcome as O
@@ -178,6 +183,99 @@ def job_detach(
         return O.failed("job.started", str(exc), id="")
     jid = _record(log, cfg, st, item, command, pid, str(out), str(where))
     return O.ok("job.started", id=jid, pid=pid, log=str(out), cwd=str(where), unit=plan.unit)
+
+
+#: The most `review --detach` waits for the run it launched to show a verdict (B48e878f20c): it
+#: returns as soon as the run STARTED reviewing, ENDED (an at-once refusal) or DIED; a run still
+#: preparing (a large diff) at this bound is reported as such, and its log then holds the verdict.
+DETACH_WATCH_S = 15.0
+_DETACH_POLL_S = 0.2
+#: Lines of the job log shown with an early end (the refusal itself, never the whole log).
+_DETACH_TAIL_LINES = 12
+#: Most bytes the started probe reads per poll: it reads only what the log GREW by since the last
+#: poll (wherever the marker lands), so a large, growing log is never re-read in full.
+_DETACH_READ_BYTES = 1024 * 1024
+
+
+@dataclass(frozen=True)
+class Watched:
+    """What a detached run did while the launcher watched it.
+
+    ``state``: ``started`` (its log shows the started marker), ``exited`` (its exit mark, with
+    ``code``), ``died`` (gone without an exit mark: killed, never a success) or ``waiting``
+    (still preparing when the bound passed)."""
+
+    state: str
+    code: int | None = None
+    waited_s: float = 0.0
+
+
+def watch_detached(
+    pid: int,
+    log: str,
+    started: re.Pattern[str] | None = None,
+    *,
+    watch_s: float = DETACH_WATCH_S,
+    clock: Clock = CLOCK,
+    alive: Callable[[int], bool] = J.alive,
+) -> Watched:
+    """Watch a detached job until it shows a verdict, at most ``watch_s`` seconds (bounded: at
+    most ``watch_s / poll`` checks). The clock and the liveness probe are ports, so a test
+    drives the loop without waiting."""
+    begin = clock.monotonic()
+    scan = _Scan(log)
+    while True:
+        waited = clock.monotonic() - begin
+        code = J.logged_exit(log)
+        if code is not None:
+            return Watched("exited", code, waited)
+        if started is not None and scan.found(started):
+            return Watched("started", None, waited)
+        if not alive(pid):
+            code = J.logged_exit(log)  # the mark may land between the two reads
+            return (
+                Watched("exited", code, waited)
+                if code is not None
+                else Watched("died", None, waited)
+            )
+        if waited >= watch_s:
+            return Watched("waiting", None, waited)
+        clock.sleep(_DETACH_POLL_S)
+
+
+class _Scan:
+    """Reads a growing log forward from where it stopped, carrying an unfinished last line, so a
+    marker is found wherever it lands and each byte is read once."""
+
+    def __init__(self, log: str) -> None:
+        self.log, self.pos, self.carry = log, 0, ""
+
+    def found(self, pattern: re.Pattern[str]) -> bool:
+        try:
+            with Path(self.log).open("rb") as f:
+                f.seek(self.pos)
+                chunk = f.read(_DETACH_READ_BYTES)
+        except OSError:
+            return False
+        self.pos += len(chunk)
+        text = self.carry + chunk.decode("utf-8", "replace")
+        if pattern.search(text):  # the unfinished last line too: a marker not yet newline-ended
+            return True
+        _head, _sep, self.carry = text.rpartition("\n")  # keep it for a marker split across reads
+        return False
+
+
+def _read(log: str) -> str:
+    try:
+        return Path(log).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def log_tail(log: str) -> str:
+    """The last lines of a job log without the launcher's exit mark ("" when unreadable)."""
+    lines = [ln for ln in _read(log).splitlines() if ln.strip() and not ln.startswith(J.EXIT_MARK)]
+    return "\n".join(lines[-_DETACH_TAIL_LINES:])
 
 
 def job_add(
