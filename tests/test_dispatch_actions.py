@@ -98,6 +98,37 @@ def test_cap_off_zero_and_per_lane_circuit_are_explicit(log, cfg):
     assert zero["state"] == "blocked"
 
 
+def test_off_before_cap_does_not_starve_ready_work(log):
+    from test_orchestrator_monitor import _task
+
+    log.append("phase.added", "P1", {"title": "phase"})
+    _task(log, "MERGE", parent="P1", priority=70)
+    log.append("worktree.merged", "MERGE", {"sha": "a1b2c3d4e5f67890abcdef12"})
+    log.append("task.added", "READY", {"parent": "P1", "priority": 5, "globs": ["ready/*"]})
+    code, out, err = run_cli(log.root, "config", "dispatch.actions_max", "1")
+    assert code == 0, out + err
+    code, out, err = run_cli(log.root, "config", "dispatch.act.complete", "off")
+    assert code == 0, out + err
+
+    result = dispatch(log.root, agent="controller", briefs=False)
+
+    assert [a["verb"] for a in result.data["actions"]] == ["refill"]
+    assert result.data["actions"][0]["item"] == "READY"
+    assert result.data["actions_total"] == 2
+    assert result.data["actions_omitted"] == 1
+
+
+def test_wait_off_produces_a_bounded_empty_idle_stream(repo):
+    run_cli(repo, "init")
+    code, out, err = run_cli(repo, "config", "dispatch.act.wait", "off")
+    assert code == 0, out + err
+
+    result = dispatch(repo, agent="controller", briefs=False)
+
+    assert result.data["actions"] == []
+    assert result.data["state"] == "waiting"
+
+
 def test_since_is_a_read_only_unchanged_cursor_and_tick_writes_once(repo):
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "READY", "--title", "ready")

@@ -528,7 +528,11 @@ def _passive_zero_fallback(work: list[dict[str, Any]], explicit: list[dict[str, 
     """Keep one passive zero-budget route without duplicating the person-specific asks."""
     explicit_ids = {id(action) for action in explicit}
     remaining_work = [action for action in work if id(action) not in explicit_ids]
-    return _zero_cap(remaining_work[0]) if remaining_work else None
+    selected = next(
+        (a for a in remaining_work if a["verb"] in {"recover", "resume"}),
+        remaining_work[0] if remaining_work else None,
+    )
+    return _zero_cap(selected) if selected is not None else None
 
 
 def _bounded(
@@ -561,7 +565,7 @@ def _bounded(
             *waits[:wait_budget],
         ]
     omitted = len(actions) - len(kept)
-    if not kept:
+    if not kept and _mode(cfg, "wait") != "off":
         kept = [
             mechanical_action(
                 cfg,
@@ -596,13 +600,14 @@ def _result(
             a.get("state") in {"actionable", "waiting_operator"} and a["verb"] != "wait"
             for a in actions
         )
-        state = (
-            "paused"
-            if rest.paused
-            else (
-                "work" if actionable else ("blocked" if actions[0]["verb"] != "wait" else "waiting")
-            )
-        )
+        if rest.paused:
+            state = "paused"
+        elif not actions:
+            state = "waiting"
+        elif actionable:
+            state = "work"
+        else:
+            state = "blocked" if actions[0]["verb"] != "wait" else "waiting"
     body = {
         "schema": SCHEMA,
         "state": state,

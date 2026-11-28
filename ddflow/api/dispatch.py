@@ -411,7 +411,7 @@ def dispatch(
         monitored=monitored,
         remaining=remaining,
         recovery_blocks=recovery_blocks,
-        monitored_rows=_bounded_action_rows(
+        monitored_rows=_admit_rows(
             cfg,
             monitored,
             me,
