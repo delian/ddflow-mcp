@@ -163,6 +163,20 @@ def test_concurrent_resume_detaches_only_one_supervisor(proj, tmp_path, monkeypa
     assert len(_starts(tmp_path)) == 2 and REG.read(proj, lane).resumes == 1
 
 
+def test_prune_cannot_delete_a_lane_after_its_stale_snapshot_was_resumed(proj):
+    """Prune selected an ended entry, then resume wins admission before its removal starts."""
+    lane = _run_to_end(proj)
+    selected = REG.read(proj, lane)
+    admitted = REG.update_if_current(
+        proj, lane, selected, state=REG.STARTING, resumes=selected.resumes + 1
+    )
+    assert admitted is not None
+    removed = REG._remove_lane(proj, selected, REG.directory(proj).resolve())
+    assert removed is False
+    assert REG.read(proj, lane).state == REG.STARTING
+    assert Path(selected.home).is_dir() and Path(selected.log).is_file()
+
+
 def test_a_live_lane_is_not_resumed(proj, tmp_path):
     lane = _run_to_end(proj)
     import subprocess

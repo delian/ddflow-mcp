@@ -209,22 +209,30 @@ def prune(repo: Path | str, *, keep: int, now: float) -> list[str]:
 
 
 def _remove_lane(repo: Path | str, e: Entry, d: Path) -> bool:
-    """Remove one ended lane's files, its entry last and only when the rest is gone."""
+    """Remove one settled lane's files, its entry last and only when the rest is gone.
+
+    Prune selected ``e`` before this call. Recheck it under resume's per-lane lock so a newly
+    admitted lane and every file its supervisor will use survives this stale selection.
+    """
     try:
-        for p in (
-            events_path(repo, e.lane),
-            stop_path(repo, e.lane),
-            Path(e.log) if e.log else None,
-        ):
-            if p is not None and _inside(p, d):
-                p.unlink(missing_ok=True)
-        home = Path(e.home).resolve() if e.home else None
-        if home is not None and _inside(home, d) and home.is_dir():
-            fsio.rmtree_owned(home)
-            if home.exists():
-                return False  # a file in it could not go: keep the entry, retry next time
-        path(repo, e.lane).unlink(missing_ok=True)
-    except OSError:
+        with fsio.file_lock(fsio.lock_path_for(path(repo, e.lane))):
+            current = read(repo, e.lane)
+            if current is not None and current.to_dict() != e.to_dict():
+                return False
+            for p in (
+                events_path(repo, e.lane),
+                stop_path(repo, e.lane),
+                Path(e.log) if e.log else None,
+            ):
+                if p is not None and _inside(p, d):
+                    p.unlink(missing_ok=True)
+            home = Path(e.home).resolve() if e.home else None
+            if home is not None and _inside(home, d) and home.is_dir():
+                fsio.rmtree_owned(home)
+                if home.exists():
+                    return False  # a file in it could not go: keep the entry, retry next time
+            path(repo, e.lane).unlink(missing_ok=True)
+    except (OSError, fsio.LockTimeout):
         return False
     return True
 
