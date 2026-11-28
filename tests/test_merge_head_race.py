@@ -1501,6 +1501,36 @@ def test_capture_permissioning_never_chmods_a_replacement_symlink_target(tmp_pat
     assert moved.stat().st_mode & 0o777 == 0o700
 
 
+def test_capture_permission_failure_preserves_an_empty_peer_replacement(tmp_path, monkeypatch):
+    """Identity failure is never permission to rmdir the peer's replacement directory."""
+    if os.name == "nt":
+        pytest.skip("POSIX directory descriptors and inode semantics are required")
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    candidate = tmp_path / ".ddflow-put-back-empty-race"
+    moved = tmp_path / "moved-capture"
+    real_open = os.open
+    swapped = []
+
+    def open_then_replace(path, *args, **kwargs):
+        fd = real_open(path, *args, **kwargs)
+        if Path(path) == candidate and not swapped:
+            candidate.rename(moved)
+            candidate.mkdir(mode=0o750)  # a peer's new, empty directory, not our inode
+            swapped.append((candidate, moved))
+        return fd
+
+    monkeypatch.setattr(os, "open", open_then_replace)
+    with pytest.raises(OSError, match="replaced"):
+        RB._new_capture_dir(candidate)
+
+    assert swapped, "the empty-directory replacement window was not exercised"
+    assert candidate.is_dir() and not candidate.is_symlink()
+    assert list(candidate.iterdir()) == []
+    assert candidate.stat().st_mode & 0o777 == 0o750
+    assert moved.stat().st_mode & 0o777 == 0o700
+
+
 def test_executable_restore_never_chmods_a_peer_replacement_after_publication(
     tmp_path, monkeypatch
 ):

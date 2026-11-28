@@ -289,6 +289,26 @@ def _chmod_capture_fd(fd: int) -> None:
         raise original
 
 
+def _discard_fresh_capture_dir(path: Path, fd: int, error: OSError) -> None:
+    """Remove a failed fresh directory only while its name is still the opened inode."""
+    try:
+        opened = os.fstat(fd)
+        current = path.lstat()
+    except OSError as cleanup:
+        error.add_note(f"could not identify fresh capture directory; left {path}: {cleanup}")
+        return
+    if not stat.S_ISDIR(current.st_mode) or (current.st_dev, current.st_ino) != (
+        opened.st_dev,
+        opened.st_ino,
+    ):
+        error.add_note(f"capture directory replacement was left untouched at {path}")
+        return
+    try:
+        path.rmdir()  # fresh and empty: neither read permission nor a recursive walk is needed
+    except OSError as cleanup:
+        error.add_note(f"fresh capture directory remains at {path}: {cleanup}")
+
+
 def _new_capture_dir(path: Path) -> None:
     """Create one fresh owner-readable capture directory without reusing a peer's path.
 
@@ -298,14 +318,14 @@ def _new_capture_dir(path: Path) -> None:
     descriptor and verifies its identity, never a pathname chmod through a replacement link.
     """
     path.mkdir(mode=_CAPTURE_DIR_MODE)
+    if os.name == "nt":
+        return
+    execute_only = getattr(
+        os, "O_PATH", getattr(os, "O_EXEC", getattr(os, "O_SEARCH", os.O_RDONLY))
+    )
+    flags = execute_only | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(path, flags)
     try:
-        if os.name == "nt":
-            return
-        execute_only = getattr(
-            os, "O_PATH", getattr(os, "O_EXEC", getattr(os, "O_SEARCH", os.O_RDONLY))
-        )
-        flags = execute_only | os.O_DIRECTORY | os.O_NOFOLLOW
-        fd = os.open(path, flags)
         try:
             _chmod_capture_fd(fd)
             opened = os.fstat(fd)
@@ -317,14 +337,11 @@ def _new_capture_dir(path: Path) -> None:
                 raise OSError(f"new capture directory was replaced during permission setup: {path}")
             if stat.S_IMODE(opened.st_mode) != _CAPTURE_DIR_MODE:
                 raise OSError(f"could not make new capture directory owner-readable: {path}")
-        finally:
-            os.close(fd)
-    except OSError as exc:
-        try:
-            path.rmdir()  # fresh and empty: no read permission or recursive peer walk is needed
-        except OSError as cleanup:
-            exc.add_note(f"fresh capture directory remains at {path}: {cleanup}")
-        raise
+        except OSError as exc:
+            _discard_fresh_capture_dir(path, fd, exc)
+            raise
+    finally:
+        os.close(fd)
 
 
 def _capture_for_put_back(
