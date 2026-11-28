@@ -1,2 +1,3 @@
 [exempt]
 "ddflow/services/ci/owner_watchdog.py:POLL_S" = "how often the suite-side watchdog thread wakes to see whether the owning ci run is gone, bounding how long an orphaned suite runs; an internal shutdown latency of the same kind as the signal watcher's poll, not a workload setting"
+"ddflow/services/ci/owner_watchdog.py:PARENT_FIRST_S" = "an ordering margin, not a workload setting: how long after the ci run's own stage timeout the suite watchdog is armed, so the run, which records unavailable, always ends an overlong stage first; any value above the kill latency behaves the same, and the stage budget itself is the knob [ci].timeout_s"
