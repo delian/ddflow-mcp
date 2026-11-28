@@ -697,6 +697,130 @@ def test_core_symlinks_false_rejects_a_same_target_peer_symlink(tmp_path, monkey
     assert os.readlink(repo / "setup.ps1") == "./item.ps1"
 
 
+def test_scratch_setup_oserror_is_a_problem_not_an_exception(tmp_path, monkeypatch):
+    """No scratch exists at setup failure, so the merge entry must remain exactly in place."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+
+    def denied(*_args, **_kwargs):
+        raise PermissionError("scratch filesystem unavailable")
+
+    monkeypatch.setattr(RB.RFS, "unused_dir", denied)
+
+    problem = RB._put_back_one(repo, "code.py", result, False, start)
+
+    assert problem
+    assert (repo / "code.py").read_text() == "item\n"
+    assert _run(repo, "show", ":code.py") == "item"
+
+
+def test_put_back_lock_oserror_is_a_problem_not_an_exception(tmp_path, monkeypatch):
+    """An unavailable repository lock is a bounded refusal, not a traceback."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+
+    def denied(*_args, **_kwargs):
+        raise PermissionError("lock file unavailable")
+
+    monkeypatch.setattr(RB.RFS, "file_lock", denied)
+
+    paths, problems = RB._put_back(repo, "item", start)
+
+    assert paths == [] and problems
+    assert (repo / "code.py").read_text() == "item\n"
+    assert _run(repo, "show", ":code.py") == "item"
+
+
+def test_restore_refuses_a_symlinked_parent_instead_of_writing_outside(tmp_path, monkeypatch):
+    """Exclusive leaf creation must also protect every destination parent component."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    (repo / "nested").mkdir()
+    (repo / "nested" / "tool.py").write_text("base nested\n")
+    _run(repo, "add", "nested/tool.py")
+    _run(repo, "commit", "-qm", "main adds nested tool")
+    _run(repo, "checkout", "-q", "item")
+    _run(repo, "merge", "-q", "main", "-m", "sync nested tool")
+    (repo / "nested" / "tool.py").write_text("item nested\n")
+    _run(repo, "add", "nested/tool.py")
+    _run(repo, "commit", "-qm", "item changes nested tool")
+    _run(repo, "checkout", "-q", "main")
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    original = RB._capture_for_put_back
+    external = tmp_path / "external"
+    external.mkdir()
+
+    def replace_parent_after_capture(tree, path, result, conflicted, start):
+        capture, problem = original(tree, path, result, conflicted, start)
+        if path == "nested/tool.py" and not problem:
+            (repo / "nested").rmdir()
+            (repo / "nested").symlink_to(external, target_is_directory=True)
+        return capture, problem
+
+    monkeypatch.setattr(RB, "_capture_for_put_back", replace_parent_after_capture)
+
+    problem = RB._put_back_one(repo, "nested/tool.py", result, False, start)
+
+    assert problem
+    assert not (external / "tool.py").exists()
+
+
+def test_unsupported_hardlink_fallback_cannot_chmod_a_peer_replacement(tmp_path, monkeypatch):
+    """No-hardlink restoration retains capture and never chmods a pathname owned by a peer."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    (repo / "tool.sh").write_text("base executable\n")
+    (repo / "tool.sh").chmod(0o755)
+    _run(repo, "add", "tool.sh")
+    _run(repo, "commit", "-qm", "main adds executable")
+    _run(repo, "checkout", "-q", "item")
+    _run(repo, "merge", "-q", "main", "-m", "sync executable")
+    (repo / "tool.sh").write_text("item executable\n")
+    _run(repo, "add", "tool.sh")
+    _run(repo, "commit", "-qm", "item changes executable")
+    _run(repo, "checkout", "-q", "main")
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    real_chmod = os.chmod
+    target = repo / "tool.sh"
+    victim = tmp_path / "peer-target"
+    victim.write_text("peer bytes\n")
+    victim.chmod(0o640)
+
+    def no_links(*_args, **_kwargs):
+        raise OSError("hard links unsupported")
+
+    def peer_replaces_at_fallback_chmod(path, mode, *args, **kwargs):
+        if Path(path) == target:
+            target.unlink()
+            target.symlink_to(victim)
+        return real_chmod(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(os, "link", no_links)
+    monkeypatch.setattr(os, "chmod", peer_replaces_at_fallback_chmod)
+
+    problem = RB._put_back_one(repo, "tool.sh", result, False, start)
+
+    assert problem
+    assert victim.read_text() == "peer bytes\n"
+    assert victim.stat().st_mode & 0o777 == 0o640
+
+
 def test_a_peer_path_created_during_restore_is_not_replaced_or_removed(tmp_path, monkeypatch):
     """The still-later capture-to-restore boundary is protected by the final operations too."""
     from ddflow.infra.worktree import _mergeroll as RB
@@ -902,19 +1026,19 @@ def test_executable_restore_never_chmods_a_peer_replacement_after_publication(
     assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
     result = RB._merge_result(repo, start, "item")
     assert result
-    real_atomic_write = RB.RFS.atomic_write
+    real_write = RB.write_file_exclusive
     victim = tmp_path / "peer-target"
     victim.write_text("peer bytes\n")
     victim.chmod(0o640)
     target = repo / "tool.sh"
 
     def peer_replaces_immediately_after_publish(path, *args, **kw):
-        real_atomic_write(path, *args, **kw)
+        real_write(path, *args, **kw)
         if Path(path) == target:
             target.unlink()
             target.symlink_to(victim)
 
-    monkeypatch.setattr(RB.RFS, "atomic_write", peer_replaces_immediately_after_publish)
+    monkeypatch.setattr(RB, "write_file_exclusive", peer_replaces_immediately_after_publish)
 
     problem = RB._put_back_one(repo, "tool.sh", result, False, start)
 
