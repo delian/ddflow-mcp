@@ -74,3 +74,21 @@ def test_stale_gate_fresh_process_unavailable_is_error(
     assert res["_meta"]["exit"] == 2
     assert res["_meta"]["unavailable"] is True
     assert "fresh process unavailable" in res["content"][0]["text"]
+
+
+def test_fresh_cli_smoke_runs_checkout_code(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from conftest import run_cli
+
+    assert run_cli(repo, "init")[0] == 0
+    monkeypatch.setattr(CS, "_START", {})
+    CS.arm(repo / "ddflow")
+    argv = CS._cli_argv(
+        "ddflow_complete",
+        repo,
+        "me",
+        {"id": "missing-stale-check", "check": True},
+    )
+    code, stdout, stderr = CS.fresh_cli(argv, timeout_s=30)
+    text = stdout + stderr
+    assert code != 0
+    assert "missing-stale-check" in text or "missing" in text.lower()
