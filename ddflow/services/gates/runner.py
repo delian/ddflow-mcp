@@ -252,6 +252,21 @@ def _run_evidence(
     return ev
 
 
+def _without_ci_global_options(words: list[str]) -> list[str]:
+    """The subcommand tail after the nested CLI's supported global options."""
+    value_options = {"--repo", "--agent", "-a", "--reason"}
+    while words and words[0].startswith("-"):
+        if words[0] in ("--json", "--allow-older-version"):
+            words = words[1:]
+        elif words[0] in value_options and len(words) > 1:
+            words = words[2:]
+        elif words[0].split("=", 1)[0] in value_options:
+            words = words[1:]
+        else:
+            break
+    return words
+
+
 def _runs_ci_with_global_options(command: str) -> bool:
     """Whether one compound-free command is ``ddflow [global options] ci run``."""
     if _runs_ddflow_ci(command):
@@ -273,18 +288,7 @@ def _runs_ci_with_global_options(command: str) -> bool:
         words = words[1:]
     if not words or words[0].rsplit("/", 1)[-1] != "ddflow":
         return False
-    words = words[1:]
-    value_options = {"--repo", "--agent", "-a", "--reason"}
-    while words and words[0].startswith("-"):
-        if words[0] in ("--json", "--allow-older-version"):
-            words = words[1:]
-        elif words[0] in value_options and len(words) > 1:
-            words = words[2:]
-        elif words[0].split("=", 1)[0] in value_options:
-            words = words[1:]
-        else:
-            break
-    return words[:2] == ["ci", "run"]
+    return _without_ci_global_options(words[1:])[:2] == ["ci", "run"]
 
 
 def _with_ci_caller_argv(
