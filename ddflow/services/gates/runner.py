@@ -165,7 +165,9 @@ def command_layer_evidence(gdef: GateDef, cwd: Path) -> dict[str, Any]:
     return ev
 
 
-def _run_holding_the_suite_lock(gdef, cwd, cfg, env, on_tick, tick_s, log_host="", fixed_env=None):
+def _run_holding_the_suite_lock(
+    gdef, cwd, cfg, env, on_tick, tick_s, log_host="", fixed_env=None, nested_caller=""
+):
     """(the run, the command run, its workers, seconds queued for the lock or None) of a gate's
     command. A gate that starts a whole suite holds the host-wide full-suite lock `ci run`
     takes (several agents' unit_tests gates ran suites at once: Bf37f016693) and reads its
@@ -193,7 +195,7 @@ def _run_holding_the_suite_lock(gdef, cwd, cfg, env, on_tick, tick_s, log_host="
             # Add its bounded queue wait to a finite outer budget; zero stays unlimited and
             # negative waits clamp to zero (B4f35548c0a, B2efda94671, B83c7a5eb50).
             timeout_s += max(0, int(cfg.ci.suite_wait_s))
-        command = _with_ci_caller_argv(command, log_host, fixed_env)
+        command = _with_ci_caller_argv(command, nested_caller or log_host, fixed_env)
         p = cmdrunner.CommandRunner().run(
             cmdrunner.Declared(command, f"gates.toml [gate.{gdef.id}]"),
             cwd=cwd,
@@ -290,6 +292,7 @@ def run_command_gate(
     tick_s: float = 0,
     keep_output: Callable[[str], str] | None = None,
     log_host: str = "",
+    nested_caller: str = "",
     cfg: Any = None,
 ) -> tuple[str, dict[str, Any]]:
     """Execute a command gate, returning its outcome and evidence. ``keep_output`` retains
@@ -331,14 +334,14 @@ def run_command_gate(
                 "tree_sha": tree_at_request,
             }
         outcome, ev = _run_command_gate_uncached(
-            gdef, cwd, env, on_tick, tick_s, keep_output, log_host, cfg, conf, rc_key
+            gdef, cwd, env, on_tick, tick_s, keep_output, log_host, nested_caller, conf, rc_key
         )
         ticket.publish(outcome, ev)  # the waiters take it, a failure included
         return outcome, ev
 
 
 def _run_command_gate_uncached(
-    gdef, cwd, env, on_tick, tick_s, keep_output, log_host, cfg, conf, rc_key
+    gdef, cwd, env, on_tick, tick_s, keep_output, log_host, nested_caller, conf, rc_key
 ):
     """The run itself (after the cache and the in-flight registry said nothing could be taken)."""
     # Same-second, same-size edits can leave valid-looking stale bytecode. Writing no cache
@@ -349,9 +352,7 @@ def _run_command_gate_uncached(
     # gate override to empty accepts that stale-cache hazard knowingly.
     with fsio.scratch_dir("ddflow-pyc-", ignore_cleanup_errors=True) as no_cache:
         full_env = {
-            **child_env(
-                cfg if cfg is not None else Config.load(cwd)
-            ),  # minus the caller's identity (`[gates].scrub_env`)
+            **child_env(conf),  # minus the caller's identity (`[gates].scrub_env`)
             "DDFLOW_RUNNING_GATE": gdef.id,  # a nested `ddflow ci run` leaves recording to us
             "PYTHONDONTWRITEBYTECODE": "1",
             "PYTHONPYCACHEPREFIX": str(no_cache),
@@ -369,12 +370,13 @@ def _run_command_gate_uncached(
             p, command, auto, lock_wait = _run_holding_the_suite_lock(
                 gdef,
                 cwd,
-                cfg if cfg is not None else Config.load(cwd),
+                conf,
                 full_env,
                 on_tick,
                 tick_s,
                 log_host,
                 {**(env or {}), **gdef.env},
+                nested_caller,
             )
         except SL.SuiteBusy as busy:
             return "unavailable", {

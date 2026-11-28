@@ -394,7 +394,7 @@ def test_b29b9b538f8_explicit_caller_reaches_flake_reruns(tmp_path, monkeypatch)
         lambda *args, **kwargs: reruns.append(kwargs) or ("passed", {"failed_tests": []}),
     )
     E._execute(
-        SimpleNamespace(agent_id="ambient"),
+        SimpleNamespace(agent_id="operator-token"),
         Config(),
         tmp_path,
         "lane-7",
@@ -411,7 +411,8 @@ def test_b29b9b538f8_explicit_caller_reaches_flake_reruns(tmp_path, monkeypatch)
         started_at="",
     )
     assert len(reruns) == 1
-    assert reruns[0].get("log_host") == "lane-7"
+    assert reruns[0].get("log_host") == "operator-token"
+    assert reruns[0].get("nested_caller") == "lane-7"
 
 
 def test_nested_caller_env_rejects_compound_shell_commands():

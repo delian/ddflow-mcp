@@ -22,6 +22,7 @@ def _captured_timeout(
     gate: GateDef,
     suite_wait_s: int,
     log_host: str = "",
+    nested_caller: str = "",
     details: bool = False,
 ):
     cfg = Config()
@@ -37,7 +38,9 @@ def _captured_timeout(
         return cmdrunner.CommandRun("ran", declared.line, code=0, elapsed_s=0.0)
 
     monkeypatch.setattr(cmdrunner.CommandRunner, "run", fake_run)
-    outcome, ev = R.run_command_gate(gate, tmp_path, cfg=cfg, log_host=log_host)
+    outcome, ev = R.run_command_gate(
+        gate, tmp_path, cfg=cfg, log_host=log_host, nested_caller=nested_caller
+    )
     if details:
         seen["configured"] = ev["command"]
     assert outcome == "passed"
@@ -103,6 +106,25 @@ def test_b29b9b538f8_caller_binding_does_not_hide_the_nested_ci_from_timeout_bud
         "line": bound,
         "agent": "unset",
         "configured": command,
+    }
+
+
+def test_nested_caller_is_distinct_from_output_log_provenance(tmp_path, monkeypatch):
+    gate = GateDef(id="ci", title="ci", command="ddflow ci run", timeout_s=3600)
+    seen = _captured_timeout(
+        tmp_path,
+        monkeypatch,
+        gate=gate,
+        suite_wait_s=900,
+        log_host="operator-token",
+        nested_caller="lane-7",
+        details=True,
+    )
+    assert seen == {
+        "timeout_s": 4500,
+        "line": "ddflow --agent=lane-7 ci run",
+        "agent": "unset",
+        "configured": "ddflow ci run",
     }
 
 
