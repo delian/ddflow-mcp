@@ -11,6 +11,7 @@ from conftest import run_cli
 from helpers import rpc_call, tool_json
 
 OK = 0
+NOTHING = 2
 REFUSED = 3
 
 
@@ -127,6 +128,11 @@ def test_phase_status_matches_next_for_a_blocked_phase(repo: Path):
 
 def test_phase_status_all_and_selector_refusals(repo: Path):
     run_cli(repo, "init")
+    code, out, err = run_cli(repo, "phase", "status", "--all", "--json")
+    empty = json.loads(out)
+    assert code == NOTHING, (out, err)
+    assert empty["phases"] == [] and empty["total"] == 0 and empty["reason"]
+
     _phase(repo, "P1", "Core")
     _phase(repo, "P2", "Later")
 
@@ -137,6 +143,21 @@ def test_phase_status_all_and_selector_refusals(repo: Path):
         code, out, err = run_cli(repo, "phase", "status", *args, "--json")
         assert code == REFUSED, (args, out, err)
         assert json.loads(out)["reason"]
+
+
+def test_phase_status_does_not_lose_an_older_phase_beyond_the_list_cap(repo: Path):
+    from ddflow.api.viewers import phase_status
+    from ddflow.infra.log import EventLog
+
+    run_cli(repo, "init")
+    log = EventLog(repo, "seed")
+    for number in range(1001):
+        pid = f"P{number:04}"
+        log.append("phase.added", pid, {"title": f"Phase {number}"})
+
+    out = phase_status(repo, "P0000")
+    assert out.exit == OK
+    assert out.data["phases"][0]["name"] == "Phase 0"
 
 
 def test_mcp_expansion_reuses_list_and_status_is_only_a_view_action(repo: Path, monkeypatch):

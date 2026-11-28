@@ -138,8 +138,8 @@ def phase_status(
     else:
         phases = list(st.phases())
 
-    # Reuse the normal redacted one-line phase rows, never a second record projection.
-    base = {r["id"]: r for r in V.list_view(st, cfg, "phase", limit=0).rows}
+    if not phases:
+        return O.nothing("view.phase_status", "No phases.", phases=[], total=0)
     me = agent or log.agent_id
     ready, blocked = V.phase_view_tally(st, cfg, agent=me)
     rows: list[dict[str, Any]] = []
@@ -149,7 +149,7 @@ def phase_status(
         rows.append(
             {
                 "id": ph.id,
-                "name": base[ph.id]["title"],
+                "name": V._item_row(st, ph, cfg)["title"],
                 "state": ph.state,
                 "done": done,
                 "ready": ready.get(ph.id, 0),
