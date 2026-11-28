@@ -32,7 +32,9 @@ def _refute(repo, probe):
         "`ran no tests`",
         "`the tests pass`",
         "`npm run`",
+        "`npm run --silent`",
         "`pytest -k`",
+        "`pytest -k -q`",
         "`n/a`",
         "the theory in `review` is wrong",
         "not reproducible on 20261127",
@@ -72,6 +74,8 @@ def test_a_refutation_on_an_uncheckable_probe_is_refused_and_records_nothing(rep
         "already fixed in 4f2a9c1",
         "`make lint` is clean",
         "`go build` succeeds",
+        "`npm run lint --silent` is clean",
+        "`pytest -q -k expression` passes",
         "ran `uv sync`: nothing to change",
     ],
 )

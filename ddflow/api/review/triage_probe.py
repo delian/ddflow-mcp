@@ -60,6 +60,27 @@ _RUN_NEEDS_SCRIPT = {
 }
 
 
+def _missing_required_argument(words: list[str]) -> bool:
+    """Do the parts after a runner or pytest selection flag still lack its operand?"""
+    pytest = False
+    for index, word in enumerate(words):
+        if word in {"pytest", "py.test"}:
+            pytest = True
+        if (
+            pytest
+            and word in {"-k", "-m"}
+            and (index + 1 == len(words) or words[index + 1].startswith("-"))
+        ):
+            return True
+        if (
+            index + 1 < len(words)
+            and tuple(words[index : index + 2]) in _RUN_NEEDS_SCRIPT
+            and not any(arg and not arg.startswith("-") for arg in words[index + 2 :])
+        ):
+            return True
+    return False
+
+
 def _quotes_a_command(probe: str) -> bool:
     """Is a complete command marked in ``probe``: between backticks, with its argument
     (``make test``) or as a path (``./check``). Quoted prose, negations, placeholders and runners
@@ -72,9 +93,7 @@ def _quotes_a_command(probe: str) -> bool:
         path = len(words) == 1 and "/" in command and command.lower() != "n/a"
         if not path and len(words) == 1:
             continue
-        if tuple(words) in _RUN_NEEDS_SCRIPT:
-            continue
-        if "pytest" in words and words[-1] in {"-k", "-m"}:
+        if _missing_required_argument(words):
             continue
         return True
     return False
