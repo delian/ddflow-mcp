@@ -27,15 +27,16 @@ a call into an error.
 
 from __future__ import annotations
 
-import threading
 import json
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
-from ..adapters import proc as PROC
 from ..adapters import fs as _fs
+from ..adapters import proc as PROC
 from ..adapters.clock import DEFAULT as CLOCK
+from ..core.outcome import NOTHING
 from . import mcp_upgrade as _upgrade
 
 #: At most this many python files are looked at (the package has ~1.5k): a bound, never a quota.
@@ -225,7 +226,11 @@ def fresh_cli(argv: list[str], timeout_s: float) -> tuple[int, str, str]:
     """Run the current ddflow CLI in a fresh process. Never reuses loaded gate modules."""
     done = PROC.capture(argv, timeout=timeout_s)
     if done.error is not None:
-        reason = "fresh process timed out" if done.timed_out else f"fresh process unavailable: {done.error}"
+        reason = (
+            "fresh process timed out"
+            if done.timed_out
+            else f"fresh process unavailable: {done.error}"
+        )
         return 2, "", reason
     return int(done.returncode or 0), done.stdout, done.stderr
 
@@ -245,7 +250,7 @@ def fresh_gate_decision(
     if not text:
         text = "fresh ddflow process completed without output"
     meta = {"exit": code, "fresh_process": True, "changed_files": len(files)}
-    unavailable = code == 2 and (
+    unavailable = code == NOTHING and (
         "fresh process unavailable" in text or "fresh process timed out" in text
     )
     if unavailable:

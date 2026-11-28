@@ -67,7 +67,9 @@ def test_stale_gate_fresh_process_unavailable_is_error(
     monkeypatch.setattr(CS, "_START", {})
     CS.arm(root)
     gate.write_text("RULE = 'current'\n", encoding="utf-8")
-    monkeypatch.setattr(CS, "fresh_cli", lambda argv, timeout_s: (2, "", "fresh process unavailable"))
+    monkeypatch.setattr(
+        CS, "fresh_cli", lambda argv, timeout_s: (2, "", "fresh process unavailable")
+    )
 
     res = _call(Server(repo), "ddflow_complete", {"id": "T1", "check": True})
     assert res["isError"] is True
