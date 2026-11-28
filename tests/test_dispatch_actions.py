@@ -145,6 +145,10 @@ def test_pause_drains_and_resume_reopens_without_native_session_assumption(repo)
     paused = dispatch(repo, agent="controller", briefs=False, pause=True)
     assert paused.data["state"] == "paused"
     assert not [a for a in paused.data["actions"] if a["verb"] in {"refill", "resume"}]
+    assert paused.data["starts"] == []
+    assert paused.data["chains"]["chains"] == []
+    assert not [m for m in paused.data["moves"] if m["verb"] == "RESUME"]
+    assert "1. READY" not in paused.data["text"]
     assert paused.data["actions"][-1]["verb"] == "wait"
     assert paused.data["actor"] == {
         "kind": "control_session",
@@ -154,6 +158,49 @@ def test_pause_drains_and_resume_reopens_without_native_session_assumption(repo)
     resumed = dispatch(repo, agent="controller", briefs=False, pause=False)
     assert resumed.data["state"] == "work"
     assert any(a["verb"] == "refill" for a in resumed.data["actions"])
+
+
+def test_disabled_tick_retains_exact_pending_question(repo, monkeypatch):
+    from test_orchestrator_monitor import _committed_paused_worktree, _request_paused_approval
+
+    _committed_paused_worktree(repo)
+    _request_paused_approval(repo)
+    monkeypatch.setenv("DDFLOW_DISPATCH_ENABLED", "false")
+
+    out = dispatch(repo, agent="controller", mode="tick", briefs=False)
+
+    assert out.exit == 2
+    assert out.data["state"] == "paused"
+    assert out.data["starts"] == [] and out.data["chains"]["chains"] == []
+    pending = [a for a in out.data["actions"] if a["verb"] == "approve-relay"]
+    assert len(pending) == 1
+    assert all(pending[0]["approval"][key] for key in ("id", "digest", "expires_at"))
+    assert not any(a["verb"] in {"refill", "resume"} for a in out.data["actions"])
+
+
+def test_pause_drains_all_legacy_projection_kinds(cfg):
+    from ddflow.api.dispatch import _apply_drain, _render
+
+    for recorded in (False, True):
+        read = SimpleNamespace(
+            rows=[{"item": "READY", "lane": "lane", "note": ""}],
+            move_rows=[{"verb": "RESUME", "lane": "dead"}, {"verb": "NUDGE", "lane": "live"}],
+            lane_plan={
+                "chains": [{"id": "c1", "items": ["READY", "SUCCESSOR"], "after": ["SUCCESSOR"]}]
+            },
+            events=[Event(kind="dispatch.paused", subject="dispatch", data={"paused": recorded})]
+            if recorded
+            else [],
+            cfg=cfg,
+        )
+        cfg.dispatch.enabled = recorded
+        _apply_drain(read)
+        text = _render(read.rows, read.move_rows, read.lane_plan["chains"], [])
+        assert read.rows == []
+        assert [move["verb"] for move in read.move_rows] == ["NUDGE"]
+        assert read.lane_plan["chains"] == []
+        assert "READY" not in text and "RESUME" not in text and "SUCCESSOR" not in text
+        cfg.dispatch.enabled = True
 
 
 @pytest.mark.parametrize("mode", ["plan", "tick"])

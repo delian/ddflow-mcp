@@ -397,8 +397,6 @@ def dispatch(
     # A dirty/stopped tick gets a reconciliation read, not another monitor service action.
     # A plain plan remains useful for enabling/reporting the controller's next step.
     monitor_dirty = mode == "tick" and not enabled(repo)
-    if monitor_dirty:
-        monitored = []
     read = _Read(
         log=log,
         cfg=cfg,
@@ -558,7 +556,17 @@ def _audit_tick(read: _Read, stream: dict[str, Any]) -> None:
             )
 
 
+def _apply_drain(read: _Read) -> None:
+    """A drain covers the legacy projections too, not just dispatch@2 actions."""
+    if not (ACT.is_paused(read.events) or not read.cfg.dispatch.enabled):
+        return
+    read.rows = []
+    read.move_rows = [row for row in read.move_rows if row.get("verb") != "RESUME"]
+    read.lane_plan = {"chains": []}
+
+
 def _dispatch_result(read: _Read, since: str) -> O.Outcome:
+    _apply_drain(read)
     stream = _stream(read)
     if since and not read.monitor_dirty and since == stream["fingerprint"]:
         stream["unchanged"] = True
