@@ -358,22 +358,149 @@ def test_an_interrupt_after_capture_returns_the_entry_before_propagating(tmp_pat
 
 def test_put_back_recovers_an_entry_left_by_an_uncatchable_termination(tmp_path):
     """The original relative path is recoverable even without an in-process exception."""
-    from ddflow.infra import fsio as RFS
     from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     start = _run(repo, "rev-parse", "HEAD")
     assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
     (repo / "code.py").write_text("unique peer bytes captured before a crash\n")
-    scratch = RFS.ensure_ignored_dir(RFS.unused_dir(".ddflow-put-back-", repo))
-    captured = scratch / "code.py"
-    RFS.replace_path(repo / "code.py", captured)
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    capture, problem = RB._capture_for_put_back(repo, "code.py", result, False, start)
+    assert capture and problem  # capture returned to the caller, then the process "died"
 
     _paths, problems = RB._put_back(repo, "item", start)
 
     assert any("code.py" in problem for problem in problems)
     assert (repo / "code.py").read_text() == "unique peer bytes captured before a crash\n"
-    assert not list(repo.glob(".ddflow-put-back-*"))
+    assert capture[0] not in list(repo.glob(".ddflow-put-back-*"))
+
+
+@pytest.mark.parametrize("path", [".gitignore", "nested/.gitignore"])
+def test_crash_recovery_restores_root_and_nested_gitignore_captures(tmp_path, path):
+    """Scratch ignore metadata cannot collide with, or hide, a captured repository path."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    _run(repo, "checkout", "-q", "item")
+    target = repo / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("*.tmp\n")
+    _run(repo, "add", "-f", path)
+    _run(repo, "commit", "-qm", f"item adds {path}")
+    _run(repo, "checkout", "-q", "main")
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    target.write_text("unique peer ignore rules\n")
+
+    capture, problem = RB._capture_for_put_back(repo, path, result, False, start)
+    assert capture and problem  # a changed peer entry, stranded as if the process now died
+    assert not target.exists()
+
+    _paths, problems = RB._put_back(repo, "item", start)
+
+    assert target.read_text() == "unique peer ignore rules\n"
+    assert any(path in message for message in problems)
+    assert capture[0] not in list(repo.glob(".ddflow-put-back-*"))
+
+
+def test_recovery_ignores_an_unowned_matching_directory(tmp_path):
+    """A name prefix is not ownership evidence, and unknown directories are never deleted."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    unknown = repo / ".ddflow-put-back-notes"
+    unknown.mkdir()
+    (unknown / "design.md").write_text("not a ddflow capture\n")
+
+    RB._put_back(repo, "item", start)
+
+    assert (unknown / "design.md").read_text() == "not a ddflow capture\n"
+    assert not (repo / "design.md").exists()
+
+
+def test_restart_recovery_does_not_steal_a_live_capture(tmp_path, monkeypatch):
+    """A concurrent put-back's in-flight capture is not mistaken for a crashed one."""
+    import threading
+
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    original = RB._capture_for_put_back
+    entered = threading.Event()
+    release = threading.Event()
+    captured = {}
+
+    def pause_live_capture(tree, path, result, conflicted, start):
+        capture, problem = original(tree, path, result, conflicted, start)
+        if path == "code.py" and not problem and not entered.is_set():
+            captured["scratch"] = capture[0]
+            entered.set()
+            assert release.wait(5)
+        return capture, problem
+
+    monkeypatch.setattr(RB, "_capture_for_put_back", pause_live_capture)
+    first = threading.Thread(target=lambda: RB._put_back(repo, "item", start))
+    first.start()
+    assert entered.wait(5)
+    try:
+        RB._put_back(repo, "item", start)
+        live_scratch_survived = captured["scratch"].exists()
+    finally:
+        release.set()
+        first.join(5)
+
+    assert not first.is_alive()
+    assert live_scratch_survived
+
+
+def test_unavailable_symlink_config_never_changes_a_regular_file_into_a_link(tmp_path, monkeypatch):
+    """A failed capability query is unknown, never permission to select another path type."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    (repo / "setup.ps1").symlink_to("./base.ps1")
+    _run(repo, "add", "setup.ps1")
+    _run(repo, "commit", "-qm", "main adds a symlink")
+    _run(repo, "checkout", "-q", "item")
+    _run(repo, "merge", "-q", "main", "-m", "sync the shared symlink")
+    (repo / "setup.ps1").unlink()
+    (repo / "setup.ps1").symlink_to("./item.ps1")
+    _run(repo, "add", "setup.ps1")
+    _run(repo, "commit", "-qm", "item changes the symlink")
+    _run(repo, "checkout", "-q", "main")
+    assert G.run(repo, "config", "--bool", "core.symlinks", "false").ok
+    _run(repo, "checkout", "-q", "item")
+    assert (repo / "setup.ps1").is_file() and not (repo / "setup.ps1").is_symlink()
+    _run(repo, "checkout", "-q", "main")
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    real = W.git
+    queries = 0
+
+    def sometimes_unavailable(where, *args, **kw):
+        nonlocal queries
+        if args[:3] == ("config", "--type=bool", "core.symlinks"):
+            queries += 1
+            if queries == 3:  # the restoration query, after capture validation succeeded
+                return G.GitResult(-1, "", "config unavailable", unavailable=True)
+        return real(where, *args, **kw)
+
+    monkeypatch.setattr(W, "git", sometimes_unavailable)
+
+    problem = RB._put_back_one(repo, "setup.ps1", result, False, start)
+
+    assert queries >= 3
+    assert problem
+    assert (repo / "setup.ps1").is_file() and not (repo / "setup.ps1").is_symlink()
 
 
 def test_a_peer_path_created_during_restore_is_not_replaced_or_removed(tmp_path, monkeypatch):
