@@ -110,8 +110,11 @@ The caps are set by config file, `ddflow config`, or the existing configuration 
 A zero launch allowance never admits an auto refill. The ready item instead carries an exact
 person-only claim route, `waiting_operator` state and `launch_budget` evidence. Remaining allowance
 is spent only by selected auto refills; legacy `starts` contains only their final actionable items.
-`off` also suppresses generated wait/stop actions (the hard-stop exit 3 and reason remain), and an
-ask-mode monitor action has `owner=operator` without changing its exact call.
+Permissions are evaluated before admission, so an `off` row or a resume with
+`[lanes].auto_resume=off` spends no flight, worktree or conflict capacity and produces no legacy
+start; its omission remains counted in `actions_omitted`. `off` also suppresses generated wait/stop
+actions (the hard-stop exit 3 and reason remain), and an ask-mode monitor action has
+`owner=operator` without changing its exact call.
 
 A zero action budget produces a visible `operator_unavailable` manual route, not an empty success.
 At positive budgets all explicit adoption questions remain; the cap never starves a later person's

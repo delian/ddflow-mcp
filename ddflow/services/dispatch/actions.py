@@ -383,6 +383,16 @@ def _off_action(row: dict[str, Any], verb: str, lane: str, item: str) -> dict[st
     return result
 
 
+def _attach_approval(result: dict[str, Any], row: dict[str, Any], why: str) -> dict[str, Any]:
+    approved = _approval_identity(row.get("approval"))
+    result["approval"] = approved
+    result["question"] = (
+        f"{result.get('question') or why} Relay approval {approved['id']} "
+        f"with exact digest {approved['digest']} before it expires at {approved['expires_at']}."
+    )
+    return result
+
+
 def _monitor_action(
     cfg: Any,
     row: dict[str, Any],
@@ -424,13 +434,7 @@ def _monitor_action(
         result.pop("agent_action", None)
         if result.get("state") == "actionable":
             result["owner"] = "operator"
-    if verb == "approve-relay":
-        approved = _approval_identity(row.get("approval"))
-        result["approval"] = approved
-        result["question"] = (
-            f"{result.get('question') or why} Relay approval {approved['id']} "
-            f"with exact digest {approved['digest']} before it expires at {approved['expires_at']}."
-        )
+    result = _attach_approval(result, row, why) if verb == "approve-relay" else result
     if launch.get("brief"):
         result["send"] = bounded_send(launch["brief"], max_chars=send_max_chars)
     if launch.get("harness") is not None:
