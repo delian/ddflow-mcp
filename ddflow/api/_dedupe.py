@@ -453,7 +453,8 @@ def check_add(
     score = shown[0]["score"] if shown else None
     chosen, auto, refusal = _choose_answer(answer, found, shown, rec, cfg)
     if refusal is not None:
-        return Checked(refusal=refusal)
+        out.refusal = refusal
+        return out
     return _apply_answer(st, rec, chosen, auto, shown, out, score, found.action, cfg.lease.grace_s)
 
 
