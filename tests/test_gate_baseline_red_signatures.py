@@ -341,7 +341,7 @@ _MISSING_OLD_DDFLOW = (
 
 def _scoped_report_reason(root: str, *, separator: str = "/", leaf: str = "dry0") -> str:
     """A Report public failure signature whose only location is a private pytest basetemp."""
-    parts = [root.rstrip("/\\"), "popen-gw0", leaf, "diag", "20261127T000000000000Z-run.json"]
+    parts = [root.rstrip("/\\"), "popen-gw0", leaf, "diag", "20261127T000000000000Z-0123abcd.json"]
     source = separator.join(parts) + "'.exit_code"
     return f"+  where 1 = Report(source='{source}"
 
@@ -350,7 +350,7 @@ def test_beef4acf93d_scoped_pytest_roots_are_one_baseline_signature() -> None:
     """Beef4acf93d: lane/run-index/private-root variants of one Report are not new offenders."""
     from ddflow.services.gates import baseline_red as BR
 
-    candidate_root = "/workspace/candidate/nested/private/lane-a/pytest-of-ana/pytest-6"
+    candidate_root = "$HOME/src/ddflow/nested/private/lane-a/pytest-of-ana/pytest-6"
     base_root = "/srv/base/other-scope/lane-b/pytest-of-bob/pytest-0"
     windows_root = r"D:\base\private\lane-c\pytest-of-cid\pytest-12"
     before = {
@@ -360,10 +360,12 @@ def test_beef4acf93d_scoped_pytest_roots_are_one_baseline_signature() -> None:
         ),
     }
     onbase = {
-        _PASSING_DRY_RUN: _scoped_report_reason(base_root),
+        _PASSING_DRY_RUN: _scoped_report_reason(base_root).replace(
+            "Z-0123abcd.json", "Z-cafebabe.json"
+        ),
         _MISSING_OLD_DDFLOW: _scoped_report_reason(
             candidate_root, leaf="test_a_rehearsal_that_could_no0"
-        ),
+        ).replace("Z-0123abcd.json", "Z-deadbeef.json"),
     }
     ids = [_MISSING_OLD_DDFLOW, _PASSING_DRY_RUN]
 
@@ -371,6 +373,34 @@ def test_beef4acf93d_scoped_pytest_roots_are_one_baseline_signature() -> None:
     # only admitted scoped locations (including POSIX and Windows spellings) vary.
     assert list(before) != ids  # input order cannot make the comparison pass accidentally
     assert BR._tally(ids, dict.fromkeys(ids, True), before, onbase) == {
+        "red": True,
+        "still_failing": ids,
+        "different": [],
+        "unmeasured": [],
+        "uncompared": [],
+    }
+
+    # The exact preserved public-signature shapes additionally contain home redaction, pytest's
+    # own ellipsis and a truncated generated diagnostic timestamp. They are still one defect.
+    preserved_candidate = {
+        _PASSING_DRY_RUN: "+  where 1 = Report(source='$HOME/src/ddflow/.ddflow/local/"
+        "tmp-b435-finalci/kilo-bug-lanes-coordinator/pytest-of-delian/pyte...finalci/"
+        "kilo-bug-lanes-coordinator/pytest-of-delian/pytest-6/popen-gw0/dry0/diag/20261127T2346380",
+        _MISSING_OLD_DDFLOW: "+  where 1 = Report(source='$HOME/src/ddflow/.ddflow/local/"
+        "tmp-b435-finalci/kilo-bug-lanes-coordinator/pytest-of-delian/pyte...dinator/"
+        "kilo-bug-lanes-coordinator/pytest-of-delian/pytest-6/popen-gw0/"
+        "test_a_rehearsal_that_could_no0/diag/20261127T2345124",
+    }
+    preserved_base = {
+        _PASSING_DRY_RUN: "+  where 1 = Report(source='$HOME/src/ddflow/.ddflow/local/"
+        "tmp-b435-baseline2be/fix-b435-bounded-temp/pytest-of-delian/pytes...-baseline2be/"
+        "fix-b435-bounded-temp/pytest-of-delian/pytest-0/popen-gw0/dry0/diag/20261127T2325576",
+        _MISSING_OLD_DDFLOW: "+  where 1 = Report(source='$HOME/src/ddflow/.ddflow/local/"
+        "tmp-b435-baseline2be/fix-b435-bounded-temp/pytest-of-delian/pytes...ed-temp/"
+        "fix-b435-bounded-temp/pytest-of-delian/pytest-0/popen-gw0/"
+        "test_a_rehearsal_that_could_no0/diag/20261127T2324354",
+    }
+    assert BR._tally(ids, dict.fromkeys(ids, True), preserved_candidate, preserved_base) == {
         "red": True,
         "still_failing": ids,
         "different": [],
@@ -389,7 +419,7 @@ def test_beef4acf93d_scoped_normalization_keeps_real_offenders() -> None:
         "exit": matching.replace("where 1 =", "where 2 ="),
         "report_shape": matching.replace("Report(", "Result("),
         "source_text": matching.replace("dry0", "other0"),
-        "diagnostic_file": matching.replace("20261127T000000000000Z-run", "changed"),
+        "diagnostic_file": matching.replace("20261127T000000000000Z-0123abcd", "changed"),
         "warning_pair": matching + "\nUserWarning: a different warningPair(value)",
         "unadmitted_root": "+  where 1 = Report(source='/etc/not-a-scoped-temp/"
         "pytest-of-ana/pytest-6/dry0/diag/20261127T000000000000Z-run.json').exit_code",
