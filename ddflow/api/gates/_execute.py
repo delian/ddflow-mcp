@@ -230,26 +230,30 @@ def _refresh_local_files(repo, cfg, cwd) -> list[str]:
 _NESTED_CI_VALUE_OPTIONS = frozenset({"--repo", "--agent", "-a", "--reason"})
 
 
-def _runs_nested_ci(command: str) -> bool:
-    """One nested `ddflow [global options] ci run`, with no additional shell command."""
+def _nested_ci_tokens(command: str) -> list[str]:
+    """The ddflow tail of one shell command, without prefixes or unsafe composition."""
     try:
         lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
         lexer.whitespace_split = True
         words = list(lexer)
     except ValueError:
-        return False
+        return []
     if (
         not words
         or "\n" in command
         or any(word in _SHELL_OPERATORS or word == "|&" for word in words)
         or any("$(" in word or "`" in word for word in words)
     ):
-        return False
+        return []
     while words and (words[0] in ("uv", "run", "env") or "=" in words[0]):
         words = words[1:]
     if not words or words[0].rsplit("/", 1)[-1] != "ddflow":
-        return False
-    words = words[1:]
+        return []
+    return words[1:]
+
+
+def _without_nested_global_options(words: list[str]) -> list[str]:
+    """The subcommand tail after the CLI's supported global options."""
     while words and words[0].startswith("-"):
         if words[0] in ("--json", "--allow-older-version"):
             words = words[1:]
@@ -259,6 +263,12 @@ def _runs_nested_ci(command: str) -> bool:
             words = words[1:]
         else:
             break
+    return words
+
+
+def _runs_nested_ci(command: str) -> bool:
+    """One nested `ddflow [global options] ci run`, with no additional shell command."""
+    words = _without_nested_global_options(_nested_ci_tokens(command))
     return words[:2] == ["ci", "run"]
 
 
