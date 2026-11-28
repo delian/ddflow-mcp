@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 
-_NODE = re.compile(r"[\w./-]+\.py::\S+")
+_NODE = re.compile(r"[\w./-]+\.py::[^\s`]+")
 
 
 _PY_PATH = re.compile(r"[\w./-]+\.py\b(?:::[\w:.\[\]-]+)?")
@@ -45,15 +45,39 @@ _FILE = re.compile(r"[\w.-]+/[\w./-]*\.\w+")
 _COMMIT = re.compile(r"\b(?=[a-f]*[0-9])(?=[0-9]*[a-f])[0-9a-f]{7,40}\b")
 #: A span between backticks, on one line.
 _QUOTED = re.compile(r"`([^`\n]*)`")
+#: A report about a command, rather than a command to run again. Backticks are evidence markup;
+#: wrapping a negation or prose in them does not turn it into a real command.
+_PROSE_COMMAND_START = re.compile(
+    r"^(?:a|an|the|this|that|it|not|no|never|did|ran|running)\b", re.IGNORECASE
+)
+#: Runners whose `run` subcommand always needs a script name (unlike e.g. `cargo run`).
+_RUN_NEEDS_SCRIPT = {
+    ("npm", "run"),
+    ("pnpm", "run"),
+    ("yarn", "run"),
+    ("uv", "run"),
+    ("poetry", "run"),
+}
 
 
 def _quotes_a_command(probe: str) -> bool:
-    """Is a command marked in ``probe``: between backticks, with its argument (``make test``)
-    or as a path (``./check``). A single quoted word names nothing to run again."""
-    return any(
-        re.search("[A-Za-z]", span) and (len(span.split()) > 1 or "/" in span)
-        for span in _QUOTED.findall(probe)
-    )
+    """Is a complete command marked in ``probe``: between backticks, with its argument
+    (``make test``) or as a path (``./check``). Quoted prose, negations, placeholders and runners
+    missing their required argument remain uncheckable."""
+    for span in _QUOTED.findall(probe):
+        command = span.strip()
+        words = command.split()
+        if not re.search("[A-Za-z]", command) or _PROSE_COMMAND_START.match(command):
+            continue
+        path = len(words) == 1 and "/" in command and command.lower() != "n/a"
+        if not path and len(words) == 1:
+            continue
+        if tuple(words) in _RUN_NEEDS_SCRIPT:
+            continue
+        if "pytest" in words and words[-1] in {"-k", "-m"}:
+            continue
+        return True
+    return False
 
 
 #: What the refusal asks for.

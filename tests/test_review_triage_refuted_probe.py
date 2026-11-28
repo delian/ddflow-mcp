@@ -28,6 +28,12 @@ def _refute(repo, probe):
     [
         "x",
         "`x`",
+        "`not true`",
+        "`ran no tests`",
+        "`the tests pass`",
+        "`npm run`",
+        "`pytest -k`",
+        "`n/a`",
         "the theory in `review` is wrong",
         "not reproducible on 20261127",
         "ok",
