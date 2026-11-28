@@ -122,6 +122,24 @@ def test_b29b9b538f8_global_nested_ci_does_not_take_the_outer_suite_lock(tmp_pat
     }
 
 
+def test_single_quoted_nested_command_does_not_take_the_outer_suite_lock(tmp_path, monkeypatch):
+    def no_outer_lock(*args, **kwargs):
+        raise AssertionError("nested CI must acquire the suite lock itself")
+
+    monkeypatch.setattr(R.SL, "hold", no_outer_lock)
+    configured = "ddflow ci run --command 'pytest $(cat names)'"
+    gate = GateDef(id="unit_tests", title="unit", command=configured, timeout_s=120)
+    seen = _captured_timeout(
+        tmp_path, monkeypatch, gate=gate, suite_wait_s=900, log_host="lane-7", details=True
+    )
+    assert seen == {
+        "timeout_s": 1020,
+        "line": "ddflow --agent=lane-7 ci run --command 'pytest $(cat names)'",
+        "agent": "unset",
+        "configured": configured,
+    }
+
+
 def test_compound_nested_ci_keeps_the_outer_suite_lock():
     gate = GateDef(id="unit_tests", command="ddflow ci run |tee out")
     assert R._runs_whole_suite(gate)

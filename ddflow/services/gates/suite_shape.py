@@ -66,6 +66,23 @@ def _runs_ddflow_ci(command: str) -> bool:
     return _without_nested_global_options(_nested_ci_tokens(command))[:1] == ["ci"]
 
 
+def _has_outer_substitution(command: str) -> bool:
+    """Whether command substitution executes in the outer shell, not a single-quoted child."""
+    single = double = escaped = False
+    for at, char in enumerate(command):
+        if escaped:
+            escaped = False
+        elif char == "\\" and not single:
+            escaped = True
+        elif char == "'" and not double:
+            single = not single
+        elif char == '"' and not single:
+            double = not double
+        elif not single and (char == "`" or (char == "$" and command[at + 1 : at + 2] == "(")):
+            return True
+    return False
+
+
 _NESTED_CI_VALUE_OPTIONS = frozenset({"--repo", "--agent", "-a", "--reason"})
 
 
@@ -81,7 +98,7 @@ def _nested_ci_tokens(command: str) -> list[str]:
         not words
         or "\n" in command
         or any(word in _SHELL_OPERATORS or word == "|&" for word in words)
-        or any("$(" in word or "`" in word for word in words)
+        or _has_outer_substitution(command)
     ):
         return []
     while words and (words[0] in ("uv", "run", "env") or "=" in words[0]):
