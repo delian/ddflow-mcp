@@ -145,12 +145,13 @@ def test_a_first_copy_interrupted_is_not_left_as_present(repo, monkeypatch):
     tree = repo.parent / "wt-interrupted"
     _git(repo, "worktree", "add", "-q", "-b", "interrupted", str(tree))
 
+    real_atomic = L.fsio.atomic_write
+
     def interrupted_atomic(dst, data, *args, **kwargs):
         if Path(dst).name == ".roborev.toml":
             raise KeyboardInterrupt()
-        return L.fsio.atomic_write(dst, data, *args, **kwargs)
+        return real_atomic(dst, data, *args, **kwargs)
 
-    real_atomic = L.fsio.atomic_write
     monkeypatch.setattr(L.fsio, "atomic_write", interrupted_atomic)
 
     with pytest.raises(KeyboardInterrupt):
