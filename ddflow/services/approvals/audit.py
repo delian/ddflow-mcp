@@ -156,8 +156,6 @@ def expiring(state, cfg: Config, *, now: float, agent: str = "") -> list[str]:
             continue
         if r["used"] >= r["uses"] or r["use_ttl_s"] <= 0:
             continue
-        if agent and r["requested_by"] != agent:
-            continue
         left = clock.epoch(r["answered_at"], default=0.0) + r["use_ttl_s"] - now
         if left <= 0 or left > warning:
             continue
