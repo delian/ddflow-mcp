@@ -61,6 +61,14 @@ def _rows(done: Any) -> list[dict[str, Any]]:
     return rows
 
 
+def _check_id(row: dict[str, Any]) -> str:
+    """The workflow's name and, when gh gives one, its id: a bug is filed per check id, and two
+    workflow files may share a name."""
+    name = f"{REMOTE_CHECK}{row.get('workflowName')}"
+    workflow = row.get("workflowDatabaseId")
+    return f"{name} [{workflow}]" if type(workflow) is int else name
+
+
 def _result(rows: list[dict[str, Any]], head: str) -> Result | None:
     latest = _latest_completed(rows, head)
     if not latest:
@@ -73,7 +81,7 @@ def _result(rows: list[dict[str, Any]], head: str) -> Result | None:
         return None
     checks = [
         Check(
-            f"{REMOTE_CHECK}{row.get('workflowName')}",
+            _check_id(row),
             row.get("conclusion") not in _FAILURES,
             str(row.get("url") or ""),
         )

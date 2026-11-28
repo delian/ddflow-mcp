@@ -21,6 +21,15 @@ from .knowledge import bug_found
 KIND = "main"
 
 
+def _file_remote(repo: Path, state: MW.MainState, agent: str) -> dict[str, Any]:
+    """One bug and fix task per failed remote workflow of a red head, once while it is open.
+    A failed local check was filed by the post-merge watch and is left to it."""
+    remote = [c for c in state.checks if c.startswith(CI.REMOTE_CHECK)]
+    red = CI.Result("failed", checks=[CI.Check(c, False) for c in remote], sha=state.head)
+    bugs, fixes = file_failures(repo, red, stage="github", agent=agent)
+    return {"bugs": bugs, "fix_tasks": fixes}
+
+
 def file_red(repo: Path, *, agent: str = "") -> dict[str, Any]:
     """File the bug of a red whole-suite record that has none open: one per set of new ids,
     once while it is open; or one per failed workflow of a remote-only red, so that its fix
@@ -28,11 +37,8 @@ def file_red(repo: Path, *, agent: str = "") -> dict[str, Any]:
     red from either, or the bug is already open (post-merge checks file their own `Bci-*`)."""
     _log, cfg, st = _load(repo, agent)
     state = MW.current(repo, cfg, st)
-    remote = [c for c in state.checks if c.startswith(CI.REMOTE_CHECK)]
-    if state.red and state.evidence == "check" and remote:
-        red = CI.Result("failed", checks=[CI.Check(c, False) for c in remote], sha=state.head)
-        bugs, fixes = file_failures(repo, red, stage="github", agent=agent)
-        return {"bugs": bugs, "fix_tasks": fixes}
+    if state.red and state.evidence == "check":
+        return _file_remote(repo, state, agent)
     if not (state.red and state.new and state.evidence == "suite"):
         return {"bugs": [], "fix_tasks": {}}
     check = MW.suite_check_id(state.new)

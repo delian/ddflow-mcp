@@ -22,8 +22,9 @@ A failed run makes main **red** even when the local evidence is green or unknown
 the same workflow closed earlier does not clear it. `ddflow merge` (and `ddflow main --file`)
 files one bug and fix task per failed workflow before the hold, so the repair can land; the
 views that only read file nothing. Workflows are told apart by their id, not their name.
-Completed
-success is independent check evidence. The read is read-only and bounded by `watch.timeout_s`.
+A completed remote success
+proves nothing about the tests (the workflows may only lint or package): it neither turns main
+green nor ends a failed local check. The read is read-only and bounded by `watch.timeout_s`.
 An offline/unavailable answer, an unfinished run, or a non-GitHub repository adds no evidence,
 so local development and other forges keep their existing behavior. This fresh lookup runs when
 local evidence is not already red for `ddflow main` and merge decisions; generic `status`, `brief`

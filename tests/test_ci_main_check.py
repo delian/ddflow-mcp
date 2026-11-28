@@ -375,7 +375,18 @@ def test_b38f45faabc_a_same_named_workflow_cannot_hide_anothers_failure(ids):
         (ids[1], 2, "success", "2026-11-25T11:00:00Z"),
     )
     assert got is not None and got.status == "failed"
-    assert [c.ok for c in got.checks if c.id == "github ci"].count(False) == 1
+    assert [c.ok for c in got.checks if c.id.startswith("github ci")].count(False) == 1
+
+
+def test_b38f45faabc_two_same_named_failed_workflows_keep_two_check_ids():
+    """The check id is what a bug is filed under: one repair per workflow."""
+    got = _github_rows(
+        (7, 1, "failure", "2026-11-25T10:00:00Z"), (8, 2, "failure", "2026-11-25T11:00:00Z")
+    )
+    assert got is not None and sorted(c.id for c in got.checks) == [
+        "github ci [7]",
+        "github ci [8]",
+    ]
 
 
 def test_b38f45faabc_a_newer_run_of_the_same_workflow_replaces_the_older_one():

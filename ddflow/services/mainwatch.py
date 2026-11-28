@@ -201,13 +201,15 @@ def _failed_ids(result: dict[str, Any]) -> list[str]:
 def _streak(st: Any, remote: Any = None) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
     """``(failed streak newest first, the newest passed main result)``: the streak is the
     failures since the last pass (empty when the latest main result passed). A result that
-    says ``unavailable`` is neither: the check could not run. A live remote result is newest."""
+    says ``unavailable`` is neither: the check could not run. A live remote FAILURE is the newest
+    result; a remote success is no record at all -- the workflows that passed may run no test,
+    so it neither proves main green nor ends a local streak."""
     records = list(st.ci_results)
-    if remote is not None:
+    if remote is not None and not remote.ok:
         records.append(
             {
                 "stage": "github",
-                "ok": remote.ok,
+                "ok": False,
                 "status": remote.status,
                 "sha": remote.sha,
                 "subject": "github",
@@ -389,11 +391,7 @@ def _quiet_state(
     if suite.rec is not None:
         why = f"{len(suite.known)} known red" if suite.known else ""
         return MainState(GREEN, verified=suite.rec.sha, evidence="suite", why=why, **common)
-    if (
-        chk.last_ok is not None
-        and chk.last_ok.get("sha") == head
-        and (_runs_tests(cfg) or chk.last_ok.get("stage") == "github")
-    ):
+    if chk.last_ok is not None and chk.last_ok.get("sha") == head and _runs_tests(cfg):
         return MainState(GREEN, verified=head, evidence="check", **common)
     ran = "the post-merge check passed but does not run the tests ([ci].on_merge)"
     why = ran if chk.last_ok else f"no whole-suite record within {max_behind} commit(s) of head"

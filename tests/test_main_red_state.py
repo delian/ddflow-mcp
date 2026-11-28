@@ -11,6 +11,7 @@ import importlib
 import json
 from pathlib import Path
 
+import pytest
 from conftest import run_cli
 from helpers import git as _git
 from helpers import state as _state
@@ -316,7 +317,11 @@ def test_b38f45faabc_failed_github_run_for_the_main_head_is_red(repo: Path, monk
     assert not got.owner  # The evidence source is not the item that broke main.
 
 
-def test_b38f45faabc_passed_github_run_of_the_head_is_green(repo: Path, monkeypatch) -> None:
+@pytest.mark.parametrize("on_merge", ["off", "full"])
+def test_b38f45faabc_a_passed_github_run_alone_never_proves_main_green(
+    repo: Path, monkeypatch, on_merge
+) -> None:
+    """The passing workflows may be lint or packaging only: that is no test evidence."""
     _init(repo)
     head = _git(repo, "rev-parse", "HEAD")
     monkeypatch.setattr(
@@ -326,9 +331,21 @@ def test_b38f45faabc_passed_github_run_of_the_head_is_green(repo: Path, monkeypa
         raising=False,
     )
     cfg = Config.load(repo)
-    cfg.ci.on_merge = "off"  # The successful remote run itself supplies test evidence.
+    cfg.ci.on_merge = on_merge
     got = MW.current(repo, cfg, _state(repo))
-    assert got.state == MW.GREEN and got.evidence == "check" and got.verified == head
+    assert got.state == MW.UNKNOWN and got.head == head and not got.verified
+
+
+def test_b38f45faabc_a_passed_github_run_does_not_end_a_failed_local_check(repo, monkeypatch):
+    _init(repo)
+    head = _git(repo, "rev-parse", "HEAD")
+    passed = CI.Result("passed", checks=[CI.Check("github lint", True)], sha=head)
+    st = _state(repo)
+    st.ci_results.append(_bad(head, "tests"))
+    got = MW.evaluate(
+        st, Config.load(repo), head=head, history=[head], load=_loader({}), remote=passed
+    )
+    assert got.state == MW.RED and got.checks == ("tests",)
 
 
 def test_b38f45faabc_remote_result_for_another_sha_is_ignored(repo: Path, monkeypatch) -> None:
