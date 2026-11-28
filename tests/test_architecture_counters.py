@@ -127,8 +127,8 @@ def test_the_unreferenced_census_counts_what_it_says() -> None:
         "def in_string(): pass\ndef last_seen(): pass\ndef public_api(): pass\n"
         "class C:\n    def method_only(self): pass\n",
         "b.py": "from a import used\nimport a\na.by_attr()\nCMD = 'from a import in_string as m; m()'\n",
-        "c.py": 'row = {"last_seen": "last_seen"}\n',
-        "d.py": '__all__ = ["public_api"]\n',
+        "c.py": 'row = {"last_seen": "last_seen", "watch.last_seen": "watch.last_seen"}\n',
+        "d.py": '__all__ = ["public_api"]\n__all__ += ["public_api_two"]\n__all__.extend(["public_api_three"])\n',
     }
     assert _unreferenced(sources) == [
         "a.py:2 dead",
