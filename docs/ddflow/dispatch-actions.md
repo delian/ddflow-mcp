@@ -154,7 +154,11 @@ pid namespace, pid and start time). A pending marker cannot be removed merely be
 has seen its event yet: it must show a provably dead reserver, be resumable by that same process,
 or already have an authoritative durable audit. Otherwise return exit 2 with `state=blocked` and
 no emitted work actions; unknown/remote liveness is unavailable, not a safe duplicate or silent
-wait. Audit is not execution: claims, recovery and completion still revalidate their own
+wait. That blocked, actionless response gets its own fingerprint—not the original actionable
+stream's fingerprint—so following the cursor after the owner finishes returns the recovered full
+stream rather than incorrectly reporting `unchanged=true` and hiding the work forever. The pending
+reservation itself still maps to the original semantic stream for at-most-once audit. Audit is not
+execution: claims, recovery and completion still revalidate their own
 isolation, approval and lease
 preconditions. Ordinary `--plan` is read-only. `--plan` is the explicit alias for the default mode;
 no new `tick` command or MCP tool was added.

@@ -479,10 +479,17 @@ def test_foreign_live_pending_tick_is_never_stolen(repo, sleeper, monkeypatch):
     assert pending.exists() and not done.exists()
     assert not [e for e in read.log.read_all() if e.kind == "dispatch.acted"]
 
+    blocked_fingerprint = blocked.data["fingerprint"]
+    assert blocked_fingerprint != stream["fingerprint"]
+    assert blocked_fingerprint != ""
+
     os.kill(owner.pid, 9)
     time.sleep(0.3)
-    finished = api._dispatch_result(read, "")
+    finished = api._dispatch_result(read, blocked_fingerprint)
     assert finished.exit == 0
+    assert finished.data["unchanged"] is False
+    assert finished.data["fingerprint"] == stream["fingerprint"]
+    assert any(a["item"] == "READY" for a in finished.data["actions"])
     assert len([e for e in read.log.read_all() if e.kind == "dispatch.acted"]) == 1
 
 
