@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _cli_helpers import run_cli
 
@@ -40,12 +42,12 @@ def _hook(repo: Path, event: str, payload: dict) -> tuple[int, str, str]:
     return proc.returncode, proc.stdout, proc.stderr
 
 
-def _stop(repo: Path, *, agent_message: str = "") -> dict:
+def _stop(repo: Path, *, sid: str = "s-1", agent_message: str = "") -> dict:
     code, out, err = _hook(
         repo,
         "stop",
         {
-            "session_id": "s-1",
+            "session_id": sid,
             "stop_hook_active": False,
             "last_assistant_message": agent_message,
         },
@@ -60,15 +62,19 @@ def _prompt(repo: Path, text: str) -> str:
     return out
 
 
-def test_only_an_operator_prompt_controls_session_continuation(repo, monkeypatch, tmp_path):
+@pytest.fixture
+def proj(repo, monkeypatch, tmp_path):
     monkeypatch.delenv("DDFLOW_AGENT", raising=False)
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
     (tmp_path / "gitconfig").write_text("[user]\n\tname = t\n\temail = t@example.com\n")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "X-1", "--title", "work", "--globs", "src/x/*.py")
+    return repo
 
-    initial = _stop(repo, agent_message="continue off")
+
+def test_only_an_operator_prompt_controls_session_continuation(proj):
+    initial = _stop(proj, agent_message="continue off")
     assert initial.get("decision") == "block", initial
     reason = initial["reason"]
     assert "The operator can say `continue off` as a whole prompt" in reason
@@ -76,11 +82,19 @@ def test_only_an_operator_prompt_controls_session_continuation(repo, monkeypatch
     assert "To stop this for the session, say `continue off`" not in reason
 
     # Agent-facing Stop output and an agent's own message never change operator-owned mode.
-    assert _stop(repo, agent_message="continue off").get("decision") == "block"
+    assert _stop(proj, agent_message="continue off").get("decision") == "block"
 
-    assert "continuation off" in _prompt(repo, "continue off")
-    assert _stop(repo, agent_message="continue on") == {}
-    assert _stop(repo, agent_message="continue on") == {}
+    assert "continuation off" in _prompt(proj, "continue off")
+    assert _stop(proj, agent_message="continue on") == {}
+    assert _stop(proj, agent_message="continue on") == {}
 
-    assert "follows the configuration" in _prompt(repo, "continue on")
-    assert _stop(repo).get("decision") == "block"
+    assert "follows the configuration" in _prompt(proj, "continue on")
+    assert _stop(proj).get("decision") == "block"
+
+
+def test_operator_stop_all_prevents_every_session_from_claiming(proj):
+    code, out, err = run_cli(proj, "stop", "--all", agent=AGENT)
+    assert code == 0, out + err
+
+    assert _stop(proj) == {}
+    assert _stop(proj, sid="s-2") == {}
