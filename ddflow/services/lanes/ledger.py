@@ -290,12 +290,22 @@ def _proven_run_end(f: _Facts, end: tuple[str, dict[str, Any]] | None) -> bool:
     completion or merge may legally follow the supervisor's end record and is not live activity."""
     if end is None or end[1].get("class") == UNCHECKED:
         return False
+    if not isinstance(end[1].get("item"), str) or end[1]["item"] != f.item:
+        return False  # a delayed end belongs to its recorded item, never to a replacement claim
     ownership = max((epoch(ts) for ts in (f.item_ts, f.beat_ts, f.activity_ts) if ts), default=0.0)
     return epoch(end[0]) >= ownership
 
 
 def _free(
-    name: str, f: _Facts, st: State, plan: Plan, ended: bool, last: float, cfg: Config, now: float
+    name: str,
+    f: _Facts,
+    st: State,
+    plan: Plan,
+    ended: bool,
+    last: float,
+    cfg: Config,
+    now: float,
+    detail: str = "its last session ended",
 ) -> Lane:
     it = st.items.get(f.item)
     finished = it is None or it.terminal
@@ -312,9 +322,9 @@ def _free(
     if ended:
         if ghost:
             # A stop past the ghost TTL is history, done or unfinished: its resume signal is stale.
-            return Lane(state=S.GONE, detail="its last session ended", **base)
+            return Lane(state=S.GONE, detail=detail, **base)
         state = S.STOPPED_DONE if finished else S.STOPPED_ENDED
-        return Lane(state=state, detail="its last session ended", **base)
+        return Lane(state=state, detail=detail, **base)
     if ghost:
         return Lane(state=S.GONE, **base)
     ready = tuple(i.id for i in plan.ready)
@@ -349,7 +359,8 @@ def _lane(
     proven_end = _proven_run_end(f, run_end)
     if held is None or held.lease is None:
         ended = session_ended or proven_end
-        lane = _free(name, f, st, plan, ended, last, cfg, now)
+        detail = "its last session ended" if session_ended else "its recorded run ended"
+        lane = _free(name, f, st, plan, ended, last, cfg, now, detail=detail)
     else:
         ls = held.lease
         stale_after = cfg.lanes.stale_after_s or cfg.lease.ttl_s

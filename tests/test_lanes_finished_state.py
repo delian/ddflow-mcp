@@ -53,6 +53,7 @@ def test_b6416ba95fb_final_completed_item_and_lane_end_is_finished(ready):
     assert lanes["rec-a"].state == S.STOPPED_DONE
     assert lanes["rec-a"].end_class == EN.OK
     assert lanes["rec-a"].ready == () and lanes["rec-a"].stalls == ()
+    assert lanes["rec-a"].detail == "its recorded run ended"
     assert lanes["busy"].state == S.WORKING  # a different active role stays active
 
 
@@ -83,6 +84,17 @@ def test_b6416ba95fb_later_lane_activity_invalidates_an_older_run_end():
     lane = next(ln for ln in _lanes(g) if ln.name == "rec-a")
     assert lane.state == S.WAIT_GLOB and lane.end_class == ""
     assert lane.stalls
+
+
+def test_b6416ba95fb_delayed_end_of_an_old_item_does_not_stop_its_replacement():
+    g = Log()
+    g.task("L", "l.py")
+    g.task("N", "n.py")
+    g.claim("rec-a", "L", T0, "l.py")
+    g.claim("rec-a", "N", T0 + 1, "n.py")
+    g.add("lane.ended", "L", "supervisor", T0 + 2, lane="rec-a", item="L", **{"class": EN.OK})
+    lane = next(ln for ln in _lanes(g) if ln.name == "rec-a")
+    assert lane.item == "N" and lane.state == S.WORKING and lane.end_class == ""
 
 
 def test_b6416ba95fb_an_older_end_does_not_stop_the_newer_ownership_epoch():
