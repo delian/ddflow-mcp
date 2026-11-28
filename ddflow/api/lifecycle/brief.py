@@ -286,10 +286,10 @@ def _refuted_line(st) -> str:
     )
 
 
-def _operator_lines(st) -> str:
+def _operator_lines(st, cfg, *, agent: str = "") -> str:
     """What waits on or is flagged for the OPERATOR: gates passed on refutation, approval
     requests (RA-cli)."""
-    pending = V.pending_line(st)
+    pending = V.pending_line(st, cfg=cfg, now=time.time(), agent=agent)
     return _refuted_line(st) + ("\n" + pending if pending else "")
 
 
@@ -569,7 +569,7 @@ def brief(
     # threshold (silent while it is unknown -- B-gap-spend is the feed).
     if hint := LROT2.brief_hint(cfg):
         text += "\n" + hint
-    text += _operator_lines(st) + V.expiring_brief(st, cfg, agent=log.agent_id)
+    text += _operator_lines(st, cfg, agent=log.agent_id)
     if notice := _upgrade_notices(repo, log, cfg, st, agent):
         text = notice + "\n\n" + text
     if item and item in st.items:

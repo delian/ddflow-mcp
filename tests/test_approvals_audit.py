@@ -123,7 +123,7 @@ def test_near_expiry_names_the_requesting_lane_and_spend_command(log):
         AU.expiring(_state(log), cfg, now=soon + cfg.approvals.use_ttl_s, agent=row["requested_by"])
         == []
     )
-    brief = V.expiring_brief(_state(log), cfg, agent=row["requested_by"], now=soon)
+    brief = V.pending_line(_state(log), cfg=cfg, agent=row["requested_by"], now=soon)
     assert "Approvals nearing expiry" in brief
     assert filed.id in brief and "--approval " + filed.id in brief
 
