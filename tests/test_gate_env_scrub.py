@@ -277,5 +277,13 @@ def test_b29b9b538f8_projection_preserves_fixed_commands_and_user_identities():
 
     gate = G.GateDef(id="ci", command="ddflow ci run --full")
     projected = R._with_ci_caller(gate, "lane / space")
-    assert projected.command == "ddflow '--agent=lane / space' ci run --full"
+    assert projected.command == "ddflow --agent='lane / space' ci run --full"
     assert gate.command == "ddflow ci run --full"
+
+
+def test_b29b9b538f8_projection_splices_without_requoting_and_is_not_gate_name_limited():
+    from ddflow.services.gates import runner as R
+
+    gate = G.GateDef(id="full-ci", command='ddflow ci run --root "$TMPDIR"/*.py')
+    projected = R._with_ci_caller(gate, "lane 7")
+    assert projected.command == "ddflow --agent='lane 7' ci run --root \"$TMPDIR\"/*.py"

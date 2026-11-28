@@ -257,9 +257,16 @@ def _with_ci_caller(gdef: GateDef, log_host: str) -> GateDef:
 
     Ambient identity is deliberately scrubbed from the command environment. Do not restore it:
     re-declare it in the nested argv, before ``ci``, so its own temp scope starts with the same
-    lane. An operator-authored ``--agent`` already in that command stays authoritative.
+    lane. Only plain single-process commands are projected; compound operator shell stays as
+    written and can declare its own identity. An existing ``--agent`` stays authoritative.
     """
-    if not log_host or gdef.id != "ci" or not _runs_ddflow_ci(gdef.command):
+    if not log_host or not _runs_ddflow_ci(gdef.command):
+        return gdef
+    matched = re.match(
+        r"^(\s*(?:(?:uv\s+run|env)(?:\s+\S+)*?\s+)?(?:\S*/)?ddflow)(?=\s+ci(?:\s|$))",
+        gdef.command,
+    )
+    if matched is None:  # an executable spelling this conservative splice cannot place
         return gdef
     try:
         words = shlex.split(gdef.command)
@@ -271,8 +278,9 @@ def _with_ci_caller(gdef: GateDef, log_host: str) -> GateDef:
         options = options[: options.index("--")]
     if any(w in ("--agent", "-a") or w.startswith("--agent=") for w in options):
         return gdef
-    words.insert(executable + 1, f"--agent={log_host}")
-    return replace(gdef, command=shlex.join(words))
+    at = matched.end(1)
+    command = gdef.command[:at] + f" --agent={shlex.quote(log_host)}" + gdef.command[at:]
+    return replace(gdef, command=command)
 
 
 def run_command_gate(
