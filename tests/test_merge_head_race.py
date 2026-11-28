@@ -351,6 +351,48 @@ def test_an_unavailable_ownership_listing_never_overwrites_a_peer_stage(tmp_path
     assert (repo / "shard.jsonl").read_bytes() == peer
 
 
+def test_disappeared_path_with_unreadable_result_is_not_a_merge_deletion(tmp_path, monkeypatch):
+    """Only a successfully-read absent result permits restoring a peer-deleted work path."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    original = RB._is_merge_output
+    real = W.git
+    disappeared = False
+    outcomes = []
+    _slow_git(monkeypatch, tmp_path)
+
+    def delete_after_validation(tree, path, result, conflicted, start="HEAD"):
+        nonlocal disappeared
+        valid = original(tree, path, result, conflicted, start)
+        if valid and path == "code.py":
+            (repo / path).unlink()
+            disappeared = True
+        return valid
+
+    def timeout_only_the_first_absent_lookup(where, *args, **kw):
+        result_query = args[:2] == ("ls-tree", result) and args[-1:] == (RB._literal("code.py"),)
+        absent_query = args[:3] == ("rev-parse", "-q", "--verify") and f"{result}:code.py" in args
+        if disappeared and not outcomes and (result_query or absent_query):
+            outcome = real(where, *args, **{**kw, "timeout": 0.001})
+            outcomes.append(outcome)
+            return outcome
+        return real(where, *args, **kw)
+
+    monkeypatch.setattr(RB, "_is_merge_output", delete_after_validation)
+    monkeypatch.setattr(W, "git", timeout_only_the_first_absent_lookup)
+
+    problem = RB._put_back_one(repo, "code.py", result, False, start)
+
+    assert problem
+    assert outcomes and outcomes[0].unavailable and outcomes[0].timed_out
+    assert not (repo / "code.py").exists()
+
+
 def test_an_unreadable_merge_result_never_owns_a_peer_index_change(tmp_path, monkeypatch):
     """A failed result-tree listing is unknown, not a legitimate empty result entry."""
     from ddflow.infra.worktree import _mergeroll as RB
