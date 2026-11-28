@@ -52,6 +52,21 @@ def _repo(tmp_path: Path) -> Path:
     return repo
 
 
+def _slow_git(monkeypatch, tmp_path: Path) -> None:
+    """A real Git launcher slow enough to exercise subprocess timeouts on bounded test calls."""
+    import shlex
+    import shutil
+
+    real = shutil.which("git")
+    assert real
+    bindir = tmp_path / "git-bin"
+    bindir.mkdir()
+    launcher = bindir / "git"
+    launcher.write_text(f'#!/bin/sh\nsleep 0.05\nexec {shlex.quote(real)} "$@"\n')
+    launcher.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
+
+
 def _racing_git(repo: Path, races: int):
     """W.git with the first ``races`` merges losing the HEAD race after staging, and the
     abort/reset failing while another agent's shard is dirty."""
@@ -280,7 +295,9 @@ def test_an_unavailable_ownership_listing_never_overwrites_a_peer_stage(tmp_path
     real = W.git
     real_atomic_write = RB.RFS.atomic_write
     calls = 0
+    outcomes = []
     peer = b"unique peer bytes staged despite the failed ownership read\n"
+    _slow_git(monkeypatch, tmp_path)
 
     def stage_immediately_before_lock(path, *args, **kw):
         if Path(path).name == "index.lock":
@@ -293,7 +310,9 @@ def test_an_unavailable_ownership_listing_never_overwrites_a_peer_stage(tmp_path
         if args[:2] == ("ls-files", "-s") and args[-1:] == (RB._literal("shard.jsonl"),):
             calls += 1
             if calls == 2:  # locked ownership validation, after the peer has staged
-                return G.GitResult(-1, "", "ls-files unavailable", unavailable=True)
+                result = real(where, *args, **{**kw, "timeout": 0.001})
+                outcomes.append(result)
+                return result
         return real(where, *args, **kw)
 
     monkeypatch.setattr(RB.RFS, "atomic_write", stage_immediately_before_lock)
@@ -303,8 +322,53 @@ def test_an_unavailable_ownership_listing_never_overwrites_a_peer_stage(tmp_path
 
     assert problem
     assert calls >= 2
+    assert outcomes and outcomes[0].unavailable and outcomes[0].timed_out
     assert _run(repo, "show", ":shard.jsonl") == peer.decode().rstrip("\n")
     assert (repo / "shard.jsonl").read_bytes() == peer
+
+
+def test_an_unreadable_merge_result_never_owns_a_peer_index_change(tmp_path, monkeypatch):
+    """A failed result-tree listing is unknown, not a legitimate empty result entry."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    real = W.git
+    real_atomic_write = RB.RFS.atomic_write
+    unavailable = False
+    outcomes = []
+    _slow_git(monkeypatch, tmp_path)
+
+    def peer_deletes_stage_before_lock(path, *args, **kw):
+        nonlocal unavailable
+        if Path(path).name == "index.lock":
+            assert real(repo, "update-index", "--force-remove", "code.py").ok
+            unavailable = True
+        return real_atomic_write(path, *args, **kw)
+
+    def fail_locked_result_listing(where, *args, **kw):
+        if (
+            unavailable
+            and args[:2] == ("ls-tree", result)
+            and args[-1:] == (RB._literal("code.py"),)
+        ):
+            outcome = real(where, *args, **{**kw, "timeout": 0.001})
+            outcomes.append(outcome)
+            return outcome
+        return real(where, *args, **kw)
+
+    monkeypatch.setattr(RB.RFS, "atomic_write", peer_deletes_stage_before_lock)
+    monkeypatch.setattr(W, "git", fail_locked_result_listing)
+
+    problem = RB._put_back_one(repo, "code.py", result, False, start)
+
+    assert problem
+    assert outcomes and outcomes[0].unavailable and outcomes[0].timed_out
+    assert _run(repo, "ls-files", "-s", "--", "code.py") == ""
+    assert (repo / "code.py").read_bytes() == b"item\n"
 
 
 def test_put_back_uses_one_immutable_head_for_index_kind_and_worktree_bytes(tmp_path, monkeypatch):
@@ -564,6 +628,46 @@ def test_unavailable_symlink_config_never_changes_a_regular_file_into_a_link(tmp
     assert queries >= 3
     assert problem
     assert (repo / "setup.ps1").is_file() and not (repo / "setup.ps1").is_symlink()
+
+
+def test_core_symlinks_false_rejects_a_same_target_peer_symlink(tmp_path, monkeypatch):
+    """Git's regular-file representation is not interchangeable with a peer's real symlink."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    (repo / "setup.ps1").symlink_to("./base.ps1")
+    _run(repo, "add", "setup.ps1")
+    _run(repo, "commit", "-qm", "main adds a symlink")
+    _run(repo, "checkout", "-q", "item")
+    _run(repo, "merge", "-q", "main", "-m", "sync the shared symlink")
+    (repo / "setup.ps1").unlink()
+    (repo / "setup.ps1").symlink_to("./item.ps1")
+    _run(repo, "add", "setup.ps1")
+    _run(repo, "commit", "-qm", "item changes the symlink")
+    _run(repo, "checkout", "-q", "main")
+    assert G.run(repo, "config", "--bool", "core.symlinks", "false").ok
+    _run(repo, "checkout", "-q", "item")
+    _run(repo, "checkout", "-q", "main")
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    original = RB._is_merge_output
+
+    def replace_validated_regular_file(tree, path, result, conflicted, start="HEAD"):
+        valid = original(tree, path, result, conflicted, start)
+        if valid and path == "setup.ps1":
+            (repo / path).unlink()
+            (repo / path).symlink_to("./item.ps1")
+        return valid
+
+    monkeypatch.setattr(RB, "_is_merge_output", replace_validated_regular_file)
+
+    problem = RB._put_back_one(repo, "setup.ps1", result, False, start)
+
+    assert problem
+    assert (repo / "setup.ps1").is_symlink()
+    assert os.readlink(repo / "setup.ps1") == "./item.ps1"
 
 
 def test_a_peer_path_created_during_restore_is_not_replaced_or_removed(tmp_path, monkeypatch):
