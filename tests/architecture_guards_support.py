@@ -321,11 +321,12 @@ _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 def _unreferenced(sources: dict[str, str]) -> list[str]:
-    """`path:line name` of each module-level function whose name appears nowhere in
-    `sources` (path -> text) but its own `def`: not as a name, an attribute, an import,
-    or an identifier inside a string (`python -c "from m import f"`, a dispatch table).
-    By name, not by binding: a name used anywhere counts as used everywhere, so this
-    under-reports and never calls live code dead."""
+    """`path:line name` of each module-level function that has no AST reference.
+
+    Names in string literals, including dict keys, are data rather than Python
+    references. Count Name, Attribute and import alias nodes only. By name, not by
+    binding: a name used anywhere counts as used everywhere, so this under-reports
+    and never calls live code dead."""
     defs: list[tuple[str, int, str]] = []
     used: set[str] = set()
     for path, text in sources.items():
@@ -342,8 +343,6 @@ def _unreferenced(sources: dict[str, str]) -> list[str]:
                 used.add(n.attr)
             elif isinstance(n, ast.alias):
                 used.update(filter(None, (n.name.rpartition(".")[2], n.asname)))
-            elif isinstance(n, ast.Constant) and isinstance(n.value, str):
-                used.update(_IDENTIFIER.findall(n.value))
     return [
         f"{path}:{line} {name}"
         for path, line, name in defs
