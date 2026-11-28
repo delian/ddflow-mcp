@@ -264,6 +264,51 @@ def test_the_kilo_lane_argv_gets_its_session_flag_before_the_message():
     assert getattr(none, "status", "") == "unavailable" and "resume_flag" in none.detail
 
 
+def test_registered_prepare_uses_the_project_resume_descriptor(proj, monkeypatch):
+    from types import SimpleNamespace as NS
+
+    from ddflow.services.lanes import opencode as OC
+    from ddflow.services.lanes import prepare as PR
+
+    override = CLAUDE.format(rank=HR.get("opencode").rank, extra='file_flag = "--file"')
+    override = override.replace('id = "claude"', 'id = "opencode"').replace(
+        'resume_flag = "--resume"', 'resume_flag = "--project-resume"'
+    )
+    (proj / ".ddflow" / "harnesses.d" / "opencode.toml").write_text(override)
+    seen = {}
+
+    def capture(*args, **kwargs):
+        seen.update(kwargs)
+        return "prepared"
+
+    monkeypatch.setattr(OC, "prepare", capture)
+    req = NS(
+        harness="opencode", cat=None, route="lan-vllm", repo=proj,
+        worktree=Path("/w"), home=Path("/h"), agent="lane", prompt="", item="",
+        state=None, model="", binary=None, cfg=Config(), template=None, session="s-77",
+    )  # fmt: skip
+    assert PR._opencode_prepare(req) == "prepared"
+    desc = seen["descriptor"]
+    assert desc.headless.resume_flag == "--project-resume"
+    binary = OC.Binary("opencode", "/usr/bin/opencode", "1.19.0", True)
+    argv = OC._with_session(binary, OC.argv_for(binary, descriptor=desc), descriptor=desc)
+    assert argv[argv.index("--project-resume") + 1] == "{session}"
+
+
+def test_a_dead_running_supervisor_is_unsettled_not_a_new_resume():
+    from types import SimpleNamespace as NS
+
+    from ddflow.services.spawn import resume as RSM
+
+    e = NS(state="running", template="h", item="X-1", resumes=0, worktree="/w")
+    refs = RSM.refusals(
+        "L", e, {"session": "old-session"}, live=False, resume_flag="--resume",
+        max_resumes=3, worktree_exists=True,
+    )  # fmt: skip
+    assert [r.code for r in refs] == ["unsettled"]
+    assert "supervisor" in refs[0].reason and "spawn status L" in refs[0].next
+
+
 def test_a_harness_whose_sessions_live_in_its_removed_agent_home_is_refused():
     from types import SimpleNamespace as NS
 

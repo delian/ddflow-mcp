@@ -255,10 +255,12 @@ def lane_argv(b: Binary, *, descriptor: Any = None) -> tuple[str, ...] | Result:
         )
 
 
-def _with_session(b: Binary, argv: tuple[str, ...]) -> tuple[str, ...] | Result:
+def _with_session(
+    b: Binary, argv: tuple[str, ...], *, descriptor: Any = None
+) -> tuple[str, ...] | Result:
     """``argv`` with ``[headless].resume_flag {session}`` before the message (the file flag takes
     a list, so it stays last); unavailable when the descriptor names no resume flag."""
-    h = harnessreg.get(b.name)
+    h = descriptor if descriptor is not None else harnessreg.get(b.name)
     flag = h.headless.resume_flag if h is not None and h.headless is not None else ""
     if not flag:
         return unavailable(f"{b.name}: the descriptor gives no [headless].resume_flag: no resume")
@@ -298,6 +300,7 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
     cfg: Config | None = None,
     mcp_command: list[str] | None = None,
     session: str = "",
+    descriptor: Any = None,
 ) -> LanePrep | LH.Consent | Result:
     """Write the lane's private config and return the launch. ``Consent`` (the plugin needs the
     operator's approval) or an ``unavailable`` Result means no model was reached and the lane
@@ -305,11 +308,11 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
     b = binary or select()
     if isinstance(b, Result):
         return b
-    argv = lane_argv(b)
+    argv = lane_argv(b, descriptor=descriptor)
     if isinstance(argv, Result):
         return argv
     if session:  # resume: the descriptor's resume flag with the session, before the message
-        argv = _with_session(b, argv)
+        argv = _with_session(b, argv, descriptor=descriptor)
         if isinstance(argv, Result):
             return argv
     home = Path(home)

@@ -41,6 +41,17 @@ def refusals(
             )
         )
         return out
+    if entry.state not in ("ended", "failed"):
+        out.append(
+            Refusal(
+                "unsettled",
+                f"lane {lane} is {entry.state} but its supervisor is not live: its last run is "
+                "unsettled, so an older end record cannot admit another agent",
+                f"ddflow spawn status {lane}; recover/reap the orphaned agent and settle the "
+                "current attempt before resume",
+            )
+        )
+        return out
     session = str((ended or {}).get("session") or "")
     if not session:
         out.append(

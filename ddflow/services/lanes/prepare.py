@@ -617,6 +617,7 @@ def _opencode_prepare(r: PrepareRequest) -> Any:
         require_tools=False,
         cfg=r.cfg,
         session=r.session,
+        descriptor=descriptor(r.harness, r.repo),
     )
 
 
