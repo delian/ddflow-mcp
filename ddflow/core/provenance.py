@@ -115,11 +115,12 @@ def hit_kind(table: str, row: dict) -> str:
     return role if table == "prompts" and role in ("note", "summary") else TABLE_KIND[table]
 
 
-def clean(value: str) -> str:
+def clean(value: str, *, cap: int = _ATTR_CAP) -> str:
     """A metadata value (an agent id, a source path) made safe to print OUTSIDE a fence:
     no quotes, brackets, backticks or line breaks, and short. These come off event lines
-    and file names, so they are as untrusted as the body."""
-    return _NOT_ATTR.sub(" ", str(value or "")).strip()[:_ATTR_CAP]
+    and file names, so they are as untrusted as the body. A caller's configured output
+    budget may replace the default cap without dropping the sanitization."""
+    return _NOT_ATTR.sub(" ", str(value or "")).strip()[: max(0, int(cap))]
 
 
 _attr = clean
