@@ -110,16 +110,23 @@ class _Facts:
     beat_ts: str = ""
 
 
+def _note_lane_end(facts: dict[str, _Facts], e: Event) -> None:
+    """Attribute a supervisor's end event to its lane without erasing the supervisor's own acts."""
+    if e.kind != "lane.ended" or not isinstance(e.data, dict):
+        return
+    lane = e.data.get("lane")
+    if e.data.get("class") not in CLASSES or not isinstance(lane, str) or not lane:
+        return
+    f = facts.setdefault(lane, _Facts())
+    f.lane = True  # the supervisor writes for data.lane, not under its own identity
+    if e.ts >= f.last_ts:
+        f.last_ts, f.last_kind = e.ts, e.kind
+
+
 def _scan(events: Iterable[Event]) -> dict[str, _Facts]:
     facts: dict[str, _Facts] = {}
     for e in events:
-        if e.kind == "lane.ended" and isinstance(e.data, dict):
-            lane = e.data.get("lane")
-            if e.data.get("class") in CLASSES and isinstance(lane, str) and lane:
-                f = facts.setdefault(lane, _Facts())
-                f.lane = True  # the supervisor writes for data.lane, not under its own identity
-                if e.ts >= f.last_ts:
-                    f.last_ts, f.last_kind = e.ts, e.kind
+        _note_lane_end(facts, e)
         who = e.agent
         f = facts.setdefault(who, _Facts())
         if e.ts >= f.last_ts:  # the newest event by timestamp names the step a stop left off
