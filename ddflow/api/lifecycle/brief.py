@@ -36,8 +36,8 @@ from ...services import upgrade_check as UC
 from ...services import upgrade_notice as UN
 from ...services import upgrade_start as US
 from ...services import waiting as WG
-from ...services.approvals import view as V
 from ...services.approvals import audit as AU
+from ...services.approvals import view as V
 from ...services.brief_drift import block as drift_block
 from ...services.export import select as export_select
 from ...services.guidance import charter as CH
@@ -293,8 +293,7 @@ def _operator_lines(st, cfg, *, agent: str = "") -> str:
     pending = V.pending_line(st)
     expiring = AU.expiring(st, cfg, agent=agent)
     expiring_text = (
-        "\n\n## Approvals nearing expiry\n\n"
-        + "\n".join(f"- {line}" for line in expiring)
+        "\n\n## Approvals nearing expiry\n\n" + "\n".join(f"- {line}" for line in expiring)
         if expiring
         else ""
     )

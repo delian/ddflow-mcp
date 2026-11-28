@@ -118,11 +118,13 @@ def test_near_expiry_names_the_requesting_lane_and_spend_command(log, monkeypatc
     assert "ddflow gate skip" in got[0]
     assert "--approval " + filed.id in got[0]
     assert AU.expiring(_state(log), cfg, now=soon, agent="other-lane") == []
-    assert AU.expiring(
-        _state(log), cfg, now=soon + cfg.approvals.use_ttl_s, agent=row["requested_by"]
-    ) == []
+    assert (
+        AU.expiring(_state(log), cfg, now=soon + cfg.approvals.use_ttl_s, agent=row["requested_by"])
+        == []
+    )
     monkeypatch.setattr(AU.time, "time", lambda: soon)
     from ddflow.api.lifecycle.brief import _operator_lines
+
     brief = _operator_lines(_state(log), cfg, agent=row["requested_by"])
     assert "Approvals nearing expiry" in brief
     assert filed.id in brief and "--approval " + filed.id in brief
