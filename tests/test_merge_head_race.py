@@ -1107,6 +1107,33 @@ def test_put_back_uses_git_owner_execute_and_core_file_mode_semantics(tmp_path):
     assert not (repo / "tool.sh").exists()
 
 
+def test_restoring_a_long_git_leaf_does_not_enlarge_its_name(tmp_path):
+    """The temporary basename is independent of a valid NAME_MAX-boundary destination."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    name = "n" * 240
+    (repo / name).write_text("long base file\n")
+    _run(repo, "add", name)
+    _run(repo, "commit", "-qm", "main adds valid long leaf")
+    _run(repo, "checkout", "-q", "item")
+    _run(repo, "merge", "-q", "main", "-m", "sync long leaf")
+    (repo / name).write_text("long item file\n")
+    _run(repo, "add", name)
+    _run(repo, "commit", "-qm", "item changes long leaf")
+    _run(repo, "checkout", "-q", "main")
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+
+    problem = RB._put_back_one(repo, name, result, False, start)
+
+    assert problem == ""
+    assert (repo / name).read_text() == "long base file\n"
+    assert _run(repo, "show", f":{name}") == "long base file"
+
+
 def test_restoring_the_only_file_recreates_a_git_mode_directory(tmp_path):
     """A HEAD directory pruned by the merge returns as 0777 filtered by umask."""
     from ddflow.infra.worktree import _mergeroll as RB
