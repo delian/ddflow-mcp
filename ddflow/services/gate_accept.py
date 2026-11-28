@@ -79,18 +79,32 @@ def auto_ids(it: Item, gate: str, cfg=None) -> list[str]:
     )
 
 
-def person_only(it: Item, gate: str) -> bool:
-    """Is ``gate`` a MEASURED baseline-red partial only a person accepts: ``baseline.red`` is
-    True and ``gate run`` did NOT accept it automatically (``baseline.auto.accepted`` is not
-    True -- its failing tests sit in a file the item changed or reaches, or the knob is off)?
-    The standing `complete_unavailable` rule must not answer a completion whose unmet gate is
-    this one; the completion site `_only_unavailable` and the rule's own predicate read THIS
-    helper so the two decisions cannot drift apart (B-complete-self-approves-over-person-only-partial)."""
+def auto_superseded(auto: dict, cfg=None) -> bool:
+    """Did current config revoke an automatic acceptance the evidence actually recorded?"""
+    return (
+        auto.get("accepted") is True
+        and cfg is not None
+        and getattr(getattr(cfg, "gates", None), "baseline_red_auto", "on") != "on"
+    )
+
+
+def person_only(it: Item, gate: str, cfg=None) -> bool:
+    """Is ``gate`` a measured baseline-red partial that only a person may accept now?
+
+    Historical ``baseline.auto.accepted`` evidence counts only while the current config still
+    permits automatic acceptance. Turning ``[gates].baseline_red_auto`` off therefore supersedes
+    that evidence instead of letting a standing completion rule silently reuse it
+    (B143e8471a4). Callers without a config retain the legacy evidence-only predicate.
+    """
     rec = it.gates.get(gate)
     if rec is None:
         return False
     base = LB.full(rec.evidence or {}).get("baseline") or {}
-    return base.get("red") is True and (base.get("auto") or {}).get("accepted") is not True
+    if base.get("red") is not True:
+        return False
+    if cfg is not None and getattr(cfg, "gates", None) is not None:
+        return not auto_ids(it, gate, cfg)
+    return (base.get("auto") or {}).get("accepted") is not True
 
 
 def accepted(state: State, it: Item, gate: str, cfg=None) -> AP.Verdict:
@@ -213,7 +227,7 @@ def _after_refusal(it: Item, item_id: str, gate: str, cfg, decision, approval: s
             f" A baseline-red partial needs no request: `gate run` accepts it itself ({rerun}); "
             "an explicit request is for a person and bypasses the standing rule."
         )
-    return next_step(it, item_id, gate)
+    return next_step(it, item_id, gate, cfg)
 
 
 def warning(it: Item, gate: str, reason: str, cfg=None) -> str:
@@ -255,14 +269,26 @@ def _failed_suite_step(it: Item, item_id: str, gate: str) -> str:
     return head + f"re-run it (`ddflow gate run {item_id} {gate}`) or have a person decide."
 
 
-def next_step(it: Item, item_id: str, gate: str) -> str:
-    """What to say after a measured baseline-red partial that is still unsettled ("" for any
-    other gate): never "request an approval" (D-baseline-red-auto-accept)."""
+def next_step(it: Item, item_id: str, gate: str, cfg=None) -> str:
+    """Guide an unsettled baseline-red partial ("" for any other gate).
+
+    Ordinary partials do not seek an approval request (D-baseline-red-auto-accept); when config
+    supersedes an earlier automatic acceptance, the agent instead surfaces the person's explicit
+    ``approve.partial`` decision (B143e8471a4).
+    """
     if it.gate_outcome(gate) == "failed" and gate in SUITE_GATES:
         return _failed_suite_step(it, item_id, gate)
     if it.gate_outcome(gate) != ACCEPTABLE or refusal(it, gate):
         return ""
     auto = (LB.full(it.gates[gate].evidence or {}).get("baseline") or {}).get("auto") or {}
+    if auto_superseded(auto, cfg):
+        return (
+            f"; {gate} is PARTIAL and its earlier automatic acceptance was superseded because "
+            "[gates].baseline_red_auto is off. It was not passed and re-running cannot restore "
+            f"automatic acceptance while the knob is off. A person must decide this partial: "
+            f"`ddflow approve {item_id} {gate}`. An agent must surface that decision with "
+            f"`ddflow approvals request approve.partial --item {item_id} --target {gate}`"
+        )
     why = auto.get("why") or "[gates].baseline_red_auto is off or the measurement predates it"
     return (
         f"; {gate} is partial and baseline-red but was not accepted automatically ({why}). "
