@@ -405,12 +405,14 @@ def _capture_for_put_back(
         captured = payload / path
         # Anonymous lookalike directories are never recovery candidates. Payload is separate
         # from scratch's own .gitignore so even a captured root .gitignore cannot collide with it.
-        RFS.atomic_write(scratch / _CAPTURE_MARKER, _CAPTURE_FORMAT, mode=0o600, exclusive=True)
         _new_capture_dir(payload)
         current = payload
         for part in captured.parent.relative_to(payload).parts:
             current /= part
             _new_capture_dir(current)
+        # A partial or ownership-uncertain setup has no marker: later recovery must never
+        # reinterpret its payload as a captured worktree entry.
+        RFS.atomic_write(scratch / _CAPTURE_MARKER, _CAPTURE_FORMAT, mode=0o600, exclusive=True)
     except OSError as exc:
         # Setup is uncertain after any replacement error: recursive cleanup could remove a
         # peer's new payload. Only successful captures have their ownership settled for cleanup.

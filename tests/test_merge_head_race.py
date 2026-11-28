@@ -1616,6 +1616,8 @@ def test_capture_setup_failure_preserves_a_replaced_payload_tree(tmp_path, monke
     """Caller cleanup must not recursively remove a replacement it did not create."""
     if os.name == "nt":
         pytest.skip("POSIX directory descriptors and inode semantics are required")
+    if not any(getattr(os, name, None) for name in ("O_PATH", "O_EXEC", "O_SEARCH")):
+        pytest.skip("this caller-level replacement uses the descriptor creation seam")
     from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
@@ -1650,6 +1652,11 @@ def test_capture_setup_failure_preserves_a_replaced_payload_tree(tmp_path, monke
     peer = replaced[0][0]
     assert (peer / "peer.txt").read_text() == "peer payload survives\n"
     assert peer.stat().st_mode & 0o777 == 0o750
+
+    _paths, _problems = RB._put_back(repo, "item", start)
+
+    assert (peer / "peer.txt").read_text() == "peer payload survives\n"
+    assert not (repo / "peer.txt").exists()
 
 
 def test_executable_restore_never_chmods_a_peer_replacement_after_publication(
