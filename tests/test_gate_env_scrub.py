@@ -218,7 +218,10 @@ def test_b29b9b538f8_nested_ci_uses_the_typed_agents_temp_lane(
         "'agent':os.environ.get('DDFLOW_AGENT','unset')}))"
     )
     inner = f"{shlex.quote(sys.executable)} -c {shlex.quote(probe)}"
-    ci_cli = "ddflow --json" if global_json else "ddflow"
+    executable = {(True, None, False): "dd\\flow"}.get(
+        (typed_agent, gate_agent, global_json), "ddflow"
+    )
+    ci_cli = f"{executable} --json" if global_json else executable
     ci_command = f"{ci_cli} ci run --command {shlex.quote(inner)}"
     if typed_agent or gate_agent:
         (repo / ".ddflow" / "config.toml").write_text(
@@ -313,6 +316,8 @@ def test_b29b9b538f8_execution_binding_preserves_shell_and_fixed_identity():
         ('"ddflow" ci run', '"ddflow" --agent=lane-7 ci run'),
         ("'/opt/ddflow' ci run", "'/opt/ddflow' --agent=lane-7 ci run"),
         ('"/opt/ddflow" --json ci run', '"/opt/ddflow" --agent=lane-7 --json ci run'),
+        ("dd\\flow ci run", "dd\\flow --agent=lane-7 ci run"),
+        ('dd""flow ci run', 'dd""flow --agent=lane-7 ci run'),
     ],
 )
 def test_b29b9b538f8_quoted_executable_receives_the_caller_binding(command, bound):

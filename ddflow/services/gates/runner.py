@@ -234,6 +234,19 @@ def _run_evidence(
     return ev
 
 
+def _raw_token_ends(command: str) -> list[tuple[str, int]]:
+    """Shell-decoded words paired with their raw token ends."""
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    spans = []
+    while token := lexer.read_token():
+        at = lexer.instream.tell()
+        while at and command[at - 1].isspace():
+            at -= 1
+        spans.append((token, at))
+    return spans
+
+
 def _with_ci_caller_argv(
     command: str, log_host: str, fixed_env: dict[str, str] | None = None
 ) -> str:
@@ -250,7 +263,8 @@ def _with_ci_caller_argv(
     if not caller or not _runs_nested_ci(command):
         return command
     try:
-        words = shlex.split(command, comments=True)
+        spans = _raw_token_ends(command)
+        words = [word for word, _ in spans]
         executable = next(
             i
             for i, word in enumerate(words)
@@ -263,24 +277,8 @@ def _with_ci_caller_argv(
         options = options[: options.index("--")]
     if any(w in ("--agent", "-a") or w.startswith("--agent=") for w in options):
         return command
-    for found in re.finditer(r"(?<![\w.+=-])ddflow(?![\w.+=/-])", command):
-        at = found.end()
-        opening = found.start()
-        if command[at : at + 1] in ("'", '"'):
-            opening = command.rfind(command[at], 0, found.start())
-            if opening < 0:
-                continue
-            at += 1
-        try:
-            before = command[:opening]
-            previous = len(shlex.split(before, comments=True))
-            previous -= bool(before and not before[-1].isspace())
-            if previous != executable:
-                continue
-        except ValueError:
-            continue
-        return command[:at] + f" --agent={shlex.quote(caller)}" + command[at:]
-    return command
+    at = spans[executable][1]
+    return command[:at] + f" --agent={shlex.quote(caller)}" + command[at:]
 
 
 def run_command_gate(
