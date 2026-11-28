@@ -20,21 +20,38 @@ class NotRemoved(OSError):
 
 
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+#: Only callers explicitly using execute-only traversal get O_PATH. Shared write_beneath keeps
+#: its prior read requirement before any write/rename, including its durability semantics.
+_EXEC_DIR_FLAGS = (
+    getattr(os, "O_PATH", os.O_RDONLY)
+    | os.O_DIRECTORY
+    | os.O_NOFOLLOW
+    | getattr(os, "O_CLOEXEC", 0)
+)
+_SYNC_DIR_FLAGS = _DIR_FLAGS
 
 
-def _walk_beneath(root: Path | str, parts: tuple[str, ...], *, make: bool) -> int:
+def _walk_beneath(
+    root: Path | str,
+    parts: tuple[str, ...],
+    *,
+    make: bool,
+    mode: int = 0o700,
+    flags: int = _DIR_FLAGS,
+) -> int:
     """An fd of ``root``/``parts`` (directories), each opened RELATIVE to its parent's fd with
     O_NOFOLLOW: a component that is (or becomes) a symlink is ELOOP, never followed. ``make``
-    creates missing components 0700. The caller closes the returned fd."""
-    fd = os.open(str(root), _DIR_FLAGS)
+    creates missing components with the caller's mode through umask (private default 0700).
+    The caller closes the returned fd."""
+    fd = os.open(str(root), flags)
     try:
         for name in parts:
             if name in ("", ".", "..") or "/" in name:
                 raise OSError(errno.EINVAL, f"not a plain path component: {name!r}")
             if make:
                 with contextlib.suppress(FileExistsError):
-                    os.mkdir(name, 0o700, dir_fd=fd)
-            nxt = os.open(name, _DIR_FLAGS, dir_fd=fd)
+                    os.mkdir(name, mode, dir_fd=fd)
+            nxt = os.open(name, flags, dir_fd=fd)
             os.close(fd)
             fd = nxt
         return fd
@@ -86,8 +103,12 @@ def write_beneath(
             os.unlink(tmp, dir_fd=dfd)
         os.close(dfd)
         raise
-    with contextlib.suppress(OSError):  # best effort: some filesystems refuse a directory fsync
-        os.fsync(dfd)  # the rename itself survives a power loss where they allow it
+    with contextlib.suppress(OSError):  # best effort only where a readable dir cannot be synced
+        sync_fd = os.open(".", _SYNC_DIR_FLAGS, dir_fd=dfd)
+        try:
+            os.fsync(sync_fd)  # real directory fsync: fsync(O_PATH) alone always fails on Linux
+        finally:
+            os.close(sync_fd)
     os.close(dfd)
 
 
