@@ -11,6 +11,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 from helpers import git_quiet as _git
@@ -143,13 +145,19 @@ def test_a_first_copy_interrupted_is_not_left_as_present(repo, monkeypatch):
     tree = repo.parent / "wt-interrupted"
     _git(repo, "worktree", "add", "-q", "-b", "interrupted", str(tree))
 
-    def interrupted_copy(src, dst):
-        Path(dst).write_text("partial\n")
-        raise KeyboardInterrupt()
+    def interrupted_atomic(dst, data, *args, **kwargs):
+        if Path(dst).name == ".roborev.toml":
+            raise KeyboardInterrupt()
+        return L.fsio.atomic_write(dst, data, *args, **kwargs)
 
-    monkeypatch.setattr(L.fsio, "copy_file", interrupted_copy)
+    real_atomic = L.fsio.atomic_write
+    monkeypatch.setattr(L.fsio, "atomic_write", interrupted_atomic)
+
+    with pytest.raises(KeyboardInterrupt):
+        W.copy_local_files(repo, tree, [".roborev.toml"])
+    monkeypatch.setattr(L.fsio, "atomic_write", real_atomic)
+    assert not (tree / ".roborev.toml").exists()
     assert W.copy_local_files(repo, tree, [".roborev.toml"]) == [".roborev.toml"]
-    assert (tree / ".roborev.toml").read_text() == "agent = 'kilo'\n"
 
 
 def test_a_harness_tree_claim_adopts_gets_the_local_file(repo):
