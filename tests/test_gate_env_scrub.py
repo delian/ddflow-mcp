@@ -50,12 +50,12 @@ def test_regression_gate_does_not_inherit_primary_checkout_code_roots(monkeypatc
     --fixed/pre-fix checks observe live primary state instead of the isolated scratch tree."""
     primary = tmp_path / "primary"
     primary.mkdir()
-    monkeypatch.setenv("PYTHONPATH", str(primary))
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(("src", str(primary))))
     monkeypatch.setenv("DDFLOW_LAUNCH_ROOT", str(primary))
     show_roots = 'printf "[%s|%s]" "${PYTHONPATH-unset}" "${DDFLOW_LAUNCH_ROOT-unset}"'
     outcome, ev = G.run_command_gate(G.GateDef(id="regression_check", command=show_roots), tmp_path)
     assert outcome == "passed", ev
-    assert "[unset|unset]" in ev["tail"], ev
+    assert "[src|unset]" in ev["tail"], ev
 
 
 def test_a_gate_command_does_not_see_the_callers_active_venv(tmp_path, monkeypatch):

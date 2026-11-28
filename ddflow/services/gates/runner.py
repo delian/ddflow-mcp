@@ -207,6 +207,56 @@ def _run_holding_the_suite_lock(
     return p, command, auto, lock_wait
 
 
+def _isolate_regression_code_roots(env: dict[str, str], cwd: Path) -> None:
+    """Remove primary-checkout code roots from a fixed/pre-fix scratch gate.
+
+    Relative PYTHONPATH entries and unrelated absolute entries stay useful. Only entries
+    that resolve to DDFLOW_LAUNCH_ROOT or the primary git common directory's repository are
+    dropped, so src-layout scratch tests keep their relative package path.
+    """
+    candidates: list[Path] = []
+    launch = env.pop("DDFLOW_LAUNCH_ROOT", "").strip()
+    if launch:
+        try:
+            candidates.append(Path(launch).resolve())
+        except (OSError, RuntimeError):
+            pass
+    try:
+        common = W.git(cwd, "rev-parse", "--git-common-dir")
+        if common.ok and common.out.strip():
+            common_path = Path(common.out.strip())
+            if not common_path.is_absolute():
+                common_path = cwd / common_path
+            common_path = common_path.resolve()
+            candidates.append(common_path.parent if common_path.name == ".git" else common_path)
+    except (W.GitError, OSError, RuntimeError):
+        pass
+
+    raw = env.get("PYTHONPATH")
+    if raw is not None:
+        kept: list[str] = []
+        for entry in raw.split(os.pathsep):
+            if not entry:
+                kept.append(entry)
+                continue
+            try:
+                resolved = (
+                    (cwd / entry).resolve()
+                    if not Path(entry).is_absolute()
+                    else Path(entry).resolve()
+                )
+            except (OSError, RuntimeError):
+                kept.append(entry)
+                continue
+            if any(resolved == root or root in resolved.parents for root in candidates):
+                continue
+            kept.append(entry)
+        if kept:
+            env["PYTHONPATH"] = os.pathsep.join(kept)
+        else:
+            env.pop("PYTHONPATH", None)
+
+
 def _run_evidence(
     gdef: GateDef, cwd: Path, p: Any, out: str, command: str, auto: Any, lock_wait: Any
 ) -> dict[str, Any]:
@@ -373,10 +423,7 @@ def _run_command_gate_uncached(
         # logic (runner, baseline, ci_marker) is what its own gate runs exercise (B627636de73).
         full_env = TB.with_shim_on_path(full_env, cwd)
         if gdef.id == "regression_check":
-            # Regression verification runs in fixed/pre-fix scratch trees. Caller code roots
-            # must not repoint imports or discovery back to the primary checkout.
-            full_env.pop("PYTHONPATH", None)
-            full_env.pop("DDFLOW_LAUNCH_ROOT", None)
+            _isolate_regression_code_roots(full_env, cwd)
         # CommandRunner distinguishes a missing binary from a suite's exit 127, ticks on
         # this thread (process-global bookkeeping is unlocked; roborev 827), and kills the
         # whole process group on timeout (Bed0f5b6d99).
