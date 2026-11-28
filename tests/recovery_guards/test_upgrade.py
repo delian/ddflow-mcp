@@ -20,8 +20,11 @@ def test_upgrade_preserves_explicit_recovery_kill_switch_and_attempt_cap(repo):
     overridden = {
         item["key"]: item
         for item in items
-        if item["key"] in ("recover", "recover.enabled", "recover.max_attempts")
+        if item["key"] == "recover" or item["key"].startswith("recover.")
     }
+
+    assert overridden, "the recovery section produced no migration entries"
+    assert "recover.auto" in overridden, "a known recovery knob was not evaluated"
 
     for item in overridden.values():
         assert item["action"] != UP.AGENT, item
