@@ -2,12 +2,15 @@
 
 Candidates, in order: every `gitleaks` on PATH, `$GOBIN`/`~/go/bin`, then the pre-commit
 golangenv copies (the suite points $HOME at a scratch dir, so the account's real home is read
-too). Each is probed with `gitleaks version`; a file that exists but cannot execute (a store path
-that was garbage collected) is skipped, and remembered so the skip reason can name it.
+too). If the account database lacks the uid, its username is tried; without either, only PATH
+and explicit environment directories are searched. Each candidate is probed with `gitleaks
+version`; a file that exists but cannot execute (a store path that was garbage collected) is
+skipped, and remembered so the skip reason can name it.
 """
 
 from __future__ import annotations
 
+import getpass
 import glob
 import os
 import pwd
@@ -18,8 +21,14 @@ from pathlib import Path
 _PROBE_S = 10
 
 
-def _real_home() -> Path:
-    return Path(pwd.getpwuid(os.getuid()).pw_dir)
+def _real_home() -> Path | None:
+    try:
+        return Path(pwd.getpwuid(os.getuid()).pw_dir)
+    except KeyError:
+        try:
+            return Path(pwd.getpwnam(getpass.getuser()).pw_dir)
+        except (KeyError, OSError):
+            return None
 
 
 def _candidates() -> list[str]:
@@ -28,11 +37,15 @@ def _candidates() -> list[str]:
         if d:
             out.append(str(Path(d) / "gitleaks"))
     real_home = _real_home()
-    for d in (os.environ.get("GOBIN", ""), str(real_home / "go" / "bin")):
+    home_bin = str(real_home / "go" / "bin") if real_home is not None else ""
+    for d in (os.environ.get("GOBIN", ""), home_bin):
         if d:
             out.append(str(Path(d) / "gitleaks"))
-    cache = Path(os.environ.get("PRE_COMMIT_HOME", real_home / ".cache" / "pre-commit"))
-    out += sorted(glob.glob(str(cache / "*" / "golangenv-*" / "bin" / "gitleaks")))
+    cache = os.environ.get("PRE_COMMIT_HOME")
+    if cache is None and real_home is not None:
+        cache = str(real_home / ".cache" / "pre-commit")
+    if cache is not None:
+        out += sorted(glob.glob(str(Path(cache) / "*" / "golangenv-*" / "bin" / "gitleaks")))
     return list(dict.fromkeys(p for p in out if os.path.isfile(p) and os.access(p, os.X_OK)))
 
 
