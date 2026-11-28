@@ -42,7 +42,7 @@ _RECOVERY_DIRS = 32
 _RECOVERY_ENTRIES = 64
 _CAPTURE_MARKER = "CAPTURE"
 _CAPTURE_PAYLOAD = "payload"
-_CAPTURE_FORMAT = "ddflow merge put-back capture v1\n"
+_CAPTURE_FORMAT = b"ddflow merge put-back capture v1\n"
 
 
 def _literal(path: str) -> str:
@@ -304,9 +304,13 @@ def _recover_captures(tree: Path) -> list[str]:
         )
     for scratch in directories[:_RECOVERY_DIRS]:
         payload = scratch / _CAPTURE_PAYLOAD
+        marker = scratch / _CAPTURE_MARKER
         try:
             owned = (
-                (scratch / _CAPTURE_MARKER).read_text("utf-8") == _CAPTURE_FORMAT
+                not marker.is_symlink()
+                and marker.is_file()
+                and marker.stat().st_size == len(_CAPTURE_FORMAT)
+                and marker.read_bytes() == _CAPTURE_FORMAT
                 and payload.is_dir()
                 and not payload.is_symlink()
             )
