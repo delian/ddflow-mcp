@@ -11,6 +11,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 from helpers import git_quiet as _git
@@ -120,16 +122,43 @@ def test_a_file_that_cannot_be_copied_is_skipped_not_raised(repo, monkeypatch):
     (repo / ".other.toml").write_text("x\n")
     tree = repo.parent / "wt4"
     _git(repo, "worktree", "add", "-q", "-b", "w", str(tree))
-    real = W.shutil.copy2
+    from ddflow.infra import fsio
 
-    def copy2(src, dst, *a, **k):
-        if Path(src).name == ".roborev.toml":
-            raise PermissionError(13, "Permission denied", str(src))
-        return real(src, dst, *a, **k)
+    real = fsio.atomic_write
 
-    monkeypatch.setattr(W.shutil, "copy2", copy2)
+    def atomic(dst, data, *a, **k):
+        if Path(dst).name == ".roborev.toml":
+            raise PermissionError(13, "Permission denied", str(dst))
+        return real(dst, data, *a, **k)
+
+    monkeypatch.setattr(fsio, "atomic_write", atomic)
     assert W.copy_local_files(repo, tree, [".roborev.toml", ".other.toml"]) == [".other.toml"]
     assert not (tree / ".roborev.toml").exists()
+
+
+def test_a_first_copy_interrupted_is_not_left_as_present(repo, monkeypatch):
+    """A new local-file copy must be atomic: an interruption must never leave a partial
+    destination that later passes SKIP_DIFFERS instead of retrying."""
+    from ddflow.infra.worktree import _local as L
+
+    _setup(repo)
+    tree = repo.parent / "wt-interrupted"
+    _git(repo, "worktree", "add", "-q", "-b", "interrupted", str(tree))
+
+    real_atomic = L.fsio.atomic_write
+
+    def interrupted_atomic(dst, data, *args, **kwargs):
+        if Path(dst).name == ".roborev.toml":
+            raise KeyboardInterrupt()
+        return real_atomic(dst, data, *args, **kwargs)
+
+    monkeypatch.setattr(L.fsio, "atomic_write", interrupted_atomic)
+
+    with pytest.raises(KeyboardInterrupt):
+        W.copy_local_files(repo, tree, [".roborev.toml"])
+    monkeypatch.setattr(L.fsio, "atomic_write", real_atomic)
+    assert not (tree / ".roborev.toml").exists()
+    assert W.copy_local_files(repo, tree, [".roborev.toml"]) == [".roborev.toml"]
 
 
 def test_a_harness_tree_claim_adopts_gets_the_local_file(repo):
