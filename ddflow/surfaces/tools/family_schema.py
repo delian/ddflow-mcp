@@ -100,11 +100,22 @@ def _union(family: Family, rare: frozenset[str] = RARE_TOOLS) -> dict[str, tuple
                 continue
             if arg == ACTION:
                 types, said = union.get(OP, (set(), ""))
-                union[OP] = (types | {kind}, f"{said} {act}: {text}".strip())
+                union[OP] = (types | {kind}, f"{said} {act}".strip())
                 continue
             types, best = union.get(arg, (set(), ""))
             if arg in joined:
-                union[arg] = (types | {kind}, f"{best} {act}: {text}".strip())
+                choices = None
+                cmd = DECLARED.get(tool)
+                if cmd is not None:
+                    param = next((p for p in cmd.params if p.name == arg), None)
+                    if param is not None:
+                        choices = param.choices
+                clause = (
+                    f"{act}: {','.join(map(str, choices))}"
+                    if choices
+                    else f"{act}: {text}"
+                )
+                union[arg] = (types | {kind}, f"{best} {clause}".strip())
             else:
                 union[arg] = (types | {kind}, text if len(text) > len(best) else best)
     return union
@@ -173,12 +184,11 @@ def family_entry(name: str, rare: frozenset[str] = RARE_TOOLS) -> dict[str, Any]
     """The ``tools/list`` entry of family ``name``."""
     family = FAMILIES[name]
     union = _union(family, rare)
-    joined = _joined_params(family)
     params = tuple(
         Param(
             n,
             type="string" if len(types) > 1 else next(iter(types)),
-            help=_listed(text) if n not in (OP, *joined) else text,
+            help=_listed(text),
         )
         for n, (types, text) in union.items()
     )
