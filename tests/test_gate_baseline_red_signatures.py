@@ -449,6 +449,16 @@ def test_beef4acf93d_scoped_normalization_keeps_real_offenders() -> None:
     }
     for name, changed in variants.items():
         assert BR._same_failure(matching, changed) is False, name
+    worker_prefix = matching.replace("popen-gw0", "popen-gw0-old")
+    assert BR._same_failure(worker_prefix, worker_prefix.replace("gw0-old", "gw1-old")) is False
+    timestamp_prefix = matching.replace(".json", ".extra")
+    assert (
+        BR._same_failure(
+            timestamp_prefix,
+            timestamp_prefix.replace("20261127", "20261128").replace("0123abcd", "deadbeef"),
+        )
+        is False
+    )
     assert BR._tally([ID], {ID: False}, {ID: matching}, {})["red"] is False
     assert BR.candidate_ids("ci", "pytest", {"failed_tests": []}, False) == []
     assert BR._tally([ID], {}, {ID: matching}, {})["unmeasured"] == [ID]
