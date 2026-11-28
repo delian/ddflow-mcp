@@ -110,11 +110,7 @@ def _union(family: Family, rare: frozenset[str] = RARE_TOOLS) -> dict[str, tuple
                     param = next((p for p in cmd.params if p.name == arg), None)
                     if param is not None:
                         choices = param.choices
-                clause = (
-                    f"{act}: {','.join(map(str, choices))}"
-                    if choices
-                    else f"{act}: {text}"
-                )
+                clause = f"{act}: {','.join(map(str, choices))}" if choices else f"{act}: {text}"
                 union[arg] = (types | {kind}, f"{best} {clause}".strip())
             else:
                 union[arg] = (types | {kind}, text if len(text) > len(best) else best)
