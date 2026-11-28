@@ -55,6 +55,7 @@ def _refute(repo, probe):
         "`uv run uv run pytest -k`",
         "`/usr/bin/env -i FOO=bar pytest -k`",
         "`/usr/bin/python3.12 -m`",
+        "`/usr/bin/python3.12 -m",
         "`go run`",
         "`python -c`",
         "`python -c -q`",
