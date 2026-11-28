@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Any
 
@@ -108,7 +109,12 @@ def annotate_phase_rows(
 
 
 def phase_status(
-    repo: Path, phase_id: str = "", *, agent: str = "", all_phases: bool = False
+    repo: Path,
+    phase_id: str = "",
+    *,
+    agent: str = "",
+    all_phases: bool = False,
+    now: float | None = None,
 ) -> O.Outcome:
     """Name, state, done/ready/total, blocked count, and next ready blocking dependency."""
     log, cfg, st = _load(repo, agent)
@@ -136,10 +142,11 @@ def phase_status(
 
     if not phases:
         return O.nothing("view.phase_status", "No phases.", phases=[], total=0)
-    me = agent or log.agent_id
-    ready, blocked = V.phase_view_tally(st, cfg, agent=me)
+    me = log.agent_id
+    at = time.time() if now is None else now
+    ready, blocked = V.phase_view_tally(st, cfg, agent=me, now=at)
     blocked_ids = [ph.id for ph in phases if blocked.get(ph.id, 0)]
-    upstream = blocking_dependencies(st, cfg, blocked_ids, agent=me) if blocked_ids else {}
+    upstream = blocking_dependencies(st, cfg, blocked_ids, agent=me, now=at) if blocked_ids else {}
     rows: list[dict[str, Any]] = []
     for ph in phases:
         done, total = phase_progress(st, ph.id)

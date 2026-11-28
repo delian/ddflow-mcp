@@ -276,6 +276,56 @@ def test_phase_list_loads_one_snapshot_with_agent(repo: Path, monkeypatch):
     assert calls == 1
 
 
+def test_status_shares_one_supplied_clock_for_tally_and_upstream(repo: Path, monkeypatch):
+    from ddflow.api import viewers as AV
+
+    run_cli(repo, "init")
+    _phase(repo, "P-up", "Upstream")
+    _task(repo, "P-up.T1", "P-up", "prereq", "a/*")
+    _phase(repo, "P1", "Downstream", "--needs", "P-up", "--needs-apply", "tasks")
+    _task(repo, "P1.T1", "P1", "blocked", "b/*")
+    seen = {}
+    real_tally = AV.V.phase_view_tally
+    real_upstream = AV.blocking_dependencies
+
+    def tally(*args, **kwargs):
+        seen["tally"] = kwargs["now"]
+        return real_tally(*args, **kwargs)
+
+    def upstream(*args, **kwargs):
+        seen["upstream"] = kwargs["now"]
+        return real_upstream(*args, **kwargs)
+
+    monkeypatch.setattr(AV.V, "phase_view_tally", tally)
+    monkeypatch.setattr(AV, "blocking_dependencies", upstream)
+    out = AV.phase_status(repo, all_phases=True, now=123456.0)
+    assert out.exit == OK
+    assert seen == {"tally": 123456.0, "upstream": 123456.0}
+
+
+def test_declared_lease_alias_uses_canonical_identity_everywhere(repo: Path):
+    from ddflow.api.viewers import phase_status
+    from ddflow.surfaces.tools import TOOLS
+
+    run_cli(repo, "init")
+    _phase(repo, "P1", "Core")
+    _task(repo, "P1.T1", "P1", "held", "shared/*")
+    _task(repo, "P1.T2", "P1", "free for the holder", "shared/*")
+    assert run_cli(repo, "claim", "P1.T1", "--no-worktree", agent="lane-a")[0] == OK
+    code, out, err = run_cli(
+        repo, "identify", "--alias", "shell-a", "--item", "P1.T1", agent="lane-a"
+    )
+    assert code == OK, out + err
+
+    offered = _json(*run_cli(repo, "next", "--phase", "P1", "--json", agent="shell-a"))
+    assert [r["id"] for r in offered["ready"]] == ["P1.T2"]
+    listed = _json(*run_cli(repo, "phase", "list", "--json", agent="shell-a"))["rows"][0]
+    mcp = TOOLS["ddflow_list"]["api"](repo, {"kind": "phase"}, "shell-a").data["rows"][0]
+    status = phase_status(repo, "P1", agent="shell-a").data["phases"][0]
+
+    assert listed["ready"] == mcp["ready"] == status["ready"] == 1
+
+
 def test_ready_count_uses_the_callers_agent_on_cli_and_mcp(repo: Path):
     from ddflow.surfaces.tools import TOOLS
 

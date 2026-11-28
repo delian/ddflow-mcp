@@ -258,7 +258,7 @@ def blocking_dependencies(
     cfg: Config,
     phases: Iterable[str],
     *,
-    now: float | None = None,
+    now: float,
     agent: str = "",
 ) -> dict[str, list[Item]]:
     """The pre-cap ready upstream items for each phase, from ONE scheduler context.
@@ -268,7 +268,7 @@ def blocking_dependencies(
     ``plan()`` (including cap cutting and the finished-phase audit) per requested row.
     """
     p = Plan()
-    ctx = _plan_context(state, cfg, agent, time.time() if now is None else now, p)
+    ctx = _plan_context(state, cfg, agent, now, p)
     return {phase: _blocking_dependency_items(state, cfg, phase, ctx) for phase in phases}
 
 
