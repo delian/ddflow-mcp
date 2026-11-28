@@ -262,7 +262,7 @@ def _with_ci_caller_argv(
     cache or evidence key.
     """
     caller = (fixed_env or {}).get("DDFLOW_AGENT", log_host)
-    if not caller or not _runs_nested_ci(command):
+    if not _runs_nested_ci(command):
         return command
     try:
         spans = _raw_token_ends(command)
@@ -278,6 +278,15 @@ def _with_ci_caller_argv(
     if "--" in options:
         options = options[: options.index("--")]
     if any(w in ("--agent", "-a") or w.startswith("--agent=") for w in options):
+        return command
+    assignment = next(
+        (word for word in reversed(words[:executable]) if word.startswith("DDFLOW_AGENT=")), ""
+    )
+    if assignment:
+        caller = assignment.partition("=")[2]
+        if not caller or "$" in caller or "`" in caller:
+            return command
+    if not caller:
         return command
     at = spans[executable][1]
     return command[:at] + f" --agent={shlex.quote(caller)}" + command[at:]

@@ -221,16 +221,24 @@ def test_b29b9b538f8_nested_ci_uses_the_typed_agents_temp_lane(
     executable = {(True, None, False): "dd\\flow"}.get(
         (typed_agent, gate_agent, global_json), "ddflow"
     )
-    ci_command = {
-        False: f"{executable} ci run",
-        True: f"{executable} --json ci run",
-        "between": f"{executable} ci --json run",
-    }[global_json] + f" --command {shlex.quote(inner)}"
+    mode = (typed_agent, gate_agent, global_json)
+    command_prefix = {(True, "chosen", False): "DDFLOW_AGENT=chosen "}.get(mode, "")
+    ci_command = (
+        command_prefix
+        + {
+            False: f"{executable} ci run",
+            True: f"{executable} --json ci run",
+            "between": f"{executable} ci --json run",
+        }[global_json]
+        + f" --command {shlex.quote(inner)}"
+    )
     if typed_agent or gate_agent:
         (repo / ".ddflow" / "config.toml").write_text(
             '[agent]\nid = "team-agent"\n[gates]\nkeep_env = ["DDFLOW_AGENT"]\n'
         )
-    gate_env = '\nenv = { DDFLOW_AGENT = "chosen" }' if gate_agent else ""
+    gate_env = {(True, "chosen", False): ""}.get(
+        mode, '\nenv = { DDFLOW_AGENT = "chosen" }' if gate_agent else ""
+    )
     (repo / ".ddflow" / "gates.toml").write_text(
         f"[gate.ci]\ncommand = {json.dumps(ci_command)}{gate_env}\n"
     )
@@ -352,6 +360,15 @@ def test_b29b9b538f8_gate_pinned_agent_env_remains_authoritative():
             "ddflow --json ci run", "lane-7", fixed_env={"DDFLOW_AGENT": "chosen"}
         )
         == "ddflow --agent=chosen --json ci run"
+    )
+    assert R._with_ci_caller_argv("DDFLOW_AGENT=chosen ddflow ci run", "lane-7") == (
+        "DDFLOW_AGENT=chosen ddflow --agent=chosen ci run"
+    )
+    assert R._with_ci_caller_argv("env DDFLOW_AGENT=chosen ddflow ci run", "lane-7") == (
+        "env DDFLOW_AGENT=chosen ddflow --agent=chosen ci run"
+    )
+    assert R._with_ci_caller_argv("DDFLOW_AGENT=$HOME ddflow ci run", "lane-7") == (
+        "DDFLOW_AGENT=$HOME ddflow ci run"
     )
 
 
