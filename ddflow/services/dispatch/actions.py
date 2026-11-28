@@ -180,7 +180,7 @@ def mechanical_action(
         cli = "ddflow dispatch --plan"
         tool, args = "ddflow_dispatch", {"plan": True}
     cli = _target(cli, args, controller, repo)
-    mode = str(getattr(cfg.dispatch, "act", {}).get(verb) or ("auto" if verb in AUTO else "ask"))
+    mode = _mode(cfg, verb)
     detail = why or {
         "wait": "no admitted action; re-read after next_check_s",
         "stop": "dispatch is stopped; inspect the recorded stop reason",
@@ -202,7 +202,7 @@ def mechanical_action(
 
 
 def _mode(cfg: Any, verb: str) -> str:
-    return str(getattr(cfg.dispatch, "act", {}).get(verb) or ("auto" if verb in AUTO else "ask"))
+    return cfg.dispatch.act.get(verb) or ("auto" if verb in AUTO else "ask")
 
 
 def _monitor_call(
