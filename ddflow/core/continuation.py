@@ -52,8 +52,10 @@ class Decision:
 def off_hint(inp: Inputs) -> str:
     """The one step that turns continuation off, said in every prompt it makes."""
     return (
-        f"(ddflow continues the session while the queue has work. To stop this for the session, "
-        f"say `{inp.off_phrase}`; for the project, `ddflow config continuation.mode off --local`.)"
+        f"(ddflow continues the session while the queue has work. The operator can say "
+        f"`{inp.off_phrase}` as a whole prompt to stop this for the session, or run `ddflow "
+        f"config continuation.mode off --local` for the project. If you must not continue, "
+        f"answer with the reason and stop.)"
     )
 
 
