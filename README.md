@@ -748,10 +748,10 @@ ddflow.surfaces.tool_table README.md` rewrites it, and refuses a table edited by
 given `--force`) and a test fails when it differs, so its count, groups and tiers cannot
 drift. The groups are the ones `ddflow help` prints.
 
-<!-- ddflow:begin README/tools sha=57731cf51da1 -->
+<!-- ddflow:begin README/tools sha=a5c9373478de -->
 **Profiles** (`[mcp].tools`; nothing a profile hides is removed: every tool and every old name stays callable):
 
-- `lean` (16 tools): the default (`[mcp].tools = auto`): the 9 hot singles and 7 families
+- `lean` (17 tools): the default (`[mcp].tools = auto`): the 9 hot singles and 8 families
 - `families` (24 tools): every family beside the hot singles
 - `hot+families` (36 tools): the 12 most called direct tools as well
 - `core`, `standard` and `all`: the flat tiers, every tool by its own name
@@ -774,11 +774,11 @@ drift. The groups are the ones `ddflow help` prints.
 - `ddflow_job` (4 actions): `run` (was `ddflow_job_run`), `add` (was `ddflow_job_add`), `list` (was `ddflow_job_list`), `end` (was `ddflow_job_end`)
 - `ddflow_rule` (7 actions): `add` (was `ddflow_rule_add`), `list` (was `ddflow_rule_list`), `search` (was `ddflow_rule_search`), `edit` (was `ddflow_rule_edit`), `remove` (was `ddflow_rule_remove`), `sync` (was `ddflow_rule_sync`), `show` (was `ddflow_rule_show`)
 
-<details><summary>All 164 MCP tools by their own name (the flat list): 34 in the `core` tier, 58 more in `standard`, 72 more in `all`</summary>
+<details><summary>All 164 MCP tools by their own name (the flat list): 35 in the `core` tier, 57 more in `standard`, 72 more in `all`</summary>
 
 | Group | Tool | Tier | What it does |
 |---|---|---|---|
-| Setting up | `ddflow_companions` | standard | Which companion MCP servers serve this project's gates, which are installed, which an agent launches. |
+| Setting up | `ddflow_companions` | core | Which companion MCP servers serve this project's gates, which are installed, which an agent launches. |
 | Setting up | `ddflow_companions_add` | all | WRITES the agent config: registers companion MCP servers that are ALREADY installed (exit 3 for one that is… |
 | Setting up | `ddflow_companions_verify` | all | Launch MCP companions and require a JSON-RPC answer to `initialize`. |
 | Setting up | `ddflow_configure` | standard | Read or write .ddflow/config.toml (WRITES). |
