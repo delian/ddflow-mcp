@@ -459,6 +459,12 @@ def test_beef4acf93d_scoped_normalization_keeps_real_offenders() -> None:
         )
         is False
     )
+    worker_branch = (
+        "/private/a/pytest-of-u/pytest-3/worker0/test_example0/diag/"
+        "20261127T000000000000Z-0123abcd.json"
+    )
+    worker_base = worker_branch.replace("worker0", "worker1").replace("0123abcd", "deadbeef")
+    assert BR._same_failure(worker_branch, worker_base) is False
     assert BR._tally([ID], {ID: False}, {ID: matching}, {})["red"] is False
     assert BR.candidate_ids("ci", "pytest", {"failed_tests": []}, False) == []
     assert BR._tally([ID], {}, {ID: matching}, {})["unmeasured"] == [ID]
