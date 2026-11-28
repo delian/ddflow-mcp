@@ -8,11 +8,14 @@ this adapter for the path operations: one implementation per function (r-adapter
 
 from __future__ import annotations
 
+import contextlib
 import os
+import secrets
 import shutil
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
+from .fsio_beneath import _walk_beneath
 from .ports import port
 
 #: Re-exported so `FakeFs` raises the exact exceptions `LocalFs` raises (via `shutil`)
@@ -87,14 +90,79 @@ def read_link_bytes(path: Path | str) -> bytes:
     return os.fsencode(os.readlink(path))
 
 
-def link_file_exclusive(src: Path | str, dst: Path | str) -> None:
-    """Give an existing file entry another name without replacing `dst` or copying its inode.
+def _safe_parent(path: Path | str, *, make: bool) -> tuple[int, str, os.stat_result]:
+    """Open a final path's no-follow parent and return its fd, leaf name and identity."""
+    p = Path(path)
+    if not p.name or p.name in {".", ".."}:
+        raise OSError(f"not a file path: {p}")
+    absolute = p.is_absolute()
+    root = p.anchor if absolute else "."
+    parts = p.parts[1:-1] if absolute else p.parts[:-1]
+    fd = _walk_beneath(root, parts, make=make)
+    return fd, p.name, os.fstat(fd)
 
-    `FileExistsError` means a peer already owns `dst`; any unsupported-hard-link error is
-    surfaced rather than silently degrading to a metadata-losing copy. `follow_symlinks=False`
-    keeps a link entry itself when a caller uses this primitive on one.
+
+def _verify_parent(path: Path | str, identity: os.stat_result) -> None:
+    """Refuse publication if the pathname's parent no longer names the opened directory."""
+    parent = Path(path).parent
+    current = parent.stat()
+    if (current.st_dev, current.st_ino) != (identity.st_dev, identity.st_ino):
+        raise OSError(f"parent directory changed during exclusive write: {parent}")
+
+
+def link_file_exclusive(src: Path | str, dst: Path | str) -> None:
+    """Link an existing entry without replacing a peer or following a substituted parent."""
+    src_fd, src_name, _ = _safe_parent(src, make=False)
+    try:
+        dst_fd, dst_name, identity = _safe_parent(dst, make=True)
+        try:
+            _verify_parent(dst, identity)
+            os.link(
+                src_name,
+                dst_name,
+                src_dir_fd=src_fd,
+                dst_dir_fd=dst_fd,
+                follow_symlinks=False,
+            )
+            _verify_parent(dst, identity)
+        finally:
+            os.close(dst_fd)
+    finally:
+        os.close(src_fd)
+    # Unsupported hard links are surfaced: the caller keeps exact recovery, never a copy.
+
+
+def write_file_exclusive(path: Path | str, data: bytes, *, mode: int) -> None:
+    """Write and permission a private regular file, then exclusively publish it by hard link.
+
+    No fallback publishes a pathname before permissioning. On linkless filesystems the error
+    remains a refusal with recovery, rather than a chmod/unlink race against a peer.
     """
-    os.link(src, dst, follow_symlinks=False)
+    dfd, name, identity = _safe_parent(path, make=True)
+    tmp = f".{name}.{secrets.token_hex(6)}.tmp"
+    try:
+        _verify_parent(path, identity)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            os.fchmod(stream.fileno(), mode)
+        os.link(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd, follow_symlinks=False)
+        _verify_parent(path, identity)
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp, dir_fd=dfd)
+        os.close(dfd)
+
+
+def symlink_file_exclusive(path: Path | str, target: bytes) -> None:
+    """Create one literal symlink leaf exclusively beneath verified, no-follow parents."""
+    dfd, name, identity = _safe_parent(path, make=True)
+    try:
+        _verify_parent(path, identity)
+        os.symlink(target, name, dir_fd=dfd)
+        _verify_parent(path, identity)
+    finally:
+        os.close(dfd)
 
 
 def is_executable_file(path: Path | str) -> bool:

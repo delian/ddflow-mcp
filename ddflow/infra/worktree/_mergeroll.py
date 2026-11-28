@@ -28,7 +28,12 @@ import re
 from itertools import islice
 from pathlib import Path
 
-from ddflow.adapters.fs import link_file_exclusive, read_link_bytes
+from ddflow.adapters.fs import (
+    link_file_exclusive,
+    read_link_bytes,
+    symlink_file_exclusive,
+    write_file_exclusive,
+)
 
 from .. import fsio as RFS
 from .. import git as G
@@ -267,17 +272,19 @@ def _capture_for_put_back(
         return None, ""
     if not (on_disk.is_file() or on_disk.is_symlink()):
         return None, f"{path}: not an ordinary file or symlink; left as found"
-    scratch = RFS.ensure_ignored_dir(RFS.unused_dir(".ddflow-put-back-", tree))
-    payload = scratch / _CAPTURE_PAYLOAD
-    captured = payload / path
+    scratch = None
     try:
+        scratch = RFS.ensure_ignored_dir(RFS.unused_dir(".ddflow-put-back-", tree))
+        payload = scratch / _CAPTURE_PAYLOAD
+        captured = payload / path
         # Anonymous lookalike directories are never recovery candidates. Payload is separate
         # from scratch's own .gitignore so even a captured root .gitignore cannot collide with it.
         RFS.atomic_write(scratch / _CAPTURE_MARKER, _CAPTURE_FORMAT, exclusive=True)
         captured.parent.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
-        RFS.rmtree_owned(scratch)
-        return None, f"{path}: could not mark protected capture ({exc}); left as found"
+        if scratch is not None:
+            RFS.rmtree_owned(scratch)
+        return None, f"{path}: could not create protected capture ({exc}); left as found"
     try:
         RFS.replace_path(on_disk, captured)  # same filesystem; atomic capture of this entry
     except OSError as exc:
@@ -517,18 +524,12 @@ def _restore_head_exclusive(tree: Path, path: str, head: G.GitResult, source: st
         return f"git could not read the resolved HEAD's working bytes ({content.err})"
     try:
         if symlink:
-            # Symlink creation is exclusive too: a peer target raises FileExistsError.
-            (tree / path).symlink_to(content.out_bytes)
+            symlink_file_exclusive(tree / path, content.out_bytes)
         else:
             target = tree / path
-            # Apply Git's native creation mode in the atomic writer's private temp, before
-            # publication. No pathname stat/chmod follows it or can reach a peer replacement.
-            RFS.atomic_write(
-                target,
-                content.out_bytes,
-                mode=_new_git_file_mode(mode == "100755"),
-                exclusive=True,
-                fsync=False,
+            # Apply Git's native creation mode in a private temp, before exclusive publication.
+            write_file_exclusive(
+                target, content.out_bytes, mode=_new_git_file_mode(mode == "100755")
             )
     except OSError as exc:
         return f"could not restore without replacing another path ({exc})"
@@ -602,6 +603,8 @@ def _put_back(tree: Path, source: str, start: str) -> tuple[list[str], list[str]
             return _put_back_locked(tree, source, start)
     except RFS.LockTimeout:
         return [], ["another merge put-back is active; its live captures were left untouched"]
+    except OSError as exc:
+        return [], [f"could not hold the merge put-back lock ({exc}); nothing put back"]
 
 
 def _put_back_locked(tree: Path, source: str, start: str) -> tuple[list[str], list[str]]:
