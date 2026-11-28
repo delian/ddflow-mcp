@@ -140,6 +140,8 @@ def test_a_refutation_on_an_uncheckable_probe_is_refused_and_records_nothing(rep
         "`make pytest -k` passed",
         "`git log --grep python -m` passed",
         "`git log --grep uv run` passed",
+        "`git log --grep '&&'` passed",
+        "`pytest -q '>'` passed",
         "`go build` succeeds",
         "`go run ./cmd/app` succeeds",
         "`npm run lint --silent` is clean",
@@ -262,6 +264,14 @@ def test_python_options_require_their_values(repo, tmp_path, probe):
     ],
 )
 def test_uppercase_prose_pairs_are_not_file_evidence(repo, tmp_path, probe):
+    _setup(repo, tmp_path, gates=("critic",))
+    out = _refute(repo, probe)
+    assert out.exit == FAIL, out
+    assert _triaged(repo) == []
+
+
+@pytest.mark.parametrize("probe", ["`pytest -q &&`", "`pytest -q |`", "`pytest -q >`"])
+def test_only_a_simple_shell_command_is_command_evidence(repo, tmp_path, probe):
     _setup(repo, tmp_path, gates=("critic",))
     out = _refute(repo, probe)
     assert out.exit == FAIL, out

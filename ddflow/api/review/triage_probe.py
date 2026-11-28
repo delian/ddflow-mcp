@@ -59,6 +59,36 @@ _UNTERMINATED_QUOTED = re.compile(r"`[^`\n]*$", re.MULTILINE)
 _PROSE_COMMAND_START = re.compile(
     r"^(?:a|an|the|this|that|it|not|no|never|did|ran|running|works)\b", re.IGNORECASE
 )
+_SHELL_OPERATOR = re.compile(r"&&|\|\||[|><;]")
+
+
+def _has_shell_operators(command: str) -> bool:
+    """Does an unquoted, unescaped operator make this more than one simple command?"""
+    masked: list[str] = []
+    quote: str | None = None
+    escaped = False
+    for char in command:
+        if escaped:
+            masked.append(" ")
+            escaped = False
+            continue
+        if char == "\\" and quote != "'":
+            escaped = True
+            masked.append(" ")
+            continue
+        if quote is not None:
+            masked.append(" ")
+            if char == quote:
+                quote = None
+            continue
+        if char in {"'", '"'}:
+            quote = char
+            masked.append(" ")
+        else:
+            masked.append(char)
+    return _SHELL_OPERATOR.search("".join(masked)) is not None
+
+
 #: Runners whose `run` subcommand always needs a script name (unlike e.g. `cargo run`).
 _RUN_NEEDS_SCRIPT = {
     ("bun", "run"),
@@ -326,6 +356,8 @@ def _quotes_a_command(probe: str) -> bool:
         except ValueError:
             continue
         if not words or not re.search("[A-Za-z]", command) or _PROSE_COMMAND_START.match(command):
+            continue
+        if _has_shell_operators(command):
             continue
         path = len(words) == 1 and _FILE.fullmatch(command) is not None
         if path:
