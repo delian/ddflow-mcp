@@ -49,7 +49,7 @@ def clip(cfg: Config, text: str) -> tuple[str, bool]:
 
 def _line(cfg: Config, value: str) -> str:
     clean, _n = redact(str(value or ""), cfg)
-    return " ".join(clean.split())[: max(0, int(cfg.handoff_pack.note_chars))]
+    return PV.clean(clean, cap=max(0, int(cfg.handoff_pack.note_chars)))
 
 
 def record(
