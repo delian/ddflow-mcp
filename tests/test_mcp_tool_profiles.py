@@ -60,8 +60,8 @@ def test_the_default_is_the_lean_core(repo, monkeypatch):
         names
     )
     assert "ddflow_memory" in names
-    # The lean core includes companion verification and stays below 40 KB.
-    assert _bytes(tools) < 40_000
+    # The lean core includes companion verification and stays below the 36 KB budget.
+    assert _bytes(tools) < 36_000
 
 
 @pytest.mark.parametrize(
