@@ -150,11 +150,12 @@ def _reviewer_fams(
             .strip()
             .lower()
         )
-        # An UNIDENTIFIED reviewer cannot establish independence — see `family_of`.
+        # An UNIDENTIFIED identifying reviewer stays anonymous, but does not erase the
+        # actual panel families the review recorded (bug B2110668745).
         if not fam:
             anonymous.append(f"{gname}={m or 'no model'}")
-            continue
-        fams.append((gname, fam))
+        else:
+            fams.append((gname, fam))
         # A gate dispatched to several reviewers records only its identifying pass above;
         # the panel's other families are carried in `reviewer_families` so a clean
         # cross-family round is still visible (bug B1a30dc3303).
