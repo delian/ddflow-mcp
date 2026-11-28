@@ -78,7 +78,6 @@ def test_disagreeing_signals_keep_the_stronger_and_say_low():
 def test_corroborating_direct_signals_stay_high_over_a_process_only_conflict():
     d = AG.resolve(
         client={"name": "claude-code"},
-        environ={"CLAUDECODE": "1"},
         processes=["grok"],
         hook="claude",
         descriptors=DS,
@@ -86,7 +85,7 @@ def test_corroborating_direct_signals_stay_high_over_a_process_only_conflict():
     assert (d.id, d.confidence, d.sources, d.conflict) == (
         "claude",
         "high",
-        ("hook", "client", "env"),
+        ("hook", "client"),
         ("grok",),
     )
 
