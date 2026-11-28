@@ -94,3 +94,17 @@ def test_the_ask_threshold_doc_agrees_with_what_a_named_id_does(repo):
     assert low.exit == 0, low  # a named id below the threshold does not ask
     assert "naming an existing id, asks" not in doc
     assert "never refuses" in doc
+
+
+def test_a_task_that_names_the_bug_it_tracks_is_related_not_duplicate(repo):
+    """B7744f0e9b3: a feature task whose body cites the bug it implements is
+    intentionally related to that bug, never refused as a duplicate."""
+    summary = "the export drops duplicate sprint velocity rows"
+    found = A.bug_found(repo, id="B-feature", summary=summary, no_task=True, agent="seed")
+    assert found.exit == 0, found.reason
+    body = "Fix B-feature: " + summary
+    out = A.task_add(
+        repo, "T-feature", title="Fix the sprint velocity export", body=body, agent="a"
+    )
+    assert out.exit == 0, out.reason
+    assert out.data["related"] == "B-feature", out.data

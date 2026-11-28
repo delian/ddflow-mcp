@@ -291,6 +291,8 @@ def _related_only(c: Candidate, kind: str, dd) -> bool:
     """
     if dd.research_task_asks or "identical" in c.flags:
         return False
+    if "named" in c.flags and c.kind != kind:
+        return True
     if _note_vs_work(kind, c.kind):
         return True
     return kind in _ABOUT_WORK and c.kind == "bug" and "same_item" in c.flags
