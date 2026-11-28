@@ -351,6 +351,7 @@ def cmd_config(a, c: Ctx) -> int:
     edit = A.ConfigEdit(
         set=key,
         value=value,
+        value_set=bool(key and (getattr(a, "set", None) or getattr(a, "value", None) is not None)),
         append_toml=a.append_toml or "",
         filter=a.filter or "",
         explain=bool(a.explain),
