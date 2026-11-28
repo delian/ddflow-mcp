@@ -137,12 +137,13 @@ def test_b2fdc79eed6_count_free_review_failure_does_not_fabricate_zeros(repo):
             "failed count unavailable",
             False,
         ),
-        ({"failed_tests": None}, "failed count unavailable", False),
+        ({"failed_tests": None}, None, False),
         (
             {"failed_tests": ["tests/a.py::test_a"], "failed_tests_more": None},
-            "failed count unavailable",
+            "1 failed",
             False,
         ),
+        ({"failed_tests": None, "failed_tests_more": 2}, "2 failed", False),
     ],
     ids=[
         "failed_int",
@@ -153,9 +154,10 @@ def test_b2fdc79eed6_count_free_review_failure_does_not_fabricate_zeros(repo):
         "failed_more_negative",
         "failed_null",
         "failed_more_null",
+        "failed_null_more",
     ],
 )
-def test_b2fdc79eed6_malformed_count_values_are_unavailable(repo, evidence, counts, blobbed):
+def test_b2fdc79eed6_count_values_do_not_fabricate_totals(repo, evidence, counts, blobbed):
     log_cfg = (
         LogConfig(
             evidence_blobs=True,
@@ -191,7 +193,11 @@ def test_b2fdc79eed6_malformed_count_values_are_unavailable(repo, evidence, coun
         assert all(B.is_stub(failure.data["evidence"][key]) for key in evidence)
 
     for text in _status_texts(repo):
-        assert f"skipped under approval {approval} ({counts})" in text, text
+        shown = f"skipped under approval {approval}"
+        if counts is None:
+            assert shown in text and f"{shown} (" not in text, text
+        else:
+            assert f"{shown} ({counts})" in text, text
 
 
 def test_b2fdc79eed6_blobbed_counts_are_read_back(repo):
