@@ -23,7 +23,7 @@ AUTO = "auto"
 DEFAULT_PROFILE = "lean"
 
 #: `rule` is here because the charter tells every agent to read any rule in full through it (D-rules-charter).
-_LEAN_FAMILIES = ("gate", "bug", "session", "task", "view", "memory", "rule", "reviewers")
+_LEAN_FAMILIES = ("gate", "bug", "session", "task", "view", "memory", "rule")
 
 #: The most-called direct tools `hot+families` adds beside the 9 hot singles (research section 2).
 _HOT_EXTRA = (
