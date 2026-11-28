@@ -19,13 +19,23 @@ class NotRemoved(OSError):
     file's place (only regular files and symlinks are removed)."""
 
 
-_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+#: O_PATH traverses execute-only directories produced by a umask that removes read permission;
+#: its descriptor still authorizes open/mkdir/rename beneath that exact directory, never its target.
+_DIR_FLAGS = (
+    getattr(os, "O_PATH", os.O_RDONLY)
+    | os.O_DIRECTORY
+    | os.O_NOFOLLOW
+    | getattr(os, "O_CLOEXEC", 0)
+)
 
 
-def _walk_beneath(root: Path | str, parts: tuple[str, ...], *, make: bool) -> int:
+def _walk_beneath(
+    root: Path | str, parts: tuple[str, ...], *, make: bool, mode: int = 0o700
+) -> int:
     """An fd of ``root``/``parts`` (directories), each opened RELATIVE to its parent's fd with
     O_NOFOLLOW: a component that is (or becomes) a symlink is ELOOP, never followed. ``make``
-    creates missing components 0700. The caller closes the returned fd."""
+    creates missing components with the caller's mode through umask (private default 0700).
+    The caller closes the returned fd."""
     fd = os.open(str(root), _DIR_FLAGS)
     try:
         for name in parts:
@@ -33,7 +43,7 @@ def _walk_beneath(root: Path | str, parts: tuple[str, ...], *, make: bool) -> in
                 raise OSError(errno.EINVAL, f"not a plain path component: {name!r}")
             if make:
                 with contextlib.suppress(FileExistsError):
-                    os.mkdir(name, 0o700, dir_fd=fd)
+                    os.mkdir(name, mode, dir_fd=fd)
             nxt = os.open(name, _DIR_FLAGS, dir_fd=fd)
             os.close(fd)
             fd = nxt

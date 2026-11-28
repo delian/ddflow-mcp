@@ -30,7 +30,9 @@ from pathlib import Path
 
 from ddflow.adapters.fs import (
     link_file_exclusive,
+    move_path_nofollow,
     read_link_bytes,
+    scan_capture_entries,
     symlink_file_exclusive,
     write_file_exclusive,
 )
@@ -286,7 +288,7 @@ def _capture_for_put_back(
             RFS.rmtree_owned(scratch)
         return None, f"{path}: could not create protected capture ({exc}); left as found"
     try:
-        RFS.replace_path(on_disk, captured)  # same filesystem; atomic capture of this entry
+        move_path_nofollow(on_disk, captured)  # same filesystem; atomic capture of this entry
     except OSError as exc:
         RFS.rmtree_owned(scratch)
         return None, f"{path}: could not capture for protected put-back ({exc}); left as found"
@@ -344,14 +346,18 @@ def _recover_one_capture(tree: Path, scratch: Path) -> str:
     if not owned:
         return ""  # a lookalike directory supplies no ownership evidence
     try:
-        found = list(islice(payload.rglob("*"), _RECOVERY_ENTRIES + 1))
+        entries, seen = scan_capture_entries(payload, _RECOVERY_ENTRIES)
     except OSError as exc:
         return f"{scratch}: could not enumerate capture ({exc}); left for a person"
-    if len(found) > _RECOVERY_ENTRIES:
+    if seen > _RECOVERY_ENTRIES:
         return f"{scratch}: recovery entry limit reached; left for a person"
-    entries = [p for p in found if p.is_file() or p.is_symlink()]
     if not entries:
-        RFS.rmtree_owned(scratch)  # marked before capture: no unique entry can be stranded
+        try:
+            RFS.rmtree_owned(scratch, ignore_errors=False)
+        except OSError as exc:
+            return f"{scratch}: could not remove empty capture ({exc}); left for a person"
+        if scratch.exists():
+            return f"{scratch}: empty capture directory remains; left for a person"
         return ""
     if len(entries) != 1:
         return f"{scratch}: ambiguous interrupted put-back; left for a person"

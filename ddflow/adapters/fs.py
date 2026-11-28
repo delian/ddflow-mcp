@@ -12,6 +12,7 @@ import contextlib
 import os
 import secrets
 import shutil
+import stat
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
@@ -90,7 +91,9 @@ def read_link_bytes(path: Path | str) -> bytes:
     return os.fsencode(os.readlink(path))
 
 
-def _safe_parent(path: Path | str, *, make: bool) -> tuple[int, str, os.stat_result]:
+def _safe_parent(
+    path: Path | str, *, make: bool, mode: int = 0o777
+) -> tuple[int, str, os.stat_result]:
     """Open a final path's no-follow parent and return its fd, leaf name and identity."""
     p = Path(path)
     if not p.name or p.name in {".", ".."}:
@@ -98,7 +101,7 @@ def _safe_parent(path: Path | str, *, make: bool) -> tuple[int, str, os.stat_res
     absolute = p.is_absolute()
     root = p.anchor if absolute else "."
     parts = p.parts[1:-1] if absolute else p.parts[:-1]
-    fd = _walk_beneath(root, parts, make=make)
+    fd = _walk_beneath(root, parts, make=make, mode=mode)
     return fd, p.name, os.fstat(fd)
 
 
@@ -108,6 +111,48 @@ def _verify_parent(path: Path | str, identity: os.stat_result) -> None:
     current = parent.stat()
     if (current.st_dev, current.st_ino) != (identity.st_dev, identity.st_ino):
         raise OSError(f"parent directory changed during exclusive write: {parent}")
+
+
+def move_path_nofollow(src: Path | str, dst: Path | str) -> None:
+    """Rename one entry between verified, no-follow parents without touching external targets."""
+    src_fd, src_name, src_identity = _safe_parent(src, make=False)
+    try:
+        dst_fd, dst_name, dst_identity = _safe_parent(dst, make=True, mode=0o700)
+        try:
+            _verify_parent(src, src_identity)
+            _verify_parent(dst, dst_identity)
+            os.rename(src_name, dst_name, src_dir_fd=src_fd, dst_dir_fd=dst_fd)
+            # Do not add a post-rename exception path: the capture has already moved and its
+            # caller must retain it, not incorrectly treat the operation as never attempted.
+        finally:
+            os.close(dst_fd)
+    finally:
+        os.close(src_fd)
+
+
+def scan_capture_entries(root: Path | str, limit: int) -> tuple[list[Path], int]:
+    """Explicitly scan at most ``limit + 1`` entries; propagate every enumeration/stat error.
+
+    Directories are traversed without following symlinks; every non-directory is returned,
+    including unusual types the caller must retain rather than misclassify as empty.
+    """
+    entries = []
+    seen = 0
+    pending = [Path(root)]
+    while pending:
+        current = pending.pop()
+        with os.scandir(current) as listing:
+            for entry in listing:
+                seen += 1
+                if seen > limit:
+                    return entries, seen
+                kind = entry.stat(follow_symlinks=False).st_mode
+                path = Path(entry.path)
+                if stat.S_ISDIR(kind):
+                    pending.append(path)
+                else:
+                    entries.append(path)
+    return entries, seen
 
 
 def link_file_exclusive(src: Path | str, dst: Path | str) -> None:
