@@ -254,7 +254,7 @@ def _quotes_a_command(probe: str) -> bool:
         words = command.split()
         if not re.search("[A-Za-z]", command) or _PROSE_COMMAND_START.match(command):
             continue
-        path = len(words) == 1 and "/" in command and command.lower() != "n/a"
+        path = len(words) == 1 and _FILE.fullmatch(command) is not None
         if path:
             return True
         if len(words) == 1 or _missing_required_argument(words):
