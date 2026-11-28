@@ -153,9 +153,14 @@ interrupted tick reservation is reserved through `infra.procowner` process metad
 pid namespace, pid and start time). A pending marker cannot be removed merely because none of us
 has seen its event yet: it must show a provably dead reserver, be resumable by that same process,
 or already have an authoritative durable audit. Otherwise return exit 2 with `state=blocked` and
-no emitted work actions; unknown/remote liveness is unavailable, not a safe duplicate or silent
-wait. That blocked, actionless response gets its own fingerprint—not the original actionable
-stream's fingerprint—so following the cursor after the owner finishes returns the recovered full
+a bounded owner-inspection `wait` action (unless `act.wait=off`): it carries the pending-marker
+reservation id and host/boot/namespace/pid/start reserver evidence, `retry_after_s`, one inspection
+budget, and the read-only `ddflow lanes owners` CLI / MCP route. `lane`, `session` and `namespace`
+are reserved for the physical reserver so this is inspectable, never an opaque hang. Unknown/remote
+liveness is unavailable, not a safe duplicate or silent
+wait. That blocked response gets its own fingerprint, derived from its bounded inspection action
+(or empty fallback if wait is off)—not the original actionable stream's fingerprint—so following
+the cursor after the owner finishes returns the recovered full
 stream rather than incorrectly reporting `unchanged=true` and hiding the work forever. The pending
 reservation itself still maps to the original semantic stream for at-most-once audit. Audit is not
 execution: claims, recovery and completion still revalidate their own
