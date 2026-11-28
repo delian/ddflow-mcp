@@ -27,6 +27,9 @@ def _refute(repo, probe):
     "probe",
     [
         "x",
+        "`x`",
+        "the theory in `review` is wrong",
+        "not reproducible on 20261127",
         "ok",
         "p",
         "not true",
