@@ -124,21 +124,31 @@ def write(entry: Entry, *, exclusive: bool = False) -> None:
     )
 
 
-def read(repo: Path | str, lane: str) -> Entry | None:
-    """The lane's entry, or None when there is no file or it cannot be read."""
+def read_checked(repo: Path | str, lane: str) -> tuple[Entry | None, bool]:
+    """``(entry, present)`` from one initial open: absence is only an invalid name or a
+    FileNotFoundError opening the file. An entry that opened but cannot be read, decoded or
+    validated is present with no entry, even if it is removed before a later operation finishes."""
     if not valid_name(lane):
-        return None
-    p = path(repo, lane)
+        return None, False
     try:
-        with p.open("rb") as f:
+        f = path(repo, lane).open("rb")
+    except (FileNotFoundError, ValueError):  # invalid paths cannot name an existing entry
+        return None, False
+    except OSError:
+        return None, True
+    with f:
+        try:
             data = f.read(MAX_ENTRY_BYTES + 1)  # a hard bound on the read itself
-        if len(data) > MAX_ENTRY_BYTES:
-            return None
+        except OSError:
+            return None, True
+    if len(data) > MAX_ENTRY_BYTES:
+        return None, True
+    try:
         raw = json.loads(data.decode("utf-8"))
-    except (OSError, ValueError):  # UnicodeDecodeError is a ValueError
-        return None
+    except ValueError:  # UnicodeDecodeError is a ValueError
+        return None, True
     if not isinstance(raw, dict) or raw.get("lane") != lane:
-        return None
+        return None, True
     got = {k: v for k, v in raw.items() if k in _FIELDS}
     base = Entry(lane=lane, repo="")
     for k, v in got.items():  # a wrong-typed field is a file that is not ours
@@ -146,8 +156,16 @@ def read(repo: Path | str, lane: str) -> Entry | None:
         if not (isinstance(v, want) or (want is float and isinstance(v, int))) or isinstance(
             v, bool
         ) != (want is bool):
-            return None
-    return Entry(**got)
+            return None, True
+    try:
+        return Entry(**got), True
+    except TypeError:  # a present document missing a required field is unresolved, not absent
+        return None, True
+
+
+def read(repo: Path | str, lane: str) -> Entry | None:
+    """The lane's entry, or None when there is no file or it cannot be read."""
+    return read_checked(repo, lane)[0]
 
 
 def entries(repo: Path | str) -> list[Entry]:
@@ -160,6 +178,60 @@ def entries(repo: Path | str) -> list[Entry]:
     names = [n for n in names if not n.endswith(EVENTS_SUFFIX)][:MAX_ENTRIES]
     got = [read(repo, n[: -len(SUFFIX)]) for n in names]
     return sorted((e for e in got if e is not None), key=lambda e: (e.started_at, e.lane))
+
+
+def all_entries(repo: Path | str) -> list[Entry]:
+    """Every lane's entry with no listing cap (pruning must see them all), oldest first. No lane
+    directory is no lanes; a directory that cannot be read raises `OSError` (never "no lanes")."""
+    d = directory(repo)
+    try:
+        names = [p.name for p in d.iterdir() if p.is_file() and p.name.endswith(SUFFIX)]
+    except FileNotFoundError:
+        return []
+    got = [read(repo, n[: -len(SUFFIX)]) for n in names if not n.endswith(EVENTS_SUFFIX)]
+    return sorted((e for e in got if e is not None), key=lambda e: (e.started_at, e.lane))
+
+
+def prune(repo: Path | str, *, keep: int, now: float) -> list[str]:
+    """Remove the files of all but the newest ``keep`` ENDED lanes (by end time): the entry,
+    its log, its events file, its stop marker and its private home under the lane directory.
+    A live lane (``live``) is never touched. A lane whose files could not all be removed keeps
+    its entry (it stays listed, and the next prune tries again) and the sweep goes on with the
+    next lane. Returns the lanes removed in full, oldest first."""
+    ended = [e for e in all_entries(repo) if not live(e, now) and e.state not in LIVE_STATES]
+    ended.sort(key=lambda e: (e.ended_at or e.started_at, e.lane))
+    drop = ended[: max(0, len(ended) - max(0, keep))]
+    d = directory(repo).resolve()
+    return [e.lane for e in drop if _remove_lane(repo, e, d)]
+
+
+def _remove_lane(repo: Path | str, e: Entry, d: Path) -> bool:
+    """Remove one ended lane's files, its entry last and only when the rest is gone."""
+    try:
+        for p in (
+            events_path(repo, e.lane),
+            stop_path(repo, e.lane),
+            Path(e.log) if e.log else None,
+        ):
+            if p is not None and _inside(p, d):
+                p.unlink(missing_ok=True)
+        home = Path(e.home).resolve() if e.home else None
+        if home is not None and _inside(home, d) and home.is_dir():
+            fsio.rmtree_owned(home)
+            if home.exists():
+                return False  # a file in it could not go: keep the entry, retry next time
+        path(repo, e.lane).unlink(missing_ok=True)
+    except OSError:
+        return False
+    return True
+
+
+def _inside(p: Path, d: Path) -> bool:
+    """``p`` lies inside the lane directory ``d`` (a registry field never points elsewhere)."""
+    try:
+        return p.resolve().is_relative_to(d) and p.resolve() != d
+    except OSError:
+        return False
 
 
 def update(repo: Path | str, lane: str, **changes: Any) -> Entry | None:
@@ -208,6 +280,42 @@ def append_event(repo: Path | str, lane: str, row: dict[str, Any], *, max_bytes:
     except OSError:
         return False
     return True
+
+
+def read_events_checked(repo: Path | str, lane: str) -> tuple[list[dict[str, Any]], bool]:
+    """(every event row of the lane's file, whether the read was WHOLE): False when the file
+    could not be read, is past ``MAX_EVENTS_READ`` (only its tail was read) or holds a row that is
+    not one JSON object per line (a torn append). No file is an empty, whole read."""
+    p = events_path(repo, lane)
+    try:
+        with p.open("rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - MAX_EVENTS_READ))
+            raw = f.read()
+    except FileNotFoundError:
+        return [], True
+    except OSError:
+        return [], False
+    whole = size <= MAX_EVENTS_READ
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        text, whole = raw.decode("utf-8", "replace"), False
+    rows: list[dict[str, Any]] = []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            whole = False
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+        else:
+            whole = False
+    return rows, whole
 
 
 def read_events(repo: Path | str, lane: str, limit: int = 50) -> list[dict[str, Any]]:

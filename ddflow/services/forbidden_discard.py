@@ -50,6 +50,7 @@ class Refusal:
     gate_run: bool = False  #: a kill of a live gate run's pid (Bdc36133113)
     whole_suite: bool = False  #: a pytest with no target, which runs the whole suite (Bb1af01a9a1)
     path_guard: bool = False  #: a move, delete or truncate of a path under .ddflow (B8844810c49)
+    shared_venv: bool = False  #: an install from a worktree into the shared .venv (B1e537cfe24)
 
     def message(self) -> str:
         if self.path_guard:
@@ -57,6 +58,11 @@ class Refusal:
                 f"ddflow refused `{self.command}`: {self.entry} would destroy the event log. "
                 f"Instead: {self.instead}. (A data-aware guard, not a "
                 "[hooks].forbidden_commands entry.)"
+            )
+        if self.shared_venv:
+            return (
+                f"ddflow refused `{self.command}`: it would {self.entry}. Instead: "
+                f"{self.instead}. (A data-aware guard, not a [hooks].forbidden_commands entry.)"
             )
         if self.whole_suite:
             return (

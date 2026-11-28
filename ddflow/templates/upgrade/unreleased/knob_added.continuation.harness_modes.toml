@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "continuation.harness_modes"
+new = "{}"
+why = "One project may want continuation on for one agent and only suggested for another."
+effect = "a mode per harness id over continuation.mode; empty = every harness uses continuation.mode."
+impact = "additive"

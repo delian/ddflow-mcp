@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "continuation.session_on_phrase"
+new = "\"continue on\""
+why = "A session turned off must be able to go back to the project's setting."
+effect = "a prompt that is exactly this phrase restores the project's mode for that session."
+impact = "additive"

@@ -233,6 +233,15 @@ def _is_fix_round(cfg, it, a) -> bool:
     )
 
 
+def _delta_preflight(repo, cfg, st, it, a, delta: bool) -> tuple[str, str, str, bool]:
+    """A delta's diff and whether it is unchanged, before any budget side effect; full rounds
+    keep their established budget-first ordering and return empty values here."""
+    if not delta:
+        return "", "", "", False
+    diff, how, why = _pick_diff(repo, cfg, st, it, a, delta)
+    return diff, how, why, _flagged_unchanged_delta(a, why)
+
+
 def _scope(repo, cfg, st, log, it, say, revs, *, locals_: dict[str, Any]):
     """(kind, rounds done, forced reason, diff, how, why refused): what this call reviews
     and whether the round budget lets it. `locals_` is review()'s own arguments."""
@@ -250,18 +259,27 @@ def _scope(repo, cfg, st, log, it, say, revs, *, locals_: dict[str, Any]):
     kind = _kind(repo, cfg, it, item, gate, a["chunks"], delta, a["commit"], a["base"])
     a["partial_retry"] = _is_partial_retry(it, a, kind)
     done = _full_rounds(it, gate) if item else 0
-    forced, diff, how, why = "", "", "", ""
-    if kind in ("full", "delta") and item and not a["fix"] and not a["partial_retry"]:
+    forced = ""
+    # A no-op delta reaches no reviewer and spends neither a round nor its budget grant.
+    diff, how, why, unchanged = _delta_preflight(repo, cfg, st, it, a, delta)
+    if (
+        kind in ("full", "delta")
+        and item
+        and not a["fix"]
+        and not a["partial_retry"]
+        and not why  # any preflight refusal wins; only unchanged reaches gate adjudication
+    ):
         # Delta rounds count too (D-gate-economy 2): a delta after the cap was the way
         # around it, and each one was another reviewer request at the same item.
         used = _rounds_used(it, gate)
         why, forced = _budget_on_grants(log, repo, cfg, st, it, a, used, say)
     if why:
         return kind, done, forced, diff, how, why, None
-    diff, how, why = _pick_diff(repo, cfg, st, it, a, delta)
+    if not delta:
+        diff, how, why = _pick_diff(repo, cfg, st, it, a, delta)
     # Reported only for a round that will really run and count: an unchanged delta is
     # refused below, and saying "rounds used N+1" for it read as the round it burned.
-    if item and not _flagged_unchanged_delta(a, why):
+    if item and not unchanged:
         say(_rounds_report(cfg, it, a, why_ok))
     why, rerun = _compute_rerun(a, cfg, it, gate, revs, diff, why)
     return kind, done, forced, diff, how, why, rerun

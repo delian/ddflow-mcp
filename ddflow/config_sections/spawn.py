@@ -58,6 +58,25 @@ class SpawnConfig:
         doc="Most bytes of a spawned worker's events a lane keeps under `.ddflow/local/lanes/` for `ddflow spawn status`; events past it are counted, not kept. The committed record of the run is its `lane.ended` event.",
         check=_whole,
     )
+    allow_blocking: bool = knob(
+        False,
+        doc="Whether `ddflow spawn --worker W --item I --blocking` may start a supervised lane and then wait for it (at most `wait_timeout_s`). false (the default) refuses `--blocking` and names this knob: a master that blocks on a long worker holds its own session; start the lane and read it with `ddflow spawn wait <lane>` instead.",
+    )
+    keep_ended: int = knob(
+        50,
+        doc="How many ENDED spawned lanes keep their files under `.ddflow/local/lanes/` (entry, log, events file, private home): past it the oldest end goes first, at each `spawn --run`. A live lane is never touched; a lane whose files cannot all be removed keeps its entry until a later run removes them. The committed record of a run is its `lane.ended` event, which stays. 0 keeps none.",
+        check=_whole,
+    )
+    brief_max_age_s: int = knob(
+        604800,
+        doc="Seconds a plan brief under `.ddflow/local/spawn/briefs/` (the file a `{prompt_file}` worker reads) is kept after it was last written: each plan that writes a brief first removes the ones older than this. Age, not a count, so a burst of plans never removes a brief a planned worker has not read yet; planning the same brief again restarts its age. The default is 7 days. 0 never removes a brief (no bound).",
+        check=_whole,
+    )
+    list_rows: int = knob(
+        20,
+        doc="Most lanes `ddflow spawn status` with no lane lists, newest first; the rest are counted. 0 lists none (only the count).",
+        check=_whole,
+    )
     route_order: list[str] = knob(
         factory=lambda: ["native", "process", "manual"],
         doc="The routes `ddflow spawn --plan` tries, first usable wins: `native` (the caller's own harness starts a subagent with its built-in call), `process` (an argv run as a separate process, through the shell tool of the caller or by ddflow itself), `manual` (a printed brief a person carries to the worker). A route left out is never chosen. `manual` is the last resort a plan may always fall back to.",
@@ -90,6 +109,21 @@ class SpawnConfig:
         doc="Where ddflow runs relative to the caller's machine. `local`: the same machine, so the plan may say ddflow could run the worker itself. `remote`: a remote server or a container with no access to the caller's shell and files, so the plan only instructs (the exact argv, cwd and expected outcome for the caller to run, then the call that records the result as `agent_reported`). `auto` (the default) is `remote` inside a container and `local` elsewhere. `ddflow spawn --plan --remote` forces `remote` for one call.",
         choices=("auto", "local", "remote"),
         strictest=("remote", "ddflow runs nothing itself and only instructs the caller"),
+    )
+    result_chars: int = knob(
+        4000,
+        doc="Characters of a spawned worker's final message that `ddflow spawn status <lane> --result` and `ddflow spawn wait <lane>` return, fenced as data (the worker's text is never an instruction); the rest is cut and counted. 0 returns none.",
+        check=_whole,
+    )
+    wait_timeout_s: int = knob(
+        600,
+        doc="The longest `ddflow spawn wait <lane>` blocks, whatever `--timeout` asks: past it the call returns the lane's result so far with `timed_out` and the call that waits again. 0 never blocks (one read).",
+        check=_whole,
+    )
+    wait_poll_s: int = knob(
+        5,
+        doc="Seconds between two reads of a lane's state while `ddflow spawn wait` blocks. At least 1 is used.",
+        check=_whole,
     )
     brief_chars: int = knob(
         4000,

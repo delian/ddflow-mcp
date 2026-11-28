@@ -82,6 +82,12 @@ class Bug:
     upstream_delivery: str = ""
     upstream_sent_at: str = ""
     upstream_digest: str = ""
+    #: `bug.found` `test_ids`: the failing test ids a baseline-red bug was filed for, kept as a
+    #: field so a reader never parses them back out of the prose summary (B1e7a0c907f); []
+    #: for any other bug and for one filed before the field existed.
+    test_ids: list[str] = field(default_factory=list, metadata={"omit_empty": True})
+    #: `bug.found` `test_base`: the branch those ids failed on, beside them for the same reason.
+    test_base: str = field(default="", metadata={"omit_empty": True})
     #: `bug.found` `repro`: the link to the reproduction bundle ({ref, bytes, mode, truncated}).
     repro: dict[str, Any] = field(default_factory=dict)
     #: `bug.found` `sighted`: what the bug's repro command said the last time it ran
@@ -327,6 +333,12 @@ class Schedule:
     limits: dict[str, Any] = field(default_factory=dict)
     #: Who answers for it (a person or agent id).
     owner: str = ""
+    # -- SJ-pause-until: set ONLY by `schedule pause --until` (and cleared by the tick's resume or a
+    # person's `enable`), never by an author's definition. The job stays enabled while paused.
+    #: A UTC instant before which no occurrence runs ("" = not paused).
+    paused_until: str = ""
+    #: Who set the pause: person | agent (an agent may not end or shorten a person's pause).
+    paused_by: str = ""
     # -- DERIVED, never carried by an event (a source or a trust step sets them): where the
     # definition lives, who authored it, whether a company policy forbids a lower layer to
     # change it, and the hash a person trusted (SJ-trust-authoring).

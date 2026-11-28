@@ -22,6 +22,7 @@ from ...adapters.toml import DEFAULT as TOML
 from ...api import schedule as A
 from ...api import schedule_author as SA
 from ...api import schedule_tick as ST
+from ...api import watches as AW
 from ...core import clock
 from ...core import outcome as O
 from ...core import schedule_spec as SS
@@ -33,6 +34,7 @@ POSITIONALS: dict[str, tuple[str, ...]] = {
     "search": ("query",),
     "preview": ("form", "text"),
     "trigger": ("sub", "id"),
+    "watch": ("sub", "id"),
     "add": ("id",),
     "edit": ("id",),
     "remove": ("id",),
@@ -45,7 +47,21 @@ POSITIONALS: dict[str, tuple[str, ...]] = {
 }
 _CADENCE = ("every_days", "every_tasks", "every_phases")
 _LISTS = {"needs": "needs", "scope": "scope_globs", "scope_globs": "scope_globs", "tags": "tags"}
-_OPTIONS = ("reason", "dry_run", "allow_duplicate", "tag", "enabled", "all", "now", "count", "tz")
+#: Options whose value is TEXT the verb parses itself (a time spec): never decoded as JSON, so
+#: `@until=null` reaches the grammar as the text "null" and is refused, not read as "not given".
+_TEXT_OPTIONS = ("until",)
+_OPTIONS = (
+    "until",
+    "reason",
+    "dry_run",
+    "allow_duplicate",
+    "tag",
+    "enabled",
+    "all",
+    "now",
+    "count",
+    "tz",
+)
 
 
 def jsonish(text: str) -> Any:
@@ -104,11 +120,13 @@ def parse_items(items: Iterable[str]) -> tuple[list[str], list[tuple[str, str]],
         text = str(item)
         if text.startswith("@") and "=" in text:
             key, _, value = text[1:].partition("=")
-            opts[key.strip().replace("-", "_")] = jsonish(value)
+            name = key.strip().replace("-", "_")
+            opts[name] = value if name in _TEXT_OPTIONS else jsonish(value)
         elif "=" in text and not text.startswith(("=", "{", "[", '"')):
             key, _, value = text.partition("=")
             if key.strip().replace("-", "_") in _OPTIONS:
-                opts[key.strip().replace("-", "_")] = jsonish(value)
+                name = key.strip().replace("-", "_")
+                opts[name] = value if name in _TEXT_OPTIONS else jsonish(value)
             else:
                 pairs.append((key.strip(), value))
         else:
@@ -116,10 +134,23 @@ def parse_items(items: Iterable[str]) -> tuple[list[str], list[tuple[str, str]],
     return words, pairs, opts
 
 
+def _condition_preview(items: list[str]) -> dict[str, Any]:
+    """`preview when <condition...>`: a condition holds `=` and spaces (`facts.open_bugs >= 3`), so
+    every token after `when` but an `@option=value` is the text, verbatim, never a field=value pair."""
+    rest = items[1:]
+    _w, _p, opts = parse_items(t for t in rest if t.startswith("@") and "=" in t)
+    text = " ".join(t for t in rest if not (t.startswith("@") and "=" in t))
+    return {"pairs": [], **opts, "form": items[0], "text": text}
+
+
 def namespace(verb: str, items: Iterable[str]) -> dict[str, Any]:
     """The fields `run_verb` reads, from an MCP `args` array's tokens after the verb."""
+    items = [str(i) for i in items]
+    if verb == "preview" and items and items[0] == A.WHEN_FORM:
+        return _condition_preview(items)
+    items, field_pairs = _definition_pairs(verb, items)
     words, pairs, opts = parse_items(items)
-    ns: dict[str, Any] = {"pairs": pairs, **opts}
+    ns: dict[str, Any] = {"pairs": pairs + field_pairs, **opts}
     for name, word in zip(POSITIONALS.get(verb, ()), words, strict=False):
         ns[name] = word
     if len(words) > len(POSITIONALS.get(verb, ())) and verb == "append":
@@ -135,6 +166,28 @@ def _at(ns: dict[str, Any]) -> tuple[float | None, str]:
     if math.isnan(got):
         return None, f"--now {text!r} is not an ISO timestamp"
     return got, ""
+
+
+#: Words that are an OPTION of a read verb (`preview ... tz=`) and a definition FIELD of add/edit: on an
+#: add or edit the MCP word is the same `field=value` PAIR the CLI's `--tz` gives, kept as the raw text, so
+#: `tz=` empties the zone and `tz=null` is refused by the schema, exactly as the CLI (B5380d7a672).
+_DEFINITION_OPTIONS = ("tz",)
+_WRITES_A_DEFINITION = ("add", "edit")
+
+
+def _definition_pairs(verb: str, items: list[str]) -> tuple[list[str], list[tuple[str, str]]]:
+    """For add/edit: the `tz=` / `@tz=` words as pairs (raw text), and the other words."""
+    if verb not in _WRITES_A_DEFINITION:
+        return items, []
+    rest: list[str] = []
+    pairs: list[tuple[str, str]] = []
+    for item in items:
+        key, sep, value = item.removeprefix("@").partition("=")
+        if sep and key.strip().replace("-", "_") in _DEFINITION_OPTIONS:
+            pairs.append((key.strip().replace("-", "_"), value))
+        else:
+            rest.append(item)
+    return rest, pairs
 
 
 def _body(ns: dict[str, Any]) -> dict[str, Any]:
@@ -205,6 +258,19 @@ def _trigger(repo, ns, agent, via_mcp):
     return A.trigger_list(repo)
 
 
+def _watch(repo, ns, agent, via_mcp):
+    """`schedule watch list|check [ID] [--dry-run]`: under `schedule` because a watch is a tick stage;
+    `ddflow watch` is the wait command."""
+    at, bad = _at(ns)
+    if bad:
+        return O.failed("watch.check", bad)
+    if (ns.get("sub") or "list") == "check":
+        return AW.watch_check(
+            repo, ns.get("id") or "", dry_run=bool(ns.get("dry_run")), agent=agent, now=at
+        )
+    return AW.watch_list(repo, agent=agent)
+
+
 def _add(repo, ns, agent, via_mcp):
     return SA.job_add(
         repo,
@@ -232,6 +298,12 @@ def _remove(repo, ns, agent, via_mcp):
 def _switch(verb: str):
     def run(repo, ns, agent, via_mcp):
         why = ns.get("reason") or ("paused" if verb == "pause" else "")
+        if (
+            verb == "pause" and ns.get("until") is not None
+        ):  # given, even empty: the grammar judges it
+            return SA.pause(
+                repo, ns["id"], until=str(ns["until"]), reason=why, agent=agent, via_mcp=via_mcp
+            )
         return SA.set_enabled(
             repo, ns["id"], verb == "enable", reason=why, agent=agent, via_mcp=via_mcp
         )
@@ -268,6 +340,7 @@ _HANDLERS = {
     "preview": _preview,
     "tick": _tick,
     "trigger": _trigger,
+    "watch": _watch,
     "add": _add,
     "edit": _edit,
     "remove": _remove,

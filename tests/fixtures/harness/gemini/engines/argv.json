@@ -1,0 +1,25 @@
+{
+  "_meta": {
+    "recorded": false,
+    "synthetic": true,
+    "source": "synthetic: the rendering of the descriptor's [headless] template (plus lane_argv) for fixed inputs; a snapshot of what ddflow would launch, not a capture of a run (each flag was accepted by gemini in the 2026-11-26 container probe, probes/agents/gemini/out/p14-stub-stdin, p15-resume, p18-yolo)",
+    "version": "0.71.1"
+  },
+  "inputs": {
+    "model": "m1",
+    "session": "s1",
+    "cwd": "/w"
+  },
+  "expect": [
+    "gemini",
+    "--skip-trust",
+    "--model",
+    "m1",
+    "--resume",
+    "s1",
+    "--approval-mode",
+    "yolo",
+    "--output-format",
+    "stream-json"
+  ]
+}

@@ -163,6 +163,7 @@ def _stale_backlog(r: dict[str, Any], limits: Limits) -> bool:
     """
     return (
         not r.get("adopted")
+        and r.get("salvageable") is not None
         and r.get("code_behind") == 0
         and (r.get("behind") or 0) > limits.abandon_stale_behind
         and r.get("unmerged_commits", 0) == 0

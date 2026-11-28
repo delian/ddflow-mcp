@@ -1,0 +1,1 @@
+{"ids":["tests/test_tmp_root.py::test_a_directory_that_changes_mid_walk_is_not_a_passing_snapshot","tests/test_upgrade_dry_run_diagnostics.py::test_a_rehearsal_that_could_not_run_explains_itself_too_but_a_missing_old_ddflow_does_not","tests/test_upgrade_dry_run_diagnostics.py::test_a_passing_dry_run_writes_no_diagnostics"],"sha":"25a1fbac082ac330c47ebf81b0360c37ec060337"}

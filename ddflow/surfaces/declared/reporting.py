@@ -320,14 +320,14 @@ COMMANDS: tuple[Command, ...] = (
         path=("show",),
         tool="ddflow_show",
         description=(
-            "Everything known about one phase, task, bug or research note: state, dependencies, globs, "
-            "the lease holder, the worktree path, and every gate's outcome with evidence. "
+            "Everything known about one item (state, needs, globs, lease, worktree, every gate's "
+            "outcome with evidence), or one bug, research note, decision, lesson, memory or rule. "
             "Check your work with it before ddflow_complete."
         ),
         params=(
             Param(
                 "id",
-                help="Item, bug or research-note id.",
+                help="Item, bug or other record id.",
                 positional=True,
                 required=True,
                 cli_help="",

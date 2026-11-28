@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "spawn.allow_blocking"
+new = 'false'
+why = "Whether the spawn engine may start a lane and then wait for it (--blocking). (P-spawn.engine)"
+effect = "Additive: read only by the new engine call (spawn --worker W --item I --blocking); off refuses --blocking."
+impact = "additive"

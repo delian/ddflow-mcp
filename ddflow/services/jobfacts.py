@@ -35,7 +35,7 @@ from ..adapters import git as GIT
 from ..adapters.registry import Registry
 from ..config import Config
 from ..core.model import Schedule, State
-from .schedule_tick import NONFATAL
+from ..core.schedule_fire import NONFATAL, raise_if_fatal
 
 INT, FLOAT, BOOL = "int", "float", "bool"
 TYPES = (INT, FLOAT, BOOL)
@@ -162,6 +162,7 @@ def evaluate(ctx: FactCtx, name: str, args: Mapping[str, Any] | None = None) -> 
         try:
             got = fact.compute(ctx, full)
         except NONFATAL as exc:  # a fact that fails is a fact nobody knows
+            raise_if_fatal(exc)
             got = unavailable(f"{type(exc).__name__}: {exc}")
         ctx._cache[key] = got
     return ctx._cache[key]

@@ -48,9 +48,11 @@ from ..lane_headless import TRANSPORT as HEADLESS_TRANSPORT
 from ..lane_headless import ProcessHeadless
 from ..swarm import conformance as cf
 from ..swarm import lanehooks as LH
+from . import auth as AU
 from . import endpoint as E
 from . import home_config as HC
 from . import opencode as OC
+from .auth import AuthError
 
 #: The private files of a generic lane, under ``<home>/<PRIVATE_DIR>``.
 PRIVATE_DIR = "ddflow-lane"
@@ -338,8 +340,71 @@ def _route_args(h: HR.Harness, ep: Any, t: Any) -> dict[str, Any]:
     hl = h.headless
     return {
         "max_turns": getattr(t, "max_turns", 0) or hl.max_turns_default,
-        "base_url": ep.base_url if hl.base_url_flag else "",
+        "base_url": ep.base_url if hl.base_url_flag and ep is not None else "",
     }
+
+
+def _auth(r: PrepareRequest) -> tuple[Any, Any, tuple[str, ...] | None] | Result:
+    """``(endpoint, key, login files)``: the template's route (none for a harness login that
+    names no route; a harness login may still name one, for its model and URL) and the consented
+    login files (``None`` for a route template), or why the lane cannot start."""
+    login = _login_files(r)
+    if isinstance(login, Result):
+        return login
+    if login is not None and not r.route:
+        return None, None, login
+    ep = E.resolve(r.cat, r.route, r.model, require_tools=False)
+    if isinstance(ep, Result):
+        return ep
+    key = E.resolve_key(ep) if ep.api_key_env else None
+    if ep.api_key_env and not key:
+        return unavailable(key.reason or f"no API key: set ${ep.api_key_env} in the environment")
+    return ep, key, login
+
+
+def _place_login(r: PrepareRequest, home: Path, login: tuple[str, ...] | None) -> str | Result:
+    """The launch note of the read-only login copies placed in ``home`` ("" for none). A route
+    template still clears the copies an earlier harness-login launch left in a reused home."""
+    if login is None:
+        try:
+            AU.remove(home, home / PRIVATE_DIR)
+        except AuthError as e:
+            return unavailable(f"earlier login copies in the lane's home cannot be removed: {e}")
+        return ""
+    try:
+        placed = AU.place(home, home / PRIVATE_DIR, login, _real_home())
+    except AuthError as e:
+        return unavailable(f"login pass-through for {r.harness}: {e}")
+    return AU.note(r.harness, placed)
+
+
+def _route_values(ep: Any, key: Any, r: PrepareRequest) -> dict[str, Any]:
+    """The served model and the key's ``env``/``secret_env``; a harness login with no route
+    serves the template's model (or the agent's own default) and hands over no key."""
+    if ep is None:
+        return {"model": r.model or getattr(r.template, "model", ""), "env": {}, "secret_env": {}}
+    return {"model": ep.model, "env": E.launch_env(ep, key), "secret_env": E.secret_env(ep, key)}
+
+
+def _real_home() -> Path:
+    """The operator's home (the ``env`` port's ``HOME``), which a pass-through only READS;
+    ``AuthError`` when it is unset (it is never guessed)."""
+    home = ENV.DEFAULT.get("HOME") or ""
+    if not home:
+        raise AuthError("HOME is not set, so the operator's login files cannot be found")
+    return Path(home)
+
+
+def _login_files(r: PrepareRequest) -> tuple[str, ...] | Result | None:
+    """The consented login files of a ``harness_login`` template, ``None`` for a route template,
+    or an ``unavailable`` Result naming the call that fixes it (no list, no consent)."""
+    if getattr(r.template, "auth", AU.ROUTE) != AU.HARNESS_LOGIN:
+        return None
+    files = AU.files_for(r.cfg.lanes.auth, r.harness)
+    v = AU.consent(r.state, r.harness, files)
+    if not v.ok:
+        return unavailable(f"login pass-through refused: {v.why}")
+    return files
 
 
 def _mcp_door(r: PrepareRequest, h: HR.Harness, home: Path) -> tuple[str, dict[str, str]] | Result:
@@ -375,14 +440,15 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
     if isinstance(got_rules, Result):
         return got_rules
     rules, rules_note = got_rules
-    ep = E.resolve(r.cat, r.route, r.model, require_tools=False)
-    if isinstance(ep, Result):
-        return ep
-    key = E.resolve_key(ep) if ep.api_key_env else None
-    if ep.api_key_env and not key:
-        return unavailable(key.reason or f"no API key: set ${ep.api_key_env} in the environment")
+    got_auth = _auth(r)
+    if isinstance(got_auth, Result):
+        return got_auth
+    ep, key, login = got_auth
     home = Path(r.home)
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
+    login_note = _place_login(r, home, login)
+    if isinstance(login_note, Result):
+        return login_note
     hooks = LH.prepare(r.repo, r.worktree, home, r.harness, r.agent, state=r.state)
     if not isinstance(hooks, LH.Prepared):
         return hooks
@@ -409,14 +475,12 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
         hl,
         autonomy=h.autonomy,
         stream_rules=rules,
-        model=ep.model,
         effort=getattr(t, "effort", ""),
         **_route_args(h, ep, t),
+        **_route_values(ep, key, r),
         mcp_config=mcp_config,
         cwd=str(r.worktree),
         prompt=f"{text}\n{r.prompt}",
-        env=E.launch_env(ep, key),
-        secret_env=E.secret_env(ep, key),
         fixed_env={**hooks.env, **tmp_env, **agent_home},
         home=home,
         pass_env=pass_env,
@@ -427,7 +491,9 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
         return spec
     spec = replace(spec, argv=(*spec.argv, *hooks.args))
     fact = h.facts.get("headless.argv", {}).get("s", "unrecorded")
-    notes = (f"headless.argv fact: {fact}", rules_note, hooks.note)
+    notes = tuple(
+        n for n in (f"headless.argv fact: {fact}", rules_note, hooks.note, login_note) if n
+    )
     return Prep(b, spec, hooks, None, home, notes)
 
 
@@ -436,6 +502,10 @@ def cleanup(home: Path) -> str:
     (the home itself is the caller's)."""
     out = LH.remove(Path(home))
     private = Path(home) / PRIVATE_DIR
+    try:
+        AU.remove(Path(home), private)  # the read-only login copies, before their manifest goes
+    except AuthError as e:  # the manifest stays: it is the only record of the copies to remove
+        return f"{out}; login copies not removed, {private} kept: {e}".lstrip("; ")
     if private.is_dir():
         fsio.rmtree_owned(private)
     return out

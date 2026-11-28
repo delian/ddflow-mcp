@@ -1,0 +1,79 @@
+{
+ "path": "/v1/responses",
+ "model": "probe-model",
+ "tools": [
+  {
+   "type": "function",
+   "name": "exec_command",
+   "tools": null
+  },
+  {
+   "type": "function",
+   "name": "write_stdin",
+   "tools": null
+  },
+  {
+   "type": "function",
+   "name": "list_mcp_resources",
+   "tools": null
+  },
+  {
+   "type": "function",
+   "name": "list_mcp_resource_templates",
+   "tools": null
+  },
+  {
+   "type": "function",
+   "name": "read_mcp_resource",
+   "tools": null
+  },
+  {
+   "type": "function",
+   "name": "request_user_input",
+   "tools": null
+  },
+  {
+   "type": "function",
+   "name": "view_image",
+   "tools": null
+  },
+  {
+   "type": "namespace",
+   "name": "multi_agent_v1",
+   "tools": [
+    "close_agent",
+    "resume_agent",
+    "send_input",
+    "spawn_agent",
+    "wait_agent"
+   ]
+  },
+  {
+   "type": "namespace",
+   "name": "mcp__ddflow",
+   "tools": [
+    "ddflow_brief"
+   ]
+  },
+  {
+   "type": "function",
+   "name": "get_goal",
+   "tools": null
+  },
+  {
+   "type": "function",
+   "name": "create_goal",
+   "tools": null
+  },
+  {
+   "type": "function",
+   "name": "update_goal",
+   "tools": null
+  },
+  {
+   "type": "web_search",
+   "name": null,
+   "tools": null
+  }
+ ]
+}

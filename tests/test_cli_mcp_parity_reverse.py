@@ -98,9 +98,9 @@ def test_a_refused_json_list_keeps_the_list_envelope(repo):
 
 
 def test_list_search_keeps_an_explicit_limit_of_zero(repo):
-    """The engine refuses a limit below 1; `list search` must say so as `search` does, not
-    swap the 0 for the default and answer as if no limit was asked for."""
+    """`list search --limit 0` answers as `search --limit 0` does: 0 is "the most a search
+    gives" on both, as over MCP (B3b3ba22d4b), not swapped for the default page."""
     run_cli(repo, "task", "add", "T1", "--globs", "a.py", "--title", "zebrafinch")
     a = run_cli(repo, "list", "search", "--query", "zebrafinch", "--limit", "0")
     b = run_cli(repo, "search", "zebrafinch", "--limit", "0")
-    assert b[0] != 0 and a[:2] == b[:2]
+    assert b[0] == 0 and "T1" in b[1] and a[:2] == b[:2]

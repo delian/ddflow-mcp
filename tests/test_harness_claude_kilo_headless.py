@@ -42,7 +42,7 @@ READ = {"verified", "documented"}
 def test_claude_headless_flags_are_the_ones_its_help_lists():
     h = CLAUDE.headless
     assert h is not None
-    assert h.argv == ("claude", "-p")
+    assert h.argv == ("claude", "-p", "--verbose")  # required with stream-json (probe 2026-11-26)
     assert h.model_flag == "--model" and h.effort_flag == "--effort"
     assert h.mcp_flag == "--mcp-config"
     assert (h.output_flag, h.output_format) == ("--output-format", "stream-json")
@@ -133,9 +133,13 @@ def test_the_installed_versions_are_the_ones_the_facts_were_read_on():
 @pytest.mark.parametrize("h", [CLAUDE, KILO], ids=lambda h: h.id)
 def test_what_needs_a_model_run_is_listed_with_its_command(h):
     entries = h.verified.unverified
-    codes = [e for e in entries if "exit codes" in e]
+    codes = [e for e in entries if "exit code" in e]
     assert len(codes) == 1 and "probe: " in codes[0], "exit codes name their own command"
-    assert any("max_turns_flag" in e for e in entries)
+    if h is KILO:
+        assert any("max_turns_flag" in e for e in entries)
+    else:  # claude's turn cap was probed (AA-claude-tool-capture, 2026-11-26)
+        assert h.headless.max_turns_flag == "--max-turns"
+        assert CLAUDE.facts["headless.max_turns_flag"]["s"] == "verified"
     for e in entries:
         if "one model call" in e:  # the cost is stated beside each command that spends
             assert "probe: " in e, e

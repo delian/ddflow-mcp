@@ -33,7 +33,12 @@ def _own(repo, agent):
 def _asks(repo, a, agent):
     who, rows = _own(repo, agent)
     if not a.get("all"):
-        rows = [r for r in rows if r["status"].split(",")[0] in ("pending", "approved")]
+        # a stale answer stays listed: the asker must see that it lapsed (Bfe6f6dca6a)
+        rows = [
+            r
+            for r in rows
+            if r["status"].split(",")[0].split(":")[0] in ("pending", "approved", "stale")
+        ]
     text = "\n".join(f"{r['id']}  {r['status']:<14} {r['verb']}" for r in rows) or "no asks"
     return O.ok("approvals.asks", agent=who, asks=rows, text=text)
 

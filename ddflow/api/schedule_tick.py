@@ -113,5 +113,6 @@ def lazy(
             clock=CLOCK.wall,
             mono=CLOCK.monotonic,
         )
-    except ST.NONFATAL:
+    except ST.NONFATAL as exc:
+        ST.SF.raise_if_fatal(exc)  # an out-of-memory group still ends the process
         return

@@ -83,6 +83,9 @@ class HookSpec:
     timeout: int = 0
     #: Run it in the background (`async: true`), so a fold does not delay each turn.
     background: bool = False
+    #: Its reply is a DECISION the harness must wait for (the Stop hook's continuation block,
+    #: P-agent-parity.continuation): never `async`, and an `async` left on the entry is removed.
+    blocking: bool = False
 
     @property
     def subcommand(self) -> str:
@@ -135,9 +138,10 @@ HOOKS: tuple[HookSpec, ...] = (
         "Stop",
         CLAUDE_SETTINGS,
         None,
-        "what the session is doing is recorded after each turn",
+        "what the session is doing is recorded after each turn, and ddflow decides whether "
+        "it continues ([continuation])",
         run="run stop --harness claude",
-        background=True,
+        blocking=True,  # its {"decision": "block"} reply must reach Claude before it stops
     ),
     _claude(
         "session-end",
@@ -221,6 +225,7 @@ def install_spec(repo: Path, h: HookSpec) -> str:
         purpose=h.purpose,
         timeout=h.timeout,
         background=h.background,
+        blocking=h.blocking,
     )
 
 
@@ -281,6 +286,8 @@ def drift_state(repo: Path, h: HookSpec) -> str:
             if not _ours(hook, h.marker):
                 continue
             found = True
+            if h.blocking and "async" in hook:  # an older ddflow made it fire-and-forget
+                states.add("older")
             try:
                 states.add(region.state(str(hook.get("command", ""))))
             except RegionError:
@@ -471,6 +478,24 @@ def _refreshed(
         raise SettingsError(f"{path}: the ddflow {event} hook: {exc}") from exc
 
 
+def _current(h: dict, wanted: str, have: str, opts: dict, blocking: bool) -> bool:
+    """Is the entry already what ddflow would write (command, type, options; no `async` on a
+    blocking hook)?"""
+    return (
+        wanted == have
+        and h.get("type") == "command"
+        and all(h.get(k) == v for k, v in opts.items())
+        and not (blocking and "async" in h)
+    )
+
+
+def _refreshed_entry(h: dict, wanted: str, opts: dict, blocking: bool) -> dict:
+    """The entry with ddflow's command and options; the operator's other keys kept, except an
+    `async` on a hook whose reply is a decision the harness must wait for."""
+    kept = {k: v for k, v in h.items() if not (blocking and k == "async")}
+    return {**kept, "type": "command", "command": wanted, **opts}
+
+
 def install(
     repo: Path,
     command: str,
@@ -482,6 +507,7 @@ def install(
     purpose: str = "",
     timeout: int = 0,
     background: bool = False,
+    blocking: bool = False,
 ) -> str:
     """Add (or refresh) our hook for `event`, leaving every other hook exactly as it was.
 
@@ -503,14 +529,10 @@ def install(
             if _ours(h, marker):
                 have = str(h.get("command", ""))
                 wanted, edited = _refreshed(region, have, command, entry["command"], path, event)
-                if (
-                    wanted == have
-                    and h.get("type") == "command"
-                    and all(h.get(k) == v for k, v in opts.items())
-                ):
+                if _current(h, wanted, have, opts, blocking):
                     return f"the ddflow {event} hook is already in {path}"
                 saved = backup_edited(repo, path, "command") if edited else ""
-                g["hooks"][i] = {**h, "type": "command", "command": wanted, **opts}
+                g["hooks"][i] = _refreshed_entry(h, wanted, opts, blocking)
                 _write(path, data)
                 return f"updated the ddflow {event} hook in {path}{saved}"
     groups.append({"matcher": matcher, "hooks": [entry]} if matcher else {"hooks": [entry]})

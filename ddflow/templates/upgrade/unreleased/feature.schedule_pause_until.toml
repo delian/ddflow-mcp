@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "schedule.pause_until"
+why = "`ddflow schedule pause JOB --until <instant|duration>` holds an enabled job until an instant: its occurrences are recorded skipped, the tick resumes it by itself with one event, and list, show, doctor and the echo say 'paused until' (SJ-pause-until)."
+effect = "Nothing to change: a job folded from an older log has no pause; `pause` without --until still disables with a reason."
+impact = "additive"

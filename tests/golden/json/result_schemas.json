@@ -40,7 +40,8 @@
    "port_advice",
    "broke",
    "bug",
-   "claim_notes"
+   "claim_notes",
+   "paused"
   ],
   "output_schema": {
    "type": "object",
@@ -61,6 +62,7 @@
     "broke": {},
     "bug": {},
     "claim_notes": {},
+    "paused": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
@@ -3015,6 +3017,9 @@
    "limit",
    "starts",
    "moves",
+   "actions",
+   "actions_total",
+   "actions_omitted",
    "chains",
    "text"
   ],
@@ -3029,6 +3034,9 @@
     "limit": {},
     "starts": {},
     "moves": {},
+    "actions": {},
+    "actions_total": {},
+    "actions_omitted": {},
     "chains": {},
     "text": {},
     "export_refresh": {},
@@ -3164,6 +3172,7 @@
    "committed_count",
    "uncommitted_count",
    "not_committed",
+   "continuation",
    "woke",
    "wake"
   ],
@@ -3183,6 +3192,7 @@
     "committed_count": {},
     "uncommitted_count": {},
     "not_committed": {},
+    "continuation": {},
     "woke": {},
     "wake": {},
     "export_refresh": {},
@@ -3431,36 +3441,8 @@
  "ddflow_correct": {
   "command": "correct",
   "schema": "correct@1",
-  "shape": "object",
-  "payload": [
-   "id",
-   "record_kind",
-   "fields",
-   "why",
-   "old_text_in_log",
-   "follow_ups"
-  ],
-  "output_schema": {
-   "type": "object",
-   "properties": {
-    "schema": {
-     "const": "correct@1"
-    },
-    "id": {},
-    "record_kind": {},
-    "fields": {},
-    "why": {},
-    "old_text_in_log": {},
-    "follow_ups": {},
-    "export_refresh": {},
-    "ci": {},
-    "progress": {},
-    "guidance": {},
-    "glob_warnings": {},
-    "refusal": {}
-   },
-   "additionalProperties": true
-  },
+  "shape": "dynamic",
+  "output_schema": null,
   "array_schema": null
  },
  "ddflow_bug_search": {
@@ -3799,6 +3781,39 @@
   },
   "array_schema": null
  },
+ "ddflow_scan": {
+  "command": "scan",
+  "schema": "scan@1",
+  "shape": "object",
+  "payload": [
+   "status",
+   "findings",
+   "total",
+   "blocking",
+   "text"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "scan@1"
+    },
+    "status": {},
+    "findings": {},
+    "total": {},
+    "blocking": {},
+    "text": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
+  "array_schema": null
+ },
  "ddflow_schedule": {
   "command": "schedule",
   "schema": "schedule@1",
@@ -3823,7 +3838,8 @@
    "plan",
    "text",
    "refused",
-   "lane"
+   "lane",
+   "engine"
   ],
   "output_schema": {
    "type": "object",
@@ -3835,6 +3851,7 @@
     "text": {},
     "refused": {},
     "lane": {},
+    "engine": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
@@ -4078,7 +4095,9 @@
    "truncated",
    "over",
    "top",
-   "system"
+   "system",
+   "removed",
+   "kept"
   ],
   "output_schema": {
    "type": "object",
@@ -4101,6 +4120,8 @@
     "over": {},
     "top": {},
     "system": {},
+    "removed": {},
+    "kept": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},

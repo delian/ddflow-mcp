@@ -94,7 +94,8 @@ def _expected_files() -> dict[str, dict]:
                     }
                 ],
                 "PreCompact": [{"hooks": [cmd(old["pre-compact"])]}],
-                "Stop": [{"hooks": [{**cmd(old["stop"]), "async": True}]}],
+                # synchronous since P-agent-parity.continuation: its block reply must reach Claude
+                "Stop": [{"hooks": [cmd(old["stop"])]}],
                 "SessionEnd": [{"hooks": [{**cmd(old["session-end"]), "timeout": 30}]}],
                 "UserPromptSubmit": [{"hooks": [cmd(old["prompt-claude"])]}],
                 "PreToolUse": [{"matcher": CH.PRETOOL_MATCHER, "hooks": [cmd(old["pre-tool"])]}],
@@ -144,7 +145,8 @@ def test_install_and_uninstall_messages_are_pinned(repo: Path) -> None:
         *([note] if note else []),
         # Ba0febd9946: this line used to say "every operator prompt is recorded".
         f"added a PreCompact hook to {c}: the session's state is recorded before every compaction",
-        f"added a Stop hook to {c}: what the session is doing is recorded after each turn",
+        f"added a Stop hook to {c}: what the session is doing is recorded after each turn, "
+        "and ddflow decides whether it continues ([continuation])",
         f"added a SessionEnd hook to {c}: the session's end is recorded with what it was doing",
         f"added a UserPromptSubmit hook to {c}: every operator prompt is recorded",
         f"added a PreToolUse hook to {c}: {GUARD}",

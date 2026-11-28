@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "ddflow": {
+      "command": "python3",
+      "args": [
+        "/probe/fake_mcp.py"
+      ],
+      "env": {
+        "DDFLOW_AGENT": "probe-lane"
+      }
+    }
+  }
+}

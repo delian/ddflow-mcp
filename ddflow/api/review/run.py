@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import secrets
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -15,8 +14,6 @@ from ...services import review_exclude as REX
 from ...services import review_manifest as RM
 from ...services.gates import running as RUN
 from ...services.gates.rounds import delta_rounds as _delta_rounds
-from ...services.gates.rounds import full_rounds as _full_rounds
-from ...services.gates.rounds import rounds_used as _rounds_used
 from .._base import _load
 from ..gates import item_tree
 from ..lifecycle.author import _author_model
@@ -29,9 +26,9 @@ from .context import (
     _with_previous_findings,
 )
 from .delta import _head_of
-from .diff import diff_for
+from .diff import diff_for  # noqa: F401  (legacy alias read by callers and tests)
 from .failover import run_reviewers as _run_reviewers
-from .findings import _announce_rerun, _link_refuted
+from .findings import _announce_rerun
 from .gate import (
     _claim_or_refuse_twin,
     _early_refusal,
@@ -55,6 +52,21 @@ from .records import (
     _say_result,
 )
 from .reviewers import _ReplyFile
+from .run_combined import (  # noqa: F401  (legacy aliases; the service resolves callers back through this module)
+    _LENSES,
+    _any_gate_over_cap,
+    _any_out_of_rounds,
+    _approved_forced_order,
+    _changed_lines,
+    _charged_line,
+    _combined_change_lines,
+    _review_combined,
+    _review_each,
+    _review_gates,
+    _rounds_for,
+    _same_reviewers,
+    _unapproved_forced_preflight,
+)
 from .run_reviewers import (  # noqa: F401  (the names this module's callers and tests still read here)
     _TIER_RANK,
     _empty_diff_report,
@@ -66,7 +78,7 @@ from .run_reviewers import (  # noqa: F401  (the names this module's callers and
     _order_cross_family_first,
     _shed_degraded,
 )
-from .scope import _budget, _cite_grant, _justification, _mark_partial_retry, _scope
+from .scope import _cite_grant, _mark_partial_retry, _scope
 from .tier import _tier_evidence
 from .triaging import _reviewed_snapshot, _why_outcome
 
@@ -121,41 +133,6 @@ def review(  # noqa: PLR0913 -- what to diff is one of commit | branch | the ite
         RUN.clear_started(marker)
 
 
-_LENSES = {
-    "rubber_duck": "refute the change: find the input that makes it wrong",
-    "critic": "criticise it: a wrong design, a missing or vacuous test, a promise the "
-    "code does not keep",
-}
-
-
-def _review_gates(asked: list[str], args: dict[str, Any]) -> O.Outcome:
-    """Several gates in one call: combined when the change is small, else one by one.
-
-    Combined: ONE full review whose intent names every gate's lens, recorded for each gate
-    with the same findings and a shared `review_id` (each gate's findings are triaged on
-    that gate). Only for a plain review of known lenses (`_LENSES`), served by the same
-    reviewers, with every gate in budget: `--chunk`, `--delta`, `--commit` and `--base` work on one gate's record, and a
-    gate out of rounds must be refused on its own -- so those run gate by gate. The change
-    is measured as the changed lines of the diff a full review would send.
-    """
-    repo, item = args["repo"], args["item"]
-    log, cfg, st = _load(repo, args["agent"])
-    under = int(cfg.review.combined_under_lines or 0)
-    plain = not (args["chunks"] or args["delta"] or args["commit"] or args["base"])
-    alike = all(g in _LENSES for g in asked) and _same_reviewers(repo, asked)
-    lines = _changed_lines(cfg, st, args) if plain and alike and under > 0 else 0
-    unjustified = any(
-        not _justification(repo, cfg, st, st.items.get(item), {**args, "gate": g})[0] for g in asked
-    )
-    if (
-        0 < lines < under
-        and not unjustified
-        and not _any_out_of_rounds(cfg, st.items.get(item), asked, args)
-    ):
-        return _review_combined(asked, args, lines, under, log, cfg)
-    return _review_each(asked, args)
-
-
 def _reviewed_tree(repo: Path, cfg, st, it, called_from: Path | None) -> Path:
     """The tree the reviewer is run in and watched in: the item's own worktree when it has
     one (B708761957b), or the primary (``repo``) for a review with no item.
@@ -165,151 +142,6 @@ def _reviewed_tree(repo: Path, cfg, st, it, called_from: Path | None) -> Path:
     plain call.
     """
     return (item_tree(repo, cfg, st, it, called_from)[0] if it else None) or repo
-
-
-def _same_reviewers(repo: Path, gates: list[str]) -> bool:
-    """Is every gate served by the same reviewers? A combined review runs the FIRST gate's,
-    so a gate with a reviewer of its own must not be recorded from another gate's (or as
-    unavailable because the first gate has none)."""
-    revs, dispatch = RV.load_reviewers(repo), RV.ReviewerDispatch()
-    names = [sorted(r.name for r in dispatch.select(revs, g).reviewers) for g in gates]
-    return all(n == names[0] for n in names)
-
-
-def _changed_lines(cfg, st, args: dict[str, Any]) -> int:
-    """Added plus removed lines of the diff a full review of ``args`` would send: lines
-    inside a hunk only, so a content line that itself starts with `++` or `--` counts and a
-    file header never does."""
-    diff, _how = diff_for(
-        args["repo"], cfg, st, args["item"], args["base"],
-        branch=args["branch"], called_from=args["called_from"],
-    )  # fmt: skip
-    n, in_hunk = 0, False
-    for ln in diff.splitlines():
-        if ln.startswith("diff --git "):
-            in_hunk = False
-        elif ln.startswith("@@"):
-            in_hunk = True
-        elif in_hunk and ln[:1] in ("+", "-"):
-            n += 1
-    return n
-
-
-def _any_out_of_rounds(cfg, it, gates: list[str], args: dict[str, Any]) -> bool:
-    """Would a full round of any of ``gates`` be refused? Then none is combined."""
-    if it is None:
-        return False
-    # Operator grants are item.gate scoped; a combined round spans several gates, so none is
-    # consulted here: past the cap the gates are reviewed one by one, and each cites its own.
-    quiet = lambda _line: None  # noqa: E731 -- the gate's own run says it, if it comes to that
-    return any(
-        _budget(cfg, it.id, g, _rounds_used(it, g), args["force"], args["reason"], quiet)[0]
-        for g in gates
-    )
-
-
-def _review_combined(asked, args, lines: int, under: int, log, cfg) -> O.Outcome:
-    say_out: list[str] = []
-
-    def say(line: str) -> None:
-        say_out.append(line)
-        if args["on_progress"]:
-            args["on_progress"](line)
-
-    _l, _c, st = _load(args["repo"], args["agent"])
-    item = args["item"]
-    rid = secrets.token_hex(6)
-    names = " and ".join(asked)
-    intent = (args["intent"] or _item_intent(st.items.get(item))).strip()
-    intent += (
-        f"\n\nCombined review (decision D-gate-economy 2): this ONE review is recorded for the "
-        f"{names} gates, so apply each one's lens -- "
-        + "; ".join(f"{g}: {_LENSES[g]}" for g in asked)
-        + "."
-    )
-    say(
-        f"combined review {rid}: {lines} changed line(s), under [review].combined_under_lines "
-        f"= {under}, so one review stands for {names}"
-    )
-    # A FULL round whatever `delta_default` says: the other gates copy its record, and a
-    # delta's record is merged with the first gate's own earlier findings.
-    out = _review_gate(
-        **{
-            **args,
-            "gate": asked[0],
-            "intent": intent,
-            "full": True,
-            "extra_evidence": {"review_id": rid, "combined_gates": asked},
-        }
-    )
-    _l, _c, st = _load(args["repo"], args["agent"])
-    rec = st.items[item].gates.get(asked[0]) if item in st.items else None
-    gates = GD.load_gates(args["repo"], cfg)
-    if rec is not None and (rec.evidence or {}).get("review_id") == rid:
-        for g in asked[1:]:
-            ev = {**rec.evidence, **_rounds_for(st.items[item], g, rec.evidence)}
-            # a copy of the first gate's record, its measurement included
-            GD.record(
-                log,
-                cfg,
-                item,
-                g,
-                rec.outcome,
-                by=rec.by,
-                reason=rec.reason,
-                evidence=ev,
-                gates=gates,
-            )
-            found = ev.get("chunk_findings")
-            linked = _link_refuted(
-                log, st.items.get(item), g, found if isinstance(found, list) else []
-            )
-            if linked:
-                say(
-                    f"recorded {item}.{g} = {rec.outcome} (the same combined review {rid}); "
-                    f"auto-linked finding(s) {', '.join(linked)} to the item's refuted triage"
-                )
-                continue
-            say(f"recorded {item}.{g} = {rec.outcome} (the same combined review {rid})")
-    elif item and out.data.get("outcome") == "unavailable":
-        # No review happened (no reviewer, an empty diff): each gate says so, not only the
-        # first -- a gate that was asked for and shows nothing reads as never run.
-        for g in asked[1:]:
-            GD.record(log, cfg, item, g, "unavailable", reason=out.reason, gates=gates)
-            say(f"recorded {item}.{g} = unavailable (the combined review {rid} could not run)")
-    _l, _c, st = _load(args["repo"], args["agent"])
-    if line := _charged_line(cfg, st.items.get(item), asked, rec):
-        say(line)
-    data = {**out.data, "gates": asked, "review_id": rid}
-    data["text"] = "\n".join([say_out[0], data.get("text", ""), *say_out[1:]]).strip()
-    return O.Outcome(kind=out.kind, data=data, exit=out.exit, reason=out.reason)
-
-
-def _charged_line(cfg, it, asked: list[str], rec) -> str:
-    """What a combined review cost EACH gate (one 'rounds used' line cannot say which): a
-    full round, unless it reached no reviewer or was the free retry of a partial one."""
-    if it is None:
-        return ""
-    cap = cfg.review.max_rounds
-    each = ", ".join(f"{g} {_rounds_used(it, g)}/{cap if cap > 0 else 'unlimited'}" for g in asked)
-    ev = (rec.evidence or {}) if rec is not None else {}
-    charged = ev.get("review_kind") == "full" and not ev.get("retry_of_partial")
-    what = "one full round to each gate" if charged else "no round to any gate"
-    return f"combined review charged {what}: rounds used now {each}"
-
-
-def _rounds_for(it, gate: str, ev: dict[str, Any]) -> dict[str, Any]:
-    """The round counts of ``gate``'s own record: the combined review is one more full
-    round of each gate it stands for, and leaves each gate's delta count as it was."""
-    counted = ev.get("review_kind") == "full" and not ev.get("retry_of_partial")
-    done = _full_rounds(it, gate)
-    out: dict[str, Any] = {
-        "rounds": done + (1 if counted else 0),
-        "delta_rounds": _delta_rounds(it, gate),
-    }
-    if counted:
-        out["round"] = done + 1
-    return out
 
 
 def _delta_kept(it, gate: str, kind: str) -> list | None:
@@ -330,25 +162,6 @@ def _delta_kept(it, gate: str, kind: str) -> list | None:
     if isinstance(kept, list):
         return list(kept)
     return [] if kept is None else None
-
-
-def _review_each(asked: list[str], args: dict[str, Any]) -> O.Outcome:
-    """One review per gate, one after the other: the event log's read caches and its
-    transaction guard are per process and unlocked, so two reviews in threads could fold
-    an event twice or append outside the lock (why MCP offloads to a PROCESS). Each review
-    already sends its chunks at once."""
-    outs = [_review_gate(**{**args, "gate": g}) for g in asked]
-    worst = max(outs, key=lambda o: (o.exit != O.OK, o.exit))
-    text = "\n\n".join(
-        f"== {g}\n{o.data.get('text', o.reason)}" for g, o in zip(asked, outs, strict=True)
-    )
-    data = {
-        **worst.data,
-        "gates": asked,
-        "text": text,
-        "by_gate": {g: o.data for g, o in zip(asked, outs, strict=True)},
-    }
-    return O.Outcome(kind="review", data=data, exit=worst.exit, reason=worst.reason)
 
 
 def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | the item's tree, and called_from says where the caller stands

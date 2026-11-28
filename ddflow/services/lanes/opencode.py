@@ -92,6 +92,11 @@ STREAM_RULES = (
                 "status": "part.state.status"}},
     {"when": {"path": "type", "equals": "step_finish"}, "emit": "usage",
      "fields": {"tokens": "part.tokens.total", "cost": "part.cost"}},
+    # the model's prose (SW-live-smoke: `text` carries it). Every prose line settles: the newest is
+    # the final message `spawn status --result` returns (AA-ext-final-text); a reader of a lane that
+    # is still running gets its latest prose, with the result's `over` false until the lane ends
+    {"when": {"path": "type", "equals": "text"}, "emit": "settled",
+     "fields": {"text": "part.text"}},
     {"when": {"path": "type", "equals": "error"}, "emit": "error",
      "fields": {"message": "error.data.message"}},
 )  # fmt: skip
@@ -211,12 +216,16 @@ def argv_for(b: Binary, *, descriptor: Any = None) -> tuple[str, ...]:
     """The headless command; every value a whole-element placeholder (E4). The run command, the
     model and output flags and the ``--auto`` profile are read from the ``[headless]`` and
     ``[autonomy]`` sections of the binary's descriptor (kilo.toml, opencode.toml; XA-headless-
-    facts-claude-kilo); ``descriptor`` replaces it (a test, a project override). ``--dir`` and
-    ``--file`` have no descriptor field, so they stay here (both in ``run --help``)."""
+    facts-claude-kilo); ``descriptor`` replaces it (a test, a project override). The worktree and
+    task-file flags are ``[headless] dir_flag`` and ``file_flag`` (XA-headless-dir-file-fields)."""
     h = descriptor if descriptor is not None else harnessreg.get(b.name)
     head = h.headless if h is not None else None
     if head is None or head.none or not head.argv:
         raise ValueError(f"{b.name}: the descriptor gives no [headless].argv")
+    if not head.file_flag:  # the task text reaches this lane only as a file
+        raise ValueError(
+            f"{b.name}: the descriptor gives no [headless].file_flag for the task file"
+        )
     auto: tuple[str, ...] = ()
     if head.autonomy:
         profiles = h.autonomy.profiles if h.autonomy is not None and not h.autonomy.none else {}
@@ -225,11 +234,25 @@ def argv_for(b: Binary, *, descriptor: Any = None) -> tuple[str, ...]:
                 f"{b.name}: [headless].autonomy {head.autonomy!r} is not an [autonomy] profile"
             )
         auto = tuple(profiles[head.autonomy].split())
-    # the task text is a private file (the closed placeholder list has no prompt); `--file` takes
-    # a list, so it comes last and the one-line message first (run --help of both)
+    where = (head.dir_flag, "{dir}") if head.dir_flag else ()
+    # the task text is a private file (the closed placeholder list has no prompt); the file flag
+    # takes a list, so it comes last and the one-line message first (run --help of both)
     return (b.path, *head.argv[1:], MESSAGE, head.output_flag, head.output_format,
-            head.model_flag, "{model}", "--dir", "{dir}", *auto,
-            "--file", "{prompt_file}")  # fmt: skip
+            head.model_flag, "{model}", *where, *auto,
+            head.file_flag, "{prompt_file}")  # fmt: skip
+
+
+def lane_argv(b: Binary, *, descriptor: Any = None) -> tuple[str, ...] | Result:
+    """``argv_for``, or an ``unavailable`` Result naming the descriptor key to add: a project
+    override written before a field existed (``.ddflow/harnesses.d/<id>.toml`` replaces the whole
+    shipped descriptor) is refused with its fix, before any lane file is written."""
+    try:
+        return argv_for(b, descriptor=descriptor)
+    except ValueError as e:
+        return unavailable(
+            f"{e}: add it to .ddflow/harnesses.d/{b.name}.toml if that override exists "
+            f"(the shipped {b.name}.toml has it; `ddflow harness show {b.name}`)"
+        )
 
 
 @dataclass(frozen=True)
@@ -270,6 +293,9 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
     b = binary or select()
     if isinstance(b, Result):
         return b
+    argv = lane_argv(b)
+    if isinstance(argv, Result):
+        return argv
     home = Path(home)
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
     hooks = LH.prepare(repo, worktree, home, b.name, agent, state=state,
@@ -290,7 +316,7 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
     pass_env = tuple(dict.fromkeys((*opts.pop("pass_env"), "PATH")))  # the binary needs PATH
     spec = LaunchSpec(
         name=agent,
-        argv=argv_for(b),
+        argv=argv,
         values={"model": ep.model, "dir": str(worktree)},
         prompt=prompt,
         cwd=str(worktree),

@@ -102,6 +102,10 @@ class Facts:
     #: (`core.firstrun`): first known plus its offset into the first interval. A job absent here has no
     #: grace and is due when never run, as before.
     first_runs: Mapping[str, float] = field(default_factory=dict)
+    #: job id -> the instant the newest occurrence of a NEVER-RUN job was settled without running (recorded
+    #: skipped, interrupted or unavailable): its one run key is then used up, so the next occurrence is
+    #: counted one period from here instead of staying due under the used key (Bb9960e3791).
+    settled: Mapping[str, float] = field(default_factory=dict)
     #: zone name -> the `tzinfo` the CALLER resolved ("" is the job-default zone). A name missing here
     #: is a zone this host cannot supply: a trigger that needs it is `unavailable`, never UTC.
     zones: Mapping[str, tzinfo] = field(default_factory=dict)
@@ -207,7 +211,8 @@ def _every_days(value: Any, job: JobSpec, f: Facts) -> Reading:
             period_s=period * DAY_S,
             first=True,
         )
-    if last is None:
+    anchor = last.at if last is not None else f.settled.get(job.id)
+    if anchor is None:
         return Reading(
             due=True,
             scheduled=f.defined_at.get(job.id) or None,
@@ -216,25 +221,34 @@ def _every_days(value: Any, job: JobSpec, f: Facts) -> Reading:
             period_s=period * DAY_S,
             first=True,
         )
-    age_days = (f.now - last.at) / DAY_S
+    return _from_anchor(anchor, period, f.now, first=last is None)
+
+
+def _from_anchor(anchor: float, period: float, now: float, *, first: bool) -> Reading:
+    """The `every_days` reading counted from ``anchor``: the last run, or (a never-run job) the instant its
+    first occurrence was settled without running."""
+    age_days = (now - anchor) / DAY_S
     n = math.floor(age_days / period) if age_days >= 0 else 0
+    since = None if first else age_days  # a never-run job has no "days since the last run"
     if n >= 1:
         return Reading(
             due=True,
-            scheduled=last.at + n * period * DAY_S,
+            scheduled=anchor + n * period * DAY_S,
             ordinal=n,
-            since=age_days,
+            since=since,
             every=period,
             unit="days",
             period_s=period * DAY_S,
+            first=first,
         )
     return Reading(
         due=False,
-        next_at=last.at + period * DAY_S,
-        since=age_days,
+        next_at=anchor + period * DAY_S,
+        since=since,
         every=period,
         unit="days",
         period_s=period * DAY_S,
+        first=first,
     )
 
 
