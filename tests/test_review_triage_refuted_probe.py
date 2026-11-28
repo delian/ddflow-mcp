@@ -184,3 +184,13 @@ def test_a_command_probe_does_not_depend_on_the_host_path(repo, tmp_path, monkey
     out = _refute(repo, probe)
     assert out.exit == 0, out.reason
     assert [e.data["verdict"] for e in _triaged(repo)] == ["refuted"]
+
+
+@pytest.mark.parametrize(
+    "probe", ["not reproducible; last seen 2026/11/27", "not reproducible: 1/2/3"]
+)
+def test_numeric_slash_chains_are_not_file_evidence(repo, tmp_path, probe):
+    _setup(repo, tmp_path, gates=("critic",))
+    out = _refute(repo, probe)
+    assert out.exit == FAIL, out
+    assert _triaged(repo) == []
