@@ -62,7 +62,7 @@ class LocalFs:
         shutil.rmtree(path, ignore_errors=ignore_errors)
 
     def replace_path(self, src: Path | str, dst: Path | str) -> None:
-        os.replace(src, dst)
+        Path(src).replace(dst)
 
 
 #: The shared default instance.
@@ -77,6 +77,14 @@ def which(cmd: str) -> str | None:
     this adapter rather than importing ``shutil`` directly.
     """
     return shutil.which(cmd)
+
+
+def read_link_bytes(path: Path | str) -> bytes:
+    """The link's literal target bytes, including './' and non-UTF-8 octets.
+
+    pathlib.readlink normalizes its return into a Path; os.readlink is the raw observation.
+    """
+    return os.fsencode(os.readlink(path))
 
 
 def is_executable_file(path: Path | str) -> bool:

@@ -14,6 +14,7 @@ did; a concurrent agent leaves an unrelated tracked file dirty.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -257,7 +258,7 @@ def test_a_symlink_merge_output_is_captured_without_losing_its_path_type(tmp_pat
     _run(repo, "commit", "-qm", "configure path filters")
     start = _run(repo, "rev-parse", "HEAD")
     _run(repo, "checkout", "-q", "item")
-    (repo / "setup.ps1").symlink_to("real.ps1")
+    (repo / "setup.ps1").symlink_to("./real.ps1")
     _run(repo, "add", "setup.ps1")
     _run(repo, "commit", "-qm", "add filtered-path symlink")
     _run(repo, "checkout", "-q", "main")
@@ -269,6 +270,19 @@ def test_a_symlink_merge_output_is_captured_without_losing_its_path_type(tmp_pat
     assert not (repo / "setup.ps1").exists() and not (repo / "setup.ps1").is_symlink()
     assert problems == []
     assert list(repo.glob(".ddflow-put-back-*")) == []
+
+    assert G.run(repo, "config", "--bool", "core.symlinks", "false").ok
+    _run(repo, "checkout", "-q", "item")  # Git itself materializes the regular-file form
+    assert (repo / "setup.ps1").is_file() and not (repo / "setup.ps1").is_symlink()
+    _run(repo, "checkout", "-q", "main")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert (repo / "setup.ps1").is_file() and not (repo / "setup.ps1").is_symlink()
+    start = _run(repo, "rev-parse", "HEAD")
+
+    _paths, problems = RB._put_back(repo, "item", start)
+
+    assert problems == []
+    assert not (repo / "setup.ps1").exists()
 
 
 def test_a_peer_symlink_created_after_validation_returns_to_its_own_path(tmp_path, monkeypatch):
@@ -283,7 +297,7 @@ def test_a_peer_symlink_created_after_validation_returns_to_its_own_path(tmp_pat
         valid = original(tree, path, result, conflicted, start)
         if valid and path == "code.py":
             (repo / path).unlink()
-            (repo / path).symlink_to("peer-target")
+            (repo / path).symlink_to("./peer-target")
         return valid
 
     monkeypatch.setattr(RB, "_is_merge_output", checked)
@@ -291,7 +305,7 @@ def test_a_peer_symlink_created_after_validation_returns_to_its_own_path(tmp_pat
     _paths, problems = RB._put_back(repo, "item", start)
 
     assert (repo / "code.py").is_symlink()
-    assert (repo / "code.py").readlink().as_posix() == "peer-target"
+    assert os.readlink(repo / "code.py") == "./peer-target"
     assert any("code.py" in problem for problem in problems)
 
 
@@ -341,6 +355,49 @@ def test_put_back_restores_a_conflicted_path_of_the_merge(tmp_path):
     assert (repo / "code.py").read_text() == "main\n"
     assert _run(repo, "status", "--porcelain", "--untracked-files=no") == ""
     assert not G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
+
+
+def test_conflict_validation_uses_git_owner_execute_not_group_or_other_bits(tmp_path):
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    (repo / "code.py").write_text("main\n")
+    _run(repo, "commit", "-qam", "main edit")
+    assert not G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    (repo / "code.py").chmod(0o654)
+
+    _paths, problems = RB._put_back(repo, "item", _run(repo, "rev-parse", "HEAD"))
+
+    assert problems == []
+    assert (repo / "code.py").read_text() == "main\n"
+
+
+def test_a_head_directory_is_not_restored_as_a_regular_file(tmp_path):
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    (repo / "swap").mkdir()
+    (repo / "swap" / "x").write_text("base subtree\n")
+    _run(repo, "add", "-A")
+    _run(repo, "commit", "-qm", "base directory")
+    start = _run(repo, "rev-parse", "HEAD")
+    _run(repo, "checkout", "-q", "-b", "other")
+    (repo / "swap" / "x").unlink()
+    (repo / "swap").rmdir()
+    (repo / "swap").write_text("item file\n")
+    _run(repo, "add", "-A")
+    _run(repo, "commit", "-qm", "directory to file")
+    _run(repo, "checkout", "-q", "main")
+    result = _run(repo, "rev-parse", "other")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "other").ok
+
+    problem = RB._put_back_one(repo, "swap", result, False, start)
+
+    assert "tree" in problem
+    assert (repo / "swap").is_file()
+    assert (repo / "swap").read_text() == "item file\n"
+    assert G.run(repo, "ls-files", "-s", "--", "swap").out.startswith("100644")
+    assert not G.run(repo, "ls-files", "--error-unmatch", "swap/x").ok
 
 
 def test_ba347_put_back_lists_paths_through_the_worktree_port(tmp_path, monkeypatch):

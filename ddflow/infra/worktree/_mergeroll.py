@@ -26,6 +26,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from ddflow.adapters.fs import read_link_bytes
+
 from .. import fsio as RFS
 from .. import git as G
 from .. import worktree as _W
@@ -93,6 +95,13 @@ def _result_entry(tree: Path, result: str, path: str) -> tuple[str, str]:
     return (mode, blob)
 
 
+def _owner_executable(tree: Path, on_disk: Path) -> bool | None:
+    """Git's owner-exec interpretation, or None when core.fileMode ignores filesystem bits."""
+    if _W.git(tree, "config", "--type=bool", "core.fileMode").out == "false":
+        return None
+    return bool(on_disk.stat().st_mode & 0o100)
+
+
 def _conflict_as_written(tree: Path, path: str, result: str, start: str, want: str) -> bool:
     """Is the conflicted working file exactly the one the merge wrote? merge-tree labels our
     side with the commit it was given (``<<<<<<< <start>``) where `git merge` wrote
@@ -101,8 +110,9 @@ def _conflict_as_written(tree: Path, path: str, result: str, start: str, want: s
     if not want or not on_disk.is_file() or on_disk.is_symlink():
         return False
     executable = _result_entry(tree, result, path)[0] == "100755"
-    if bool(on_disk.stat().st_mode & 0o111) != executable:  # someone changed its mode
-        return False
+    on_disk_executable = _owner_executable(tree, on_disk)
+    if on_disk_executable is not None and on_disk_executable != executable:
+        return False  # someone changed its mode
     expected = _expected_blob(tree, path, result, start, conflicted=True)
     have = _W.git(tree, "hash-object", "--", path)
     return bool(expected) and have.ok and expected == have.out
@@ -135,21 +145,45 @@ def _is_merge_output(
         return _conflict_as_written(tree, path, result, start, want)
     if _staged_entry(tree, path) != _result_entry(tree, result, path):
         return False
+    if want and _result_entry(tree, result, path)[0] == "120000":
+        if _regular_link_matches(tree, path, result):
+            return True
     if not want:  # a deletion: gone from the index, so it must be gone from disk too
         return not (tree / path).exists() and not (tree / path).is_symlink()
     return _W.git(tree, "diff", "--quiet", "--", _literal(path)).ok
 
 
-def _captured_blob(tree: Path, path: str, captured: Path) -> str:
-    """Hash captured bytes exactly as git would hash the ORIGINAL working path."""
-    if captured.is_symlink():
-        body = bytes(captured.readlink())
-    elif captured.is_file():
+def _regular_link_matches(tree: Path, path: str, result: str, on_disk: Path | None = None) -> bool:
+    """For core.symlinks=false, compare Git's filtered regular-file representation directly."""
+    if _result_entry(tree, result, path)[0] != "120000":
+        return False
+    if _W.git(tree, "config", "--type=bool", "core.symlinks").out != "false":
+        return False
+    target = tree / path if on_disk is None else on_disk
+    content = _W.git(
+        tree, "cat-file", "--filters", f"--path={path}", f"{result}:{path}", binary=True
+    )
+    return (
+        content.ok
+        and content.out_bytes is not None
+        and target.is_file()
+        and not target.is_symlink()
+        and target.read_bytes() == content.out_bytes
+    )
+
+
+def _captured_blob(tree: Path, path: str, captured: Path, *, link: bool = False) -> str:
+    """Hash captured bytes as the ORIGINAL Git result type, preserving literal link targets."""
+    if link and captured.is_symlink():
+        body = read_link_bytes(captured)  # raw './target' and non-UTF-8 bytes
+    elif link and _W.git(tree, "config", "--type=bool", "core.symlinks").out == "false":
+        body = captured.read_bytes() if captured.is_file() else b""
+    elif not link and captured.is_file() and not captured.is_symlink():
         body = captured.read_bytes()
     else:
         return ""
-    # A git link stores its target VERBATIM: path clean/encoding filters are not applied.
-    options = ("--no-filters",) if captured.is_symlink() else (f"--path={path}",)
+    # Link objects have no filters; their regular-file core.symlinks=false WORKING form does.
+    options = ("--no-filters",) if link and captured.is_symlink() else (f"--path={path}",)
     return _W.git(tree, "hash-object", "--stdin", *options, input=body).out
 
 
@@ -178,14 +212,16 @@ def _capture_for_put_back(
         return None, f"{path}: could not capture for protected put-back ({exc}); left as found"
     mode = _result_entry(tree, result, path)[0]
     ordinary = mode in {"100644", "100755"} and captured.is_file() and not captured.is_symlink()
-    linked = mode == "120000" and captured.is_symlink()
-    executable = bool(captured.stat().st_mode & 0o100) if ordinary else False
-    honors_mode = _W.git(tree, "config", "--type=bool", "core.fileMode").out != "false"
+    linked = mode == "120000"
+    executable = _owner_executable(tree, captured) if ordinary else None
     expected = _expected_blob(tree, path, result, start, conflicted)
     exact = (
         bool(expected)
-        and (linked or (ordinary and (not honors_mode or executable == (mode == "100755"))))
-        and _captured_blob(tree, path, captured) == expected
+        and (linked or (ordinary and (executable is None or executable == (mode == "100755"))))
+        and (
+            _regular_link_matches(tree, path, result, captured)
+            or _captured_blob(tree, path, captured, link=linked) == expected
+        )
     )
     if exact:
         return (scratch, captured), ""
@@ -205,7 +241,7 @@ def _return_capture(tree: Path, path: str, capture: tuple[Path, Path] | None, re
         return f"{reason}; {on_disk} appeared too, so both it and recovery {captured} were kept"
     if captured.is_symlink():
         try:
-            on_disk.symlink_to(captured.readlink())  # exclusive; never replaces a peer entry
+            on_disk.symlink_to(read_link_bytes(captured))  # exclusive, exact target
         except OSError as exc:
             return f"{reason}; could not return captured symlink ({exc}); kept {captured}"
         RFS.rmtree_owned(scratch)
@@ -230,12 +266,23 @@ def _return_capture(tree: Path, path: str, capture: tuple[Path, Path] | None, re
     return reason
 
 
+def _head_entry_kind(head: G.GitResult) -> str:
+    fields = head.out.split("\t", 1)[0].split()
+    return fields[1] if head.ok and len(fields) > 1 else "invalid"
+
+
 def _restore_head_exclusive(tree: Path, path: str, head: G.GitResult) -> str:
     """Create HEAD's working bytes without ever replacing a path a peer created meanwhile."""
+    kind = _head_entry_kind(head)
+    if kind != "blob":
+        return f"HEAD has {kind} entry, not one file/symlink; protected put-back refused"
     mode = head.out.split("\t", 1)[0].split()[0]
-    symlink = mode == "120000"
-    if not symlink and mode not in {"100644", "100755"}:
+    symlink = (
+        mode == "120000" and _W.git(tree, "config", "--type=bool", "core.symlinks").out != "false"
+    )
+    if not symlink and mode not in {"100644", "100755", "120000"}:
         return f"unsupported HEAD entry mode {mode}; path not restored"
+    # Link targets are raw blobs; their regular-file working representation is filtered.
     args = ("-p",) if symlink else ("--filters", f"--path={path}")
     content = _W.git(tree, "cat-file", *args, f"HEAD:{path}", binary=True)
     if not content.ok or content.out_bytes is None:
@@ -268,6 +315,12 @@ def _put_back_one(tree: Path, path: str, result: str, conflicted: bool, start: s
     if not head.ok:  # could not tell whether HEAD has it: never guess a deletion
         reason = f"{path}: git could not read HEAD ({head.err}); left as found"
         return _return_capture(tree, path, capture, reason) if capture else reason
+    if head.out and _head_entry_kind(head) != "blob":
+        reason = (
+            f"{path}: HEAD has a {_head_entry_kind(head)} entry, not one file/symlink; "
+            "index and path left for a person"
+        )
+        return _return_capture(tree, path, capture, reason)
     staged = _staged_entry(tree, path)
     owned = not any(staged) if conflicted else staged == _result_entry(tree, result, path)
     if not owned:
