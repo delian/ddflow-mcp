@@ -124,7 +124,7 @@ def test_a_brief_already_in_the_work_dir_is_not_flagged(tmp_path):
     assert WD.tmp_notes(_cfg(), [("lane-a", inside)], tmp_path) == []
 
 
-def _pack_with_directive(brief: str):
+def _pack_with_directive(brief: str, edit=None):
     g = multi_lane()
     g.add(
         "session.note", "s2", "lead", T0 - 250, text="[to lane-gone] go", source="directive",
@@ -132,6 +132,8 @@ def _pack_with_directive(brief: str):
     )  # fmt: skip
     g.claim("lane-gone", "U", T0 + 1800, "u.py")  # the lane holds a LIVE lease at NOW
     st, cfg, plan = build_inputs(g.events, T0 + 1850)
+    if edit:
+        edit(cfg)
     return HP.build(g.events, st, cfg, T0 + 1850, plan)
 
 
@@ -141,7 +143,8 @@ def test_the_handoff_pack_names_a_running_lane_whose_brief_is_only_in_tmp(tmp_pa
     monkeypatch.setattr(fsio, "system_temp_root", lambda: system_tmp)
     with TR.active(tmp_path, _cfg(), "handoff-fixture"):
         brief = str(system_tmp / "pad" / "brief.md")
-        assert 80 < len(brief) < _cfg().handoff_pack.note_chars
+        note_chars = max(_cfg().handoff_pack.note_chars, len(brief) + 1)
+        assert 80 < len(brief) < note_chars
         seen = []
         real_tmp_notes = HP.WD.tmp_notes
 
@@ -151,7 +154,9 @@ def test_the_handoff_pack_names_a_running_lane_whose_brief_is_only_in_tmp(tmp_pa
             return real_tmp_notes(cfg, rows, repo)
 
         monkeypatch.setattr(HP.WD, "tmp_notes", capture_tmp_notes)
-        pack = _pack_with_directive(brief)
+        pack = _pack_with_directive(
+            brief, lambda c: setattr(c.handoff_pack, "note_chars", note_chars)
+        )
         assert ("lane-gone", brief) in seen, seen
         risks = [r for r in pack["risks"] if "WORK_ONLY_IN_TMP" in r and "lane-gone" in r]
         assert len(risks) == 1 and brief in risks[0], pack["risks"]
