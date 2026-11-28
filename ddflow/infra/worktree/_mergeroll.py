@@ -271,6 +271,18 @@ def _capture_matches(
     return False, f"{path}: changed after validation; its original entry is protected, not put back"
 
 
+def _new_capture_dir(path: Path) -> None:
+    """Create one fresh owner-readable capture directory without reusing a peer's path.
+
+    Capture metadata is private implementation state, not a restored worktree file: an umask
+    that removes owner read must not make crash recovery or temp-tree measurement impossible.
+    ``mkdir`` without ``exist_ok`` is the ownership boundary; a pre-existing entry is refused
+    before any chmod, which is therefore unprivileged and limited to the directory just made.
+    """
+    path.mkdir(mode=0o700)
+    path.chmod(0o700)
+
+
 def _capture_for_put_back(
     tree: Path, path: str, result: str, conflicted: bool, start: str
 ) -> tuple[tuple[Path, Path] | None, str]:
@@ -291,13 +303,20 @@ def _capture_for_put_back(
         return None, f"{path}: not an ordinary file or symlink; left as found"
     scratch = None
     try:
-        scratch = RFS.ensure_ignored_dir(RFS.unused_dir(".ddflow-put-back-", tree))
+        candidate = RFS.unused_dir(".ddflow-put-back-", tree)
+        _new_capture_dir(candidate)
+        scratch = candidate
+        RFS.ensure_ignored_dir(scratch, mode=0o600)
         payload = scratch / _CAPTURE_PAYLOAD
         captured = payload / path
         # Anonymous lookalike directories are never recovery candidates. Payload is separate
         # from scratch's own .gitignore so even a captured root .gitignore cannot collide with it.
-        RFS.atomic_write(scratch / _CAPTURE_MARKER, _CAPTURE_FORMAT, exclusive=True)
-        captured.parent.mkdir(parents=True, exist_ok=True)
+        RFS.atomic_write(scratch / _CAPTURE_MARKER, _CAPTURE_FORMAT, mode=0o600, exclusive=True)
+        _new_capture_dir(payload)
+        current = payload
+        for part in captured.parent.relative_to(payload).parts:
+            current /= part
+            _new_capture_dir(current)
     except OSError as exc:
         if scratch is not None:
             RFS.rmtree_owned(scratch)
@@ -588,7 +607,13 @@ def _finish_put_back(
         reason = f"{path}: {problem}"
         return _return_capture(tree, path, capture, reason) if capture else reason
     if capture:
-        RFS.rmtree_owned(capture[0])
+        try:
+            RFS.rmtree_owned(capture[0], ignore_errors=False)
+        except (OSError, ValueError) as exc:
+            return (
+                f"{path}: put back, but could not remove capture {capture[0]} "
+                f"({exc}); left for a person"
+            )
     return ""
 
 

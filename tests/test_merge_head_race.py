@@ -1383,6 +1383,70 @@ def test_head_executable_restore_honours_umask(tmp_path, mask, expected):
     assert problem == ""
     assert _run(repo, "show", ":tool.sh") == "base executable"
     assert (repo / "tool.sh").stat().st_mode & 0o777 == expected
+    assert list(repo.glob(".ddflow-put-back-*")) == []
+
+    from ddflow.services import tmproot as TR
+
+    measured = TR.usage(tmp_path)
+    assert measured.error == ""
+    assert not measured.truncated
+    assert (repo / "tool.sh") in tmp_path.rglob("tool.sh")
+
+
+def test_successful_put_back_reports_capture_cleanup_permission_error(tmp_path, monkeypatch):
+    """A real cleanup denial remains an explicit problem after HEAD was restored."""
+    if os.name == "nt":
+        pytest.skip("directory mode denial is POSIX-specific")
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    real_restore = RB._restore_head_exclusive
+    previous_mode = repo.stat().st_mode & 0o777
+
+    def deny_final_scratch_removal(*args):
+        problem = real_restore(*args)
+        if not problem:
+            repo.chmod(0o500)  # the capture contents can go, but its root cannot be unlinked
+        return problem
+
+    monkeypatch.setattr(RB, "_restore_head_exclusive", deny_final_scratch_removal)
+    try:
+        problem = RB._put_back_one(repo, "code.py", result, False, start)
+    finally:
+        repo.chmod(previous_mode)
+
+    assert "could not remove capture" in problem
+    assert "Permission denied" in problem
+    assert (repo / "code.py").read_text() == "base\n"
+    assert len(list(repo.glob(".ddflow-put-back-*"))) == 1
+
+
+def test_capture_never_reuses_or_removes_a_preexisting_peer_scratch(tmp_path, monkeypatch):
+    """A name reservation race cannot turn somebody else's directory into capture state."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    peer = repo / ".ddflow-put-back-peer"
+    peer.mkdir()
+    (peer / "notes.txt").write_text("pre-existing peer data\n")
+    peer.chmod(0o700)
+    monkeypatch.setattr(RB.RFS, "unused_dir", lambda *_args: peer)
+
+    problem = RB._put_back_one(repo, "code.py", result, False, start)
+
+    assert "could not create protected capture" in problem
+    assert (peer / "notes.txt").read_text() == "pre-existing peer data\n"
+    assert peer.stat().st_mode & 0o777 == 0o700
+    assert list(peer.iterdir()) == [peer / "notes.txt"]
+    assert (repo / "code.py").read_text() == "item\n"
 
 
 def test_executable_restore_never_chmods_a_peer_replacement_after_publication(
