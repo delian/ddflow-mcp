@@ -411,6 +411,77 @@ def test_since_is_a_read_only_unchanged_cursor_and_tick_writes_once(repo):
     assert acted[0].data["actions"] == len(first.data["actions"])
 
 
+def test_lost_done_marker_does_not_duplicate_durable_audit(repo):
+    from ddflow.api.dispatch import _tick_paths
+
+    first = dispatch(repo, agent="controller", mode="tick", briefs=False)
+    assert first.exit == 0
+    fingerprint = first.data["fingerprint"]
+    _pending, done = _tick_paths(repo, fingerprint)
+    done.unlink()
+    assert not done.exists()
+
+    second = dispatch(repo, agent="controller", mode="tick", briefs=False)
+
+    assert second.exit == 0
+    assert second.data["fingerprint"] == fingerprint
+    assert done.exists()
+    acted = [e for e in EventLog(repo).read_all() if e.kind == "dispatch.acted"]
+    assert len(acted) == 1
+    assert acted[0].data["fingerprint"] == fingerprint
+
+
+def test_durable_audit_precedes_done_marker_finalization(repo, monkeypatch):
+    from ddflow.api import dispatch as dispatch_api
+    from ddflow.services.dispatch.actions import acted_fingerprints
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "READY", "--title", "ready")
+    original = dispatch_api._complete_marker
+
+    def checked(log, stream, done, pending=None):
+        fingerprint = stream["fingerprint"]
+        assert fingerprint in acted_fingerprints(log.read_all()), (
+            "done marker finalized before authoritative audit arrived"
+        )
+        return original(log, stream, done, pending)
+
+    monkeypatch.setattr(dispatch_api, "_complete_marker", checked)
+    result = dispatch(repo, agent="controller", mode="tick", briefs=False)
+    assert result.exit == 0
+    assert len([e for e in EventLog(repo).read_all() if e.kind == "dispatch.acted"]) == 1
+
+
+def test_pending_unproved_reservation_returns_unavailable_not_success(repo, monkeypatch):
+    from ddflow.api import dispatch as dispatch_api
+    from ddflow.config import Config
+    from ddflow.infra.log import EventLog
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "READY", "--title", "ready")
+    log = EventLog(repo, "controller")
+    read = SimpleNamespace(repo=repo, log=log, me="controller", cfg=Config.load(repo))
+    attempts = [0]
+
+    def cannot_prere(_log, _stream):
+        attempts[0] += 1
+
+    monkeypatch.setattr(dispatch_api, "_begin_tick", cannot_prere)
+    fingerprint = "d" * 24
+    stream = {
+        "fingerprint": fingerprint,
+        "tick_id": f"tick:{fingerprint}",
+        "state": "work",
+        "actions": [],
+    }
+
+    result = dispatch_api._audit_tick(read, stream)
+
+    assert result is False
+    assert attempts[0] == 2
+    assert not [ev for ev in log.read_all() if ev.kind == "dispatch.acted"]
+
+
 def test_two_concurrent_ticks_collapse_to_one_acted_event(repo):
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "READY", "--title", "ready")
@@ -739,7 +810,11 @@ def test_pending_tick_marker_recovers_authoritatively(repo):
         "state": "work",
         "actions": [],
     }
-    read = SimpleNamespace(log=EventLog(repo, "controller"), repo=repo, me="controller")
+    from ddflow.config import Config
+
+    read = SimpleNamespace(
+        log=EventLog(repo, "controller"), cfg=Config.load(repo), repo=repo, me="controller"
+    )
     assert _begin_tick(read.log, stream) == "reserve"
     pending, done = _tick_paths(repo, fingerprint)
     assert pending.exists() and not done.exists()

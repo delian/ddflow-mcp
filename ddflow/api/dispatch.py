@@ -377,6 +377,10 @@ def _begin_tick(log, stream: dict[str, Any]) -> str | None:
         if not _delete_if_same(pending, marker_digest):
             return None
         # A provably dead reservation was removed; fall through to a fresh reservation.
+    # A lost done marker protects at-most-once semantics only via authoritative events.
+    if fingerprint in ACT.acted_fingerprints(log.read_all()):
+        _complete_marker(log, stream, done)
+        return "done"
     try:
         FS.atomic_write(
             pending,
@@ -868,9 +872,9 @@ def _stream(read: _Read) -> dict[str, Any]:
 
 
 def _audit_tick(read: _Read, stream: dict[str, Any]) -> bool:
-    # Indexed check + append stays under the exact same append lock. Reading history is
-    # reserved for cold bootstrap or repairing an interrupted pending marker.
-    with read.log.transaction():
+    # Reservation and bounded target-history recovery are computed outside the append lock
+    # when possible; the audit append advances derived markers only in the guarded body.
+    def attempt() -> dict[str, Any] | None:
         if not (_index_dir(read.repo) / "ready.json").exists():
             _rebuild_index(read.log)
         paused = _pause_state(read.log)
@@ -878,10 +882,21 @@ def _audit_tick(read: _Read, stream: dict[str, Any]) -> bool:
             paused = _rebuild_index(read.log)
         decision = _begin_tick(read.log, stream)
         if decision is None:
-            return False
-        if decision == "done":
-            _write_pause(read.repo, read.log, paused, read.me)
+            return None
+        pending, done = _tick_paths(read.repo, stream["fingerprint"])
+        return {"done": decision == "done", "pending": pending, "path": done, "paused": paused}
+
+    for _ in range(max(1, read.cfg.dispatch.resume_per_lane_h)):
+        with read.log.decide_then_append(attempt) as decision:
+            if decision is None:
+                continue
+        pending, done = decision["pending"], decision["path"]
+        if decision["done"]:
+            _complete_marker(read.log, stream, done, pending)
+            _write_pause(read.repo, read.log, decision["paused"], read.me)
             return True
+        # THE AUDIT COMMITS BEFORE the derived done marker. A competing reader must
+        # never be allowed to see a durable completed marker without its durable audit.
         read.log.append(
             "dispatch.acted",
             "dispatch",
@@ -893,10 +908,10 @@ def _audit_tick(read: _Read, stream: dict[str, Any]) -> bool:
                 "actions": len(stream["actions"]),
             },
         )
-        pending, done = _tick_paths(read.repo, stream["fingerprint"])
         _complete_marker(read.log, stream, done, pending)
-        _write_pause(read.repo, read.log, paused, read.me)
-    return True
+        _write_pause(read.repo, read.log, decision["paused"], read.me)
+        return True
+    return False
 
 
 def _pending_wait_action(read: _Read, stream: dict[str, Any]) -> dict[str, Any]:

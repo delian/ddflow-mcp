@@ -147,15 +147,20 @@ ddflow dispatch --plan --since '<the previous fingerprint>' --json
 an unchanged response has `unchanged=true` and `actions=[]`. A different/unknown fingerprint is not
 an error: it returns the current full stream with `unchanged=false`.
 
-`--tick` additionally records `dispatch.acted` under the event log's append lock. The check and
-append are one locked unit, so concurrent ticks for the same semantic fingerprint produce **at
-most one** audit event. The event carries `fingerprint`, `tick_id`, `controller`, `state` and the
+`--tick` additionally records `dispatch.acted` through the log's optimistic
+`decide_then_append` guard: reservation and target-history checks happen outside the append lock
+when possible, and it re-proves the mark before committing under contention. Audit append and
+final marker advances happen only in its guarded body. Concurrent ticks for the same semantic
+fingerprint produce **at most one** audit event. The event carries `fingerprint`, `tick_id`, `controller`, `state` and the
 action count. A small derived index under `.ddflow/local/dispatch-state-v1` makes that lookup and
 the pause-flag read bounded inside the writer lock: it carries a cheap per-shard size/lamport
 mark. Because the logger is append-only, a normal heartbeat, claim or unrelated/new-shard write
 advances the derived dedup/pause checkpoint without rescanning history or adding a second audit.
 Only missing shards, rewind, invalid format or interrupted marker reservation take the authoritative
-reconstruction/recovery path; this is cache state, not a second source of truth. A forward-compatible
+reconstruction/recovery path. Missing `.json` done-marker files are not proof of an unperformed
+tick: matching authoritative `dispatch.acted` history recreates the derived marker without another
+audit. A genuinely new stream reserves and appends once. This is cache state, not a second source
+of truth. A forward-compatible
 retained done marker proves durable prior auditing without a membership scan on every unrelated
 append. The ordered event log remains authoritative. An
 interrupted tick reservation is reserved through `infra.procowner` process metadata (host, boot,
