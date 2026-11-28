@@ -10,7 +10,7 @@ from ddflow.services import upgrade_plan_config as UP
 
 
 def test_upgrade_preserves_explicit_recovery_kill_switch_and_attempt_cap(repo):
-    """New recovery defaults must not undo explicit operator choices during upgrade."""
+    """The upgrade plan must not automatically replace explicit operator choices."""
     assert run_cli(repo, "init")[0] == 0
     with (repo / ".ddflow" / "config.toml").open("a") as out:
         out.write("\n[recover]\nenabled = false\nmax_attempts = 5\n")
@@ -25,6 +25,9 @@ def test_upgrade_preserves_explicit_recovery_kill_switch_and_attempt_cap(repo):
 
     assert overridden, "the recovery section produced no migration entries"
     assert "recover.auto" in overridden, "a known recovery knob was not evaluated"
+    # Customized knobs are skipped by additive migration, not re-added with defaults.
+    assert "recover.enabled" not in overridden
+    assert "recover.max_attempts" not in overridden
 
     for item in overridden.values():
         assert item["action"] != UP.AGENT, item
