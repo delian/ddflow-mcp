@@ -120,6 +120,32 @@ def test_b6416ba95fb_old_item_end_does_not_classify_a_stopped_replacement():
     assert lane.end_class == ""
 
 
+def test_b6416ba95fb_delayed_first_a_end_does_not_stop_the_second_a_after_b():
+    g = Log()
+    g.task("A", "a.py")
+    g.task("B", "b.py")
+    g.claim("rec-a", "A", T0, "a.py")
+    g.release("rec-a", "A", T0 + 1)
+    g.claim("rec-a", "B", T0 + 2, "b.py")
+    g.release("rec-a", "B", T0 + 3)
+    g.claim("rec-a", "A", T0 + 4, "a.py")
+    g.add("lane.ended", "A", "supervisor", T0 + 5, lane="rec-a", item="A", **{"class": EN.OK})
+    lane = next(ln for ln in _lanes(g) if ln.name == "rec-a")
+    assert lane.item == "A" and lane.state == S.WORKING and lane.end_class == ""
+
+
+def test_b6416ba95fb_end_matches_the_selected_lease_not_the_newest_claim():
+    g = Log()
+    g.task("L", "l.py")
+    g.task("N", "n.py")
+    g.claim("rec-a", "L", T0, "l.py")
+    g.claim("rec-a", "N", T0 + 1, "n.py")
+    g.add("lease.renewed", "L", "rec-a", T0 + 2, holder="rec-a", at=T0 + 2)
+    g.add("lane.ended", "N", "supervisor", T0 + 3, lane="rec-a", item="N", **{"class": EN.OK})
+    lane = next(ln for ln in _lanes(g) if ln.name == "rec-a")
+    assert lane.item == "L" and lane.state == S.WORKING and lane.end_class == ""
+
+
 def test_b6416ba95fb_an_older_end_does_not_stop_the_newer_ownership_epoch():
     g = _ended_run()
     g.task("N", "n.py")

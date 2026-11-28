@@ -106,7 +106,7 @@ class _Facts:
     model: str = ""
     item: str = ""
     item_ts: str = ""
-    item_claims: int = 0  #: attempts for this item; repeated claims cannot disambiguate an end
+    claims: dict[str, int] = field(default_factory=dict)  #: acquisition count for each item
     activity_ts: str = ""  #: latest session/live-lane activity, excluding queue-end bookkeeping
     released_ts: str = ""
     beat_ts: str = ""
@@ -155,7 +155,7 @@ def _scan(events: Iterable[Event]) -> dict[str, _Facts]:
             if e.ts >= h.last_ts:
                 h.last_ts, h.last_kind = e.ts, e.kind
             if e.ts >= h.item_ts:
-                h.item_claims = h.item_claims + 1 if h.item == e.subject else 1
+                h.claims[e.subject] = h.claims.get(e.subject, 0) + 1
                 h.item, h.item_ts = e.subject, e.ts
         elif e.kind == "lease.renewed":
             h = facts.setdefault(str(e.data.get("holder") or who), _Facts())
@@ -287,7 +287,7 @@ def _heard_from(cfg: Config, quiet_s: float) -> bool:
 
 
 def _proven_run_end(
-    f: _Facts, end: tuple[str, dict[str, Any]] | None, *, include_unchecked: bool = False
+    f: _Facts, end: tuple[str, dict[str, Any]] | None, item: str, *, include_unchecked: bool = False
 ) -> bool:
     """Whether ``end`` proves THIS ownership epoch ended. ``unchecked`` is not an end, and a
     later acquisition, heartbeat or live lane/session activity starts a newer epoch. A release,
@@ -295,9 +295,9 @@ def _proven_run_end(
     ``include_unchecked`` is only for annotating an already stopped lane, never for stopping one."""
     if end is None or (end[1].get("class") == UNCHECKED and not include_unchecked):
         return False
-    if not isinstance(end[1].get("item"), str) or end[1]["item"] != f.item:
+    if not isinstance(end[1].get("item"), str) or end[1]["item"] != item:
         return False  # a delayed end belongs to its recorded item, never to a replacement claim
-    if f.item_claims != 1:
+    if f.claims.get(item, 0) != 1:
         return False  # a repeated same-item claim has no attempt id linking it to this end
     ownership = max((epoch(ts) for ts in (f.item_ts, f.beat_ts, f.activity_ts) if ts), default=0.0)
     return epoch(end[0]) >= ownership
@@ -363,7 +363,8 @@ def _lane(
     last = epoch(f.last_ts)
     held = _held(st, name)
     held_live = held if (held is not None and held.lease is not None) else None
-    proven_end = _proven_run_end(f, run_end)
+    displayed_item = held.id if held is not None and held.lease is not None else f.item
+    proven_end = _proven_run_end(f, run_end, displayed_item)
     if held is None or held.lease is None:
         ended = session_ended or proven_end
         detail = "its last session ended" if session_ended else "its recorded run ended"
@@ -518,7 +519,7 @@ def build(
                 wait_rows = WG.rows(st, cfg, now)
             end = ends.get(name)
             lane = _lane(name, f, st, cfg, now, plan, mid_gates, end)
-            matches = _proven_run_end(f, end, include_unchecked=True)
+            matches = _proven_run_end(f, end, lane.item, include_unchecked=True)
             lanes.append(_with_waits(_with_end(lane, ends, matches), wait_rows))
     return with_no_claim(sorted(lanes, key=lambda ln: ln.name), st, cfg, probe)
 
