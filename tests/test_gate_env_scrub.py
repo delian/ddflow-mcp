@@ -205,10 +205,11 @@ def test_a_machine_local_scrub_env_reaches_a_gate_run_in_the_items_worktree(repo
 
 @pytest.mark.parametrize("global_json", [False, True])
 @pytest.mark.parametrize("typed_agent", [False, True])
+@pytest.mark.parametrize("gate_agent", [None, "chosen"])
 def test_b29b9b538f8_nested_ci_uses_the_typed_agents_temp_lane(
-    repo, monkeypatch, typed_agent, global_json
+    repo, monkeypatch, typed_agent, global_json, gate_agent
 ):
-    """The nested CLI uses the caller's lane, with or without an outer --agent."""
+    """The nested CLI uses the caller or gate-pinned lane, never configured [agent].id."""
     run_cli(repo, "init")
     probe = (
         "import json,os; from pathlib import Path; "
@@ -219,9 +220,12 @@ def test_b29b9b538f8_nested_ci_uses_the_typed_agents_temp_lane(
     inner = f"{shlex.quote(sys.executable)} -c {shlex.quote(probe)}"
     ci_cli = "ddflow --json" if global_json else "ddflow"
     ci_command = f"{ci_cli} ci run --command {shlex.quote(inner)}"
-    if typed_agent:
+    if typed_agent or gate_agent:
         (repo / ".ddflow" / "config.toml").write_text('[agent]\nid = "team-agent"\n')
-    (repo / ".ddflow" / "gates.toml").write_text(f"[gate.ci]\ncommand = {json.dumps(ci_command)}\n")
+    gate_env = '\nenv = { DDFLOW_AGENT = "chosen" }' if gate_agent else ""
+    (repo / ".ddflow" / "gates.toml").write_text(
+        f"[gate.ci]\ncommand = {json.dumps(ci_command)}{gate_env}\n"
+    )
     subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
     subprocess.run(["git", "-C", str(repo), "commit", "-qm", "adopt"], check=True)
     run_cli(repo, "task", "add", "T1", "--title", "CI temp identity fixture", "--globs", "a.py")
@@ -255,12 +259,17 @@ def test_b29b9b538f8_nested_ci_uses_the_typed_agents_temp_lane(
 
     assert code == 0, (out, err)
     output_host = json.loads(out)["evidence"]["output_log_host"]
-    assert output_host == ("lane-7" if typed_agent else "ambient-must-not-leak")
+    expected_host = (
+        "lane-7" if typed_agent else "team-agent" if gate_agent else "ambient-must-not-leak"
+    )
+    assert output_host == expected_host
     seen = json.loads((repo / "seen.json").read_text())
-    lane = repo.resolve() / ".ddflow" / "local" / "tmp" / "lane-7"
+    lane = repo.resolve() / ".ddflow" / "local" / "tmp" / (gate_agent or "lane-7")
     assert seen == {"temp": str(lane), "agent": "unset"}, seen
     after = {p.name for p in lane.parent.iterdir() if p.is_dir() and p.name != "cache"}
-    expected_outer = set() if typed_agent else {"ambient-must-not-leak"}
+    expected_outer = (
+        {gate_agent} if gate_agent else set() if typed_agent else {expected_host}
+    )
     assert after - before == expected_outer
 
 
