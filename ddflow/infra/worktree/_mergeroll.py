@@ -261,14 +261,7 @@ def _return_capture(tree: Path, path: str, capture: tuple[Path, Path] | None, re
     on_disk = tree / path
     if on_disk.exists() or on_disk.is_symlink():
         return f"{reason}; {on_disk} appeared too, so both it and recovery {captured} were kept"
-    if captured.is_symlink():
-        try:
-            on_disk.symlink_to(read_link_bytes(captured))  # exclusive, exact target
-        except OSError as exc:
-            return f"{reason}; could not return captured symlink ({exc}); kept {captured}"
-        RFS.rmtree_owned(scratch)
-        return reason
-    if not captured.is_file():
+    if not captured.is_symlink() and not captured.is_file():
         return f"{reason}; the captured entry remains at {captured} for a person to restore"
     try:
         on_disk.parent.mkdir(parents=True, exist_ok=True)
