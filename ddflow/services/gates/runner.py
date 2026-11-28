@@ -372,6 +372,11 @@ def _run_command_gate_uncached(
         # checkout's on PATH: the shim only shadows the `ddflow` name, so the branch's gate
         # logic (runner, baseline, ci_marker) is what its own gate runs exercise (B627636de73).
         full_env = TB.with_shim_on_path(full_env, cwd)
+        if gdef.id == "regression_check":
+            # Regression verification runs in fixed/pre-fix scratch trees. Caller code roots
+            # must not repoint imports or discovery back to the primary checkout.
+            full_env.pop("PYTHONPATH", None)
+            full_env.pop("DDFLOW_LAUNCH_ROOT", None)
         # CommandRunner distinguishes a missing binary from a suite's exit 127, ticks on
         # this thread (process-global bookkeeping is unlocked; roborev 827), and kills the
         # whole process group on timeout (Bed0f5b6d99).
