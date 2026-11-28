@@ -7,7 +7,7 @@ delta = "qwen-code.md"
 [mcp]
 path = ".qwen/settings.json"
 shape = "mcpServers"
-note = "A Gemini CLI fork: same settings shape, its own directory. Default context file is QWEN.md; it reads AGENTS.md when present. Lane door (DOCUMENTED, not run; docs read 2026-11-27): QWEN_HOME customizes the global configuration directory (default ~/.qwen, https://qwenlm.github.io/qwen-code-docs/en/users/configuration/settings/), so a lane gets a lane-private QWEN_HOME whose settings.json holds ddflow's one mcpServers entry plus security.auth.selectedType = openai (the OpenAI-compatible protocol, https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/; selectedType names the protocol used on startup). Folder trust is off by default (security.folderTrust.enabled = false), so the user-level server is not suppressed as Gemini's is in an untrusted folder. A private home holds no Qwen login: a lane needs OPENAI_API_KEY (and OPENAI_BASE_URL); a route's own key variable and endpoint are not handed over yet (B7921b946e6). Whether the server actually loads headless was not run: no qwen probe consent (D-any-to-any-answers-2026-11-26)."
+note = "A Gemini CLI fork: same settings shape, its own directory. Default context file is QWEN.md; it reads AGENTS.md when present. Lane door (DOCUMENTED, not run; docs read 2026-11-27): QWEN_HOME customizes the global configuration directory (default ~/.qwen, https://qwenlm.github.io/qwen-code-docs/en/users/configuration/settings/), so a lane gets a lane-private QWEN_HOME whose settings.json holds ddflow's one mcpServers entry plus security.auth.selectedType = openai (the OpenAI-compatible protocol, https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/; selectedType names the protocol used on startup). Folder trust is off by default (security.folderTrust.enabled = false), so the user-level server is not suppressed as Gemini's is in an untrusted folder. A private home holds no Qwen login: a lane needs OPENAI_API_KEY (and OPENAI_BASE_URL); a route lane hands its key as OPENAI_API_KEY and its endpoint as OPENAI_BASE_URL ([headless].key_env, base_url_env; fix-B7921b946e6). Whether the server actually loads headless was not run: no qwen probe consent (D-any-to-any-answers-2026-11-26)."
 config_file = "settings.json"
 config_format = "json"
 config_key = "mcpServers"
@@ -68,6 +68,8 @@ argv = ["qwen"]
 model_flag = "--model"
 output_flag = "--output-format"
 output_format = "stream-json"
+key_env = ["OPENAI_API_KEY"]
+base_url_env = "OPENAI_BASE_URL"
 resume_flag = "--resume"
 max_turns_flag = "--max-session-turns"
 autonomy = "yolo"
@@ -152,6 +154,20 @@ src = "https://qwenlm.github.io/qwen-code-docs/en/users/features/headless/"
 d = "2026-11-27"
 by = "docs read, aa-B"
 note = "command name qwen; the running process (a Node.js entry point) was not inspected"
+
+[facts."headless.key_env"]
+s = "documented"
+src = "https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/"
+d = "2026-11-27"
+by = "aa-B"
+note = "OPENAI_API_KEY for the OpenAI-compatible protocol (selectedType openai); not run"
+
+[facts."headless.base_url_env"]
+s = "documented"
+src = "https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/"
+d = "2026-11-27"
+by = "aa-B"
+note = "OPENAI_BASE_URL for the OpenAI-compatible endpoint; not run"
 
 [verified]
 date = "2026-10-09"

@@ -127,14 +127,14 @@ def test_every_headless_autonomy_and_detect_value_has_a_dated_fact():
     # plus every fact the three sections carry, empty values included (a documented absence)
     values = sorted({*given, *(k for k in CODEX.facts if k.split(".")[0] in sections)})
     assert (
-        len(given) == 8
-    )  # argv, model_flag, output_flag, autonomy, exit_codes, profiles, 2 detect
+        len(given) == 9
+    )  # argv, model_flag, output_flag, autonomy, exit_codes, key_env, profiles, 2 detect
     assert {"headless.resume_flag", "headless.output_format"} <= set(values)
     for k in values:
         fact = CODEX.facts.get(k)
         assert fact is not None, f"{k} has a value but no [facts] entry"
         assert fact["s"] in FACT_STATES, k
-        assert fact["d"] == "2026-11-26" and fact["src"], k
+        assert fact["d"] in ("2026-11-26", "2026-11-27") and fact["src"], k
         if fact["s"] == "verified":
             assert fact.get("ver") == "0.172.0", k
 
