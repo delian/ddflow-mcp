@@ -1964,8 +1964,8 @@
                           state (default), brief <lane>, advise, lead, fleet, resume [<lane>] (no
                           lane: the RESUME LANES plan), ended, owners, adopt <lane>, log <lane>, pty
                           <lane>, parked, park <item>, discard <item> or approve <template>
-                          (auth:<harness> / revoke-auth:<harness>: a person consents to, or
-                          withdraws, a harness's read-only login pass-through)
+                          (auth:<harness> / revoke-auth:<harness>: login pass-through;
+                          plugin:<harness> / revoke-plugin:<harness>: current plugin bytes)
     lane                  with brief, resume or approve: the lane name (for approve, the template
                           name), or a unique part of it
   
@@ -3465,6 +3465,21 @@
   
   '''
 # ---
+# name: test_help[ddflow scan]
+  '''
+  usage: ddflow scan [-h] [--staged] [--range DIFF] [--detectors KIND] [paths ...]
+  
+  positional arguments:
+    paths             files to scan (default: the staged change)
+  
+  options:
+    -h, --help        show this help message and exit
+    --staged          scan the staged change (the default)
+    --range DIFF      scan what A..B adds (a bare BASE means BASE..HEAD)
+    --detectors KIND  detector groups, comma-separated: card, iban, national_id, contact
+  
+  '''
+# ---
 # name: test_help[ddflow schedule add]
   '''
   usage: ddflow schedule add [-h] [--at SPEC] [--in SPEC] [--every SPEC] [--cron SPEC] [--calendar SPEC] [--every-days N] [--every-tasks N] [--every-phases N] [--title VALUE] [--tz VALUE] [--action VALUE] [--needs VALUE] [--scope VALUE] [--tags VALUE] [--set FIELD=VALUE] [--from-file FILE] [--allow-duplicate] id
@@ -4748,13 +4763,13 @@
 # ---
 # name: test_help[ddflow]
   '''
-  usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json] [--allow-older-version] [--reason SKEW_REASON] [--version] {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,schedule,jobs,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,dispatch,suggest,handoff,lease,main,restart,kill,paths,perf,probe,digest,roadmap,pair,tokens,spawn,stacks,submodules,sync,tree,deps,verify-filed,watch,waves,work} ...
+  usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json] [--allow-older-version] [--reason SKEW_REASON] [--version] {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,schedule,jobs,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,dispatch,suggest,handoff,lease,main,restart,kill,paths,perf,probe,digest,roadmap,scan,pair,tokens,spawn,stacks,submodules,sync,tree,deps,verify-filed,watch,waves,work} ...
   
   A portable work-queue kernel for AI coding agents. The event log is the source of truth;
   everything else is derived.
   
   positional arguments:
-    {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,schedule,jobs,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,dispatch,suggest,handoff,lease,main,restart,kill,paths,perf,probe,digest,roadmap,pair,tokens,spawn,stacks,submodules,sync,tree,deps,verify-filed,watch,waves,work}
+    {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,schedule,jobs,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,dispatch,suggest,handoff,lease,main,restart,kill,paths,perf,probe,digest,roadmap,scan,pair,tokens,spawn,stacks,submodules,sync,tree,deps,verify-filed,watch,waves,work}
       init                create .ddflow/ in this repository
       phase               add, list, complete or close a phase
       task                add a task
@@ -4904,6 +4919,8 @@
       probe               would an item's branch merge clean with main or a peer? (exit 1 =
                           conflict, 2 = could not tell)
       digest              the operator queue: what waits on a person, as askable entries
+      scan                personal-data and payment-card scan: staged change, a range, or files
+                          (masked findings)
       pair                a PERSON mints a one-time code for a named client with a role (`tokens
                           redeem` spends it)
       spawn               plan a worker agent (--plan: starts nothing) or start one from an approved
@@ -5153,6 +5170,7 @@
     'ddflow rule search',
     'ddflow rule show',
     'ddflow rule sync',
+    'ddflow scan',
     'ddflow schedule',
     'ddflow schedule add',
     'ddflow schedule append',
