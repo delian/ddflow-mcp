@@ -211,7 +211,7 @@ def _isolate_regression_code_roots(env: dict[str, str], cwd: Path) -> None:
     """Remove primary-checkout code roots from a fixed/pre-fix scratch gate.
 
     Relative PYTHONPATH entries and unrelated absolute entries stay useful. Only entries
-    that resolve to DDFLOW_LAUNCH_ROOT or the primary git common directory's repository are
+    that resolve to DDFLOW_LAUNCH_ROOT or a separate primary worktree repository are
     dropped, so src-layout scratch tests keep their relative package path.
     """
     candidates: list[Path] = []
@@ -228,7 +228,10 @@ def _isolate_regression_code_roots(env: dict[str, str], cwd: Path) -> None:
             if not common_path.is_absolute():
                 common_path = cwd / common_path
             common_path = common_path.resolve()
-            candidates.append(common_path.parent if common_path.name == ".git" else common_path)
+            if common_path.name == ".git":
+                primary = common_path.parent
+                if primary.resolve() != cwd.resolve():
+                    candidates.append(primary)
     except (W.GitError, OSError, RuntimeError):
         pass
 
@@ -239,12 +242,12 @@ def _isolate_regression_code_roots(env: dict[str, str], cwd: Path) -> None:
             if not entry:
                 kept.append(entry)
                 continue
+            entry_path = Path(entry)
+            if not entry_path.is_absolute():
+                kept.append(entry)
+                continue
             try:
-                resolved = (
-                    (cwd / entry).resolve()
-                    if not Path(entry).is_absolute()
-                    else Path(entry).resolve()
-                )
+                resolved = entry_path.resolve()
             except (OSError, RuntimeError):
                 kept.append(entry)
                 continue
