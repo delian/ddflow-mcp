@@ -177,6 +177,23 @@ def _matches(patterns: Iterable[str], text: str) -> bool:
     return False
 
 
+#: The token parts a usage event may carry instead of a total. Claude's result line reports them
+#: separately and additively: ``input_tokens`` excludes the cache reads and writes, so the total
+#: the model processed is all four (the packaged claude rules name the cache ones cache_read and
+#: cache_write).
+TOKEN_PARTS = ("input_tokens", "output_tokens", "cache_read", "cache_write")
+
+
+def _tokens(fields: Mapping[str, Any]) -> float | None:
+    """A usage event's token count: its ``tokens`` total, else the sum of its readable
+    ``TOKEN_PARTS`` (AA-lane-ended-token-parts), else None (unavailable, never 0)."""
+    total = _num(fields.get("tokens"))
+    if total is not None:
+        return total
+    parts = [p for p in (_num(fields.get(k)) for k in TOKEN_PARTS) if p is not None]
+    return sum(parts) if parts else None
+
+
 def usage_of(events: Iterable[Any], model_patterns: Iterable[str] = ()) -> Usage:
     """Fold a lane's canonical events: the sum of ``usage`` cost and tokens, and whether an
     ``error`` event reads like a missing model (``model_patterns``)."""
@@ -189,7 +206,7 @@ def usage_of(events: Iterable[Any], model_patterns: Iterable[str] = ()) -> Usage
         fields = getattr(ev, "fields", None)
         fields = fields if isinstance(fields, Mapping) else {}
         if name == "usage":
-            c, t = _num(fields.get("cost")), _num(fields.get("tokens"))
+            c, t = _num(fields.get("cost")), _tokens(fields)
             if c is not None:
                 cost = (cost or 0.0) + c
             if t is not None:
@@ -314,17 +331,38 @@ def record(
     return data
 
 
+def _end_payload(e: Any) -> tuple[str, dict[str, Any]] | None:
+    """A canonical lane/data payload from a well-formed end event, else None."""
+    if e.kind != EVENT or not isinstance(e.data, dict):
+        return None
+    lane = e.data.get("lane")
+    if not isinstance(lane, str) or not lane or e.data.get("class") not in CLASSES:
+        return None
+    return lane, e.data
+
+
 def ended_by_lane(events: Iterable[Any]) -> dict[str, tuple[str, dict[str, Any]]]:
     """lane -> (ts, payload) of its NEWEST ``lane.ended`` event, for the ledger."""
     out: dict[str, tuple[str, dict[str, Any]]] = {}
     for e in events:
-        if e.kind != EVENT or not isinstance(e.data, dict):
+        got = _end_payload(e)
+        if got is not None and e.ts >= out.get(got[0], ("", {}))[0]:
+            out[got[0]] = (e.ts, got[1])
+    return out
+
+
+def ends_by_lane_item(events: Iterable[Any]) -> dict[str, dict[str, tuple[str, dict[str, Any]]]]:
+    """lane -> item -> that item's newest typed end record. Keeping the candidate per item stops
+    a delayed end for an older item from shadowing the current item's attributable end record."""
+    out: dict[str, dict[str, tuple[str, dict[str, Any]]]] = {}
+    for e in events:
+        got = _end_payload(e)
+        if got is None:
             continue
-        lane = e.data.get("lane")
-        if e.data.get("class") not in CLASSES:
-            continue
-        if isinstance(lane, str) and lane and e.ts >= out.get(lane, ("", {}))[0]:
-            out[lane] = (e.ts, e.data)
+        lane, data = got
+        item = data.get("item") if isinstance(data.get("item"), str) else ""
+        if e.ts >= out.setdefault(lane, {}).get(item, ("", {}))[0]:
+            out[lane][item] = (e.ts, data)
     return out
 
 

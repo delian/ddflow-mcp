@@ -29,5 +29,13 @@ Per-server `timeout` and `trust` keys are also supported; `trust: true` skips th
 confirmation prompt for every call, which is a decision about this project, not a default
 ddflow should make for you.
 
+**As a ddflow lane** (documented, not run): the descriptor's `[headless]` runs `qwen --model <m>
+--approval-mode yolo --output-format stream-json` in the lane worktree with the task on stdin, and a
+lane-private `QWEN_HOME` whose `settings.json` holds only ddflow's MCP server and
+`security.auth.selectedType = openai`. The home holds no Qwen login, so the lane needs
+`OPENAI_API_KEY`/`OPENAI_BASE_URL`; a route's own key and endpoint are not handed over yet
+(B7921b946e6). `--max-session-turns` caps a run (exit 53). No probe has run: every fact is
+`documented`.
+
 **Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
 person's stop) run `ddflow stop`; the driver's section 4 says what it does.

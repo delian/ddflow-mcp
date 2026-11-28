@@ -160,7 +160,10 @@ def _bring_local_files(repo: Path, cfg, wt: W.Worktree | None) -> None:
 
     Not only `W.create`'s tree: an adopted harness tree and the item's own tree rebound
     on a re-claim are checkouts too, missing the same git-ignored files (bug
-    B41902e229d). The copy never overwrites, so a second pass over a tree is harmless.
+    B41902e229d). A second pass refreshes only a copy ddflow made and nobody edited
+    (Bd0832afb04); an edited file is never overwritten.
     """
-    if wt is not None and not wt.local_files:
-        wt.local_files = W.copy_local_files(repo, wt.path, cfg.worktree.local_files)
+    if wt is not None:  # every claim: an unedited copy follows a fix to the primary's file
+        wt.local_files = sorted(
+            {*wt.local_files, *W.copy_local_files(repo, wt.path, cfg.worktree.local_files)}
+        )

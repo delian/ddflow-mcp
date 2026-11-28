@@ -1,0 +1,107 @@
+"""Stop or continue, when an agent stops: ddflow decides, not the agent (P-agent-parity.continuation).
+
+One pure function over what the caller gathered (`Inputs`): the queue as this agent sees it (the
+items it holds, the ready ones), the limits (a quota pause, an ask of this agent's still waiting
+for the operator, the consecutive-continuation cap, the harness's own loop guard) and the mode.
+It returns `Decision`: ``continue`` with the next prompt, ``note`` (mode ``ask``: the same prompt as
+a suggestion, nothing forced) or ``stop`` with its reason. Every harness's emitter (a Stop-hook
+block, a follow-up message, a plugin prompt, a driver re-invoke) reads the same decision.
+
+Decision D-continue-default-plain-auto-2026-11-27 (operator): the default mode is ``auto`` and it
+also picks the next READY item whenever the queue has work, interactive sessions included; the
+guards are limits, never a scope. Every prompt names the one-step way to turn it off for the
+session and the project.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+MODES = ("auto", "ask", "off")
+#: How a harness's own loop flag (Claude Code's `stop_hook_active`) is read: ``honor`` stops at
+#: it (at most one forced continuation per operator turn), ``count`` counts it against the cap.
+LOOP_GUARDS = ("honor", "count")
+CONTINUE, NOTE, STOP = "continue", "note", "stop"
+
+
+@dataclass(frozen=True)
+class Inputs:
+    mode: str  #: auto | ask | off, already resolved (session > harness > project)
+    held: tuple[str, ...] = ()  #: open items this agent holds, most urgent first
+    ready: tuple[str, ...] = ()  #: items ready for this agent now, in the scheduler's order
+    quota_pause: str = ""  #: why a quota says pause, "" when it says run
+    waiting: tuple[str, ...] = ()  #: ids of this agent's asks still waiting for the operator
+    consecutive: int = 0  #: continuations already forced since the operator last spoke
+    max_consecutive: int = 10
+    loop_guard_active: bool = False  #: the harness says this stop follows a forced continuation
+    loop_guard: str = "honor"
+    off_phrase: str = "continue off"  #: what the operator says to turn it off for the session
+
+
+@dataclass(frozen=True)
+class Decision:
+    action: str  #: continue | note | stop
+    reason: str
+    prompt: str = ""
+
+    @property
+    def forced(self) -> bool:
+        return self.action == CONTINUE
+
+
+def off_hint(inp: Inputs) -> str:
+    """The one step that turns continuation off, said in every prompt it makes."""
+    return (
+        f"(ddflow continues the session while the queue has work. The operator can say "
+        f"`{inp.off_phrase}` as a whole prompt to stop this for the session, or run `ddflow "
+        f"config continuation.mode off --local` for the project. If you must not continue, "
+        f"answer with the reason and stop.)"
+    )
+
+
+def _limit(inp: Inputs) -> str:
+    """Why no continuation may happen now, "" when none of the limits holds."""
+    if inp.mode == "off":
+        return "continuation is off"
+    if inp.quota_pause:
+        return f"quota pause: {inp.quota_pause}"
+    if inp.waiting:
+        return f"waiting on the operator: {', '.join(inp.waiting)}"
+    if inp.loop_guard_active and (inp.loop_guard == "honor" or inp.max_consecutive <= 0):
+        # with no cap of ddflow's own, the harness's guard is the only bound: never counted away
+        return "the harness is already in a forced continuation (its loop guard)"
+    if inp.max_consecutive > 0 and inp.consecutive >= inp.max_consecutive:
+        return f"{inp.consecutive} continuations in a row (continuation.max_consecutive)"
+    return ""
+
+
+def _prompt(inp: Inputs) -> tuple[str, str]:
+    """(reason, prompt) for the work there is, or ("", "") when the queue has none."""
+    if inp.held:
+        item = inp.held[0]
+        return (
+            f"{item} is still yours",
+            f"Continue {item}: `ddflow gate status {item}` names the next gate; finish it "
+            f"through merge and complete, or pause it with a note if you cannot.",
+        )
+    if inp.ready:
+        item = inp.ready[0]
+        return (
+            f"{item} is ready",
+            f"The queue has ready work: claim {item} (`ddflow claim {item}`) and drive it "
+            f"through its gates, as `ddflow next` offers it.",
+        )
+    return "", ""
+
+
+def decide(inp: Inputs) -> Decision:
+    """Stop, continue or note. Pure: the same inputs always give the same answer."""
+    if inp.mode not in MODES:
+        return Decision(STOP, f"unknown continuation mode {inp.mode!r}")
+    if why := _limit(inp):
+        return Decision(STOP, why)
+    reason, prompt = _prompt(inp)
+    if not prompt:
+        return Decision(STOP, "the queue has nothing ready for this agent")
+    text = f"{prompt} {off_hint(inp)}"
+    return Decision(NOTE if inp.mode == "ask" else CONTINUE, reason, text)

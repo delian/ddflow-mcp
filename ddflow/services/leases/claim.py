@@ -6,6 +6,7 @@ transaction body, and the idle-lease breaking that runs before it.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from ...config import Config
@@ -147,6 +148,12 @@ def _take_over(item_id: str, agent: str) -> str:
     )
 
 
+def _tell(granted: Callable[[], None] | None) -> None:
+    """Run the caller's grant hook, if any (see `_acquire_locked`)."""
+    if granted is not None:
+        granted()
+
+
 def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller's offer
     log: EventLog,
     cfg: Config,
@@ -164,6 +171,7 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
     break_lease: bool = False,
     activity: LB.Activity | None = None,
     broke: list[dict[str, Any]] | None = None,
+    granted: Callable[[], None] | None = None,
 ) -> Lease:
     """Claim an item. Raises ``LeaseError`` (never steals) if someone live holds it. A refusal
     names what the caller could take instead: ``offer`` says (the API hands in the offer
@@ -174,6 +182,11 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
     it is now achieved by folding outside and proving, under the lock, that the log did
     not change — see `EventLog.decide_then_append`. Same guarantee, and the lock is held
     across `stat` calls rather than across a read of every shard.
+
+    ``granted`` is called once the claim is GRANTED (a new lease, or the holder's own live one
+    renewed), still under that hold of the lock: what must be recorded WITH the lease and
+    never without it (the claiming control session, Bd7bb244b65) is appended there, so no
+    writer and no decision made under the lock comes between the two. Not called on a refusal.
     """
     holder = holder or log.agent_id
     now = _leases.time.time()
@@ -209,9 +222,11 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
         if existing and existing.live(now, cfg.lease.grace_s):
             if existing.holder == holder:
                 _record_claimed_globs(log, it, globs, resources)
-                return _renew_in_place(
+                renewed = _renew_in_place(
                     log, existing, item_id, holder, now, worktree, branch, globs, note, resources
                 )
+                _tell(granted)
+                return renewed
             left = existing.remaining_s(now)
             raise LeaseError(
                 f"{item_id} is held by {existing.holder} for another {left:.0f}s"
@@ -371,6 +386,7 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
             },
         )
         PK.note_reclaimed(log, state, item_id, holder)
+        _tell(granted)
         return Lease(
             holder=holder,
             acquired_at=now,

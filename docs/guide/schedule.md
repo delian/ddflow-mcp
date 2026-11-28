@@ -64,3 +64,12 @@ still `disable` with a reason. MCP: `["pause","nightly","@until=3d","@reason=rel
 
 `ddflow schedule run ID` (a manual run, under its own key `ID@manual-<instant>`, so the next scheduled
 occurrence stays due) goes through the public `schedule_tick.fire_now`.
+
+## From plain words: the `schedule` prompt
+
+The MCP prompt `schedule` (`ddflow prompts get schedule`, or the client's slash command) turns the operator's
+words into ONE spec of the closed time grammar, shows the next five fire times with `ddflow schedule preview`
+and only then runs `ddflow schedule add`; it never invents a field, and says that a job an agent adds starts
+disabled until a person enables it. Its examples are run against the grammar by
+`tests/test_schedule_prompt_template.py`, so they cannot drift. A project overrides it with
+`.ddflow/prompts/commands/schedule.md`.

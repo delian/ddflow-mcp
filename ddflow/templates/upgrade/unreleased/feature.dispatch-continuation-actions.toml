@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "dispatch-continuation-actions"
+why = "A clean paused item could return to the raw ready set without any active continuation, while dispatch omitted the existing orchestrator monitor entirely (B92d56a6af6)."
+effect = "dispatch now returns bounded recover/resume/complete/fill/question actions with an owner, deadline, remaining attempt budget and exact CLI/MCP route. Clean pauses get an agent_action resume, pending approvals become exact chat questions outside the autonomous-action cap and remain visible with full schedule/worktree slots, stop/pause returns the same continuation, and the shared implement prompt and dispatch hint consume these actions. Item/phase scope is applied before the scheduler ready cut. Remaining resume budget is derived from actual pause/expiry-to-acquire events within recovery.window_s instead of resetting on each poll. Existing lease.ttl_s, dispatch.actions_max, dispatch.resume_per_lane_h, recovery.window_s and agent.ask_ttl_s remain the tuning knobs: no config migration is required. Refresh the adopted implement prompt and reconnect an older MCP server after upgrading."
+impact = "additive"

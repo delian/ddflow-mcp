@@ -98,10 +98,12 @@ def advance(
     *,
     delivered: dict[str, int] | None = None,
     pushed: bool = False,
+    extra: dict[str, Any] | None = None,
 ) -> Seen:
     """Record that everything up to ``mark`` was DELIVERED to ``reader`` (never lowers the
     mark). ``pushed`` stamps the push time the throttle reads; ``delivered`` adds to the
-    per-kind counts."""
+    per-kind counts; ``extra`` sets (None: removes) keys of the reader's extras in the SAME
+    write, so a mark and the state that goes with it never land apart."""
     now = CLOCK.wall()
 
     def fn(cur: Any) -> dict[str, Any]:
@@ -109,8 +111,15 @@ def advance(
         counts = dict(cur.get("counts") or {})
         for kind, n in (delivered or {}).items():
             counts[kind] = int(counts.get(kind, 0)) + n
+        keep = dict(cur.get("extra") or {})
+        for k, v in (extra or {}).items():
+            if v is None:
+                keep.pop(k, None)
+            else:
+                keep[k] = v
         return {
             **cur,
+            **({"extra": keep} if extra is not None else {}),
             "mark": max(mark, int(cur.get("mark") or 0)),
             "sizes": [list(s) for s in sizes],
             "at": now,
@@ -120,6 +129,30 @@ def advance(
 
     _store(repo).update(_name(reader), fn, schema=_SCHEMA, default={}, derived=True)
     return read(repo, reader)
+
+
+def start(repo: Path, reader: str, mark: int, sizes: tuple[tuple[str, int], ...]) -> bool:
+    """Start a FRESH reader's cursor at ``mark``, the freshness re-checked under the document's
+    lock (two first-time starts never race past each other's events); True when it started one.
+    A document nobody can parse is derived data and is rebuilt under the same lock (the store
+    reads it as absent); a file that cannot be read at all starts nothing (False)."""
+    now = CLOCK.wall()
+    started = False
+
+    def fn(cur: Any) -> dict[str, Any]:
+        nonlocal started
+        cur = cur if isinstance(cur, dict) else {}
+        if isinstance(cur.get("mark"), int) and not isinstance(cur.get("mark"), bool):
+            return cur  # someone started it meanwhile: never move it
+        started = True
+        return {**cur, "mark": mark, "sizes": [list(s) for s in sizes], "at": now,
+                "pushed_at": 0.0, "counts": {}}  # fmt: skip
+
+    try:
+        _store(repo).update(_name(reader), fn, schema=_SCHEMA, default={}, derived=True)
+    except StoreUnreadable:  # an unreadable FILE (permissions, encoding): nothing to start
+        return False
+    return started
 
 
 def set_extra(repo: Path, reader: str, key: str, value: Any) -> None:

@@ -67,8 +67,13 @@ def bug_found(  # noqa: PLR0913 -- BACKLOG B179: a BugDraft record, as task_add'
     repro_capture: str = "",
     evidence: str = "",
     tags: str | list[str] = "",
+    test_ids: list[str] | None = None,
+    test_base: str = "",
 ) -> O.Outcome:
-    """File a bug. One that reads like an existing record is refused until ``answer``
+    """File a bug. ``test_ids`` and ``test_base`` (a baseline-red filing: the failing ids and
+    the branch they fail on) are written as fields of the event,
+    so readers take them from there and parse the summary only for a bug filed before the
+    field existed (B1e7a0c907f). One that reads like an existing record is refused until ``answer``
     says what it is; a bug a task will fix is filed against it (``item``), which answers
     that candidate. ``answer`` extending an OPEN bug appends to it and files nothing.
     ``title``, ``severity`` (low|medium|high|critical) and ``scope`` (``project``, or
@@ -114,6 +119,10 @@ def bug_found(  # noqa: PLR0913 -- BACKLOG B179: a BugDraft record, as task_add'
         extra["globs"] = GS.parse(globs)
     if evidence:
         extra["found_evidence"] = evidence
+    if test_ids:
+        extra["test_ids"] = [str(t) for t in test_ids]
+    if test_base:
+        extra["test_base"] = test_base
     if chk.extension:
         # The text goes onto the OPEN bug it was answered onto; what was said about its
         # title, severity or scope goes with it (a merge: an empty field never blanks one).

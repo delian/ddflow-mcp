@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "continuation.check_quota"
+new = "true"
+why = "Continuing an agent whose quota is at its limit wastes the window."
+effect = "a declared limited quota at its pause line stops continuation."
+impact = "additive"

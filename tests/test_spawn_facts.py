@@ -148,3 +148,21 @@ def test_research_document_covers_every_harness_and_consent():
         assert word in text, word
     for n in range(1, 8):
         assert f"Claim {n}" in text, f"claim {n}"
+
+
+def test_copilot_plans_carry_the_task_after_its_prompt_flag_not_as_a_subcommand():
+    """Ba6b92a358e: copilot's positional is a subcommand; the one-shot form is `copilot -p <text>`."""
+    from ddflow.config_sections.spawn import SpawnConfig
+    from ddflow.services.spawn import facts as F
+    from ddflow.services.spawn import plan as P
+
+    argv = list(F.load("copilot").argv)
+    assert argv[argv.index("{brief}") - 1] == "-p", argv
+    inp = P.Inputs(
+        spawn=SpawnConfig(), repo="/w", master="claude", caller_agent=True, remote=False,
+        facts=F.load("copilot"), binary="", brief="fix the parser", item=None, route=None,
+        budget_ceiling=5.0,
+    )  # fmt: skip
+    plan = P.plan(P.Spec(worker="copilot", model="m"), inp)
+    got = plan.agent_action["argv"]
+    assert got[:3] == ["copilot", "-p", "fix the parser"], got

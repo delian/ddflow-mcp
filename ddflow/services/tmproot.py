@@ -23,7 +23,8 @@ from __future__ import annotations
 
 import contextlib
 import re
-from collections.abc import Iterator
+import stat
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -32,6 +33,7 @@ from ..adapters import fsio
 from ..adapters.digest import content_digest
 from ..config import Config
 from ..infra import fsio as IFS
+from ..infra import worktree as _W
 
 #: The AF_UNIX `sun_path` limit on Linux, bytes (108 with the NUL).
 SOCKET_PATH_MAX = 107
@@ -44,6 +46,9 @@ SCAN_MAX_FILES = 200_000
 #: Largest subfolders a refusal names.
 TOP_NAMED = 3
 _LANE_OK = re.compile(r"[^A-Za-z0-9._-]+")
+#: TempPathFactory's run, xdist-worker and per-test directory grammar.
+_RUN_DIR = re.compile(r"pytest-\d+")
+_WORKER_DIR = re.compile(r"popen-gw\d+")
 
 
 #: (lane folder, cap) of the open `active` scopes, innermost last: what `ensure_room_active` checks.
@@ -187,40 +192,185 @@ class Usage:
     files: int = 0
     truncated: bool = False
     top: tuple[tuple[str, int], ...] = ()  #: (subfolder, bytes), largest first
+    error: str = ""  #: why this is not a trustworthy measurement (bounded, local metadata)
+
+
+def _pytest_invocation(path: Path) -> bool:
+    """Is ``path`` TempPathFactory's per-test root, not merely a same-named directory?
+
+    Only the immediate ``test_*`` child of a run (or of its ``popen-gwN`` worker) below
+    ``pytest-of-<user>/pytest-N`` qualifies. Nested repositories retain the identity of the test
+    that owns them; a copied or aliased path cannot create a new accounting unit by name alone.
+    """
+    if not path.name.startswith("test_"):
+        return False
+    parent = path.parent
+    if _RUN_DIR.fullmatch(parent.name):
+        return parent.parent.name.startswith("pytest-of-") and len(parent.parent.name) > len(
+            "pytest-of-"
+        )
+    return (
+        _WORKER_DIR.fullmatch(parent.name) is not None
+        and _RUN_DIR.fullmatch(parent.parent.name) is not None
+        and parent.parent.parent.name.startswith("pytest-of-")
+        and len(parent.parent.parent.name) > len("pytest-of-")
+    )
+
+
+def _pytest_current_alias(path: Path) -> bool:
+    """Is this TempPathFactory's safe ``_current`` link to its own numbered real test root?
+
+    The link may be absolute (pytest's normal form) or relative, but its target must be a direct
+    sibling numbered test directory with the same (possibly length-truncated) basename prefix.
+    The target is inspected without following the link, and its real contents are still measured
+    under that numbered path. Any escape, non-directory, dangling or additional alias is invalid.
+    """
+    if not path.name.endswith("current") or not _pytest_invocation(path):
+        return False
+    target = path.readlink()
+    sibling = target if target.is_absolute() else path.parent / target
+    if sibling.parent != path.parent:
+        return False
+    link_stem = path.name[: -len("current")]
+    numbered_stem = target.name.rstrip("0123456789")
+    if (
+        not target.name.startswith("test_")
+        or numbered_stem == target.name
+        or not (target.name.startswith(link_stem) or link_stem.startswith(numbered_stem))
+    ):
+        return False
+    try:
+        info = (path.parent / target.name).stat(follow_symlinks=False)
+    except OSError:
+        return False
+    return stat.S_ISDIR(info.st_mode) and not stat.S_ISLNK(info.st_mode)
+
+
+def _real_root_stat(path: Path) -> Any | None:
+    """Stat an admitted root, with absence distinct from an alias or malformed object."""
+    try:
+        info = path.stat(follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    if stat.S_ISLNK(info.st_mode):
+        raise _AliasedInvocation("temp root aliases another directory")
+    if not stat.S_ISDIR(info.st_mode):
+        raise NotADirectoryError(20, "temp root is not a directory")
+    return info
+
+
+def _directory_version(value: Any) -> tuple[int, int, int, int, int]:
+    return value.st_dev, value.st_ino, value.st_nlink, value.st_mtime_ns, value.st_ctime_ns
+
+
+class _AliasedInvocation(OSError):
+    """A scoped test root that is a symlink instead of its admitted real directory."""
+
+
+def _read_error(exc: OSError) -> str:
+    """A safe failure label: no home path, filename, credentials or tree contents."""
+    if isinstance(exc, _AliasedInvocation):
+        return "could not read an aliased pytest invocation root"
+    detail = f": {exc.strerror}" if exc.strerror else ""
+    return f"could not read a stable temp tree ({type(exc).__name__}{detail})"
+
+
+def _directory_entries(path: Path) -> Iterator[Path]:
+    """Stream one directory without materialising its contents or following links.
+
+    ``max_files`` can therefore stop even a huge single directory without first allocating a
+    list of every entry. A completed listing verifies that the directory did not change while
+    it was read; an early file-cap stop is already unavailable and needs no further validation.
+    """
+    before = path.stat(follow_symlinks=False)
+    if stat.S_ISLNK(before.st_mode) or not stat.S_ISDIR(before.st_mode):
+        raise NotADirectoryError(20, "not a real directory")
+    yield from path.iterdir()
+    after = path.stat(follow_symlinks=False)
+    if _directory_version(before) != _directory_version(after):
+        raise OSError(116, "directory changed while it was listed")
+
+
+@dataclass
+class _Budget:
+    """File count shared only by the active traversal slices of one invocation."""
+
+    files: int = 0
 
 
 def usage(path: Path, *, max_files: int = SCAN_MAX_FILES) -> Usage:
-    """Bytes under ``path`` (symlinks not followed, at most ``max_files`` files counted) and its
-    largest immediate subfolders."""
+    """Measure every regular-file byte below ``path`` and its largest immediate children.
+
+    ``max_files`` bounds each unscoped tree and each TempPathFactory invocation root separately,
+    never the aggregate of thousands of independent retained tests. Nested fixture repositories
+    belong to their invocation. Every subtree is read once per explicit call; no process-global
+    cache can hide later modifications. Symlinks are not followed. Read/list/stat failures,
+    malformed roots, unexpected aliases and races detected during a listing are errors, never
+    empty or passing measurements; this is not an atomic snapshot of an actively changing tree.
+    Once any invocation exceeds the file guard the lane is already unavailable: scanning stops,
+    and its partial counters describe the refusal rather than fabricating a complete measurement.
+    """
     base = Path(path)
-    if not base.is_dir():
-        return Usage()
     total = files = 0
     per: dict[str, int] = {}
-    truncated = False
+    unscoped = _Budget()
+
+    def result(*, truncated: bool = False, error: str = "") -> Usage:
+        top = tuple(sorted(per.items(), key=lambda kv: (-kv[1], kv[0]))[:TOP_NAMED])
+        return Usage(total, files, truncated, top, error)
+
     try:
-        children = sorted(base.iterdir())
-    except OSError:
-        return Usage()
-    for child in children:
-        try:
-            walk = [child] if not child.is_dir() or child.is_symlink() else child.rglob("*")
-            for p in walk:
-                if files >= max_files:
-                    truncated = True
-                    break
-                if p.is_symlink() or not p.is_file():
-                    continue
-                files += 1
-                size = p.lstat().st_size
-                total += size
-                per[child.name] = per.get(child.name, 0) + size
-        except OSError:
-            continue
-        if truncated:
-            break
-    top = tuple(sorted(per.items(), key=lambda kv: (-kv[1], kv[0]))[:TOP_NAMED])
-    return Usage(total, files, truncated, top)
+        original = _real_root_stat(base)
+    except OSError as exc:
+        return result(error=_read_error(exc))
+    if original is None:
+        return result()
+
+    truncated = False
+    # Active-depth iterators only: no list of a wide directory's entries or sibling trees.
+    frames: list[tuple[Iterator[Path], str, _Budget | None]] = [
+        (_directory_entries(base), "", None)
+    ]
+    try:
+        while frames:
+            entries, group, invocation = frames[-1]
+            try:
+                entry = next(entries)
+            except StopIteration:
+                frames.pop()
+                continue
+            child = entry
+            child_group = entry.name if not group else group
+            info = entry.stat(follow_symlinks=False)
+            mode = info.st_mode
+            if stat.S_ISLNK(mode):
+                if _pytest_invocation(child) and not _pytest_current_alias(child):
+                    raise _AliasedInvocation("aliased pytest invocation root")
+                continue
+            if stat.S_ISDIR(mode):
+                child_invocation = invocation
+                if invocation is None and _pytest_invocation(child):
+                    child_invocation = _Budget()
+                frames.append((_directory_entries(child), child_group, child_invocation))
+                continue
+            if not stat.S_ISREG(mode):
+                continue
+            budget = unscoped if invocation is None else invocation
+            if budget.files >= max_files:
+                truncated = True
+                break
+            budget.files += 1
+            size = info.st_size
+            files += 1
+            total += size
+            per[child_group] = per.get(child_group, 0) + size
+        if not truncated and _directory_version(original) != _directory_version(
+            base.stat(follow_symlinks=False)
+        ):
+            raise OSError(116, "temp root changed during measurement")
+    except OSError as exc:
+        return result(error=_read_error(exc))
+    return result(truncated=truncated)
 
 
 def ensure_room(repo: Path, cfg: Config, lane: str) -> None:
@@ -233,16 +383,24 @@ def ensure_room(repo: Path, cfg: Config, lane: str) -> None:
 
 def _check(path: Path, lane: str, cap: int) -> None:
     got = usage(path)
-    if got.truncated or got.bytes > cap:
+    if got.error or got.truncated or got.bytes > cap:
         named = ", ".join(f"{n} ({b} bytes)" for n, b in got.top)
-        held = (
-            f"holds more than {got.files} files ({got.bytes}+ bytes counted, the scan stops there)"
-            if got.truncated
-            else f"holds {got.bytes} bytes"
-        )
+        if got.error:
+            held = (
+                f"could not be measured: {got.error} ({got.files} files, {got.bytes} bytes "
+                f"counted when it stopped), so [tmp].max_bytes {cap} cannot be admitted"
+            )
+        elif got.truncated:
+            held = (
+                f"could not be measured: the scan could not finish (more than {got.files} "
+                f"files, {got.bytes} bytes counted when it stopped), so it is held past "
+                f"[tmp].max_bytes {cap}"
+            )
+        else:
+            held = f"holds {got.bytes} bytes, past [tmp].max_bytes {cap}"
         raise TmpError(
-            f"the temp folder of lane {lane} {held}, past [tmp].max_bytes {cap}: largest "
-            f"{named or 'files'} (`ddflow work tmp` reports it; remove them or raise the cap)"
+            f"the temp folder of lane {lane} {held}: largest {named or 'files'} "
+            f"(`ddflow work tmp --clean` removes this lane's own leftovers; or raise the cap)"
         )
 
 
@@ -265,16 +423,14 @@ def report(repo: Path, cfg: Config, lane: str) -> dict[str, Any]:
         "lane_dir": str(lane_path),
         "bytes": got.bytes,
         "files": got.files,
-        "truncated": got.truncated,
+        "truncated": got.truncated or bool(got.error),
         "cap": cap,
-        "over": got.truncated or got.bytes > cap,
+        "over": bool(got.error) or got.truncated or got.bytes > cap,
         "top": [{"name": n, "bytes": b} for n, b in got.top],
         "system": is_system(repo, cfg),
     }
 
 
-#: A pytest run's own directory below ``pytest-of-<user>``.
-_RUN_DIR = re.compile(r"pytest-\d+")
 #: Bytes in a KiB, for the size line.
 _KIB = 1024
 _UNITS = ("B", "KiB", "MiB", "GiB", "TiB")
@@ -314,6 +470,99 @@ class RunEnd:
         return f"tmp: {self.name} holds {human(self.bytes)} in {n}{tail}"
 
 
+@dataclass(frozen=True)
+class ScratchRule:
+    """How a ci scratch tree is recognised and judged, handed in by the caller (the ci package
+    imports this module, so it cannot be imported back): its name prefix, its owner-marker
+    path, and the liveness rule (True alive, False gone, None unknown)."""
+
+    prefix: str
+    marker: Callable[[Path], Path]
+    alive: Callable[[Path], bool | None]
+
+
+def clean_lane(
+    repo: Path, lane: Path, scratch: ScratchRule, *, now: float, quiet_after_s: float
+) -> tuple[list[str], list[dict[str, str]]]:
+    """``(removed, kept)`` in ONE lane folder: the pytest run directories no live process owns,
+    and the ci scratch trees (``scratch.prefix``) whose owner process ``scratch.alive`` reports
+    GONE (False). A scratch tree is a throwaway merge a ci run made, never anyone's work. What stays
+    is named with why: a live or unjudgeable owner, or a removal that failed. A run directory
+    with NO owner marker (a pytest this project's conftest did not start) is only removed once
+    nothing in it changed for ``quiet_after_s``: a marker's absence is not proof of a dead run.
+    Bc79d8ff702."""
+    removed: list[str] = []
+    kept: list[dict[str, str]] = []
+    if not lane.is_dir():
+        return removed, kept
+    runs, unreadable = _pytest_runs(lane)
+    kept += [{"name": n, "why": "could not be read (permissions)"} for n in unreadable]
+    for d in runs:
+        name = str(d.relative_to(lane))
+        if run_in_progress(d):
+            kept.append({"name": name, "why": "a live pytest run owns it"})
+            continue
+        if not any(d.glob(RUN_MARK + "*")) and (
+            quiet_after_s <= 0 or _changed_within(d, now - quiet_after_s)
+        ):  # no quiet period configured: a markerless run is never judged dead
+            kept.append({"name": name, "why": "no owner marker and changed recently"})
+            continue
+        IFS.rmtree_owned(d)
+        _gone(d, name, removed, kept)
+    for d in sorted(lane.glob(f"{scratch.prefix}*")):
+        if not d.is_dir() or d.is_symlink():
+            continue
+        alive = scratch.alive(d)
+        if alive is not False:
+            why = "its ci run is alive" if alive else "its owner cannot be checked"
+            kept.append({"name": d.name, "why": why})
+            continue
+        _W.git(repo, "worktree", "remove", "--force", str(d))  # registered or not
+        IFS.rmtree_owned(d)
+        if _gone(d, d.name, removed, kept):
+            scratch.marker(d).unlink(missing_ok=True)
+    _W.git(repo, "worktree", "prune")
+    return removed, kept
+
+
+def _changed_within(d: Path, since: float) -> bool:
+    """Did anything under ``d`` change after ``since``? Unreadable counts as changed (keep)."""
+    try:
+        return d.lstat().st_mtime > since or any(p.lstat().st_mtime > since for p in d.rglob("*"))
+    except OSError:
+        return True
+
+
+def _gone(d: Path, name: str, removed: list[str], kept: list[dict[str, str]]) -> bool:
+    """Record ``d`` as removed only when it is really gone (a removal can fail silently)."""
+    if d.exists() or d.is_symlink():
+        kept.append({"name": name, "why": "could not be removed (permissions or I/O)"})
+        return False
+    removed.append(name)
+    return True
+
+
+def _pytest_runs(lane_path: Path) -> tuple[list[Path], list[str]]:
+    """``(every pytest run directory, the pytest-of-* folders that could not be listed)`` in one
+    lane folder: an unreadable folder is named, never a reason to stop the whole clean."""
+    out: list[Path] = []
+    unreadable: list[str] = []
+    for base in sorted(Path(lane_path).glob("pytest-of-*")):
+        if base.is_symlink() or not base.is_dir():
+            continue
+        try:
+            children = sorted(base.iterdir())
+        except FileNotFoundError:
+            continue  # removed meanwhile (another clean): nothing left to name
+        except OSError:
+            unreadable.append(base.name)
+            continue
+        out += [
+            d for d in children if _RUN_DIR.fullmatch(d.name) and d.is_dir() and not d.is_symlink()
+        ]
+    return out, unreadable
+
+
 #: The marker a running pytest leaves in its own base temp: ``.run-<pid>``.
 RUN_MARK = ".run-"
 
@@ -344,6 +593,14 @@ def finish_pytest_run(repo: Path, cfg: Config, current: Path, *, green: bool, no
     are touched: a base temp anywhere else (the system temp) is only measured."""
     current = Path(current)
     got = usage(current)
+    if got.error:
+        return RunEnd(
+            current.name,
+            got.bytes,
+            got.files,
+            green,
+            skipped=f"could not be measured: {got.error}",
+        )
     shared = shared_root(repo, cfg)
     if not _RUN_DIR.fullmatch(current.name) or not _under(current, shared) or is_system(repo, cfg):
         return RunEnd(
@@ -381,6 +638,8 @@ def trim_cache(repo: Path, cfg: Config) -> int:
         return 0
     cache = shared_root(repo, cfg) / "cache"
     got = usage(cache)
+    if got.error:
+        raise TmpError(f"the temporary cache could not be measured: {got.error}")
     if not got.truncated and got.bytes <= int(cfg.tmp.cache_max_bytes):
         return 0
     for child in sorted(cache.iterdir()):

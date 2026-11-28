@@ -7,7 +7,11 @@ delta = "github-copilot.md"
 [mcp]
 path = ".github/mcp.json"
 shape = "copilot"
-note = "Copilot's own surface, separate from VS Code's. The CLI also reads .github/mcp.json, the one meant to be committed and shared; entries carry type local and a tools allowlist. Adopt `vscode` as well to cover VS Code."
+note = "Copilot's own surface, separate from VS Code's. The CLI also reads .github/mcp.json, the one meant to be committed and shared; entries carry type local and a tools allowlist. Adopt `vscode` as well to cover VS Code. Lane door: a lane-private COPILOT_HOME whose mcp-config.json holds ddflow's one server (user source; workspace .mcp.json files load only in a trusted folder). Verified 2026-11-26 on @github/copilot 1.0.116 (probes/agents/copilot/out/p11; [mcp] takes no [facts] overlay, Bc41e66c025): the server connected (configSource user, 1 tool loaded, clientInfo copilot-cli) and the model was offered ddflow-ddflow_brief; an entry without type and tools is accepted. --additional-mcp-config takes a JSON string or @path (p12b exit 0) but a plain path is read as JSON and exits 1 (p12), and ddflow's argv placeholders are whole words, so it is not the door. A private home holds no GitHub login: a lane needs COPILOT_GITHUB_TOKEN/GH_TOKEN or a BYOK provider (COPILOT_PROVIDER_*); a route endpoint is not handed over yet (B7921b946e6)."
+config_file = "mcp-config.json"
+config_format = "json"
+config_key = "mcpServers"
+home_env = "COPILOT_HOME"
 
 [instructions]
 reads = [".github/copilot-instructions.md", ".github/instructions/**/*.instructions.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md"]
@@ -53,11 +57,127 @@ dir = ".github/agents"
 [worktrees]
 dir = "<repo>.worktrees"
 
+[detect]
+process_names = ["copilot"]
+client_names = ["copilot-cli"]
+
+[headless]
+argv = ["copilot"]
+model_flag = "--model"
+effort_flag = "--reasoning-effort"
+output_flag = "--output-format"
+output_format = "json"
+resume_flag = "--resume"
+prompt_flag = "-p"
+autonomy = "scoped"
+exit_codes = { "0" = "the turn completed (result event exitCode 0)", "1" = "usage error: an unknown flag, or --additional-mcp-config given a plain path" }
+
+[autonomy]
+profiles = { scoped = "--allow-tool write --allow-tool shell --allow-tool ddflow --deny-tool 'shell(git push)'", allow-all-tools = "--allow-all-tools" }
+
+[facts."headless.prompt_flag"]
+s = "verified"
+src = "probe: copilot -p <text> ran non-interactive and answered (probes/agents/copilot/out/p16); copilot's positional word is COMMAND, a subcommand (Ba6b92a358e)"
+d = "2026-11-26"
+ver = "1.0.116"
+by = "container probe, aa-B"
+
+[facts."headless.argv"]
+s = "verified"
+src = "probe: copilot with the prompt on stdin and no -p ran non-interactive and answered, exit 0 (probes/agents/copilot/out/p11-home-stdin); -p <text> also (p16)"
+d = "2026-11-26"
+ver = "1.0.116"
+probe = "copilot --model probe-model --allow-all-tools --output-format json < prompt (BYOK canned stub, COPILOT_OFFLINE=true, no model called)"
+by = "container probe, aa-B"
+note = "copilot --help: -p/--prompt runs non-interactive; -C <dir> changes the working directory; --fleet mentions piped stdin as a prompt source. The lane sends the task on stdin"
+
+[facts."headless.model_flag"]
+s = "verified"
+src = "probe: --model probe-model reached the stub (model.call_start model probe-model, p11)"
+d = "2026-11-26"
+ver = "1.0.116"
+by = "container probe, aa-B"
+
+[facts."headless.effort_flag"]
+s = "verified"
+src = "probe: copilot --help lists --reasoning-effort <level> (none, minimal, low, medium, high, xhigh, max; supported levels depend on the model)"
+d = "2026-11-26"
+ver = "1.0.116"
+by = "container probe, aa-B"
+note = "the flag is read from --help; a run with it was not made"
+
+[facts."headless.output_flag"]
+s = "verified"
+src = "probe: --output-format json printed JSONL (p11)"
+d = "2026-11-26"
+ver = "1.0.116"
+by = "container probe, aa-B"
+
+[facts."headless.output_format"]
+s = "verified"
+src = "probe: --output-format json (probes/agents/copilot/out/p11-home-stdin.stdout)"
+d = "2026-11-26"
+ver = "1.0.116"
+by = "container probe, aa-B"
+note = "events seen: session.start {sessionId}, session.mcp_server_status_changed, session.mcp_server_tools_loaded, user.message, assistant.turn_start, model.call_start, assistant.message_delta, assistant.message {content, toolRequests}, model.call_final_result, assistant.turn_end, session.usage_checkpoint {totalNanoAiu, totalPremiumRequests}, assistant.idle, result {sessionId, exitCode, usage {premiumRequests, totalApiDurationMs, sessionDurationMs, codeChanges}}. No token or USD cost in the stream (premium requests and AI units only): cost is unavailable, never 0. --usage-output-file is in --help, not observed. No stream rules ship yet (lane C)"
+
+[facts."headless.resume_flag"]
+s = "verified"
+src = "probe: --resume <sessionId> printed session.resume with the same sessionId and answered, exit 0 (probes/agents/copilot/out/p13-resume)"
+d = "2026-11-26"
+ver = "1.0.116"
+by = "container probe, aa-B"
+note = "--session-id <uuid> sets the id of a new session (help, not run); --continue resumes the most recent"
+
+[facts."headless.exit_codes"]
+s = "verified"
+src = "probe: 0 after a completed turn (p11, p13, p15, p16, p12b); 1 for an unknown flag (p14) and for --additional-mcp-config with a plain path (p12)"
+d = "2026-11-26"
+ver = "1.0.116"
+by = "container probe, aa-B"
+note = "the exit code of a failed or refused turn against the real service was not observed"
+
+[facts."headless.autonomy"]
+s = "verified"
+src = "probe: the scoped profile launched headless and completed a turn, exit 0 (probes/agents/copilot/out/p15-scoped)"
+d = "2026-11-26"
+ver = "1.0.116"
+by = "container probe, aa-B"
+note = "scoped allows file writes, EVERY shell command and the ddflow MCP server's tools, and denies a top-level git push (deny rules win over every allow, help). It is not a security boundary: a push wrapped in another command (bash -lc ...) or any network command is still allowed, and it does not limit network access; what keeps a lane in bounds is ddflow's lane hooks (lease-checking git hook), the private home and the worktree. It differs from allow-all-tools only by that deny. Its effect on a real tool call was not observed (the canned turn called no tool). Non-interactive mode denies a tool request no allow rule approves (help). One-shot spawn plans give the task after [headless].prompt_flag (-p); launched lanes keep the prompt on stdin (fixed Ba6b92a358e: a positional brief was read as a subcommand)"
+
+[facts."autonomy.profiles"]
+s = "verified"
+src = "probe: scoped launched (p15), --allow-all-tools launched (p11, p13, p16); rule syntax from copilot help permissions"
+d = "2026-11-26"
+ver = "1.0.116"
+by = "container probe, aa-B"
+note = "--allow-all / --yolo (tools, paths and URLs) exist and are deliberately not offered: the operator decides. --assisted-approval (a probabilistic judge) and --sandbox (OS sandbox) exist in --help, not run"
+
+[facts."detect.process_names"]
+s = "unverified"
+src = "probe: the command is copilot (copilot --version -> GitHub Copilot CLI 1.0.116, npm @github/copilot@1.0.116)"
+d = "2026-11-26"
+by = "container probe, aa-B"
+note = "the COMMAND name is verified; the running process comm was not inspected (an npm-installed Node.js entry point; comm is likely node)"
+
+[facts."detect.client_names"]
+s = "verified"
+src = "probe: the MCP initialize copilot sent carried clientInfo name copilot-cli, version 1.0.116, after a server/discover request (probes/agents/copilot/out/p11-mcp-server-log.txt)"
+d = "2026-11-26"
+ver = "1.0.116"
+by = "container probe, aa-B"
+
 [verified]
 date = "2026-10-09"
 sources = ["https://docs.github.com/en/copilot/reference/hooks-reference"]
 record = "R-hx-copilot"
-unverified = ["session id env var", "MCP prompts as commands"]
+unverified = [
+  "session id env var",
+  "MCP prompts as commands",
+  "a failed turn's exit code and the stream of a real tool call; probe: one service call (ask first)",
+  "--usage-output-file and --max-ai-credits (help only; credits, not USD)",
+]
+probe = "2026-11-26 container probe of @github/copilot 1.0.116 (probes/agents/copilot/probe.sh reproduces every recorded output): npm https://registry.npmjs.org/@github/copilot/-/copilot-1.0.116.tgz sha512 integrity p49NeoOAosQItZ5bnGHYT3UCcJG0wDUkSMz/3+dXtK/Mu3GsFhzDdHVF9D8wg4Wu1YQT20IZd9ryo5U8quCrew== (shasum b632096eb8e85b23478b6651b5f697735360c90c), installed at image build; node:22-bookworm-slim, non-root uid 10001, cap-drop ALL, no-new-privileges, docker --internal network with no route out, only an empty probe dir mounted, no GitHub login or token; a BYOK canned OpenAI stub on 127.0.0.1 in the container with COPILOT_OFFLINE=true (no model called). Container, network and image removed afterwards"
 
 # P-spawn.facts: how delegation behaves (research doc: docs/ddflow/research/spawn-semantics.md).
 [spawn]

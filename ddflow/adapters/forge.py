@@ -26,7 +26,7 @@ whose JSON is the API's own documented shape.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -49,6 +49,23 @@ class ForgeUnavailable(RuntimeError):
 
 class ForgeError(RuntimeError):
     """The forge was asked and refused (a protected branch, a stale head, a bad base)."""
+
+
+@dataclass(frozen=True)
+class Approval:
+    """One approving review of the request's CURRENT head: who, and what kind of account.
+
+    ``kind`` is "bot" when the forge says the actor is a bot (GitHub's GraphQL ``Bot``
+    type), "user" otherwise; `ddflow.core.pr_approvers` also reads the login's shape
+    (``[bot]``, GitLab's project/group bot users), so an adapter need not guess.
+    """
+
+    login: str
+    kind: str = "user"  # user | bot
+    #: When it was given, as the forge's ISO-8601 text, where the forge dates approvals
+    #: instead of tying them to a commit (GitLab); "" otherwise, or when it could not be
+    #: dated. `ddflow.core.pr_approvers` compares it with `PRInfo.head_at`.
+    at: str = ""
 
 
 @dataclass
@@ -82,6 +99,27 @@ class PRInfo:
     #: How many commits the request carries (0 when the forge does not say). A rebase-merge
     #: lands exactly this many on the base; a squash or a merge commit lands one (B178).
     commits: int = 0
+    #: Who approved the CURRENT head, with their kinds (SH-bot-approval-guard). Read only
+    #: when `review` is "approved": under ``pr_merge = "on_approval"`` a merge needs a
+    #: PERSON among them -- never a bot, the author, or the login the forge CLI acts as.
+    approvals: list[Approval] = field(default_factory=list)
+    #: False until an adapter actually READ the approvers. A forge that could not say who
+    #: approved counts nobody (never guessed), so the safe default is "not known".
+    approvals_known: bool = False
+    #: The request's author and the login ddflow's forge CLI acts as ("" when unread).
+    author: str = ""
+    viewer: str = ""
+    #: When the CURRENT head was pushed, as the forge's ISO-8601 text, for a forge whose
+    #: approvals carry a time rather than a commit (GitLab); "" otherwise. Set: an approval
+    #: older than this, or undated, does not count.
+    head_at: str = ""
+    #: Why the approvers are unknown, when `approvals_known` is False ("" otherwise).
+    approvals_note: str = ""
+    #: Whether the request merges cleanly: "mergeable" | "conflicting" | "unknown" ("" when
+    #: the forge was not asked). A conflict is work for the author, not a reviewer's "no".
+    mergeable: str = ""
+    #: Review threads still open; -1 until someone counted them (`Forge.threads`).
+    unresolved_threads: int = -1
 
     def event_data(self, forge: str) -> dict[str, Any]:
         return {
@@ -134,6 +172,73 @@ class Thread:
 
 #: One thread's opening comment is read for what it asks, not archived.
 THREAD_BODY_MAX = 600
+
+
+@dataclass(frozen=True)
+class CheckRow:
+    """One check on the request's head: a GitHub check run, or a GitLab pipeline job.
+
+    ``status`` is queued | in_progress | completed; ``conclusion`` (only once completed)
+    is success | failure | neutral | cancelled | skipped | timed_out | action_required |
+    stale. ``text`` is the check's own output (summary and text), clipped to its TAIL --
+    where a bot reviewer puts its machine-readable verdict line. ``app_login`` names the app
+    or bot that posted it ("" for a plain CI job). ``log_ref`` is what `Forge.check_log`
+    takes. Every text here is forge text a PR author or CI log can write: untrusted DATA,
+    which the service layer redacts and fences before anyone reads it.
+    """
+
+    name: str
+    status: str = ""
+    conclusion: str = ""
+    title: str = ""
+    text: str = ""
+    app_login: str = ""
+    log_ref: str = ""
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "status": self.status,
+            "conclusion": self.conclusion,
+            "title": self.title,
+            "text": self.text,
+            "app_login": self.app_login,
+            "log_ref": self.log_ref,
+        }
+
+
+@dataclass(frozen=True)
+class ReviewRow:
+    """One review: who (login and kind, as `Approval`), its state (approved |
+    changes_requested | commented | dismissed | pending), the commit it was made on and its
+    body, clipped. GitLab names approvals only, so its rows are all "approved"."""
+
+    login: str
+    kind: str = "user"  # user | bot
+    state: str = ""
+    commit: str = ""
+    body: str = ""
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "login": self.login,
+            "kind": self.kind,
+            "state": self.state,
+            "commit": self.commit,
+            "body": self.body,
+        }
+
+
+def tail(text: str, limit: int) -> str:
+    """The LAST ``limit`` characters of ``text``, marked when cut: a log's failure and a
+    bot's verdict line are at the end, so a head cut would keep the noise and drop both."""
+    text = (text or "").rstrip()
+    if limit <= 0:
+        return ""
+    if len(text) <= limit:
+        return text
+    marker = "[... earlier output cut]\n"
+    return marker + text[-max(0, limit - len(marker)) :] if limit > len(marker) else text[-limit:]
 
 
 def _run(repo: Path, argv: list[str], *, timeout: int = 120) -> Any:
@@ -242,6 +347,16 @@ class Forge(Protocol):
 
     def resolve(self, number: int, thread_id: str) -> None:
         """Mark a review thread resolved."""
+
+    def checks(self, number: int) -> list[CheckRow]:
+        """The checks on the request's current head (check runs / pipeline jobs)."""
+
+    def check_log(self, ref: str, max_chars: int) -> str:
+        """The tail of one check's log (a `CheckRow.log_ref`), at most ``max_chars``.
+        A ref this adapter did not make is a ``ValueError``."""
+
+    def reviews(self, number: int) -> list[ReviewRow]:
+        """The request's reviews (GitLab: its approvals)."""
 
 
 #: The forge adapters, keyed by their `name`. `GitHub` and `GitLab` register when first

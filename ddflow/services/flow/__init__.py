@@ -56,6 +56,9 @@ _SUBMODULE_OF = {
     "ThreadsReport": "_threads",
     "_already": "_threads",
     "review_threads": "_threads",
+    # checks (CS-forge-checks-read)
+    "ChecksReport": "ship_status",
+    "pr_checks": "ship_status",
     # version
     "VersionPlan": "_version",
     "_ref": "_version",

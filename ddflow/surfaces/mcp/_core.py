@@ -203,7 +203,10 @@ _FIRST_CALL_TRIES = 3
 _OPTIONAL_KEYS = ("export_refresh", "ci", "progress", "guidance", "glob_warnings")
 #: Extra projected fields only the named operation can produce, keyed by registry command.
 #: Global optional fields would pollute every tool's output schema and token cost.
-_OPTIONAL_KEYS_BY_COMMAND = {"complete": ("release",), "phase_complete": ("release",)}
+_OPTIONAL_KEYS_BY_COMMAND = {
+    "complete": ("release", "override_by"),
+    "phase_complete": ("release",),
+}
 
 
 def _optional_keys_for(command: str) -> tuple[str, ...]:

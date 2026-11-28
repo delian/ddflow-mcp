@@ -15,6 +15,21 @@ route), `--effort`, `--permissions` (a profile of the worker's harness), `--budg
 `--worktree new|adopt|none`, `--task` (text added to the item's brief), `--depth` (the caller's
 own spawn depth) and `--remote` (ddflow runs where it cannot reach your shell or files).
 
+## One call: plan and act (P-spawn.engine)
+
+`ddflow spawn --worker W --item I [--task T] [--model M ...]` (no `--plan`, no `--run`) plans the
+worker and ACTS on the plan's route: the supervised `run` route is started at once (the same
+`spawn --run` with the plan's template and item: claim, worktree, detached supervisor) and the lane
+id comes back with the plan; any other route (native, process, manual) returns the plan's exact
+instruction for the caller to carry out, saying nothing was started (ddflow starts only a
+supervised lane by itself); a refused plan is refused with each next call. The reply's `engine`
+says which (`start`, `instruct`, `refuse`) and why. `--blocking` starts the lane and then waits for
+it like `spawn wait` (bounded by `spawn.wait_timeout_s`, exit 2 on timeout); it is refused unless
+`spawn.allow_blocking` is true, since a master that blocks holds its own session. The lane's
+registry entry records the master as its parent. Over MCP: `ddflow_admin action=spawn worker=W
+item=I` (`blocking=true timeout=N`). Prompt: "get kilo to do X1" -> `ddflow spawn --worker kilo
+--item X1`.
+
 ## What the plan says
 
 - `route`: `run` (the supervised `ddflow spawn --run --template T --item I`: private home, MCP door,
@@ -95,10 +110,58 @@ and writes the lane's one `lane.ended` event when it ends. The kill switch is th
 plus the file named by `spawn.kill_file`; both stop NEW runs. Stopping a running lane (`spawn stop`) is
 a later item (XA-spawn-stop).
 
+## Results back to the master (AA-spawn-result)
+
+`ddflow spawn status <lane> --result` adds the lane's `result`; `ddflow spawn wait <lane> [--timeout S]`
+reads the lane every `spawn.wait_poll_s` until it is over, or until the timeout (capped by
+`spawn.wait_timeout_s`), and returns the same result with `timed_out` and the call that waits again
+(`poll`) and exit 2; it never blocks past the cap, and a non-finite `--timeout` is refused. The result: `state`, `over`, the end `class`, `exit_code` and
+`exit_meaning` from the lane's `lane.ended` record, `final_message` (the newest settled text, at most
+`spawn.result_chars` characters, cut and counted; `unavailable` or `possibly stale` when the events
+file was not read whole or events were dropped), `usage` (tokens, `cost_usd` and `cost_basis`:
+`stream` or `unavailable`, never 0), `worktree`, `branch`, `base`, `ahead` (commits on the branch
+past the base, -1 when unreadable) and the item's `gates` by outcome. The final message is the
+worker's text, so it comes FENCED as data (`<ddflow-record kind="handback" trust="agent">`): an
+"approved" sentence inside it is a quote, never an approval. Its hazard scan is SE-hazard-scan's
+engine; until it ships, `scan` says `unavailable`. Over MCP: `ddflow_admin action=spawn verb=wait
+lane=L timeout=60` or `verb=status lane=L result=true`. Prompt: "wait for lane L and show me what it
+did" -> `ddflow spawn wait L`.
+
+## Being told when a lane ends (P-spawn.notify)
+
+A master need not poll: the supervisor's one `lane.ended` event (written while `lanes.end_record` is
+on, the default; off, the master reads `spawn status` itself) is a BINDING change in the change feed
+(`lane <id> finished|failed|stalled|interrupted|ended`, with the item, the end class and the exit
+meaning, and the call that reads the result). The doors that already deliver binding changes hand it to the lane's
+MASTER only (the master the lane's registry entry names: the agent that ran `spawn --run`, on this
+machine; a master that is gone hears nothing, and the end stays readable with `spawn status` and
+`ddflow changes`), once: the hook
+push at the master's next tool call where its harness has a hook, the note on its next MCP reply,
+and its brief's "Changed since you last looked". It is fenced as data and bounded by `[changes]`
+like every other change (`changes.enabled`, `changes.min_interval_s`, `changes.hook_max_tokens`).
+`ddflow spawn wait <lane>` stays for a master that wants to block. `ddflow changes` lists the lane
+entries too.
+
+## Bounded lane files (XA-spawn-prune)
+
+Each spawned lane leaves `.ddflow/local/lanes/<lane>.json`, its `.log`, its `.events.jsonl` and its
+private home; each `{prompt_file}` plan leaves a brief under `.ddflow/local/spawn/briefs/`. At every
+`spawn --run`, all but the newest `spawn.keep_ended` ended lanes lose those files (oldest end first);
+a live lane is never touched, and a lane whose files cannot all be removed keeps its entry until a
+later run removes them. A brief is an input a planned worker may not have read yet, so it is bounded
+by age, not by count: each plan that writes a brief first removes the briefs last written more than
+`spawn.brief_max_age_s` ago (7 days by default, 0 removes none; planning the same brief again restarts its age), on
+every route, also when nothing is ever run (a remote caller's copy on its own machine is its own
+to remove). The committed record of a run, its `lane.ended` event,
+stays. A lane's agent identity writes its own committed event shard (`.ddflow/events/<lane>.jsonl`,
+a few events per run): accepted and measured here, not pruned (it is the log). `ddflow spawn status`
+with no lane lists the known lanes, newest first, each in the state `spawn status <lane>` reports
+(at most `spawn.list_rows`, with a count of the rest).
+
 ## Knobs
 
 `[spawn]`: `enabled`, `max_total_budget_usd`, `kill_file`, `event_log_bytes`, `route_order`, `max_children`, `max_depth`, `default_profile`, `require_model`,
-`require_budget_cap`, `where` and `brief_chars`. Set them in the config file at any layer, with
+`require_budget_cap`, `where`, `brief_chars`, `result_chars`, `wait_timeout_s`, `wait_poll_s`, `keep_ended`, `brief_max_age_s`, `list_rows` and `allow_blocking`. Set them in the config file at any layer, with
 `ddflow config spawn.<knob> <value>`, or over MCP with `ddflow_configure`. A harness descriptor's `[headless]` section is the source of its argv and flags (it wins);
 `templates/spawn_facts.toml` tops up what a descriptor has no field for (budget flag, cwd flag, native
 call) and answers alone for a harness whose descriptor has no `[headless]`.

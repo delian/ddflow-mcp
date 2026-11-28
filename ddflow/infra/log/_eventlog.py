@@ -8,11 +8,10 @@ import json
 import os
 import stat
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeVar
 
-from ...adapters.http import local_endpoint as _is_local_endpoint
+from ...adapters.http import local_endpoint as _is_local_endpoint  # noqa: F401 -- read from here by tests
 from ...config import Config, LogConfig, SessionConfig
 from ...core import ids as IDS
 from ...core import redact as R
@@ -25,8 +24,8 @@ from .. import blobstore as BS
 from .. import fsio
 from .. import hostinfo as H
 from .. import shardmeta as SMT
-from .. import tomlcfg as TC
 from ._agent import default_agent_id
+from ._eventlog_redact import _declared_model_ids, _reviewer_redact_names
 from ._guard import _GuardMixin
 from ._lock import _HELD, _flock, _held_key
 from ._read import _last_line, _ReadMixin
@@ -37,50 +36,6 @@ from ._skew import LogMark
 _STAMP_EXEMPT = frozenset({SEEN_KIND, SKEW_OVERRIDDEN_KIND, CAPABILITIES_KIND})
 
 T = TypeVar("T")
-
-
-@dataclass
-class _LocalReviewer:
-    """The reviewer fields redaction cares about: name, model and local endpoint."""
-
-    name: str = ""
-    model: str = ""
-    base_url: str = ""
-
-
-def _reviewer_redact_names(root: Path) -> list[str]:
-    """The LOCAL configured reviewers' service names and model strings.
-
-    A local reviewer's endpoint names a private address, so its service name and model
-    are none of a secret, a host, a path or the machine's own name: the committed-log
-    name pass must learn them or they leak into the pushed shards as review evidence
-    (bug B8ef0d325ed). A public reviewer's name and model name a public endpoint and
-    stay. Read with ``toilcfg`` (infra), never ``services.review``, so the log stays on
-    its own layer; anything unreadable is the caller's fallback, not this write's.
-    """
-    try:  # anything failing to load is the caller's fallback, not this write's
-        out: list[str] = []
-        blocks = TC.overlay_array(
-            TC.config_paths(root, "reviewers.toml"),
-            "reviewer",
-            _LocalReviewer,
-            key="name",
-            fallback_key="model",
-            lenient=True,
-            quiet=True,
-        )
-        for name, spec in blocks.items():
-            where = spec if isinstance(spec, dict) else {}
-            if not _is_local_endpoint(str(where.get("base_url") or "")):
-                continue
-            if name:
-                out.append(name)
-            model = str(where.get("model") or "")
-            if model and model != name:
-                out.append(model)
-        return out
-    except Exception:
-        return []
 
 
 #: Called after each event is on disk, under the append lock: `(log, event, size_before,
@@ -139,6 +94,8 @@ class EventLog(_GuardMixin, _ReadMixin):
         self._fold_retries: int | None = None
         self._meta: SMT.ShardMeta | None = None
         self._redactor: Any = None
+        self._redactor_for: Any = None
+        self._model_names: frozenset[str] = frozenset()
         self._lookup_net = True
         self._caps_active: set[str] | None = None
         self.skipped_lines = 0
@@ -445,23 +402,44 @@ class EventLog(_GuardMixin, _ReadMixin):
                 # `[upstream].redact_extra`, once that section exists (`names_for`)
                 up = getattr(cfg, "upstream", None)
                 names = [str(n) for n in (getattr(up, "redact_extra", None) or [])]
-                names.extend(_reviewer_redact_names(self.root))
+                models: set[str] = set()
+                protected = set(names)  # configured names: never a model id, whatever says so
+                names.extend(_reviewer_redact_names(self.root, models))
+                held = {n.casefold() for n in protected}
+                self._model_names = frozenset(m for m in models if m.casefold() not in held)
             except Exception:
                 # an unreadable config: the built-in patterns for THIS write, and the config is
                 # read again on the next one, so a fixed config is not shadowed by the fallback
                 patterns, cached = session_secret_patterns(SessionConfig()), False
+                self._model_names = frozenset()  # nothing is spared on a fallback
             host = H.hostname()
             # the `log` profile's machine-local inputs, as `services.redact_report.redactor`
             # resolves them: this machine's hostname and $HOME, no repo root
-            red = R.Redactor(
-                "log",
-                secret_patterns=patterns,
-                names=names,
-                hostname=host,
-                home=os.path.expanduser("~"),
-            )
+
+            def build(spared: frozenset[str] = frozenset()) -> Any:
+                return R.Redactor(
+                    "log",
+                    secret_patterns=patterns,
+                    names=[n for n in names if n not in spared],
+                    hostname=host,
+                    home=os.path.expanduser("~"),
+                )
+
+            red = build()
+            self._redactor_for = build
             if cached:
                 self._redactor = red
+        # A reviewer's MODEL string this event declares to be a model id is kept, in this
+        # event only; every other name, and that string in any other event, is redacted.
+        # The name pass is case-blind and cuts a name out of a longer value, so: every
+        # configured MODEL string that occurs in a declared model id is spared, in this event
+        # (the id itself, a shorter model inside it such as `lab/Writer-Pro` in
+        # `lab/Writer-Pro-0813`, or the configured base of a dated or provider-qualified id).
+        # A service name inside one is a name and is not spared.
+        declared = [v.casefold() for v in _declared_model_ids(kind, data)]
+        spared = frozenset(m for m in self._model_names if any(m.casefold() in d for d in declared))
+        if spared:
+            red = self._redactor_for(spared)
         try:
             return R.redact_event_data(kind, data, red, lookup_network=self._lookup_net)
         except PatternError:
