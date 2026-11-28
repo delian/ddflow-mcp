@@ -203,8 +203,11 @@ def test_a_machine_local_scrub_env_reaches_a_gate_run_in_the_items_worktree(repo
     assert "[unset|unset|unset]" in json.loads(out)["evidence"]["tail"], out
 
 
+@pytest.mark.parametrize("global_json", [False, True])
 @pytest.mark.parametrize("typed_agent", [False])
-def test_b29b9b538f8_nested_ci_uses_the_typed_agents_temp_lane(repo, monkeypatch, typed_agent):
+def test_b29b9b538f8_nested_ci_uses_the_typed_agents_temp_lane(
+    repo, monkeypatch, typed_agent, global_json
+):
     """Without an outer --agent, the claimed holder owns nested CI's temp lane."""
     run_cli(repo, "init")
     probe = (
@@ -214,7 +217,8 @@ def test_b29b9b538f8_nested_ci_uses_the_typed_agents_temp_lane(repo, monkeypatch
         "'agent':os.environ.get('DDFLOW_AGENT','unset')}))"
     )
     inner = f"{shlex.quote(sys.executable)} -c {shlex.quote(probe)}"
-    ci_command = f"ddflow ci run --command {shlex.quote(inner)}"
+    ci_cli = "ddflow --json" if global_json else "ddflow"
+    ci_command = f"{ci_cli} ci run --command {shlex.quote(inner)}"
     if typed_agent:
         (repo / ".ddflow" / "config.toml").write_text('[agent]\nid = "team-agent"\n')
     (repo / ".ddflow" / "gates.toml").write_text(f"[gate.ci]\ncommand = {json.dumps(ci_command)}\n")
@@ -250,6 +254,8 @@ def test_b29b9b538f8_nested_ci_uses_the_typed_agents_temp_lane(repo, monkeypatch
     code, out, err = run.returncode, run.stdout, run.stderr
 
     assert code == 0, (out, err)
+    output_host = json.loads(out)["evidence"]["output_log_host"]
+    assert output_host == ("lane-7" if typed_agent else "ambient-must-not-leak")
     seen = json.loads((repo / "seen.json").read_text())
     lane = repo.resolve() / ".ddflow" / "local" / "tmp" / "lane-7"
     assert seen == {"temp": str(lane), "agent": "unset"}, seen
