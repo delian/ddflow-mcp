@@ -13,8 +13,7 @@ from ._mergecore import GIT_REFUSED, _merge_retrying_stash
 from ._mergeroll import _lost_race, _put_back
 from ._state import UNREADABLE, ahead, dirty, unreadable
 
-#: git's refusal before it starts a merge over an already-open one. Unlike a conflict, this
-#: result gives this attempt no ownership of the existing index, paths, or MERGE_HEAD.
+#: git refuses before starting over an open merge: the existing state is not this attempt's.
 _ALREADY_OPEN = "You have not concluded your merge (MERGE_HEAD exists)"
 
 
@@ -183,7 +182,21 @@ def _after_lost_race(
     refusal = _merge_open_refusal(tree, r)
     if refusal is not None:
         return refusal, start, True
+    settled = _rollback_state(tree)
     again = head_sha(tree)
+    before_retry = _merge_open_refusal(
+        tree, G.GitResult(GIT_REFUSED, "", "the merge retry was not started")
+    )
+    if before_retry is None and (settled is None or _rollback_state(tree) != settled):
+        before_retry = G.GitResult(
+            GIT_REFUSED,
+            "",
+            "After put-back, another merge or write changed the checkout state, or git could "
+            f"not certify it unchanged. Retry NOT started; leave {tree}'s paths and index "
+            "untouched for their owner.",
+        )
+    if before_retry is not None:
+        return before_retry, again, True
     retry = _merge_retrying_stash(tree, args, cfg)
     if not retry.ok and _lost_race(retry.err or retry.out):
         refusal = _put_back_refusal(tree, source, again, retry) or _merge_open_refusal(tree, retry)
@@ -211,6 +224,19 @@ def _put_back_refusal(tree: Path, source: str, start: str, r: G.GitResult) -> G.
         f"Whole-tree abort was NOT run: it could discard that state. {tree} is left "
         "mid-merge for a person; the protected paths and MERGE_HEAD are untouched.",
     )
+
+
+def _rollback_state(tree: Path) -> str | None:
+    """A bounded exact checkout-state snapshot for the single-retry safety comparison."""
+    result = _W.git(
+        tree,
+        "status",
+        "--porcelain",
+        "-z",
+        "--untracked-files=all",
+        timeout=G.LISTING_TIMEOUT,
+    )
+    return result.out if result.ok else None
 
 
 def _merge_open_refusal(tree: Path, r: G.GitResult) -> G.GitResult | None:
@@ -256,6 +282,7 @@ def _finish_failed_merge(
         return r
     if not r.ok and was_merging is True:
         return G.GitResult(r.code, r.out, r.err, attempted=False)  # someone else's merge
+    # Not `not was_merging`: None still gets the re-probe and its indeterminate warning.
     if not r.ok and was_merging is not True:
         now = merging(tree)
         if now and was_merging is False:

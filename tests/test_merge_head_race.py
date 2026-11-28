@@ -16,6 +16,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from ddflow.config import Config
 from ddflow.infra import git as G
 from ddflow.infra import worktree as W
@@ -825,6 +827,64 @@ def test_a_same_source_merge_opened_just_before_retry_is_never_aborted(tmp_path,
     assert _run(repo, "show", ":code.py") == "peer's same-source retry resolution"
     assert _run(repo, "rev-parse", "MERGE_HEAD") == _run(repo, "rev-parse", "item")
     assert aborts == []
+    assert not r.ok and "another merge" in r.err.casefold(), r.err
+
+
+@pytest.mark.parametrize("resolve_all", [False, True])
+def test_a_conflicting_peer_squash_before_retry_is_never_reset(tmp_path, monkeypatch, resolve_all):
+    """A peer squash has no MERGE_HEAD; its staged resolutions are still not ours."""
+    repo = _repo(tmp_path)
+    (repo / "peer.txt").write_text("base peer\n")
+    _run(repo, "add", "peer.txt")
+    _run(repo, "commit", "-qm", "shared peer file")
+    _run(repo, "checkout", "-q", "-b", "other")
+    (repo / "peer.txt").write_text("other peer\n")
+    (repo / "shard.jsonl").write_text("other shard\n")
+    _run(repo, "commit", "-qam", "other work")
+    _run(repo, "checkout", "-q", "main")
+    (repo / "peer.txt").write_text("main peer\n")
+    (repo / "shard.jsonl").write_text("main shard\n")
+    _run(repo, "commit", "-qam", "main work")
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    original = W.git
+    real_head = M.head_sha
+    retries = []
+
+    def git(where, *args, **kw):
+        if args[:1] == ("merge",) and args[1:2] not in (("--abort",), ("--quit",)):
+            retries.append(args)
+        return original(where, *args, **kw)
+
+    def head(where):
+        sha = real_head(where)
+        conflict = original(repo, "merge", "--squash", "other")
+        assert not conflict.ok
+        (repo / "peer.txt").write_text("peer's squash resolution\n")
+        assert G.run(repo, "add", "peer.txt", *(["shard.jsonl"] if resolve_all else [])).ok
+        assert G.unmerged(repo) == ([] if resolve_all else ["shard.jsonl"])
+        assert M.merging(repo) is not resolve_all
+        return sha
+
+    monkeypatch.setattr(W, "git", git)
+    monkeypatch.setattr(M, "head_sha", head)
+
+    r, _again, _protected = M._after_lost_race(
+        repo,
+        ["merge", "--no-ff", "-m", "retry", "item"],
+        Config(),
+        G.GitResult(128, "", RACE),
+        False,
+        "item",
+        start,
+    )
+
+    assert (repo / "peer.txt").read_text() == "peer's squash resolution\n", r.err
+    assert _run(repo, "show", ":peer.txt") == "peer's squash resolution"
+    assert _run(repo, "diff", "--name-only", "--diff-filter=U") == (
+        "" if resolve_all else "shard.jsonl"
+    )
+    assert retries == []
     assert not r.ok and "another merge" in r.err.casefold(), r.err
 
 
