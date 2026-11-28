@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import re
 
+from ...adapters import fs as FS
+
 _NODE = re.compile(r"[\w./-]+\.py::[^\s`]+")
 
 
@@ -38,8 +40,12 @@ def _checkable(probe: str) -> bool:
     )
 
 
-#: A file path: a directory part and an extension (``n/a`` is not one).
-_FILE = re.compile(r"[\w.-]+/[\w./-]*\.\w+")
+#: A file path: slash-separated words, optional absolute root and extension, or a root filename
+#: with a nonnumeric extension. ``n/a`` and version numbers are not paths.
+_FILE = re.compile(
+    r"(?<![\w./-])(?!(?:n/a)\b)(?:/?[\w.-]+(?:/[\w.-]+)+|[\w.-]*\.[A-Za-z]\w*)\b",
+    re.IGNORECASE,
+)
 #: A commit sha in a refutation: letters and digits, so neither a word ("defaced") nor a
 #: number (a date) is one.
 _COMMIT = re.compile(r"\b(?=[a-f]*[0-9])(?=[0-9]*[a-f])[0-9a-f]{7,40}\b")
@@ -58,13 +64,68 @@ _RUN_NEEDS_SCRIPT = {
     ("uv", "run"),
     ("poetry", "run"),
 }
+#: Options before a runner's script. Unknown leading options are refused conservatively; after
+#: the script, options belong to that script and need no interpretation here.
+_RUN_OPTIONS_WITH_VALUE = {
+    "-p",
+    "-w",
+    "--config-setting",
+    "--cwd",
+    "--directory",
+    "--extra-index-url",
+    "--filter",
+    "--group",
+    "--index",
+    "--index-url",
+    "--prefix",
+    "--project",
+    "--python",
+    "--with",
+    "--with-requirements",
+    "--workspace",
+}
+_RUN_FLAGS = {"--frozen", "--if-present", "--locked", "--no-project", "--no-sync", "--silent"}
+#: Common command names keep the validation deterministic when a developer has not installed an
+#: optional runner. Any other real runner is accepted through PATH, not a configurable name list.
+_COMMAND_WORDS = {
+    "ddflow",
+    "git",
+    "go",
+    "make",
+    "npm",
+    "pnpm",
+    "poetry",
+    "py.test",
+    "pytest",
+    "python",
+    "python3",
+    "ruff",
+    "uv",
+    "yarn",
+}
+
+
+def _runner_script_missing(args: list[str]) -> bool:
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if not arg.startswith("-"):
+            return False
+        option, equals, _value = arg.partition("=")
+        if option in _RUN_OPTIONS_WITH_VALUE:
+            index += 1 if equals else 2
+        elif arg in _RUN_FLAGS and not equals:
+            index += 1
+        else:
+            return True
+    return True
 
 
 def _missing_required_argument(words: list[str]) -> bool:
     """Do the parts after a runner or pytest selection flag still lack its operand?"""
     pytest = False
     for index, word in enumerate(words):
-        if word in {"pytest", "py.test"}:
+        if word.rsplit("/", 1)[-1] in {"pytest", "py.test"}:
             pytest = True
         if (
             pytest
@@ -75,7 +136,7 @@ def _missing_required_argument(words: list[str]) -> bool:
         if (
             index + 1 < len(words)
             and tuple(words[index : index + 2]) in _RUN_NEEDS_SCRIPT
-            and not any(arg and not arg.startswith("-") for arg in words[index + 2 :])
+            and _runner_script_missing(words[index + 2 :])
         ):
             return True
     return False
@@ -91,11 +152,13 @@ def _quotes_a_command(probe: str) -> bool:
         if not re.search("[A-Za-z]", command) or _PROSE_COMMAND_START.match(command):
             continue
         path = len(words) == 1 and "/" in command and command.lower() != "n/a"
-        if not path and len(words) == 1:
+        if path:
+            return True
+        if len(words) == 1 or _missing_required_argument(words):
             continue
-        if _missing_required_argument(words):
-            continue
-        return True
+        if words[0] in _COMMAND_WORDS or FS.which(words[0]) is not None:
+            return True
+
     return False
 
 
