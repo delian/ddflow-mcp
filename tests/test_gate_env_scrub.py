@@ -66,6 +66,20 @@ def test_regression_gate_does_not_inherit_primary_checkout_code_roots(monkeypatc
     assert f"[src{os.pathsep}{unrelated}|unset]" in ev["tail"], ev
 
 
+def test_regression_gate_removes_launch_root(monkeypatch, tmp_path):
+    primary = tmp_path / "primary"
+    primary.mkdir()
+    monkeypatch.setenv("PYTHONPATH", str(primary))
+    monkeypatch.setenv("DDFLOW_LAUNCH_ROOT", str(primary))
+    show_roots = 'printf "[%s|%s]" "${PYTHONPATH-unset}" "${DDFLOW_LAUNCH_ROOT-unset}"'
+    outcome, ev = G.run_command_gate(
+        G.GateDef(id="regression_check", command=show_roots),
+        tmp_path,
+    )
+    assert outcome == "passed", ev
+    assert "[unset|unset]" in ev["tail"], ev
+
+
 def test_a_gate_command_does_not_see_the_callers_active_venv(tmp_path, monkeypatch):
     """B682472298e: a shell that activates a venv (the primary checkout's `.venv`, which
     every fleet agent's shell does) hands `VIRTUAL_ENV` to the gate command; a `uv run

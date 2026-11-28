@@ -207,12 +207,8 @@ def _run_holding_the_suite_lock(
     return p, command, auto, lock_wait
 
 
-def _isolate_regression_code_roots(env: dict[str, str], cwd: Path) -> None:
-    """Remove primary-checkout code roots from a fixed/pre-fix scratch gate.
-
-    Relative PYTHONPATH entries and unrelated absolute entries stay useful. Only entries
-    that resolve to DDFLOW_LAUNCH_ROOT or the caller's repository are dropped.
-    """
+def _regression_root_candidates(env: dict[str, str], cwd: Path) -> list[Path]:
+    """Primary roots an isolated regression subprocess must not inherit."""
     candidates: list[Path] = []
     launch = env.pop("DDFLOW_LAUNCH_ROOT", "").strip()
     if launch:
@@ -223,10 +219,29 @@ def _isolate_regression_code_roots(env: dict[str, str], cwd: Path) -> None:
     code_root = env.pop("__DDFLOW_REGRESSION_CODE_ROOT", "").strip()
     if code_root:
         try:
-            candidates.append(Path(code_root).resolve())
+            root = Path(code_root).resolve()
+            if root != cwd.resolve():
+                candidates.append(root)
         except (OSError, RuntimeError):
             pass
+    try:
+        common = W.git(cwd, "rev-parse", "--git-common-dir")
+        if common.ok and common.out.strip():
+            common_path = Path(common.out.strip())
+            if not common_path.is_absolute():
+                common_path = cwd / common_path
+            common_path = common_path.resolve()
+            primary = common_path.parent if common_path.name == ".git" else common_path
+            if primary.resolve() != cwd.resolve():
+                candidates.append(primary)
+    except (W.GitError, OSError, RuntimeError):
+        pass
+    return candidates
 
+
+def _isolate_regression_code_roots(env: dict[str, str], cwd: Path) -> None:
+    """Remove primary-checkout code roots while preserving relative/unrelated entries."""
+    candidates = _regression_root_candidates(env, cwd)
     raw = env.get("PYTHONPATH")
     if raw is not None:
         kept: list[str] = []
