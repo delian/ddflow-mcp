@@ -98,6 +98,8 @@ def _nested_ci_tokens(command: str) -> list[str]:
         words = list(lexer)
     except ValueError:
         return []
+    if words[-1:] == [";"]:
+        words = words[:-1]
     if (
         not words
         or "\n" in command

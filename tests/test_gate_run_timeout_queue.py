@@ -184,6 +184,23 @@ def test_comment_substitution_text_does_not_take_the_outer_suite_lock(
     }
 
 
+def test_trailing_semicolon_does_not_take_the_outer_suite_lock(tmp_path, monkeypatch):
+    def no_outer_lock(*args, **kwargs):
+        raise AssertionError("a single trailing terminator is not compound composition")
+
+    monkeypatch.setattr(R.SL, "hold", no_outer_lock)
+    gate = GateDef(id="unit_tests", title="unit", command="ddflow ci run;", timeout_s=120)
+    seen = _captured_timeout(
+        tmp_path, monkeypatch, gate=gate, suite_wait_s=900, log_host="lane-7", details=True
+    )
+    assert seen == {
+        "timeout_s": 1020,
+        "line": "ddflow --agent=lane-7 ci run;",
+        "agent": "unset",
+        "configured": "ddflow ci run;",
+    }
+
+
 def test_compound_nested_ci_keeps_the_outer_suite_lock():
     gate = GateDef(id="unit_tests", command="ddflow ci run |tee out")
     assert R._runs_whole_suite(gate)
