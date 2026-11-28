@@ -748,7 +748,7 @@ ddflow.surfaces.tool_table README.md` rewrites it, and refuses a table edited by
 given `--force`) and a test fails when it differs, so its count, groups and tiers cannot
 drift. The groups are the ones `ddflow help` prints.
 
-<!-- ddflow:begin README/tools sha=ddeaa338db3d -->
+<!-- ddflow:begin README/tools sha=7f4658884f63 -->
 **Profiles** (`[mcp].tools`; nothing a profile hides is removed: every tool and every old name stays callable):
 
 - `lean` (17 tools): the default (`[mcp].tools = auto`): the 10 hot singles and 7 families
@@ -784,7 +784,7 @@ drift. The groups are the ones `ddflow help` prints.
 | Setting up | `ddflow_configure` | standard | Read or write .ddflow/config.toml (WRITES). |
 | Setting up | `ddflow_constellation` | all | Manifest of sibling projects (.ddflow/constellation.toml): verb list, add, edit, remove, history, sync. |
 | Setting up | `ddflow_hooks` | all | Inspect or install the enforcement git hook — the one layer of this workflow that does not depend on the… |
-| Setting up | `ddflow_identify` | core | Declare WHO you are on this connection before anything that writes. |
+| Setting up | `ddflow_identify` | core | Declare an identity before writes. |
 | Setting up | `ddflow_onboard` | standard | The onboarding stages in one call: status (standing drift report), preflight, legacy, memory, test-gate… |
 | Setting up | `ddflow_precommit` | all | A .pre-commit-config.yaml proposed for THIS repository: its stacks (Python, shell, Docker, JS, Go, Rust… |
 | Setting up | `ddflow_prompts` | all | Inspect the prompt templates this project uses and where each comes from (shipped, project override, or… |
@@ -937,7 +937,7 @@ drift. The groups are the ones `ddflow help` prints.
 | Reading the queue | `ddflow_roadmap_review` | all | Roadmap review: run it, or see the op argument for the verbs. |
 | Reading the queue | `ddflow_stacks` | all | Resolve this repository against the stack table (shipped ddflow/templates/stacks/*.toml plus the project's… |
 | Reading the queue | `ddflow_tree` | all | Dependency tree: item+view=up\|down\|critical, or phase; depth, state, tag bound it. |
-| Help | `ddflow_help` | core | What ddflow IS, what it can do, and the workflow. |
+| Help | `ddflow_help` | core | Describe ddflow, its workflow and capabilities. |
 | view | `ddflow_archdeps` | standard | The external-dependency census as a read-only report: every dependency family (third-party packages and the… |
 | view | `ddflow_paths` | all | The workflow-path variant lens over the event log: the directly-follows gate graph with median gaps, the top… |
 | view | `ddflow_scan` | all | Scan for personal data and payment data (cards with Luhn and issuer checks, IBANs, national ids with… |

@@ -4,7 +4,7 @@
     'ddflow_brief': '''
       {
        "name": "ddflow_brief",
-       "description": "START HERE every session. Returns a budgeted pack: work recoverable after a crash, the current item, what is ready to start now, why everything else is blocked, and past lessons relevant to this task. Use this INSTEAD of reading the project's lesson or rule files: the same, ranked, in fewer tokens.",
+       "description": "START HERE every session. Return a budgeted recovery, queue and lesson pack instead of reading project lesson or rule files.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -266,6 +266,26 @@
        }
       }
     ''',
+    'ddflow_companions': '''
+      {
+       "name": "ddflow_companions",
+       "description": "Which companion MCP servers serve this project's gates, which are installed, which an agent launches. Without them, agent gates pass on assertion. Exit 2: a default one is missing or unregistered. Read-only; never installs or launches.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "no_probe": {
+          "type": "boolean",
+          "description": "Skip the detection probes (faster, less certain)."
+         },
+         "as_agent": {
+          "type": "string",
+          "description": "Subagent name, this call only."
+         }
+        },
+        "additionalProperties": false
+       }
+      }
+    ''',
     'ddflow_complete': '''
       {
        "name": "ddflow_complete",
@@ -465,7 +485,7 @@
     'ddflow_help': '''
       {
        "name": "ddflow_help",
-       "description": "What ddflow IS, what it can do, and the workflow. Call this first if you have not used it: nothing else says how to work here. No argument: the work loop, the exit codes, and every capability by purpose. Read-only; a project may override the pages.",
+       "description": "Describe ddflow, its workflow and capabilities. Read-only; with no topic, show the overview.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -485,7 +505,7 @@
     'ddflow_identify': '''
       {
        "name": "ddflow_identify",
-       "description": "Declare WHO you are on this connection before anything that writes. Call it first when 2+ agents or subagents work this repository at once: identity attributes every claim, gate outcome and review; the tree-derived default merges agents in one tree into one (a review would pass independence against itself). Pick a short stable name (your role). Idempotent. A SUBAGENT sharing its parent's connection must NOT call this; it passes `as_agent` (CLI `--agent`) per call. Stateless 2026-07-28 requests: name yourself per call (as_agent or _meta ddflow/agent).",
+       "description": "Declare an identity before writes. Use a short stable role name when sharing a repository. Identity follows claims, gate outcomes and reviews. Subagents share the parent's connection and pass `as_agent` instead.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -1533,6 +1553,7 @@
     'ddflow_brief',
     'ddflow_bug',
     'ddflow_claim',
+    'ddflow_companions',
     'ddflow_complete',
     'ddflow_gate',
     'ddflow_heartbeat',
