@@ -165,7 +165,9 @@ def command_layer_evidence(gdef: GateDef, cwd: Path) -> dict[str, Any]:
     return ev
 
 
-def _run_holding_the_suite_lock(gdef, cwd, cfg, env, on_tick, tick_s, log_host=""):
+def _run_holding_the_suite_lock(
+    gdef, cwd, cfg, env, on_tick, tick_s, log_host="", fixed_env=None
+):
     """(the run, the command run, its workers, seconds queued for the lock or None) of a gate's
     command. A gate that starts a whole suite holds the host-wide full-suite lock `ci run`
     takes (several agents' unit_tests gates ran suites at once: Bf37f016693) and reads its
@@ -201,7 +203,7 @@ def _run_holding_the_suite_lock(gdef, cwd, cfg, env, on_tick, tick_s, log_host="
             # 0 like the `SL.hold` consumer that applies it does, so a negative
             # [ci].suite_wait_s cannot SHRINK the run budget it is meant to extend.
             timeout_s += max(0, int(cfg.ci.suite_wait_s))
-        command = _with_ci_caller_argv(command, log_host, env)
+        command = _with_ci_caller_argv(command, log_host, fixed_env)
         p = cmdrunner.CommandRunner().run(
             cmdrunner.Declared(command, f"gates.toml [gate.{gdef.id}]"),
             cwd=cwd,
@@ -321,15 +323,21 @@ def _with_ci_caller_argv(
     if any(w in ("--agent", "-a") or w.startswith("--agent=") for w in options):
         return command
     for found in re.finditer(r"(?<![\w.+=-])ddflow(?![\w.+=-])", command):
+        at = found.end()
+        opening = found.start()
+        if command[at : at + 1] in ("'", '"'):
+            opening = command.rfind(command[at], 0, found.start())
+            if opening < 0:
+                continue
+            at += 1
         try:
-            before = command[: found.start()]
+            before = command[:opening]
             previous = len(shlex.split(before, comments=True))
             previous -= bool(before and not before[-1].isspace())
             if previous != executable:
                 continue
         except ValueError:
             continue
-        at = found.end()
         return command[:at] + f" --agent={shlex.quote(caller)}" + command[at:]
     return command
 
@@ -454,6 +462,7 @@ def _run_command_gate_uncached(
                 on_tick,
                 tick_s,
                 log_host,
+                {**(env or {}), **gdef.env},
             )
         except SL.SuiteBusy as busy:
             return "unavailable", {

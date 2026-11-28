@@ -221,7 +221,9 @@ def test_b29b9b538f8_nested_ci_uses_the_typed_agents_temp_lane(
     ci_cli = "ddflow --json" if global_json else "ddflow"
     ci_command = f"{ci_cli} ci run --command {shlex.quote(inner)}"
     if typed_agent or gate_agent:
-        (repo / ".ddflow" / "config.toml").write_text('[agent]\nid = "team-agent"\n')
+        (repo / ".ddflow" / "config.toml").write_text(
+            '[agent]\nid = "team-agent"\n[gates]\nkeep_env = ["DDFLOW_AGENT"]\n'
+        )
     gate_env = '\nenv = { DDFLOW_AGENT = "chosen" }' if gate_agent else ""
     (repo / ".ddflow" / "gates.toml").write_text(
         f"[gate.ci]\ncommand = {json.dumps(ci_command)}{gate_env}\n"
@@ -268,7 +270,13 @@ def test_b29b9b538f8_nested_ci_uses_the_typed_agents_temp_lane(
     assert output_host == expected_host
     seen = json.loads((repo / "seen.json").read_text())
     lane = repo.resolve() / ".ddflow" / "local" / "tmp" / (gate_agent or "lane-7")
-    assert seen == {"temp": str(lane), "agent": "unset"}, seen
+    expected_agent = {
+        (False, None): "unset",
+        (False, "chosen"): "chosen",
+        (True, None): "ambient-must-not-leak",
+        (True, "chosen"): "chosen",
+    }[(typed_agent, gate_agent)]
+    assert seen == {"temp": str(lane), "agent": expected_agent}, seen
     after = {p.name for p in lane.parent.iterdir() if p.is_dir() and p.name != "cache"}
     expected_outer = {
         (False, None): {"ambient-must-not-leak"},
@@ -296,6 +304,21 @@ def test_b29b9b538f8_execution_binding_preserves_shell_and_fixed_identity():
         "ddflow --agent=lane-7 --json ci run"
     )
     assert R._with_ci_caller_argv("pytest", "lane-7") == "pytest"
+
+
+@pytest.mark.parametrize(
+    ("command", "bound"),
+    [
+        ("'ddflow' ci run", "'ddflow' --agent=lane-7 ci run"),
+        ('"ddflow" ci run', '"ddflow" --agent=lane-7 ci run'),
+        ("'/opt/ddflow' ci run", "'/opt/ddflow' --agent=lane-7 ci run"),
+        ('"/opt/ddflow" --json ci run', '"/opt/ddflow" --agent=lane-7 --json ci run'),
+    ],
+)
+def test_b29b9b538f8_quoted_executable_receives_the_caller_binding(command, bound):
+    from ddflow.services.gates import runner as R
+
+    assert R._with_ci_caller_argv(command, "lane-7") == bound
 
 
 def test_b29b9b538f8_real_executable_wins_over_a_ddflow_valued_assignment():
@@ -327,6 +350,53 @@ def test_b29b9b538f8_rejected_compound_shell_is_never_mangled():
     ):
         assert not R._runs_ddflow_ci(command)
         assert R._with_ci_caller_argv(command, "lane-7") == command
+
+
+def test_b29b9b538f8_explicit_caller_reaches_flake_reruns(tmp_path, monkeypatch):
+    """A rerun keeps the first run's resolved caller, not the derived/config identity."""
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from ddflow.api.gates import _execute as E
+
+    monkeypatch.setattr(E, "_lease_keeper", lambda *args: None)
+    monkeypatch.setattr(E, "_refresh_local_files", lambda *args: [])
+    monkeypatch.setattr(E.tmp_scope, "scope_for", lambda *args: nullcontext())
+    monkeypatch.setattr(E, "_superseded_run", lambda *args: "")
+    monkeypatch.setattr(E.TS, "run_command", lambda *args: "ddflow ci run")
+    monkeypatch.setattr(E.FK, "record", lambda *args, **kwargs: 0)
+    monkeypatch.setattr(E, "baseline_apply", lambda *args: ("failed", ""))
+    monkeypatch.setattr(E.R, "record_measured", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        E,
+        "run_watching_git",
+        lambda *args: ("failed", {"failed_tests": [{"id": "tests/test_x.py::test_x"}]}),
+    )
+    reruns = []
+    monkeypatch.setattr(
+        E.G,
+        "run_command_gate",
+        lambda *args, **kwargs: reruns.append(kwargs) or ("passed", {"failed_tests": []}),
+    )
+    E._execute(
+        SimpleNamespace(agent_id="ambient"),
+        Config(),
+        tmp_path,
+        "lane-7",
+        SimpleNamespace(id="T1", lease=None),
+        "T1",
+        "ci",
+        gdef=G.GateDef(id="ci", command="ddflow ci run"),
+        gates={},
+        cwd=tmp_path,
+        scope=None,
+        forced=False,
+        rerun_failed=True,
+        started_on="",
+        started_at="",
+    )
+    assert len(reruns) == 1
+    assert reruns[0].get("log_host") == "lane-7"
 
 
 def test_nested_caller_env_rejects_compound_shell_commands():

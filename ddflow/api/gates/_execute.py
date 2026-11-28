@@ -335,6 +335,7 @@ def _execute(  # noqa: PLR0913 -- everything `run` resolved, handed on whole
             tick_s=max(1, cfg.lease.heartbeat_s) if keeper else 0,
             cfg=cfg,
             env=_nested_ci_caller_env(g, agent, caller),
+            log_host=caller,
         )
 
     _account_flakes(repo, cfg, it, gate, gdef, cwd, result, ev, rerun, rerun_failed)
