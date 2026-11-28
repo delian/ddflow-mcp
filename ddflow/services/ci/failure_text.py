@@ -44,6 +44,8 @@ _SCOPED_PYTEST = re.compile(
     r"(?<![\w.\-/\\])"
     r"(?:(?:[A-Za-z]:)?[/\\]|"
     + re.escape(TREE)
+    + r"[/\\]|"
+    + re.escape("$HOME")
     + r"[/\\])"
     + r"(?:[^\s:'\",)\]]*?[/\\])?"
     + r"[^/\\\s:'\",)\]]+[/\\][^/\\\s:'\",)\]]+[/\\]"
@@ -52,6 +54,14 @@ _SCOPED_PYTEST = re.compile(
 )
 #: Normalise separators in the matched path alone, ending at the same boundary as the other roots.
 _PYTEST_TAIL = re.compile(re.escape(PYTEST_TMP) + r"(?P<tail>[/\\][^\s:'\")\],]*)")
+#: A generated run's filename below that scoped root. pytest may cut a public summary after the
+#: timestamp (7 digits) or after the fractional seconds (12), before the ``Z-<run-id>`` suffix.
+#: Any other filename -- and every argument, status, warning or path outside this root -- is kept.
+_PYTEST_RUN_NAME = re.compile(
+    re.escape(PYTEST_TMP)
+    + r"(?P<head>(?:/[^/\s:'\"),\]]+)+/)"
+    + r"\d{8}T\d{7,12}(?:Z-[0-9a-f]{8})?"
+)
 
 
 def normalise(text: str, roots: Iterable[str] = ()) -> str:
@@ -71,7 +81,8 @@ def normalise(text: str, roots: Iterable[str] = ()) -> str:
     )  # a scratch tree holding a worktree: one root
     text = _SCOPED_PYTEST.sub(PYTEST_TMP, text)
     text = _PYTEST.sub(PYTEST_TMP, text)  # last: a pytest temp may sit inside a tree
-    return _PYTEST_TAIL.sub(lambda m: PYTEST_TMP + m["tail"].replace("\\", "/"), text)
+    text = _PYTEST_TAIL.sub(lambda m: PYTEST_TMP + m["tail"].replace("\\", "/"), text)
+    return _PYTEST_RUN_NAME.sub(lambda m: PYTEST_TMP + m["head"] + "<run>", text)
 
 
 def digest(text: str, roots: Iterable[str] = ()) -> str:
