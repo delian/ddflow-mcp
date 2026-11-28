@@ -53,7 +53,9 @@ _SCOPED_PYTEST = re.compile(
     + r"(?=[/\\]+(?:popen-gw\d+|test_[^/\\\s]*\d+)(?:[/\\]+|\.?(?=[\s:'\")\],]|$)))"
 )
 #: An xdist worker is a scheduling detail of that run, not part of the failing test's identity.
-_PYTEST_WORKER = re.compile(re.escape(PYTEST_TMP) + r"[/\\]+popen-gw\d+")
+_PYTEST_WORKER = re.compile(
+    re.escape(PYTEST_TMP) + r"[/\\]+popen-gw\d+(?=[/\\]|\.?(?=[\s:'\")\],]|$))"
+)
 #: Normalise separators in the matched path alone, ending at the same boundary as the other roots.
 _PYTEST_TAIL = re.compile(re.escape(PYTEST_TMP) + r"(?P<tail>[/\\]+[^\s:'\")\],]*)")
 #: A generated run's filename below that scoped root. pytest may cut a public summary after the
@@ -62,7 +64,7 @@ _PYTEST_TAIL = re.compile(re.escape(PYTEST_TMP) + r"(?P<tail>[/\\]+[^\s:'\")\],]
 _PYTEST_RUN_NAME = re.compile(
     re.escape(PYTEST_TMP)
     + r"(?P<head>(?:/[^/\s:'\"),\]]+)+/)"
-    + r"\d{8}T\d{7,12}(?:Z-[0-9a-f]{8})?"
+    + r"\d{8}T\d{7,12}(?:Z-[0-9a-f]{8})?(?:\.json)?(?=[/\\\s:'\")\],]|$)"
 )
 
 
