@@ -256,9 +256,11 @@ def _env_words(words: list[str]) -> list[str]:
 
 
 def _launched_words(words: list[str]) -> list[str]:
-    """Unwrap env at the command or runner-script boundary, bounded by input length."""
+    """Unwrap assignments and env at command/runner boundaries, bounded by input length."""
     current = words
     for _ in range(len(words)):
+        while current and _ENV_ASSIGNMENT.match(current[0]):
+            current = current[1:]
         if not current:
             return []
         if current[0].rsplit("/", 1)[-1] == "env":

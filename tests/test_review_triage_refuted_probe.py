@@ -208,3 +208,26 @@ def test_backticked_commands_do_not_use_a_runner_allowlist(repo, tmp_path, probe
     out = _refute(repo, probe)
     assert out.exit == 0, out.reason
     assert [e.data["verdict"] for e in _triaged(repo)] == ["refuted"]
+
+
+@pytest.mark.parametrize(
+    "probe",
+    [
+        "ran `CI=1 pytest -q tests/test_review_triage_refuted_probe.py`: green",
+        "`sudo -u ci make lint`: clean",
+        "`time cargo test`: passes",
+    ],
+)
+def test_environment_assignments_and_wrappers_name_real_commands(repo, tmp_path, probe):
+    _setup(repo, tmp_path, gates=("critic",))
+    out = _refute(repo, probe)
+    assert out.exit == 0, out.reason
+    assert [e.data["verdict"] for e in _triaged(repo)] == ["refuted"]
+
+
+@pytest.mark.parametrize("probe", ["`CI=1 pytest -k`", "`CI=1 python -m`"])
+def test_environment_assignments_preserve_required_argument_guards(repo, tmp_path, probe):
+    _setup(repo, tmp_path, gates=("critic",))
+    out = _refute(repo, probe)
+    assert out.exit == FAIL, out
+    assert _triaged(repo) == []
