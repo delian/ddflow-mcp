@@ -718,6 +718,79 @@ def test_a_peer_merge_opened_after_put_back_is_never_aborted(tmp_path, monkeypat
     assert not r.ok and "another merge" in r.err, r.err
 
 
+def test_a_second_lost_race_also_protects_a_restaged_peer_path(tmp_path, monkeypatch):
+    """The single retry needs the same put-back protection as the first attempt."""
+    repo = _repo(tmp_path)
+    original = W.git
+    attempts = 0
+    aborts = []
+
+    def git(where, *args, **kw):
+        nonlocal attempts
+        if args[:1] == ("merge",) and args[1:2] not in (("--abort",), ("--quit",)):
+            attempts += 1
+            staged = original(where, "merge", "--no-ff", "--no-commit", "item")
+            assert staged.ok, staged.err
+            if attempts == 2:
+                (repo / "code.py").write_text("peer's second-race replacement\n")
+                assert G.run(repo, "add", "code.py").ok
+            return G.GitResult(128, "", RACE)
+        if args[:2] == ("merge", "--abort"):
+            aborts.append(args)
+        return original(where, *args, **kw)
+
+    monkeypatch.setattr(W, "git", git)
+
+    r = M._merge_here(repo, Config(), "item", "merge item")
+
+    assert (repo / "code.py").read_text() == "peer's second-race replacement\n"
+    assert _run(repo, "show", ":code.py") == "peer's second-race replacement"
+    assert aborts == []
+    assert not r.ok and "code.py" in r.err, r.err
+
+
+def test_a_peer_merge_opened_just_before_retry_is_never_aborted(tmp_path, monkeypatch):
+    """The already-open merge after the final probe is not this retry's to abort."""
+    repo = _repo(tmp_path)
+    _run(repo, "checkout", "-q", "-b", "other")
+    (repo / "other.txt").write_text("other\n")
+    _run(repo, "add", "-A")
+    _run(repo, "commit", "-qm", "other work")
+    _run(repo, "checkout", "-q", "main")
+    original = W.git
+    racing = _racing_git(repo, races=1)
+    real_head = M.head_sha
+    heads = 0
+    aborts = []
+
+    def git(where, *args, **kw):
+        if args[:2] == ("merge", "--abort"):
+            aborts.append(args)
+            return original(where, *args, **kw)
+        return racing(where, *args, **kw)
+
+    def head(where):
+        nonlocal heads
+        heads += 1
+        sha = real_head(where)
+        if heads == 2:  # after the no-merge probe, immediately before the retry
+            assert original(repo, "merge", "--no-ff", "--no-commit", "other").ok
+            (repo / "other.txt").write_text("peer's pre-retry resolution\n")
+            assert G.run(repo, "add", "other.txt").ok
+        return sha
+
+    monkeypatch.setattr(W, "git", git)
+    monkeypatch.setattr(M, "head_sha", head)
+
+    r = M._merge_here(repo, Config(), "item", "merge item")
+
+    assert (repo / "other.txt").read_text() == "peer's pre-retry resolution\n"
+    assert _run(repo, "show", ":other.txt") == "peer's pre-retry resolution"
+    assert _run(repo, "rev-parse", "MERGE_HEAD") == _run(repo, "rev-parse", "other")
+    assert aborts == []
+    assert not r.ok and "another merge" in r.err.casefold(), r.err
+
+
 def test_no_retry_while_another_merge_is_open(tmp_path, monkeypatch):
     repo = _repo(tmp_path)
     _run(repo, "checkout", "-q", "-b", "other")
