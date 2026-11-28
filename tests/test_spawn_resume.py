@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _cli_helpers import run_cli
 from _wait import scaled, wait_until
 from test_lane_launch_generic import CLAUDE, STREAM_RULES
-from test_spawn_run import EXAMPLE, FAKE_AGENT, TEMPLATE, _cfg, _stop_all, approve
+from test_spawn_run import EXAMPLE, FAKE_AGENT, TEMPLATE, _cfg, _stop_all, approve, lane_holder
 
 from ddflow.config import Config
 from ddflow.services import harnessreg as HR
@@ -124,6 +124,7 @@ def test_resume_reinvokes_the_session_in_the_same_worktree_and_identity(proj, tm
     lane = _run_to_end(proj)
     first = _starts(tmp_path)
     assert len(first) == 1 and "--resume" not in first[0]["argv"]
+    assert lane_holder(proj, "X-1") == lane
     code, got, raw = spawn(proj, "resume", lane, "--task", "Also add the missing test.")
     assert code == 0, raw
     assert got["lane"]["id"] == lane and got["lane"]["session"] == "s-77"
@@ -134,7 +135,8 @@ def test_resume_reinvokes_the_session_in_the_same_worktree_and_identity(proj, tm
     assert second["cwd"] == first[0]["cwd"] and second["agent"] == first[0]["agent"] == lane
     assert "Also add the missing test." in second["prompt"]
     e = REG.read(proj, lane)
-    assert e.resumes == 1 and e.state == REG.ENDED
+    assert e.resumes == 1 and e.state == REG.ENDED and e.holder == lane
+    assert lane_holder(proj, "X-1") == lane, "resume replaced the lane's original lease"
 
 
 def test_a_live_lane_is_not_resumed(proj, tmp_path):
