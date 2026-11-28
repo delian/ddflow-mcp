@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 
-from ddflow.surfaces.mcp import TOOLS, _schema, serve
+from ddflow.surfaces.mcp import TOOLS, Server, _schema, serve
 
 
 @pytest.fixture
@@ -96,6 +96,41 @@ def test_a_tool_call_returns_the_cli_result(proj):
     res = r[0]["result"]
     assert res["isError"] is False
     assert json.loads(res["content"][0]["text"])["ready"][0]["id"] == "P1.T1"
+
+
+def test_callable_payload_receives_result_data_not_call_arguments(proj, monkeypatch):
+    from ddflow.core import outcome as O
+
+    def fake_invoke(self, spec, args, agent, *a, **k):
+        return O.ok(
+            "phase.completed",
+            id="P1",
+            evidence="all settled",
+            tasks=2,
+            done=1,
+            abandoned=1,
+            release="line-A",
+        )
+
+    monkeypatch.setattr(Server, "_invoke", fake_invoke)
+    reply = Server(proj).handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "ddflow_phase_complete",
+                "arguments": {"id": "P1"},
+            },
+        }
+    )["result"]
+    body = json.loads(reply["content"][0]["text"])
+    assert body["id"] == "P1"
+    assert body["evidence"] == "all settled"
+    assert body["tasks"] == 2
+    assert body["done"] == 1
+    assert body["abandoned"] == 1
+    assert body["release"] == "line-A"
 
 
 def test_nothing_to_do_is_a_result_not_an_error(proj):
