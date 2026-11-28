@@ -353,6 +353,19 @@ def _bad_answer(st, rec: Record, answer: Answer) -> str:
     return ""
 
 
+def _named_cross_kind(shown: list[dict[str, Any]], rec: Record) -> Answer:
+    """A task that names a bug tracks that bug, so the pair is related, not duplicate."""
+    if rec.kind != "task":
+        return Answer()
+    return Answer(
+        "related",
+        next(
+            (r["id"] for r in shown if r["kind"] != rec.kind and "named" in r["flags"]),
+            "",
+        ),
+    )
+
+
 def check_add(
     repo: Path, log, cfg: Config, st, rec: Record, answer: Answer | None = None
 ) -> Checked:
@@ -378,12 +391,9 @@ def check_add(
     score = shown[0]["score"] if shown else None
     chosen, auto = answer, False
     if not chosen:
-        named_other = next(
-            (r for r in shown if r["kind"] != rec.kind and "named" in r["flags"]),
-            None,
-        )
-        if named_other is not None:
-            chosen, auto = Answer("related", named_other["id"]), True
+        named = _named_cross_kind(shown, rec)
+        if named.target:
+            chosen, auto = named, True
     if not chosen and found.action == "ask":
         exact = found.identical
         if exact is None or exact.kind != rec.kind:
