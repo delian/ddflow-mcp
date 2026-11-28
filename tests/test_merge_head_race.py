@@ -811,6 +811,62 @@ def test_restore_refuses_a_symlinked_parent_instead_of_writing_outside(tmp_path,
     assert not (external / "tool.py").exists()
 
 
+def test_capture_return_creates_no_directory_beneath_a_peer_parent_symlink(tmp_path):
+    """Parent creation itself must stay beneath a verified no-follow descriptor."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    _run(repo, "checkout", "-q", "item")
+    (repo / "nested" / "deep").mkdir(parents=True)
+    target = repo / "nested" / "deep" / "tool.py"
+    target.write_text("item nested\n")
+    _run(repo, "add", "nested/deep/tool.py")
+    _run(repo, "commit", "-qm", "item adds deeply nested tool")
+    _run(repo, "checkout", "-q", "main")
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    target.write_text("unique captured peer\n")
+    capture, problem = RB._capture_for_put_back(repo, "nested/deep/tool.py", result, False, start)
+    assert capture and problem
+    external = tmp_path / "outside-return"
+    external.mkdir()
+    (repo / "nested" / "deep").rmdir()
+    (repo / "nested").rmdir()
+    (repo / "nested").symlink_to(external, target_is_directory=True)
+
+    reason = RB._return_capture(repo, "nested/deep/tool.py", capture, "recovery test")
+
+    assert reason
+    assert not (external / "deep").exists()
+    assert (capture[1]).read_text() == "unique captured peer\n"
+
+
+def test_an_unreadable_capture_marker_is_unknown_not_anonymous(tmp_path):
+    """Denied ownership evidence names retained recovery instead of silently skipping it."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    (repo / "code.py").write_text("peer bytes behind an unreadable marker\n")
+    capture, problem = RB._capture_for_put_back(repo, "code.py", result, False, start)
+    assert capture and problem
+    marker = capture[0] / "CAPTURE"
+    previous_mode = marker.stat().st_mode & 0o777
+    marker.chmod(0)
+    try:
+        _paths, problems = RB._put_back(repo, "item", start)
+    finally:
+        marker.chmod(previous_mode)
+
+    assert any(str(capture[0]) in message and "for a person" in message for message in problems)
+    assert (capture[1]).read_text() == "peer bytes behind an unreadable marker\n"
+
+
 def test_capture_refuses_source_parent_symlink_instead_of_moving_external_file(
     tmp_path, monkeypatch
 ):
