@@ -277,6 +277,9 @@ def test_b29b9b538f8_execution_binding_preserves_shell_and_fixed_identity():
     assert R._with_ci_caller_argv("ddflow ci run --agent=config-lane", "lane-7") == (
         "ddflow ci run --agent=config-lane"
     )
+    assert R._with_ci_caller_argv("ddflow --json ci run", "lane-7") == (
+        "ddflow --agent=lane-7 --json ci run"
+    )
     assert R._with_ci_caller_argv("pytest", "lane-7") == "pytest"
 
 
@@ -294,6 +297,9 @@ def test_b29b9b538f8_gate_pinned_agent_env_remains_authoritative():
     assert R._with_ci_caller_argv(
         "ddflow ci run", "lane-7", fixed_env={"DDFLOW_AGENT": "chosen"}
     ) == "ddflow --agent=chosen ci run"
+    assert R._with_ci_caller_argv(
+        "ddflow --json ci run", "lane-7", fixed_env={"DDFLOW_AGENT": "chosen"}
+    ) == "ddflow --agent=chosen --json ci run"
 
 
 def test_b29b9b538f8_rejected_compound_shell_is_never_mangled():

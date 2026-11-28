@@ -31,7 +31,7 @@ from ..perf import testtimes
 from .defs import DEFAULT_GATES, GateDef, command_provenance
 from .drift import _account_for_drift
 from .evidence import diff_stat, digest, tree_identity
-from .suite_shape import _runs_ddflow_ci, _runs_whole_suite
+from .suite_shape import _SHELL_OPERATORS, _runs_ddflow_ci, _runs_whole_suite
 from .testcmd import suggested_test_command, summary_lines
 
 #: Where `gate run` keeps each run's full output, under the primary's `.ddflow/`.
@@ -201,7 +201,7 @@ def _run_holding_the_suite_lock(gdef, cwd, cfg, env, on_tick, tick_s, log_host="
             # 0 like the `SL.hold` consumer that applies it does, so a negative
             # [ci].suite_wait_s cannot SHRINK the run budget it is meant to extend.
             timeout_s += max(0, int(cfg.ci.suite_wait_s))
-        command = _with_ci_caller_argv(command, log_host, gdef.env)
+        command = _with_ci_caller_argv(command, log_host, env)
         p = cmdrunner.CommandRunner().run(
             cmdrunner.Declared(command, f"gates.toml [gate.{gdef.id}]"),
             cwd=cwd,
@@ -252,6 +252,41 @@ def _run_evidence(
     return ev
 
 
+def _runs_ci_with_global_options(command: str) -> bool:
+    """Whether one compound-free command is ``ddflow [global options] ci run``."""
+    if _runs_ddflow_ci(command):
+        return True
+    try:
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        words = list(lexer)
+    except ValueError:
+        return False
+    if (
+        not words
+        or "\n" in command
+        or any(word in _SHELL_OPERATORS or word == "|&" for word in words)
+        or any("$(" in word or "`" in word for word in words)
+    ):
+        return False
+    while words and (words[0] in ("uv", "run", "env") or "=" in words[0]):
+        words = words[1:]
+    if not words or words[0].rsplit("/", 1)[-1] != "ddflow":
+        return False
+    words = words[1:]
+    value_options = {"--repo", "--agent", "-a", "--reason"}
+    while words and words[0].startswith("-"):
+        if words[0] in ("--json", "--allow-older-version"):
+            words = words[1:]
+        elif words[0] in value_options and len(words) > 1:
+            words = words[2:]
+        elif words[0].split("=", 1)[0] in value_options:
+            words = words[1:]
+        else:
+            break
+    return words[:2] == ["ci", "run"]
+
+
 def _with_ci_caller_argv(
     command: str, log_host: str, fixed_env: dict[str, str] | None = None
 ) -> str:
@@ -260,9 +295,12 @@ def _with_ci_caller_argv(
     The runner's own `_runs_ddflow_ci` decides supported commands. A tokenizer locates the
     ddflow word, then its raw byte offset is found without re-serialising the command (so shell
     expansions, globs and comments stay as written). Existing ``--agent``/``-a`` stays
-    authoritative. Used after timeout/suite-lock decisions, never for the cache or evidence key.
+    authoritative; otherwise a gate-pinned ``DDFLOW_AGENT`` is made explicit so configured
+    ``[agent].id`` cannot outrank it. Used after timeout/suite-lock decisions, never for the
+    cache or evidence key.
     """
-    if not log_host or "DDFLOW_AGENT" in (fixed_env or {}) or not _runs_ddflow_ci(command):
+    caller = (fixed_env or {}).get("DDFLOW_AGENT", log_host)
+    if not caller or not _runs_ci_with_global_options(command):
         return command
     try:
         words = shlex.split(command, comments=True)
@@ -288,7 +326,7 @@ def _with_ci_caller_argv(
         except ValueError:
             continue
         at = found.end()
-        return command[:at] + f" --agent={shlex.quote(log_host)}" + command[at:]
+        return command[:at] + f" --agent={shlex.quote(caller)}" + command[at:]
     return command
 
 
