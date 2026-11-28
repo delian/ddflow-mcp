@@ -92,9 +92,10 @@ def test_only_an_operator_prompt_controls_session_continuation(proj):
     assert _stop(proj).get("decision") == "block"
 
 
-def test_operator_stop_all_prevents_every_session_from_claiming(proj):
-    code, out, err = run_cli(proj, "stop", "--all", agent=AGENT)
-    assert code == 0, out + err
-
-    assert _stop(proj) == {}
-    assert _stop(proj, sid="s-2") == {}
+def test_project_off_prevents_every_session_from_claiming_until_explicitly_lifted(proj):
+    for mode in ("off", "auto"):
+        code, out, err = run_cli(proj, "config", "continuation.mode", mode, "--local")
+        assert code == 0, out + err
+        expected = {} if mode == "off" else "block"
+        for sid in ("s-1", "s-2"):
+            assert _stop(proj, sid=sid).get("decision", {}) == expected
