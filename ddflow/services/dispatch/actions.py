@@ -501,6 +501,17 @@ def _zero_cap(selected: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _wait_budget(relays: list[Any], explicit: list[Any], cap: int, selected: list[Any]) -> int:
+    return 0 if relays or explicit else max(0, cap - len(selected))
+
+
+def _passive_zero_fallback(work: list[dict[str, Any]], explicit: list[dict[str, Any]]):
+    """Keep one passive zero-budget route without duplicating the person-specific asks."""
+    explicit_ids = {id(action) for action in explicit}
+    remaining_work = [action for action in work if id(action) not in explicit_ids]
+    return _zero_cap(remaining_work[0]) if remaining_work else None
+
+
 def _bounded(
     cfg: Any, actions: list[dict[str, Any]], controller: str, repo: Any
 ) -> tuple[list[dict[str, Any]], int]:
@@ -516,19 +527,20 @@ def _bounded(
     cap = max(0, int(cfg.dispatch.actions_max))
     selected = available[:cap]
     explicit = [a for a in manual if a.get("state") == "waiting_operator"]
-    people = relays + explicit
     # Person decisions never hide. Mechanical waits share the automatic cap and are
     # omitted when exact person routes already carry this pass's next work.
-    wait_budget = 0 if people else max(0, cap - len(selected))
+    wait_budget = _wait_budget(relays, explicit, cap, selected)
     if cap:
         kept = relays + selected + manual + waits[:wait_budget]
     else:
         # Preserve the dispatch@1 single visible fallback for passive unavailable work.
-        # Explicit adoptions are people, all kept, but do not duplicate themselves here.
-        explicit_ids = {id(action) for action in explicit}
-        remaining_work = [action for action in work if id(action) not in explicit_ids]
-        fallback = _zero_cap(remaining_work[0]) if remaining_work else None
-        kept = people + ([fallback] if fallback is not None else []) + waits[:wait_budget]
+        fallback = _passive_zero_fallback(work, explicit)
+        kept = [
+            *relays,
+            *explicit,
+            *([fallback] if fallback is not None else []),
+            *waits[:wait_budget],
+        ]
     omitted = len(actions) - len(kept)
     if not kept:
         kept = [
