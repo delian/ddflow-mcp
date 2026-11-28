@@ -1531,6 +1531,24 @@ def test_capture_permissioning_never_chmods_a_preopen_directory_replacement(tmp_
     assert moved.is_dir()
 
 
+def test_capture_dir_is_owner_readable_and_private_under_umask0400(tmp_path):
+    """The descriptor path applies exactly 0700 and permits an immediate directory read."""
+    if os.name == "nt":
+        pytest.skip("POSIX mode and umask semantics are required")
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    candidate = tmp_path / ".ddflow-put-back-private"
+    before = os.umask(0o400)
+    try:
+        RB._new_capture_dir(candidate)
+    finally:
+        os.umask(before)
+
+    assert candidate.stat().st_mode & 0o777 == 0o700
+    with os.scandir(candidate) as entries:
+        assert list(entries) == []
+
+
 def test_capture_creation_without_execute_only_open_uses_process_local_umask(tmp_path, monkeypatch):
     """Portable creation never changes the parent's or another thread's umask."""
     if os.name == "nt":
