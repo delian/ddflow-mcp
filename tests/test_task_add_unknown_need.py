@@ -33,6 +33,38 @@ def test_task_add_names_the_nearest_real_id(repo):
     assert "T2" not in _items(repo)  # the near-match path also files nothing
 
 
+def test_task_add_refuses_a_removed_need(repo):
+    _two(repo)
+    assert run_cli(repo, "remove", "A", "--reason", "obsolete")[0] == 0
+    code, out, err = run_cli(repo, "task", "add", "T", "--title", "t", "--needs", "A")
+    assert code != 0
+    assert "A" in out + err
+    assert "removed" in out + err
+    assert "T" not in _items(repo)
+
+
+def test_update_needs_refuses_a_removed_need(repo):
+    _two(repo)
+    assert run_cli(repo, "task", "add", "T", "--title", "t", "--needs", "A")[0] == 0
+    assert run_cli(repo, "remove", "B", "--reason", "obsolete")[0] == 0
+    code, out, err = run_cli(repo, "update", "T", "--needs", "B")
+    assert code != 0
+    assert "B" in out + err
+    assert "removed" in out + err
+    assert _items(repo)["T"].needs == ["A"]
+
+
+def test_update_add_needs_refuses_a_removed_need(repo):
+    _two(repo)
+    assert run_cli(repo, "task", "add", "T", "--title", "t", "--needs", "A")[0] == 0
+    assert run_cli(repo, "remove", "B", "--reason", "obsolete")[0] == 0
+    code, out, err = run_cli(repo, "update", "T", "--add-needs", "B")
+    assert code != 0
+    assert "B" in out + err
+    assert "removed" in out + err
+    assert _items(repo)["T"].needs == ["A"]
+
+
 # -- update refusal (no close match) ----------------------------------------
 
 

@@ -44,7 +44,7 @@ TOOLS: dict[str, dict[str, Any]] = {
         "description": (
             "Declare an identity before writes. Use a short stable role name when sharing a repository. "
             "Identity follows claims, gate outcomes and reviews. Subagents share the parent's "
-            "connection and pass `as_agent` instead."
+            "connection and pass `as_agent` (`--agent` on CLI) instead."
         ),
         "properties": {
             "agent": (
