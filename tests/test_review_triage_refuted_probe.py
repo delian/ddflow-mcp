@@ -250,3 +250,19 @@ def test_python_options_require_their_values(repo, tmp_path, probe):
     out = _refute(repo, probe)
     assert out.exit == FAIL, out
     assert _triaged(repo) == []
+
+
+@pytest.mark.parametrize(
+    "probe",
+    [
+        "the failure only reproduces in CI/CD",
+        "tested on x86/ARM64",
+        "PASS/FAIL",
+        "TCP/IP",
+    ],
+)
+def test_uppercase_prose_pairs_are_not_file_evidence(repo, tmp_path, probe):
+    _setup(repo, tmp_path, gates=("critic",))
+    out = _refute(repo, probe)
+    assert out.exit == FAIL, out
+    assert _triaged(repo) == []
