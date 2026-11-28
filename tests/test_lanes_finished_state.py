@@ -23,7 +23,9 @@ from ddflow.services.lanes import states as S
 NOW = T0 + 500
 
 
-def _ended_run(*, terminal: bool = True, ready: bool = False, klass: str = EN.OK) -> Log:
+def _ended_run(
+    *, terminal: bool = True, ready: bool = False, klass: str = EN.OK, released: bool = True
+) -> Log:
     g = Log()
     g.task("L", "l.py")
     g.task("X", "x.py")
@@ -33,7 +35,8 @@ def _ended_run(*, terminal: bool = True, ready: bool = False, klass: str = EN.OK
     g.claim("rec-a", "L", T0, "l.py")
     if terminal:
         g.complete("rec-a", "L", T0 + 1)
-    g.release("rec-a", "L", T0 + 2)
+    if released:
+        g.release("rec-a", "L", T0 + 2)
     g.add("lane.ended", "L", "supervisor", T0 + 3, lane="rec-a", item="L", **{"class": klass})
     g.claim("busy", "B", T0 + 4, "x.py")
     return g
@@ -58,6 +61,21 @@ def test_b6416ba95fb_released_unfinished_work_is_ended_not_forced_done():
     assert lane.state == S.STOPPED_ENDED
     assert lane.end_class == EN.OK
     assert lane.ready == () and lane.stalls == ()
+
+
+def test_b6416ba95fb_proven_end_stops_an_unreleased_open_item_lease():
+    g = _ended_run(terminal=False, released=False)
+    lane = next(ln for ln in _lanes(g) if ln.name == "rec-a")
+    assert lane.item == "L" and lane.state == S.STOPPED_UNKNOWN
+    assert lane.end_class == EN.OK
+
+
+def test_b6416ba95fb_later_lane_activity_invalidates_an_older_run_end():
+    g = _ended_run()
+    g.add("lane.blocked", "G", "rec-a", T0 + 10, detail="waiting for a live holder")
+    lane = next(ln for ln in _lanes(g) if ln.name == "rec-a")
+    assert lane.state == S.WAIT_GLOB and lane.end_class == ""
+    assert lane.stalls
 
 
 def test_b6416ba95fb_an_older_end_does_not_stop_the_newer_ownership_epoch():

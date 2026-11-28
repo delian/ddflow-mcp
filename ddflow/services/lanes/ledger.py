@@ -106,6 +106,7 @@ class _Facts:
     model: str = ""
     item: str = ""
     item_ts: str = ""
+    activity_ts: str = ""  #: latest session/live-lane activity, excluding queue-end bookkeeping
     released_ts: str = ""
     beat_ts: str = ""
 
@@ -123,6 +124,13 @@ def _note_lane_end(facts: dict[str, _Facts], e: Event) -> None:
         f.last_ts, f.last_kind = e.ts, e.kind
 
 
+def _note_activity(f: _Facts, e: Event) -> None:
+    """Keep the newest live-session/lane activity as a boundary for stale end records. Later
+    item completion, merge and release bookkeeping does not erase a still-live ownership epoch."""
+    if e.kind.startswith("session.") or (e.kind.startswith("lane.") and e.kind != "lane.ended"):
+        f.activity_ts = max(f.activity_ts, e.ts)
+
+
 def _scan(events: Iterable[Event]) -> dict[str, _Facts]:
     facts: dict[str, _Facts] = {}
     for e in events:
@@ -131,6 +139,7 @@ def _scan(events: Iterable[Event]) -> dict[str, _Facts]:
         f = facts.setdefault(who, _Facts())
         if e.ts >= f.last_ts:  # the newest event by timestamp names the step a stop left off
             f.last_ts, f.last_kind = e.ts, e.kind
+        _note_activity(f, e)
         if not e.kind.startswith(_LANE_KINDS):
             continue
         f.lane = True
@@ -277,11 +286,11 @@ def _heard_from(cfg: Config, quiet_s: float) -> bool:
 
 def _proven_run_end(f: _Facts, end: tuple[str, dict[str, Any]] | None) -> bool:
     """Whether ``end`` proves THIS ownership epoch ended. ``unchecked`` is not an end, and a
-    later acquisition or heartbeat starts a newer epoch. A release may legitimately precede or
-    follow its supervisor's end record, so it is deliberately not an epoch boundary."""
+    later acquisition, heartbeat or live lane/session activity starts a newer epoch. A release,
+    completion or merge may legally follow the supervisor's end record and is not live activity."""
     if end is None or end[1].get("class") == UNCHECKED:
         return False
-    ownership = max((epoch(ts) for ts in (f.item_ts, f.beat_ts) if ts), default=0.0)
+    ownership = max((epoch(ts) for ts in (f.item_ts, f.beat_ts, f.activity_ts) if ts), default=0.0)
     return epoch(end[0]) >= ownership
 
 
@@ -337,25 +346,34 @@ def _lane(
     last = epoch(f.last_ts)
     held = _held(st, name)
     held_live = held if (held is not None and held.lease is not None) else None
+    proven_end = _proven_run_end(f, run_end)
     if held is None or held.lease is None:
-        ended = session_ended or _proven_run_end(f, run_end)
+        ended = session_ended or proven_end
         lane = _free(name, f, st, plan, ended, last, cfg, now)
     else:
         ls = held.lease
         stale_after = cfg.lanes.stale_after_s or cfg.lease.ttl_s
-        # A session that ended BEFORE the last heartbeat did not end this work. A lane.ended
-        # never overrides the still-held item of a newer live ownership epoch.
-        ended_at = epoch(sess.ended_at) if session_ended and sess else 0.0
+        # A session/run that ended before newer live activity did not end this work. When a
+        # supervisor ended before releasing its item, its proven end still stops that stale lease.
+        ended_at = max(
+            epoch(sess.ended_at) if session_ended and sess else 0.0,
+            epoch(run_end[0]) if proven_end and run_end else 0.0,
+        )
         state = S.held_state(
             age_s=now - ls.renewed_at,
             stale_after_s=stale_after,
             lapsed=not ls.live(now, cfg.lease.grace_s),
             session_ended=session_ended and ended_at >= ls.renewed_at,
         )
+        if proven_end and state != S.STOPPED_ENDED:
+            # No released lease or control-session end: preserve the existing explicit-unknown
+            # meaning for unfinished work, while still exposing the recorded end class.
+            state = S.STOPPED_UNKNOWN
         began = {
             S.WORKING: ls.acquired_at,
             S.STALE: ls.renewed_at + stale_after,
             S.STOPPED_ENDED: ended_at,
+            S.STOPPED_UNKNOWN: ended_at,
         }
         lane = Lane(
             name=name,
