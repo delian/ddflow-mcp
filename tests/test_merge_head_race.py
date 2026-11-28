@@ -1912,3 +1912,34 @@ def test_capture_descriptor_close_error_cannot_delete_captured_peer_bytes(tmp_pa
     assert problem
     assert target.read_text() == "unique peer bytes across close failure\n"
     assert list(repo.glob(".ddflow-put-back-*")) == []
+
+
+def test_conflicted_path_disappearing_before_mode_stat_is_a_named_problem(tmp_path, monkeypatch):
+    """A conflicted path deletion must not abort protection of the merge's remaining paths."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    (repo / "code.py").write_text("main\n")
+    _run(repo, "commit", "-qam", "main edit")
+    start = _run(repo, "rev-parse", "HEAD")
+    assert not G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    target = repo / "code.py"
+    real_git = W.git
+    removed = False
+
+    def remove_before_mode_stat(where, *args, **kwargs):
+        nonlocal removed
+        if args[:3] == ("config", "--type=bool", "core.fileMode") and not removed:
+            removed = True
+            target.unlink()
+        return real_git(where, *args, **kwargs)
+
+    monkeypatch.setattr(W, "git", remove_before_mode_stat)
+
+    _paths, problems = RB._put_back(repo, "item", start)
+
+    assert removed, "the config-to-stat race was never exercised"
+    assert any("code.py" in problem and "for a person" in problem for problem in problems)
+    assert not (repo / "new.py").exists()

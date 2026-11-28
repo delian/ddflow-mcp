@@ -143,7 +143,11 @@ def _owner_executable(tree: Path, on_disk: Path) -> tuple[bool, bool | None]:
         return False, None
     if r.ok and r.out == "false":
         return True, None
-    return True, bool(on_disk.stat().st_mode & 0o100)
+    try:
+        mode = on_disk.stat().st_mode
+    except OSError:
+        return False, None
+    return True, bool(mode & 0o100)
 
 
 def _conflict_as_written(tree: Path, path: str, result: str, start: str, want: str) -> bool:
