@@ -328,3 +328,74 @@ def test_a_command_that_is_no_pytest_stays_failed_and_claims_nothing_new(repo) -
     outcome, why = GB.apply(repo, cfg, "w", it, "unit_tests", gdef, "failed", ev, None, False)
     assert outcome == "failed" and "new failure" not in why
     assert "new_failures" not in ev["baseline"] and not ev["baseline"].get("unmeasured")
+
+
+_PASSING_DRY_RUN = (
+    "tests/test_upgrade_dry_run_diagnostics.py::test_a_passing_dry_run_writes_no_diagnostics"
+)
+_MISSING_OLD_DDFLOW = (
+    "tests/test_upgrade_dry_run_diagnostics.py::"
+    "test_a_rehearsal_that_could_not_run_explains_itself_too_but_a_missing_old_ddflow_does_not"
+)
+
+
+def _scoped_report_reason(root: str, *, separator: str = "/", leaf: str = "dry0") -> str:
+    """A Report public failure signature whose only location is a private pytest basetemp."""
+    parts = [root.rstrip("/\\"), "popen-gw0", leaf, "diag", "20261127T000000000000Z-run.json"]
+    source = separator.join(parts) + "'.exit_code"
+    return f"+  where 1 = Report(source='{source}"
+
+
+def test_beef4acf93d_scoped_pytest_roots_are_one_baseline_signature() -> None:
+    """Beef4acf93d: lane/run-index/private-root variants of one Report are not new offenders."""
+    from ddflow.services.gates import baseline_red as BR
+
+    candidate_root = "/workspace/candidate/nested/private/lane-a/pytest-of-ana/pytest-6"
+    base_root = "/srv/base/other-scope/lane-b/pytest-of-bob/pytest-0"
+    windows_root = r"D:\base\private\lane-c\pytest-of-cid\pytest-12"
+    before = {
+        _PASSING_DRY_RUN: _scoped_report_reason(candidate_root),
+        _MISSING_OLD_DDFLOW: _scoped_report_reason(
+            windows_root, separator="\\", leaf="test_a_rehearsal_that_could_no0"
+        ),
+    }
+    onbase = {
+        _PASSING_DRY_RUN: _scoped_report_reason(base_root),
+        _MISSING_OLD_DDFLOW: _scoped_report_reason(
+            candidate_root, leaf="test_a_rehearsal_that_could_no0"
+        ),
+    }
+    ids = [_MISSING_OLD_DDFLOW, _PASSING_DRY_RUN]
+
+    # The exact public test ids, exit-1 Report shape, severity and diagnostic payload are unchanged;
+    # only admitted scoped locations (including POSIX and Windows spellings) vary.
+    assert list(before) != ids  # input order cannot make the comparison pass accidentally
+    assert BR._tally(ids, dict.fromkeys(ids, True), before, onbase) == {
+        "red": True,
+        "still_failing": ids,
+        "different": [],
+        "unmeasured": [],
+        "uncompared": [],
+    }
+
+
+def test_beef4acf93d_scoped_normalization_keeps_real_offenders() -> None:
+    """Beef4acf93d: no diagnostic, root, name or warning change is hidden by path normalizing."""
+    from ddflow.services.gates import baseline_red as BR
+
+    root = "/workspace/candidate/private/lane-a/pytest-of-ana/pytest-6"
+    matching = _scoped_report_reason(root)
+    variants = {
+        "exit": matching.replace("where 1 =", "where 2 ="),
+        "report_shape": matching.replace("Report(", "Result("),
+        "source_text": matching.replace("dry0", "other0"),
+        "diagnostic_file": matching.replace("20261127T000000000000Z-run", "changed"),
+        "warning_pair": matching + "\nUserWarning: a different warningPair(value)",
+        "unadmitted_root": "+  where 1 = Report(source='/etc/not-a-scoped-temp/"
+        "pytest-of-ana/pytest-6/dry0/diag/20261127T000000000000Z-run.json').exit_code",
+    }
+    for name, changed in variants.items():
+        assert BR._same_failure(matching, changed) is False, name
+    assert BR._tally([ID], {ID: False}, {ID: matching}, {})["red"] is False
+    assert BR.candidate_ids("ci", "pytest", {"failed_tests": []}, False) == []
+    assert BR._tally([ID], {}, {ID: matching}, {})["unmeasured"] == [ID]
