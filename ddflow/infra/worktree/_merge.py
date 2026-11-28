@@ -187,8 +187,20 @@ def _after_lost_race(
             start,
             True,
         )
-    if merging(tree) is not False:  # someone else's merge began meanwhile
-        return r, start, False
+    now = merging(tree)
+    if now is not False:  # someone else's merge began meanwhile, or ownership is unknown
+        state = "another merge is open" if now else "git could not prove no other merge is open"
+        return (
+            G.GitResult(
+                GIT_REFUSED,
+                r.out,
+                f"{r.err or r.out}\n\nAfter put-back, {state}. Whole-tree abort was NOT run: "
+                f"it could discard that other merge's index, resolutions, or paths. "
+                f"Leave {tree} to its owner; inspect `git -C {tree} status`.",
+            ),
+            start,
+            True,
+        )
     again = head_sha(tree)
     return _merge_retrying_stash(tree, args, cfg), again, False
 

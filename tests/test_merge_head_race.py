@@ -684,6 +684,40 @@ def test_a_symlink_to_a_non_utf8_name_hashes_as_raw_bytes(tmp_path):
     assert RB._disk_blob(repo, "link") == _run(repo, "rev-parse", ":link")
 
 
+def test_a_peer_merge_opened_after_put_back_is_never_aborted(tmp_path, monkeypatch):
+    """A clean own put-back does not make a subsequently opened peer merge ours to abort."""
+    repo = _repo(tmp_path)
+    _run(repo, "checkout", "-q", "-b", "other")
+    (repo / "other.txt").write_text("other\n")
+    _run(repo, "add", "-A")
+    _run(repo, "commit", "-qm", "other work")
+    _run(repo, "checkout", "-q", "main")
+    original = W.git
+    racing = _racing_git(repo, races=1)
+    aborts = []
+
+    def git(where, *args, **kw):
+        if args[:2] == ("merge", "--abort"):
+            aborts.append(args)
+            return original(where, *args, **kw)
+        r = racing(where, *args, **kw)
+        if args[:2] == ("merge", "--quit") and r.ok:
+            assert original(repo, "merge", "--no-ff", "--no-commit", "other").ok
+            (repo / "other.txt").write_text("peer's staged resolution\n")
+            assert G.run(repo, "add", "other.txt").ok
+        return r
+
+    monkeypatch.setattr(W, "git", git)
+
+    r = M._merge_here(repo, Config(), "item", "merge item")
+
+    assert (repo / "other.txt").read_text() == "peer's staged resolution\n"
+    assert _run(repo, "show", ":other.txt") == "peer's staged resolution"
+    assert _run(repo, "rev-parse", "MERGE_HEAD") == _run(repo, "rev-parse", "other")
+    assert aborts == []
+    assert not r.ok and "another merge" in r.err, r.err
+
+
 def test_no_retry_while_another_merge_is_open(tmp_path, monkeypatch):
     repo = _repo(tmp_path)
     _run(repo, "checkout", "-q", "-b", "other")
