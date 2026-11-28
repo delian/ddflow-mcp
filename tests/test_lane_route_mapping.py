@@ -142,6 +142,38 @@ def test_a_route_endpoint_nothing_can_carry_is_refused_not_dropped(tmp_path, tre
     assert not isinstance(r, LN.Launched)
     text = str(getattr(r, "detail", r))
     assert "base_url_env" in text and "endpoint" in text
+    # the address is local-layer data: the refusal is stored in the lane's end record
+    assert "lan-vllm" in text and "http" not in text, text
+
+
+def test_a_keyless_route_names_no_credential_variable_in_codex_config(tmp_path, tree):
+    from ddflow.services import modelreg
+
+    (tmp_path / "models.toml").write_text(
+        "[route.lan-vllm]\n"
+        f'endpoint = {{ v = {{ kind = "openai", base_url = "{ROUTE_URL}", model = "m", '
+        'api_key_env = "" }, s = "verified", d = "2026-10-30" }\n'
+    )
+    r = LN.launch(
+        request(
+            tmp_path,
+            tree,
+            t=tpl(harness="codex", name="rt"),
+            cat=modelreg.load(local_dir=tmp_path),
+            binary=fake(tmp_path, "codex", ("CODEX_API_KEY",), CASES["codex"][3]),
+        )
+    )
+    assert isinstance(r, LN.Launched), r
+    list(r.driver.events(r.handle, idle_s=10))
+    seen = json.loads((tmp_path / "rrecord.json").read_text())
+    r.driver.stop(r.handle)
+    r.release()
+    PR.resolve("codex", tree[0]).cleanup(tree[2])
+    cfg = TOML.DEFAULT.loads(seen["config"])
+    entry = cfg["model_providers"][cfg["model_provider"]]
+    assert entry["base_url"] == ROUTE_URL
+    assert "env_key" not in entry, entry  # nothing hands that variable over
+    assert seen["values"]["CODEX_API_KEY"] is None
 
 
 def test_a_descriptor_without_key_env_keeps_the_route_name(tmp_path, tree):

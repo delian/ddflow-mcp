@@ -323,7 +323,7 @@ def _mcp_file(r: PrepareRequest, shape: str, home: Path) -> Path:
 
 
 def _home_config(
-    r: PrepareRequest, mcp: HR.Mcp, home: Path, route: dict[str, str] | None = None
+    r: PrepareRequest, mcp: HR.Mcp, home: Path, route: dict[str, str | None] | None = None
 ) -> dict[str, str]:
     """The agent's own home with ddflow's MCP entry in its config file, as the one variable that
     points the agent there (``{}`` for an agent given its MCP config at launch). The directory is
@@ -414,13 +414,14 @@ def _route_env(h: HR.Harness, ep: Any) -> dict[str, str]:
     return out
 
 
-def _route_slots(h: HR.Harness, ep: Any) -> dict[str, str] | None:
-    """The values a ``[mcp].config_route`` setting is filled from (``None`` without a route)."""
+def _route_slots(h: HR.Harness, ep: Any) -> dict[str, str | None] | None:
+    """The values a ``[mcp].config_route`` setting is filled from (``None`` without a route).
+    A slot holding ``None`` drops the settings naming it: a keyless route hands no key over."""
     if ep is None:
         return None
-    slots = {"base_url": ep.base_url or ""}
+    slots: dict[str, str | None] = {"base_url": ep.base_url or ""}
     if h.headless.key_env:
-        slots["key_env"] = h.headless.key_env[0]
+        slots["key_env"] = h.headless.key_env[0] if ep.api_key_env else None
     return slots
 
 
@@ -436,7 +437,8 @@ def endpoint_gap(h: HR.Harness, ep: Any) -> str:
         return ""
     over = f".ddflow/harnesses.d/{h.id}.toml"
     return (
-        f"the route's endpoint {ep.base_url} has no way to reach {h.id}: add [headless] base_url_env "
+        # named by route, never by address: this refusal is stored in the lane's end record
+        f"route {ep.route}'s endpoint has no way to reach {h.id}: add [headless] base_url_env "
         f"(the variable the agent reads its endpoint from), base_url_flag, or a {{base_url}} "
         f"setting in [mcp].config_route, in {over}; it is never dropped silently"
     )
@@ -464,7 +466,7 @@ def _login_files(r: PrepareRequest) -> tuple[str, ...] | Result | None:
 
 
 def _mcp_door(
-    r: PrepareRequest, h: HR.Harness, home: Path, route: dict[str, str] | None = None
+    r: PrepareRequest, h: HR.Harness, home: Path, route: dict[str, str | None] | None = None
 ) -> tuple[str, dict[str, str]] | Result:
     """How the lane reaches the ddflow MCP server: ``(the file an mcp flag is given, the variable
     that points the agent at its private home)``. An agent given its MCP config at launch gets the

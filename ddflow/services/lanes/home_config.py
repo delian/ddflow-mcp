@@ -61,7 +61,10 @@ def _set(doc: dict[str, Any], dotted: str, value: Any, where: str) -> None:
 
 
 def document(
-    mcp: Any, entry: dict[str, Any], server: str = SERVER, route: dict[str, str] | None = None
+    mcp: Any,
+    entry: dict[str, Any],
+    server: str = SERVER,
+    route: dict[str, str | None] | None = None,
 ) -> dict[str, Any]:
     """The config as plain data: ``entry`` at ``<config_key>.<server>`` plus the settings.
 
@@ -76,9 +79,12 @@ def document(
         _set(doc, key, scalar(literal), where)
     if route is not None:  # a route lane: [mcp].config_route, filled from the route
         for key, template in mcp.config_route.items():
+            if any(v is None and "{" + slot + "}" in template for slot, v in route.items()):
+                continue  # the route has no such thing (a keyless route has no key variable)
             value = template
             for slot, filled in route.items():
-                value = value.replace("{" + slot + "}", filled)
+                if filled is not None:
+                    value = value.replace("{" + slot + "}", filled)
             if "{" in value:
                 raise HomeConfigError(
                     f"[mcp].config_route {key!r}: the route gives no value for {template!r}"
@@ -107,7 +113,7 @@ def write(
     base: Path,
     entry: dict[str, Any],
     server: str = SERVER,
-    route: dict[str, str] | None = None,
+    route: dict[str, str | None] | None = None,
 ) -> Path:
     """Write the lane's home config under ``base`` (the lane's private files) and return the
     HOME DIRECTORY the agent is pointed at. 0700 directory, 0600 file, replaced atomically."""
