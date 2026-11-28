@@ -279,3 +279,4 @@
 {"agent":"fin-1","data":{"at":1795870238.8908155,"holder":"fin-1"},"id":"e8457b589cb5eafbc8b9c2ed1","kind":"lease.renewed","lamport":249428,"schema":1,"subject":"fix-B7921b946e6","ts":"2026-11-28T12:50:39.115254Z"}
 {"agent":"fin-1","data":{"at":1795870987.106499,"holder":"fin-1"},"id":"ee97696dd13589ad31cd07db0","kind":"lease.renewed","lamport":249503,"schema":1,"subject":"fix-B7921b946e6","ts":"2026-11-28T13:03:09.532291Z"}
 {"agent":"fin-1","data":{"at":1795871147.836076,"holder":"fin-1"},"id":"e384ab7180a0503c1c20d1ae9","kind":"lease.renewed","lamport":249516,"schema":1,"subject":"fix-B7921b946e6","ts":"2026-11-28T13:05:48.194573Z"}
+{"agent":"fin-1","data":{"at":1795871651.9095068,"holder":"fin-1"},"id":"e3fe15f9778c50260da72d566","kind":"lease.renewed","lamport":249548,"schema":1,"subject":"fix-B7921b946e6","ts":"2026-11-28T13:14:13.468303Z"}
