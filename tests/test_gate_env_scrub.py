@@ -327,6 +327,9 @@ def test_b29b9b538f8_real_executable_wins_over_a_ddflow_valued_assignment():
     assert R._with_ci_caller_argv("DDFLOW_BIN=/opt/ddflow ddflow ci run", "lane-7") == (
         "DDFLOW_BIN=/opt/ddflow ddflow --agent=lane-7 ci run"
     )
+    assert R._with_ci_caller_argv("/opt/ddflow/bin/ddflow ci run", "lane-7") == (
+        "/opt/ddflow/bin/ddflow --agent=lane-7 ci run"
+    )
 
 
 def test_b29b9b538f8_gate_pinned_agent_env_remains_authoritative():

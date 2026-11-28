@@ -320,7 +320,7 @@ def _with_ci_caller_argv(
         options = options[: options.index("--")]
     if any(w in ("--agent", "-a") or w.startswith("--agent=") for w in options):
         return command
-    for found in re.finditer(r"(?<![\w.+=-])ddflow(?![\w.+=-])", command):
+    for found in re.finditer(r"(?<![\w.+=-])ddflow(?![\w.+=/-])", command):
         at = found.end()
         opening = found.start()
         if command[at : at + 1] in ("'", '"'):
