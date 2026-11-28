@@ -141,13 +141,15 @@ def _malformed_runner_run(words: list[str]) -> bool:
     """Did a known runner try to use run after an option this parser cannot validate?"""
     if (words[0].rsplit("/", 1)[-1], "run") not in _RUN_NEEDS_SCRIPT:
         return False
-    if _runner_run_index(words, 0) is not None:
-        return False
-    for arg in words[1:]:
-        if arg == "run":
-            return True
-        if not arg.startswith("-"):
+    index = 1
+    while index < len(words):
+        arg = words[index]
+        if arg == "run" or not arg.startswith("-"):
             return False
+        width = _runner_option_width(arg)
+        if width is None:
+            return "run" in words[index + 1 :]
+        index += width
     return False
 
 
