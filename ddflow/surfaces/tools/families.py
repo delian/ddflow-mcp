@@ -1,6 +1,6 @@
-"""Tool families: the 24 tools a diet client sees, generated from the declared matrix.
+"""Tool families: the bounded diet-client surface, generated from the declared matrix.
 
-D-mcp-tool-families: 9 hot single tools plus 15 noun families, each served by one tool with
+D-mcp-tool-families: hot single tools plus noun families, each served by one tool with
 an ``action`` enum named like the CLI's ``noun verb``. Nothing here lists a tool twice: a
 declared `Command` carries its own ``family`` and ``action``; the tools declared before the
 fields existed (and the hand-written ones) are placed by `_LEGACY` -- a frozen table in the
@@ -189,7 +189,7 @@ def build(
     }
 
 
-#: Family tool name -> `Family`; the 9 singles and the 15 families, in tool order.
+#: Family tool name -> `Family`; singles and families coexist in tool order.
 FAMILIES: dict[str, Family] = build(_PLACED)
 
 #: Every old name that is not a hot single, with where it went (for MTD-aliases). `workflow` and
