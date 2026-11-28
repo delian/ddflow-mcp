@@ -402,7 +402,7 @@ def dispatch(
         ledger=ledger,
         moves=moves,
         lane_plan=lane_plan,
-        scope_ids={item} if item else _scope_ids(st, phase, phase_only),
+        scope_ids=scope,
         launch_remaining=ORCH.remaining_launches(events, cfg, now),
         slot_shares=slot_shares,
         reserved=reserved,
@@ -501,6 +501,7 @@ def _verification_rows(read: _Read) -> list[dict[str, Any]]:
             ORCH.Act("verify", item_id, f"completed in verify window: {report.verdict}"),
             owner=read.me,
             now=read.now,
+            repo=str(read.repo),
         )
         row["verification"] = report.as_data()
         rows.append(row)

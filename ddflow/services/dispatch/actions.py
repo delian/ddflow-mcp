@@ -345,8 +345,10 @@ def _monitor_action(
         "actor": dict(ACTOR),
         "next_call": call,
     }
-    if result["mode"] == "ask" and result.get("state") == "actionable":
-        result["owner"] = "operator"
+    if result["mode"] == "ask":
+        result.pop("agent_action", None)
+        if result.get("state") == "actionable":
+            result["owner"] = "operator"
     if verb == "approve-relay":
         approved = _approval_identity(row.get("approval"))
         result["approval"] = approved
@@ -482,6 +484,15 @@ def _adopt_resume(
     return action
 
 
+def _self_control(controller: str, owner: str, lane: str) -> bool:
+    """A matching name without an owner record is self only with genuinely no owner."""
+    return controller == owner or (not owner and lane == controller)
+
+
+def _needs_adoption(controller: str, lane: str, owner: str) -> bool:
+    return _adoptable(owner) and bool(owner or lane != controller)
+
+
 def _steered_step(
     cfg: Any,
     rest: Rest,
@@ -497,7 +508,7 @@ def _steered_step(
     why = str(getattr(move, "text", "") or kind.lower())
     item = str(facts.get("item") or "")
     verb = {"RESUME": "resume", "YIELD": "park", "NUDGE": "wait"}.get(kind, "wait")
-    adopt = verb == "resume" and lane != controller and _adoptable(owner)
+    adopt = verb == "resume" and _needs_adoption(controller, lane, owner)
     if rest.paused and verb == "resume":
         return None, 1
     if verb == "resume" and _merge_resume(actions, lane, item, why):
@@ -536,8 +547,8 @@ def _steered(
         facts = _lane_facts(rest.lanes, lane)
         owner = rest.owners.get(lane) or str(facts.get("owner") or facts.get("controller") or "")
         kind = str(getattr(move, "verb", "") or "").upper()
-        adopt = kind == "RESUME" and lane != controller and _adoptable(owner)
-        if controller not in (owner, lane) and not adopt:
+        adopt = kind == "RESUME" and _needs_adoption(controller, lane, owner)
+        if not _self_control(controller, owner, lane) and not adopt:
             peers.append(_peer(lane, facts, owner))
             continue
         action, skipped = _steered_step(

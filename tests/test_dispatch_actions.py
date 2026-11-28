@@ -633,6 +633,60 @@ def test_adoption_routes_execute_with_observed_epoch(repo, monkeypatch, tmp_path
         assert payload["owner"]["lane"] == lane
 
 
+def test_peer_name_collision_never_grants_ownership(cfg):
+    from ddflow.services.dispatch.actions import Rest, contract
+
+    out = contract(
+        cfg,
+        [],
+        rest=Rest(
+            moves=[Move("RESUME", "controller", "foreign session has same lane name")],
+            lanes={"controller": {"item": "PEER"}},
+            owners={"controller": "another-live-session"},
+        ),
+        controller="controller",
+    )
+    assert [row["lane"] for row in out["peers"]] == ["controller"]
+    assert not any(a["lane"] == "controller" for a in out["actions"])
+
+
+def test_same_name_orphan_requires_epoch_checked_adoption(cfg):
+    from ddflow.services.dispatch.actions import Rest, contract
+
+    out = contract(
+        cfg,
+        [],
+        rest=Rest(
+            moves=[Move("RESUME", "controller", "orphaned earlier controller")],
+            lanes={"controller": {"item": "ORPHAN"}},
+            owners={"controller": "adoptable:orphan"},
+            epochs={"controller": 1},
+        ),
+        controller="controller",
+    )
+    action = next(a for a in out["actions"] if a["lane"] == "controller")
+    assert action["verb"] == "resume" and action["mode"] == "ask"
+    assert action["next_call"]["mcp"]["arguments"] == {
+        "view": "adopt",
+        "lane": "controller",
+        "epoch": 1,
+        "as_agent": "controller",
+    }
+
+
+@pytest.mark.parametrize("verb", ["recover", "resume"])
+def test_ask_mode_removes_executable_agent_action(cfg, verb):
+    from ddflow.services.dispatch.actions import contract
+
+    cfg.dispatch.act = {**cfg.dispatch.act, verb: "ask"}
+    row = action_row(cfg, Act(verb, "ITEM", "holder recovery"), owner="controller", now=100)
+    assert row["agent_action"]
+    action = contract(cfg, [row], controller="controller")["actions"][0]
+    assert "agent_action" not in action
+    assert action["mode"] == "ask" and action["owner"] == "operator"
+    assert action["next_call"] == row["next_call"]
+
+
 def test_peer_owned_launch_template_is_never_a_refill_target(repo, monkeypatch):
     from test_orchestrator_monitor import _init_repo
 
@@ -711,6 +765,38 @@ def test_recent_completion_produces_real_verify_action(repo):
     assert code == 0, out + err
     disabled = dispatch(repo, agent="controller", briefs=False)
     assert not any(a["verb"] == "verify" for a in disabled.data["actions"])
+
+
+def test_umbrella_scope_verifies_children_and_repo_is_pinned(repo):
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from test_orchestrator_monitor import _init_repo
+
+    _init_repo(repo)
+    assert run_cli(repo, "phase", "add", "P1", "--title", "parent phase")[0] == 0
+    assert run_cli(repo, "task", "add", "CHILD", "--parent", "P1", "--title", "child")[0] == 0
+    EventLog(repo, "fixture").append("item.completed", "CHILD", {"kind": "task"})
+
+    result = dispatch(repo, agent="controller", item="P1", briefs=False)
+    action = next(a for a in result.data["actions"] if a["verb"] == "verify")
+
+    assert action["item"] == "CHILD"
+    args = [sys.executable, "-m", "ddflow", *shlex.split(action["next_call"]["cli"])[1:]]
+    assert "--repo" in args and str(repo) in args
+    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
+    proc = subprocess.run(
+        args,
+        cwd="/tmp/kilo",
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert proc.returncode in {1, 2}, proc.stdout + proc.stderr
+    assert f"no such item {action['item']!r}" not in proc.stdout + proc.stderr
 
 
 def test_fallback_launch_preserves_action_lane_and_declared_harness(log, cfg, monkeypatch):
