@@ -89,7 +89,7 @@ _RUN_OPTIONS_WITH_VALUE = {
 _RUN_FLAGS = {"--frozen", "--if-present", "--locked", "--no-project", "--no-sync", "--silent"}
 _PYTHON_OPTIONS_WITH_VALUE = {"-W", "-X", "--check-hash-based-pycs"}
 _PYTHON_NAME = re.compile(r"python\d*(?:\.\d+)*")
-_ENV_OPTIONS_WITH_VALUE = {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"}
+_ENV_OPTIONS_WITH_VALUE = {"-u", "--unset", "-C", "--chdir"}
 _ENV_FLAGS = {"-0", "--null", "-i", "--ignore-environment", "-v", "--debug"}
 _ENV_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
 #: D-refutation-structured-form-2026-11-28 rejected [review].probe_commands and free-text
@@ -244,6 +244,19 @@ def _env_words(words: list[str]) -> list[str]:
         if not arg.startswith("-"):
             break
         option, equals, _value = arg.partition("=")
+        if option in {"-S", "--split-string"}:
+            if equals:
+                payload = _value
+                index += 1
+            elif index + 1 < len(words):
+                payload = words[index + 1]
+                index += 2
+            else:
+                return []
+            try:
+                return shlex.split(payload) + words[index:]
+            except ValueError:
+                return []
         if option in _ENV_OPTIONS_WITH_VALUE:
             index += 1 if equals else 2
         elif arg in _ENV_FLAGS and not equals:
