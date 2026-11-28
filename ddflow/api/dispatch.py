@@ -12,6 +12,7 @@ Read-only except the explicit tick audit and pause/resume flag writes. See dispa
 
 from __future__ import annotations
 
+import json
 import shlex
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -25,6 +26,7 @@ from ..core import outcome as O
 from ..core.admission import glob_clashes
 from ..core.graph import closure
 from ..core.schedule import caps, needs_tree, open_slots
+from ..infra import fsio as FS
 from ..services import dispatch as PLAN
 from ..services import flowstate as FL
 from ..services import harnessreg as HR
@@ -213,21 +215,81 @@ def _with_legacy_view(stream: dict[str, Any], *, mode: str = "plan") -> dict[str
     }
 
 
+def _index_dir(repo: Path) -> Path:
+    return repo / ".ddflow" / "local" / "dispatch-state-v1"
+
+
+def _tick_paths(repo: Path, fingerprint: str) -> tuple[Path, Path]:
+    parent = _index_dir(repo) / fingerprint[:2]
+    return parent / f"{fingerprint}.pending", parent / f"{fingerprint}.json"
+
+
+def _write_pause(repo: Path, paused: bool, controller: str) -> None:
+    FS.atomic_write(
+        _index_dir(repo) / "paused.json",
+        json.dumps({"paused": paused, "controller": controller}, sort_keys=True),
+    )
+
+
+def _rebuild_index(log) -> bool:
+    """One cold bootstrap; warm tick/pause paths never read full history under the lock."""
+    repo = log.root
+    events = log.read_all()
+    for fingerprint in ACT.acted_fingerprints(events):
+        _pending, done = _tick_paths(repo, fingerprint)
+        FS.atomic_write(
+            done, json.dumps({"fingerprint": fingerprint, "tick_id": f"tick:{fingerprint}"})
+        )
+    paused = ACT.is_paused(events)
+    _write_pause(repo, paused, "migrated")
+    FS.atomic_write(
+        _index_dir(repo) / "ready.json",
+        json.dumps({"schema": "dispatch-index@1", "covered": len(events)}),
+    )
+    return paused
+
+
+def _pause_state(log) -> bool:
+    marker = FS.read_json(_index_dir(log.root) / "paused.json")
+    if isinstance(marker, dict) and type(marker.get("paused")) is bool:
+        return marker["paused"]
+    return _rebuild_index(log)
+
+
+def _begin_tick(log, stream: dict[str, Any]) -> bool:
+    """Return True for an earlier durable audit; otherwise reserve its marker."""
+    fingerprint = stream["fingerprint"]
+    pending, done = _tick_paths(log.root, fingerprint)
+    if done.exists():
+        return True
+    if pending.exists():
+        if fingerprint in ACT.acted_fingerprints(log.read_all()):
+            pending.replace(done)
+            FS.fsync_dir(done.parent)
+            return True
+        pending.unlink()
+    FS.atomic_write(
+        pending,
+        json.dumps({"fingerprint": fingerprint, "tick_id": stream["tick_id"]}),
+        exclusive=True,
+    )
+    return False
+
+
 def _set_pause(log, cfg, st, controller: str, pause: bool | None) -> None:
     """Set/clear the replay-safe drain flag only when its value actually changes."""
     if pause is None:
         return
-    wanted = pause
-    events = log.read_all()
-    if ACT.is_paused(events) == wanted:
+    if _pause_state(log) == pause:
         return
     with log.transaction():
-        if ACT.is_paused(log.read_all()) != wanted:
+        if _pause_state(log) != pause:
             log.append(
                 "dispatch.paused",
                 "dispatch",
-                {"paused": wanted, "controller": controller},
+                {"paused": pause, "controller": controller},
             )
+            _write_pause(log.root, pause, controller)
 
 
 @dataclass
@@ -589,22 +651,27 @@ def _stream(read: _Read) -> dict[str, Any]:
 
 
 def _audit_tick(read: _Read, stream: dict[str, Any]) -> None:
-    # The log lock makes the check-and-append one unit: concurrent ticks for the same
-    # semantic stream collapse rather than writing an event per caller.
+    # Indexed check + append stays under the exact same append lock. Reading history is
+    # reserved for cold bootstrap or repairing an interrupted pending marker.
     with read.log.transaction():
-        fresh = read.log.read_all()
-        if stream["fingerprint"] not in ACT.acted_fingerprints(fresh):
-            read.log.append(
-                "dispatch.acted",
-                "dispatch",
-                {
-                    "fingerprint": stream["fingerprint"],
-                    "tick_id": stream["tick_id"],
-                    "controller": read.me,
-                    "state": stream["state"],
-                    "actions": len(stream["actions"]),
-                },
-            )
+        if not (_index_dir(read.repo) / "ready.json").exists():
+            _rebuild_index(read.log)
+        if _begin_tick(read.log, stream):
+            return
+        read.log.append(
+            "dispatch.acted",
+            "dispatch",
+            {
+                "fingerprint": stream["fingerprint"],
+                "tick_id": stream["tick_id"],
+                "controller": read.me,
+                "state": stream["state"],
+                "actions": len(stream["actions"]),
+            },
+        )
+        pending, done = _tick_paths(read.repo, stream["fingerprint"])
+        pending.replace(done)
+        FS.fsync_dir(done.parent)
 
 
 def _apply_drain(read: _Read) -> None:

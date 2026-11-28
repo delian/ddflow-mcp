@@ -11,7 +11,8 @@ No new port was added or assumed. `ddflow/core/dispatch_action.py` is pure proto
 `ddflow/services/dispatch/actions.py` is a pure composer over supplied actions, lane facts and
 harness facts—it does not read a clock, a filesystem or the event store. `ddflow/api/dispatch.py`
 reuses the existing `Config`/config-knob store, `adapters.clock` wall clock, `infra.log` ordered
-event append/read + transaction lock, `Path` kill-file check, ordinary OS worktree/process types,
+event append/read + transaction lock, the existing `infra.fsio` atomic-write/fsync adapter for
+derived lookup markers, `Path` kill-file checks, ordinary OS worktree/process types,
 `services.lanes.owner`/`procowner` control-session ownership, `services.harnessreg.v2` descriptor
 capabilities, `services.verify`/`ledger` re-derived completion evidence, the shared core clock
 parser for freshness, and existing monitor/lease/launch-plan ports. The declared CLI/MCP surfaces serialize
@@ -143,9 +144,13 @@ an error: it returns the current full stream with `unchanged=false`.
 `--tick` additionally records `dispatch.acted` under the event log's append lock. The check and
 append are one locked unit, so concurrent ticks for the same semantic fingerprint produce **at
 most one** audit event. The event carries `fingerprint`, `tick_id`, `controller`, `state` and the
-action count. Audit is not execution: claims, recovery and completion still revalidate their own
-isolation, approval and lease preconditions. Ordinary `--plan` is read-only. `--plan` is the explicit
-alias for the default mode; no new `tick` command or MCP tool was added.
+action count. A small derived index under `.ddflow/local/dispatch-state-v1` makes that lookup and
+the pause-flag read bounded inside the writer lock: once initialized it needs no historical scan,
+and an interrupted pending marker uses a one-off authoritative-log recovery. It is cache state,
+not a second source of truth; the ordered event log remains authoritative. Audit is not execution:
+claims, recovery and completion still revalidate their own isolation, approval and lease
+preconditions. Ordinary `--plan` is read-only. `--plan` is the explicit alias for the default mode;
+no new `tick` command or MCP tool was added.
 
 ## Pause and hard stop
 
@@ -158,8 +163,9 @@ The pause write happens only when the value changes. The newest flag is global a
 `dispatch.enabled=false` has equivalent drain behavior without recording a flag.
 
 Create `.ddflow/local/dispatch.stop` for the operator's hard stop. Dispatch exits 3 with
-`state=killed` and one bounded `stop` action; it never starts replacement work and never deletes
-that file automatically. Configuration cannot override the kill file.
+`state=killed` and at most one bounded `stop` action (`stop=off` omits it and reports one omitted
+action); the kill-file reason remains visible. It never starts replacement work and never deletes
+the file automatically. Configuration cannot override the kill file.
 
 ## Prompt and configuration examples
 

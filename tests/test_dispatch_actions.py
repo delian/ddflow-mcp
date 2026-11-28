@@ -12,6 +12,7 @@ import os
 import shlex
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
@@ -293,6 +294,78 @@ def test_two_concurrent_ticks_collapse_to_one_acted_event(repo):
     assert all(row.exit == 0 for row in rows)
     assert len({row.data["fingerprint"] for row in rows}) == 1
     assert len([e for e in EventLog(repo).read_all() if e.kind == "dispatch.acted"]) == 1
+
+
+def test_warm_tick_and_pause_use_bounded_index_under_lock(repo, monkeypatch):
+    from ddflow.api.dispatch import _index_dir
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "READY", "--title", "ready")
+    assert dispatch(repo, agent="controller", mode="tick", briefs=False).exit == 0
+    assert dispatch(repo, agent="controller", pause=True, briefs=False).data["state"] == "paused"
+    assert (_index_dir(repo) / "ready.json").exists()
+
+    depth = [0]
+    entered = [0]
+    original_tx = EventLog.transaction
+
+    @contextmanager
+    def observed_tx(self):
+        with original_tx(self):
+            entered[0] += 1
+            depth[0] += 1
+            try:
+                yield self
+            finally:
+                depth[0] -= 1
+
+    original_read = EventLog.read_all
+
+    def no_history_scan(self, *args, **kwargs):
+        assert not depth[0], "a full history read happened inside the log transaction"
+        return original_read(self, *args, **kwargs)
+
+    from ddflow.api import dispatch as dispatch_api
+
+    calls = []
+    original_audit = dispatch_api._audit_tick
+
+    def observed_audit(read, stream):
+        calls.append((stream["fingerprint"], read.log.transaction, EventLog.transaction))
+        original_audit(read, stream)
+
+    monkeypatch.setattr(EventLog, "transaction", observed_tx)
+    monkeypatch.setattr(EventLog, "read_all", no_history_scan)
+    monkeypatch.setattr(dispatch_api, "_audit_tick", observed_audit)
+    assert dispatch(repo, agent="controller", mode="tick", briefs=False).exit == 0
+    resumed = dispatch(repo, agent="controller", pause=False, briefs=False)
+    assert resumed.data["state"] == "work"
+    assert entered[0] > 0, calls
+
+
+def test_pending_tick_marker_recovers_authoritatively(repo):
+    from ddflow.api.dispatch import _audit_tick, _begin_tick, _tick_paths
+
+    fingerprint = "a" * 24
+    stream = {
+        "fingerprint": fingerprint,
+        "tick_id": f"tick:{fingerprint}",
+        "state": "work",
+        "actions": [],
+    }
+    read = SimpleNamespace(log=EventLog(repo, "controller"), repo=repo, me="controller")
+    assert _begin_tick(read.log, stream) is False
+    pending, done = _tick_paths(repo, fingerprint)
+    assert pending.exists() and not done.exists()
+
+    _audit_tick(read, stream)
+
+    assert not pending.exists() and done.exists()
+    acted = [e for e in read.log.read_all() if e.kind == "dispatch.acted"]
+    assert len(acted) == 1
+    assert acted[0].data["fingerprint"] == fingerprint
+    _audit_tick(read, stream)
+    assert len([e for e in read.log.read_all() if e.kind == "dispatch.acted"]) == 1
 
 
 def test_pause_drains_and_resume_reopens_without_native_session_assumption(repo):
