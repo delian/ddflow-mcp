@@ -117,6 +117,11 @@ def valid_name(lane: str) -> bool:
     return bool(lane) and "/" not in lane and "\\" not in lane and not lane.startswith(".")
 
 
+def serialized_size(entry: Entry) -> int:
+    """Bytes ``write`` persists: admission rejects an entry readers would refuse as oversized."""
+    return len((json.dumps(entry.to_dict(), indent=1, sort_keys=True) + "\n").encode("utf-8"))
+
+
 def write(entry: Entry, *, exclusive: bool = False) -> None:
     """Replace the lane's file (``exclusive``: refuse when it exists: FileExistsError)."""
     fsio.atomic_write(

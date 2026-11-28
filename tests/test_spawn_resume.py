@@ -95,6 +95,11 @@ def _starts(tmp_path: Path) -> list[dict]:
     return [json.loads(x) for x in p.read_text().splitlines()] if p.exists() else []
 
 
+def _lease(repo: Path) -> dict:
+    _code, out, _err = run_cli(repo, "--json", "show", "X-1")
+    return json.loads(out).get("lease") or {}
+
+
 def spawn(repo: Path, *argv: str):
     code, out, err = run_cli(repo, "--json", "spawn", *argv)
     return code, (json.loads(out) if out.strip().startswith("{") else {}), out + err
@@ -175,6 +180,64 @@ def test_prune_cannot_delete_a_lane_after_its_stale_snapshot_was_resumed(proj):
     assert removed is False
     assert REG.read(proj, lane).state == REG.STARTING
     assert Path(selected.home).is_dir() and Path(selected.log).is_file()
+
+
+def test_oversized_resume_task_is_refused_before_any_side_effect(proj, tmp_path):
+    lane = _run_to_end(proj)
+    before = REG.read(proj, lane).to_dict()
+    lease = _lease(proj)
+    code, _got, raw = spawn(proj, "resume", lane, "--task", "x" * REG.MAX_ENTRY_BYTES)
+    assert code == 3 and "task_too_large" in raw
+    assert len(_starts(tmp_path)) == 1
+    assert REG.read(proj, lane).to_dict() == before and _lease(proj) == lease
+
+
+def test_prune_winning_before_admission_does_not_claim_or_renew(proj):
+    from ddflow.api import spawn_run as SR
+
+    lane = _run_to_end(proj)
+    lease = _lease(proj)
+    transition = SR.REG.update_if_current
+    claimed = []
+    real_claim = SR.claim
+
+    def removed_first(*args, **kwargs):
+        REG.path(proj, lane).unlink()
+        return transition(*args, **kwargs)
+
+    def claim_spy(*args, **kwargs):
+        claimed.append(args)
+        return real_claim(*args, **kwargs)
+
+    SR.REG.update_if_current = removed_first
+    SR.claim = claim_spy
+    try:
+        got = SR.resume(proj, lane, agent="master")
+    finally:
+        SR.REG.update_if_current = transition
+        SR.claim = real_claim
+    assert got.exit == 3 and claimed == []
+    assert _lease(proj) == lease and REG.read(proj, lane) is None
+
+
+def test_detach_failure_releases_before_publishing_a_resumable_state(proj, monkeypatch):
+    from types import SimpleNamespace as NS
+
+    from ddflow.api import spawn_run as SR
+
+    lane = _run_to_end(proj)
+    seen = []
+    real_release = SR.release
+
+    def release_spy(*args, **kwargs):
+        seen.append(REG.read(proj, lane).state)
+        return real_release(*args, **kwargs)
+
+    monkeypatch.setattr(SR, "job_detach", lambda *args, **kwargs: NS(exit=1, reason="injected"))
+    monkeypatch.setattr(SR, "release", release_spy)
+    got = SR.resume(proj, lane, agent="master")
+    assert got.exit != 0 and seen == [REG.STARTING]
+    assert REG.read(proj, lane).state == REG.FAILED and _lease(proj) == {}
 
 
 def test_a_live_lane_is_not_resumed(proj, tmp_path):
