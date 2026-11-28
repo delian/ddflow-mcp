@@ -36,6 +36,7 @@ class Rest:
     lanes: dict[str, Any] = field(default_factory=dict)
     launches: dict[str, dict[str, Any]] = field(default_factory=dict)
     owners: dict[str, str] = field(default_factory=dict)
+    epochs: dict[str, int] = field(default_factory=dict)
     launches_remaining: int | None = None
     next_in_s: int = 270
     paused: bool = False
@@ -457,13 +458,17 @@ def _adoptable(owner: str) -> bool:
 
 
 def _adopt_resume(
-    cfg: Any, lane: str, item: str, controller: str, repo: Any, why: str
+    cfg: Any, lane: str, item: str, controller: str, repo: Any, why: str, epoch: int = 0
 ) -> dict[str, Any]:
     action = mechanical_action(
         cfg, "resume", lane=lane, item=item, controller=controller, repo=repo, why=why
     )
-    args = {"view": "adopt", "sid": lane}
-    cli = _target(f"ddflow lanes adopt --sid {shlex.quote(lane)}", args, controller, repo)
+    args: dict[str, Any] = {"view": "adopt", "lane": lane}
+    command = f"ddflow lanes adopt {shlex.quote(lane)}"
+    if epoch > 0:
+        command += f" --epoch {epoch}"
+        args["epoch"] = epoch
+    cli = _target(command, args, controller, repo)
     action.update(
         {
             "mode": "off" if _mode(cfg, "resume") == "off" else "ask",
@@ -500,7 +505,15 @@ def _steered(
             pass
         else:
             action = (
-                _adopt_resume(cfg, lane, item, controller, repo, why)
+                _adopt_resume(
+                    cfg,
+                    lane,
+                    item,
+                    controller,
+                    repo,
+                    why,
+                    epoch=rest.epochs.get(lane, int(facts.get("owner_epoch") or 0)),
+                )
                 if adopt
                 else mechanical_action(
                     cfg,

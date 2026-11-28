@@ -481,7 +481,7 @@ def _launches(read: _Read, lane_facts: dict[str, Any]) -> dict[str, dict[str, An
     return launches
 
 
-def _owners(read: _Read) -> tuple[dict[str, str], dict[str, str]]:
+def _owners(read: _Read) -> tuple[dict[str, str], dict[str, str], dict[str, int]]:
     view = OW.view(
         read.events,
         read.st,
@@ -492,6 +492,7 @@ def _owners(read: _Read) -> tuple[dict[str, str], dict[str, str]]:
     )
     owners: dict[str, str] = {}
     items: dict[str, str] = {}
+    epochs: dict[str, int] = {}
     for row in view["rows"]:
         lane = row["lane"]
         cls = row["class"]
@@ -501,11 +502,12 @@ def _owners(read: _Read) -> tuple[dict[str, str], dict[str, str]]:
             else (f"adoptable:{cls}" if cls in {"unowned", "orphan"} else (row["session"] or cls))
         )
         items[lane] = sorted(row.get("items") or [""])[0]
-    return owners, items
+        epochs[lane] = int(row.get("epoch") or 0)
+    return owners, items, epochs
 
 
 def _stream(read: _Read) -> dict[str, Any]:
-    owners, peer_items = _owners(read)
+    owners, peer_items, epochs = _owners(read)
     scoped_moves = list(read.moves)
     moved = {move.lane for move in read.moves}
     # A controller sees every named peer but never counts or steers one as idle capacity.
@@ -530,6 +532,7 @@ def _stream(read: _Read) -> dict[str, Any]:
             lanes=lane_facts,
             launches=_launches(read, lane_facts),
             owners=owners,
+            epochs=epochs,
             launches_remaining=read.launch_remaining,
             next_in_s=read.cfg.dispatch.next_check_s,
             paused=ACT.is_paused(read.events) or not read.cfg.dispatch.enabled,

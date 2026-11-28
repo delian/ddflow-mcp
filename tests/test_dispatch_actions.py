@@ -8,7 +8,9 @@ fingerprint-collapsed ``dispatch.acted`` audit event.
 from __future__ import annotations
 
 import json
+import os
 import shlex
+import time
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
@@ -21,6 +23,8 @@ from ddflow.core.events import Event
 from ddflow.infra.log import EventLog
 from ddflow.services.dispatch.plan import Move
 from ddflow.services.orchestrator import Act, action_row
+
+pytest_plugins = "test_lane_owner_epoch"
 
 
 def _rows(cfg):
@@ -538,13 +542,72 @@ def test_unowned_stopped_lane_requires_explicit_adoption_not_a_fake_peer(cfg):
     assert action["verb"] == "resume" and action["mode"] == "ask"
     assert action["state"] == "waiting_operator"
     assert action["lane"] == "orphan-lane" and action["item"] == "ORPHAN"
-    assert action["next_call"]["cli"].endswith("lanes adopt --sid orphan-lane --agent controller")
+    assert action["next_call"]["cli"].endswith("lanes adopt orphan-lane --agent controller")
     assert action["next_call"]["mcp"]["tool"] == "ddflow_lanes"
     assert action["next_call"]["mcp"]["arguments"] == {
         "view": "adopt",
-        "sid": "orphan-lane",
+        "lane": "orphan-lane",
         "as_agent": "controller",
     }
+
+
+@pytest.mark.parametrize("surface", ["cli", "mcp"])
+def test_adoption_routes_execute_with_observed_epoch(repo, monkeypatch, tmp_path, sleeper, surface):
+    from test_lane_owner_epoch import _controller
+    from test_orchestrator_monitor import _init_repo
+
+    import ddflow.surfaces.cli  # noqa: F401
+    from ddflow.surfaces.mcp import Server
+
+    lane = "adoption-fixture"
+    _init_repo(repo)
+    assert run_cli(repo, "task", "add", "ORPHAN", "--title", "orphan")[0] == 0
+    old = sleeper("s-old")
+    _controller(monkeypatch, tmp_path, "s-old", old.pid)
+    code, out, err = run_cli(repo, "claim", "ORPHAN", agent=lane)
+    assert code == 0, out + err
+    from ddflow.config import Config
+    from ddflow.infra.log import EventLog
+    from ddflow.services.lanes import owner as owner_adapter
+
+    cfg = Config.load(repo)
+    fixture_owner = owner_adapter.current_instance(cfg)
+    assert fixture_owner is not None
+    owner_adapter.record_claim(EventLog(repo, "fixture-old"), cfg, lane, fixture_owner)
+    os.kill(old.pid, 9)
+    time.sleep(0.3)
+    _controller(monkeypatch, tmp_path, "s-new", os.getpid())
+    monkeypatch.setattr(
+        "ddflow.api.dispatch.PLAN.steer",
+        lambda _view: [Move("RESUME", lane, "fixture controller died")],
+    )
+
+    result = dispatch(repo, agent="controller", briefs=False)
+    action = next(a for a in result.data["actions"] if a["lane"] == lane)
+    assert action["verb"] == "resume" and action["mode"] == "ask"
+    assert action["next_call"]["mcp"]["tool"] == "ddflow_lanes"
+    assert action["next_call"]["mcp"]["arguments"]["epoch"] == 1
+
+    if surface == "cli":
+        code, out, error = run_cli(repo, *shlex.split(action["next_call"]["cli"])[1:])
+        assert code == 0, out + error
+        assert lane in out and "epoch 2" in out
+    else:
+        response = Server(repo, agent="controller").handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "ddflow_lanes",
+                    "arguments": action["next_call"]["mcp"]["arguments"],
+                },
+            }
+        )
+        assert "result" in response, response
+        payload = json.loads(response["result"]["content"][0]["text"])
+        assert payload["owner"]["epoch"] == 2
+        assert payload["owner"]["lane"] == lane
 
 
 def test_fallback_launch_preserves_action_lane_and_declared_harness(log, cfg):
