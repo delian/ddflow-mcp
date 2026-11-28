@@ -408,7 +408,7 @@ def test_beef4acf93d_scoped_pytest_roots_are_one_baseline_signature() -> None:
         "uncompared": [],
     }
     bare_candidate = (
-        "report dir PosixPath('/ci/lanes/B435/private/tmp/pytest-of-runner/pytest-7/"
+        "report dir PosixPath('/ci/lanes/B435/private/scoped/pytest-of-runner/pytest-7/"
         "test_upgrade_dry_run_diagnostics0')"
     )
     bare_base = bare_candidate.replace("B435", "B436").replace("pytest-7", "pytest-0")
