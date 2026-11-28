@@ -219,6 +219,8 @@ def test_backticked_commands_do_not_use_a_runner_allowlist(repo, tmp_path, probe
         "ran `CI=1 pytest -q tests/test_review_triage_refuted_probe.py`: green",
         "`sudo -u ci make lint`: clean",
         "`time cargo test`: passes",
+        "`sudo -- make lint`: clean",
+        "`time -- cargo test`: passes",
     ],
 )
 def test_environment_assignments_and_wrappers_name_real_commands(repo, tmp_path, probe):
@@ -272,6 +274,22 @@ def test_uppercase_prose_pairs_are_not_file_evidence(repo, tmp_path, probe):
 
 @pytest.mark.parametrize("probe", ["`pytest -q &&`", "`pytest -q |`", "`pytest -q >`"])
 def test_only_a_simple_shell_command_is_command_evidence(repo, tmp_path, probe):
+    _setup(repo, tmp_path, gates=("critic",))
+    out = _refute(repo, probe)
+    assert out.exit == FAIL, out
+    assert _triaged(repo) == []
+
+
+@pytest.mark.parametrize(
+    "probe",
+    [
+        "`time pytest -k`",
+        "`sudo -u ci python -m`",
+        "`time -- pytest -k`",
+        "`sudo -- python -m`",
+    ],
+)
+def test_wrapped_commands_preserve_required_argument_guards(repo, tmp_path, probe):
     _setup(repo, tmp_path, gates=("critic",))
     out = _refute(repo, probe)
     assert out.exit == FAIL, out

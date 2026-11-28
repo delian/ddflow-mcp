@@ -297,15 +297,83 @@ def _env_words(words: list[str]) -> list[str]:
     return words[index:]
 
 
+_TIME_OPTIONS_WITH_VALUE = {"-f", "--format", "-o", "--output"}
+_TIME_FLAGS = {"-a", "--append", "-p", "--portability", "-q", "--quiet", "-v", "--verbose"}
+_SUDO_OPTIONS_WITH_VALUE = {
+    "-u",
+    "--user",
+    "-g",
+    "--group",
+    "-h",
+    "--host",
+    "-p",
+    "--prompt",
+    "-C",
+    "--close-from",
+    "-D",
+    "--chdir",
+    "-R",
+    "--rundir",
+    "-T",
+    "--command-timeout",
+    "-U",
+    "--other-user",
+}
+_SUDO_FLAGS = {
+    "-E",
+    "--preserve-env",
+    "-H",
+    "--set-home",
+    "-i",
+    "--login",
+    "-s",
+    "--shell",
+    "-S",
+    "--stdin",
+    "-n",
+    "--non-interactive",
+    "-v",
+    "--validate",
+}
+
+
+def _wrapper_words(words: list[str], options: set[str], flags: set[str]) -> list[str]:
+    """The command after a bounded time/sudo option grammar, without naming its runner."""
+    index = 1
+    while index < len(words):
+        arg = words[index]
+        if arg == "--":
+            return words[index + 1 :]
+        if not arg.startswith("-"):
+            break
+        option, equals, value = arg.partition("=")
+        if option in options:
+            if (equals and not value) or (not equals and index + 1 == len(words)):
+                return []
+            index += 1 if equals else 2
+        elif arg in flags and not equals:
+            index += 1
+        else:
+            return []
+    return words[index:]
+
+
 def _launched_words(words: list[str]) -> list[str]:
-    """Unwrap assignments and env at command/runner boundaries, bounded by input length."""
+    """Unwrap assignments, env and time/sudo at command/runner boundaries, bounded by input length."""
     current = words
     for _ in range(len(words)):
         while current and _ENV_ASSIGNMENT.match(current[0]):
             current = current[1:]
         if not current:
             return []
-        if current[0].rsplit("/", 1)[-1] == "env":
+        name = current[0].rsplit("/", 1)[-1]
+        if name == "time":
+            current = _wrapper_words(current, _TIME_OPTIONS_WITH_VALUE, _TIME_FLAGS)
+            continue
+        if name == "sudo":
+            current = _wrapper_words(current, _SUDO_OPTIONS_WITH_VALUE, _SUDO_FLAGS)
+            continue
+        if name == "env":
             current = _env_words(current)
             continue
         _run_index, script_index = _runner_invocation(current)
