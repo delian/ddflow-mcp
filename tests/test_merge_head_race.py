@@ -1555,15 +1555,13 @@ def test_capture_fallback_rejects_a_directory_replaced_after_child_creation(tmp_
     """The child's inode evidence, not a peer's matching mode, admits fallback creation."""
     if os.name == "nt":
         pytest.skip("POSIX process umask and inode semantics are required")
-    import subprocess
-
     from ddflow.infra.worktree import _mergeroll as RB
 
     for option in ("O_PATH", "O_EXEC", "O_SEARCH"):
         monkeypatch.delattr(os, option, raising=False)
     candidate = tmp_path / ".ddflow-put-back-fallback-race"
     moved = tmp_path / "moved-fallback-capture"
-    real_run = subprocess.run
+    real_run = RB.P.run
     swapped = []
 
     def create_then_replace(*args, **kwargs):
@@ -1574,7 +1572,7 @@ def test_capture_fallback_rejects_a_directory_replaced_after_child_creation(tmp_
             swapped.append((candidate, moved))
         return result
 
-    monkeypatch.setattr(RB.subprocess, "run", create_then_replace)
+    monkeypatch.setattr(RB.P, "run", create_then_replace)
     with pytest.raises(OSError, match="replaced"):
         RB._new_capture_dir(candidate)
 

@@ -26,11 +26,11 @@ from __future__ import annotations
 import os
 import re
 import stat
-import subprocess
 import sys
 from itertools import islice
 from pathlib import Path
 
+from ddflow.adapters import proc as P
 from ddflow.adapters.fs import (
     link_file_exclusive,
     move_path_nofollow,
@@ -59,7 +59,6 @@ _CAPTURE_PAYLOAD = "payload"
 _CAPTURE_FORMAT = b"ddflow merge put-back capture v1\n"
 _CAPTURE_PENDING_FORMAT = b"ddflow merge put-back capture pending\n"
 _CAPTURE_DIR_MODE = 0o700
-_CAPTURE_MKDIR_TIMEOUT_S = 30
 
 
 def _literal(path: str) -> str:
@@ -296,7 +295,7 @@ def _chmod_capture_fd(fd: int) -> None:
 def _mkdir_capture_isolated(path: Path) -> tuple[int, int]:
     """Create in a child's own umask and return the fresh directory's device and inode."""
     try:
-        made = subprocess.run(
+        made = P.run(
             [
                 sys.executable,
                 "-c",
@@ -308,9 +307,9 @@ def _mkdir_capture_isolated(path: Path) -> tuple[int, int]:
             check=False,
             capture_output=True,
             text=True,
-            timeout=_CAPTURE_MKDIR_TIMEOUT_S,
+            timeout=P.TIMEOUTS["probe"],
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except (OSError, P.TimeoutExpired) as exc:
         raise OSError(f"isolated capture directory creation failed ({exc})") from exc
     if made.returncode:
         raise OSError(f"isolated capture directory creation failed: {made.stderr.strip()}")
