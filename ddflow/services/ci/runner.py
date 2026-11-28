@@ -25,7 +25,6 @@ from ..pins import regenerate as regenerate_pins
 from ..pins_refresh_main import precheck_note
 from . import admission as AD
 from . import guards as GD
-from .owner_watchdog import owner_env
 from .precommit import DEFAULT_COMMAND, PRE_PUSH_RUN, resolve_command
 from .runner_stages import (  # noqa: F401  (the names this module's callers and tests still read here)
     _STAGE_NAMES,
@@ -306,14 +305,7 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
     holder = _holder(repo, ref)
     override = bool(command.strip())
     used: dict[str, dict] = {}
-    # The suite-side watchdog handoff: every test stage gets the owner pid and the OVERALL
-    # deadline (start + budget), so a pytest session ends when its run is gone or over even
-    # where this process's own timeout could not reach it (DX-ci-suite-owner-watchdog).
-    env_extra = {
-        **_merged_range_env(repo, changed_from),
-        **(extra_env or {}),
-        **owner_env(CLOCK.monotonic() + budget),
-    }
+    env_extra = {**_merged_range_env(repo, changed_from), **(extra_env or {})}
 
     def plan(tree):
         planned = _plan(
