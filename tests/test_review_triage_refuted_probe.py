@@ -36,6 +36,8 @@ def _refute(repo, probe):
         "`npm run --silent`",
         "`npm run --prefix 3.11`",
         "`uv run --python 3.11`",
+        "`/usr/bin/npm run`",
+        "`/usr/bin/uv run --python 3.11`",
         "`pytest -k`",
         "`pytest -k -q`",
         "`n/a`",

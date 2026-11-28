@@ -135,7 +135,7 @@ def _missing_required_argument(words: list[str]) -> bool:
             return True
         if (
             index + 1 < len(words)
-            and tuple(words[index : index + 2]) in _RUN_NEEDS_SCRIPT
+            and (word.rsplit("/", 1)[-1], words[index + 1]) in _RUN_NEEDS_SCRIPT
             and _runner_script_missing(words[index + 2 :])
         ):
             return True
@@ -162,6 +162,19 @@ def _quotes_a_command(probe: str) -> bool:
     return False
 
 
+def _evidence_text(probe: str) -> str:
+    """Hide invalid multiword commands from the other evidence shapes: an executable's own
+    path must not certify that a command missing its operand actually ran."""
+    return _QUOTED.sub(
+        lambda match: (
+            " "
+            if len(match.group(1).split()) > 1 and not _quotes_a_command(match.group(0))
+            else match.group(0)
+        ),
+        probe,
+    )
+
+
 #: What the refusal asks for.
 REFUTATION_FORM = (
     "a test id (tests/test_x.py::test_y), a file path, a commit sha, or the command that ran "
@@ -175,4 +188,5 @@ def _refutable(probe: str) -> bool:
     commands, and there is no word-count allowance (unlike `_checkable`): a refutation can pass
     a gate."""
     shapes = (_NODE, _BARE_TEST, _PY_PATH, _FILE, _COMMIT)
-    return any(shape.search(probe) for shape in shapes) or _quotes_a_command(probe)
+    text = _evidence_text(probe)
+    return any(shape.search(text) for shape in shapes) or _quotes_a_command(probe)
