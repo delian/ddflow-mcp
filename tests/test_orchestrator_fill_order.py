@@ -18,6 +18,8 @@ ready work. The fill order is now an explicit, testable selection:
 
 from __future__ import annotations
 
+import time
+
 from ddflow.core.model import fold
 from ddflow.core.schedule import plan
 from ddflow.services.orchestrator import fill_order
@@ -72,7 +74,7 @@ def test_interrupted_bug_unphased_generic_are_offered_in_fill_order(log, cfg):
 
 def test_fill_order_is_the_same_policy_as_a_named_function(log, cfg):
     st = _state(log)
-    live = st.active_leases(0, cfg.lease.grace_s)
+    live = st.active_leases(time.time(), cfg.lease.grace_s)
     items = [st.items[i] for i in ("FEAT", "LOOSE", "STALLED", "FIXBUG")]  # scrambled
     assert [i.id for i in fill_order(cfg, st, items, live=live)] == [
         "STALLED",
