@@ -158,6 +158,7 @@ def test_the_charter_requires_one_startup_companion_permission_check(repo):
     assert "Ask the operator once" in text
     assert "explicit install consent" in text
     assert "explicit register consent" in text
+    assert "ask the operator, never guess" in text
 
     vars_["actionable_companions"] = []
     text = P.render(P.resolve("mcp_instructions", repo), **vars_)
