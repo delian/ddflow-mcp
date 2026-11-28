@@ -66,8 +66,8 @@ def test_b6416ba95fb_released_unfinished_work_is_ended_not_forced_done():
 
 def test_b6416ba95fb_proven_end_stops_an_unreleased_open_item_lease():
     g = _ended_run(terminal=False, released=False)
-    lane = next(ln for ln in _lanes(g, T0 + 5000) if ln.name == "rec-a")
-    assert lane.item == "L" and lane.state == S.STOPPED_UNKNOWN
+    lane = next(ln for ln in _lanes(g) if ln.name == "rec-a")
+    assert lane.item == "L" and lane.state == S.STOPPED_ENDED
     assert lane.end_class == EN.OK
 
 
@@ -106,6 +106,18 @@ def test_b6416ba95fb_delayed_end_of_an_old_item_does_not_stop_its_replacement():
     g.add("lane.ended", "L", "supervisor", T0 + 2, lane="rec-a", item="L", **{"class": EN.OK})
     lane = next(ln for ln in _lanes(g) if ln.name == "rec-a")
     assert lane.item == "N" and lane.state == S.WORKING and lane.end_class == ""
+
+
+def test_b6416ba95fb_old_item_end_does_not_classify_a_stopped_replacement():
+    g = Log()
+    g.task("L", "l.py")
+    g.task("N", "n.py")
+    g.claim("rec-a", "L", T0, "l.py")
+    g.claim("rec-a", "N", T0 + 1, "n.py")
+    g.add("lane.ended", "L", "supervisor", T0 + 2, lane="rec-a", item="L", **{"class": EN.OK})
+    lane = next(ln for ln in _lanes(g, T0 + 5000) if ln.name == "rec-a")
+    assert lane.item == "N" and lane.state == S.STOPPED_UNKNOWN
+    assert lane.end_class == ""
 
 
 def test_b6416ba95fb_an_older_end_does_not_stop_the_newer_ownership_epoch():
