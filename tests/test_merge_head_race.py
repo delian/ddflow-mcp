@@ -1444,9 +1444,28 @@ def test_capture_never_reuses_or_removes_a_preexisting_peer_scratch(tmp_path, mo
 
     assert "could not create protected capture" in problem
     assert (peer / "notes.txt").read_text() == "pre-existing peer data\n"
-    assert peer.stat().st_mode & 0o777 == 0o700
+    if os.name != "nt":
+        assert peer.stat().st_mode & 0o777 == 0o700
     assert list(peer.iterdir()) == [peer / "notes.txt"]
     assert (repo / "code.py").read_text() == "item\n"
+
+
+def test_capture_permission_failure_removes_the_fresh_empty_directory(tmp_path, monkeypatch):
+    """An unsupported directory chmod cannot strand the same unreadable scratch again."""
+    if os.name == "nt":
+        pytest.skip("POSIX directory permission denial is required")
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    candidate = tmp_path / ".ddflow-put-back-denied"
+
+    def denied(_fd):
+        raise PermissionError("directory permissioning unsupported")
+
+    monkeypatch.setattr(RB, "_chmod_capture_fd", denied)
+    with pytest.raises(PermissionError, match="unsupported"):
+        RB._new_capture_dir(candidate)
+
+    assert not candidate.exists()
 
 
 def test_capture_permissioning_never_chmods_a_replacement_symlink_target(tmp_path, monkeypatch):

@@ -298,26 +298,33 @@ def _new_capture_dir(path: Path) -> None:
     descriptor and verifies its identity, never a pathname chmod through a replacement link.
     """
     path.mkdir(mode=_CAPTURE_DIR_MODE)
-    if os.name == "nt":
-        return
-    execute_only = getattr(
-        os, "O_PATH", getattr(os, "O_EXEC", getattr(os, "O_SEARCH", os.O_RDONLY))
-    )
-    flags = execute_only | os.O_DIRECTORY | os.O_NOFOLLOW
-    fd = os.open(path, flags)
     try:
-        _chmod_capture_fd(fd)
-        opened = os.fstat(fd)
-        current = path.lstat()
-        if not stat.S_ISDIR(current.st_mode) or (current.st_dev, current.st_ino) != (
-            opened.st_dev,
-            opened.st_ino,
-        ):
-            raise OSError(f"new capture directory was replaced during permission setup: {path}")
-        if stat.S_IMODE(opened.st_mode) != _CAPTURE_DIR_MODE:
-            raise OSError(f"could not make new capture directory owner-readable: {path}")
-    finally:
-        os.close(fd)
+        if os.name == "nt":
+            return
+        execute_only = getattr(
+            os, "O_PATH", getattr(os, "O_EXEC", getattr(os, "O_SEARCH", os.O_RDONLY))
+        )
+        flags = execute_only | os.O_DIRECTORY | os.O_NOFOLLOW
+        fd = os.open(path, flags)
+        try:
+            _chmod_capture_fd(fd)
+            opened = os.fstat(fd)
+            current = path.lstat()
+            if not stat.S_ISDIR(current.st_mode) or (current.st_dev, current.st_ino) != (
+                opened.st_dev,
+                opened.st_ino,
+            ):
+                raise OSError(f"new capture directory was replaced during permission setup: {path}")
+            if stat.S_IMODE(opened.st_mode) != _CAPTURE_DIR_MODE:
+                raise OSError(f"could not make new capture directory owner-readable: {path}")
+        finally:
+            os.close(fd)
+    except OSError as exc:
+        try:
+            path.rmdir()  # fresh and empty: no read permission or recursive peer walk is needed
+        except OSError as cleanup:
+            exc.add_note(f"fresh capture directory remains at {path}: {cleanup}")
+        raise
 
 
 def _capture_for_put_back(
