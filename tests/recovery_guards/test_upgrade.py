@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from conftest import run_cli
+
 from ddflow.config import Config
 from ddflow.services import upgrade_manifest as UM
 from ddflow.services import upgrade_plan_config as UP
