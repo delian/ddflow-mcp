@@ -723,11 +723,14 @@
     "agent": ["str"],
     "at": ["float"],
     "branch": ["str"],
+    "clone": ["str"],
     "expires_at": ["int"],
     "globs": ["list"],
     "holder": ["str"],
     "kind": ["str"],
+    "mode": ["str"],
     "note": ["str"],
+    "optimistic": ["list"],
     "resources": ["list"],
     "ttl_s": ["int"],
     "worktree": ["str"]
@@ -1452,6 +1455,7 @@
   "worktree.created": {
    "fields": {
     "base": ["str"],
+    "base_sha": ["str"],
     "branch": ["str"],
     "path": ["str"]
    },
