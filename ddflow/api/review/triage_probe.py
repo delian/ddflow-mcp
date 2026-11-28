@@ -57,7 +57,7 @@ _UNTERMINATED_QUOTED = re.compile(r"`[^`\n]*$", re.MULTILINE)
 #: A report about a command, rather than a command to run again. Backticks are evidence markup;
 #: wrapping a negation or prose in them does not turn it into a real command.
 _PROSE_COMMAND_START = re.compile(
-    r"^(?:a|an|the|this|that|it|not|no|never|did|ran|running)\b", re.IGNORECASE
+    r"^(?:a|an|the|this|that|it|not|no|never|did|ran|running|works)\b", re.IGNORECASE
 )
 #: Runners whose `run` subcommand always needs a script name (unlike e.g. `cargo run`).
 _RUN_NEEDS_SCRIPT = {
@@ -95,27 +95,9 @@ _PYTHON_NAME = re.compile(r"python\d*(?:\.\d+)*")
 _ENV_OPTIONS_WITH_VALUE = {"-u", "--unset", "-C", "--chdir"}
 _ENV_FLAGS = {"-0", "--null", "-i", "--ignore-environment", "-v", "--debug"}
 _ENV_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
-#: D-refutation-structured-form-2026-11-28 rejected [review].probe_commands and free-text
-#: configurable matching. These common names validate backticked commands without consulting
-#: the host's PATH; another executable can always be named explicitly by its path.
-_COMMAND_WORDS = {
-    "bun",
-    "ddflow",
-    "git",
-    "go",
-    "just",
-    "make",
-    "npm",
-    "pnpm",
-    "poetry",
-    "py.test",
-    "pytest",
-    "python",
-    "python3",
-    "ruff",
-    "uv",
-    "yarn",
-}
+#: D-refutation-structured-form-2026-11-28 makes backticks the author's command delimiter.
+#: Validate shell syntax and incomplete runner shapes, not a configurable or hard-coded command
+#: allowlist, and never the host's PATH.
 
 
 def _runner_option_width(arg: str) -> int | None:
@@ -336,8 +318,7 @@ def _quotes_a_command(probe: str) -> bool:
             return True
         if len(words) == 1 or _missing_required_argument(words):
             continue
-        if words[0].rsplit("/", 1)[-1] in _COMMAND_WORDS or _is_python(words[0]) or "/" in words[0]:
-            return True
+        return True
 
     return False
 

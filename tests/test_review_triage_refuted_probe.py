@@ -100,7 +100,6 @@ def _refute(repo, probe):
         "input/output",
         "1/2",
         "24/7",
-        "`sort order`",
         "`yes/no`",
         "`and/or`",
         "`true/false`",
@@ -194,3 +193,18 @@ def test_numeric_slash_chains_are_not_file_evidence(repo, tmp_path, probe):
     out = _refute(repo, probe)
     assert out.exit == FAIL, out
     assert _triaged(repo) == []
+
+
+@pytest.mark.parametrize(
+    "probe",
+    [
+        "`cargo test -q`: fails on main",
+        "`tox -e py312`: passes",
+        "`sort order`: syntactically invokes sort with its operand",
+    ],
+)
+def test_backticked_commands_do_not_use_a_runner_allowlist(repo, tmp_path, probe):
+    _setup(repo, tmp_path, gates=("critic",))
+    out = _refute(repo, probe)
+    assert out.exit == 0, out.reason
+    assert [e.data["verdict"] for e in _triaged(repo)] == ["refuted"]
