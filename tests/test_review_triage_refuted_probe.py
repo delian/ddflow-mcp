@@ -97,6 +97,7 @@ def test_a_refutation_on_an_uncheckable_probe_is_refused_and_records_nothing(rep
         "already fixed in 4f2a9c1",
         "`make lint` is clean",
         "`make pytest -k` passed",
+        "`git log --grep python -m` passed",
         "`go build` succeeds",
         "`npm run lint --silent` is clean",
         "`uv run --python 3.11 pytest -q` passes",

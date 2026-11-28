@@ -197,14 +197,29 @@ def _python_operand_missing(words: list[str], python_index: int) -> bool:
     return False
 
 
+def _invokes_python(words: list[str], index: int) -> bool:
+    """Is this token the launched interpreter, rather than another command's argument?"""
+    if words[index].rsplit("/", 1)[-1] not in {"python", "python3"}:
+        return False
+    if index == 0:
+        return True
+    for runner_index in range(index):
+        run_index = _runner_run_index(words, runner_index)
+        if run_index is None or run_index >= index:
+            continue
+        script = _runner_script_index(words[run_index + 1 :])
+        if script is not None and run_index + 1 + script == index:
+            return True
+    return False
+
+
 def _missing_required_argument(words: list[str]) -> bool:
     """Do the parts after a runner or pytest selection flag still lack its operand?"""
     pytest = False
     for index, word in enumerate(words):
-        runner = word.rsplit("/", 1)[-1]
         if _invokes_pytest(words, index):
             pytest = True
-        if runner in {"python", "python3"} and _python_operand_missing(words, index):
+        if _invokes_python(words, index) and _python_operand_missing(words, index):
             return True
         if (
             pytest
