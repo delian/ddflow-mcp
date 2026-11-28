@@ -155,8 +155,13 @@ def test_the_charter_requires_one_startup_companion_permission_check(repo):
     vars_["actionable_companions"] = [{"id": "context7", "state_word": "installed, not registered"}]
     text = P.render(P.resolve("mcp_instructions", repo), **vars_)
     assert "At first connection" in text
-    assert "ask the operator once" in text
-    assert "install or register nothing without approval" in text
+    assert "Ask the operator once" in text
+    assert "explicit install consent" in text
+    assert "explicit register consent" in text
+
+    vars_["actionable_companions"] = []
+    text = P.render(P.resolve("mcp_instructions", repo), **vars_)
+    assert "At first connection" not in text
 
 
 def test_the_whole_instruction_is_an_editable_file(repo):
