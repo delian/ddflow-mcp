@@ -51,3 +51,26 @@ def test_gate_writing_call_on_stale_server_runs_fresh_process(
     assert calls
     assert "-m" in calls[0] and "ddflow" in calls[0]
     assert "--repo" in calls[0] and str(repo) in calls[0]
+    assert "--agent" in calls[0] and "me" in calls[0]
+    assert "T1" in calls[0]
+    if name == "ddflow_complete":
+        assert "--check" in calls[0]
+
+
+def test_stale_gate_fresh_process_unavailable_is_error(
+    tmp_path: Path, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "pkg"
+    root.mkdir()
+    gate = root / "gate.py"
+    gate.write_text("RULE = 'old'\n", encoding="utf-8")
+    monkeypatch.setattr(CS, "_START", {})
+    CS.arm(root)
+    gate.write_text("RULE = 'current'\n", encoding="utf-8")
+    monkeypatch.setattr(CS, "fresh_cli", lambda argv, timeout_s: (2, "", "fresh process unavailable"))
+
+    res = _call(Server(repo), "ddflow_complete", {"id": "T1", "check": True})
+    assert res["isError"] is True
+    assert res["_meta"]["exit"] == 2
+    assert res["_meta"]["unavailable"] is True
+    assert "fresh process unavailable" in res["content"][0]["text"]

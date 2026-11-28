@@ -29,12 +29,11 @@ from __future__ import annotations
 
 import threading
 import json
-import os
-import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
+from ..adapters import proc as PROC
 from ..adapters import fs as _fs
 from ..adapters.clock import DEFAULT as CLOCK
 from . import mcp_upgrade as _upgrade
@@ -215,25 +214,11 @@ def _cli_argv(name: str, repo: Path, agent: str, args: dict[str, Any]) -> list[s
 
 def fresh_cli(argv: list[str], timeout_s: float) -> tuple[int, str, str]:
     """Run the current ddflow CLI in a fresh process. Never reuses loaded gate modules."""
-    try:
-        env = dict(os.environ)
-        root = str(package_root())
-        env["PYTHONPATH"] = os.pathsep.join(filter(None, (root, env.get("PYTHONPATH", ""))))
-        proc = subprocess.run(
-            argv,
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=timeout_s,
-            check=False,
-        )
-        return proc.returncode, proc.stdout, proc.stderr
-    except subprocess.TimeoutExpired as exc:
-        stdout = exc.stdout if isinstance(exc.stdout, str) else ""
-        stderr = exc.stderr if isinstance(exc.stderr, str) else "fresh process timed out"
-        return 2, stdout, str(stderr)
-    except OSError as exc:
-        return 2, "", f"fresh process unavailable: {exc}"
+    done = PROC.capture(argv, timeout=timeout_s)
+    if done.error is not None:
+        reason = "fresh process timed out" if done.timed_out else f"fresh process unavailable: {done.error}"
+        return 2, "", reason
+    return int(done.returncode or 0), done.stdout, done.stderr
 
 
 def fresh_gate_decision(
@@ -250,17 +235,13 @@ def fresh_gate_decision(
     text = stdout.strip() or stderr.strip()
     if not text:
         text = "fresh ddflow process completed without output"
-    available = code in (0, 2)
     meta = {"exit": code, "fresh_process": True, "changed_files": len(files)}
-    if code not in (0, 1, 2, 3):
-        code = 2
-        meta["exit"] = code
-    if code == 2:
+    unavailable = code == 2
+    if unavailable:
         meta["unavailable"] = True
-        available = True
     return {
         "content": [{"type": "text", "text": text}],
-        "isError": code not in (0, 2) and not available,
+        "isError": code != 0,
         "_meta": meta,
     }
 
