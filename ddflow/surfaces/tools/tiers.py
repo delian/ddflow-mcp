@@ -44,7 +44,7 @@ _LEGACY_CORE = frozenset(
 _LEGACY_STANDARD = frozenset(
     "ddflow_" + n
     for n in (
-        "abandon block unblock release board progress doctor recover configure companions "
+        "abandon block unblock release board progress doctor recover configure "
         "decision_applicable decision_list decision_show decision_supersede lesson_search "
         "flow_show pr_status pr_threads reviewers_list version_show research_add phase_add split resolve "
         "remove tests review_triage memory_add memory_list history cleanup render list "
