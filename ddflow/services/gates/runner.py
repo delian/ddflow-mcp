@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import signal
 import time
 from collections.abc import Callable
 from contextlib import nullcontext
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -250,6 +252,29 @@ def _run_evidence(
     return ev
 
 
+def _with_ci_caller(gdef: GateDef, log_host: str) -> GateDef:
+    """Bind a nested ``ddflow ci`` to the caller resolved by the outer CLI (B29b9b538f8).
+
+    Ambient identity is deliberately scrubbed from the command environment. Do not restore it:
+    re-declare it in the nested argv, before ``ci``, so its own temp scope starts with the same
+    lane. An operator-authored ``--agent`` already in that command stays authoritative.
+    """
+    if not log_host or gdef.id != "ci" or not _runs_ddflow_ci(gdef.command):
+        return gdef
+    try:
+        words = shlex.split(gdef.command)
+        executable = next(i for i, word in enumerate(words) if word.rsplit("/", 1)[-1] == "ddflow")
+    except (ValueError, StopIteration):
+        return gdef
+    options = words[executable + 1 :]
+    if "--" in options:
+        options = options[: options.index("--")]
+    if any(w in ("--agent", "-a") or w.startswith("--agent=") for w in options):
+        return gdef
+    words.insert(executable + 1, f"--agent={log_host}")
+    return replace(gdef, command=shlex.join(words))
+
+
 def run_command_gate(
     gdef: GateDef,
     cwd: Path,
@@ -284,6 +309,7 @@ def run_command_gate(
         return "unavailable", {"reason": f"working directory {cwd} does not exist"}
 
     conf = cfg if cfg is not None else Config.load(cwd)
+    gdef = _with_ci_caller(gdef, log_host)
     rc_key = RC.key(
         gdef.id, f"{gdef.command}\0timeout={gdef.timeout_s}", cwd, conf
     )  # a shorter limit may fail

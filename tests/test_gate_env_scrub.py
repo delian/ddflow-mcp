@@ -8,7 +8,9 @@ environment, `[gates].keep_env` / `[ci].keep_env` preserve some.
 
 from __future__ import annotations
 
+import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -199,3 +201,81 @@ def test_a_machine_local_scrub_env_reaches_a_gate_run_in_the_items_worktree(repo
     code, out, err = run_cli(repo, "--json", "gate", "run", "T1", "unit_tests")
     assert code == 0, (out, err)
     assert "[unset|unset|unset]" in json.loads(out)["evidence"]["tail"], out
+
+
+def test_b29b9b538f8_nested_ci_uses_the_typed_agents_temp_lane(repo, monkeypatch):
+    """The nested CLI binds its caller before opening its temp scope; ambient identity stays scrubbed."""
+    run_cli(repo, "init")
+    probe = (
+        "import json,os; from pathlib import Path; "
+        "Path(os.environ['PROBE_OUT']).write_text(json.dumps({"
+        "'temp':os.environ.get('TMPDIR',''),"
+        "'agent':os.environ.get('DDFLOW_AGENT','unset')}))"
+    )
+    inner = f"{shlex.quote(sys.executable)} -c {shlex.quote(probe)}"
+    ci_command = f"ddflow ci run --command {shlex.quote(inner)}"
+    (repo / ".ddflow" / "gates.toml").write_text(f"[gate.ci]\ncommand = {json.dumps(ci_command)}\n")
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "adopt"], check=True)
+    run_cli(repo, "task", "add", "T1", "--title", "CI temp identity fixture", "--globs", "a.py")
+    code, out, err = run_cli(repo, "claim", "T1", agent="lane-7")
+    assert code == 0, (out, err)
+    monkeypatch.setenv("DDFLOW_AGENT", "ambient-must-not-leak")
+    monkeypatch.setenv("PROBE_OUT", str(repo / "seen.json"))
+    tmp_root = repo / ".ddflow" / "local" / "tmp"
+    before = {p.name for p in tmp_root.iterdir() if p.is_dir() and p.name != "cache"}
+
+    env = {
+        **os.environ,
+        "PYTHONPATH": os.pathsep.join(
+            filter(None, (os.environ.get("PYTHONPATH"), str(Path(__file__).resolve().parents[1])))
+        ),
+    }
+    run = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "ddflow",
+            "--repo",
+            str(repo.resolve()),
+            "--agent",
+            "lane-7",
+            "--json",
+            "gate",
+            "run",
+            "T1",
+            "ci",
+        ],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    code, out, err = run.returncode, run.stdout, run.stderr
+
+    assert code == 0, (out, err)
+    seen = json.loads((repo / "seen.json").read_text())
+    lane = repo / ".ddflow" / "local" / "tmp" / "lane-7"
+    assert seen == {"temp": str(lane), "agent": "unset"}, seen
+    assert {p.name for p in lane.parent.iterdir() if p.is_dir() and p.name != "cache"} == before
+
+
+def test_b29b9b538f8_projection_preserves_fixed_commands_and_user_identities():
+    from ddflow.services.gates import runner as R
+
+    for command in (
+        "ddflow --agent=config-lane ci run",
+        "ddflow ci run --agent=config-lane",
+        "ddflow ci run -a config-lane",
+        "ddflow ci run && pytest",
+        "pytest",
+    ):
+        gate = G.GateDef(id="ci", command=command)
+        assert R._with_ci_caller(gate, "lane-7") is gate
+
+    gate = G.GateDef(id="ci", command="ddflow ci run --full")
+    projected = R._with_ci_caller(gate, "lane / space")
+    assert projected.command == "ddflow '--agent=lane / space' ci run --full"
+    assert gate.command == "ddflow ci run --full"
