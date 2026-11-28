@@ -20,7 +20,7 @@ GENERATED_EXCLUDE_DEFAULTS = ["tests/golden/**", "*transcript*.json", "uv.lock",
 PROBE_COMMAND_DEFAULTS = [
     "pytest", "python", "make", "ddflow", "git", "grep", "rg", "ruff", "bandit", "tox", "uv",
     "npm", "cargo", "go", "bazel", "mvn", "gradle", "jest", "dotnet", "phpunit",
-    "uv run pytest", "uv run python", "make test", "make check", "npm test", "npm run", "cargo test", "go test",
+    "uv run pytest", "uv run python", "make test", "make check", "npm test", "cargo test", "go test",
     "mvn test", "bazel test", "dotnet test", "git show", "git log", "git diff", "git grep", "git blame",
     "git status", "ddflow show", "ddflow gate", "ddflow search", "ruff check", "ruff format",
 ]  # fmt: skip

@@ -3,6 +3,6 @@
 [[change]]
 kind = "knob_added"
 key = "review.probe_commands"
-new = '["pytest", "python", "make", "ddflow", "git", "grep", "rg", "ruff", "bandit", "tox", "uv", "npm", "cargo", "go", "bazel", "mvn", "gradle", "jest", "dotnet", "phpunit", "uv run pytest", "uv run python", "make test", "make check", "npm test", "npm run", "cargo test", "go test", "mvn test", "bazel test", "dotnet test", "git show", "git log", "git diff", "git grep", "git blame", "git status", "ddflow show", "ddflow gate", "ddflow search", "ruff check", "ruff format"]'
+new = '["pytest", "python", "make", "ddflow", "git", "grep", "rg", "ruff", "bandit", "tox", "uv", "npm", "cargo", "go", "bazel", "mvn", "gradle", "jest", "dotnet", "phpunit", "uv run pytest", "uv run python", "make test", "make check", "npm test", "cargo test", "go test", "mvn test", "bazel test", "dotnet test", "git show", "git log", "git diff", "git grep", "git blame", "git status", "ddflow show", "ddflow gate", "ddflow search", "ruff check", "ruff format"]'
 why = "`review triage --refuted` now needs a probe that names a test, a file, a commit or a command that ran; this lists the commands it recognises, so a project can add its own test runner."
 impact = "additive"

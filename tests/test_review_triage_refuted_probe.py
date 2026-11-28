@@ -63,6 +63,7 @@ def test_a_checkable_refutation_is_recorded(repo, tmp_path, probe):
         "does not reproduce on python 3.12",
         "make v1.2 the default",
         "uv run it: green",
+        "npm run it: green",
     ],
 )
 def test_a_tool_name_in_prose_is_not_a_command_that_ran(repo, tmp_path, probe):
