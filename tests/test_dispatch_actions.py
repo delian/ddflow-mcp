@@ -1296,6 +1296,7 @@ def test_recent_completion_produces_real_verify_action(repo):
 
     assert action["item"] == "DONE" and action["mode"] == "auto"
     assert action["verification"]["item"] == "DONE"
+    assert action["next_call"]["mcp"]["tool"] == "ddflow_verify"
     assert action["next_call"]["cli"].startswith("ddflow verify DONE")
     code, out, err = run_cli(repo, *shlex.split(action["next_call"]["cli"])[1:])
     assert code in {1, 2}, out + err
