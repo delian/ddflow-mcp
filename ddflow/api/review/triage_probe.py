@@ -87,6 +87,9 @@ _RUN_OPTIONS_WITH_VALUE = {
 _RUN_FLAGS = {"--frozen", "--if-present", "--locked", "--no-project", "--no-sync", "--silent"}
 _PYTHON_OPTIONS_WITH_VALUE = {"-W", "-X", "--check-hash-based-pycs"}
 _PYTHON_NAME = re.compile(r"python\d*(?:\.\d+)*")
+_ENV_OPTIONS_WITH_VALUE = {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"}
+_ENV_FLAGS = {"-0", "--null", "-i", "--ignore-environment", "-v", "--debug"}
+_ENV_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
 #: Common command names keep the validation deterministic when a developer has not installed an
 #: optional runner. Any other real runner is accepted through PATH, not a configurable name list.
 _COMMAND_WORDS = {
@@ -223,8 +226,36 @@ def _invokes_python(words: list[str], index: int) -> bool:
     return script_index == index
 
 
+def _launched_words(words: list[str]) -> list[str]:
+    """Unwrap env's supported leading options and assignments to the command it launches."""
+    if words[0].rsplit("/", 1)[-1] != "env":
+        return words
+    index = 1
+    while index < len(words):
+        arg = words[index]
+        if arg == "--":
+            index += 1
+            break
+        if _ENV_ASSIGNMENT.match(arg):
+            index += 1
+            continue
+        if not arg.startswith("-"):
+            break
+        option, equals, _value = arg.partition("=")
+        if option in _ENV_OPTIONS_WITH_VALUE:
+            index += 1 if equals else 2
+        elif arg in _ENV_FLAGS and not equals:
+            index += 1
+        else:
+            return []
+    return words[index:]
+
+
 def _missing_required_argument(words: list[str]) -> bool:
     """Do the parts after a runner or pytest selection flag still lack its operand?"""
+    words = _launched_words(words)
+    if not words:
+        return True
     if _malformed_runner_run(words):
         return True
     run_index, script_index = _runner_invocation(words)
