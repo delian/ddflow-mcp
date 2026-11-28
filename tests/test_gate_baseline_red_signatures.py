@@ -407,6 +407,12 @@ def test_beef4acf93d_scoped_pytest_roots_are_one_baseline_signature() -> None:
         "unmeasured": [],
         "uncompared": [],
     }
+    bare_candidate = (
+        "report dir PosixPath('/ci/lanes/B435/private/tmp/pytest-of-runner/pytest-7/"
+        "test_upgrade_dry_run_diagnostics0')"
+    )
+    bare_base = bare_candidate.replace("B435", "B436").replace("pytest-7", "pytest-0")
+    assert BR._same_failure(bare_candidate, bare_base) is True
 
 
 def test_beef4acf93d_scoped_normalization_keeps_real_offenders() -> None:
