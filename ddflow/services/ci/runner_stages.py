@@ -18,6 +18,7 @@ from ..cmdrunner import CommandRunner, Declared
 from ..flakes import failed_tests
 from ..gateenv import child_env, own_setting_names
 from . import suite_scope as SUITE_SCOPE
+from .owner_watchdog import watch_env
 from .precommit import PRE_COMMIT_CONFIG
 from .types import Result
 
@@ -179,6 +180,7 @@ def _run_stages(  # noqa: PLR0913, PLR0917 -- one keyword per stage facet; suite
         env={
             **stage_env(cfg),
             **(env_extra or {}),
+            **watch_env(budget),
             **({"SKIP": scope.skip} if selected else {}),
             **DU.stage_env(),
         },
@@ -239,11 +241,12 @@ def _run_test_stages(  # noqa: PLR0913, PLR0917
     for at, (raw, label) in enumerate(todo):
         cmd_ = _with_workers(raw, cfg, used, label, holding_suite=holding_suite)
         before += f"\n$ {cmd_}\n"
+        left = max(min(budget, 60), budget - int(spent))  # what is left, 60 s at least
         p = CommandRunner().run(
             Declared(cmd_, "the pre-commit `tests` hook"),
             cwd=tree,
-            env={**stage_env(cfg), **(env_extra or {}), **DU.stage_env()},
-            timeout_s=max(min(budget, 60), budget - int(spent)),  # what is left, 60 s at least
+            env={**stage_env(cfg), **(env_extra or {}), **watch_env(left), **DU.stage_env()},
+            timeout_s=left,
             check_installed=True,  # a missing runner is unavailable, not a failed test
             on_tick=on_tick,
             tick_s=tick_s,

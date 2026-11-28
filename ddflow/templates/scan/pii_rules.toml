@@ -1,0 +1,113 @@
+# Personal-data and payment-data detectors (PD-commit-scan), shipped layer.
+#
+# One registry for the commit/push/ci scan, the trace scrub (RE-scrub) and the publish scan
+# (KB-publish). A project adds its own in .ddflow/pii_rules.toml; a later layer may add
+# detectors and allow entries, switch a detector on or raise it from warn to block, but never
+# loosen one (operator answers D-pd-commit-scan-answers-2026-11-27: all four groups on,
+# cards, IBANs and national ids block, emails and phones warn).
+#
+# Each detector: id, group (card | iban | national_id | contact), pattern (a regex over one
+# line), validator (a checksum in ddflow.core.pii_detect.VALIDATORS; "" = the pattern alone),
+# action (warn | block), enabled, country, summary, and context (a regex the same line must
+# also match, for a bare digit shape that ordinary numbers would otherwise trip).
+#
+# NOT detected, by design: person names and street addresses (no model, too many false
+# positives). An optional local detector companion may add them; it is off by default.
+
+[[detector]]
+id = "card"
+group = "card"
+pattern = '\b(?:\d[ \t-]{0,3}){11,18}\d\b'
+validator = "card"
+action = "block"
+summary = "payment card number: Luhn checksum and a known issuer range"
+
+[[detector]]
+id = "iban"
+group = "iban"
+pattern = '\b[A-Z]{2}\d{2}(?:[ \t]{0,2}[A-Z0-9]{4}){2,7}(?:[ \t]{0,2}[A-Z0-9]{1,4})?\b'
+validator = "iban"
+action = "block"
+summary = "IBAN: the national length where known and the mod-97 check"
+
+[[detector]]
+id = "us-ssn"
+group = "national_id"
+country = "US"
+pattern = '\b\d{3}-\d{2}-\d{4}\b'
+validator = "us_ssn"
+action = "block"
+summary = "US social security number, never-issued ranges excluded"
+
+[[detector]]
+id = "bg-egn"
+group = "national_id"
+country = "BG"
+pattern = '\b\d{10}\b'
+validator = "bg_egn"
+action = "block"
+context = '(?i)\b(?:EGN|ЕГН|PIN|personal number)\b'
+summary = "Bulgarian EGN: a real birth date and the weighted check digit, next to an EGN keyword"
+
+[[detector]]
+id = "de-tax-id"
+group = "national_id"
+country = "DE"
+pattern = '\b\d{11}\b'
+validator = "de_tax_id"
+action = "block"
+context = '(?i)(?:steuer|tax[ -]?id|idnr|\bTIN\b)'
+summary = "German tax identification number (Steuer-IdNr), ISO 7064 check digit, next to a keyword"
+
+[[detector]]
+id = "fr-insee"
+group = "national_id"
+country = "FR"
+pattern = '\b[12][ \t]{0,2}\d{2}[ \t]{0,2}\d{2}[ \t]{0,2}(?:\d{2}|2A|2B)[ \t]{0,2}\d{3}[ \t]{0,2}\d{3}[ \t]{0,2}\d{2}\b'
+validator = "fr_insee"
+action = "block"
+summary = "French social security number (NIR), 97-complement key"
+
+[[detector]]
+id = "es-dni-nie"
+group = "national_id"
+country = "ES"
+pattern = '\b(?:\d{8}|[XYZ]\d{7})-?[A-Z]\b'
+validator = "es_dni_nie"
+action = "block"
+summary = "Spanish DNI or NIE, mod-23 control letter"
+
+[[detector]]
+id = "it-codice-fiscale"
+group = "national_id"
+country = "IT"
+pattern = '\b[A-Z]{6}\d{2}[ABCDEHLMPRST]\d{2}[A-Z]\d{3}[A-Z]\b'
+validator = "it_codice_fiscale"
+action = "block"
+summary = "Italian codice fiscale, check letter"
+
+[[detector]]
+id = "nl-bsn"
+group = "national_id"
+country = "NL"
+pattern = '\b\d{9}\b'
+validator = "nl_bsn"
+action = "block"
+context = '(?i)(?:\bBSN\b|burgerservice|\bsofi\b)'
+summary = "Dutch BSN, 11-proof, next to a BSN keyword"
+
+[[detector]]
+id = "email"
+group = "contact"
+pattern = '\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b'
+validator = "email"
+action = "warn"
+summary = "email address outside the reserved documentation and test domains"
+
+[[detector]]
+id = "phone"
+group = "contact"
+pattern = '(?<![\w+])\+[1-9][\d \t().-]{6,30}\d\b'
+validator = "phone"
+action = "warn"
+summary = "international (E.164) phone number"
