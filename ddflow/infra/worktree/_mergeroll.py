@@ -57,6 +57,7 @@ _RECOVERY_ENTRIES = 64
 _CAPTURE_MARKER = "CAPTURE"
 _CAPTURE_PAYLOAD = "payload"
 _CAPTURE_FORMAT = b"ddflow merge put-back capture v1\n"
+_CAPTURE_PENDING_FORMAT = b"ddflow merge put-back capture pending\n"
 _CAPTURE_DIR_MODE = 0o700
 _CAPTURE_MKDIR_TIMEOUT_S = 30
 
@@ -412,15 +413,18 @@ def _capture_for_put_back(
         for part in captured.parent.relative_to(payload).parts:
             current /= part
             _new_capture_dir(current)
-        # A partial or ownership-uncertain setup has no marker: later recovery must never
-        # reinterpret its payload as a captured worktree entry.
-        RFS.atomic_write(scratch / _CAPTURE_MARKER, _CAPTURE_FORMAT, mode=0o600, exclusive=True)
+        # A partial directory setup has no marker. A subsequent move stays explicitly pending
+        # until complete, so recovery cannot mistake absence or peer content for a final capture.
+        RFS.atomic_write(
+            scratch / _CAPTURE_MARKER, _CAPTURE_PENDING_FORMAT, mode=0o600, exclusive=True
+        )
     except OSError as exc:
         # Setup is uncertain after any replacement error: recursive cleanup could remove a
         # peer's new payload. Only successful captures have their ownership settled for cleanup.
         return None, f"{path}: could not create protected capture ({exc}); left as found"
     try:
         move_path_nofollow(on_disk, captured)  # same filesystem; atomic capture of this entry
+        RFS.atomic_write(scratch / _CAPTURE_MARKER, _CAPTURE_FORMAT, mode=0o600)
     except OSError as exc:
         return None, f"{path}: could not capture for protected put-back ({exc}); left as found"
     try:
@@ -464,9 +468,15 @@ def _recover_one_capture(tree: Path, scratch: Path) -> str:
     marker = scratch / _CAPTURE_MARKER
     try:
         marker_stat = marker.lstat()
-        if not stat.S_ISREG(marker_stat.st_mode) or marker_stat.st_size != len(_CAPTURE_FORMAT):
-            return ""  # successful inspection proves this is not the capture marker
-        if marker.read_bytes() != _CAPTURE_FORMAT:
+        formats = (_CAPTURE_FORMAT, _CAPTURE_PENDING_FORMAT)
+        marker_bytes = b""
+        if stat.S_ISREG(marker_stat.st_mode) and marker_stat.st_size in {
+            len(fmt) for fmt in formats
+        }:
+            marker_bytes = marker.read_bytes()
+        if marker_bytes == _CAPTURE_PENDING_FORMAT:
+            return f"{scratch}: incomplete capture setup or move; left for a person"
+        if marker_bytes != _CAPTURE_FORMAT:
             return ""
     except FileNotFoundError:
         return ""  # no marker means this prefix is not owned put-back recovery state

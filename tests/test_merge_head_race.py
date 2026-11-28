@@ -1639,8 +1639,10 @@ def test_capture_setup_failure_preserves_a_replaced_payload_tree(tmp_path, monke
         ):
             moved = candidate.with_name("moved-payload")
             candidate.rename(moved)
-            candidate.mkdir(mode=0o750)
+            candidate.mkdir()
+            candidate.chmod(0o750)
             (candidate / "peer.txt").write_text("peer payload survives\n")
+            (candidate / "peer.txt").chmod(0o600)
             replaced.append((candidate, moved))
         return fd
 
@@ -1657,6 +1659,31 @@ def test_capture_setup_failure_preserves_a_replaced_payload_tree(tmp_path, monke
 
     assert (peer / "peer.txt").read_text() == "peer payload survives\n"
     assert not (repo / "peer.txt").exists()
+
+
+def test_failed_move_is_an_explicit_pending_capture_not_empty_recovery(tmp_path, monkeypatch):
+    """When no entry was captured, recovery retains and names the pending tree."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+
+    def denied(_src, _dst):
+        raise PermissionError("capture move denied")
+
+    monkeypatch.setattr(RB, "move_path_nofollow", denied)
+    capture, problem = RB._capture_for_put_back(repo, "code.py", result, False, start)
+    assert capture is None and "could not capture" in problem
+    scratch = next(repo.glob(".ddflow-put-back-*"))
+
+    problems = RB._recover_captures(repo)
+
+    assert any("incomplete" in message and str(scratch) in message for message in problems)
+    assert scratch.is_dir()
+    assert not (scratch / RB._CAPTURE_PAYLOAD / "code.py").exists()
 
 
 def test_executable_restore_never_chmods_a_peer_replacement_after_publication(
