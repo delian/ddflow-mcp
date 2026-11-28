@@ -251,7 +251,7 @@ def test_b29b9b538f8_nested_ci_uses_the_typed_agents_temp_lane(repo, monkeypatch
 
     assert code == 0, (out, err)
     seen = json.loads((repo / "seen.json").read_text())
-    lane = repo / ".ddflow" / "local" / "tmp" / "lane-7"
+    lane = repo.resolve() / ".ddflow" / "local" / "tmp" / "lane-7"
     assert seen == {"temp": str(lane), "agent": "unset"}, seen
     after = {p.name for p in lane.parent.iterdir() if p.is_dir() and p.name != "cache"}
     expected_outer = set() if typed_agent else {"ambient-must-not-leak"}
