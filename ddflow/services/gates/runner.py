@@ -165,9 +165,7 @@ def command_layer_evidence(gdef: GateDef, cwd: Path) -> dict[str, Any]:
     return ev
 
 
-def _run_holding_the_suite_lock(
-    gdef, cwd, cfg, env, on_tick, tick_s, log_host="", fixed_env=None
-):
+def _run_holding_the_suite_lock(gdef, cwd, cfg, env, on_tick, tick_s, log_host="", fixed_env=None):
     """(the run, the command run, its workers, seconds queued for the lock or None) of a gate's
     command. A gate that starts a whole suite holds the host-wide full-suite lock `ci run`
     takes (several agents' unit_tests gates ran suites at once: Bf37f016693) and reads its

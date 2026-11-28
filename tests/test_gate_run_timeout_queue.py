@@ -98,9 +98,7 @@ def test_b29b9b538f8_caller_binding_does_not_hide_the_nested_ci_from_timeout_bud
     assert seen == {"timeout_s": 4500, "line": bound, "agent": "unset"}
 
 
-def test_b29b9b538f8_global_nested_ci_does_not_take_the_outer_suite_lock(
-    tmp_path, monkeypatch
-):
+def test_b29b9b538f8_global_nested_ci_does_not_take_the_outer_suite_lock(tmp_path, monkeypatch):
     def no_outer_lock(*args, **kwargs):
         raise AssertionError("nested CI must acquire the suite lock itself")
 

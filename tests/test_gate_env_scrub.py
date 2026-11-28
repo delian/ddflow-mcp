@@ -332,12 +332,16 @@ def test_b29b9b538f8_real_executable_wins_over_a_ddflow_valued_assignment():
 def test_b29b9b538f8_gate_pinned_agent_env_remains_authoritative():
     from ddflow.services.gates import runner as R
 
-    assert R._with_ci_caller_argv(
-        "ddflow ci run", "lane-7", fixed_env={"DDFLOW_AGENT": "chosen"}
-    ) == "ddflow --agent=chosen ci run"
-    assert R._with_ci_caller_argv(
-        "ddflow --json ci run", "lane-7", fixed_env={"DDFLOW_AGENT": "chosen"}
-    ) == "ddflow --agent=chosen --json ci run"
+    assert (
+        R._with_ci_caller_argv("ddflow ci run", "lane-7", fixed_env={"DDFLOW_AGENT": "chosen"})
+        == "ddflow --agent=chosen ci run"
+    )
+    assert (
+        R._with_ci_caller_argv(
+            "ddflow --json ci run", "lane-7", fixed_env={"DDFLOW_AGENT": "chosen"}
+        )
+        == "ddflow --agent=chosen --json ci run"
+    )
 
 
 def test_b29b9b538f8_rejected_compound_shell_is_never_mangled():
