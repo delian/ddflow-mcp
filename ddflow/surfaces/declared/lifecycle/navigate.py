@@ -254,9 +254,8 @@ COMMANDS: tuple[Command, ...] = (
         description=(
             "START HERE every session. Returns a budgeted pack: work recoverable after "
             "a crash, the current item, what is ready to start now, why everything else "
-            "is blocked, and the past lessons ranked as relevant to this task. Use this "
-            "INSTEAD of reading the project's lesson or rule files: same information, "
-            "ranked for the task, far fewer tokens."
+            "is blocked, and past lessons relevant to this task. Use this INSTEAD of "
+            "reading the project's lesson or rule files: the same, ranked, in fewer tokens."
         ),
         kind="brief",
         prose=True,

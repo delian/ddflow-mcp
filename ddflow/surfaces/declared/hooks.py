@@ -224,7 +224,7 @@ COMMANDS: tuple[Command, ...] = (
         path=("help",),
         tool="ddflow_help",
         summary="what ddflow is, what it can do, and the workflow (try: ddflow help workflow)",
-        description="What ddflow IS, what it can do, and what the workflow is. Call this first if you have not used it: neither the tool descriptions (one tool each) nor the connection instructions (THIS repository) say how to work here. No argument: the work loop, the exit codes, and every capability by purpose. Read-only; a project may override the pages.",
+        description="What ddflow IS, what it can do, and the workflow. Call this first if you have not used it: nothing else says how to work here. No argument: the work loop, the exit codes, and every capability by purpose. Read-only; a project may override the pages.",
         params=(
             Param(
                 "topic",
