@@ -40,6 +40,9 @@ _RACE = ("cannot lock ref 'HEAD'", "update_ref failed for ref 'HEAD'")
 #: Crash recovery is deliberately bounded; reaching either limit leaves named recovery state.
 _RECOVERY_DIRS = 32
 _RECOVERY_ENTRIES = 64
+_CAPTURE_MARKER = "CAPTURE"
+_CAPTURE_PAYLOAD = "payload"
+_CAPTURE_FORMAT = "ddflow merge put-back capture v1\n"
 
 
 def _literal(path: str) -> str:
@@ -207,8 +210,16 @@ def _capture_for_put_back(
     if not (on_disk.is_file() or on_disk.is_symlink()):
         return None, f"{path}: not an ordinary file or symlink; left as found"
     scratch = RFS.ensure_ignored_dir(RFS.unused_dir(".ddflow-put-back-", tree))
-    captured = scratch / path
-    captured.parent.mkdir(parents=True, exist_ok=True)
+    payload = scratch / _CAPTURE_PAYLOAD
+    captured = payload / path
+    try:
+        # Anonymous lookalike directories are never recovery candidates. Payload is separate
+        # from scratch's own .gitignore so even a captured root .gitignore cannot collide with it.
+        RFS.atomic_write(scratch / _CAPTURE_MARKER, _CAPTURE_FORMAT, exclusive=True)
+        captured.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        RFS.rmtree_owned(scratch)
+        return None, f"{path}: could not mark protected capture ({exc}); left as found"
     try:
         RFS.replace_path(on_disk, captured)  # same filesystem; atomic capture of this entry
     except OSError as exc:
@@ -273,10 +284,11 @@ def _return_capture(tree: Path, path: str, capture: tuple[Path, Path] | None, re
 
 
 def _recover_captures(tree: Path) -> list[str]:
-    """Return captures stranded by process/host termination, bounded to recent own scratch dirs.
+    """Return marked captures stranded by process/host termination, within explicit bounds.
 
-    The capture's path below its scratch dir is its original repository-relative name. A
-    replacement at that name is never overwritten: both it and the capture stay explicitly named.
+    The path below the marked ``payload/`` is the original repository-relative name, including
+    any root or nested .gitignore. Callers hold the repository put-back lock, so a live capture
+    cannot look abandoned. Unknown directories and existing replacement paths remain untouched.
     """
     problems = []
     directories = list(
@@ -291,18 +303,30 @@ def _recover_captures(tree: Path) -> list[str]:
             "recovery stopped at its bound"
         )
     for scratch in directories[:_RECOVERY_DIRS]:
-        found = list(islice(scratch.rglob("*"), _RECOVERY_ENTRIES + 1))
+        payload = scratch / _CAPTURE_PAYLOAD
+        try:
+            owned = (
+                (scratch / _CAPTURE_MARKER).read_text("utf-8") == _CAPTURE_FORMAT
+                and payload.is_dir()
+                and not payload.is_symlink()
+            )
+        except OSError:
+            owned = False
+        if not owned:
+            continue  # a lookalike directory supplies no ownership evidence
+        found = list(islice(payload.rglob("*"), _RECOVERY_ENTRIES + 1))
         if len(found) > _RECOVERY_ENTRIES:
             problems.append(f"{scratch}: recovery entry limit reached; left for a person")
             continue
-        entries = [p for p in found if p.name != ".gitignore" and (p.is_file() or p.is_symlink())]
+        entries = [p for p in found if p.is_file() or p.is_symlink()]
         if not entries:
+            RFS.rmtree_owned(scratch)  # marked before capture: no unique entry can be stranded
             continue
         if len(entries) != 1:
             problems.append(f"{scratch}: ambiguous interrupted put-back; left for a person")
             continue
         captured = entries[0]
-        path = captured.relative_to(scratch).as_posix()
+        path = captured.relative_to(payload).as_posix()
         reason = f"{path}: interrupted put-back recovery from {captured}"
         problem = _return_capture(tree, path, (scratch, captured), reason)
         if scratch.exists():
@@ -395,9 +419,16 @@ def _restore_head_exclusive(tree: Path, path: str, head: G.GitResult, source: st
     if kind != "blob":
         return f"HEAD has {kind} entry, not one file/symlink; protected put-back refused"
     mode = head.out.split("\t", 1)[0].split()[0]
-    symlink = (
-        mode == "120000" and _W.git(tree, "config", "--type=bool", "core.symlinks").out != "false"
+    capability = _W.git(tree, "config", "--type=bool", "core.symlinks")
+    unset = (
+        capability.code == 1
+        and not capability.unavailable
+        and not capability.out
+        and not capability.err
     )
+    if not capability.ok and not unset:
+        return f"could not read core.symlinks; refusing to choose a path type ({capability.err})"
+    symlink = mode == "120000" and capability.out != "false"
     if not symlink and mode not in {"100644", "100755", "120000"}:
         return f"unsupported HEAD entry mode {mode}; path not restored"
     # Link targets are raw blobs; their regular-file working representation is filtered.
@@ -453,14 +484,27 @@ def _put_back_one(tree: Path, path: str, result: str, conflicted: bool, start: s
         # A new peer file reusing the name is never deleted: its old index entry alone was removed.
         problem = "a new working path appeared during put-back; its index entry is gone, but it was not deleted"
     if problem:
-        recovery = f"; pre-restore entry kept at {capture[1]}" if capture else ""
-        return f"{path}: {problem}{recovery}"
+        reason = f"{path}: {problem}"
+        return _return_capture(tree, path, capture, reason) if capture else reason
     if capture:
         RFS.rmtree_owned(capture[0])
     return ""
 
 
 def _put_back(tree: Path, source: str, start: str) -> tuple[list[str], list[str]]:
+    """Serialize live captures and restart recovery with a process-released repository lock."""
+    location = _W.git(tree, "rev-parse", "--path-format=absolute", "--git-path", "index")
+    if not location.ok or not location.out:
+        return [], [f"git could not locate its put-back lock ({location.err}); nothing put back"]
+    lock = Path(location.out).parent / "ddflow-put-back.lock"
+    try:
+        with RFS.file_lock(lock, timeout_s=0):
+            return _put_back_locked(tree, source, start)
+    except RFS.LockTimeout:
+        return [], ["another merge put-back is active; its live captures were left untouched"]
+
+
+def _put_back_locked(tree: Path, source: str, start: str) -> tuple[list[str], list[str]]:
     """``(the merge's paths put back, problems)`` after a merge of ``source``, begun on the
     commit ``start``, that git could not commit or abort. ``start`` is the head the caller
     read just before that attempt (after a lost race HEAD is the WINNER's commit, and
