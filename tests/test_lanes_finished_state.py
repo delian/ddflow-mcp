@@ -66,16 +66,27 @@ def test_b6416ba95fb_released_unfinished_work_is_ended_not_forced_done():
 
 def test_b6416ba95fb_proven_end_stops_an_unreleased_open_item_lease():
     g = _ended_run(terminal=False, released=False)
-    lane = next(ln for ln in _lanes(g) if ln.name == "rec-a")
+    lane = next(ln for ln in _lanes(g, T0 + 5000) if ln.name == "rec-a")
     assert lane.item == "L" and lane.state == S.STOPPED_UNKNOWN
     assert lane.end_class == EN.OK
 
 
+def test_b6416ba95fb_delayed_same_item_end_does_not_stop_a_live_reclaim():
+    g = Log()
+    g.task("L", "l.py")
+    g.claim("rec-a", "L", T0, "l.py")
+    g.release("rec-a", "L", T0 + 1)
+    g.claim("rec-a", "L", T0 + 2, "l.py")
+    g.add("lane.ended", "L", "supervisor", T0 + 3, lane="rec-a", item="L", **{"class": EN.OK})
+    lane = next(ln for ln in _lanes(g) if ln.name == "rec-a")
+    assert lane.item == "L" and lane.state == S.WORKING and lane.end_class == ""
+
+
 def test_b6416ba95fb_session_teardown_does_not_invalidate_a_run_end():
-    g = _ended_run(terminal=False, released=False)
+    g = _ended_run()
     g.add("session.ended", "historical-session", "rec-a", T0 + 4, summary="session closed")
     lane = next(ln for ln in _lanes(g) if ln.name == "rec-a")
-    assert lane.state == S.STOPPED_UNKNOWN and lane.end_class == EN.OK
+    assert lane.state == S.STOPPED_DONE and lane.end_class == EN.OK
 
 
 def test_b6416ba95fb_later_lane_activity_invalidates_an_older_run_end():

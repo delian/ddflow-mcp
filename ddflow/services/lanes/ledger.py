@@ -356,35 +356,26 @@ def _lane(
     last = epoch(f.last_ts)
     held = _held(st, name)
     held_live = held if (held is not None and held.lease is not None) else None
-    proven_end = _proven_run_end(f, run_end)
     if held is None or held.lease is None:
-        ended = session_ended or proven_end
+        ended = session_ended or _proven_run_end(f, run_end)
         detail = "its last session ended" if session_ended else "its recorded run ended"
         lane = _free(name, f, st, plan, ended, last, cfg, now, detail=detail)
     else:
         ls = held.lease
         stale_after = cfg.lanes.stale_after_s or cfg.lease.ttl_s
-        # A session/run that ended before newer live activity did not end this work. When a
-        # supervisor ended before releasing its item, its proven end still stops that stale lease.
-        ended_at = max(
-            epoch(sess.ended_at) if session_ended and sess else 0.0,
-            epoch(run_end[0]) if proven_end and run_end else 0.0,
-        )
+        # A session that ended BEFORE the last heartbeat did not end this work. Without an
+        # attempt id, a delayed predecessor's lane.ended cannot prove a live re-claim dead.
+        ended_at = epoch(sess.ended_at) if session_ended and sess else 0.0
         state = S.held_state(
             age_s=now - ls.renewed_at,
             stale_after_s=stale_after,
             lapsed=not ls.live(now, cfg.lease.grace_s),
             session_ended=session_ended and ended_at >= ls.renewed_at,
         )
-        if proven_end and state != S.STOPPED_ENDED:
-            # No released lease or control-session end: preserve the existing explicit-unknown
-            # meaning for unfinished work, while still exposing the recorded end class.
-            state = S.STOPPED_UNKNOWN
         began = {
             S.WORKING: ls.acquired_at,
             S.STALE: ls.renewed_at + stale_after,
             S.STOPPED_ENDED: ended_at,
-            S.STOPPED_UNKNOWN: ended_at,
         }
         lane = Lane(
             name=name,
