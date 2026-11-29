@@ -1,0 +1,603 @@
+"""Dispatch cursor, reservation, marker and cold-index regressions."""
+
+from __future__ import annotations
+
+import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from types import SimpleNamespace
+
+import pytest
+from conftest import run_cli
+
+from ddflow.api.dispatch import dispatch
+from ddflow.infra.log import EventLog
+
+pytest_plugins = "test_lane_owner_epoch"
+
+
+def test_since_is_a_read_only_unchanged_cursor_and_tick_writes_once(repo):
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "READY", "--title", "ready")
+    first = dispatch(repo, agent="controller", mode="tick", briefs=False)
+    assert first.exit == 0, first.reason
+    assert first.data["schema"] == "dispatch@2"
+
+    again = dispatch(repo, agent="controller", mode="tick", briefs=False)
+    assert [a["id"] for a in again.data["actions"]] == [a["id"] for a in first.data["actions"]]
+    cursor = dispatch(
+        repo,
+        agent="controller",
+        briefs=False,
+        since=first.data["fingerprint"],
+    )
+    assert cursor.data["unchanged"] is True
+    assert cursor.data["actions"] == []
+    assert cursor.data["fingerprint"] == first.data["fingerprint"]
+    acted = [e for e in EventLog(repo).read_all() if e.kind == "dispatch.acted"]
+    assert len(acted) == 1
+    assert acted[0].data["fingerprint"] == first.data["fingerprint"]
+    assert acted[0].data["actions"] == len(first.data["actions"])
+
+
+def test_marker_reservation_and_finalization_are_serialized(repo, monkeypatch):
+    from pathlib import Path
+
+    from ddflow.api import dispatch as api
+
+    log = EventLog(repo, "controller")
+    pending, done = api._tick_paths(repo, "f" * 24)
+    stream = {"fingerprint": "f" * 24, "tick_id": "tick:" + "f" * 24}
+    original_tx = log.transaction
+    original_write = api.FS.atomic_write
+    original_unlink = Path.unlink
+    held = [0]
+    unlinked = []
+
+    @contextmanager
+    def observed_tx():
+        with original_tx():
+            held[0] += 1
+            try:
+                yield log
+            finally:
+                held[0] -= 1
+
+    def guarded_write(path, text, **kwargs):
+        if Path(path) in {pending, done}:
+            assert held[0], f"marker write escaped append lock: {path.name}"
+        return original_write(path, text, **kwargs)
+
+    def guarded_unlink(path, *args, **kwargs):
+        if Path(path) in {pending, done}:
+            assert held[0], f"marker unlink escaped append lock: {path.name}"
+            unlinked.append(Path(path))
+        return original_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(log, "transaction", observed_tx)
+    monkeypatch.setattr(api.FS, "atomic_write", guarded_write)
+    monkeypatch.setattr(Path, "unlink", guarded_unlink)
+
+    assert api._begin_tick(log, stream) == "reserve"
+    assert pending.exists() and not done.exists()
+    with log.transaction():
+        log.append(
+            "dispatch.acted",
+            "dispatch",
+            {
+                "fingerprint": stream["fingerprint"],
+                "tick_id": stream["tick_id"],
+                "controller": "controller",
+                "state": "work",
+                "actions": 0,
+            },
+        )
+    assert api._complete_marker(log, stream, done, pending) is True
+    assert done.exists() and not pending.exists()
+    assert unlinked == [pending]
+    assert held[0] == 0
+
+
+def test_pending_marker_uses_bounded_nofollow_port(repo, monkeypatch):
+    from ddflow.api import dispatch as api
+
+    pending, _done = api._tick_paths(repo, "e" * 24)
+    pending.parent.mkdir(parents=True, exist_ok=True)
+    actual = api.FS.read_regular_file_nofollow
+    calls = []
+
+    def capped(path, *, limit=None):
+        calls.append(limit)
+        return actual(path, limit=limit)
+
+    monkeypatch.setattr(api.FS, "read_regular_file_nofollow", capped)
+    pending.write_bytes(b"{}" + b"x" * api._PENDING_MAX_BYTES)
+    assert api._pending_document(pending) == (None, None)
+    assert calls == [api._PENDING_MAX_BYTES + 1]
+
+    pending.write_text('{"reservation_id":"resident"}', encoding="utf-8")
+    document, version = api._pending_document(pending)
+    assert document == {"reservation_id": "resident"}
+    assert version == api.DG.content_digest(pending.read_bytes())
+
+
+@pytest.mark.parametrize("audit", [None, {"id": "not-a-real-event"}])
+def test_forged_done_marker_needs_authoritative_audit(repo, audit):
+    from ddflow.api import dispatch as dispatch_api
+    from ddflow.config import Config
+
+    fingerprint = "c" * 24
+    stream = {
+        "fingerprint": fingerprint,
+        "tick_id": f"tick:{fingerprint}",
+        "state": "work",
+        "actions": [],
+    }
+    log = EventLog(repo, "controller")
+    _pending, done = dispatch_api._tick_paths(repo, fingerprint)
+    done.parent.mkdir(parents=True, exist_ok=True)
+    material = {
+        "fingerprint": fingerprint,
+        "tick_id": f"tick:{fingerprint}",
+        "mark": dispatch_api._shard_mark(log),
+    }
+    if audit is not None:
+        material["audit"] = audit
+    done.write_text(json.dumps(material), encoding="utf-8")
+
+    with log.transaction():
+        assert dispatch_api._begin_tick_locked(log, stream) is None
+    read = SimpleNamespace(repo=repo, log=log, me="controller", cfg=Config.load(repo))
+    assert dispatch_api._audit_tick(read, stream) is False
+    assert not [ev for ev in log.read_all() if ev.kind == "dispatch.acted"]
+
+
+def test_audit_locator_repairs_legacy_done_and_bounds_warm_reuse(repo, monkeypatch):
+    from ddflow.api import dispatch as dispatch_api
+    from ddflow.infra.log import EventLog
+
+    fingerprint = "e" * 24
+    stream = {
+        "fingerprint": fingerprint,
+        "tick_id": f"tick:{fingerprint}",
+        "state": "work",
+        "actions": [],
+    }
+    log = EventLog(repo, "controller")
+    log.append(
+        "dispatch.acted",
+        "dispatch",
+        {
+            "fingerprint": fingerprint,
+            "tick_id": f"tick:{fingerprint}",
+            "controller": "controller",
+            "state": "work",
+            "actions": 0,
+        },
+    )
+    _pending, done = dispatch_api._tick_paths(repo, fingerprint)
+    assert dispatch_api._complete_marker(log, stream, done) is True
+
+    # A legacy marker with the current mark but no locator is reconstructed from
+    # authoritative bytes, not accepted because its cache happens to match.
+    done.write_text(
+        json.dumps(
+            {
+                "fingerprint": fingerprint,
+                "tick_id": f"tick:{fingerprint}",
+                "mark": dispatch_api._shard_mark(log),
+            }
+        ),
+        encoding="utf-8",
+    )
+    log.append("dispatch.paused", "dispatch", {"paused": False, "controller": "controller"})
+    with log.transaction():
+        assert dispatch_api._begin_tick_locked(log, stream) == "done"
+
+    locator = json.loads(done.read_text(encoding="utf-8"))["audit"]
+    assert {"id", "shard", "offset", "bytes", "digest"} <= locator.keys()
+    assert locator["offset"] >= 0 and locator["bytes"] > 0
+    log.append("dispatch.paused", "dispatch", {"paused": False, "controller": "controller"})
+
+    def forbidden_history(*args, **kwargs):
+        raise AssertionError("warm-done proof unexpectedly reparsed history")
+
+    windows = []
+    actual_tail = dispatch_api.read_range_nofollow
+
+    def bounded_tail(path, start, window):
+        windows.append(window)
+        assert 0 < window <= locator["bytes"] + 1
+        return actual_tail(path, start, window)
+
+    with monkeypatch.context() as guard:
+        for method in ("read_all", "_read_shard", "_read_delta"):
+            guard.setattr(EventLog, method, forbidden_history)
+        guard.setattr(dispatch_api, "read_range_nofollow", bounded_tail)
+        with log.transaction():
+            assert dispatch_api._begin_tick_locked(log, stream) == "done"
+    assert windows
+    audits = [ev for ev in log.read_all() if ev.kind == "dispatch.acted"]
+    assert [ev.data["fingerprint"] for ev in audits] == [fingerprint]
+
+
+def test_warm_done_marker_finalizes_inside_decision_transaction(repo, monkeypatch):
+    from ddflow.api import dispatch as dispatch_api
+    from ddflow.config import Config
+    from ddflow.infra.log import EventLog
+
+    run_cli(repo, "init")
+    log = EventLog(repo, "controller")
+    fingerprint = "a" * 24
+    stream = {
+        "fingerprint": fingerprint,
+        "tick_id": f"tick:{fingerprint}",
+        "state": "work",
+        "actions": [],
+    }
+    _pending, done = dispatch_api._tick_paths(repo, fingerprint)
+    log.append(
+        "dispatch.acted",
+        "dispatch",
+        {
+            "fingerprint": fingerprint,
+            "tick_id": f"tick:{fingerprint}",
+            "controller": "controller",
+            "state": "work",
+            "actions": 0,
+        },
+    )
+    log.append("dispatch.paused", "dispatch", {"paused": False, "controller": "controller"})
+    with log.transaction():
+        dispatch_api._complete_marker(log, stream, done)
+
+    real_decide = log.decide_then_append
+    real_complete = dispatch_api._complete_marker
+    outer_depth = [0]
+    seen_depths = []
+
+    @contextmanager
+    def observed_decide(callback):
+        with real_decide(callback) as decision:
+            outer_depth[0] += 1
+            try:
+                yield decision
+            finally:
+                outer_depth[0] -= 1
+
+    def checked_complete(log_, stream_, done_, pending_=None):
+        seen_depths.append(outer_depth[0])
+        assert outer_depth[0] > 0, "warm-done marker finalization escaped the decision lock"
+        return real_complete(log_, stream_, done_, pending_)
+
+    monkeypatch.setattr(log, "decide_then_append", observed_decide)
+    monkeypatch.setattr(dispatch_api, "_complete_marker", checked_complete)
+    read = SimpleNamespace(repo=repo, log=log, me="controller", cfg=Config.load(repo))
+    assert dispatch_api._audit_tick(read, stream) is True
+    assert seen_depths == [1]
+    assert outer_depth[0] == 0
+    audits = [ev for ev in log.read_all() if ev.kind == "dispatch.acted"]
+    assert len(audits) == 1, "a warm done tick must reuse the audit, not append another"
+
+
+def test_lost_done_marker_does_not_duplicate_durable_audit(repo):
+    from ddflow.api.dispatch import _tick_paths
+
+    first = dispatch(repo, agent="controller", mode="tick", briefs=False)
+    assert first.exit == 0
+    fingerprint = first.data["fingerprint"]
+    _pending, done = _tick_paths(repo, fingerprint)
+    done.unlink()
+    assert not done.exists()
+
+    second = dispatch(repo, agent="controller", mode="tick", briefs=False)
+
+    assert second.exit == 0
+    assert second.data["fingerprint"] == fingerprint
+    assert done.exists()
+    acted = [e for e in EventLog(repo).read_all() if e.kind == "dispatch.acted"]
+    assert len(acted) == 1
+    assert acted[0].data["fingerprint"] == fingerprint
+
+
+def test_durable_audit_precedes_done_marker_finalization(repo, monkeypatch):
+    from ddflow.api import dispatch as dispatch_api
+    from ddflow.services.dispatch.actions import acted_fingerprints
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "READY", "--title", "ready")
+    original = dispatch_api._complete_marker
+
+    def checked(log, stream, done, pending=None):
+        fingerprint = stream["fingerprint"]
+        assert fingerprint in acted_fingerprints(log.read_all()), (
+            "done marker finalized before authoritative audit arrived"
+        )
+        return original(log, stream, done, pending)
+
+    monkeypatch.setattr(dispatch_api, "_complete_marker", checked)
+    result = dispatch(repo, agent="controller", mode="tick", briefs=False)
+    assert result.exit == 0
+    assert len([e for e in EventLog(repo).read_all() if e.kind == "dispatch.acted"]) == 1
+
+
+def test_pause_cache_reads_only_appended_bytes_under_transaction(repo, monkeypatch):
+    from ddflow.api import dispatch as dispatch_api
+    from ddflow.infra.log import EventLog
+
+    run_cli(repo, "init")
+    log = EventLog(repo, "controller")
+    for index in range(64):
+        fingerprint = f"{index:024x}"
+        log.append(
+            "dispatch.acted",
+            "dispatch",
+            {
+                "fingerprint": fingerprint,
+                "tick_id": f"tick:{fingerprint}",
+                "controller": "controller",
+                "state": "work",
+                "actions": 0,
+            },
+        )
+    with log.transaction():
+        dispatch_api._write_pause(repo, log, False, "controller")
+    original_size = log.shard.stat().st_size
+    windows = []
+    real_tail = dispatch_api.TAIL.tail_bytes
+
+    def bounded_tail(path, window):
+        assert window < original_size, (
+            f"read {window} bytes into existing history of {original_size}"
+        )
+        windows.append(window)
+        return real_tail(path, window)
+
+    def cannot_read_history(self, *args, **kwargs):
+        raise AssertionError("whole-shard/history read inside the warm writer lock")
+
+    def cached_pause():
+        with monkeypatch.context() as guard:
+            for method in ("read_all", "_read_shard", "_read_delta"):
+                guard.setattr(EventLog, method, cannot_read_history)
+            guard.setattr(dispatch_api.TAIL, "tail_bytes", bounded_tail)
+            with log.transaction():
+                return dispatch_api._pause_state(log)
+
+    fingerprint = "d" * 24
+    log.append(
+        "dispatch.acted",
+        "dispatch",
+        {
+            "fingerprint": fingerprint,
+            "tick_id": f"tick:{fingerprint}",
+            "controller": "controller",
+            "state": "work",
+            "actions": 0,
+        },
+    )
+    assert cached_pause() is False, "unrelated appends preserve the cached false pause"
+    first_append_end = log.shard.stat().st_size
+    log.append("dispatch.paused", "dispatch", {"paused": True, "controller": "pauser"})
+    assert cached_pause() is True
+    final_append_end = log.shard.stat().st_size
+
+    assert windows == [first_append_end - original_size + 1, final_append_end - original_size + 1]
+
+
+def test_pending_unproved_reservation_returns_unavailable_not_success(repo, monkeypatch):
+    from ddflow.api import dispatch as dispatch_api
+    from ddflow.config import Config
+    from ddflow.infra.log import EventLog
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "READY", "--title", "ready")
+    log = EventLog(repo, "controller")
+    read = SimpleNamespace(repo=repo, log=log, me="controller", cfg=Config.load(repo))
+    attempts = [0]
+
+    def cannot_prere(_log, _stream):
+        attempts[0] += 1
+
+    monkeypatch.setattr(dispatch_api, "_begin_tick", cannot_prere)
+    fingerprint = "d" * 24
+    stream = {
+        "fingerprint": fingerprint,
+        "tick_id": f"tick:{fingerprint}",
+        "state": "work",
+        "actions": [],
+    }
+
+    result = dispatch_api._audit_tick(read, stream)
+
+    assert result is False
+    assert attempts[0] == 2
+    assert not [ev for ev in log.read_all() if ev.kind == "dispatch.acted"]
+
+
+def test_tick_attempts_are_independent_of_resume_hour_budget(repo, monkeypatch):
+    from ddflow.api import dispatch as dispatch_api
+    from ddflow.config import Config
+    from ddflow.infra.log import EventLog
+
+    run_cli(repo, "init")
+    cfg = Config.load(repo)
+    cfg.dispatch.resume_per_lane_h = 3
+    cfg.dispatch.tick_attempts = 1
+    log = EventLog(repo, "controller")
+    read = SimpleNamespace(repo=repo, log=log, me="controller", cfg=cfg)
+    attempts = []
+
+    def cannot_reserve(_log, _stream):
+        attempts.append(_stream["tick_id"])
+
+    monkeypatch.setattr(dispatch_api, "_begin_tick", cannot_reserve)
+    stream = {
+        "fingerprint": "a" * 24,
+        "tick_id": "tick:" + "a" * 24,
+        "state": "work",
+        "actions": [],
+    }
+
+    assert dispatch_api._audit_tick(read, stream) is False
+    assert attempts == ["tick:" + "a" * 24]
+    assert not [ev for ev in log.read_all() if ev.kind == "dispatch.acted"]
+
+
+def test_tick_attempts_validation_rejects_unbounded_values():
+    from ddflow.config_sections.dispatch import _tick_attempts
+
+    assert all(_tick_attempts(value) == "" for value in (1, 2, 8))
+    assert all(_tick_attempts(value) for value in (True, 1.5, 0, 9, "2"))
+
+
+def test_cold_rebuild_cannot_resume_away_a_concurrent_pause(repo, monkeypatch):
+
+    from ddflow.api import dispatch as dispatch_api
+    from ddflow.infra.log import EventLog
+
+    run_cli(repo, "init")
+    assert not (dispatch_api._index_dir(repo) / "ready.json").exists()
+    log = EventLog(repo, "controller")
+    real_mark = log.mark
+    done = threading.Event()
+    errors = []
+    contended = [False]
+
+    def pause():
+        try:
+            result = dispatch(repo, agent="pauser", pause=True, briefs=False)
+            if result.exit != 0:
+                errors.append(f"pause exit={result.exit}: {result!r}")
+        except Exception as exc:
+            errors.append(repr(exc))
+        finally:
+            done.set()
+
+    writer = threading.Thread(target=pause, daemon=True)
+
+    def contend_after_history(*args, **kwargs):
+        if not contended[0]:
+            contended[0] = True
+            writer.start()
+            # With an atomic rebuild the writer may be blocked here; without it the
+            # pause event can land before this mark although the snapshot was older.
+            done.wait(timeout=1.0)
+        return real_mark(*args, **kwargs)
+
+    monkeypatch.setattr(log, "mark", contend_after_history)
+    dispatch_api._rebuild_index(log)
+    writer.join(timeout=5)
+    assert not writer.is_alive(), f"pause writer did not finish: {errors}"
+    assert errors == [], errors
+    assert contended[0]
+
+    def pause_events():
+        return [ev for ev in EventLog(repo).read_all() if ev.kind == "dispatch.paused"]
+
+    assert len(pause_events()) == 1, "fixture failed to install the concurrent pause"
+    resumed = dispatch(repo, agent="controller", pause=False, briefs=False)
+    assert resumed.exit == 0
+    assert [ev.data.get("paused") for ev in pause_events()] == [True, False]
+
+
+def test_tick_finalization_cannot_overwrite_a_later_pause(repo, monkeypatch):
+    from ddflow.api import dispatch as dispatch_api
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "READY", "--title", "ready")
+    inserted = [False]
+    original = dispatch_api._complete_marker
+
+    def pause_before_final_marker(log, stream, done, pending=None):
+        # Drive the second controller between the audit append and final pause-cache write.
+        # Its real pause event must survive finalization, whether true concurrently or nested.
+        if not inserted[0]:
+            inserted[0] = True
+            assert dispatch(repo, agent="pauser", pause=True, briefs=False).exit == 0
+        return original(log, stream, done, pending)
+
+    monkeypatch.setattr(dispatch_api, "_complete_marker", pause_before_final_marker)
+    assert dispatch(repo, agent="controller", mode="tick", briefs=False).exit == 0
+
+    resumed = dispatch(repo, agent="controller", pause=False, briefs=False)
+    assert resumed.exit == 0
+    values = [
+        ev.data.get("paused") for ev in EventLog(repo).read_all() if ev.kind == "dispatch.paused"
+    ]
+    assert values == [True, False]
+
+
+def test_markers_reject_larger_history_with_rewound_lamport(repo):
+    from ddflow.api import dispatch as dispatch_api
+    from ddflow.config import Config
+    from ddflow.infra.log import EventLog
+
+    fingerprint = "c" * 24
+    stream = {
+        "fingerprint": fingerprint,
+        "tick_id": f"tick:{fingerprint}",
+        "state": "work",
+        "actions": [],
+    }
+    log = EventLog(repo, "controller")
+    for item in (fingerprint, "b" * 24):
+        log.append(
+            "dispatch.acted",
+            "dispatch",
+            {
+                "fingerprint": item,
+                "tick_id": f"tick:{item}",
+                "controller": "controller",
+                "state": "work",
+                "actions": 0,
+            },
+        )
+    _pending, done = dispatch_api._tick_paths(repo, fingerprint)
+    dispatch_api._complete_marker(log, stream, done)
+    dispatch_api._write_pause(repo, log, False, "controller")
+
+    before = json.loads(done.read_text(encoding="utf-8"))
+    cached_pause = json.loads(
+        (dispatch_api._index_dir(repo) / "paused.json").read_text(encoding="utf-8")
+    )
+    real_highs = [shard[2] for shard in before["mark"]]
+    assert real_highs and all(0 < high == real_highs[0] for high in real_highs)
+    assert [shard[2] for shard in cached_pause["mark"]] == real_highs
+    original_size = log.shard.stat().st_size
+    restored = json.loads(log.shard.read_text(encoding="utf-8").splitlines()[-1])
+    restored["kind"] = "dispatch.paused"
+    restored["lamport"] = max(0, real_highs[0] - 1)
+    restored["data"] = {"paused": True, "controller": "controller", "note": "x" * 4096}
+    log.shard.write_text(json.dumps(restored) + "\n", encoding="utf-8")
+    assert log.shard.stat().st_size > original_size
+    assert dispatch_api._append_only_forward(before["mark"], log) is False
+    assert dispatch_api._append_only_forward(cached_pause["mark"], log) is False
+
+    read = SimpleNamespace(repo=repo, log=log, me="controller", cfg=Config.load(repo))
+    assert dispatch_api._audit_tick(read, stream) is False
+    assert [ev for ev in log.read_all() if ev.kind == "dispatch.acted"] == []
+    paused_path = dispatch_api._index_dir(repo) / "paused.json"
+    assert json.loads(paused_path.read_text(encoding="utf-8"))["paused"] is True
+    # Neither falsely acknowledge a completed tick nor replay work whose outcome is
+    # unknown after a history restore. Unknown is explicit unavailability, with no audit.
+    assert dispatch_api._audit_tick(read, stream) is False
+    assert [ev for ev in log.read_all() if ev.kind == "dispatch.acted"] == []
+
+
+def test_two_concurrent_ticks_collapse_to_one_acted_event(repo):
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "READY", "--title", "ready")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        rows = list(
+            pool.map(
+                lambda _n: dispatch(repo, agent="controller", mode="tick", briefs=False),
+                range(2),
+            )
+        )
+
+    assert all(row.exit == 0 for row in rows)
+    assert len({row.data["fingerprint"] for row in rows}) == 1
+    assert len([e for e in EventLog(repo).read_all() if e.kind == "dispatch.acted"]) == 1

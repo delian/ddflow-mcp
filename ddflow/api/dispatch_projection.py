@@ -1,0 +1,259 @@
+"""Launch, ownership, verification and action-stream projection for dispatch."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from ..core import clock as KLOCK
+from ..services import dispatch as PLAN
+from ..services import harnessreg as HR
+from ..services import orchestrator as ORCH
+from ..services import verify as VERIFY
+from ..services.dispatch import actions as ACT
+from ..services.lanes import owner as OW
+
+
+def _fact_harness(facts: Any) -> Any:
+    identifier = (
+        facts.get("harness") if isinstance(facts, dict) else getattr(facts, "harness", None)
+    )
+    return HR.get(identifier) if identifier else None
+
+
+def _row_harness(read: Any, row: dict[str, Any], lane_facts: dict[str, Any]) -> Any:
+    if row["lane"] in read.templates:
+        return HR.get(read.templates[row["lane"]].harness)
+    return _fact_harness(lane_facts.get(row["lane"]))
+
+
+def _launch_allowed(
+    lane: str, owners: dict[str, str], controller: str, *, fresh_control_session: bool = False
+) -> bool:
+    """Only actual owners constrain a fresh claim; ownerless labels are not live peers."""
+    owner = owners.get(lane, "")
+    if owner in {"", controller}:
+        return True
+    return fresh_control_session and owner in {"unowned", "adoptable:unowned"}
+
+
+def _launches(
+    read: Any,
+    lane_facts: dict[str, Any],
+    owners: dict[str, str] | None = None,
+    epochs: dict[str, int] | None = None,
+    brief_text=None,
+) -> dict[str, dict[str, Any]]:
+    from .dispatch_admission import _admitted_start_items
+
+    withheld = ORCH.withheld_action_items(
+        read.cfg, read.monitored, read.remaining, read.recovery_blocks
+    )
+    admitted = _admitted_start_items(read.monitored_rows)
+    owners = owners or {}
+    epochs = epochs or {}
+    read.rows = [
+        row
+        for row in read.rows
+        if row["item"] not in withheld
+        and row["item"] in admitted
+        and _launch_allowed(row["lane"], owners, read.me)
+    ]
+    launches = {
+        row["item"]: {
+            "lane": row["lane"],
+            "brief": row["brief"],
+            "harness": _row_harness(read, row, lane_facts),
+        }
+        for row in read.rows
+    }
+    # No launch template is required: `next`'s own ready fallback is a first-class refill.
+    for action in read.monitored_rows:
+        if action["verb"] == "fill" and action["state"] == "actionable":
+            lane = str(action.get("lane") or read.me or "control-session")
+            if not _launch_allowed(lane, owners, read.me, fresh_control_session=True):
+                launches.setdefault(
+                    action["item"],
+                    {
+                        "blocked": {
+                            "requested_lane": lane,
+                            "owner": owners.get(lane, ""),
+                            "epoch": int(epochs.get(lane, 0)),
+                        }
+                    },
+                )
+                continue
+            facts = lane_facts.get(lane)
+            launches.setdefault(
+                action["item"],
+                {
+                    "lane": lane,
+                    "brief": brief_text(read.repo, action["item"], lane, read.me)
+                    if read.briefs and brief_text is not None
+                    else "",
+                    "harness": _fact_harness(facts),
+                },
+            )
+    return launches
+
+
+def _verification_rows(read: Any) -> list[dict[str, Any]]:
+    window = read.cfg.dispatch.verify_window_s
+    if window <= 0 or read.cfg.dispatch.actions_max <= 0:
+        return []
+    completed: list[str] = []
+    for ev in reversed(read.events):
+        if (
+            ev.kind != "item.completed"
+            or ev.subject in completed
+            or (read.scope_ids is not None and ev.subject not in read.scope_ids)
+        ):
+            continue
+        item = read.st.items.get(ev.subject)
+        if item is None or item.removed or item.state != "done" or not item.is_work:
+            continue
+        if not read.now - window <= KLOCK.epoch(ev.ts, default=read.now) <= read.now:
+            continue
+        completed.append(item.id)
+        if len(completed) >= read.cfg.dispatch.actions_max:
+            break
+    rows: list[dict[str, Any]] = []
+    for item_id in completed:
+        report = VERIFY.check(read.repo, read.cfg, read.st, read.events, item_id)
+        if not report.completed:
+            continue
+        row = ORCH.action_row(
+            read.cfg,
+            ORCH.Act("verify", item_id, f"completed in verify window: {report.verdict}"),
+            owner=read.me,
+            now=read.now,
+            repo=str(read.repo),
+        )
+        row["verification"] = report.as_data()
+        rows.append(row)
+    return rows
+
+
+def _owners(read: Any) -> tuple[dict[str, str], dict[str, str], dict[str, int]]:
+    view = OW.view(
+        read.events,
+        read.st,
+        read.cfg,
+        read.now,
+        OW.current_instance(read.cfg),
+        show_all=True,
+    )
+    owners: dict[str, str] = {}
+    items: dict[str, str] = {}
+    epochs: dict[str, int] = {}
+    for row in view["rows"]:
+        lane = row["lane"]
+        cls = row["class"]
+        owners[lane] = (
+            read.me
+            if cls == "mine"
+            else (f"adoptable:{cls}" if cls in {"unowned", "orphan"} else (row["session"] or cls))
+        )
+        items[lane] = sorted(row.get("items") or [""])[0]
+        epochs[lane] = int(row.get("epoch") or 0)
+    return owners, items, epochs
+
+
+def _stream(read: Any, *, brief_text=None) -> dict[str, Any]:
+    owners, peer_items, epochs = _owners(read)
+    scoped_moves = list(read.moves)
+    moved = {move.lane for move in read.moves}
+    # A controller sees every named peer but never counts or steers one as idle capacity.
+    scoped_moves.extend(
+        PLAN.Move("PEER", lane, "peer lane (read only)")
+        for lane, owner in sorted(owners.items())
+        if owner != read.me and lane not in moved
+    )
+    lane_facts = {lane.name: lane for lane in read.ledger}
+    lane_facts.update(
+        {
+            lane: {"item": item}
+            for lane, item in peer_items.items()
+            if item and lane not in lane_facts
+        }
+    )
+    return ACT.contract(
+        read.cfg,
+        [*read.monitored_rows, *_verification_rows(read)],
+        rest=ACT.Rest(
+            moves=scoped_moves,
+            lanes=lane_facts,
+            launches=_launches(read, lane_facts, owners, epochs, brief_text),
+            owners=owners,
+            epochs=epochs,
+            launches_remaining=read.launch_remaining,
+            next_in_s=read.cfg.dispatch.next_check_s,
+            paused=ACT.is_paused(read.events) or not read.cfg.dispatch.enabled,
+            send_max_chars=read.cfg.dispatch.send_max_chars,
+        ),
+        controller=read.me,
+        repo=read.repo,
+    )
+
+
+def _allowed_resume_moves(move_rows, actions):
+    """Project legacy steering only from the actions admitted by mode, off and the cap."""
+    # Legacy mutating moves retain only automatic actionable work. Person-only
+    # instructions stay in actions/question; wait inspection executes no work.
+    admitted = {
+        (row.get("lane"), row.get("item"), row.get("verb"))
+        for row in actions
+        if (
+            (row.get("verb") == "wait" and row.get("mode") != "off")
+            or (
+                row.get("verb") != "wait"
+                and row.get("mode") == "auto"
+                and row.get("state") == "actionable"
+            )
+        )
+    }
+    verbs = {
+        "RESUME": {"refill", "recover", "resume"},
+        "YIELD": {"park"},
+        "NUDGE": {"wait"},
+    }
+
+    def keep(move):
+        required = verbs.get(str(move.get("verb") or "").upper(), {"wait"})
+        return any(
+            verb in required
+            and (
+                (lane and lane == move.get("lane"))
+                or (not lane and item and item == move.get("item"))
+            )
+            for lane, item, verb in admitted
+        )
+
+    return [row for row in move_rows if keep(row)]
+
+
+def _render(
+    rows: list[dict],
+    moves: list[dict],
+    chain_rows: list[dict] | None = None,
+    actions: list[dict] | None = None,
+) -> str:
+    """The human form: starts, bounded queue actions, steering, then the lane chains."""
+    lines = [
+        f"{i + 1}. {r['item']} -> {r['lane']}" + (f"  ({r['note']})" if r["note"] else "")
+        for i, r in enumerate(rows)
+    ]
+    for a in actions or []:
+        deadline = a.get("deadline_at", "-")
+        budget = a.get("attempt_budget", 0)
+        owner = a.get("owner", "control-session")
+        lines.append(
+            f"{a['verb']} {a.get('lane') or a['item']} [owner {owner}; deadline {deadline}; "
+            f"budget {budget}; mode {a.get('mode', 'ask')}]: {a['next_call']['cli']}"
+        )
+    if moves:
+        lines.append("steer " + "; ".join(f"{m['verb']} {m['lane']}" for m in moves))
+    for c in chain_rows or []:
+        if len(c["items"]) > 1 or c["after"]:
+            wait = f"  (after {', '.join(c['after'])})" if c["after"] else ""
+            lines.append(f"chain {c['id']}: {' > '.join(c['items'])}{wait}")
+    return "\n".join(lines) if lines else "nothing to start now"

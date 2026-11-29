@@ -1,0 +1,145 @@
+"""Bounded shard marks, incremental pause reads and cold audit locations."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from ..adapters import digest as DG
+from ..core.events import Event
+from ..infra import fsio as FS
+from ..services import lane_iolog_chain as TAIL
+
+
+def _index_dir(repo: Path) -> Path:
+    return repo / ".ddflow" / "local" / "dispatch-state-v1"
+
+
+def _shard_mark(log) -> list[list[Any]]:
+    # Size alone cannot distinguish a larger restored shard from a forward append.
+    # This remains one bounded tail read per shard, never a full history scan.
+    return [list(shard) for shard in log.mark(clock=True).shards]
+
+
+def _audit_locator(path: Path, event: Event, offset: int, record: bytes) -> dict[str, Any]:
+    return {
+        "id": event.id or event.compute_id(),
+        "shard": path.name,
+        "offset": offset,
+        "bytes": len(record),
+        "digest": DG.content_digest(record),
+    }
+
+
+def _audit_locations(log) -> dict[str, dict[str, Any]]:
+    """One cold authoritative pass which also retains exact byte locations."""
+    locations = {}
+    for path in log.shards():
+        raw = FS.read_regular_file_nofollow(path)
+        if raw is None:
+            raise OSError("authoritative audit shard could not be read")
+        offset = 0
+        for line in raw.splitlines(keepends=True):
+            record = line[:-1] if line.endswith(b"\n") else line
+            try:
+                event = Event.from_json(record.decode("utf-8"))
+            except (AttributeError, KeyError, TypeError, UnicodeDecodeError, ValueError):
+                offset += len(line)
+                continue
+            if event.kind == "dispatch.acted":
+                fingerprint = event.data.get("fingerprint")
+                if isinstance(fingerprint, str) and fingerprint:
+                    locations.setdefault(fingerprint, _audit_locator(path, event, offset, record))
+            offset += len(line)
+    return locations
+
+
+def _append_only_forward(before: Any, log) -> bool:
+    """Whether known shards only gained data, in an append-only writer model.
+
+    The event log compacts by appending: every writer keeps old events unchanged. Missing
+    shards or a size/lamport rewind demands reconstruction; unrelated note/claim appends
+    do not force one. A malformed mark never gets accepted as proof (r-read-proof-validity).
+    """
+    if not isinstance(before, list) or not before:
+        return False
+    try:
+        current = {name: (size, high) for name, size, high in _shard_mark(log)}
+        previous = {name: (size, high) for name, size, high in before}
+        return all(
+            name in current
+            and current[name][0] >= size_high[0]
+            and current[name][1] >= size_high[1]
+            for name, size_high in previous.items()
+        )
+    except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
+        return False
+
+
+def _shard_file(log, marker_name: str) -> Path:
+    """Resolve LogMark's shard NAME to a live path; do not read a same-named other file."""
+    expected = Path(marker_name).name
+    for path in log.shards():
+        if path.name == expected:
+            return path
+    raise FileNotFoundError(f"marked shard is no longer present: {expected!r}")
+
+
+def _appended_events(path: Path, offset: int, size: int) -> list[Event] | None:
+    """Parse one bounded appended window, or None when its prefix must be rebuilt."""
+    if type(offset) is not int or type(size) is not int or min(offset, size) < 0 or size <= offset:
+        return None
+    if offset:
+        appended, actual_size = TAIL.tail_bytes(path, size - offset + 1)
+        if not appended.startswith(b"\n"):
+            return None
+        appended = appended[1:]
+    else:
+        appended, actual_size = TAIL.tail_bytes(path, size)
+    if actual_size != size:
+        return None
+    events = []
+    for line in appended.splitlines():
+        try:
+            events.append(Event.from_json(line.decode("utf-8")))
+        except (AttributeError, KeyError, TypeError, UnicodeDecodeError, ValueError):
+            continue
+    return events
+
+
+def _newer_pause_flag(log, before: Any, default: bool) -> bool | None:
+    """Read only appended bytes after saved shard sizes; None means repair the prefix."""
+    previous = {name: (size, high) for name, size, high in before}
+    marks = _shard_mark(log)
+    changed = [name for name, size, high in marks if previous.get(name) != (size, high)]
+    dimensions = {name: size for name, size, _high in marks}
+    candidates = []
+    for name in changed:
+        path = _shard_file(log, name)
+        offset, high = previous.get(name, (0, 0))
+        if type(high) is not int or high < 0:
+            return None
+        events = _appended_events(path, offset, dimensions[name])
+        if events is None:
+            return None
+        for ev in events:
+            if ev.kind == "dispatch.paused" and ev.subject == "dispatch":
+                if type(ev.data.get("paused")) is not bool:
+                    raise ValueError("malformed dispatch.paused flag in durable log")
+                candidates.append(ev)
+    if not candidates:
+        return default
+    return max(candidates, key=lambda ev: (ev.lamport, ev.ts)).data["paused"]
+
+
+def _pause_state(log) -> bool | None:
+    """Use a valid forward-compatible cached flag, or reconstruct under the append lock."""
+    marker = FS.read_json(_index_dir(log.root) / "paused.json")
+    if not isinstance(marker, dict) or type(marker.get("paused")) is not bool:
+        return None
+    before = marker.get("mark")
+    if not _append_only_forward(before, log):
+        return None
+    if before != _shard_mark(log):
+        return _newer_pause_flag(log, before, marker["paused"])
+    return marker["paused"]

@@ -15,9 +15,8 @@ from __future__ import annotations
 import json
 import shlex
 import uuid
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 from ..adapters import digest as DG
@@ -25,22 +24,17 @@ from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.fsio import _read_nofollow as read_range_nofollow
 from ..adapters.proc import current_pid
 from ..config import Config
-from ..core import clock as KLOCK
 from ..core import outcome as O
-from ..core.admission import glob_clashes
 from ..core.events import Event
-from ..core.graph import closure
-from ..core.schedule import caps, needs_tree, open_slots
+from ..core.schedule import caps, open_slots
 from ..infra import fsio as FS
 from ..infra import procowner as PO
 from ..services import dispatch as PLAN
 from ..services import flowstate as FL
-from ..services import harnessreg as HR
 from ..services import lane_iolog_chain as TAIL
 from ..services import lanes as LN
 from ..services import leases as L
 from ..services import orchestrator as ORCH
-from ..services import verify as VERIFY
 from ..services.dispatch import actions as ACT
 from ..services.lanes import advise as AD
 from ..services.lanes import launch_template as T
@@ -50,11 +44,35 @@ from ..services.swarm import score
 from ..services.swarm.score_config import Weights
 from ._base import _load
 from .briefing import agent_brief as _agent_brief
+from .dispatch_admission import (
+    _admit_rows,
+    _admitted_start_items,
+    _foreign_recovery_blocks,
+    _scope_ids,
+)
+from .dispatch_pause import (
+    _append_only_forward,
+    _audit_locations,
+    _audit_locator,
+    _index_dir,
+    _pause_state,
+    _shard_file,
+    _shard_mark,
+)
+from .dispatch_projection import (
+    _allowed_resume_moves,
+    _fact_harness,
+    _launch_allowed,
+    _owners,
+    _render,
+)
+from .dispatch_projection import _launches as _projection_launches
+from .dispatch_projection import _stream as _projection_stream
 from .lane_chains import lane_chains
 from .lifecycle.planning import plan_for
 from .lifecycle.pull import _source as _lane_source
 from .lifecycle.pull import _world_and_items
-from .lifecycle.reservations import _reservation_hold, _resource_blocker
+from .lifecycle.reservations import _reservation_hold
 
 _FINGERPRINT_LENGTH = 24
 _FINGERPRINT_CHARS = frozenset("0123456789abcdef")
@@ -63,155 +81,21 @@ _PENDING_MAX_BYTES = 4096
 #: The two modes; `--tick` is `--plan` plus one lock-collapsed `dispatch.acted` event.
 MODES = ("plan", "tick")
 
-
-def _scope_ids(st, phase: str, phase_only: bool) -> set[str] | None:
-    """Item ids in the phase and, unless hidden, its upstream dependency closure."""
-    if not phase:
-        return None
-    scope = st.descendants(phase) | {phase}
-    if phase_only:
-        return scope
-    with_deps = set(scope)
-    for iid in scope:
-        with_deps.update(closure(iid, lambda n: st.items[n].needs if n in st.items else ()))
-    return with_deps
-
-
-def _at_capacity(capacity, item, verb: str, reserved: frozenset[str]) -> bool:
-    if capacity is None or verb not in {"recover", "resume", "fill"}:
-        return False
-    eligible = item is not None and item.id in reserved
-    flight = (
-        capacity.flight
-        if eligible
-        else (capacity.flight if capacity.ordinary_flight is None else capacity.ordinary_flight)
-    )
-    trees = (
-        capacity.tree
-        if eligible
-        else (capacity.tree if capacity.ordinary_tree is None else capacity.ordinary_tree)
-    )
-    return flight <= 0 or ((item is None or needs_tree(item)) and trees <= 0)
-
-
-def _at_conflict(state, cfg, item, controller: str, live: dict, offered: list, verb: str) -> bool:
-    if item is None or verb not in {"recover", "resume", "fill"}:
-        return False
-    occupied = dict(live)
-    for accepted in offered:
-        if accepted is not None:
-            occupied[accepted.id] = SimpleNamespace(resources=accepted.resources)
-    if _resource_blocker(cfg, item, occupied) is not None:
-        return True
-    return bool(
-        glob_clashes(state, cfg, item, item.globs, holder=controller, against="live", live=live)
-        or glob_clashes(state, cfg, item, item.globs, against="offered", others=offered)
-    )
-
-
-def _consume_capacity(capacity, row: dict, item, reserved: frozenset[str]):
-    work = row["verb"] in {"recover", "resume", "fill"}
-    if capacity is None or row["state"] != "actionable" or not work:
-        return capacity
-    wants_tree = item is None or needs_tree(item)
-    ordinary = item is None or item.id not in reserved
-    ordinary_flight = capacity.ordinary_flight
-    ordinary_tree = capacity.ordinary_tree
-    remaining_flight = max(0, capacity.flight - 1)
-    remaining_tree = capacity.tree - 1 if wants_tree else capacity.tree
-    of = capacity.flight if ordinary_flight is None else ordinary_flight
-    ot = capacity.tree if ordinary_tree is None else ordinary_tree
-    if ordinary:
-        of = max(0, of - 1)
-        if wants_tree:
-            ot = max(0, ot - 1)
-    return replace(
-        capacity,
-        flight=remaining_flight,
-        tree=remaining_tree,
-        ordinary_flight=min(remaining_flight, of),
-        ordinary_tree=min(remaining_tree, ot),
-    )
-
-
-def _admit_rows(
-    cfg: Config,
-    monitored: list[ORCH.Act],
-    owner: str,
-    now: float,
-    remaining: dict[str, int] | None = None,
-    repo: Path | None = None,
-    recovery_blocks: dict[str, str] | None = None,
-    capacity=None,
-    state=None,
-) -> list[dict]:
-    """Render rows while applying scheduler capacity and glob admission in walk order."""
-    slots, reserved, live = capacity or (None, frozenset(), {})
-    offered = []
-    rows = []
-    for a in monitored:
-        enabled = not ACT._disabled(cfg, a.verb) and not (
-            a.verb == "resume" and cfg.lanes.auto_resume == "off"
-        )
-        item = state.items.get(a.item) if state is not None else None
-        row = ORCH.action_row(
-            cfg,
-            a,
-            owner=owner,
-            now=now,
-            remaining=(remaining or {}).get(a.item),
-            repo=str(repo) if repo is not None else None,
-            recovery_block=(recovery_blocks or {}).get(a.item, ""),
-            capacity_blocked=not enabled
-            or _at_capacity(slots, item, a.verb, reserved)
-            or _at_conflict(state, cfg, item, owner, live, offered, a.verb),
-        )
-        if enabled:
-            slots = _consume_capacity(slots, row, item, reserved)
-            if row["state"] == "actionable" and row["verb"] in {"recover", "resume", "fill"}:
-                offered.append(item)
-        else:
-            row["mode"] = "off"
-        rows.append(row)
-    return rows
-
-
-def _foreign_recovery_blocks(log, cfg, repo, st, monitored, controller, now) -> dict[str, str]:
-    """Measured reasons a foreign interrupted lease cannot use autonomous adoption."""
-    foreign = {
-        a.item for a in monitored if a.verb == "recover" and a.holder and a.holder != controller
-    }
-    if not foreign:
-        return {}
-    blocks = {}
-    for rec in L.scan(log, cfg, repo, state=st, now=now, view=True):
-        if rec.kind != "expired_lease" or rec.item not in foreign or rec.holder == controller:
-            continue
-        if getattr(rec, "adopted", False):
-            blocks[rec.item] = (
-                "The harness-owned worktree requires an explicit owner decision before "
-                "re-leasing it (rec.adopted=true). No automatic retry is running."
-            )
-            continue
-        if rec.salvageable is None:
-            blocks[rec.item] = (
-                "Recovery could not measure the worktree; inspect and salvage it before "
-                "requesting approval. No automatic retry is running."
-            )
-        elif rec.dirty_files:
-            blocks[rec.item] = (
-                f"Recovery cannot adopt {rec.dirty_files} uncommitted file(s); inspect and "
-                "salvage them before requesting approval. No automatic retry is running."
-            )
-    return blocks
-
-
-def _admitted_start_items(actions: list[dict]) -> set[str]:
-    return {
-        row["item"]
-        for row in actions
-        if row["state"] == "actionable" and row["verb"] in {"recover", "resume", "fill"}
-    }
+__all__ = [
+    "L",
+    "OW",
+    "_admit_rows",
+    "_admitted_start_items",
+    "_append_only_forward",
+    "_fact_harness",
+    "_foreign_recovery_blocks",
+    "_launch_allowed",
+    "_launches",
+    "_owners",
+    "_scope_ids",
+    "dispatch",
+    "enabled",
+]
 
 
 def enabled(repo: Path) -> bool:
@@ -231,16 +115,6 @@ def _with_legacy_view(stream: dict[str, Any], *, mode: str = "plan") -> dict[str
         **stream,
         "text": _render([], [], [], stream.get("actions") or []),
     }
-
-
-def _index_dir(repo: Path) -> Path:
-    return repo / ".ddflow" / "local" / "dispatch-state-v1"
-
-
-def _shard_mark(log) -> list[list[Any]]:
-    # Size alone cannot distinguish a larger restored shard from a forward append.
-    # This remains one bounded tail read per shard, never a full history scan.
-    return [list(shard) for shard in log.mark(clock=True).shards]
 
 
 def _resident(log) -> PO.Instance:
@@ -478,16 +352,6 @@ def _rebuild_index(log) -> bool:
         return paused
 
 
-def _audit_locator(path: Path, event: Event, offset: int, record: bytes) -> dict[str, Any]:
-    return {
-        "id": event.id or event.compute_id(),
-        "shard": path.name,
-        "offset": offset,
-        "bytes": len(record),
-        "digest": DG.content_digest(record),
-    }
-
-
 def _recent_audit_locator(log, fingerprint: str) -> dict[str, Any] | None:
     """Locate the just-appended audit line without reparsing its older shards."""
     try:
@@ -565,120 +429,6 @@ def _audit_is_proven(log, fingerprint: str, locator: Any) -> bool:
         and isinstance(locator.get("id"), str)
         and (event.id or event.compute_id()) == locator["id"]
     )
-
-
-def _audit_locations(log) -> dict[str, dict[str, Any]]:
-    """One cold authoritative pass which also retains exact byte locations."""
-    locations = {}
-    for path in log.shards():
-        raw = FS.read_regular_file_nofollow(path)
-        if raw is None:
-            raise OSError("authoritative audit shard could not be read")
-        offset = 0
-        for line in raw.splitlines(keepends=True):
-            record = line[:-1] if line.endswith(b"\n") else line
-            try:
-                event = Event.from_json(record.decode("utf-8"))
-            except (AttributeError, KeyError, TypeError, UnicodeDecodeError, ValueError):
-                offset += len(line)
-                continue
-            if event.kind == "dispatch.acted":
-                fingerprint = event.data.get("fingerprint")
-                if isinstance(fingerprint, str) and fingerprint:
-                    locations.setdefault(fingerprint, _audit_locator(path, event, offset, record))
-            offset += len(line)
-    return locations
-
-
-def _append_only_forward(before: Any, log) -> bool:
-    """Whether known shards only gained data, in an append-only writer model.
-
-    The event log compacts by appending: every writer keeps old events unchanged. Missing
-    shards or a size/lamport rewind demands reconstruction; unrelated note/claim appends
-    do not force one. A malformed mark never gets accepted as proof (r-read-proof-validity).
-    """
-    if not isinstance(before, list) or not before:
-        return False
-    try:
-        current = {name: (size, high) for name, size, high in _shard_mark(log)}
-        previous = {name: (size, high) for name, size, high in before}
-        return all(
-            name in current
-            and current[name][0] >= size_high[0]
-            and current[name][1] >= size_high[1]
-            for name, size_high in previous.items()
-        )
-    except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
-        return False
-
-
-def _shard_file(log, marker_name: str) -> Path:
-    """Resolve LogMark's shard NAME to a live path; do not read a same-named other file."""
-    expected = Path(marker_name).name
-    for path in log.shards():
-        if path.name == expected:
-            return path
-    raise FileNotFoundError(f"marked shard is no longer present: {expected!r}")
-
-
-def _appended_events(path: Path, offset: int, size: int) -> list[Event] | None:
-    """Parse one bounded appended window, or None when its prefix must be rebuilt."""
-    if type(offset) is not int or type(size) is not int or min(offset, size) < 0 or size <= offset:
-        return None
-    if offset:
-        appended, actual_size = TAIL.tail_bytes(path, size - offset + 1)
-        if not appended.startswith(b"\n"):
-            return None
-        appended = appended[1:]
-    else:
-        appended, actual_size = TAIL.tail_bytes(path, size)
-    if actual_size != size:
-        return None
-    events = []
-    for line in appended.splitlines():
-        try:
-            events.append(Event.from_json(line.decode("utf-8")))
-        except (AttributeError, KeyError, TypeError, UnicodeDecodeError, ValueError):
-            continue
-    return events
-
-
-def _newer_pause_flag(log, before: Any, default: bool) -> bool | None:
-    """Read only appended bytes after saved shard sizes; None means repair the prefix."""
-    previous = {name: (size, high) for name, size, high in before}
-    marks = _shard_mark(log)
-    changed = [name for name, size, high in marks if previous.get(name) != (size, high)]
-    dimensions = {name: size for name, size, _high in marks}
-    candidates = []
-    for name in changed:
-        path = _shard_file(log, name)
-        offset, high = previous.get(name, (0, 0))
-        if type(high) is not int or high < 0:
-            return None
-        events = _appended_events(path, offset, dimensions[name])
-        if events is None:
-            return None
-        for ev in events:
-            if ev.kind == "dispatch.paused" and ev.subject == "dispatch":
-                if type(ev.data.get("paused")) is not bool:
-                    raise ValueError("malformed dispatch.paused flag in durable log")
-                candidates.append(ev)
-    if not candidates:
-        return default
-    return max(candidates, key=lambda ev: (ev.lamport, ev.ts)).data["paused"]
-
-
-def _pause_state(log) -> bool | None:
-    """Use a valid forward-compatible cached flag, or reconstruct under the append lock."""
-    marker = FS.read_json(_index_dir(log.root) / "paused.json")
-    if not isinstance(marker, dict) or type(marker.get("paused")) is not bool:
-        return None
-    before = marker.get("mark")
-    if not _append_only_forward(before, log):
-        return None
-    if before != _shard_mark(log):
-        return _newer_pause_flag(log, before, marker["paused"])
-    return marker["paused"]
 
 
 def _set_pause(log, cfg, st, controller: str, pause: bool | None) -> None:
@@ -882,183 +632,17 @@ def dispatch(
     return _dispatch_result(read, since)
 
 
-def _fact_harness(facts: Any) -> Any:
-    identifier = (
-        facts.get("harness") if isinstance(facts, dict) else getattr(facts, "harness", None)
-    )
-    return HR.get(identifier) if identifier else None
-
-
-def _row_harness(read: _Read, row: dict[str, Any], lane_facts: dict[str, Any]) -> Any:
-    if row["lane"] in read.templates:
-        return HR.get(read.templates[row["lane"]].harness)
-    return _fact_harness(lane_facts.get(row["lane"]))
-
-
-def _launch_allowed(
-    lane: str, owners: dict[str, str], controller: str, *, fresh_control_session: bool = False
-) -> bool:
-    """Only actual owners constrain a fresh claim; ownerless labels are not live peers."""
-    owner = owners.get(lane, "")
-    if owner in {"", controller}:
-        return True
-    return fresh_control_session and owner in {"unowned", "adoptable:unowned"}
-
-
 def _launches(
     read: _Read,
     lane_facts: dict[str, Any],
     owners: dict[str, str] | None = None,
     epochs: dict[str, int] | None = None,
 ) -> dict[str, dict[str, Any]]:
-    withheld = ORCH.withheld_action_items(
-        read.cfg, read.monitored, read.remaining, read.recovery_blocks
-    )
-    admitted = _admitted_start_items(read.monitored_rows)
-    owners = owners or {}
-    epochs = epochs or {}
-    read.rows = [
-        row
-        for row in read.rows
-        if row["item"] not in withheld
-        and row["item"] in admitted
-        and _launch_allowed(row["lane"], owners, read.me)
-    ]
-    launches = {
-        row["item"]: {
-            "lane": row["lane"],
-            "brief": row["brief"],
-            "harness": _row_harness(read, row, lane_facts),
-        }
-        for row in read.rows
-    }
-    # No launch template is required: `next`'s own ready fallback is a first-class refill.
-    for action in read.monitored_rows:
-        if action["verb"] == "fill" and action["state"] == "actionable":
-            lane = str(action.get("lane") or read.me or "control-session")
-            if not _launch_allowed(lane, owners, read.me, fresh_control_session=True):
-                launches.setdefault(
-                    action["item"],
-                    {
-                        "blocked": {
-                            "requested_lane": lane,
-                            "owner": owners.get(lane, ""),
-                            "epoch": int(epochs.get(lane, 0)),
-                        }
-                    },
-                )
-                continue
-            facts = lane_facts.get(lane)
-            launches.setdefault(
-                action["item"],
-                {
-                    "lane": lane,
-                    "brief": _brief_text(read.repo, action["item"], lane, read.me)
-                    if read.briefs
-                    else "",
-                    "harness": _fact_harness(facts),
-                },
-            )
-    return launches
-
-
-def _verification_rows(read: _Read) -> list[dict[str, Any]]:
-    window = read.cfg.dispatch.verify_window_s
-    if window <= 0 or read.cfg.dispatch.actions_max <= 0:
-        return []
-    completed: list[str] = []
-    for ev in reversed(read.events):
-        if (
-            ev.kind != "item.completed"
-            or ev.subject in completed
-            or (read.scope_ids is not None and ev.subject not in read.scope_ids)
-        ):
-            continue
-        item = read.st.items.get(ev.subject)
-        if item is None or item.removed or item.state != "done" or not item.is_work:
-            continue
-        if not read.now - window <= KLOCK.epoch(ev.ts, default=read.now) <= read.now:
-            continue
-        completed.append(item.id)
-        if len(completed) >= read.cfg.dispatch.actions_max:
-            break
-    rows: list[dict[str, Any]] = []
-    for item_id in completed:
-        report = VERIFY.check(read.repo, read.cfg, read.st, read.events, item_id)
-        if not report.completed:
-            continue
-        row = ORCH.action_row(
-            read.cfg,
-            ORCH.Act("verify", item_id, f"completed in verify window: {report.verdict}"),
-            owner=read.me,
-            now=read.now,
-            repo=str(read.repo),
-        )
-        row["verification"] = report.as_data()
-        rows.append(row)
-    return rows
-
-
-def _owners(read: _Read) -> tuple[dict[str, str], dict[str, str], dict[str, int]]:
-    view = OW.view(
-        read.events,
-        read.st,
-        read.cfg,
-        read.now,
-        OW.current_instance(read.cfg),
-        show_all=True,
-    )
-    owners: dict[str, str] = {}
-    items: dict[str, str] = {}
-    epochs: dict[str, int] = {}
-    for row in view["rows"]:
-        lane = row["lane"]
-        cls = row["class"]
-        owners[lane] = (
-            read.me
-            if cls == "mine"
-            else (f"adoptable:{cls}" if cls in {"unowned", "orphan"} else (row["session"] or cls))
-        )
-        items[lane] = sorted(row.get("items") or [""])[0]
-        epochs[lane] = int(row.get("epoch") or 0)
-    return owners, items, epochs
+    return _projection_launches(read, lane_facts, owners, epochs, _brief_text)
 
 
 def _stream(read: _Read) -> dict[str, Any]:
-    owners, peer_items, epochs = _owners(read)
-    scoped_moves = list(read.moves)
-    moved = {move.lane for move in read.moves}
-    # A controller sees every named peer but never counts or steers one as idle capacity.
-    scoped_moves.extend(
-        PLAN.Move("PEER", lane, "peer lane (read only)")
-        for lane, owner in sorted(owners.items())
-        if owner != read.me and lane not in moved
-    )
-    lane_facts = {lane.name: lane for lane in read.ledger}
-    lane_facts.update(
-        {
-            lane: {"item": item}
-            for lane, item in peer_items.items()
-            if item and lane not in lane_facts
-        }
-    )
-    return ACT.contract(
-        read.cfg,
-        [*read.monitored_rows, *_verification_rows(read)],
-        rest=ACT.Rest(
-            moves=scoped_moves,
-            lanes=lane_facts,
-            launches=_launches(read, lane_facts, owners, epochs),
-            owners=owners,
-            epochs=epochs,
-            launches_remaining=read.launch_remaining,
-            next_in_s=read.cfg.dispatch.next_check_s,
-            paused=ACT.is_paused(read.events) or not read.cfg.dispatch.enabled,
-            send_max_chars=read.cfg.dispatch.send_max_chars,
-        ),
-        controller=read.me,
-        repo=read.repo,
-    )
+    return _projection_stream(read, brief_text=_brief_text)
 
 
 def _audit_tick(read: _Read, stream: dict[str, Any]) -> bool:
@@ -1227,67 +811,3 @@ def _brief_text(repo: Path, item: str, for_agent: str, agent: str) -> str:
     the pin-file rule is stated (decisions over these files), so a start row carries both."""
     brief = _agent_brief(repo, item=item, for_agent=for_agent, agent=agent)
     return brief.data.get("brief") or "" if not brief.exit else ""
-
-
-def _allowed_resume_moves(move_rows, actions):
-    """Project legacy steering only from the actions admitted by mode, off and the cap."""
-    # Legacy mutating moves retain only automatic actionable work. Person-only
-    # instructions stay in actions/question; wait inspection executes no work.
-    admitted = {
-        (row.get("lane"), row.get("item"), row.get("verb"))
-        for row in actions
-        if (
-            (row.get("verb") == "wait" and row.get("mode") != "off")
-            or (
-                row.get("verb") != "wait"
-                and row.get("mode") == "auto"
-                and row.get("state") == "actionable"
-            )
-        )
-    }
-    verbs = {
-        "RESUME": {"refill", "recover", "resume"},
-        "YIELD": {"park"},
-        "NUDGE": {"wait"},
-    }
-
-    def keep(move):
-        required = verbs.get(str(move.get("verb") or "").upper(), {"wait"})
-        return any(
-            verb in required
-            and (
-                (lane and lane == move.get("lane"))
-                or (not lane and item and item == move.get("item"))
-            )
-            for lane, item, verb in admitted
-        )
-
-    return [row for row in move_rows if keep(row)]
-
-
-def _render(
-    rows: list[dict],
-    moves: list[dict],
-    chain_rows: list[dict] | None = None,
-    actions: list[dict] | None = None,
-) -> str:
-    """The human form: starts, bounded queue actions, steering, then the lane chains."""
-    lines = [
-        f"{i + 1}. {r['item']} -> {r['lane']}" + (f"  ({r['note']})" if r["note"] else "")
-        for i, r in enumerate(rows)
-    ]
-    for a in actions or []:
-        deadline = a.get("deadline_at", "-")
-        budget = a.get("attempt_budget", 0)
-        owner = a.get("owner", "control-session")
-        lines.append(
-            f"{a['verb']} {a.get('lane') or a['item']} [owner {owner}; deadline {deadline}; "
-            f"budget {budget}; mode {a.get('mode', 'ask')}]: {a['next_call']['cli']}"
-        )
-    if moves:
-        lines.append("steer " + "; ".join(f"{m['verb']} {m['lane']}" for m in moves))
-    for c in chain_rows or []:
-        if len(c["items"]) > 1 or c["after"]:
-            wait = f"  (after {', '.join(c['after'])})" if c["after"] else ""
-            lines.append(f"chain {c['id']}: {' > '.join(c['items'])}{wait}")
-    return "\n".join(lines) if lines else "nothing to start now"

@@ -10,13 +10,12 @@ from __future__ import annotations
 
 import json
 import shlex
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from ...adapters import digest as DG
-from ...core import provenance as PV
 from ...core.dispatch_action import VERBS
+from .actions_common import Rest, bounded_send, harness_capabilities, stop_path
 
 SCHEMA = "dispatch@2"
 ACTION_SCHEMA = "dispatch_action@2"
@@ -27,112 +26,6 @@ ACTOR = {
     "native_session_resume": "not_assumed",
     "daemon_scheduling": "not_assumed",
 }
-
-
-@dataclass(frozen=True)
-class Rest:
-    """The lane/launch/controller state around one monitor action list."""
-
-    moves: list[Any] = field(default_factory=list)
-    lanes: dict[str, Any] = field(default_factory=dict)
-    launches: dict[str, dict[str, Any]] = field(default_factory=dict)
-    owners: dict[str, str] = field(default_factory=dict)
-    epochs: dict[str, int] = field(default_factory=dict)
-    launches_remaining: int | None = None
-    next_in_s: int = 270
-    paused: bool = False
-    killed: bool = False
-    send_max_chars: int = 4000
-
-
-def stop_path(repo: Path | str) -> Path:
-    """The operator's hard stop, independent of configuration and harness."""
-    return Path(repo) / ".ddflow" / "local" / "dispatch.stop"
-
-
-def harness_capabilities(harness: Any = None) -> dict[str, str]:
-    """Only capabilities the descriptor actually declares; unknown is ``unavailable``.
-
-    In particular, native resumption is never inferred from a spawn/subagent capability.
-    """
-
-    if harness is None:
-        return {
-            "id": "generic",
-            "delegate": "unavailable",
-            "loop": "unavailable",
-            "keepalive": "unavailable",
-            "native_session_resume": "not_assumed",
-            "daemon_scheduling": "not_assumed",
-        }
-    cap = getattr(harness, "capabilities", None)
-    patterns = tuple(getattr(cap, "patterns", ()) or ()) if cap is not None else ()
-    delegate = (
-        "subagents"
-        if cap is not None and not getattr(cap, "none", False) and "subagents" in patterns
-        else "unavailable"
-    )
-    orch = getattr(harness, "orchestration", None)
-    enabled = orch is not None and not getattr(orch, "none", False)
-    return {
-        "id": str(getattr(harness, "id", "generic") or "generic"),
-        "delegate": delegate,
-        "loop": str(getattr(orch, "loop", "") or "unavailable") if enabled else "unavailable",
-        "keepalive": (
-            str(getattr(orch, "keepalive", "") or "unavailable") if enabled else "unavailable"
-        ),
-        "native_session_resume": "not_assumed",
-        "daemon_scheduling": "not_assumed",
-    }
-
-
-def bounded_send(text: str, *, event: Any = None, max_chars: int = 4000) -> dict[str, Any]:
-    """A bounded prompt whose potentially agent-authored text remains fenced data."""
-
-    maximum = max(0, int(max_chars))
-    ident = str(getattr(event, "subject", "") or getattr(event, "id", "") or "dispatch")
-    by = str(getattr(event, "agent", "") or "dispatch")
-    raw = str(text or "")
-    full = True
-
-    def fenced(body: str) -> str:
-        if full:
-            return PV.fence("dispatch-send", ident, body, PV.Origin(PV.AGENT, by=by))
-        # A tiny cap cannot carry the full event id/by. Keep those outside this payload in
-        # `source`, but still return a complete, closing ddflow data fence, never raw text.
-        return f'<ddflow-record origin="AGENT" lang="text">\n{PV.escape(body)}\n</ddflow-record>'
-
-    if len(fenced("")) > maximum:
-        full = False
-    if not maximum or len(fenced("")) > maximum:
-        return {
-            "text": "",
-            "chars": 0,
-            "bounded": False,
-            "truncated": True,
-            "reason": "configured send cap is smaller than the provenance fence",
-        }
-    candidate = raw
-    truncated = False
-    if len(fenced(candidate)) > maximum:
-        truncated = True
-        keep = max(0, len(raw) - (len(fenced(candidate)) - maximum))
-        candidate = raw[:keep]
-        # Escaping can expand '<' and '&'. Shrink by the measured excess, never cut a tag.
-        for _ in range(16):
-            overflow = len(fenced(candidate)) - maximum
-            if overflow <= 0 or not candidate:
-                break
-            candidate = candidate[:-overflow]
-    result = fenced(candidate)
-    bounded = len(result) <= maximum
-    return {
-        "text": result,
-        "chars": len(result),
-        "bounded": bounded,
-        "truncated": truncated or not bounded,
-        **({"source": {"id": ident, "by": by}} if not full else {}),
-    }
 
 
 def _call(cli: str, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
