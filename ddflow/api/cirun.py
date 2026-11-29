@@ -326,7 +326,7 @@ def run(
     if res.run:
         data["run_line"] = CM.run_line(res.run)
     _auto_fix_ruff(repo, cfg, st, item, res, data)
-    if item and not command and not in_ci_gate:
+    if item and not command and not in_ci_gate and not full:
         why = _record_gate(repo, item, res, agent, called_from, data)
         data["recorded"] = {
             "item": item,

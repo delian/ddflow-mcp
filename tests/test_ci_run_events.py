@@ -83,8 +83,8 @@ def test_the_run_record_has_a_marker_line_the_gate_reads_back():
     assert CM.parse_run("no marker here") == {} and CM.parse_run("ddflow-ci-run {bad") == {}
 
 
-def test_a_hand_recorded_gate_carries_the_run_record_only_from_a_ci_run(project, stubs):
-    """`ddflow ci run` for an item records the gate with `ci_run` in its evidence."""
+def test_a_full_ci_run_does_not_overwrite_the_items_ci_gate(project, stubs):
+    """A whole-suite integration run is not an item's selected ci gate (B89934eea50)."""
     run_cli(project, "task", "add", "T1", "--title", "t", "--globs", "pkg/mod.py")
     code, out, err = run_cli(project, "--json", "claim", "T1")
     assert code == 0, out + err
@@ -94,10 +94,9 @@ def test_a_hand_recorded_gate_carries_the_run_record_only_from_a_ci_run(project,
     _git(wt, "commit", "-qm", "work")
     code, out, err = run_cli(project, "--json", "ci", "run", "--ref", "T1", "--full", agent="t1")
     assert code == 0, out + err
-    gate = _state(project).items["T1"].gates["ci"]
-    ev = gate.evidence["ci_run"]
-    assert ev["scope"] == "full" and ev["base_sha"] and ev["tested_sha"] and ev["tree"], ev
-    assert json.loads(out)["run"] == ev
+    gate = _state(project).items["T1"].gates.get("ci")
+    assert gate is None
+    assert json.loads(out)["run"]["scope"] == "full"
 
 
 # -- the after-merge record and its bugs --------------------------------------------------
