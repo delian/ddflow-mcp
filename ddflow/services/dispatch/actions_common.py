@@ -19,7 +19,7 @@ class Rest:
     owners: dict[str, str] = field(default_factory=dict)
     epochs: dict[str, int] = field(default_factory=dict)
     launches_remaining: int | None = None
-    next_in_s: int = 270
+    next_in_s: int = 240
     paused: bool = False
     killed: bool = False
     send_max_chars: int = 4000

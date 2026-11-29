@@ -25,6 +25,14 @@ def _rows(cfg):
     ]
 
 
+def test_default_contract_delay_matches_dispatch_config(cfg):
+    from ddflow.services.dispatch.actions import contract
+
+    stream = contract(cfg, [])
+    assert stream["next_in_s"] == cfg.dispatch.next_check_s
+    assert stream["next_check_s"] == cfg.dispatch.next_check_s
+
+
 def test_dispatch_fixture_has_one_typed_stream_and_stable_action_ids(log, cfg):
     st = _state(log)
     log.append("task.added", "READY3", {"parent": "P1", "priority": 5, "globs": ["r3/*"]})
