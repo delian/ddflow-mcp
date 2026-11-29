@@ -457,8 +457,7 @@ def test_unrelated_appends_keep_dedupe_and_pause_index_bounded(repo, monkeypatch
     assert FS.read_json(marker)["paused"] is False
 
 
-@pytest.mark.parametrize("desired", [True, False])
-def test_rewritten_prefix_invalidates_cached_pause_despite_growing_mark(repo, desired):
+def _cached_pause_transition(repo, desired):
     from ddflow.api import dispatch as dispatch_api
     from ddflow.infra import fsio as FS
 
@@ -468,14 +467,18 @@ def test_rewritten_prefix_invalidates_cached_pause_despite_growing_mark(repo, de
         assert dispatch(repo, agent="controller", pause=True, briefs=False).exit == 0
     assert dispatch(repo, agent="controller", pause=desired, briefs=False).exit == 0
     log = EventLog(repo, "controller")
-    before_flags = [ev.data["paused"] for ev in log.read_all() if ev.kind == "dispatch.paused"]
+    flags = [ev.data["paused"] for ev in log.read_all() if ev.kind == "dispatch.paused"]
+    marker = dispatch_api._index_dir(repo) / "paused.json"
+    assert FS.read_json(marker)["proof"]["format"] == "sha256-prefix-v1"
+    return log, marker, flags
+
+
+def _rewrite_latest_pause_prefix(log, desired):
+    from ddflow.api import dispatch as dispatch_api
+
     shard = log.shard
     before_size = shard.stat().st_size
     before_highs = [(name, high) for name, _size, high in dispatch_api._shard_mark(log)]
-    marker_path = dispatch_api._index_dir(repo) / "paused.json"
-    original_marker = FS.read_json(marker_path)
-    assert original_marker["proof"]["format"] == "sha256-prefix-v1"
-
     rows = [json.loads(row) for row in shard.read_bytes().splitlines()]
     pause_indices = [i for i, ev in enumerate(rows) if ev.get("kind") == "dispatch.paused"]
     assert pause_indices
@@ -489,8 +492,14 @@ def test_rewritten_prefix_invalidates_cached_pause_despite_growing_mark(repo, de
     assert shard.stat().st_size > before_size
     assert [(name, high) for name, _size, high in dispatch_api._shard_mark(log)] == before_highs
 
-    corrected = dispatch(repo, agent="controller", pause=desired, briefs=False)
 
+@pytest.mark.parametrize("desired", [True, False])
+def test_rewritten_prefix_invalidates_cached_pause_despite_growing_mark(repo, desired):
+    from ddflow.infra import fsio as FS
+
+    log, marker_path, before_flags = _cached_pause_transition(repo, desired)
+    _rewrite_latest_pause_prefix(log, desired)
+    corrected = dispatch(repo, agent="controller", pause=desired, briefs=False)
     assert corrected.exit == 0
     flags = [ev.data["paused"] for ev in log.read_all() if ev.kind == "dispatch.paused"]
     assert flags == [*before_flags[:-1], not desired, desired]

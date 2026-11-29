@@ -11,6 +11,7 @@ from ..services import orchestrator as ORCH
 from ..services import verify as VERIFY
 from ..services.dispatch import actions as ACT
 from ..services.lanes import owner as OW
+from .dispatch_admission import _admitted_start_items
 
 
 def _fact_harness(facts: Any) -> Any:
@@ -43,8 +44,6 @@ def _launches(
     epochs: dict[str, int] | None = None,
     brief_text=None,
 ) -> dict[str, dict[str, Any]]:
-    from .dispatch_admission import _admitted_start_items
-
     withheld = ORCH.withheld_action_items(
         read.cfg, read.monitored, read.remaining, read.recovery_blocks
     )

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 from ..config import Config
 from ..core.admission import glob_clashes
+from ..core.graph import closure
 from ..core.schedule import needs_tree
 from ..services import leases as L
 from ..services import orchestrator as ORCH
@@ -17,8 +18,6 @@ from .lifecycle.reservations import _resource_blocker
 
 def _scope_ids(st, phase: str, phase_only: bool) -> set[str] | None:
     """Item ids in the phase and, unless hidden, its upstream dependency closure."""
-    from ..core.graph import closure
-
     if not phase:
         return None
     scope = st.descendants(phase) | {phase}
