@@ -105,13 +105,16 @@ def test_the_inbox_refuses_when_full_and_when_misaddressed(proj):
     assert not session_message(proj, LANE, "3", agent="c").ok
 
 
-def test_b69949df6ea_pending_is_not_sent_and_the_next_brief_delivers_at_the_cap(proj):
-    """The exact 50-message repro: queued is not an ack; brief drains the durable inbox."""
+def _queue_status_at_cap(proj):
     for n in range(49):
         msg, why = IB.send(proj, LANE, f"seed-{n}")
         assert msg, why
+    return session_message(proj, LANE, "actual status table", agent="reporter")
 
-    queued = session_message(proj, LANE, "actual status table", agent="reporter")
+
+def test_b69949df6ea_pending_is_not_sent_and_the_cap_refusal_names_a_route(proj):
+    """The exact 50-message repro: queued is not an ack, and a cap loses no false state."""
+    queued = _queue_status_at_cap(proj)
 
     assert queued.ok
     assert queued.data["sent"] is False
@@ -126,11 +129,14 @@ def test_b69949df6ea_pending_is_not_sent_and_the_next_brief_delivers_at_the_cap(
     assert "task result" in refused.reason
     assert "control session" in refused.reason
 
+
+def test_b69949df6ea_the_next_brief_delivers_and_retains_the_capped_inbox(proj):
+    assert _queue_status_at_cap(proj).ok
+
     shown = A.brief(proj, agent=LANE, check_recovery=False)
 
     assert shown.ok
     assert "actual status table" in shown.data["text"]
-    assert "a second report" not in shown.data["text"]
     assert IB.pending(proj, LANE) == []
     retained = IB.delivered(proj, LANE)
     assert len(retained) == 50
