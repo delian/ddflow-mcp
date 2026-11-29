@@ -93,6 +93,9 @@ def _targets(
         new, refusal = RC._new_values(k, {field: text})
         if refusal is not None:
             return [], O.failed(VERB, f"{rid}: {refusal.reason}")
+        new, refusal = RC._validate_new_sha(log.root, k, new)
+        if refusal is not None:
+            return [], O.failed(VERB, f"{rid}: {refusal.reason}")
         if len(str(evidence.get(rid, ""))) > cfg.records.correct_reason_max_chars:
             return [], O.failed(
                 VERB,

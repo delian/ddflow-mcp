@@ -334,6 +334,28 @@ def test_the_completion_sha_is_corrected_through_the_existing_cli(proj):
     assert LG.build(EventLog(proj).read_all(), "T1")["sha"] == right
 
 
+def test_a_completion_sha_correction_must_name_a_real_commit(proj):
+    wrong = "deadbeef" * 5
+    right = _git(proj, "rev-parse", "HEAD")
+    EventLog(proj, "bob").append("item.completed", "T1", {"kind": "task", "sha": right})
+
+    code, out, err = run_cli(
+        proj,
+        "correct",
+        "T1",
+        "--field",
+        "sha",
+        "--text",
+        wrong,
+        "--reason",
+        "typo in the completion SHA",
+    )
+
+    assert code != 0
+    assert "names no commit" in out + err
+    assert _state(proj).items["T1"].merged_sha == right
+
+
 def test_help_and_readme_name_the_verb():
     root = Path(__file__).resolve().parents[1]
     assert "ddflow correct" in (root / "README.md").read_text()
