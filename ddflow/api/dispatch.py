@@ -763,6 +763,15 @@ def _apply_drain(read: _Read) -> None:
     read.lane_plan = {"chains": []}
 
 
+def _requires_audit(read: _Read, stream: dict[str, Any]) -> bool:
+    """Allow tick auditing, or any unknown pause state that must not release work."""
+    return (
+        (read.mode == "tick" or not ACT.valid_pause_evidence(read.events))
+        and not stream["unchanged"]
+        and not read.monitor_dirty
+    )
+
+
 def _dispatch_result(read: _Read, since: str) -> O.Outcome:
     stream = _stream(read)
     foreign = {row["lane"] for row in stream.get("peers") or []}
@@ -792,11 +801,7 @@ def _dispatch_result(read: _Read, since: str) -> O.Outcome:
         **stream,
         "text": _render(read.rows, read.move_rows, read.lane_plan["chains"], stream["actions"]),
     }
-    if (
-        (read.mode == "tick" or not ACT.valid_pause_evidence(read.events))
-        and not stream["unchanged"]
-        and not read.monitor_dirty
-    ):
+    if _requires_audit(read, stream):
         if not _audit_tick(read, stream):
             data["state"] = "blocked"
             total = int(data["actions_total"])
