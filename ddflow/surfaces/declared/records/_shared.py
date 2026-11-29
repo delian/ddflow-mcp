@@ -57,10 +57,17 @@ def file_tasks_call(repo, a: dict, agent: str):
     if bug and a.get("all"):
         return O.failed("bug.file_tasks", "pass a bug id or --all/all, not both")
     if task and not bug:
-        return O.failed("bug.file_tasks", "pass a bug id with task; --task cannot be used with --all or a preview")
+        return O.failed(
+            "bug.file_tasks",
+            "pass a bug id with task; --task cannot be used with --all or a preview",
+        )
     return _api().bug_file_tasks(
-        repo, bug_id=bug, every=bool(a.get("all")), dry_run=bool(a.get("dry_run")),
-        task_id=task, agent=agent,
+        repo,
+        bug_id=bug,
+        every=bool(a.get("all")),
+        dry_run=bool(a.get("dry_run")),
+        task_id=task,
+        agent=agent,
     )
 
 

@@ -449,9 +449,7 @@ def _needs_fix_task(st, b, cfg=None) -> bool:
     return bool(fix) and b.id not in fix
 
 
-def _bind_existing_fix_task(
-    log, st, b, task_id: str, cfg, *, dry_run: bool
-) -> O.Outcome:
+def _bind_existing_fix_task(log, st, b, task_id: str, cfg, *, dry_run: bool) -> O.Outcome:
     """Bind one bug to an existing task and append both sides of the fix link."""
     it = st.items.get(task_id)
     if it is None or it.removed or not it.is_work or it.terminal:
@@ -495,8 +493,13 @@ def _bind_existing_fix_task(
 
 
 def bug_file_tasks(
-    repo: Path, *, bug_id: str = "", every: bool = False, dry_run: bool = False,
-    task_id: str = "", agent: str = ""
+    repo: Path,
+    *,
+    bug_id: str = "",
+    every: bool = False,
+    dry_run: bool = False,
+    task_id: str = "",
+    agent: str = "",
 ) -> O.Outcome:
     """Give every OPEN bug that has no fix task one -- the one-shot upgrade for a log
     written before `bug found` filed them, and the repair for a bug whose `fix_task` names
@@ -536,9 +539,7 @@ def bug_file_tasks(
                     id=bug_id,
                 )
             if task_id:
-                return _bind_existing_fix_task(
-                    log, st, b, task_id, cfg, dry_run=dry_run
-                )
+                return _bind_existing_fix_task(log, st, b, task_id, cfg, dry_run=dry_run)
         todo = sorted(
             (
                 b
