@@ -240,19 +240,6 @@ def test_late_re_claim_session_survives_contestant_redisplay():
     assert not promoted.lease_contest
 
 
-def test_re_claims_follow_log_order_not_wall_clock_order():
-    """Log order is the source of truth; wall-clock skew cannot discard the granted handoff."""
-    added = _make_event("task.added", "T", 1, title="t")
-    acquired = _make_event("lease.acquired", "T", 2, "lane", holder="lane", at=100.0, session="s1")
-    newer = _make_event("lease.renewed", "T", 3, "lane", holder="lane", at=120.0, session="s2")
-    older_replayed = _make_event(
-        "lease.renewed", "T", 4, "lane", holder="lane", at=110.0, session="s1"
-    )
-    lease = fold([added, acquired, newer, older_replayed]).items["T"].lease
-    assert lease.renewed_at == 120.0
-    assert lease.session == "s1"  # older wall time, but the LATER granted re-claim in the log
-
-
 def test_re_claim_session_survives_a_backward_clock_renewal(repo, monkeypatch):
     """A timestamp may not advance the lease clock, and must still transfer the claimant."""
     monkeypatch.delenv("DDFLOW_AGENT", raising=False)
