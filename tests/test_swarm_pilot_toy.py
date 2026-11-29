@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
+import importlib
 import json
+import multiprocessing as mp
 import os
 import subprocess
 import sys
@@ -302,6 +305,117 @@ def test_the_manifest_says_what_ran(tiny):
 def test_no_review_gate_is_in_the_sandbox_pipeline(tiny):
     code, out, _ = tiny.ddflow("show", "toy-01")
     assert code == 0 and "rubber_duck" not in out and "critic" not in out
+
+
+@contextlib.contextmanager
+def _announce_merge_lock(first: bool, release):
+    """Release the deterministic contender when B reaches the fixed lock boundary."""
+    try:
+        service = importlib.import_module("ddflow.services.merge")
+    except ModuleNotFoundError as exc:  # RED on the baseline, before the service exists
+        if exc.name != "ddflow.services.merge":
+            raise
+        yield
+        return
+    original = service.fsio.file_lock
+    if first:
+        yield
+        return
+
+    @contextlib.contextmanager
+    def observed(*args, **kwargs):
+        release.set()
+        with original(*args, **kwargs):
+            yield
+
+    service.fsio.file_lock = observed
+    try:
+        yield
+    finally:
+        service.fsio.file_lock = original
+
+
+def _serve_lane(repo: Path, item_id: str, tree: Path, lane: str, locked, release, results) -> None:
+    """One real coordinator process, with a deterministic index-lock intersection at merge.
+
+    Coordinator A owns the manually-created index lock until B has either finished its real
+    merge attempt (the unfixed path) or requested the target merge lock (the fixed path).
+    Neither side therefore depends on a sleep or on which process the scheduler runs next.
+    """
+    sb = T.Sandbox.open(repo)
+    original_must = sb.must
+    first = lane.endswith("-a")
+
+    def observed_must(*argv, agent=T.LEAD):
+        if argv != ("merge", item_id):
+            return original_must(*argv, agent=agent)
+        owned = False
+        if first:
+            index_lock = sb.repo / ".git" / "index.lock"
+            fd = os.open(index_lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            os.close(fd)
+            owned = True
+            locked.set()
+        elif not locked.wait(60):
+            raise RuntimeError("coordinator A did not establish index contention")
+        try:
+            if first and not release.wait(60):
+                raise RuntimeError("coordinator B did not reach its merge path")
+            if first:
+                index_lock.unlink()
+                owned = False
+            return original_must(*argv, agent=agent)
+        finally:
+            if owned:
+                index_lock.unlink(missing_ok=True)  # only the lock this coordinator created
+            if not first:
+                release.set()
+
+    sb.must = observed_must
+    try:
+        with _announce_merge_lock(first, release):
+            R._do_item(sb, lane, R.StubWorker(0.0), T.ITEMS[int(item_id[-2:]) - 1], tree)
+    except Exception as exc:  # collect both real lane outcomes in the parent
+        results[lane] = f"{type(exc).__name__}: {exc}"
+    else:
+        results[lane] = ""
+
+
+def test_two_coordinators_serving_lanes_share_one_primary_merge_lock(tmp_path):
+    """Two separate coordinators, two owned items, REAL merges into ONE primary checkout."""
+    sb = _sandbox(tmp_path, items=T.ITEMS[:2], min_samples=1)
+    claims = {}
+    for lane, item in zip(("toy-coordinator-a", "toy-coordinator-b"), T.ITEMS[:2], strict=True):
+        code, out, err = sb.ddflow("claim", item.id, agent=lane, as_json=True)
+        assert code == 0, err or out
+        claims[lane] = json.loads(out)["worktree"]
+
+    ctx = mp.get_context("spawn")
+    with ctx.Manager() as manager:
+        locked, release, results = manager.Event(), manager.Event(), manager.dict()
+        processes = []
+        try:
+            for lane, item in zip(
+                ("toy-coordinator-a", "toy-coordinator-b"), T.ITEMS[:2], strict=True
+            ):
+                process = ctx.Process(
+                    target=_serve_lane,
+                    args=(sb.repo, item.id, Path(claims[lane]), lane, locked, release, results),
+                )
+                process.start()
+                processes.append(process)
+                if lane.endswith("-a"):
+                    assert locked.wait(60), "coordinator A never reached its real merge"
+            for process in processes:
+                process.join(120)
+                assert not process.is_alive(), "a coordinator deadlocked at merge"
+                assert process.exitcode == 0
+        finally:
+            for process in processes:
+                if process.is_alive():
+                    process.terminate()
+                process.join(30)
+        assert dict(results) == {"toy-coordinator-a": "", "toy-coordinator-b": ""}
 
 
 # -- the report ---------------------------------------------------------------------------------

@@ -32,6 +32,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve
 
 import swarm_pilot_toy as T  # noqa: E402
 
+from ddflow.services import merge as M  # noqa: E402
 from ddflow.services import swarm_metrics as S  # noqa: E402
 
 POLL_S = 0.2
@@ -132,7 +133,14 @@ def _do_item(sb: T.Sandbox, lane: str, worker: Worker, item: T.ToyItem, tree: Pa
             break
         if code != 1 or attempt == item.rework:  # 2 is "could not run", never a failed attempt
             raise RuntimeError(f"{item.id}: unit_tests exit {code}: {err or out}")
-    sb.must("merge", item.id, agent=lane)
+    # The CLI subprocess has its own event-log lock, so nest neither that transaction nor the
+    # put-back recovery lock here. This checkout-owned lock serializes whole real merges across
+    # independent coordinators, including their event commits and post-merge index writes.
+    M.run_exclusive(
+        sb.repo,
+        lambda: sb.must("merge", item.id, agent=lane),
+        timeout_s=T.CALL_TIMEOUT_S,
+    )
     sb.must("complete", item.id, "--model", AUTHOR_MODEL, agent=lane)
 
 
