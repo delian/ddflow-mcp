@@ -324,3 +324,29 @@ def test_unusual_unmerged_names_round_trip_as_nul_delimited_bytes(tmp_path, monk
     monkeypatch.setattr(W, "git", listed)
 
     assert RB._unmerged_entries(tmp_path, path) == (("100644", blob, "2"),)
+
+
+def test_a_restarted_same_commit_merge_head_is_not_mistaken_for_our_own(tmp_path, monkeypatch):
+    """The same source commit does not prove ownership across an atomic marker replacement."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    original = RB._own_paths
+    restarted = []
+
+    def peer_restarts_same_merge(tree, old_head, result):
+        own = original(tree, old_head, result)
+        if not restarted:
+            _run(repo, "merge", "--quit")
+            assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+            restarted.append(_run(repo, "rev-parse", "MERGE_HEAD"))
+        return own
+
+    monkeypatch.setattr(RB, "_own_paths", peer_restarts_same_merge)
+
+    _paths, problems = RB._put_back(repo, "item", start)
+
+    assert restarted
+    assert G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
+    assert any("another merge" in problem for problem in problems)

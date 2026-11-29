@@ -57,6 +57,7 @@ from ._mergeroll_inspect import (
     _disk_blob,  # noqa: F401 -- recovered inspection export
     _drop_own_merge_head,
     _left_on_disk,
+    _merge_head_identity,
 )
 from ._mergeroll_recovery import (
     _CAPTURE_DIR_MODE,
@@ -605,6 +606,7 @@ def _put_back_locked(tree: Path, source: str, start: str) -> tuple[list[str], li
     commit ``start``, that git could not commit or abort. ``start`` is the head the caller
     read just before that attempt (after a lost race HEAD is the WINNER's commit, and
     ORIG_HEAD is a shared slot any agent's git command rewrites); "" puts nothing back."""
+    merge_head = _merge_head_identity(tree)
     recovery = _recover_captures(tree)
     result = _merge_result(tree, start, source) if start else None
     own = _own_paths(tree, start, result) if result else None
@@ -626,5 +628,5 @@ def _put_back_locked(tree: Path, source: str, start: str) -> tuple[list[str], li
     ]
     problems += [m for m in (_left_on_disk(tree, p, start) for p in own if p not in touched) if m]
     if not problems:
-        problems += _drop_own_merge_head(tree, source)
+        problems += _drop_own_merge_head(tree, source, merge_head)
     return paths, problems

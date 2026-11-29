@@ -143,13 +143,20 @@ def test_capture_creation_without_execute_only_open_uses_process_local_umask(tmp
         monkeypatch.delattr(os, option, raising=False)
     candidate = tmp_path / ".ddflow-put-back-fallback"
     before = os.umask(0o400)
+    observed = []
+    real_umask = os.umask
     try:
-        RB._new_capture_dir(candidate)
+        with monkeypatch.context() as observed_umask:
+            observed_umask.setattr(
+                os, "umask", lambda mask: observed.append(mask) or real_umask(mask)
+            )
+            RB._new_capture_dir(candidate)
         active_mask = os.umask(before)
         os.umask(active_mask)
     finally:
         os.umask(before)
 
+    assert observed == []
     assert active_mask == 0o400
     assert candidate.stat().st_mode & 0o777 == 0o700
 
@@ -200,7 +207,7 @@ def test_capture_permission_failure_preserves_an_empty_peer_replacement(tmp_path
             candidate.rename(moved)
             candidate.mkdir()
             candidate.chmod(0o750)  # a peer's new, empty directory, not our inode
-            swapped.append((candidate, moved))
+            swapped.append((candidate, moved, candidate.stat().st_ino))
         return fd
 
     monkeypatch.setattr(os, "open", open_then_replace)
@@ -211,6 +218,7 @@ def test_capture_permission_failure_preserves_an_empty_peer_replacement(tmp_path
     assert candidate.is_dir() and not candidate.is_symlink()
     assert list(candidate.iterdir()) == []
     assert candidate.stat().st_mode & 0o777 == 0o750
+    assert candidate.stat().st_ino == swapped[0][2]
     assert moved.is_dir()
 
 
