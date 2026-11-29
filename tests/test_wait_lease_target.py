@@ -7,6 +7,7 @@ an item id (until its holder releases), or a path/glob (until no live lease cove
 
 from __future__ import annotations
 
+import argparse
 import sys
 import threading
 import time
@@ -19,6 +20,8 @@ from conftest import run_cli
 from test_expired_lease_glob_handover import _expired_with_unmerged_commit
 
 from ddflow.api import lifecycle as A
+from ddflow.surfaces.cli import build_parser
+from ddflow.surfaces.mcp import Server
 
 HOLDER, WAITER = "agent-holder", "agent-waiter"
 
@@ -134,3 +137,58 @@ def test_own_item_does_not_mask_a_same_named_other_holder(proj):
     out = A.wait(proj, lease="T1", timeout_s=0, agent=HOLDER)
     assert not out.data["woke"] and out.data["waitable"], out.data
     assert out.data["waiting_on"] == ["T9"], out.data
+
+
+def test_bd956f855e1_help_documents_item_lease_targets(proj, monkeypatch):
+    """CLI/JSON help and the API docstring state the existing LeaseTarget semantics."""
+    subparsers = next(
+        action
+        for action in build_parser()._actions
+        if isinstance(action, argparse._SubParsersAction)
+    )
+    cli_help = subparsers.choices["wait"].format_help()
+    monkeypatch.setenv("DDFLOW_MCP_TOOLS", "all")
+    listing = Server(proj).handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    tool = next(tool for tool in listing["result"]["tools"] if tool["name"] == "ddflow_wait")
+    detailed_surfaces = {
+        "CLI help": cli_help,
+        "API docstring": A.wait.__doc__ or "",
+    }
+    detailed_required = (
+        "an item id (until its holder releases)",
+        "a path/glob (until no other agent's live lease covers it",
+        "a shared glob overlaps nothing",
+        "precedence is holder, then live glob, then item id",
+        "a blocked wait names its holder",
+        "a free item or unknown literal is ready",
+        "nothing is claimed",
+        "your own agent id is refused",
+        "an item you hold is also refused unless a live holder/glob collision takes precedence",
+        "an item-id lease waits only for the holder, unlike an item wait, "
+        "which waits until the item can be claimed",
+    )
+    for label, text in detailed_surfaces.items():
+        normalized = " ".join(text.lower().split())
+        for fragment in detailed_required:
+            assert fragment in normalized, f"{label} omits {fragment!r}"
+
+    json_help = " ".join(tool["inputSchema"]["properties"]["lease"]["description"].lower().split())
+    json_required = (
+        "agent id (until it holds nothing)",
+        "item id (until its holder releases)",
+        "path/glob (no other live lease covers it, as `claim` judges",
+        "shared globs are free",
+        "holder > live glob > item id on collision",
+        "waits name holders",
+        "free items/unknown literals are ready",
+        "no claim",
+        "own agent id is refused",
+        "own item is refused unless another live holder/glob wins",
+        "`lease=item` watches its holder; `item=item` waits for claimability",
+    )
+    for fragment in json_required:
+        assert fragment in json_help, f"JSON lease help omits {fragment!r}"
+    json_tool_description = " ".join(tool["description"].lower().split())
+    assert "with no item and no lease it returns the first ready item at once" in (
+        json_tool_description
+    )
