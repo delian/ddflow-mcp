@@ -158,6 +158,36 @@ def test_unverified_nonblocking_native_is_not_known_safe_even_with_a_background_
     assert plan.agent_action["background"] is True
 
 
+def test_descriptor_named_background_arg_keeps_a_verified_nonblocking_native_route():
+    """B-control-session-foreground rubber-duck #1: argument names are harness config."""
+    facts = F.load("claude")
+    native = replace(facts.native, arguments={"defer": True})
+    spawn = replace(facts.spawn, values={**facts.spawn.values, "native.background_arg": "defer"})
+    inp = _inputs("claude", master="claude", facts=replace(facts, native=native, spawn=spawn))
+
+    plan = P.plan(_spec("claude"), inp)
+
+    assert plan.route == "native"
+    assert plan.instruct["native_call"]["arguments"]["defer"] is True
+
+
+def test_unverified_native_call_cannot_supply_a_trusted_background_argument():
+    """B-control-session-foreground: an unverified call is not an effective background route."""
+    facts = F.load("claude")
+    inp = _inputs(
+        "claude",
+        master="claude",
+        facts=replace(facts, native=replace(facts.native, status="unverified")),
+    )
+
+    plan = P.plan(_spec("claude"), inp)
+
+    considered = next(c for c in plan.considered if c["route"] == "native")
+    assert plan.route == "process"
+    assert considered["usable"] is False and "unverified" in considered["why"]
+    assert plan.agent_action["background"] is True
+
+
 def test_native_cannot_set_a_budget_so_the_plan_falls_to_the_process_route():
     plan = P.plan(_spec("claude", budget_usd=1.0), _inputs("claude", master="claude"))
     assert plan.route == "process"

@@ -28,6 +28,7 @@ from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
 from ...config_sections.spawn import SpawnConfig
+from ..facts import READABLE
 from . import runroute as RR
 from .facts import BINARY, BRIEF, PROMPT_FILE, Facts
 from .runroute import DIR, RunInfo
@@ -326,10 +327,6 @@ def _argv(spec: Spec, inp: Inputs, model: str, profile: str, cwd: str, binary: s
     return argv
 
 
-_BACKGROUND_ARGS = ("run_in_background", "background", "is_background")
-_KNOWN_FACT = ("verified", "documented")
-
-
 def _native_safety_why(f: Facts) -> str:
     """Why a native call cannot safely carry long work without detaining its control session."""
     native = f.native
@@ -339,15 +336,20 @@ def _native_safety_why(f: Facts) -> str:
             f"native.blocking={native.blocking}: a blocking or unrecorded native call may not "
             "carry long work; use a detached process"
         )
-    if native.blocking_status not in _KNOWN_FACT:
+    if native.blocking_status not in READABLE:
         return f"native.blocking=no is {native.blocking_status}, not known nonblocking"
     if native.background != "yes":
         return f"native.background={native.background}: no known background native route"
-    if native.background_status not in _KNOWN_FACT:
+    if native.background_status not in READABLE:
         return f"native.background=yes is {native.background_status}, not a known background route"
-    if not any(
-        native.arguments.get(key) is True and key not in native.unverified_args
-        for key in _BACKGROUND_ARGS
+    if native.status not in READABLE:
+        return f"native call and its arguments are {native.status}, not a known safe route"
+    argument = f.spawn.get("native.background_arg") if f.spawn is not None else ""
+    if (
+        not argument
+        or argument in ("unknown", "none")
+        or native.arguments.get(argument) is not True
+        or argument in native.unverified_args
     ):
         return "the native call has no effective background argument on record"
     return ""

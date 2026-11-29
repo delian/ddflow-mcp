@@ -132,6 +132,15 @@ def test_claude_background_and_continue_are_recorded():
     assert "--bg" in values["process.session"]
 
 
+def test_claude_declares_its_effective_background_argument_name():
+    """B-control-session-foreground rubber-duck #1: the name is descriptor data, not code."""
+    from ddflow.services.spawn import facts as F
+
+    got = F.load("claude")
+    assert got.spawn.get("native.background_arg") == "run_in_background"
+    assert got.native.arguments[got.spawn.get("native.background_arg")] is True
+
+
 @pytest.mark.parametrize(
     "agent", ("codex", "gemini", "cursor", "antigravity", "copilot", "cline", "grok")
 )

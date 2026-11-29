@@ -9,14 +9,17 @@ loaded section is P-spawn.descriptor; it takes these values over.
 
 Keys: `native.tool`, `blocking` (does the call stop the parent's turn by default), `background`
 (can it run without stopping the parent), `steer`, `resume`, `abort` (all yes, no or unknown),
-`result` (how the output returns), `depth`, `isolation`. `unknown` is always status `unverified`:
+`background_arg` (the harness-defined argument name that must be true), `result` (how the output
+returns), `depth`, `isolation`. `unknown` is always status `unverified`:
 nothing is guessed. `verified` means read from a binary or observed (the fact carries its probe and
 tool version); `documented` means read from the vendor page named in `src`; a value from an agent
 report only is `unverified`.
 
 The spawn planner treats these as safety facts, not labels. A native route is usable for long work
 only when `native.blocking = no` and `native.background = yes` are verified or documented and the
-call carries an effective true background argument not listed as unverified. Blocking, unknown and
+call carries an effective true background argument not listed as unverified. Its name comes from
+`native.background_arg` in the descriptor (overridable through the existing spawn fact-overrides
+route), never a provider-specific allowlist in planner code. Blocking, unknown and
 unverified leads fall through to a detached supervised/headless process, then to an explicit manual
 brief if no process exists. `spawn.route_order` therefore orders only safe routes; it never makes a
 blocking route eligible, and Ctrl+B/manual detachment is never part of the plan.
