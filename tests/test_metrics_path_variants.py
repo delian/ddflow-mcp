@@ -148,23 +148,30 @@ def test_text_renders_the_unavailable_overlap_without_a_burst_share():
     assert "next: ddflow paths  |  ddflow_paths" in out
 
 
-def test_paths_mcp_match_limit_and_cursor_are_bounded_B8fed1210dc(repo, monkeypatch):
-    """B8fed1210dc: paths must filter items and page inside the MCP result budget."""
+def _write_path_outcomes(repo, *, mixed_variants: bool = False) -> None:
     run_cli(repo, "init")
-    monkeypatch.setenv("DDFLOW_OUTPUT_MAX_CHARS", "2000")
     log = EventLog(repo, "agent-test")
     for item in ("cliexec-a", "cliexec-b", "unrelated"):
         log.append("task.added", item, {"title": item, "body": "", "globs": ["f.py"]})
-        for gate, tree in (
+        gates = (
             ("research", f"{item}-one"),
             ("rubber_duck", f"{item}-two"),
             ("critic", f"{item}-two"),
-        ):
+        )
+        if mixed_variants and item == "cliexec-b":
+            gates = (gates[0], gates[2], gates[1])
+        for gate, tree in gates:
             log.append(
                 "gate.passed",
                 item,
                 {"gate": gate, "by": "reviewer", "evidence": {"tree_sha": tree}},
             )
+
+
+def test_paths_mcp_match_limit_and_cursor_are_bounded_B8fed1210dc(repo, monkeypatch):
+    """B8fed1210dc: paths must filter items and page inside the MCP result budget."""
+    _write_path_outcomes(repo)
+    monkeypatch.setenv("DDFLOW_OUTPUT_MAX_CHARS", "2000")
 
     from ddflow.surfaces.mcp import Server
 
@@ -190,3 +197,32 @@ def test_paths_mcp_match_limit_and_cursor_are_bounded_B8fed1210dc(repo, monkeypa
     assert body["truncated"]["lists"]["directly_follows"] == 2
     assert body["next"]["cursor_cli"] == "ddflow paths --match cliexec --limit 1 --cursor 1"
     assert body["next"]["cursor_mcp"] == "ddflow_paths match=cliexec limit=1 cursor=1"
+
+
+def test_paths_cli_limit_and_cursor_rerender_the_selected_rows_B3eb0a6d29c(repo):
+    """B3eb0a6d29c: human pages must use the same sliced rows as JSON pages."""
+    _write_path_outcomes(repo, mixed_variants=True)
+
+    code, first, err = run_cli(repo, "paths", "--match", "cliexec", "--limit", "1")
+    assert code == 0, err
+    assert "  critic -> rubber_duck: 1 (median gap" in first
+    assert "  research -> critic: 1 (median gap" not in first
+
+    code, second, err = run_cli(
+        repo, "paths", "--match", "cliexec", "--limit", "1", "--cursor", "1"
+    )
+    assert code == 0, err
+    assert "  research -> critic: 1 (median gap" in second
+    assert "  critic -> rubber_duck: 1 (median gap" not in second
+
+
+def test_paths_match_that_looks_like_limit_does_not_break_cap_tokens_B061b32fed0(repo):
+    """B061b32fed0: arbitrary match text is data, never another cap option."""
+    _write_path_outcomes(repo)
+
+    for argv in (
+        ("paths", "--match=--limit"),
+        ("paths", "--match=--limit", "--limit", "1"),
+    ):
+        code, out, err = run_cli(repo, *argv)
+        assert code == 2, (out, err)  # no item id contains the literal text '--limit'

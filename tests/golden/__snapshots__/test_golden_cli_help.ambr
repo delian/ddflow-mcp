@@ -2424,10 +2424,15 @@
 # ---
 # name: test_help[ddflow paths]
   '''
-  usage: ddflow paths [-h]
+  usage: ddflow paths [-h] [--match MATCH] [--limit LIMIT] [--full] [--cursor CURSOR]
   
   options:
-    -h, --help  show this help message and exit
+    -h, --help       show this help message and exit
+    --match MATCH    only items whose id contains this text (case-insensitive)
+    --limit LIMIT    rows per table (default [output].max_rows; 0 = all)
+    --full           print everything: lift the default output caps ([output] max_rows, max_chars)
+                     for this call
+    --cursor CURSOR  resume a cut list at this row (the number the previous footer gave)
   
   '''
 # ---

@@ -191,8 +191,8 @@ def _paths_entry(command: str) -> tuple[str, str, tuple[str, str] | None, str]:
     if not rest:
         return cli, tool, narrow, paged
     parts = shlex.split(rest)
-    match = parts[parts.index("--match") + 1] if "--match" in parts else None
-    limit = parts[parts.index("--limit") + 1] if "--limit" in parts else None
+    match = next((p[len("--match=") :] for p in parts if p.startswith("--match=")), None)
+    limit = next((p[len("--limit=") :] for p in parts if p.startswith("--limit=")), None)
     c_args = [_flag_arg("--match", match)] if match is not None else []
     t_args = [f"match={shlex.quote(match)}"] if match is not None else []
     if limit is not None:
@@ -207,9 +207,9 @@ def _paths_entry(command: str) -> tuple[str, str, tuple[str, str] | None, str]:
 
 
 def paths_token(match: str, limit: int | None = None) -> str:
-    """The cap command token for paths, with its optional item-id filter and page size."""
-    out = "paths" + (f" --match {shlex.quote(match)}" if match else "")
-    return out + (f" --limit {limit}" if limit is not None else "")
+    """The cap command token for paths, with values kept distinct from option names."""
+    out = "paths" + (f" --match={shlex.quote(match)}" if match else "")
+    return out + (f" --limit={limit}" if limit is not None else "")
 
 
 def _state_entry(base: str, rest: str) -> tuple[str, str, tuple[str, str] | None, str]:
@@ -439,12 +439,22 @@ def _clip_strings(value: Any, n: int) -> Any:
 def _mark_oversized(clipped: dict[str, Any], info: dict[str, int], budget: int) -> None:
     """Last resort, still over ``budget`` (a row of hundreds of fields): the largest lists
     are replaced by one marker row each, until it fits; a list that fits keeps its rows."""
-    lists = [k for k, v in clipped.items() if isinstance(v, list) and v and not k.startswith("_")]
-    for k in sorted(lists, key=lambda k: -len(json.dumps(clipped[k], default=str))):
+    owners = [clipped]
+    if isinstance(clipped.get("metrics"), dict):
+        owners.append(clipped["metrics"])
+    lists = [
+        (owner, key)
+        for owner in owners
+        for key, value in owner.items()
+        if isinstance(value, list) and value and not key.startswith("_")
+    ]
+    for owner, key in sorted(
+        lists, key=lambda item: -len(json.dumps(item[0][item[1]], default=str))
+    ):
         if _body_size(clipped) <= budget:
             break
-        info.setdefault(k, len(clipped[k]))
-        clipped[k] = [{"cut": f"{info[k]} row(s) too large for [output].max_chars"}]
+        info.setdefault(key, len(owner[key]))
+        owner[key] = [{"cut": f"{info[key]} row(s) too large for [output].max_chars"}]
 
 
 def _clip_rows(work: dict[str, Any], info: dict[str, int], budget: int) -> dict[str, Any]:
@@ -526,6 +536,7 @@ def apply(
     cursor: int = 0,
     cfg: Any = None,
     wire: bool = False,
+    refresh_text: Any = None,
 ) -> Outcome:
     """`out` with the default caps applied (mutated and returned).
 
@@ -544,6 +555,8 @@ def apply(
     budget = _wire_budget(chars, wire, out.data)
     start = max(0, int(cursor or 0)) if _entry(command)[3] else 0
     work, limit, info = _fit(command, out.data, rows, start, budget if chars else 0)
+    if refresh_text is not None:
+        work["text"] = refresh_text(work.get("metrics"))
     text, cut_chars = _cut_text(
         work.get("text"), budget if chars else 0, cfg.output.non_ascii_weight
     )
@@ -592,7 +605,15 @@ def _annotate(
     return work
 
 
-def from_args(repo: Any, out: Outcome, command: str, a: Any, *, wire: bool = False) -> Outcome:
+def from_args(
+    repo: Any,
+    out: Outcome,
+    command: str,
+    a: Any,
+    *,
+    wire: bool = False,
+    refresh_text: Any = None,
+) -> Outcome:
     """`apply` for a call whose arguments are ``a`` (a dict of the MCP/declared arguments, or
     an argparse namespace): reads its ``full`` and ``cursor``."""
     get = a.get if isinstance(a, dict) else (lambda k, d=None: getattr(a, k, d))
@@ -616,6 +637,7 @@ def from_args(repo: Any, out: Outcome, command: str, a: Any, *, wire: bool = Fal
         cursor=cursor,
         cfg=cfg,
         wire=wire,
+        refresh_text=refresh_text,
     )
 
 

@@ -16,6 +16,13 @@ from ..services.metrics.lockgit import GitProbes
 from ._base import _load
 
 
+def variants_text(metrics: dict) -> str:
+    """The variants view's human text for full or already-capped metrics data."""
+    from ..services.metrics.path_variants import text
+
+    return text(metrics)
+
+
 def run_metrics(
     repo: Path,
     *,

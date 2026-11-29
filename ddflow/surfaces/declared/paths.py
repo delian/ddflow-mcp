@@ -21,7 +21,13 @@ def _paths_call(repo, a, agent):
     # look schema-padded and the MCP refusal projection would expose API-only fields.
     out.data.setdefault("truncated", None)
     out.data.setdefault("next", None)
-    return _cap(repo, out, paths_token(match, a.get("limit")), a)
+    return _cap(
+        repo,
+        out,
+        paths_token(match, a.get("limit")),
+        a,
+        refresh_text=_api().variants_text,
+    )
 
 
 COMMANDS: tuple[Command, ...] = (
