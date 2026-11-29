@@ -31,7 +31,7 @@ def _wears(log, cfg, lease=None) -> str:
     if cfg.lane_owner.fence == "off":
         return ""
     here = OW.current_instance(cfg)
-    if lease is not None and lease.session is not None:
+    if lease is not None and lease.session is not None and cfg.lane_owner.record_on_claim:
         # The claimant is a fact OF THIS LEASE, never the latest owner of its shared lane name.
         # Empty is explicit: only a genuinely sessionless caller matches a sessionless claim.
         expected = lease.session
@@ -45,8 +45,8 @@ def _wears(log, cfg, lease=None) -> str:
             f"the claim under it was made by control session {PV.clean(expected) or '?'}, "
             "not by this one"
         )
-    # Leases written before the session field keep the prior dated lane-owner behavior. A
-    # re-claim records the new field and thereafter takes this exact per-lease path.
+    # Leases written before the session field, and operation with recording disabled, keep the
+    # prior dated lane-owner behavior. A re-claim records the new field for the per-lease path.
     since = float(lease.acquired_at) if lease is not None else 0.0
     return OW.not_the_claimer(log.read_all(), cfg, log.agent_id, here, since=since)
 

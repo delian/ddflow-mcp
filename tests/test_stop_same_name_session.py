@@ -149,6 +149,15 @@ def as_real_subprocess_session(monkeypatch, tmp_path, session_id: str | None) ->
         monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", session_id)
 
 
+def test_the_control_session_port_never_makes_an_empty_session_instance(
+    repo, monkeypatch, tmp_path
+):
+    """An absent harness session and an Instance(session="") are not interchangeable."""
+    as_real_subprocess_session(monkeypatch, tmp_path, None)
+    cfg = Config.load(repo)
+    assert OW.current_instance(cfg) is None
+
+
 def _cli_ok(result: tuple[int, str, str]) -> None:
     code, out, err = result
     assert code == 0, out + err
@@ -196,7 +205,8 @@ def _initial_claim_event_sessions(repo) -> None:
 def _release_and_reclaim_between_sessions(repo, call) -> None:
     # Release/reclaim is the supported handoff: S1 can adopt and leave T1; a sessionless process
     # can then claim it back, and S1 is once again refused rather than matching by lane name.
-    _cli_ok(call(None, "release", "T1"))
+    _cli_ok(call(None, "pause", "T1", "--note", NOTE))
+    assert _item(repo, "T1").lease is None
     _cli_ok(call(HOLDER.session, "claim", "T1", "--no-worktree"))
     _lease_session(repo, "T1", HOLDER.session)
     _cli_ok(call(HOLDER.session, "pause", "T1", "--note", NOTE))
