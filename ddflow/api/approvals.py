@@ -184,6 +184,18 @@ def approvals_withdraw(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome
     return O.ok("approvals.withdraw", id=ask_id, text=f"{ask_id} withdrawn")
 
 
+def _bounded_warnings(warnings: list[str], cfg, st, limit: int) -> list[str]:
+    """Newest findings, with trailing standing notes kept from displacing them."""
+    if not limit:
+        return warnings
+    notes = AU.standing_notes(cfg, st)
+    dynamic_total = (
+        len(warnings) - len(notes) if notes and warnings[-len(notes) :] == notes else len(warnings)
+    )
+    first = max(0, dynamic_total - limit)
+    return warnings[first : first + limit]
+
+
 def approvals_log(
     repo: Path,
     *,
@@ -212,16 +224,7 @@ def approvals_log(
         rows = rows[-limit:]
     warnings = AU.findings(st, cfg, events=events_of(st) or ())
     warnings_total = len(warnings)
-    if limit:
-        notes = AU.standing_notes(cfg, st)
-        # Standing notes are last: keep them from displacing the newest actual findings.
-        dynamic_total = (
-            warnings_total - len(notes)
-            if notes and warnings[-len(notes) :] == notes
-            else warnings_total
-        )
-        first = max(0, dynamic_total - limit)
-        warnings = warnings[first : first + limit]
+    warnings = _bounded_warnings(warnings, cfg, st, limit)
     warnings_hidden = warnings_total - len(warnings)
     hidden = total - len(rows)
     text = "\n".join(AU.line(r) for r in rows) or "no approval requests"
