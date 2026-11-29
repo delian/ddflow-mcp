@@ -17,10 +17,12 @@ _PAUSE_PROOF = "sha256-prefix-v1"
 _PENDING_MAX_BYTES = 4096
 
 
-def _pending_document(path: Path) -> tuple[dict[str, Any] | None, str | None]:
-    """Read and validate a bounded no-follow marker version."""
-    raw = FS.read_regular_file_nofollow(path, limit=_PENDING_MAX_BYTES + 1)
-    if raw is None or len(raw) > _PENDING_MAX_BYTES:
+def _pending_document(
+    path: Path, *, limit: int | None = _PENDING_MAX_BYTES
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Read a validated no-follow marker, using a byte cap when the caller supplies one."""
+    raw = FS.read_regular_file_nofollow(path, limit=None if limit is None else limit + 1)
+    if raw is None or (limit is not None and len(raw) > limit):
         return None, None
     try:
         material = json.loads(raw)
@@ -308,6 +310,50 @@ def _newer_pause_flag(log, before: Any, default: bool, saved_transition: Any = N
     return latest.data["paused"]
 
 
+def _bounded_tick_attempt(read, stream, projection_paused: bool, expected_decision: str, tools):
+    """Revalidate one prepared decision using only bounded mark/tail and marker work."""
+    if not (_index_dir(read.repo) / "ready.json").exists():
+        return None
+    checkpoint = stream["_pause_checkpoint"]
+    paused = tools["newer_pause"](
+        read.log,
+        checkpoint["current_mark"],
+        checkpoint["paused"],
+        checkpoint.get("transition"),
+    )
+    if paused is None:
+        return None
+    checkpoint["paused"] = paused
+    if paused != projection_paused:
+        return None
+    bounded = tools["begin_locked"](read.log, stream, {"audit": stream.get("_audit_locator")})
+    if bounded == "done":
+        kind = "done"
+    elif expected_decision == bounded == "reserve":
+        kind = "reserve"
+    else:
+        return None
+    pending, done = tools["tick_paths"](read.repo, stream["fingerprint"])
+    return {
+        "done": kind == "done",
+        "pending": pending,
+        "path": done,
+        "checkpoint": checkpoint if type(paused) is bool else None,
+    }
+
+
+class _ColdProofUnavailable(ValueError):
+    """Cold proof unavailable within the existing bounded rebuild attempt budget."""
+
+
+def _cold_error(cfg: Any) -> ValueError:
+    delay = cfg.dispatch.next_check_s
+    return _ColdProofUnavailable(
+        "cold dispatch proof could not be revalidated after two bounded rebuild attempts; "
+        f"retry recheck in {delay}s without overwriting durable state"
+    )
+
+
 def _verified_pause_checkpoint(log, rebuild) -> dict | None:
     """Validate pause evidence BEFORE entering the append transaction."""
     for _ in range(2):
@@ -344,7 +390,7 @@ def _prepare_tick_state(log, stream, tools, done: Path | None = None, *, reuse_c
     stream = {**stream, "_pause_checkpoint": checkpoint}
     if done is None:
         return stream
-    material = _pending_document(done)[0]
+    material = _pending_document(done, limit=None)[0]
     locator = stream.get("_audit_locator")
     if locator is None and isinstance(material, dict):
         locator = material.get("audit")
@@ -361,7 +407,7 @@ def _prepare_tick_state(log, stream, tools, done: Path | None = None, *, reuse_c
 
 def _pause_state(log, checkpoint: dict | None = None) -> bool | None:
     """Return a verified pause value and optionally the exact proof that licensed it."""
-    marker = _pending_document(_index_dir(log.root) / "paused.json")[0]
+    marker = _pending_document(_index_dir(log.root) / "paused.json", limit=None)[0]
     if not isinstance(marker, dict) or type(marker.get("paused")) is not bool:
         return None
     before = marker.get("mark")
@@ -396,7 +442,7 @@ def _quarantine_stale_done(log, tools, fingerprint: str) -> bool:
     _pending, done = tools["tick_paths"](repo, fingerprint)
     if not done.exists():
         return True
-    document, document_fingerprint = _pending_document(done)
+    document, document_fingerprint = _pending_document(done, limit=None)
     if document is None or not _append_only_forward(document.get("mark"), log):
         return False
     locator = document.get("audit")

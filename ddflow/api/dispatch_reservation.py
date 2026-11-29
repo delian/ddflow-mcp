@@ -7,7 +7,8 @@ from typing import Any
 
 from ..infra import procowner as PO
 from ..services.dispatch import actions as ACT
-from .dispatch_pause import _pending_document
+from ..services.dispatch.actions_common import _wait_ask
+from .dispatch_pause import _cold_error, _pending_document
 
 
 def _pending_process(log, pending: Path, resident: PO.Instance) -> tuple[str, str | None]:
@@ -105,3 +106,38 @@ def _pending_wait_action(read, stream: dict[str, Any], tools) -> dict[str, Any]:
         "retry_after_s": read.cfg.dispatch.next_check_s,
         "next_call": ACT._call(cli, "ddflow_lanes", args),
     }
+
+
+def _cold_failure_stream(read) -> dict[str, Any]:
+    """Explain a missing pause/audit proof without inventing a pending reservation."""
+    result = ACT.contract(read.cfg, [], controller=read.me, repo=read.repo)
+    result["state"] = "blocked"
+    reason = str(_cold_error(read.cfg))
+    inspection = ACT.mechanical_action(
+        read.cfg,
+        "wait",
+        controller=read.me,
+        repo=read.repo,
+        why=reason,
+        evidence=[{"kind": "cold_dispatch_proof", "detail": reason}],
+    )
+    result["actions"] = (
+        []
+        if read.cfg.dispatch.act.get("wait") == "off"
+        else [
+            _wait_ask(
+                inspection,
+                kind="cold_dispatch_proof",
+                why=reason,
+                next_check_s=read.cfg.dispatch.next_check_s,
+                instruction="Recheck without overwriting durable state",
+            )
+        ]
+    )
+    result["actions_total"] = len(result["actions"])
+    result["actions_omitted"] = 0
+    result["fingerprint"] = ACT.fingerprint(
+        result["actions"], result["peers"], "blocked", result["caps"]
+    )
+    result["tick_id"] = f"tick:{result['fingerprint']}"
+    return result

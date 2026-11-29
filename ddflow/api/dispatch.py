@@ -56,6 +56,9 @@ from .dispatch_pause import (
     _audit_locations,
     _audit_locator,
     _audit_window,
+    _bounded_tick_attempt,
+    _cold_error,
+    _ColdProofUnavailable,
     _index_dir,
     _make_pause_proof,
     _newer_pause_flag,
@@ -66,6 +69,7 @@ from .dispatch_pause import (
     _recent_audit_locator,
     _shard_file,
     _shard_mark,
+    _verified_pause_checkpoint,
 )
 from .dispatch_pause import (
     _read_audit_window as _read_audit_bytes,
@@ -83,6 +87,7 @@ from .dispatch_projection import (
 )
 from .dispatch_projection import _launches as _projection_launches
 from .dispatch_projection import _stream as _projection_stream
+from .dispatch_reservation import _cold_failure_stream as _reservation_cold_stream
 from .dispatch_reservation import _pending_document, _reservation_for_completion
 from .dispatch_reservation import _pending_process as _classify_pending
 from .dispatch_reservation import _pending_wait_action as _reservation_wait_action
@@ -114,6 +119,7 @@ __all__ = [
     "_launch_allowed",
     "_launches",
     "_owners",
+    "_pause_state",
     "_pending_document",
     "_scope_ids",
     "_shard_file",
@@ -166,10 +172,19 @@ def _state_ports(log):
         "audit_is_proven": _audit_is_proven,
         "audit_locations": _audit_locations,
         "locate_recent": _recent_audit_locator,
+        "begin_locked": _begin_tick_locked,
+        "newer_pause": _newer_pause_flag,
+        "tick_paths": _tick_paths,
     }
 
 
 def _complete_marker(log, stream: dict[str, Any], done: Path, pending: Path | None = None) -> bool:
+    if stream.get("_audit_tick_prepared") is True:
+        # After preflight only bounded proof is permitted inside the fallback lock.
+        with log.transaction():
+            return _complete_marker_locked(
+                log, stream, done, pending, stream.get("_pause_checkpoint")
+            )
     stream = _prepare_tick_state(log, stream, _state_ports(log), done, reuse_checkpoint=True)
     if stream is None:
         return False
@@ -184,7 +199,7 @@ def _complete_marker_locked(
     pending: Path | None = None,
     checkpoint: dict | None = None,
 ) -> bool:
-    material = _pending_document(done)[0]
+    material = _pending_document(done, limit=None)[0]
     if not isinstance(material, dict):
         material = {}
     audit = material.get("audit")
@@ -294,7 +309,7 @@ def _begin_tick_locked(
     fingerprint = stream["fingerprint"]
     pending, done = _tick_paths(log.root, fingerprint)
     if done.exists():
-        material = _pending_document(done)[0]
+        material = _pending_document(done, limit=None)[0]
         if (
             isinstance(material, dict)
             and material.get("fingerprint") is not None
@@ -410,40 +425,27 @@ def _audit_is_proven(log, fingerprint: str, locator: Any) -> bool:
     )
 
 
-class _ColdProofUnavailable(ValueError):
-    """Cold proof unavailable within the existing bounded rebuild attempt budget."""
-
-
-def _cold_error(cfg: Any) -> ValueError:
-    delay = cfg.dispatch.next_check_s
-    return _ColdProofUnavailable(
-        "cold dispatch proof could not be revalidated after two bounded rebuild attempts; "
-        f"retry recheck in {delay}s without overwriting durable state"
-    )
-
-
 def _set_pause(log, cfg, st, controller: str, pause: bool | None) -> None:
     """Set/clear the replay-safe drain flag only when its value actually changes."""
     if pause is None:
         return
-    pause_checkpoint = {}
-    cached_pause = _pause_state(log, pause_checkpoint)
-    if cached_pause is None:
-        if _rebuild_index(log) is None:
-            raise _cold_error(cfg)
-        pause_checkpoint = {}
-        cached_pause = _pause_state(log, pause_checkpoint)
-    if cached_pause == pause:
+    pause_checkpoint = _verified_pause_checkpoint(log, lambda: _rebuild_index(log))
+    if pause_checkpoint is None:
+        raise _cold_error(cfg)
+    if pause_checkpoint["paused"] == pause:
         return
     with log.transaction():
+        current = pause_checkpoint["paused"]
         if pause_checkpoint.get("current_mark") != _shard_mark(log):
-            pause_checkpoint = {}
-        current = pause_checkpoint.get("paused")
+            current = _newer_pause_flag(
+                log,
+                pause_checkpoint["current_mark"],
+                current,
+                pause_checkpoint.get("transition"),
+            )
         if type(current) is not bool:
-            current = _pause_state(log, pause_checkpoint)
-        if current is None:
-            current = _rebuild_index(log)
-            pause_checkpoint = {}
+            raise _cold_error(cfg)
+        pause_checkpoint["paused"] = current
         if current != pause:
             appended = log.append(
                 "dispatch.paused",
@@ -692,34 +694,6 @@ def _audit_tick_inner(read: _Read, stream: dict[str, Any]) -> bool | None:
 
     # Compute the cold index before the decide callback leads into an append transaction.
     # The audit append advances derived markers only in the guarded body.
-    def attempt() -> dict[str, Any] | None:
-        if not (_index_dir(read.repo) / "ready.json").exists():
-            return None
-        pause_checkpoint = stream["_pause_checkpoint"]
-        paused = _newer_pause_flag(
-            read.log,
-            pause_checkpoint["current_mark"],
-            pause_checkpoint["paused"],
-            pause_checkpoint.get("transition"),
-        )
-        if paused is None:
-            return None
-        pause_checkpoint["paused"] = paused
-        # A later pause change invalidates this projection. Its refresh belongs to
-        # the next bounded outside-transaction attempt, never to this locked callback.
-        if paused != projection_paused:
-            return None
-        decision = _begin_tick(read.log, stream)
-        if decision is None:
-            return None
-        pending, done = _tick_paths(read.repo, stream["fingerprint"])
-        return {
-            "done": decision == "done",
-            "pending": pending,
-            "path": done,
-            "checkpoint": pause_checkpoint if type(paused) is bool else None,
-        }
-
     for _ in range(read.cfg.dispatch.tick_attempts):
         projection_paused = _refresh_pause_projection(read, stream)
         if projection_paused is None:
@@ -728,7 +702,18 @@ def _audit_tick_inner(read: _Read, stream: dict[str, Any]) -> bool | None:
         if prepared is None:
             return None
         stream.update(prepared)
-        with read.log.decide_then_append(attempt) as decision:
+        # Full history repair precedes this decision callback. A contended fallback
+        # may only repeat the bounded check, never rediscover cold evidence there.
+        outer_decision = _begin_tick(read.log, stream)
+        if outer_decision is None:
+            continue
+        with read.log.decide_then_append(
+            lambda projection_paused=projection_paused, outer_decision=outer_decision: (
+                _bounded_tick_attempt(
+                    read, stream, projection_paused, outer_decision, _state_ports(read.log)
+                )
+            )
+        ) as decision:
             if decision is None:
                 continue
             pending, done = decision["pending"], decision["path"]
@@ -748,7 +733,11 @@ def _audit_tick_inner(read: _Read, stream: dict[str, Any]) -> bool | None:
                 )
             # The lock which yielded this decision stays held through every
             # marker/pause write, including an already-done no-op audit.
-            call_stream = {**stream, "_pause_checkpoint": decision["checkpoint"]}
+            call_stream = {
+                **stream,
+                "_pause_checkpoint": decision["checkpoint"],
+                "_audit_tick_prepared": True,
+            }
             if not _complete_marker(read.log, call_stream, done, pending):
                 continue
             return True
@@ -785,6 +774,13 @@ def _dispatch_result(read: _Read, since: str) -> O.Outcome:
         read.move_rows = []
     if _requires_audit(read, stream):
         if not _audit_tick(read, stream):
+            pending, _done = _tick_paths(read.repo, stream["fingerprint"])
+            if not pending.exists():
+                return O.nothing(
+                    "dispatch",
+                    str(_cold_error(read.cfg)),
+                    **_with_legacy_view(_reservation_cold_stream(read), mode=read.mode),
+                )
             data: dict[str, Any] = _bounded_result_view(read, stream)
             data["state"] = "blocked"
             total = int(data["actions_total"])

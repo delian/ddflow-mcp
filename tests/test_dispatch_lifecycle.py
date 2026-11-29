@@ -57,8 +57,16 @@ def test_advisor_resume_honors_lanes_auto_resume_off(repo, monkeypatch):
 
     result = dispatch(repo, agent="controller", briefs=False)
 
-    assert not any(a["verb"] == "resume" for a in result.data["actions"])
-    assert result.data["actions_omitted"] == 1
+    action = next(a for a in result.data["actions"] if a["verb"] == "resume")
+    assert action["mode"] == "ask"
+    assert action["state"] == "waiting_operator"
+    assert action["owner"] == "operator"
+    assert action["attempt_budget"] == 1
+    assert action["retry_after_s"] == result.data["next_in_s"]
+    assert action["blocker"]["kind"] == "auto_resume_off"
+    assert "lanes.auto_resume=off" in action["why"]
+    assert "ddflow lanes resume own-lane" in action["question"]
+    assert "ddflow lanes resume own-lane" in action["next_call"]["cli"]
     assert result.data["moves"] == []
     assert "steer RESUME" not in result.data["text"]
 

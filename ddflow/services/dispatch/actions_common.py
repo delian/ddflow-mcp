@@ -38,6 +38,48 @@ class Rest:
     send_max_chars: int = 4000
 
 
+def _lane_facts(lanes: dict[str, Any], lane: str) -> dict[str, Any]:
+    row = lanes.get(lane) or {}
+    if hasattr(row, "as_dict"):
+        try:
+            return dict(row.as_dict(0))
+        except TypeError:
+            return dict(row.as_dict())
+    if hasattr(row, "__dict__"):
+        return dict(row.__dict__)
+    return dict(row)
+
+
+def _wait_ask(
+    action: dict[str, Any], *, kind: str, why: str, next_check_s: int, instruction: str
+) -> dict[str, Any]:
+    """Keep an exact operation as a bounded person-owned inspection question."""
+    bounded = {
+        **action,
+        "mode": "ask",
+        "state": "waiting_operator",
+        "owner": "operator",
+        "why": why,
+        "blocker": {"kind": kind, "detail": why},
+        "question": f"{why}. {instruction}: {action['next_call']['cli']}",
+        "attempt_budget": 1,
+        "retry_after_s": next_check_s,
+    }
+    bounded.pop("agent_action", None)
+    return bounded
+
+
+def _resume_ask(action: dict[str, Any], next_check_s: int) -> dict[str, Any]:
+    """Make a resume person-only, preserving its exact operation and inspection budget."""
+    return _wait_ask(
+        action,
+        kind="auto_resume_off",
+        why=f"{action['why']}; lanes.auto_resume=off prevents automatic resume",
+        next_check_s=next_check_s,
+        instruction="Resume explicitly",
+    )
+
+
 def stop_path(repo: Path | str) -> Path:
     """The operator's hard stop, independent of configuration and harness."""
     return Path(repo) / ".ddflow" / "local" / "dispatch.stop"

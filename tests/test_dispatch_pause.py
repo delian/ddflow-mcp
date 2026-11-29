@@ -344,6 +344,90 @@ def test_nonboolean_pause_payload_fails_closed(tmp_path, bad):
         _newer_pause_flag(log, [(path.name, 0, 0)], False)
 
 
+def test_growing_derived_markers_keep_valid_pause_and_done_evidence(repo):
+    import ddflow.api.dispatch_pause as pause_api
+    from ddflow.api import dispatch as api
+
+    for index in range(192):
+        EventLog(repo, f"actor-{index:02d}").append("session.note", "fixture", {"text": "history"})
+    log = EventLog(repo, "controller")
+    log.append("dispatch.paused", "dispatch", {"paused": True, "controller": "controller"})
+    api._write_pause(repo, log, True, "controller")
+    paused_path = api._index_dir(repo) / "paused.json"
+    assert paused_path.stat().st_size > api._PENDING_MAX_BYTES
+    assert pause_api._pause_state(log) is True
+
+    log.append("dispatch.paused", "dispatch", {"paused": False, "controller": "controller"})
+    planned = dispatch(repo, agent="controller", mode="plan", briefs=False)
+    assert planned.exit == 0
+    fingerprint = planned.data["fingerprint"]
+    log.append(
+        "dispatch.acted",
+        "dispatch",
+        {
+            "fingerprint": fingerprint,
+            "tick_id": planned.data["tick_id"],
+            "controller": "controller",
+            "state": planned.data["state"],
+            "actions": len(planned.data["actions"]),
+        },
+    )
+    assert api._rebuild_index(log) is False
+    _pending, done = api._tick_paths(repo, fingerprint)
+    assert done.exists() and done.stat().st_size > api._PENDING_MAX_BYTES
+
+    result = dispatch(repo, agent="controller", mode="tick", briefs=False)
+
+    assert result.exit == 0
+    assert result.data["fingerprint"] == fingerprint
+    audits = [
+        event
+        for event in log.read_all()
+        if event.kind == "dispatch.acted" and event.data.get("fingerprint") == fingerprint
+    ]
+    assert len(audits) == 1
+
+
+def test_pause_setting_recurses_no_cold_proof_inside_transaction(repo, monkeypatch):
+    import ddflow.api.dispatch_pause as pause_api
+    from ddflow.api import dispatch as api
+    from ddflow.config import Config
+    from ddflow.services.dispatch import actions as ACT
+
+    log = EventLog(repo, "controller")
+    log.append("session.note", "fixture", {"text": "initial"})
+    api._write_pause(repo, log, False, "controller")
+    actual_tx = log.transaction
+    actual_digest = api.FS.digest_regular_file_nofollow
+    depth = [0]
+    moved = [False]
+
+    @contextmanager
+    def contended_tx():
+        if not moved[0]:
+            moved[0] = True
+            log.append("session.note", "other", {"text": "force tail recheck"})
+        with actual_tx():
+            depth[0] += 1
+            try:
+                yield
+            finally:
+                depth[0] -= 1
+
+    def checked_digest(*args, **kwargs):
+        assert depth[0] == 0, "pause validation hashed a prefix while holding its writer lock"
+        return actual_digest(*args, **kwargs)
+
+    monkeypatch.setattr(log, "transaction", contended_tx)
+    monkeypatch.setattr(api.FS, "digest_regular_file_nofollow", checked_digest)
+
+    api._set_pause(log, Config.load(repo), None, "controller", True)
+
+    assert ACT.is_paused(log.read_all()) is True
+    assert pause_api._pause_state(log) is True
+    assert depth[0] == 0
+
+
 def test_rebuild_returns_valid_unpaused_boolean_not_unavailability(repo):
     from ddflow.api import dispatch as api
 

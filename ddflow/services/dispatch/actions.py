@@ -17,7 +17,9 @@ from ...adapters import digest as DG
 from ...core.dispatch_action import VERBS
 from .actions_common import (
     Rest,
+    _lane_facts,
     _needs_adoption,
+    _resume_ask,
     _self_control,
     bounded_send,
     harness_capabilities,
@@ -385,18 +387,6 @@ def _monitor_action(
     return result
 
 
-def _lane_facts(lanes: dict[str, Any], lane: str) -> dict[str, Any]:
-    row = lanes.get(lane) or {}
-    if hasattr(row, "as_dict"):
-        try:
-            return dict(row.as_dict(0))
-        except TypeError:
-            return dict(row.as_dict())
-    if hasattr(row, "__dict__"):
-        return dict(row.__dict__)
-    return dict(row)
-
-
 def _peer(lane: str, facts: dict[str, Any], controller: str) -> dict[str, Any]:
     return {
         "lane": lane,
@@ -543,7 +533,7 @@ def _steered_step(
     item = str(facts.get("item") or "")
     verb = {"RESUME": "resume", "YIELD": "park", "NUDGE": "wait"}.get(kind, "wait")
     adopt = verb == "resume" and _needs_adoption(controller, lane, owner)
-    if verb == "resume" and (rest.paused or cfg.lanes.auto_resume == "off"):
+    if verb == "resume" and rest.paused:
         return None, 1
     adoption = (
         _adopt_resume(
@@ -573,7 +563,11 @@ def _steered_step(
             why=why,
             evidence=[{"kind": "lanes.advise", "detail": why}],
         )
-    return (None, 1) if action["mode"] == "off" else (action, 0)
+    if action["mode"] == "off":
+        return None, 1
+    if verb == "resume" and cfg.lanes.auto_resume == "off":
+        return _resume_ask(action, rest.next_in_s), 0
+    return action, 0
 
 
 def _steered(

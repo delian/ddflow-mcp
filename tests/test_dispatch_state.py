@@ -568,7 +568,10 @@ def test_durable_audit_repairs_pending_or_lost_marker(repo, monkeypatch, keep_pe
 
     def bounded_shard_read(*args, **kwargs):
         if depth[0]:
-            assert kwargs["limit"] == dispatch_api._PENDING_MAX_BYTES + 1
+            # Growing done/pause ledgers use the descriptor-size bound; only small
+            # pending reservations retain the fixed byte cap.
+            expected_limit = None if args[0] == done else dispatch_api._PENDING_MAX_BYTES + 1
+            assert kwargs["limit"] == expected_limit
         return original_shard_read(*args, **kwargs)
 
     monkeypatch.setattr(EventLog, "transaction", observed_tx)
@@ -1103,6 +1106,113 @@ def test_contended_tick_never_hashes_prefix_inside_append_transaction(repo, monk
     assert callback_depths == [0, 1]
     assert depth[0] == 0
     assert len([event for event in log.read_all() if event.kind == "dispatch.acted"]) == 1
+
+
+def test_locked_retry_never_runs_full_audit_recovery(repo, monkeypatch):
+    from copy import copy
+
+    from ddflow.api import dispatch as api
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "READY", "--title", "ready")
+    captured = []
+    real_stream = api._stream
+
+    def capture(read):
+        captured.append(copy(read))
+        return real_stream(read)
+
+    monkeypatch.setattr(api, "_stream", capture)
+    first = api.dispatch(repo, agent="controller", mode="tick", briefs=False)
+    assert first.exit == 0 and len(captured) == 1
+    monkeypatch.setattr(api, "_stream", real_stream)
+    read = captured[0]
+    read.events = list(read.events)
+    fingerprint = "a" * 24
+    stream = {**first.data, "fingerprint": fingerprint, "tick_id": f"tick:{fingerprint}"}
+    depth = [0]
+    callback_depths = []
+    audit_reconstruction_depths = []
+    moved = [False]
+    actual_tx = read.log.transaction
+    actual_read_all = read.log.read_all
+    actual_decide = read.log.decide_then_append
+    actual_audit_locations = api._audit_locations
+
+    @contextmanager
+    def observed_tx():
+        with actual_tx():
+            depth[0] += 1
+            try:
+                yield
+            finally:
+                depth[0] -= 1
+
+    def checked_read_all(*args, **kwargs):
+        assert depth[0] == 0, "full log replay ran inside the append transaction"
+        return actual_read_all(*args, **kwargs)
+
+    def checked_audit_locations(*args, **kwargs):
+        assert depth[0] == 0, "audit reconstruction ran inside the append transaction"
+        audit_reconstruction_depths.append(depth[0])
+        return actual_audit_locations(*args, **kwargs)
+
+    def contending_decide(decide):
+        read.log._fold_retry_budget = lambda: 0
+
+        def racing_decide():
+            callback_depths.append(depth[0])
+            result = decide()
+            if not moved[0]:
+                moved[0] = True
+                read.log.append("session.note", "contention", {"text": "force locked retry"})
+            return result
+
+        return actual_decide(racing_decide)
+
+    monkeypatch.setattr(read.log, "transaction", observed_tx)
+    monkeypatch.setattr(read.log, "read_all", checked_read_all)
+    monkeypatch.setattr(read.log, "decide_then_append", contending_decide)
+    monkeypatch.setattr(api, "_audit_locations", checked_audit_locations)
+
+    assert api._audit_tick(read, stream) is True
+    assert callback_depths == [0, 1]
+    assert audit_reconstruction_depths
+    assert all(value == 0 for value in audit_reconstruction_depths)
+    assert depth[0] == 0
+    _pending, done = api._tick_paths(repo, fingerprint)
+    assert done.exists() and not _pending.exists()
+    audits = [
+        event
+        for event in read.log.read_all()
+        if event.kind == "dispatch.acted" and event.data.get("fingerprint") == fingerprint
+    ]
+    assert len(audits) == 1
+
+
+def test_pause_failure_does_not_invent_pending_reservation(repo):
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "READY", "--title", "ready")
+    EventLog(repo, "controller").append(
+        "dispatch.paused", "dispatch", {"paused": "not-a-boolean", "controller": "other"}
+    )
+
+    result = dispatch(repo, agent="controller", mode="tick", briefs=False)
+    code, out, err = run_cli(repo, "dispatch", "--tick", "--agent", "controller", "--json")
+
+    assert result.exit == 2 and result.data["state"] == "blocked"
+    assert not [
+        action
+        for action in result.data["actions"]
+        if action["verb"] in {"recover", "resume", "refill"}
+    ]
+    assert all(
+        not action["id"].startswith("wait:reservation:") for action in result.data["actions"]
+    )
+    assert result.data["starts"] == [] and result.data["moves"] == []
+    assert code == 2
+    assert "cold dispatch proof" in f"{out}\n{err}"
+    assert "pending tick reservation" not in f"{out}\n{err}"
 
 
 def test_audit_eligibility_uses_authoritative_log_fallback(repo):

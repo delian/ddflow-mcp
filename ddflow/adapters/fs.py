@@ -117,7 +117,8 @@ def _verify_parent(path: Path | str, identity: os.stat_result) -> None:
 def read_regular_file_nofollow(path: Path | str, *, limit: int | None = None) -> bytes | None:
     """Read one current regular file beneath a verified parent, with an optional byte cap.
 
-    A limit of N reads at most N bytes, allowing the caller to identify oversize input. The
+    A limit of N reads at most N bytes, allowing the caller to identify oversize input. With
+    no limit, reads stop at the opened regular file's observed size, not at a growing EOF. The
     no-follow descriptor and inode observations close the check/read gap without following a
     substituted symlink. Disappearance, denial and descriptor failures are unavailable evidence,
     not exceptions that can abort a caller's remaining filesystem work.
@@ -138,7 +139,9 @@ def read_regular_file_nofollow(path: Path | str, *, limit: int | None = None) ->
                 if not stat.S_ISREG(opened.st_mode):
                     return None
                 chunks = []
-                remaining = limit
+                # Even without a caller cap, stop at the opened regular file's size.
+                # This permits growing derived ledgers without an unbounded append-read.
+                remaining = opened.st_size if limit is None else limit
                 while remaining is None or remaining > 0:
                     maximum = 1 << 20 if remaining is None else min(1 << 20, remaining)
                     chunk = os.read(fd, maximum)

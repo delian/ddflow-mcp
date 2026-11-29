@@ -116,8 +116,11 @@ A zero launch allowance never admits an auto refill. The ready item instead carr
 person-only claim route, `waiting_operator` state and `launch_budget` evidence. Remaining allowance
 is spent only by selected auto refills; legacy `starts` contains only their final actionable items.
 Permissions are evaluated before admission, so an `off` row or a resume with
-`[lanes].auto_resume=off` spends no flight, worktree or conflict capacity and produces no legacy
-start; its omission remains counted in `actions_omitted`. `act.stop=off` suppresses the generated
+`[lanes].auto_resume=off` turns an advisor RESUME into an `ask`, `waiting_operator`
+instruction owned by `operator`; its `question`, `attempt_budget=1`, and `retry_after_s`
+name the reason, remaining inspection budget and configured recheck interval. Exact
+`ddflow lanes resume` CLI/MCP routes are unchanged. No automatic flight, worktree or
+conflict capacity is spent and no executable legacy RESUME row is emitted. `act.stop=off` suppresses the generated
 stop action, but the hard-stop exit 3 and reason remain. Wait-off uses the visible reason described above. An ask-mode monitor action has
 `owner=operator` without changing its exact call.
 
