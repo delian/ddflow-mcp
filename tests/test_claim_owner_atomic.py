@@ -29,6 +29,7 @@ from ddflow.core.model import fold
 from ddflow.infra import procowner as PO
 from ddflow.infra.log import EventLog
 from ddflow.infra.log import _eventlog as EL
+from ddflow.services import leases as L
 from ddflow.services.lanes import owner as OW
 
 NOTE = "leaving"
@@ -191,6 +192,37 @@ def test_the_session_less_claimer_still_leaves_its_own_claim(repo, where, monkey
     assert A.claim(repo, "T1", agent="", called_from=where).exit == 0
     out = P.stop(repo, agent="", called_from=where, auto=True)
     assert out.data.get("paused") == ["T1"], out.data
+
+
+def test_re_claim_session_survives_a_backward_clock_renewal(repo, monkeypatch):
+    """A timestamp may not advance the lease clock, and must still transfer the claimant."""
+    monkeypatch.delenv("DDFLOW_AGENT", raising=False)
+    assert run_cli(repo, "init")[0] == 0
+    assert run_cli(repo, "task", "add", "T1", "--title", "T1", "--globs", "a.py")[0] == 0
+    wall = L.time.time
+    now = wall()
+    monkeypatch.setattr(L.time, "time", lambda: now)
+    as_session(monkeypatch, HOLDER)
+    assert A.claim(repo, "T1", agent="", no_worktree=True).exit == 0
+    monkeypatch.setattr(L.time, "time", lambda: now + 10)
+    assert A.claim(repo, "T1", agent="", no_worktree=True).exit == 0  # heartbeat-newer lease
+    monkeypatch.setattr(L.time, "time", lambda: now + 5)
+    as_session(monkeypatch, REVIEWER)
+    assert A.claim(repo, "T1", agent="", no_worktree=True).exit == 0
+    monkeypatch.setattr(L.time, "time", wall)
+
+    lease = _item(repo).lease
+    assert lease.renewed_at == now + 10  # monotonic, backward renewal did not rewind the lease
+    claim_events = [
+        (e.kind, e.data.get("at"), e.data.get("session"), e.agent)
+        for e in EventLog(repo).read_all()
+        if e.kind in {"lease.acquired", "lease.renewed"}
+    ]
+    assert lease.session == REVIEWER.session, claim_events
+    as_session(monkeypatch, HOLDER)
+    assert A.pause(repo, "T1", note=NOTE, agent="").exit == 3
+    as_session(monkeypatch, REVIEWER)
+    assert A.pause(repo, "T1", note=NOTE, agent="").exit == 0
 
 
 def test_with_owner_recording_off_the_lease_session_still_controls_access(repo, where, monkeypatch):

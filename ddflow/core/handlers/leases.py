@@ -225,6 +225,11 @@ def _h_lease_renewed(st: State, ev: Event) -> None:
         return
     if not it.lease:
         return
+    # A same-holder re-claim transfers its claimant even if its `at` is older than the latest
+    # heartbeat: only the lease clock is monotonic. The guards above still exclude former holders
+    # and prior claim windows; every OTHER attachment stays behind the backward-clock return.
+    if "session" in d:
+        it.lease.session = str(d.get("session") or "")
     # A renewal may only move the clock FORWARD. A stale renewal reordered after a
     # re-acquisition would otherwise set `renewed_at` back to its own older timestamp,
     # and a live lease would read as expired -- inviting another agent to take an item
@@ -256,13 +261,11 @@ def _h_lease_renewed(st: State, ev: Event) -> None:
 
 def _attach_fields(it: Item, d: dict[str, Any]) -> None:
     """A whole-lease renewal's attachment fields: a present key updates that field, an
-    absent one leaves it alone (a     heartbeat never clears an attachment). ``globs`` /
-    ``held`` / ``resources`` are lists, ``mode`` and the claiming ``session`` are strings."""
+    absent one leaves it alone (a heartbeat never clears an attachment). ``globs`` /
+    ``held`` / ``resources`` are lists and ``mode`` is a string."""
 
     if it.lease is None:
         return
-    if "session" in d:
-        it.lease.session = str(d.get("session") or "")
     for field in ("globs", "held", "resources"):
         if field in d:
             setattr(it.lease, field, list(d[field]))
