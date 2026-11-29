@@ -379,7 +379,7 @@ def _drop_own_merge_head(
         return []
     location = _git_path(tree, "MERGE_HEAD")
     index = _git_path(tree, "index")
-    if index is None or (location is None and not squash):
+    if index is None or location is None:
         return ["MERGE_HEAD/index: could not locate their locks; left alone"]
     index_lock = index.with_name(f"{index.name}.lock")
     marker_lock = location.with_name(f"{location.name}.lock")

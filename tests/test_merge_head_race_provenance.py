@@ -244,6 +244,28 @@ def test_squash_absent_marker_is_a_strategy_scoped_rid_not_stale_or_foreign(tmp_
     assert not MP._merge_head_is_current(repo, provenance, "item", squash=None)
 
 
+def test_squash_marker_location_failure_is_reported_not_raised(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    token = MP._new_merge_attempt()
+    args = MP._merge_attempt_args(
+        ["merge", "--no-ff", "--no-commit", "-m", "joined squash", "item"], token
+    )
+    assert G.run(repo, *args).ok
+    staging = MP._observe_merge_attempt(repo, token, "item")
+    assert MP._drop_own_merge_head(repo, staging, terminal=False) == []
+    provenance = MP._observe_merge_attempt(repo, token, "item", squash=True)
+    real_git_path = MP._git_path
+
+    def missing_marker_path(tree, name):
+        return None if name == "MERGE_HEAD" else real_git_path(tree, name)
+
+    monkeypatch.setattr(MP, "_git_path", missing_marker_path)
+
+    problems = MP._drop_own_merge_head(repo, provenance)
+
+    assert problems and "could not locate" in problems[0]
+
+
 def test_ordinary_joined_put_back_still_completes(tmp_path):
     """A single truthful no-ff lineage restores paths and removes only its marker."""
     repo = _repo(tmp_path)
@@ -256,6 +278,45 @@ def test_ordinary_joined_put_back_still_completes(tmp_path):
     assert not G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
     assert (repo / "code.py").read_text() == "base\n"
     assert not (repo / "new.py").exists()
+
+
+def test_ff_only_rechecks_actual_merge_tip_before_advancing_head(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    _run(repo, "checkout", "-q", "-b", "other")
+    (repo / "other.txt").write_text("non ff history\n")
+    _run(repo, "add", "other.txt")
+    _run(repo, "commit", "-qm", "non ff history")
+    non_ff = _run(repo, "rev-parse", "HEAD")
+    _run(repo, "checkout", "-q", "main")
+    (repo / "main-history.txt").write_text("divergent target\n")
+    _run(repo, "add", "main-history.txt")
+    _run(repo, "commit", "-qm", "divergent target")
+    _run(repo, "checkout", "-q", "-B", "item", "main")
+    (repo / "item-history.txt").write_text("initial ff source\n")
+    _run(repo, "add", "item-history.txt")
+    _run(repo, "commit", "-qm", "initial ff source")
+    _run(repo, "checkout", "-q", "main")
+    start = _run(repo, "rev-parse", "HEAD")
+    cfg = Config()
+    cfg.worktree.merge_strategy = "ff-only"
+    real = W.git
+
+    def amend_source_after_precheck(where, *args, **kwargs):
+        if args[:1] == ("merge",):
+            assert G.run(repo, "update-ref", "refs/heads/item", non_ff).ok
+        return real(where, *args, **kwargs)
+
+    monkeypatch.setattr(W, "git", amend_source_after_precheck)
+
+    r = M._merge_here(repo, cfg, "item", "ff item")
+
+    assert not r.ok
+    assert _run(repo, "rev-parse", "HEAD") == start
+    assert _run(repo, "diff", "--cached", "--name-only") == ""
+    assert (repo / "code.py").read_text() == "base\n"
+    assert not (repo / "other.txt").exists()
+    assert not (repo / ".git" / "MERGE_HEAD").exists()
+    assert not (repo / ".git" / "MERGE_MSG").exists()
 
 
 def test_ff_only_lost_ref_update_restores_head_index_and_worktree(tmp_path):

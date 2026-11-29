@@ -347,11 +347,23 @@ def _finish_ff_only(tree: Path, r: G.GitResult, start: str, provenance: object) 
     if not r.ok:
         return r
     if provenance.error:
+        settled = _ff_only_precheck(tree, provenance.source, start)
+        if settled is not None and settled.ok and head_sha(tree) == start:
+            return settled
         return G.GitResult(
             GIT_REFUSED, r.out, f"ff merge attempt has no RID: {provenance.error}; nothing removed"
         )
     source_oid = provenance.candidate[1]
     source = provenance.source
+    stale_lineage = _ff_only_precheck(tree, source_oid, start)
+    if stale_lineage is not None:
+        if stale_lineage.ok:
+            return stale_lineage
+        refusal = _put_back_refusal(tree, source, start, r, provenance=provenance)
+        if refusal is not None:
+            return refusal
+        refusal = _merge_open_refusal(tree, stale_lineage)
+        return refusal if refusal is not None else stale_lineage
     dropped = _drop_own_merge_head(tree, provenance, terminal=False)
     if dropped:
         return G.GitResult(
