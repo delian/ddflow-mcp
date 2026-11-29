@@ -176,7 +176,7 @@ def test_bd956f855e1_help_documents_item_lease_targets(proj, monkeypatch):
     json_required = (
         "agent id (until it holds nothing)",
         "item id (until its holder releases)",
-        "path/glob (until no other live lease covers it",
+        "path/glob (no other live lease covers it, as `claim` judges",
         "shared globs are free",
         "holder > live glob > item id on collision",
         "waits name holders",
@@ -188,3 +188,7 @@ def test_bd956f855e1_help_documents_item_lease_targets(proj, monkeypatch):
     )
     for fragment in json_required:
         assert fragment in json_help, f"JSON lease help omits {fragment!r}"
+    json_tool_description = " ".join(tool["description"].lower().split())
+    assert "with no item and no lease it returns the first ready item at once" in (
+        json_tool_description
+    )
