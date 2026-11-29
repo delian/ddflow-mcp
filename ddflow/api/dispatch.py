@@ -62,6 +62,7 @@ from .dispatch_pause import (
     _newer_pause_flag,
     _pause_state,
     _pause_transition,
+    _rebuild_marker_index,
     _recent_audit_locator,
     _shard_file,
     _shard_mark,
@@ -338,31 +339,16 @@ def _write_pause(
 
 
 def _rebuild_index(log) -> bool:
-    """Rebuild one event snapshot and its cached mark under the same append transaction."""
-    with log.transaction():
-        repo = log.root
-        events = log.read_all()
-        mark = _shard_mark(log)
-        for fingerprint, audit in _audit_locations(log).items():
-            _pending, done = _tick_paths(repo, fingerprint)
-            FS.atomic_write(
-                done,
-                json.dumps(
-                    {
-                        "fingerprint": fingerprint,
-                        "tick_id": f"tick:{fingerprint}",
-                        "audit": audit,
-                        "mark": mark,
-                    }
-                ),
-            )
-        paused = ACT.is_paused(events)
-        _write_pause(repo, log, paused, "migrated", mark=mark, transition=_pause_transition(events))
-        FS.atomic_write(
-            _index_dir(repo) / "ready.json",
-            json.dumps({"schema": "dispatch-index@1", "covered": len(events)}),
-        )
-        return paused
+    """Compute a cold index outside the lock, then verify and publish it under the lock."""
+    return _rebuild_marker_index(
+        log,
+        {
+            "audit_locations": _audit_locations,
+            "pause_proof": _make_pause_proof,
+            "tick_paths": _tick_paths,
+            "write_pause": _write_pause,
+        },
+    )
 
 
 def _read_audit_window(log, window: tuple[Path, int, int, int]) -> bytes | None:

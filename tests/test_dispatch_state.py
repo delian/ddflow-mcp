@@ -586,6 +586,51 @@ def test_idle_delay_validation_rejects_immediate_rereads():
     assert all(_idle_delay(value) for value in (True, 0, -1, 86401, 1.5, "240"))
 
 
+def test_cold_rebuild_reads_outside_lock_and_publishes_inside(repo, monkeypatch):
+    from ddflow.api import dispatch as api
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "READY", "--title", "ready")
+    log = EventLog(repo, "controller")
+    depth = [0]
+    calls = []
+    original_tx = EventLog.transaction
+    original_history = EventLog.read_all
+    original_locations = api._audit_locations
+    original_proof = api._make_pause_proof
+    original_pause = api._write_pause
+
+    @contextmanager
+    def checked_tx(self):
+        with original_tx(self):
+            depth[0] += 1
+            try:
+                yield self
+            finally:
+                depth[0] -= 1
+
+    def measured(name, fn):
+        def checked(*args, **kwargs):
+            if name == "pause_write":
+                assert depth[0] > 0
+            else:
+                assert depth[0] == 0
+            calls.append(name)
+            return fn(*args, **kwargs)
+
+        return checked
+
+    monkeypatch.setattr(EventLog, "transaction", checked_tx)
+    monkeypatch.setattr(EventLog, "read_all", measured("history", original_history))
+    monkeypatch.setattr(api, "_audit_locations", measured("audit_locations", original_locations))
+    monkeypatch.setattr(api, "_make_pause_proof", measured("proof", original_proof))
+    monkeypatch.setattr(api, "_write_pause", measured("pause_write", original_pause))
+
+    assert api._rebuild_index(log) is False
+    assert calls == ["history", "audit_locations", "proof", "pause_write"]
+    assert (api._index_dir(repo) / "ready.json").exists()
+
+
 def test_cold_rebuild_cannot_resume_away_a_concurrent_pause(repo, monkeypatch):
 
     from ddflow.api import dispatch as dispatch_api

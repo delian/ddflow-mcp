@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -9,6 +10,7 @@ from ..adapters import digest as DG
 from ..core.events import Event
 from ..infra import fsio as FS
 from ..services import lane_iolog_chain as TAIL
+from ..services.dispatch import actions as ACT
 
 _PAUSE_PROOF = "sha256-prefix-v1"
 _PENDING_MAX_BYTES = 4096
@@ -293,3 +295,57 @@ def _pause_state(log, checkpoint: dict | None = None) -> bool | None:
             transition=marker.get("transition"),
         )
     return paused
+
+
+def _publish_rebuild(log, events, marks, proof, audits, tools) -> bool:
+    """Publish one exactly revalidated snapshot while its append transaction is held."""
+    repo = log.root
+    for fingerprint, audit in audits.items():
+        _pending, done = tools["tick_paths"](repo, fingerprint)
+        FS.atomic_write(
+            done,
+            json.dumps(
+                {
+                    "fingerprint": fingerprint,
+                    "tick_id": f"tick:{fingerprint}",
+                    "audit": audit,
+                    "mark": marks,
+                }
+            ),
+        )
+    paused = ACT.is_paused(events)
+    tools["write_pause"](
+        repo,
+        log,
+        paused,
+        "migrated",
+        mark=marks,
+        checkpoint={"mark": marks, "proof": proof},
+        transition=_pause_transition(events),
+    )
+    FS.atomic_write(
+        _index_dir(repo) / "ready.json",
+        json.dumps({"schema": "dispatch-index@1", "covered": len(events)}),
+    )
+    return paused
+
+
+def _rebuild_marker_index(log, tools) -> bool:
+    """Compute cold markers outside the append lock, then revalidate and publish them."""
+    for _ in range(2):
+        marks = _shard_mark(log)
+        events = log.read_all()
+        audits = tools["audit_locations"](log)
+        proof = tools["pause_proof"](log, marks)
+        with log.transaction():
+            if marks != _shard_mark(log):
+                continue
+            return _publish_rebuild(log, events, marks, proof, audits, tools)
+    # Contention is rare and bounded. The existing locked rebuild is a correct final
+    # fallback: no append can elude two reads and their final publication here.
+    with log.transaction():
+        marks = _shard_mark(log)
+        events = log.read_all()
+        audits = tools["audit_locations"](log)
+        proof = tools["pause_proof"](log, marks)
+        return _publish_rebuild(log, events, marks, proof, audits, tools)
