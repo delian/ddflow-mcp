@@ -11,6 +11,7 @@ from ..infra import fsio as FS
 from ..services import lane_iolog_chain as TAIL
 
 _PAUSE_PROOF = "sha256-prefix-v1"
+_PENDING_MAX_BYTES = 4096
 
 
 def _index_dir(repo: Path) -> Path:
@@ -31,6 +32,25 @@ def _audit_locator(path: Path, event: Event, offset: int, record: bytes) -> dict
         "bytes": len(record),
         "digest": DG.content_digest(record),
     }
+
+
+def _audit_window(log, locator: Any) -> tuple[Path, int, int, int] | None:
+    """Validate the compact, bounded cursor without reading the shard body."""
+    if not isinstance(locator, dict):
+        return None
+    offset, size_bound = locator.get("offset"), locator.get("bytes")
+    if type(offset) is not int or type(size_bound) is not int:
+        return None
+    if offset < 0 or not 0 < size_bound <= _PENDING_MAX_BYTES:
+        return None
+    shard = locator.get("shard")
+    if not isinstance(shard, str) or Path(shard).name != shard:
+        return None
+    sizes = {name: file_size for name, file_size, _high in _shard_mark(log)}
+    file_size = sizes.get(shard)
+    if file_size is None or offset > file_size or size_bound > file_size - offset:
+        return None
+    return _shard_file(log, shard), offset, size_bound, file_size
 
 
 def _audit_locations(log) -> dict[str, dict[str, Any]]:
@@ -171,8 +191,8 @@ def _newer_pause_flag(log, before: Any, default: bool) -> bool | None:
     return max(candidates, key=lambda ev: (ev.lamport, ev.ts)).data["paused"]
 
 
-def _pause_state(log) -> bool | None:
-    """Use a valid forward-compatible cached flag, or reconstruct under the append lock."""
+def _pause_state(log, checkpoint: dict | None = None) -> bool | None:
+    """Return a verified pause value and optionally the exact proof that licensed it."""
     marker = FS.read_json(_index_dir(log.root) / "paused.json")
     if not isinstance(marker, dict) or type(marker.get("paused")) is not bool:
         return None
@@ -181,6 +201,15 @@ def _pause_state(log) -> bool | None:
         return None
     if not _append_only_forward(before, log):
         return None
-    if before != _shard_mark(log):
-        return _newer_pause_flag(log, before, marker["paused"])
-    return marker["paused"]
+    current_marks = _shard_mark(log)
+    if before != current_marks:
+        paused = _newer_pause_flag(log, before, marker["paused"])
+    else:
+        paused = marker["paused"]
+    if paused is None:
+        return None
+    if checkpoint is not None:
+        checkpoint.update(
+            paused=paused, mark=before, proof=marker["proof"], current_mark=current_marks
+        )
+    return paused

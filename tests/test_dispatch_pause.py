@@ -48,7 +48,17 @@ def test_warm_tick_and_pause_use_bounded_index_under_lock(repo, monkeypatch):
         return original_read(self, *args, **kwargs)
 
     from ddflow.api import dispatch as dispatch_api
+    from ddflow.infra import fsio as proof_fs
 
+    digests = []
+    actual_digest = proof_fs.digest_regular_file_nofollow
+
+    def checked_digest(*args, **kwargs):
+        assert not depth[0], "a full prefix digest happened inside the append transaction"
+        digests.append(*args)
+        return actual_digest(*args, **kwargs)
+
+    monkeypatch.setattr(proof_fs, "digest_regular_file_nofollow", checked_digest)
     calls = []
     original_audit = dispatch_api._audit_tick
 
@@ -65,6 +75,7 @@ def test_warm_tick_and_pause_use_bounded_index_under_lock(repo, monkeypatch):
     assert resumed.data["state"] == "work"
     assert entered[0] > 0
     assert len(calls) == 1
+    assert len(digests) == 3, "pause, tick and resume each validate one prefix outside the lock"
 
 
 def test_foreign_live_pending_tick_is_never_stolen(repo, sleeper, monkeypatch):

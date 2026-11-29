@@ -51,9 +51,11 @@ from .dispatch_admission import (
     _scope_ids,
 )
 from .dispatch_pause import (
+    _PENDING_MAX_BYTES,
     _append_only_forward,
     _audit_locations,
     _audit_locator,
+    _audit_window,
     _index_dir,
     _make_pause_proof,
     _pause_state,
@@ -77,8 +79,6 @@ from .lifecycle.reservations import _reservation_hold
 
 _FINGERPRINT_LENGTH = 24
 _FINGERPRINT_CHARS = frozenset("0123456789abcdef")
-_PENDING_MAX_BYTES = 4096
-
 #: The two modes; `--tick` is `--plan` plus one lock-collapsed `dispatch.acted` event.
 MODES = ("plan", "tick")
 
@@ -94,6 +94,7 @@ __all__ = [
     "_launches",
     "_owners",
     "_scope_ids",
+    "_shard_file",
     "dispatch",
     "enabled",
 ]
@@ -141,11 +142,17 @@ def _complete_marker(log, stream: dict[str, Any], done: Path, pending: Path | No
     # The optimistic decide callback and post-append finalization share this lock.
     # Neither may observe/delete another writer's still-unrecorded reservation.
     with log.transaction():
-        return _complete_marker_locked(log, stream, done, pending)
+        return _complete_marker_locked(
+            log, stream, done, pending, stream.get("_pause_checkpoint")
+        )
 
 
 def _complete_marker_locked(
-    log, stream: dict[str, Any], done: Path, pending: Path | None = None
+    log,
+    stream: dict[str, Any],
+    done: Path,
+    pending: Path | None = None,
+    checkpoint: dict | None = None,
 ) -> bool:
     material = FS.read_json(done)
     if not isinstance(material, dict):
@@ -176,13 +183,16 @@ def _complete_marker_locked(
     if pending is not None:
         pending.unlink(missing_ok=True)
     FS.fsync_dir(done.parent)
-    # Never install a pause value captured before this transaction. The bounded
-    # marker check preserves warm reads; repair is confined to a stale/invalid mark.
-    paused = _pause_state(log)
+    # Reuse only the decision's verified checkpoint; otherwise repair from the log.
+    if checkpoint is None:
+        checkpoint = {}
+    paused = checkpoint.get("paused")
+    if type(paused) is not bool:
+        paused = _pause_state(log, checkpoint)
     if paused is None:
         _rebuild_index(log)
     else:
-        _write_pause(log.root, log, paused, log.agent_id, mark=mark)
+        _write_pause(log.root, log, paused, log.agent_id, checkpoint=checkpoint)
     return True
 
 
@@ -310,10 +320,19 @@ def _begin_tick_locked(log, stream: dict[str, Any]) -> str | None:
 
 
 def _write_pause(
-    repo: Path, log, paused: bool, controller: str, *, mark: list[list[Any]] | None = None
+    repo: Path,
+    log,
+    paused: bool,
+    controller: str,
+    *,
+    mark: list[list[Any]] | None = None,
+    checkpoint: dict | None = None,
 ) -> None:
-    shards = _shard_mark(log) if mark is None else mark
-    proof = _make_pause_proof(log, shards)
+    if checkpoint is not None and "proof" in checkpoint:
+        shards, proof = checkpoint["mark"], checkpoint["proof"]
+    else:
+        shards = _shard_mark(log) if mark is None else mark
+        proof = _make_pause_proof(log, shards)
     FS.atomic_write(
         _index_dir(repo) / "paused.json",
         json.dumps(
@@ -378,25 +397,6 @@ def _recent_audit_locator(log, fingerprint: str) -> dict[str, Any] | None:
     return _audit_locator(log.shard, event, size - len(line) - int(data.endswith(b"\n")), line)
 
 
-def _audit_window(log, locator: Any) -> tuple[Path, int, int, int] | None:
-    """Validate the compact, bounded cursor without reading the shard body."""
-    if not isinstance(locator, dict):
-        return None
-    offset, size = locator.get("offset"), locator.get("bytes")
-    if type(offset) is not int or type(size) is not int:
-        return None
-    if offset < 0 or not 0 < size <= _PENDING_MAX_BYTES:
-        return None
-    shard = locator.get("shard")
-    if not isinstance(shard, str) or Path(shard).name != shard:
-        return None
-    sizes = {name: file_size for name, file_size, _high in _shard_mark(log)}
-    file_size = sizes.get(shard)
-    if file_size is None or offset > file_size or size > file_size - offset:
-        return None
-    return _shard_file(log, shard), offset, size, file_size
-
-
 def _read_audit_window(log, window: tuple[Path, int, int, int]) -> bytes | None:
     """Read one validated window, with the preceding newline when it has one."""
     path, offset, size, file_size = window
@@ -439,19 +439,25 @@ def _set_pause(log, cfg, st, controller: str, pause: bool | None) -> None:
     """Set/clear the replay-safe drain flag only when its value actually changes."""
     if pause is None:
         return
-    if _pause_state(log) == pause:
+    pause_checkpoint = {}
+    if _pause_state(log, pause_checkpoint) == pause:
         return
     with log.transaction():
-        current = _pause_state(log)
+        if pause_checkpoint.get("current_mark") != _shard_mark(log):
+            pause_checkpoint = {}
+        current = pause_checkpoint.get("paused")
+        if type(current) is not bool:
+            current = _pause_state(log, pause_checkpoint)
         if current is None:
             current = _rebuild_index(log)
+            pause_checkpoint = {}
         if current != pause:
             log.append(
                 "dispatch.paused",
                 "dispatch",
                 {"paused": pause, "controller": controller},
             )
-            _write_pause(log.root, log, pause, controller)
+            _write_pause(log.root, log, pause, controller, checkpoint=pause_checkpoint)
 
 
 @dataclass
@@ -658,14 +664,22 @@ def _audit_tick(read: _Read, stream: dict[str, Any]) -> bool:
             with read.log.transaction():
                 if not ready.exists():
                     _rebuild_index(read.log)
-        paused = _pause_state(read.log)
+        pause_checkpoint = {}
+        paused = _pause_state(read.log, pause_checkpoint)
         if paused is None:
             paused = _rebuild_index(read.log)
+            pause_checkpoint = {}
+            paused = _pause_state(read.log, pause_checkpoint)
         decision = _begin_tick(read.log, stream)
         if decision is None:
             return None
         pending, done = _tick_paths(read.repo, stream["fingerprint"])
-        return {"done": decision == "done", "pending": pending, "path": done, "paused": paused}
+        return {
+            "done": decision == "done",
+            "pending": pending,
+            "path": done,
+            "checkpoint": pause_checkpoint if type(paused) is bool else None,
+        }
 
     for _ in range(read.cfg.dispatch.tick_attempts):
         with read.log.decide_then_append(attempt) as decision:
@@ -688,7 +702,8 @@ def _audit_tick(read: _Read, stream: dict[str, Any]) -> bool:
                 )
             # The lock which yielded this decision stays held through every
             # marker/pause write, including an already-done no-op audit.
-            if not _complete_marker(read.log, stream, done, pending):
+            call_stream = {**stream, "_pause_checkpoint": decision["checkpoint"]}
+            if not _complete_marker(read.log, call_stream, done, pending):
                 continue
             return True
     return False
