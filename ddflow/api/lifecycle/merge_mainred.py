@@ -71,9 +71,29 @@ def _dynamic_import(node: ast.AST) -> bool:
     return module == "pytest" and any(alias.name == "main" for alias in node.names)
 
 
+def _os_aliases(root: ast.Module) -> dict[str, str]:
+    return {
+        alias.asname or alias.name: alias.name
+        for node in ast.walk(root)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+        if alias.name == "os"
+    }
+
+
+def _aliased_os_execution(node: ast.AST, aliases: dict[str, str]) -> bool:
+    return (
+        isinstance(node, ast.Attribute)
+        and node.attr in {"system", "popen"}
+        and isinstance(node.value, ast.Name)
+        and aliases.get(node.value.id) == "os"
+    )
+
+
 def _dynamic_ast(root: ast.Module) -> bool:
+    aliases = _os_aliases(root)
     for node in ast.walk(root):
-        if _dynamic_import(node):
+        if _dynamic_import(node) or _aliased_os_execution(node, aliases):
             return True
         if isinstance(node, ast.Call):
             name = _dotted(node.func)
@@ -206,7 +226,7 @@ def _main_red_gate(
     state = MW.current(repo, cfg, st, branch=target)
     unrelated = (
         _proven_unrelated(repo, tree, cfg, state, target, source_branch, source_sha)
-        if cfg.merge.when_main_red == "promiscuous" and state.red
+        if cfg.merge.when_main_red == "promiscuous" and state.red and not MW.fixes_main(state, item)
         else None
     )
     refuse, evidence = MW.merge_verdict(cfg, state, item, unrelated=unrelated)

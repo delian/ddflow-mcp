@@ -204,6 +204,13 @@ def test_a_later_pass_ends_the_red_streak() -> None:
     assert _eval(st, Config(), _shas(2), {}).state != MW.RED
 
 
+def test_a_later_gate_result_does_not_resurrect_cleared_legacy_red() -> None:
+    st = State()
+    st.ci_results += [_legacy_bad("b", "ruff check"), _legacy_good("c")]
+    st.ci_results.append({**_bad("f" * 40, "ruff check"), "stage": "gate"})
+    assert _eval(st, Config(), _shas(2), {}).state != MW.RED
+
+
 def test_a_check_run_by_a_gate_is_not_main() -> None:
     st = State()
     st.ci_results.append({**_legacy_bad("b", "ruff check"), "stage": "gate"})
@@ -518,7 +525,7 @@ def test_promiscuous_holds_dynamic_execution_in_a_test_helper(repo: Path) -> Non
     (repo / "tests").mkdir()
     (repo / "components/runner.py").write_text("VALUE = 1\n")
     (repo / "tests/conftest.py").write_text(
-        "from os import system\n\ndef launch():\n    system('python -m components.runner')\n"
+        "import os as o\n\ndef launch():\n    o.system('python -m components.runner')\n"
     )
     (repo / "tests/test_red.py").write_text(
         "import conftest\n\ndef test_red():\n    conftest.launch()\n"
@@ -815,6 +822,21 @@ def test_merge_of_an_unrelated_item_is_held_while_main_is_red(repo: Path) -> Non
     run_cli(repo, "config", "merge.when_main_red", "warn")
     code, out, err = run_cli(repo, "merge", "T5")
     assert "landing T5 anyway" in out + err and "cannot merge T5: main is RED" not in out + err
+
+
+def test_red_fix_items_skip_the_proof_they_do_not_use(tmp_path, monkeypatch) -> None:
+    state = MW.MainState(
+        MW.RED, branch="main", new=("tests/test_red.py::test_red",), fix_tasks=("T9",)
+    )
+    monkeypatch.setattr(LM.MW, "current", lambda *args, **kwargs: state)
+
+    def unexpected_proof(*args, **kwargs):
+        raise AssertionError("proof should be skipped for the red fix item")
+
+    monkeypatch.setattr(LM, "_proven_unrelated", unexpected_proof)
+    assert (
+        LM._main_red_gate(tmp_path, Config(), object(), "T9", "main", None, "feature", None) is None
+    )
 
 
 def test_the_brief_says_merges_are_held_only_when_the_knob_holds_them(repo: Path) -> None:

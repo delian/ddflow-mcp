@@ -201,6 +201,12 @@ def _failed_ids(result: dict[str, Any]) -> list[str]:
     return [i for i in out if i]
 
 
+def _older_attributed_failure(records: list[tuple[dict, bool | None]], index: int) -> bool:
+    return any(
+        r.get("sha") and not r.get("ok") and belongs is not False for r, belongs in records[:index]
+    )
+
+
 def _streak(
     st: Any, history: Sequence[str] | Callable[[str], bool | None] | None = None
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
@@ -208,26 +214,29 @@ def _streak(
 
     ``history`` is a sequence for pure evaluation or an exact per-sha ancestry predicate with no
     suite-window truncation. False means another branch; None from the predicate means indeterminate
-    and keeps the result visible. Legacy results without a sha retain their prior meaning.
+    and keeps failures visible. A legacy pass cannot hide an OLDER attributed MAIN_STAGES failure.
     """
-    streak: list[dict[str, Any]] = []
     branch_shas = set(history) if history is not None and not callable(history) else None
-    for r in reversed(st.ci_results):
-        if r.get("stage") not in MAIN_STAGES:
+    records: list[tuple[dict, bool | None]] = []
+    for r in st.ci_results:
+        if r.get("stage") not in MAIN_STAGES or r.get("status") == "unavailable":
             continue
         sha = str(r.get("sha") or "")
         belongs: bool | None = True
         if sha and (callable(history) or branch_shas is not None):
             belongs = history(sha) if callable(history) else sha in branch_shas
-            if belongs is False:
-                continue
-        if r.get("status") == "unavailable":
-            continue  # the check could not run: not a failure, and no pass either (B3227b88c1a)
+        records.append((r, belongs))
+    streak: list[dict[str, Any]] = []
+    for index in range(len(records) - 1, -1, -1):
+        r, belongs = records[index]
+        if belongs is False:
+            continue
+        sha = str(r.get("sha") or "")
         if r.get("ok"):
             uncertain = bool(sha) and belongs is None
-            hides_attributed_red = not sha and any(result.get("sha") for result in st.ci_results)
-            if history is not None and (uncertain or hides_attributed_red):
-                continue  # an unattributable pass cannot clear an attributed branch failure
+            hides = not sha and _older_attributed_failure(records, index)
+            if history is not None and (uncertain or hides):
+                continue
             return streak, r
         streak.append(r)
     return streak, None
