@@ -392,6 +392,13 @@ def _file_fix_task(
         named_scope_at=cfg.bugs.named_scope_at,
     )
     warnings = missing_loud(log.root, kept) if globs else []
+    if not globs and src and kept:
+        inherited = [g for g in kept if g in src.globs]
+        if inherited:
+            warnings.append(
+                f"fix task inherited found-on item {item}'s globs: {', '.join(inherited)} "
+                "(the item's location is not necessarily the bug's implementation scope)"
+            )
     if dropped:
         body += f"\n\nNot attached, they match nothing in the tree: {', '.join(dropped)}."
     draft = TaskDraft(
