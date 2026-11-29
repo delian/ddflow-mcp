@@ -55,6 +55,7 @@ from .dispatch_pause import (
     _audit_locations,
     _audit_locator,
     _index_dir,
+    _make_pause_proof,
     _pause_state,
     _shard_file,
     _shard_mark,
@@ -311,13 +312,16 @@ def _begin_tick_locked(log, stream: dict[str, Any]) -> str | None:
 def _write_pause(
     repo: Path, log, paused: bool, controller: str, *, mark: list[list[Any]] | None = None
 ) -> None:
+    shards = _shard_mark(log) if mark is None else mark
+    proof = _make_pause_proof(log, shards)
     FS.atomic_write(
         _index_dir(repo) / "paused.json",
         json.dumps(
             {
                 "paused": paused,
                 "controller": controller,
-                "mark": _shard_mark(log) if mark is None else mark,
+                "mark": shards,
+                "proof": proof,
             },
             sort_keys=True,
         ),

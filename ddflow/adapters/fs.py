@@ -16,6 +16,7 @@ import stat
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
+from .digest import hasher
 from .fsio_beneath import _EXEC_DIR_FLAGS, _walk_beneath
 from .ports import port
 
@@ -151,6 +152,46 @@ def read_regular_file_nofollow(path: Path | str, *, limit: int | None = None) ->
                     return None
                 _verify_parent(path, identity)
                 return b"".join(chunks)
+            finally:
+                os.close(fd)
+        finally:
+            os.close(dfd)
+    except OSError:
+        return None
+
+
+def digest_regular_file_nofollow(path: Path | str, *, upto: int) -> str | None:
+    """SHA-256 of the first ``upto`` bytes of one regular file, streamed and nofollow.
+
+    A missing file, substituted path, non-regular descriptor, short prefix or identity
+    change returns ``None``. Only the required prefix is read; memory stays one 1 MiB block.
+    """
+    if upto < 0:
+        raise ValueError("digest prefix must be non-negative")
+    try:
+        dfd, name, identity = _safe_parent(path, make=False)
+        try:
+            _verify_parent(path, identity)
+            fd = os.open(
+                name, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0), dir_fd=dfd
+            )
+            try:
+                opened = os.fstat(fd)
+                if not stat.S_ISREG(opened.st_mode):
+                    return None
+                digest = hasher()
+                remaining = upto
+                while remaining:
+                    chunk = os.read(fd, min(1 << 20, remaining))
+                    if not chunk:
+                        return None
+                    digest.update(chunk)
+                    remaining -= len(chunk)
+                current = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+                if (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino):
+                    return None
+                _verify_parent(path, identity)
+                return digest.hexdigest()
             finally:
                 os.close(fd)
         finally:

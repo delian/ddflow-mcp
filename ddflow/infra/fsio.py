@@ -24,6 +24,7 @@ from ddflow.core.events import is_older
 
 # Keep descriptor-safe reads behind the same infrastructure home as other marker writes.
 read_regular_file_nofollow = _fs.read_regular_file_nofollow
+digest_regular_file_nofollow = _fs.digest_regular_file_nofollow
 
 
 def repo_rel(

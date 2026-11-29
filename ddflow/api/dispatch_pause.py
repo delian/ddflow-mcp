@@ -10,6 +10,8 @@ from ..core.events import Event
 from ..infra import fsio as FS
 from ..services import lane_iolog_chain as TAIL
 
+_PAUSE_PROOF = "sha256-prefix-v1"
+
 
 def _index_dir(repo: Path) -> Path:
     return repo / ".ddflow" / "local" / "dispatch-state-v1"
@@ -85,6 +87,40 @@ def _shard_file(log, marker_name: str) -> Path:
     raise FileNotFoundError(f"marked shard is no longer present: {expected!r}")
 
 
+def _make_pause_proof(log, mark: Any) -> dict[str, Any]:
+    """Digest every consumed prefix while the caller holds the append transaction."""
+    digests = {}
+    for name, size, _high in mark:
+        digest = FS.digest_regular_file_nofollow(_shard_file(log, name), upto=size)
+        if digest is None:
+            raise OSError(f"pause checkpoint shard could not be digested: {name!r}")
+        digests[name] = digest
+    return {"format": _PAUSE_PROOF, "digests": digests}
+
+
+def _pause_prefix_matches(log, before: Any, proof: Any) -> bool:
+    """License a warm pause read only by the exact bytes of every persisted prefix."""
+    try:
+        if not isinstance(before, list) or not isinstance(proof, dict):
+            return False
+        if proof.get("format") != _PAUSE_PROOF or not isinstance(proof.get("digests"), dict):
+            return False
+        digests = proof["digests"]
+        shards = {name: (size, high) for name, size, high in before}
+        if set(shards) != set(digests):
+            return False
+        for name, (size, _high) in shards.items():
+            expected = digests[name]
+            if type(size) is not int or size < 0 or not isinstance(expected, str):
+                return False
+            actual = FS.digest_regular_file_nofollow(_shard_file(log, name), upto=size)
+            if actual != expected:
+                return False
+        return True
+    except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
+        return False
+
+
 def _appended_events(path: Path, offset: int, size: int) -> list[Event] | None:
     """Parse one bounded appended window, or None when its prefix must be rebuilt."""
     if type(offset) is not int or type(size) is not int or min(offset, size) < 0 or size <= offset:
@@ -141,6 +177,8 @@ def _pause_state(log) -> bool | None:
     if not isinstance(marker, dict) or type(marker.get("paused")) is not bool:
         return None
     before = marker.get("mark")
+    if not _pause_prefix_matches(log, before, marker.get("proof")):
+        return None
     if not _append_only_forward(before, log):
         return None
     if before != _shard_mark(log):
