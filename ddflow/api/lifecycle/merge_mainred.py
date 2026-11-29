@@ -39,10 +39,48 @@ def _uncertain(selection: TS.Selection | None) -> bool:
     )
 
 
-_DYNAMIC_ROOTS = frozenset({"subprocess", "importlib", "runpy", "pkgutil", "multiprocessing"})
+def _import_reach(tree: Path, changed: list[str], py: list[str]) -> set[str] | None:
+    """Every file importing a changed module transitively, without facade or hop cutoffs."""
+    graph = TR.build(tree, py, changed)
+    if graph.unparsed:
+        return None
+    pending = [TR.module_name(path) for path in changed if path.endswith(".py")]
+    seen_modules: set[str] = set()
+    seen_files: set[str] = set()
+    while pending:
+        module = pending.pop()
+        if module in seen_modules:
+            continue
+        seen_modules.add(module)
+        for path in graph.importers.get(module, ()):
+            if path not in seen_files:
+                seen_files.add(path)
+                pending.append(TR.module_name(path))
+    return seen_files
+
+
+_DYNAMIC_ROOTS = frozenset(
+    {
+        "subprocess",
+        "importlib",
+        "runpy",
+        "pkgutil",
+        "multiprocessing",
+        "asyncio",
+        "concurrent",
+        "pty",
+    }
+)
 _DYNAMIC_CALLS = frozenset(
     {"__import__", "eval", "exec", "getattr", "pytest.main", "os.system", "os.popen"}
 )
+_OS_PROCESS_METHODS = frozenset(
+    {
+        "system", "popen", "startfile", "fork", "forkpty", "posix_spawn", "posix_spawnp",
+        "execl", "execle", "execlp", "execlpe", "execv", "execve", "execvp", "execvpe",
+        "spawnl", "spawnle", "spawnlp", "spawnlpe", "spawnv", "spawnve", "spawnvp", "spawnvpe",
+    }
+)  # fmt: skip
 
 
 def _dotted(node: ast.AST) -> str:
@@ -66,7 +104,7 @@ def _dynamic_import(node: ast.AST) -> bool:
     module = node.module or ""
     if module.split(".", 1)[0] in _DYNAMIC_ROOTS:
         return True
-    if module == "os" and any(alias.name in {"system", "popen"} for alias in node.names):
+    if module == "os" and any(alias.name in _OS_PROCESS_METHODS for alias in node.names):
         return True
     return module == "pytest" and any(alias.name == "main" for alias in node.names)
 
@@ -84,7 +122,7 @@ def _os_aliases(root: ast.Module) -> dict[str, str]:
 def _aliased_os_execution(node: ast.AST, aliases: dict[str, str]) -> bool:
     return (
         isinstance(node, ast.Attribute)
-        and node.attr in {"system", "popen"}
+        and node.attr in _OS_PROCESS_METHODS
         and isinstance(node.value, ast.Name)
         and aliases.get(node.value.id) == "os"
     )
@@ -183,6 +221,11 @@ def _snapshot_unrelated(repo, tree, cfg, target, source, test_files):
     listed = TS._listed(tree)
     if listed is None:
         return None
+    static_reach = _import_reach(tree, changed, [path for path in listed if path.endswith(".py")])
+    if static_reach is None:
+        return None
+    if test_files.intersection(static_reach):
+        return False
     # CI's hub/hop/budget limits are speed heuristics, not proof of disjointness. For this safety
     # decision bound work by repository size instead, and take every import, name and read route.
     breadth = max(1, len(listed))

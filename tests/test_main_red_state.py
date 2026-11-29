@@ -35,6 +35,7 @@ def _proof_ready(monkeypatch) -> None:
         LM.TS, "_listed", lambda *args, **kwargs: ["components/a.py", "tests/test_red.py"]
     )
     monkeypatch.setattr(LM, "_dynamic_execution", lambda *args, **kwargs: False)
+    monkeypatch.setattr(LM, "_import_reach", lambda *args, **kwargs: set())
 
 
 def _shas(n: int) -> list[str]:
@@ -628,24 +629,67 @@ def test_promiscuous_proof_uses_the_original_snapshot(repo: Path, monkeypatch) -
     _git(tree, "add", "components/reached.py")
     _git(tree, "commit", "-qm", "original overlapping commit")
 
-    original_select = LM.TS.select
+    original_build = LM.TR.build
     advanced = False
 
     def remove_the_import(*args, **kwargs):
+        graph = original_build(*args, **kwargs)
         nonlocal advanced
         if not advanced:
             advanced = True
             (tree / "tests/test_red.py").write_text("def test_red():\n    assert True\n")
             _git(tree, "add", "tests/test_red.py")
             _git(tree, "commit", "-qm", "later graph change")
-        return original_select(*args, **kwargs)
+        return graph
 
-    monkeypatch.setattr(LM.TS, "select", remove_the_import)
+    monkeypatch.setattr(LM.TR, "build", remove_the_import)
     holder = _state(repo).items["T12"].lease.holder
     result = api.merge_item(repo, "T12", agent=holder)
     assert result.exit == 3 and advanced
     assert "could not prove" in result.reason or "overlaps" in result.reason
     assert _git(repo, "show", "main:components/reached.py") == "VALUE = 1"
+
+
+def test_promiscuous_holds_reexport_import_reach(repo: Path) -> None:
+    _init(repo)
+    (repo / "pkg").mkdir()
+    (repo / "tests").mkdir()
+    (repo / "pkg/a.py").write_text("VALUE = 1\n")
+    (repo / "pkg/__init__.py").write_text("from .a import VALUE\n")
+    (repo / "worker.py").write_text("from pkg import VALUE\n")
+    (repo / "tests/test_red.py").write_text("import worker\n\ndef test_red():\n    assert True\n")
+    _git(repo, "add", "pkg/a.py", "pkg/__init__.py", "worker.py", "tests/test_red.py")
+    _git(repo, "commit", "-qm", "facade sources")
+    first = _git(repo, "rev-parse", "HEAD")
+    _record(repo, first, {})
+    second = _commit(repo, "base")
+    _record(repo, second, {"tests/test_red.py::test_red": "bang"})
+
+    code, out, err = _merge_new_file(repo, "T13", "pkg/a.py", "VALUE = 2\n")
+    assert code == 3 and "overlaps" in (out + err).lower()
+    assert "proven unrelated" not in out + err
+
+
+def test_promiscuous_holds_async_subprocess_reach(repo: Path) -> None:
+    _init(repo)
+    (repo / "components").mkdir()
+    (repo / "tests").mkdir()
+    (repo / "components/runner.py").write_text("VALUE = 1\n")
+    (repo / "tests/test_red.py").write_text(
+        "import asyncio\n\n"
+        "def test_red():\n"
+        "    asyncio.create_subprocess_exec('python', '-m', 'components.runner')\n"
+    )
+    _git(repo, "add", "components/runner.py", "tests/test_red.py")
+    _git(repo, "commit", "-qm", "async sources")
+    first = _git(repo, "rev-parse", "HEAD")
+    _record(repo, first, {})
+    second = _commit(repo, "base")
+    _record(repo, second, {"tests/test_red.py::test_red": "bang"})
+
+    code, out, err = _merge_new_file(repo, "T14", "components/runner.py", "VALUE = 2\n")
+    assert code == 3 and "could not prove" in (out + err).lower()
+    assert "proven unrelated" not in out + err
 
 
 def test_promiscuous_is_the_default_and_only_lands_proven_unrelated_changes() -> None:
