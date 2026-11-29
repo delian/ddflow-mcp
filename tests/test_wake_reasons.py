@@ -155,6 +155,32 @@ def test_b69949df6ea_a_dry_run_brief_shows_pending_without_consuming_it(proj):
     assert IB.delivered(proj, LANE) == []
 
 
+def test_b69949df6ea_brief_never_discards_a_message_its_retained_copy_cannot_hold(
+    proj, monkeypatch
+):
+    assert _queue_status_at_cap(proj).ok
+    write = IB.atomic_write
+
+    def fail_retained(path, text):
+        if path.parent.name == "delivered":
+            raise OSError("simulated full filesystem")
+        return write(path, text)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(IB, "atomic_write", fail_retained)
+        shown = A.brief(proj, agent=LANE, check_recovery=False)
+        assert shown.ok
+        assert "50 message(s) left pending" in shown.data["text"]
+        assert "retained copy" in shown.data["text"]
+        assert len(IB.pending(proj, LANE)) == 50
+        assert IB.delivered(proj, LANE) == []
+
+    recovered = A.brief(proj, agent=LANE, check_recovery=False)
+    assert "actual status table" in recovered.data["text"]
+    assert IB.pending(proj, LANE) == []
+    assert len(IB.delivered(proj, LANE)) == 50
+
+
 def test_b69949df6ea_dry_run_truncation_names_a_route_that_can_reach_pending_text(proj):
     assert _queue_status_at_cap(proj).ok
 
