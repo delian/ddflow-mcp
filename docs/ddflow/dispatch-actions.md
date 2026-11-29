@@ -86,7 +86,7 @@ The verbs are:
 | `approve-relay` | Surface the exact existing approval id/digest/expiry plus visible waiting reason. Malformed/missing identity is rejected. The exact read-only route never invents a fresh approval, and ids let the control session avoid duplicate relays |
 | `refill` | A ready item from the same `next`/monitor schedule and slot/conflict admission, assigned to an admitted template or the generic self/next fallback |
 | `park` | The existing `ddflow lanes park <item>` route for an over-limit lane |
-| `wait` | No admitted action: re-read later, with a named reason and no silent empty result unless `act.wait=off` is chosen explicitly |
+| `wait` | No admitted action: re-read later, with a named reason and no silent empty result; `act.wait=off` preserves the same non-executing reason with `mode=off` |
 | `stop` | The hard kill file/disabled lifecycle stop; inspecting/clearing the stop is a person's act |
 
 Advisor and monitor rows for the same lane/item are coalesced, not issued as competing recover and
@@ -98,7 +98,7 @@ resume actions. Both evidence records remain attached.
 
 - `recover`, `complete`, `resume`, `verify`, `refill`, and the non-mutating `wait` default to `auto`.
 - `approve-relay`, `park`, and `stop` default to `ask`.
-- `off` omits the row and counts it under `actions_omitted`.
+- `off` omits cost-bearing automatic/ask work and counts it under `actions_omitted`. `approve-relay` and `wait` keep a non-executing `mode=off` visibility row instead.
 
 The caps are set by config file, `ddflow config`, or the existing configuration MCP route:
 
@@ -126,7 +126,7 @@ The fallback preserves the exact CLI/MCP call and question for a person but neve
 original `agent_action` delegation.
 At positive budgets all explicit adoption questions remain; the cap never starves a later person's
 exact `ddflow lanes adopt` route. Automatic wait rows are admitted only in remaining automatic
-capacity, with real over-cap rows counted by `actions_omitted`. A pending approval never hides unless the operator explicitly sets `act.approve-relay=off`; the same explicit `off` choice can suppress any other default visibility guarantee above. Other controllers' lanes are listed only
+capacity, with real over-cap rows counted by `actions_omitted`. A pending approval never hides: `act.approve-relay=off` keeps a non-executing `mode=off` row with its exact identity and read-only route. Explicit `off` suppresses other defaulted work, not the operator's waiting evidence. Other controllers' lanes are listed only
 under `peers`, never steered or counted as free capacity. The retained legacy `moves` projection
 mirrors the final actions: `resume=off`, a required person-only resume/adoption, or a blocked owner
 has no executable legacy RESUME row or rendered instruction. Allowed auto recover/refill/resume and

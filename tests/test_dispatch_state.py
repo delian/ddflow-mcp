@@ -188,11 +188,17 @@ def test_durable_audit_repairs_pending_or_lost_marker(repo, monkeypatch, keep_pe
             "actions": 0,
         },
     )
+    dispatch_api._write_pause(repo, log, False, "fixture")
     if not keep_pending:
         pending.unlink()
     assert not done.exists()
 
-    assert dispatch_api._begin_tick(log, stream) == "done"
+    def no_history_read(*args, **kwargs):
+        raise AssertionError("bounded audit recovery unexpectedly parsed complete history")
+
+    with monkeypatch.context() as history_guard:
+        history_guard.setattr(EventLog, "read_all", no_history_read)
+        assert dispatch_api._begin_tick(log, stream) == "done"
     assert done.exists() and not pending.exists()
 
     def unnecessary_full_scan(_events):
@@ -216,9 +222,10 @@ def test_missing_audit_cursor_shard_requests_reconstruction(monkeypatch):
         raise FileNotFoundError("cursor shard removed")
 
     monkeypatch.setattr(pause_api, "_shard_file", missing)
-    assert pause_api._audit_window(
-        object(), {"shard": "worker.jsonl", "offset": 0, "bytes": 1}
-    ) is None
+    assert (
+        pause_api._audit_window(object(), {"shard": "worker.jsonl", "offset": 0, "bytes": 1})
+        is None
+    )
 
 
 def test_audit_locator_repairs_legacy_done_and_bounds_warm_reuse(repo, monkeypatch):

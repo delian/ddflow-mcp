@@ -70,12 +70,14 @@ def test_warm_tick_and_pause_use_bounded_index_under_lock(repo, monkeypatch):
     monkeypatch.setattr(EventLog, "read_all", no_history_scan)
     monkeypatch.setattr(dispatch_api, "_audit_tick", observed_audit)
     assert dispatch(repo, agent="controller", pause=True, briefs=False).data["state"] == "paused"
+    assert dispatch_api._pause_state(EventLog(repo, "controller")) is True
+    diagnostic_calls = len(digests)
     assert dispatch(repo, agent="controller", mode="tick", briefs=False).exit == 0
     resumed = dispatch(repo, agent="controller", pause=False, briefs=False)
     assert resumed.data["state"] == "work"
     assert entered[0] > 0
     assert len(calls) == 1
-    assert len(digests) == 3, "pause, tick and resume each validate one prefix outside the lock"
+    assert len(digests) == diagnostic_calls + 2
 
 
 def test_foreign_live_pending_tick_is_never_stolen(repo, sleeper, monkeypatch):
@@ -527,6 +529,7 @@ def test_restored_shard_with_older_pause_cannot_override_newer_cache(repo):
     from ddflow.services.dispatch import actions as action_service
 
     run_cli(repo, "init")
+    EventLog(repo, "seed").append("session.note", "seed", {"text": "earlier global event"})
     assert dispatch(repo, agent="controller", pause=True, briefs=False).exit == 0
     log = EventLog(repo, "controller")
     assert FS.read_json(dispatch_api._index_dir(repo) / "paused.json")["paused"] is True
@@ -535,11 +538,12 @@ def test_restored_shard_with_older_pause_cannot_override_newer_cache(repo):
     rows = restored.shard.read_text(encoding="utf-8").splitlines()
     event = json.loads(rows[-1])
     event["lamport"] = 0
+    event["id"] = Event.from_json(json.dumps(event)).compute_id()
     rows[-1] = json.dumps(event, separators=(",", ":"))
     restored.shard.write_text("\n".join(rows) + "\n", encoding="utf-8")
 
     assert action_service.is_paused(log.read_all()) is True
-    assert dispatch_api._pause_state(log) is None
+    assert dispatch_api._pause_state(log) is True
     drained = dispatch(repo, agent="controller", mode="tick", briefs=False)
     assert drained.data["state"] == "paused"
     assert drained.data["starts"] == []

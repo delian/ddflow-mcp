@@ -261,9 +261,7 @@ def test_withheld_fill_cannot_reappear_as_fallback_launch(log, cfg):
         monitored=[Act("fill", "READY", "ready")],
         remaining={},
         recovery_blocks={},
-        monitored_rows=[
-            {"verb": "fill", "state": "actionable", "item": "READY", "lane": "lane-b"}
-        ],
+        monitored_rows=[{"verb": "fill", "state": "actionable", "item": "READY", "lane": "lane-b"}],
         rows=[],
         me="controller",
         briefs=False,

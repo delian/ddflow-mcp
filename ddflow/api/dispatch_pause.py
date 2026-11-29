@@ -34,6 +34,28 @@ def _audit_locator(path: Path, event: Event, offset: int, record: bytes) -> dict
     }
 
 
+def _recent_audit_locator(log, fingerprint: str) -> dict[str, Any] | None:
+    """Locate a just-appended audit line without reparsing older shards."""
+    try:
+        data, size = TAIL.tail_bytes(log.shard, _PENDING_MAX_BYTES + 1)
+        body = data[:-1] if data.endswith(b"\n") else data
+        line = body.rsplit(b"\n", 1)[-1]
+        event = Event.from_json(line.decode("utf-8"))
+    except (
+        AttributeError,
+        IndexError,
+        KeyError,
+        OSError,
+        TypeError,
+        UnicodeDecodeError,
+        ValueError,
+    ):
+        return None
+    if event.kind != "dispatch.acted" or event.data.get("fingerprint") != fingerprint:
+        return None
+    return _audit_locator(log.shard, event, size - len(line) - int(data.endswith(b"\n")), line)
+
+
 def _audit_window(log, locator: Any) -> tuple[Path, int, int, int] | None:
     """Validate the compact, bounded cursor without reading the shard body."""
     if not isinstance(locator, dict):
@@ -163,14 +185,54 @@ def _appended_events(path: Path, offset: int, size: int) -> list[Event] | None:
     events = []
     for line in appended.splitlines():
         try:
-            events.append(Event.from_json(line.decode("utf-8")))
+            event = Event.from_json(line.decode("utf-8"))
+            if event.id and event.compute_id() != event.id:
+                return None
+            events.append(event)
         except (AttributeError, KeyError, TypeError, UnicodeDecodeError, ValueError):
             continue
     return events
 
 
-def _newer_pause_flag(log, before: Any, default: bool) -> bool | None:
-    """Read only appended bytes after saved shard sizes; None means repair the prefix."""
+def _pause_ticket(event: Event) -> tuple[int, str, str]:
+    if type(event.lamport) is not int or event.lamport < 0:
+        raise ValueError("malformed pause event lamport")
+    identifier = event.id or event.compute_id()
+    if not isinstance(identifier, str) or not identifier:
+        raise ValueError("malformed pause event id")
+    return event.lamport, event.agent, identifier
+
+
+def _pause_transition(events: Any) -> dict[str, Any] | None:
+    for event in reversed(list(events)):
+        if event.kind == "dispatch.paused":
+            lamport, _author, identifier = _pause_ticket(event)
+            return {"lamport": lamport, "agent": event.agent, "id": identifier}
+    return None
+
+
+def _saved_transition(value: Any) -> tuple[int | str, ...] | None:
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        return ()
+    known = (value.get("lamport"), value.get("agent"), value.get("id"))
+    if (
+        type(known[0]) is not int
+        or known[0] < 0
+        or not isinstance(known[1], str)
+        or not isinstance(known[2], str)
+        or not known[2]
+    ):
+        return ()
+    return known
+
+
+def _newer_pause_flag(
+    log, before: Any, default: bool, saved_transition: Any = None
+) -> bool | None:
+    """Read appended flags which cannot predate the saved authoritative transition."""
+    known = _saved_transition(saved_transition)
     try:
         previous = {name: (size, high) for name, size, high in before}
         marks = _shard_mark(log)
@@ -192,16 +254,19 @@ def _newer_pause_flag(log, before: Any, default: bool) -> bool | None:
             return None
         for ev in events:
             if ev.kind == "dispatch.paused" and ev.subject == "dispatch":
-                # A newly appearing shard may have been restored out-of-band. Its
-                # pause carries no cached global ordering, so use the full authoritative order.
-                if name not in previous:
+                # A newly appearing shard may be either a real actor or a restore.
+                # A persisted transition clock distinguishes it; old-format clocks require a rebuild.
+                if name not in previous and known is None:
                     return None
                 if type(ev.data.get("paused")) is not bool:
                     raise ValueError("malformed dispatch.paused flag in durable log")
                 candidates.append(ev)
     if not candidates:
         return default
-    return max(candidates, key=lambda ev: (ev.lamport, ev.ts)).data["paused"]
+    latest = max(candidates, key=_pause_ticket)
+    if known is not None and _pause_ticket(latest) <= known:
+        return default
+    return latest.data["paused"]
 
 
 def _pause_state(log, checkpoint: dict | None = None) -> bool | None:
@@ -216,13 +281,17 @@ def _pause_state(log, checkpoint: dict | None = None) -> bool | None:
         return None
     current_marks = _shard_mark(log)
     if before != current_marks:
-        paused = _newer_pause_flag(log, before, marker["paused"])
+        paused = _newer_pause_flag(log, before, marker["paused"], marker.get("transition"))
     else:
         paused = marker["paused"]
     if paused is None:
         return None
     if checkpoint is not None:
         checkpoint.update(
-            paused=paused, mark=before, proof=marker["proof"], current_mark=current_marks
+            paused=paused,
+            mark=before,
+            proof=marker["proof"],
+            current_mark=current_marks,
+            transition=marker.get("transition"),
         )
     return paused

@@ -59,6 +59,8 @@ from .dispatch_pause import (
     _index_dir,
     _make_pause_proof,
     _pause_state,
+    _pause_transition,
+    _recent_audit_locator,
     _shard_file,
     _shard_mark,
 )
@@ -84,10 +86,12 @@ MODES = ("plan", "tick")
 
 __all__ = [
     "OW",
+    "TAIL",
     "L",
     "_admit_rows",
     "_admitted_start_items",
     "_append_only_forward",
+    "_audit_locator",
     "_fact_harness",
     "_foreign_recovery_blocks",
     "_launch_allowed",
@@ -142,9 +146,7 @@ def _complete_marker(log, stream: dict[str, Any], done: Path, pending: Path | No
     # The optimistic decide callback and post-append finalization share this lock.
     # Neither may observe/delete another writer's still-unrecorded reservation.
     with log.transaction():
-        return _complete_marker_locked(
-            log, stream, done, pending, stream.get("_pause_checkpoint")
-        )
+        return _complete_marker_locked(log, stream, done, pending, stream.get("_pause_checkpoint"))
 
 
 def _complete_marker_locked(
@@ -266,7 +268,7 @@ def _begin_tick(log, stream: dict[str, Any]) -> str | None:
     lost = (
         not pending.exists()
         and not done.exists()
-        and fingerprint in ACT.acted_fingerprints(log.read_all())
+        and _recent_audit_locator(log, fingerprint) is not None
     )
     with log.transaction():
         if lost:
@@ -291,7 +293,8 @@ def _begin_tick_locked(log, stream: dict[str, Any]) -> str | None:
             audit = refreshed.get("audit") if isinstance(refreshed, dict) else None
         return "done" if _audit_is_proven(log, fingerprint, audit) else None
     if pending.exists():
-        if fingerprint in ACT.acted_fingerprints(log.read_all()):
+        audit = _recent_audit_locator(log, fingerprint)
+        if audit is not None and _audit_is_proven(log, fingerprint, audit):
             return "done" if _complete_marker_locked(log, stream, done, pending) else None
         state, marker_digest = _pending_process(log, pending)
         if state == "ours":
@@ -327,23 +330,20 @@ def _write_pause(
     *,
     mark: list[list[Any]] | None = None,
     checkpoint: dict | None = None,
+    transition: dict | None = None,
 ) -> None:
     if checkpoint is not None and "proof" in checkpoint:
         shards, proof = checkpoint["mark"], checkpoint["proof"]
     else:
         shards = _shard_mark(log) if mark is None else mark
         proof = _make_pause_proof(log, shards)
+    if transition is None and checkpoint is not None:
+        transition = checkpoint.get("transition")
+    record = {"paused": paused, "controller": controller, "mark": shards, "proof": proof}
+    if transition is not None:
+        record["transition"] = transition
     FS.atomic_write(
-        _index_dir(repo) / "paused.json",
-        json.dumps(
-            {
-                "paused": paused,
-                "controller": controller,
-                "mark": shards,
-                "proof": proof,
-            },
-            sort_keys=True,
-        ),
+        _index_dir(repo) / "paused.json", json.dumps(record, sort_keys=True)
     )
 
 
@@ -367,34 +367,12 @@ def _rebuild_index(log) -> bool:
                 ),
             )
         paused = ACT.is_paused(events)
-        _write_pause(repo, log, paused, "migrated", mark=mark)
+        _write_pause(repo, log, paused, "migrated", mark=mark, transition=_pause_transition(events))
         FS.atomic_write(
             _index_dir(repo) / "ready.json",
             json.dumps({"schema": "dispatch-index@1", "covered": len(events)}),
         )
         return paused
-
-
-def _recent_audit_locator(log, fingerprint: str) -> dict[str, Any] | None:
-    """Locate the just-appended audit line without reparsing its older shards."""
-    try:
-        data, size = TAIL.tail_bytes(log.shard, _PENDING_MAX_BYTES + 1)
-        body = data[:-1] if data.endswith(b"\n") else data
-        line = body.rsplit(b"\n", 1)[-1]
-        event = Event.from_json(line.decode("utf-8"))
-    except (
-        AttributeError,
-        IndexError,
-        KeyError,
-        OSError,
-        TypeError,
-        UnicodeDecodeError,
-        ValueError,
-    ):
-        return None
-    if event.kind != "dispatch.acted" or event.data.get("fingerprint") != fingerprint:
-        return None
-    return _audit_locator(log.shard, event, size - len(line) - int(data.endswith(b"\n")), line)
 
 
 def _read_audit_window(log, window: tuple[Path, int, int, int]) -> bytes | None:
@@ -452,12 +430,19 @@ def _set_pause(log, cfg, st, controller: str, pause: bool | None) -> None:
             current = _rebuild_index(log)
             pause_checkpoint = {}
         if current != pause:
-            log.append(
+            appended = log.append(
                 "dispatch.paused",
                 "dispatch",
                 {"paused": pause, "controller": controller},
             )
-            _write_pause(log.root, log, pause, controller, checkpoint=pause_checkpoint)
+            _write_pause(
+                log.root,
+                log,
+                pause,
+                controller,
+                checkpoint=pause_checkpoint,
+                transition=_pause_transition([appended]),
+            )
 
 
 @dataclass

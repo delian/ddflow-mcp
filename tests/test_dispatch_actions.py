@@ -363,7 +363,10 @@ def test_approve_off_never_validates_or_emits_malformed_approval(cfg, monkeypatc
         "agent_action": {"instruction": "emitted even if off"},
     }
     out = contract(cfg, [row], controller="controller")
-    assert all(a["verb"] != "approve-relay" for a in out["actions"])
+    assert len(out["actions"]) == 1
+    assert out["actions"][0]["verb"] == "approve-relay"
+    assert out["actions"][0]["mode"] == "off"
+    assert "agent_action" not in out["actions"][0]
 
 
 def test_passive_recovery_and_wait_rows_share_cap(cfg):
@@ -480,14 +483,17 @@ def test_ask_mode_refill_never_becomes_an_automatic_nudge_start(repo):
     assert "X" * 500 not in compact
 
 
-def test_wait_off_produces_a_bounded_empty_idle_stream(repo):
+def test_wait_off_preserves_visible_bounded_idle_stream(repo):
     run_cli(repo, "init")
     code, out, err = run_cli(repo, "config", "dispatch.act.wait", "off")
     assert code == 0, out + err
 
     result = dispatch(repo, agent="controller", briefs=False)
 
-    assert result.data["actions"] == []
+    assert len(result.data["actions"]) == 1
+    action = result.data["actions"][0]
+    assert action["verb"] == "wait" and action["mode"] == "off"
+    assert action["why"] and action["next_call"]
     assert result.data["state"] == "waiting"
 
 

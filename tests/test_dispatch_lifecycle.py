@@ -253,6 +253,25 @@ def test_resume_merging_requires_nonempty_item_and_one_lane_identity():
     assert _merge_resume([recover], "lane-a", "ITEM", "same lane and item")
 
 
+def test_off_approval_relay_preserves_read_only_identity(repo):
+    from test_orchestrator_monitor import _committed_paused_worktree, _request_paused_approval
+
+    _committed_paused_worktree(repo)
+    _request_paused_approval(repo)
+    assert run_cli(repo, "config", "dispatch.act.approve-relay", "off")[0] == 0
+    result = dispatch(repo, agent="controller", briefs=False)
+    relay = next(row for row in result.data["actions"] if row["verb"] == "approve-relay")
+    approval = relay["approval"]
+    assert relay["mode"] == "off" and relay["owner"] == "operator"
+    assert all(approval[key] for key in ("id", "digest", "expires_at"))
+    assert approval["id"] in relay["question"] and approval["digest"] in relay["question"]
+    assert approval["expires_at"] in relay["question"]
+    assert relay["next_call"]["cli"].startswith(f"ddflow approvals ask {approval['id']}")
+    assert relay["next_call"]["cli"].endswith(f" --repo {repo}")
+    assert relay["next_call"]["mcp"]["tool"] == "ddflow_digest"
+    assert "agent_action" not in relay
+
+
 def test_unowned_stopped_lane_requires_explicit_adoption_not_a_fake_peer(cfg):
     from ddflow.services.dispatch.actions import Rest, contract
 
