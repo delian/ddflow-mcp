@@ -238,6 +238,11 @@ def _measured(log, cfg, full: bool, command: str) -> list[float]:
     return [] if full or command else AD.measured_rates(log.read_all(), cfg)
 
 
+def _should_record_item_gate(item: str, command: str, in_ci_gate: bool, full: bool) -> bool:
+    """Only an item ci run, not a full integration run, is the item's ci gate evidence."""
+    return bool(item and not command and not in_ci_gate and not full)
+
+
 def _suite_class(st, item: str) -> str | None:
     """The priority class a ci run of ``item`` names explicitly, or None for the default: the
     holder label by `[suites].class_patterns`, or a surrounding `suite_class("integrator")`
@@ -326,7 +331,7 @@ def run(
     if res.run:
         data["run_line"] = CM.run_line(res.run)
     _auto_fix_ruff(repo, cfg, st, item, res, data)
-    if item and not command and not in_ci_gate and not full:
+    if _should_record_item_gate(item, command, in_ci_gate, full):
         why = _record_gate(repo, item, res, agent, called_from, data)
         data["recorded"] = {
             "item": item,
