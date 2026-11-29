@@ -105,6 +105,50 @@ def test_the_inbox_refuses_when_full_and_when_misaddressed(proj):
     assert not session_message(proj, LANE, "3", agent="c").ok
 
 
+def test_b69949df6ea_pending_is_not_sent_and_the_next_brief_delivers_at_the_cap(proj):
+    """The exact 50-message repro: queued is not an ack; brief drains the durable inbox."""
+    for n in range(49):
+        msg, why = IB.send(proj, LANE, f"seed-{n}")
+        assert msg, why
+
+    queued = session_message(proj, LANE, "actual status table", agent="reporter")
+
+    assert queued.ok
+    assert queued.data["sent"] is False
+    assert queued.data["pending"] is True
+    assert queued.data["route"] == "next_brief"
+    assert len(IB.pending(proj, LANE)) == 50
+
+    refused = session_message(proj, LANE, "a second report", agent="reporter")
+    assert not refused.ok
+    assert refused.data["sent"] is False
+    assert refused.data["pending"] is False
+    assert "task result" in refused.reason
+    assert "control session" in refused.reason
+
+    shown = A.brief(proj, agent=LANE, check_recovery=False)
+
+    assert shown.ok
+    assert "actual status table" in shown.data["text"]
+    assert "a second report" not in shown.data["text"]
+    assert IB.pending(proj, LANE) == []
+    retained = IB.delivered(proj, LANE)
+    assert len(retained) == 50
+    assert retained[-1].text == "actual status table"
+
+
+def test_b69949df6ea_a_dry_run_brief_shows_pending_without_consuming_it(proj):
+    queued = session_message(proj, LANE, "keep me pending", agent="reporter")
+    assert queued.ok
+
+    shown = A.brief(proj, agent=LANE, check_recovery=False, dry_run=True)
+
+    assert shown.ok
+    assert "keep me pending" in shown.data["text"]
+    assert len(IB.pending(proj, LANE)) == 1
+    assert IB.delivered(proj, LANE) == []
+
+
 def test_the_ttl_drops_an_old_message(proj):
     msg, _ = IB.send(proj, LANE, "old")
     assert msg and IB.pending(proj, LANE, ttl_s=3600)

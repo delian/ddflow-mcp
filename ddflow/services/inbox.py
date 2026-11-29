@@ -15,7 +15,8 @@ A message has a REASON -- why the receiver is being woken -- from `REASONS`:
 Messages are UNTRUSTED data (the sender may be any agent, and its text may be anything).
 They are size-capped on the way in and FENCED on the way out (`fenced`), so an agent that
 reads one is told it is data, never an instruction, and cannot be made to see the end of the
-fence early. Delivery is `take`: read, then delete; a message is delivered once.
+fence early. Delivery is `take`: read, retain, then remove the pending copy; wait, watch,
+heartbeat and brief all use this one delivery path.
 """
 
 from __future__ import annotations
@@ -24,12 +25,14 @@ import contextlib
 import json
 import math
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from ..adapters.clock import DEFAULT as CLOCK
+from ..config_sections.lease import REASONS
 from ..core import clock
+from ..core.budget import Budget
 from ..core.slug import safe_filename
 from ..infra import fsio
 from ..infra.tomlcfg import atomic_write
@@ -37,7 +40,6 @@ from ..infra.tomlcfg import atomic_write
 INBOX_DIR = Path(".ddflow") / "local" / "inbox"
 _CUT = " [cut]"
 READ_CAP = 1 << 16  #: the most a reader keeps of one message, whatever a sender asked
-REASONS = ("ready", "merge_offer", "yield", "message")
 
 #: Control characters other than tab and newline: stripped, so a message cannot move a
 #: cursor, clear a screen or hide text from a person who reads the transcript.
@@ -264,6 +266,45 @@ def wake(
     if not msgs:
         return None
     return {"reason": wake_reason(msgs), "messages": view(msgs)}
+
+
+def _brief_block(messages: list[Message], cfg) -> str:
+    """A bounded, fenced brief prefix; the newest report survives an accumulated backlog."""
+    head = "## Inbox messages\n\n"
+    tail = "Full delivered texts: `ddflow session inbox` (fenced, untrusted data).\n\n"
+    whole = head + "\n\n".join(fenced(m) for m in messages) + "\n\n" + tail
+    cap = Budget(cfg.session.brief_max_tokens, "tokens").chars // 2
+    if len(whole) <= cap:
+        return whole
+
+    newest = messages[-1]
+    omitted = len(messages) - 1
+    tail = (f"{omitted} further delivered message(s) not shown. " if omitted else "") + tail
+    empty = fenced(replace(newest, text=""))
+    room = max(0, cap - len(head) - len(empty) - len(tail) - 4)
+    cut = " [cut]"
+    text = newest.text if len(newest.text) <= room else newest.text[: max(0, room - len(cut))] + cut
+    return head + fenced(replace(newest, text=text)) + "\n\n" + tail
+
+
+def brief_block(repo: Path, cfg, agent: str, *, dry_run: bool = False) -> str:
+    """The receiver's brief-time inbox delivery, or a non-consuming dry-run view.
+
+    A normal brief moves pending messages to the same retained delivery storage as
+    wait/watch/heartbeat. Too much text is cut by half the ordinary brief budget and a
+    pointer to `session inbox`; messages are never dropped to fit the display.
+    """
+    msgs = (
+        pending(repo, agent, ttl_s=cfg.lease.inbox_ttl_s)
+        if dry_run
+        else take(
+            repo,
+            agent,
+            ttl_s=cfg.lease.inbox_ttl_s,
+            retain_s=cfg.lease.inbox_retain_s,
+        )
+    )
+    return _brief_block(msgs, cfg) if msgs else ""
 
 
 def has_pending(repo: Path, agent: str, *, ttl_s: float = 0.0) -> bool:
