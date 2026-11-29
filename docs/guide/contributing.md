@@ -360,6 +360,8 @@ ddflow review triage T1 --gate critic --finding 3 --refuted --probe "tests/test_
 ddflow review triage T1 --gate critic --finding 1 --confirmed --probe "fixed in 4f2a, test_y"
 ```
 
+A refutation's `--probe` must name something that can be checked later: a test id, a file path, a commit sha, or the command that ran, with its argument, between backticks, for example `` --probe 'ran `make lint`: clean' `` (single-quote it in a shell, or the backticks run the command there instead). Prose that only describes a run is refused.
+
 `--chunk` re-runs the named chunks of the **same cut** — the same diff, `max_chunk_chars`
 and reviewer, checked before anything is sent — and merges their coverage into the gate's
 recorded outcome. `review triage` records what became of each finding as its own event

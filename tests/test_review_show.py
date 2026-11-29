@@ -22,7 +22,7 @@ OK, FAIL = 0, 1
 def test_show_lists_the_numbered_findings_with_digest_and_triage_state(repo, tmp_path):
     _setup(repo, tmp_path)
     _full_review(repo)
-    _triage(repo, 1, "refuted", "ran it: no such bug")
+    _triage(repo, 1, "refuted", "`pytest -k one`: no such bug")
     out = api.review_show(repo, "T1", gate="critic")
     assert out.exit == OK, out.reason
     rows = out.data["findings"]["critic"]
@@ -30,7 +30,7 @@ def test_show_lists_the_numbered_findings_with_digest_and_triage_state(repo, tmp
     assert [r["triage"] for r in rows] == ["refuted", "untriaged"]
     assert all(len(r["digest"]) == 16 for r in rows)
     assert rows[0]["severity"] == "HIGH" and rows[0]["location"].startswith("a.py")
-    assert rows[0]["probe"] == "ran it: no such bug"
+    assert rows[0]["probe"] == "`pytest -k one`: no such bug"
     assert "#1 [HIGH]" in out.data["text"] and "UNTRIAGED" in out.data["text"]
     assert "1 refuted, 0 confirmed, 1 untriaged" in out.data["text"]
 
