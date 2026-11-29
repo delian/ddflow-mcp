@@ -412,6 +412,7 @@ def ci_tool(
     """The `ddflow_ci` tool: action run | status | failed-first | log. ``ref`` empty is no ref (the held item's
     branch, Be81c39acb8); a ref named, `HEAD` included, is taken at its word (B8f41346d9f)."""
     if action == "run":
+        explicit_ref = bool(ref)
         if not ref:
             ref = held_item(repo, agent, called_from)
         return run(
@@ -423,7 +424,7 @@ def ci_tool(
             called_from=called_from,
             full=full,
             timeout_s=timeout_s,
-            record_full=bool(ref),
+            record_full=explicit_ref,
         )
     if action == "failed-first":
         if base or command or full or timeout_s is not None:
