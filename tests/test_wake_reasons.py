@@ -186,6 +186,32 @@ def test_b69949df6ea_deferred_comes_from_the_same_scan_that_attempts_delivery(pr
     assert [m.text for m in read_pending(proj, LANE)] == ["arrived during the scan"]
 
 
+def test_b69949df6ea_tiny_mixed_delivery_deferred_count_never_renders_message_repr(
+    proj, monkeypatch
+):
+    for text in ("secret deferred body ```", "retained body"):
+        msg, why = IB.send(proj, LANE, text)
+        assert msg, why
+    write = IB.atomic_write
+    first_file = IB.pending(proj, LANE)[0].file
+
+    def fail_first_retained(path, text):
+        if path.parent.name == "delivered" and path.name == first_file:
+            raise OSError("full")
+        return write(path, text)
+
+    monkeypatch.setattr(IB, "atomic_write", fail_first_retained)
+    assert run_cli(proj, "config", "--set", "session.brief_max_tokens", "1")[0] == 0
+    block = IB.brief_block(proj, Config.load(proj), LANE)
+
+    assert len(block) <= 2
+    assert block.startswith("1")  # one deferred, one delivered; never repr(list[Message])
+    assert "Message" not in block
+    assert "secret" not in block
+    assert [m.text for m in IB.pending(proj, LANE)] == ["secret deferred body ```"]
+    assert [m.text for m in IB.delivered(proj, LANE)] == ["retained body"]
+
+
 def test_b69949df6ea_tiny_brief_budget_with_no_retained_copy_still_does_not_crash(
     proj, monkeypatch
 ):
