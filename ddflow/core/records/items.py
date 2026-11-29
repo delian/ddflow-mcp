@@ -22,6 +22,9 @@ class Lease:
     acquired_at: float
     renewed_at: float
     ttl_s: int
+    #: Control session that acquired or re-claimed this lease. "" is a recorded sessionless
+    #: claim; None means the event predates this fact and uses the legacy lane-owner fallback.
+    session: str | None = None
     worktree: str = ""
     branch: str = ""
     globs: list[str] = field(default_factory=list)

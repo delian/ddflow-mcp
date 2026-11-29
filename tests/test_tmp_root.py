@@ -160,8 +160,56 @@ def test_a_lane_gets_its_own_tmpdir_not_the_launchers(tmp_path, monkeypatch):
     env = TR.env_for(repo, _cfg(cache_in_project=False), "lane-7", create=True)
     lane = repo / ".ddflow" / "local" / "tmp" / "lane-7"
     assert env["TMPDIR"] == str(lane) and env["PYTEST_DEBUG_TEMPROOT"] == str(lane)
+    assert env["TMP"] == str(lane) and env["TEMP"] == str(lane)
     assert lane.is_dir()
     assert "UV_CACHE_DIR" not in env and "XDG_CACHE_HOME" not in env
+
+
+def test_child_tool_output_temp_contract_uses_the_lane_root(tmp_path):
+    repo = tmp_path / "proj"
+    env = TR.env_for(repo, _cfg(cache_in_project=False), "lane-tool", create=True)
+    lane = repo / ".ddflow" / "local" / "tmp" / "lane-tool"
+    child = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import os, tempfile; "
+            "assert os.environ['TMPDIR'] == os.environ['TMP'] == os.environ['TEMP']; "
+            "print(tempfile.mkdtemp(prefix='copilot-tool-output-'))",
+        ],
+        env={**os.environ, **env},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    spill = Path(child.stdout.strip())
+    assert spill.is_dir()
+    assert spill.parent == lane
+
+
+def test_env_for_makes_its_exported_root_before_a_child_uses_it(tmp_path):
+    """B7c2eee108b: pytest creates ``pytest-of-<user>`` without making its exported parent."""
+    repo = tmp_path / "proj"
+    env = TR.env_for(repo, _cfg(cache_in_project=False), "lane-7")
+    lane = repo / ".ddflow" / "local" / "tmp" / "lane-7"
+    assert env["TMPDIR"] == str(lane)
+    assert env["PYTEST_DEBUG_TEMPROOT"] == str(lane)
+
+    child = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import os; from pathlib import Path; "
+            "root = Path(os.environ['PYTEST_DEBUG_TEMPROOT']); "
+            "(root / 'pytest-of-unknown').mkdir()",
+        ],
+        env={**os.environ, **env},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert child.returncode == 0, child.stderr
+    assert lane.is_dir() and stat.S_IMODE(lane.stat().st_mode) == 0o700
 
 
 def test_the_caches_move_into_the_project_unless_turned_off(tmp_path):
@@ -182,14 +230,19 @@ def test_a_gate_or_ci_test_command_is_in_the_project_unless_the_knob_says_otherw
 
     repo = tmp_path / "proj"
     monkeypatch.setenv("TMPDIR", "/callers/tmp")
+    monkeypatch.setenv("TMP", "/callers/tmp")
+    monkeypatch.setenv("TEMP", "/callers/tmp")
     monkeypatch.delenv("PYTEST_DEBUG_TEMPROOT", raising=False)
     lane = repo / ".ddflow" / "local" / "tmp" / "me"
     with TR.active(repo, _cfg(), "me"):
         assert os.environ["TMPDIR"] == str(lane)  # ddflow itself and its other children
+        assert os.environ["TMP"] == str(lane)
+        assert os.environ["TEMP"] == str(lane)
         off = Config()
         off.tmp.tests_in_project = False
         env = gateenv.child_env(off, ci=True)
         assert env["TMPDIR"] == "/callers/tmp" and "PYTEST_DEBUG_TEMPROOT" not in env
+        assert env["TMP"] == "/callers/tmp" and env["TEMP"] == "/callers/tmp"
         env = gateenv.child_env(Config(), ci=True)  # the default: the project's folder
         assert env["TMPDIR"] == str(lane) and env["PYTEST_DEBUG_TEMPROOT"] == str(lane)
         assert lane.is_dir()  # made for the child that inherits it
@@ -199,11 +252,15 @@ def test_an_unset_callers_temp_is_unset_again_for_the_test_command(tmp_path, mon
     from ddflow.services import gateenv
 
     monkeypatch.delenv("TMPDIR", raising=False)
+    monkeypatch.delenv("TMP", raising=False)
+    monkeypatch.delenv("TEMP", raising=False)
     with TR.active(tmp_path / "proj", _cfg(), "me"):
         assert "TMPDIR" in os.environ
         off = Config()
         off.tmp.tests_in_project = False
         assert "TMPDIR" not in gateenv.child_env(off, ci=True)
+        assert "TMP" not in gateenv.child_env(off, ci=True)
+        assert "TEMP" not in gateenv.child_env(off, ci=True)
 
 
 def test_a_child_python_makes_its_temp_files_in_the_lane_dir(tmp_path):
