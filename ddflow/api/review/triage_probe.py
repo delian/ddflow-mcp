@@ -190,7 +190,10 @@ def _runner_script_index(args: list[str]) -> int | None:
             return index
         width = _runner_option_width(arg)
         if width is None:
-            return None
+            # Unlisted runner-version switches are boolean unless known to take a
+            # value; a following script is still required (go run -race ./cmd/app).
+            index += 1
+            continue
         option, equals, value = arg.partition("=")
         if option in _RUN_OPTIONS_WITH_VALUE and equals and not value:
             return None

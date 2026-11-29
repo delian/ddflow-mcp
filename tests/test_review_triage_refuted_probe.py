@@ -204,6 +204,7 @@ def test_numeric_slash_chains_are_not_file_evidence(repo, tmp_path, probe):
     "probe",
     [
         "`cargo test -q`: fails on main",
+        "`go run -race ./cmd/app`: passes",
         "`tox -e py312`: passes",
         "`sort order`: syntactically invokes sort with its operand",
     ],
