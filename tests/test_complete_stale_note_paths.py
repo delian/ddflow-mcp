@@ -84,6 +84,7 @@ def _matching_final_tree(tmp_path):
     ).stdout.strip()
     # The round's final tree matches HEAD, but its input snapshot did not include other.py.
     it.gates["critic"].evidence["tree_sha"] = f"{head}+clean"
+    it.gates["critic"].evidence["review_kind"] = "full"
     state = SimpleNamespace(items={"T1": it})
     notes = G.stale_evidence_detail(state, Config(), "T1", d, landed=head)
     assert notes == [], "the whole-tree digest alone cannot expose the missing input file"
@@ -116,6 +117,21 @@ def test_an_empty_snapshot_emits_no_synthetic_note_Bde337082cd(tmp_path):
     d = _tree(tmp_path)
     it = _item({})
     assert C.refine_stale_notes([], it, d, "", ["mine.py"]) == []
+
+
+def test_non_review_passed_gate_with_snapshot_is_not_candidate_Be19d4a3108(tmp_path):
+    """Be19d4a3108: reviewed_paths appears on manual gate records too."""
+    d, it, notes, head = _matching_final_tree(tmp_path)
+    it.gates = {
+        "research": SimpleNamespace(
+            outcome="passed",
+            evidence={
+                "reviewed_paths": it.gates["critic"].evidence["reviewed_paths"],
+                "tree_sha": f"{head}+clean",
+            },
+        )
+    }
+    assert C.refine_stale_notes(notes, it, d, head, ["mine.py", "other.py"]) == []
 
 
 def test_a_landed_commit_is_compared_by_its_own_tree(tmp_path):

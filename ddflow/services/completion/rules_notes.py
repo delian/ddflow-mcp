@@ -82,6 +82,7 @@ def _review_candidates(it: Item, covered: set[str], changed: list[str] | None) -
         if gate not in covered
         and rec
         and rec.outcome == "passed"
+        and LB.full(rec.evidence or {}).get("review_kind")
         and isinstance(LB.full(rec.evidence or {}).get("reviewed_paths"), dict)
         and LB.full(rec.evidence or {}).get("reviewed_paths")
     ]
