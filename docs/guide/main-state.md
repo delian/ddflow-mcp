@@ -30,7 +30,9 @@ default branch, not necessarily a branch literally named `main`.
 - `promiscuous` (default): land only when the changed paths and the existing configured test-reach
   selector prove the change unrelated to every new failing test. Directly changing a failing test,
   changing a file that reaches it, unknown paths, a post-merge-check-only red, and cut, hub-limited
-  or unreadable reach evidence are held; unknown is never treated as unrelated.
+  or unreadable reach evidence are held. Files requiring whole-suite scope, unreached always-run
+  guards, and a source branch not checked out at the supplied source path are also unknown, never
+  certified unrelated from the primary checkout or an empty selection.
 - `hold`: refuse every merge that does not fix the red working branch.
 - `warn`: land the branch and name the red working branch.
 - `allow`: land under the explicit person-approved operator policy without a red warning; merge

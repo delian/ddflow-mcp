@@ -202,21 +202,24 @@ def _failed_ids(result: dict[str, Any]) -> list[str]:
 
 
 def _streak(
-    st: Any, history: Sequence[str] | None = None
+    st: Any, history: Sequence[str] | Callable[[str], bool | None] | None = None
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
     """The failed streak and newest pass on THIS branch, newest evidence first.
 
-    A result carrying a sha outside the target history belongs to another working branch. Legacy
-    results without a sha retain their prior meaning; ``evaluate``'s direct callers can also omit
-    history for compatibility with the original, unscoped pure-evidence API.
+    ``history`` is a sequence for pure evaluation or an exact per-sha ancestry predicate with no
+    suite-window truncation. False means another branch; None from the predicate means indeterminate
+    and keeps the result visible. Legacy results without a sha retain their prior meaning.
     """
     streak: list[dict[str, Any]] = []
-    branch_shas = set(history) if history is not None else None
+    branch_shas = set(history) if history is not None and not callable(history) else None
     for r in reversed(st.ci_results):
         if r.get("stage") not in MAIN_STAGES:
             continue
-        if branch_shas is not None and r.get("sha") and r.get("sha") not in branch_shas:
-            continue
+        sha = str(r.get("sha") or "")
+        if sha and (callable(history) or branch_shas is not None):
+            belongs = history(sha) if callable(history) else sha in branch_shas
+            if belongs is False:
+                continue
         if r.get("status") == "unavailable":
             continue  # the check could not run: not a failure, and no pass either (B3227b88c1a)
         if r.get("ok"):
@@ -305,7 +308,9 @@ class _Checks:
     last_ok: dict[str, Any] | None = None
 
 
-def _check_evidence(st: Any, cfg: Any, history: Sequence[str] | None = None) -> _Checks:
+def _check_evidence(
+    st: Any, cfg: Any, history: Sequence[str] | Callable[[str], bool | None] | None = None
+) -> _Checks:
     streak, last_ok = _streak(st, history)
     ids = sorted({c for r in streak for c in _failed_ids(r)})
     bugs, cleared = _bugs_of(st, cfg, ids)
@@ -394,12 +399,20 @@ def _quiet_state(
 
 
 def evaluate(
-    st: Any, cfg: Any, *, head: str, history: Sequence[str], load: Loader, branch: str = ""
+    st: Any,
+    cfg: Any,
+    *,
+    head: str,
+    history: Sequence[str],
+    load: Loader,
+    branch: str = "",
+    check_scope: Callable[[str], bool | None] | None = None,
 ) -> MainState:
     """The state of main from the folded ``st``, ``history`` (shas, head first) and ``load``
     (a sha's baseline record or None). Pure: no git, no file."""
     max_behind = max(0, int(getattr(getattr(cfg, "baseline", None), "max_behind", 0) or 0))
-    chk = _check_evidence(st, cfg, history if branch else None)
+    scope = check_scope if check_scope is not None else history if branch else None
+    chk = _check_evidence(st, cfg, scope)
     suite = _suite_evidence(st, cfg, history, load, max_behind)
     common = _common(st, head, chk, suite)
     common["branch"] = branch
@@ -442,7 +455,13 @@ def current(repo: Path, cfg: Any, st: Any, branch: str = "") -> MainState:
     def load(sha: str) -> BS.Baseline | None:
         return BS.load(repo, sha, command, keep_days=keep) if sha in stored else None
 
-    return evaluate(st, cfg, head=head, history=history, load=load, branch=branch)
+    def check_scope(sha: str) -> bool | None:
+        result = W.git(repo, "merge-base", "--is-ancestor", sha, head)
+        return result.ok if result.code in (0, 1) else None
+
+    return evaluate(
+        st, cfg, head=head, history=history, load=load, branch=branch, check_scope=check_scope
+    )
 
 
 # ---- what `merge` does with it -------------------------------------------------------------

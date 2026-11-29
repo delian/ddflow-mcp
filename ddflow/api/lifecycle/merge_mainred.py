@@ -8,7 +8,9 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from ...core import outcome as O
+from ...infra import worktree as W
 from ...services import changes as CH
+from ...services import ci_scope as CS
 from ...services import mainwatch as MW
 from ...services import testscope as TSC
 from ...services import testselect as TS
@@ -36,6 +38,19 @@ def _uncertain(selection: TS.Selection | None) -> bool:
     )
 
 
+def _source_checkout(repo: Path, tree: Path | None, branch: str) -> bool:
+    """Whether ``tree`` is the checkout of ``branch`` at its current tip, never a fallback tree."""
+    if tree is None:
+        return False
+    checked_out = W.checked_out_at(repo, branch)
+    return (
+        checked_out is not None
+        and checked_out.resolve() == tree.resolve()
+        and bool(W.rev(repo, branch))
+        and W.head_sha(tree) == W.rev(repo, branch)
+    )
+
+
 def _proven_unrelated(
     repo: Path,
     tree: Path | None,
@@ -50,10 +65,12 @@ def _proven_unrelated(
     bounds remain safety bounds here: anything cut, hub-limited or unreadable fails closed.
     """
     test_files = _red_test_files(state.new)
-    if state.checks or test_files is None or tree is None or not source_branch:
+    if state.checks or test_files is None or not source_branch:
+        return None
+    if tree is None or not _source_checkout(repo, tree, source_branch):
         return None
     changed = CH.changed_paths(repo, target, tip=source_branch, include=("committed",), fork=True)
-    if not changed:
+    if not changed or CS._infrastructure(changed):
         return None
     if test_files.intersection(changed):
         return False
@@ -61,7 +78,10 @@ def _proven_unrelated(
     if _uncertain(selection):
         return None
     reached = {test.path for test in selection.tests}
-    return False if test_files.intersection(reached) else True
+    if test_files.intersection(reached):
+        return False
+    always = set(CS.always_tests(cfg, tree))
+    return None if test_files.intersection(always) else True
 
 
 def _main_red_gate(

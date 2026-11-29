@@ -268,6 +268,7 @@ def test_hold_refuses_an_unrelated_merge_and_warn_only_says_so() -> None:
 
 def test_promiscuous_uses_changed_files_and_failed_test_reach(tmp_path, monkeypatch) -> None:
     state = MW.MainState(MW.RED, branch="main", new=("tests/test_red.py::test_red",), checks=())
+    monkeypatch.setattr(LM, "_source_checkout", lambda *args, **kwargs: True)
     monkeypatch.setattr(LM.CH, "changed_paths", lambda *args, **kwargs: ["components/unrelated.py"])
     monkeypatch.setattr(LM.TS, "select", lambda *args, **kwargs: LM.TS.Selection(base="main"))
     assert LM._proven_unrelated(tmp_path, tmp_path, Config(), state, "main", "feature") is True
@@ -281,6 +282,7 @@ def test_promiscuous_uses_changed_files_and_failed_test_reach(tmp_path, monkeypa
 
 def test_promiscuous_never_treats_unknown_reach_as_unrelated(tmp_path, monkeypatch) -> None:
     state = MW.MainState(MW.RED, branch="main", new=("tests/test_red.py::test_red",), checks=())
+    monkeypatch.setattr(LM, "_source_checkout", lambda *args, **kwargs: True)
     monkeypatch.setattr(LM.CH, "changed_paths", lambda *args, **kwargs: ["components/unrelated.py"])
     for selection in (
         None,
@@ -295,6 +297,33 @@ def test_promiscuous_never_treats_unknown_reach_as_unrelated(tmp_path, monkeypat
         assert LM._proven_unrelated(tmp_path, tmp_path, Config(), state, "main", "feature") is None
     monkeypatch.setattr(LM.CH, "changed_paths", lambda *args, **kwargs: None)
     assert LM._proven_unrelated(tmp_path, tmp_path, Config(), state, "main", "feature") is None
+
+
+def test_promiscuous_holds_whole_suite_scope_and_unreached_always_guards(
+    tmp_path, monkeypatch
+) -> None:
+    state = MW.MainState(MW.RED, branch="main", new=("tests/test_red.py::test_red",), checks=())
+    monkeypatch.setattr(LM, "_source_checkout", lambda *args, **kwargs: True)
+    monkeypatch.setattr(LM.TS, "select", lambda *args, **kwargs: LM.TS.Selection(base="main"))
+    monkeypatch.setattr(LM.CH, "changed_paths", lambda *args, **kwargs: ["uv.lock"])
+    assert LM._proven_unrelated(tmp_path, tmp_path, Config(), state, "main", "feature") is None
+
+    monkeypatch.setattr(LM.CH, "changed_paths", lambda *args, **kwargs: ["components/unrelated.py"])
+    monkeypatch.setattr(LM.CS, "always_tests", lambda *args, **kwargs: ["tests/test_red.py"])
+    assert LM._proven_unrelated(tmp_path, tmp_path, Config(), state, "main", "feature") is None
+
+    reached = LM.TS.Selection(
+        base="main", tests=[LM.TS.Selected("tests/test_red.py", "imports components.reached")]
+    )
+    monkeypatch.setattr(LM.TS, "select", lambda *args, **kwargs: reached)
+    assert LM._proven_unrelated(tmp_path, tmp_path, Config(), state, "main", "feature") is False
+
+
+def test_promiscuous_requires_the_actual_source_checkout(repo: Path) -> None:
+    _init(repo)
+    assert LM._source_checkout(repo, repo, "main")
+    _git(repo, "branch", "feature")
+    assert not LM._source_checkout(repo, repo, "feature")
 
 
 def test_red_state_and_post_merge_checks_are_relative_to_the_working_branch() -> None:
@@ -433,6 +462,19 @@ def test_current_reads_head_history_and_the_store_of_a_real_repository(repo: Pat
     got = MW.current(repo, Config.load(repo), _state(repo))
     assert got.state == MW.RED and got.head == second
     assert got.new == ("t::b",) and got.known_red == ("t::a",) and got.reference == first
+
+
+def test_old_same_branch_failure_stays_red_beyond_the_suite_window(repo: Path) -> None:
+    _init(repo)
+    old = _git(repo, "rev-parse", "HEAD")
+    cfg = Config.load(repo)
+    cfg.baseline.max_behind = 0
+    _commit(repo, "one")
+    _commit(repo, "two")
+    st = _state(repo)
+    st.ci_results.append(_bad(old, "ruff check", subject="old-red"))
+    got = MW.current(repo, cfg, st)
+    assert got.red and got.owner == "old-red" and got.checks == ("ruff check",)
 
 
 def test_current_uses_the_configured_release_branch_not_literal_main(repo: Path) -> None:
