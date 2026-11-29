@@ -137,7 +137,7 @@ def doctor_notes(st: Any, cfg: Config) -> list[str]:
 
 
 #: The variables of the temp scope that decide where a test run makes its temporary files.
-_TEST_TEMP_VARS = ("TMPDIR", "PYTEST_DEBUG_TEMPROOT")
+_TEST_TEMP_VARS = ("TMPDIR", "TMP", "TEMP", "PYTEST_DEBUG_TEMPROOT")
 
 
 def _caller_temp(env: dict[str, str]) -> None:
