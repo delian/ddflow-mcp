@@ -51,6 +51,11 @@ def _merge_head_identity(tree: Path) -> tuple[int, int, int, int] | bool | None:
     return st.st_dev, st.st_ino, st.st_ctime_ns, st.st_size
 
 
+def _merge_head_is_current(tree: Path, initial: object) -> bool:
+    """Only a known, unchanged attempt identity authorizes touching merge paths."""
+    return initial is not False and _merge_head_identity(tree) == initial
+
+
 def _drop_own_merge_head(
     tree: Path,
     source: str,

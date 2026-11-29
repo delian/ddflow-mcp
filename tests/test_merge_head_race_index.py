@@ -350,3 +350,5 @@ def test_a_restarted_same_commit_merge_head_is_not_mistaken_for_our_own(tmp_path
     assert restarted
     assert G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
     assert any("another merge" in problem for problem in problems)
+    assert _run(repo, "show", ":code.py") == "item"
+    assert (repo / "code.py").read_text() == "item\n"

@@ -549,3 +549,7 @@ def test_a_same_commit_replacement_before_put_back_is_not_adopted_as_origin(tmp_
     assert replaced
     assert not r.ok
     assert G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
+    assert _run(repo, "show", ":code.py") == "item"
+    assert _run(repo, "show", ":new.py") == "added by the item"
+    assert (repo / "code.py").read_text() == "item\n"
+    assert (repo / "new.py").read_text() == "added by the item\n"

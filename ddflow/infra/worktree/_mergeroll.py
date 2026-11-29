@@ -58,6 +58,7 @@ from ._mergeroll_inspect import (
     _drop_own_merge_head,
     _left_on_disk,
     _merge_head_identity,
+    _merge_head_is_current,
 )
 from ._mergeroll_recovery import (
     _CAPTURE_DIR_MODE,
@@ -615,6 +616,11 @@ def _put_back_locked(
     commit ``start``, that git could not commit or abort. ``start`` is the head the caller
     read just before that attempt (after a lost race HEAD is the WINNER's commit, and
     ORIG_HEAD is a shared slot any agent's git command rewrites); "" puts nothing back."""
+    if not _merge_head_is_current(tree, merge_head):
+        return [], [
+            "MERGE_HEAD identity is unknown or changed before put-back: "
+            "another merge or an unreadable marker was left with its paths untouched"
+        ]
     recovery = _recover_captures(tree)
     result = _merge_result(tree, start, source) if start else None
     own = _own_paths(tree, start, result) if result else None
@@ -628,6 +634,12 @@ def _put_back_locked(
         return [], [
             *recovery,
             "git could not list or recompute the merge's own paths; nothing put back",
+        ]
+    if not _merge_head_is_current(tree, merge_head):
+        return [], [
+            *recovery,
+            "MERGE_HEAD changed identity after the merge's path-list preflight: "
+            "another merge is open; no path was put back",
         ]
     touched = set(staged) | set(unmerged)
     paths = [p for p in own if p in touched]
