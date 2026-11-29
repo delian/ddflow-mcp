@@ -23,6 +23,7 @@ from ...infra.store import Store
 from ...services import choices as CHO
 from ...services import cleanup as CL
 from ...services import gates as G
+from ...services import inbox as IB
 from ...services import lanerelease as LR
 from ...services import lanerotate as LROT2
 from ...services import leasebreak as LB
@@ -457,6 +458,7 @@ def brief(
     _sweep_finished(repo, cfg, log, st, (called_from, shell_cwd), dry_run=dry_run)
     if unknown := _unknown_phase(st, phase):  # as `next` refuses it (Bc2acd426f4)
         return O.failed("brief", unknown, phase=phase, text="")
+    inbox_text = IB.brief_block(repo, cfg, log.agent_id, dry_run=dry_run)
     p = plan_for(repo, log, cfg, st, purpose="view", phase=phase)
     # What THIS agent holds comes before what anyone may take (B226d8db6e8): the top
     # ready item was headed "Current" for an agent that had just claimed another one --
@@ -512,18 +514,15 @@ def brief(
         if len(reports_block) > cap:
             reports_block = reports_block[:cap].rsplit("\n", 1)[0] + "\n\n"
 
-    # Prepended like the reports block, so budgeted like it (B1472311a63): uncounted, it
-    # took the room the lessons were meant to have.
+    # Every prepended block consumes part of the normal brief budget (B1472311a63).
     undecided = CHO.brief_block(cfg)
     contest_text = _contest_block(repo, cfg, log, st)
     paused_text = _paused_block(st, cfg, item, log.agent_id)
     lanes_text = RL.brief_block(repo, log, cfg, st, p, recovery, (item_arg, held_ids), dry_run)
     prepended = (
-        paused_text
-        + lanes_text
-        + reports_block
-        + (undecided + "\n" if undecided else "")
-        + contest_text
+        inbox_text
+        + paused_text
+        + (lanes_text + reports_block + (undecided + "\n" if undecided else "") + contest_text)
     )
     # The charter is clamped to the room the prepended blocks leave, as the view's budget is.
     charter = CH.block(st, cfg, reserve=render_md._approx_tokens(prepended) if prepended else 0)
@@ -585,7 +584,7 @@ def brief(
     # What the agent may have wrong about the code: the base moved, or the task text is older.
     text = drift_block(repo, cfg, st, log.read_all(), item, dry_run=dry_run) + text
     text = MW.brief_block(repo, cfg, st) + text
-    text = paused_text + text  # the very first thing: see `_paused_block`
+    text = inbox_text + paused_text + text  # delivery and queue warnings come first
     return O.ok(
         "brief",
         brief=text,
