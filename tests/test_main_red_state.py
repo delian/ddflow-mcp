@@ -273,7 +273,9 @@ def test_promiscuous_never_treats_unknown_reach_as_unrelated(tmp_path, monkeypat
         LM.TS.Selection(base="main", cut=[LM.TS.Selected("tests/test_cut.py", "budget")]),
         LM.TS.Selection(base="main", cut_at=["components.hub"]),
     ):
-        monkeypatch.setattr(LM.TS, "select", lambda *args, _selection=selection, **kwargs: _selection)
+        monkeypatch.setattr(
+            LM.TS, "select", lambda *args, _selection=selection, **kwargs: _selection
+        )
         assert LM._proven_unrelated(tmp_path, tmp_path, Config(), state, "main", "feature") is None
     monkeypatch.setattr(LM.CH, "changed_paths", lambda *args, **kwargs: None)
     assert LM._proven_unrelated(tmp_path, tmp_path, Config(), state, "main", "feature") is None
@@ -380,6 +382,21 @@ def test_current_reads_head_history_and_the_store_of_a_real_repository(repo: Pat
     assert got.new == ("t::b",) and got.known_red == ("t::a",) and got.reference == first
 
 
+def test_current_uses_the_configured_release_branch_not_literal_main(repo: Path) -> None:
+    _init(repo)
+    first = _git(repo, "rev-parse", "HEAD")
+    _record(repo, first, {})
+    _git(repo, "branch", "release/2.x")
+    second = _commit(repo, "x")
+    _record(repo, second, {"tests/test_red.py::test_red": "bang"})
+    run_cli(repo, "config", "worktree.base_ref", "release/2.x")
+    cfg = Config.load(repo)
+    got = MW.current(repo, cfg, _state(repo))
+    assert got.branch == "release/2.x" and got.head == first and got.state == MW.GREEN
+    main = MW.current(repo, cfg, _state(repo), branch="main")
+    assert main.branch == "main" and main.head == second and main.red
+
+
 def test_a_repository_with_nothing_recorded_is_unknown(repo: Path) -> None:
     _init(repo)
     got = MW.current(repo, Config.load(repo), _state(repo))
@@ -458,7 +475,11 @@ def test_the_brief_says_merges_are_held_only_when_the_knob_holds_them(repo: Path
     assert "Working branch is red" in held and "are held" in held
     run_cli(repo, "config", "merge.when_main_red", "warn")
     _code, warned, _ = run_cli(repo, "brief")
-    assert "Working branch is red" in warned and "are held" not in warned and "with a warning" in warned
+    assert (
+        "Working branch is red" in warned
+        and "are held" not in warned
+        and "with a warning" in warned
+    )
 
 
 def test_allow_lands_an_item_without_a_red_warning(repo: Path) -> None:
@@ -496,7 +517,9 @@ def test_promiscuous_lands_unrelated_code_and_holds_failed_test_reach(repo: Path
     (repo / "tests").mkdir()
     (repo / "components/unrelated.py").write_text("VALUE = 1\n")
     (repo / "components/reached.py").write_text("VALUE = 1\n")
-    (repo / "tests/test_red.py").write_text("import components.reached\n\ndef test_red():\n    assert True\n")
+    (repo / "tests/test_red.py").write_text(
+        "import components.reached\n\ndef test_red():\n    assert True\n"
+    )
     _git(repo, "add", "components/unrelated.py", "components/reached.py", "tests/test_red.py")
     _git(repo, "commit", "-qm", "sources")
     first = _git(repo, "rev-parse", "HEAD")

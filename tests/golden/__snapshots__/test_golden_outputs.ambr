@@ -4202,7 +4202,8 @@
           unrelated to red tests/files; overlap or unknown overlap is refused. 'hold':
           refuse every merge that does not fix the red branch. 'warn': land every such
           merge with a red-branch warning. 'allow': land every such merge under an
-          explicit operator policy without a warning. The target is
+          explicit operator policy without a red warning, but retain the red and
+          effective policy in merge progress evidence. The target is
           [worktree].base_ref or the repository default branch, never necessarily a
           branch literally named main. Known-red ids never make a branch red. An
           agent's edit of this knob is a person-approved config.set. An unrecognised
@@ -6699,9 +6700,10 @@
           `<project>/.ddflow/local/tmp`, git-ignored, mode 0700, one `<lane>/`
           subfolder per lane). ddflow's scratch trees and venvs for ci, gate scratch
           space and the lane launch homes live in the lane folder, and every process
-          ddflow starts for a lane, a gate or a ci run gets `TMPDIR` and pytest's
-          `PYTEST_DEBUG_TEMPROOT` set to it, so the system temp directory stays
-          untouched. A relative value is relative to the project; an absolute one
+          ddflow starts for a lane, a gate or a ci run gets `TMPDIR`, `TMP`, `TEMP`,
+          and pytest's `PYTEST_DEBUG_TEMPROOT` set to it, so harness tool-output spill
+          and child temp files stay under the lane root instead of the system temp
+          directory. A relative value is relative to the project; an absolute one
           outside the project is the explicit opt-in to keep temporary data there.
           Keep it SHORT: a Unix socket path is at most 107 bytes and a deep project
           path makes `ddflow work tmp` and socket users refuse. Change it for the
