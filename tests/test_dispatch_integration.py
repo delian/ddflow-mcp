@@ -251,6 +251,29 @@ def test_ownerless_template_candidate_matches_refill_admission(log, cfg):
     assert launch["brief"] == "template brief"
 
 
+def test_withheld_fill_cannot_reappear_as_fallback_launch(log, cfg):
+    from ddflow.api.dispatch import _launches
+    from ddflow.services.orchestrator import Act
+
+    cfg.dispatch.actions_max = 0
+    read = SimpleNamespace(
+        cfg=cfg,
+        monitored=[Act("fill", "READY", "ready")],
+        remaining={},
+        recovery_blocks={},
+        monitored_rows=[
+            {"verb": "fill", "state": "actionable", "item": "READY", "lane": "lane-b"}
+        ],
+        rows=[],
+        me="controller",
+        briefs=False,
+        templates={},
+        readiness={},
+        repo=log.root,
+    )
+    assert _launches(read, {"lane-b": {"item": "READY"}}) == {}
+
+
 def test_escaping_heavy_send_keeps_the_largest_bounded_payload():
     from ddflow.core import provenance as PV
     from ddflow.services.dispatch.actions import bounded_send
