@@ -39,7 +39,7 @@ UNKNOWN = "unknown"
 #: The `ci.result` stages that speak for main itself (a gate's or a pre-push run does not).
 MAIN_STAGES = ("merge", "schedule")
 #: What `[merge].when_main_red` may say.
-WHEN_MAIN_RED = ("hold", "warn")
+WHEN_MAIN_RED = ("hold", "warn", "allow", "promiscuous")
 #: The suspects named for a red main: a short blame list wins (CL-failure-packet).
 SUSPECTS_SHOWN = 3
 UNIT_TESTS = "unit_tests"
@@ -51,6 +51,7 @@ Loader = Callable[[str], "BS.Baseline | None"]
 class MainState:
     state: str
     head: str = ""
+    branch: str = ""
     #: The newest sha known to have been green ("" when none is known).
     verified: str = ""
     #: What speaks for the state: "suite" (a whole-suite record), "check" or "none".
@@ -79,19 +80,20 @@ class MainState:
 
     def line(self) -> str:
         """One line for status, the brief and a refusal."""
+        branch = self.branch or "main"
         if self.state != RED:
             tail = f", last verified {self.verified[:12]}" if self.verified else ""
             return (
-                f"main is {self.state}{tail}: {self.why}"
+                f"{branch} is {self.state}{tail}: {self.why}"
                 if self.why
-                else f"main is {self.state}{tail}"
+                else f"{branch} is {self.state}{tail}"
             )
         what = []
         if self.new:
             what.append(f"{len(self.new)} new failing test(s)")
         if self.checks:
             what.append("failed post-merge check " + ", ".join(self.checks))
-        text = f"main is RED at {self.head[:12]}: {'; '.join(what) or self.why}"
+        text = f"{branch} is RED at {self.head[:12]}: {'; '.join(what) or self.why}"
         if self.owner:
             text += f"; owner {self.owner}"
         elif self.suspects:
@@ -108,6 +110,7 @@ class MainState:
         out: dict[str, Any] = {
             "state": self.state,
             "head": self.head,
+            "branch": self.branch,
             "verified": self.verified,
             "evidence": self.evidence,
             "record": self.record,
@@ -381,13 +384,16 @@ def _quiet_state(
     return MainState(UNKNOWN, why=why, **common)
 
 
-def evaluate(st: Any, cfg: Any, *, head: str, history: Sequence[str], load: Loader) -> MainState:
+def evaluate(
+    st: Any, cfg: Any, *, head: str, history: Sequence[str], load: Loader, branch: str = ""
+) -> MainState:
     """The state of main from the folded ``st``, ``history`` (shas, head first) and ``load``
     (a sha's baseline record or None). Pure: no git, no file."""
     max_behind = max(0, int(getattr(getattr(cfg, "baseline", None), "max_behind", 0) or 0))
     chk = _check_evidence(st, cfg)
     suite = _suite_evidence(st, cfg, history, load, max_behind)
     common = _common(st, head, chk, suite)
+    common["branch"] = branch or "main"
     if chk.red or suite.red:
         return _red_state(chk, suite, common, history, load, max_behind)
     return _quiet_state(cfg, head, chk, suite, common, max_behind)
@@ -406,16 +412,17 @@ def suite_command(repo: Path, cfg: Any) -> str:
     return gate.command if gate is not None else ""
 
 
-def base_branch(repo: Path, cfg: Any) -> str:
-    return cfg.worktree.base_ref or W.default_branch(W.repo_root(repo))
+def base_branch(repo: Path, cfg: Any, target: str = "") -> str:
+    return target or cfg.worktree.base_ref or W.default_branch(W.repo_root(repo))
 
 
-def current(repo: Path, cfg: Any, st: Any) -> MainState:
-    """The state of the primary branch of ``repo``. Never raises: git or the store missing
+def current(repo: Path, cfg: Any, st: Any, branch: str = "") -> MainState:
+    """The state of the working branch of ``repo``. Never raises: git or the store missing
     reads as ``unknown``."""
-    head = W.rev(repo, base_branch(repo, cfg))
+    branch = base_branch(repo, cfg, branch)
+    head = W.rev(repo, branch)
     if not head:
-        return MainState(UNKNOWN, why="the primary branch does not resolve")
+        return MainState(UNKNOWN, branch=branch, why="the working branch does not resolve")
     max_behind = max(0, int(cfg.baseline.max_behind))
     found = W.git(repo, "rev-list", f"--max-count={2 * max_behind + 2}", head)
     history = found.out.split() if found.ok and found.out else [head]
@@ -426,7 +433,7 @@ def current(repo: Path, cfg: Any, st: Any) -> MainState:
     def load(sha: str) -> BS.Baseline | None:
         return BS.load(repo, sha, command, keep_days=keep) if sha in stored else None
 
-    return evaluate(st, cfg, head=head, history=history, load=load)
+    return evaluate(st, cfg, head=head, history=history, load=load, branch=branch)
 
 
 # ---- what `merge` does with it -------------------------------------------------------------
@@ -438,7 +445,9 @@ def fixes_main(state: MainState, item: str) -> bool:
     return item in state.fix_tasks or (bool(state.owner) and item == state.owner)
 
 
-def merge_verdict(cfg: Any, state: MainState, item: str) -> tuple[str, str]:
+def merge_verdict(
+    cfg: Any, state: MainState, item: str, *, unrelated: bool | None = None
+) -> tuple[str, str]:
     """``(refusal, warning)`` for landing ``item`` under ``[merge].when_main_red``."""
     mode = getattr(getattr(cfg, "merge", None), "when_main_red", "")
     if mode not in WHEN_MAIN_RED or not state.red or fixes_main(state, item):
@@ -446,6 +455,23 @@ def merge_verdict(cfg: Any, state: MainState, item: str) -> tuple[str, str]:
     text = f"{state.line()} (`ddflow main`)"
     if mode == "warn":
         return "", f"{text}: landing {item} anyway ([merge].when_main_red = warn)"
+    if mode == "allow":
+        return "", ""
+    if mode == "promiscuous":
+        branch = state.branch or "working branch"
+        if unrelated is True:
+            return "", f"{text}: landing {item} (proven unrelated to red tests/files; [merge].when_main_red = promiscuous)"
+        if unrelated is False:
+            return (
+                f"cannot merge {item}: {text}. The change overlaps the red tests/files on "
+                f"{branch} ([merge].when_main_red = promiscuous).",
+                "",
+            )
+        return (
+            f"cannot merge {item}: {text}. Could not prove {item} unrelated to red tests/files "
+            f"on {branch} ([merge].when_main_red = promiscuous); no merge is assumed safe.",
+            "",
+        )
     fix = f" Land {', '.join(state.fix_tasks)} first." if state.fix_tasks else ""
     return (
         f"cannot merge {item}: {text}.{fix} Merges that do not fix main are held "
@@ -461,9 +487,10 @@ def brief_block(repo: Path, cfg: Any, st: Any) -> str:
     if not state.red:
         return ""
     mode = cfg.merge.when_main_red
-    held = (
-        " Merges that do not fix it are held ([merge].when_main_red = hold)."
-        if mode == "hold"
-        else f" Merges still land, with a warning ([merge].when_main_red = {mode})."
-    )
-    return f"## Main is red\n\n{state.line()}.{held} `ddflow main` has the failing tests.\n\n"
+    held = {
+        "hold": " Merges that do not fix it are held ([merge].when_main_red = hold).",
+        "warn": " Merges still land, with a warning ([merge].when_main_red = warn).",
+        "allow": " Merges still land under the explicit allow policy ([merge].when_main_red = allow).",
+        "promiscuous": " Proven-unrelated merges land; overlap or unknown overlap is held ([merge].when_main_red = promiscuous).",
+    }.get(mode, "")
+    return f"## Working branch is red\n\n{state.line()}.{held} `ddflow main` has the failing tests.\n\n"

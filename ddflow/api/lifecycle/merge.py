@@ -195,14 +195,18 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
         return O.refused(
             "worktree.merged", f"cannot merge {item}: {blocked}", id=item, sha="", dirty=[]
         )
-    if (held_back := _main_red_gate(repo, cfg, st, item, on_progress)) is not None:
-        return held_back  # DX-main-red-state: main is red and this item does not fix it
     target = FS.target(repo, cfg, it, st)
+    if cfg.merge.when_main_red != "promiscuous":
+        if (held_back := _main_red_gate(repo, cfg, st, item, target, it, "", on_progress)) is not None:
+            return held_back
     borrowed = not it.worktree  # claimed --no-worktree: land the branch it was worked on
     source = _what_to_land(repo, cfg, st, it, target, branch, called_from)
     if isinstance(source, O.Outcome):
         return source
     wt, dirty, outside = source
+    if cfg.merge.when_main_red == "promiscuous":
+        if (held_back := _main_red_gate(repo, cfg, st, item, target, it, wt.branch, on_progress)) is not None:
+            return held_back  # DX-main-red-state: working branch is red and this item does not fix it
     if (
         refusal := _landing_refusal(repo, cfg, st, it, wt, dirty, item, allow_dirty, allow_empty)
     ) is not None:

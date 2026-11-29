@@ -21,8 +21,8 @@ class MergeConfig:
         strictest=("refuse", "a merge with unsettled required gates needs --force and an approval"),
     )
     when_main_red: str = knob(
-        "hold",
-        doc="What `ddflow merge` does while main is RED (DX-main-red-state; `ddflow main` says why): a NEW failing test in the newest whole-suite record of main, or a failed post-merge check that no closed bug has answered. 'hold' (default): a merge of an item that does not fix main is refused before any git action, naming the red, its owner and the fix task; the fix task of the red's bug, and the item that broke main, still merge. 'warn': the branch lands and a progress line names the red. Known-red ids (failing in the earlier record too) never make main red. Nobody forces past a hold: the way through is the fix task, or this knob set to 'warn'. An agent's edit of this knob is a `config.set`, which needs a person's approval. Change it for the project (`ddflow config merge.when_main_red warn`), for this machine (add --local), per run (DDFLOW_MERGE_WHEN_MAIN_RED), or over MCP with `ddflow_configure`.",
-        choices=("hold", "warn"),
-        strictest=("hold", "a merge that does not fix a red main is refused"),
+        "promiscuous",
+        doc="What `ddflow merge` does while a working branch is RED (DX-main-red-state): a NEW failing test in the newest whole-suite record of the resolved target branch, or a failed post-merge check that no closed bug has answered. 'promiscuous' (default): land a merge only when the branch is proven unrelated to red tests/files; overlap or unknown overlap is refused. 'hold': refuse every merge that does not fix the red branch. 'warn': land every such merge with a red-branch warning. 'allow': land every such merge under an explicit operator policy without a warning. The target is [worktree].base_ref or the repository default branch, never necessarily a branch literally named main. Known-red ids never make a branch red. An agent's edit of this knob is a person-approved config.set.",
+        choices=("hold", "warn", "allow", "promiscuous"),
+        strictest=("hold", "a merge that does not fix a red working branch is refused"),
     )

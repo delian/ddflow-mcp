@@ -17,6 +17,7 @@ from helpers import state as _state
 
 from ddflow.api import main_state as MS
 from ddflow.config import Config
+from ddflow.core import globs as GL
 from ddflow.core.model import State
 from ddflow.core.records import Bug, Item
 from ddflow.services import baseline_store as BS
@@ -242,9 +243,53 @@ def test_hold_refuses_an_unrelated_merge_and_warn_only_says_so() -> None:
     cfg.merge.when_main_red = "warn"
     refuse, warn = MW.merge_verdict(cfg, red, "T5")
     assert not refuse and "main is red" in warn.lower()
+    cfg.merge.when_main_red = "allow"
+    assert MW.merge_verdict(cfg, red, "T5") == ("", "")
     assert MW.merge_verdict(cfg, red, "T9") == ("", "")
     green = _eval(State(), cfg, _shas(2), {})
     assert MW.merge_verdict(cfg, green, "T5") == ("", "")
+
+
+def test_claim_globs_cover_directories_and_wildcards_for_red_test_reach() -> None:
+    assert GL.inside("tests/test_red.py", "tests/")
+    assert GL.inside("tests/test_red.py", "tests")
+    assert GL.inside("tests/sub/test_red.py", "tests/*")
+
+
+def test_promiscuous_only_proves_documentation_extensions_unrelated(tmp_path, monkeypatch) -> None:
+    state = MW.MainState(
+        MW.RED,
+        branch="main",
+        new=("tests/test_red.py::test_red",),
+        checks=(),
+    )
+    it = type("Item", (), {"branch": "feature", "globs": ["docs/**"]})()
+    monkeypatch.setattr(
+        LM.CH,
+        "changed_paths",
+        lambda *args, **kwargs: ["docs/conf.py"],
+    )
+    assert LM._proven_unrelated(tmp_path, state, it, "main", "feature") is None
+
+
+def test_promiscuous_is_the_default_and_only_lands_proven_unrelated_changes() -> None:
+    cfg = Config()
+    st = State()
+    st.ci_results.append(_bad("b", "ruff check", subject="T9"))
+    red = _eval(st, cfg, _shas(2), {})
+    assert cfg.merge.when_main_red == "promiscuous"
+    refuse, warn = MW.merge_verdict(cfg, red, "T5", unrelated=True)
+    assert not refuse and "unrelated" in warn.lower()
+    refuse, warn = MW.merge_verdict(cfg, red, "T5", unrelated=False)
+    assert "overlaps" in refuse.lower() and not warn
+    refuse, warn = MW.merge_verdict(cfg, red, "T5", unrelated=None)
+    assert "could not prove" in refuse.lower() and not warn
+
+
+def test_working_branch_is_configurable_not_always_main(repo: Path) -> None:
+    cfg = Config.load(repo) if (repo / ".ddflow").exists() else Config()
+    cfg.worktree.base_ref = "release/2.x"
+    assert MW.base_branch(repo, cfg) == "release/2.x"
 
 
 def test_the_wire_form_is_bounded_and_says_how_many_it_left_out() -> None:
@@ -361,6 +406,7 @@ def test_status_brief_and_digest_show_a_red_main(repo: Path) -> None:
 
 def test_merge_of_an_unrelated_item_is_held_while_main_is_red(repo: Path) -> None:
     _red_repo(repo)
+    run_cli(repo, "config", "merge.when_main_red", "hold")
     run_cli(repo, "task", "add", "T5", "--title", "t")
     code, out, err = run_cli(repo, "merge", "T5")
     assert code == 3 and "main is red" in (out + err).lower()
@@ -372,10 +418,72 @@ def test_merge_of_an_unrelated_item_is_held_while_main_is_red(repo: Path) -> Non
 def test_the_brief_says_merges_are_held_only_when_the_knob_holds_them(repo: Path) -> None:
     _red_repo(repo)
     _code, held, _ = run_cli(repo, "brief")
-    assert "Main is red" in held and "are held" in held
+    assert "Working branch is red" in held and "promiscuous" in held
+    run_cli(repo, "config", "merge.when_main_red", "hold")
+    _code, held, _ = run_cli(repo, "brief")
+    assert "Working branch is red" in held and "are held" in held
     run_cli(repo, "config", "merge.when_main_red", "warn")
     _code, warned, _ = run_cli(repo, "brief")
-    assert "Main is red" in warned and "are held" not in warned and "with a warning" in warned
+    assert "Working branch is red" in warned and "are held" not in warned and "with a warning" in warned
+
+
+def test_allow_lands_an_item_without_a_red_warning(repo: Path) -> None:
+    _red_repo(repo)
+    run_cli(repo, "config", "merge.when_main_red", "allow")
+    run_cli(repo, "task", "add", "T5", "--title", "t", "--globs", "t5.txt")
+    code, out, err = run_cli(repo, "claim", "T5")
+    assert code == 0, out + err
+    tree = repo / ".ddflow" / "worktrees" / "T5"
+    (tree / "t5.txt").write_text("five")
+    _git(tree, "add", "t5.txt")
+    _git(tree, "commit", "-qm", "T5: five")
+    code, out, err = run_cli(repo, "merge", "T5")
+    assert code == 0, out + err
+    assert "landing T5 anyway" not in out + err
+
+
+def test_promiscuous_lands_proven_unrelated_and_holds_unknown_or_overlap(repo: Path) -> None:
+    _init(repo)
+    first = _git(repo, "rev-parse", "HEAD")
+    _record(repo, first, {})
+    second = _commit(repo, "base")
+    _record(repo, second, {"tests/test_red.py::test_red": "bang"})
+
+    run_cli(repo, "task", "add", "T5", "--title", "t", "--globs", "docs/guide.md")
+    code, out, err = run_cli(repo, "claim", "T5")
+    assert code == 0, out + err
+    tree = repo / ".ddflow" / "worktrees" / "T5"
+    (tree / "docs").mkdir(exist_ok=True)
+    (tree / "docs/guide.md").write_text("ok")
+    _git(tree, "add", "docs/guide.md")
+    _git(tree, "commit", "-qm", "T5: other")
+    code, out, err = run_cli(repo, "merge", "T5")
+    assert code == 0, out + err
+    assert "proven unrelated" in out + err
+
+    run_cli(repo, "task", "add", "T6", "--title", "t", "--globs", "tests/test_red.py")
+    code, out, err = run_cli(repo, "claim", "T6")
+    assert code == 0, out + err
+    tree = repo / ".ddflow" / "worktrees" / "T6"
+    (tree / "tests").mkdir(exist_ok=True)
+    (tree / "tests/test_red.py").write_text("red")
+    _git(tree, "add", "tests/test_red.py")
+    _git(tree, "commit", "-qm", "T6: overlap")
+    code, out, err = run_cli(repo, "merge", "T6")
+    assert code == 3
+    assert "overlaps" in (out + err).lower()
+
+    run_cli(repo, "task", "add", "T7", "--title", "t", "--globs", "ddflow/a.py")
+    code, out, err = run_cli(repo, "claim", "T7")
+    assert code == 0, out + err
+    tree = repo / ".ddflow" / "worktrees" / "T7"
+    (tree / "ddflow").mkdir(exist_ok=True)
+    (tree / "ddflow/a.py").write_text("a = 1")
+    _git(tree, "add", "ddflow/a.py")
+    _git(tree, "commit", "-qm", "T7: unknown")
+    code, out, err = run_cli(repo, "merge", "T7")
+    assert code == 3
+    assert "could not prove" in (out + err).lower()
 
 
 def test_warn_lets_an_unrelated_item_land_while_main_is_red(repo: Path) -> None:

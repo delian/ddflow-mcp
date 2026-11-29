@@ -22,10 +22,18 @@ the bug filed for the red. `ddflow status` always shows the line, the brief open
 main is red, and the digest lists it as the `red_main` entry. A merge files the bug of a red
 suite record once (`Bci-main-red-...`, through `bug found`).
 
-While main is red `ddflow merge` of an item that does not fix it is refused before any git
-action (`[merge].when_main_red = "hold"`, the default): the fix task of the red's bug and the
-item that broke main still land. `warn` lands the branch and names the red. A hold cannot be
-forced past: land the fix, or a person sets `warn`.
+The working branch is the resolved merge target: `[worktree].base_ref` or the repository
+default branch, not necessarily a branch literally named `main`.
+
+`[merge].when_main_red` has four modes:
+
+- `promiscuous` (default): land only when the branch is proven unrelated to red tests/files;
+  overlap or unknown overlap is held and names the evidence.
+- `hold`: refuse every merge that does not fix the red working branch.
+- `warn`: land the branch and name the red working branch.
+- `allow`: land the branch under an explicit operator policy, without a red warning.
+
+Known-red ids never make the working branch red.
 
 Prompt examples: "is main green?" is `ddflow main` (over MCP the `main` object of `ddflow_status` (`ddflow_view` with `action=status`), which has the state, the owner, the fix task and the new failing ids; `--file` and `--full` are CLI only);
 "let merges through while main is red" is `ddflow config merge.when_main_red warn` (over MCP
