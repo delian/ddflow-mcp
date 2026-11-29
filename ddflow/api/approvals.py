@@ -213,7 +213,15 @@ def approvals_log(
     warnings = AU.findings(st, cfg, events=events_of(st) or ())
     warnings_total = len(warnings)
     if limit:
-        warnings = warnings[:limit]
+        notes = AU.standing_notes(cfg, st)
+        # Standing notes are last: keep them from displacing the newest actual findings.
+        dynamic_total = (
+            warnings_total - len(notes)
+            if notes and warnings[-len(notes) :] == notes
+            else warnings_total
+        )
+        first = max(0, dynamic_total - limit)
+        warnings = warnings[first : first + limit]
     warnings_hidden = warnings_total - len(warnings)
     hidden = total - len(rows)
     text = "\n".join(AU.line(r) for r in rows) or "no approval requests"

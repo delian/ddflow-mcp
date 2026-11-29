@@ -86,6 +86,8 @@ def test_limit_bounds_the_warning_output_too(repo):
     assert body["warnings_shown"] == 2
     assert len(body["warnings"]) == 2
     assert body["warnings_hidden"] == body["warnings_total"] - 2
+    assert all(any(ask_id in warning for warning in body["warnings"]) for ask_id in ids[-2:])
+    assert not any(ids[0] in warning for warning in body["warnings"])
 
     code, out, err = run_cli(repo, "approvals", "log", "--limit", "2")
     assert code == 0, (out, err)
