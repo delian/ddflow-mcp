@@ -399,6 +399,25 @@ def test_indeterminate_pass_never_clears_a_same_branch_failure() -> None:
     refuse, _ = MW.merge_verdict(Config(), got, "T5")
     assert "cannot merge T5" in refuse
 
+    mixed = State()
+    mixed.ci_results.extend(
+        [
+            _bad(history[0], "ruff check"),
+            _bad("f" * 40, "ruff check"),
+            _legacy_good(history[1]),
+        ]
+    )
+    scoped = MW.evaluate(
+        mixed,
+        Config(),
+        head=history[1],
+        history=history,
+        load=_loader({}),
+        branch="main",
+        check_scope=lambda sha: sha in history,
+    )
+    assert scoped.red and scoped.checks == ("ruff check",)
+
 
 def test_unresolved_or_unscoped_branch_never_becomes_a_green_default() -> None:
     cfg = Config()
@@ -533,7 +552,20 @@ def test_promiscuous_merges_only_the_source_sha_it_proved(repo: Path, monkeypatc
     _record(repo, first, {})
     second = _commit(repo, "base")
     _record(repo, second, {"tests/test_red.py::test_red": "bang"})
-    run_cli(repo, "task", "add", "T11", "--title", "immutable", "--globs", "components/*.py")
+    run_cli(repo, "config", "flow.model", "gitflow")
+    _git(repo, "branch", "develop")
+    run_cli(
+        repo,
+        "task",
+        "add",
+        "T11",
+        "--title",
+        "immutable",
+        "--tags",
+        "hotfix",
+        "--globs",
+        "components/*.py",
+    )
     code, out, err = run_cli(repo, "claim", "T11")
     assert code == 0, out + err
     tree = repo / ".ddflow/worktrees/T11"
@@ -555,12 +587,58 @@ def test_promiscuous_merges_only_the_source_sha_it_proved(repo: Path, monkeypatc
 
     monkeypatch.setattr(LM.TS, "select", advance_during_selection)
     holder = _state(repo).items["T11"].lease.holder
+    source_name = _state(repo).items["T11"].branch
     result = api.merge_item(repo, "T11", agent=holder)
     assert result.exit == 0, getattr(result, "reason", "")
     assert advanced
-    assert _git(repo, "show", "main:components/unrelated.py") == "VALUE = 2"
+    for target in ("main", "develop"):
+        assert _git(repo, "show", f"{target}:components/unrelated.py") == "VALUE = 2"
+        assert _git(repo, "show", f"{target}:components/reached.py") == "VALUE = 1"
+    assert _git(repo, "show", f"{source_name}:components/reached.py") == "VALUE = 3"
+
+
+def test_promiscuous_proof_uses_the_original_snapshot(repo: Path, monkeypatch) -> None:
+    from ddflow import api
+
+    _init(repo)
+    (repo / "components").mkdir()
+    (repo / "tests").mkdir()
+    (repo / "components/reached.py").write_text("VALUE = 1\n")
+    (repo / "tests/test_red.py").write_text(
+        "import components.reached\n\ndef test_red():\n    assert True\n"
+    )
+    _git(repo, "add", "components/reached.py", "tests/test_red.py")
+    _git(repo, "commit", "-qm", "immutable graph")
+    first = _git(repo, "rev-parse", "HEAD")
+    _record(repo, first, {})
+    second = _commit(repo, "base")
+    _record(repo, second, {"tests/test_red.py::test_red": "bang"})
+    run_cli(repo, "task", "add", "T12", "--title", "old graph", "--globs", "components/*.py")
+    code, out, err = run_cli(repo, "claim", "T12")
+    assert code == 0, out + err
+    tree = repo / ".ddflow/worktrees/T12"
+    (tree / "components/reached.py").write_text("VALUE = 2\n")
+    _git(tree, "add", "components/reached.py")
+    _git(tree, "commit", "-qm", "original overlapping commit")
+
+    original_select = LM.TS.select
+    advanced = False
+
+    def remove_the_import(*args, **kwargs):
+        nonlocal advanced
+        if not advanced:
+            advanced = True
+            (tree / "tests/test_red.py").write_text("def test_red():\n    assert True\n")
+            _git(tree, "add", "tests/test_red.py")
+            _git(tree, "commit", "-qm", "later graph change")
+        return original_select(*args, **kwargs)
+
+    monkeypatch.setattr(LM.TS, "select", remove_the_import)
+    holder = _state(repo).items["T12"].lease.holder
+    result = api.merge_item(repo, "T12", agent=holder)
+    assert result.exit == 3 and advanced
+    assert "could not prove" in result.reason or "overlaps" in result.reason
     assert _git(repo, "show", "main:components/reached.py") == "VALUE = 1"
-    assert advanced and _git(repo, "show", "ddflow/T11:components/reached.py") == "VALUE = 3"
 
 
 def test_promiscuous_is_the_default_and_only_lands_proven_unrelated_changes() -> None:

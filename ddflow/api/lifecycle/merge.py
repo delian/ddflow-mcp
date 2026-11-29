@@ -44,7 +44,7 @@ from .merge_landing import (
     _scope_fields,
     _when,
 )
-from .merge_mainred import _source_with_red_gate, _with_main_bug
+from .merge_mainred import _main_red_gate, _source_with_red_gate, _with_main_bug
 from .merge_records import (
     _record_forced,
     _record_moves,
@@ -108,6 +108,29 @@ def _queued_by_holder(repo: Path, item: str, held) -> bool:
         return False
     running = MQ.holder(repo)
     return running is not None and running["pid"] == current_pid()
+
+
+def _source_after_refresh(repo, cfg, st, it, wt, target, item, source_sha, say):
+    """The final landing SHA and refresh evidence, re-proving any refresh-created commit."""
+    before = W.rev(repo, wt.branch)
+    refreshed = _refresh_documents(repo, cfg, wt)
+    after = W.rev(repo, wt.branch)
+    if after == before:
+        return source_sha, refreshed, None
+    if not after or before != source_sha:
+        return (
+            source_sha,
+            refreshed,
+            O.refused(
+                "worktree.merged",
+                f"cannot merge {item}: source changed during merge-time refresh; retry to prove its final commit",
+                id=item,
+            ),
+        )
+    held = _main_red_gate(
+        repo, cfg, st, item, target, it, wt.branch, say, tree=wt.path, source_sha=after
+    )
+    return after, refreshed, held
 
 
 def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may override, plus where it stands
@@ -240,8 +263,14 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     # post-merge check ticks for itself (`check_after_merge`).
     renew = LK.renewer(log, cfg, it)
     renew()
-    refreshed = {} if borrowed else _refresh_documents(repo, cfg, wt)
-    branch_head = source_sha
+    branch_head, refreshed, refused = (
+        (source_sha, {}, None)
+        if borrowed
+        else _source_after_refresh(repo, cfg, st, it, wt, target, item, source_sha, on_progress)
+    )
+    if refused is not None:
+        return refused
+    source_sha = branch_head
     # The primary keeps its event shards uncommitted between doors; a branch that also
     # changes a shard (an older/newer copy of an agent's log) then makes git refuse the
     # merge with 'local changes would be overwritten', leaving the operator to hand-commit
@@ -353,7 +382,7 @@ def _finish_merge(  # noqa: PLR0913 -- the landing already cost each of these; t
     # rolled back: production has the fix, which was the urgent half.
     back_merged, back_failed = [], []
     for extra in F.back_merge_targets(it, cfg, W.default_branch(repo), F.effective_line(st, it)):
-        br = W.merge_into(repo, cfg, extra, wt.branch, message=f"back-merge {item} into {extra}")
+        br = W.merge_into(repo, cfg, extra, branch_head, message=f"back-merge {item} into {extra}")
         (back_merged if br.ok else back_failed).append(
             extra if br.ok else f"{extra}: {br.err or br.out}"
         )

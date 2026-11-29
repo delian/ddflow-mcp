@@ -224,8 +224,10 @@ def _streak(
         if r.get("status") == "unavailable":
             continue  # the check could not run: not a failure, and no pass either (B3227b88c1a)
         if r.get("ok"):
-            if sha and belongs is None:
-                continue  # an indeterminate pass cannot clear this branch's failed streak
+            uncertain = bool(sha) and belongs is None
+            hides_attributed_red = not sha and any(result.get("sha") for result in st.ci_results)
+            if history is not None and (uncertain or hides_attributed_red):
+                continue  # an unattributable pass cannot clear an attributed branch failure
             return streak, r
         streak.append(r)
     return streak, None

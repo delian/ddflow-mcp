@@ -136,18 +136,23 @@ def _proven_unrelated(
     source_branch: str,
     source_sha: str = "",
 ) -> bool | None:
-    """True for disjoint changed paths and failed-test reach, False for overlap, None for unknown.
-
-    The selector runs on a current SOURCE checkout that already contains the target, never on a
-    fallback tree. Selector speed limits are replaced by exhaustive file-count bounds; anything
-    stale, unparsed, cut or unreadable fails closed.
-    """
+    """Prove disjointness on a detached snapshot of the exact commit that will land."""
     test_files = _red_test_files(state.new)
     if state.checks or test_files is None or not source_branch:
         return None
     if tree is None or not _source_checkout(repo, tree, source_branch):
         return None
     source = source_sha or source_branch
+    if not source_sha:
+        return _snapshot_unrelated(repo, tree, cfg, target, source, test_files)
+    with W.scratch_tree(repo, source_sha, detach=True, prefix=".red-proof-", quiet=True) as scratch:
+        if scratch.path is None:
+            return None
+        return _snapshot_unrelated(repo, scratch.path, cfg, target, source, test_files)
+
+
+def _snapshot_unrelated(repo, tree, cfg, target, source, test_files):
+    """Evaluate changed paths and red-test reach wholly inside an immutable source tree."""
     if not W.git(repo, "merge-base", "--is-ancestor", target, source).ok:
         return None
     changed = CH.changed_paths(repo, target, tip=source, include=("committed",), fork=True)

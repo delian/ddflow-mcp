@@ -45,6 +45,10 @@ callers. Existing explicit `hold` and `warn` settings remain valid and are not r
 only the default for an unset knob changes to `promiscuous`. Known-red ids never make the working
 branch red.
 
+Proof runs in a throwaway detached worktree of that SHA, so concurrent worktree edits cannot alter
+its graph; primary and back-merges use the same final SHA, including a separately re-proved
+merge-time document-refresh commit.
+
 `UNKNOWN` at a resolved head means no red working branch was established (no suite record, or a
 post-merge check that did not run tests); it does not activate a red-branch merge policy. A target
 that cannot be resolved is different: there is no head or reliable red/overlap evidence, so every
