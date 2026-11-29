@@ -1,0 +1,84 @@
+"""B7edd4d6514: the approvals audit is bounded and reads the event log once."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from conftest import run_cli
+
+from ddflow.api import _base
+from ddflow.api import approvals as API
+from ddflow.config import Config
+from ddflow.core.model import fold
+from ddflow.infra.log import EventLog
+from ddflow.services.approvals import request as R
+from ddflow.services.approvals.canon import Canon
+
+T0 = 1_800_000_000.0
+VERB = "gate.skip.failed_review"
+
+
+def _requests(repo: Path, count: int = 30) -> list[str]:
+    run_cli(repo, "init")
+    log = EventLog(repo, "bot")
+    ids = []
+    for i in range(count):
+        canon = Canon(verb=VERB, agent="bot", item=f"T{i}", target="critic", state=f"s{i}")
+        state = fold(log.read_all(), strict=False)
+        ids.append(R.file(log, Config(), state, canon, reason="r", now=T0 + i).id)
+    return ids
+
+
+def _timeline(out: str) -> list[str]:
+    return out.partition("\n\nCheck:")[0].splitlines()
+
+
+def _assert_newest_five(repo: Path, expected: list[str], *args: str) -> None:
+    limit_args = ("--limit", *args) if args else ()
+    code, out, err = run_cli(repo, "approvals", "log", *limit_args)
+    assert code == 0, (out, err)
+    lines = _timeline(out)
+    assert lines[-1] == "25 more (use --limit 30)", out
+    assert [line.split()[1] for line in lines[:-1]] == expected[-5:]
+
+
+def test_limit_returns_the_newest_five_and_a_footer(repo):
+    ids = _requests(repo)
+    _assert_newest_five(repo, ids, "5")
+
+
+def test_the_default_uses_output_max_rows_and_zero_lists_everything(repo):
+    ids = _requests(repo)
+    assert run_cli(repo, "config", "output.max_rows", "5")[0] == 0
+    _assert_newest_five(repo, ids)
+
+    code, out, err = run_cli(repo, "approvals", "log", "--limit", "0")
+    assert code == 0, (out, err)
+    lines = _timeline(out)
+    assert [line.split()[1] for line in lines] == ids
+    assert "more (use --limit" not in lines[-1]
+
+
+def test_a_negative_limit_is_refused(repo):
+    run_cli(repo, "init")
+    code, out, err = run_cli(repo, "approvals", "log", "--limit", "-1")
+    assert code != 0
+    assert "limit must be 0 (all) or a positive count" in out + err
+
+
+def test_the_audit_reuses_the_events_it_folded(repo, monkeypatch):
+    _requests(repo, 3)
+    monkeypatch.setattr(_base, "_run_ticks", lambda *args: None)
+    reads = {"count": 0}
+    real = EventLog.read_all
+
+    def counted(self, *args, **kwargs):
+        reads["count"] += 1
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(EventLog, "read_all", counted)
+    out = API.approvals_log(repo)
+    assert out.exit == 0
+    assert reads["count"] == 1

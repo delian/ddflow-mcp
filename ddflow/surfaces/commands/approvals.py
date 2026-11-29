@@ -142,6 +142,6 @@ def cmd_approvals_attest(a, c: Ctx) -> int:
 def cmd_approvals_log(a, c: Ctx) -> int:
     out = A.approvals_log(
         c.repo, verb=a.verb or "", agent_filter=a.agent_filter or "", since=a.since or "",
-        agent=c.requested_agent,
+        limit=a.limit, agent=c.requested_agent,
     )  # fmt: skip
     return _finish(c, out, "log")

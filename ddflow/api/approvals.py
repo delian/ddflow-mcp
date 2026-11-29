@@ -22,7 +22,7 @@ from ..services.approvals import request as R
 from ..services.approvals import state as PS
 from ..services.approvals import view as V
 from ..services.approvals.canon import Canon, UnknownVerb
-from ._base import _load
+from ._base import _load, events_of
 
 PS.register(GS.VERB, GS.provider)
 PS.register("config.set", CS.config_set_provider)
@@ -185,10 +185,19 @@ def approvals_withdraw(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome
 
 
 def approvals_log(
-    repo: Path, *, verb: str = "", agent_filter: str = "", since: str = "", agent: str = ""
+    repo: Path,
+    *,
+    verb: str = "",
+    agent_filter: str = "",
+    since: str = "",
+    limit: int | None = None,
+    agent: str = "",
 ) -> O.Outcome:
-    """The audit timeline of command approvals and what looks wrong (RA-audit)."""
-    log, cfg, st = _load(repo, agent)
+    """The newest approvals in the audit timeline, and what looks wrong (RA-audit)."""
+    _log, cfg, st = _load(repo, agent)
+    limit = cfg.output.max_rows if limit is None else limit
+    if limit < 0:
+        return O.refused("approvals.log", f"limit must be 0 (all) or a positive count, got {limit}")
     floor = 0.0
     if since:
         try:
@@ -196,8 +205,13 @@ def approvals_log(
         except (ValueError, TypeError):
             return O.failed("approvals.log", f"--since {since!r} is not an ISO date or timestamp")
     rows = AU.rows(st, cfg, verb=verb, agent=agent_filter, since=floor)
-    warnings = AU.findings(st, cfg, events=log.read_all())
+    total = len(rows)
+    if limit:
+        rows = rows[-limit:]
+    warnings = AU.findings(st, cfg, events=events_of(st) or ())
     text = "\n".join(AU.line(r) for r in rows) or "no approval requests"
+    if hidden := total - len(rows):
+        text += f"\n{hidden} more (use --limit {total})"
     if warnings:
         text += "\n\nCheck:\n  " + "\n  ".join(warnings)
     return O.ok("approvals.log", approvals=rows, warnings=warnings, text=text)
