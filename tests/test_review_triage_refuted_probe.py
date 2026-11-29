@@ -232,7 +232,7 @@ def test_environment_assignments_and_wrappers_name_real_commands(repo, tmp_path,
     assert [e.data["verdict"] for e in _triaged(repo)] == ["refuted"]
 
 
-@pytest.mark.parametrize("probe", ["`CI=1 pytest -k`", "`CI=1 python -m`"])
+@pytest.mark.parametrize("probe", ["`CI=1 pytest -k`", "`CI=1 python -m`", "`CI=1 ran no tests`"])
 def test_environment_assignments_preserve_required_argument_guards(repo, tmp_path, probe):
     _setup(repo, tmp_path, gates=("critic",))
     out = _refute(repo, probe)

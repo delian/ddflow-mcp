@@ -446,6 +446,8 @@ def _quotes_a_command(probe: str) -> bool:
             continue
         if _has_shell_operators(command):
             continue
+        if _PROSE_COMMAND_START.match(" ".join(_launched_words(words))):
+            continue
         path = len(words) == 1 and _FILE.fullmatch(command) is not None
         if path:
             return True
