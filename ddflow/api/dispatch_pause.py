@@ -186,13 +186,15 @@ def _appended_events(path: Path, offset: int, size: int) -> list[Event] | None:
         return None
     events = []
     for line in appended.splitlines():
+        if not line.strip():
+            continue
         try:
             event = Event.from_json(line.decode("utf-8"))
             if event.id and event.compute_id() != event.id:
                 return None
             events.append(event)
-        except (AttributeError, KeyError, TypeError, UnicodeDecodeError, ValueError):
-            continue
+        except (AttributeError, KeyError, TypeError, UnicodeDecodeError, ValueError, json.JSONDecodeError):
+            return None
     return events
 
 

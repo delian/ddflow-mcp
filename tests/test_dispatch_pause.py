@@ -343,6 +343,23 @@ def test_nonboolean_pause_payload_fails_closed(tmp_path, bad):
         _newer_pause_flag(log, [(path.name, 0, 0)], False)
 
 
+@pytest.mark.parametrize("suffix", [b'{"broken"\n', b"\x80bad\n"])
+def test_malformed_append_never_reuses_cached_pause(repo, suffix):
+    import ddflow.api.dispatch_pause as pause_api
+    from ddflow.api import dispatch as api
+
+    log = EventLog(repo, "controller")
+    log.append("dispatch.paused", "dispatch", {"paused": False})
+    api._write_pause(repo, log, False, "fixture")
+    assert api._pause_state(log) is False
+    shard = log.shard
+    with shard.open("ab") as stream:
+        stream.write(suffix)
+
+    assert pause_api._appended_events(shard, 0, shard.stat().st_size) is None
+    assert api._pause_state(log) is None
+
+
 def test_resume_after_lost_cache_update_is_reconciled_from_durable_log(repo):
     from ddflow.api.dispatch import _index_dir
     from ddflow.infra import fsio as FS
