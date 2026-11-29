@@ -177,26 +177,22 @@ def pending(repo: Path, agent: str, *, ttl_s: float = 0.0) -> list[Message]:
     return [m for _p, m in sorted(out, key=lambda pm: (pm[1].sent_at, pm[0].name))]
 
 
-def take(
-    repo: Path,
-    agent: str,
-    *,
-    ttl_s: float = 0.0,
-    retain_s: float = 0.0,
-    require_retain: bool = False,
-) -> list[Message]:
-    """Deliver: pending messages, normally retained for recovery after truncated output.
+def _take(
+    repo: Path, agent: str, *, ttl_s: float, retain_s: float, require_retain: bool
+) -> tuple[list[Message], list[Message]]:
+    """(delivered, retention-deferred) from ONE pending snapshot.
 
-    Default retention remains best effort for existing wait/watch/heartbeat callers: a
-    failed retained write still returns the full message and removes its pending copy.
-    With ``require_retain=True`` (brief, which may show only a cut), a failed retained
-    copy instead leaves that message pending and out of the returned delivered list.
+    Default retention remains best effort for legacy callers: their return carries every
+    WHOLE message, so a failed retained write may still deliver. ``require_retain`` is for
+    brief, which may cut text: a failed retained copy leaves that exact snapshot pending
+    and reports it separately instead of pretending it was delivered.
     """
     got = pending(repo, agent, ttl_s=ttl_s)
     if retain_s > 0:
         delivered(repo, agent, retain_s=retain_s)  # prune stale retained copies here too
     dst_dir = _delivered_dir(repo, agent)
     delivered_msgs: list[Message] = []
+    deferred: list[Message] = []
     for m in got:
         m.delivered_at = CLOCK.wall()
         try:
@@ -205,13 +201,26 @@ def take(
         except OSError:
             if require_retain:
                 m.delivered_at = 0.0
+                deferred.append(m)
                 continue  # a cut display cannot point at a full copy that does not exist
             # Legacy wake/heartbeat path: the return carries the WHOLE message, so it may
             # deliver without retention rather than leaving it pending forever.
         with contextlib.suppress(OSError):
             (_dir(repo, agent) / m.file).unlink()
         delivered_msgs.append(m)
-    return delivered_msgs
+    return delivered_msgs, deferred
+
+
+def take(
+    repo: Path,
+    agent: str,
+    *,
+    ttl_s: float = 0.0,
+    retain_s: float = 0.0,
+    require_retain: bool = False,
+) -> list[Message]:
+    """The delivered messages from `_take`, with legacy best-effort retention by default."""
+    return _take(repo, agent, ttl_s=ttl_s, retain_s=retain_s, require_retain=require_retain)[0]
 
 
 def delivered(repo: Path, agent: str, *, retain_s: float = 0.0) -> list[Message]:
@@ -301,17 +310,30 @@ def _brief_block(messages: list[Message], cfg, *, delivered: bool, deferred: int
     cap = Budget(cfg.session.brief_max_tokens, "tokens").chars // 2
     if len(whole) <= cap:
         return whole
-    if not messages:
-        return whole[:cap]  # no retained message to index: keep the warning bounded
 
-    newest = messages[-1]
-    omitted = len(messages) - 1
-    tail = (f"{omitted} further message(s) not shown. " if omitted else "") + tail
-    empty = fenced(replace(newest, text=""))
-    room = max(0, cap - len(head) - len(empty) - len(tail) - 4)
-    cut = " [cut]"
-    text = newest.text if len(newest.text) <= room else newest.text[: max(0, room - len(cut))] + cut
-    return head + fenced(replace(newest, text=text)) + "\n\n" + tail
+    newest = messages[-1] if messages else None
+    if newest is not None:
+        omitted = len(messages) - 1
+        tail = (f"{omitted} further message(s) not shown. " if omitted else "") + tail
+        empty = fenced(replace(newest, text=""))
+        room = max(0, cap - len(head) - len(empty) - len(tail) - 4)
+        cut = " [cut]"
+        text = (
+            newest.text
+            if len(newest.text) <= room
+            else newest.text[: max(0, room - len(cut))] + cut
+        )
+        shown = head + fenced(replace(newest, text=text)) + "\n\n" + tail
+        if len(shown) <= cap:
+            return shown
+
+    # Degenerate budgets get counts and a route, never a fragment of a message fence.
+    parts = [f"{deferred} pending: retained write failed"] if deferred else []
+    parts.append(f"{len(messages)} " + ("delivered" if delivered else "pending (dry run)"))
+    parts.append("read retained via ddflow session inbox")
+    if not delivered or deferred:
+        parts.append("deliver via ddflow brief")
+    return "; ".join(parts)[:cap]
 
 
 def brief_block(repo: Path, cfg, agent: str, *, dry_run: bool = False) -> str:
@@ -321,11 +343,10 @@ def brief_block(repo: Path, cfg, agent: str, *, dry_run: bool = False) -> str:
     wait/watch/heartbeat. Too much text is cut by half the ordinary brief budget and a
     pointer to `session inbox`; messages are never dropped to fit the display.
     """
-    before = 0 if dry_run else len(pending(repo, agent, ttl_s=cfg.lease.inbox_ttl_s))
-    msgs = (
-        pending(repo, agent, ttl_s=cfg.lease.inbox_ttl_s)
+    msgs, deferred = (
+        (pending(repo, agent, ttl_s=cfg.lease.inbox_ttl_s), [])
         if dry_run
-        else take(
+        else _take(
             repo,
             agent,
             ttl_s=cfg.lease.inbox_ttl_s,
@@ -333,10 +354,9 @@ def brief_block(repo: Path, cfg, agent: str, *, dry_run: bool = False) -> str:
             require_retain=True,
         )
     )
-    deferred = 0 if dry_run else max(0, before - len(msgs))
     if not msgs and not deferred:
         return ""
-    return _brief_block(msgs, cfg, delivered=not dry_run, deferred=deferred)
+    return _brief_block(msgs, cfg, delivered=not dry_run, deferred=len(deferred))
 
 
 def has_pending(repo: Path, agent: str, *, ttl_s: float = 0.0) -> bool:

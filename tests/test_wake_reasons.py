@@ -13,6 +13,7 @@ from conftest import run_cli
 from ddflow.api import lifecycle as A
 from ddflow.api import session_message, watch_target
 from ddflow.api.lifecycle.wait import _bounded
+from ddflow.config import Config
 from ddflow.services import inbox as IB
 from ddflow.services import watch as W
 from ddflow.surfaces.tools._common import _wait_timeout
@@ -157,6 +158,34 @@ def test_b69949df6ea_a_dry_run_brief_shows_pending_without_consuming_it(proj):
     assert IB.delivered(proj, LANE) == []
 
 
+def test_b69949df6ea_deferred_comes_from_the_same_scan_that_attempts_delivery(proj, monkeypatch):
+    read_pending = IB.pending
+    scans = 0
+
+    def queue_then_read(repo, agent, **kwargs):
+        nonlocal scans
+        scans += 1
+        if scans == 1:
+            msg, why = IB.send(repo, agent, "arrived during the scan")
+            assert msg, why
+        return read_pending(repo, agent, **kwargs)
+
+    monkeypatch.setattr(IB, "pending", queue_then_read)
+    write = IB.atomic_write
+
+    def fail_retained(path, text):
+        if path.parent.name == "delivered":
+            raise OSError("full")
+        return write(path, text)
+
+    monkeypatch.setattr(IB, "atomic_write", fail_retained)
+    block = IB.brief_block(proj, Config.load(proj), LANE)
+
+    assert scans == 2  # one cap check inside IB.send, then ONE delivery snapshot
+    assert "1 message(s) left pending" in block
+    assert [m.text for m in read_pending(proj, LANE)] == ["arrived during the scan"]
+
+
 def test_b69949df6ea_tiny_brief_budget_with_no_retained_copy_still_does_not_crash(
     proj, monkeypatch
 ):
@@ -167,11 +196,25 @@ def test_b69949df6ea_tiny_brief_budget_with_no_retained_copy_still_does_not_cras
         raise OSError("simulated full filesystem")
 
     monkeypatch.setattr(IB, "atomic_write", no_retained_copy)
-    shown = A.brief(proj, agent=LANE, check_recovery=False)
+    block = IB.brief_block(proj, Config.load(proj), LANE)
 
-    assert shown.ok
+    assert 0 < len(block) <= 2
+    assert block.startswith("50")
+    assert not block.startswith("##")
     assert len(IB.pending(proj, LANE)) == 50
     assert IB.delivered(proj, LANE) == []
+
+
+def test_b69949df6ea_tiny_dry_run_budget_bounds_nonempty_output_without_partial_fence(proj):
+    assert session_message(proj, LANE, "pending body", agent="reporter").ok
+    assert run_cli(proj, "config", "--set", "session.brief_max_tokens", "1")[0] == 0
+
+    block = IB.brief_block(proj, Config.load(proj), LANE, dry_run=True)
+
+    assert 0 < len(block) <= 2
+    assert block.startswith("1")
+    assert "ddflow-message" not in block
+    assert len(IB.pending(proj, LANE)) == 1
 
 
 def test_b69949df6ea_brief_never_discards_a_message_its_retained_copy_cannot_hold(
