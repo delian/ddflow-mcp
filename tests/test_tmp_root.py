@@ -413,6 +413,26 @@ def test_pytest_current_link_is_a_typed_alias_not_another_test_invocation(tmp_pa
     assert got.error == "" and got.truncated is False
 
 
+def test_a_dangling_pytest_current_alias_is_ignored_after_cleanup(tmp_path):
+    lane = TR.lane_dir(tmp_path / "proj", _cfg(), "me", create=True)
+    repo = tmp_path / "proj"
+    cfg = _cfg(max_bytes=10**6)
+    current = lane / "pytest-of-user" / "pytest-3"
+    worker = current / "popen-gw0"
+    worker.mkdir(parents=True)
+    (worker / "test_retainedcurrent").symlink_to(
+        worker / "test_retained9", target_is_directory=True
+    )
+
+    got = TR.usage(lane)
+    assert got.error == ""
+    assert got.bytes == 0 and got.files == 0
+    TR.ensure_room(repo, cfg, "me")
+    end = TR.finish_pytest_run(repo, cfg, current, green=True, now=1e9)
+    assert not current.exists()
+    assert TR.usage(lane).error == ""
+
+
 def test_a_scoped_test_directory_alias_fails_closed_and_no_symlink_is_followed(tmp_path):
     repo = tmp_path / "proj"
     cfg = _cfg(max_bytes=10**6)

@@ -241,6 +241,8 @@ def _pytest_current_alias(path: Path) -> bool:
         return False
     try:
         info = (path.parent / target.name).stat(follow_symlinks=False)
+    except FileNotFoundError:
+        return True
     except OSError:
         return False
     return stat.S_ISDIR(info.st_mode) and not stat.S_ISLNK(info.st_mode)
