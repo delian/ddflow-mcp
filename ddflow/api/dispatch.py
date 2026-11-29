@@ -230,7 +230,7 @@ def _pending_process(log, pending: Path) -> tuple[str, str | None]:
 def _begin_tick(log, stream: dict[str, Any]) -> str | None:
     """Use bounded warm checks, then reconcile older audits outside the append lock."""
     fingerprint = stream["fingerprint"]
-    pending, _done = _tick_paths(log.root, fingerprint)
+    pending, done = _tick_paths(log.root, fingerprint)
     for _attempt in range(2):
         with log.transaction():
             decision = _begin_tick_locked(log, stream)
@@ -242,6 +242,10 @@ def _begin_tick(log, stream: dict[str, Any]) -> str | None:
                 state, pending_version = _pending_process(log, pending)
                 if state not in {"dead", "ours"}:
                     return None
+        if done.exists():
+            _rebuild_index(log)
+            with log.transaction():
+                return _begin_tick_locked(log, stream)
         try:
             audits = _audit_locations(log)
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
@@ -275,11 +279,8 @@ def _begin_tick_locked(
             return None
         audit = material.get("audit") if isinstance(material, dict) else None
         if not _audit_is_proven(log, fingerprint, audit):
-            # Recover a legacy/malformed locator here; do not finalize the cached
-            # completion twice. The decision transaction performs the marker write.
-            _rebuild_index(log)
-            refreshed = FS.read_json(done)
-            audit = refreshed.get("audit") if isinstance(refreshed, dict) else None
+            # The outer recovery loop repairs this snapshot without an outer append lock.
+            return None
         return "done" if _audit_is_proven(log, fingerprint, audit) else None
     pending_state, pending_digest = _pending_process(log, pending)
     stream["_reservation_digest"] = pending_digest
@@ -394,7 +395,12 @@ def _set_pause(log, cfg, st, controller: str, pause: bool | None) -> None:
     if pause is None:
         return
     pause_checkpoint = {}
-    if _pause_state(log, pause_checkpoint) == pause:
+    cached_pause = _pause_state(log, pause_checkpoint)
+    if cached_pause is None:
+        _rebuild_index(log)
+        pause_checkpoint = {}
+        cached_pause = _pause_state(log, pause_checkpoint)
+    if cached_pause == pause:
         return
     with log.transaction():
         if pause_checkpoint.get("current_mark") != _shard_mark(log):
@@ -622,8 +628,10 @@ def _audit_tick(read: _Read, stream: dict[str, Any]) -> bool:
 
 
 def _audit_tick_inner(read: _Read, stream: dict[str, Any]) -> bool:
-    # Reservation and bounded target-history recovery are computed outside the append lock
-    # when possible; the audit append advances derived markers only in the guarded body.
+    if not (_index_dir(read.repo) / "ready.json").exists():
+        _rebuild_index(read.log)
+    # Compute the cold index before the decide callback leads into an append transaction.
+    # The audit append advances derived markers only in the guarded body.
     def attempt() -> dict[str, Any] | None:
         ready = _index_dir(read.repo) / "ready.json"
         if not ready.exists():

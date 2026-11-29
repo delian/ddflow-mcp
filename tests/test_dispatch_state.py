@@ -319,8 +319,7 @@ def test_audit_locator_repairs_legacy_done_and_bounds_warm_reuse(repo, monkeypat
         encoding="utf-8",
     )
     assert json.loads(done.read_text(encoding="utf-8"))["mark"] == dispatch_api._shard_mark(log)
-    with log.transaction():
-        assert dispatch_api._begin_tick_locked(log, stream) == "done"
+    assert dispatch_api._begin_tick(log, stream) == "done"
 
     locator = json.loads(done.read_text(encoding="utf-8"))["audit"]
     assert {"id", "shard", "offset", "bytes", "digest"} <= locator.keys()
@@ -584,6 +583,56 @@ def test_idle_delay_validation_rejects_immediate_rereads():
 
     assert all(_idle_delay(value) == "" for value in (1, 240, 3600, 86400))
     assert all(_idle_delay(value) for value in (True, 0, -1, 86401, 1.5, "240"))
+
+
+@pytest.mark.parametrize("entry", ["tick", "pause"])
+def test_cold_public_entry_computes_outside_append_lock(repo, monkeypatch, entry):
+    from ddflow.api import dispatch as api
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "READY", "--title", "ready")
+    _idx = api._index_dir(repo)
+    assert not (_idx / "ready.json").exists()
+    depth = [0]
+    original_tx = EventLog.transaction
+    original_history = EventLog.read_all
+    original_locations = api._audit_locations
+    original_proof = api._make_pause_proof
+    original_pause = api._write_pause
+
+    @contextmanager
+    def checked_tx(self):
+        with original_tx(self):
+            depth[0] += 1
+            try:
+                yield self
+            finally:
+                depth[0] -= 1
+
+    def outside(fn):
+        def read_only(*args, **kwargs):
+            assert depth[0] == 0, "cold reading/hash work ran under the append lock"
+            return fn(*args, **kwargs)
+
+        return read_only
+
+    def pause_write(*args, **kwargs):
+        assert depth[0] > 0
+        return original_pause(*args, **kwargs)
+
+    monkeypatch.setattr(EventLog, "transaction", checked_tx)
+    monkeypatch.setattr(EventLog, "read_all", outside(original_history))
+    monkeypatch.setattr(api, "_audit_locations", outside(original_locations))
+    monkeypatch.setattr(api, "_make_pause_proof", outside(original_proof))
+    monkeypatch.setattr(api, "_write_pause", pause_write)
+
+    if entry == "pause":
+        result = dispatch(repo, agent="controller", pause=True, briefs=False)
+        assert result.data["state"] == "paused"
+    else:
+        result = dispatch(repo, agent="controller", mode="tick", briefs=False)
+        assert result.exit == 0
+    assert (_idx / "ready.json").exists() and (_idx / "paused.json").exists()
 
 
 def test_cold_rebuild_reads_outside_lock_and_publishes_inside(repo, monkeypatch):

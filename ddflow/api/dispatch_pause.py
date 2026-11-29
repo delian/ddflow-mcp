@@ -302,6 +302,9 @@ def _publish_rebuild(log, events, marks, proof, audits, tools) -> bool:
     repo = log.root
     for fingerprint, audit in audits.items():
         _pending, done = tools["tick_paths"](repo, fingerprint)
+        existing = FS.read_json(done)
+        if isinstance(existing, dict) and existing.get("fingerprint") not in {None, fingerprint}:
+            continue
         FS.atomic_write(
             done,
             json.dumps(

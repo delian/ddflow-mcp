@@ -61,7 +61,6 @@ def test_warm_tick_and_pause_use_bounded_index_under_lock(repo, monkeypatch):
     monkeypatch.setattr(proof_fs, "digest_regular_file_nofollow", checked_digest)
     calls = []
     original_audit = dispatch_api._audit_tick
-
     def observed_audit(read, stream):
         calls.append(stream["fingerprint"])
         return original_audit(read, stream)
