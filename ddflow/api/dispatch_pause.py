@@ -346,8 +346,8 @@ def _publish_rebuild(log, events, marks, proof, audits, tools) -> bool:
     return paused
 
 
-def _rebuild_marker_index(log, tools) -> bool:
-    """Compute cold markers outside the append lock, then revalidate and publish them."""
+def _rebuild_marker_index(log, tools) -> bool | None:
+    """Compute cold markers outside the lock; None means revalidation was unavailable."""
     for _ in range(2):
         marks = _shard_mark(log)
         events = log.read_all()
@@ -357,11 +357,6 @@ def _rebuild_marker_index(log, tools) -> bool:
             if marks != _shard_mark(log):
                 continue
             return _publish_rebuild(log, events, marks, proof, audits, tools)
-    # Contention is rare and bounded. The existing locked rebuild is a correct final
-    # fallback: no append can elude two reads and their final publication here.
-    with log.transaction():
-        marks = _shard_mark(log)
-        events = log.read_all()
-        audits = tools["audit_locations"](log)
-        proof = tools["pause_proof"](log, marks)
-        return _publish_rebuild(log, events, marks, proof, audits, tools)
+    # Continued concurrent movement is an explicit recoverable gap, not permission to
+    # hold every writer behind another full-history checkpoint construction.
+    return None

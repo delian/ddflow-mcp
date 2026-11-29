@@ -208,9 +208,8 @@ def _complete_marker_locked(
             log, checkpoint["current_mark"], paused, checkpoint.get("transition")
         )
     if paused is None:
-        _rebuild_index(log)
-    else:
-        _write_pause(log.root, log, paused, log.agent_id, checkpoint=checkpoint)
+        return _rebuild_index(log) is not None
+    _write_pause(log.root, log, paused, log.agent_id, checkpoint=checkpoint)
     return True
 
 
@@ -245,7 +244,8 @@ def _begin_tick(log, stream: dict[str, Any]) -> str | None:
             if pending.exists():
                 _state, pending_version = _pending_process(log, pending)
         if done.exists():
-            _rebuild_index(log)
+            if _rebuild_index(log) is None:
+                return None
             with log.transaction():
                 return _begin_tick_locked(log, stream)
         try:
@@ -339,8 +339,8 @@ def _write_pause(
     FS.atomic_write(_index_dir(repo) / "paused.json", json.dumps(record, sort_keys=True))
 
 
-def _rebuild_index(log) -> bool:
-    """Compute a cold index outside the lock, then verify and publish it under the lock."""
+def _rebuild_index(log) -> bool | None:
+    """Compute a cold index outside the lock, or return rebuild unavailability."""
     return _rebuild_marker_index(
         log,
         {
@@ -390,6 +390,14 @@ def _audit_is_proven(log, fingerprint: str, locator: Any) -> bool:
     )
 
 
+def _cold_error(cfg: Any) -> ValueError:
+    delay = cfg.dispatch.next_check_s
+    return ValueError(
+        "cold dispatch proof could not be revalidated after two bounded rebuild attempts; "
+        f"retry recheck in {delay}s without overwriting durable state"
+    )
+
+
 def _set_pause(log, cfg, st, controller: str, pause: bool | None) -> None:
     """Set/clear the replay-safe drain flag only when its value actually changes."""
     if pause is None:
@@ -397,7 +405,8 @@ def _set_pause(log, cfg, st, controller: str, pause: bool | None) -> None:
     pause_checkpoint = {}
     cached_pause = _pause_state(log, pause_checkpoint)
     if cached_pause is None:
-        _rebuild_index(log)
+        if _rebuild_index(log) is None:
+            raise _cold_error(cfg)
         pause_checkpoint = {}
         cached_pause = _pause_state(log, pause_checkpoint)
     if cached_pause == pause:
@@ -628,8 +637,8 @@ def _audit_tick(read: _Read, stream: dict[str, Any]) -> bool:
 
 
 def _audit_tick_inner(read: _Read, stream: dict[str, Any]) -> bool:
-    if not (_index_dir(read.repo) / "ready.json").exists():
-        _rebuild_index(read.log)
+    if not (_index_dir(read.repo) / "ready.json").exists() and _rebuild_index(read.log) is None:
+        return False
     # Compute the cold index before the decide callback leads into an append transaction.
     # The audit append advances derived markers only in the guarded body.
     def attempt() -> dict[str, Any] | None:
@@ -641,7 +650,8 @@ def _audit_tick_inner(read: _Read, stream: dict[str, Any]) -> bool:
         pause_checkpoint = {}
         paused = _pause_state(read.log, pause_checkpoint)
         if paused is None:
-            paused = _rebuild_index(read.log)
+            if _rebuild_index(read.log) is None:
+                return False
             pause_checkpoint = {}
             paused = _pause_state(read.log, pause_checkpoint)
         decision = _begin_tick(read.log, stream)

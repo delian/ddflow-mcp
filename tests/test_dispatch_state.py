@@ -659,6 +659,58 @@ def test_cold_public_entry_computes_outside_append_lock(repo, monkeypatch, entry
     assert (_idx / "ready.json").exists() and (_idx / "paused.json").exists()
 
 
+def test_contended_rebuild_refuses_full_locked_scan(repo, monkeypatch):
+    from ddflow.api import dispatch as api
+
+    run_cli(repo, "init")
+    log = EventLog(repo, "controller")
+    log.append("session.note", "seed", {"text": "one valid historical event"})
+    depth = [0]
+    calls = [0]
+    original_tx = EventLog.transaction
+    original_history = EventLog.read_all
+    original_proof = api._make_pause_proof
+
+    @contextmanager
+    def measured_tx(self):
+        with original_tx(self):
+            depth[0] += 1
+            try:
+                yield self
+            finally:
+                depth[0] -= 1
+
+    def moving_marks(event_log):
+        calls[0] += 1
+        name = event_log.shard.name
+        return [[name, event_log.shard.stat().st_size, calls[0]]]
+
+    def history_outside(*args, **kwargs):
+        assert depth[0] == 0
+        return original_history(*args, **kwargs)
+
+    def proof_outside(*args, **kwargs):
+        assert depth[0] == 0
+        return original_proof(*args, **kwargs)
+
+    import ddflow.api.dispatch_pause as pause_api
+
+    monkeypatch.setattr(EventLog, "transaction", measured_tx)
+    monkeypatch.setattr(EventLog, "read_all", history_outside)
+    monkeypatch.setattr(pause_api, "_shard_mark", moving_marks)
+    monkeypatch.setattr(api, "_make_pause_proof", proof_outside)
+    before = [ev for ev in log.read_all() if ev.kind == "dispatch.acted"]
+
+    result = dispatch(repo, agent="controller", mode="tick", briefs=False)
+
+    assert result.exit == 2
+    assert result.data["state"] == "blocked"
+    assert result.data["starts"] == []
+    assert not [a for a in result.data["actions"] if a["verb"] in {"recover", "resume", "refill"}]
+    assert [ev for ev in log.read_all() if ev.kind == "dispatch.acted"] == before
+    assert not (api._index_dir(repo) / "ready.json").exists()
+
+
 def test_cold_rebuild_reads_outside_lock_and_publishes_inside(repo, monkeypatch):
     from ddflow.api import dispatch as api
 
