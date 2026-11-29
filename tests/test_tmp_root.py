@@ -230,6 +230,8 @@ def test_a_gate_or_ci_test_command_is_in_the_project_unless_the_knob_says_otherw
 
     repo = tmp_path / "proj"
     monkeypatch.setenv("TMPDIR", "/callers/tmp")
+    monkeypatch.setenv("TMP", "/callers/tmp")
+    monkeypatch.setenv("TEMP", "/callers/tmp")
     monkeypatch.delenv("PYTEST_DEBUG_TEMPROOT", raising=False)
     lane = repo / ".ddflow" / "local" / "tmp" / "me"
     with TR.active(repo, _cfg(), "me"):
@@ -240,6 +242,7 @@ def test_a_gate_or_ci_test_command_is_in_the_project_unless_the_knob_says_otherw
         off.tmp.tests_in_project = False
         env = gateenv.child_env(off, ci=True)
         assert env["TMPDIR"] == "/callers/tmp" and "PYTEST_DEBUG_TEMPROOT" not in env
+        assert env["TMP"] == "/callers/tmp" and env["TEMP"] == "/callers/tmp"
         env = gateenv.child_env(Config(), ci=True)  # the default: the project's folder
         assert env["TMPDIR"] == str(lane) and env["PYTEST_DEBUG_TEMPROOT"] == str(lane)
         assert lane.is_dir()  # made for the child that inherits it
@@ -249,11 +252,15 @@ def test_an_unset_callers_temp_is_unset_again_for_the_test_command(tmp_path, mon
     from ddflow.services import gateenv
 
     monkeypatch.delenv("TMPDIR", raising=False)
+    monkeypatch.delenv("TMP", raising=False)
+    monkeypatch.delenv("TEMP", raising=False)
     with TR.active(tmp_path / "proj", _cfg(), "me"):
         assert "TMPDIR" in os.environ
         off = Config()
         off.tmp.tests_in_project = False
         assert "TMPDIR" not in gateenv.child_env(off, ci=True)
+        assert "TMP" not in gateenv.child_env(off, ci=True)
+        assert "TEMP" not in gateenv.child_env(off, ci=True)
 
 
 def test_a_child_python_makes_its_temp_files_in_the_lane_dir(tmp_path):
