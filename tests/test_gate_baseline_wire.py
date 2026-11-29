@@ -127,7 +127,18 @@ def test_off_keeps_the_comparison_with_the_tip(repo, lagging) -> None:
 def test_a_new_failing_id_outside_the_recorded_set_is_not_red(repo, lagging) -> None:
     fork, _tip, tree = lagging
     _record(repo, fork, {A: TEXT})
-    found = _compare(repo, _cfg(), tree, [A, B])
+    calls: list[str] = []
+
+    def passes(g, where=None):
+        calls.append(str(where))
+        return "passed", {
+            "exit": 0,
+            "summary": ["1 passed"],
+            "failed_tests": [],
+        }
+
+    found = _compare(repo, _cfg(), tree, [A, B], run=passes)
+    assert len(calls) == 1
     assert found["red"] is False
     assert found["still_failing"] == [A] and found["unmeasured"] == []
 
@@ -135,7 +146,11 @@ def test_a_new_failing_id_outside_the_recorded_set_is_not_red(repo, lagging) -> 
 def test_a_stale_branch_is_told_the_exact_next_call(repo, lagging) -> None:
     fork, tip, tree = lagging
     _record(repo, fork, {A: TEXT})
-    found = _compare(repo, _cfg(), tree, [B])
+
+    def passes(g, where=None):
+        return "passed", {"exit": 0, "summary": ["1 passed"], "failed_tests": []}
+
+    found = _compare(repo, _cfg(), tree, [B], run=passes)
     assert found["stale"]["behind"] == 1 and found["stale"]["tip"] == tip
     said = BW.stale_text(found, "main")
     assert "`ddflow sync`" in said and "1 commit(s) behind main" in said, said
@@ -144,7 +159,11 @@ def test_a_stale_branch_is_told_the_exact_next_call(repo, lagging) -> None:
 def test_a_current_branch_is_not_told_it_is_stale(repo) -> None:
     sha = _git(repo, "rev-parse", "HEAD")
     _record(repo, sha, {A: TEXT})
-    found = _compare(repo, _cfg(), repo, [B])
+
+    def passes(g, where=None):
+        return "passed", {"exit": 0, "summary": ["1 passed"], "failed_tests": []}
+
+    found = _compare(repo, _cfg(), repo, [B], run=passes)
     assert "stale" not in found and BW.stale_text(found, "main") == ""
 
 
@@ -178,8 +197,12 @@ def test_ci_is_judged_at_the_main_commit_its_run_merged_not_the_tip_now(repo, la
     _record(repo, fork, {A: TEXT})  # main was red on A at the commit the run merged
     found = _compare(repo, _cfg(), tree, [A], gate="ci", tested=fork)
     assert found["red"] is True and found["base_sha"] == fork != tip, found
+
+    def passes(g, where=None):
+        return "passed", {"exit": 0, "summary": ["1 passed"], "failed_tests": []}
+
     new = _compare(
-        repo, _cfg(), tree, [B], gate="ci", tested=fork
+        repo, _cfg(), tree, [B], gate="ci", tested=fork, run=passes
     )  # a new failure: main moved, said
     assert new["red"] is False and new["stale"]["tip"] == tip and new["stale"]["behind"] == 1
 
@@ -279,8 +302,12 @@ def test_the_gate_reason_for_a_new_failure_on_a_stale_branch_names_the_sync(
     monkeypatch.setattr(GB, "_unit_tests_def", lambda r, c: GDEF)
     ev: dict = {"failed_tests": [B], "failed_reasons": {B: TEXT}}
     it = SimpleNamespace(id="T1", base="main")
+
+    def passes(g, where=None):
+        return "passed", {"exit": 0, "summary": ["1 passed"], "failed_tests": []}
+
     outcome, why = GB.apply(
-        repo, _cfg(), "worker", it, "unit_tests", GDEF, "failed", ev, _never_run, False, tree
+        repo, _cfg(), "worker", it, "unit_tests", GDEF, "failed", ev, passes, False, tree
     )
     assert outcome == "failed", why
     assert f"not failing on main ({fork[:8]})" in why and "`ddflow sync`" in why, why
@@ -501,10 +528,46 @@ def test_an_ancestors_recorded_baseline_answers_a_sha_with_none(repo, history) -
     assert got["red"] is True and got["recorded"] is True, got
     assert got["base_sha"] == sha
     assert got["baseline_from"] == {"sha": ancestor, "behind": 3}, got
+
     # red now and green at the ancestor is NEW: it still fails
-    new = _compare(repo, _cfg(max_behind=150), repo, [A, B])
+    def passes(g, where=None):
+        return "passed", {
+            "exit": 0,
+            "summary": ["1 passed"],
+            "failed_tests": [],
+        }
+
+    new = _compare(repo, _cfg(max_behind=150), repo, [A, B], run=passes)
     assert new["red"] is False and new["still_failing"] == [A], new
     assert new["baseline_from"]["behind"] == 3
+
+
+def test_an_ancestor_missing_a_candidate_is_probed_on_the_exact_sha(repo, history) -> None:
+    ancestor, sha = history[1], history[4]
+    _record(repo, ancestor, {A: TEXT})
+    calls = []
+
+    def run(g, where=None):
+        calls.append(str(where))
+        return "failed", {
+            "exit": 1,
+            "summary": ["1 failed"],
+            "failed_tests": [B],
+            "failure_sigs": {B: "same-base-text"},
+        }
+
+    got = _compare(
+        repo,
+        _cfg(max_behind=150, measure="off"),
+        repo,
+        [A, B],
+        run=run,
+    )
+    assert len(calls) == 1
+    assert got["recorded"] is True
+    assert got["base_sha"] == sha
+    assert got["still_failing"] == [A, B]
+    assert got["red"] is True
 
 
 def test_an_ancestor_beyond_the_cap_or_off_the_branch_is_not_read(repo, history) -> None:

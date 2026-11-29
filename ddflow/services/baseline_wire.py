@@ -154,6 +154,7 @@ def judge(held: BS.Baseline, ids: list[str], before: dict[str, str] | None) -> d
         "unmeasured": [],
         "uncompared": [i for i in in_set if not shown.get(i) or not failing[i]],
         "base_flaky": [i for i in ids if i not in failing and i in held.flaky],
+        "missing": [i for i in ids if i not in failing and i not in held.flaky],
         "recorded": True,
         "recorded_at": held.measured_at,
         "ids": ids,
@@ -164,6 +165,37 @@ def _differs(branch: str, recorded: str) -> bool:
     """Does the failure text of the branch differ from the recorded digest? A side with no
     text never claims a new offender (nothing to compare)."""
     return bool(branch and recorded and BS.digest_of(branch) != recorded)
+
+
+def _settle_missing(
+    found: dict[str, Any],
+    repo: Path,
+    sha: str,
+    probe: Any,
+    run: Callable[..., tuple],
+    ttl_s: int,
+    tree: Path,
+    before: dict[str, str] | None,
+) -> dict[str, Any]:
+    """Probe IDs absent from an ancestor (or exact) complete record on the exact SHA.
+    An absent record entry is not an answer; it must be measured, or honestly unmeasured."""
+    ids = found.get("missing") or []
+    if not ids:
+        return found
+    sub = BR.on_base(repo, sha, probe, ids, run, ttl_s, tree, before)
+    still = [*found["still_failing"], *sub.get("still_failing", [])]
+    unmeasured = list(sub.get("unmeasured", []))
+    different = list(sub.get("different", []))
+    total = len(found["ids"])
+    out = {
+        **found,
+        "still_failing": still,
+        "different": [*found.get("different", []), *different],
+        "unmeasured": unmeasured,
+        "red": len(still) == total,
+    }
+    out.pop("missing", None)
+    return out
 
 
 def _settle_different(
@@ -233,6 +265,7 @@ def compare(  # noqa: PLR0913, PLR0917 -- the gate's whole question; `apply` car
         held = near[0] if near else None
     if held is not None:
         found = judge(held, ids, before)
+        found = _settle_missing(found, repo, sha, probe, run, ttl_s, tree, before)
         found = _settle_different(found, repo, sha, probe, run, ttl_s, tree, before)
         found["cached"] = True
         if near:  # read from an ancestor: say which and how far behind
