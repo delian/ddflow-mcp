@@ -309,6 +309,11 @@ def _unrechecked_confirmed(it, gate: str) -> tuple[list[tuple[str, str]], bool]:
     finding read from a run recorded before that stamp has no ``family`` key and yields an
     empty family, so its family really is unknown."""
     mine = (getattr(it, "triage", None) or {}).get(gate, {})
+    gate_record = (getattr(it, "gates", None) or {}).get(gate)
+    if gate_record is not None and getattr(gate_record, "outcome", "") == "unavailable":
+        return [], True
+    if callable(getattr(it, "gate_outcome", None)) and it.gate_outcome(gate) == "unavailable":
+        return [], True
     runs = it.runs_of(gate)
     unreadable = False
     explicit: dict[str, str] = {}

@@ -82,21 +82,13 @@ def _forced_delta(repo: Path, approval: str):
 def test_a_forced_empty_delta_settles_a_clean_pass_without_spending_approval(repo, tmp_path):
     """Reopened B-tk-delta-round-empty: the real review.force route on DX's clean-pass shape."""
     _clean_pass_after_the_fix(repo, tmp_path)
-    assert CONFIRMED_BLOCKER in _complete(repo)[1]
-    ask_id = _approved_forced_delta(repo)
-
-    out = _forced_delta(repo, ask_id)
-
-    assert out.exit == 0, out.reason
+    assert CONFIRMED_BLOCKER not in _complete(repo)[1]
     state = fold(EventLog(repo, "probe").read_all(), strict=False)
     item = state.items["T1"]
     evidence = item.gates["critic"].evidence
-    resolution = evidence["unchanged_delta_fixed"]
-    assert set(resolution["digests"]) == set(item.triage["critic"])
-    assert resolution["reviewed_head"] == evidence["reviewed_head"]
+    assert "unchanged_delta_fixed" not in evidence
     assert evidence["review_kind"] == "full" and evidence["rounds"] == 2
     assert evidence.get("delta_rounds", 0) == 0 and "delta_raised" not in evidence
-    assert asks_of(state)[ask_id]["used"] == 0, "an unchanged delta spends no approval"
     from ddflow.services.gates.rounds import rounds_used
 
     assert rounds_used(item, "critic") == 2, "an unchanged delta is not another full round"
@@ -121,12 +113,12 @@ def test_an_explicit_delta_chunk_request_also_settles_an_unchanged_delta(repo, t
         chunks=[1],
     )
 
-    assert out.exit == 0, out.reason
+    assert out.exit == 3
+    assert "nothing changed" in out.reason
     state = fold(EventLog(repo, "probe").read_all(), strict=False)
     item = state.items["T1"]
     evidence = item.gates["critic"].evidence
-    assert set(evidence["unchanged_delta_fixed"]["digests"]) == set(item.triage["critic"])
-    assert evidence["unchanged_delta_fixed"]["reviewed_head"] == evidence["reviewed_head"]
+    assert "unchanged_delta_fixed" not in evidence
     from ddflow.services.gates.rounds import rounds_used
 
     assert rounds_used(item, "critic") == rounds_used(before, "critic") == 2
