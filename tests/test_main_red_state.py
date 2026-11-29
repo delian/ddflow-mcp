@@ -48,16 +48,26 @@ def _eval(st: State, cfg: Config, history: list[str], records, **kw) -> MW.MainS
 
 def _bad(sha: str, *checks: str, at: str = "2026-11-22T10:00:00+00:00", subject: str = "T1"):
     return {
-        "stage": "merge", "ok": False, "status": "failed", "sha": sha if len(sha) == 40 else "", "at": at,
+        "stage": "merge", "ok": False, "status": "failed", "sha": sha, "at": at,
         "subject": subject, "checks": [{"id": c, "ok": False, "detail": ""} for c in checks],
     }  # fmt: skip
 
 
 def _good(sha: str, at: str = "2026-11-22T09:00:00+00:00"):
     return {
-        "stage": "merge", "ok": True, "status": "passed", "sha": sha if len(sha) == 40 else "", "at": at,
+        "stage": "merge", "ok": True, "status": "passed", "sha": sha, "at": at,
         "subject": "T0", "checks": [],
     }  # fmt: skip
+
+
+def _legacy_bad(sha: str, *checks: str, **kw) -> dict:
+    """A failed result from legacy history with no commit attribution, explicitly so."""
+    return {**_bad(sha, *checks, **kw), "sha": ""}
+
+
+def _legacy_good(sha: str) -> dict:
+    """A passed result from legacy history with no commit attribution, explicitly so."""
+    return {**_good(sha), "sha": ""}
 
 
 # ---- the suite evidence: known-red against new --------------------------------------------
@@ -168,7 +178,11 @@ def test_the_suspects_are_the_items_merged_between_the_two_records() -> None:
 
 def test_a_failed_post_merge_check_is_red_with_its_owner_and_first_failure() -> None:
     st = State()
-    st.ci_results += [_good("a"), _bad("b", "ruff check", subject="T9"), _bad("c", "ruff check")]
+    st.ci_results += [
+        _legacy_good("a"),
+        _legacy_bad("b", "ruff check", subject="T9"),
+        _legacy_bad("c", "ruff check"),
+    ]
     got = _eval(st, Config(), _shas(2), {})
     assert got.state == MW.RED and got.checks == ("ruff check",)
     assert got.owner == "T9" and got.since == "2026-11-22T10:00:00+00:00"
@@ -176,20 +190,20 @@ def test_a_failed_post_merge_check_is_red_with_its_owner_and_first_failure() -> 
 
 def test_a_later_pass_ends_the_red_streak() -> None:
     st = State()
-    st.ci_results += [_bad("b", "ruff check"), _good("c")]
+    st.ci_results += [_legacy_bad("b", "ruff check"), _legacy_good("c")]
     assert _eval(st, Config(), _shas(2), {}).state != MW.RED
 
 
 def test_a_check_run_by_a_gate_is_not_main() -> None:
     st = State()
-    st.ci_results.append({**_bad("b", "ruff check"), "stage": "gate"})
+    st.ci_results.append({**_legacy_bad("b", "ruff check"), "stage": "gate"})
     assert _eval(st, Config(), _shas(2), {}).state == MW.UNKNOWN
 
 
 def test_the_bug_and_fix_task_of_the_failed_check_are_named() -> None:
     cfg = Config()
     st = State()
-    st.ci_results.append(_bad("b", "ruff check"))
+    st.ci_results.append(_legacy_bad("b", "ruff check"))
     bid = CI.bug_id("ruff check", cfg)
     st.bugs[bid] = Bug(id=bid, fix_task="fix-x")
     got = _eval(st, cfg, _shas(2), {})
@@ -199,7 +213,7 @@ def test_the_bug_and_fix_task_of_the_failed_check_are_named() -> None:
 def test_once_every_bug_of_the_failed_check_is_fixed_main_is_not_red_any_more() -> None:
     cfg = Config()
     st = State()
-    st.ci_results.append(_bad("b", "ruff check"))
+    st.ci_results.append(_legacy_bad("b", "ruff check"))
     bid = CI.bug_id("ruff check", cfg)
     st.bugs[bid] = Bug(id=bid, fixed_at="2026-11-22T11:00:00+00:00")
     assert _eval(st, cfg, _shas(2), {}).state != MW.RED
@@ -224,7 +238,7 @@ def test_a_passed_check_proves_green_only_when_the_post_merge_check_runs_the_tes
 def test_the_fix_task_the_owner_and_nobody_else_may_merge_while_main_is_red() -> None:
     cfg = Config()
     st = State()
-    st.ci_results.append(_bad("b", "ruff check", subject="T9"))
+    st.ci_results.append(_legacy_bad("b", "ruff check", subject="T9"))
     bid = CI.bug_id("ruff check", cfg)
     st.bugs[bid] = Bug(id=bid, fix_task="fix-x")
     red = _eval(st, cfg, _shas(2), {})
@@ -235,7 +249,7 @@ def test_the_fix_task_the_owner_and_nobody_else_may_merge_while_main_is_red() ->
 def test_hold_refuses_an_unrelated_merge_and_warn_only_says_so() -> None:
     cfg = Config()
     st = State()
-    st.ci_results.append(_bad("b", "ruff check", subject="T9"))
+    st.ci_results.append(_legacy_bad("b", "ruff check", subject="T9"))
     red = _eval(st, cfg, _shas(2), {})
     cfg.merge.when_main_red = "hold"
     refuse, warn = MW.merge_verdict(cfg, red, "T5")
@@ -324,6 +338,17 @@ def test_unresolved_or_unscoped_branch_never_becomes_a_green_default() -> None:
     assert unscoped.as_dict()["branch"] == unscoped.compact()["branch"] == "unknown"
 
 
+def test_lack_of_red_evidence_is_not_an_unresolved_target() -> None:
+    cfg = Config()
+    st = MW.evaluate(
+        State(), cfg, head="a" * 40, history=["a" * 40], load=_loader({}), branch="release/2.x"
+    )
+    assert st.state == MW.UNKNOWN and st.head and "no whole-suite record" in st.why
+    for mode in MW.WHEN_MAIN_RED:
+        cfg.merge.when_main_red = mode
+        assert MW.merge_verdict(cfg, st, "first-change") == ("", ""), mode
+
+
 def test_existing_hold_warn_and_new_policy_values_remain_configurable(repo: Path) -> None:
     _init(repo)
     for mode in ("hold", "warn", "allow", "promiscuous"):
@@ -334,7 +359,7 @@ def test_existing_hold_warn_and_new_policy_values_remain_configurable(repo: Path
 def test_promiscuous_is_the_default_and_only_lands_proven_unrelated_changes() -> None:
     cfg = Config()
     st = State()
-    st.ci_results.append(_bad("b", "ruff check", subject="T9"))
+    st.ci_results.append(_legacy_bad("b", "ruff check", subject="T9"))
     red = _eval(st, cfg, _shas(2), {})
     assert cfg.merge.when_main_red == "promiscuous"
     refuse, warn = MW.merge_verdict(cfg, red, "T5", unrelated=True)

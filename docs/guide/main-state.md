@@ -41,6 +41,11 @@ callers. Existing explicit `hold` and `warn` settings remain valid and are not r
 only the default for an unset knob changes to `promiscuous`. Known-red ids never make the working
 branch red.
 
+`UNKNOWN` at a resolved head means no red working branch was established (no suite record, or a
+post-merge check that did not run tests); it does not activate a red-branch merge policy. A target
+that cannot be resolved is different: there is no head or reliable red/overlap evidence, so every
+mode refuses rather than treating an unavailable target as green.
+
 Prompt examples: "is main green?" is `ddflow main` (over MCP the `main` object of `ddflow_status` (`ddflow_view` with `action=status`), which has the state, the owner, the fix task and the new failing ids; `--file` and `--full` are CLI only);
 "let merges through while main is red" is `ddflow config merge.when_main_red warn` (over MCP
 `ddflow_configure`).
