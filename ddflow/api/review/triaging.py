@@ -147,7 +147,7 @@ def _settled_answer(
     """Enforce evidence and explicit replacement for a changed settled verdict."""
     prior = it.triage.get(gate, {}).get(digest)
     previous = (prior or {}).get("verdict")
-    if not prior or previous not in ("refuted", "confirmed") or previous == verdict:
+    if not prior:
         return None
     if previous == "refuted" and verdict == "confirmed" and not _checkable(probe):
         return bad(
@@ -160,7 +160,7 @@ def _settled_answer(
     why = (
         f"{item}.{gate} finding #{finding} is already {previous} "
         f"(by {prior.get('by', '?')}, probe: {prior.get('probe', '')}); pass --replace to "
-        f"change the verdict to {verdict}. Same-verdict re-triage needs no --replace."
+        f"record a new {verdict} triage over that earlier verdict."
     )
     return O.refused("review.triage", why, id=item, gate=gate, text=why)
 
@@ -181,8 +181,8 @@ def triage(
     ``finding`` is the number `ddflow review` printed (#N) -- the finding's place in the
     recorded review's per-chunk findings -- or a unique digest prefix (6+ hex characters). ``verdict`` is ``refuted`` -- ``probe`` is the
     run that shows the finding false -- or ``confirmed`` -- ``probe`` is the fix or test
-    that answers it. Changing an existing verdict also needs ``replace=True``;
-    same-verdict re-triage needs no replacement scope. Appends a `review.triaged` event;
+    that answers it. Any re-triage of a settled finding needs ``replace=True``.
+    Appends a `review.triaged` event;
     the gate's outcome is untouched
     (decision D-review-triage: a review that reported findings stays `failed`, and that
     does not block completion -- the log now shows what became of each finding) --

@@ -274,7 +274,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "replace",
                 type="boolean",
-                help="triage: deliberately change an existing verdict; same-verdict re-triage needs no replacement scope",
+                help="triage: deliberately change an existing verdict; required to re-triage a settled finding, even with the same verdict",
                 cli_only=True,
             ),
         ),
@@ -336,7 +336,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "replace",
                 type="boolean",
-                help="Deliberately change an existing verdict; same-verdict re-triage needs no replacement scope.",
+                help="Deliberately change an existing verdict; required to re-triage a settled finding, even with the same verdict.",
                 mcp_only=True,
             ),
         ),

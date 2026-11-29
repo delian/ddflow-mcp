@@ -3190,8 +3190,8 @@
     --refuted            triage: --probe shows the finding is false
     --confirmed          triage: --probe is the fix/test that answers it
     --probe PROBE        triage: the evidence for the verdict
-    --replace            triage: deliberately change an existing verdict; same-verdict re-triage
-                         needs no replacement scope
+    --replace            triage: deliberately change an existing verdict; required to re-triage a
+                         settled finding, even with the same verdict
   
   two commands share this parser:
     ddflow review <id> [G | --gate G] [--chunk N | --delta]   run the reviewer(s) (slow, shared);

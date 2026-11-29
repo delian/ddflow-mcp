@@ -60,6 +60,41 @@ def test_changing_a_settled_verdict_requires_replace(repo, tmp_path, settled, re
     assert len(events) == 1 and events[0].data["verdict"] == settled
 
 
+def test_any_settled_verdict_requires_replace_before_the_probe_is_rewritten(repo, tmp_path):
+    """DX-triage-overwrite-warning: equal verdicts must not hide a wrong-target re-triage."""
+    _setup(repo, tmp_path, gates=("critic",))
+    assert _triage(repo, "refuted", FIRST).exit == 0
+
+    out = _triage(repo, "refuted", "`pytest -k different-probe`: no such bug")
+
+    assert out.exit == 3, out
+    assert "already refuted" in out.reason and FIRST in out.reason, out.reason
+    assert [e.data["verdict"] for e in _triaged(repo)] == ["refuted"]
+
+
+def test_the_cli_also_refuses_an_unscoped_settled_retriage(repo, tmp_path):
+    _setup(repo, tmp_path, gates=("critic",))
+    assert _triage(repo, "refuted", FIRST).exit == 0
+
+    code, out, err = run_cli(
+        repo,
+        "review",
+        "triage",
+        "T1",
+        "--gate",
+        "critic",
+        "--finding",
+        "1",
+        "--refuted",
+        "--probe",
+        "`pytest -k different-probe`: no such bug",
+    )
+
+    assert code == 3, out + err
+    assert "already refuted" in err and "--replace" in err
+    assert [e.data["verdict"] for e in _triaged(repo)] == ["refuted"]
+
+
 def test_a_checkable_probe_flips_it_and_the_text_names_what_was_replaced(repo, tmp_path):
     _setup(repo, tmp_path, gates=("critic",))
     assert _triage(repo, "refuted", FIRST).exit == 0

@@ -61,7 +61,9 @@ def test_noop_retriage_keeps_the_pass_on_refutation(repo, tmp_path):
     assert gate.evidence["passed_on_refutation"]["confirmed"] == 0
 
     # re-triaging an already-refuted finding again as refuted: confirmed count stays 0, no revoke.
-    again = _tri(repo, 2, "refuted", "`pytest -k two`: still no such bug on this input")
+    again = _tri(
+        repo, 2, "refuted", "`pytest -k two`: still no such bug on this input", replace=True
+    )
     assert again.exit == 0, again.reason
     gate = _state(repo).gates["critic"]
     assert gate.outcome == "passed", "a no-op re-triage must not revoke the pass"
