@@ -280,10 +280,47 @@ def test_directory_prefix_entries_are_not_exact_path_ownership(tmp_path, monkeyp
 
     blob = "a" * 40
     other = "b" * 40
-    listing = f"100644 {blob} 0\tpkg/peer.txt\n100644 {other} 2\tpkg/conflict.txt\n"
-    monkeypatch.setattr(W, "git", lambda *_args, **_kw: G.GitResult(0, listing, ""))
+    listing = b"".join(
+        (
+            f"100644 {blob} 0\tpkg/peer.txt\0".encode(),
+            f"100644 {other} 2\tpkg/conflict.txt\0".encode(),
+        )
+    )
+    monkeypatch.setattr(W, "git", lambda *_args, **_kw: G.GitResult(0, "", "", out_bytes=listing))
 
     assert RB._staged_entry(tmp_path, "pkg") == ("", "")
     assert RB._unmerged_entries(tmp_path, "pkg") == ()
     assert RB._staged_entry(tmp_path, "pkg/peer.txt") == ("100644", blob)
     assert RB._unmerged_entries(tmp_path, "pkg/conflict.txt") == (("100644", other, "2"),)
+
+
+@pytest.mark.parametrize("path", ["docs/café.md", "odd\nname.py"])
+def test_unusual_exact_index_names_are_not_confirmed_absent(tmp_path, path):
+    """Git's quoted non-NUL rendering must never be compared with the original path."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    target = repo / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("unusual peer path\n")
+    _run(repo, "add", "--", path)
+    blob = _run(repo, "hash-object", "--", path)
+
+    assert RB._staged_entry(repo, path) == ("100644", blob)
+
+
+def test_unusual_unmerged_names_round_trip_as_nul_delimited_bytes(tmp_path, monkeypatch):
+    """Stage metadata and exact names parse from NUL records, not quoted/line-split text."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    blob = "c" * 40
+    path = "docs/café\nconflict.md"
+    payload = f"100644 {blob} 2\t".encode() + path.encode() + b"\0"
+
+    def listed(*_args, z=False, **_kw):
+        assert z
+        return G.GitResult(0, "", "", out_bytes=payload)
+
+    monkeypatch.setattr(W, "git", listed)
+
+    assert RB._unmerged_entries(tmp_path, path) == (("100644", blob, "2"),)

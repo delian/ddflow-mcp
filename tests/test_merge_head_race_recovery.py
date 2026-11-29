@@ -334,6 +334,15 @@ def test_successful_put_back_reports_capture_cleanup_permission_error(tmp_path, 
         problem = real_restore(*args)
         if not problem:
             repo.chmod(0o500)  # the capture contents can go, but its root cannot be unlinked
+            probe = repo / ".ddflow-capture-cleanup-mode-probe"
+            try:
+                probe.mkdir()
+            except PermissionError:
+                pass
+            else:
+                repo.chmod(previous_mode)
+                probe.rmdir()
+                pytest.skip("directory mode denial does not hold for this process")
         return problem
 
     monkeypatch.setattr(RB, "_restore_head_exclusive", deny_final_scratch_removal)
@@ -368,5 +377,23 @@ def test_marked_capture_with_a_damaged_payload_is_named_and_retained(tmp_path, p
 def test_capture_cleanup_denial_probe_is_skipped_under_uid_zero(tmp_path, monkeypatch):
     """A privileged process cannot manufacture a mode-bit denial, so the probe must skip."""
     monkeypatch.setattr(os, "geteuid", lambda: 0)
+    with pytest.raises(pytest.skip.Exception):
+        test_successful_put_back_reports_capture_cleanup_permission_error(tmp_path, monkeypatch)
+
+
+def test_capture_cleanup_denial_probe_detects_capability_bypass(tmp_path, monkeypatch):
+    """A successful directory-create probe must skip even without uid 0."""
+    probe_name = ".ddflow-capture-cleanup-mode-probe"
+    real_mkdir = Path.mkdir
+
+    def permitted_probe_mkdir(path, *args, **kwargs):
+        if path.name != probe_name:
+            return real_mkdir(path, *args, **kwargs)
+        mode = path.parent.stat().st_mode & 0o777
+        path.parent.chmod(0o700)
+        real_mkdir(path, *args, **kwargs)
+        path.parent.chmod(mode)
+
+    monkeypatch.setattr(Path, "mkdir", permitted_probe_mkdir)
     with pytest.raises(pytest.skip.Exception):
         test_successful_put_back_reports_capture_cleanup_permission_error(tmp_path, monkeypatch)

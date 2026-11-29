@@ -47,42 +47,54 @@ def _merge_result(tree: Path, start: str, source: str) -> str | None:
     return first if r.code in (0, 1) and _OID.fullmatch(first) else None
 
 
-def _staged_entry(tree: Path, path: str) -> tuple[str, str] | None:
-    """``(mode, blob)`` of the stage-0 index entry, ("", "") for absence, None if unreadable."""
-    r = _W.git(tree, "ls-files", "-s", "--", _literal(path))
+def _index_records(tree: Path, path: str) -> list[tuple[str, str, str, str]] | None:
+    """Exact NUL-delimited index records; quoted text cannot represent arbitrary file names."""
+    r = _W.git(tree, "ls-files", "-s", "-z", "--", _literal(path), z=True)
     if not r.ok:
         return None
-    for line in r.out.splitlines():
-        metadata, reported = line.split("\t", 1)
+    payload = r.out_bytes if r.out_bytes is not None else r.out.encode()
+    records = []
+    for entry in payload.split(b"\0"):
+        if not entry:
+            continue
+        metadata, reported = entry.split(b"\t", 1)
+        mode, blob, stage = [*metadata.decode("ascii").split(), "", "", ""][:3]
+        records.append((mode, blob, stage, reported.decode("utf-8", "surrogateescape")))
+    return records
+
+
+def _staged_entry(tree: Path, path: str) -> tuple[str, str] | None:
+    """``(mode, blob)`` of the stage-0 index entry, ("", "") for absence, None if unreadable."""
+    records = _index_records(tree, path)
+    if records is None:
+        return None
+    for mode, blob, stage, reported in records:
         if reported != path:
             continue  # a literal directory pathspec also matches its children
-        mode, blob, stage = [*metadata.split(), "", "", ""][:3]
         return (mode, blob) if stage == "0" else ("", "")
     return ("", "")
 
 
 def _unmerged_entries(tree: Path, path: str) -> tuple[tuple[str, str, str], ...] | None:
     """All stage-1/2/3 ``(mode, blob, stage)`` entries, or None when unreadable."""
-    r = _W.git(tree, "ls-files", "-s", "--", _literal(path))
-    if not r.ok:
+    records = _index_records(tree, path)
+    if records is None:
         return None
-    entries = []
-    for line in r.out.splitlines():
-        metadata, reported = line.split("\t", 1)
-        if reported != path:
-            continue
-        mode, blob, stage = [*metadata.split(), "", "", ""][:3]
-        if stage in {"1", "2", "3"}:
-            entries.append((mode, blob, stage))
-    return tuple(entries)
+    return tuple(
+        (mode, blob, stage)
+        for mode, blob, stage, reported in records
+        if reported == path and stage in {"1", "2", "3"}
+    )
 
 
 def _result_entry(tree: Path, result: str, path: str) -> tuple[str, str] | None:
     """``(mode, blob)`` of ``path``, ("", "") for confirmed absence, None if unreadable."""
-    r = _W.git(tree, "ls-tree", result, "--", _literal(path))
+    r = _W.git(tree, "ls-tree", result, "-z", "--", _literal(path), z=True)
     if not r.ok:
         return None
-    mode, _kind, blob = [*r.out.split("\t", 1)[0].split(), "", "", ""][:3]
+    payload = r.out_bytes if r.out_bytes is not None else r.out.encode()
+    metadata = payload.split(b"\0", 1)[0].split(b"\t", 1)[0]
+    mode, _kind, blob = [*metadata.decode("ascii").split(), "", "", ""][:3]
     return (mode, blob)
 
 
