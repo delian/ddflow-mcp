@@ -216,7 +216,17 @@ def test_umbrella_scope_verifies_children_and_repo_is_pinned(repo, tmp_path):
         check=False,
     )
     assert proc.returncode in {1, 2}, proc.stdout + proc.stderr
-    assert f"no such item {action['item']!r}" not in proc.stdout + proc.stderr
+    output = proc.stdout + proc.stderr
+    assert f"no such item {action['item']!r}" not in output
+    assert all(
+        token not in output
+        for token in (
+            "ModuleNotFoundError",
+            "ImportError",
+            "unrecognized arguments",
+            "invalid choice",
+        )
+    )
 
 
 def test_ownerless_template_candidate_matches_refill_admission(log, cfg):

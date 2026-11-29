@@ -63,6 +63,7 @@ def test_legacy_resume_and_orphan_adoption_are_projection_consistent(repo, monke
     assert adoption["mode"] == "ask"
     assert adoption["next_call"]["mcp"]["arguments"]["view"] == "adopt"
     assert result.data["moves"] == []
+    assert result.data["peers"] == []
     assert "steer RESUME" not in result.data["text"]
 
 
@@ -160,6 +161,9 @@ def test_peer_lanes_are_read_only_and_never_steered(cfg):
     assert out["actions"][0]["item"] == "OWN"
     assert out["actions"][0]["mode"] == "ask"
     assert out["actions"][0]["next_call"]["mcp"]["tool"] == "ddflow_lanes"
+    assert out["actions"][0]["next_call"]["cli"].startswith("ddflow lanes park OWN")
+    assert out["actions"][0]["next_call"]["mcp"]["arguments"]["lane"] == "OWN"
+    assert out["actions"][0]["next_call"]["mcp"]["arguments"]["item"] == "OWN"
     assert out["peers"] == [
         {
             "lane": "peer-lane",
@@ -216,6 +220,8 @@ def test_actions_accept_json_safe_data_without_event_objects():
     assert sent["text"].startswith("<ddflow-record ")
     assert sent["text"].endswith("</ddflow-record>")
     assert len(sent["text"]) <= 300
+    assert sent["text"].count("</ddflow-record>") == 1
+    assert "brief</ddflow-record>" not in sent["text"]
     json.dumps(sent)
 
 
