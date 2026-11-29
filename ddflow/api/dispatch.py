@@ -243,9 +243,7 @@ def _begin_tick(log, stream: dict[str, Any]) -> str | None:
             before = _shard_mark(log)
             pending_version = None
             if pending.exists():
-                state, pending_version = _pending_process(log, pending)
-                if state not in {"dead", "ours"}:
-                    return None
+                _state, pending_version = _pending_process(log, pending)
         if done.exists():
             _rebuild_index(log)
             with log.transaction():
@@ -258,11 +256,9 @@ def _begin_tick(log, stream: dict[str, Any]) -> str | None:
             if before != _shard_mark(log):
                 continue
             if pending.exists():
-                state, version = _pending_process(log, pending)
+                _state, version = _pending_process(log, pending)
                 if version != pending_version:
                     continue
-                if state not in {"dead", "ours"}:
-                    return None
             return _begin_tick_locked(
                 log,
                 stream,

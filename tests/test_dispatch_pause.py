@@ -180,6 +180,77 @@ def _assert_pending_wait(read, owner, blocked, waiter):
     assert waiter["next_call"]["mcp"]["arguments"]["view"] == "owners"
 
 
+def test_live_foreign_audit_rebuilds_done_without_replay(repo, sleeper):
+    from dataclasses import asdict
+
+    from ddflow.api import dispatch as api
+
+    fingerprint = "f" * 24
+    owner = sleeper("tick-reserver")
+    pending, done = api._tick_paths(repo, fingerprint)
+    stream = {"fingerprint": fingerprint, "tick_id": f"tick:{fingerprint}"}
+    api.FS.atomic_write(
+        pending,
+        json.dumps(
+            {
+                "fingerprint": fingerprint,
+                "tick_id": stream["tick_id"],
+                "reservation_id": "foreign-reservation",
+                "reservation": asdict(owner),
+            }
+        ),
+    )
+    foreign = EventLog(repo, "worker-foreign")
+    foreign.append(
+        "dispatch.acted",
+        "dispatch",
+        {
+            "fingerprint": fingerprint,
+            "tick_id": stream["tick_id"],
+            "controller": "tick-reserver",
+            "state": "work",
+            "actions": 0,
+        },
+    )
+    pending_state, _ = api._pending_process(EventLog(repo, "controller"), pending)
+    assert pending_state not in {"ours", "dead"}
+    assert not done.exists()
+
+    assert api._begin_tick(EventLog(repo, "controller"), stream) == "done"
+    assert done.exists()
+    assert not pending.exists()
+    assert len([ev for ev in EventLog(repo).read_all() if ev.kind == "dispatch.acted"]) == 1
+
+
+def test_live_foreign_reservation_without_audit_stays_reserved(repo, sleeper):
+    from dataclasses import asdict
+
+    from ddflow.api import dispatch as api
+
+    fingerprint = "e" * 24
+    owner = sleeper("tick-reserver")
+    pending, done = api._tick_paths(repo, fingerprint)
+    stream = {"fingerprint": fingerprint, "tick_id": f"tick:{fingerprint}"}
+    api.FS.atomic_write(
+        pending,
+        json.dumps(
+            {
+                "fingerprint": fingerprint,
+                "tick_id": stream["tick_id"],
+                "reservation_id": "foreign-reservation",
+                "reservation": asdict(owner),
+            }
+        ),
+    )
+    pending_state, _ = api._pending_process(EventLog(repo, "controller"), pending)
+    assert pending_state not in {"ours", "dead"}
+
+    assert api._begin_tick(EventLog(repo, "controller"), stream) is None
+    assert pending.exists()
+    assert not done.exists()
+    assert not [ev for ev in EventLog(repo).read_all() if ev.kind == "dispatch.acted"]
+
+
 def test_stale_cleanup_never_deletes_a_newer_reservation(repo, monkeypatch):
     from dataclasses import asdict
 
