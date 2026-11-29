@@ -44,6 +44,42 @@ def test_a_gate_command_does_not_see_the_callers_identity(tmp_path, monkeypatch)
     assert "[unset|unset|unset]" in _gate(tmp_path, monkeypatch)
 
 
+def test_regression_gate_does_not_inherit_primary_checkout_code_roots(monkeypatch, tmp_path):
+    """A scratch/fixed-tree pytest must not import or discover ddflow through the caller's
+    primary checkout. Bug B73837f4cf7: PYTHONPATH and DDFLOW_LAUNCH_ROOT made landed
+    --fixed/pre-fix checks observe live primary state instead of the isolated scratch tree."""
+    primary = tmp_path / "primary"
+    primary.mkdir()
+    unrelated = tmp_path / "unrelated"
+    monkeypatch.delenv("DDFLOW_LAUNCH_ROOT", raising=False)
+    monkeypatch.setenv(
+        "PYTHONPATH",
+        os.pathsep.join(("src", str(primary), str(unrelated))),
+    )
+    show_roots = 'printf "[%s|%s]" "${PYTHONPATH-unset}" "${DDFLOW_LAUNCH_ROOT-unset}"'
+    outcome, ev = G.run_command_gate(
+        G.GateDef(id="regression_check", command=show_roots),
+        tmp_path,
+        code_root=primary,
+    )
+    assert outcome == "passed", ev
+    assert f"[src{os.pathsep}{unrelated}|unset]" in ev["tail"], ev
+
+
+def test_regression_gate_removes_launch_root(monkeypatch, tmp_path):
+    primary = tmp_path / "primary"
+    primary.mkdir()
+    monkeypatch.setenv("PYTHONPATH", str(primary))
+    monkeypatch.setenv("DDFLOW_LAUNCH_ROOT", str(primary))
+    show_roots = 'printf "[%s|%s]" "${PYTHONPATH-unset}" "${DDFLOW_LAUNCH_ROOT-unset}"'
+    outcome, ev = G.run_command_gate(
+        G.GateDef(id="regression_check", command=show_roots),
+        tmp_path,
+    )
+    assert outcome == "passed", ev
+    assert "[unset|unset]" in ev["tail"], ev
+
+
 def test_a_gate_command_does_not_see_the_callers_active_venv(tmp_path, monkeypatch):
     """B682472298e: a shell that activates a venv (the primary checkout's `.venv`, which
     every fleet agent's shell does) hands `VIRTUAL_ENV` to the gate command; a `uv run

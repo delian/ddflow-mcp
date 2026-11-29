@@ -51,6 +51,50 @@ def test_bug_found_does_not_copy_unrelated_globs(repo):
     assert state(repo).items["fix-Bm"].globs == ["README.md"]
 
 
+def test_bug_found_warns_when_it_inherits_the_found_items_globs(repo):
+    """B7a42a087bb: a bug found at T1 must not silently inherit T1's whole globs.
+    If fallback inheritance is unavoidable, the bug result names the source item."""
+    run_cli(repo, "init")
+    (repo / "ddflow" / "services").mkdir(parents=True, exist_ok=True)
+    (repo / "ddflow" / "services" / "a.py").write_text("a\n")
+    (repo / "ddflow" / "services" / "b.py").write_text("b\n")
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=x",
+            "-c",
+            "user.email=x@",
+            "commit",
+            "-qm",
+            "seed",
+        ],
+        check=True,
+    )
+    log = EventLog(repo, "seed")
+    log.append("phase.added", "P1", {"title": "Phase one"})
+    log.append(
+        "task.added",
+        "T1",
+        {"parent": "P1", "title": "t", "globs": ["ddflow/services/a.py", "ddflow/services/b.py"]},
+    )
+    out = K.bug_found(
+        repo,
+        summary="the queue stalls under load",
+        item="T1",
+        id="Binherited",
+        agent="a",
+    )
+    assert out.exit == 0, out.reason
+    warnings = out.data["glob_warnings"]
+    assert warnings
+    assert "T1" in " ".join(warnings)
+    assert "ddflow/services/a.py" in " ".join(warnings)
+
+
 def test_slash_words_in_prose_are_not_file_names():
     for text in (
         "the read/write path races",

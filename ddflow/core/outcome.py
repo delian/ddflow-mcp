@@ -135,6 +135,12 @@ class Outcome:
             callable(data)       a projection chosen from present optional keys,
                                 when adding a null key would break the old wire shape
 
+        This direct `Outcome.body` contract is RESULT-side. A command whose selector also
+        needs the request resolves it BEFORE this projection: MCP does so once over its
+        bound named arguments plus data aliases; CLI handlers can choose from their parsed
+        arguments and full Outcome, then pass the resulting static key/tuple here. Keeping
+        selection separate from content projection avoids speculative repeat invocations.
+
         One implementation, because the CLI's `--json` and the MCP body being
         the same parsed value (MCP's text is compact, the CLI's indented) is the property `MIGRATED_WIRE_SHAPES` checks, and two copies of
         the projection rule is how they would come apart. The one deliberate exception
