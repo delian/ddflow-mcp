@@ -150,12 +150,11 @@ def test_bd956f855e1_help_documents_item_lease_targets(proj, monkeypatch):
     monkeypatch.setenv("DDFLOW_MCP_TOOLS", "all")
     listing = Server(proj).handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
     tool = next(tool for tool in listing["result"]["tools"] if tool["name"] == "ddflow_wait")
-    surfaces = {
+    detailed_surfaces = {
         "CLI help": cli_help,
-        "JSON lease help": tool["inputSchema"]["properties"]["lease"]["description"],
         "API docstring": A.wait.__doc__ or "",
     }
-    required = (
+    detailed_required = (
         "an item id (until its holder releases)",
         "a path/glob (until no other agent's live lease covers it",
         "a shared glob overlaps nothing",
@@ -168,7 +167,26 @@ def test_bd956f855e1_help_documents_item_lease_targets(proj, monkeypatch):
         "an item-id lease waits only for the holder, unlike an item wait, "
         "which waits until the item can be claimed",
     )
-    for label, text in surfaces.items():
+    for label, text in detailed_surfaces.items():
         normalized = " ".join(text.lower().split())
-        for fragment in required:
+        for fragment in detailed_required:
             assert fragment in normalized, f"{label} omits {fragment!r}"
+
+    json_help = " ".join(
+        tool["inputSchema"]["properties"]["lease"]["description"].lower().split()
+    )
+    json_required = (
+        "agent id (until it holds nothing)",
+        "item id (until its holder releases)",
+        "path/glob (until no other live lease covers it",
+        "shared globs are free",
+        "holder > live glob > item id on collision",
+        "waits name holders",
+        "free items/unknown literals are ready",
+        "no claim",
+        "own agent id is refused",
+        "own item is refused unless another live holder/glob wins",
+        "`lease=item` watches its holder; `item=item` waits for claimability",
+    )
+    for fragment in json_required:
+        assert fragment in json_help, f"JSON lease help omits {fragment!r}"
