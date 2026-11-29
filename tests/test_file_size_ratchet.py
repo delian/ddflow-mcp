@@ -28,6 +28,17 @@ def test_no_new_oversized_file_and_no_baselined_file_grew():
     assert not bad, "r-small-files:\n" + "\n".join(bad)
 
 
+def test_merge_race_modules_stay_under_the_size_limit():
+    paths = [
+        ROOT / "ddflow/infra/worktree/_mergeroll.py",
+        ROOT / "tests/test_merge_head_race.py",
+        *(ROOT / "ddflow/infra/worktree").glob("_mergeroll_*.py"),
+        *(ROOT / "tests").glob("test_merge_head_race_*.py"),
+    ]
+    bad = [f"{path.relative_to(ROOT)} is {path.stat().st_size} bytes" for path in paths if path.stat().st_size > LIMIT]
+    assert not bad, "merge-race modules must stay split:\n" + "\n".join(bad)
+
+
 def test_baseline_lines_name_a_reason():
     for rel, (_, reason) in FS.read_baseline(ROOT).items():
         assert reason, f"{rel}: the baseline needs a reason"
