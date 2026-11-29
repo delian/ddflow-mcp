@@ -22,6 +22,7 @@ from ...adapters import fsio
 
 Result = TypeVar("Result")
 LOCK_NAME = "ddflow-target-merge.lock"
+__all__ = ["LOCK_NAME", "checkout_lock", "run_exclusive"]
 
 
 @contextlib.contextmanager
