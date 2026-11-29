@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import subprocess
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -230,11 +231,27 @@ def test_shared_acquisition_id_keeps_timestamp_disambiguation():
         at=150.0,
         session="older-window-session",
     )
+    pristine = deepcopy([added, old, resolved])
     item = fold([added, old, resolved, older_now_replayed]).items["T"]
     assert item.lease.acquired_at == 200.0
     assert item.lease.session == "s2"
     displaced = next(e for e in item.displaced if e["lease"]["acquired_at"] == 100.0)
     assert displaced["lease"]["session"] == "older-window-session"
+
+    too_old = _make_event(
+        "lease.renewed",
+        "T",
+        5,
+        "lane",
+        holder="lane",
+        event=old.id,
+        at=50.0,
+        session="must-not-win-any-window",
+    )
+    unchanged = fold([*pristine, too_old]).items["T"]
+    assert unchanged.lease.session == "s2"
+    displaced = next(e for e in unchanged.displaced if e["lease"]["acquired_at"] == 100.0)
+    assert displaced["lease"]["session"] == "s2"
 
 
 def test_targeted_re_claim_overrides_the_timestamp_heuristic():

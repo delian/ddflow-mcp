@@ -183,15 +183,20 @@ def _renewal_targets_other_claim(it: Item, d: dict[str, Any], stale: bool) -> bo
 
 
 def _older_own_window_candidates(
-    claims: list[dict[str, Any]], d: dict[str, Any], at: float, shown
+    it: Item, d: dict[str, Any], at: float, shown
 ) -> list[dict[str, Any]]:
-    """The holder's earlier windows: unique explicit targets override clock skew."""
-    own = [c for c in claims if c["holder"] == d["holder"] and _key(c) != shown]
+    """Earlier own windows: only an item-wide unique target may override clock skew."""
+    own = [
+        c
+        for c in [*it.lease_contest, *it.displaced]
+        if c["holder"] == d["holder"] and _key(c) != shown
+    ]
     target = d.get("event")
     if not target:
         return [c for c in own if c["lease"]["acquired_at"] <= at]
     named = [c for c in own if c["event"] == target]
-    if len(named) == 1:
+    shared = len({_key(c) for c in _known(it) if c["event"] == target}) > 1
+    if len(named) == 1 and not shared:
         return named
     # Resolve-created windows may share an id: only `at` can say which one this renewed.
     return [c for c in named if c["lease"]["acquired_at"] <= at]
@@ -214,7 +219,7 @@ def _late_renewal(it: Item, d: dict[str, Any]) -> None:
         return
     at = float(d["at"])
     shown = _key(_claim(it.lease)) if it.lease is not None else None
-    own = _older_own_window_candidates([*it.lease_contest, *it.displaced], d, at, shown)
+    own = _older_own_window_candidates(it, d, at, shown)
     if not own:
         return
     hit = max(own, key=lambda c: c["lease"]["acquired_at"])
