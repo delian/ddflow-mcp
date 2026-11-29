@@ -413,6 +413,25 @@ def test_pytest_current_link_is_a_typed_alias_not_another_test_invocation(tmp_pa
     assert got.error == "" and got.truncated is False
 
 
+def test_nested_fixture_repository_alias_is_not_reclassified_as_lane_invocation(tmp_path):
+    lane = TR.lane_dir(tmp_path / "proj", _cfg(), "me", create=True)
+    outer = lane / "pytest-of-user" / "pytest-3" / "test_outer0"
+    nested = outer / "fixture-repository" / "pytest-of-user" / "pytest-3" / "popen-gw0"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "private").write_bytes(b"x" * 100)
+    nested.mkdir(parents=True)
+    (nested / "test_alias0").symlink_to(outside, target_is_directory=True)
+    (nested / "test_escapecurrent").symlink_to(
+        outside / "test_escape0", target_is_directory=True
+    )
+
+    got = TR.usage(lane)
+    assert got.error == ""
+    assert got.bytes == 0 and got.files == 0
+    assert (outside / "private").read_bytes() == b"x" * 100
+
+
 def test_a_dangling_pytest_current_alias_is_ignored_after_cleanup(tmp_path):
     lane = TR.lane_dir(tmp_path / "proj", _cfg(), "me", create=True)
     repo = tmp_path / "proj"

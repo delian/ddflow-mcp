@@ -346,7 +346,7 @@ def usage(path: Path, *, max_files: int = SCAN_MAX_FILES) -> Usage:
             info = entry.stat(follow_symlinks=False)
             mode = info.st_mode
             if stat.S_ISLNK(mode):
-                if _pytest_invocation(child) and not _pytest_current_alias(child):
+                if invocation is None and _pytest_invocation(child) and not _pytest_current_alias(child):
                     raise _AliasedInvocation("aliased pytest invocation root")
                 continue
             if stat.S_ISDIR(mode):
