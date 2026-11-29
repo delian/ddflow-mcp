@@ -258,6 +258,8 @@ def _blocked_launch(
         args = {"view": "owners"}
     cli = _target(command, args, controller, repo)
     why += "; automatic refill withheld"
+    action = {**action}
+    action.pop("agent_action", None)
     return {
         **action,
         "mode": "ask",
@@ -749,7 +751,9 @@ def _result(
         "next_in_s": max(0, int(rest.next_in_s)),
         "next_check_s": max(0, int(rest.next_in_s)),
     }
-    fp = fingerprint(actions, body["peers"], state, body["caps"])
+    stable_caps = {**body["caps"]}
+    stable_caps.pop("launches_remaining", None)
+    fp = fingerprint(actions, body["peers"], state, stable_caps)
     return {**body, "fingerprint": fp, "tick_id": f"tick:{fp}", "unchanged": False}
 
 
