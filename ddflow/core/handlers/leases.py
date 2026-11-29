@@ -105,6 +105,7 @@ def _h_lease_acquired(st: State, ev: Event) -> None:
         acquired_at=float(d.get("at", 0.0)),
         renewed_at=float(d.get("at", 0.0)),
         ttl_s=int(d.get("ttl_s", DEFAULT_LEASE_TTL_S)),
+        session=str(d.get("session") or "") if "session" in d else None,
         worktree=d.get("worktree", ""),
         branch=d.get("branch", ""),
         globs=list(d.get("globs", [])),
@@ -167,6 +168,40 @@ def _widen(it: Item, key: tuple[str, float], at: float) -> None:
             h["lease"]["renewed_at"] = max(h["lease"]["renewed_at"], at)
 
 
+def _renewal_targets_other_claim(it: Item, d: dict[str, Any], stale: bool) -> bool:
+    """Explicit unique ids override clock skew; shared resolve-created ids keep `at` routing."""
+    lease = it.lease
+    if lease is None or d["holder"] != lease.holder:
+        return True
+    target = d.get("event")
+    if not target:
+        return stale
+    if lease.event != target:
+        return True
+    windows = {_key(h) for h in _known(it) if h["event"] == target}
+    return stale and len(windows) > 1
+
+
+def _older_own_window_candidates(
+    it: Item, d: dict[str, Any], at: float, shown
+) -> list[dict[str, Any]]:
+    """Earlier own windows: only an item-wide unique target may override clock skew."""
+    own = [
+        c
+        for c in [*it.lease_contest, *it.displaced]
+        if c["holder"] == d["holder"] and _key(c) != shown
+    ]
+    target = d.get("event")
+    if not target:
+        return [c for c in own if c["lease"]["acquired_at"] <= at]
+    named = [c for c in own if c["event"] == target]
+    shared = len({_key(c) for c in _known(it) if c["event"] == target}) > 1
+    if len(named) == 1 and not shared:
+        return named
+    # Resolve-created windows may share an id: only `at` can say which one this renewed.
+    return [c for c in named if c["lease"]["acquired_at"] <= at]
+
+
 def _late_renewal(it: Item, d: dict[str, Any]) -> None:
     """A renewal of a claim that is not the displayed lease, folded after something
     replaced it -- a TTL takeover, or another clone's claim that won the display.
@@ -184,15 +219,12 @@ def _late_renewal(it: Item, d: dict[str, Any]) -> None:
         return
     at = float(d["at"])
     shown = _key(_claim(it.lease)) if it.lease is not None else None
-    own = [
-        c
-        for c in [*it.lease_contest, *it.displaced]
-        if c["holder"] == d["holder"] and _key(c) != shown and c["lease"]["acquired_at"] <= at
-    ]
+    own = _older_own_window_candidates(it, d, at, shown)
     if not own:
         return
     hit = max(own, key=lambda c: c["lease"]["acquired_at"])
     _widen(it, _key(hit), at)
+    _fold_claiming_session_windows(it, _key(hit), d)
     claim = {k: v for k, v in hit.items() if k != "by"}
     rivals = _clashing(_known(it), claim)
     if not rivals:
@@ -207,6 +239,27 @@ def _late_renewal(it: Item, d: dict[str, Any]) -> None:
     _join(it, [claim, *rivals])
 
 
+def _fold_claiming_session(lease: Lease, d: dict[str, Any]) -> None:
+    """The log's latest GRANTED re-claim transfers, independently of wall-clock skew."""
+    if "session" in d:
+        lease.session = str(d.get("session") or "")
+
+
+def _fold_claiming_session_snapshot(claim: dict[str, Any], d: dict[str, Any]) -> None:
+    """The dict-form claimant record follows the same log order as the displayed Lease."""
+    if "session" in d:
+        claim["lease"]["session"] = str(d.get("session") or "")
+
+
+def _fold_claiming_session_windows(it: Item, key: tuple[str, float], d: dict[str, Any]) -> None:
+    """Carry the new claimant on EVERY record of one claim window, including its display."""
+    for claim in [*it.lease_contest, *it.displaced]:
+        if _key(claim) == key:
+            _fold_claiming_session_snapshot(claim, d)
+    if it.lease is not None and _key(_claim(it.lease)) == key:
+        _fold_claiming_session(it.lease, d)
+
+
 def _h_lease_renewed(st: State, ev: Event) -> None:
     it = st.items.get(ev.subject)
     if not it:
@@ -219,11 +272,15 @@ def _h_lease_renewed(st: State, ev: Event) -> None:
     # renewal stamped before the displayed claim was acquired is not of it either, even
     # from the same holder: it renewed an EARLIER claim of theirs.
     stale = it.lease is not None and "at" in d and float(d["at"]) < it.lease.acquired_at
-    if "holder" in d and (it.lease is None or d["holder"] != it.lease.holder or stale):
+    if "holder" in d and _renewal_targets_other_claim(it, d, stale):
         _late_renewal(it, d)
         return
     if not it.lease:
         return
+    # A same-holder re-claim transfers its claimant even if its `at` is older than the latest
+    # heartbeat: only the lease clock is monotonic. The guards above still exclude former holders
+    # and prior claim windows; every OTHER attachment stays behind the backward-clock return.
+    _fold_claiming_session_windows(it, _key(_claim(it.lease)), d)
     # A renewal may only move the clock FORWARD. A stale renewal reordered after a
     # re-acquisition would otherwise set `renewed_at` back to its own older timestamp,
     # and a live lease would read as expired -- inviting another agent to take an item
@@ -256,7 +313,8 @@ def _h_lease_renewed(st: State, ev: Event) -> None:
 def _attach_fields(it: Item, d: dict[str, Any]) -> None:
     """A whole-lease renewal's attachment fields: a present key updates that field, an
     absent one leaves it alone (a heartbeat never clears an attachment). ``globs`` /
-    ``held`` / ``resources`` are lists, ``mode`` is a string."""
+    ``held`` / ``resources`` are lists and ``mode`` is a string."""
+
     if it.lease is None:
         return
     for field in ("globs", "held", "resources"):

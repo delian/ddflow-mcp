@@ -156,7 +156,8 @@ def test_spec_identity_key_by_name_and_no_shell(tmp_path, tree):
     )  # TMP-root: the lane's own temp folder
     cache = _repo / ".ddflow" / "local" / "tmp" / "cache"  # [tmp].cache_in_project, on by default
     assert s.fixed_env == {
-        "DDFLOW_AGENT": "lane-7", "TMPDIR": lane_tmp, "PYTEST_DEBUG_TEMPROOT": lane_tmp,
+        "DDFLOW_AGENT": "lane-7", "TMPDIR": lane_tmp, "TMP": lane_tmp, "TEMP": lane_tmp,
+        "PYTEST_DEBUG_TEMPROOT": lane_tmp,
         "UV_CACHE_DIR": str(cache / "uv"), "XDG_CACHE_HOME": str(cache / "xdg"),
     }  # fmt: skip
     assert (
