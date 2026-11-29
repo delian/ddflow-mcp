@@ -6,6 +6,7 @@ a split deletes its own line. The limit is the knob, never a constant here.
 
 from __future__ import annotations
 
+import ast
 import subprocess
 from pathlib import Path
 
@@ -41,6 +42,21 @@ def test_merge_race_modules_stay_under_the_size_limit():
         if path.stat().st_size > LIMIT
     ]
     assert not bad, "merge-race modules must stay split:\n" + "\n".join(bad)
+
+
+def test_split_mergeroll_helpers_keep_os_and_sys_in_the_facade():
+    """Split-declared helpers must not become new clock-env architecture owners."""
+    for path in (ROOT / "ddflow/infra/worktree").glob("_mergeroll_*.py"):
+        tree = ast.parse(path.read_text(), filename=str(path))
+        imported = {
+            alias.name.split(".", 1)[0]
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Import)
+            for alias in node.names
+        }
+        assert imported.isdisjoint({"os", "sys"}), (
+            f"{path.relative_to(ROOT)} gains a clock-env import"
+        )
 
 
 def test_baseline_lines_name_a_reason():
