@@ -72,6 +72,9 @@ from ._mergeroll_recovery import (
 
 #: git's words for a merge commit that lost the race for HEAD to another commit.
 _RACE = ("cannot lock ref 'HEAD'", "update_ref failed for ref 'HEAD'")
+#: Direct private-helper calls retain their established at-entry measurement; production
+#: callers pass the identity observed after their attempt through every rollback route.
+_ENTRY_MERGE_HEAD = object()
 
 
 def _lost_race(err: str) -> bool:
@@ -582,8 +585,12 @@ def _put_back_one(tree: Path, path: str, result: str, conflicted: bool, start: s
     return _finish_put_back(tree, path, result, conflicted, unmerged, source, head, capture)
 
 
-def _put_back(tree: Path, source: str, start: str) -> tuple[list[str], list[str]]:
+def _put_back(
+    tree: Path, source: str, start: str, *, merge_head: object = _ENTRY_MERGE_HEAD
+) -> tuple[list[str], list[str]]:
     """Serialize live captures and restart recovery with a process-released repository lock."""
+    if merge_head is _ENTRY_MERGE_HEAD:
+        merge_head = _merge_head_identity(tree)
     location = _W.git(tree, "rev-parse", "--path-format=absolute", "--git-path", "index")
     if not location.ok or not location.out:
         return [], [f"git could not locate its put-back lock ({location.err}); nothing put back"]
@@ -596,17 +603,18 @@ def _put_back(tree: Path, source: str, start: str) -> tuple[list[str], list[str]
     except OSError as exc:
         return [], [f"could not hold the merge put-back lock ({exc}); nothing put back"]
     try:
-        return _put_back_locked(tree, source, start)
+        return _put_back_locked(tree, source, start, merge_head)
     finally:
         manager.__exit__(None, None, None)
 
 
-def _put_back_locked(tree: Path, source: str, start: str) -> tuple[list[str], list[str]]:
+def _put_back_locked(
+    tree: Path, source: str, start: str, merge_head: object
+) -> tuple[list[str], list[str]]:
     """``(the merge's paths put back, problems)`` after a merge of ``source``, begun on the
     commit ``start``, that git could not commit or abort. ``start`` is the head the caller
     read just before that attempt (after a lost race HEAD is the WINNER's commit, and
     ORIG_HEAD is a shared slot any agent's git command rewrites); "" puts nothing back."""
-    merge_head = _merge_head_identity(tree)
     recovery = _recover_captures(tree)
     result = _merge_result(tree, start, source) if start else None
     own = _own_paths(tree, start, result) if result else None

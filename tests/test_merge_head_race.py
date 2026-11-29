@@ -517,3 +517,35 @@ def test_a_failed_squash_commit_with_a_failed_reset_puts_back_its_paths(tmp_path
     assert not r.ok and "put back" in r.err
     assert _run(repo, "diff", "--cached", "--name-only") == ""
     assert (repo / "code.py").read_text() == "base\n" and not (repo / "new.py").exists()
+
+
+def test_a_same_commit_replacement_before_put_back_is_not_adopted_as_origin(tmp_path, monkeypatch):
+    """Origin is the marker observed as this attempt finishes, not peer state at rollback."""
+    repo = _repo(tmp_path)
+    real = W.git
+    real_after = M._after_lost_race
+    replaced = []
+
+    def losing_attempt(where, *args, **kw):
+        if args[:3] == ("merge", "--no-ff", "-m"):
+            staged = real(where, "merge", "--no-ff", "--no-commit", "item")
+            assert staged.ok, staged.err
+            return G.GitResult(128, "", RACE)
+        return real(where, *args, **kw)
+
+    def replace_before_put_back(*args, **kw):
+        assert real(repo, "merge", "--quit").ok
+        assert real(repo, "reset", "--merge").ok
+        restarted = real(repo, "merge", "--no-ff", "--no-commit", "item")
+        assert restarted.ok, restarted.err
+        replaced.append(restarted)
+        return real_after(*args, **kw)
+
+    monkeypatch.setattr(W, "git", losing_attempt)
+    monkeypatch.setattr(M, "_after_lost_race", replace_before_put_back)
+
+    r = M._merge_here(repo, Config(), "item", "merge item")
+
+    assert replaced
+    assert not r.ok
+    assert G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok

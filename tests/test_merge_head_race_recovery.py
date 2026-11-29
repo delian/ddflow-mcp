@@ -383,6 +383,9 @@ def test_capture_cleanup_denial_probe_is_skipped_under_uid_zero(tmp_path, monkey
 
 def test_capture_cleanup_denial_probe_detects_capability_bypass(tmp_path, monkeypatch):
     """A successful directory-create probe must skip even without uid 0."""
+    if os.name == "nt":
+        pytest.skip("directory mode denial capability probes are POSIX-specific")
+    monkeypatch.setattr(os, "geteuid", lambda: 1001)
     probe_name = ".ddflow-capture-cleanup-mode-probe"
     real_mkdir = Path.mkdir
 

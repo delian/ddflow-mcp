@@ -10,7 +10,7 @@ from .. import git as G
 from .. import worktree as _W
 from ._locate import Worktree, _ignore_inside, list_worktrees, repo_root, scratch_tree
 from ._mergecore import GIT_REFUSED, _merge_retrying_stash
-from ._mergeroll import _lost_race, _put_back
+from ._mergeroll import _ENTRY_MERGE_HEAD, _lost_race, _merge_head_identity, _put_back
 from ._state import UNREADABLE, ahead, dirty, unreadable
 
 #: git refuses before starting over an open merge: the existing state is not this attempt's.
@@ -167,6 +167,7 @@ def _after_lost_race(
     was_merging: bool | None,
     source: str,
     start: str,
+    merge_head: object = _ENTRY_MERGE_HEAD,
 ) -> tuple[G.GitResult, str, bool]:
     """``(r, the head it began on, whether put-back needs protection)``, or ONE retry.
 
@@ -176,7 +177,7 @@ def _after_lost_race(
     Only a merge this call began (``was_merging`` False) is ever put back."""
     if r.ok or was_merging is not False or not _lost_race(r.err or r.out):
         return r, start, False
-    refusal = _put_back_refusal(tree, source, start, r)
+    refusal = _put_back_refusal(tree, source, start, r, merge_head=merge_head)
     if refusal is not None:
         return refusal, start, True
     refusal = _merge_open_refusal(tree, r)
@@ -198,6 +199,7 @@ def _after_lost_race(
     if before_retry is not None:
         return before_retry, again, True
     retry = _merge_retrying_stash(tree, args, cfg)
+    retry_merge_head = _merge_head_identity(tree)
     if not retry.ok and not _lost_race(retry.err or retry.out):
         return (
             G.GitResult(
@@ -213,7 +215,9 @@ def _after_lost_race(
     if not retry.ok:
         # A lost commit race positively proves THIS retry staged the merge output. Any other
         # failure is left untouched above: identical peer output cannot prove ownership.
-        refusal = _put_back_refusal(tree, source, again, retry) or _merge_open_refusal(tree, retry)
+        refusal = _put_back_refusal(
+            tree, source, again, retry, merge_head=retry_merge_head
+        ) or _merge_open_refusal(tree, retry)
         if refusal is not None:
             return refusal, again, True
         retry = G.GitResult(
@@ -226,9 +230,16 @@ def _after_lost_race(
     return retry, again, False
 
 
-def _put_back_refusal(tree: Path, source: str, start: str, r: G.GitResult) -> G.GitResult | None:
+def _put_back_refusal(
+    tree: Path,
+    source: str,
+    start: str,
+    r: G.GitResult,
+    *,
+    merge_head: object = _ENTRY_MERGE_HEAD,
+) -> G.GitResult | None:
     """The protected failure after per-path put-back, or None when it was clean."""
-    _, problems = _put_back(tree, source, start)
+    _, problems = _put_back(tree, source, start, merge_head=merge_head)
     if not problems:
         return None
     kept = "; ".join(problems[:_NAMED])
@@ -291,6 +302,7 @@ def _finish_failed_merge(
     was_merging: bool | None,
     start: str,
     protected: bool,
+    merge_head: object = _ENTRY_MERGE_HEAD,
 ) -> G.GitResult | None:
     """A protected refusal or the normal abort result; None when no failure is finished."""
     if protected:
@@ -309,7 +321,7 @@ def _finish_failed_merge(
                     f"cannot be proven. Whole-tree abort was NOT run; leave {tree}'s index, "
                     "resolutions, paths, and MERGE_HEAD to their owner for inspection.",
                 )
-            return _abandon_merge(tree, source, r, start)
+            return _abandon_merge(tree, source, r, start, merge_head=merge_head)
         if now is None or now:
             return G.GitResult(
                 r.code,
@@ -346,8 +358,11 @@ def _merge_here(tree: Path, cfg: Config, source: str, message: str) -> G.GitResu
         return refusal
     start = head_sha(tree)  # what this attempt merges into; HEAD may move under it
     r = _merge_retrying_stash(tree, args, cfg)
-    r, start, protected = _after_lost_race(tree, args, cfg, r, was_merging, source, start)
-    finished = _finish_failed_merge(tree, source, r, was_merging, start, protected)
+    merge_head = _merge_head_identity(tree)
+    r, start, protected = _after_lost_race(
+        tree, args, cfg, r, was_merging, source, start, merge_head
+    )
+    finished = _finish_failed_merge(tree, source, r, was_merging, start, protected, merge_head)
     if finished is not None:
         return finished
     if r.ok and cfg.worktree.merge_strategy == "squash":
@@ -369,7 +384,7 @@ def _merge_here(tree: Path, cfg: Config, source: str, message: str) -> G.GitResu
             undone = _W.git(tree, "reset", "--merge")
             state = f"The squash was unstaged; {tree} is as it was."
             if not undone.ok:  # another agent's dirty file: put back only the squash's paths
-                state = _squash_put_back(tree, source, undone.err, start)
+                state = _squash_put_back(tree, source, undone.err, start, merge_head)
             return G.GitResult(
                 GIT_REFUSED, c.out, f"squash staged but commit failed: {c.err or c.out}\n\n{state}"
             )
@@ -377,9 +392,15 @@ def _merge_here(tree: Path, cfg: Config, source: str, message: str) -> G.GitResu
     return r
 
 
-def _squash_put_back(tree: Path, source: str, why: str, start: str) -> str:
+def _squash_put_back(
+    tree: Path,
+    source: str,
+    why: str,
+    start: str,
+    merge_head: object = _ENTRY_MERGE_HEAD,
+) -> str:
     """What a failed squash commit left, once its own paths were put back (Bb7272fbc5d)."""
-    paths, problems = _put_back(tree, source, start)
+    paths, problems = _put_back(tree, source, start, merge_head=merge_head)
     if not problems:
         return (
             f"Unstaging it failed ({why}), so its {len(paths)} path(s) were put back one by "
@@ -412,7 +433,14 @@ def merging(tree: Path) -> bool | None:
 _NAMED = 10
 
 
-def _abandon_merge(tree: Path, source: str, r: G.GitResult, start: str = "") -> G.GitResult:
+def _abandon_merge(
+    tree: Path,
+    source: str,
+    r: G.GitResult,
+    start: str = "",
+    *,
+    merge_head: object = _ENTRY_MERGE_HEAD,
+) -> G.GitResult:
     """Abort the merge THIS call started and failed, and say why as a refusal.
 
     It used to be left as it stood: MERGE_HEAD set, the merge staged, a conflict
@@ -443,7 +471,7 @@ def _abandon_merge(tree: Path, source: str, r: G.GitResult, start: str = "") -> 
     if aborted.ok:
         state = f"The merge was aborted; {tree} is as it was."
     else:  # git could not abort (another agent's dirty file): put back only our own paths
-        paths, problems = _put_back(tree, source, start)
+        paths, problems = _put_back(tree, source, start, merge_head=merge_head)
         state = (
             f"Aborting it failed ({aborted.err}), so the {len(paths)} path(s) of this merge "
             f"were put back one by one and MERGE_HEAD dropped; {tree} is as it was, every "
