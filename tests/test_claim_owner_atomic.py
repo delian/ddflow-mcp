@@ -229,6 +229,15 @@ def test_recorded_lease_sessions_survive_turning_recording_off(repo, where, monk
     assert out.exit == 3, out.reason
     as_session(monkeypatch, HOLDER)
     assert A.pause(repo, "T1", note=NOTE, agent="", called_from=where).exit == 0
+
+    # An off-mode re-claim cannot transfer recorded evidence implicitly. It refuses BEFORE an
+    # event, leaving REVIEWER as the only valid claimant; enabling recording is the handoff route.
+    before = len(EventLog(repo).read_all())
+    as_session(monkeypatch, session("third-session", 300))
+    out = A.claim(repo, "T2", agent="", called_from=where, no_worktree=True)
+    assert out.exit == 3 and "record_on_claim" in out.reason, out.reason
+    assert _item(repo, "T2").lease.session == "reviewer-session"
+    assert len(EventLog(repo).read_all()) == before
     as_session(monkeypatch, REVIEWER)
     assert A.pause(repo, "T2", note=NOTE, agent="", called_from=where).exit == 0
 

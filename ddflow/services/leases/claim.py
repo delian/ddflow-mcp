@@ -85,8 +85,16 @@ def _renew_in_place(  # noqa: PLR0913, PLR0917 -- lease attachments plus the cla
     no worktree — and crash recovery then reported "nothing to salvage" over a tree
     full of uncommitted work.
     """
-    # A recorded re-claim moves the lease to THIS caller even when it has no visible session.
-    # Recording-off re-claims and plain heartbeats omit the key and retain the prior claimant.
+    # A recorded re-claim moves the lease to THIS caller, empty included. With recording off,
+    # prior claimant evidence cannot be renewed or transferred safely: refuse BEFORE writing.
+    # Fresh off-mode claims (session=None throughout) omit the field, as do plain heartbeats.
+    if session is None and existing.session is not None:
+        raise LeaseError(
+            f"{item_id}: this lease has a recorded claimant and cannot be re-claimed while "
+            "[lane_owner].record_on_claim = false. Enable recording to renew or transfer it "
+            "safely; the existing lease is unchanged.",
+            item=item_id,
+        )
     upd: dict[str, object] = {"at": now, "holder": holder, **_session_data(session)}
     if worktree:
         upd["worktree"] = worktree
@@ -102,8 +110,7 @@ def _renew_in_place(  # noqa: PLR0913, PLR0917 -- lease attachments plus the cla
         upd["resources"] = list(resources)
     log.append("lease.renewed", item_id, upd)
     existing.renewed_at = now
-    if session is not None:
-        existing.session = session
+    existing.session = session
     existing.worktree = worktree or existing.worktree
     existing.branch = branch or existing.branch
     if globs is not None:

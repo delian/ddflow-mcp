@@ -262,7 +262,7 @@ def _attach_fields(it: Item, d: dict[str, Any]) -> None:
     if it.lease is None:
         return
     if "session" in d:
-        it.lease.session = str(d.get("session") or "")
+        it.lease.session = str(d["session"])
     for field in ("globs", "held", "resources"):
         if field in d:
             setattr(it.lease, field, list(d[field]))
