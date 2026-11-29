@@ -230,7 +230,8 @@ def _pytest_current_alias(path: Path) -> bool:
     The link may be absolute (pytest's normal form) or relative, but its target must be a direct
     sibling numbered test directory with the same (possibly length-truncated) basename prefix.
     The target is inspected without following the link, and its real contents are still measured
-    under that numbered path. Any escape, non-directory, dangling or additional alias is invalid.
+    under that numbered path. Any escape, non-directory or additional alias is invalid; a dangling
+    direct sibling is stale cleanup state after its numbered target has been removed.
     """
     if not path.name.endswith("current") or not _pytest_invocation(path):
         return False
