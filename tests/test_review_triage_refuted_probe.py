@@ -321,3 +321,18 @@ def test_multiline_command_span_does_not_leak_file_evidence(repo, tmp_path):
     out = _refute(repo, "`python -m\n/usr/bin/python`")
     assert out.exit == FAIL, out
     assert _triaged(repo) == []
+
+
+@pytest.mark.parametrize(
+    "probe",
+    [
+        "ui/README explains why this cannot happen",
+        ".github/CODEOWNERS explains why this cannot happen",
+        "3rdparty/README explains why this cannot happen",
+    ],
+)
+def test_lowercase_directories_keep_uppercase_file_evidence(repo, tmp_path, probe):
+    _setup(repo, tmp_path, gates=("critic",))
+    out = _refute(repo, probe)
+    assert out.exit == 0, out.reason
+    assert [e.data["verdict"] for e in _triaged(repo)] == ["refuted"]

@@ -45,7 +45,7 @@ def _checkable(probe: str) -> bool:
 _FILE = re.compile(
     r"(?<![\w./-])(?!(?i:n/a|yes/no|and/or|true/false|on/off|read/write|e\.g\.?|i\.e\.?)\b)"
     r"(?:(?:/|\.{1,2}/)[\w.-]+(?:/[\w.-]+)*|/?(?:[\w.-]+/){2,}(?=[\w.-]*[A-Za-z_])[\w.-]+|"
-    r"/?[a-z]{3,}[a-z0-9_-]*/[A-Z][A-Z0-9_-]+|"
+    r"/?(?=(?:[\w.-]*[a-z]){2})[\w.-]+/[A-Z][A-Z0-9_-]+|"
     r"(?!\d+(?:\.\d+)*\.)/?(?:[\w.-]+/)*[\w.-]*\.[A-Za-z]\w*)\b"
 )
 #: A commit sha in a refutation: letters and digits, so neither a word ("defaced") nor a
