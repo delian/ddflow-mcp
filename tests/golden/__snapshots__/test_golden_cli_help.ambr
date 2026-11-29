@@ -2138,7 +2138,7 @@
 # ---
 # name: test_help[ddflow list]
   '''
-  usage: ddflow list [-h] [--query QUERY] [--state STATE] [--phase PHASE] [--tag TAG] [--owner OWNER] [--since SINCE] [--match MATCH] [--limit LIMIT] [--offset OFFSET] [--all] [--item ITEM] [--severity {low,medium,high,critical}] [--sort {severity}] [{task,phase,bug,research,lesson,session,search}]
+  usage: ddflow list [-h] [--query QUERY] [--state STATE] [--phase PHASE] [--tag TAG] [--owner OWNER] [--since SINCE] [--match MATCH] [--limit LIMIT] [--offset OFFSET] [--all] [--priority] [--item ITEM] [--severity {low,medium,high,critical}] [--sort {severity}] [{task,phase,bug,research,lesson,session,search}]
   
   positional arguments:
     {task,phase,bug,research,lesson,session,search}
@@ -2158,6 +2158,8 @@
                           most)
     --offset OFFSET       skip this many rows (paging)
     --all                 list every row, not one page (up to the most a list gives)
+    --priority            include the stored priority column in text output (JSON rows always carry
+                          it; no reordering)
     --item ITEM           only bugs filed in or against this queue item id
     --severity {low,medium,high,critical}
                           only rows of this severity (one of critical/high/medium/low)
@@ -4217,7 +4219,7 @@
 # ---
 # name: test_help[ddflow task list]
   '''
-  usage: ddflow task list [-h] [--state STATE] [--phase PHASE] [--tag TAG] [--owner OWNER] [--since SINCE] [--match MATCH] [--limit LIMIT] [--offset OFFSET] [--all]
+  usage: ddflow task list [-h] [--state STATE] [--phase PHASE] [--tag TAG] [--owner OWNER] [--since SINCE] [--match MATCH] [--limit LIMIT] [--offset OFFSET] [--all] [--priority]
   
   options:
     -h, --help       show this help message and exit
@@ -4231,6 +4233,8 @@
     --limit LIMIT    most rows to show (default 50; 0 or above 1000 = the 1000 a list gives at most)
     --offset OFFSET  skip this many rows (paging)
     --all            list every row, not one page (up to the most a list gives)
+    --priority       include the stored priority column in text output (JSON rows always carry it;
+                     no reordering)
   
   '''
 # ---
