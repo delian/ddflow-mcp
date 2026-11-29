@@ -445,12 +445,13 @@
 # ---
 # name: test_help[ddflow bug found]
   '''
-  usage: ddflow bug found [-h] [--id ID] --summary SUMMARY [--item ITEM] [--title TITLE] [--severity SEVERITY] [--scope SCOPE] [--globs GLOBS] [--tags TAGS] [--no-task] [--repro-cmd REPRO_CMD] [--test TEST] [--repro-capture REPRO_CAPTURE] [--new | --extends ID | --merge-into ID | --duplicate-of ID | --related ID | --check]
+  usage: ddflow bug found [-h] [--id ID] --summary SUMMARY [--evidence EVIDENCE] [--item ITEM] [--title TITLE] [--severity SEVERITY] [--scope SCOPE] [--globs GLOBS] [--tags TAGS] [--no-task] [--repro-cmd REPRO_CMD] [--test TEST] [--repro-capture REPRO_CAPTURE] [--new | --extends ID | --merge-into ID | --duplicate-of ID | --related ID | --check]
   
   options:
     -h, --help            show this help message and exit
     --id ID
     --summary SUMMARY
+    --evidence EVIDENCE   what showed the bug (stored verbatim, never run)
     --item ITEM
     --title TITLE         a short headline for the bug
     --severity SEVERITY   low | medium | high | critical (optional)

@@ -198,6 +198,25 @@ def named_test_globs(root: Path, text: str) -> list[str]:
     return [f for f in files if is_test_file(f)]
 
 
+def inherited_glob_warning(
+    item: str,
+    source_globs: list[str],
+    kept: list[str],
+    *,
+    explicit: bool,
+) -> list[str]:
+    """Name an inherited source-item glob instead of silently attaching it."""
+    if explicit or not item or not source_globs:
+        return []
+    inherited = [g for g in kept if g in source_globs]
+    if not inherited:
+        return []
+    return [
+        f"fix task inherited found-on item {item}'s globs: {', '.join(inherited)} "
+        "(the item location is not necessarily the bug's implementation scope)"
+    ]
+
+
 def fix_task_globs(
     root: Path,
     globs: str,

@@ -152,7 +152,7 @@ COMMANDS: tuple[Command, ...] = (
                 "evidence",
                 help="What showed the bug: evidence kept with the record (agent-supplied "
                 "text, stored, never run).",
-                mcp_only=True,
+                cli_help="what showed the bug (stored verbatim, never run)",
                 default="",
             ),
             Param("item", help="The task it was found in or affects.", cli_help="", default=""),
