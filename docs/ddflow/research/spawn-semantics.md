@@ -77,7 +77,12 @@ parent's busy state against the child's.
 
 ## opencode
 
-Verified values are tied to version 1.19.0; see the DIFFERENCE above.
+Spawn values are tied to version 1.19.0; see the DIFFERENCE above. A separate local headless probe
+on 2026-11-29 read OpenCode 2.3.0 `run --help`: `--worktree` starts a new session in a new git
+worktree, not a directory alias; `--dir` was rejected with exit 1. The shipped headless descriptor
+therefore relies on the lane's existing process cwd and still uses `--model`, `--format json`,
+`--file` and `--auto`. A legacy `dir_flag` is ignored for a detected V2-or-newer binary but remains
+supported for OpenCode V1 and Kilo, covering an in-place binary/configuration upgrade.
 
 ## codex
 

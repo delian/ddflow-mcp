@@ -1,0 +1,6 @@
+[[change]]
+kind = "feature"
+key = "opencode-v2-headless-cwd"
+why = "OpenCode 2.3.0 rejects the inherited --dir headless argument before doing any work; its --worktree option creates a new git worktree and is not a cwd alias (bug B-opencode-v2-dir-flag)."
+effect = "The shipped OpenCode descriptor no longer sets dir_flag, so V2 argv relies on the launch's existing item-worktree cwd and keeps the task attachment, model, JSON output and --auto unchanged. OpenCode V2-and-newer also ignores dir_flag left by an old override, while V1 and Kilo retain it. Existing descriptors still load, so an in-place binary/configuration upgrade needs no migration."
+impact = "additive"

@@ -134,6 +134,14 @@ def _cleared_after_delta(runs: list, digest: str) -> bool:
         ev = run.evidence or {}
         if _cleared_by_unchanged_delta(ev, digest):
             cleared = True
+        elif str(ev.get("status") or "").upper() in ("UNAVAILABLE", "ERROR", "PARTIAL"):
+            # Neutral runs neither clear an uncleared finding nor undo a prior clearing.
+            if digest in _digests_of(ev):
+                cleared = False
+        elif _complete_full_review(ev) and digest not in _digests_of(ev):
+            # A complete clean full recheck is an independent recheck of the fixed tree.
+            # It clears the old confirmed finding even if it did not re-carry it.
+            cleared = True
         elif _is_delta_round(ev):
             cleared = digest not in set(ev["delta_raised"] or [])
         elif (

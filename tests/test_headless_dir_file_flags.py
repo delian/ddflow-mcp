@@ -69,14 +69,13 @@ def test_a_flag_that_is_not_one_flag_word_is_refused(field, bad):
         HR.parse(raw, "kilo")
 
 
-@pytest.mark.parametrize("hid", ["kilo", "opencode"])
-def test_kilo_and_opencode_name_their_dir_and_file_flags(hid):
+@pytest.mark.parametrize(("hid", "dir_flag"), [("kilo", "--dir"), ("opencode", "")])
+def test_kilo_and_opencode_declare_their_directory_and_file_flag_facts(hid, dir_flag):
     hl = HR.get(hid).headless
-    assert (hl.dir_flag, hl.file_flag) == ("--dir", "--file")
-    want = {"kilo": {"verified"}, "opencode": {"verified", "documented", "unverified"}}[hid]
+    assert (hl.dir_flag, hl.file_flag) == (dir_flag, "--file")
     for key in ("headless.dir_flag", "headless.file_flag"):
         fact = HR.get(hid).facts[key]
-        assert fact["s"] in want and fact["d"] and fact["src"], key
+        assert fact["s"] == "verified" and fact["d"] and fact["src"], key
 
 
 def test_the_lane_argv_reads_the_flags_from_the_descriptor():
@@ -88,6 +87,32 @@ def test_the_lane_argv_reads_the_flags_from_the_descriptor():
     argv = OC.argv_for(b, descriptor=moved)
     assert argv[argv.index("--cwd") + 1] == "{dir}" and "--dir" not in argv
     assert argv[-2:] == ("-f", "{prompt_file}") and "--file" not in argv
+
+
+def test_an_old_opencode_descriptor_dir_flag_is_ignored_for_v2_upgrade():
+    b = OC.Binary("opencode", "/x/opencode", "opencode v2.3.0", True)
+    current = HR.get("opencode")
+    legacy = dataclasses.replace(
+        current, headless=dataclasses.replace(current.headless, dir_flag="--dir")
+    )
+
+    argv = OC.argv_for(b, descriptor=legacy)
+
+    assert "--dir" not in argv and "--worktree" not in argv
+    assert argv[-2:] == ("--file", "{prompt_file}")
+
+
+def test_an_opencode_v1_descriptor_dir_flag_still_renders():
+    b = OC.Binary("opencode", "/x/opencode", "1.19.0", True)
+    current = HR.get("opencode")
+    legacy = dataclasses.replace(
+        current, headless=dataclasses.replace(current.headless, dir_flag="--dir")
+    )
+
+    argv = OC.argv_for(b, descriptor=legacy)
+
+    assert argv[argv.index("--dir") + 1] == "{dir}"
+    assert argv[-2:] == ("--file", "{prompt_file}")
 
 
 def test_a_lane_whose_descriptor_names_no_file_flag_is_refused():
