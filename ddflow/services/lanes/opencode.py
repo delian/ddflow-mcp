@@ -242,10 +242,10 @@ def argv_for(b: Binary, *, descriptor: Any = None) -> tuple[str, ...]:
                 f"{b.name}: [headless].autonomy {head.autonomy!r} is not an [autonomy] profile"
             )
         auto = tuple(profiles[head.autonomy].split())
-    version = b.version.lower().removeprefix("opencode").strip().lstrip("v")
+    version = b.version.lower().removeprefix(BINARIES[0]).strip().lstrip("v")
     major = version.partition(".")[0]
     opencode_v2 = (
-        b.name == "opencode"
+        b.name == BINARIES[0]
         and b.read
         and major.isdigit()
         and int(major) >= OPENCODE_WITHOUT_DIR_MAJOR
