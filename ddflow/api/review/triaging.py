@@ -141,21 +141,28 @@ def _replaced_note(prior: dict[str, Any] | None, verdict: str, probe: str) -> st
     )
 
 
-def _settled_answer(it, item, gate, finding, digest, verdict, probe, bad) -> O.Outcome | None:
-    """A refusal when this triage would flip a finding settled as REFUTED to confirmed on a
-    probe that cannot be checked, else None (B9ce0128a19: a probe ``x`` rewrote four refuted
-    findings as confirmed and the gate counters went from 4/4 to 0/8). A re-triage with
-    evidence stays allowed -- `review.triaged` keeps both, and the text names what it replaced."""
+def _settled_answer(
+    it, item, gate, finding, digest, verdict, probe, bad, replace: bool
+) -> O.Outcome | None:
+    """Enforce evidence and explicit replacement for a changed settled verdict."""
     prior = it.triage.get(gate, {}).get(digest)
-    if not prior or prior.get("verdict") != "refuted" or verdict != "confirmed":
+    previous = (prior or {}).get("verdict")
+    if not prior:
         return None
-    if _checkable(probe):
+    if previous == "refuted" and verdict == "confirmed" and not _checkable(probe):
+        return bad(
+            f"{item}.{gate} finding #{finding} is already refuted (by {prior.get('by', '?')}, "
+            f"probe: {prior.get('probe', '')}); flipping it to confirmed needs a probe that names a "
+            f"test, a file path, a commit sha or a described run, not {probe!r}."
+        )
+    if replace:
         return None
-    return bad(
-        f"{item}.{gate} finding #{finding} is already refuted (by {prior.get('by', '?')}, "
-        f"probe: {prior.get('probe', '')}); flipping it to confirmed needs a probe that names a "
-        f"test, a file path, a commit sha or a described run, not {probe!r}."
+    why = (
+        f"{item}.{gate} finding #{finding} is already {previous} "
+        f"(by {prior.get('by', '?')}, probe: {prior.get('probe', '')}); pass --replace to "
+        f"record a new {verdict} triage over that earlier verdict."
     )
+    return O.refused("review.triage", why, id=item, gate=gate, text=why)
 
 
 def triage(
@@ -166,6 +173,7 @@ def triage(
     finding: int | str = 0,
     verdict: str = "",
     probe: str = "",
+    replace: bool = False,
     agent: str = "",
 ) -> O.Outcome:
     """Record the author's triage of ONE finding of a gate's recorded `ddflow review`.
@@ -173,7 +181,9 @@ def triage(
     ``finding`` is the number `ddflow review` printed (#N) -- the finding's place in the
     recorded review's per-chunk findings -- or a unique digest prefix (6+ hex characters). ``verdict`` is ``refuted`` -- ``probe`` is the
     run that shows the finding false -- or ``confirmed`` -- ``probe`` is the fix or test
-    that answers it. Appends a `review.triaged` event; the gate's outcome is untouched
+    that answers it. Any re-triage of a settled finding needs ``replace=True``.
+    Appends a `review.triaged` event;
+    the gate's outcome is untouched
     (decision D-review-triage: a review that reported findings stays `failed`, and that
     does not block completion -- the log now shows what became of each finding) --
     except once the review budget is spent: the triage that settles the gate's LAST
@@ -227,7 +237,9 @@ def triage(
             f"a refutation needs a probe that can be checked later -- {REFUTATION_FORM} -- "
             f"not {probe.strip()!r}"
         )
-    settled = _settled_answer(it, item, gate, finding, f["digest"], verdict, probe.strip(), bad)
+    settled = _settled_answer(
+        it, item, gate, finding, f["digest"], verdict, probe.strip(), bad, replace
+    )
     if settled is not None:
         return settled
     replaced = it.triage.get(gate, {}).get(f["digest"])

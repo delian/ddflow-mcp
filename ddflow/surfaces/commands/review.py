@@ -40,6 +40,7 @@ def _triage(a, c: Ctx, item: str) -> int:
         finding=a.finding or 0,
         verdict="refuted" if a.refuted else "confirmed" if a.confirmed else "",
         probe=a.probe or "",
+        replace=bool(getattr(a, "replace", False)),
         agent=c.requested_agent,
     )
     if out.exit != OK:
@@ -73,7 +74,13 @@ def _triage_verb(a, c: Ctx, ids: list[str]) -> int:
     if a.chunk:
         print("--chunk re-reviews; `review triage` only records a verdict", file=sys.stderr)
         return FAIL
-    if a.finding is None and not a.refuted and not a.confirmed and not (a.probe or ""):
+    if (
+        a.finding is None
+        and not a.refuted
+        and not a.confirmed
+        and not (a.probe or "")
+        and not getattr(a, "replace", False)
+    ):
         return _list_verb(a, c, ids[1])
     return _triage(a, c, ids[1])
 
@@ -143,6 +150,7 @@ def _stray_triage_flags(a, ids: list[str]) -> str:
             ("--refuted", a.refuted),
             ("--confirmed", a.confirmed),
             ("--probe", a.probe),
+            ("--replace", getattr(a, "replace", False)),
         )
         if given is not None and given is not False  # `--finding 0`, `--probe ""` still count
     ]

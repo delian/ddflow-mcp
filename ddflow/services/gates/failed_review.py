@@ -314,6 +314,6 @@ def _confirmed_blockers(
         + "; ".join(rows)
         + f". Fix it and re-review (`ddflow review {it.id} --gate <gate> --delta`), file it as a "
         "bug or task and name its id in the triage probe (`ddflow review triage ... --confirmed "
-        '--probe "filed as <id>"`), or the OPERATOR waives it with `ddflow gate skip '
+        '--probe "filed as <id>" --replace`), or the OPERATOR waives it with `ddflow gate skip '
         f"{it.id} <gate> --reason ...` (forcing the completion does not lift it)."
     ]

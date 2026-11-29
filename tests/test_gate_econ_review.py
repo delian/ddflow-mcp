@@ -92,7 +92,7 @@ def test_each_gate_of_a_combined_review_can_be_triaged(repo, tmp_path):
     for gate in ("rubber_duck", "critic"):
         code, out, err = run_cli(
             repo, "review", "triage", "T1", "--gate", gate, "--finding", "1",
-            "--refuted", "--probe", "`pytest -k probe`: x = 1 is intended",
+            "--refuted", "--probe", "`pytest -k probe`: x = 1 is intended", "--replace",
         )  # fmt: skip
         assert code == 0, (gate, out, err)
 

@@ -12,6 +12,12 @@ from ddflow.surfaces import mcp
 from ddflow.surfaces.tools import TOOLS
 
 
+def test_bug_fixed_is_an_offloaded_progress_tool():
+    """A synchronous fixed/prefix regression close must not block MCP or run silent."""
+    assert "ddflow_bug_fixed" in mcp.OFFLOADED
+    assert TOOLS["ddflow_bug_fixed"]["wants_progress"] is True
+
+
 @pytest.mark.parametrize("name", sorted(mcp.OFFLOADED))
 def test_a_silent_offloaded_tool_still_sends_progress(repo, monkeypatch, name):
     (repo / ".ddflow").mkdir(exist_ok=True)

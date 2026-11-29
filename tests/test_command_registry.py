@@ -169,9 +169,15 @@ WAIT = Command(
         Param(
             "lease",
             default="",
-            help="wait for a lease instead of an item: an agent id (until it holds nothing) or a "
-            "path/glob (until no other agent's live lease covers it); a bare wait returns the "
-            "first ready item at once",
+            help="wait for a lease instead of an item: an agent id (until it holds nothing), "
+            "an item id (until its holder releases), or a path/glob (until no other agent's "
+            "live lease covers it, as claim judges cover: a shared glob overlaps nothing); "
+            "precedence is holder, then live glob, then item id. A blocked wait names its "
+            "holder. A free item or unknown literal is READY and names the target; nothing "
+            "is claimed. Your own agent id is refused, and an item you hold is also refused "
+            "unless a live holder/glob collision takes precedence. An item-id lease waits "
+            "only for the holder, unlike an item wait, which waits until the item can be "
+            "claimed. A bare wait returns the first ready item at once",
         ),
         Param(
             "approval",

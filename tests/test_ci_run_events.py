@@ -84,7 +84,7 @@ def test_the_run_record_has_a_marker_line_the_gate_reads_back():
 
 
 def test_a_hand_recorded_gate_carries_the_run_record_only_from_a_ci_run(project, stubs):
-    """`ddflow ci run` for an item records the gate with `ci_run` in its evidence."""
+    """An explicitly targeted full ci run records the item gate (B89934eea50)."""
     run_cli(project, "task", "add", "T1", "--title", "t", "--globs", "pkg/mod.py")
     code, out, err = run_cli(project, "--json", "claim", "T1")
     assert code == 0, out + err
@@ -98,6 +98,30 @@ def test_a_hand_recorded_gate_carries_the_run_record_only_from_a_ci_run(project,
     ev = gate.evidence["ci_run"]
     assert ev["scope"] == "full" and ev["base_sha"] and ev["tested_sha"] and ev["tree"], ev
     assert json.loads(out)["run"] == ev
+
+
+def test_an_implicit_full_integration_run_does_not_overwrite_the_item_gate():
+    from ddflow.api import cirun as A
+
+    assert A._should_record_item_gate("T1", "", False, True, False) is False
+    assert A._should_record_item_gate("T1", "", False, True, True) is True
+
+
+def test_mcp_ci_tool_keeps_an_implicit_held_item_full_run_implicit(monkeypatch, tmp_path):
+    from ddflow.api import cirun as A
+    from ddflow.core.outcome import Outcome
+
+    monkeypatch.setattr(A, "held_item", lambda *_args: "T1")
+    seen = {}
+
+    def fake_run(repo, **kw):
+        seen.update(kw)
+        return Outcome(kind="ci.run", data={})
+
+    monkeypatch.setattr(A, "run", fake_run)
+    A.ci_tool(tmp_path, action="run", ref="", full=True, agent="t1")
+    assert seen["ref"] == "T1"
+    assert seen["record_full"] is False
 
 
 # -- the after-merge record and its bugs --------------------------------------------------
