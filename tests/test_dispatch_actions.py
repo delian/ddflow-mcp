@@ -638,6 +638,109 @@ def test_cold_rebuild_cannot_resume_away_a_concurrent_pause(repo, monkeypatch):
     assert [ev.data.get("paused") for ev in pause_events()] == [True, False]
 
 
+def test_tick_finalization_cannot_overwrite_a_concurrent_pause(repo, monkeypatch):
+    import threading
+
+    from ddflow.api import dispatch as dispatch_api
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "READY", "--title", "ready")
+    finished = threading.Event()
+    errors = []
+    inserted = [False]
+    original = dispatch_api._complete_marker
+
+    def pause():
+        try:
+            result = dispatch(repo, agent="pauser", pause=True, briefs=False)
+            if result.exit != 0:
+                errors.append(f"pause exit={result.exit}: {result!r}")
+        except Exception as exc:
+            errors.append(repr(exc))
+        finally:
+            finished.set()
+
+    writer = threading.Thread(target=pause, daemon=True)
+
+    def pause_after_final_marker(log, stream, done, pending=None):
+        result = original(log, stream, done, pending)
+        if not inserted[0]:
+            inserted[0] = True
+            writer.start()
+            assert finished.wait(timeout=5), f"concurrent pause did not finish: {errors}"
+        return result
+
+    monkeypatch.setattr(dispatch_api, "_complete_marker", pause_after_final_marker)
+    assert dispatch(repo, agent="controller", mode="tick", briefs=False).exit == 0
+    assert errors == [], errors
+    writer.join(timeout=5)
+    assert not writer.is_alive()
+
+    resumed = dispatch(repo, agent="controller", pause=False, briefs=False)
+    assert resumed.exit == 0
+    values = [
+        ev.data.get("paused") for ev in EventLog(repo).read_all() if ev.kind == "dispatch.paused"
+    ]
+    assert values == [True, False]
+
+
+def test_markers_reject_larger_history_with_rewound_lamport(repo):
+    from ddflow.api import dispatch as dispatch_api
+    from ddflow.config import Config
+    from ddflow.infra.log import EventLog
+
+    fingerprint = "c" * 24
+    stream = {
+        "fingerprint": fingerprint,
+        "tick_id": f"tick:{fingerprint}",
+        "state": "work",
+        "actions": [],
+    }
+    log = EventLog(repo, "controller")
+    for item in (fingerprint, "b" * 24):
+        log.append(
+            "dispatch.acted",
+            "dispatch",
+            {
+                "fingerprint": item,
+                "tick_id": f"tick:{item}",
+                "controller": "controller",
+                "state": "work",
+                "actions": 0,
+            },
+        )
+    _pending, done = dispatch_api._tick_paths(repo, fingerprint)
+    dispatch_api._complete_marker(log, stream, done)
+    dispatch_api._write_pause(repo, log, False, "controller")
+
+    before = json.loads(done.read_text(encoding="utf-8"))
+    cached_pause = json.loads(
+        (dispatch_api._index_dir(repo) / "paused.json").read_text(encoding="utf-8")
+    )
+    real_highs = [shard[2] for shard in before["mark"]]
+    assert real_highs and all(0 < high == real_highs[0] for high in real_highs)
+    assert [shard[2] for shard in cached_pause["mark"]] == real_highs
+    original_size = log.shard.stat().st_size
+    restored = json.loads(log.shard.read_text(encoding="utf-8").splitlines()[-1])
+    restored["kind"] = "dispatch.paused"
+    restored["lamport"] = max(0, real_highs[0] - 1)
+    restored["data"] = {"paused": True, "controller": "controller", "note": "x" * 4096}
+    log.shard.write_text(json.dumps(restored) + "\n", encoding="utf-8")
+    assert log.shard.stat().st_size > original_size
+    assert dispatch_api._append_only_forward(before["mark"], log) is False
+    assert dispatch_api._append_only_forward(cached_pause["mark"], log) is False
+
+    read = SimpleNamespace(repo=repo, log=log, me="controller", cfg=Config.load(repo))
+    assert dispatch_api._audit_tick(read, stream) is False
+    assert [ev for ev in log.read_all() if ev.kind == "dispatch.acted"] == []
+    paused_path = dispatch_api._index_dir(repo) / "paused.json"
+    assert json.loads(paused_path.read_text(encoding="utf-8"))["paused"] is True
+    # Neither falsely acknowledge a completed tick nor replay work whose outcome is
+    # unknown after a history restore. Unknown is explicit unavailability, with no audit.
+    assert dispatch_api._audit_tick(read, stream) is False
+    assert [ev for ev in log.read_all() if ev.kind == "dispatch.acted"] == []
+
+
 def test_two_concurrent_ticks_collapse_to_one_acted_event(repo):
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "READY", "--title", "ready")

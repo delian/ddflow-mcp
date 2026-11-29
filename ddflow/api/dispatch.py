@@ -235,7 +235,9 @@ def _index_dir(repo: Path) -> Path:
 
 
 def _shard_mark(log) -> list[list[Any]]:
-    return [list(shard) for shard in log.mark(clock=False).shards]
+    # Size alone cannot distinguish a larger restored shard from a forward append.
+    # This remains one bounded tail read per shard, never a full history scan.
+    return [list(shard) for shard in log.mark(clock=True).shards]
 
 
 def _resident(log) -> PO.Instance:
@@ -267,15 +269,12 @@ def _complete_marker(log, stream: dict[str, Any], done: Path, pending: Path | No
 def _complete_marker_locked(
     log, stream: dict[str, Any], done: Path, pending: Path | None = None
 ) -> None:
+    mark = _shard_mark(log)
     material = FS.read_json(done)
     if not isinstance(material, dict):
         material = {}
     material.update(
-        {
-            "fingerprint": stream["fingerprint"],
-            "tick_id": stream["tick_id"],
-            "mark": _shard_mark(log),
-        }
+        {"fingerprint": stream["fingerprint"], "tick_id": stream["tick_id"], "mark": mark}
     )
     # Complete only after proving the event exists in the authoritative log. This is
     # never a way to cancel another process's still-unrecorded reservation.
@@ -283,6 +282,13 @@ def _complete_marker_locked(
     if pending is not None:
         pending.unlink(missing_ok=True)
     FS.fsync_dir(done.parent)
+    # Never install a pause value captured before this transaction. The bounded
+    # marker check preserves warm reads; repair is confined to a stale/invalid mark.
+    paused = _pause_state(log)
+    if paused is None:
+        _rebuild_index(log)
+    else:
+        _write_pause(log.root, log, paused, log.agent_id, mark=mark)
 
 
 def _pending_document(path: Path) -> tuple[dict[str, Any] | None, str | None]:
@@ -417,14 +423,16 @@ def _begin_tick_locked(log, stream: dict[str, Any]) -> str | None:
     return "reserve"
 
 
-def _write_pause(repo: Path, log, paused: bool, controller: str) -> None:
+def _write_pause(
+    repo: Path, log, paused: bool, controller: str, *, mark: list[list[Any]] | None = None
+) -> None:
     FS.atomic_write(
         _index_dir(repo) / "paused.json",
         json.dumps(
             {
                 "paused": paused,
                 "controller": controller,
-                "mark": list(log.mark(clock=False).shards),
+                "mark": _shard_mark(log) if mark is None else mark,
             },
             sort_keys=True,
         ),
@@ -436,13 +444,21 @@ def _rebuild_index(log) -> bool:
     with log.transaction():
         repo = log.root
         events = log.read_all()
+        mark = _shard_mark(log)
         for fingerprint in ACT.acted_fingerprints(events):
             _pending, done = _tick_paths(repo, fingerprint)
             FS.atomic_write(
-                done, json.dumps({"fingerprint": fingerprint, "tick_id": f"tick:{fingerprint}"})
+                done,
+                json.dumps(
+                    {
+                        "fingerprint": fingerprint,
+                        "tick_id": f"tick:{fingerprint}",
+                        "mark": mark,
+                    }
+                ),
             )
         paused = ACT.is_paused(events)
-        _write_pause(repo, log, paused, "migrated")
+        _write_pause(repo, log, paused, "migrated", mark=mark)
         FS.atomic_write(
             _index_dir(repo) / "ready.json",
             json.dumps({"schema": "dispatch-index@1", "covered": len(events)}),
@@ -913,25 +929,21 @@ def _audit_tick(read: _Read, stream: dict[str, Any]) -> bool:
             if decision is None:
                 continue
         pending, done = decision["pending"], decision["path"]
-        if decision["done"]:
-            _complete_marker(read.log, stream, done, pending)
-            _write_pause(read.repo, read.log, decision["paused"], read.me)
-            return True
-        # THE AUDIT COMMITS BEFORE the derived done marker. A competing reader must
-        # never be allowed to see a durable completed marker without its durable audit.
-        read.log.append(
-            "dispatch.acted",
-            "dispatch",
-            {
-                "fingerprint": stream["fingerprint"],
-                "tick_id": stream["tick_id"],
-                "controller": read.me,
-                "state": stream["state"],
-                "actions": len(stream["actions"]),
-            },
-        )
+        if not decision["done"]:
+            # THE AUDIT COMMITS BEFORE the derived done marker. A competing reader must
+            # never be allowed to see a durable completed marker without its durable audit.
+            read.log.append(
+                "dispatch.acted",
+                "dispatch",
+                {
+                    "fingerprint": stream["fingerprint"],
+                    "tick_id": stream["tick_id"],
+                    "controller": read.me,
+                    "state": stream["state"],
+                    "actions": len(stream["actions"]),
+                },
+            )
         _complete_marker(read.log, stream, done, pending)
-        _write_pause(read.repo, read.log, decision["paused"], read.me)
         return True
     return False
 
