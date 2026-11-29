@@ -69,12 +69,20 @@ def _ev(repo: Path) -> dict:
 
 def test_a_failed_review_names_the_reviewer_that_found_the_blocking_defect(repo, tmp_path):
     _setup(repo, tmp_path)
-    out = api.review(repo, gate="critic", item="T1", branch="feat")
+    lines: list[str] = []
+    out = api.review(
+        repo, gate="critic", item="T1", branch="feat", on_progress=lines.append
+    )
     assert out.exit == 0, out.data  # REVIEWED (completed), the verdict is `failed` in outcome
     assert out.data["outcome"] == "failed", out.data
+    assert "triage addresses failing's findings: #1..#1" in "\n".join(lines)
     ev = _ev(repo)
     assert ev["reviewer"] == "failing", ev
     assert ev["family"] == "xai", ev
+    st = fold(EventLog(repo).read_all(), strict=False)
+    assert st.items["T1"].gates["critic"].reason == "1 finding(s)", (
+        st.items["T1"].gates["critic"].reason
+    )
 
 
 def _partial_failing(path: Path) -> str:
