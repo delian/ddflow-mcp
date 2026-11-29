@@ -504,6 +504,13 @@ def test_tick_attempts_validation_rejects_unbounded_values():
     assert all(_tick_attempts(value) for value in (True, 1.5, 0, 9, "2"))
 
 
+def test_idle_delay_validation_rejects_immediate_rereads():
+    from ddflow.config_sections.dispatch import _idle_delay
+
+    assert all(_idle_delay(value) == "" for value in (1, 240, 3600, 86400))
+    assert all(_idle_delay(value) for value in (True, 0, -1, 86401, 1.5, "240"))
+
+
 def test_cold_rebuild_cannot_resume_away_a_concurrent_pause(repo, monkeypatch):
 
     from ddflow.api import dispatch as dispatch_api
@@ -601,6 +608,16 @@ def test_newer_pause_flag_reconstructs_after_unreadable_mark(monkeypatch):
 
     monkeypatch.setattr(pause_api, "_shard_mark", unreadable)
     assert pause_api._newer_pause_flag(SimpleNamespace(), [["shard", 1, 0]], True) is None
+
+
+def test_unreadable_appended_shard_requires_repair(repo, monkeypatch):
+    import ddflow.api.dispatch_pause as pause_api
+
+    def unreadable(_path, _window):
+        raise FileNotFoundError("marked shard disappeared")
+
+    monkeypatch.setattr(pause_api.TAIL, "tail_bytes", unreadable)
+    assert pause_api._appended_events(repo / "shard", 1, 10) is None
 
 
 def test_markers_reject_larger_history_with_rewound_lamport(repo):

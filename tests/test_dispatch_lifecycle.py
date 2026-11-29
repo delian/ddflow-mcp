@@ -563,3 +563,9 @@ def test_owned_template_survives_unsafe_control_lane(repo, monkeypatch):
     assert refill["next_call"]["mcp"]["arguments"]["as_agent"] == "owned-lane"
     assert "owned-lane" in refill["send"]["text"]
     assert [row["lane"] for row in result.data["starts"]] == ["owned-lane"]
+    assert next(row for row in result.data["peers"] if row["lane"] == "controller")["read_only"]
+    assert not [
+        row
+        for row in result.data["actions"]
+        if row["lane"] == "controller" and row["state"] == "actionable" and row["mode"] == "auto"
+    ]

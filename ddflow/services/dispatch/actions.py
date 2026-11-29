@@ -277,6 +277,15 @@ def _blocked_launch(
     }
 
 
+def _contract_action_id(row: dict[str, Any], verb: str, lane: str, item: str) -> str:
+    ident = str(row.get("id") or _action_id(verb, lane, item))
+    if ident.startswith("fill:"):
+        return "refill:" + ident.removeprefix("fill:")
+    if ident.startswith("question:"):
+        return "approve-relay:" + ident.removeprefix("question:")
+    return ident
+
+
 def _off_action(row: dict[str, Any], verb: str, lane: str, item: str) -> dict[str, Any]:
     result = dict(row)
     result.pop("agent_action", None)
@@ -285,9 +294,7 @@ def _off_action(row: dict[str, Any], verb: str, lane: str, item: str) -> dict[st
     result.update(
         {
             "schema": ACTION_SCHEMA,
-            "id": str(row.get("id") or _action_id(verb, lane, item))
-            .replace("fill:", "refill:", 1)
-            .replace("question:", "approve-relay:", 1),
+            "id": _contract_action_id(row, verb, lane, item),
             "verb": verb,
             "mode": "off",
             "lane": lane,
@@ -346,7 +353,8 @@ def _monitor_action(
     if launch.get("blocked") and result["mode"] != "off":
         result = _blocked_launch(result, launch["blocked"], controller, repo)
         result.pop("agent_action", None)
-    if result["mode"] == "ask":
+    if result["mode"] == "ask" or result.get("state") == "operator_unavailable":
+        result["mode"] = "ask"
         result.pop("agent_action", None)
         if result.get("state") == "actionable":
             result["owner"] = "operator"

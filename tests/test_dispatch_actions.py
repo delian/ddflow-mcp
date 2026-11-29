@@ -66,12 +66,44 @@ def _assert_typed_actions(stream):
         assert "m" not in action["next_call"]["mcp"]
         assert action["next_call"]["mcp"]["tool"].startswith("ddflow_")
         assert isinstance(action["next_call"]["mcp"]["arguments"], dict)
+        assert action["id"].startswith(action["verb"] + ":")
     refill = next(a for a in stream["actions"] if a["verb"] == "refill")
     assert refill["lane"] == "template-neutral"
     assert refill["send"]["bounded"] is True
     assert refill["send"]["text"].startswith("<ddflow-record ")
     assert "implement READY" in refill["send"]["text"]
     assert stream["next_in_s"] == 270
+
+
+def test_refill_off_action_id_uses_its_own_verb_once(cfg):
+    from ddflow.services.dispatch.actions import _off_action
+
+    assert _off_action({"verb": "fill"}, "refill", "lane", "READY")["id"] == "refill:lane:READY"
+    assert _off_action({"id": "fill:lane:READY"}, "refill", "lane", "READY")["id"] == (
+        "refill:lane:READY"
+    )
+
+
+def test_exhausted_recovery_is_operator_question_even_with_automatic_capacity(cfg):
+    from ddflow.services.dispatch.actions import contract
+
+    cfg.dispatch.resume_per_lane_h = 0
+    row = action_row(
+        cfg, Act("resume", "PAUSED", "clean pause"), owner="controller", now=100, remaining=0
+    )
+    assert row["state"] == "operator_unavailable"
+    actions = contract(cfg, [row], controller="controller")["actions"]
+
+    assert len(actions) == 1
+    action = actions[0]
+    assert {"mode": action["mode"], "state": action["state"]} == {
+        "mode": "ask",
+        "state": "operator_unavailable",
+    }
+    assert action["owner"] == "operator" and action["attempt_budget"] == 0
+    assert "agent_action" not in action
+    assert action["question"] == row["question"]
+    assert action["next_call"] == row["next_call"]
 
 
 def test_cap_off_zero_and_per_lane_circuit_are_explicit(log, cfg):
@@ -95,20 +127,23 @@ def test_cap_off_zero_and_per_lane_circuit_are_explicit(log, cfg):
 
 
 def test_zero_cap_fallback_removes_executable_delegation(cfg):
+    from copy import deepcopy
+
     from ddflow.services.dispatch.actions import contract
 
-    original = _rows(cfg)[0]
-    assert "agent_action" in original, "the real action_row must carry delegation for this probe"
-    before = dict(original)
+    rows = _rows(cfg)
+    requires_agent_action = "agent_action" in rows[0]
+    assert requires_agent_action
+    before = deepcopy(rows)
     cfg.dispatch.actions_max = 0
-    fallback = contract(cfg, _rows(cfg), controller="controller")["actions"][0]
+    fallback = contract(cfg, rows, controller="controller")["actions"][0]
 
     assert fallback["verb"] == "recover"
     assert fallback["mode"] == "ask"
     assert "agent_action" not in fallback
-    assert fallback["next_call"] == before["next_call"]
+    assert fallback["next_call"] == before[0]["next_call"]
     assert fallback["question"].startswith("Recover STALL manually:")
-    assert original == before
+    assert rows == before
 
 
 def test_legacy_steering_obeys_off_modes_and_action_budget(repo, monkeypatch):
@@ -412,7 +447,7 @@ def test_stop_off_omits_action_but_keeps_hard_refusal(repo):
 
 
 def test_ask_mode_refill_never_becomes_an_automatic_nudge_start(repo):
-    from ddflow.services.dispatch.nudge import _plan_text, decide
+    from ddflow.services.dispatch.nudge import _compact_hint, _plan_text, decide
 
     run_cli(repo, "task", "add", "READY", "--title", "ready")
     code, out, err = run_cli(repo, "config", "dispatch.act.refill", "ask")
@@ -432,6 +467,15 @@ def test_ask_mode_refill_never_becomes_an_automatic_nudge_start(repo):
     assert "start no-worktree:" not in hint
     assert "start:" not in hint
     assert "ddflow claim READY" in hint
+    large_auto = {
+        "verb": "recover",
+        "item": "OTHER",
+        "next_call": {"cli": "ddflow recover " + "X" * 500},
+    }
+    compact = _compact_hint([large_auto, action], 400)
+    assert compact.startswith("question READY")
+    assert "owner=operator; mode=ask" in compact
+    assert action["next_call"]["cli"] in compact
 
 
 def test_wait_off_produces_a_bounded_empty_idle_stream(repo):

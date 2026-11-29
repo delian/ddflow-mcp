@@ -86,7 +86,7 @@ The verbs are:
 | `approve-relay` | Surface the exact existing approval id/digest/expiry plus visible waiting reason. Malformed/missing identity is rejected. The exact read-only route never invents a fresh approval, and ids let the control session avoid duplicate relays |
 | `refill` | A ready item from the same `next`/monitor schedule and slot/conflict admission, assigned to an admitted template or the generic self/next fallback |
 | `park` | The existing `ddflow lanes park <item>` route for an over-limit lane |
-| `wait` | No admitted action: re-read later, with a named reason and no silent empty result |
+| `wait` | No admitted action: re-read later, with a named reason and no silent empty result unless `act.wait=off` is chosen explicitly |
 | `stop` | The hard kill file/disabled lifecycle stop; inspecting/clearing the stop is a person's act |
 
 Advisor and monitor rows for the same lane/item are coalesced, not issued as competing recover and
@@ -109,7 +109,7 @@ The caps are set by config file, `ddflow config`, or the existing configuration 
 | `dispatch.actions_max` | `8` | Automatic work *and waits* per pass (automatic work fills the cap first). Pending approvals and explicit person-only recovery/adoption questions stay exact and visible; passive zero-cap fallback preserves the established single manual route |
 | `dispatch.resume_per_lane_h` | `2` | Durable per-item/lane recovery and resume attempt circuit |
 | `dispatch.launches_per_h` | `4` | Global fresh-refill allowance in the last hour, measured from first-ever `lease.acquired` records with no preceding `item.started`. Recovery/resume uses its separate circuit. Legacy `starts` is filtered by the same final allowance, cap and permissions |
-| `dispatch.next_check_s` | `240` | Idle re-read delay; no timer is installed |
+| `dispatch.next_check_s` | `240` | Idle re-read delay in seconds, from 1 through 86400; 0 is rejected instead of advising immediate repeated reads. No timer is installed |
 | `dispatch.send_max_chars` | `4000` | Maximum fenced send text, including the fence |
 
 A zero launch allowance never admits an auto refill. The ready item instead carries an exact
@@ -126,7 +126,7 @@ The fallback preserves the exact CLI/MCP call and question for a person but neve
 original `agent_action` delegation.
 At positive budgets all explicit adoption questions remain; the cap never starves a later person's
 exact `ddflow lanes adopt` route. Automatic wait rows are admitted only in remaining automatic
-capacity, with real over-cap rows counted by `actions_omitted`. A pending approval never hides. Other controllers' lanes are listed only
+capacity, with real over-cap rows counted by `actions_omitted`. A pending approval never hides unless the operator explicitly sets `act.approve-relay=off`; the same explicit `off` choice can suppress any other default visibility guarantee above. Other controllers' lanes are listed only
 under `peers`, never steered or counted as free capacity. The retained legacy `moves` projection
 mirrors the final actions: `resume=off`, a required person-only resume/adoption, or a blocked owner
 has no executable legacy RESUME row or rendered instruction. Allowed auto recover/refill/resume and

@@ -67,7 +67,12 @@ def _launches(
     }
     # No launch template is required: `next`'s own ready fallback is a first-class refill.
     for action in read.monitored_rows:
-        if action["verb"] == "fill" and action["state"] == "actionable":
+        if (
+            action["verb"] == "fill"
+            and action["item"] in admitted
+            and action["item"] not in withheld
+            and action["state"] == "actionable"
+        ):
             lane = str(action.get("lane") or read.me or "control-session")
             if not _launch_allowed(lane, owners, read.me, fresh_control_session=True):
                 launches.setdefault(

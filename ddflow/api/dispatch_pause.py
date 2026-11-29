@@ -145,13 +145,16 @@ def _appended_events(path: Path, offset: int, size: int) -> list[Event] | None:
     """Parse one bounded appended window, or None when its prefix must be rebuilt."""
     if type(offset) is not int or type(size) is not int or min(offset, size) < 0 or size <= offset:
         return None
-    if offset:
-        appended, actual_size = TAIL.tail_bytes(path, size - offset + 1)
-        if not appended.startswith(b"\n"):
-            return None
-        appended = appended[1:]
-    else:
-        appended, actual_size = TAIL.tail_bytes(path, size)
+    try:
+        if offset:
+            appended, actual_size = TAIL.tail_bytes(path, size - offset + 1)
+            if not appended.startswith(b"\n"):
+                return None
+            appended = appended[1:]
+        else:
+            appended, actual_size = TAIL.tail_bytes(path, size)
+    except (OSError, TypeError, ValueError, IndexError, AttributeError):
+        return None
     if actual_size != size:
         return None
     events = []
@@ -174,7 +177,10 @@ def _newer_pause_flag(log, before: Any, default: bool) -> bool | None:
     dimensions = {name: size for name, size, _high in marks}
     candidates = []
     for name in changed:
-        path = _shard_file(log, name)
+        try:
+            path = _shard_file(log, name)
+        except OSError:
+            return None
         offset, high = previous.get(name, (0, 0))
         if type(high) is not int or high < 0:
             return None

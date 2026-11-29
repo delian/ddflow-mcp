@@ -184,6 +184,11 @@ def _compact_operation(action: dict) -> str:
             f"manual question {action.get('verb', 'action')} {action.get('item', '')} "
             f"[state=operator_unavailable, attempt_budget={action.get('attempt_budget', 0)}]: {cli}"
         )
+    elif _manual_refill(action):
+        text = (
+            f"question {action.get('item', '')} "
+            f"[owner={action.get('owner', 'operator')}; mode=ask]: {cli}"
+        )
     else:
         text = f"{action.get('verb', 'action')} {action.get('item', '')}: {cli}"
     approval = action.get("approval") or {}
@@ -193,8 +198,12 @@ def _compact_operation(action: dict) -> str:
 
 
 def _compact_hint(actions: list[dict], max_chars: int) -> str:
-    ordered = [a for a in actions if a.get("verb") in {"question", "approve-relay"}] + [
-        a for a in actions if a.get("verb") not in {"question", "approve-relay"}
+    ordered = [
+        a for a in actions if a.get("verb") in {"question", "approve-relay"} or _manual_refill(a)
+    ] + [
+        a
+        for a in actions
+        if not (a.get("verb") in {"question", "approve-relay"} or _manual_refill(a))
     ]
     parts = [part for a in ordered if (part := _compact_operation(a))]
     if not parts:

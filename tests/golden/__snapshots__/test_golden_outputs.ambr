@@ -1478,6 +1478,11 @@
           window_s`. Both use this same value and become unavailable when their
           respective count is exhausted; 0 disables both unattended routes. Guidance-
           only dispatch scope and person questions remain separate.
+      dispatch.tick_attempts = 2   [default]
+          Bounded optimistic and guarded attempts for one tick lease audit (default 2,
+          allowed 1-8). This limits reservation/marker recovery and writer-lock
+          overhead independently of resume_per_lane_h, whose per-lane resume budget is
+          unchanged.
       dispatch.launches_per_h = 4   [default]
           Most fresh refill claims per rolling hour (default 4, D-autodrive-answers),
           counted from first-ever lease.acquired records with no earlier item.started;
@@ -1487,8 +1492,9 @@
           necessary work.
       dispatch.next_check_s = 240   [default]
           Seconds after which the control session should re-read an idle dispatch
-          stream (default 240). The stream is advice, not a timer: a wait action names
-          this delay and an unchanged --since fingerprint remains a cheap no-op.
+          stream (default 240, allowed 1-86400). The stream is advice, not a timer: a
+          wait action names this delay and an unchanged --since fingerprint remains a
+          cheap no-op. Zero is rejected rather than advising immediate repeated reads.
       dispatch.send_max_chars = 4000   [default]
           Maximum characters, including the provenance fence, in one refill action's
           bounded send text (default 4000). The text is truncated inside the closing
