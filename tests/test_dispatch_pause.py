@@ -256,6 +256,21 @@ def test_append_forward_requires_lamport_not_just_bytes():
     assert _append_only_forward([("worker.jsonl", 100, 9)], regressed) is False
 
 
+@pytest.mark.parametrize("bad", ["true", None])
+def test_nonboolean_pause_payload_fails_closed(tmp_path, bad):
+    from ddflow.api.dispatch_pause import _newer_pause_flag
+
+    path = tmp_path / "malformed.jsonl"
+    record = {"kind": "dispatch.paused", "subject": "dispatch", "data": {"paused": bad}}
+    path.write_text(json.dumps(record) + "\n", encoding="utf-8")
+    log = SimpleNamespace(
+        mark=lambda **_kwargs: SimpleNamespace(shards=[(path.name, path.stat().st_size, 1)]),
+        shards=lambda: [path],
+    )
+    with pytest.raises(ValueError, match="malformed dispatch.paused"):
+        _newer_pause_flag(log, [(path.name, 0, 0)], False)
+
+
 def test_resume_after_lost_cache_update_is_reconciled_from_durable_log(repo):
     from ddflow.api.dispatch import _index_dir
     from ddflow.infra import fsio as FS
