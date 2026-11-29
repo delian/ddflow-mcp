@@ -253,6 +253,8 @@ def test_file_mode_probe_stays_in_the_destination_directory(tmp_path, monkeypatc
 
 def test_restoring_a_long_git_leaf_does_not_enlarge_its_name(tmp_path):
     """The temporary basename is independent of a valid NAME_MAX-boundary destination."""
+    if os.name == "nt":
+        pytest.skip("a NAME_MAX-boundary leaf exceeds default Windows path limits")
     from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
@@ -280,6 +282,8 @@ def test_restoring_a_long_git_leaf_does_not_enlarge_its_name(tmp_path):
 
 def test_restoring_the_only_file_recreates_a_git_mode_directory(tmp_path):
     """A HEAD directory pruned by the merge returns as 0777 filtered by umask."""
+    if os.name == "nt":
+        pytest.skip("POSIX directory mode and umask semantics are required")
     from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
@@ -311,6 +315,8 @@ def test_restoring_the_only_file_recreates_a_git_mode_directory(tmp_path):
 @pytest.mark.parametrize(("mask", "expected"), [(0o077, 0o700), (0o400, 0o377)])
 def test_head_executable_restore_honours_umask(tmp_path, mask, expected):
     """Executable creation applies 0777 through the process umask before publication."""
+    if os.name == "nt":
+        pytest.skip("POSIX executable mode and umask semantics are required")
     from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
