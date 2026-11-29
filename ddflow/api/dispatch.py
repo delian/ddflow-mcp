@@ -66,6 +66,7 @@ from .dispatch_pause import (
     _newer_pause_flag,
     _pause_state,
     _pause_transition,
+    _pause_with_transition,
     _prepare_tick_state,
     _rebuild_marker_index,
     _recent_audit_locator,
@@ -238,9 +239,7 @@ def _complete_marker_locked(
     if type(paused) is not bool:
         return False
     if checkpoint.get("current_mark") != mark:
-        paused = _newer_pause_flag(
-            log, checkpoint["current_mark"], paused, checkpoint.get("transition")
-        )
+        paused = _pause_with_transition(log, checkpoint, _newer_pause_flag)
     if paused is None:
         return False
     _write_pause(log.root, log, paused, log.agent_id, checkpoint=checkpoint)
@@ -447,12 +446,7 @@ def _set_pause(log, cfg, st, controller: str, pause: bool | None) -> None:
     with log.transaction():
         current = pause_checkpoint["paused"]
         if pause_checkpoint.get("current_mark") != _shard_mark(log):
-            current = _newer_pause_flag(
-                log,
-                pause_checkpoint["current_mark"],
-                current,
-                pause_checkpoint.get("transition"),
-            )
+            current = _pause_with_transition(log, pause_checkpoint, _newer_pause_flag)
         if type(current) is not bool:
             raise _cold_error(cfg)
         pause_checkpoint["paused"] = current

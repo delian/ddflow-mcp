@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 from pathlib import Path
 from typing import Any
@@ -261,7 +262,12 @@ def _pause_transition(events: Any) -> dict[str, Any] | None:
             if type(event.data.get("paused")) is not bool:
                 raise ValueError("malformed pause event flag in authoritative replay")
             lamport, _author, identifier = _pause_ticket(event)
-            return {"lamport": lamport, "agent": event.agent, "id": identifier}
+            return {
+                "lamport": lamport,
+                "agent": event.agent,
+                "id": identifier,
+                "paused": event.data["paused"],
+            }
     return None
 
 
@@ -294,7 +300,9 @@ def _pause_event_candidate(event, name, previous, known):
     return (event,)
 
 
-def _newer_pause_flag(log, before: Any, default: bool, saved_transition: Any = None) -> bool | None:
+def _newer_pause_flag(
+    log, before: Any, default: bool, saved_transition: Any = None, checkpoint=None
+) -> bool | None:
     """Read appended flags which cannot predate the saved authoritative transition."""
     known = _saved_transition(saved_transition)
     try:
@@ -324,9 +332,29 @@ def _newer_pause_flag(log, before: Any, default: bool, saved_transition: Any = N
     if not candidates:
         return default
     latest = max(candidates, key=_pause_ticket)
-    if known is not None and _pause_ticket(latest) <= known:
+    ticket = _pause_ticket(latest)
+    if checkpoint is not None and (known is None or ticket > known):
+        checkpoint["transition"] = _pause_transition([latest])
+    if known is not None and ticket <= known:
         return default
     return latest.data["paused"]
+
+
+def _pause_with_transition(log, checkpoint: dict, fn) -> bool | None:
+    """Call a real or legacy pause validator with a matching transition sink when supported."""
+    parameters = inspect.signature(fn).parameters
+    kwargs = {}
+    if "checkpoint" in parameters or any(
+        parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()
+    ):
+        kwargs["checkpoint"] = checkpoint
+    return fn(
+        log,
+        checkpoint["current_mark"],
+        checkpoint["paused"],
+        checkpoint.get("transition"),
+        **kwargs,
+    )
 
 
 def _bounded_tick_attempt(read, stream, projection_paused: bool, expected_decision: str, tools):
@@ -334,12 +362,7 @@ def _bounded_tick_attempt(read, stream, projection_paused: bool, expected_decisi
     if not (_index_dir(read.repo) / "ready.json").exists():
         return None
     checkpoint = dict(stream["_pause_checkpoint"])
-    paused = tools["newer_pause"](
-        read.log,
-        checkpoint["current_mark"],
-        checkpoint["paused"],
-        checkpoint.get("transition"),
-    )
+    paused = _pause_with_transition(read.log, checkpoint, tools["newer_pause"])
     if paused is None:
         return None
     if paused != projection_paused:
@@ -438,13 +461,28 @@ def _pause_state(log, checkpoint: dict | None = None) -> bool | None:
     if not _append_only_forward(before, log):
         return None
     current_marks = _shard_mark(log)
+    local = {
+        "paused": marker["paused"],
+        "current_mark": before,
+        "transition": marker.get("transition"),
+    }
     if before != current_marks:
         try:
-            paused = _newer_pause_flag(log, before, marker["paused"], marker.get("transition"))
+            paused = _pause_with_transition(log, local, _newer_pause_flag)
         except ValueError:
             return None
     else:
         paused = marker["paused"]
+    local["current_mark"] = current_marks
+    transition = local.get("transition")
+    if transition is not None and (
+        not isinstance(transition, dict)
+        or type(transition.get("paused")) is not bool
+        or transition["paused"] != paused
+    ):
+        # A legacy or restored resume cannot authorize work without its winning flag.
+        # The caller's bounded cold rebuild resolves it from the authoritative log.
+        return None
     if paused is None:
         return None
     if checkpoint is not None:
@@ -453,7 +491,7 @@ def _pause_state(log, checkpoint: dict | None = None) -> bool | None:
             mark=before,
             proof=marker["proof"],
             current_mark=current_marks,
-            transition=marker.get("transition"),
+            transition=transition,
         )
     return paused
 

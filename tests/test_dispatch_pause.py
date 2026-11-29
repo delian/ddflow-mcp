@@ -959,6 +959,57 @@ def test_restored_shard_with_older_pause_cannot_override_newer_cache(repo):
     assert not [a for a in drained.data["actions"] if a["verb"] in {"refill", "resume"}]
 
 
+def test_contemporaneous_restored_resume_does_not_reactivate_work(repo):
+    from ddflow.api import dispatch as api
+    from ddflow.core.events import Event
+    from ddflow.infra import fsio as FS
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "READY", "--title", "ready")
+    EventLog(repo, "clock-bootstrap").append("session.note", "seed", {"text": "older event"})
+    assert api.dispatch(repo, agent="controller", pause=True, briefs=False).exit == 0
+    log = EventLog(repo, "controller")
+    live_ticket = api._pause_transition(log.read_all())
+    assert live_ticket is not None
+
+    restored = EventLog(repo, "controller")
+    restored.append("dispatch.paused", "dispatch", {"paused": False, "controller": "controller"})
+    rows = restored.shard.read_text(encoding="utf-8").splitlines()
+    restored_record = json.loads(rows[-1])
+    older_lamport = max(0, live_ticket["lamport"] - 1)
+    restored_record["lamport"] = older_lamport
+    restored_record["id"] = Event.from_json(json.dumps(restored_record)).compute_id()
+    rows[-1] = json.dumps(restored_record, separators=(",", ":"))
+    restored.shard.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    marks = api._shard_mark(log)
+    stale_checkpoint = {
+        "paused": False,
+        "controller": "controller",
+        "mark": marks,
+        "proof": api._make_pause_proof(log, marks),
+        "transition": {
+            "lamport": older_lamport,
+            "agent": live_ticket["agent"],
+            "id": restored_record["id"],
+        },
+    }
+    FS.atomic_write(
+        api._index_dir(repo) / "paused.json",
+        json.dumps(stale_checkpoint, sort_keys=True),
+    )
+
+    assert older_lamport < live_ticket["lamport"]
+    # A restored ticket lacks the winning flag, so the bounded cache cannot prove it.
+    assert api._pause_state(log) is None
+
+    result = api.dispatch(repo, agent="controller", mode="tick", briefs=False)
+    assert result.data["state"] == "paused"
+    assert result.data["starts"] == []
+    assert not [a for a in result.data["actions"] if a["verb"] in {"refill", "resume", "recover"}]
+    assert api._pause_state(log) is True
+    assert FS.read_json(api._index_dir(repo) / "paused.json")["transition"] == live_ticket
+
+
 def test_legacy_or_wrong_pause_proof_cannot_authorize_warm_cache(repo):
     from ddflow.api import dispatch as dispatch_api
     from ddflow.infra import fsio as FS
