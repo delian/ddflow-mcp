@@ -102,7 +102,7 @@ def _launches(
 
 def _verification_rows(read: Any) -> list[dict[str, Any]]:
     window = read.cfg.dispatch.verify_window_s
-    if window <= 0 or read.cfg.dispatch.actions_max <= 0:
+    if window <= 0 or read.cfg.dispatch.actions_max <= 0 or ACT._disabled(read.cfg, "verify"):
         return []
     completed: list[str] = []
     for ev in reversed(read.events):

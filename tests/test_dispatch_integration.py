@@ -187,6 +187,21 @@ def test_recent_completion_produces_real_verify_action(repo):
     assert not any(a["verb"] == "verify" for a in disabled.data["actions"])
 
 
+def test_verify_off_does_not_invoke_verifier(repo, monkeypatch):
+    run_cli(repo, "task", "add", "DONE", "--title", "completed")
+    EventLog(repo, "fixture").append("item.completed", "DONE", {"kind": "task"})
+    code, out, err = run_cli(repo, "config", "dispatch.act.verify", "off")
+    assert code == 0, out + err
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("verify=off invoked git-backed VERIFY.check")
+
+    monkeypatch.setattr("ddflow.api.dispatch_projection.VERIFY.check", forbidden)
+    result = dispatch(repo, agent="controller", briefs=False)
+    assert result.exit == 0
+    assert not [action for action in result.data["actions"] if action["verb"] == "verify"]
+
+
 def test_umbrella_scope_verifies_children_and_repo_is_pinned(repo, tmp_path):
     import subprocess
     import sys
