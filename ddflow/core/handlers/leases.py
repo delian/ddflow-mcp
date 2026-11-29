@@ -233,8 +233,6 @@ def _h_lease_renewed(st: State, ev: Event) -> None:
     if at < it.lease.renewed_at:
         return
     it.lease.renewed_at = at
-    if "session" in d:
-        it.lease.session = str(d.get("session") or "")
     # The displayed claim may be contested or on the record too: its window widens
     # there as well, and whatever it now overlapped joins it. With neither a contest nor
     # a displaced claim on the item there is nothing to widen and nothing to meet (the
@@ -258,10 +256,13 @@ def _h_lease_renewed(st: State, ev: Event) -> None:
 
 def _attach_fields(it: Item, d: dict[str, Any]) -> None:
     """A whole-lease renewal's attachment fields: a present key updates that field, an
-    absent one leaves it alone (a heartbeat never clears an attachment). ``globs`` /
-    ``held`` / ``resources`` are lists, ``mode`` is a string."""
+    absent one leaves it alone (a     heartbeat never clears an attachment). ``globs`` /
+    ``held`` / ``resources`` are lists, ``mode`` and the claiming ``session`` are strings."""
+
     if it.lease is None:
         return
+    if "session" in d:
+        it.lease.session = str(d.get("session") or "")
     for field in ("globs", "held", "resources"):
         if field in d:
             setattr(it.lease, field, list(d[field]))

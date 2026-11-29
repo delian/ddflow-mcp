@@ -193,8 +193,7 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
     never without it (the claiming control session, Bd7bb244b65) is appended there, so no
     writer and no decision made under the lock comes between the two. Not called on a refusal.
     """
-    here = OW.current_instance(cfg)
-    session = here.session if here is not None else ""
+    session = getattr(OW.current_instance(cfg), "session", "")
     holder = holder or log.agent_id
     now = _leases.time.time()
     pre = _leases._prejudge(log, cfg, item_id, holder, globs, now, break_lease, activity)
