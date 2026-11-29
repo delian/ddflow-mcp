@@ -234,9 +234,14 @@ def test_recorded_lease_sessions_survive_turning_recording_off(repo, where, monk
     # event, leaving REVIEWER as the only valid claimant; enabling recording is the handoff route.
     before = len(EventLog(repo).read_all())
     as_session(monkeypatch, session("third-session", 300))
-    out = A.claim(repo, "T2", agent="", called_from=where, no_worktree=True)
+    out = A.claim(
+        repo, "T2", agent="", globs="c.py", resources="gpu:1", called_from=where, no_worktree=True
+    )
     assert out.exit == 3 and "record_on_claim" in out.reason, out.reason
-    assert _item(repo, "T2").lease.session == "reviewer-session"
+    current = _item(repo, "T2")
+    assert current.lease.session == "reviewer-session"
+    assert current.globs == current.lease.globs == ["b.py"]
+    assert current.resources == current.lease.resources == []
     assert len(EventLog(repo).read_all()) == before
     as_session(monkeypatch, REVIEWER)
     assert A.pause(repo, "T2", note=NOTE, agent="", called_from=where).exit == 0
