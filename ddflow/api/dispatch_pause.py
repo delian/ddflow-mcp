@@ -232,11 +232,22 @@ def _saved_transition(value: Any) -> tuple[int | str, ...] | None:
     return known
 
 
-def _newer_pause_flag(log, before: Any, default: bool, saved_transition: Any = None) -> bool | None:
+def _pause_event_candidate(event, name, previous, known):
+    if event.kind != "dispatch.paused" or event.subject != "dispatch":
+        return ()
+    # A malformed clock cannot license any event; a legacy clock cannot license an
+    # out-of-band shard on which no previous ordering was observed (r-read-proof-validity).
+    if known == () or (name not in previous and known is None):
+        return None
+    if type(event.data.get("paused")) is not bool:
+        raise ValueError("malformed dispatch.paused flag in durable log")
+    return (event,)
+
+
+def _newer_pause_flag(
+log, before: Any, default: bool, saved_transition: Any = None) -> bool | None:
     """Read appended flags which cannot predate the saved authoritative transition."""
     known = _saved_transition(saved_transition)
-    if known == ():
-        return None
     try:
         previous = {name: (size, high) for name, size, high in before}
         marks = _shard_mark(log)
@@ -257,14 +268,10 @@ def _newer_pause_flag(log, before: Any, default: bool, saved_transition: Any = N
         if events is None:
             return None
         for ev in events:
-            if ev.kind == "dispatch.paused" and ev.subject == "dispatch":
-                # A newly appearing shard may be either a real actor or a restore.
-                # A persisted transition clock distinguishes it; old-format clocks require a rebuild.
-                if name not in previous and known is None:
-                    return None
-                if type(ev.data.get("paused")) is not bool:
-                    raise ValueError("malformed dispatch.paused flag in durable log")
-                candidates.append(ev)
+            candidate = _pause_event_candidate(ev, name, previous, known)
+            if candidate is None:
+                return None
+            candidates.extend(candidate)
     if not candidates:
         return default
     latest = max(candidates, key=_pause_ticket)
