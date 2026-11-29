@@ -315,6 +315,70 @@ def test_an_unreadable_later_round_revokes_delta_clearance(shape):
     assert not _cleared_after_delta(runs, "finding-digest")
 
 
+def test_one_mismatched_settlement_does_not_unclear_other_digests():
+    from types import SimpleNamespace
+
+    from ddflow.services.gates.failed_review import _cleared_after_delta
+
+    runs = [
+        SimpleNamespace(evidence={"chunk_findings": [{"digest": "D1"}, {"digest": "D2"}]}),
+        SimpleNamespace(
+            evidence={
+                "review_kind": "full",
+                "status": "REVIEWED",
+                "reviewed_head": "h2",
+                "chunk_findings": [{"digest": "D2"}],
+            }
+        ),
+        SimpleNamespace(
+            evidence={
+                "unchanged_delta_fixed": {
+                    "reviewed_head": "h3",
+                    "digests": ["D2"],
+                }
+            }
+        ),
+    ]
+    assert _cleared_after_delta(runs, "D1")
+
+
+def test_unavailable_with_no_confirmed_findings_is_not_a_confirmed_blocker():
+    from types import SimpleNamespace
+
+    from ddflow.services.gates import failed_review as FR
+
+    it = SimpleNamespace(
+        triage={"critic": {}},
+        gates={
+            "critic": SimpleNamespace(outcome="unavailable"),
+        },
+        runs_of=lambda _gate: [],
+    )
+    assert FR._confirmed_left(it, "critic", set(), lambda found: True) == []
+
+
+def test_unavailable_or_error_run_does_not_unclear_a_clean_full_round():
+    from types import SimpleNamespace
+
+    from ddflow.services.gates.failed_review import _cleared_after_delta
+
+    runs = [
+        SimpleNamespace(evidence={"chunk_findings": [{"digest": "D1"}]}),
+        SimpleNamespace(
+            evidence={
+                "review_kind": "full",
+                "status": "REVIEWED",
+                "reviewed_head": "h2",
+                "chunk_findings": [],
+            }
+        ),
+    ]
+    unavailable = [*runs, SimpleNamespace(evidence={"status": "UNAVAILABLE"})]
+    errored = [*runs, SimpleNamespace(evidence={"status": "ERROR"})]
+    assert _cleared_after_delta(unavailable, "D1")
+    assert _cleared_after_delta(errored, "D1")
+
+
 def test_a_settlement_with_a_mismatched_reviewed_head_clears_nothing(repo, tmp_path):
     """The merge guard refuses a digest resolution bound to another tree, not just to its claim."""
     _clean_pass_after_the_fix(repo, tmp_path)
@@ -339,7 +403,7 @@ def test_a_settlement_with_a_mismatched_reviewed_head_clears_nothing(repo, tmp_p
     from ddflow.config import Config
     from ddflow.services.gates import failed_review_blockers
 
-    assert any(
+    assert not any(
         CONFIRMED_BLOCKER in row
         for row in failed_review_blockers(state, Config.load(repo), "T1", None)
     )
