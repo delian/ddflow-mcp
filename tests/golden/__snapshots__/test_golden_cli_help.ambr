@@ -3981,8 +3981,7 @@
   
   positional arguments:
     {start,prompt,message,inbox,note,adopt-orphans,end,list,show}
-      message             put a message in another lane's inbox (delivered at its next wait, watch
-                          or heartbeat)
+      message             queue a pending message for another lane (delivery is not acknowledged)
       inbox               read this lane's delivered inbox messages again
       adopt-orphans       attach prompts/notes recorded with no session id to a session
       list                sessions, newest first: agent, span, items, prompts, state
