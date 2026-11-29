@@ -217,6 +217,7 @@ _STRUCTURED_SINCE = "2025-06-18"
 OFFLOADED = frozenset(
     {
         "ddflow_bisect",
+        "ddflow_bug_fixed",
         "ddflow_ci",
         "ddflow_gate_run",
         "ddflow_gate_verify",
