@@ -499,6 +499,28 @@ def _shard_file(log, marker_name: str) -> Path:
     raise FileNotFoundError(f"marked shard is no longer present: {expected!r}")
 
 
+def _appended_events(path: Path, offset: int, size: int) -> list[Event] | None:
+    """Parse one bounded appended window, or None when its prefix must be rebuilt."""
+    if type(offset) is not int or type(size) is not int or min(offset, size) < 0 or size <= offset:
+        return None
+    if offset:
+        appended, actual_size = TAIL.tail_bytes(path, size - offset + 1)
+        if not appended.startswith(b"\n"):
+            return None
+        appended = appended[1:]
+    else:
+        appended, actual_size = TAIL.tail_bytes(path, size)
+    if actual_size != size:
+        return None
+    events = []
+    for line in appended.splitlines():
+        try:
+            events.append(Event.from_json(line.decode("utf-8")))
+        except (AttributeError, KeyError, TypeError, UnicodeDecodeError, ValueError):
+            continue
+    return events
+
+
 def _newer_pause_flag(log, before: Any, default: bool) -> bool | None:
     """Read only appended bytes after saved shard sizes; None means repair the prefix."""
     previous = {name: (size, high) for name, size, high in before}
@@ -509,27 +531,12 @@ def _newer_pause_flag(log, before: Any, default: bool) -> bool | None:
     for name in changed:
         path = _shard_file(log, name)
         offset, high = previous.get(name, (0, 0))
-        size = dimensions[name]
-        if type(offset) is not int or type(high) is not int or min(offset, high) < 0:
+        if type(high) is not int or high < 0:
             return None
-        if size <= offset:
+        events = _appended_events(path, offset, dimensions[name])
+        if events is None:
             return None
-        # Include the preceding newline in this one bounded read: it proves the
-        # saved byte size was a whole-frame boundary. Parsing a torn prefix cannot.
-        if offset:
-            appended, actual_size = TAIL.tail_bytes(path, size - offset + 1)
-            if not appended.startswith(b"\n"):
-                return None
-            appended = appended[1:]
-        else:
-            appended, actual_size = TAIL.tail_bytes(path, size)
-        if actual_size != size:
-            return None
-        for line in appended.splitlines():
-            try:
-                ev = Event.from_json(line.decode("utf-8"))
-            except (AttributeError, KeyError, TypeError, UnicodeDecodeError, ValueError):
-                continue
+        for ev in events:
             if ev.kind == "dispatch.paused" and ev.subject == "dispatch":
                 if type(ev.data.get("paused")) is not bool:
                     raise ValueError("malformed dispatch.paused flag in durable log")

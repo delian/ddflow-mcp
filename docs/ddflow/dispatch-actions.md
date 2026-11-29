@@ -170,9 +170,10 @@ consuming those attempts returns `state=blocked` and never `dispatch.acted`.
 
 Cold bootstrap and repair read their event snapshot and write `paused.json`/`ready.json` marks
 through the same append transaction, so another controller cannot pause between that snapshot and
-its cached mark. Ordinary warm pause checks read only the appended bytes (and its preceding frame
-newline) after each saved byte cursor. A torn prefix or a file whose size changed during that read
-uses authoritative repair instead; a warm refresh never parses the whole shard.
+its cached mark. Warm pause checks for an existing shard read only its appended bytes and the
+preceding frame newline; a newly appearing shard contributes its new contents from byte zero.
+A torn prefix or a file whose size changed during that read uses authoritative repair instead;
+already-seen bytes are never reparsed just to discover a new pause flag.
 
 A small derived index under `.ddflow/local/dispatch-state-v1` makes that lookup and
 the pause-flag read bounded inside the writer lock: it carries a cheap per-shard size/lamport
