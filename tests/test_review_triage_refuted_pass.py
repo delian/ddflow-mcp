@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 from test_review_triage import _full_review, _setup, _state
 
-import ddflow.api.review_settle as ST
+import ddflow.api.review as ST
 from ddflow.infra.log import EventLog
 
 OK = 0

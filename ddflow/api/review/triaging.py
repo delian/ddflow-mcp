@@ -38,6 +38,7 @@ from .triage_probe import (  # noqa: F401  (read here by callers and tests)
 from .triaging_settle import (  # noqa: F401  (the names this module's callers and tests still read here)
     _confirmed_files,
     _movement_is_confirmed_fix,
+    _pass_on_refutation,
     _release_settled,
     _revoke_refutation_pass,
     _settle_after_cap,
@@ -184,10 +185,9 @@ def triage(
     that answers it. Any re-triage of a settled finding needs ``replace=True``.
     Appends a `review.triaged` event;
     the gate's outcome is untouched
-    (decision D-review-triage: a review that reported findings stays `failed`, and that
-    does not block completion -- the log now shows what became of each finding) --
-    except once the review budget is spent: the triage that settles the gate's LAST
-    finding records it passed on refutation, flagged (`_settle_after_cap`).
+    (decision D-review-triage), except for the immediate all-refuted and after-cap
+    settlements in `triaging_settle`, subject to their confirmed-finding and stale-tree
+    restrictions.
 
     Finding numbers are per gate, so an omitted ``gate`` is never defaulted (bug
     Bca71987363): it resolves only when exactly one gate has numbered findings, else it
@@ -280,6 +280,7 @@ def triage(
     text += _replaced_note(replaced, verdict, probe)
     revoke = _revoke_refutation_pass(log, cfg, st, item, gate, mirrored, verdict)
     text = f"{text}\n{revoke}" if revoke else text
+    text, this_refuted = _pass_on_refutation(repo, item, gate, mirrored, agent, text, this_refuted)
     return O.ok(
         "review.triage",
         id=item,

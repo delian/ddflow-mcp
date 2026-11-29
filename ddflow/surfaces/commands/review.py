@@ -19,13 +19,14 @@ import sys
 # form reads `ddflow.api.review` out of sys.modules and cannot be shadowed.
 import ddflow.api.review as A
 import ddflow.api.review_findings as RS
-import ddflow.api.review_settle as ST
 
 from ...api import jobs as AJ
 from ...api import surf_setup as SS
 from ...api._base import _load
 from ...config import csv_list
 from ..context import FAIL, NOTHING, OK, REFUSED, Ctx
+
+ST = A
 
 
 def _triage(a, c: Ctx, item: str) -> int:
