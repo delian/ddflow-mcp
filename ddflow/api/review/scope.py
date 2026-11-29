@@ -113,6 +113,18 @@ def _untriaged_numbers(it, gate: str, last: dict) -> list[int] | None:
     ]
 
 
+def _intent_change(it, last: dict) -> str:
+    """Why a changed or unreadable intent snapshot justifies a round, or "" if it is unchanged."""
+    reviewed_intent = last.get("reviewed_intent")
+    if not reviewed_intent:
+        return "the reviewed item intent cannot be compared with the last round's"
+    return (
+        "reviewed item intent changed"
+        if reviewed_intent != content_digest(_item_intent(it))
+        else ""
+    )
+
+
 def _justification(repo: Path, cfg, st, it, a: dict[str, Any]) -> tuple[bool, str]:
     """(is a round justified, why) for a call to review ``a['item']``'s ``a['gate']``
     (``[review].require_new_work``, decision D-review-rounds-4): a round after a recorded one
@@ -136,11 +148,8 @@ def _justification(repo: Path, cfg, st, it, a: dict[str, Any]) -> tuple[bool, st
         return True, "the last round's findings cannot be read"
     if open_:
         return True, "finding " + ", ".join(f"#{n}" for n in open_) + " untriaged"
-    reviewed_intent = last.get("reviewed_intent")
-    if not reviewed_intent:
-        return True, "the reviewed item intent cannot be compared with the last round's"
-    if reviewed_intent != content_digest(_item_intent(it)):
-        return True, "reviewed item intent changed"
+    if intent_change := _intent_change(it, last):
+        return True, intent_change
     wt, _held = item_tree(repo, cfg, st, it, a["called_from"])
     moved = _moved_paths(repo, it, wt, last.get(RP.REVIEWED_PATHS_FIELD))
     if moved is None:
