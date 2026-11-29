@@ -308,6 +308,57 @@ def _newer_pause_flag(log, before: Any, default: bool, saved_transition: Any = N
     return latest.data["paused"]
 
 
+def _verified_pause_checkpoint(log, rebuild) -> dict | None:
+    """Validate pause evidence BEFORE entering the append transaction."""
+    for _ in range(2):
+        checkpoint = {}
+        paused = _pause_state(log, checkpoint)
+        if type(paused) is bool:
+            return checkpoint
+        if not _shard_mark(log):
+            if rebuild() is None:
+                return None
+            return {
+                "paused": False,
+                "mark": [],
+                "current_mark": [],
+                "proof": _make_pause_proof(log, []),
+                "transition": None,
+            }
+        if rebuild() is None:
+            return None
+    return None
+
+
+def _prepare_tick_state(log, stream, tools, done: Path | None = None, *, reuse_checkpoint=False):
+    """Prepare bounded validation outside callback transactions, preserving facade ports."""
+    if not (_index_dir(log.root) / "ready.json").exists() and tools["rebuild"]() is None:
+        return None
+    checkpoint = stream.get("_pause_checkpoint")
+    if not (
+        reuse_checkpoint and isinstance(checkpoint, dict) and type(checkpoint.get("paused")) is bool
+    ):
+        checkpoint = _verified_pause_checkpoint(log, tools["rebuild"])
+        if checkpoint is None:
+            return None
+    stream = {**stream, "_pause_checkpoint": checkpoint}
+    if done is None:
+        return stream
+    material = _pending_document(done)[0]
+    locator = stream.get("_audit_locator")
+    if locator is None and isinstance(material, dict):
+        locator = material.get("audit")
+    if locator is None:
+        locator = tools["locate_recent"](log, stream["fingerprint"])
+    fingerprint = stream["fingerprint"]
+    if not tools["audit_is_proven"](log, fingerprint, locator):
+        try:
+            locator = tools["audit_locations"](log).get(fingerprint)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+            locator = None
+    return {**stream, "_audit_locator": locator}
+
+
 def _pause_state(log, checkpoint: dict | None = None) -> bool | None:
     """Return a verified pause value and optionally the exact proof that licensed it."""
     marker = _pending_document(_index_dir(log.root) / "paused.json")[0]

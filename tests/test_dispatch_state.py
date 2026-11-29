@@ -965,6 +965,59 @@ def test_done_write_failure_preserves_reservation_and_single_audit(repo, monkeyp
     assert len([ev for ev in log.read_all() if ev.kind == "dispatch.acted"]) == 1
 
 
+def test_contended_tick_never_hashes_prefix_inside_append_transaction(repo, monkeypatch):
+    from ddflow.api import dispatch as api
+    from ddflow.config import Config
+
+    first = api.dispatch(repo, agent="controller", mode="tick", briefs=False)
+    assert first.exit == 0
+    log = EventLog(repo, "controller")
+    stream = {key: first.data[key] for key in ("fingerprint", "tick_id", "state", "actions")}
+    read = SimpleNamespace(repo=repo, log=log, me="controller", cfg=Config.load(repo))
+    depth = [0]
+    callback_depths = []
+    actual_tx = log.transaction
+    actual_decide = log.decide_then_append
+    actual_digest = api.FS.digest_regular_file_nofollow
+
+    @contextmanager
+    def observed_tx():
+        with actual_tx():
+            depth[0] += 1
+            try:
+                yield
+            finally:
+                depth[0] -= 1
+
+    def checked_digest(*args, **kwargs):
+        assert depth[0] == 0, "whole-prefix pause proof ran inside the append transaction"
+        return actual_digest(*args, **kwargs)
+
+    moved = [False]
+
+    def contending_decide(decide):
+        def raced_decide():
+            callback_depths.append(depth[0])
+            if not moved[0]:
+                moved[0] = True
+                EventLog(repo, "other").append(
+                    "session.note", "contention", {"text": "publish a concurrent tail"}
+                )
+            return decide()
+
+        return actual_decide(raced_decide)
+
+    monkeypatch.setattr(log, "transaction", observed_tx)
+    monkeypatch.setattr(log, "_fold_retry_budget", lambda: 0)
+    monkeypatch.setattr(log, "decide_then_append", contending_decide)
+    monkeypatch.setattr(api.FS, "digest_regular_file_nofollow", checked_digest)
+
+    assert api._audit_tick(read, stream) is True
+    assert callback_depths == [0, 1]
+    assert depth[0] == 0
+    assert len([event for event in log.read_all() if event.kind == "dispatch.acted"]) == 1
+
+
 def test_audit_eligibility_uses_authoritative_log_fallback(repo):
     from ddflow.api.dispatch import _requires_audit
 

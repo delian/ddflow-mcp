@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from ..infra import procowner as PO
+from ..services.dispatch import actions as ACT
 from .dispatch_pause import _pending_document
 
 
@@ -58,3 +59,49 @@ def _reservation_for_completion(
             # marker for this exact stream, and persist it before deleting anything.
             binding = actual
     return binding, isinstance(binding, str) and binding == actual
+
+
+def _pending_wait_action(read, stream: dict[str, Any], tools) -> dict[str, Any]:
+    fingerprint = stream["fingerprint"]
+    pending, _done = tools["tick_paths"](read.repo, fingerprint)
+    marker = tools["pending_document"](pending)[0]
+    if not isinstance(marker, dict):
+        marker = {}
+    owner = marker.get("reservation") if isinstance(marker.get("reservation"), dict) else {}
+    who = {
+        key: owner.get(key, "") for key in ("session", "boot_id", "pidns", "host", "pid", "start")
+    }
+    why = (
+        f"pending tick reservation {fingerprint} cannot be proven finished. Inspect its reserver "
+        f"before retrying; never remove/replace a live or unobservable reservation. Retry once after "
+        f"{read.cfg.dispatch.next_check_s}s when provably finished or already durably acted."
+    )
+    evidence = [
+        {
+            "kind": "pending_reservation",
+            "fingerprint": fingerprint,
+            "reservation_id": str(marker.get("reservation_id") or ""),
+            "path": str(pending),
+            "reserver": who,
+        }
+    ]
+    args = {"view": "owners"}
+    cli = ACT._target("ddflow lanes owners", args, read.me, read.repo)
+    return {
+        "schema": "dispatch_action@2",
+        "id": f"wait:reservation:{fingerprint}",
+        "verb": "wait",
+        "mode": "ask",
+        "state": "waiting_operator",
+        "lane": "",
+        "item": "",
+        "owner": "operator",
+        "why": why,
+        "evidence": evidence,
+        "actor": dict(ACT.ACTOR),
+        "blocker": {"kind": "pending_reservation", "detail": why, "reserver": who},
+        "question": why,
+        "attempt_budget": 1,
+        "retry_after_s": read.cfg.dispatch.next_check_s,
+        "next_call": ACT._call(cli, "ddflow_lanes", args),
+    }

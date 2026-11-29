@@ -61,6 +61,7 @@ from .dispatch_pause import (
     _newer_pause_flag,
     _pause_state,
     _pause_transition,
+    _prepare_tick_state,
     _rebuild_marker_index,
     _recent_audit_locator,
     _shard_file,
@@ -84,6 +85,7 @@ from .dispatch_projection import _launches as _projection_launches
 from .dispatch_projection import _stream as _projection_stream
 from .dispatch_reservation import _pending_document, _reservation_for_completion
 from .dispatch_reservation import _pending_process as _classify_pending
+from .dispatch_reservation import _pending_wait_action as _reservation_wait_action
 from .lane_chains import lane_chains
 from .lifecycle.planning import plan_for
 from .lifecycle.pull import _source as _lane_source
@@ -158,11 +160,21 @@ def _tick_paths(repo: Path, fingerprint: str) -> tuple[Path, Path]:
     return parent / f"{fingerprint}.pending", parent / f"{fingerprint}.json"
 
 
+def _state_ports(log):
+    return {
+        "rebuild": lambda: _rebuild_index(log),
+        "audit_is_proven": _audit_is_proven,
+        "audit_locations": _audit_locations,
+        "locate_recent": _recent_audit_locator,
+    }
+
+
 def _complete_marker(log, stream: dict[str, Any], done: Path, pending: Path | None = None) -> bool:
-    # The optimistic decide callback and post-append finalization share this lock.
-    # Neither may observe/delete another writer's still-unrecorded reservation.
+    stream = _prepare_tick_state(log, stream, _state_ports(log), done, reuse_checkpoint=True)
+    if stream is None:
+        return False
     with log.transaction():
-        return _complete_marker_locked(log, stream, done, pending, stream.get("_pause_checkpoint"))
+        return _complete_marker_locked(log, stream, done, pending, stream["_pause_checkpoint"])
 
 
 def _complete_marker_locked(
@@ -179,12 +191,7 @@ def _complete_marker_locked(
     if audit is None:
         audit = stream.get("_audit_locator") or _recent_audit_locator(log, stream["fingerprint"])
     if not _audit_is_proven(log, stream["fingerprint"], audit):
-        _rebuild_index(log)
-        refreshed = _pending_document(done)[0]
-        if isinstance(refreshed, dict):
-            material.update(refreshed)
-        audit = material.get("audit")
-    if not _audit_is_proven(log, stream["fingerprint"], audit):
+        # Cold repair belongs to _prepare_tick_state, before this transaction.
         return False
     mark = _shard_mark(log)
     reservation_fingerprint, matches = _reservation_for_completion(material, stream, pending)
@@ -205,18 +212,19 @@ def _complete_marker_locked(
     FS.fsync_dir(done.parent)
     if pending is not None:
         _delete_if_same(pending, reservation_fingerprint)
-    # Reuse only the decision's verified checkpoint; otherwise repair from the log.
+    # Reuse the decision's verified checkpoint. Only the bounded appended window
+    # may need revalidation while this transaction is held.
     if checkpoint is None:
         checkpoint = {}
     paused = checkpoint.get("paused")
     if type(paused) is not bool:
-        paused = _pause_state(log, checkpoint)
-    elif checkpoint.get("current_mark") != mark:
+        return False
+    if checkpoint.get("current_mark") != mark:
         paused = _newer_pause_flag(
             log, checkpoint["current_mark"], paused, checkpoint.get("transition")
         )
     if paused is None:
-        return _rebuild_index(log) is not None
+        return False
     _write_pause(log.root, log, paused, log.agent_id, checkpoint=checkpoint)
     return True
 
@@ -240,6 +248,10 @@ def _pending_process(log, pending: Path) -> tuple[str, str | None]:
 
 def _begin_tick(log, stream: dict[str, Any]) -> str | None:
     """Use bounded warm checks, then reconcile older audits outside the append lock."""
+    prepared = _prepare_tick_state(log, stream, _state_ports(log), reuse_checkpoint=True)
+    if prepared is None:
+        return None
+    stream.update(prepared)
     fingerprint = stream["fingerprint"]
     pending, done = _tick_paths(log.root, fingerprint)
     for _attempt in range(2):
@@ -301,7 +313,10 @@ def _begin_tick_locked(
         audit = reconciliation["audit"]
     if _audit_is_proven(log, fingerprint, audit):
         proof_stream = {**stream, "_audit_locator": audit}
-        return "done" if _complete_marker_locked(log, proof_stream, done, pending) else None
+        done_result = _complete_marker_locked(
+            log, proof_stream, done, pending, stream.get("_pause_checkpoint")
+        )
+        return "done" if done_result else None
     if pending.exists():
         if pending_state == "ours":
             return "reserve" if reconciliation is not None else None
@@ -662,18 +677,18 @@ def _audit_tick_inner(read: _Read, stream: dict[str, Any]) -> bool | None:
     # Compute the cold index before the decide callback leads into an append transaction.
     # The audit append advances derived markers only in the guarded body.
     def attempt() -> dict[str, Any] | None:
-        ready = _index_dir(read.repo) / "ready.json"
-        if not ready.exists():
-            with read.log.transaction():
-                if not ready.exists():
-                    _rebuild_index(read.log)
-        pause_checkpoint = {}
-        paused = _pause_state(read.log, pause_checkpoint)
+        if not (_index_dir(read.repo) / "ready.json").exists():
+            return None
+        pause_checkpoint = stream["_pause_checkpoint"]
+        paused = _newer_pause_flag(
+            read.log,
+            pause_checkpoint["current_mark"],
+            pause_checkpoint["paused"],
+            pause_checkpoint.get("transition"),
+        )
         if paused is None:
-            if _rebuild_index(read.log) is None:
-                return None
-            pause_checkpoint = {}
-            paused = _pause_state(read.log, pause_checkpoint)
+            return None
+        pause_checkpoint["paused"] = paused
         latest_events = getattr(read, "events", None)
         if (
             latest_events is not None
@@ -698,6 +713,10 @@ def _audit_tick_inner(read: _Read, stream: dict[str, Any]) -> bool | None:
         }
 
     for _ in range(read.cfg.dispatch.tick_attempts):
+        prepared = _prepare_tick_state(read.log, stream, _state_ports(read.log))
+        if prepared is None:
+            return None
+        stream.update(prepared)
         with read.log.decide_then_append(attempt) as decision:
             if decision is None:
                 continue
@@ -726,49 +745,11 @@ def _audit_tick_inner(read: _Read, stream: dict[str, Any]) -> bool | None:
 
 
 def _pending_wait_action(read: _Read, stream: dict[str, Any]) -> dict[str, Any]:
-    fingerprint = stream["fingerprint"]
-    pending, _done = _tick_paths(read.repo, fingerprint)
-    marker = _pending_document(pending)[0]
-    if not isinstance(marker, dict):
-        marker = {}
-    owner = marker.get("reservation") if isinstance(marker.get("reservation"), dict) else {}
-    who = {
-        key: owner.get(key, "") for key in ("session", "boot_id", "pidns", "host", "pid", "start")
-    }
-    why = (
-        f"pending tick reservation {fingerprint} cannot be proven finished. Inspect its reserver "
-        f"before retrying; never remove/replace a live or unobservable reservation. Retry once after "
-        f"{read.cfg.dispatch.next_check_s}s when provably finished or already durably acted."
+    return _reservation_wait_action(
+        read,
+        stream,
+        {"tick_paths": _tick_paths, "pending_document": _pending_document},
     )
-    evidence = [
-        {
-            "kind": "pending_reservation",
-            "fingerprint": fingerprint,
-            "reservation_id": str(marker.get("reservation_id") or ""),
-            "path": str(pending),
-            "reserver": who,
-        }
-    ]
-    args = {"view": "owners"}
-    cli = ACT._target("ddflow lanes owners", args, read.me, read.repo)
-    return {
-        "schema": "dispatch_action@2",
-        "id": f"wait:reservation:{fingerprint}",
-        "verb": "wait",
-        "mode": "ask",
-        "state": "waiting_operator",
-        "lane": "",
-        "item": "",
-        "owner": "operator",
-        "why": why,
-        "evidence": evidence,
-        "actor": dict(ACT.ACTOR),
-        "blocker": {"kind": "pending_reservation", "detail": why, "reserver": who},
-        "question": why,
-        "attempt_budget": 1,
-        "retry_after_s": read.cfg.dispatch.next_check_s,
-        "next_call": ACT._call(cli, "ddflow_lanes", args),
-    }
 
 
 def _apply_drain(read: _Read) -> None:
