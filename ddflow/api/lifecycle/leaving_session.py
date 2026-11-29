@@ -2,13 +2,14 @@
 
 `stop` and `pause` (`leaving.py`) ask here whether the caller is the control session that made
 a claim held under its own NAME. A tree-derived default name is a place, shared by every
-process standing in that tree; the claiming control session, recorded with the lease
-(`services/lanes/owner.py`), tells the holder from a reviewer or tool run there afterwards.
+process standing in that tree; the claiming control session recorded on the lease itself tells
+the holder from a reviewer or tool run there afterwards. Legacy leases use the dated owner record.
 *Extracted from `leaving.py` for the module-line budget (`no_area_module_is_a_monolith`).
 """
 
 from __future__ import annotations
 
+from ...core import provenance as PV
 from ...services.lanes import owner as OW
 
 
@@ -21,16 +22,33 @@ def _wears(log, cfg, lease=None) -> str:
     caller that says who it is (`--agent`, `DDFLOW_AGENT`, a declaration, config) is not asked:
     a lane resumed in a new session under its own name is still itself.
 
-    Ports: the owner records come from the event log this command holds, and the caller's
-    control session from `owner.current_instance` (the process tree and the harness session
+    Ports: the lease and legacy owner records come from the event log this command holds, and
+    the caller's control session from `owner.current_instance` (the process tree and harness session
     files through `infra.procowner`, the environment through the Env port, the session
     variables from the harness descriptors). Nothing here reads the environment itself."""
     if cfg.sources.get("agent.id", "default") != "derived":
         return ""
+    if cfg.lane_owner.fence == "off":
+        return ""
+    here = OW.current_instance(cfg)
+    if lease is not None and lease.session is not None:
+        # The claimant is a fact OF THIS LEASE, never the latest owner of its shared lane name.
+        # Empty is explicit: only a genuinely sessionless caller matches a sessionless claim.
+        expected = lease.session
+        if (not expected and here is None) or (
+            expected and here is not None and here.session == expected
+        ):
+            return ""
+        if not expected:
+            return "the claim under it was made with no control session, not by this one"
+        return (
+            f"the claim under it was made by control session {PV.clean(expected) or '?'}, "
+            "not by this one"
+        )
+    # Leases with no recorded claimant (legacy events, or claims made with recording off) use
+    # the prior dated owner behavior. Existing session evidence stays valid if recording turns off.
     since = float(lease.acquired_at) if lease is not None else 0.0
-    return OW.not_the_claimer(
-        log.read_all(), cfg, log.agent_id, OW.current_instance(cfg), since=since
-    )
+    return OW.not_the_claimer(log.read_all(), cfg, log.agent_id, here, since=since)
 
 
 def _acts_as(log, cfg, lease=None) -> str:
