@@ -38,7 +38,7 @@ def _setup(repo: Path, tmp_path: Path) -> Path:
 @pytest.mark.parametrize(
     "flags",
     [
-        ["--finding", "3", "--refuted", "--probe", "p"],
+        ["--finding", "3", "--refuted", "--probe", "ran it: p"],
         ["--finding", "1", "--confirmed", "--probe", "p"],
         ["--refuted"],
         ["--probe", "p"],

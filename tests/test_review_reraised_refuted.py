@@ -78,7 +78,7 @@ def test_an_identical_finding_another_gate_raised_is_auto_linked(repo, tmp_path)
     """The SAME claim rubber_duck raises again needs no second refutation: it is triaged
     with the critic's probe when the round is recorded."""
     _setup(repo, tmp_path)
-    probe = "ran the suite twice: wait_max_s is set on every path"
+    probe = "ran `pytest -q` twice: wait_max_s is set on every path"
     _gui(repo, "critic", probe)
     out = api.review(repo, gate="rubber_duck", item="T1")
     assert out.data["outcome"] == "failed", out.reason
@@ -97,7 +97,7 @@ def test_one_claim_raised_twice_links_once_per_gate(repo, tmp_path):
     it has."""
     _setup(repo, tmp_path)
     (repo / "d.py").write_text("x = 1  # FINDA " + "p" * 60 + "\n")  # emits the same a.py claim
-    probe = "ran the suite twice: wait_max_s is set on every path"
+    probe = "ran `pytest -q` twice: wait_max_s is set on every path"
     out = api.review(repo, gate="critic", item="T1")
     assert out.data["outcome"] == "failed", out.reason
     api.triage(repo, "T1", gate="critic", finding=1, verdict="refuted", probe=probe)
@@ -123,8 +123,8 @@ def test_a_differently_worded_finding_is_not_auto_linked(repo, tmp_path):
     finding's position: the reworded claim stays untriaged while the unchanged one links,
     told apart by each refutation's own probe."""
     wording = _setup(repo, tmp_path)
-    probe_a = "ran the suite twice: wait_max_s is set on every path"
-    probe_b = "ran the suite twice: the b.py dead store is gone"
+    probe_a = "ran `pytest -q` twice: wait_max_s is set on every path"
+    probe_b = "ran `pytest -q` twice: the b.py dead store is gone"
     out = api.review(repo, gate="critic", item="T1")
     assert out.data["outcome"] == "failed", out.reason
     api.triage(repo, "T1", gate="critic", finding=1, verdict="refuted", probe=probe_a)

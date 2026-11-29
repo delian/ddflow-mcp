@@ -55,7 +55,7 @@ def test_post_merge_rework_triages_the_actual_recorded_findings(repo, tmp_path):
         gate="critic",
         finding=1,
         verdict="refuted",
-        probe="post-merge read-only probe: the first finding is false",
+        probe="post-merge read-only probe, ran `git show HEAD`: the first finding is false",
     )
     second = api.triage(
         repo,
@@ -63,7 +63,7 @@ def test_post_merge_rework_triages_the_actual_recorded_findings(repo, tmp_path):
         gate="critic",
         finding=2,
         verdict="refuted",
-        probe="post-merge read-only probe: the second finding is false",
+        probe="post-merge read-only probe, ran `git show HEAD`: the second finding is false",
     )
     assert first.exit == OK, first.reason
     assert second.exit == OK, second.reason

@@ -19,7 +19,7 @@ import ddflow.api.review_settle as ST
 OK = 0
 
 
-def _tri(repo, n, verdict="refuted", probe="ran it: no such bug"):
+def _tri(repo, n, verdict="refuted", probe="`pytest -k probe` ran it: no such bug"):
     return ST.triage(repo, "T1", gate="critic", finding=n, verdict=verdict, probe=probe)
 
 

@@ -29,7 +29,14 @@ def _confirmed_then_a_clean_full_round(repo: Path) -> None:
     _commit(repo, "z.py", "z = 1  # FINDME-H\n")
     out = api.review(repo, gate="critic", item="T1", branch="feat", full=True)
     assert out.data["outcome"] == "failed", out.data
-    t = api.triage(repo, "T1", gate="critic", finding=1, verdict="refuted", probe="ran it: fine")
+    t = api.triage(
+        repo,
+        "T1",
+        gate="critic",
+        finding=1,
+        verdict="refuted",
+        probe="`pytest -k probe` ran it: fine",
+    )
     assert t.exit == 0, t.reason
 
 

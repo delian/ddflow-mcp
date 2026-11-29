@@ -112,6 +112,14 @@ def test_every_public_definition_an_area_makes_is_the_same_object_on_the_package
             )
 
 
+def test_gates_reexports_regression_environment_isolation():
+    """A public function in a split gates area is also the package object."""
+    from ddflow.services import gates as G
+    from ddflow.services.gates import regression_env
+
+    assert G.isolate_regression_code_roots is regression_env.isolate_regression_code_roots
+
+
 def test_an_area_is_reachable_as_its_module(pkg):
     """No area shares its name with a function: `gates.evidence` is the module, so a test
     can patch `gates.evidence.MAX_UNTRACKED_HASHED`."""
