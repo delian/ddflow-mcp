@@ -240,7 +240,9 @@ def test_environment_assignments_preserve_required_argument_guards(repo, tmp_pat
     assert _triaged(repo) == []
 
 
-@pytest.mark.parametrize("probe", ["`uv --python`", "`uv --python= run pytest -q`"])
+@pytest.mark.parametrize(
+    "probe", ["`uv --python`", "`uv --python= run pytest -q`", "`uv run --python= pytest -q`"]
+)
 def test_runner_options_require_their_values(repo, tmp_path, probe):
     _setup(repo, tmp_path, gates=("critic",))
     out = _refute(repo, probe)

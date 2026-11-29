@@ -191,6 +191,9 @@ def _runner_script_index(args: list[str]) -> int | None:
         width = _runner_option_width(arg)
         if width is None:
             return None
+        option, equals, value = arg.partition("=")
+        if option in _RUN_OPTIONS_WITH_VALUE and equals and not value:
+            return None
         index += width
     return None
 
