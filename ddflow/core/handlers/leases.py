@@ -105,6 +105,7 @@ def _h_lease_acquired(st: State, ev: Event) -> None:
         acquired_at=float(d.get("at", 0.0)),
         renewed_at=float(d.get("at", 0.0)),
         ttl_s=int(d.get("ttl_s", DEFAULT_LEASE_TTL_S)),
+        session=str(d.get("session") or "") if "session" in d else None,
         worktree=d.get("worktree", ""),
         branch=d.get("branch", ""),
         globs=list(d.get("globs", [])),
@@ -232,6 +233,8 @@ def _h_lease_renewed(st: State, ev: Event) -> None:
     if at < it.lease.renewed_at:
         return
     it.lease.renewed_at = at
+    if "session" in d:
+        it.lease.session = str(d.get("session") or "")
     # The displayed claim may be contested or on the record too: its window widens
     # there as well, and whatever it now overlapped joins it. With neither a contest nor
     # a displaced claim on the item there is nothing to widen and nothing to meet (the

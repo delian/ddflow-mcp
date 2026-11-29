@@ -11,6 +11,7 @@ nobody while the claim is live.
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -23,6 +24,7 @@ from ddflow.config import Config
 from ddflow.core.model import fold
 from ddflow.infra import procowner as PO
 from ddflow.infra.log import EventLog
+from ddflow.services import harnessreg as HR
 from ddflow.services.lanes import owner as OW
 
 NOTE = "review agent leaving"
@@ -131,6 +133,95 @@ def test_a_named_holder_is_not_asked_for_its_session(repo, monkeypatch):
     as_session(monkeypatch, REVIEWER)
     out = P.stop(repo, agent="lane-a", auto=True)
     assert out.data.get("paused") == ["T1"], out.data
+
+
+def as_real_subprocess_session(monkeypatch, tmp_path, session_id: str | None) -> None:
+    """Make the NEXT real CLI process sessionless, or a child of this control session.
+
+    No ``current_instance`` stub: process ancestry and the harness's own environment are the
+    production discovery path. The empty session directory keeps an ambient outer harness out.
+    """
+    monkeypatch.setenv("CLAUDE_PID", str(os.getpid()))
+    monkeypatch.setenv("DDFLOW_LANE_OWNER_SESSIONS_DIR", str(tmp_path / "no-sessions"))
+    for var in HR.session_env_vars():
+        monkeypatch.delenv(var, raising=False)
+    if session_id:
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", session_id)
+
+
+def test_two_process_claims_use_each_leases_session_not_the_latest_lane_owner(
+    repo, monkeypatch, tmp_path
+):
+    """B77ddbe67ec: two real CLI processes share one tree-derived name, not one ownership fact.
+
+    The older sessionless T1 claim must survive the later S1 claim, S1's stop (which pauses only
+    its own T2), and the stale owner left by T2's release. Release/reclaim then moves T1 to S1
+    and back; every acquisition AND re-claim renewal records its claimer, including ``""``.
+    """
+    monkeypatch.delenv("DDFLOW_AGENT", raising=False)
+    assert run_cli(repo, "init")[0] == 0
+    for item, glob in (("T1", "a.py"), ("T2", "b.py")):
+        assert run_cli(repo, "task", "add", item, "--title", item, "--globs", glob)[0] == 0
+
+    def call(session_id: str | None, *argv: str) -> tuple[int, str, str]:
+        as_real_subprocess_session(monkeypatch, tmp_path, session_id)
+        return run_cli(repo, *argv)
+
+    # Two separate claims AND same-holder re-claims (lease.acquired / lease.renewed).
+    for session_id, item in ((None, "T1"), (HOLDER.session, "T2")):
+        for _ in range(2):
+            code, out, err = call(session_id, "claim", item, "--no-worktree")
+            assert code == 0, out + err
+
+    code, out, err = call(HOLDER.session, "pause", "T1", "--note", NOTE)
+    assert code == 3 and "session" in out + err, out + err
+    assert _item(repo, "T1").lease is not None and not _item(repo, "T1").paused
+
+    # The production stop loop selects T2 alone. Once T2 is released, S1's stale lane-owner
+    # record still gives it no route into T1: stop absorbs that foreign claim as nothing held.
+    code, out, err = call(HOLDER.session, "stop", "--auto")
+    assert code == 0, out + err
+    assert _item(repo, "T1").lease is not None and not _item(repo, "T1").paused
+    assert _item(repo, "T2").lease is None and _item(repo, "T2").paused
+    code, out, err = call(HOLDER.session, "stop", "--auto")
+    assert code == 2, out + err
+    assert _item(repo, "T1").lease is not None and not _item(repo, "T1").paused
+
+    events = EventLog(repo).read_all()
+    acquired = [e for e in events if e.kind == "lease.acquired" and e.subject in {"T1", "T2"}]
+    renewed = [e for e in events if e.kind == "lease.renewed" and e.subject in {"T1", "T2"}]
+    assert [e.data["session"] for e in acquired] == ["", HOLDER.session]
+    assert [e.data["session"] for e in renewed] == ["", HOLDER.session]
+    assert _item(repo, "T1").lease.session == ""
+
+    # Release/reclaim is the supported handoff: S1 can adopt and leave T1; a sessionless process
+    # can then claim it back, and S1 is once again refused rather than matching by lane name.
+    assert call(None, "release", "T1")[0] == 0
+    assert call(HOLDER.session, "claim", "T1", "--no-worktree")[0] == 0
+    assert _item(repo, "T1").lease.session == HOLDER.session
+    assert call(HOLDER.session, "pause", "T1", "--note", NOTE)[0] == 0
+    assert call(None, "claim", "T1", "--no-worktree")[0] == 0
+    assert _item(repo, "T1").lease.session == ""
+    code, out, err = call(HOLDER.session, "pause", "T1", "--note", NOTE)
+    assert code == 3 and "session" in out + err, out + err
+
+    # Reclaiming the item stop released remains ordinary same-name behavior, and every event in
+    # this runtime fixture exposes the declared session field (none is inferred later).
+    assert call(HOLDER.session, "claim", "T2", "--no-worktree")[0] == 0
+    events = EventLog(repo).read_all()
+    claim_events = [
+        e
+        for e in events
+        if e.kind in {"lease.acquired", "lease.renewed"} and e.subject in {"T1", "T2"}
+    ]
+    assert all("session" in e.data for e in claim_events)
+    assert [e.data["session"] for e in claim_events if e.kind == "lease.acquired"] == [
+        "",
+        HOLDER.session,
+        HOLDER.session,
+        "",
+        HOLDER.session,
+    ]
 
 
 def test_claiming_again_from_the_new_session_makes_it_the_owner(repo, tree, monkeypatch):
