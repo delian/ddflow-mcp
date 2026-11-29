@@ -61,6 +61,7 @@ def test_warm_tick_and_pause_use_bounded_index_under_lock(repo, monkeypatch):
     monkeypatch.setattr(proof_fs, "digest_regular_file_nofollow", checked_digest)
     calls = []
     original_audit = dispatch_api._audit_tick
+
     def observed_audit(read, stream):
         calls.append(stream["fingerprint"])
         return original_audit(read, stream)
@@ -358,6 +359,32 @@ def test_malformed_append_never_reuses_cached_pause(repo, suffix):
 
     assert pause_api._appended_events(shard, 0, shard.stat().st_size) is None
     assert api._pause_state(log) is None
+
+
+@pytest.mark.parametrize("bad", [None, "true"])
+def test_malformed_pause_record_is_bounded_unavailable(repo, bad):
+    from ddflow.api import dispatch as api
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "READY", "--title", "ready")
+    assert dispatch(repo, agent="controller", mode="tick", briefs=False).exit == 0
+    assert dispatch(repo, agent="controller", pause=True, briefs=False).exit == 0
+    assert dispatch(repo, agent="controller", pause=False, briefs=False).exit == 0
+    assert (api._index_dir(repo) / "ready.json").exists()
+    log = EventLog(repo, "controller")
+    log.append("dispatch.paused", "dispatch", {"paused": True, "controller": "fixture"})
+    record = json.loads(log.shard.read_text(encoding="utf-8").splitlines()[-1])
+    record["data"]["paused"] = bad
+    record["id"] = Event.from_json(json.dumps(record)).compute_id()
+    with log.shard.open("ab") as stream:
+        stream.write(json.dumps(record, separators=(",", ":")).encode("utf-8") + b"\n")
+
+    outcome = dispatch(repo, agent="controller", mode="tick", briefs=False)
+
+    assert outcome.exit == 2
+    assert outcome.data["state"] == "blocked"
+    assert outcome.data["starts"] == []
+    assert not [a for a in outcome.data["actions"] if a["verb"] in {"recover", "resume", "refill"}]
 
 
 def test_resume_after_lost_cache_update_is_reconciled_from_durable_log(repo):

@@ -345,15 +345,18 @@ def _write_pause(
 
 def _rebuild_index(log) -> bool | None:
     """Compute a cold index outside the lock, or return rebuild unavailability."""
-    return _rebuild_marker_index(
-        log,
-        {
-            "audit_locations": _audit_locations,
-            "pause_proof": _make_pause_proof,
-            "tick_paths": _tick_paths,
-            "write_pause": _write_pause,
-        },
-    )
+    try:
+        return _rebuild_marker_index(
+            log,
+            {
+                "audit_locations": _audit_locations,
+                "pause_proof": _make_pause_proof,
+                "tick_paths": _tick_paths,
+                "write_pause": _write_pause,
+            },
+        )
+    except ValueError:
+        return None
 
 
 def _read_audit_window(log, window: tuple[Path, int, int, int]) -> bytes | None:
@@ -635,14 +638,24 @@ def _stream(read: _Read) -> dict[str, Any]:
     return _projection_stream(read, brief_text=_brief_text)
 
 
-def _audit_tick(read: _Read, stream: dict[str, Any]) -> bool:
+def _audit_tick(read: _Read, stream: dict[str, Any]) -> bool | None:
     with _TICK_MUTEX:
         return _audit_tick_inner(read, stream)
 
 
-def _audit_tick_inner(read: _Read, stream: dict[str, Any]) -> bool:
+def _audit_tick_inner(read: _Read, stream: dict[str, Any]) -> bool | None:
+    # Reject malformed durable pause evidence before any existing-done fast path replaces
+    # authoritative state. Only the exact boolean forms are permitted.
+    events = getattr(read, "events", None)
+    if events is None:
+        events = read.log.read_all()
+    if any(
+        ev.kind == "dispatch.paused" and type(ev.data.get("paused")) is not bool
+        for ev in events
+    ):
+        return None
     if not (_index_dir(read.repo) / "ready.json").exists() and _rebuild_index(read.log) is None:
-        return False
+        return None
 
     # Compute the cold index before the decide callback leads into an append transaction.
     # The audit append advances derived markers only in the guarded body.
@@ -656,7 +669,7 @@ def _audit_tick_inner(read: _Read, stream: dict[str, Any]) -> bool:
         paused = _pause_state(read.log, pause_checkpoint)
         if paused is None:
             if _rebuild_index(read.log) is None:
-                return False
+                return None
             pause_checkpoint = {}
             paused = _pause_state(read.log, pause_checkpoint)
         decision = _begin_tick(read.log, stream)

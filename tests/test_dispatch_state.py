@@ -719,7 +719,10 @@ def test_contended_rebuild_refuses_full_locked_scan(repo, monkeypatch):
     monkeypatch.setattr(pause_api, "_shard_mark", moving_marks)
     monkeypatch.setattr(api, "_make_pause_proof", proof_outside)
     before = [ev for ev in log.read_all() if ev.kind == "dispatch.acted"]
-
+    idx = api._index_dir(repo)
+    idx.mkdir(parents=True, exist_ok=True)
+    (idx / "ready.json").write_text('{"schema":"dispatch-index@1"}')
+    (idx / "paused.json").write_text(json.dumps({"paused": False, "proof": {}}))
     result = dispatch(repo, agent="controller", mode="tick", briefs=False)
 
     assert result.exit == 2
@@ -727,7 +730,7 @@ def test_contended_rebuild_refuses_full_locked_scan(repo, monkeypatch):
     assert result.data["starts"] == []
     assert not [a for a in result.data["actions"] if a["verb"] in {"recover", "resume", "refill"}]
     assert [ev for ev in log.read_all() if ev.kind == "dispatch.acted"] == before
-    assert not (api._index_dir(repo) / "ready.json").exists()
+    assert api.FS.read_json(idx / "paused.json") == {"paused": False, "proof": {}}
 
 
 def test_cold_rebuild_reads_outside_lock_and_publishes_inside(repo, monkeypatch):

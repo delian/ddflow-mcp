@@ -219,6 +219,8 @@ def _pause_ticket(event: Event) -> tuple[int, str, str]:
 def _pause_transition(events: Any) -> dict[str, Any] | None:
     for event in reversed(list(events)):
         if event.kind == "dispatch.paused":
+            if type(event.data.get("paused")) is not bool:
+                raise ValueError("malformed pause event flag in authoritative replay")
             lamport, _author, identifier = _pause_ticket(event)
             return {"lamport": lamport, "agent": event.agent, "id": identifier}
     return None
@@ -300,7 +302,10 @@ def _pause_state(log, checkpoint: dict | None = None) -> bool | None:
         return None
     current_marks = _shard_mark(log)
     if before != current_marks:
-        paused = _newer_pause_flag(log, before, marker["paused"], marker.get("transition"))
+        try:
+            paused = _newer_pause_flag(log, before, marker["paused"], marker.get("transition"))
+        except ValueError:
+            return None
     else:
         paused = marker["paused"]
     if paused is None:
