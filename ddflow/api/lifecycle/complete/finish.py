@@ -33,7 +33,6 @@ from ..author import (
 )
 from ..heartbeat import _commit_events, _inbox, _waiters
 from ..planning import plan_for
-from .sha import _same_recorded_landing, _validated_completion_sha
 from .approval import (
     _ask_hint,
     _auto_complete_unavailable,
@@ -45,6 +44,7 @@ from .approval import (
 from .checks import _failed_review, _na_map, _phase_suite, _refuted_extra, _umbrella_children
 from .closing import _close_arg_refusal, _close_bugs, _phase_end_self_assessment
 from .dispose import _dispose
+from .sha import _validated_completion_sha
 
 
 def _closing_tail(hard: bool, agent: str, it, gates: list[str], cfg=None) -> str:

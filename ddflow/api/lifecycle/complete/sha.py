@@ -29,8 +29,7 @@ def _validated_completion_sha(repo: Path, it, sha: str) -> tuple[str, str, str]:
         return "", f"{sha!r} names no commit in this repository", ""
     recorded = {candidate for candidate in (it.merged_sha, it.landed_after) if candidate}
     matching = {
-        candidate for candidate in recorded
-        if _same_recorded_landing(repo, it, candidate, resolved)
+        candidate for candidate in recorded if _same_recorded_landing(repo, it, candidate, resolved)
     }
     if recorded and not matching:
         expected = ", ".join(sorted(candidate[:12] for candidate in recorded))
