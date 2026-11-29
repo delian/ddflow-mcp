@@ -49,31 +49,17 @@ def _record_claimed_globs(
         log.append(f"{it.family}.updated", it.id, fields)
 
 
-def _claiming_session(cfg: Config) -> str | None:
-    """The caller's session when claim recording is on; None means 'no claimant stated'.
+def _claiming_session(cfg: Config) -> str:
+    """The caller's session for EVERY new lease; empty is a sessionless claim.
 
-    None is not a sessionless claim: that is the explicit empty string when recording is ON.
-    Claims made with recording off omit the event field and retain the legacy owner behavior.
+    record_on_claim controls only the legacy lane.owned name record, not this lease fact.
     """
-    if not cfg.lane_owner.record_on_claim:
-        return None
     return getattr(OW.current_instance(cfg), "session", "")
 
 
 def _session_data(session: str | None) -> dict[str, str]:
     """The optional event field; an explicit empty string survives when it IS the claimant."""
     return {} if session is None else {"session": session}
-
-
-def _check_recording_handoff(existing: Lease, item_id: str, session: str | None) -> None:
-    """Refuse an unrecorded transfer ahead of EVERY append in the claim transaction."""
-    if session is None and existing.session is not None:
-        raise LeaseError(
-            f"{item_id}: this lease has a recorded claimant and cannot be re-claimed while "
-            "[lane_owner].record_on_claim = false. Enable recording to renew or transfer it "
-            "safely; the existing lease and item are unchanged.",
-            item=item_id,
-        )
 
 
 def _renew_in_place(  # noqa: PLR0913, PLR0917 -- lease attachments plus the claimant
@@ -96,9 +82,8 @@ def _renew_in_place(  # noqa: PLR0913, PLR0917 -- lease attachments plus the cla
     no worktree — and crash recovery then reported "nothing to salvage" over a tree
     full of uncommitted work.
     """
-    # A recorded re-claim moves the lease to THIS caller, empty included. Fresh off-mode claims
-    # (session=None throughout) omit the field, as do plain heartbeats. The off-mode handoff
-    # refusal has already happened before _record_claimed_globs made any append.
+    # A re-claim moves the lease to THIS caller, empty included. Plain heartbeats use another
+    # writer and omit the field, so they cannot clear the claimant.
     upd: dict[str, object] = {"at": now, "holder": holder, **_session_data(session)}
     if worktree:
         upd["worktree"] = worktree
@@ -255,7 +240,6 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
         take_over = _take_over(item_id, agent)
         if existing and existing.live(now, cfg.lease.grace_s):
             if existing.holder == holder:
-                _check_recording_handoff(existing, item_id, session)
                 _record_claimed_globs(log, it, globs, resources)
                 renewed = _renew_in_place(
                     log,

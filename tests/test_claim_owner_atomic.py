@@ -193,9 +193,8 @@ def test_the_session_less_claimer_still_leaves_its_own_claim(repo, where, monkey
     assert out.data.get("paused") == ["T1"], out.data
 
 
-def test_with_owner_recording_off_nobody_is_asked(repo, where, monkeypatch):
-    """`[lane_owner].record_on_claim = false`: no claim says who made it, so the absence of a
-    record says nothing and the name stands, as before."""
+def test_with_owner_recording_off_the_lease_session_still_controls_access(repo, where, monkeypatch):
+    """The knob suppresses only lane.owned, never the claim's own authoritative session."""
     cfgfile = repo / ".ddflow" / "config.toml"
     cfgfile.write_text(cfgfile.read_text() + "\n[lane_owner]\nrecord_on_claim = false\n")
     before = len(EventLog(repo).read_all())
@@ -207,9 +206,13 @@ def test_with_owner_recording_off_nobody_is_asked(repo, where, monkeypatch):
         for e in EventLog(repo).read_all()[before:]
         if e.kind in {"lease.acquired", "lease.renewed"} and e.subject == "T1"
     ]
-    assert all("session" not in e.data for e in events)
-    assert _item(repo).lease.session is None
+    assert [e.data["session"] for e in events] == [HOLDER.session] * 4  # acquire+bind, twice
+    assert _item(repo).lease.session == HOLDER.session
     as_session(monkeypatch, REVIEWER)
+    out = P.stop(repo, agent="", called_from=where, auto=True)
+    assert not out.data.get("paused"), out.data
+    assert A.pause(repo, "T1", note=NOTE, agent="", called_from=where).exit == 3
+    as_session(monkeypatch, HOLDER)
     out = P.stop(repo, agent="", called_from=where, auto=True)
     assert out.data.get("paused") == ["T1"], out.data
 
@@ -230,20 +233,16 @@ def test_recorded_lease_sessions_survive_turning_recording_off(repo, where, monk
     as_session(monkeypatch, HOLDER)
     assert A.pause(repo, "T1", note=NOTE, agent="", called_from=where).exit == 0
 
-    # An off-mode re-claim cannot transfer recorded evidence implicitly. It refuses BEFORE an
-    # event, leaving REVIEWER as the only valid claimant; enabling recording is the handoff route.
-    before = len(EventLog(repo).read_all())
+    # A third session re-claiming with owner-recording off writes its own lease fact and becomes
+    # the valid claimant; the legacy lane.owned stream stays off without weakening ownership.
     as_session(monkeypatch, session("third-session", 300))
-    out = A.claim(
-        repo, "T2", agent="", globs="c.py", resources="gpu:1", called_from=where, no_worktree=True
-    )
-    assert out.exit == 3 and "record_on_claim" in out.reason, out.reason
-    current = _item(repo, "T2")
-    assert current.lease.session == "reviewer-session"
-    assert current.globs == current.lease.globs == ["b.py"]
-    assert current.resources == current.lease.resources == []
-    assert len(EventLog(repo).read_all()) == before
-    as_session(monkeypatch, REVIEWER)
+    out = A.claim(repo, "T2", agent="", called_from=where, no_worktree=True)
+    assert out.exit == 0, out.reason
+    assert _item(repo, "T2").lease.session == "third-session"
+    renewed = [
+        e for e in EventLog(repo).read_all() if e.kind == "lease.renewed" and e.subject == "T2"
+    ]
+    assert renewed[-1].data["session"] == "third-session"
     assert A.pause(repo, "T2", note=NOTE, agent="", called_from=where).exit == 0
 
 
