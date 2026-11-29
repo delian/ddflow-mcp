@@ -58,20 +58,23 @@ def _test_roots(test_files: set[str], listed: set[str]) -> set[str]:
     return roots.intersection(listed)
 
 
+def _dynamic_import(node: ast.AST) -> bool:
+    if isinstance(node, ast.Import):
+        return any(alias.name.split(".", 1)[0] in _DYNAMIC_ROOTS for alias in node.names)
+    if not isinstance(node, ast.ImportFrom):
+        return False
+    module = node.module or ""
+    if module.split(".", 1)[0] in _DYNAMIC_ROOTS:
+        return True
+    if module == "os" and any(alias.name in {"system", "popen"} for alias in node.names):
+        return True
+    return module == "pytest" and any(alias.name == "main" for alias in node.names)
+
+
 def _dynamic_ast(root: ast.Module) -> bool:
     for node in ast.walk(root):
-        if isinstance(node, ast.Import) and any(
-            alias.name.split(".", 1)[0] in _DYNAMIC_ROOTS for alias in node.names
-        ):
+        if _dynamic_import(node):
             return True
-        if isinstance(node, ast.ImportFrom):
-            module = node.module or ""
-            if module.split(".", 1)[0] in _DYNAMIC_ROOTS:
-                return True
-            if module == "os" and any(alias.name in {"system", "popen"} for alias in node.names):
-                return True
-            if module == "pytest" and any(alias.name == "main" for alias in node.names):
-                return True
         if isinstance(node, ast.Call):
             name = _dotted(node.func)
             if name in _DYNAMIC_CALLS or name.endswith(
