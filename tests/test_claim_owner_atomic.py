@@ -270,7 +270,8 @@ def test_late_re_claim_session_survives_contestant_redisplay():
         4,
         "lane",
         holder="lane",
-        at=1050.0,  # later acquisition on the display, still S1's claim window
+        event=first.id,
+        at=950.0,  # backward clock: explicit target overrides the acquired_at heuristic
         session="s2",
     )
     contested = fold([added, first, rival, renewed]).items["T"]
