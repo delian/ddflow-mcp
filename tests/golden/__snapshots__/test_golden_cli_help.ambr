@@ -3149,7 +3149,7 @@
 # ---
 # name: test_help[ddflow review]
   '''
-  usage: ddflow review [-h] [--gate GATE] [--intent INTENT] [--context CONTEXT] [--base BASE] [--commit COMMIT] [--branch BRANCH] [--chunk CHUNK] [--delta] [--full] [--detach] [--exclude EXCLUDE] [--include-pinned] [--force] [--reason REASON] [--approval APPROVAL] [--finding FINDING] [--refuted] [--confirmed] [--probe PROBE] [id ...]
+  usage: ddflow review [-h] [--gate GATE] [--intent INTENT] [--context CONTEXT] [--base BASE] [--commit COMMIT] [--branch BRANCH] [--chunk CHUNK] [--delta] [--full] [--detach] [--exclude EXCLUDE] [--include-pinned] [--force] [--reason REASON] [--approval APPROVAL] [--finding FINDING] [--refuted] [--confirmed] [--probe PROBE] [--replace] [id ...]
   
   positional arguments:
     id                   the item; or `triage <item>`
@@ -3190,6 +3190,8 @@
     --refuted            triage: --probe shows the finding is false
     --confirmed          triage: --probe is the fix/test that answers it
     --probe PROBE        triage: the evidence for the verdict
+    --replace            triage: deliberately change an existing verdict; same-verdict re-triage
+                         needs no replacement scope
   
   two commands share this parser:
     ddflow review <id> [G | --gate G] [--chunk N | --delta]   run the reviewer(s) (slow, shared);
@@ -3197,7 +3199,7 @@
     ddflow review triage <id> --gate G --finding N --refuted|--confirmed --probe ...
                                               record what became of one finding
     ddflow review show <id> [--gate G]        list the recorded round's numbered findings
-  --finding/--refuted/--confirmed/--probe belong to the second form only. It REQUIRES the
+  --finding/--refuted/--confirmed/--probe/--replace belong to the second form only. It REQUIRES the
   `triage` verb: without it they are refused, never run as a review.
   --agent AGENT names who this review is recorded under (a global option, accepted before or
               after `review`); pass your `as_agent` so a run from a shell is not recorded
