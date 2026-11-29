@@ -320,25 +320,30 @@ def _drop_own_merge_head(tree: Path, source: str, provenance: _MergeProvenance) 
     index_created = False
     marker_created = False
     problem = ""
+    release_problems = []
     try:
         # A real git reset/merge must take index.lock before staging a replacement. With this
         # lock held, no standard Git restart can turn the validated marker into a peer's.
         lock_error = _acquire_index_lock_for_drop(index_lock)
         if lock_error is not None:
-            return [
+            problem = (
                 f"MERGE_HEAD: bounded retry could not acquire {index_lock} ({lock_error}); "
                 "the marker and lock were left alone. Retry after the lock owner finishes; "
                 "no lock was treated as stale or deleted automatically."
-            ]
-        index_created = True
-        RFS.atomic_write(marker_lock, b"", mode=0o600, exclusive=True, fsync=False)
-        marker_created = True
-        if not _current(tree, provenance):
-            return ["MERGE_HEAD lineage changed at its locked index; left alone"]
-        try:
-            _unlink_validated_merge_head(location)
-        except OSError as exc:
-            return [f"MERGE_HEAD: could not remove the validated marker ({exc}); left alone"]
+            )
+        else:
+            index_created = True
+            RFS.atomic_write(marker_lock, b"", mode=0o600, exclusive=True, fsync=False)
+            marker_created = True
+            if not _current(tree, provenance):
+                problem = "MERGE_HEAD lineage changed at its locked index; left alone"
+            else:
+                try:
+                    _unlink_validated_merge_head(location)
+                except OSError as exc:
+                    problem = (
+                        f"MERGE_HEAD: could not remove the validated marker ({exc}); left alone"
+                    )
     except OSError as exc:
         problem = (
             f"MERGE_HEAD: could not lock its validated lineage for removal ({exc}); left alone"
@@ -348,10 +353,10 @@ def _drop_own_merge_head(tree: Path, source: str, provenance: _MergeProvenance) 
             try:
                 _release_lock_file(marker_lock)
             except OSError as exc:
-                problem = problem or f"MERGE_HEAD: could not release {marker_lock} ({exc})"
+                release_problems.append(f"MERGE_HEAD: could not release {marker_lock} ({exc})")
         if index_created:
             try:
                 _release_lock_file(index_lock)
             except OSError as exc:
-                problem = problem or f"MERGE_HEAD/index: could not release {index_lock} ({exc})"
-    return [problem] if problem else []
+                release_problems.append(f"MERGE_HEAD/index: could not release {index_lock} ({exc})")
+    return ([problem] if problem else []) + release_problems

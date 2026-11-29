@@ -75,6 +75,37 @@ def test_duplicate_settled_attempt_lines_are_an_ambiguous_rid(tmp_path):
     assert (repo / "new.py").exists()
 
 
+def test_lock_release_error_survives_invalid_lineage_during_drop(tmp_path, monkeypatch):
+    """A no-longer-owned result cannot hide a lock its finally block failed to release."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    monkeypatch.setattr(RB, "_put_back_one", lambda *args, **kwargs: "")
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert _join(repo).ok
+    lock = repo / ".git" / "index.lock"
+    real_current = MP._current
+    real_release = MP._release_lock_file
+
+    def invalid_only_when_index_is_locked(tree, provenance):
+        return False if lock.exists() else real_current(tree, provenance)
+
+    def fail_index_release(location):
+        if location == lock:
+            raise OSError("EIO releasing owned test index lock")
+        real_release(location)
+
+    monkeypatch.setattr(MP, "_current", invalid_only_when_index_is_locked)
+    monkeypatch.setattr(MP, "_release_lock_file", fail_index_release)
+
+    _paths, problems = _put_back(repo, "item", start)
+
+    assert any("lineage changed" in problem for problem in problems)
+    assert any("EIO releasing owned test index lock" in problem for problem in problems), problems
+    assert lock.exists(), "fixture failed to demonstrate the undisclosed leftover lock"
+    assert G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
+
+
 def test_transient_index_lock_gets_one_bounded_retry(tmp_path, monkeypatch):
     """A momentary Git index transaction cannot permanently strand a validated merge."""
     from ddflow.adapters.fakes.clock import FakeClock
@@ -224,6 +255,20 @@ def test_ordinary_joined_put_back_still_completes(tmp_path):
     assert problems == [] and set(paths) == {"code.py", "new.py"}
     assert not G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
     assert (repo / "code.py").read_text() == "base\n"
+    assert not (repo / "new.py").exists()
+
+
+def test_an_own_conflicted_merge_is_put_back_and_closed(tmp_path):
+    repo = _repo(tmp_path)
+    (repo / "code.py").write_text("main\n")
+    _run(repo, "commit", "-qam", "main edit")
+
+    r = M._merge_here(repo, Config(), "item", "merge item")
+
+    assert not r.ok and "is as it was" in r.err
+    assert not G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
+    assert _run(repo, "diff", "--cached", "--name-only") == ""
+    assert (repo / "code.py").read_text() == "main\n"
     assert not (repo / "new.py").exists()
 
 
