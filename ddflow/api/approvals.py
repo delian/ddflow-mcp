@@ -22,7 +22,7 @@ from ..services.approvals import request as R
 from ..services.approvals import state as PS
 from ..services.approvals import view as V
 from ..services.approvals.canon import Canon, UnknownVerb
-from ._base import _load
+from ._base import _load, events_of
 
 PS.register(GS.VERB, GS.provider)
 PS.register("config.set", CS.config_set_provider)
@@ -184,11 +184,35 @@ def approvals_withdraw(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome
     return O.ok("approvals.withdraw", id=ask_id, text=f"{ask_id} withdrawn")
 
 
+def _more_hint(cfg, limit: int, locked_cap: int, total: int, *, for_warnings: bool = False) -> str:
+    """The effective way to reveal hidden rows, without offering a lift the cap forbids."""
+    if locked_cap and limit < locked_cap:
+        return f"increase --limit (up to [output].max_rows={locked_cap})"
+    if cfg.output.allow_full:
+        return "--limit 0 for all" if for_warnings else f"use --limit {total}"
+    if for_warnings:
+        return "cap locked by [output].allow_full = false; raise [output].max_rows to see more"
+    return "[output].allow_full = false; narrow with --since, --verb or --agent-filter"
+
+
 def approvals_log(
-    repo: Path, *, verb: str = "", agent_filter: str = "", since: str = "", agent: str = ""
+    repo: Path,
+    *,
+    verb: str = "",
+    agent_filter: str = "",
+    since: str = "",
+    limit: int | None = None,
+    agent: str = "",
 ) -> O.Outcome:
-    """The audit timeline of command approvals and what looks wrong (RA-audit)."""
-    log, cfg, st = _load(repo, agent)
+    """The newest approvals in the audit timeline, and what looks wrong (RA-audit)."""
+    _log, cfg, st = _load(repo, agent)
+    limit = cfg.output.max_rows if limit is None else limit
+    if limit < 0:
+        return O.refused("approvals.log", f"limit must be 0 (all) or a positive count, got {limit}")
+    locked_cap = 0
+    if not cfg.output.allow_full:
+        locked_cap = cfg.output.max_rows or type(cfg.output)().max_rows
+        limit = locked_cap if not limit else min(limit, locked_cap)
     floor = 0.0
     if since:
         try:
@@ -196,8 +220,27 @@ def approvals_log(
         except (ValueError, TypeError):
             return O.failed("approvals.log", f"--since {since!r} is not an ISO date or timestamp")
     rows = AU.rows(st, cfg, verb=verb, agent=agent_filter, since=floor)
-    warnings = AU.findings(st, cfg, events=log.read_all())
+    total = len(rows)
+    if limit:
+        rows = rows[-limit:]
+    warnings = AU.findings(st, cfg, events=events_of(st) or ())
+    warnings_total = len(warnings)
+    if limit:
+        # Keep the generated order: mixed warning sources have no common timestamp;
+        # "newest" describes approval requests, not these heterogeneous audit findings.
+        warnings = warnings[:limit]
+    warnings_hidden = warnings_total - len(warnings)
+    hidden = total - len(rows)
     text = "\n".join(AU.line(r) for r in rows) or "no approval requests"
+    if hidden:
+        text += f"\n{hidden} more ({_more_hint(cfg, limit, locked_cap, total)})"
     if warnings:
         text += "\n\nCheck:\n  " + "\n  ".join(warnings)
-    return O.ok("approvals.log", approvals=rows, warnings=warnings, text=text)
+        if warnings_hidden:
+            how = _more_hint(cfg, limit, locked_cap, warnings_total, for_warnings=True)
+            text += f"\n  {warnings_hidden} more warning(s) ({how})"
+    return O.ok(
+        "approvals.log", approvals=rows, warnings=warnings, total=total,
+        shown=len(rows), hidden=hidden, warnings_total=warnings_total,
+        warnings_shown=len(warnings), warnings_hidden=warnings_hidden, text=text,
+    )  # fmt: skip
