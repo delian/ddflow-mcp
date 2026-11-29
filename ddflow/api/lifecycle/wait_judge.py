@@ -222,7 +222,8 @@ def _judge(st, cfg, me: str, item: str, phase: str, kind: str, want, repo, lease
             "blocked": [],
         }
     live = st.active_leases(now, cfg.lease.grace_s)
-    if (mine := live.get(lease)) is not None and mine.holder == me:
+    v = _judge_lease(st, cfg, lease, {i: lz for i, lz in live.items() if lz.holder != me})
+    if v["status"] == "ready" and (mine := live.get(lease)) is not None and mine.holder == me:
         return {
             "status": "hopeless",
             "why": f"{lease} is an item you hold: waiting for its holder means waiting on "
@@ -231,7 +232,6 @@ def _judge(st, cfg, me: str, item: str, phase: str, kind: str, want, repo, lease
             "ready": [],
             "blocked": [],
         }
-    v = _judge_lease(st, cfg, lease, {i: lz for i, lz in live.items() if lz.holder != me})
     if v["status"] == "ready" and repo is not None:
         # Ready means no LIVE lease covers it; an expired lease's branch may still hold
         # unmerged commits to it, and handing the file over says so (B-expired-lease-glob-handover).

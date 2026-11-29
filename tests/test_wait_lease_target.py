@@ -127,3 +127,10 @@ def test_waiting_on_your_own_item_is_refused_not_ready(proj):
     out = A.wait(proj, lease="T1", timeout_s=0, agent=HOLDER)
     assert not out.data["woke"] and not out.data["waitable"], out.data
     assert "never ends" in out.reason, out.reason
+
+
+def test_own_item_does_not_mask_a_same_named_other_holder(proj):
+    assert A.claim(proj, "T9", no_worktree=True, agent="T1").ok
+    out = A.wait(proj, lease="T1", timeout_s=0, agent=HOLDER)
+    assert not out.data["woke"] and out.data["waitable"], out.data
+    assert out.data["waiting_on"] == ["T9"], out.data
