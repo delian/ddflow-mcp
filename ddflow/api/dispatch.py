@@ -355,7 +355,7 @@ def _rebuild_index(log) -> bool | None:
                 "write_pause": _write_pause,
             },
         )
-    except ValueError:
+    except (OSError, ValueError):
         return None
 
 
@@ -649,10 +649,7 @@ def _audit_tick_inner(read: _Read, stream: dict[str, Any]) -> bool | None:
     events = getattr(read, "events", None)
     if events is None:
         events = read.log.read_all()
-    if any(
-        ev.kind == "dispatch.paused" and type(ev.data.get("paused")) is not bool
-        for ev in events
-    ):
+    if not ACT.valid_pause_evidence(events):
         return None
     if not (_index_dir(read.repo) / "ready.json").exists() and _rebuild_index(read.log) is None:
         return None
@@ -795,7 +792,11 @@ def _dispatch_result(read: _Read, since: str) -> O.Outcome:
         **stream,
         "text": _render(read.rows, read.move_rows, read.lane_plan["chains"], stream["actions"]),
     }
-    if read.mode == "tick" and not stream["unchanged"] and not read.monitor_dirty:
+    if (
+        (read.mode == "tick" or not ACT.valid_pause_evidence(read.events))
+        and not stream["unchanged"]
+        and not read.monitor_dirty
+    ):
         if not _audit_tick(read, stream):
             data["state"] = "blocked"
             total = int(data["actions_total"])

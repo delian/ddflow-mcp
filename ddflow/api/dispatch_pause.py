@@ -90,11 +90,14 @@ def _audit_locations(log) -> dict[str, dict[str, Any]]:
         offset = 0
         for line in raw.splitlines(keepends=True):
             record = line[:-1] if line.endswith(b"\n") else line
-            try:
-                event = Event.from_json(record.decode("utf-8"))
-            except (AttributeError, KeyError, TypeError, UnicodeDecodeError, ValueError):
+            if not record.strip():
                 offset += len(line)
                 continue
+            try:
+                event = Event.from_json(record.decode("utf-8"))
+            except (AttributeError, KeyError, TypeError, UnicodeDecodeError, ValueError) as error:
+                offset += len(line)
+                raise ValueError("authoritative shard contains an unparseable record") from error
             if event.kind == "dispatch.acted":
                 fingerprint = event.data.get("fingerprint")
                 if isinstance(fingerprint, str) and fingerprint:
@@ -323,6 +326,8 @@ def _pause_state(log, checkpoint: dict | None = None) -> bool | None:
 
 def _publish_rebuild(log, events, marks, proof, audits, tools) -> bool:
     """Publish one exactly revalidated snapshot while its append transaction is held."""
+    if log.skipped_lines:
+        raise ValueError("cold rebuild cannot publish an incomplete parsed log")
     repo = log.root
     for fingerprint, audit in audits.items():
         _pending, done = tools["tick_paths"](repo, fingerprint)

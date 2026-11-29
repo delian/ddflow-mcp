@@ -361,8 +361,9 @@ def test_malformed_append_never_reuses_cached_pause(repo, suffix):
     assert api._pause_state(log) is None
 
 
-@pytest.mark.parametrize("bad", [None, "true"])
-def test_malformed_pause_record_is_bounded_unavailable(repo, bad):
+@pytest.mark.parametrize("bad", [None, "false", "true"])
+@pytest.mark.parametrize("mode", ["plan", "tick"])
+def test_malformed_pause_record_is_bounded_unavailable(repo, bad, mode):
     from ddflow.api import dispatch as api
 
     run_cli(repo, "init")
@@ -379,7 +380,7 @@ def test_malformed_pause_record_is_bounded_unavailable(repo, bad):
     with log.shard.open("ab") as stream:
         stream.write(json.dumps(record, separators=(",", ":")).encode("utf-8") + b"\n")
 
-    outcome = dispatch(repo, agent="controller", mode="tick", briefs=False)
+    outcome = dispatch(repo, agent="controller", mode=mode, briefs=False)
 
     assert outcome.exit == 2
     assert outcome.data["state"] == "blocked"

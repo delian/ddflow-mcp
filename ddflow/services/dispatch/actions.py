@@ -806,6 +806,14 @@ def contract(
     return _result(cfg, actions, peers, omitted + skipped + capped, rest=rest)
 
 
+def valid_pause_evidence(events: Any) -> bool:
+    """Whether every durable pause flag has an exact boolean value (including no flags)."""
+    return all(
+        event.kind != "dispatch.paused" or type(event.data.get("paused")) is bool
+        for event in events
+    )
+
+
 def is_paused(events: Any) -> bool:
     """The newest global ``dispatch.paused`` flag, default false on old logs."""
 

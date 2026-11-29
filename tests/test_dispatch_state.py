@@ -678,6 +678,57 @@ def test_cold_public_entry_computes_outside_append_lock(repo, monkeypatch, entry
     assert (_idx / "ready.json").exists() and (_idx / "paused.json").exists()
 
 
+def test_cold_read_oserror_becomes_blocked(repo, monkeypatch):
+    from ddflow.api import dispatch as dispatch_api
+
+    run_cli(repo, "init")
+    EventLog(repo, "controller").append("session.note", "seed", {"text": "one event"})
+
+    def unreadable(_log, _mark):
+        raise OSError("shard missing while hashing")
+
+    monkeypatch.setattr(dispatch_api, "_make_pause_proof", unreadable)
+    result = dispatch(repo, agent="controller", mode="tick", briefs=False)
+
+    assert result.exit == 2
+    assert result.data["state"] == "blocked"
+    assert result.data["starts"] == []
+    assert not (dispatch_api._index_dir(repo) / "ready.json").exists()
+    assert not [a for a in result.data["actions"] if a["verb"] in {"recover", "resume", "refill"}]
+
+
+def test_torn_existing_audit_cannot_publish_ready_or_duplicate(repo):
+    from ddflow.api import dispatch as dispatch_api
+
+    run_cli(repo, "init")
+    fingerprint = "a" * 24
+    stream = {"fingerprint": fingerprint, "tick_id": f"tick:{fingerprint}"}
+    log = EventLog(repo, "controller")
+    log.append(
+        "dispatch.acted",
+        "dispatch",
+        {
+            "fingerprint": fingerprint,
+            "tick_id": stream["tick_id"],
+            "controller": "controller",
+            "state": "work",
+            "actions": 0,
+        },
+    )
+    with log.shard.open("ab") as stream:
+        stream.write(b"not-json\n")
+
+    result = dispatch(repo, agent="controller", mode="tick", briefs=False)
+
+    assert result.exit == 2
+    assert result.data["state"] == "blocked"
+    assert result.data["starts"] == []
+    assert not [ev for ev in log.read_all() if ev.kind == "dispatch.acted"][1:]
+    _pending, done = dispatch_api._tick_paths(repo, fingerprint)
+    assert not done.exists()
+    assert not (dispatch_api._index_dir(repo) / "ready.json").exists()
+
+
 def test_contended_rebuild_refuses_full_locked_scan(repo, monkeypatch):
     from ddflow.api import dispatch as api
 
