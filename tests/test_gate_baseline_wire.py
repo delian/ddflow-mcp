@@ -501,10 +501,128 @@ def test_an_ancestors_recorded_baseline_answers_a_sha_with_none(repo, history) -
     assert got["red"] is True and got["recorded"] is True, got
     assert got["base_sha"] == sha
     assert got["baseline_from"] == {"sha": ancestor, "behind": 3}, got
+
     # red now and green at the ancestor is NEW: it still fails
-    new = _compare(repo, _cfg(max_behind=150), repo, [A, B])
+    def passes(g, where=None):
+        return "passed", {
+            "exit": 0,
+            "summary": ["1 passed"],
+            "failed_tests": [],
+        }
+
+    new = _compare(repo, _cfg(max_behind=150), repo, [A, B], run=passes)
     assert new["red"] is False and new["still_failing"] == [A], new
     assert new["baseline_from"]["behind"] == 3
+
+
+def test_an_ancestor_missing_a_candidate_is_probed_on_the_exact_sha(repo, history) -> None:
+    ancestor, sha = history[1], history[4]
+    _record(repo, ancestor, {A: TEXT})
+    calls = []
+
+    def run(g, where=None):
+        calls.append(str(where))
+        return "failed", {
+            "exit": 1,
+            "summary": ["1 failed"],
+            "failed_tests": [B],
+            "failure_sigs": {B: "same-base-text"},
+        }
+
+    got = _compare(
+        repo,
+        _cfg(max_behind=150, measure="off"),
+        repo,
+        [A, B],
+        run=run,
+    )
+    assert len(calls) == 1
+    assert got["recorded"] is True
+    assert got["base_sha"] == sha
+    assert got["still_failing"] == [A, B]
+    assert got["red"] is True
+
+
+def test_an_unmeasured_missing_candidate_is_unmeasured_not_new(repo, history) -> None:
+    ancestor, sha = history[1], history[4]
+    _record(repo, ancestor, {A: TEXT})
+
+    def unavailable(g, where=None):
+        return "unavailable", {
+            "exit": 2,
+            "summary": ["could not measure"],
+            "failed_tests": [],
+        }
+
+    got = _compare(
+        repo,
+        _cfg(max_behind=150, measure="off"),
+        repo,
+        [A, B],
+        run=unavailable,
+    )
+    assert got["base_sha"] == sha
+    assert got["unmeasured"] == [B]
+    assert "new_failures" not in got
+
+
+def test_missing_settlement_preserves_different_probe_unmeasured(repo) -> None:
+    def unavailable(g, where=None):
+        return "unavailable", {
+            "exit": 2,
+            "summary": ["could not measure"],
+            "failed_tests": [],
+        }
+
+    found = {
+        "ids": [A, B],
+        "still_failing": [],
+        "different": [],
+        "unmeasured": [A],
+        "missing": [B],
+        "red": False,
+    }
+    got = BW._settle_missing(
+        found,
+        repo,
+        _git(repo, "rev-parse", "HEAD"),
+        GDEF,
+        unavailable,
+        0,
+        repo,
+        {A: TEXT, B: TEXT},
+    )
+    assert got["unmeasured"] == [A, B]
+
+
+def test_missing_candidate_without_failure_text_is_uncompared(repo) -> None:
+    def fails_without_text(g, where=None):
+        return "failed", {
+            "exit": 1,
+            "summary": ["1 failed"],
+            "failed_tests": [B],
+        }
+
+    found = {
+        "ids": [A, B],
+        "still_failing": [A],
+        "different": [],
+        "unmeasured": [],
+        "uncompared": [],
+        "missing": [B],
+        "red": False,
+    }
+    got = BW._settle_missing(
+        found,
+        repo,
+        _git(repo, "rev-parse", "HEAD"),
+        GDEF,
+        fails_without_text,
+        0,
+        repo,
+        {A: TEXT, B: ""},
+    )
+    assert B in got["uncompared"]
 
 
 def test_an_ancestor_beyond_the_cap_or_off_the_branch_is_not_read(repo, history) -> None:
