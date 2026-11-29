@@ -187,16 +187,19 @@ def _complete_marker_locked(
             "mark": mark,
         }
     )
-    # Check and retire this exact reservation before publishing completion. If its
-    # identity changed, no completed marker is written and no foreign marker is deleted.
+    # Validate this exact reservation first. Retire it only after the completed marker
+    # is durable, so interruption can recover the audit rather than replay it.
+    reservation_fingerprint = stream.get("_reservation_digest")
     if (
         pending is not None
         and pending.exists()
-        and not _delete_if_same(pending, stream.get("_reservation_digest"))
+        and _pending_document(pending)[1] != reservation_fingerprint
     ):
         return False
     FS.atomic_write(done, json.dumps(material))
     FS.fsync_dir(done.parent)
+    if pending is not None:
+        _delete_if_same(pending, reservation_fingerprint)
     # Reuse only the decision's verified checkpoint; otherwise repair from the log.
     if checkpoint is None:
         checkpoint = {}
@@ -763,10 +766,23 @@ def _apply_drain(read: _Read) -> None:
     read.lane_plan = {"chains": []}
 
 
+def _valid_cursor(read: _Read, since: str, fingerprint: str) -> bool:
+    if not since:
+        return False
+    return bool(
+        not read.monitor_dirty
+        and since == fingerprint
+        and ACT.valid_pause_evidence(read.events)
+    )
+
+
 def _requires_audit(read: _Read, stream: dict[str, Any]) -> bool:
     """Allow tick auditing, or any unknown pause state that must not release work."""
+    events = getattr(read, "events", None)
+    if events is None:
+        events = read.log.read_all()
     return (
-        (read.mode == "tick" or not ACT.valid_pause_evidence(read.events))
+        (read.mode == "tick" or not ACT.valid_pause_evidence(events))
         and not stream["unchanged"]
         and not read.monitor_dirty
     )
@@ -778,7 +794,7 @@ def _dispatch_result(read: _Read, since: str) -> O.Outcome:
     read.move_rows = [row for row in read.move_rows if row.get("lane") not in foreign]
     read.move_rows = _allowed_resume_moves(read.move_rows, stream["actions"])
     _apply_drain(read)
-    if since and not read.monitor_dirty and since == stream["fingerprint"]:
+    if _valid_cursor(read, since, stream.get("fingerprint")):
         stream["unchanged"] = True
         stream["actions"] = []
         read.rows = []

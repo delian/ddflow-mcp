@@ -17,6 +17,20 @@ from ddflow.infra.log import EventLog
 pytest_plugins = "test_lane_owner_epoch"
 
 
+def test_malformed_pause_after_cursor_is_not_unchanged(repo):
+    first = dispatch(repo, agent="controller", mode="plan", briefs=False)
+    fingerprint = first.data["fingerprint"]
+    EventLog(repo, "controller").append("dispatch.paused", "dispatch", {"paused": None})
+
+    result = dispatch(repo, agent="controller", mode="plan", briefs=False, since=fingerprint)
+
+    assert result.exit == 2
+    assert result.data["state"] == "blocked"
+    assert result.data["unchanged"] is False
+    assert result.data["starts"] == []
+    assert not [a for a in result.data["actions"] if a["verb"] in {"recover", "resume", "refill"}]
+
+
 def test_since_is_a_read_only_unchanged_cursor_and_tick_writes_once(repo):
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "READY", "--title", "ready")
@@ -729,6 +743,58 @@ def test_torn_existing_audit_cannot_publish_ready_or_duplicate(repo):
     assert not (dispatch_api._index_dir(repo) / "ready.json").exists()
 
 
+def test_done_write_failure_preserves_reservation_and_single_audit(repo, monkeypatch):
+    from ddflow.api import dispatch as api
+
+    fingerprint = "b" * 24
+    stream = {"fingerprint": fingerprint, "tick_id": f"tick:{fingerprint}", "state": "work"}
+    log = EventLog(repo, "controller")
+    pending, done = api._tick_paths(repo, fingerprint)
+    assert api._begin_tick(log, stream) == "reserve"
+    log.append(
+        "dispatch.acted",
+        "dispatch",
+        {
+            "fingerprint": fingerprint,
+            "tick_id": stream["tick_id"],
+            "controller": "controller",
+            "state": "work",
+            "actions": 0,
+        },
+    )
+    original_write = api.FS.atomic_write
+
+    def fail_done(path, content, **kwargs):
+        if path == done:
+            raise OSError("injected crash before durable completion")
+        return original_write(path, content, **kwargs)
+
+    monkeypatch.setattr(api.FS, "atomic_write", fail_done)
+    with pytest.raises(OSError, match="injected crash"):
+        api._complete_marker(log, stream, done, pending)
+    assert pending.exists() and not done.exists()
+
+    monkeypatch.setattr(api.FS, "atomic_write", original_write)
+    assert api._begin_tick(log, stream) == "done"
+    assert done.exists()
+    assert len([ev for ev in log.read_all() if ev.kind == "dispatch.acted"]) == 1
+
+
+def test_audit_eligibility_uses_authoritative_log_fallback(repo):
+    from ddflow.api.dispatch import _requires_audit
+
+    read = SimpleNamespace(events=None, log=EventLog(repo, "controller"), mode="plan", monitor_dirty=False)
+    read.log.append("dispatch.paused", "dispatch", {"paused": None})
+    assert _requires_audit(read, {"unchanged": False}) is True
+    valid_read = SimpleNamespace(
+        events=None,
+        log=EventLog(repo / "empty", "controller"),
+        mode="plan",
+        monitor_dirty=False,
+    )
+    assert _requires_audit(valid_read, {"unchanged": False}) is False
+
+
 def test_contended_rebuild_refuses_full_locked_scan(repo, monkeypatch):
     from ddflow.api import dispatch as api
 
@@ -737,6 +803,7 @@ def test_contended_rebuild_refuses_full_locked_scan(repo, monkeypatch):
     log.append("session.note", "seed", {"text": "one valid historical event"})
     depth = [0]
     calls = [0]
+    violations = []
     original_tx = EventLog.transaction
     original_history = EventLog.read_all
     original_proof = api._make_pause_proof
@@ -756,11 +823,13 @@ def test_contended_rebuild_refuses_full_locked_scan(repo, monkeypatch):
         return [[name, event_log.shard.stat().st_size, calls[0]]]
 
     def history_outside(*args, **kwargs):
-        assert depth[0] == 0
+        if depth[0]:
+            violations.append("history")
         return original_history(*args, **kwargs)
 
     def proof_outside(*args, **kwargs):
-        assert depth[0] == 0
+        if depth[0]:
+            violations.append("proof")
         return original_proof(*args, **kwargs)
 
     import ddflow.api.dispatch_pause as pause_api
@@ -782,6 +851,7 @@ def test_contended_rebuild_refuses_full_locked_scan(repo, monkeypatch):
     assert not [a for a in result.data["actions"] if a["verb"] in {"recover", "resume", "refill"}]
     assert [ev for ev in log.read_all() if ev.kind == "dispatch.acted"] == before
     assert api.FS.read_json(idx / "paused.json") == {"paused": False, "proof": {}}
+    assert violations == []
 
 
 def test_cold_rebuild_reads_outside_lock_and_publishes_inside(repo, monkeypatch):

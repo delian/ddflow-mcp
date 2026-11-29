@@ -787,7 +787,7 @@ def contract(
     repo: Path | str | None = None,
 ) -> dict[str, Any]:
     """Compose monitor, steer/park and next-fallback rows under the protocol bounds."""
-    rest = rest or Rest()
+    rest = rest or Rest(next_in_s=cfg.dispatch.next_check_s)
     if rest.killed:
         stop = mechanical_action(
             cfg,
