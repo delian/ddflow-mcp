@@ -10,6 +10,7 @@ from __future__ import annotations
 import importlib
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 from conftest import run_cli
 from helpers import git as _git
@@ -25,6 +26,14 @@ from ddflow.services import mainwatch as MW
 
 CMD = "pytest -q"
 LM = importlib.import_module("ddflow.api.lifecycle.merge_mainred")
+
+
+def _proof_ready(monkeypatch) -> None:
+    monkeypatch.setattr(LM, "_source_checkout", lambda *args, **kwargs: True)
+    monkeypatch.setattr(LM.W, "git", lambda *args, **kwargs: SimpleNamespace(ok=True))
+    monkeypatch.setattr(
+        LM.TS, "_listed", lambda *args, **kwargs: ["components/a.py", "tests/test_red.py"]
+    )
 
 
 def _shas(n: int) -> list[str]:
@@ -268,7 +277,7 @@ def test_hold_refuses_an_unrelated_merge_and_warn_only_says_so() -> None:
 
 def test_promiscuous_uses_changed_files_and_failed_test_reach(tmp_path, monkeypatch) -> None:
     state = MW.MainState(MW.RED, branch="main", new=("tests/test_red.py::test_red",), checks=())
-    monkeypatch.setattr(LM, "_source_checkout", lambda *args, **kwargs: True)
+    _proof_ready(monkeypatch)
     monkeypatch.setattr(LM.CH, "changed_paths", lambda *args, **kwargs: ["components/unrelated.py"])
     monkeypatch.setattr(LM.TS, "select", lambda *args, **kwargs: LM.TS.Selection(base="main"))
     assert LM._proven_unrelated(tmp_path, tmp_path, Config(), state, "main", "feature") is True
@@ -282,7 +291,7 @@ def test_promiscuous_uses_changed_files_and_failed_test_reach(tmp_path, monkeypa
 
 def test_promiscuous_never_treats_unknown_reach_as_unrelated(tmp_path, monkeypatch) -> None:
     state = MW.MainState(MW.RED, branch="main", new=("tests/test_red.py::test_red",), checks=())
-    monkeypatch.setattr(LM, "_source_checkout", lambda *args, **kwargs: True)
+    _proof_ready(monkeypatch)
     monkeypatch.setattr(LM.CH, "changed_paths", lambda *args, **kwargs: ["components/unrelated.py"])
     for selection in (
         None,
@@ -303,7 +312,7 @@ def test_promiscuous_holds_whole_suite_scope_and_unreached_always_guards(
     tmp_path, monkeypatch
 ) -> None:
     state = MW.MainState(MW.RED, branch="main", new=("tests/test_red.py::test_red",), checks=())
-    monkeypatch.setattr(LM, "_source_checkout", lambda *args, **kwargs: True)
+    _proof_ready(monkeypatch)
     monkeypatch.setattr(LM.TS, "select", lambda *args, **kwargs: LM.TS.Selection(base="main"))
     monkeypatch.setattr(LM.CH, "changed_paths", lambda *args, **kwargs: ["uv.lock"])
     assert LM._proven_unrelated(tmp_path, tmp_path, Config(), state, "main", "feature") is None
@@ -317,6 +326,27 @@ def test_promiscuous_holds_whole_suite_scope_and_unreached_always_guards(
     )
     monkeypatch.setattr(LM.TS, "select", lambda *args, **kwargs: reached)
     assert LM._proven_unrelated(tmp_path, tmp_path, Config(), state, "main", "feature") is False
+
+
+def test_promiscuous_reach_is_exhaustive_not_hop_limited(tmp_path, monkeypatch) -> None:
+    state = MW.MainState(MW.RED, branch="main", new=("tests/test_red.py::test_red",), checks=())
+    _proof_ready(monkeypatch)
+    files = ["components/a.py", "components/b.py", "components/c.py", "tests/test_red.py"]
+    monkeypatch.setattr(LM.CH, "changed_paths", lambda *args, **kwargs: ["components/a.py"])
+    monkeypatch.setattr(LM.TS, "_listed", lambda *args, **kwargs: files)
+    seen: dict = {}
+
+    def select(*args, **kwargs):
+        seen.update(kwargs)
+        reached = [LM.TS.Selected("tests/test_red.py", "imports components.c")]
+        return LM.TS.Selection(base="main", tests=reached if kwargs["max_hops"] >= 3 else [])
+
+    monkeypatch.setattr(LM.TS, "select", select)
+    cfg = Config()
+    cfg.gates.unit_tests_max_hops = 1
+    assert LM._proven_unrelated(tmp_path, tmp_path, cfg, state, "main", "feature") is False
+    assert seen["max_hops"] >= 3 and seen["hub_importers"] == 0
+    assert seen["max_files"] == 0 and seen["name_max_tests"] > len(files) and seen["reads"]
 
 
 def test_promiscuous_requires_the_actual_source_checkout(repo: Path) -> None:
@@ -383,6 +413,38 @@ def test_existing_hold_warn_and_new_policy_values_remain_configurable(repo: Path
     for mode in ("hold", "warn", "allow", "promiscuous"):
         run_cli(repo, "config", "merge.when_main_red", mode)
         assert Config.load(repo).merge.when_main_red == mode
+
+
+def test_promiscuous_holds_a_source_that_predates_the_red_target_test(repo: Path) -> None:
+    _init(repo)
+    (repo / "components").mkdir()
+    (repo / "components/reached.py").write_text("VALUE = 1\n")
+    _git(repo, "add", "components/reached.py")
+    _git(repo, "commit", "-qm", "source")
+    first = _git(repo, "rev-parse", "HEAD")
+    _record(repo, first, {})
+    run_cli(
+        repo, "task", "add", "T8", "--title", "older change", "--globs", "components/reached.py"
+    )
+    code, out, err = run_cli(repo, "claim", "T8")
+    assert code == 0, out + err
+    tree = repo / ".ddflow/worktrees/T8"
+    (tree / "components/reached.py").write_text("VALUE = 2\n")
+    _git(tree, "add", "components/reached.py")
+    _git(tree, "commit", "-qm", "older feature")
+
+    (repo / "tests").mkdir()
+    (repo / "tests/test_red.py").write_text(
+        "import components.reached\n\ndef test_red():\n    assert True\n"
+    )
+    _git(repo, "add", "tests/test_red.py")
+    _git(repo, "commit", "-qm", "target gains red test")
+    second = _git(repo, "rev-parse", "HEAD")
+    _record(repo, second, {"tests/test_red.py::test_red": "bang"})
+
+    code, out, err = run_cli(repo, "merge", "T8")
+    assert code == 3 and "could not prove" in (out + err).lower()
+    assert "proven unrelated" not in out + err
 
 
 def test_promiscuous_is_the_default_and_only_lands_proven_unrelated_changes() -> None:

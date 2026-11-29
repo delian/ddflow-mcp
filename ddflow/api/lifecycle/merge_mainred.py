@@ -12,7 +12,6 @@ from ...infra import worktree as W
 from ...services import changes as CH
 from ...services import ci_scope as CS
 from ...services import mainwatch as MW
-from ...services import testscope as TSC
 from ...services import testselect as TS
 from ..main_state import file_red
 from .merge_target import _what_to_land
@@ -61,20 +60,39 @@ def _proven_unrelated(
 ) -> bool | None:
     """True for disjoint changed paths and failed-test reach, False for overlap, None for unknown.
 
-    The selector runs on the SOURCE worktree, not the primary checkout. Its normal configured
-    bounds remain safety bounds here: anything cut, hub-limited or unreadable fails closed.
+    The selector runs on a current SOURCE checkout that already contains the target, never on a
+    fallback tree. Selector speed limits are replaced by exhaustive file-count bounds; anything
+    stale, unparsed, cut or unreadable fails closed.
     """
     test_files = _red_test_files(state.new)
     if state.checks or test_files is None or not source_branch:
         return None
     if tree is None or not _source_checkout(repo, tree, source_branch):
         return None
+    if not W.git(repo, "merge-base", "--is-ancestor", target, source_branch).ok:
+        return None
     changed = CH.changed_paths(repo, target, tip=source_branch, include=("committed",), fork=True)
     if not changed or CS._infrastructure(changed):
         return None
     if test_files.intersection(changed):
         return False
-    selection = TS.select(tree, target, changed=changed, **TSC.limits(cfg))
+    listed = TS._listed(tree)
+    if listed is None:
+        return None
+    # CI's hub/hop/budget limits are speed heuristics, not proof of disjointness. For this safety
+    # decision bound work by repository size instead, and take every import, name and read route.
+    breadth = max(1, len(listed))
+    selection = TS.select(
+        tree,
+        target,
+        changed=changed,
+        listed=listed,
+        max_files=0,
+        hub_importers=0,
+        max_hops=breadth,
+        name_max_tests=breadth + 1,
+        reads=True,
+    )
     if _uncertain(selection):
         return None
     reached = {test.path for test in selection.tests}

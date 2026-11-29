@@ -27,8 +27,8 @@ default branch, not necessarily a branch literally named `main`.
 
 `[merge].when_main_red` has four modes:
 
-- `promiscuous` (default): land only when the changed paths and the existing configured test-reach
-  selector prove the change unrelated to every new failing test. Directly changing a failing test,
+- `promiscuous` (default): land only when the changed paths and an exhaustive, repository-size-
+  bounded test-reach selection prove the change unrelated to every new failing test. Directly changing a failing test,
   changing a file that reaches it, unknown paths, a post-merge-check-only red, and cut, hub-limited
   or unreadable reach evidence are held. Files requiring whole-suite scope, unreached always-run
   guards, and a source branch not checked out at the supplied source path are also unknown, never
