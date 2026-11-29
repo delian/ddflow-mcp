@@ -316,10 +316,15 @@ def _acquire_index_lock_for_drop(lock: Path) -> OSError | None:
             return exc
 
 
+def _terminal_merge_artifacts() -> tuple[str, str, str, str]:
+    """The entire terminal merge/squash state whose later cleanup must be all-or-reported."""
+    return "MERGE_MSG", "MERGE_MODE", "AUTO_MERGE", "SQUASH_MSG"
+
+
 def _drop_terminal_merge_files(tree: Path) -> list[str]:
     """Remove terminal Git merge-message/mode files, only while index.lock is held."""
     problems = []
-    for name in ("MERGE_MSG", "MERGE_MODE", "AUTO_MERGE"):
+    for name in _terminal_merge_artifacts():
         location = _git_path(tree, name)
         if location is None:
             problems.append(f"{name}: could not locate terminal state; left alone")
@@ -335,7 +340,7 @@ def _drop_terminal_merge_files(tree: Path) -> list[str]:
 
 def _terminal_merge_files_absent(tree: Path) -> bool:
     """True only when every terminal artifact is proven absent (errors are unknown, not absent)."""
-    for name in ("MERGE_MSG", "MERGE_MODE", "AUTO_MERGE"):
+    for name in _terminal_merge_artifacts():
         location = _git_path(tree, name)
         if location is None:
             return False

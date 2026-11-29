@@ -280,6 +280,21 @@ def test_ordinary_joined_put_back_still_completes(tmp_path):
     assert not (repo / "new.py").exists()
 
 
+def test_terminal_putback_also_clears_squash_message(tmp_path):
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert _join(repo).ok
+    squash_message = repo / ".git" / "SQUASH_MSG"
+    squash_message.write_text("stale squash state\n")
+
+    paths, problems = _put_back(repo, "item", start)
+
+    assert problems == [] and set(paths) == {"code.py", "new.py"}
+    assert not squash_message.exists()
+    assert not (repo / ".git" / "MERGE_HEAD").exists()
+    assert not (repo / ".git" / "MERGE_MSG").exists()
+
+
 def test_ff_only_rechecks_actual_merge_tip_before_advancing_head(tmp_path, monkeypatch):
     repo = _repo(tmp_path)
     _run(repo, "checkout", "-q", "-b", "other")
@@ -317,6 +332,36 @@ def test_ff_only_rechecks_actual_merge_tip_before_advancing_head(tmp_path, monke
     assert not (repo / "other.txt").exists()
     assert not (repo / ".git" / "MERGE_HEAD").exists()
     assert not (repo / ".git" / "MERGE_MSG").exists()
+
+
+def test_ff_publication_and_retention_use_one_immutable_source_tip(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    target_before = _run(repo, "rev-parse", "item")
+    tree = _run(repo, "rev-parse", "item^{tree}")
+    later = _run(repo, "commit-tree", tree, "-p", target_before, "-m", "later item tip")
+    cfg = Config()
+    cfg.worktree.merge_strategy = "ff-only"
+    real = W.git
+    published = []
+
+    def advance_source_between_stage_and_publish(where, *args, **kwargs):
+        result = real(where, *args, **kwargs)
+        if args[:1] == ("rev-parse",) and args[-1] == "item^{commit}":
+            result = G.GitResult(0, later, "")
+        if args[:2] == ("update-ref", "HEAD"):
+            published.append((args, kwargs))
+        return result
+
+    monkeypatch.setattr(W, "git", advance_source_between_stage_and_publish)
+
+    r = M._merge_here(repo, cfg, "item", "ff item")
+
+    assert r.ok, r.err
+    assert published
+    assert published[0][1]["env"][M.SQUASH_OF] == target_before
+    assert _run(repo, "rev-parse", "HEAD") == target_before
+    assert _run(repo, "rev-parse", "refs/heads/item") == target_before
+    assert _run(repo, "status", "--porcelain") == ""
 
 
 def test_ff_only_lost_ref_update_restores_head_index_and_worktree(tmp_path):

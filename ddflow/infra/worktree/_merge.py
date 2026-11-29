@@ -371,7 +371,7 @@ def _finish_ff_only(tree: Path, r: G.GitResult, start: str, provenance: object) 
             r.out,
             f"ff staged but its validated MERGE_HEAD could not be dropped: {'; '.join(dropped)}",
         )
-    source_tip = _W.git(tree, "rev-parse", "--verify", "--quiet", f"{source}^{{commit}}").out
+    source_tip = source_oid
     updated = _W.git(
         tree,
         "update-ref",
