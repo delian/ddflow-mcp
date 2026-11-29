@@ -457,7 +457,13 @@ def _monitored(
     return actions, omitted
 
 
-def _merge_resume(actions: list[dict[str, Any]], lane: str, item: str, why: str) -> bool:
+def _merge_resume(
+    actions: list[dict[str, Any]],
+    lane: str,
+    item: str,
+    why: str,
+    replacement: dict[str, Any] | None = None,
+) -> bool:
     existing = next(
         (
             a
@@ -471,11 +477,19 @@ def _merge_resume(actions: list[dict[str, Any]], lane: str, item: str, why: str)
     )
     if existing is None:
         return False
-    # One lane/item is one act. The advisor adds why the lane stopped, but must not race
-    # the monitor's recovery/continuation call against the same worktree.
-    existing["evidence"].append({"kind": "lanes.advise", "detail": why})
-    if not existing.get("lane"):
-        existing["lane"] = lane
+    # The advisor adds why the lane stopped, but must not race an autonomous monitor
+    # action with an adoption question for the same lane/item.
+    if replacement is not None:
+        replacement["evidence"] = [
+            *existing.get("evidence", []),
+            {"kind": "lanes.advise", "detail": why},
+            *replacement.get("evidence", []),
+        ]
+        actions[actions.index(existing)] = replacement
+    else:
+        existing["evidence"].append({"kind": "lanes.advise", "detail": why})
+        if not existing.get("lane"):
+            existing["lane"] = lane
     return True
 
 
@@ -535,10 +549,8 @@ def _steered_step(
     adopt = verb == "resume" and _needs_adoption(controller, lane, owner)
     if rest.paused and verb == "resume":
         return None, 1
-    if verb == "resume" and _merge_resume(actions, lane, item, why):
-        return None, 0
-    if adopt:
-        action = _adopt_resume(
+    adoption = (
+        _adopt_resume(
             cfg,
             lane,
             item,
@@ -547,6 +559,13 @@ def _steered_step(
             why,
             epoch=rest.epochs.get(lane, int(facts.get("owner_epoch") or 0)),
         )
+        if adopt
+        else None
+    )
+    if verb == "resume" and _merge_resume(actions, lane, item, why, replacement=adoption):
+        return None, 0
+    if adopt:
+        action = adoption
     else:
         action = mechanical_action(
             cfg,

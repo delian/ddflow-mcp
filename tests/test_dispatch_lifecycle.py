@@ -278,6 +278,48 @@ def test_off_approval_relay_preserves_read_only_identity(repo):
     assert "agent_action" not in relay
 
 
+def test_orphan_monitor_resume_requires_epoch_checked_adoption(cfg, repo):
+    from ddflow.services.dispatch.actions import Rest, _monitor_action, contract
+
+    raw = action_row(
+        cfg, Act("resume", "ORPHAN", "clean pause"), owner="controller", now=100, remaining=1
+    )
+    row = _monitor_action(
+                cfg,
+        raw,
+        controller="controller",
+        repo=repo,
+        launch={"lane": "orphan-lane"},
+        send_max_chars=cfg.dispatch.send_max_chars,
+    )
+    assert row["mode"] == "auto"
+    result = contract(
+        cfg,
+        [row],
+        rest=Rest(
+            moves=[Move("RESUME", "orphan-lane", "stale controller")],
+            lanes={"orphan-lane": {"item": "ORPHAN", "owner": ""}},
+            owners={"orphan-lane": "adoptable:orphan"},
+            epochs={"orphan-lane": 1},
+        ),
+        controller="controller",
+        repo=repo,
+    )
+
+    assert len(result["actions"]) == 1
+    action = result["actions"][0]
+    assert action["verb"] == "resume" and action["mode"] == "ask"
+    assert action["owner"] == "operator" and action["state"] == "waiting_operator"
+    assert "lanes adopt orphan-lane --epoch 1" in action["next_call"]["cli"]
+    assert action["next_call"]["mcp"]["arguments"]["epoch"] == 1
+    assert "agent_action" not in action
+    assert not [
+        a
+        for a in result["actions"]
+        if a["item"] == "ORPHAN" and a["mode"] == "auto" and a["state"] == "actionable"
+    ]
+
+
 def test_unowned_stopped_lane_requires_explicit_adoption_not_a_fake_peer(cfg):
     from ddflow.services.dispatch.actions import Rest, contract
 
