@@ -468,16 +468,20 @@ def _evidence_text(probe: str) -> str:
     the malformed command, while evidence outside the span remains visible."""
     text = _MULTILINE_QUOTED.sub(" ", probe)
     complete: list[str] = []
+    sentinel = "\x00"
+    while sentinel in probe:
+        sentinel += "\x00"
 
     def protect(match: re.Match[str]) -> str:
         if len(match.group(1).split()) > 1 and not _quotes_a_command(match.group(0)):
             return " "
         complete.append(match.group(0))
-        return f"\x00{len(complete) - 1}\x00"
+        return f"{sentinel}{len(complete) - 1}{sentinel}"
 
     text = _QUOTED.sub(protect, text)
     text = _UNTERMINATED_QUOTED.sub(" ", text)
-    return re.sub(r"\x00(\d+)\x00", lambda match: complete[int(match.group(1))], text)
+    marker = re.escape(sentinel) + r"(\d+)" + re.escape(sentinel)
+    return re.sub(marker, lambda match: complete[int(match.group(1))], text)
 
 
 #: What the refusal asks for.

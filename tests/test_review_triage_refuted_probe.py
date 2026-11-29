@@ -337,6 +337,13 @@ def test_complete_one_word_span_preserves_outside_test_evidence(repo, tmp_path):
     assert [e.data["verdict"] for e in _triaged(repo)] == ["refuted"]
 
 
+def test_placeholder_shaped_user_text_is_an_ordinary_refusal(repo, tmp_path):
+    _setup(repo, tmp_path, gates=("critic",))
+    out = _refute(repo, "\x000\x00")
+    assert out.exit == FAIL, out
+    assert _triaged(repo) == []
+
+
 @pytest.mark.parametrize(
     "probe",
     [
