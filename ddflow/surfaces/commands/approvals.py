@@ -15,7 +15,16 @@ from .chore import _finish as finish_payload
 PAYLOADS = {
     "list": ("approvals",),
     "pending": ("approvals_pending",),
-    "log": ("approvals", "warnings", "total", "shown", "hidden"),
+    "log": (
+        "approvals",
+        "warnings",
+        "total",
+        "shown",
+        "hidden",
+        "warnings_total",
+        "warnings_shown",
+        "warnings_hidden",
+    ),
     "show": ("approval",),
     "why": ("why",),
     "request": ("id", "new", "digest"),

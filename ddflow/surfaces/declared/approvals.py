@@ -141,7 +141,7 @@ COMMANDS: tuple[Command, ...] = (
                 "limit",
                 type="integer",
                 default=None,
-                cli_help="newest N requests (default [output].max_rows; 0 lists all)",
+                cli_help="newest N rows per section (default [output].max_rows; 0 lists all when allowed)",
             ),
         ),
     ),

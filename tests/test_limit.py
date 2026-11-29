@@ -10,6 +10,7 @@ from conftest import run_cli
 from ddflow.api import _base
 from ddflow.api import approvals as API
 from ddflow.config import Config
+from ddflow.core.handlers.asks import asks_of
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 from ddflow.services.approvals import request as R
@@ -28,6 +29,23 @@ def _requests(repo: Path, count: int = 30) -> list[str]:
         state = fold(log.read_all(), strict=False)
         ids.append(R.file(log, Config(), state, canon, reason="r", now=T0 + i).id)
     return ids
+
+
+def _answer_without_proof(repo: Path, ids: list[str]) -> None:
+    log = EventLog(repo, "bot")
+    rows = asks_of(fold(log.read_all(), strict=False))
+    for ask_id in ids:
+        log.append(
+            "ask.answered",
+            ask_id,
+            {
+                "id": ask_id,
+                "outcome": "approved",
+                "digest": rows[ask_id]["digest"],
+                "by": "me",
+                "human": True,
+            },
+        )
 
 
 def _timeline(out: str) -> list[str]:
@@ -55,6 +73,37 @@ def test_json_reports_the_truncation(repo):
     body = json.loads(out)
     assert [row["id"] for row in body["approvals"]] == ids[-5:]
     assert (body["total"], body["shown"], body["hidden"]) == (30, 5, 25)
+
+
+def test_limit_bounds_the_warning_output_too(repo):
+    ids = _requests(repo, 6)
+    _answer_without_proof(repo, ids)
+
+    code, out, err = run_cli(repo, "--json", "approvals", "log", "--limit", "2")
+    assert code == 0, (out, err)
+    body = json.loads(out)
+    assert (body["total"], body["shown"], body["hidden"]) == (6, 2, 4)
+    assert body["warnings_shown"] == 2
+    assert len(body["warnings"]) == 2
+    assert body["warnings_hidden"] == body["warnings_total"] - 2
+
+    code, out, err = run_cli(repo, "approvals", "log", "--limit", "2")
+    assert code == 0, (out, err)
+    assert f"{body['warnings_hidden']} more warning(s)" in out
+    assert "--limit 0 for all" in out
+
+
+def test_allow_full_false_never_lets_a_zero_limit_lift_the_default_cap(repo):
+    ids = _requests(repo, 51)
+    assert run_cli(repo, "config", "output.max_rows", "0")[0] == 0
+    assert run_cli(repo, "config", "output.allow_full", "false")[0] == 0
+
+    for args in ((), ("--limit", "0")):
+        code, out, err = run_cli(repo, "approvals", "log", *args)
+        assert code == 0, (out, err)
+        lines = _timeline(out)
+        assert lines[-1] == "1 more (use --limit 51)", out
+        assert [line.split()[1] for line in lines[:-1]] == ids[-50:]
 
 
 def test_the_default_uses_output_max_rows_and_zero_lists_everything(repo):

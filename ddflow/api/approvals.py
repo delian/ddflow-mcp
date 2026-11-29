@@ -196,6 +196,8 @@ def approvals_log(
     """The newest approvals in the audit timeline, and what looks wrong (RA-audit)."""
     _log, cfg, st = _load(repo, agent)
     limit = cfg.output.max_rows if limit is None else limit
+    if not cfg.output.allow_full and limit == 0:
+        limit = type(cfg.output)().max_rows
     if limit < 0:
         return O.refused("approvals.log", f"limit must be 0 (all) or a positive count, got {limit}")
     floor = 0.0
@@ -209,13 +211,21 @@ def approvals_log(
     if limit:
         rows = rows[-limit:]
     warnings = AU.findings(st, cfg, events=events_of(st) or ())
+    warnings_total = len(warnings)
+    if limit:
+        warnings = warnings[:limit]
+    warnings_hidden = warnings_total - len(warnings)
     hidden = total - len(rows)
     text = "\n".join(AU.line(r) for r in rows) or "no approval requests"
     if hidden:
         text += f"\n{hidden} more (use --limit {total})"
     if warnings:
         text += "\n\nCheck:\n  " + "\n  ".join(warnings)
+        if warnings_hidden:
+            how = "--limit 0 for all" if cfg.output.allow_full else f"--limit {warnings_total}"
+            text += f"\n  {warnings_hidden} more warning(s) ({how})"
     return O.ok(
         "approvals.log", approvals=rows, warnings=warnings, total=total,
-        shown=len(rows), hidden=hidden, text=text,
+        shown=len(rows), hidden=hidden, warnings_total=warnings_total,
+        warnings_shown=len(warnings), warnings_hidden=warnings_hidden, text=text,
     )  # fmt: skip
