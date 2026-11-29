@@ -19,7 +19,7 @@ def _pending_document(path: Path) -> tuple[dict[str, Any] | None, str | None]:
         return None, None
     try:
         material = json.loads(raw)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         return None, None
     if not isinstance(material, dict):
         return None, None
@@ -36,7 +36,7 @@ def _pending_process(log, pending: Path, resident: PO.Instance) -> tuple[str, st
         return "unknown", marker_fingerprint
     if not all(
         isinstance(reservation.get(key), str) and reservation.get(key)
-        for key in ("session", "boot_id", "pidns", "start")
+        for key in ("session", "boot_id", "pidns", "start", "host")
     ):
         return "unknown", marker_fingerprint
     fields = ("session", "boot_id", "pidns", "host", "start")

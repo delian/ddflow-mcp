@@ -202,6 +202,8 @@ def _pause_ticket(event: Event) -> tuple[int, str, str]:
     identifier = event.id or event.compute_id()
     if not isinstance(identifier, str) or not identifier:
         raise ValueError("malformed pause event id")
+    if not isinstance(event.agent, str):
+        raise ValueError("malformed pause event agent")
     return event.lamport, event.agent, identifier
 
 
@@ -233,6 +235,8 @@ def _saved_transition(value: Any) -> tuple[int | str, ...] | None:
 def _newer_pause_flag(log, before: Any, default: bool, saved_transition: Any = None) -> bool | None:
     """Read appended flags which cannot predate the saved authoritative transition."""
     known = _saved_transition(saved_transition)
+    if known == ():
+        return None
     try:
         previous = {name: (size, high) for name, size, high in before}
         marks = _shard_mark(log)

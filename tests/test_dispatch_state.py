@@ -137,8 +137,32 @@ def test_finalization_preserves_replaced_reservation(repo):
     )
     assert api._complete_marker(log, stream, done, pending) is False
     assert api.FS.read_json(pending)["reservation_id"] == "newer-reserver"
+    assert not done.exists(), "mismatched reservation must not publish a completion marker"
     assert api._begin_tick(log, stream) == "done"
     assert len([ev for ev in log.read_all() if ev.kind == "dispatch.acted"]) == 1
+
+
+def test_missing_host_in_reservation_is_unknown(repo):
+    from dataclasses import asdict
+
+    from ddflow.api import dispatch as api
+
+    _pending, pending = api._tick_paths(repo, "b" * 24)
+    fields = asdict(api._resident(EventLog(repo, "controller")))
+    fields.pop("host")
+    pending.parent.mkdir(parents=True, exist_ok=True)
+    pending.write_text(json.dumps({"reservation_id": "t1", "reservation": fields}))
+    assert api._pending_process(EventLog(repo, "controller"), pending)[0] == "unknown"
+
+
+def test_deeply_nested_pending_marker_fails_closed(repo):
+    from ddflow.api import dispatch as api
+
+    _pending, done = api._tick_paths(repo, "c" * 24)
+    done.parent.mkdir(parents=True, exist_ok=True)
+    done.write_text("[" * 2000 + "]" * 2000)
+    assert api._pending_document(done) == (None, None)
+    assert api._pending_process(EventLog(repo, "controller"), done)[0] == "unknown"
 
 
 def test_pending_marker_uses_bounded_nofollow_port(repo, monkeypatch):

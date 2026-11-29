@@ -68,7 +68,9 @@ def test_warm_tick_and_pause_use_bounded_index_under_lock(repo, monkeypatch):
     monkeypatch.setattr(EventLog, "transaction", observed_tx)
     monkeypatch.setattr(EventLog, "read_all", no_history_scan)
     monkeypatch.setattr(dispatch_api, "_audit_tick", observed_audit)
+    before_pause = len(digests)
     assert dispatch(repo, agent="controller", pause=True, briefs=False).data["state"] == "paused"
+    assert len(digests) == before_pause + 1
     assert dispatch_api._pause_state(EventLog(repo, "controller")) is True
     diagnostic_calls = len(digests)
     assert dispatch(repo, agent="controller", mode="tick", briefs=False).exit == 0
@@ -266,7 +268,7 @@ def test_nonboolean_pause_payload_fails_closed(tmp_path, bad):
         mark=lambda **_kwargs: SimpleNamespace(shards=[(path.name, path.stat().st_size, 1)]),
         shards=lambda: [path],
     )
-    with pytest.raises(ValueError, match="malformed dispatch.paused"):
+    with pytest.raises(ValueError, match=r"malformed dispatch.paused"):
         _newer_pause_flag(log, [(path.name, 0, 0)], False)
 
 
@@ -543,6 +545,35 @@ def test_rewritten_prefix_invalidates_cached_pause_despite_growing_mark(repo, de
     if desired:
         assert corrected.data["starts"] == []
         assert not [a for a in corrected.data["actions"] if a["verb"] in {"refill", "resume"}]
+
+
+@pytest.mark.parametrize(
+    "saved_clock",
+    [
+        {"lamport": "5", "agent": "prior-owner", "id": "prior"},
+        {"lamport": 0, "agent": None, "id": "prior"},
+    ],
+)
+def test_malformed_saved_clock_cannot_override_order(tmp_path, saved_clock):
+    from ddflow.api.dispatch_pause import _newer_pause_flag
+
+    path = tmp_path / "restored.jsonl"
+    record = {"kind": "dispatch.paused", "subject": "dispatch", "data": {"paused": False}}
+    record["id"] = Event.from_json(json.dumps(record)).compute_id()
+    path.write_text(json.dumps(record) + "\n", encoding="utf-8")
+    log = SimpleNamespace(
+        mark=lambda **_kwargs: SimpleNamespace(shards=[(path.name, path.stat().st_size, 1)]),
+        shards=lambda: [path],
+    )
+    assert _newer_pause_flag(log, [(path.name, 0, 0)], True, saved_clock) is None
+
+
+def test_full_replay_rejects_missing_agent_type():
+    from ddflow.api.dispatch_pause import _pause_transition
+
+    malformed = Event(kind="dispatch.paused", subject="dispatch", agent=None, data={"paused": True})
+    with pytest.raises(ValueError, match="agent"):
+        _pause_transition([malformed])
 
 
 def test_restored_shard_with_older_pause_cannot_override_newer_cache(repo):
