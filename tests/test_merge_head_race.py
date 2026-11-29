@@ -2054,7 +2054,7 @@ def test_a_staged_resolution_by_another_agent_is_left_alone(tmp_path):
     assert _run(repo, "show", ":code.py") == "resolved and staged by another agent"
 
 
-def test_a_failed_squash_commit_with_a_failed_reset_puts_back_its_paths(tmp_path, monkeypatch):
+def test_a_failed_squash_commit_puts_back_its_paths_without_a_reset(tmp_path, monkeypatch):
     repo = _repo(tmp_path)
     real = W.git
 
@@ -2062,7 +2062,7 @@ def test_a_failed_squash_commit_with_a_failed_reset_puts_back_its_paths(tmp_path
         if args[:1] == ("commit",):
             return G.GitResult(128, "", RACE)
         if args[:2] == ("reset", "--merge"):
-            return G.GitResult(128, "", "error: Entry 'x' not uptodate. Cannot merge.")
+            raise AssertionError("shared reset is forbidden")
         return real(where, *args, **kw)
 
     monkeypatch.setattr(W, "git", git)

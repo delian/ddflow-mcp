@@ -12,8 +12,6 @@ from test_merge_head_race import (
     _run,
 )
 
-from ddflow.infra.worktree import _merge_provenance as MP
-
 
 def test_a_directory_rename_target_is_known_as_the_merges(tmp_path):
     """HEAD renamed old/ to new/ and the branch added old/added.py: git stages
@@ -128,9 +126,12 @@ def test_a_merge_head_that_is_not_this_merges_is_never_dropped(tmp_path):
     _run(repo, "add", "-A")
     _run(repo, "commit", "-qm", "other work")
     _run(repo, "checkout", "-q", "main")
+    assert _join(repo).ok
+    assert G.run(repo, "merge", "--quit").ok
+    assert G.run(repo, "reset", "--merge").ok
     assert G.run(repo, "merge", "--no-ff", "--no-commit", "other").ok  # someone else's
 
-    _paths, problems = MP._put_back(repo, "item", start)
+    _paths, problems = _put_back(repo, "item", start)
 
     assert problems
     assert G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok

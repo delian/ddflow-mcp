@@ -17,8 +17,8 @@ outside that set is never read or touched. For each own path that is staged or u
 * anything else (someone edited it, or edited and re-staged it): left exactly as found and
   reported as a PROBLEM, never as put back.
 
-MERGE_HEAD is dropped with ``git merge --quit`` (which touches no file) only when every path
-was put back; otherwise it stays, so the half-merge stays visible to a person and `doctor`.
+Lineage and marker removal belong to the owning transaction; these per-path
+capture/index helpers accept its lineage callbacks and never decide ownership themselves.
 """
 
 from __future__ import annotations

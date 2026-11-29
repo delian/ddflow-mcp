@@ -231,7 +231,7 @@ def test_squash_absent_marker_is_a_strategy_scoped_rid_not_stale_or_foreign(tmp_
     )
     assert G.run(repo, *args).ok
     staging = MP._observe_merge_attempt(repo, token, "item")
-    assert MP._drop_own_merge_head(repo, "item", staging) == []
+    assert MP._drop_own_merge_head(repo, staging, terminal=False) == []
 
     provenance = MP._observe_merge_attempt(repo, token, "item", squash=True)
 
@@ -258,6 +258,28 @@ def test_ordinary_joined_put_back_still_completes(tmp_path):
     assert not (repo / "new.py").exists()
 
 
+def test_ff_only_lost_ref_update_restores_head_index_and_worktree(tmp_path):
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    lock = repo / ".git" / "refs" / "heads" / "main.lock"
+    lock.write_bytes(b"")
+
+    cfg = Config()
+    cfg.worktree.merge_strategy = "ff-only"
+    try:
+        r = M._merge_here(repo, cfg, "item", "ff item")
+    finally:
+        lock.unlink(missing_ok=True)
+
+    assert not r.ok
+    assert _run(repo, "rev-parse", "HEAD") == start
+    assert _run(repo, "diff", "--cached", "--name-only") == ""
+    assert (repo / "code.py").read_text() == "base\n"
+    assert not (repo / "new.py").exists()
+    assert not (repo / ".git" / "MERGE_HEAD").exists()
+    assert not (repo / ".git" / "MERGE_MSG").exists()
+
+
 def test_an_own_conflicted_merge_is_put_back_and_closed(tmp_path):
     repo = _repo(tmp_path)
     (repo / "code.py").write_text("main\n")
@@ -267,6 +289,7 @@ def test_an_own_conflicted_merge_is_put_back_and_closed(tmp_path):
 
     assert not r.ok and "is as it was" in r.err
     assert not G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
+    assert not (repo / ".git" / "MERGE_MSG").exists()
     assert _run(repo, "diff", "--cached", "--name-only") == ""
     assert (repo / "code.py").read_text() == "main\n"
     assert not (repo / "new.py").exists()
@@ -283,10 +306,12 @@ def test_an_already_open_merge_is_neither_restarted_nor_aborted(tmp_path):
     assert (repo / "code.py").read_text() == "item\n"
 
 
-def test_provenance_comment_does_not_leak_into_successful_commit_message(tmp_path):
+def test_provenance_suffix_preserves_caller_comment_lines_in_commit_message(tmp_path):
     repo = _repo(tmp_path)
+    message = "merge item\n\n# keep me\n\nbody"
 
-    r = M._merge_here(repo, Config(), "item", "merge item")
+    r = M._merge_here(repo, Config(), "item", message)
 
     assert r.ok, r.err
-    assert _run(repo, "log", "-1", "--pretty=%B") == "merge item"
+    assert _run(repo, "log", "-1", "--pretty=%B") == message
+    assert "ddflow-merge-attempt" not in _run(repo, "log", "-1", "--pretty=%B")

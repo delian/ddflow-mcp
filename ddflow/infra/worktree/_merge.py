@@ -10,6 +10,7 @@ from .. import git as G
 from .. import worktree as _W
 from ._locate import Worktree, _ignore_inside, list_worktrees, repo_root, scratch_tree
 from ._merge_provenance import (
+    _commit_oid,
     _drop_own_merge_head,
     _merge_attempt_args,
     _merge_git_env,
@@ -323,6 +324,82 @@ def _finish_failed_merge(
     return None
 
 
+def _ff_only_precheck(tree: Path, source: str, start: str) -> G.GitResult | None:
+    """Refuse non-ff or unknown ancestry before an ff attempt touches its checkout."""
+    target = _commit_oid(tree, source)
+    if not target:
+        return G.GitResult(GIT_REFUSED, "", f"could not resolve {source} as a commit")
+    if target == start:
+        return G.GitResult(0, "", "Already up to date", attempted=False)
+    ancestor = _W.git(tree, "merge-base", "--is-ancestor", start, target)
+    if ancestor.ok:
+        return None
+    reason = (
+        "not possible to fast-forward"
+        if ancestor.code == 1 and not ancestor.unavailable
+        else f"could not prove fast-forward ancestry ({ancestor.err or ancestor.code})"
+    )
+    return G.GitResult(GIT_REFUSED, ancestor.out, reason)
+
+
+def _finish_ff_only(tree: Path, r: G.GitResult, start: str, provenance: object) -> G.GitResult:
+    """Finish a token-staged ff with an atomic expected-start ref update, or put it back."""
+    if not r.ok:
+        return r
+    if provenance.error:
+        return G.GitResult(
+            GIT_REFUSED, r.out, f"ff merge attempt has no RID: {provenance.error}; nothing removed"
+        )
+    source_oid = provenance.candidate[1]
+    source = provenance.source
+    dropped = _drop_own_merge_head(tree, provenance, terminal=False)
+    if dropped:
+        return G.GitResult(
+            GIT_REFUSED,
+            r.out,
+            f"ff staged but its validated MERGE_HEAD could not be dropped: {'; '.join(dropped)}",
+        )
+    source_tip = _W.git(tree, "rev-parse", "--verify", "--quiet", f"{source}^{{commit}}").out
+    updated = _W.git(
+        tree,
+        "update-ref",
+        "HEAD",
+        source_oid,
+        start,
+        env={SQUASH_OF: source_tip},
+    )
+    attempt = provenance.candidate[0]
+    terminal = _observe_merge_attempt(tree, attempt, source, squash=True)
+    if not updated.ok:
+        if head_sha(tree) != start:
+            return G.GitResult(
+                GIT_REFUSED,
+                r.out,
+                f"{updated.err or updated.out}\n\nHEAD no longer equals this ff attempt's start. "
+                "The checkout and merge metadata were not rolled back; inspect their owner.",
+            )
+        refusal = _put_back_refusal(
+            tree, source, start, updated, provenance=terminal
+        ) or _merge_open_refusal(tree, updated)
+        if refusal is not None:
+            return refusal
+        return G.GitResult(
+            GIT_REFUSED,
+            r.out,
+            f"{updated.err or updated.out}\n\nThe ff attempt's paths and terminal merge state "
+            f"were put back one by one; HEAD remains {start[:12]} and {tree} is as it was.",
+        )
+    cleanup = _drop_own_merge_head(tree, terminal)
+    if cleanup:
+        return G.GitResult(
+            GIT_REFUSED,
+            updated.out,
+            f"HEAD advanced to {source_oid[:12]} but terminal merge-state cleanup failed: "
+            f"{'; '.join(cleanup)}; inspect `git -C {tree} status`.",
+        )
+    return G.GitResult(0, updated.out or r.out, updated.err)
+
+
 def _merge_here(tree: Path, cfg: Config, source: str, message: str) -> G.GitResult:
     # NO blanket dirty check here. An earlier version refused whenever the primary had
     # any modified tracked file, on the stated grounds that "a merge would mix them
@@ -346,6 +423,12 @@ def _merge_here(tree: Path, cfg: Config, source: str, message: str) -> G.GitResu
     if refusal is not None:
         return refusal
     start = head_sha(tree)  # what this attempt merges into; HEAD may move under it
+    ff_only = cfg.worktree.merge_strategy == "ff-only" and bool(start)
+    if ff_only:
+        blocked = _ff_only_precheck(tree, source, start)
+        if blocked is not None:
+            return blocked
+        args = ["merge", "--no-ff", "--no-commit", "-m", message, source]
     attempt = _new_merge_attempt()
     squash = False  # staged as no-ff --no-commit even for squash
     r = _merge_retrying_stash(tree, _merge_attempt_args(args, attempt), cfg)
@@ -358,6 +441,8 @@ def _merge_here(tree: Path, cfg: Config, source: str, message: str) -> G.GitResu
     )
     if finished is not None:
         return finished
+    if ff_only:
+        return _finish_ff_only(tree, r, start, provenance)
     if r.ok and cfg.worktree.merge_strategy == "squash":
         # `git merge --squash` STAGES the result and commits nothing -- `-m` is accepted
         # and ignored. So a squash "merge" used to report success with the work sitting
@@ -375,7 +460,7 @@ def _merge_here(tree: Path, cfg: Config, source: str, message: str) -> G.GitResu
                 f"{tree} status`; retry only after the actual owner concludes or explicitly "
                 "abandons that merge. No automatic reset or commit is authorized.",
             )
-        dropped = _drop_own_merge_head(tree, source, provenance)
+        dropped = _drop_own_merge_head(tree, provenance, terminal=False)
         if dropped:
             return G.GitResult(
                 GIT_REFUSED,
@@ -385,6 +470,7 @@ def _merge_here(tree: Path, cfg: Config, source: str, message: str) -> G.GitResu
                 f"`git -C {tree} status` and named locks; retry only after the actual owner "
                 "concludes or explicitly abandons its merge.",
             )
+        attempt = provenance.candidate[0]  # a successful retry's token, not the initial one
         # Names what is squashed, so the lease hook can see the commit is exactly the
         # automatic merge (enforce.clean_merge_conclusion) -- as git's own GITHEAD_
         # does for a real merge.
@@ -407,6 +493,15 @@ def _merge_here(tree: Path, cfg: Config, source: str, message: str) -> G.GitResu
                 GIT_REFUSED, c.out, f"squash staged but commit failed: {c.err or c.out}\n\n{state}"
             )
 
+        final = _observe_merge_attempt(tree, attempt, source, squash=True)
+        cleanup = _drop_own_merge_head(tree, final)
+        if cleanup:
+            return G.GitResult(
+                GIT_REFUSED,
+                c.out,
+                f"the squash commit succeeded but terminal merge-state cleanup failed: "
+                f"{'; '.join(cleanup)}; HEAD was not rolled back. Inspect `git -C {tree} status`.",
+            )
         return c
     return r
 

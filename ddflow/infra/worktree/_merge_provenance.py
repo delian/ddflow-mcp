@@ -25,6 +25,7 @@ from .. import worktree as _W
 from . import _mergeroll as RB
 
 _ATTEMPT_LINE = "# ddflow-merge-attempt: "
+_SCISSORS_LINE = "# ------------------------ >8 ------------------------"
 _SQUASH_ABSENT = "<squash-no-merge-head>"
 _INHERIT_STRATEGY = object()
 _CAT_FILE_FIELD_COUNT = 3
@@ -53,20 +54,28 @@ def _merge_attempt_args(args: list[str], token: str) -> list[str]:
     """Attach token to the merge's private MERGE_MSG, later stripped from commit history."""
     out = list(args)
     at = out.index("-m") + 1
-    out[at] = f"{out[at]}\n\n{_ATTEMPT_LINE}{token}"
+    out[at] = f"{out[at]}\n\n{_SCISSORS_LINE}\n{_ATTEMPT_LINE}{token}"
+    flags = ["--edit", "--cleanup=scissors"]
+    if out[0] == "merge":
+        out[-1:-1] = flags
+    elif out[0] == "commit":
+        out.extend(flags)
     return out
 
 
 def _merge_git_env() -> dict[str, str]:
-    """Strip only provenance comments on commit, retaining inherited Git config entries."""
+    """Cut only the provenance suffix on commit, retaining inherited Git config entries."""
     try:
         index = int(ENV.get("GIT_CONFIG_COUNT", "0") or "0")
     except ValueError:
         index = 0
     return {
-        "GIT_CONFIG_COUNT": str(index + 1),
-        f"GIT_CONFIG_KEY_{index}": "commit.cleanup",
-        f"GIT_CONFIG_VALUE_{index}": "strip",
+        "GIT_EDITOR": "true",
+        "GIT_CONFIG_COUNT": str(index + 2),
+        f"GIT_CONFIG_KEY_{index}": "core.commentString",
+        f"GIT_CONFIG_VALUE_{index}": "#",
+        f"GIT_CONFIG_KEY_{index + 1}": "commit.cleanup",
+        f"GIT_CONFIG_VALUE_{index + 1}": "scissors",
     }
 
 
@@ -277,7 +286,7 @@ def _put_back_locked(tree: Path, source: str, start: str, provenance: _MergeProv
         if (message := RB._left_on_disk(tree, path, start))
     ]
     if not problems:
-        problems += _drop_own_merge_head(tree, source, provenance)
+        problems += _drop_own_merge_head(tree, provenance)
     return paths, problems
 
 
@@ -307,13 +316,51 @@ def _acquire_index_lock_for_drop(lock: Path) -> OSError | None:
             return exc
 
 
-def _drop_own_merge_head(tree: Path, source: str, provenance: _MergeProvenance) -> list[str]:
-    """Hold Git's real index.lock across final candidate validation and marker unlink."""
-    if provenance.candidate[1] == _SQUASH_ABSENT:
+def _drop_terminal_merge_files(tree: Path) -> list[str]:
+    """Remove terminal Git merge-message/mode files, only while index.lock is held."""
+    problems = []
+    for name in ("MERGE_MSG", "MERGE_MODE", "AUTO_MERGE"):
+        location = _git_path(tree, name)
+        if location is None:
+            problems.append(f"{name}: could not locate terminal state; left alone")
+            continue
+        try:
+            location.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            problems.append(f"{name}: could not remove terminal state ({exc}); left alone")
+    return problems
+
+
+def _terminal_merge_files_absent(tree: Path) -> bool:
+    """True only when every terminal artifact is proven absent (errors are unknown, not absent)."""
+    for name in ("MERGE_MSG", "MERGE_MODE", "AUTO_MERGE"):
+        location = _git_path(tree, name)
+        if location is None:
+            return False
+        try:
+            location.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return False
+        return False
+    return True
+
+
+def _drop_own_merge_head(
+    tree: Path, provenance: _MergeProvenance, *, terminal: bool = True
+) -> list[str]:
+    """Hold Git's index.lock across final RID validation and terminal state removal."""
+    squash = provenance.squash or provenance.candidate[1] == _SQUASH_ABSENT
+    if squash and provenance.error and _terminal_merge_files_absent(tree):
+        return []
+    if squash and not terminal:
         return []
     location = _git_path(tree, "MERGE_HEAD")
     index = _git_path(tree, "index")
-    if location is None or index is None:
+    if index is None or (location is None and not squash):
         return ["MERGE_HEAD/index: could not locate their locks; left alone"]
     index_lock = index.with_name(f"{index.name}.lock")
     marker_lock = location.with_name(f"{location.name}.lock")
@@ -333,17 +380,21 @@ def _drop_own_merge_head(tree: Path, source: str, provenance: _MergeProvenance) 
             )
         else:
             index_created = True
-            RFS.atomic_write(marker_lock, b"", mode=0o600, exclusive=True, fsync=False)
-            marker_created = True
+            if not squash:
+                RFS.atomic_write(marker_lock, b"", mode=0o600, exclusive=True, fsync=False)
+                marker_created = True
             if not _current(tree, provenance):
                 problem = "MERGE_HEAD lineage changed at its locked index; left alone"
             else:
-                try:
-                    _unlink_validated_merge_head(location)
-                except OSError as exc:
-                    problem = (
-                        f"MERGE_HEAD: could not remove the validated marker ({exc}); left alone"
-                    )
+                if not squash:
+                    try:
+                        _unlink_validated_merge_head(location)
+                    except OSError as exc:
+                        problem = (
+                            f"MERGE_HEAD: could not remove the validated marker ({exc}); left alone"
+                        )
+                if not problem and terminal:
+                    release_problems += _drop_terminal_merge_files(tree)
     except OSError as exc:
         problem = (
             f"MERGE_HEAD: could not lock its validated lineage for removal ({exc}); left alone"
