@@ -184,18 +184,6 @@ def approvals_withdraw(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome
     return O.ok("approvals.withdraw", id=ask_id, text=f"{ask_id} withdrawn")
 
 
-def _bounded_warnings(warnings: list[str], cfg, st, limit: int) -> list[str]:
-    """Newest findings, with trailing standing notes kept from displacing them."""
-    if not limit:
-        return warnings
-    notes = AU.standing_notes(cfg, st)
-    dynamic_total = (
-        len(warnings) - len(notes) if notes and warnings[-len(notes) :] == notes else len(warnings)
-    )
-    first = max(0, dynamic_total - limit)
-    return warnings[first : first + limit]
-
-
 def approvals_log(
     repo: Path,
     *,
@@ -208,10 +196,11 @@ def approvals_log(
     """The newest approvals in the audit timeline, and what looks wrong (RA-audit)."""
     _log, cfg, st = _load(repo, agent)
     limit = cfg.output.max_rows if limit is None else limit
-    if not cfg.output.allow_full and limit == 0:
-        limit = type(cfg.output)().max_rows
     if limit < 0:
         return O.refused("approvals.log", f"limit must be 0 (all) or a positive count, got {limit}")
+    if not cfg.output.allow_full:
+        cap = cfg.output.max_rows or type(cfg.output)().max_rows
+        limit = cap if not limit else min(limit, cap)
     floor = 0.0
     if since:
         try:
@@ -224,16 +213,26 @@ def approvals_log(
         rows = rows[-limit:]
     warnings = AU.findings(st, cfg, events=events_of(st) or ())
     warnings_total = len(warnings)
-    warnings = _bounded_warnings(warnings, cfg, st, limit)
+    if limit:
+        warnings = warnings[:limit]
     warnings_hidden = warnings_total - len(warnings)
     hidden = total - len(rows)
     text = "\n".join(AU.line(r) for r in rows) or "no approval requests"
     if hidden:
-        text += f"\n{hidden} more (use --limit {total})"
+        how = (
+            f"use --limit {total}"
+            if cfg.output.allow_full
+            else "[output].allow_full = false; narrow with --since, --verb or --agent-filter"
+        )
+        text += f"\n{hidden} more ({how})"
     if warnings:
         text += "\n\nCheck:\n  " + "\n  ".join(warnings)
         if warnings_hidden:
-            how = "--limit 0 for all" if cfg.output.allow_full else f"--limit {warnings_total}"
+            how = (
+                "--limit 0 for all"
+                if cfg.output.allow_full
+                else "[output].allow_full = false; narrow with --since, --verb or --agent-filter"
+            )
             text += f"\n  {warnings_hidden} more warning(s) ({how})"
     return O.ok(
         "approvals.log", approvals=rows, warnings=warnings, total=total,

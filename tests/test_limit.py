@@ -86,8 +86,8 @@ def test_limit_bounds_the_warning_output_too(repo):
     assert body["warnings_shown"] == 2
     assert len(body["warnings"]) == 2
     assert body["warnings_hidden"] == body["warnings_total"] - 2
-    assert all(any(ask_id in warning for warning in body["warnings"]) for ask_id in ids[-2:])
-    assert not any(ids[0] in warning for warning in body["warnings"])
+    assert all(any(ask_id in warning for warning in body["warnings"]) for ask_id in ids[:2])
+    assert not any(ids[-1] in warning for warning in body["warnings"])
 
     code, out, err = run_cli(repo, "approvals", "log", "--limit", "2")
     assert code == 0, (out, err)
@@ -95,17 +95,27 @@ def test_limit_bounds_the_warning_output_too(repo):
     assert "--limit 0 for all" in out
 
 
-def test_allow_full_false_never_lets_a_zero_limit_lift_the_default_cap(repo):
+def test_allow_full_false_clamps_zero_and_oversized_limits(repo):
     ids = _requests(repo, 51)
-    assert run_cli(repo, "config", "output.max_rows", "0")[0] == 0
     assert run_cli(repo, "config", "output.allow_full", "false")[0] == 0
 
-    for args in ((), ("--limit", "0")):
+    cases = (
+        ("0", (), 50),
+        ("0", ("--limit", "0"), 50),
+        ("5", (), 5),
+        ("5", ("--limit", "0"), 5),
+        ("5", ("--limit", "100000"), 5),
+    )
+    for configured, args, shown in cases:
+        assert run_cli(repo, "config", "output.max_rows", configured)[0] == 0
         code, out, err = run_cli(repo, "approvals", "log", *args)
         assert code == 0, (out, err)
         lines = _timeline(out)
-        assert lines[-1] == "1 more (use --limit 51)", out
-        assert [line.split()[1] for line in lines[:-1]] == ids[-50:]
+        assert lines[-1] == (
+            f"{51 - shown} more ([output].allow_full = false; "
+            "narrow with --since, --verb or --agent-filter)"
+        ), out
+        assert [line.split()[1] for line in lines[:-1]] == ids[-shown:]
 
 
 def test_the_default_uses_output_max_rows_and_zero_lists_everything(repo):
