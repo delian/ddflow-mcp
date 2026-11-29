@@ -185,10 +185,9 @@ def triage(
     that answers it. Any re-triage of a settled finding needs ``replace=True``.
     Appends a `review.triaged` event;
     the gate's outcome is untouched
-    (decision D-review-triage: a review that reported findings stays `failed`, and that
-    does not block completion -- the log now shows what became of each finding) --
-    except once the review budget is spent: the triage that settles the gate's LAST
-    finding records it passed on refutation, flagged (`_settle_after_cap`).
+    (decision D-review-triage), except for the immediate all-refuted and after-cap
+    settlements in `triaging_settle`, subject to their confirmed-finding and stale-tree
+    restrictions.
 
     Finding numbers are per gate, so an omitted ``gate`` is never defaulted (bug
     Bca71987363): it resolves only when exactly one gate has numbered findings, else it
