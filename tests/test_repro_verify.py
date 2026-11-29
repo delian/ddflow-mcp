@@ -280,6 +280,26 @@ def test_mcp_evidence_is_stored_verbatim_never_executed(proj):
     assert bug.reproduced == ""  # ... with no repro run behind it
 
 
+def test_cli_evidence_is_stored_like_mcp_evidence(proj):
+    """B779451bee4: CLI bug found accepts --evidence and stores it on the bug record,
+    matching ddflow_bug_found over MCP."""
+    evidence = "shell-only probe: pytest failed before the fix"
+    code, out, err = run_cli(
+        proj,
+        "--json",
+        "bug",
+        "found",
+        "--summary",
+        "CLI evidence parity",
+        "--evidence",
+        evidence,
+    )
+    assert code == 0, (out, err)
+    body = json.loads(out)
+    bug = state(proj).bugs[body["id"]]
+    assert bug.found_evidence == evidence
+
+
 def test_the_capture_is_a_scratch_file_not_an_in_process_buffer(proj, monkeypatch):
     # Pins the mechanism: the budget must bound the run ITSELF, not cut after it. The
     # line runs in a subshell whose whole output redirects into a tail file OUTSIDE the
