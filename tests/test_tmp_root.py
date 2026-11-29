@@ -164,6 +164,31 @@ def test_a_lane_gets_its_own_tmpdir_not_the_launchers(tmp_path, monkeypatch):
     assert "UV_CACHE_DIR" not in env and "XDG_CACHE_HOME" not in env
 
 
+def test_env_for_makes_its_exported_root_before_a_child_uses_it(tmp_path):
+    """B7c2eee108b: pytest creates ``pytest-of-<user>`` without making its exported parent."""
+    repo = tmp_path / "proj"
+    env = TR.env_for(repo, _cfg(cache_in_project=False), "lane-7")
+    lane = repo / ".ddflow" / "local" / "tmp" / "lane-7"
+    assert env["TMPDIR"] == str(lane)
+    assert env["PYTEST_DEBUG_TEMPROOT"] == str(lane)
+
+    child = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import os; from pathlib import Path; "
+            "root = Path(os.environ['PYTEST_DEBUG_TEMPROOT']); "
+            "(root / 'pytest-of-unknown').mkdir()",
+        ],
+        env={**os.environ, **env},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert child.returncode == 0, child.stderr
+    assert lane.is_dir() and stat.S_IMODE(lane.stat().st_mode) == 0o700
+
+
 def test_the_caches_move_into_the_project_unless_turned_off(tmp_path):
     repo = tmp_path / "proj"
     assert "UV_CACHE_DIR" not in TR.env_for(repo, _cfg(cache_in_project=False), "lane-7")
