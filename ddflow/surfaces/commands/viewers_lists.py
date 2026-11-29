@@ -312,7 +312,7 @@ _OTHER_OWN = {
 
 
 def _refuse(a, c: Ctx, reason: str) -> int:
-    if c.json:
+    if c.json and a.kind != _DECISION_LIST.path[0]:
         emit_json({**empty_list(a.kind), "reason": reason})
     print(reason, file=sys.stderr)
     return REFUSED
@@ -320,11 +320,11 @@ def _refuse(a, c: Ctx, reason: str) -> int:
 
 def _other_viewer(a, c: Ctx) -> int:
     """Route a generic list kind to the verb that already owns its read contract."""
-    stray = [
-        f"--{p.name}"
-        for p in (*_union_params(), Param("query"))
-        if p.name not in _OTHER_OWN[a.kind] and getattr(a, p.name, None) not in (None, False)
-    ]
+    stray = []
+    for p in (*_union_params(), Param("query")):
+        value = getattr(a, p.name, None)
+        if p.name not in _OTHER_OWN[a.kind] and value is not None and value is not False:
+            stray.append(f"--{p.name}")
     if stray:
         return _refuse(
             a, c, f"{a.kind} has no {', '.join(stray)} (`list {a.kind}` does not take it)"
@@ -398,6 +398,11 @@ LIST_COMMAND = Command(
     ),
     handler=cmd_list_any,
     via=("ddflow_list", "task"),
+    epilog=(
+        "For kind=decision: --all includes superseded decisions; "
+        "--since keeps only decisions recorded at or after an ISO date; "
+        "--limit returns the newest N decisions (default 25; 0 = all)."
+    ),
 )
 
 

@@ -2162,6 +2162,9 @@
     --sort {severity}     order the rows by severity (critical first, id as the tiebreak); default:
                           newest change first
   
+  For kind=decision: --all includes superseded decisions; --since keeps only decisions recorded at
+  or after an ISO date; --limit returns the newest N decisions (default 25; 0 = all).
+  
   '''
 # ---
 # name: test_help[ddflow loops]

@@ -55,7 +55,12 @@ def test_list_decision_parses_its_own_filters_and_refuses_other_kinds_filters() 
     assert args.kind == "decision"
     assert (args.all, args.since, args.limit) == (True, "2000-01-01", 7)
 
-    filter_cases = (("offset", "1"), ("sort", "severity"), ("state", "accepted"))
+    filter_cases = (
+        ("offset", "1"),
+        ("offset", "0"),
+        ("sort", "severity"),
+        ("state", "accepted"),
+    )
     for flag, value in filter_cases:
         # Parsing the union is intentional: the kind-specific owner must reject a filter it
         # does not declare rather than silently dropping it.
@@ -86,10 +91,36 @@ def test_b7e7ba7f86b_list_decision_matches_decision_list(repo) -> None:
 def test_list_decision_rejects_filters_not_on_the_declared_command(repo) -> None:
     _seed_decision(repo)
 
-    for flag, value in (("offset", "1"), ("sort", "severity"), ("state", "accepted")):
+    for flag, value in (
+        ("offset", "1"),
+        ("offset", "0"),
+        ("sort", "severity"),
+        ("state", "accepted"),
+    ):
         code, out, err = run_cli(repo, "list", "decision", f"--{flag}", value)
         assert code == 3, (flag, out, err)
         assert f"--{flag}" in err, (flag, out, err)
+
+
+def test_list_decision_unsupported_filter_json_is_a_refusal_not_empty_rows(repo) -> None:
+    _seed_decision(repo)
+
+    code, out, err = run_cli(repo, "--json", "list", "decision", "--offset", "1")
+    assert code == 3, (out, err)
+    body = json.loads(out)
+    assert body["schema"] == "decision_list@1"
+    assert body["refusal"]["exit"] == 3
+    assert "--offset" in body["refusal"]["reason"]
+    assert "rows" not in body
+
+
+def test_list_decision_help_names_canonical_filter_meanings(repo) -> None:
+    code, out, err = run_cli(repo, "list", "decision", "--help")
+    assert code == 0, (out, err)
+    help_text = " ".join(out.split())
+    assert "--all includes superseded decisions" in help_text
+    assert "--since keeps only decisions recorded at or after an ISO date" in help_text
+    assert "--limit returns the newest N decisions (default 25; 0 = all)" in help_text
 
 
 @pytest.mark.parametrize(
