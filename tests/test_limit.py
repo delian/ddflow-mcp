@@ -75,7 +75,7 @@ def test_json_reports_the_truncation(repo):
     assert (body["total"], body["shown"], body["hidden"]) == (30, 5, 25)
 
 
-def test_limit_bounds_the_warning_output_too(repo):
+def test_limit_keeps_the_first_warning_entries_and_counts_hidden(repo):
     ids = _requests(repo, 6)
     _answer_without_proof(repo, ids)
 
@@ -116,6 +116,14 @@ def test_allow_full_false_clamps_zero_and_oversized_limits(repo):
             "narrow with --since, --verb or --agent-filter)"
         ), out
         assert [line.split()[1] for line in lines[:-1]] == ids[-shown:]
+
+    _answer_without_proof(repo, ids)
+    code, out, err = run_cli(repo, "approvals", "log", "--limit", "5")
+    assert code == 0, (out, err)
+    assert (
+        "more warning(s) (cap locked by [output].allow_full = false; "
+        "raise [output].max_rows to see more)" in out
+    )
 
 
 def test_the_default_uses_output_max_rows_and_zero_lists_everything(repo):

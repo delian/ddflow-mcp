@@ -214,6 +214,8 @@ def approvals_log(
     warnings = AU.findings(st, cfg, events=events_of(st) or ())
     warnings_total = len(warnings)
     if limit:
+        # Keep the generated order: mixed warning sources have no common timestamp;
+        # "newest" describes approval requests, not these heterogeneous audit findings.
         warnings = warnings[:limit]
     warnings_hidden = warnings_total - len(warnings)
     hidden = total - len(rows)
@@ -231,7 +233,7 @@ def approvals_log(
             how = (
                 "--limit 0 for all"
                 if cfg.output.allow_full
-                else "[output].allow_full = false; narrow with --since, --verb or --agent-filter"
+                else "cap locked by [output].allow_full = false; raise [output].max_rows to see more"
             )
             text += f"\n  {warnings_hidden} more warning(s) ({how})"
     return O.ok(
