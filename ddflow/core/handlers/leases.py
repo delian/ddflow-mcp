@@ -194,6 +194,7 @@ def _late_renewal(it: Item, d: dict[str, Any]) -> None:
         return
     hit = max(own, key=lambda c: c["lease"]["acquired_at"])
     _widen(it, _key(hit), at)
+    _fold_claiming_session_windows(it, _key(hit), d)
     claim = {k: v for k, v in hit.items() if k != "by"}
     rivals = _clashing(_known(it), claim)
     if not rivals:
@@ -212,6 +213,17 @@ def _fold_claiming_session(lease: Lease, d: dict[str, Any]) -> None:
     """A same-holder re-claim transfers independently of lease-clock advancement."""
     if "session" in d:
         lease.session = str(d.get("session") or "")
+
+
+def _fold_claiming_session_windows(it: Item, key: tuple[str, float], d: dict[str, Any]) -> None:
+    """Carry the new claimant on EVERY record of one claim window, including its display."""
+    if "session" not in d:
+        return
+    for claim in [*it.lease_contest, *it.displaced]:
+        if _key(claim) == key:
+            claim["lease"]["session"] = str(d.get("session") or "")
+    if it.lease is not None and _key(_claim(it.lease)) == key:
+        _fold_claiming_session(it.lease, d)
 
 
 def _h_lease_renewed(st: State, ev: Event) -> None:
@@ -234,7 +246,7 @@ def _h_lease_renewed(st: State, ev: Event) -> None:
     # A same-holder re-claim transfers its claimant even if its `at` is older than the latest
     # heartbeat: only the lease clock is monotonic. The guards above still exclude former holders
     # and prior claim windows; every OTHER attachment stays behind the backward-clock return.
-    _fold_claiming_session(it.lease, d)
+    _fold_claiming_session_windows(it, _key(_claim(it.lease)), d)
     # A renewal may only move the clock FORWARD. A stale renewal reordered after a
     # re-acquisition would otherwise set `renewed_at` back to its own older timestamp,
     # and a live lease would read as expired -- inviting another agent to take an item

@@ -22,6 +22,7 @@ from pathlib import Path
 
 import pytest
 from conftest import run_cli
+from helpers import make_event as _make_event
 
 from ddflow.api import lifecycle as A
 from ddflow.api.lifecycle import leaving as P
@@ -192,6 +193,51 @@ def test_the_session_less_claimer_still_leaves_its_own_claim(repo, where, monkey
     assert A.claim(repo, "T1", agent="", called_from=where).exit == 0
     out = P.stop(repo, agent="", called_from=where, auto=True)
     assert out.data.get("paused") == ["T1"], out.data
+
+
+def test_late_re_claim_session_survives_contestant_redisplay():
+    """Rival release promotes the renewed claim window AND its new controlling session."""
+    added = _make_event("task.added", "T", 1, title="t")
+    first = _make_event(
+        "lease.acquired",
+        "T",
+        2,
+        "lane",
+        holder="lane",
+        clone="clone-1",
+        at=1000.0,
+        ttl_s=1000,
+        session="s1",
+    )
+    rival = _make_event(
+        "lease.acquired",
+        "T",
+        3,
+        "lane",
+        holder="lane",
+        clone="clone-2",
+        at=1100.0,
+        ttl_s=1000,
+        session="other-clone-session",
+    )
+    renewed = _make_event(
+        "lease.renewed",
+        "T",
+        4,
+        "lane",
+        holder="lane",
+        at=1050.0,  # later acquisition on the display, still S1's claim window
+        session="s2",
+    )
+    contested = fold([added, first, rival, renewed]).items["T"]
+    snapshot = next(h for h in contested.lease_contest if h["event"] == first.id)
+    assert snapshot["lease"]["session"] == "s2"
+
+    released = _make_event("lease.released", "T", 5, "lane", holder="lane", event=rival.id)
+    promoted = fold([added, first, rival, renewed, released]).items["T"]
+    assert promoted.lease.event == first.id
+    assert promoted.lease.session == "s2"
+    assert not promoted.lease_contest
 
 
 def test_re_claim_session_survives_a_backward_clock_renewal(repo, monkeypatch):
