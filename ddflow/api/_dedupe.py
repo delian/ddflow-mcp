@@ -353,14 +353,14 @@ def _bad_answer(st, rec: Record, answer: Answer) -> str:
     return ""
 
 
-def _named_cross_kind(shown: list[dict[str, Any]], rec: Record) -> Answer:
+def _named_cross_kind(shown: list[dict[str, Any]], rec: Record, cfg: Config) -> Answer:
     """A task that names a bug tracks that bug, so the pair is related, not duplicate."""
-    if rec.kind != "task":
+    if rec.kind != "task" or not cfg.dedupe.task_names_bug_related:
         return Answer()
     return Answer(
         "related",
         next(
-            (r["id"] for r in shown if r["kind"] != rec.kind and "named" in r["flags"]),
+            (r["id"] for r in shown if r["kind"] == "bug" and "named" in r["flags"]),
             "",
         ),
     )
@@ -376,13 +376,18 @@ def _choose_answer(
     """Choose the named relation or the exact duplicate; "" means no explicit answer."""
     if answer:
         return answer, False, None
-    named = _named_cross_kind(shown, rec)
-    if named.target:
-        return named, True, None
     if found.action != "ask":
+        named = _named_cross_kind(shown, rec, cfg)
+        if named.target:
+            return named, True, None
         return Answer(), False, None
     exact = found.identical
-    if exact is None or exact.kind != rec.kind:
+    if exact is not None and exact.kind == rec.kind:
+        return Answer("duplicate_of", exact.id), True, None
+    same_kind_ask = any(
+        r["kind"] == rec.kind and r["score"] >= cfg.dedupe.ask_threshold for r in shown
+    )
+    if same_kind_ask:
         return (
             Answer(),
             False,
@@ -394,7 +399,20 @@ def _choose_answer(
                 options=options(shown),
             ),
         )
-    return Answer("duplicate_of", exact.id), True, None
+    named = _named_cross_kind(shown, rec, cfg)
+    if named.target:
+        return named, True, None
+    return (
+        Answer(),
+        False,
+        O.refused(
+            rec.event_kind,
+            _reason(shown, min(cfg.dedupe.show_floor, cfg.dedupe.ask_threshold)),
+            id=rec.rid,
+            candidates=shown,
+            options=options(shown),
+        ),
+    )
 
 
 def _apply_answer(

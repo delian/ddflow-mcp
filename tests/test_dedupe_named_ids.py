@@ -108,3 +108,51 @@ def test_a_task_that_names_the_bug_it_tracks_is_related_not_duplicate(repo):
     )
     assert out.exit == 0, out.reason
     assert out.data["related"] == "B-feature", out.data
+
+
+def test_a_named_bug_does_not_hide_a_same_kind_near_duplicate(repo):
+    found = A.bug_found(
+        repo,
+        id="B-feature",
+        summary="the export drops duplicate sprint velocity rows",
+        no_task=True,
+        agent="seed",
+    )
+    assert found.exit == 0
+    first = A.task_add(
+        repo,
+        "T-export",
+        title="Fix sprint velocity export",
+        body="drop duplicate sprint velocity rows in the export",
+        agent="a",
+    )
+    assert first.exit == 0
+    out = A.task_add(
+        repo,
+        "T-near",
+        title="Fix sprint velocity export",
+        body="Fix B-feature: drop duplicate sprint velocity rows in the export",
+        agent="b",
+    )
+    assert out.exit == 3, out
+    assert out.data["candidates"][0]["id"] == "T-export"
+
+
+def test_task_bug_relation_can_be_disabled(repo, monkeypatch):
+    monkeypatch.setenv("DDFLOW_DEDUPE_TASK_NAMES_BUG_RELATED", "false")
+    found = A.bug_found(
+        repo,
+        id="B-feature",
+        summary="the export drops duplicate sprint velocity rows",
+        no_task=True,
+        agent="seed",
+    )
+    assert found.exit == 0
+    out = A.task_add(
+        repo,
+        "T-feature",
+        title="Fix the sprint velocity export",
+        body="Fix B-feature: the export drops duplicate sprint velocity rows",
+        agent="a",
+    )
+    assert out.exit == 3, out

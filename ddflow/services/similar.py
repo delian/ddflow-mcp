@@ -291,7 +291,12 @@ def _related_only(c: Candidate, kind: str, dd) -> bool:
     """
     if dd.research_task_asks or "identical" in c.flags:
         return False
-    if kind == "task" and c.kind == "bug" and "named" in c.flags:
+    if (
+        getattr(dd, "task_names_bug_related", True)
+        and kind == "task"
+        and c.kind == "bug"
+        and "named" in c.flags
+    ):
         return True
     if _note_vs_work(kind, c.kind):
         return True

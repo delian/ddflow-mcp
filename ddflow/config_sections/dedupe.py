@@ -82,6 +82,11 @@ class DedupeConfig:
         doc="Whether a research note or a decision and a task or phase (either added against the other) that score at or above ask_threshold make the add ask. Default false: a note or decision about a topic and the work item that implements or governs it are related, not duplicates, so the pair is listed and the add goes ahead (bugs B-dupe-research-vs-task, B-decision-add-duplicate-vs-own-task). Identical text still asks. Notes against notes, decisions against decisions, and tasks against tasks, always use ask_threshold.",
         check=lambda v: "" if isinstance(v, bool) else "must be true or false",
     )
+    task_names_bug_related: bool = knob(
+        True,
+        doc="Whether a task that names a bug record in its text is automatically related to that bug rather than asked for a duplicate answer. Default true: a task tracks a bug, so naming it is a citation and the add proceeds with a related link. False restores strict score-based duplicate handling for that pair.",
+        check=lambda v: "" if isinstance(v, bool) else "must be true or false",
+    )
     kinds: list[str] = knob(
         factory=lambda: list(DEDUPE_KINDS),
         members=_kinds_members,
