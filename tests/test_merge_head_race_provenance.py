@@ -75,6 +75,65 @@ def test_duplicate_settled_attempt_lines_are_an_ambiguous_rid(tmp_path):
     assert (repo / "new.py").exists()
 
 
+def test_check_to_unlink_is_serialized_against_real_git_restart(tmp_path, monkeypatch):
+    """The final validation-to-removal window needs Git's actual index transaction lock."""
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert _join(repo).ok
+    real_unlink = MP._unlink_validated_merge_head
+    lock_blocked = False
+    peer_marker_after = None
+
+    def restart_between_check_and_unlink(location):
+        nonlocal lock_blocked, peer_marker_after
+        reset = G.run(repo, "reset", "--merge")
+        lock_blocked = not reset.ok
+        if reset.ok:
+            restarted = G.run(repo, "merge", "--no-ff", "--no-commit", "item")
+            assert restarted.ok, restarted.err
+        real_unlink(location)
+        peer_marker_after = G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
+
+    monkeypatch.setattr(MP, "_unlink_validated_merge_head", restart_between_check_and_unlink)
+
+    paths, problems = _put_back(repo, "item", start)
+
+    assert lock_blocked, (
+        f"peer restart entered the delete window; marker survives={peer_marker_after}"
+    )
+    assert problems == [] and set(paths) == {"code.py", "new.py"}
+    assert peer_marker_after is False
+    assert (repo / "code.py").read_text() == "base\n"
+
+
+def test_restart_after_capture_is_rejected_at_the_locked_index_commit(tmp_path, monkeypatch):
+    """Capture authorization alone cannot carry into the later locked index mutation."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert _join(repo).ok
+    original_capture = RB._capture_for_put_back
+
+    def restart_after_capture(tree, path, result, conflicted, start, **kwargs):
+        capture, problem = original_capture(tree, path, result, conflicted, start, **kwargs)
+        if path == "code.py" and not problem:
+            assert G.run(repo, "reset", "--merge").ok
+            restarted = G.run(repo, "merge", "--no-ff", "--no-commit", "item")
+            assert restarted.ok, restarted.err
+        return capture, problem
+
+    monkeypatch.setattr(RB, "_capture_for_put_back", restart_after_capture)
+
+    _paths, problems = _put_back(repo, "item", start)
+
+    assert any("lineage changed at the index lock" in problem for problem in problems), problems
+    assert G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
+    assert (repo / "code.py").read_text() == "item\n"
+    assert (repo / "new.py").read_text() == "added by the item\n"
+    assert list(repo.glob(".ddflow-put-back-*")), "captured original bytes were discarded"
+
+
 def test_same_source_replacement_after_a_truthful_join_invalidates_it(tmp_path):
     """The first candidate and durable comparison include token plus distinct path identities."""
     from test_merge_head_race import _JOINED

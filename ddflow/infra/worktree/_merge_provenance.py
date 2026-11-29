@@ -281,35 +281,54 @@ def _put_back_locked(tree: Path, source: str, start: str, provenance: _MergeProv
 
 
 def _unlink_validated_merge_head(location: Path) -> None:
-    """The single destructive filesystem step, called only with its lineage lock held."""
+    """The single destructive filesystem step, called only with Git's real index lock held."""
+    location.unlink()
+
+
+def _release_lock_file(location: Path) -> None:
+    """Release one lock pathname; peers become legal only after this publication step."""
     location.unlink()
 
 
 def _drop_own_merge_head(tree: Path, source: str, provenance: _MergeProvenance) -> list[str]:
-    """Drop the marker only while its Git lock proves no restart can interleave with removal."""
+    """Hold Git's real index.lock across final candidate validation and marker unlink."""
     if provenance.candidate[1] == _SQUASH_ABSENT:
         return []
     location = _git_path(tree, "MERGE_HEAD")
-    if location is None:
-        return ["MERGE_HEAD: could not locate it; left alone"]
-    lock = location.with_name(f"{location.name}.lock")
-    created = False
+    index = _git_path(tree, "index")
+    if location is None or index is None:
+        return ["MERGE_HEAD/index: could not locate their locks; left alone"]
+    index_lock = index.with_name(f"{index.name}.lock")
+    marker_lock = location.with_name(f"{location.name}.lock")
+    index_created = False
+    marker_created = False
     problem = ""
     try:
-        RFS.atomic_write(lock, b"", mode=0o600, exclusive=True, fsync=False)
-        created = True
+        # A real git reset/merge must take index.lock before staging a replacement. With this
+        # lock held, no standard Git restart can turn the validated marker into a peer's.
+        RFS.atomic_write(index_lock, b"", mode=0o600, exclusive=True, fsync=False)
+        index_created = True
+        RFS.atomic_write(marker_lock, b"", mode=0o600, exclusive=True, fsync=False)
+        marker_created = True
         if not _current(tree, provenance):
-            return ["MERGE_HEAD lineage changed at its lock; left alone"]
+            return ["MERGE_HEAD lineage changed at its locked index; left alone"]
         try:
             _unlink_validated_merge_head(location)
         except OSError as exc:
             return [f"MERGE_HEAD: could not remove the validated marker ({exc}); left alone"]
     except OSError as exc:
-        problem = f"MERGE_HEAD: could not lock its lineage for removal ({exc}); left alone"
+        problem = (
+            f"MERGE_HEAD: could not lock its validated lineage for removal ({exc}); left alone"
+        )
     finally:
-        if created:
+        if marker_created:
             try:
-                lock.unlink()
+                _release_lock_file(marker_lock)
             except OSError as exc:
-                problem = problem or f"MERGE_HEAD: could not release {lock} ({exc})"
+                problem = problem or f"MERGE_HEAD: could not release {marker_lock} ({exc})"
+        if index_created:
+            try:
+                _release_lock_file(index_lock)
+            except OSError as exc:
+                problem = problem or f"MERGE_HEAD/index: could not release {index_lock} ({exc})"
     return [problem] if problem else []

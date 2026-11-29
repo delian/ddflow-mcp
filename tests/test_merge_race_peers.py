@@ -38,16 +38,18 @@ def test_a_peer_merge_opened_after_put_back_is_never_aborted(tmp_path, monkeypat
             return original(where, *args, **kw)
         return racing(where, *args, **kw)
 
-    real_unlink = MP._unlink_validated_merge_head
+    real_release = MP._release_lock_file
 
     def peer_after_owned_drop(location):
-        real_unlink(location)
+        real_release(location)
+        if location.name != "index.lock":
+            return
         assert original(repo, "merge", "--no-ff", "--no-commit", "other").ok
         (repo / "other.txt").write_text("peer's staged resolution\n")
         assert G.run(repo, "add", "other.txt").ok
 
     monkeypatch.setattr(W, "git", git)
-    monkeypatch.setattr(MP, "_unlink_validated_merge_head", peer_after_owned_drop)
+    monkeypatch.setattr(MP, "_release_lock_file", peer_after_owned_drop)
 
     r = M._merge_here(repo, Config(), "item", "merge item")
 
@@ -335,17 +337,17 @@ def test_a_peer_merge_after_a_clean_second_put_back_is_not_reported_clean(tmp_pa
             return G.GitResult(128, "", RACE)
         return original(where, *args, **kw)
 
-    real_unlink = MP._unlink_validated_merge_head
+    real_release = MP._release_lock_file
 
     def peer_after_second_drop(location):
         nonlocal drops
-        real_unlink(location)
-        drops += 1
+        real_release(location)
+        drops += location.name == "index.lock"
         if drops == 2:
             assert original(repo, "merge", "--no-ff", "--no-commit", "other").ok
 
     monkeypatch.setattr(W, "git", git)
-    monkeypatch.setattr(MP, "_unlink_validated_merge_head", peer_after_second_drop)
+    monkeypatch.setattr(MP, "_release_lock_file", peer_after_second_drop)
 
     r = M._merge_here(repo, Config(), "item", "merge item")
 
@@ -386,15 +388,16 @@ def test_no_retry_while_another_merge_is_open(tmp_path, monkeypatch):
             calls["merges"] += 1
         return racing(where, *args, **kw)
 
-    real_unlink = MP._unlink_validated_merge_head
+    real_release = MP._release_lock_file
 
     def peer_after_owned_drop(location):
-        real_unlink(location)
-        assert W.git.__wrapped__(repo, "merge", "--no-ff", "--no-commit", "other").ok
+        real_release(location)
+        if location.name == "index.lock":
+            assert W.git.__wrapped__(repo, "merge", "--no-ff", "--no-commit", "other").ok
 
     git.__wrapped__ = W.git
     monkeypatch.setattr(W, "git", git)
-    monkeypatch.setattr(MP, "_unlink_validated_merge_head", peer_after_owned_drop)
+    monkeypatch.setattr(MP, "_release_lock_file", peer_after_owned_drop)
 
     r = M._merge_here(repo, Config(), "item", "merge item")
 

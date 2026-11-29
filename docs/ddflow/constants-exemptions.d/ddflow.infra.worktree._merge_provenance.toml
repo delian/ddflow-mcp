@@ -1,0 +1,3 @@
+[exempt]
+"ddflow/infra/worktree/_merge_provenance.py:_MERGE_MSG_MAX_BYTES" = "defensive protocol-parser bound: a larger MERGE_MSG is treated as ambiguous/unreadable and rollback fails closed; it bounds one Git metadata read, never a user workload or merge size"
+"ddflow/infra/worktree/_merge_provenance.py:_TOKEN_BYTES" = "protocol schema invariant: secrets.token_hex(16) emits exactly 32 hexadecimal characters (128 bits) per merge attempt; the RID parser validates this wire format, not a user preference"

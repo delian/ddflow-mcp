@@ -304,7 +304,9 @@ def _finish_failed_merge(
                     f"{r.err or r.out}\n\nAnother merge cannot be distinguished from this "
                     "attempt's merge lineage. Whole-tree abort was NOT run; leave "
                     f"{tree}'s index, resolutions, "
-                    "paths, MERGE_MSG, and MERGE_HEAD to their owner for inspection.",
+                    "paths, MERGE_MSG, and MERGE_HEAD to their owner for inspection. Inspect "
+                    f"`git -C {tree} status`; retry only after that owner concludes or "
+                    "explicitly abandons its merge.",
                 )
             return _abandon_merge(tree, source, r, start, provenance=provenance)
         if now is None or now:
@@ -369,7 +371,9 @@ def _merge_here(tree: Path, cfg: Config, source: str, message: str) -> G.GitResu
                 GIT_REFUSED,
                 r.out,
                 f"squash staged without provable attempt lineage: {provenance.error}; "
-                "its index and markers were left untouched",
+                "its index and markers were left untouched. Inspect `git -C "
+                f"{tree} status`; retry only after the actual owner concludes or explicitly "
+                "abandons that merge. No automatic reset or commit is authorized.",
             )
         dropped = _drop_own_merge_head(tree, source, provenance)
         if dropped:
@@ -377,7 +381,9 @@ def _merge_here(tree: Path, cfg: Config, source: str, message: str) -> G.GitResu
                 GIT_REFUSED,
                 r.out,
                 f"squash staged but its validated MERGE_HEAD could not be dropped: "
-                f"{'; '.join(dropped)}; no squashed commit or reset was attempted",
+                f"{'; '.join(dropped)}; no squashed commit or reset was attempted. Inspect "
+                f"`git -C {tree} status` and named locks; retry only after the actual owner "
+                "concludes or explicitly abandons its merge.",
             )
         # Names what is squashed, so the lease hook can see the commit is exactly the
         # automatic merge (enforce.clean_merge_conclusion) -- as git's own GITHEAD_
@@ -413,7 +419,11 @@ def _squash_put_back(tree: Path, source: str, why: str, start: str, provenance: 
             f"{why}; its {len(paths)} path(s) were put back one by one; {tree} is as it was, "
             "every other uncommitted change kept."
         )
-    return f"{why}; putting back its paths failed ({'; '.join(problems[:_NAMED])}): {tree} still holds them."
+    return (
+        f"{why}; putting back its paths failed ({'; '.join(problems[:_NAMED])}): "
+        f"{tree} still holds them. Inspect `git -C {tree} status`; no automatic reset or "
+        "commit is authorized until the actual owner concludes or abandons its merge."
+    )
 
 
 #: Set by `ddflow merge` on the commit that concludes a squash: the squashed commit, so
@@ -469,7 +479,8 @@ def _abandon_merge(
         if not problems
         else f"Putting back the joined merge failed ({'; '.join(problems[:_NAMED])}): "
         f"{tree} is left mid-merge. Its remaining index, paths, MERGE_MSG and MERGE_HEAD "
-        "were not adopted or cleared; inspect their owner."
+        f"were not adopted or cleared. Inspect `git -C {tree} status`; retry only after the "
+        "actual owner concludes or explicitly abandons its merge."
     )
     return G.GitResult(GIT_REFUSED, r.out, f"{head}\n\n{state} {fix}")
 
