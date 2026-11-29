@@ -191,7 +191,7 @@ def _settle_missing(
         **found,
         "still_failing": still,
         "different": [*found.get("different", []), *different],
-        "unmeasured": unmeasured,
+        "unmeasured": [*found.get("unmeasured", []), *unmeasured],
         "red": len(still) == total,
     }
     out.pop("missing", None)
@@ -222,7 +222,7 @@ def _settle_different(
         **found,
         "still_failing": still,
         "different": diff,
-        "unmeasured": unmeasured,
+        "unmeasured": [*found.get("unmeasured", []), *unmeasured],
         "red": len(still) == total,
     }
 
@@ -265,8 +265,9 @@ def compare(  # noqa: PLR0913, PLR0917 -- the gate's whole question; `apply` car
         held = near[0] if near else None
     if held is not None:
         found = judge(held, ids, before)
-        found = _settle_missing(found, repo, sha, probe, run, ttl_s, tree, before)
         found = _settle_different(found, repo, sha, probe, run, ttl_s, tree, before)
+        if near is not None:
+            found = _settle_missing(found, repo, sha, probe, run, ttl_s, tree, before)
         found["cached"] = True
         if near:  # read from an ancestor: say which and how far behind
             found["baseline_from"] = {"sha": near[0].sha, "behind": near[1]}
