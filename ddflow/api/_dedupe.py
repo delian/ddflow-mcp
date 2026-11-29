@@ -360,7 +360,11 @@ def _named_cross_kind(shown: list[dict[str, Any]], rec: Record, cfg: Config) -> 
     return Answer(
         "related",
         next(
-            (r["id"] for r in shown if r["kind"] == "bug" and "named" in r["flags"]),
+            (
+                r["id"]
+                for r in shown
+                if r["kind"] == "bug" and "named" in r["flags"] and "identical" not in r["flags"]
+            ),
             "",
         ),
     )
@@ -412,6 +416,33 @@ def _ask_trigger_refusal(shown: list[dict[str, Any]], rec: Record, cfg: Config) 
     )
 
 
+def _named_identical_refusal(
+    shown: list[dict[str, Any]], rec: Record, cfg: Config
+) -> O.Outcome | None:
+    if rec.kind != "task":
+        return None
+    texts = {" ".join(x.split()).casefold() for x in (rec.title, rec.body, rec.text) if x.strip()}
+    hit = next(
+        (
+            r
+            for r in shown
+            if r["kind"] == "bug"
+            and "named" in r["flags"]
+            and " ".join(r["title"].split()).casefold() in texts
+        ),
+        None,
+    )
+    if hit is None:
+        return None
+    return O.refused(
+        rec.event_kind,
+        _reason(shown, min(cfg.dedupe.show_floor, cfg.dedupe.ask_threshold)),
+        id=rec.rid,
+        candidates=shown,
+        options=options(shown),
+    )
+
+
 def _choose_answer(
     answer: Answer,
     found: Any,
@@ -423,10 +454,55 @@ def _choose_answer(
     if answer:
         return answer, False, None
     if found.action != "ask":
+        exact = found.identical
+        exact_row = (
+            next((r for r in shown if r["id"] == exact.id), None) if exact is not None else None
+        )
+        if (
+            exact is not None
+            and exact.kind != rec.kind
+            and not (exact_row is not None and "filed_against" in exact_row["flags"])
+        ):
+            return (
+                Answer(),
+                False,
+                O.refused(
+                    rec.event_kind,
+                    _reason(shown, min(cfg.dedupe.show_floor, cfg.dedupe.ask_threshold)),
+                    id=rec.rid,
+                    candidates=shown,
+                    options=options(shown),
+                ),
+            )
+        exact_cross = next(
+            (
+                r
+                for r in shown
+                if r["kind"] != rec.kind
+                and "identical" in r["flags"]
+                and "filed_against" not in r["flags"]
+            ),
+            None,
+        )
+        if exact_cross is not None:
+            return (
+                Answer(),
+                False,
+                O.refused(
+                    rec.event_kind,
+                    _reason(shown, min(cfg.dedupe.show_floor, cfg.dedupe.ask_threshold)),
+                    id=rec.rid,
+                    candidates=shown,
+                    options=options(shown),
+                ),
+            )
         if found.action == "show":
             refused = _ask_trigger_refusal(shown, rec, cfg)
             if refused is not None:
                 return Answer(), False, refused
+        identical_refusal = _named_identical_refusal(shown, rec, cfg)
+        if identical_refusal is not None:
+            return Answer(), False, identical_refusal
         named = _named_cross_kind(shown, rec, cfg)
         if named.target:
             return named, True, None
@@ -437,6 +513,9 @@ def _choose_answer(
     refused = _exact_cross_refusal(found, shown, rec, cfg)
     if refused is not None:
         return Answer(), False, refused
+    identical_refusal = _named_identical_refusal(shown, rec, cfg)
+    if identical_refusal is not None:
+        return Answer(), False, identical_refusal
     refused = _ask_trigger_refusal(shown, rec, cfg)
     if refused is not None:
         return Answer(), False, refused
