@@ -195,6 +195,31 @@ def test_the_session_less_claimer_still_leaves_its_own_claim(repo, where, monkey
     assert out.data.get("paused") == ["T1"], out.data
 
 
+def test_delayed_re_claim_cannot_overwrite_a_newer_claim_window():
+    """A renewal names its acquiring event, so an older window cannot claim the newer lease."""
+    added = _make_event("task.added", "T", 1, title="t")
+    old = _make_event(
+        "lease.acquired", "T", 2, "lane", holder="lane", at=100.0, session="session-a"
+    )
+    released = _make_event("lease.released", "T", 3, "lane", holder="lane", event=old.id)
+    current = _make_event(
+        "lease.acquired", "T", 4, "lane", holder="lane", at=200.0, session="session-b"
+    )
+    delayed = _make_event(
+        "lease.renewed",
+        "T",
+        5,
+        "lane",
+        holder="lane",
+        event=old.id,
+        at=210.0,
+        session="session-a",
+    )
+    item = fold([added, old, released, current, delayed]).items["T"]
+    assert item.lease.event == current.id
+    assert item.lease.session == "session-b"
+
+
 def test_late_re_claim_session_survives_contestant_redisplay():
     """Rival release promotes the renewed claim window AND its new controlling session."""
     added = _make_event("task.added", "T", 1, title="t")

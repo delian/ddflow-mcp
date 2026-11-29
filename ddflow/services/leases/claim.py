@@ -84,7 +84,12 @@ def _renew_in_place(  # noqa: PLR0913, PLR0917 -- lease attachments plus the cla
     """
     # A re-claim moves the lease to THIS caller, empty included. Plain heartbeats use another
     # writer and omit the field, so they cannot clear the claimant.
-    upd: dict[str, object] = {"at": now, "holder": holder, **_session_data(session)}
+    upd: dict[str, object] = {
+        "at": now,
+        "holder": holder,
+        "event": existing.event,  # target THIS claim window, not whichever one is now displayed
+        **_session_data(session),
+    }
     if worktree:
         upd["worktree"] = worktree
     if branch:

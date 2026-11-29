@@ -768,6 +768,7 @@
    "fields": {
     "at": ["float"],
     "branch": ["str"],
+    "event": ["str"],
     "globs": ["list"],
     "holder": ["str"],
     "resources": ["list"],

@@ -168,6 +168,25 @@ def _widen(it: Item, key: tuple[str, float], at: float) -> None:
             h["lease"]["renewed_at"] = max(h["lease"]["renewed_at"], at)
 
 
+def _renewal_targets_other_claim(lease: Lease | None, d: dict[str, Any], stale: bool) -> bool:
+    """The event renews a different claim window whenever its target is explicit too."""
+    return (
+        lease is None
+        or d["holder"] != lease.holder
+        or stale
+        or bool(d.get("event") and lease.event != d["event"])
+    )
+
+
+def _older_own_window_target(c: dict[str, Any], d: dict[str, Any], at: float, shown) -> bool:
+    """A same-holder earlier window, narrowed to the named acquisition when one is carried."""
+    return (
+        c["holder"] == d["holder"]
+        and _key(c) != shown
+        and ((not d.get("event") or c["event"] == d["event"]) and c["lease"]["acquired_at"] <= at)
+    )
+
+
 def _late_renewal(it: Item, d: dict[str, Any]) -> None:
     """A renewal of a claim that is not the displayed lease, folded after something
     replaced it -- a TTL takeover, or another clone's claim that won the display.
@@ -186,9 +205,7 @@ def _late_renewal(it: Item, d: dict[str, Any]) -> None:
     at = float(d["at"])
     shown = _key(_claim(it.lease)) if it.lease is not None else None
     own = [
-        c
-        for c in [*it.lease_contest, *it.displaced]
-        if c["holder"] == d["holder"] and _key(c) != shown and c["lease"]["acquired_at"] <= at
+        c for c in [*it.lease_contest, *it.displaced] if _older_own_window_target(c, d, at, shown)
     ]
     if not own:
         return
@@ -242,7 +259,7 @@ def _h_lease_renewed(st: State, ev: Event) -> None:
     # renewal stamped before the displayed claim was acquired is not of it either, even
     # from the same holder: it renewed an EARLIER claim of theirs.
     stale = it.lease is not None and "at" in d and float(d["at"]) < it.lease.acquired_at
-    if "holder" in d and (it.lease is None or d["holder"] != it.lease.holder or stale):
+    if "holder" in d and _renewal_targets_other_claim(it.lease, d, stale):
         _late_renewal(it, d)
         return
     if not it.lease:
