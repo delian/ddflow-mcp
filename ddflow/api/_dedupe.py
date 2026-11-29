@@ -377,6 +377,36 @@ def _choose_answer(
     if answer:
         return answer, False, None
     if found.action != "ask":
+        named_bugs = (
+            {
+                r["id"]
+                for r in shown
+                if rec.kind == "task" and r["kind"] == "bug" and "named" in r["flags"]
+            }
+            if cfg.dedupe.task_names_bug_related
+            else set()
+        )
+        if found.action == "show":
+            triggers = [
+                r
+                for r in shown
+                if r["kind"] != rec.kind
+                and r["score"] >= cfg.dedupe.ask_threshold
+                and r["id"] not in named_bugs
+                and "filed_against" not in r["flags"]
+            ]
+            if triggers:
+                return (
+                    Answer(),
+                    False,
+                    O.refused(
+                        rec.event_kind,
+                        _reason(shown, min(cfg.dedupe.show_floor, cfg.dedupe.ask_threshold)),
+                        id=rec.rid,
+                        candidates=shown,
+                        options=options(shown),
+                    ),
+                )
         named = _named_cross_kind(shown, rec, cfg)
         if named.target:
             return named, True, None
@@ -384,19 +414,38 @@ def _choose_answer(
     exact = found.identical
     if exact is not None and exact.kind == rec.kind:
         return Answer("duplicate_of", exact.id), True, None
-    named_bug = next(
-        (
+    exact_row = next((r for r in shown if r["id"] == exact.id), None) if exact is not None else None
+    if (
+        exact is not None
+        and exact.kind != rec.kind
+        and not (exact_row is not None and "filed_against" in exact_row["flags"])
+    ):
+        return (
+            Answer(),
+            False,
+            O.refused(
+                rec.event_kind,
+                _reason(shown, min(cfg.dedupe.show_floor, cfg.dedupe.ask_threshold)),
+                id=rec.rid,
+                candidates=shown,
+                options=options(shown),
+            ),
+        )
+    named_bugs = (
+        {
             r["id"]
             for r in shown
             if rec.kind == "task" and r["kind"] == "bug" and "named" in r["flags"]
-        ),
-        "",
+        }
+        if cfg.dedupe.task_names_bug_related
+        else set()
     )
     ask_triggers = [
         r
         for r in shown
         if r["score"] >= cfg.dedupe.ask_threshold
-        and not (cfg.dedupe.task_names_bug_related and r["id"] == named_bug)
+        and r["id"] not in named_bugs
+        and "filed_against" not in r["flags"]
     ]
     if ask_triggers:
         return (
@@ -455,7 +504,16 @@ def _apply_answer(
     }
     if auto:
         note["auto"] = True
-    return _point(st, rec, chosen, note, out, grace_s)
+    out = _point(st, rec, chosen, note, out, grace_s)
+    if chosen.relation == "related" and rec.kind == "task":
+        named = [r["id"] for r in shown if r["kind"] == "bug" and "named" in r["flags"]]
+        if len(named) > 1:
+            out.fields["related_bugs"] = named
+            for target in named:
+                pair = (target, rec.rid)
+                if pair not in out.back_links:
+                    out.back_links.append(pair)
+    return out
 
 
 def check_add(

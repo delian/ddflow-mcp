@@ -126,6 +126,7 @@ def test_a_named_bug_does_not_hide_a_same_kind_near_duplicate(repo):
         title="Fix sprint velocity export",
         body="drop duplicate sprint velocity rows in the export",
         agent="a",
+        answer=DD.Answer("new"),
     )
     assert first.exit == 0
     out = A.task_add(
@@ -181,6 +182,26 @@ def test_a_named_bug_does_not_hide_another_high_score_bug(repo):
         "T-feature",
         title="Fix sprint velocity export",
         body="Fix B-tracked: this export code drops duplicate sprint velocity rows during generation and must be corrected",
+        agent="a",
+    )
+    assert out.exit == 3, out
+
+
+def test_identical_cross_kind_text_still_asks(repo):
+    summary = "Fix sprint velocity export: drop duplicate export rows"
+    found = A.bug_found(
+        repo,
+        id="B-feature",
+        summary=summary,
+        no_task=True,
+        agent="seed",
+    )
+    assert found.exit == 0
+    out = A.task_add(
+        repo,
+        "T-feature",
+        title=summary,
+        body=summary,
         agent="a",
     )
     assert out.exit == 3, out
