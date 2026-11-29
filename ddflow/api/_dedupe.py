@@ -410,6 +410,7 @@ def _ask_trigger_refusal(shown: list[dict[str, Any]], rec: Record, cfg: Config) 
         and r["id"] not in named_bugs
         and "filed_against" not in r["flags"]
         and "same_item" not in r["flags"]
+        and not (rec.item and r.get("item") == rec.item)
     ]
     if not triggers:
         return None

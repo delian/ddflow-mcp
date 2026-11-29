@@ -254,3 +254,31 @@ def test_named_identical_bug_against_its_task_is_related(repo):
         agent="a",
     )
     assert out.exit == 0, out.reason
+
+
+def test_same_item_unquoted_bug_candidate_does_not_refuse(repo):
+    parent = A.task_add(
+        repo,
+        "T-parent",
+        title="Sprint velocity export",
+        agent="seed",
+    )
+    assert parent.exit == 0
+    found = A.bug_found(
+        repo,
+        id="B-feature",
+        summary="Fix sprint velocity export: drop duplicate export rows",
+        item="T-parent",
+        no_task=True,
+        agent="seed",
+    )
+    assert found.exit == 0
+    out = A.task_add(
+        repo,
+        "T-feature",
+        title="Fix sprint velocity export: drop duplicate export rows",
+        body="Fix sprint velocity export: drop duplicate export rows",
+        parent="T-parent",
+        agent="a",
+    )
+    assert out.exit == 0, out.reason
