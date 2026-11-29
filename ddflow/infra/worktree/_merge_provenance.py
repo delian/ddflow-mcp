@@ -15,6 +15,7 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 
+from ddflow.adapters.clock import DEFAULT as CLOCK
 from ddflow.adapters.env import DEFAULT as ENV
 from ddflow.adapters.fs import read_regular_file_nofollow
 
@@ -29,6 +30,8 @@ _INHERIT_STRATEGY = object()
 _CAT_FILE_FIELD_COUNT = 3
 _MERGE_MSG_MAX_BYTES = 1_048_576
 _TOKEN_BYTES = 32
+_INDEX_LOCK_WAIT_S = 1.0
+_INDEX_LOCK_POLL_S = 0.01
 
 
 @dataclass(frozen=True)
@@ -173,9 +176,7 @@ def _observe_merge_attempt(tree: Path, token: str, source: str, *, squash: bool 
     """First-observe a candidate after this attempt; absence remains invalid for a real merge."""
     observed = _candidate(tree, source, squash)
     if observed.error:
-        return _MergeProvenance(
-            observed.candidate, observed.error, observed.source, observed.squash
-        )
+        return observed
     if observed.candidate[0] != token:
         return _MergeProvenance(
             observed.candidate, "another attempt wrote MERGE_MSG", observed.source, observed.squash
@@ -290,6 +291,22 @@ def _release_lock_file(location: Path) -> None:
     location.unlink()
 
 
+def _acquire_index_lock_for_drop(lock: Path) -> OSError | None:
+    """Bounded O_EXCL retry; flocking a live Git lock file would not exclude Git itself."""
+    deadline = CLOCK.monotonic() + _INDEX_LOCK_WAIT_S
+    while True:
+        try:
+            RFS.atomic_write(lock, b"", mode=0o600, exclusive=True, fsync=False)
+            return None
+        except FileExistsError as exc:
+            remaining = deadline - CLOCK.monotonic()
+            if remaining <= 0:
+                return exc
+            CLOCK.sleep(min(_INDEX_LOCK_POLL_S, remaining))
+        except OSError as exc:
+            return exc
+
+
 def _drop_own_merge_head(tree: Path, source: str, provenance: _MergeProvenance) -> list[str]:
     """Hold Git's real index.lock across final candidate validation and marker unlink."""
     if provenance.candidate[1] == _SQUASH_ABSENT:
@@ -306,7 +323,13 @@ def _drop_own_merge_head(tree: Path, source: str, provenance: _MergeProvenance) 
     try:
         # A real git reset/merge must take index.lock before staging a replacement. With this
         # lock held, no standard Git restart can turn the validated marker into a peer's.
-        RFS.atomic_write(index_lock, b"", mode=0o600, exclusive=True, fsync=False)
+        lock_error = _acquire_index_lock_for_drop(index_lock)
+        if lock_error is not None:
+            return [
+                f"MERGE_HEAD: bounded retry could not acquire {index_lock} ({lock_error}); "
+                "the marker and lock were left alone. Retry after the lock owner finishes; "
+                "no lock was treated as stale or deleted automatically."
+            ]
         index_created = True
         RFS.atomic_write(marker_lock, b"", mode=0o600, exclusive=True, fsync=False)
         marker_created = True

@@ -75,6 +75,42 @@ def test_duplicate_settled_attempt_lines_are_an_ambiguous_rid(tmp_path):
     assert (repo / "new.py").exists()
 
 
+def test_transient_index_lock_gets_one_bounded_retry(tmp_path, monkeypatch):
+    """A momentary Git index transaction cannot permanently strand a validated merge."""
+    from ddflow.adapters.fakes.clock import FakeClock
+    from ddflow.infra import fsio as RFS
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    monkeypatch.setattr(RB, "_put_back_one", lambda *args, **kwargs: "")
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert _join(repo).ok
+    lock = repo / ".git" / "index.lock"
+    lock.write_bytes(b"")
+    real_lock_write = RFS.atomic_write
+    attempts = []
+    clock = FakeClock()
+
+    def release_for_second_attempt(path, data, **kwargs):
+        if path == lock:
+            attempts.append(path)
+            if len(attempts) == 2:
+                lock.unlink()
+        return real_lock_write(path, data, **kwargs)
+
+    monkeypatch.setattr(MP, "CLOCK", clock)
+    monkeypatch.setattr(RFS, "atomic_write", release_for_second_attempt)
+
+    paths, problems = _put_back(repo, "item", start)
+
+    assert len(attempts) == 2 and clock.slept
+    assert problems == [] and set(paths) == {"code.py", "new.py"}
+    assert not G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
+    assert not lock.exists()
+    assert (repo / "code.py").read_text() == "item\n"
+
+
 def test_check_to_unlink_is_serialized_against_real_git_restart(tmp_path, monkeypatch):
     """The final validation-to-removal window needs Git's actual index transaction lock."""
     repo = _repo(tmp_path)
