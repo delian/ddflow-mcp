@@ -117,8 +117,8 @@ person-only claim route, `waiting_operator` state and `launch_budget` evidence. 
 is spent only by selected auto refills; legacy `starts` contains only their final actionable items.
 Permissions are evaluated before admission, so an `off` row or a resume with
 `[lanes].auto_resume=off` spends no flight, worktree or conflict capacity and produces no legacy
-start; its omission remains counted in `actions_omitted`. `off` also suppresses generated wait/stop
-actions (the hard-stop exit 3 and reason remain), and an ask-mode monitor action has
+start; its omission remains counted in `actions_omitted`. `act.stop=off` suppresses the generated
+stop action, but the hard-stop exit 3 and reason remain. Wait-off uses the visible reason described above. An ask-mode monitor action has
 `owner=operator` without changing its exact call.
 
 A zero action budget produces a visible `operator_unavailable` manual route, not an empty success.

@@ -126,6 +126,19 @@ def test_cap_off_zero_and_per_lane_circuit_are_explicit(log, cfg):
     assert zero["state"] == "blocked"
 
 
+def test_rolling_launch_counter_does_not_change_identity_of_same_actions(cfg):
+    from ddflow.services.dispatch.actions import Rest, contract
+
+    cfg.dispatch.launches_per_h = 4
+    remaining = [2, 3]
+    streams = [
+        contract(cfg, [], rest=Rest(launches_remaining=available), controller="controller")
+        for available in remaining
+    ]
+    assert [stream["caps"]["launches_remaining"] for stream in streams] == remaining
+    assert streams[0]["fingerprint"] == streams[1]["fingerprint"]
+
+
 def test_zero_cap_fallback_removes_executable_delegation(cfg):
     from copy import deepcopy
 

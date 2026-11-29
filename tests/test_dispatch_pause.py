@@ -246,6 +246,14 @@ def test_append_forward_requires_lamport_not_just_bytes():
     assert _append_only_forward(before, log) is False
     lag = SimpleNamespace(mark=lambda **_kwargs: SimpleNamespace(shards=[("worker.jsonl", 100, 8)]))
     assert _append_only_forward(before, lag) is False
+    forward = SimpleNamespace(
+        mark=lambda **_kwargs: SimpleNamespace(shards=[("worker.jsonl", 104, 10)])
+    )
+    assert _append_only_forward([("worker.jsonl", 100, 9)], forward) is True
+    regressed = SimpleNamespace(
+        mark=lambda **_kwargs: SimpleNamespace(shards=[("worker.jsonl", 101, 7)])
+    )
+    assert _append_only_forward([("worker.jsonl", 100, 9)], regressed) is False
 
 
 def test_resume_after_lost_cache_update_is_reconciled_from_durable_log(repo):

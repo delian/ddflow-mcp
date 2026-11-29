@@ -170,7 +170,7 @@ def _stream(read: Any, *, brief_text=None) -> dict[str, Any]:
     scoped_moves.extend(
         PLAN.Move("PEER", lane, "peer lane (read only)")
         for lane, owner in sorted(owners.items())
-        if owner not in {read.me, "", "unowned", "adoptable:unowned"} and lane not in moved
+        if owner not in {read.me, "", "unowned", "adoptable:unowned", "adoptable:orphan"} and lane not in moved
     )
     lane_facts = {lane.name: lane for lane in read.ledger}
     lane_facts.update(

@@ -113,6 +113,34 @@ def test_reservation_identity_uses_entropy_port(repo, monkeypatch):
     assert api.FS.read_json(pending)["reservation_id"] == "0123456789abcdef0123456789abcdef"
 
 
+def test_finalization_preserves_replaced_reservation(repo):
+    from ddflow.api import dispatch as api
+
+    fingerprint = "a" * 24
+    stream = {"fingerprint": fingerprint, "tick_id": f"tick:{fingerprint}"}
+    pending, done = api._tick_paths(repo, fingerprint)
+    assert api._begin_tick(EventLog(repo, "controller"), stream) == "reserve"
+    newer = api.FS.read_json(pending)
+    newer["reservation_id"] = "newer-reserver"
+    api.FS.atomic_write(pending, json.dumps(newer))
+    log = EventLog(repo, "controller")
+    log.append(
+        "dispatch.acted",
+        "dispatch",
+        {
+            "fingerprint": fingerprint,
+            "tick_id": stream["tick_id"],
+            "controller": "controller",
+            "state": "work",
+            "actions": 0,
+        },
+    )
+    assert api._complete_marker(log, stream, done, pending) is False
+    assert api.FS.read_json(pending)["reservation_id"] == "newer-reserver"
+    assert api._begin_tick(log, stream) == "done"
+    assert len([ev for ev in log.read_all() if ev.kind == "dispatch.acted"]) == 1
+
+
 def test_pending_marker_uses_bounded_nofollow_port(repo, monkeypatch):
     from ddflow.api import dispatch as api
 
@@ -213,7 +241,8 @@ def test_durable_audit_repairs_pending_or_lost_marker(repo, monkeypatch, keep_pe
         return original_history(self, *args, **kwargs)
 
     def bounded_shard_read(*args, **kwargs):
-        assert not depth[0], "whole-shard read entered the append transaction"
+        if depth[0]:
+            assert kwargs["limit"] == dispatch_api._PENDING_MAX_BYTES + 1
         return original_shard_read(*args, **kwargs)
 
     monkeypatch.setattr(EventLog, "transaction", observed_tx)
@@ -630,6 +659,7 @@ def test_tick_finalization_cannot_overwrite_a_later_pause(repo, monkeypatch):
 
     monkeypatch.setattr(dispatch_api, "_complete_marker", pause_before_final_marker)
     assert dispatch(repo, agent="controller", mode="tick", briefs=False).exit == 0
+    assert dispatch_api._pause_state(EventLog(repo, "controller")) is True
 
     resumed = dispatch(repo, agent="controller", pause=False, briefs=False)
     assert resumed.exit == 0
@@ -721,6 +751,38 @@ def test_markers_reject_larger_history_with_rewound_lamport(repo):
     # unknown after a history restore. Unknown is explicit unavailability, with no audit.
     assert dispatch_api._audit_tick(read, stream) is False
     assert [ev for ev in log.read_all() if ev.kind == "dispatch.acted"] == []
+
+
+def test_same_process_tick_audits_are_serialized(monkeypatch):
+    from ddflow.api import dispatch as dispatch_api
+
+    first_entered = threading.Event()
+    second_entered = threading.Event()
+    release = threading.Event()
+    counter_lock = threading.Lock()
+    active = [0]
+
+    def fake_audit(_read, stream):
+        with counter_lock:
+            active[0] += 1
+            assert active[0] == 1
+        entered = first_entered if stream["id"] == 1 else second_entered
+        entered.set()
+        assert release.wait(5)
+        with counter_lock:
+            active[0] -= 1
+        return True
+
+    monkeypatch.setattr(dispatch_api, "_audit_tick_inner", fake_audit)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(dispatch_api._audit_tick, None, {"id": 1})
+        assert first_entered.wait(5)
+        second = pool.submit(dispatch_api._audit_tick, None, {"id": 2})
+        assert not second_entered.wait(0.2)
+        release.set()
+        assert first.result(timeout=10) is True
+        assert second.result(timeout=10) is True
+    assert active[0] == 0
 
 
 def test_two_concurrent_ticks_collapse_to_one_acted_event(repo):

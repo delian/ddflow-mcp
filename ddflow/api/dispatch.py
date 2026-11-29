@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import threading
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -58,6 +59,7 @@ from .dispatch_pause import (
     _audit_window,
     _index_dir,
     _make_pause_proof,
+    _newer_pause_flag,
     _pause_state,
     _pause_transition,
     _recent_audit_locator,
@@ -85,6 +87,7 @@ _FINGERPRINT_LENGTH = 24
 _FINGERPRINT_CHARS = frozenset("0123456789abcdef")
 #: The two modes; `--tick` is `--plan` plus one lock-collapsed `dispatch.acted` event.
 MODES = ("plan", "tick")
+_TICK_MUTEX = threading.RLock()
 
 __all__ = [
     "OW",
@@ -186,8 +189,10 @@ def _complete_marker_locked(
     # Complete only after proving the event exists in the authoritative log. This is
     # never a way to cancel another process's still-unrecorded reservation.
     FS.atomic_write(done, json.dumps(material))
-    if pending is not None:
-        pending.unlink(missing_ok=True)
+    if pending is not None and not _delete_if_same(
+        pending, stream.get("_reservation_digest")
+    ):
+        return False
     FS.fsync_dir(done.parent)
     # Reuse only the decision's verified checkpoint; otherwise repair from the log.
     if checkpoint is None:
@@ -195,6 +200,10 @@ def _complete_marker_locked(
     paused = checkpoint.get("paused")
     if type(paused) is not bool:
         paused = _pause_state(log, checkpoint)
+    elif checkpoint.get("current_mark") != mark:
+        paused = _newer_pause_flag(
+            log, checkpoint["current_mark"], paused, checkpoint.get("transition")
+        )
     if paused is None:
         _rebuild_index(log)
     else:
@@ -232,7 +241,7 @@ def _begin_tick(log, stream: dict[str, Any]) -> str | None:
             pending_version = None
             if pending.exists():
                 state, pending_version = _pending_process(log, pending)
-                if state != "dead":
+                if state not in {"dead", "ours"}:
                     return None
         try:
             audits = _audit_locations(log)
@@ -245,7 +254,7 @@ def _begin_tick(log, stream: dict[str, Any]) -> str | None:
                 state, version = _pending_process(log, pending)
                 if version != pending_version:
                     continue
-                if state != "dead":
+                if state not in {"dead", "ours"}:
                     return None
             return _begin_tick_locked(
                 log,
@@ -273,6 +282,8 @@ def _begin_tick_locked(
             refreshed = FS.read_json(done)
             audit = refreshed.get("audit") if isinstance(refreshed, dict) else None
         return "done" if _audit_is_proven(log, fingerprint, audit) else None
+    pending_state, pending_digest = _pending_process(log, pending)
+    stream["_reservation_digest"] = pending_digest
     audit = _recent_audit_locator(log, fingerprint)
     if not _audit_is_proven(log, fingerprint, audit) and reconciliation is not None:
         audit = reconciliation["audit"]
@@ -280,31 +291,28 @@ def _begin_tick_locked(
         proof_stream = {**stream, "_audit_locator": audit}
         return "done" if _complete_marker_locked(log, proof_stream, done, pending) else None
     if pending.exists():
-        state, marker_digest = _pending_process(log, pending)
-        if state == "ours":
-            return "reserve"
-        if not state == "dead" or reconciliation is None:
+        if pending_state == "ours":
+            return "reserve" if reconciliation is not None else None
+        if pending_state != "dead" or reconciliation is None:
             return None
-        if not _delete_if_same(pending, marker_digest):
+        if not _delete_if_same(pending, pending_digest):
             return None
         # A provably dead reservation was removed; fall through to a fresh reservation.
     if reconciliation is None:
         return None
+    marker = json.dumps(
+        {
+            "fingerprint": fingerprint,
+            "tick_id": stream["tick_id"],
+            "reservation_id": ENTROPY.DEFAULT.uuid4().replace("-", ""),
+            "reservation": asdict(_resident(log)),
+        }
+    )
     try:
-        FS.atomic_write(
-            pending,
-            json.dumps(
-                {
-                    "fingerprint": fingerprint,
-                    "tick_id": stream["tick_id"],
-                    "reservation_id": ENTROPY.DEFAULT.uuid4().replace("-", ""),
-                    "reservation": asdict(_resident(log)),
-                }
-            ),
-            exclusive=True,
-        )
+        FS.atomic_write(pending, marker, exclusive=True)
     except FileExistsError:
         return None
+    stream["_reservation_digest"] = DG.content_digest(marker.encode("utf-8"))
     return "reserve"
 
 
@@ -625,6 +633,11 @@ def _stream(read: _Read) -> dict[str, Any]:
 
 
 def _audit_tick(read: _Read, stream: dict[str, Any]) -> bool:
+    with _TICK_MUTEX:
+        return _audit_tick_inner(read, stream)
+
+
+def _audit_tick_inner(read: _Read, stream: dict[str, Any]) -> bool:
     # Reservation and bounded target-history recovery are computed outside the append lock
     # when possible; the audit append advances derived markers only in the guarded body.
     def attempt() -> dict[str, Any] | None:
