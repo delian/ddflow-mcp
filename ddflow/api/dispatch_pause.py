@@ -109,8 +109,11 @@ def _appended_events(path: Path, offset: int, size: int) -> list[Event] | None:
 
 def _newer_pause_flag(log, before: Any, default: bool) -> bool | None:
     """Read only appended bytes after saved shard sizes; None means repair the prefix."""
-    previous = {name: (size, high) for name, size, high in before}
-    marks = _shard_mark(log)
+    try:
+        previous = {name: (size, high) for name, size, high in before}
+        marks = _shard_mark(log)
+    except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
+        return None
     changed = [name for name, size, high in marks if previous.get(name) != (size, high)]
     dimensions = {name: size for name, size, _high in marks}
     candidates = []

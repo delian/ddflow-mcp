@@ -96,14 +96,18 @@ def bounded_send(text: str, *, event: Any = None, max_chars: int = 4000) -> dict
     truncated = False
     if len(fenced(candidate)) > maximum:
         truncated = True
-        keep = max(0, len(raw) - (len(fenced(candidate)) - maximum))
-        candidate = raw[:keep]
-        # Escaping can expand '<' and '&'. Shrink by the measured excess, never cut a tag.
-        for _ in range(16):
-            overflow = len(fenced(candidate)) - maximum
-            if overflow <= 0 or not candidate:
+        # Escaping expands '<' and '&', so escaped excess cannot size an input slice.
+        # Keep the largest fitting body with a bounded binary search instead of throwing it away.
+        low, high = 0, len(raw)
+        for _ in range(len(raw).bit_length() + 1):
+            if low == high:
                 break
-            candidate = candidate[:-overflow]
+            middle = (low + high + 1) // 2
+            if len(fenced(raw[:middle])) <= maximum:
+                low = middle
+            else:
+                high = middle - 1
+        candidate = raw[:low]
     result = fenced(candidate)
     bounded = len(result) <= maximum
     return {

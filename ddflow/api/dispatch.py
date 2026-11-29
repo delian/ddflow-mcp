@@ -259,7 +259,7 @@ def _begin_tick(log, stream: dict[str, Any]) -> str | None:
     )
     with log.transaction():
         if lost:
-            return "done"
+            return "done" if _complete_marker_locked(log, stream, done) else None
         return _begin_tick_locked(log, stream)
 
 
@@ -281,7 +281,7 @@ def _begin_tick_locked(log, stream: dict[str, Any]) -> str | None:
         return "done" if _audit_is_proven(log, fingerprint, audit) else None
     if pending.exists():
         if fingerprint in ACT.acted_fingerprints(log.read_all()):
-            return "done"
+            return "done" if _complete_marker_locked(log, stream, done, pending) else None
         state, marker_digest = _pending_process(log, pending)
         if state == "ours":
             return "reserve"

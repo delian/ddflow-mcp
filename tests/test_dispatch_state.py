@@ -102,7 +102,9 @@ def test_marker_reservation_and_finalization_are_serialized(repo, monkeypatch):
 def test_reservation_identity_uses_entropy_port(repo, monkeypatch):
     from ddflow.api import dispatch as api
 
-    monkeypatch.setattr(api.ENTROPY.DEFAULT, "uuid4", lambda: "01234567-89ab-cdef-0123-456789abcdef")
+    monkeypatch.setattr(
+        api.ENTROPY.DEFAULT, "uuid4", lambda: "01234567-89ab-cdef-0123-456789abcdef"
+    )
     fingerprint = "d" * 24
     stream = {"fingerprint": fingerprint, "tick_id": f"tick:{fingerprint}"}
     pending, _done = api._tick_paths(repo, fingerprint)
@@ -165,6 +167,42 @@ def test_forged_done_marker_needs_authoritative_audit(repo, audit):
     assert not [ev for ev in log.read_all() if ev.kind == "dispatch.acted"]
 
 
+@pytest.mark.parametrize("keep_pending", [True, False])
+def test_durable_audit_repairs_pending_or_lost_marker(repo, monkeypatch, keep_pending):
+    from ddflow.api import dispatch as dispatch_api
+    from ddflow.services.dispatch import actions as action_service
+
+    fingerprint = "f" * 24
+    stream = {"fingerprint": fingerprint, "tick_id": f"tick:{fingerprint}"}
+    log = EventLog(repo, "controller")
+    pending, done = dispatch_api._tick_paths(repo, fingerprint)
+    assert dispatch_api._begin_tick(log, stream) == "reserve"
+    log.append(
+        "dispatch.acted",
+        "dispatch",
+        {
+            "fingerprint": fingerprint,
+            "tick_id": stream["tick_id"],
+            "controller": "controller",
+            "state": "work",
+            "actions": 0,
+        },
+    )
+    if not keep_pending:
+        pending.unlink()
+    assert not done.exists()
+
+    assert dispatch_api._begin_tick(log, stream) == "done"
+    assert done.exists() and not pending.exists()
+
+    def unnecessary_full_scan(_events):
+        raise AssertionError("repaired done marker fell back to full-history discovery")
+
+    monkeypatch.setattr(action_service, "acted_fingerprints", unnecessary_full_scan)
+    assert dispatch_api._begin_tick(log, stream) == "done"
+    assert len([ev for ev in log.read_all() if ev.kind == "dispatch.acted"]) == 1
+
+
 def test_audit_locator_repairs_legacy_done_and_bounds_warm_reuse(repo, monkeypatch):
     from ddflow.api import dispatch as dispatch_api
     from ddflow.infra.log import EventLog
@@ -193,17 +231,19 @@ def test_audit_locator_repairs_legacy_done_and_bounds_warm_reuse(repo, monkeypat
 
     # A legacy marker with the current mark but no locator is reconstructed from
     # authoritative bytes, not accepted because its cache happens to match.
+    log.append("dispatch.paused", "dispatch", {"paused": False, "controller": "controller"})
+    current_mark = dispatch_api._shard_mark(log)
     done.write_text(
         json.dumps(
             {
                 "fingerprint": fingerprint,
                 "tick_id": f"tick:{fingerprint}",
-                "mark": dispatch_api._shard_mark(log),
+                "mark": current_mark,
             }
         ),
         encoding="utf-8",
     )
-    log.append("dispatch.paused", "dispatch", {"paused": False, "controller": "controller"})
+    assert json.loads(done.read_text(encoding="utf-8"))["mark"] == dispatch_api._shard_mark(log)
     with log.transaction():
         assert dispatch_api._begin_tick_locked(log, stream) == "done"
 
@@ -504,6 +544,11 @@ def test_cold_rebuild_cannot_resume_away_a_concurrent_pause(repo, monkeypatch):
     assert not writer.is_alive(), f"pause writer did not finish: {errors}"
     assert errors == [], errors
     assert contended[0]
+    assert dispatch_api._pause_state(log) is True
+    checkpoint = dispatch(repo, agent="controller", briefs=False)
+    assert checkpoint.data["state"] == "paused"
+    assert checkpoint.data["starts"] == []
+    assert not [a for a in checkpoint.data["actions"] if a["verb"] in {"refill", "resume"}]
 
     def pause_events():
         return [ev for ev in EventLog(repo).read_all() if ev.kind == "dispatch.paused"]
@@ -539,6 +584,23 @@ def test_tick_finalization_cannot_overwrite_a_later_pause(repo, monkeypatch):
         ev.data.get("paused") for ev in EventLog(repo).read_all() if ev.kind == "dispatch.paused"
     ]
     assert values == [True, False]
+
+
+@pytest.mark.parametrize("before", [None, {}, [[]], [["shard", 1]]])
+def test_newer_pause_flag_rejects_malformed_marks(before):
+    from ddflow.api.dispatch_pause import _newer_pause_flag
+
+    assert _newer_pause_flag(SimpleNamespace(), before, True) is None
+
+
+def test_newer_pause_flag_reconstructs_after_unreadable_mark(monkeypatch):
+    import ddflow.api.dispatch_pause as pause_api
+
+    def unreadable(_log):
+        raise OSError("shard unreadable")
+
+    monkeypatch.setattr(pause_api, "_shard_mark", unreadable)
+    assert pause_api._newer_pause_flag(SimpleNamespace(), [["shard", 1, 0]], True) is None
 
 
 def test_markers_reject_larger_history_with_rewound_lamport(repo):

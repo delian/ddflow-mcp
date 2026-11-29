@@ -56,7 +56,7 @@ def _launches(
         for row in read.rows
         if row["item"] not in withheld
         and row["item"] in admitted
-        and _launch_allowed(row["lane"], owners, read.me)
+        and _launch_allowed(row["lane"], owners, read.me, fresh_control_session=True)
     ]
     launches = {
         row["item"]: {

@@ -219,6 +219,57 @@ def test_umbrella_scope_verifies_children_and_repo_is_pinned(repo, tmp_path):
     assert f"no such item {action['item']!r}" not in proc.stdout + proc.stderr
 
 
+def test_ownerless_template_candidate_matches_refill_admission(log, cfg):
+    from ddflow.api.dispatch import _launches
+
+    read = SimpleNamespace(
+        cfg=cfg,
+        monitored=[],
+        remaining={},
+        recovery_blocks={},
+        monitored_rows=[
+            {"verb": "resume", "state": "actionable", "item": "READY", "lane": "lane-b"}
+        ],
+        rows=[
+            {
+                "item": "READY",
+                "lane": "lane-b",
+                "brief": "template brief",
+            }
+        ],
+        me="controller",
+        briefs=False,
+        templates={},
+        repo=log.root,
+    )
+    launch = _launches(
+        read,
+        {"lane-b": {"item": "READY", "harness": None}},
+        owners={"lane-b": "unowned"},
+    )["READY"]
+    assert launch["lane"] == "lane-b"
+    assert launch["brief"] == "template brief"
+
+
+def test_escaping_heavy_send_keeps_the_largest_bounded_payload():
+    from ddflow.core import provenance as PV
+    from ddflow.services.dispatch.actions import bounded_send
+
+    raw = "&lt;" * 1000
+    sent = bounded_send(
+        raw, event=Event(kind="session.note", subject="EXPAND", data={}), max_chars=4000
+    )
+    origin = PV.Origin(PV.AGENT, by="dispatch")
+    fitting = max(
+        size
+        for size in range(len(raw) + 1)
+        if len(PV.fence("dispatch-send", "EXPAND", raw[:size], origin)) <= 4000
+    )
+    assert fitting > 100
+    assert sent["bounded"] is True and sent["truncated"] is True
+    assert sent["text"] == PV.fence("dispatch-send", "EXPAND", raw[:fitting], origin)
+
+
 def test_fallback_launch_handles_dictionary_backed_owned_facts(log, cfg):
     from ddflow.api.dispatch import _launches
     from ddflow.services.dispatch.actions import _monitor_action
