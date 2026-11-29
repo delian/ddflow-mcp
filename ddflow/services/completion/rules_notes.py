@@ -72,6 +72,18 @@ def _refine_disjoint(
     return out
 
 
+def _review_candidates(it: Item, covered: set[str]) -> list[StaleNote]:
+    """Review gates whose input snapshots need checking despite no whole-tree note."""
+    return [
+        StaleNote(gate, "")
+        for gate, rec in it.gates.items()
+        if gate not in covered
+        and rec
+        and rec.outcome == "passed"
+        and isinstance(LB.full(rec.evidence or {}).get("reviewed_paths"), dict)
+    ]
+
+
 def refine_stale_notes(
     notes: list,
     it: Item,
@@ -99,6 +111,11 @@ def refine_stale_notes(
     overlapping files (a delta); anything git cannot tell keeps the note whole (fail closed)."""
     if reuse == "disjoint":
         return _refine_disjoint(notes, it, cwd, landed, changed, ignore, docs)
+    # A matching whole-tree digest produces no generic note even when a commit landed
+    # mid-review. Seed the missing passed review candidates so their input snapshots are
+    # still compared by the same loop; old records without reviewed_paths stay as they were.
+    covered = {note.gate for note in notes}
+    notes = [*notes, *_review_candidates(it, covered)]
     entries = None
     out = []
     for note in notes:

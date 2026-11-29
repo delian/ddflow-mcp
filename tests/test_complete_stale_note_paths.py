@@ -65,6 +65,31 @@ def test_a_path_the_item_changes_now_and_the_round_never_saw_is_named(tmp_path):
     assert "other.py" in out.why
 
 
+def test_a_matching_final_tree_cannot_hide_unreviewed_new_files_B864dbb6c52(tmp_path):
+    """B864dbb6c52: reviewed_paths stays authoritative when a commit lands mid-review."""
+    from types import SimpleNamespace
+
+    from ddflow.config import Config
+    from ddflow.services import gates as G
+
+    d = _tree(tmp_path)
+    it = _item(path_snapshot(d, ["mine.py"]))
+    (d / "other.py").write_text("2\n")
+    _git(d, "add", "other.py")
+    _git(d, "commit", "-qm", "branch gained a file while review ran")
+    head = subprocess.run(
+        ["git", "-C", str(d), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    # The round's final tree matches HEAD, but its input snapshot did not include other.py.
+    it.gates["critic"].evidence["tree_sha"] = f"{head}+clean"
+    state = SimpleNamespace(items={"T1": it})
+
+    notes = G.stale_evidence_detail(state, Config(), "T1", d, landed=head)
+    assert notes == [], "the whole-tree digest alone cannot expose the missing input file"
+    (out,) = C.refine_stale_notes(notes, it, d, head, ["mine.py", "other.py"])
+    assert "other.py" in out.why
+
+
 def test_a_landed_commit_is_compared_by_its_own_tree(tmp_path):
     d = _tree(tmp_path)
     it = _item(path_snapshot(d, ["mine.py"]))
