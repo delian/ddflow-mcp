@@ -521,6 +521,70 @@ def test_durable_audit_precedes_done_marker_finalization(repo, monkeypatch):
     assert len([e for e in EventLog(repo).read_all() if e.kind == "dispatch.acted"]) == 1
 
 
+def test_pause_cache_reads_only_appended_bytes_under_transaction(repo, monkeypatch):
+    from ddflow.api import dispatch as dispatch_api
+    from ddflow.infra.log import EventLog
+
+    run_cli(repo, "init")
+    log = EventLog(repo, "controller")
+    for index in range(64):
+        fingerprint = f"{index:024x}"
+        log.append(
+            "dispatch.acted",
+            "dispatch",
+            {
+                "fingerprint": fingerprint,
+                "tick_id": f"tick:{fingerprint}",
+                "controller": "controller",
+                "state": "work",
+                "actions": 0,
+            },
+        )
+    with log.transaction():
+        dispatch_api._write_pause(repo, log, False, "controller")
+    original_size = log.shard.stat().st_size
+    windows = []
+    real_tail = dispatch_api.TAIL.tail_bytes
+
+    def bounded_tail(path, window):
+        assert window < original_size, (
+            f"read {window} bytes into existing history of {original_size}"
+        )
+        windows.append(window)
+        return real_tail(path, window)
+
+    def cannot_read_history(self, *args, **kwargs):
+        raise AssertionError("whole-shard/history read inside the warm writer lock")
+
+    def cached_pause():
+        with monkeypatch.context() as guard:
+            for method in ("read_all", "_read_shard", "_read_delta"):
+                guard.setattr(EventLog, method, cannot_read_history)
+            guard.setattr(dispatch_api.TAIL, "tail_bytes", bounded_tail)
+            with log.transaction():
+                return dispatch_api._pause_state(log)
+
+    fingerprint = "d" * 24
+    log.append(
+        "dispatch.acted",
+        "dispatch",
+        {
+            "fingerprint": fingerprint,
+            "tick_id": f"tick:{fingerprint}",
+            "controller": "controller",
+            "state": "work",
+            "actions": 0,
+        },
+    )
+    assert cached_pause() is False, "unrelated appends preserve the cached false pause"
+    first_append_end = log.shard.stat().st_size
+    log.append("dispatch.paused", "dispatch", {"paused": True, "controller": "pauser"})
+    assert cached_pause() is True
+    final_append_end = log.shard.stat().st_size
+
+    assert windows == [first_append_end - original_size + 1, final_append_end - original_size + 1]
+
+
 def test_pending_unproved_reservation_returns_unavailable_not_success(repo, monkeypatch):
     from ddflow.api import dispatch as dispatch_api
     from ddflow.config import Config
