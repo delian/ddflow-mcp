@@ -242,6 +242,11 @@ COMMANDS: tuple[Command, ...] = (
                 help="List what would be filed; write nothing.",
                 cli_help="list what would be filed",
             ),
+            Param(
+                "task",
+                help="Bind the bug to this existing open task instead of filing a fix task.",
+                cli_help="bind the bug to an existing task instead of filing a fix task",
+            ),
         ),
     ),
     Command(

@@ -32,6 +32,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve
 
 import swarm_pilot_toy as T  # noqa: E402
 
+from ddflow.services import merge as M  # noqa: E402
 from ddflow.services import swarm_metrics as S  # noqa: E402
 
 POLL_S = 0.2
@@ -119,7 +120,20 @@ class Board:
             return bool(self.failure) or not self.left
 
 
-def _do_item(sb: T.Sandbox, lane: str, worker: Worker, item: T.ToyItem, tree: Path) -> None:
+def _target_git_dir(sb: T.Sandbox, checkout: Path) -> Path:
+    """The checkout-local git port, scrubbed of host GIT_* redirects by the sandbox."""
+    index = sb.git("rev-parse", "--path-format=absolute", "--git-path", "index", cwd=checkout)
+    return Path(index).parent
+
+
+def _do_item(
+    sb: T.Sandbox,
+    lane: str,
+    worker: Worker,
+    item: T.ToyItem,
+    tree: Path,
+    merge_timeout_s: float = MAX_S,
+) -> None:
     """One claimed item through its pipeline, one attempt per trip back from the gate."""
     for attempt in range(item.rework + 1):
         worker.work(tree, item, attempt)
@@ -132,8 +146,22 @@ def _do_item(sb: T.Sandbox, lane: str, worker: Worker, item: T.ToyItem, tree: Pa
             break
         if code != 1 or attempt == item.rework:  # 2 is "could not run", never a failed attempt
             raise RuntimeError(f"{item.id}: unit_tests exit {code}: {err or out}")
-    sb.must("merge", item.id, agent=lane)
-    sb.must("complete", item.id, "--model", AUTHOR_MODEL, agent=lane)
+
+    # The CLI subprocess has its own event-log lock, so nest neither that transaction nor the
+    # put-back recovery lock here. This checkout-owned lock serializes whole real merges across
+    # independent coordinators, including their event commits and post-merge index writes.
+    def merge_and_complete() -> None:
+        sb.must("merge", item.id, agent=lane)
+        # `complete` commits event shards to this same primary. Keep its HEAD/index activity
+        # inside the target transaction too, rather than racing the next lane's merge.
+        sb.must("complete", item.id, "--model", AUTHOR_MODEL, agent=lane)
+
+    M.run_exclusive(
+        sb.repo,
+        merge_and_complete,
+        timeout_s=merge_timeout_s,
+        locate=lambda checkout: _target_git_dir(sb, checkout),
+    )
 
 
 def _take(sb: T.Sandbox, lane: str, ready: list[str], board: Board) -> tuple[str, Path] | None:
@@ -157,7 +185,9 @@ def _ready(sb: T.Sandbox, lane: str) -> list[str]:
     return [r["id"] for r in json.loads(out)["ready"]] if out.strip() else []
 
 
-def _lane(sb: T.Sandbox, lane: str, worker: Worker, board: Board) -> None:
+def _lane(
+    sb: T.Sandbox, lane: str, worker: Worker, board: Board, merge_timeout_s: float = MAX_S
+) -> None:
     by_id = {i.id: i for i in T.ITEMS}
     try:
         while not board.over():
@@ -165,7 +195,7 @@ def _lane(sb: T.Sandbox, lane: str, worker: Worker, board: Board) -> None:
             if got is None:
                 time.sleep(POLL_S)
                 continue
-            _do_item(sb, lane, worker, by_id[got[0]], got[1])
+            _do_item(sb, lane, worker, by_id[got[0]], got[1], merge_timeout_s)
             board.finish(got[0])
     except Exception as exc:  # the lane's thread: whatever stopped it is the run's failure
         board.fail(f"{lane}: {type(exc).__name__}: {exc}")
@@ -185,7 +215,7 @@ def run(sb: T.Sandbox, lanes: int, worker: Worker, *, max_s: float = MAX_S) -> N
     )
     board = Board(manifest["items"], max_s)
     threads = [
-        threading.Thread(target=_lane, args=(sb, f"{T.AGENT_PREFIX}lane-{n}", worker, board))
+        threading.Thread(target=_lane, args=(sb, f"{T.AGENT_PREFIX}lane-{n}", worker, board, max_s))
         for n in range(1, lanes + 1)
     ]
     for t in threads:

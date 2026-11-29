@@ -298,7 +298,7 @@ def cmd_research(a, c: Ctx) -> int:
 def _bug_file_tasks(a, c: Ctx) -> int:
     out = file_tasks_call(
         c.repo,
-        {"id": a.id, "all": a.all, "dry_run": a.dry_run},
+        {"id": a.id, "all": a.all, "dry_run": a.dry_run, "task": a.task},
         c.requested_agent,
     )
     if out.exit not in (OK, NOTHING):
