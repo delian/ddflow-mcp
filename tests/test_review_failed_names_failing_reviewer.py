@@ -69,12 +69,18 @@ def _ev(repo: Path) -> dict:
 
 def test_a_failed_review_names_the_reviewer_that_found_the_blocking_defect(repo, tmp_path):
     _setup(repo, tmp_path)
-    out = api.review(repo, gate="critic", item="T1", branch="feat")
+    lines: list[str] = []
+    out = api.review(repo, gate="critic", item="T1", branch="feat", on_progress=lines.append)
     assert out.exit == 0, out.data  # REVIEWED (completed), the verdict is `failed` in outcome
     assert out.data["outcome"] == "failed", out.data
+    assert "triage addresses failing's findings: #1..#1" in "\n".join(lines)
     ev = _ev(repo)
     assert ev["reviewer"] == "failing", ev
     assert ev["family"] == "xai", ev
+    st = fold(EventLog(repo).read_all(), strict=False)
+    assert st.items["T1"].gates["critic"].reason == "1 finding(s)", (
+        st.items["T1"].gates["critic"].reason
+    )
 
 
 def _partial_failing(path: Path) -> str:
@@ -121,6 +127,36 @@ def test_a_partial_failing_reviewer_keeps_the_run_exit_ok(repo, tmp_path):
     assert out.data["outcome"] == "failed", out.data
     ev = _ev(repo)
     assert ev["reviewer"] == "failing", ev
+    st = fold(EventLog(repo).read_all(), strict=False)
+    reason = st.items["T1"].gates["critic"].reason
+    assert reason.startswith("3 of 4 chunk(s) not reviewed:"), reason
+    assert all(f"chunk {n}/4" in reason for n in (2, 3, 4)), reason
+    assert "chunk 1/4" not in reason, reason
+
+
+def _partial_clean(path: Path) -> str:
+    path.write_text(
+        "#!/bin/sh\nin=$(cat)\n"
+        "case \"$in\" in *OTHER*) echo 'STATUS: NO FINDINGS';; *) echo thinking;; esac\n"
+    )
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    return str(path)
+
+
+def test_two_partial_reviewers_keep_exit_and_reason_on_their_own_identities(repo, tmp_path):
+    _setup_partial(repo, tmp_path)
+    _partial_clean(tmp_path / "clean")
+    (repo / "y.py").write_text("y = 2  # OTHER\n" + "p" * 80 + "\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "other chunk")
+
+    out = api.review(repo, gate="critic", item="T1", branch="feat")
+
+    assert out.exit == 3, out.data  # PARTIAL identifying reviewer still controls the exit
+    assert out.data["reviewer"] == "failing", out.data
+    assert out.reason.startswith("3 of 4 chunk(s) not reviewed:"), out.reason
+    assert all(f"chunk {n}/4" in out.reason for n in (2, 3, 4)), out.reason
+    assert "chunk 1/4" not in out.reason, out.reason
 
 
 def _dead(path: Path) -> str:

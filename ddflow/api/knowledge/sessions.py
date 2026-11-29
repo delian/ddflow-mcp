@@ -88,8 +88,12 @@ def session_note(
 def session_message(
     repo: Path, to: str, text: str, *, reason: str = "message", item: str = "", agent: str = ""
 ) -> O.Outcome:
-    """Put a message in lane ``to``'s inbox; its next `wait`, `watch` or `heartbeat` delivers
-    it, fenced as untrusted data. Local to this machine: the inbox is not in the log."""
+    """Durably queue a message for ``to``'s next wait, watch, heartbeat or brief.
+
+    Queue acceptance is NOT delivery or acknowledgement: ``sent`` stays false until a
+    transport can prove delivery (this command has no such transport). The pending route
+    names the new portable fallback: the receiver's next brief drains the same inbox.
+    """
     log, cfg, _st = _load(repo, agent)
     msg, why = IB.send(
         repo,
@@ -103,24 +107,37 @@ def session_message(
         ttl_s=cfg.lease.inbox_ttl_s,
     )
     if msg is None:
-        return O.failed("session.message", why, to=to, sent=False)
+        if "inbox holds" in why:
+            why += (
+                "; this message was NOT stored or sent. Retry after the receiver runs "
+                "`ddflow brief` to drain it, or return its text as the task result to the "
+                "control session that launched you: ddflow has no generic controller wake "
+                "port here and cannot prove a harness acknowledged it"
+            )
+        return O.failed("session.message", why, to=to, sent=False, pending=False, route="")
+    pending = {"sent": False, "pending": True, "route": "next_brief"}
     if cfg.handoff_pack.record_directives:
         # The inbox is local files a restart may lose; the log keeps what the lead told whom.
         try:
             sid, _how = S.resolve(log, "")
             HP.record_directive(log, cfg, sid, to, text, item=item)
-        except OSError:  # delivered already: a failed record must not look like a failed send
+        except OSError:  # already queued: a failed log copy must not look like a failed queue
             return O.ok(
-                "session.message", to=to, sent=True, wake=msg.reason, id=msg.id, recorded=False
+                "session.message",
+                to=to,
+                wake=msg.reason,
+                id=msg.id,
+                recorded=False,
+                **pending,
             )
-    return O.ok("session.message", to=to, sent=True, wake=msg.reason, id=msg.id)
+    return O.ok("session.message", to=to, wake=msg.reason, id=msg.id, **pending)
 
 
 def session_inbox(repo: Path, *, agent: str = "") -> O.Outcome:
     """The lane's retained delivered messages, fenced as untrusted data, oldest first. The
-    read verb of bug B-inbox-message-gone-after-heartbeat: `ddflow heartbeat` delivers and
-    retains a message (`[lease].inbox_retain_s`), and this re-reads it after a piped
-    heartbeat lost the text."""
+    read verb of bug B-inbox-message-gone-after-heartbeat: wait, watch, heartbeat or brief
+    delivers and retains a message (`[lease].inbox_retain_s`), and this re-reads it after
+    truncated output lost the text."""
     log, cfg, _st = _load(repo, agent)
     msgs = IB.delivered(repo, cfg.agent.id or log.agent_id, retain_s=cfg.lease.inbox_retain_s)
     return O.ok("session.inbox", messages=IB.view(msgs), count=len(msgs))

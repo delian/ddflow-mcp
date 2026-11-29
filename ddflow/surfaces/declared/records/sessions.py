@@ -4,18 +4,17 @@ from __future__ import annotations
 
 import argparse
 
+from ....config_sections.lease import REASONS
 from ._shared import (
     Command,
     Param,
     _api,
 )
 
-_WAKE_REASONS = ("message", "ready", "merge_offer", "yield")
-
 
 def _wake_reason(value: str) -> str:
-    if value not in _WAKE_REASONS:
-        choices = ", ".join(repr(choice) for choice in _WAKE_REASONS)
+    if value not in REASONS:
+        choices = ", ".join(repr(choice) for choice in REASONS)
         raise argparse.ArgumentTypeError(
             f"invalid choice: {value!r} (choose from {choices}); free text goes in --text"
         ) from None
@@ -79,10 +78,11 @@ COMMANDS: tuple[Command, ...] = (
         path=("session", "message"),
         tool="ddflow_session_message",
         tier="all",
-        summary="put a message in another lane's inbox (delivered at its next wait, watch or heartbeat)",
-        description="Put a message in a lane's inbox: the receiver sees it, fenced as untrusted "
-        "data, at its next wait, watch or heartbeat, with a wake reason (message, ready, "
-        "merge_offer, yield). Local to this machine, size-capped by [lease].inbox_max_chars.",
+        summary="queue a pending message for another lane (delivery is not acknowledged)",
+        description="Durably queue a message in a lane's inbox: the receiver sees it, fenced as "
+        "untrusted data, at its next wait, watch, heartbeat or brief. Queue acceptance returns "
+        "sent=false and pending=true, never a delivery acknowledgement. Local to this machine, "
+        "bounded by the [lease].inbox knobs; the wake reasons are " + ", ".join(REASONS) + ".",
         call=lambda repo, a, agent: _api().session_message(
             repo,
             a.get("to", "") or "",
@@ -91,8 +91,11 @@ COMMANDS: tuple[Command, ...] = (
             item=a.get("item", "") or "",
             agent=agent,
         ),
-        payload=("to", "sent", "wake", "id"),
-        render=lambda out, a: f"sent a {out.data['wake']} message to {out.data['to']}",
+        payload=("to", "sent", "pending", "route", "wake", "id"),
+        render=lambda out, a: (
+            f"queued a {out.data['wake']} message for {out.data['to']} "
+            "(pending, not delivered or acknowledged; its next brief can retrieve it)"
+        ),
         params=(
             Param("to", help="The receiving agent (lane) id.", cli_help="", required=True),
             Param(
@@ -103,11 +106,13 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "reason",
-                help="Why it wakes the receiver.",
+                help="The wake kind: "
+                + ", ".join(REASONS)
+                + ". Free text belongs in the message text.",
                 cli_help="the wake kind; free text goes in --text",
                 cli_type=_wake_reason,
                 default="message",
-                choices=_WAKE_REASONS,
+                choices=REASONS,
             ),
             Param("item", help="Item it concerns.", cli_help="", default=""),
         ),
@@ -117,8 +122,8 @@ COMMANDS: tuple[Command, ...] = (
         tool="ddflow_session_inbox",
         tier="all",
         summary="read this lane's delivered inbox messages again",
-        description="Read the lane's delivered messages again: `ddflow heartbeat` delivers and "
-        "RETAINS them for [lease].inbox_retain_s, so a piped heartbeat that lost the text can "
+        description="Read the lane's delivered messages again: wait, watch, heartbeat or brief "
+        "delivers and RETAINS them for [lease].inbox_retain_s, so output that lost the text can "
         "be shown whole here, fenced as untrusted data. Local to this machine.",
         call=lambda repo, a, agent: _api().session_inbox(repo, agent=agent),
         payload=("messages", "count"),

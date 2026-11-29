@@ -2,6 +2,7 @@
 
 from conftest import run_cli
 
+from ddflow.services import inbox as IB
 from ddflow.surfaces.declared.records.sessions import COMMANDS
 
 HINT = "free text goes in --text"
@@ -48,3 +49,13 @@ def test_b5278c75c3c_mcp_reason_description_stays_surface_neutral():
     reason = next(p for p in command.params if p.name == "reason")
 
     assert "--text" not in reason.help
+
+
+def test_b69949df6ea_reason_help_choices_and_runtime_share_one_enumeration():
+    command = next(c for c in COMMANDS if c.path == ("session", "message"))
+    reason = next(p for p in command.params if p.name == "reason")
+
+    assert IB.REASONS == ("message", "ready", "merge_offer", "yield")
+    assert tuple(reason.choices) == IB.REASONS
+    assert all(kind in reason.help for kind in IB.REASONS)
+    assert "free text" in reason.help.lower()
