@@ -62,8 +62,11 @@ LIVE_PROBE = unavailable(
 )
 #: Facts about the run command and its stream: (value, status, where it was read).
 FACTS = {
-    "run --format json --model --dir": ("kilo run --help, 7.8.18", "verified"),
-    "--auto (permissions)": ("kilo 7.8.18 and opencode 1.19.0 run --help", "verified"),
+    "run --format json --model": (
+        "kilo 7.8.18 and opencode 2.3.0 run --help",
+        "verified",
+    ),
+    "--auto (permissions)": ("kilo 7.8.18 and opencode 2.3.0 run --help", "verified"),
     "mcp+instructions+provider in home config": (
         "`debug config` on a scratch HOME",
         "verified: kilo 7.8.18, opencode 1.19.0",
@@ -216,8 +219,10 @@ def argv_for(b: Binary, *, descriptor: Any = None) -> tuple[str, ...]:
     """The headless command; every value a whole-element placeholder (E4). The run command, the
     model and output flags and the ``--auto`` profile are read from the ``[headless]`` and
     ``[autonomy]`` sections of the binary's descriptor (kilo.toml, opencode.toml; XA-headless-
-    facts-claude-kilo); ``descriptor`` replaces it (a test, a project override). The worktree and
-    task-file flags are ``[headless] dir_flag`` and ``file_flag`` (XA-headless-dir-file-fields)."""
+    facts-claude-kilo); ``descriptor`` replaces it (a test, a project override). The optional
+    worktree flag and required task-file flag are ``[headless] dir_flag`` and ``file_flag``
+    (XA-headless-dir-file-fields). OpenCode V2 omits ``dir_flag`` because its process already
+    launches in the item worktree; Kilo and explicit legacy descriptors retain the optional flag."""
     h = descriptor if descriptor is not None else harnessreg.get(b.name)
     head = h.headless if h is not None else None
     if head is None or head.none or not head.argv:
