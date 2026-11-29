@@ -342,7 +342,7 @@ def _monitor_action(
         .replace("fill:", "refill:", 1)
         .replace("question:", "approve-relay:", 1),
         "verb": verb,
-        "mode": _mode(cfg, verb),
+        "mode": {"operator_unavailable": "ask"}.get(row.get("state"), _mode(cfg, verb)),
         "lane": lane,
         "item": item,
         "why": why,
@@ -353,8 +353,7 @@ def _monitor_action(
     if launch.get("blocked") and result["mode"] != "off":
         result = _blocked_launch(result, launch["blocked"], controller, repo)
         result.pop("agent_action", None)
-    if result["mode"] in {"ask", result.get("state")}:
-        result["mode"] = "ask"
+    if result["mode"] == "ask":
         result.pop("agent_action", None)
         if result.get("state") == "actionable":
             result["owner"] = "operator"
