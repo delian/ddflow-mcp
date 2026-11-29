@@ -15,7 +15,16 @@ from .chore import _finish as finish_payload
 PAYLOADS = {
     "list": ("approvals",),
     "pending": ("approvals_pending",),
-    "log": ("approvals", "warnings"),
+    "log": (
+        "approvals",
+        "warnings",
+        "total",
+        "shown",
+        "hidden",
+        "warnings_total",
+        "warnings_shown",
+        "warnings_hidden",
+    ),
     "show": ("approval",),
     "why": ("why",),
     "request": ("id", "new", "digest"),
@@ -142,6 +151,6 @@ def cmd_approvals_attest(a, c: Ctx) -> int:
 def cmd_approvals_log(a, c: Ctx) -> int:
     out = A.approvals_log(
         c.repo, verb=a.verb or "", agent_filter=a.agent_filter or "", since=a.since or "",
-        agent=c.requested_agent,
+        limit=a.limit, agent=c.requested_agent,
     )  # fmt: skip
     return _finish(c, out, "log")
