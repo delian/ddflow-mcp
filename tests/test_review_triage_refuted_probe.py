@@ -265,6 +265,7 @@ def test_python_options_require_their_values(repo, tmp_path, probe):
         "tested on x86/ARM64",
         "PASS/FAIL",
         "TCP/IP",
+        "North/SOUTH explains why this cannot happen",
     ],
 )
 def test_uppercase_prose_pairs_are_not_file_evidence(repo, tmp_path, probe):
