@@ -168,13 +168,18 @@ def _widen(it: Item, key: tuple[str, float], at: float) -> None:
             h["lease"]["renewed_at"] = max(h["lease"]["renewed_at"], at)
 
 
-def _renewal_targets_other_claim(lease: Lease | None, d: dict[str, Any], stale: bool) -> bool:
-    """The event renews a different claim window whenever its target is explicit too."""
+def _renewal_targets_other_claim(it: Item, d: dict[str, Any], stale: bool) -> bool:
+    """Explicit unique ids override clock skew; shared resolve-created ids keep `at` routing."""
+    lease = it.lease
     if lease is None or d["holder"] != lease.holder:
         return True
-    # An explicit acquisition id is stronger than the at<acquired_at heuristic for untargeted
-    # legacy renewals: clock skew cannot erase a re-claim that names the displayed window.
-    return lease.event != d["event"] if d.get("event") else stale
+    target = d.get("event")
+    if not target:
+        return stale
+    if lease.event != target:
+        return True
+    windows = {_key(h) for h in _known(it) if h["event"] == target}
+    return stale and len(windows) > 1
 
 
 def _older_own_window_candidates(
@@ -262,7 +267,7 @@ def _h_lease_renewed(st: State, ev: Event) -> None:
     # renewal stamped before the displayed claim was acquired is not of it either, even
     # from the same holder: it renewed an EARLIER claim of theirs.
     stale = it.lease is not None and "at" in d and float(d["at"]) < it.lease.acquired_at
-    if "holder" in d and _renewal_targets_other_claim(it.lease, d, stale):
+    if "holder" in d and _renewal_targets_other_claim(it, d, stale):
         _late_renewal(it, d)
         return
     if not it.lease:

@@ -195,6 +195,48 @@ def test_the_session_less_claimer_still_leaves_its_own_claim(repo, where, monkey
     assert out.data.get("paused") == ["T1"], out.data
 
 
+def test_shared_acquisition_id_keeps_timestamp_disambiguation():
+    """A resolve-created fresh window shares an event id; only `at` selects the older one."""
+    added = _make_event("task.added", "T", 1, title="t")
+    old = _make_event(
+        "lease.acquired", "T", 2, "lane", holder="lane", at=100.0, ttl_s=50, session="s1"
+    )
+    resolved = _make_event(
+        "item.resolved",
+        "T",
+        3,
+        "op",
+        claim={
+            "event": old.id,
+            "holder": "lane",
+            "lease": {
+                "holder": "lane",
+                "acquired_at": 100.0,
+                "renewed_at": 100.0,
+                "ttl_s": 50,
+                "session": "s2",
+                "event": old.id,
+            },
+        },
+        at=200.0,
+    )
+    older_now_replayed = _make_event(
+        "lease.renewed",
+        "T",
+        4,
+        "lane",
+        holder="lane",
+        event=old.id,
+        at=150.0,
+        session="older-window-session",
+    )
+    item = fold([added, old, resolved, older_now_replayed]).items["T"]
+    assert item.lease.acquired_at == 200.0
+    assert item.lease.session == "s2"
+    displaced = next(e for e in item.displaced if e["lease"]["acquired_at"] == 100.0)
+    assert displaced["lease"]["session"] == "older-window-session"
+
+
 def test_targeted_re_claim_overrides_the_timestamp_heuristic():
     """An explicit target beats clock skew; the displayed lease clock still stays monotonic."""
     added = _make_event("task.added", "T", 1, title="t")
