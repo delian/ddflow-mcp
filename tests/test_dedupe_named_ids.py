@@ -7,6 +7,7 @@ import subprocess
 
 import pytest
 
+import ddflow.api._dedupe as DD
 from ddflow import api as A
 from ddflow.infra.log import EventLog
 
@@ -153,6 +154,33 @@ def test_task_bug_relation_can_be_disabled(repo, monkeypatch):
         "T-feature",
         title="Fix the sprint velocity export",
         body="Fix B-feature: the export drops duplicate sprint velocity rows",
+        agent="a",
+    )
+    assert out.exit == 3, out
+
+
+def test_a_named_bug_does_not_hide_another_high_score_bug(repo):
+    named = A.bug_found(
+        repo,
+        id="B-tracked",
+        summary="the export drops duplicate sprint velocity rows",
+        no_task=True,
+        agent="seed",
+    )
+    other = A.bug_found(
+        repo,
+        id="B-other",
+        summary="Fix sprint velocity export: drop duplicate export rows",
+        no_task=True,
+        agent="seed",
+        answer=DD.Answer("new"),
+    )
+    assert named.exit == 0 and other.exit == 0
+    out = A.task_add(
+        repo,
+        "T-feature",
+        title="Fix sprint velocity export",
+        body="Fix B-tracked: this export code drops duplicate sprint velocity rows during generation and must be corrected",
         agent="a",
     )
     assert out.exit == 3, out

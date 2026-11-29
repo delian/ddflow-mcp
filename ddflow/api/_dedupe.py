@@ -384,10 +384,21 @@ def _choose_answer(
     exact = found.identical
     if exact is not None and exact.kind == rec.kind:
         return Answer("duplicate_of", exact.id), True, None
-    same_kind_ask = any(
-        r["kind"] == rec.kind and r["score"] >= cfg.dedupe.ask_threshold for r in shown
+    named_bug = next(
+        (
+            r["id"]
+            for r in shown
+            if rec.kind == "task" and r["kind"] == "bug" and "named" in r["flags"]
+        ),
+        "",
     )
-    if same_kind_ask:
+    ask_triggers = [
+        r
+        for r in shown
+        if r["score"] >= cfg.dedupe.ask_threshold
+        and not (cfg.dedupe.task_names_bug_related and r["id"] == named_bug)
+    ]
+    if ask_triggers:
         return (
             Answer(),
             False,
