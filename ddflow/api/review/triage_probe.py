@@ -462,15 +462,17 @@ def _evidence_text(probe: str) -> str:
     unterminated command span is wholly hidden: no file-looking content inside it certifies
     the malformed command, while evidence outside the span remains visible."""
     text = _MULTILINE_QUOTED.sub(" ", probe)
-    text = _QUOTED.sub(
-        lambda match: (
-            " "
-            if len(match.group(1).split()) > 1 and not _quotes_a_command(match.group(0))
-            else match.group(0)
-        ),
-        text,
-    )
-    return _UNTERMINATED_QUOTED.sub(" ", text)
+    complete: list[str] = []
+
+    def protect(match: re.Match[str]) -> str:
+        if len(match.group(1).split()) > 1 and not _quotes_a_command(match.group(0)):
+            return " "
+        complete.append(match.group(0))
+        return f"\x00{len(complete) - 1}\x00"
+
+    text = _QUOTED.sub(protect, text)
+    text = _UNTERMINATED_QUOTED.sub(" ", text)
+    return re.sub(r"\x00(\d+)\x00", lambda match: complete[int(match.group(1))], text)
 
 
 #: What the refusal asks for.

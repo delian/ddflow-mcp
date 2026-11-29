@@ -329,6 +329,13 @@ def test_multiline_command_span_does_not_leak_file_evidence(repo, tmp_path):
     assert _triaged(repo) == []
 
 
+def test_complete_one_word_span_preserves_outside_test_evidence(repo, tmp_path):
+    _setup(repo, tmp_path, gates=("critic",))
+    out = _refute(repo, "`x`; tests/test_a.py proves this")
+    assert out.exit == 0, out.reason
+    assert [e.data["verdict"] for e in _triaged(repo)] == ["refuted"]
+
+
 @pytest.mark.parametrize(
     "probe",
     [
