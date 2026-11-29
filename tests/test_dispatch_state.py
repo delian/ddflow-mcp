@@ -102,6 +102,24 @@ def test_restored_stale_done_marker_is_reconciled(repo):
     assert len([ev for ev in log.read_all() if ev.kind == "dispatch.acted"]) == 1
 
 
+def test_missing_projection_cannot_mask_durable_pause_validate(repo):
+    first = dispatch(repo, agent="controller", mode="plan", briefs=False)
+    fingerprint = first.data["fingerprint"]
+    log = EventLog(repo, "controller")
+    log.append("dispatch.paused", "dispatch", {"paused": False})
+    unchanged = dispatch(repo, agent="controller", mode="plan", briefs=False, since=fingerprint)
+    assert unchanged.exit == 0
+    assert unchanged.data["unchanged"] is True
+    assert unchanged.data["actions"] == []
+
+    log.append("dispatch.paused", "dispatch", {"paused": None})
+    unavailable = dispatch(repo, agent="controller", mode="plan", briefs=False, since=fingerprint)
+    assert unavailable.exit == 2
+    assert unavailable.data["state"] == "blocked"
+    assert unavailable.data["unchanged"] is False
+    assert not [a for a in unavailable.data["actions"] if a["verb"] in {"recover", "resume", "refill"}]
+
+
 def test_since_is_a_read_only_unchanged_cursor_and_tick_writes_once(repo):
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "READY", "--title", "ready")

@@ -167,10 +167,13 @@ def _owners(read: Any) -> tuple[dict[str, str], dict[str, str], dict[str, int]]:
 def _valid_cursor(read: Any, since: str, fingerprint: str) -> bool:
     if not since:
         return False
+    events = getattr(read, "events", None)
+    if events is None:
+        events = read.log.read_all()
     return bool(
         not read.monitor_dirty
         and since == fingerprint
-        and ACT.valid_pause_evidence(read.events)
+        and ACT.valid_pause_evidence(events)
     )
 
 
