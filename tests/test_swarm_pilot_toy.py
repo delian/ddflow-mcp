@@ -438,18 +438,30 @@ def test_merge_lock_uses_run_budget_and_sandbox_git_environment(tmp_path, monkey
     sb = _sandbox(tmp_path, items=T.ITEMS[:1], min_samples=1)
     service = importlib.import_module("ddflow.services.merge")
     original = service.run_exclusive
+    original_must = sb.must
     seen = {}
+    trace = []
 
     def observed(checkout, operation, **kwargs):
         seen.update(kwargs)
-        return original(checkout, operation, **kwargs)
+        trace.append("enter")
+        try:
+            return original(checkout, operation, **kwargs)
+        finally:
+            trace.append("exit")
+
+    def recorded_must(*argv, agent=T.LEAD):
+        trace.append(argv[0])
+        return original_must(*argv, agent=agent)
 
     monkeypatch.setattr(service, "run_exclusive", observed)
+    sb.must = recorded_must
     monkeypatch.setenv("GIT_DIR", str(ROOT / ".git"))
     monkeypatch.setenv("GIT_WORK_TREE", str(ROOT))
     R.run(sb, 1, R.StubWorker(0.0), max_s=123)
     assert seen["timeout_s"] == 123
     assert seen["locate"](sb.repo) == sb.repo / ".git"
+    assert trace[-4:] == ["enter", "merge", "complete", "exit"]
 
 
 # -- the report ---------------------------------------------------------------------------------

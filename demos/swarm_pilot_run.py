@@ -146,16 +146,22 @@ def _do_item(
             break
         if code != 1 or attempt == item.rework:  # 2 is "could not run", never a failed attempt
             raise RuntimeError(f"{item.id}: unit_tests exit {code}: {err or out}")
+
     # The CLI subprocess has its own event-log lock, so nest neither that transaction nor the
     # put-back recovery lock here. This checkout-owned lock serializes whole real merges across
     # independent coordinators, including their event commits and post-merge index writes.
+    def merge_and_complete() -> None:
+        sb.must("merge", item.id, agent=lane)
+        # `complete` commits event shards to this same primary. Keep its HEAD/index activity
+        # inside the target transaction too, rather than racing the next lane's merge.
+        sb.must("complete", item.id, "--model", AUTHOR_MODEL, agent=lane)
+
     M.run_exclusive(
         sb.repo,
-        lambda: sb.must("merge", item.id, agent=lane),
+        merge_and_complete,
         timeout_s=merge_timeout_s,
         locate=lambda checkout: _target_git_dir(sb, checkout),
     )
-    sb.must("complete", item.id, "--model", AUTHOR_MODEL, agent=lane)
 
 
 def _take(sb: T.Sandbox, lane: str, ready: list[str], board: Board) -> tuple[str, Path] | None:
