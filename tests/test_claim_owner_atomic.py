@@ -195,6 +195,25 @@ def test_the_session_less_claimer_still_leaves_its_own_claim(repo, where, monkey
     assert out.data.get("paused") == ["T1"], out.data
 
 
+def test_targeted_re_claim_overrides_the_timestamp_heuristic():
+    """An explicit target beats clock skew; the displayed lease clock still stays monotonic."""
+    added = _make_event("task.added", "T", 1, title="t")
+    acquired = _make_event("lease.acquired", "T", 2, "lane", holder="lane", at=100.0, session="s1")
+    renewed = _make_event(
+        "lease.renewed",
+        "T",
+        3,
+        "lane",
+        holder="lane",
+        event=acquired.id,
+        at=99.5,
+        session="s2",
+    )
+    lease = fold([added, acquired, renewed]).items["T"].lease
+    assert lease.renewed_at == 100.0
+    assert lease.session == "s2"
+
+
 def test_delayed_re_claim_cannot_overwrite_a_newer_claim_window():
     """A renewal names its acquiring event, so an older window cannot claim the newer lease."""
     added = _make_event("task.added", "T", 1, title="t")

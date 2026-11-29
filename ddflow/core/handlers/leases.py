@@ -170,12 +170,11 @@ def _widen(it: Item, key: tuple[str, float], at: float) -> None:
 
 def _renewal_targets_other_claim(lease: Lease | None, d: dict[str, Any], stale: bool) -> bool:
     """The event renews a different claim window whenever its target is explicit too."""
-    return (
-        lease is None
-        or d["holder"] != lease.holder
-        or stale
-        or bool(d.get("event") and lease.event != d["event"])
-    )
+    if lease is None or d["holder"] != lease.holder:
+        return True
+    # An explicit acquisition id is stronger than the at<acquired_at heuristic for untargeted
+    # legacy renewals: clock skew cannot erase a re-claim that names the displayed window.
+    return lease.event != d["event"] if d.get("event") else stale
 
 
 def _older_own_window_target(c: dict[str, Any], d: dict[str, Any], at: float, shown) -> bool:
