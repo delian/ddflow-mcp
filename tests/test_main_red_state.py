@@ -41,19 +41,21 @@ def _loader(records: dict[str, dict[str, str]], *, incomplete: tuple[str, ...] =
 
 
 def _eval(st: State, cfg: Config, history: list[str], records, **kw) -> MW.MainState:
-    return MW.evaluate(st, cfg, head=history[0], history=history, load=_loader(records, **kw))
+    return MW.evaluate(
+        st, cfg, head=history[0], history=history, load=_loader(records, **kw), branch="main"
+    )
 
 
 def _bad(sha: str, *checks: str, at: str = "2026-11-22T10:00:00+00:00", subject: str = "T1"):
     return {
-        "stage": "merge", "ok": False, "status": "failed", "sha": sha, "at": at,
+        "stage": "merge", "ok": False, "status": "failed", "sha": sha if len(sha) == 40 else "", "at": at,
         "subject": subject, "checks": [{"id": c, "ok": False, "detail": ""} for c in checks],
     }  # fmt: skip
 
 
 def _good(sha: str, at: str = "2026-11-22T09:00:00+00:00"):
     return {
-        "stage": "merge", "ok": True, "status": "passed", "sha": sha, "at": at,
+        "stage": "merge", "ok": True, "status": "passed", "sha": sha if len(sha) == 40 else "", "at": at,
         "subject": "T0", "checks": [],
     }  # fmt: skip
 
@@ -307,8 +309,15 @@ def test_unresolved_or_unscoped_branch_never_becomes_a_green_default() -> None:
     st.ci_results.append(_bad("f" * 40, "ruff check"))
     unresolved = MW.evaluate(st, cfg, head="", history=[], load=_loader({}), branch="release/2.x")
     assert unresolved.state == MW.UNKNOWN and not unresolved.head
-    refuse, evidence = MW.merge_verdict(cfg, unresolved, "T5")
-    assert "does not resolve" in refuse and "unknown" in refuse and not evidence
+    for mode in MW.WHEN_MAIN_RED:
+        cfg.merge.when_main_red = mode
+        refuse, evidence = MW.merge_verdict(cfg, unresolved, "T5")
+        assert "does not resolve" in refuse and "unknown" in refuse and not evidence, mode
+
+    implicit = MW.evaluate(st, Config(), head="", history=[], load=_loader({}))
+    assert implicit.branch == "" and implicit.red
+    assert "working branch" in implicit.line() and "main is RED" not in implicit.line()
+    assert implicit.as_dict()["branch"] == "unknown"
 
     unscoped = MW.MainState(MW.RED)
     assert "working branch" in unscoped.line() and "main is RED" not in unscoped.line()

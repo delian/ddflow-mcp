@@ -402,7 +402,7 @@ def evaluate(
     chk = _check_evidence(st, cfg, history if branch else None)
     suite = _suite_evidence(st, cfg, history, load, max_behind)
     common = _common(st, head, chk, suite)
-    common["branch"] = branch or "main"
+    common["branch"] = branch
     if chk.red or suite.red:
         return _red_state(chk, suite, common, history, load, max_behind)
     return _quiet_state(cfg, head, chk, suite, common, max_behind)
@@ -465,11 +465,11 @@ def merge_verdict(
 ) -> tuple[str, str]:
     """``(refusal, warning)`` for landing ``item`` under ``[merge].when_main_red``."""
     mode = getattr(getattr(cfg, "merge", None), "when_main_red", "")
-    if mode == "promiscuous" and state.state == UNKNOWN and not state.head:
+    if mode in WHEN_MAIN_RED and state.state == UNKNOWN and not state.head:
         text = f"{state.line()} (`ddflow main`)"
         return (
             f"cannot merge {item}: {text}. The target branch does not resolve, so red state and "
-            "test overlap are unknown; no merge is assumed unrelated.",
+            f"test overlap are unknown; [merge].when_main_red = {mode} never treats that as green.",
             "",
         )
     if mode not in WHEN_MAIN_RED or not state.red or fixes_main(state, item):
