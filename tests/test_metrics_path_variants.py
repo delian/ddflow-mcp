@@ -148,6 +148,25 @@ def test_text_renders_the_unavailable_overlap_without_a_burst_share():
     assert "next: ddflow paths  |  ddflow_paths" in out
 
 
+def test_paths_text_keeps_every_variant_present_in_the_data_B00a8ac2c76():
+    """B00a8ac2c76: full or explicitly raised limits must not stop at eight rows."""
+    from ddflow.services.metrics.path_variants import text
+
+    out = text(
+        {
+            "directly_follows": [],
+            "variants": [{"sequence": [f"variant-{i}"], "n": 1} for i in range(9)],
+            "overlap": {"unavailable": True},
+            "superseded_passes": [],
+            "out_of_order": [],
+            "next": {"cli": "ddflow paths", "mcp": "ddflow_paths"},
+        }
+    )
+
+    for i in range(9):
+        assert f"  variant-{i}: 1" in out
+
+
 def _write_path_outcomes(repo, *, mixed_variants: bool = False) -> None:
     run_cli(repo, "init")
     log = EventLog(repo, "agent-test")

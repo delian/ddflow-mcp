@@ -183,7 +183,7 @@ def text(data: dict) -> str:
     out.append("top variants")
     out += [
         f"  {r['cut']}" if "cut" in r else f"  {' -> '.join(r['sequence'])}: {r['n']}"
-        for r in data["variants"][:8]
+        for r in data["variants"]
     ]
     ov = data["overlap"]
     if not ov.get("unavailable"):
