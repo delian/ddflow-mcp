@@ -221,8 +221,29 @@ def test_paths_match_that_looks_like_limit_does_not_break_cap_tokens_B061b32fed0
     _write_path_outcomes(repo)
 
     for argv in (
-        ("paths", "--match=--limit"),
-        ("paths", "--match=--limit", "--limit", "1"),
+        ("paths", "--json", "--match=--limit"),
+        ("paths", "--json", "--match=--limit", "--limit", "1"),
     ):
         code, out, err = run_cli(repo, *argv)
         assert code == 2, (out, err)  # no item id contains the literal text '--limit'
+        body = json.loads(out)  # the original unrecognized-flag path emits no JSON
+        assert body["match"] == "--limit" and body["metrics"]["variants"] == []
+
+
+def test_paths_human_renderer_accepts_oversized_cut_markers_B49f0e26136(repo, monkeypatch):
+    """B49f0e26136: clipped metrics rows remain renderable within max_chars."""
+    _write_path_outcomes(repo)
+    log = EventLog(repo, "agent-test")
+    for i in range(100):
+        log.append(
+            "gate.passed",
+            "cliexec-a",
+            {"gate": "research" if i % 2 == 0 else "rules", "by": "reviewer", "evidence": {}},
+        )
+    monkeypatch.setenv("DDFLOW_OUTPUT_MAX_CHARS", "400")
+
+    code, out, err = run_cli(repo, "paths", "--match", "cliexec-a", "--limit", "1")
+
+    assert code == 0, err
+    assert len(out) < 2000
+    assert "too large for [output].max_chars" in out

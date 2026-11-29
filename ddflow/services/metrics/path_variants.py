@@ -171,6 +171,9 @@ def text(data: dict) -> str:
     """The human form, shared by CLI and MCP."""
     out = ["workflow-path variants"]
     for r in data["directly_follows"]:
+        if "cut" in r:
+            out.append(f"  {r['cut']}")
+            continue
         gap = r["median_gap_s"]
         out.append(
             f"  {r['a']} -> {r['b']}: {r['n']} (median gap {gap:.0f}s)"
@@ -178,7 +181,10 @@ def text(data: dict) -> str:
             else f"  {r['a']} -> {r['b']}: {r['n']}"
         )
     out.append("top variants")
-    out += [f"  {' -> '.join(r['sequence'])}: {r['n']}" for r in data["variants"][:8]]
+    out += [
+        f"  {r['cut']}" if "cut" in r else f"  {' -> '.join(r['sequence'])}: {r['n']}"
+        for r in data["variants"][:8]
+    ]
     ov = data["overlap"]
     if not ov.get("unavailable"):
         out.append(
