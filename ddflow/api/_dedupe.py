@@ -443,70 +443,66 @@ def _named_identical_refusal(
     )
 
 
-def _choose_answer(
-    answer: Answer,
-    found: Any,
-    shown: list[dict[str, Any]],
-    rec: Record,
-    cfg: Config,
+def _choose_nonask(
+    found: Any, shown: list[dict[str, Any]], rec: Record, cfg: Config
 ) -> tuple[Answer, bool, O.Outcome | None]:
-    """Choose the named relation or the exact duplicate; "" means no explicit answer."""
-    if answer:
-        return answer, False, None
-    if found.action != "ask":
-        exact = found.identical
-        exact_row = (
-            next((r for r in shown if r["id"] == exact.id), None) if exact is not None else None
-        )
-        if (
-            exact is not None
-            and exact.kind != rec.kind
-            and not (exact_row is not None and "filed_against" in exact_row["flags"])
-        ):
-            return (
-                Answer(),
-                False,
-                O.refused(
-                    rec.event_kind,
-                    _reason(shown, min(cfg.dedupe.show_floor, cfg.dedupe.ask_threshold)),
-                    id=rec.rid,
-                    candidates=shown,
-                    options=options(shown),
-                ),
-            )
-        exact_cross = next(
-            (
-                r
-                for r in shown
-                if r["kind"] != rec.kind
-                and "identical" in r["flags"]
-                and "filed_against" not in r["flags"]
+    """Choose behavior for warn/show/additions without an ask/refusal."""
+    exact = found.identical
+    exact_row = next((r for r in shown if r["id"] == exact.id), None) if exact is not None else None
+    if (
+        exact is not None
+        and exact.kind != rec.kind
+        and not (exact_row is not None and "filed_against" in exact_row["flags"])
+    ):
+        return (
+            Answer(),
+            False,
+            O.refused(
+                rec.event_kind,
+                _reason(shown, min(cfg.dedupe.show_floor, cfg.dedupe.ask_threshold)),
+                id=rec.rid,
+                candidates=shown,
+                options=options(shown),
             ),
-            None,
         )
-        if exact_cross is not None:
-            return (
-                Answer(),
-                False,
-                O.refused(
-                    rec.event_kind,
-                    _reason(shown, min(cfg.dedupe.show_floor, cfg.dedupe.ask_threshold)),
-                    id=rec.rid,
-                    candidates=shown,
-                    options=options(shown),
-                ),
-            )
-        if found.action == "show":
-            refused = _ask_trigger_refusal(shown, rec, cfg)
-            if refused is not None:
-                return Answer(), False, refused
-        identical_refusal = _named_identical_refusal(shown, rec, cfg)
-        if identical_refusal is not None:
-            return Answer(), False, identical_refusal
-        named = _named_cross_kind(shown, rec, cfg)
-        if named.target:
-            return named, True, None
-        return Answer(), False, None
+    exact_cross = next(
+        (
+            r
+            for r in shown
+            if r["kind"] != rec.kind
+            and "identical" in r["flags"]
+            and "filed_against" not in r["flags"]
+        ),
+        None,
+    )
+    if exact_cross is not None:
+        return (
+            Answer(),
+            False,
+            O.refused(
+                rec.event_kind,
+                _reason(shown, min(cfg.dedupe.show_floor, cfg.dedupe.ask_threshold)),
+                id=rec.rid,
+                candidates=shown,
+                options=options(shown),
+            ),
+        )
+    if found.action == "show":
+        refused = _ask_trigger_refusal(shown, rec, cfg)
+        if refused is not None:
+            return Answer(), False, refused
+    identical_refusal = _named_identical_refusal(shown, rec, cfg)
+    if identical_refusal is not None:
+        return Answer(), False, identical_refusal
+    named = _named_cross_kind(shown, rec, cfg)
+    if named.target:
+        return named, True, None
+    return Answer(), False, None
+
+
+def _choose_ask(
+    found: Any, shown: list[dict[str, Any]], rec: Record, cfg: Config
+) -> tuple[Answer, bool, O.Outcome | None]:
     exact = found.identical
     if exact is not None and exact.kind == rec.kind:
         return Answer("duplicate_of", exact.id), True, None
@@ -533,6 +529,20 @@ def _choose_answer(
             options=options(shown),
         ),
     )
+
+
+def _choose_answer(
+    answer: Answer,
+    found: Any,
+    shown: list[dict[str, Any]],
+    rec: Record,
+    cfg: Config,
+) -> tuple[Answer, bool, O.Outcome | None]:
+    if answer:
+        return answer, False, None
+    if found.action == "ask":
+        return _choose_ask(found, shown, rec, cfg)
+    return _choose_nonask(found, shown, rec, cfg)
 
 
 def _apply_answer(
