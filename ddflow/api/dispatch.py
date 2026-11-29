@@ -22,6 +22,7 @@ from typing import Any
 
 from ..adapters import digest as DG
 from ..adapters.clock import DEFAULT as CLOCK
+from ..adapters.fsio import _read_nofollow as read_range_nofollow
 from ..adapters.proc import current_pid
 from ..config import Config
 from ..core import clock as KLOCK
@@ -261,22 +262,38 @@ def _tick_paths(repo: Path, fingerprint: str) -> tuple[Path, Path]:
     return parent / f"{fingerprint}.pending", parent / f"{fingerprint}.json"
 
 
-def _complete_marker(log, stream: dict[str, Any], done: Path, pending: Path | None = None) -> None:
+def _complete_marker(log, stream: dict[str, Any], done: Path, pending: Path | None = None) -> bool:
     # The optimistic decide callback and post-append finalization share this lock.
     # Neither may observe/delete another writer's still-unrecorded reservation.
     with log.transaction():
-        _complete_marker_locked(log, stream, done, pending)
+        return _complete_marker_locked(log, stream, done, pending)
 
 
 def _complete_marker_locked(
     log, stream: dict[str, Any], done: Path, pending: Path | None = None
-) -> None:
-    mark = _shard_mark(log)
+) -> bool:
     material = FS.read_json(done)
     if not isinstance(material, dict):
         material = {}
+    audit = material.get("audit")
+    if audit is None:
+        audit = _recent_audit_locator(log, stream["fingerprint"])
+    if not _audit_is_proven(log, stream["fingerprint"], audit):
+        _rebuild_index(log)
+        refreshed = FS.read_json(done)
+        if isinstance(refreshed, dict):
+            material.update(refreshed)
+        audit = material.get("audit")
+    if not _audit_is_proven(log, stream["fingerprint"], audit):
+        return False
+    mark = _shard_mark(log)
     material.update(
-        {"fingerprint": stream["fingerprint"], "tick_id": stream["tick_id"], "mark": mark}
+        {
+            "fingerprint": stream["fingerprint"],
+            "tick_id": stream["tick_id"],
+            "audit": audit,
+            "mark": mark,
+        }
     )
     # Complete only after proving the event exists in the authoritative log. This is
     # never a way to cancel another process's still-unrecorded reservation.
@@ -291,6 +308,7 @@ def _complete_marker_locked(
         _rebuild_index(log)
     else:
         _write_pause(log.root, log, paused, log.agent_id, mark=mark)
+    return True
 
 
 def _pending_document(path: Path) -> tuple[dict[str, Any] | None, str | None]:
@@ -367,7 +385,6 @@ def _begin_tick(log, stream: dict[str, Any]) -> str | None:
     )
     with log.transaction():
         if lost:
-            _complete_marker(log, stream, done, pending)
             return "done"
         return _begin_tick_locked(log, stream)
 
@@ -378,26 +395,18 @@ def _begin_tick_locked(log, stream: dict[str, Any]) -> str | None:
     pending, done = _tick_paths(log.root, fingerprint)
     if done.exists():
         material = FS.read_json(done)
-        if (
-            isinstance(material, dict)
-            and material.get("fingerprint") == fingerprint
-            and material.get("mark") == _shard_mark(log)
-        ):
-            return "done"
         if isinstance(material, dict) and material.get("fingerprint") not in {None, fingerprint}:
             return None
-        if _append_only_forward(material.get("mark") if isinstance(material, dict) else None, log):
-            # The append-only history preserves old events after unrelated writes. Advance
-            # only this derived checkpoint, not a second audit and not a full-log rescan.
-            _complete_marker(log, stream, done)
-            return "done"
-        if fingerprint in ACT.acted_fingerprints(log.read_all()):
-            _complete_marker(log, stream, done)
-            return "done"
-        return None
+        audit = material.get("audit") if isinstance(material, dict) else None
+        if not _audit_is_proven(log, fingerprint, audit):
+            # Recover a legacy/malformed locator here; do not finalize the cached
+            # completion twice. The decision transaction performs the marker write.
+            _rebuild_index(log)
+            refreshed = FS.read_json(done)
+            audit = refreshed.get("audit") if isinstance(refreshed, dict) else None
+        return "done" if _audit_is_proven(log, fingerprint, audit) else None
     if pending.exists():
         if fingerprint in ACT.acted_fingerprints(log.read_all()):
-            _complete_marker(log, stream, done, pending)
             return "done"
         state, marker_digest = _pending_process(log, pending)
         if state == "ours":
@@ -447,7 +456,7 @@ def _rebuild_index(log) -> bool:
         repo = log.root
         events = log.read_all()
         mark = _shard_mark(log)
-        for fingerprint in ACT.acted_fingerprints(events):
+        for fingerprint, audit in _audit_locations(log).items():
             _pending, done = _tick_paths(repo, fingerprint)
             FS.atomic_write(
                 done,
@@ -455,6 +464,7 @@ def _rebuild_index(log) -> bool:
                     {
                         "fingerprint": fingerprint,
                         "tick_id": f"tick:{fingerprint}",
+                        "audit": audit,
                         "mark": mark,
                     }
                 ),
@@ -466,6 +476,118 @@ def _rebuild_index(log) -> bool:
             json.dumps({"schema": "dispatch-index@1", "covered": len(events)}),
         )
         return paused
+
+
+def _audit_locator(path: Path, event: Event, offset: int, record: bytes) -> dict[str, Any]:
+    return {
+        "id": event.id or event.compute_id(),
+        "shard": path.name,
+        "offset": offset,
+        "bytes": len(record),
+        "digest": DG.content_digest(record),
+    }
+
+
+def _recent_audit_locator(log, fingerprint: str) -> dict[str, Any] | None:
+    """Locate the just-appended audit line without reparsing its older shards."""
+    try:
+        data, size = TAIL.tail_bytes(log.shard, _PENDING_MAX_BYTES + 1)
+        body = data[:-1] if data.endswith(b"\n") else data
+        line = body.rsplit(b"\n", 1)[-1]
+        event = Event.from_json(line.decode("utf-8"))
+    except (
+        AttributeError,
+        IndexError,
+        KeyError,
+        OSError,
+        TypeError,
+        UnicodeDecodeError,
+        ValueError,
+    ):
+        return None
+    if event.kind != "dispatch.acted" or event.data.get("fingerprint") != fingerprint:
+        return None
+    return _audit_locator(log.shard, event, size - len(line) - int(data.endswith(b"\n")), line)
+
+
+def _audit_window(log, locator: Any) -> tuple[Path, int, int, int] | None:
+    """Validate the compact, bounded cursor without reading the shard body."""
+    if not isinstance(locator, dict):
+        return None
+    offset, size = locator.get("offset"), locator.get("bytes")
+    if type(offset) is not int or type(size) is not int:
+        return None
+    if offset < 0 or not 0 < size <= _PENDING_MAX_BYTES:
+        return None
+    shard = locator.get("shard")
+    if not isinstance(shard, str) or Path(shard).name != shard:
+        return None
+    sizes = {name: file_size for name, file_size, _high in _shard_mark(log)}
+    file_size = sizes.get(shard)
+    if file_size is None or offset > file_size or size > file_size - offset:
+        return None
+    return _shard_file(log, shard), offset, size, file_size
+
+
+def _read_audit_window(log, window: tuple[Path, int, int, int]) -> bytes | None:
+    """Read one validated window, with the preceding newline when it has one."""
+    path, offset, size, file_size = window
+    try:
+        if offset:
+            data, actual = read_range_nofollow(path, offset - 1, size + 1)
+            if actual != file_size or not data.startswith(b"\n"):
+                return None
+            data = data[1:]
+        else:
+            data, actual = read_range_nofollow(path, 0, size)
+        if actual != file_size or len(data) < size:
+            return None
+    except OSError:
+        return None
+    return data[:size]
+
+
+def _audit_is_proven(log, fingerprint: str, locator: Any) -> bool:
+    """Verify the exact event line named by its byte offset and digest."""
+    try:
+        window = _audit_window(log, locator)
+        if window is None:
+            return False
+        record = _read_audit_window(log, window)
+        if record is None or DG.content_digest(record) != locator.get("digest"):
+            return False
+        event = Event.from_json(record.decode("utf-8"))
+    except (KeyError, TypeError, ValueError, UnicodeDecodeError, AttributeError):
+        return False
+    return (
+        event.kind == "dispatch.acted"
+        and event.data.get("fingerprint") == fingerprint
+        and isinstance(locator.get("id"), str)
+        and (event.id or event.compute_id()) == locator["id"]
+    )
+
+
+def _audit_locations(log) -> dict[str, dict[str, Any]]:
+    """One cold authoritative pass which also retains exact byte locations."""
+    locations = {}
+    for path in log.shards():
+        raw = FS.read_regular_file_nofollow(path)
+        if raw is None:
+            raise OSError("authoritative audit shard could not be read")
+        offset = 0
+        for line in raw.splitlines(keepends=True):
+            record = line[:-1] if line.endswith(b"\n") else line
+            try:
+                event = Event.from_json(record.decode("utf-8"))
+            except (AttributeError, KeyError, TypeError, UnicodeDecodeError, ValueError):
+                offset += len(line)
+                continue
+            if event.kind == "dispatch.acted":
+                fingerprint = event.data.get("fingerprint")
+                if isinstance(fingerprint, str) and fingerprint:
+                    locations.setdefault(fingerprint, _audit_locator(path, event, offset, record))
+            offset += len(line)
+    return locations
 
 
 def _append_only_forward(before: Any, log) -> bool:
@@ -978,7 +1100,8 @@ def _audit_tick(read: _Read, stream: dict[str, Any]) -> bool:
                 )
             # The lock which yielded this decision stays held through every
             # marker/pause write, including an already-done no-op audit.
-            _complete_marker(read.log, stream, done, pending)
+            if not _complete_marker(read.log, stream, done, pending):
+                continue
             return True
     return False
 
@@ -1107,20 +1230,36 @@ def _brief_text(repo: Path, item: str, for_agent: str, agent: str) -> str:
 
 
 def _allowed_resume_moves(move_rows, actions):
-    allowed = {
-        (row.get("lane"), row.get("item"))
+    """Project legacy steering only from the actions admitted by mode, off and the cap."""
+    # Legacy mutating moves retain only automatic actionable work. Person-only
+    # instructions stay in actions/question; wait inspection executes no work.
+    admitted = {
+        (row.get("lane"), row.get("item"), row.get("verb"))
         for row in actions
-        if row.get("mode") == "auto"
-        and row.get("state") == "actionable"
-        and row.get("verb") in {"resume", "recover", "refill"}
+        if (
+            (row.get("verb") == "wait" and row.get("mode") != "off")
+            or (
+                row.get("verb") != "wait"
+                and row.get("mode") == "auto"
+                and row.get("state") == "actionable"
+            )
+        )
+    }
+    verbs = {
+        "RESUME": {"refill", "recover", "resume"},
+        "YIELD": {"park"},
+        "NUDGE": {"wait"},
     }
 
     def keep(move):
-        if move.get("verb") != "RESUME":
-            return True
+        required = verbs.get(str(move.get("verb") or "").upper(), {"wait"})
         return any(
-            (lane and lane == move.get("lane")) or (not lane and item and item == move.get("item"))
-            for lane, item in allowed
+            verb in required
+            and (
+                (lane and lane == move.get("lane"))
+                or (not lane and item and item == move.get("item"))
+            )
+            for lane, item, verb in admitted
         )
 
     return [row for row in move_rows if keep(row)]

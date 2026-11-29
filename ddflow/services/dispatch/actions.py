@@ -672,7 +672,7 @@ def _steered(
 
 
 def _zero_cap(selected: dict[str, Any]) -> dict[str, Any]:
-    return {
+    result = {
         **selected,
         "mode": "ask",
         "state": "operator_unavailable",
@@ -686,6 +686,9 @@ def _zero_cap(selected: dict[str, Any]) -> dict[str, Any]:
             f"{selected['next_call']['cli']}. dispatch.actions_max is zero."
         ),
     }
+    # Preserve the exact question and tool-call, but never copy executable delegation.
+    result.pop("agent_action", None)
+    return result
 
 
 def _wait_budget(relays: list[Any], explicit: list[Any], passive_budget: int) -> int:

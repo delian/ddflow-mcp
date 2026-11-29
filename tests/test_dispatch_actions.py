@@ -107,6 +107,87 @@ def test_cap_off_zero_and_per_lane_circuit_are_explicit(log, cfg):
     assert zero["state"] == "blocked"
 
 
+def test_zero_cap_fallback_removes_executable_delegation(cfg):
+    from ddflow.services.dispatch.actions import contract
+
+    original = _rows(cfg)[0]
+    assert "agent_action" in original, "the real action_row must carry delegation for this probe"
+    before = dict(original)
+    cfg.dispatch.actions_max = 0
+    fallback = contract(cfg, _rows(cfg), controller="controller")["actions"][0]
+
+    assert fallback["verb"] == "recover"
+    assert fallback["mode"] == "ask"
+    assert "agent_action" not in fallback
+    assert fallback["next_call"] == before["next_call"]
+    assert fallback["question"].startswith("Recover STALL manually:")
+    assert original == before
+
+
+def test_legacy_steering_obeys_off_modes_and_action_budget(repo, monkeypatch):
+    from ddflow.api import dispatch as dispatch_api
+    from ddflow.config import Config
+    from ddflow.services.dispatch.actions import Rest, contract
+    from ddflow.services.dispatch.plan import Move
+
+    rest = Rest(
+        moves=[
+            Move("YIELD", "lane-a", "park"),
+            Move("NUDGE", "lane-b", "wait"),
+        ],
+        lanes={
+            "lane-a": {"item": "PARKME", "owner": "controller"},
+            "lane-b": {"item": "WAITME", "owner": "controller"},
+        },
+    )
+    legacy_rows = [
+        {"verb": "YIELD", "lane": "lane-a", "item": "PARKME"},
+        {"verb": "NUDGE", "lane": "lane-b", "item": "WAITME"},
+    ]
+
+    def projected(actions):
+        monkeypatch.setattr(
+            dispatch_api, "_stream", lambda _read: {"actions": actions, "peers": []}
+        )
+        read = SimpleNamespace(
+            log=EventLog(repo, "controller"),
+            cfg=Config.load(repo),
+            repo=repo,
+            mode="plan",
+            briefs=False,
+            rows=[],
+            move_rows=[dict(row) for row in legacy_rows],
+            events=[],
+            free=0,
+            parallel=SimpleNamespace(limit=4),
+            lane_plan={"chains": []},
+            monitor_dirty=False,
+        )
+        return dispatch_api._dispatch_result(read, since="")
+
+    for verb in ("park", "wait"):
+        code, out, err = run_cli(repo, "config", f"dispatch.act.{verb}", "off")
+        assert code == 0, out + err
+    blocked = projected(
+        contract(Config.load(repo), [], rest=rest, controller="controller")["actions"]
+    )
+    assert blocked.data["moves"] == []
+    assert "YIELD" not in blocked.data["text"]
+    assert "NUDGE" not in blocked.data["text"]
+
+    for key, value in (("park", "auto"), ("wait", "auto"), ("actions_max", "1")):
+        option = f"dispatch.{key if key == 'actions_max' else 'act.' + key}"
+        code, out, err = run_cli(repo, "config", option, value)
+        assert code == 0, out + err
+    bounded = projected(
+        contract(Config.load(repo), [], rest=rest, controller="controller")["actions"]
+    )
+    assert [a["verb"] for a in bounded.data["actions"]] == ["park"]
+    assert [move["verb"] for move in bounded.data["moves"]] == ["YIELD"]
+    assert "YIELD lane-a" in bounded.data["text"]
+    assert "NUDGE" not in bounded.data["text"]
+
+
 def test_off_before_cap_does_not_starve_ready_work(log):
     from test_orchestrator_monitor import _task
 
@@ -451,7 +532,19 @@ def test_marker_reservation_and_finalization_are_serialized(repo, monkeypatch):
 
     assert api._begin_tick(log, stream) == "reserve"
     assert pending.exists() and not done.exists()
-    api._complete_marker(log, stream, done, pending)
+    with log.transaction():
+        log.append(
+            "dispatch.acted",
+            "dispatch",
+            {
+                "fingerprint": stream["fingerprint"],
+                "tick_id": stream["tick_id"],
+                "controller": "controller",
+                "state": "work",
+                "actions": 0,
+            },
+        )
+    assert api._complete_marker(log, stream, done, pending) is True
     assert done.exists() and not pending.exists()
     assert unlinked == [pending]
     assert held[0] == 0
@@ -478,6 +571,106 @@ def test_pending_marker_uses_bounded_nofollow_port(repo, monkeypatch):
     document, version = api._pending_document(pending)
     assert document == {"reservation_id": "resident"}
     assert version == api.DG.content_digest(pending.read_bytes())
+
+
+@pytest.mark.parametrize("audit", [None, {"id": "not-a-real-event"}])
+def test_forged_done_marker_needs_authoritative_audit(repo, audit):
+    from ddflow.api import dispatch as dispatch_api
+    from ddflow.config import Config
+
+    fingerprint = "c" * 24
+    stream = {
+        "fingerprint": fingerprint,
+        "tick_id": f"tick:{fingerprint}",
+        "state": "work",
+        "actions": [],
+    }
+    log = EventLog(repo, "controller")
+    _pending, done = dispatch_api._tick_paths(repo, fingerprint)
+    done.parent.mkdir(parents=True, exist_ok=True)
+    material = {
+        "fingerprint": fingerprint,
+        "tick_id": f"tick:{fingerprint}",
+        "mark": dispatch_api._shard_mark(log),
+    }
+    if audit is not None:
+        material["audit"] = audit
+    done.write_text(json.dumps(material), encoding="utf-8")
+
+    with log.transaction():
+        assert dispatch_api._begin_tick_locked(log, stream) is None
+    read = SimpleNamespace(repo=repo, log=log, me="controller", cfg=Config.load(repo))
+    assert dispatch_api._audit_tick(read, stream) is False
+    assert not [ev for ev in log.read_all() if ev.kind == "dispatch.acted"]
+
+
+def test_audit_locator_repairs_legacy_done_and_bounds_warm_reuse(repo, monkeypatch):
+    from ddflow.api import dispatch as dispatch_api
+    from ddflow.infra.log import EventLog
+
+    fingerprint = "e" * 24
+    stream = {
+        "fingerprint": fingerprint,
+        "tick_id": f"tick:{fingerprint}",
+        "state": "work",
+        "actions": [],
+    }
+    log = EventLog(repo, "controller")
+    log.append(
+        "dispatch.acted",
+        "dispatch",
+        {
+            "fingerprint": fingerprint,
+            "tick_id": f"tick:{fingerprint}",
+            "controller": "controller",
+            "state": "work",
+            "actions": 0,
+        },
+    )
+    _pending, done = dispatch_api._tick_paths(repo, fingerprint)
+    assert dispatch_api._complete_marker(log, stream, done) is True
+
+    # A legacy marker with the current mark but no locator is reconstructed from
+    # authoritative bytes, not accepted because its cache happens to match.
+    done.write_text(
+        json.dumps(
+            {
+                "fingerprint": fingerprint,
+                "tick_id": f"tick:{fingerprint}",
+                "mark": dispatch_api._shard_mark(log),
+            }
+        ),
+        encoding="utf-8",
+    )
+    log.append("dispatch.paused", "dispatch", {"paused": False, "controller": "controller"})
+    with log.transaction():
+        assert dispatch_api._begin_tick_locked(log, stream) == "done"
+
+    locator = json.loads(done.read_text(encoding="utf-8"))["audit"]
+    assert {"id", "shard", "offset", "bytes", "digest"} <= locator.keys()
+    assert locator["offset"] >= 0 and locator["bytes"] > 0
+    log.append("dispatch.paused", "dispatch", {"paused": False, "controller": "controller"})
+
+    def forbidden_history(*args, **kwargs):
+        raise AssertionError("warm-done proof unexpectedly reparsed history")
+
+    windows = []
+    actual_tail = dispatch_api.read_range_nofollow
+
+    def bounded_tail(path, start, window):
+        windows.append(window)
+        assert 0 < window <= locator["bytes"] + 1
+        return actual_tail(path, start, window)
+
+    with monkeypatch.context() as guard:
+        for method in ("read_all", "_read_shard", "_read_delta"):
+            guard.setattr(EventLog, method, forbidden_history)
+        guard.setattr(dispatch_api, "read_range_nofollow", bounded_tail)
+        with log.transaction():
+            assert dispatch_api._begin_tick_locked(log, stream) == "done"
+    assert windows
+    audits = [ev for ev in log.read_all() if ev.kind == "dispatch.acted"]
+    assert [ev.data["fingerprint"] for ev in audits] == [fingerprint]
 
 
 def test_warm_done_marker_finalizes_inside_decision_transaction(repo, monkeypatch):
@@ -782,7 +975,9 @@ def test_tick_finalization_cannot_overwrite_a_later_pause(repo, monkeypatch):
 
     resumed = dispatch(repo, agent="controller", pause=False, briefs=False)
     assert resumed.exit == 0
-    values = [ev.data.get("paused") for ev in EventLog(repo).read_all() if ev.kind == "dispatch.paused"]
+    values = [
+        ev.data.get("paused") for ev in EventLog(repo).read_all() if ev.kind == "dispatch.paused"
+    ]
     assert values == [True, False]
 
 
@@ -1043,9 +1238,19 @@ def test_stale_cleanup_never_deletes_a_newer_reservation(repo, monkeypatch):
     assert not done.exists()
 
     pending.unlink()
-    api._complete_marker(
-        EventLog(repo, "controller"), stream, done, pending
-    )  # another actor already removed it: no spurious failure
+    log = EventLog(repo, "controller")
+    log.append(
+        "dispatch.acted",
+        "dispatch",
+        {
+            "fingerprint": fingerprint,
+            "tick_id": stream["tick_id"],
+            "controller": "controller",
+            "state": "work",
+            "actions": 0,
+        },
+    )
+    api._complete_marker(log, stream, done, pending)  # another actor already removed it
     assert done.exists()
 
 

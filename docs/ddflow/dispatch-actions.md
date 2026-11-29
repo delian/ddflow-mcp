@@ -122,6 +122,8 @@ actions (the hard-stop exit 3 and reason remain), and an ask-mode monitor action
 `owner=operator` without changing its exact call.
 
 A zero action budget produces a visible `operator_unavailable` manual route, not an empty success.
+The fallback preserves the exact CLI/MCP call and question for a person but never copies the
+original `agent_action` delegation.
 At positive budgets all explicit adoption questions remain; the cap never starves a later person's
 exact `ddflow lanes adopt` route. Automatic wait rows are admitted only in remaining automatic
 capacity, with real over-cap rows counted by `actions_omitted`. A pending approval never hides. Other controllers' lanes are listed only
@@ -185,9 +187,10 @@ Only missing shards, rewind, invalid format or interrupted marker reservation ta
 reconstruction/recovery path. Missing `.json` done-marker files are not proof of an unperformed
 tick: matching authoritative `dispatch.acted` history recreates the derived marker without another
 audit. A genuinely new stream reserves and appends once. This is cache state, not a second source
-of truth. A forward-compatible
-retained done marker proves durable prior auditing without a membership scan on every unrelated
-append. The ordered event log remains authoritative. An
+of truth. Each valid done marker includes an event id and a compact offset/length/digest locator. Warm done
+verification re-reads only that exact record, even after unrelated appends; matching fingerprint and
+cache marks alone are not proof of a completed audit. Legacy or malformed locators are repaired from
+authoritative log bytes, never trusted as unaided proof. The ordered event log remains authoritative. An
 interrupted tick reservation is reserved through `infra.procowner` process metadata (host, boot,
 pid namespace, pid and start time). A pending marker cannot be removed merely because none of us
 has seen its event yet: it must show a provably dead reserver, be resumable by that same process,
