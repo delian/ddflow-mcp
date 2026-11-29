@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from ..adapters import digest as DG
+from ..adapters.fsio import _read_nofollow as read_range_nofollow
 from ..core.events import Event
 from ..infra import fsio as FS
 from ..services import lane_iolog_chain as TAIL
@@ -324,10 +325,63 @@ def _pause_state(log, checkpoint: dict | None = None) -> bool | None:
     return paused
 
 
-def _publish_rebuild(log, events, marks, proof, audits, tools) -> bool:
+def _quarantine_stale_done(log, tools, fingerprint: str) -> bool:
+    """Remove only a matching derived done file after authoritative absence is proven."""
+    repo = log.root
+    _pending, done = tools["tick_paths"](repo, fingerprint)
+    if not done.exists():
+        return True
+    raw = FS.read_regular_file_nofollow(done, limit=_PENDING_MAX_BYTES + 1)
+    if raw is None or len(raw) > _PENDING_MAX_BYTES:
+        return False
+    try:
+        document = json.loads(raw)
+    except (OSError, UnicodeDecodeError, ValueError, json.JSONDecodeError):
+        return False
+    if not isinstance(document, dict) or not _append_only_forward(document.get("mark"), log):
+        return False
+    locator = document.get("audit")
+    if not isinstance(locator, dict) or not {"id", "shard", "offset", "bytes", "digest"} <= set(locator):
+        return False
+    if not isinstance(locator.get("id"), str) or not locator.get("id"):
+        return False
+    if type(locator.get("offset")) is not int or locator["offset"] < 0:
+        return False
+    if type(locator.get("bytes")) is not int or not 0 < locator["bytes"] <= _PENDING_MAX_BYTES:
+        return False
+    recorded = document.get("fingerprint")
+    return (recorded is None or recorded == fingerprint) and tools["delete_if_same"](
+        done, DG.content_digest(raw)
+    )
+
+
+def _read_audit_window(log, window: tuple[Path, int, int, int], reader=None) -> bytes | None:
+    """Read one validated window, with the preceding newline when it has one."""
+    path, offset, size, file_size = window
+    if reader is None:
+        reader = read_range_nofollow
+    try:
+        if offset:
+            data, actual = reader(path, offset - 1, size + 1)
+            if actual != file_size or not data.startswith(b"\n"):
+                return None
+            data = data[1:]
+        else:
+            data, actual = reader(path, 0, size)
+        if actual != file_size or len(data) < size:
+            return None
+    except OSError:
+        return None
+    return data[:size]
+
+
+def _publish_rebuild(log, events, marks, proof, audits, tools, expected_fingerprint=None) -> bool:
     """Publish one exactly revalidated snapshot while its append transaction is held."""
     if log.skipped_lines:
         raise ValueError("cold rebuild cannot publish an incomplete parsed log")
+    if expected_fingerprint is not None and expected_fingerprint not in audits:
+        if not _quarantine_stale_done(log, tools, expected_fingerprint):
+            raise ValueError("stale done marker could not be quarantined")
     repo = log.root
     for fingerprint, audit in audits.items():
         _pending, done = tools["tick_paths"](repo, fingerprint)
@@ -366,7 +420,7 @@ def _publish_rebuild(log, events, marks, proof, audits, tools) -> bool:
     return paused
 
 
-def _rebuild_marker_index(log, tools) -> bool | None:
+def _rebuild_marker_index(log, tools, expected_fingerprint: str | None = None) -> bool | None:
     """Compute cold markers outside the lock; None means revalidation was unavailable."""
     for _ in range(2):
         marks = _shard_mark(log)
@@ -376,7 +430,7 @@ def _rebuild_marker_index(log, tools) -> bool | None:
         with log.transaction():
             if marks != _shard_mark(log):
                 continue
-            return _publish_rebuild(log, events, marks, proof, audits, tools)
+            return _publish_rebuild(log, events, marks, proof, audits, tools, expected_fingerprint)
     # Continued concurrent movement is an explicit recoverable gap, not permission to
     # hold every writer behind another full-history checkpoint construction.
     return None

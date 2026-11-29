@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from ..core import clock as KLOCK
@@ -11,6 +12,7 @@ from ..services import orchestrator as ORCH
 from ..services import verify as VERIFY
 from ..services.dispatch import actions as ACT
 from ..services.lanes import owner as OW
+from .briefing import agent_brief as _agent_brief
 from .dispatch_admission import _admitted_start_items
 
 
@@ -162,6 +164,34 @@ def _owners(read: Any) -> tuple[dict[str, str], dict[str, str], dict[str, int]]:
     return owners, items, epochs
 
 
+def _valid_cursor(read: Any, since: str, fingerprint: str) -> bool:
+    if not since:
+        return False
+    return bool(
+        not read.monitor_dirty
+        and since == fingerprint
+        and ACT.valid_pause_evidence(read.events)
+    )
+
+
+def _requires_audit(read: Any, stream: dict[str, Any]) -> bool:
+    """Allow tick auditing, or any unknown pause state that must not release work."""
+    events = getattr(read, "events", None)
+    if events is None:
+        events = read.log.read_all()
+    return (
+        (read.mode == "tick" or not ACT.valid_pause_evidence(events))
+        and not stream["unchanged"]
+        and not read.monitor_dirty
+    )
+
+
+def _brief_text(repo: Path, item: str, for_agent: str, agent: str) -> str:
+    """Produce the same projection brief as before for starts and refill actors."""
+    brief = _agent_brief(repo, item=item, for_agent=for_agent, agent=agent)
+    return brief.data.get("brief") or "" if not brief.exit else ""
+
+
 def _stream(read: Any, *, brief_text=None) -> dict[str, Any]:
     owners, peer_items, epochs = _owners(read)
     scoped_moves = list(read.moves)
@@ -198,6 +228,28 @@ def _stream(read: Any, *, brief_text=None) -> dict[str, Any]:
         controller=read.me,
         repo=read.repo,
     )
+
+
+def _bounded_result_view(read, stream):
+    """Build dispatch@2 and legacy presentation fields from one audited stream."""
+    admitted = {
+        action["item"]
+        for action in stream["actions"]
+        if action.get("mode") == "auto"
+        and action.get("state") == "actionable"
+        and action["verb"] in {"refill", "recover", "resume"}
+    }
+    read.rows = [row for row in read.rows if row["item"] in admitted]
+    return {
+        "mode": read.mode,
+        "free": read.free,
+        "limit": read.parallel.limit,
+        "starts": read.rows,
+        "moves": read.move_rows,
+        "chains": read.lane_plan,
+        **stream,
+        "text": _render(read.rows, read.move_rows, read.lane_plan["chains"], stream["actions"]),
+    }
 
 
 def _allowed_resume_moves(move_rows, actions):

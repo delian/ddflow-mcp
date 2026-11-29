@@ -31,6 +31,77 @@ def test_malformed_pause_after_cursor_is_not_unchanged(repo):
     assert not [a for a in result.data["actions"] if a["verb"] in {"recover", "resume", "refill"}]
 
 
+def test_pause_between_projection_and_audit_never_emits_stale_refill(repo, monkeypatch):
+    from ddflow.api import dispatch as api
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "READY", "--title", "ready")
+    real_stream = api._stream
+    injected = [False]
+
+    def interleaved(read):
+        projected = real_stream(read)
+        if not injected[0]:
+            injected[0] = True
+            read.log.append("dispatch.paused", "dispatch", {"paused": True, "controller": "other"})
+        return projected
+
+    monkeypatch.setattr(api, "_stream", interleaved)
+    result = api.dispatch(repo, agent="controller", mode="tick", briefs=False)
+
+    assert result.exit == 0
+    assert result.data["state"] == "paused"
+    assert result.data["starts"] == []
+    assert result.data["moves"] == []
+    assert result.data["chains"]["chains"] == []
+    assert not [a for a in result.data["actions"] if a["verb"] in {"recover", "resume", "refill"}]
+    audits = [ev for ev in EventLog(repo, "controller").read_all() if ev.kind == "dispatch.acted"]
+    assert len(audits) == 1
+    assert audits[0].data["fingerprint"] == result.data["fingerprint"]
+
+
+def test_restored_stale_done_marker_is_reconciled(repo):
+    from ddflow.api import dispatch as api
+    from ddflow.core.events import Event
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "READY", "--title", "ready")
+    first = api.dispatch(repo, agent="controller", mode="tick", briefs=False)
+    assert first.exit == 0
+    fingerprint = first.data["fingerprint"]
+    _pending, done = api._tick_paths(repo, fingerprint)
+    assert done.exists()
+    log = EventLog(repo, "controller")
+    preserved = []
+    for line in log.shard.read_text(encoding="utf-8").splitlines():
+        snapshot_line = line
+        event = json.loads(line)
+        if event["kind"] == "dispatch.acted":
+            event["kind"] = "session.note"
+            encoded = json.dumps(event, separators=(",", ":"))
+            if len(encoded) < len(line):
+                event["data"]["snapshot_padding"] = "x" * (len(line) - len(encoded))
+                encoded = json.dumps(event, separators=(",", ":"))
+            event["id"] = Event.from_json(encoded).compute_id()
+            snapshot_line = encoded
+        preserved.append(snapshot_line)
+    log.shard.write_text("\n".join(preserved) + "\n", encoding="utf-8")
+    assert not [ev for ev in log.read_all() if ev.kind == "dispatch.acted"]
+
+    rebuilt = api.dispatch(repo, agent="controller", mode="tick", briefs=False)
+    assert rebuilt.exit == 0
+    audits = [
+        ev for ev in log.read_all()
+        if ev.kind == "dispatch.acted" and ev.data.get("fingerprint") == fingerprint
+    ]
+    assert len(audits) == 1
+    assert audits[0].data["tick_id"] == rebuilt.data["tick_id"]
+    assert done.exists()
+    repeated = api.dispatch(repo, agent="controller", mode="tick", briefs=False)
+    assert repeated.data["tick_id"] == rebuilt.data["tick_id"]
+    assert len([ev for ev in log.read_all() if ev.kind == "dispatch.acted"]) == 1
+
+
 def test_since_is_a_read_only_unchanged_cursor_and_tick_writes_once(repo):
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "READY", "--title", "ready")
@@ -692,7 +763,8 @@ def test_cold_public_entry_computes_outside_append_lock(repo, monkeypatch, entry
     assert (_idx / "ready.json").exists() and (_idx / "paused.json").exists()
 
 
-def test_cold_read_oserror_becomes_blocked(repo, monkeypatch):
+@pytest.mark.parametrize("pause", [True, False])
+def test_cold_read_oserror_becomes_blocked(repo, monkeypatch, pause):
     from ddflow.api import dispatch as dispatch_api
 
     run_cli(repo, "init")
@@ -702,12 +774,14 @@ def test_cold_read_oserror_becomes_blocked(repo, monkeypatch):
         raise OSError("shard missing while hashing")
 
     monkeypatch.setattr(dispatch_api, "_make_pause_proof", unreadable)
-    result = dispatch(repo, agent="controller", mode="tick", briefs=False)
+    result = dispatch(repo, agent="controller", mode="tick", briefs=False, pause=pause)
 
     assert result.exit == 2
-    assert result.data["state"] == "blocked"
+    assert result.data["state"] == "waiting"
     assert result.data["starts"] == []
+    assert "two bounded rebuild attempts" in result.reason
     assert not (dispatch_api._index_dir(repo) / "ready.json").exists()
+    assert not [ev for ev in EventLog(repo).read_all() if ev.kind == "dispatch.paused"]
     assert not [a for a in result.data["actions"] if a["verb"] in {"recover", "resume", "refill"}]
 
 

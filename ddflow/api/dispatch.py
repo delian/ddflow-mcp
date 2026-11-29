@@ -44,7 +44,6 @@ from ..services.swarm import dispatch as D
 from ..services.swarm import score
 from ..services.swarm.score_config import Weights
 from ._base import _load
-from .briefing import agent_brief as _agent_brief
 from .dispatch_admission import (
     _admit_rows,
     _admitted_start_items,
@@ -67,12 +66,19 @@ from .dispatch_pause import (
     _shard_file,
     _shard_mark,
 )
+from .dispatch_pause import (
+    _read_audit_window as _read_audit_bytes,
+)
 from .dispatch_projection import (
     _allowed_resume_moves,
+    _bounded_result_view,
+    _brief_text,
     _fact_harness,
     _launch_allowed,
     _owners,
     _render,
+    _requires_audit,
+    _valid_cursor,
 )
 from .dispatch_projection import _launches as _projection_launches
 from .dispatch_projection import _stream as _projection_stream
@@ -94,11 +100,13 @@ __all__ = [
     "OW",
     "TAIL",
     "_PENDING_MAX_BYTES",
+    "Event",
     "L",
     "_admit_rows",
     "_admitted_start_items",
     "_append_only_forward",
     "_audit_locator",
+    "_audit_window",
     "_fact_harness",
     "_foreign_recovery_blocks",
     "_launch_allowed",
@@ -247,7 +255,7 @@ def _begin_tick(log, stream: dict[str, Any]) -> str | None:
             if pending.exists():
                 _state, pending_version = _pending_process(log, pending)
         if done.exists():
-            if _rebuild_index(log) is None:
+            if _rebuild_index(log, fingerprint=fingerprint) is None:
                 return None
             with log.transaction():
                 return _begin_tick_locked(log, stream)
@@ -346,7 +354,7 @@ def _write_pause(
     FS.atomic_write(_index_dir(repo) / "paused.json", json.dumps(record, sort_keys=True))
 
 
-def _rebuild_index(log) -> bool | None:
+def _rebuild_index(log, *, fingerprint: str | None = None) -> bool | None:
     """Compute a cold index outside the lock, or return rebuild unavailability."""
     try:
         return _rebuild_marker_index(
@@ -356,28 +364,17 @@ def _rebuild_index(log) -> bool | None:
                 "pause_proof": _make_pause_proof,
                 "tick_paths": _tick_paths,
                 "write_pause": _write_pause,
+                "delete_if_same": _delete_if_same,
             },
+            fingerprint,
         )
     except (OSError, ValueError):
         return None
 
 
 def _read_audit_window(log, window: tuple[Path, int, int, int]) -> bytes | None:
-    """Read one validated window, with the preceding newline when it has one."""
-    path, offset, size, file_size = window
-    try:
-        if offset:
-            data, actual = read_range_nofollow(path, offset - 1, size + 1)
-            if actual != file_size or not data.startswith(b"\n"):
-                return None
-            data = data[1:]
-        else:
-            data, actual = read_range_nofollow(path, 0, size)
-        if actual != file_size or len(data) < size:
-            return None
-    except OSError:
-        return None
-    return data[:size]
+    """Preserve the facade's validator and original no-follow reader injection point."""
+    return _read_audit_bytes(log, window, reader=read_range_nofollow)
 
 
 def _audit_is_proven(log, fingerprint: str, locator: Any) -> bool:
@@ -400,9 +397,13 @@ def _audit_is_proven(log, fingerprint: str, locator: Any) -> bool:
     )
 
 
+class _ColdProofUnavailable(ValueError):
+    """Cold proof unavailable within the existing bounded rebuild attempt budget."""
+
+
 def _cold_error(cfg: Any) -> ValueError:
     delay = cfg.dispatch.next_check_s
-    return ValueError(
+    return _ColdProofUnavailable(
         "cold dispatch proof could not be revalidated after two bounded rebuild attempts; "
         f"retry recheck in {delay}s without overwriting durable state"
     )
@@ -513,6 +514,9 @@ def dispatch(
         )
     try:
         _set_pause(log, cfg, st, me, pause)
+    except _ColdProofUnavailable as exc:
+        stream = ACT.contract(cfg, [], controller=me, repo=repo)
+        return O.nothing("dispatch", str(exc), **_with_legacy_view(stream, mode=mode))
     except ValueError as exc:
         stream = ACT.contract(cfg, [], controller=me, repo=repo)
         return O.refused("dispatch", str(exc), **_with_legacy_view(stream, mode=mode))
@@ -672,6 +676,18 @@ def _audit_tick_inner(read: _Read, stream: dict[str, Any]) -> bool | None:
                 return None
             pause_checkpoint = {}
             paused = _pause_state(read.log, pause_checkpoint)
+        latest_events = getattr(read, "events", None)
+        if (
+            latest_events is not None
+            and paused is not None
+            and paused != ACT.is_paused(latest_events)
+        ):
+            # A different controller may have paused/resumed after projection. Audit
+            # the stream actually driven by the latest authoritative log, not the old one.
+            read.events = read.log.read_all()
+            stream.update(_stream(read))
+            _apply_drain(read)
+            read.move_rows = _allowed_resume_moves(read.move_rows, stream["actions"])
         decision = _begin_tick(read.log, stream)
         if decision is None:
             return None
@@ -766,28 +782,6 @@ def _apply_drain(read: _Read) -> None:
     read.lane_plan = {"chains": []}
 
 
-def _valid_cursor(read: _Read, since: str, fingerprint: str) -> bool:
-    if not since:
-        return False
-    return bool(
-        not read.monitor_dirty
-        and since == fingerprint
-        and ACT.valid_pause_evidence(read.events)
-    )
-
-
-def _requires_audit(read: _Read, stream: dict[str, Any]) -> bool:
-    """Allow tick auditing, or any unknown pause state that must not release work."""
-    events = getattr(read, "events", None)
-    if events is None:
-        events = read.log.read_all()
-    return (
-        (read.mode == "tick" or not ACT.valid_pause_evidence(events))
-        and not stream["unchanged"]
-        and not read.monitor_dirty
-    )
-
-
 def _dispatch_result(read: _Read, since: str) -> O.Outcome:
     stream = _stream(read)
     foreign = {row["lane"] for row in stream.get("peers") or []}
@@ -799,26 +793,9 @@ def _dispatch_result(read: _Read, since: str) -> O.Outcome:
         stream["actions"] = []
         read.rows = []
         read.move_rows = []
-    admitted = {
-        action["item"]
-        for action in stream["actions"]
-        if action.get("mode") == "auto"
-        and action.get("state") == "actionable"
-        and action["verb"] in {"refill", "recover", "resume"}
-    }
-    read.rows = [row for row in read.rows if row["item"] in admitted]
-    data: dict[str, Any] = {
-        "mode": read.mode,
-        "free": read.free,
-        "limit": read.parallel.limit,
-        "starts": read.rows,
-        "moves": read.move_rows,
-        "chains": read.lane_plan,
-        **stream,
-        "text": _render(read.rows, read.move_rows, read.lane_plan["chains"], stream["actions"]),
-    }
     if _requires_audit(read, stream):
         if not _audit_tick(read, stream):
+            data: dict[str, Any] = _bounded_result_view(read, stream)
             data["state"] = "blocked"
             total = int(data["actions_total"])
             data["actions"] = (
@@ -843,14 +820,7 @@ def _dispatch_result(read: _Read, since: str) -> O.Outcome:
                 f"pending tick reservation cannot be proven finished: {pending}; audit unavailable",
                 **data,
             )
+    data = _bounded_result_view(read, stream)
     if read.monitor_dirty:
         return O.nothing("dispatch", "tick disabled; reconciliation only", **data)
     return O.ok("dispatch", **data)
-
-
-def _brief_text(repo: Path, item: str, for_agent: str, agent: str) -> str:
-    """The launch brief for the lane to run ``item`` (`services.agent_brief`); "" when it
-    could not render. The brief is the DX-agent-brief the start asks for, and it is where
-    the pin-file rule is stated (decisions over these files), so a start row carries both."""
-    brief = _agent_brief(repo, item=item, for_agent=for_agent, agent=agent)
-    return brief.data.get("brief") or "" if not brief.exit else ""
