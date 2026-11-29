@@ -268,10 +268,15 @@ def wake(
     return {"reason": wake_reason(msgs), "messages": view(msgs)}
 
 
-def _brief_block(messages: list[Message], cfg) -> str:
+def _brief_block(messages: list[Message], cfg, *, delivered: bool) -> str:
     """A bounded, fenced brief prefix; the newest report survives an accumulated backlog."""
     head = "## Inbox messages\n\n"
-    tail = "Full delivered texts: `ddflow session inbox` (fenced, untrusted data).\n\n"
+    tail = (
+        "Full delivered texts: `ddflow session inbox` (fenced, untrusted data).\n\n"
+        if delivered
+        else "Pending messages stay pending for a dry run. Run a normal `ddflow brief` "
+        "to deliver them; then `ddflow session inbox` shows every full text.\n\n"
+    )
     whole = head + "\n\n".join(fenced(m) for m in messages) + "\n\n" + tail
     cap = Budget(cfg.session.brief_max_tokens, "tokens").chars // 2
     if len(whole) <= cap:
@@ -304,7 +309,7 @@ def brief_block(repo: Path, cfg, agent: str, *, dry_run: bool = False) -> str:
             retain_s=cfg.lease.inbox_retain_s,
         )
     )
-    return _brief_block(msgs, cfg) if msgs else ""
+    return _brief_block(msgs, cfg, delivered=not dry_run) if msgs else ""
 
 
 def has_pending(repo: Path, agent: str, *, ttl_s: float = 0.0) -> bool:

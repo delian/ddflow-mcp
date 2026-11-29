@@ -155,6 +155,18 @@ def test_b69949df6ea_a_dry_run_brief_shows_pending_without_consuming_it(proj):
     assert IB.delivered(proj, LANE) == []
 
 
+def test_b69949df6ea_dry_run_truncation_names_a_route_that_can_reach_pending_text(proj):
+    assert _queue_status_at_cap(proj).ok
+
+    shown = A.brief(proj, agent=LANE, check_recovery=False, dry_run=True)
+
+    assert shown.ok
+    assert "normal `ddflow brief`" in shown.data["text"]
+    assert "Full delivered texts: `ddflow session inbox`" not in shown.data["text"]
+    assert len(IB.pending(proj, LANE)) == 50
+    assert IB.delivered(proj, LANE) == []
+
+
 def test_the_ttl_drops_an_old_message(proj):
     msg, _ = IB.send(proj, LANE, "old")
     assert msg and IB.pending(proj, LANE, ttl_s=3600)
