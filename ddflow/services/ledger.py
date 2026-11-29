@@ -146,12 +146,22 @@ def build(events: Sequence[Event], item_id: str) -> dict[str, Any] | None:
     now = fold(events, strict=False).items.get(item_id)
     at_completion = stored.get("req") or item_digest(it)  # the folded item IS completion-time
     drifted = bool(now and item_digest(now) != at_completion)
+    corrected_sha = any(
+        ev.kind == "record.corrected"
+        and ev.subject == item_id
+        and isinstance(ev.data.get("fields"), dict)
+        and "sha" in ev.data["fields"]
+        for ev in events[idx + 1 :]
+    )
+    completed_sha = str(done.data.get("sha") or "")
+    current_sha = str(now.merged_sha if now is not None else "")
+    sha = current_sha if corrected_sha else (completed_sha or current_sha)
     return {
         "completed_at": done.ts,
         "completed_by": done.agent,
         # Read the corrected item projection: the original completion event stays append-only,
         # so ``correct --field sha`` must be visible here without rewriting that event.
-        "sha": (now.merged_sha if now is not None else done.data.get("sha", "")),
+        "sha": sha,
         "forced": bool(done.data.get("forced")),
         # B650483d96e: who set the conditions aside; older events carry none (said "forced").
         "override_by": overrider(done.data),
