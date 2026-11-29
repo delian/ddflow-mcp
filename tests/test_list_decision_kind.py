@@ -7,6 +7,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 
@@ -88,3 +90,27 @@ def test_list_decision_rejects_filters_not_on_the_declared_command(repo) -> None
         code, out, err = run_cli(repo, "list", "decision", f"--{flag}", value)
         assert code == 3, (flag, out, err)
         assert f"--{flag}" in err, (flag, out, err)
+
+
+@pytest.mark.parametrize(
+    ("extra", "expected_code"),
+    [((), 0), (("--limit", "-1"), 3)],
+    ids=("enveloped_rows", "enveloped_refusal"),
+)
+def test_list_decision_envelope_and_refusal_keep_canonical_schema(
+    repo, extra: tuple[str, ...], expected_code: int
+) -> None:
+    """The alias changes parsing, not the command identity a machine consumer parses."""
+    _seed_decision(repo)
+    code, out, err = run_cli(repo, "config", "output.json_envelope", "true", agent="agent-a")
+    assert code == 0, (out, err)
+
+    code, out, err = run_cli(repo, "--json", "list", "decision", *extra, agent="agent-a")
+    assert code == expected_code, (extra, out, err)
+    canonical_code, canonical_out, canonical_err = run_cli(
+        repo, "--json", "decision", "list", *extra, agent="agent-a"
+    )
+    assert canonical_code == expected_code, (extra, canonical_out, canonical_err)
+    generic_body = json.loads(out)
+    assert generic_body == json.loads(canonical_out), extra
+    assert generic_body["schema"] == "decision_list@1", extra
