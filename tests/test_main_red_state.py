@@ -212,6 +212,20 @@ def test_a_later_gate_result_does_not_resurrect_cleared_legacy_red() -> None:
     assert _eval(st, Config(), _shas(2), {}).state != MW.RED
 
 
+def test_newest_pass_stops_historical_attribution_work() -> None:
+    history = _shas(2)
+    st = State()
+    st.ci_results.extend([_bad(history[0]), _good(history[1])])
+    calls: list[str] = []
+
+    def scope(sha: str) -> bool:
+        calls.append(sha)
+        return True
+
+    failures, passed = MW._streak(st, scope)
+    assert not failures and passed and calls == [history[1]]
+
+
 def test_a_check_run_by_a_gate_is_not_main() -> None:
     st = State()
     st.ci_results.append({**_legacy_bad("b", "ruff check"), "stage": "gate"})
@@ -688,6 +702,26 @@ def test_promiscuous_holds_async_subprocess_reach(repo: Path) -> None:
     _record(repo, second, {"tests/test_red.py::test_red": "bang"})
 
     code, out, err = _merge_new_file(repo, "T14", "components/runner.py", "VALUE = 2\n")
+    assert code == 3 and "could not prove" in (out + err).lower()
+    assert "proven unrelated" not in out + err
+
+
+def test_promiscuous_holds_pytest_runtime_import_reach(repo: Path) -> None:
+    _init(repo)
+    (repo / "components").mkdir()
+    (repo / "tests").mkdir()
+    (repo / "components/reached.py").write_text("VALUE = 1\n")
+    (repo / "tests/test_red.py").write_text(
+        "import pytest\n\ndef test_red():\n    pytest.importorskip('components.' + 'reached')\n"
+    )
+    _git(repo, "add", "components/reached.py", "tests/test_red.py")
+    _git(repo, "commit", "-qm", "runtime import source")
+    first = _git(repo, "rev-parse", "HEAD")
+    _record(repo, first, {})
+    second = _commit(repo, "base")
+    _record(repo, second, {"tests/test_red.py::test_red": "bang"})
+
+    code, out, err = _merge_new_file(repo, "T15", "components/reached.py", "VALUE = 2\n")
     assert code == 3 and "could not prove" in (out + err).lower()
     assert "proven unrelated" not in out + err
 

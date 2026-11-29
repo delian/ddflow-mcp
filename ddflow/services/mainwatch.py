@@ -201,10 +201,8 @@ def _failed_ids(result: dict[str, Any]) -> list[str]:
     return [i for i in out if i]
 
 
-def _older_attributed_failure(records: list[tuple[dict, bool | None]], index: int) -> bool:
-    return any(
-        r.get("sha") and not r.get("ok") and belongs is not False for r, belongs in records[:index]
-    )
+def _older_attributed_failure(records: list[dict], index: int, scope) -> bool:
+    return any(r.get("sha") and not r.get("ok") and scope(r) is not False for r in records[:index])
 
 
 def _streak(
@@ -217,24 +215,37 @@ def _streak(
     and keeps failures visible. A legacy pass cannot hide an OLDER attributed MAIN_STAGES failure.
     """
     branch_shas = set(history) if history is not None and not callable(history) else None
-    records: list[tuple[dict, bool | None]] = []
-    for r in st.ci_results:
-        if r.get("stage") not in MAIN_STAGES or r.get("status") == "unavailable":
-            continue
-        sha = str(r.get("sha") or "")
-        belongs: bool | None = True
-        if sha and (callable(history) or branch_shas is not None):
-            belongs = history(sha) if callable(history) else sha in branch_shas
-        records.append((r, belongs))
+    cached: dict[str, bool | None] = {}
+    records = [
+        r
+        for r in st.ci_results
+        if r.get("stage") in MAIN_STAGES and r.get("status") != "unavailable"
+    ]
+
+    def scope(record: dict) -> bool | None:
+        sha = str(record.get("sha") or "")
+        if not sha:
+            return True
+        if sha not in cached:
+            cached[sha] = (
+                history(sha)
+                if callable(history)
+                else sha in branch_shas
+                if branch_shas is not None
+                else True
+            )
+        return cached[sha]
+
     streak: list[dict[str, Any]] = []
     for index in range(len(records) - 1, -1, -1):
-        r, belongs = records[index]
+        r = records[index]
+        belongs = scope(r)
         if belongs is False:
             continue
         sha = str(r.get("sha") or "")
         if r.get("ok"):
             uncertain = bool(sha) and belongs is None
-            hides = not sha and _older_attributed_failure(records, index)
+            hides = not sha and _older_attributed_failure(records, index, scope)
             if history is not None and (uncertain or hides):
                 continue
             return streak, r

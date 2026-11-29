@@ -72,7 +72,17 @@ _DYNAMIC_ROOTS = frozenset(
     }
 )
 _DYNAMIC_CALLS = frozenset(
-    {"__import__", "eval", "exec", "getattr", "pytest.main", "os.system", "os.popen"}
+    {
+        "__import__",
+        "eval",
+        "exec",
+        "getattr",
+        "importorskip",
+        "import_module",
+        "pytest.main",
+        "os.system",
+        "os.popen",
+    }
 )
 _OS_PROCESS_METHODS = frozenset(
     {
@@ -136,7 +146,7 @@ def _dynamic_ast(root: ast.Module) -> bool:
         if isinstance(node, ast.Call):
             name = _dotted(node.func)
             if name in _DYNAMIC_CALLS or name.endswith(
-                (".import_module", ".run_module", ".run_path")
+                (".importorskip", ".import_module", ".run_module", ".run_path")
             ):
                 return True
         if isinstance(node, (ast.Assign, ast.AnnAssign)) and any(
