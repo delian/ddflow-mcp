@@ -344,6 +344,14 @@ def test_placeholder_shaped_user_text_is_an_ordinary_refusal(repo, tmp_path):
     assert _triaged(repo) == []
 
 
+@pytest.mark.parametrize("probe", ["`CI=1 x`", "`env x`", "`time x`", "`sudo x`"])
+def test_wrappers_cannot_make_a_one_word_command_refutable(repo, tmp_path, probe):
+    _setup(repo, tmp_path, gates=("critic",))
+    out = _refute(repo, probe)
+    assert out.exit == FAIL, out
+    assert _triaged(repo) == []
+
+
 @pytest.mark.parametrize(
     "probe",
     [

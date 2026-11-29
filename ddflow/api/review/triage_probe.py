@@ -369,8 +369,8 @@ def _wrapper_words(words: list[str], options: set[str], flags: set[str]) -> list
     return words[index:]
 
 
-def _launched_words(words: list[str]) -> list[str]:
-    """Unwrap assignments, env and time/sudo at command/runner boundaries, bounded by input length."""
+def _launched_words(words: list[str], *, runners: bool = True) -> list[str]:
+    """Unwrap assignments, env and time/sudo, optionally stopping before runner scripts."""
     current = words
     for _ in range(len(words)):
         while current and _ENV_ASSIGNMENT.match(current[0]):
@@ -387,6 +387,8 @@ def _launched_words(words: list[str]) -> list[str]:
         if name == "env":
             current = _env_words(current)
             continue
+        if not runners:
+            return current
         _run_index, script_index = _runner_invocation(current)
         if script_index is None:
             return current
@@ -451,10 +453,11 @@ def _quotes_a_command(probe: str) -> bool:
             continue
         if _PROSE_COMMAND_START.match(" ".join(_launched_words(words))):
             continue
-        path = len(words) == 1 and _FILE.fullmatch(command) is not None
+        wrapped = _launched_words(words, runners=False)
+        path = len(wrapped) == 1 and _FILE.fullmatch(wrapped[0]) is not None
         if path:
             return True
-        if len(words) == 1 or _missing_required_argument(words):
+        if len(wrapped) <= 1 or _missing_required_argument(words):
             continue
         return True
 
