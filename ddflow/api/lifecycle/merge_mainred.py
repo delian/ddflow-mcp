@@ -4,6 +4,7 @@ Part of `ddflow.api.lifecycle`; the state is `services/mainwatch.py`."""
 
 from __future__ import annotations
 
+import ast
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -35,6 +36,53 @@ def _uncertain(selection: TS.Selection | None) -> bool:
     return selection is None or bool(
         selection.full or selection.unparsed or selection.cut or selection.cut_at
     )
+
+
+_DYNAMIC_ROOTS = frozenset({"subprocess", "importlib", "runpy", "pkgutil", "multiprocessing"})
+_DYNAMIC_CALLS = frozenset(
+    {"__import__", "eval", "exec", "getattr", "pytest.main", "os.system", "os.popen"}
+)
+
+
+def _dotted(node: ast.AST) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    return f"{_dotted(node.value)}.{node.attr}" if isinstance(node, ast.Attribute) else ""
+
+
+def _dynamic_execution(tree: Path, test_files: set[str]) -> bool:
+    """Whether a red test has an execution route import reach cannot resolve.
+
+    Selector-blind routes are UNKNOWN, including a test that merely cannot be read or parsed.
+    The check is deliberately about the failing tests, not every test in the project.
+    """
+    for relative in sorted(test_files):
+        try:
+            root = ast.parse((tree / relative).read_text(encoding="utf-8"))
+        except (OSError, SyntaxError, UnicodeError):
+            return True
+        for node in ast.walk(root):
+            if isinstance(node, ast.Import) and any(
+                alias.name.split(".", 1)[0] in _DYNAMIC_ROOTS for alias in node.names
+            ):
+                return True
+            if (
+                isinstance(node, ast.ImportFrom)
+                and (node.module or "").split(".", 1)[0] in _DYNAMIC_ROOTS
+            ):
+                return True
+            if isinstance(node, ast.Call):
+                name = _dotted(node.func)
+                if name in _DYNAMIC_CALLS or name.endswith(
+                    (".import_module", ".run_module", ".run_path")
+                ):
+                    return True
+            if isinstance(node, (ast.Assign, ast.AnnAssign)) and any(
+                isinstance(target, ast.Name) and target.id == "pytest_plugins"
+                for target in ([node.target] if isinstance(node, ast.AnnAssign) else node.targets)
+            ):
+                return True
+    return False
 
 
 def _source_checkout(repo: Path, tree: Path | None, branch: str) -> bool:
@@ -98,6 +146,8 @@ def _proven_unrelated(
     reached = {test.path for test in selection.tests}
     if test_files.intersection(reached):
         return False
+    if _dynamic_execution(tree, test_files):
+        return None
     always = set(CS.always_tests(cfg, tree))
     return None if test_files.intersection(always) else True
 

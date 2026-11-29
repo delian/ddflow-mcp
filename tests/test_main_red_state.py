@@ -34,6 +34,7 @@ def _proof_ready(monkeypatch) -> None:
     monkeypatch.setattr(
         LM.TS, "_listed", lambda *args, **kwargs: ["components/a.py", "tests/test_red.py"]
     )
+    monkeypatch.setattr(LM, "_dynamic_execution", lambda *args, **kwargs: False)
 
 
 def _shas(n: int) -> list[str]:
@@ -443,6 +444,28 @@ def test_promiscuous_holds_a_source_that_predates_the_red_target_test(repo: Path
     _record(repo, second, {"tests/test_red.py::test_red": "bang"})
 
     code, out, err = run_cli(repo, "merge", "T8")
+    assert code == 3 and "could not prove" in (out + err).lower()
+    assert "proven unrelated" not in out + err
+
+
+def test_promiscuous_holds_subprocess_only_test_reach(repo: Path) -> None:
+    _init(repo)
+    (repo / "components").mkdir()
+    (repo / "tests").mkdir()
+    (repo / "components/runner.py").write_text("VALUE = 1\n")
+    (repo / "tests/test_red.py").write_text(
+        "import subprocess\n\n"
+        "def test_red():\n"
+        "    subprocess.run(['python', '-m', 'components.runner'], check=True)\n"
+    )
+    _git(repo, "add", "components/runner.py", "tests/test_red.py")
+    _git(repo, "commit", "-qm", "subprocess sources")
+    first = _git(repo, "rev-parse", "HEAD")
+    _record(repo, first, {})
+    second = _commit(repo, "base")
+    _record(repo, second, {"tests/test_red.py::test_red": "bang"})
+
+    code, out, err = _merge_new_file(repo, "T9", "components/runner.py", "VALUE = 2\n")
     assert code == 3 and "could not prove" in (out + err).lower()
     assert "proven unrelated" not in out + err
 
