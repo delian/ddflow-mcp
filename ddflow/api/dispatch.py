@@ -658,6 +658,22 @@ def _stream(read: _Read) -> dict[str, Any]:
     return _projection_stream(read, brief_text=_brief_text)
 
 
+def _refresh_pause_projection(read: _Read, stream: dict[str, Any]) -> bool | None:
+    """Refresh outside the transaction; return authoritative pause or None on bad evidence."""
+    current = read.log.read_all()
+    if not ACT.valid_pause_evidence(current):
+        return None
+    previous = getattr(read, "events", None)
+    previous_paused = ACT.is_paused(previous) if previous is not None else None
+    read.events = current
+    paused = ACT.is_paused(current)
+    if previous_paused is not None and paused != previous_paused:
+        stream.update(_stream(read))
+        _apply_drain(read)
+        read.move_rows = _allowed_resume_moves(read.move_rows, stream["actions"])
+    return paused
+
+
 def _audit_tick(read: _Read, stream: dict[str, Any]) -> bool | None:
     with _TICK_MUTEX:
         return _audit_tick_inner(read, stream)
@@ -689,18 +705,10 @@ def _audit_tick_inner(read: _Read, stream: dict[str, Any]) -> bool | None:
         if paused is None:
             return None
         pause_checkpoint["paused"] = paused
-        latest_events = getattr(read, "events", None)
-        if (
-            latest_events is not None
-            and paused is not None
-            and paused != ACT.is_paused(latest_events)
-        ):
-            # A different controller may have paused/resumed after projection. Audit
-            # the stream actually driven by the latest authoritative log, not the old one.
-            read.events = read.log.read_all()
-            stream.update(_stream(read))
-            _apply_drain(read)
-            read.move_rows = _allowed_resume_moves(read.move_rows, stream["actions"])
+        # A later pause change invalidates this projection. Its refresh belongs to
+        # the next bounded outside-transaction attempt, never to this locked callback.
+        if paused != projection_paused:
+            return None
         decision = _begin_tick(read.log, stream)
         if decision is None:
             return None
@@ -713,6 +721,9 @@ def _audit_tick_inner(read: _Read, stream: dict[str, Any]) -> bool | None:
         }
 
     for _ in range(read.cfg.dispatch.tick_attempts):
+        projection_paused = _refresh_pause_projection(read, stream)
+        if projection_paused is None:
+            return None
         prepared = _prepare_tick_state(read.log, stream, _state_ports(read.log))
         if prepared is None:
             return None

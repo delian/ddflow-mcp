@@ -15,7 +15,14 @@ from typing import Any
 
 from ...adapters import digest as DG
 from ...core.dispatch_action import VERBS
-from .actions_common import Rest, bounded_send, harness_capabilities, stop_path
+from .actions_common import (
+    Rest,
+    _needs_adoption,
+    _self_control,
+    bounded_send,
+    harness_capabilities,
+    stop_path,
+)
 
 SCHEMA = "dispatch@2"
 ACTION_SCHEMA = "dispatch_action@2"
@@ -495,10 +502,6 @@ def _merge_resume(
     return True
 
 
-def _adoptable(owner: str) -> bool:
-    return not owner or owner in {"unowned", "orphan"} or owner.startswith("adoptable:")
-
-
 def _adopt_resume(
     cfg: Any, lane: str, item: str, controller: str, repo: Any, why: str, epoch: int = 0
 ) -> dict[str, Any]:
@@ -524,15 +527,6 @@ def _adopt_resume(
     return action
 
 
-def _self_control(controller: str, owner: str, lane: str) -> bool:
-    """A matching name without an owner record is self only with genuinely no owner."""
-    return controller == owner or (not owner and lane == controller)
-
-
-def _needs_adoption(controller: str, lane: str, owner: str) -> bool:
-    return _adoptable(owner) and bool(owner or lane != controller)
-
-
 def _steered_step(
     cfg: Any,
     rest: Rest,
@@ -549,7 +543,7 @@ def _steered_step(
     item = str(facts.get("item") or "")
     verb = {"RESUME": "resume", "YIELD": "park", "NUDGE": "wait"}.get(kind, "wait")
     adopt = verb == "resume" and _needs_adoption(controller, lane, owner)
-    if rest.paused and verb == "resume":
+    if verb == "resume" and (rest.paused or cfg.lanes.auto_resume == "off"):
         return None, 1
     adoption = (
         _adopt_resume(

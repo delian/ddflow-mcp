@@ -9,6 +9,19 @@ from typing import Any
 from ...core import provenance as PV
 
 
+def _adoptable(owner: str) -> bool:
+    return not owner or owner in {"unowned", "orphan"} or owner.startswith("adoptable:")
+
+
+def _self_control(controller: str, owner: str, lane: str) -> bool:
+    """A matching name without an owner record is self only with genuinely no owner."""
+    return controller == owner or (not owner and lane == controller)
+
+
+def _needs_adoption(controller: str, lane: str, owner: str) -> bool:
+    return _adoptable(owner) and bool(owner or lane != controller)
+
+
 @dataclass(frozen=True)
 class Rest:
     """The lane/launch/controller state around one monitor action list."""

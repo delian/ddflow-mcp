@@ -51,6 +51,18 @@ def test_legacy_resume_off_cannot_leave_raw_move(repo, monkeypatch):
     assert "steer RESUME" not in result.data["text"]
 
 
+def test_advisor_resume_honors_lanes_auto_resume_off(repo, monkeypatch):
+    _steering_fixture(repo, monkeypatch, "mine", "auto")
+    assert run_cli(repo, "config", "--set", "lanes.auto_resume", "off")[0] == 0
+
+    result = dispatch(repo, agent="controller", briefs=False)
+
+    assert not any(a["verb"] == "resume" for a in result.data["actions"])
+    assert result.data["actions_omitted"] == 1
+    assert result.data["moves"] == []
+    assert "steer RESUME" not in result.data["text"]
+
+
 def test_legacy_resume_and_orphan_adoption_are_projection_consistent(repo, monkeypatch):
     _steering_fixture(repo, monkeypatch, "mine", "auto")
     allowed = dispatch(repo, agent="controller", briefs=False)

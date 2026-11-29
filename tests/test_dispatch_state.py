@@ -60,6 +60,93 @@ def test_pause_between_projection_and_audit_never_emits_stale_refill(repo, monke
     assert audits[0].data["fingerprint"] == result.data["fingerprint"]
 
 
+def test_contended_pause_refresh_is_outside_append_transaction(repo, monkeypatch):
+    from copy import copy
+
+    from ddflow.api import dispatch as api
+    from ddflow.services.dispatch import actions as ACT
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "READY", "--title", "ready")
+    captured = []
+    real_audit = api._audit_tick
+
+    def capture(read, stream):
+        captured.append(copy(read))
+        return real_audit(read, stream)
+
+    monkeypatch.setattr(api, "_audit_tick", capture)
+    first = api.dispatch(repo, agent="controller", mode="tick", briefs=False)
+    assert first.exit == 0 and len(captured) == 1
+    monkeypatch.setattr(api, "_audit_tick", real_audit)
+    read = captured[0]
+    read.events = list(read.events)
+    fingerprint = first.data["fingerprint"]
+    stream = dict(first.data)
+    depth = [0]
+    callback_depths = []
+    stream_depths = []
+    actual_tx = read.log.transaction
+    actual_read_all = read.log.read_all
+    actual_decide = read.log.decide_then_append
+    actual_stream = api._stream
+
+    @contextmanager
+    def observed_tx():
+        with actual_tx():
+            depth[0] += 1
+            try:
+                yield
+            finally:
+                depth[0] -= 1
+
+    def checked_read_all(*args, **kwargs):
+        assert depth[0] == 0, "complete event replay ran inside the append transaction"
+        return actual_read_all(*args, **kwargs)
+
+    def checked_stream(current_read):
+        stream_depths.append(depth[0])
+        assert depth[0] == 0, "stream reconstruction ran inside the append transaction"
+        return actual_stream(current_read)
+
+    def contending_decide(decide):
+        read.log._fold_retry_budget = lambda: 0
+
+        def racing_decide():
+            call = len(callback_depths) + 1
+            callback_depths.append(depth[0])
+            if call == 1:
+                result = decide()
+                read.log.append("session.note", "contention", {"text": "force locked fallback"})
+                return result
+            if call == 2:
+                assert depth[0] == 1, "the pause must arrive in the locked fallback"
+                read.log.append(
+                    "dispatch.paused", "dispatch", {"paused": True, "controller": "other"}
+                )
+            return decide()
+
+        return actual_decide(racing_decide)
+
+    monkeypatch.setattr(read.log, "transaction", observed_tx)
+    monkeypatch.setattr(read.log, "read_all", checked_read_all)
+    monkeypatch.setattr(read.log, "decide_then_append", contending_decide)
+    monkeypatch.setattr(api, "_stream", checked_stream)
+
+    assert api._audit_tick(read, stream) is True
+    assert stream["state"] == "paused"
+    assert ACT.is_paused(read.events) is True
+    assert callback_depths == [0, 1, 0]
+    assert all(value == 0 for value in stream_depths)
+    assert not [a for a in stream["actions"] if a["verb"] in {"recover", "resume", "refill"}]
+    assert read.rows == []
+    assert read.move_rows == []
+    assert read.lane_plan["chains"] == []
+    audits = [event for event in read.log.read_all() if event.kind == "dispatch.acted"]
+    assert sum(event.data.get("fingerprint") == fingerprint for event in audits) == 1
+    assert audits[-1].data["fingerprint"] == stream["fingerprint"]
+
+
 def test_restored_stale_done_marker_is_reconciled(repo):
     from ddflow.api import dispatch as api
     from ddflow.core.events import Event
