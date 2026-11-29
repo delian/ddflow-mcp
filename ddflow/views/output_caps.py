@@ -35,6 +35,7 @@ COMMANDS: dict[str, tuple[str, str, tuple[str, str] | None, str]] = {
     "recover": ("ddflow recover", "ddflow_recover", ("--item ID", "item=ID"), "found"),
     "next": ("ddflow next", "ddflow_next", ("--phase ID", "phase=ID"), "blocked"),
     "status": ("ddflow status", "ddflow_status", ("--by-tag KEY", "by_tag=KEY"), ""),
+    "paths": ("ddflow paths", "ddflow_paths", ("--match TEXT", "match=TEXT"), "metrics"),
 }
 #: The board lists `_cut_board` cuts itself.
 #: The shortest a long string is clipped to when one row alone passes the cap.
@@ -115,6 +116,16 @@ def _cut_lists(command: str, data: dict[str, Any], limit: int, start: int) -> di
     paged = _entry(command)[3]
     if command == "board":
         _cut_board(data, limit, start, info)
+    if command.startswith("paths") and isinstance(data.get("metrics"), dict):
+        metrics = data["metrics"]
+        for key, value in list(metrics.items()):
+            if key.startswith("_") or not isinstance(value, list):
+                continue
+            if len(value) > limit or start:
+                info[key] = len(value)
+                metrics[key] = _slice(key, value, limit, start)
+                if start + limit < len(value):
+                    info["next_row"] = max(info.get("next_row", 0), start + limit)
     skip = _BOARD_KEYS if command == "board" else ()
     for key, value in list(data.items()):
         if key.startswith("_") or not isinstance(value, list) or key in skip:
@@ -154,6 +165,8 @@ def _entry(command: str) -> tuple[str, str, tuple[str, str] | None, str]:
     is `next` listing one state: the calls it names keep the state, and its `items` list pages.
     A non-lane ``next`` narrowed with its own flags carries them in the token, so a cut
     list's page footer names the SAME filtered list (B-next-paging-drops-filters)."""
+    if command.startswith("paths"):
+        return _paths_entry(command)
     if command.startswith("next --state "):
         return _state_entry("next", command[len("next --state ") :])
     if command.startswith("next --lane "):
@@ -164,6 +177,34 @@ def _entry(command: str) -> tuple[str, str, tuple[str, str] | None, str]:
             return entry
     cli, tool, narrow, paged = COMMANDS[command]
     return cli, tool, narrow, paged
+
+
+def _paths_entry(command: str) -> tuple[str, str, tuple[str, str] | None, str]:
+    """The paths cap token, retaining its item filter and page size in follow-up calls."""
+    cli, tool, narrow, paged = COMMANDS["paths"]
+    rest = command[len("paths") :].strip()
+    if not rest:
+        return cli, tool, narrow, paged
+    parts = shlex.split(rest)
+    match = parts[parts.index("--match") + 1] if "--match" in parts else None
+    limit = parts[parts.index("--limit") + 1] if "--limit" in parts else None
+    c_args = [_flag_arg("--match", match)] if match is not None else []
+    t_args = [f"match={shlex.quote(match)}"] if match is not None else []
+    if limit is not None:
+        c_args.append(_flag_arg("--limit", limit))
+        t_args.append(f"limit={shlex.quote(limit)}")
+    return (
+        f"{cli} {' '.join(c_args)}",
+        f"{tool} {' '.join(t_args)}",
+        narrow if match is None else None,
+        paged,
+    )
+
+
+def paths_token(match: str, limit: int | None = None) -> str:
+    """The cap command token for paths, with its optional item-id filter and page size."""
+    out = "paths" + (f" --match {shlex.quote(match)}" if match else "")
+    return out + (f" --limit {limit}" if limit is not None else "")
 
 
 def _state_entry(base: str, rest: str) -> tuple[str, str, tuple[str, str] | None, str]:
@@ -552,7 +593,23 @@ def from_args(repo: Any, out: Outcome, command: str, a: Any, *, wire: bool = Fal
         cursor = int(get("cursor", 0) or 0)
     except (TypeError, ValueError):
         cursor = 0
-    return apply(repo, out, command, full=bool(get("full", False)), cursor=cursor, wire=wire)
+    cfg = None
+    try:
+        limit = int(get("limit")) if get("limit") is not None else None
+    except (TypeError, ValueError):
+        limit = None
+    if limit is not None and limit >= 0:
+        cfg = Config.load(repo)
+        cfg.output.max_rows = limit
+    return apply(
+        repo,
+        out,
+        command,
+        full=bool(get("full", False)),
+        cursor=cursor,
+        cfg=cfg,
+        wire=wire,
+    )
 
 
 def status_args(repo: Any, a: Any) -> dict[str, Any]:

@@ -645,6 +645,12 @@ needs a line written by hand here.
 </details>
 <!-- ddflow:end README/commands -->
 
+`ddflow paths --match TEXT` keeps only items whose id contains `TEXT` (case-insensitive).
+Its tables honour `[output].max_rows` and `[output].max_chars`; `--limit N` overrides the
+row limit for one call, a truncated answer names the next `--cursor`, and `--full` lifts
+both caps when `[output].allow_full` permits it. MCP `ddflow_view action=paths` and
+`ddflow_paths` accept the equivalent `match`, `limit`, `cursor` and `full` arguments.
+
 ### Agent portability
 
 One canonical driver, [`templates/drivers/implement-phase.md`](ddflow/templates/drivers/implement-phase.md),
