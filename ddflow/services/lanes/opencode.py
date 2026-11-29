@@ -52,6 +52,8 @@ TRANSPORT = "opencode-process"
 MESSAGE = "Do the task described in the attached file."
 #: Preference order; the first one on the search path wins (opencode is the reference, kilo its fork).
 BINARIES = ("opencode", "kilo")
+#: OpenCode removed --dir by this major version; --worktree creates a tree instead.
+OPENCODE_WITHOUT_DIR_MAJOR = 2
 #: Machine-local override per binary: ``DDFLOW_<NAME>_BIN`` names the executable (never committed).
 ENV_PATTERN = "DDFLOW_{}_BIN"
 #: Directories searched after PATH (kilo installs under the user's local bin).
@@ -222,7 +224,8 @@ def argv_for(b: Binary, *, descriptor: Any = None) -> tuple[str, ...]:
     facts-claude-kilo); ``descriptor`` replaces it (a test, a project override). The optional
     worktree flag and required task-file flag are ``[headless] dir_flag`` and ``file_flag``
     (XA-headless-dir-file-fields). OpenCode V2 omits ``dir_flag`` because its process already
-    launches in the item worktree; Kilo and explicit legacy descriptors retain the optional flag."""
+    launches in the item worktree. Kilo and OpenCode V1 descriptors retain the optional flag;
+    a legacy descriptor remaining after a V2 upgrade cannot reintroduce the rejected argument."""
     h = descriptor if descriptor is not None else harnessreg.get(b.name)
     head = h.headless if h is not None else None
     if head is None or head.none or not head.argv:
@@ -239,7 +242,16 @@ def argv_for(b: Binary, *, descriptor: Any = None) -> tuple[str, ...]:
                 f"{b.name}: [headless].autonomy {head.autonomy!r} is not an [autonomy] profile"
             )
         auto = tuple(profiles[head.autonomy].split())
-    where = (head.dir_flag, "{dir}") if head.dir_flag else ()
+    version = b.version.lower().removeprefix("opencode").strip().lstrip("v")
+    major = version.partition(".")[0]
+    opencode_v2 = (
+        b.name == "opencode"
+        and b.read
+        and major.isdigit()
+        and int(major) >= OPENCODE_WITHOUT_DIR_MAJOR
+    )
+    # --dir is not a V2 cwd alias: an old override must not crash a softly upgraded binary.
+    where = (head.dir_flag, "{dir}") if head.dir_flag and not opencode_v2 else ()
     # the task text is a private file (the closed placeholder list has no prompt); the file flag
     # takes a list, so it comes last and the one-line message first (run --help of both)
     return (b.path, *head.argv[1:], MESSAGE, head.output_flag, head.output_format,

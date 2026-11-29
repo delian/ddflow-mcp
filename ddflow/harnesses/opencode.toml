@@ -90,7 +90,7 @@ d = "2026-11-29"
 ver = "2.3.0"
 probe = "opencode run --help; opencode run --dir /tmp"
 by = "opencode-fix-B-opencode-v2-dir-flag"
-note = "No dir_flag is set: V2.3.0 rejects --dir. --worktree starts a new git worktree and is not a cwd alias; the lane process already starts in the item worktree"
+note = "No dir_flag is set: V2.3.0 rejects --dir and the lane suppresses it from an old override after a V2 upgrade. --worktree starts a new git worktree and is not a cwd alias; the lane process already starts in the item worktree"
 
 [facts."headless.file_flag"]
 s = "verified"

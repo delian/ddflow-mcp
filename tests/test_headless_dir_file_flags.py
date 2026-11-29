@@ -89,7 +89,20 @@ def test_the_lane_argv_reads_the_flags_from_the_descriptor():
     assert argv[-2:] == ("-f", "{prompt_file}") and "--file" not in argv
 
 
-def test_an_old_opencode_descriptor_dir_flag_still_renders_during_upgrade():
+def test_an_old_opencode_descriptor_dir_flag_is_ignored_for_v2_upgrade():
+    b = OC.Binary("opencode", "/x/opencode", "opencode v2.3.0", True)
+    current = HR.get("opencode")
+    legacy = dataclasses.replace(
+        current, headless=dataclasses.replace(current.headless, dir_flag="--dir")
+    )
+
+    argv = OC.argv_for(b, descriptor=legacy)
+
+    assert "--dir" not in argv and "--worktree" not in argv
+    assert argv[-2:] == ("--file", "{prompt_file}")
+
+
+def test_an_opencode_v1_descriptor_dir_flag_still_renders():
     b = OC.Binary("opencode", "/x/opencode", "1.19.0", True)
     current = HR.get("opencode")
     legacy = dataclasses.replace(
