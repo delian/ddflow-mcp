@@ -291,6 +291,9 @@ def test_only_a_simple_shell_command_is_command_evidence(repo, tmp_path, probe):
         "`sudo -u ci python -m`",
         "`time -- pytest -k`",
         "`sudo -- python -m`",
+        "`time -l pytest -k`",
+        "`sudo -b python -m`",
+        "`sudo -k pytest -k`",
     ],
 )
 def test_wrapped_commands_preserve_required_argument_guards(repo, tmp_path, probe):
@@ -332,6 +335,22 @@ def test_multiline_command_span_does_not_leak_file_evidence(repo, tmp_path):
     ],
 )
 def test_lowercase_directories_keep_uppercase_file_evidence(repo, tmp_path, probe):
+    _setup(repo, tmp_path, gates=("critic",))
+    out = _refute(repo, probe)
+    assert out.exit == 0, out.reason
+    assert [e.data["verdict"] for e in _triaged(repo)] == ["refuted"]
+
+
+@pytest.mark.parametrize(
+    "probe",
+    [
+        "`sudo --preserve-env=HOME pytest -q tests/test_x.py`: ran after the env fix",
+        "`time -l cargo test`: passes",
+        "`sudo -b make lint`: clean",
+        "`sudo -k make lint`: clean",
+    ],
+)
+def test_wrapper_options_do_not_require_a_host_specific_allowlist(repo, tmp_path, probe):
     _setup(repo, tmp_path, gates=("critic",))
     out = _refute(repo, probe)
     assert out.exit == 0, out.reason

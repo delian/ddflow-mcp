@@ -352,10 +352,14 @@ def _wrapper_words(words: list[str], options: set[str], flags: set[str]) -> list
             if (equals and not value) or (not equals and index + 1 == len(words)):
                 return []
             index += 1 if equals else 2
-        elif arg in flags and not equals:
+        elif option in flags:
+            # Boolean flags may carry an optional value (sudo --preserve-env=HOME).
             index += 1
         else:
-            return []
+            # New wrapper versions add boolean switches; only value-taking options
+            # need names here. Unknown switches self-describe as flags, never as
+            # host-dependent runner allowlist entries.
+            index += 1
     return words[index:]
 
 
