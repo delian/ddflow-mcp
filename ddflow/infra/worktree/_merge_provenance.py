@@ -349,6 +349,25 @@ def _terminal_merge_files_absent(tree: Path) -> bool:
     return True
 
 
+def _delete_validated_merge_state(
+    tree: Path,
+    location: Path | None,
+    provenance: _MergeProvenance,
+    *,
+    squash: bool,
+    terminal: bool,
+) -> list[str]:
+    """Delete the locked candidate's merge artifacts; its caller owns the lock files."""
+    if not _current(tree, provenance):
+        return ["MERGE_HEAD lineage changed at its locked index; left alone"]
+    if not squash:
+        try:
+            _unlink_validated_merge_head(location)
+        except OSError as exc:
+            return [f"MERGE_HEAD: could not remove the validated marker ({exc}); left alone"]
+    return _drop_terminal_merge_files(tree) if terminal else []
+
+
 def _drop_own_merge_head(
     tree: Path, provenance: _MergeProvenance, *, terminal: bool = True
 ) -> list[str]:
@@ -383,18 +402,11 @@ def _drop_own_merge_head(
             if not squash:
                 RFS.atomic_write(marker_lock, b"", mode=0o600, exclusive=True, fsync=False)
                 marker_created = True
-            if not _current(tree, provenance):
-                problem = "MERGE_HEAD lineage changed at its locked index; left alone"
-            else:
-                if not squash:
-                    try:
-                        _unlink_validated_merge_head(location)
-                    except OSError as exc:
-                        problem = (
-                            f"MERGE_HEAD: could not remove the validated marker ({exc}); left alone"
-                        )
-                if not problem and terminal:
-                    release_problems += _drop_terminal_merge_files(tree)
+            state_problems = _delete_validated_merge_state(
+                tree, location, provenance, squash=squash, terminal=terminal
+            )
+            problem = state_problems[0] if state_problems else ""
+            release_problems += state_problems[1:]
     except OSError as exc:
         problem = (
             f"MERGE_HEAD: could not lock its validated lineage for removal ({exc}); left alone"
