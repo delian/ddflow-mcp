@@ -377,6 +377,29 @@ def test_red_state_and_post_merge_checks_are_relative_to_the_working_branch() ->
     assert got.red and got.owner == "release-fix"
 
 
+def test_indeterminate_pass_never_clears_a_same_branch_failure() -> None:
+    history = _shas(2)
+    st = State()
+    st.ci_results.extend([_legacy_bad(history[0], "ruff check"), _good(history[1])])
+    st.ci_results[0]["sha"] = history[0]
+
+    def scope(sha: str) -> bool | None:
+        return None if sha == history[1] else True
+
+    got = MW.evaluate(
+        st,
+        Config(),
+        head=history[1],
+        history=history,
+        load=_loader({}),
+        branch="main",
+        check_scope=scope,
+    )
+    assert got.red and got.checks == ("ruff check",)
+    refuse, _ = MW.merge_verdict(Config(), got, "T5")
+    assert "cannot merge T5" in refuse
+
+
 def test_unresolved_or_unscoped_branch_never_becomes_a_green_default() -> None:
     cfg = Config()
     st = State()
@@ -468,6 +491,76 @@ def test_promiscuous_holds_subprocess_only_test_reach(repo: Path) -> None:
     code, out, err = _merge_new_file(repo, "T9", "components/runner.py", "VALUE = 2\n")
     assert code == 3 and "could not prove" in (out + err).lower()
     assert "proven unrelated" not in out + err
+
+
+def test_promiscuous_holds_dynamic_execution_in_a_test_helper(repo: Path) -> None:
+    _init(repo)
+    (repo / "components").mkdir()
+    (repo / "tests").mkdir()
+    (repo / "components/runner.py").write_text("VALUE = 1\n")
+    (repo / "tests/conftest.py").write_text(
+        "from os import system\n\ndef launch():\n    system('python -m components.runner')\n"
+    )
+    (repo / "tests/test_red.py").write_text(
+        "import conftest\n\ndef test_red():\n    conftest.launch()\n"
+    )
+    _git(repo, "add", "components/runner.py", "tests/conftest.py", "tests/test_red.py")
+    _git(repo, "commit", "-qm", "dynamic helper sources")
+    first = _git(repo, "rev-parse", "HEAD")
+    _record(repo, first, {})
+    second = _commit(repo, "base")
+    _record(repo, second, {"tests/test_red.py::test_red": "bang"})
+
+    code, out, err = _merge_new_file(repo, "T10", "components/runner.py", "VALUE = 2\n")
+    assert code == 3 and "could not prove" in (out + err).lower()
+    assert "proven unrelated" not in out + err
+
+
+def test_promiscuous_merges_only_the_source_sha_it_proved(repo: Path, monkeypatch) -> None:
+    from ddflow import api
+
+    _init(repo)
+    (repo / "components").mkdir()
+    (repo / "tests").mkdir()
+    (repo / "components/unrelated.py").write_text("VALUE = 1\n")
+    (repo / "components/reached.py").write_text("VALUE = 1\n")
+    (repo / "tests/test_red.py").write_text(
+        "import components.reached\n\ndef test_red():\n    assert True\n"
+    )
+    _git(repo, "add", "components/unrelated.py", "components/reached.py", "tests/test_red.py")
+    _git(repo, "commit", "-qm", "race sources")
+    first = _git(repo, "rev-parse", "HEAD")
+    _record(repo, first, {})
+    second = _commit(repo, "base")
+    _record(repo, second, {"tests/test_red.py::test_red": "bang"})
+    run_cli(repo, "task", "add", "T11", "--title", "immutable", "--globs", "components/*.py")
+    code, out, err = run_cli(repo, "claim", "T11")
+    assert code == 0, out + err
+    tree = repo / ".ddflow/worktrees/T11"
+    (tree / "components/unrelated.py").write_text("VALUE = 2\n")
+    _git(tree, "add", "components/unrelated.py")
+    _git(tree, "commit", "-qm", "approved commit")
+
+    original_select = LM.TS.select
+    advanced = False
+
+    def advance_during_selection(*args, **kwargs):
+        nonlocal advanced
+        if not advanced:
+            advanced = True
+            (tree / "components/reached.py").write_text("VALUE = 3\n")
+            _git(tree, "add", "components/reached.py")
+            _git(tree, "commit", "-qm", "unapproved later commit")
+        return original_select(*args, **kwargs)
+
+    monkeypatch.setattr(LM.TS, "select", advance_during_selection)
+    holder = _state(repo).items["T11"].lease.holder
+    result = api.merge_item(repo, "T11", agent=holder)
+    assert result.exit == 0, getattr(result, "reason", "")
+    assert advanced
+    assert _git(repo, "show", "main:components/unrelated.py") == "VALUE = 2"
+    assert _git(repo, "show", "main:components/reached.py") == "VALUE = 1"
+    assert advanced and _git(repo, "show", "ddflow/T11:components/reached.py") == "VALUE = 3"
 
 
 def test_promiscuous_is_the_default_and_only_lands_proven_unrelated_changes() -> None:

@@ -6,13 +6,14 @@ from __future__ import annotations
 
 import ast
 from collections.abc import Sequence
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from ...core import outcome as O
 from ...infra import worktree as W
 from ...services import changes as CH
 from ...services import ci_scope as CS
 from ...services import mainwatch as MW
+from ...services import testreach as TR
 from ...services import testselect as TS
 from ..main_state import file_red
 from .merge_target import _what_to_land
@@ -50,38 +51,63 @@ def _dotted(node: ast.AST) -> str:
     return f"{_dotted(node.value)}.{node.attr}" if isinstance(node, ast.Attribute) else ""
 
 
-def _dynamic_execution(tree: Path, test_files: set[str]) -> bool:
-    """Whether a red test has an execution route import reach cannot resolve.
+def _test_roots(test_files: set[str], listed: set[str]) -> set[str]:
+    roots = set(test_files)
+    for test in test_files:
+        roots.update(str(parent / "conftest.py") for parent in PurePosixPath(test).parents)
+    return roots.intersection(listed)
 
-    Selector-blind routes are UNKNOWN, including a test that merely cannot be read or parsed.
-    The check is deliberately about the failing tests, not every test in the project.
-    """
-    for relative in sorted(test_files):
+
+def _dynamic_ast(root: ast.Module) -> bool:
+    for node in ast.walk(root):
+        if isinstance(node, ast.Import) and any(
+            alias.name.split(".", 1)[0] in _DYNAMIC_ROOTS for alias in node.names
+        ):
+            return True
+        if isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if module.split(".", 1)[0] in _DYNAMIC_ROOTS:
+                return True
+            if module == "os" and any(alias.name in {"system", "popen"} for alias in node.names):
+                return True
+            if module == "pytest" and any(alias.name == "main" for alias in node.names):
+                return True
+        if isinstance(node, ast.Call):
+            name = _dotted(node.func)
+            if name in _DYNAMIC_CALLS or name.endswith(
+                (".import_module", ".run_module", ".run_path")
+            ):
+                return True
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and any(
+            isinstance(target, ast.Name) and target.id == "pytest_plugins"
+            for target in ([node.target] if isinstance(node, ast.AnnAssign) else node.targets)
+        ):
+            return True
+    return False
+
+
+def _dynamic_execution(tree: Path, test_files: set[str], listed: list[str]) -> bool:
+    """Whether a red test dependency has an execution route import reach cannot resolve."""
+    py = [path for path in listed if path.endswith(".py")]
+    by_module = {TR.module_name(path): path for path in py}
+    homes = TR._bare_homes(py)
+    pending = sorted(_test_roots(test_files, set(py)))
+    seen: set[str] = set()
+    while pending:
+        relative = pending.pop()
+        if relative in seen:
+            continue
+        seen.add(relative)
         try:
             root = ast.parse((tree / relative).read_text(encoding="utf-8"))
         except (OSError, SyntaxError, UnicodeError):
             return True
-        for node in ast.walk(root):
-            if isinstance(node, ast.Import) and any(
-                alias.name.split(".", 1)[0] in _DYNAMIC_ROOTS for alias in node.names
-            ):
-                return True
-            if (
-                isinstance(node, ast.ImportFrom)
-                and (node.module or "").split(".", 1)[0] in _DYNAMIC_ROOTS
-            ):
-                return True
-            if isinstance(node, ast.Call):
-                name = _dotted(node.func)
-                if name in _DYNAMIC_CALLS or name.endswith(
-                    (".import_module", ".run_module", ".run_path")
-                ):
-                    return True
-            if isinstance(node, (ast.Assign, ast.AnnAssign)) and any(
-                isinstance(target, ast.Name) and target.id == "pytest_plugins"
-                for target in ([node.target] if isinstance(node, ast.AnnAssign) else node.targets)
-            ):
-                return True
+        if _dynamic_ast(root):
+            return True
+        for name in TR._imports(relative, root):
+            module = TR._bare(name, relative, homes) or TR.resolve(name, set(by_module))
+            if (path := by_module.get(module)) and path not in seen:
+                pending.append(path)
     return False
 
 
@@ -105,6 +131,7 @@ def _proven_unrelated(
     state: MW.MainState,
     target: str,
     source_branch: str,
+    source_sha: str = "",
 ) -> bool | None:
     """True for disjoint changed paths and failed-test reach, False for overlap, None for unknown.
 
@@ -117,9 +144,10 @@ def _proven_unrelated(
         return None
     if tree is None or not _source_checkout(repo, tree, source_branch):
         return None
-    if not W.git(repo, "merge-base", "--is-ancestor", target, source_branch).ok:
+    source = source_sha or source_branch
+    if not W.git(repo, "merge-base", "--is-ancestor", target, source).ok:
         return None
-    changed = CH.changed_paths(repo, target, tip=source_branch, include=("committed",), fork=True)
+    changed = CH.changed_paths(repo, target, tip=source, include=("committed",), fork=True)
     if not changed or CS._infrastructure(changed):
         return None
     if test_files.intersection(changed):
@@ -146,7 +174,7 @@ def _proven_unrelated(
     reached = {test.path for test in selection.tests}
     if test_files.intersection(reached):
         return False
-    if _dynamic_execution(tree, test_files):
+    if _dynamic_execution(tree, test_files, listed):
         return None
     always = set(CS.always_tests(cfg, tree))
     return None if test_files.intersection(always) else True
@@ -162,13 +190,14 @@ def _main_red_gate(
     source_branch: str,
     say,
     tree: Path | None = None,
+    source_sha: str = "",
 ) -> O.Outcome | None:
     """Apply the configured red-branch policy, with fail-closed promiscuous overlap evidence."""
     if cfg.merge.when_main_red not in MW.WHEN_MAIN_RED:
         return None
     state = MW.current(repo, cfg, st, branch=target)
     unrelated = (
-        _proven_unrelated(repo, tree, cfg, state, target, source_branch)
+        _proven_unrelated(repo, tree, cfg, state, target, source_branch, source_sha)
         if cfg.merge.when_main_red == "promiscuous" and state.red
         else None
     )
@@ -189,11 +218,18 @@ def _source_with_red_gate(repo, cfg, st, it, target, item, branch, called_from, 
         if held is not None:
             return held
     source = _what_to_land(repo, cfg, st, it, target, branch, called_from)
-    if isinstance(source, O.Outcome) or cfg.merge.when_main_red != "promiscuous":
+    if isinstance(source, O.Outcome):
         return source
     wt = source[0]
-    held = _main_red_gate(repo, cfg, st, item, target, it, wt.branch, say, tree=wt.path)
-    return held if held is not None else source
+    source_sha = W.rev(repo, wt.branch)
+    if not source_sha:
+        return O.refused("worktree.merged", f"source branch {wt.branch} does not resolve", id=item)
+    if cfg.merge.when_main_red != "promiscuous":
+        return (*source, source_sha)
+    held = _main_red_gate(
+        repo, cfg, st, item, target, it, wt.branch, say, tree=wt.path, source_sha=source_sha
+    )
+    return held if held is not None else (*source, source_sha)
 
 
 def _with_main_bug(ci_after: dict, repo: Path, cfg, agent: str) -> dict:

@@ -4,6 +4,7 @@ Part of `ddflow.api.lifecycle`, which re-exports the public names defined here."
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 from ...adapters.proc import current_pid
@@ -202,7 +203,7 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     )
     if isinstance(source, O.Outcome):
         return source
-    wt, dirty, outside = source
+    wt, dirty, outside, source_sha = source
     if (
         refusal := _landing_refusal(repo, cfg, st, it, wt, dirty, item, allow_dirty, allow_empty)
     ) is not None:
@@ -240,7 +241,7 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     renew = LK.renewer(log, cfg, it)
     renew()
     refreshed = {} if borrowed else _refresh_documents(repo, cfg, wt)
-    branch_head = W.rev(repo, wt.branch) if borrowed else W.head_sha(wt.path)
+    branch_head = source_sha
     # The primary keeps its event shards uncommitted between doors; a branch that also
     # changes a shard (an older/newer copy of an agent's log) then makes git refuse the
     # merge with 'local changes would be overwritten', leaving the operator to hand-commit
@@ -262,7 +263,9 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     landed_before = W.rev(repo, wt.base)
     (on_progress or (lambda _line: None))(f"merging {wt.branch} into {wt.base} ...")
     renew()
-    r = W.merge(repo, cfg, wt, message=message or f"merge {item}: {it.title}")
+    r = W.merge(
+        repo, cfg, replace(wt, branch=source_sha), message=message or f"merge {item}: {it.title}"
+    )
     landed_note = _landed_note(repo, wt, landed_before, branch_head, r)
     if (
         failed := _failed_landing_outcome(

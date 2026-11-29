@@ -31,9 +31,10 @@ default branch, not necessarily a branch literally named `main`.
   bounded test-reach selection prove the change unrelated to every new failing test. Directly changing a failing test,
   changing a file that reaches it, unknown paths, a post-merge-check-only red, and cut, hub-limited
   or unreadable reach evidence are held. Files requiring whole-suite scope, unreached always-run
-  guards, subprocess/dynamic execution routes, and a source branch not checked out at the supplied
-  source path are also unknown, never certified unrelated from the primary checkout or an empty
-  selection.
+  guards, subprocess/dynamic execution routes in a red test's static dependency or `conftest.py`
+  graph, and a source branch not checked out at the supplied source path are also unknown, never
+  certified unrelated from the primary checkout or an empty selection. Proof and landing use one
+  immutable source SHA, so a commit arriving during selection cannot ride the earlier approval.
 - `hold`: refuse every merge that does not fix the red working branch.
 - `warn`: land the branch and name the red working branch.
 - `allow`: land under the explicit person-approved operator policy without a red warning; merge

@@ -216,6 +216,7 @@ def _streak(
         if r.get("stage") not in MAIN_STAGES:
             continue
         sha = str(r.get("sha") or "")
+        belongs: bool | None = True
         if sha and (callable(history) or branch_shas is not None):
             belongs = history(sha) if callable(history) else sha in branch_shas
             if belongs is False:
@@ -223,6 +224,8 @@ def _streak(
         if r.get("status") == "unavailable":
             continue  # the check could not run: not a failure, and no pass either (B3227b88c1a)
         if r.get("ok"):
+            if sha and belongs is None:
+                continue  # an indeterminate pass cannot clear this branch's failed streak
             return streak, r
         streak.append(r)
     return streak, None
