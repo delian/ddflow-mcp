@@ -125,7 +125,7 @@
 # ---
 # name: test_help[ddflow approvals log]
   '''
-  usage: ddflow approvals log [-h] [--verb VERB] [--agent-filter AGENT_FILTER] [--since SINCE]
+  usage: ddflow approvals log [-h] [--verb VERB] [--agent-filter AGENT_FILTER] [--since SINCE] [--limit LIMIT]
   
   options:
     -h, --help            show this help message and exit
@@ -133,6 +133,8 @@
     --agent-filter AGENT_FILTER
                           only this agent's requests
     --since SINCE         only requests filed at or after this ISO date
+    --limit LIMIT         newest N approvals plus first N audit findings (default [output].max_rows;
+                          0 lists all when allowed)
   
   '''
 # ---
