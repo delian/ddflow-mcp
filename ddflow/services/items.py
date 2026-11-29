@@ -251,8 +251,16 @@ def unknown_needs(st: State, needs: list[str] | None) -> str:
             near = difflib.get_close_matches(need, candidates, n=1, cutoff=0.6)
             hint = f" Did you mean '{near[0]}'?" if near else ""
             if it is not None and it.removed:
-                return f"id {need!r} was removed from the queue. Re-add it first.{hint}"
-            return f"no such id {need!r}. Add it first, or fix the typo.{hint}"
+                return (
+                    f"id {need!r} was removed from the queue. Re-add it first,"
+                    f" or use --allow-unknown-needs for an id that will exist later"
+                    f" or a repo:ID dependency.{hint}"
+                )
+            return (
+                f"no such id {need!r}. Add it first, fix the typo, or use "
+                f"--allow-unknown-needs for an id that will exist later or a repo:ID dependency."
+                f"{hint}"
+            )
     return ""
 
 
