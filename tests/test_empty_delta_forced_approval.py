@@ -243,6 +243,19 @@ def test_an_unchanged_delta_does_not_settle_an_unavailable_review(repo, tmp_path
     assert out.exit == 3 and "stays unavailable" in out.reason, out.reason
     state = fold(EventLog(repo, "probe").read_all(), strict=False)
     assert "unchanged_delta_fixed" not in state.items["T1"].gates["critic"].evidence
+    assert CONFIRMED_BLOCKER not in _complete(repo)[1]
+
+
+def test_unavailable_after_an_uncleared_confirmed_finding_still_blocks(repo, tmp_path):
+    _setup(repo, tmp_path)
+    _failed_and_confirmed(repo)
+    state = fold(EventLog(repo, "probe").read_all(), strict=False)
+    evidence = state.items["T1"].gates["critic"].evidence
+    EventLog(repo).append(
+        "gate.unavailable",
+        "T1",
+        {"gate": "critic", "outcome": "unavailable", "reason": "no response", "evidence": evidence},
+    )
     assert CONFIRMED_BLOCKER in _complete(repo)[1]
 
 
@@ -406,7 +419,8 @@ def test_unavailable_or_error_run_does_not_unclear_a_clean_full_round():
 
 def test_a_settlement_with_a_mismatched_reviewed_head_clears_nothing(repo, tmp_path):
     """The merge guard refuses a digest resolution bound to another tree, not just to its claim."""
-    _clean_pass_after_the_fix(repo, tmp_path)
+    _setup(repo, tmp_path)
+    _failed_and_confirmed(repo)
     state = fold(EventLog(repo, "probe").read_all(), strict=False)
     item = state.items["T1"]
     evidence = item.gates["critic"].evidence
@@ -428,7 +442,7 @@ def test_a_settlement_with_a_mismatched_reviewed_head_clears_nothing(repo, tmp_p
     from ddflow.config import Config
     from ddflow.services.gates import failed_review_blockers
 
-    assert not any(
+    assert any(
         CONFIRMED_BLOCKER in row
         for row in failed_review_blockers(state, Config.load(repo), "T1", None)
     )

@@ -203,14 +203,6 @@ def _confirmed_left(it, gate: str, known: Container[str] | None, is_triageable) 
     EVERY confirmed finding the gate ever recorded counts, not only those the latest round
     carries: a later full round that merely did not raise one has not re-checked the fix."""
     mine = it.triage.get(gate, {})
-    gate_record = (getattr(it, "gates", None) or {}).get(gate)
-    has_confirmed = any(row.get("verdict") == "confirmed" for row in mine.values())
-    if (
-        has_confirmed
-        and gate_record is not None
-        and getattr(gate_record, "outcome", "") == "unavailable"
-    ):
-        return "the later review was unavailable, so it is not resolution evidence"
     runs = it.runs_of(gate)
     seen: dict[str, str] = {}
     for run in runs:
