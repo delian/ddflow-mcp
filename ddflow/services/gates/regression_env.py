@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
+from ...adapters.env import PATH_SEP
 from ...infra import worktree as W
 
 
@@ -46,7 +46,7 @@ def isolate_regression_code_roots(env: dict[str, str], cwd: Path) -> None:
     if raw is None:
         return
     kept: list[str] = []
-    for entry in raw.split(os.pathsep):
+    for entry in raw.split(PATH_SEP):
         if not entry:
             kept.append(entry)
             continue
@@ -63,6 +63,6 @@ def isolate_regression_code_roots(env: dict[str, str], cwd: Path) -> None:
             continue
         kept.append(entry)
     if kept:
-        env["PYTHONPATH"] = os.pathsep.join(kept)
+        env["PYTHONPATH"] = PATH_SEP.join(kept)
     else:
         env.pop("PYTHONPATH", None)
