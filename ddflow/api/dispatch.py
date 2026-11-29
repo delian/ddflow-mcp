@@ -961,23 +961,25 @@ def _audit_tick(read: _Read, stream: dict[str, Any]) -> bool:
         with read.log.decide_then_append(attempt) as decision:
             if decision is None:
                 continue
-        pending, done = decision["pending"], decision["path"]
-        if not decision["done"]:
-            # THE AUDIT COMMITS BEFORE the derived done marker. A competing reader must
-            # never be allowed to see a durable completed marker without its durable audit.
-            read.log.append(
-                "dispatch.acted",
-                "dispatch",
-                {
-                    "fingerprint": stream["fingerprint"],
-                    "tick_id": stream["tick_id"],
-                    "controller": read.me,
-                    "state": stream["state"],
-                    "actions": len(stream["actions"]),
-                },
-            )
-        _complete_marker(read.log, stream, done, pending)
-        return True
+            pending, done = decision["pending"], decision["path"]
+            if not decision["done"]:
+                # THE AUDIT COMMITS BEFORE the derived done marker. A competing reader
+                # must never see a durable completion without its durable audit.
+                read.log.append(
+                    "dispatch.acted",
+                    "dispatch",
+                    {
+                        "fingerprint": stream["fingerprint"],
+                        "tick_id": stream["tick_id"],
+                        "controller": read.me,
+                        "state": stream["state"],
+                        "actions": len(stream["actions"]),
+                    },
+                )
+            # The lock which yielded this decision stays held through every
+            # marker/pause write, including an already-done no-op audit.
+            _complete_marker(read.log, stream, done, pending)
+            return True
     return False
 
 

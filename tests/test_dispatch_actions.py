@@ -480,6 +480,65 @@ def test_pending_marker_uses_bounded_nofollow_port(repo, monkeypatch):
     assert version == api.DG.content_digest(pending.read_bytes())
 
 
+def test_warm_done_marker_finalizes_inside_decision_transaction(repo, monkeypatch):
+    from ddflow.api import dispatch as dispatch_api
+    from ddflow.config import Config
+    from ddflow.infra.log import EventLog
+
+    run_cli(repo, "init")
+    log = EventLog(repo, "controller")
+    fingerprint = "a" * 24
+    stream = {
+        "fingerprint": fingerprint,
+        "tick_id": f"tick:{fingerprint}",
+        "state": "work",
+        "actions": [],
+    }
+    _pending, done = dispatch_api._tick_paths(repo, fingerprint)
+    log.append(
+        "dispatch.acted",
+        "dispatch",
+        {
+            "fingerprint": fingerprint,
+            "tick_id": f"tick:{fingerprint}",
+            "controller": "controller",
+            "state": "work",
+            "actions": 0,
+        },
+    )
+    log.append("dispatch.paused", "dispatch", {"paused": False, "controller": "controller"})
+    with log.transaction():
+        dispatch_api._complete_marker(log, stream, done)
+
+    real_decide = log.decide_then_append
+    real_complete = dispatch_api._complete_marker
+    outer_depth = [0]
+    seen_depths = []
+
+    @contextmanager
+    def observed_decide(callback):
+        with real_decide(callback) as decision:
+            outer_depth[0] += 1
+            try:
+                yield decision
+            finally:
+                outer_depth[0] -= 1
+
+    def checked_complete(log_, stream_, done_, pending_=None):
+        seen_depths.append(outer_depth[0])
+        assert outer_depth[0] > 0, "warm-done marker finalization escaped the decision lock"
+        return real_complete(log_, stream_, done_, pending_)
+
+    monkeypatch.setattr(log, "decide_then_append", observed_decide)
+    monkeypatch.setattr(dispatch_api, "_complete_marker", checked_complete)
+    read = SimpleNamespace(repo=repo, log=log, me="controller", cfg=Config.load(repo))
+    assert dispatch_api._audit_tick(read, stream) is True
+    assert seen_depths == [1]
+    assert outer_depth[0] == 0
+    audits = [ev for ev in log.read_all() if ev.kind == "dispatch.acted"]
+    assert len(audits) == 1, "a warm done tick must reuse the audit, not append another"
+
+
 def test_lost_done_marker_does_not_duplicate_durable_audit(repo):
     from ddflow.api.dispatch import _tick_paths
 
@@ -702,49 +761,28 @@ def test_cold_rebuild_cannot_resume_away_a_concurrent_pause(repo, monkeypatch):
     assert [ev.data.get("paused") for ev in pause_events()] == [True, False]
 
 
-def test_tick_finalization_cannot_overwrite_a_concurrent_pause(repo, monkeypatch):
-    import threading
-
+def test_tick_finalization_cannot_overwrite_a_later_pause(repo, monkeypatch):
     from ddflow.api import dispatch as dispatch_api
 
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "READY", "--title", "ready")
-    finished = threading.Event()
-    errors = []
     inserted = [False]
     original = dispatch_api._complete_marker
 
-    def pause():
-        try:
-            result = dispatch(repo, agent="pauser", pause=True, briefs=False)
-            if result.exit != 0:
-                errors.append(f"pause exit={result.exit}: {result!r}")
-        except Exception as exc:
-            errors.append(repr(exc))
-        finally:
-            finished.set()
-
-    writer = threading.Thread(target=pause, daemon=True)
-
-    def pause_after_final_marker(log, stream, done, pending=None):
-        result = original(log, stream, done, pending)
+    def pause_before_final_marker(log, stream, done, pending=None):
+        # Drive the second controller between the audit append and final pause-cache write.
+        # Its real pause event must survive finalization, whether true concurrently or nested.
         if not inserted[0]:
             inserted[0] = True
-            writer.start()
-            assert finished.wait(timeout=5), f"concurrent pause did not finish: {errors}"
-        return result
+            assert dispatch(repo, agent="pauser", pause=True, briefs=False).exit == 0
+        return original(log, stream, done, pending)
 
-    monkeypatch.setattr(dispatch_api, "_complete_marker", pause_after_final_marker)
+    monkeypatch.setattr(dispatch_api, "_complete_marker", pause_before_final_marker)
     assert dispatch(repo, agent="controller", mode="tick", briefs=False).exit == 0
-    assert errors == [], errors
-    writer.join(timeout=5)
-    assert not writer.is_alive()
 
     resumed = dispatch(repo, agent="controller", pause=False, briefs=False)
     assert resumed.exit == 0
-    values = [
-        ev.data.get("paused") for ev in EventLog(repo).read_all() if ev.kind == "dispatch.paused"
-    ]
+    values = [ev.data.get("paused") for ev in EventLog(repo).read_all() if ev.kind == "dispatch.paused"]
     assert values == [True, False]
 
 

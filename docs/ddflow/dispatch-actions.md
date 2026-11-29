@@ -156,7 +156,9 @@ an error: it returns the current full stream with `unchanged=false`.
 `decide_then_append` guard: reservation and target-history checks happen outside the append lock
 when possible, and it re-proves the mark before committing under contention. Every reservation,
 conditional cleanup and done/pending/pause marker updates are serialized through the same append
-transaction. Pause state is never copied from a captured pre-decision value after unlocking; its
+transaction. **The successful decision's audit append and every final marker write occur inside the
+lock yielded by that guard, including already-done ticks; an already-done tick adds no duplicate
+audit.** Pause state is never copied from a captured pre-decision value after unlocking; its
 bounded current checkpoint (or authoritative repair) is read again under marker finalization.
 Marks retain the real per-shard lamport tail, so a larger shard with rewound history cannot be
 accepted as proof of an audit or a fresh pause value. The durable audit append always precedes
