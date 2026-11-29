@@ -275,7 +275,11 @@ def _begin_tick_locked(
     pending, done = _tick_paths(log.root, fingerprint)
     if done.exists():
         material = FS.read_json(done)
-        if isinstance(material, dict) and material.get("fingerprint") not in {None, fingerprint}:
+        if (
+            isinstance(material, dict)
+            and material.get("fingerprint") is not None
+            and material.get("fingerprint") != fingerprint
+        ):
             return None
         audit = material.get("audit") if isinstance(material, dict) else None
         if not _audit_is_proven(log, fingerprint, audit):
@@ -639,6 +643,7 @@ def _audit_tick(read: _Read, stream: dict[str, Any]) -> bool:
 def _audit_tick_inner(read: _Read, stream: dict[str, Any]) -> bool:
     if not (_index_dir(read.repo) / "ready.json").exists() and _rebuild_index(read.log) is None:
         return False
+
     # Compute the cold index before the decide callback leads into an append transaction.
     # The audit append advances derived markers only in the guarded body.
     def attempt() -> dict[str, Any] | None:

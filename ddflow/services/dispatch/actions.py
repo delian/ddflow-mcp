@@ -479,6 +479,8 @@ def _merge_resume(
         return False
     # The advisor adds why the lane stopped, but must not race an autonomous monitor
     # action with an adoption question for the same lane/item.
+    if replacement is not None and replacement.get("mode") == "off":
+        return False
     if replacement is not None:
         replacement["evidence"] = [
             *existing.get("evidence", []),

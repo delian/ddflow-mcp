@@ -278,6 +278,39 @@ def test_off_approval_relay_preserves_read_only_identity(repo):
     assert "agent_action" not in relay
 
 
+def test_resume_off_preserves_independent_recovery_and_omission(cfg, repo):
+    from ddflow.services.dispatch.actions import Rest, _monitor_action, contract
+
+    cfg.dispatch.act = {**cfg.dispatch.act, "recover": "auto", "resume": "off"}
+    raw = action_row(cfg, Act("recover", "ORPHAN", "interrupted"), owner="controller", now=100)
+    row = _monitor_action(
+        cfg,
+        raw,
+        controller="controller",
+        repo=repo,
+        launch={"lane": "orphan-lane"},
+        send_max_chars=cfg.dispatch.send_max_chars,
+    )
+    result = contract(
+        cfg,
+        [row],
+        rest=Rest(
+            moves=[Move("RESUME", "orphan-lane", "stale controller")],
+            lanes={"orphan-lane": {"item": "ORPHAN", "owner": ""}},
+            owners={"orphan-lane": "adoptable:orphan"},
+            epochs={"orphan-lane": 1},
+        ),
+        controller="controller",
+        repo=repo,
+    )
+
+    recover = [action for action in result["actions"] if action["verb"] == "recover"]
+    assert len(recover) == 1 and recover[0]["mode"] == "auto"
+    assert recover[0]["state"] == "actionable"
+    assert result["actions_omitted"] == 1
+    assert not [action for action in result["actions"] if action["verb"] == "resume"]
+
+
 def test_orphan_monitor_resume_requires_epoch_checked_adoption(cfg, repo):
     from ddflow.services.dispatch.actions import Rest, _monitor_action, contract
 
@@ -285,7 +318,7 @@ def test_orphan_monitor_resume_requires_epoch_checked_adoption(cfg, repo):
         cfg, Act("resume", "ORPHAN", "clean pause"), owner="controller", now=100, remaining=1
     )
     row = _monitor_action(
-                cfg,
+        cfg,
         raw,
         controller="controller",
         repo=repo,

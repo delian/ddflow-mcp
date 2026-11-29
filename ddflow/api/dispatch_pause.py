@@ -193,7 +193,14 @@ def _appended_events(path: Path, offset: int, size: int) -> list[Event] | None:
             if event.id and event.compute_id() != event.id:
                 return None
             events.append(event)
-        except (AttributeError, KeyError, TypeError, UnicodeDecodeError, ValueError, json.JSONDecodeError):
+        except (
+            AttributeError,
+            KeyError,
+            TypeError,
+            UnicodeDecodeError,
+            ValueError,
+            json.JSONDecodeError,
+        ):
             return None
     return events
 
@@ -246,8 +253,7 @@ def _pause_event_candidate(event, name, previous, known):
     return (event,)
 
 
-def _newer_pause_flag(
-log, before: Any, default: bool, saved_transition: Any = None) -> bool | None:
+def _newer_pause_flag(log, before: Any, default: bool, saved_transition: Any = None) -> bool | None:
     """Read appended flags which cannot predate the saved authoritative transition."""
     known = _saved_transition(saved_transition)
     try:
@@ -316,7 +322,11 @@ def _publish_rebuild(log, events, marks, proof, audits, tools) -> bool:
     for fingerprint, audit in audits.items():
         _pending, done = tools["tick_paths"](repo, fingerprint)
         existing = FS.read_json(done)
-        if isinstance(existing, dict) and existing.get("fingerprint") not in {None, fingerprint}:
+        if (
+            isinstance(existing, dict)
+            and existing.get("fingerprint") is not None
+            and existing.get("fingerprint") != fingerprint
+        ):
             continue
         FS.atomic_write(
             done,
