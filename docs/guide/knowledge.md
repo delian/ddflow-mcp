@@ -550,6 +550,7 @@ ddflow task list --phase P2 --state open        # what is left in a phase
 ddflow phase list                               # id, state, done/total tasks, title (every phase, unpaged)
 ddflow task list --match schedule               # id or title contains the text: use it, not `| grep`
 ddflow task list --all                          # every row (up to 1000), not one page
+ddflow task list --priority                     # add the stored priority column (without reordering)
 ddflow bug list                                 # OPEN bugs only
 ddflow bug list --all                           # also fixed and invalid ones
 ddflow bug list --state invalid --since 2026-10-01
@@ -559,8 +560,11 @@ ddflow list task --state open --json            # `ddflow list <kind>` = `<kind>
 ```
 
 `ddflow list <task|phase|bug|research|lesson>` is the same reader with the kind as a word, the
-CLI twin of `ddflow_list`. A task or phase row also carries `parent`, `needs` and `globs`, so a
-queue can be audited from `--json` without opening the sqlite index.
+CLI twin of `ddflow_list`. A task or phase row also carries `parent`, `needs`, `globs` and its
+stored integer `priority`, so a queue can be audited from `--json` without opening the sqlite index.
+An omitted priority has the standard item default (100); zero and large integers stay exact. JSON
+always includes the field, while `task list --priority` opts into the text column and never changes
+the newest-change-first order. Other record kinds do not invent a priority they do not store.
 
 Filters are `--state`, `--phase`, `--tag`, `--owner` (the leaseholder; not `--agent`, which is
 always who *you* are), `--since` (an ISO

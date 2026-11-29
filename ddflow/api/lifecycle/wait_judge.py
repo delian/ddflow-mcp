@@ -223,18 +223,32 @@ def _judge(st, cfg, me: str, item: str, phase: str, kind: str, want, repo, lease
         }
     live = st.active_leases(now, cfg.lease.grace_s)
     v = _judge_lease(st, cfg, lease, {i: lz for i, lz in live.items() if lz.holder != me})
+    if v["status"] == "ready" and (mine := live.get(lease)) is not None and mine.holder == me:
+        return {
+            "status": "hopeless",
+            "why": f"{lease} is an item you hold: waiting for its holder means waiting on "
+            "yourself, which never ends. Release it instead.",
+            "waiting_on": [],
+            "ready": [],
+            "blocked": [],
+        }
     if v["status"] == "ready" and repo is not None:
         # Ready means no LIVE lease covers it; an expired lease's branch may still hold
         # unmerged commits to it, and handing the file over says so (B-expired-lease-glob-handover).
-        v["expired"] = EO.expired_overlaps(repo, cfg, st, [lease], me=me, now=now)
+        targets = [lease]
+        if (it := st.items.get(lease)) is not None:
+            targets = list(
+                dict.fromkeys([*it.globs, *(it.lease.globs if it.lease is not None else [])])
+            )
+        v["expired"] = EO.expired_overlaps(repo, cfg, st, targets, me=me, now=now)
     return v
 
 
 def _judge_lease(st, cfg, target: str, others: dict[str, Any]) -> dict[str, Any]:
-    """`_judge_wait` for a LEASE: ``target`` is an agent id (ready once it holds nothing) or
-    a path/glob (ready once no other agent's live lease covers it, as `claim` judges cover:
-    a shared glob overlaps nothing). Ready names the target, not an item: nothing here is
-    claimed, the caller goes on to what it was waiting to do."""
+    """`_judge_wait` for a LEASE: ``target`` is an agent id, an item id (ready once its holder
+    releases), or a path/glob (ready once no other agent's live lease covers it, as `claim`
+    judges cover: a shared glob overlaps nothing). Live holder/glob matches keep their original
+    precedence when namespaces collide. Ready names the target: nothing here is claimed."""
     out: dict[str, Any] = {"why": "", "waiting_on": [], "ready": [], "blocked": []}
     unfinished = {i: lz for i, lz in others.items() if not st.items[i].terminal}
     by_holder = {i: lz for i, lz in unfinished.items() if lz.holder == target}
@@ -242,14 +256,30 @@ def _judge_lease(st, cfg, target: str, others: dict[str, Any]) -> dict[str, Any]
     held = by_holder or {
         i: lz for i, lz in unfinished.items() if conflicts([target], lz.globs, shared)
     }
-    if not held:
-        return {**out, "status": "ready", "ready": [target], "why": f"no live lease holds {target}"}
-    return {
-        **out,
-        "status": "blocked",
-        "waiting_on": sorted(held),
-        "why": f"{target} is held: " + ", ".join(f"{i} ({lz.holder})" for i, lz in held.items()),
-    }
+    if held:
+        return {
+            **out,
+            "status": "blocked",
+            "waiting_on": sorted(held),
+            "why": f"{target} is held: "
+            + ", ".join(f"{i} ({lz.holder})" for i, lz in held.items()),
+        }
+    if target in st.items:
+        lz = unfinished.get(target)
+        if lz is not None:
+            return {
+                **out,
+                "status": "blocked",
+                "waiting_on": [target],
+                "why": f"{target} is held by {lz.holder}",
+            }
+        return {
+            **out,
+            "status": "ready",
+            "ready": [target],
+            "why": f"no live lease holds item {target}",
+        }
+    return {**out, "status": "ready", "ready": [target], "why": f"no live lease holds {target}"}
 
 
 def _stuck_text(stuck, interrupted: list[str]) -> str:

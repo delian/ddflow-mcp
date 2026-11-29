@@ -72,6 +72,7 @@ EXEMPTIONS: tuple[Command, ...] = (
             "--kind": "carried by `sources`: `kind` selects the viewer",
             "--exact": "carried by `mode`=exact",
             "--regex": "carried by `mode`=regex",
+            "--priority": "text-only column selector; MCP JSON item rows always carry priority",
         },
     ),
     Command(

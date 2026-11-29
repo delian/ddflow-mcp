@@ -118,6 +118,8 @@ def _item_row(st: State, it: Item, cfg: Config) -> dict[str, Any]:
         "updated": updated,
         "phase": _phase_of(st, it),
         "tags": _tags(it.tags, cfg),
+        # The folded value, including Item's standard default for a legacy event that omitted it.
+        "priority": it.priority,
         # What a plan audit needs without the index: the edges and the declared files.
         "parent": it.parent or "",
         "needs": inherited_need_ids(st, it),
