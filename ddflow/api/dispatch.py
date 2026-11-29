@@ -82,7 +82,7 @@ from .dispatch_projection import (
 )
 from .dispatch_projection import _launches as _projection_launches
 from .dispatch_projection import _stream as _projection_stream
-from .dispatch_reservation import _pending_document
+from .dispatch_reservation import _pending_document, _reservation_for_completion
 from .dispatch_reservation import _pending_process as _classify_pending
 from .lane_chains import lane_chains
 from .lifecycle.planning import plan_for
@@ -187,23 +187,20 @@ def _complete_marker_locked(
     if not _audit_is_proven(log, stream["fingerprint"], audit):
         return False
     mark = _shard_mark(log)
+    reservation_fingerprint, matches = _reservation_for_completion(material, stream, pending)
+    if not matches:
+        return False
+    # Publish the binding before retiring the exact pending version, so a crash in that
+    # window remains recoverable without deleting a differently-versioned reservation.
     material.update(
         {
             "fingerprint": stream["fingerprint"],
             "tick_id": stream["tick_id"],
             "audit": audit,
             "mark": mark,
+            "reservation_digest": reservation_fingerprint,
         }
     )
-    # Validate this exact reservation first. Retire it only after the completed marker
-    # is durable, so interruption can recover the audit rather than replay it.
-    reservation_fingerprint = stream.get("_reservation_digest")
-    if (
-        pending is not None
-        and pending.exists()
-        and _pending_document(pending)[1] != reservation_fingerprint
-    ):
-        return False
     FS.atomic_write(done, json.dumps(material))
     FS.fsync_dir(done.parent)
     if pending is not None:
@@ -365,6 +362,7 @@ def _rebuild_index(log, *, fingerprint: str | None = None) -> bool | None:
                 "tick_paths": _tick_paths,
                 "write_pause": _write_pause,
                 "delete_if_same": _delete_if_same,
+                "reservation_for_completion": _reservation_for_completion,
             },
             fingerprint,
         )

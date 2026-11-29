@@ -91,7 +91,8 @@ def test_restored_stale_done_marker_is_reconciled(repo):
     rebuilt = api.dispatch(repo, agent="controller", mode="tick", briefs=False)
     assert rebuilt.exit == 0
     audits = [
-        ev for ev in log.read_all()
+        ev
+        for ev in log.read_all()
         if ev.kind == "dispatch.acted" and ev.data.get("fingerprint") == fingerprint
     ]
     assert len(audits) == 1
@@ -117,7 +118,9 @@ def test_missing_projection_cannot_mask_durable_pause_validate(repo):
     assert unavailable.exit == 2
     assert unavailable.data["state"] == "blocked"
     assert unavailable.data["unchanged"] is False
-    assert not [a for a in unavailable.data["actions"] if a["verb"] in {"recover", "resume", "refill"}]
+    assert not [
+        a for a in unavailable.data["actions"] if a["verb"] in {"recover", "resume", "refill"}
+    ]
 
 
 def test_since_is_a_read_only_unchanged_cursor_and_tick_writes_once(repo):
@@ -243,6 +246,60 @@ def test_finalization_preserves_replaced_reservation(repo):
     assert not done.exists(), "mismatched reservation must not publish a completion marker"
     assert api._begin_tick(log, stream) == "done"
     assert len([ev for ev in log.read_all() if ev.kind == "dispatch.acted"]) == 1
+
+
+def test_done_plus_pending_crash_binds_exact_reservation(repo, monkeypatch):
+    from ddflow.api import dispatch as api
+
+    planned = dispatch(repo, agent="controller", mode="plan", briefs=False)
+    assert planned.exit == 0
+    fingerprint = planned.data["fingerprint"]
+    stream = {"fingerprint": fingerprint, "tick_id": planned.data["tick_id"]}
+    log = EventLog(repo, "controller")
+    pending, done = api._tick_paths(repo, fingerprint)
+    assert api._begin_tick(log, stream) == "reserve"
+    original_pending = json.dumps(api.FS.read_json(pending))
+    log.append(
+        "dispatch.acted",
+        "dispatch",
+        {
+            "fingerprint": fingerprint,
+            "tick_id": stream["tick_id"],
+            "controller": "controller",
+            "state": "work",
+            "actions": 0,
+        },
+    )
+
+    real_delete = api._delete_if_same
+
+    def crash_before_cleanup(path, _binding):
+        if path == pending:
+            raise RuntimeError("injected crash after durable done")
+        return real_delete(path, _binding)
+
+    monkeypatch.setattr(api, "_delete_if_same", crash_before_cleanup)
+    with pytest.raises(RuntimeError, match="injected crash after durable done"):
+        api._complete_marker(log, stream, done, pending)
+    assert done.exists() and pending.exists()
+
+    recovered_stream = dict(stream)
+    assert api._begin_tick(EventLog(repo, "recovery"), recovered_stream) == "done"
+    replacement = api.FS.read_json(pending)
+    replacement["reservation_id"] = "different-reservation"
+    api.FS.atomic_write(pending, json.dumps(replacement))
+    assert (
+        api._complete_marker(EventLog(repo, "recovery"), recovered_stream, done, pending) is False
+    )
+    assert api.FS.read_json(pending)["reservation_id"] == "different-reservation"
+
+    api.FS.atomic_write(pending, original_pending)
+    monkeypatch.setattr(api, "_delete_if_same", real_delete)
+    retried = dispatch(repo, agent="controller", mode="tick", briefs=False)
+    assert retried.exit == 0
+    assert retried.data["fingerprint"] == fingerprint
+    assert done.exists() and not pending.exists()
+    assert len([event for event in log.read_all() if event.kind == "dispatch.acted"]) == 1
 
 
 def test_missing_host_in_reservation_is_unknown(repo):
@@ -875,7 +932,9 @@ def test_done_write_failure_preserves_reservation_and_single_audit(repo, monkeyp
 def test_audit_eligibility_uses_authoritative_log_fallback(repo):
     from ddflow.api.dispatch import _requires_audit
 
-    read = SimpleNamespace(events=None, log=EventLog(repo, "controller"), mode="plan", monitor_dirty=False)
+    read = SimpleNamespace(
+        events=None, log=EventLog(repo, "controller"), mode="plan", monitor_dirty=False
+    )
     read.log.append("dispatch.paused", "dispatch", {"paused": None})
     assert _requires_audit(read, {"unchanged": False}) is True
     valid_read = SimpleNamespace(

@@ -341,7 +341,9 @@ def _quarantine_stale_done(log, tools, fingerprint: str) -> bool:
     if not isinstance(document, dict) or not _append_only_forward(document.get("mark"), log):
         return False
     locator = document.get("audit")
-    if not isinstance(locator, dict) or not {"id", "shard", "offset", "bytes", "digest"} <= set(locator):
+    if not isinstance(locator, dict) or not {"id", "shard", "offset", "bytes", "digest"} <= set(
+        locator
+    ):
         return False
     if not isinstance(locator.get("id"), str) or not locator.get("id"):
         return False
@@ -392,6 +394,16 @@ def _publish_rebuild(log, events, marks, proof, audits, tools, expected_fingerpr
             and existing.get("fingerprint") != fingerprint
         ):
             continue
+        material = (
+            existing
+            if isinstance(existing, dict)
+            else {"fingerprint": fingerprint, "tick_id": f"tick:{fingerprint}"}
+        )
+        reservation_digest, matches = tools["reservation_for_completion"](
+            material, material, _pending
+        )
+        if not matches:
+            continue
         FS.atomic_write(
             done,
             json.dumps(
@@ -400,9 +412,12 @@ def _publish_rebuild(log, events, marks, proof, audits, tools, expected_fingerpr
                     "tick_id": f"tick:{fingerprint}",
                     "audit": audit,
                     "mark": marks,
+                    "reservation_digest": reservation_digest,
                 }
             ),
         )
+        if _pending.exists():
+            tools["delete_if_same"](_pending, reservation_digest)
     paused = ACT.is_paused(events)
     tools["write_pause"](
         repo,
