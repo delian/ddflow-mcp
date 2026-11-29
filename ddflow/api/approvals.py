@@ -184,6 +184,17 @@ def approvals_withdraw(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome
     return O.ok("approvals.withdraw", id=ask_id, text=f"{ask_id} withdrawn")
 
 
+def _more_hint(cfg, limit: int, locked_cap: int, total: int, *, for_warnings: bool = False) -> str:
+    """The effective way to reveal hidden rows, without offering a lift the cap forbids."""
+    if locked_cap and limit < locked_cap:
+        return f"increase --limit (up to [output].max_rows={locked_cap})"
+    if cfg.output.allow_full:
+        return "--limit 0 for all" if for_warnings else f"use --limit {total}"
+    if for_warnings:
+        return "cap locked by [output].allow_full = false; raise [output].max_rows to see more"
+    return "[output].allow_full = false; narrow with --since, --verb or --agent-filter"
+
+
 def approvals_log(
     repo: Path,
     *,
@@ -198,9 +209,10 @@ def approvals_log(
     limit = cfg.output.max_rows if limit is None else limit
     if limit < 0:
         return O.refused("approvals.log", f"limit must be 0 (all) or a positive count, got {limit}")
+    locked_cap = 0
     if not cfg.output.allow_full:
-        cap = cfg.output.max_rows or type(cfg.output)().max_rows
-        limit = cap if not limit else min(limit, cap)
+        locked_cap = cfg.output.max_rows or type(cfg.output)().max_rows
+        limit = locked_cap if not limit else min(limit, locked_cap)
     floor = 0.0
     if since:
         try:
@@ -221,20 +233,11 @@ def approvals_log(
     hidden = total - len(rows)
     text = "\n".join(AU.line(r) for r in rows) or "no approval requests"
     if hidden:
-        how = (
-            f"use --limit {total}"
-            if cfg.output.allow_full
-            else "[output].allow_full = false; narrow with --since, --verb or --agent-filter"
-        )
-        text += f"\n{hidden} more ({how})"
+        text += f"\n{hidden} more ({_more_hint(cfg, limit, locked_cap, total)})"
     if warnings:
         text += "\n\nCheck:\n  " + "\n  ".join(warnings)
         if warnings_hidden:
-            how = (
-                "--limit 0 for all"
-                if cfg.output.allow_full
-                else "cap locked by [output].allow_full = false; raise [output].max_rows to see more"
-            )
+            how = _more_hint(cfg, limit, locked_cap, warnings_total, for_warnings=True)
             text += f"\n  {warnings_hidden} more warning(s) ({how})"
     return O.ok(
         "approvals.log", approvals=rows, warnings=warnings, total=total,

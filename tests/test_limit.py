@@ -125,6 +125,12 @@ def test_allow_full_false_clamps_zero_and_oversized_limits(repo):
         "raise [output].max_rows to see more)" in out
     )
 
+    assert run_cli(repo, "config", "output.max_rows", "20")[0] == 0
+    code, out, err = run_cli(repo, "approvals", "log", "--limit", "5")
+    assert code == 0, (out, err)
+    assert "46 more (increase --limit (up to [output].max_rows=20))" in out
+    assert "more warning(s) (increase --limit (up to [output].max_rows=20))" in out
+
 
 def test_the_default_uses_output_max_rows_and_zero_lists_everything(repo):
     ids = _requests(repo)
