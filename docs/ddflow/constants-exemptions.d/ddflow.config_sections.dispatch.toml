@@ -1,0 +1,3 @@
+[exempt]
+"ddflow/config_sections/dispatch.py:_MAX_TICK_ATTEMPTS" = 'validation ceiling the dispatch.tick_attempts knob refuses above: a bound on retries, not a duplicate knob'
+"ddflow/config_sections/dispatch.py:_MAX_IDLE_DELAY_S" = 'validation ceiling the dispatch.next_check_s knob refuses above (24h): a bound on a knob, not a knob itself'
