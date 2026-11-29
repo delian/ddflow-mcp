@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from conftest import run_cli
@@ -45,6 +46,15 @@ def _assert_newest_five(repo: Path, expected: list[str], *args: str) -> None:
 def test_limit_returns_the_newest_five_and_a_footer(repo):
     ids = _requests(repo)
     _assert_newest_five(repo, ids, "5")
+
+
+def test_json_reports_the_truncation(repo):
+    ids = _requests(repo)
+    code, out, err = run_cli(repo, "--json", "approvals", "log", "--limit", "5")
+    assert code == 0, (out, err)
+    body = json.loads(out)
+    assert [row["id"] for row in body["approvals"]] == ids[-5:]
+    assert (body["total"], body["shown"], body["hidden"]) == (30, 5, 25)
 
 
 def test_the_default_uses_output_max_rows_and_zero_lists_everything(repo):

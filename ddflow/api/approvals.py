@@ -209,9 +209,13 @@ def approvals_log(
     if limit:
         rows = rows[-limit:]
     warnings = AU.findings(st, cfg, events=events_of(st) or ())
+    hidden = total - len(rows)
     text = "\n".join(AU.line(r) for r in rows) or "no approval requests"
-    if hidden := total - len(rows):
+    if hidden:
         text += f"\n{hidden} more (use --limit {total})"
     if warnings:
         text += "\n\nCheck:\n  " + "\n  ".join(warnings)
-    return O.ok("approvals.log", approvals=rows, warnings=warnings, text=text)
+    return O.ok(
+        "approvals.log", approvals=rows, warnings=warnings, total=total,
+        shown=len(rows), hidden=hidden, text=text,
+    )  # fmt: skip
