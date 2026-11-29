@@ -531,6 +531,7 @@ def test_ownerless_label_does_not_block_fresh_independent_refill(repo, monkeypat
     refill = next(a for a in result.data["actions"] if a["item"] == "OTHER")
     assert refill["verb"] == "refill" and refill["state"] == "actionable"
     assert refill["next_call"]["mcp"]["arguments"]["as_agent"] == "controller"
+    assert not [row for row in result.data["peers"] if row["lane"] == "controller"]
 
 
 def test_owned_template_survives_unsafe_control_lane(repo, monkeypatch):

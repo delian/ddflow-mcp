@@ -73,6 +73,8 @@ from .dispatch_projection import (
 )
 from .dispatch_projection import _launches as _projection_launches
 from .dispatch_projection import _stream as _projection_stream
+from .dispatch_reservation import _pending_document
+from .dispatch_reservation import _pending_process as _classify_pending
 from .lane_chains import lane_chains
 from .lifecycle.planning import plan_for
 from .lifecycle.pull import _source as _lane_source
@@ -87,6 +89,7 @@ MODES = ("plan", "tick")
 __all__ = [
     "OW",
     "TAIL",
+    "_PENDING_MAX_BYTES",
     "L",
     "_admit_rows",
     "_admitted_start_items",
@@ -97,6 +100,7 @@ __all__ = [
     "_launch_allowed",
     "_launches",
     "_owners",
+    "_pending_document",
     "_scope_ids",
     "_shard_file",
     "dispatch",
@@ -161,7 +165,7 @@ def _complete_marker_locked(
         material = {}
     audit = material.get("audit")
     if audit is None:
-        audit = _recent_audit_locator(log, stream["fingerprint"])
+        audit = stream.get("_audit_locator") or _recent_audit_locator(log, stream["fingerprint"])
     if not _audit_is_proven(log, stream["fingerprint"], audit):
         _rebuild_index(log)
         refreshed = FS.read_json(done)
@@ -198,20 +202,6 @@ def _complete_marker_locked(
     return True
 
 
-def _pending_document(path: Path) -> tuple[dict[str, Any] | None, str | None]:
-    """Read and validate a bounded no-follow marker version."""
-    raw = FS.read_regular_file_nofollow(path, limit=_PENDING_MAX_BYTES + 1)
-    if raw is None or len(raw) > _PENDING_MAX_BYTES:
-        return None, None
-    try:
-        material = json.loads(raw)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return None, None
-    if not isinstance(material, dict):
-        return None, None
-    return material, DG.content_digest(raw)
-
-
 def _delete_if_same(pending: Path, fingerprint: str | None) -> bool:
     """Unlink only the exact earlier version; another reserver's work disappears never."""
     if not pending.exists():
@@ -226,58 +216,49 @@ def _delete_if_same(pending: Path, fingerprint: str | None) -> bool:
 
 
 def _pending_process(log, pending: Path) -> tuple[str, str | None]:
-    material, marker_fingerprint = _pending_document(pending)
-    if material is None or not material.get("reservation_id"):
-        return "unknown", None
-    reservation = material.get("reservation")
-    if not isinstance(reservation, dict) or type(reservation.get("pid")) is not int:
-        return "unknown", marker_fingerprint
-    if not all(
-        isinstance(reservation.get(key), str) and reservation.get(key)
-        for key in ("session", "boot_id", "pidns", "start")
-    ):
-        return "unknown", marker_fingerprint
-    fields = ("session", "boot_id", "pidns", "host", "start")
-    resident = _resident(log)
-    same = (
-        all(reservation.get(key) == getattr(resident, key) for key in fields)
-        and reservation["pid"] == resident.pid
-    )
-    if same:
-        return "ours", marker_fingerprint
-    try:
-        owner = PO.Instance(
-            **{
-                key: reservation.get(key, "")
-                for key in ("session", "boot_id", "pidns", "host", "pid", "start")
-            }
-        )
-    except (TypeError, ValueError):
-        return "unknown", marker_fingerprint
-    verdict, _why = PO.verdict(owner, resident)
-    return verdict, marker_fingerprint
+    return _classify_pending(log, pending, _resident(log))
 
 
 def _begin_tick(log, stream: dict[str, Any]) -> str | None:
-    """Recover lost markers outside the append lock; serialize every marker mutation."""
+    """Use bounded warm checks, then reconcile older audits outside the append lock."""
     fingerprint = stream["fingerprint"]
-    pending, done = _tick_paths(log.root, fingerprint)
-    # An absent pair might mean that a completed audit lost its derived markers. The
-    # authoritative search stays outside the writer lock; append-only history cannot
-    # turn a positive result back into unaudited work.
-    lost = (
-        not pending.exists()
-        and not done.exists()
-        and _recent_audit_locator(log, fingerprint) is not None
-    )
-    with log.transaction():
-        if lost:
-            return "done" if _complete_marker_locked(log, stream, done) else None
-        return _begin_tick_locked(log, stream)
+    pending, _done = _tick_paths(log.root, fingerprint)
+    for _attempt in range(2):
+        with log.transaction():
+            decision = _begin_tick_locked(log, stream)
+            if decision is not None:
+                return decision
+            before = _shard_mark(log)
+            pending_version = None
+            if pending.exists():
+                state, pending_version = _pending_process(log, pending)
+                if state != "dead":
+                    return None
+        try:
+            audits = _audit_locations(log)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            return None
+        with log.transaction():
+            if before != _shard_mark(log):
+                continue
+            if pending.exists():
+                state, version = _pending_process(log, pending)
+                if version != pending_version:
+                    continue
+                if state != "dead":
+                    return None
+            return _begin_tick_locked(
+                log,
+                stream,
+                reconciliation={"audit": audits.get(fingerprint)},
+            )
+    return None
 
 
-def _begin_tick_locked(log, stream: dict[str, Any]) -> str | None:
-    """Reserve only after source-of-truth checks and demonstrable reserver cleanup."""
+def _begin_tick_locked(
+    log, stream: dict[str, Any], reconciliation: dict[str, Any] | None = None
+) -> str | None:
+    """Reserve only after a warm result or explicitly revalidated cold reconciliation."""
     fingerprint = stream["fingerprint"]
     pending, done = _tick_paths(log.root, fingerprint)
     if done.exists():
@@ -292,18 +273,23 @@ def _begin_tick_locked(log, stream: dict[str, Any]) -> str | None:
             refreshed = FS.read_json(done)
             audit = refreshed.get("audit") if isinstance(refreshed, dict) else None
         return "done" if _audit_is_proven(log, fingerprint, audit) else None
+    audit = _recent_audit_locator(log, fingerprint)
+    if not _audit_is_proven(log, fingerprint, audit) and reconciliation is not None:
+        audit = reconciliation["audit"]
+    if _audit_is_proven(log, fingerprint, audit):
+        proof_stream = {**stream, "_audit_locator": audit}
+        return "done" if _complete_marker_locked(log, proof_stream, done, pending) else None
     if pending.exists():
-        audit = _recent_audit_locator(log, fingerprint)
-        if audit is not None and _audit_is_proven(log, fingerprint, audit):
-            return "done" if _complete_marker_locked(log, stream, done, pending) else None
         state, marker_digest = _pending_process(log, pending)
         if state == "ours":
             return "reserve"
-        if not state == "dead":
+        if not state == "dead" or reconciliation is None:
             return None
         if not _delete_if_same(pending, marker_digest):
             return None
         # A provably dead reservation was removed; fall through to a fresh reservation.
+    if reconciliation is None:
+        return None
     try:
         FS.atomic_write(
             pending,
@@ -342,9 +328,7 @@ def _write_pause(
     record = {"paused": paused, "controller": controller, "mark": shards, "proof": proof}
     if transition is not None:
         record["transition"] = transition
-    FS.atomic_write(
-        _index_dir(repo) / "paused.json", json.dumps(record, sort_keys=True)
-    )
+    FS.atomic_write(_index_dir(repo) / "paused.json", json.dumps(record, sort_keys=True))
 
 
 def _rebuild_index(log) -> bool:

@@ -189,16 +189,37 @@ def test_durable_audit_repairs_pending_or_lost_marker(repo, monkeypatch, keep_pe
         },
     )
     dispatch_api._write_pause(repo, log, False, "fixture")
+    EventLog(repo, "notes").append("session.note", "divider", {"text": "unrelated tail event"})
     if not keep_pending:
         pending.unlink()
     assert not done.exists()
 
-    def no_history_read(*args, **kwargs):
-        raise AssertionError("bounded audit recovery unexpectedly parsed complete history")
+    depth = [0]
+    original_tx = EventLog.transaction
+    original_history = EventLog.read_all
+    original_shard_read = dispatch_api.FS.read_regular_file_nofollow
 
-    with monkeypatch.context() as history_guard:
-        history_guard.setattr(EventLog, "read_all", no_history_read)
-        assert dispatch_api._begin_tick(log, stream) == "done"
+    @contextmanager
+    def observed_tx(self):
+        with original_tx(self):
+            depth[0] += 1
+            try:
+                yield self
+            finally:
+                depth[0] -= 1
+
+    def bounded_history(self, *args, **kwargs):
+        assert not depth[0], "full history parser entered the append transaction"
+        return original_history(self, *args, **kwargs)
+
+    def bounded_shard_read(*args, **kwargs):
+        assert not depth[0], "whole-shard read entered the append transaction"
+        return original_shard_read(*args, **kwargs)
+
+    monkeypatch.setattr(EventLog, "transaction", observed_tx)
+    monkeypatch.setattr(EventLog, "read_all", bounded_history)
+    monkeypatch.setattr(dispatch_api.FS, "read_regular_file_nofollow", bounded_shard_read)
+    assert dispatch_api._begin_tick(log, stream) == "done"
     assert done.exists() and not pending.exists()
 
     def unnecessary_full_scan(_events):
