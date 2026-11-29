@@ -110,22 +110,27 @@ def _cut_board(data: dict[str, Any], limit: int, start: int, info: dict[str, int
             data[key] = data[key][:limit]
 
 
+def _cut_path_metrics(data: dict[str, Any], limit: int, start: int, info: dict[str, int]) -> None:
+    """Page every table inside the paths answer at one shared cursor."""
+    metrics = data.get("metrics")
+    if not isinstance(metrics, dict):
+        return
+    for key, value in list(metrics.items()):
+        if key.startswith("_") or not isinstance(value, list):
+            continue
+        if len(value) > limit or start:
+            info[key] = len(value)
+            metrics[key] = _slice(key, value, limit, start)
+            if start + limit < len(value):
+                info["next_row"] = max(info.get("next_row", 0), start + limit)
+
+
 def _cut_lists(command: str, data: dict[str, Any], limit: int, start: int) -> dict[str, int]:
     """Cut `data`'s lists in place; return {list: real length} (+ board extras)."""
     info: dict[str, int] = {}
     paged = _entry(command)[3]
     if command == "board":
         _cut_board(data, limit, start, info)
-    if command.startswith("paths") and isinstance(data.get("metrics"), dict):
-        metrics = data["metrics"]
-        for key, value in list(metrics.items()):
-            if key.startswith("_") or not isinstance(value, list):
-                continue
-            if len(value) > limit or start:
-                info[key] = len(value)
-                metrics[key] = _slice(key, value, limit, start)
-                if start + limit < len(value):
-                    info["next_row"] = max(info.get("next_row", 0), start + limit)
     skip = _BOARD_KEYS if command == "board" else ()
     for key, value in list(data.items()):
         if key.startswith("_") or not isinstance(value, list) or key in skip:
@@ -409,6 +414,8 @@ def _fit(
     while True:
         work = _copy_data(original)
         info = _cut_lists(command, work, limit, start)
+        if command.startswith("paths"):
+            _cut_path_metrics(work, limit, start, info)
         if budget and command != "board" and _body_size(work) > budget:
             _cut_fields(work, info, budget)
         if not budget or _body_size(work) <= budget:
