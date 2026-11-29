@@ -112,7 +112,7 @@ def test_cli_can_bind_an_open_bug_to_an_existing_task(repo):
         "T-existing",
         {"title": "existing implementation", "globs": ["src/a.py"], "tags": ["feature"]},
     )
-    code, out, err = run_cli(
+    code, _, err = run_cli(
         repo, "bug", "file-tasks", "B-one", "--task", "T-existing"
     )
     assert code == 0, err
@@ -158,3 +158,23 @@ def test_binding_replaces_a_stale_removed_fix_task(repo):
     st = state(repo)
     assert st.bugs["B-one"].fix_task == "T-existing"
     assert "B-one" in st.items["T-existing"].fixes
+
+
+def test_api_rejects_task_without_a_bug_id(repo):
+    from ddflow.api import knowledge as K
+
+    seed(repo)
+    EventLog(repo, "seed").append(
+        "task.added",
+        "T-existing",
+        {"title": "existing implementation", "globs": ["src/a.py"], "tags": ["feature"]},
+    )
+    out = K.bug_file_tasks(
+        repo, every=True, task_id="T-existing", agent="a"
+    )
+    assert out.exit == 1 and "pass a bug id with task" in out.reason
+    st = state(repo)
+    assert "T-existing" in st.items
+    assert "fix-B-one" not in st.items and "fix-B-two" not in st.items
+    assert st.items["T-existing"].fixes == []
+    assert st.bugs["B-one"].fix_task == "" and st.bugs["B-two"].fix_task == ""

@@ -509,6 +509,11 @@ def bug_file_tasks(
     ``every`` is the bulk form: with neither a bug nor ``every`` this is a preview (``dry_run``, ``preview`` true), because filing tasks for
     every open bug -- other agents' too -- was what a bare `bug file-tasks` did, and it
     listed them as if it had not (B-bug-file-tasks-no-id-files-all)."""
+    if task_id and not bug_id:
+        return O.failed(
+            "bug.file_tasks",
+            "pass a bug id with task; task cannot be used with every or a preview",
+        )
     log, cfg, st = _load(repo, agent)
     preview = not bug_id and not every
     dry_run = dry_run or preview
