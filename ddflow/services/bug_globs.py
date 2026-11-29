@@ -204,17 +204,17 @@ def inherited_glob_warning(
     kept: list[str],
     *,
     explicit: bool,
-) -> str:
+) -> list[str]:
     """Name an inherited source-item glob instead of silently attaching it."""
     if explicit or not item or not source_globs:
-        return ""
+        return []
     inherited = [g for g in kept if g in source_globs]
     if not inherited:
-        return ""
-    return (
+        return []
+    return [
         f"fix task inherited found-on item {item}'s globs: {', '.join(inherited)} "
         "(the item location is not necessarily the bug's implementation scope)"
-    )
+    ]
 
 
 def fix_task_globs(

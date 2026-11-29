@@ -392,14 +392,7 @@ def _file_fix_task(
         named_scope_at=cfg.bugs.named_scope_at,
     )
     warnings = missing_loud(log.root, kept) if globs else []
-    warning = inherited_glob_warning(
-        item,
-        src.globs if src else [],
-        kept,
-        explicit=bool(globs),
-    )
-    if warning:
-        warnings.append(warning)
+    warnings += inherited_glob_warning(item, src.globs if src else [], kept, explicit=bool(globs))
     if dropped:
         body += f"\n\nNot attached, they match nothing in the tree: {', '.join(dropped)}."
     draft = TaskDraft(
