@@ -192,6 +192,10 @@ def _newer_pause_flag(log, before: Any, default: bool) -> bool | None:
             return None
         for ev in events:
             if ev.kind == "dispatch.paused" and ev.subject == "dispatch":
+                # A newly appearing shard may have been restored out-of-band. Its
+                # pause carries no cached global ordering, so use the full authoritative order.
+                if name not in previous:
+                    return None
                 if type(ev.data.get("paused")) is not bool:
                     raise ValueError("malformed dispatch.paused flag in durable log")
                 candidates.append(ev)

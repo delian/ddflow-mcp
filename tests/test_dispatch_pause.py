@@ -521,6 +521,31 @@ def test_rewritten_prefix_invalidates_cached_pause_despite_growing_mark(repo, de
         assert not [a for a in corrected.data["actions"] if a["verb"] in {"refill", "resume"}]
 
 
+def test_restored_shard_with_older_pause_cannot_override_newer_cache(repo):
+    from ddflow.api import dispatch as dispatch_api
+    from ddflow.infra import fsio as FS
+    from ddflow.services.dispatch import actions as action_service
+
+    run_cli(repo, "init")
+    assert dispatch(repo, agent="controller", pause=True, briefs=False).exit == 0
+    log = EventLog(repo, "controller")
+    assert FS.read_json(dispatch_api._index_dir(repo) / "paused.json")["paused"] is True
+    restored = EventLog(repo, "restored-controller")
+    restored.append("dispatch.paused", "dispatch", {"paused": False, "restored": True})
+    rows = restored.shard.read_text(encoding="utf-8").splitlines()
+    event = json.loads(rows[-1])
+    event["lamport"] = 0
+    rows[-1] = json.dumps(event, separators=(",", ":"))
+    restored.shard.write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+    assert action_service.is_paused(log.read_all()) is True
+    assert dispatch_api._pause_state(log) is None
+    drained = dispatch(repo, agent="controller", mode="tick", briefs=False)
+    assert drained.data["state"] == "paused"
+    assert drained.data["starts"] == []
+    assert not [a for a in drained.data["actions"] if a["verb"] in {"refill", "resume"}]
+
+
 def test_legacy_or_wrong_pause_proof_cannot_authorize_warm_cache(repo):
     from ddflow.api import dispatch as dispatch_api
     from ddflow.infra import fsio as FS
