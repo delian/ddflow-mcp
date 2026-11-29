@@ -102,3 +102,37 @@ def test_a_bare_api_call_previews_too(repo):
     assert out.data["preview"] is True and out.data["dry_run"] is True
     assert "fix-B-one" not in state(repo).items
     assert K.bug_file_tasks(repo, every=True, agent="a").data["filed"] == ["B-one", "B-two"]
+
+
+def test_cli_can_bind_an_open_bug_to_an_existing_task(repo):
+    seed(repo)
+    log = EventLog(repo, "seed")
+    log.append(
+        "task.added",
+        "T-existing",
+        {"title": "existing implementation", "globs": ["src/a.py"], "tags": ["feature"]},
+    )
+    code, out, err = run_cli(
+        repo, "bug", "file-tasks", "B-one", "--task", "T-existing"
+    )
+    assert code == 0, err
+    st = state(repo)
+    assert st.bugs["B-one"].fix_task == "T-existing"
+    assert "B-one" in st.items["T-existing"].fixes
+    assert "fix-B-one" not in st.items
+
+
+def test_mcp_can_bind_an_open_bug_to_an_existing_task(repo):
+    seed(repo)
+    log = EventLog(repo, "seed")
+    log.append(
+        "task.added",
+        "T-existing",
+        {"title": "existing implementation", "globs": ["src/a.py"], "tags": ["feature"]},
+    )
+    body = call(repo, {"id": "B-two", "task": "T-existing"})
+    assert body["linked"] == ["B-two"], body
+    st = state(repo)
+    assert st.bugs["B-two"].fix_task == "T-existing"
+    assert "B-two" in st.items["T-existing"].fixes
+    assert "fix-B-two" not in st.items

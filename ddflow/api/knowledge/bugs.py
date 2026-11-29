@@ -450,7 +450,8 @@ def _needs_fix_task(st, b, cfg=None) -> bool:
 
 
 def bug_file_tasks(
-    repo: Path, *, bug_id: str = "", every: bool = False, dry_run: bool = False, agent: str = ""
+    repo: Path, *, bug_id: str = "", every: bool = False, dry_run: bool = False,
+    task_id: str = "", agent: str = ""
 ) -> O.Outcome:
     """Give every OPEN bug that has no fix task one -- the one-shot upgrade for a log
     written before `bug found` filed them, and the repair for a bug whose `fix_task` names
@@ -483,6 +484,46 @@ def bug_file_tasks(
                     "bug.file_tasks",
                     f"bug {bug_id} is not open: nothing to file a task for",
                     id=bug_id,
+                )
+            if task_id:
+                it = st.items.get(task_id)
+                if it is None or it.removed or not it.is_work or it.terminal:
+                    return O.failed(
+                        "bug.file_tasks",
+                        f"{task_id!r} is not an open task that can fix {bug_id}",
+                        id=bug_id,
+                        task=task_id,
+                    )
+                if b.fix_task and b.fix_task != task_id:
+                    return O.refused(
+                        "bug.file_tasks",
+                        f"bug {bug_id} already has fix task {b.fix_task}",
+                        id=bug_id,
+                        task=task_id,
+                    )
+                if dry_run:
+                    return O.ok(
+                        "bug.file_tasks",
+                        filed=[],
+                        linked=[bug_id],
+                        tasks={},
+                        links={bug_id: _link(st, task_id)},
+                        dry_run=True,
+                        preview=False,
+                    )
+                fixes = list(it.fixes)
+                if bug_id not in fixes:
+                    fixes.append(bug_id)
+                    log.append("task.updated", task_id, {"fixes": fixes})
+                log.append("bug.found", bug_id, {"fix_task": task_id})
+                return O.ok(
+                    "bug.file_tasks",
+                    filed=[],
+                    linked=[bug_id],
+                    tasks={},
+                    links={bug_id: _link(st, task_id)},
+                    dry_run=False,
+                    preview=False,
                 )
         todo = sorted(
             (
