@@ -106,6 +106,7 @@ def _h_lease_acquired(st: State, ev: Event) -> None:
         renewed_at=float(d.get("at", 0.0)),
         ttl_s=int(d.get("ttl_s", DEFAULT_LEASE_TTL_S)),
         session=str(d.get("session") or "") if "session" in d else None,
+        session_at=float(d.get("at", 0.0)) if "session" in d else 0.0,
         worktree=d.get("worktree", ""),
         branch=d.get("branch", ""),
         globs=list(d.get("globs", [])),
@@ -210,18 +211,33 @@ def _late_renewal(it: Item, d: dict[str, Any]) -> None:
 
 
 def _fold_claiming_session(lease: Lease, d: dict[str, Any]) -> None:
-    """A same-holder re-claim transfers independently of lease-clock advancement."""
-    if "session" in d:
-        lease.session = str(d.get("session") or "")
+    """Accept a claimant transfer only beyond the last accepted claimant's own clock."""
+    if "session" not in d:
+        return
+    at = float(d.get("at", lease.acquired_at))
+    if at < lease.session_at:
+        return
+    lease.session = str(d.get("session") or "")
+    lease.session_at = at
+
+
+def _fold_claiming_session_snapshot(claim: dict[str, Any], d: dict[str, Any]) -> None:
+    """The dict-form claimant clock used by contest/displaced snapshots (same guard as Lease)."""
+    if "session" not in d:
+        return
+    at = float(d.get("at", claim["lease"]["acquired_at"]))
+    previous = float(claim["lease"].get("session_at", claim["lease"]["acquired_at"]))
+    if at < previous:
+        return
+    claim["lease"]["session"] = str(d.get("session") or "")
+    claim["lease"]["session_at"] = at
 
 
 def _fold_claiming_session_windows(it: Item, key: tuple[str, float], d: dict[str, Any]) -> None:
     """Carry the new claimant on EVERY record of one claim window, including its display."""
-    if "session" not in d:
-        return
     for claim in [*it.lease_contest, *it.displaced]:
         if _key(claim) == key:
-            claim["lease"]["session"] = str(d.get("session") or "")
+            _fold_claiming_session_snapshot(claim, d)
     if it.lease is not None and _key(_claim(it.lease)) == key:
         _fold_claiming_session(it.lease, d)
 

@@ -237,7 +237,22 @@ def test_late_re_claim_session_survives_contestant_redisplay():
     promoted = fold([added, first, rival, renewed, released]).items["T"]
     assert promoted.lease.event == first.id
     assert promoted.lease.session == "s2"
+    assert promoted.lease.session_at == 1050.0
     assert not promoted.lease_contest
+
+
+def test_older_re_claim_appended_last_cannot_rewind_the_claimant():
+    """A stale shard appended last cannot reverse the newer session-bearing re-claim."""
+    added = _make_event("task.added", "T", 1, title="t")
+    acquired = _make_event("lease.acquired", "T", 2, "lane", holder="lane", at=100.0, session="s1")
+    newer = _make_event("lease.renewed", "T", 3, "lane", holder="lane", at=120.0, session="s2")
+    older_replayed = _make_event(
+        "lease.renewed", "T", 4, "lane", holder="lane", at=110.0, session="s1"
+    )
+    lease = fold([added, acquired, newer, older_replayed]).items["T"].lease
+    assert lease.renewed_at == 120.0
+    assert lease.session == "s2"
+    assert lease.session_at == 120.0
 
 
 def test_re_claim_session_survives_a_backward_clock_renewal(repo, monkeypatch):
@@ -245,13 +260,17 @@ def test_re_claim_session_survives_a_backward_clock_renewal(repo, monkeypatch):
     monkeypatch.delenv("DDFLOW_AGENT", raising=False)
     assert run_cli(repo, "init")[0] == 0
     assert run_cli(repo, "task", "add", "T1", "--title", "T1", "--globs", "a.py")[0] == 0
+    cfgfile = repo / ".ddflow" / "config.toml"
+    cfgfile.write_text(
+        cfgfile.read_text().replace("[lease]\n", "[lease]\nrenew_log_min_s = 0\n", 1)
+    )
     wall = L.time.time
     now = wall()
     monkeypatch.setattr(L.time, "time", lambda: now)
     as_session(monkeypatch, HOLDER)
     assert A.claim(repo, "T1", agent="", no_worktree=True).exit == 0
     monkeypatch.setattr(L.time, "time", lambda: now + 10)
-    assert A.claim(repo, "T1", agent="", no_worktree=True).exit == 0  # heartbeat-newer lease
+    assert A.heartbeat(repo, "T1", agent="").exit == 0  # heartbeat carries NO session field
     monkeypatch.setattr(L.time, "time", lambda: now + 5)
     as_session(monkeypatch, REVIEWER)
     assert A.claim(repo, "T1", agent="", no_worktree=True).exit == 0
@@ -259,6 +278,7 @@ def test_re_claim_session_survives_a_backward_clock_renewal(repo, monkeypatch):
 
     lease = _item(repo).lease
     assert lease.renewed_at == now + 10  # monotonic, backward renewal did not rewind the lease
+    assert lease.session_at == now + 5  # claimant clock ignores the newer sessionless heartbeat
     claim_events = [
         (e.kind, e.data.get("at"), e.data.get("session"), e.agent)
         for e in EventLog(repo).read_all()
