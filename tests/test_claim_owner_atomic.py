@@ -198,11 +198,39 @@ def test_with_owner_recording_off_nobody_is_asked(repo, where, monkeypatch):
     record says nothing and the name stands, as before."""
     cfgfile = repo / ".ddflow" / "config.toml"
     cfgfile.write_text(cfgfile.read_text() + "\n[lane_owner]\nrecord_on_claim = false\n")
+    before = len(EventLog(repo).read_all())
     as_session(monkeypatch, HOLDER)
     assert A.claim(repo, "T1", agent="", called_from=where).exit == 0
+    assert A.claim(repo, "T1", agent="", called_from=where).exit == 0  # re-claim renewal
+    events = [
+        e
+        for e in EventLog(repo).read_all()[before:]
+        if e.kind in {"lease.acquired", "lease.renewed"} and e.subject == "T1"
+    ]
+    assert all("session" not in e.data for e in events)
+    assert _item(repo).lease.session is None
     as_session(monkeypatch, REVIEWER)
     out = P.stop(repo, agent="", called_from=where, auto=True)
     assert out.data.get("paused") == ["T1"], out.data
+
+
+def test_recorded_lease_sessions_survive_turning_recording_off(repo, where, monkeypatch):
+    """An on->off transition stops NEW evidence without un-owning existing per-lease claims."""
+    as_session(monkeypatch, HOLDER)
+    assert A.claim(repo, "T1", agent="", called_from=where).exit == 0
+    assert run_cli(repo, "task", "add", "T2", "--title", "T2", "--globs", "b.py")[0] == 0
+    as_session(monkeypatch, REVIEWER)
+    assert A.claim(repo, "T2", agent="", called_from=where, no_worktree=True).exit == 0
+    cfgfile = repo / ".ddflow" / "config.toml"
+    cfgfile.write_text(cfgfile.read_text() + "\n[lane_owner]\nrecord_on_claim = false\n")
+
+    # The latest NAME owner is REVIEWER: that still cannot replace T1's recorded claimant.
+    out = A.pause(repo, "T1", note=NOTE, agent="", called_from=where)
+    assert out.exit == 3, out.reason
+    as_session(monkeypatch, HOLDER)
+    assert A.pause(repo, "T1", note=NOTE, agent="", called_from=where).exit == 0
+    as_session(monkeypatch, REVIEWER)
+    assert A.pause(repo, "T2", note=NOTE, agent="", called_from=where).exit == 0
 
 
 def test_an_owner_already_on_record_is_still_compared_after_recording_is_turned_off(
