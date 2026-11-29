@@ -46,11 +46,14 @@ def _audit_window(log, locator: Any) -> tuple[Path, int, int, int] | None:
     shard = locator.get("shard")
     if not isinstance(shard, str) or Path(shard).name != shard:
         return None
-    sizes = {name: file_size for name, file_size, _high in _shard_mark(log)}
-    file_size = sizes.get(shard)
-    if file_size is None or offset > file_size or size_bound > file_size - offset:
+    try:
+        sizes = {name: size for name, size, _high in _shard_mark(log)}
+        file_size = sizes.get(shard)
+        if file_size is None or offset > file_size or size_bound > file_size - offset:
+            return None
+        return _shard_file(log, shard), offset, size_bound, file_size
+    except (OSError, TypeError, ValueError, IndexError, AttributeError):
         return None
-    return _shard_file(log, shard), offset, size_bound, file_size
 
 
 def _audit_locations(log) -> dict[str, dict[str, Any]]:

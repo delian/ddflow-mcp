@@ -476,6 +476,8 @@ def test_ask_mode_refill_never_becomes_an_automatic_nudge_start(repo):
     assert compact.startswith("question READY")
     assert "owner=operator; mode=ask" in compact
     assert action["next_call"]["cli"] in compact
+    assert len(compact) <= 400
+    assert "X" * 500 not in compact
 
 
 def test_wait_off_produces_a_bounded_empty_idle_stream(repo):

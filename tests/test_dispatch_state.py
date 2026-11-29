@@ -203,6 +203,24 @@ def test_durable_audit_repairs_pending_or_lost_marker(repo, monkeypatch, keep_pe
     assert len([ev for ev in log.read_all() if ev.kind == "dispatch.acted"]) == 1
 
 
+def test_missing_audit_cursor_shard_requests_reconstruction(monkeypatch):
+    import ddflow.api.dispatch_pause as pause_api
+
+    monkeypatch.setattr(
+        pause_api,
+        "_shard_mark",
+        lambda _log: [("worker.jsonl", 100, 2)],
+    )
+
+    def missing(_log, _name):
+        raise FileNotFoundError("cursor shard removed")
+
+    monkeypatch.setattr(pause_api, "_shard_file", missing)
+    assert pause_api._audit_window(
+        object(), {"shard": "worker.jsonl", "offset": 0, "bytes": 1}
+    ) is None
+
+
 def test_audit_locator_repairs_legacy_done_and_bounds_warm_reuse(repo, monkeypatch):
     from ddflow.api import dispatch as dispatch_api
     from ddflow.infra.log import EventLog
