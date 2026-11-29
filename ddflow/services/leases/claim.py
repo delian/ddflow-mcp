@@ -99,9 +99,7 @@ def _renew_in_place(  # noqa: PLR0913, PLR0917 -- lease attachments plus the cla
         upd["resources"] = list(resources)
     log.append("lease.renewed", item_id, upd)
     existing.renewed_at = now
-    if now >= existing.session_at:
-        existing.session = session
-        existing.session_at = now
+    existing.session = session
     existing.worktree = worktree or existing.worktree
     existing.branch = branch or existing.branch
     if globs is not None:

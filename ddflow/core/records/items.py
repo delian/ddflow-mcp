@@ -25,9 +25,6 @@ class Lease:
     #: Control session that acquired or re-claimed this lease. "" is a recorded sessionless
     #: claim; None means the event predates this fact and uses the legacy lane-owner fallback.
     session: str | None = None
-    #: Clock of the accepted claimant event (NOT the heartbeat clock). A replay older than this
-    #: cannot rewind session authority even when a backward re-claim follows a newer heartbeat.
-    session_at: float = 0.0
     worktree: str = ""
     branch: str = ""
     globs: list[str] = field(default_factory=list)

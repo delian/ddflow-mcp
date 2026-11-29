@@ -106,7 +106,6 @@ def _h_lease_acquired(st: State, ev: Event) -> None:
         renewed_at=float(d.get("at", 0.0)),
         ttl_s=int(d.get("ttl_s", DEFAULT_LEASE_TTL_S)),
         session=str(d.get("session") or "") if "session" in d else None,
-        session_at=float(d.get("at", 0.0)) if "session" in d else 0.0,
         worktree=d.get("worktree", ""),
         branch=d.get("branch", ""),
         globs=list(d.get("globs", [])),
@@ -211,26 +210,15 @@ def _late_renewal(it: Item, d: dict[str, Any]) -> None:
 
 
 def _fold_claiming_session(lease: Lease, d: dict[str, Any]) -> None:
-    """Accept a claimant transfer only beyond the last accepted claimant's own clock."""
-    if "session" not in d:
-        return
-    at = float(d.get("at", lease.acquired_at))
-    if at < lease.session_at:
-        return
-    lease.session = str(d.get("session") or "")
-    lease.session_at = at
+    """The log's latest GRANTED re-claim transfers, independently of wall-clock skew."""
+    if "session" in d:
+        lease.session = str(d.get("session") or "")
 
 
 def _fold_claiming_session_snapshot(claim: dict[str, Any], d: dict[str, Any]) -> None:
-    """The dict-form claimant clock used by contest/displaced snapshots (same guard as Lease)."""
-    if "session" not in d:
-        return
-    at = float(d.get("at", claim["lease"]["acquired_at"]))
-    previous = float(claim["lease"].get("session_at", claim["lease"]["acquired_at"]))
-    if at < previous:
-        return
-    claim["lease"]["session"] = str(d.get("session") or "")
-    claim["lease"]["session_at"] = at
+    """The dict-form claimant record follows the same log order as the displayed Lease."""
+    if "session" in d:
+        claim["lease"]["session"] = str(d.get("session") or "")
 
 
 def _fold_claiming_session_windows(it: Item, key: tuple[str, float], d: dict[str, Any]) -> None:
