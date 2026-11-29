@@ -274,7 +274,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "replace",
                 type="boolean",
-                help="triage: deliberately change an existing verdict; required to re-triage a settled finding, even with the same verdict",
+                help="triage: replace a settled verdict",
                 cli_only=True,
             ),
         ),
@@ -298,12 +298,10 @@ COMMANDS: tuple[Command, ...] = (
         path=(),
         tool="ddflow_review_triage",
         prose_reason="a confirmation line, or the findings listing",
-        description="Record your triage of ONE finding of an item's recorded `ddflow review`: it is "
-        "refuted (probe = the run that shows it false) or confirmed (probe = the fix or "
-        "test that answers it). The finding number is the #N the review printed. The "
-        "gate stays failed (D-review-triage) until, after the round cap, the triage of "
-        "its last finding records it passed on refutation, flagged. Without finding, "
-        "verdict and probe it LISTS the recorded findings (#N, severity, digest, state).",
+        description="Triage ONE recorded finding: refuted (probe proves false) or confirmed "
+        "(probe names fix/test). Use the printed #N. After the round cap, final triage may "
+        "pass on refutation. Without finding/verdict/probe, lists findings "
+        "(#N, severity, digest, state, probe).",
         kind="review.triage",
         prose=True,
         call=lambda repo, a, agent: (
@@ -336,7 +334,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "replace",
                 type="boolean",
-                help="Deliberately change an existing verdict; required to re-triage a settled finding, even with the same verdict.",
+                help="Replace a settled verdict.",
                 mcp_only=True,
             ),
         ),
