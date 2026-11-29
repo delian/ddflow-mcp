@@ -301,6 +301,20 @@ def test_red_state_and_post_merge_checks_are_relative_to_the_working_branch() ->
     assert got.red and got.owner == "release-fix"
 
 
+def test_unresolved_or_unscoped_branch_never_becomes_a_green_default() -> None:
+    cfg = Config()
+    st = State()
+    st.ci_results.append(_bad("f" * 40, "ruff check"))
+    unresolved = MW.evaluate(st, cfg, head="", history=[], load=_loader({}), branch="release/2.x")
+    assert unresolved.state == MW.UNKNOWN and not unresolved.head
+    refuse, evidence = MW.merge_verdict(cfg, unresolved, "T5")
+    assert "does not resolve" in refuse and "unknown" in refuse and not evidence
+
+    unscoped = MW.MainState(MW.RED)
+    assert "working branch" in unscoped.line() and "main is RED" not in unscoped.line()
+    assert unscoped.as_dict()["branch"] == unscoped.compact()["branch"] == "unknown"
+
+
 def test_existing_hold_warn_and_new_policy_values_remain_configurable(repo: Path) -> None:
     _init(repo)
     for mode in ("hold", "warn", "allow", "promiscuous"):
@@ -323,9 +337,14 @@ def test_promiscuous_is_the_default_and_only_lands_proven_unrelated_changes() ->
 
 
 def test_working_branch_is_configurable_not_always_main(repo: Path) -> None:
-    cfg = Config.load(repo) if (repo / ".ddflow").exists() else Config()
-    cfg.worktree.base_ref = "release/2.x"
+    _init(repo)
+    _git(repo, "branch", "-m", "release/2.x")
+    cfg = Config.load(repo)
+    assert not cfg.worktree.base_ref
     assert MW.base_branch(repo, cfg) == "release/2.x"
+    assert MW.current(repo, cfg, _state(repo)).branch == "release/2.x"
+    cfg.worktree.base_ref = "maintenance/3.x"
+    assert MW.base_branch(repo, cfg) == "maintenance/3.x"
 
 
 def test_the_wire_form_is_bounded_and_says_how_many_it_left_out() -> None:

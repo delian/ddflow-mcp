@@ -80,7 +80,7 @@ class MainState:
 
     def line(self) -> str:
         """One line for status, the brief and a refusal."""
-        branch = self.branch or "main"
+        branch = self.branch or "working branch"
         if self.state != RED:
             tail = f", last verified {self.verified[:12]}" if self.verified else ""
             return (
@@ -110,7 +110,7 @@ class MainState:
         out: dict[str, Any] = {
             "state": self.state,
             "head": self.head,
-            "branch": self.branch or "main",
+            "branch": self.branch or "unknown",
             "verified": self.verified,
             "evidence": self.evidence,
             "record": self.record,
@@ -139,7 +139,7 @@ class MainState:
         The shas stay out: a sha in status would change with every commit of a pinned fixture."""
         out: dict[str, Any] = {
             "state": self.state,
-            "branch": self.branch or "main",
+            "branch": self.branch or "unknown",
             "evidence": self.evidence,
             "new_count": len(self.new),
             "owner": self.owner,
@@ -465,6 +465,13 @@ def merge_verdict(
 ) -> tuple[str, str]:
     """``(refusal, warning)`` for landing ``item`` under ``[merge].when_main_red``."""
     mode = getattr(getattr(cfg, "merge", None), "when_main_red", "")
+    if mode == "promiscuous" and state.state == UNKNOWN and not state.head:
+        text = f"{state.line()} (`ddflow main`)"
+        return (
+            f"cannot merge {item}: {text}. The target branch does not resolve, so red state and "
+            "test overlap are unknown; no merge is assumed unrelated.",
+            "",
+        )
     if mode not in WHEN_MAIN_RED or not state.red or fixes_main(state, item):
         return "", ""
     text = f"{state.line()} (`ddflow main`)"
