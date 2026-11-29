@@ -99,6 +99,18 @@ def test_marker_reservation_and_finalization_are_serialized(repo, monkeypatch):
     assert held[0] == 0
 
 
+def test_reservation_identity_uses_entropy_port(repo, monkeypatch):
+    from ddflow.api import dispatch as api
+
+    monkeypatch.setattr(api.ENTROPY.DEFAULT, "uuid4", lambda: "01234567-89ab-cdef-0123-456789abcdef")
+    fingerprint = "d" * 24
+    stream = {"fingerprint": fingerprint, "tick_id": f"tick:{fingerprint}"}
+    pending, _done = api._tick_paths(repo, fingerprint)
+
+    assert api._begin_tick(EventLog(repo, "controller"), stream) == "reserve"
+    assert api.FS.read_json(pending)["reservation_id"] == "0123456789abcdef0123456789abcdef"
+
+
 def test_pending_marker_uses_bounded_nofollow_port(repo, monkeypatch):
     from ddflow.api import dispatch as api
 

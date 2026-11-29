@@ -14,12 +14,12 @@ from __future__ import annotations
 
 import json
 import shlex
-import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
 from ..adapters import digest as DG
+from ..adapters import entropy as ENTROPY
 from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.fsio import _read_nofollow as read_range_nofollow
 from ..adapters.proc import current_pid
@@ -82,8 +82,8 @@ _PENDING_MAX_BYTES = 4096
 MODES = ("plan", "tick")
 
 __all__ = [
-    "L",
     "OW",
+    "L",
     "_admit_rows",
     "_admitted_start_items",
     "_append_only_forward",
@@ -297,7 +297,7 @@ def _begin_tick_locked(log, stream: dict[str, Any]) -> str | None:
                 {
                     "fingerprint": fingerprint,
                     "tick_id": stream["tick_id"],
-                    "reservation_id": uuid.uuid4().hex,
+                    "reservation_id": ENTROPY.DEFAULT.uuid4().replace("-", ""),
                     "reservation": asdict(_resident(log)),
                 }
             ),
