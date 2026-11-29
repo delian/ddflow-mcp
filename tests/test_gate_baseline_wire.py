@@ -595,6 +595,36 @@ def test_missing_settlement_preserves_different_probe_unmeasured(repo) -> None:
     assert got["unmeasured"] == [A, B]
 
 
+def test_missing_candidate_without_failure_text_is_uncompared(repo) -> None:
+    def fails_without_text(g, where=None):
+        return "failed", {
+            "exit": 1,
+            "summary": ["1 failed"],
+            "failed_tests": [B],
+        }
+
+    found = {
+        "ids": [A, B],
+        "still_failing": [A],
+        "different": [],
+        "unmeasured": [],
+        "uncompared": [],
+        "missing": [B],
+        "red": False,
+    }
+    got = BW._settle_missing(
+        found,
+        repo,
+        _git(repo, "rev-parse", "HEAD"),
+        GDEF,
+        fails_without_text,
+        0,
+        repo,
+        {A: TEXT, B: ""},
+    )
+    assert B in got["uncompared"]
+
+
 def test_an_ancestor_beyond_the_cap_or_off_the_branch_is_not_read(repo, history) -> None:
     _record(repo, history[1], {A: TEXT})
     capped = _compare(repo, _cfg(max_behind=2), repo, [A], run=_unmeasured)

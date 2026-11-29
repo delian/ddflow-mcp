@@ -192,6 +192,7 @@ def _settle_missing(
         "still_failing": still,
         "different": [*found.get("different", []), *different],
         "unmeasured": [*found.get("unmeasured", []), *unmeasured],
+        "uncompared": [*found.get("uncompared", []), *sub.get("uncompared", [])],
         "red": len(still) == total,
     }
     out.pop("missing", None)
@@ -223,6 +224,7 @@ def _settle_different(
         "still_failing": still,
         "different": diff,
         "unmeasured": [*found.get("unmeasured", []), *unmeasured],
+        "uncompared": [*found.get("uncompared", []), *sub.get("uncompared", [])],
         "red": len(still) == total,
     }
 
