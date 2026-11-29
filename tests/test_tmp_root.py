@@ -470,6 +470,105 @@ def test_pytest_current_link_is_a_typed_alias_not_another_test_invocation(tmp_pa
     assert got.error == "" and got.truncated is False
 
 
+def test_nested_fixture_repository_alias_is_not_reclassified_as_lane_invocation(tmp_path):
+    lane = TR.lane_dir(tmp_path / "proj", _cfg(), "me", create=True)
+    outer = lane / "pytest-of-user" / "pytest-3" / "test_outer0"
+    nested = outer / "fixture-repository" / "pytest-of-user" / "pytest-3" / "popen-gw0"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "private").write_bytes(b"x" * 100)
+    nested.mkdir(parents=True)
+    (nested / "test_alias0").symlink_to(outside, target_is_directory=True)
+    (nested / "test_escapecurrent").symlink_to(outside / "test_escape0", target_is_directory=True)
+
+    got = TR.usage(lane)
+    assert got.error == ""
+    assert got.bytes == 0 and got.files == 0
+    assert (outside / "private").read_bytes() == b"x" * 100
+
+
+def test_a_dangling_pytest_current_alias_is_ignored_after_cleanup(tmp_path):
+    lane = TR.lane_dir(tmp_path / "proj", _cfg(), "me", create=True)
+    repo = tmp_path / "proj"
+    cfg = _cfg(max_bytes=10**6)
+    current = lane / "pytest-of-user" / "pytest-3"
+    worker = current / "popen-gw0"
+    worker.mkdir(parents=True)
+    (worker / "test_retainedcurrent").symlink_to(
+        worker / "test_retained9", target_is_directory=True
+    )
+
+    got = TR.usage(lane)
+    assert got.error == ""
+    assert got.bytes == 0 and got.files == 0
+    assert (worker / "test_retainedcurrent").resolve(strict=False).is_relative_to(lane.resolve())
+    TR.ensure_room(repo, cfg, "me")
+    end = TR.finish_pytest_run(repo, cfg, current, green=True, now=1e9)
+    assert end.removed == ("pytest-3",)
+    assert not current.exists() and not current.is_symlink()
+    assert TR.report(repo, cfg, "me")["over"] is False
+    assert TR.usage(lane).error == ""
+
+
+@pytest.mark.parametrize(
+    ("kind", "admitted"),
+    [
+        ("sibling-missing", True),
+        ("sibling-dir", True),
+        ("sibling-file", False),
+        ("sibling-symlink", False),
+        ("external-dir", False),
+        ("external-missing", False),
+    ],
+)
+def test_only_a_direct_sibling_current_alias_gets_the_dangling_exemption(tmp_path, kind, admitted):
+    """The stale-target exemption never relocates the target base or admits another alias."""
+    lane = TR.lane_dir(tmp_path / "proj", _cfg(), "me", create=True)
+    worker = lane / "pytest-of-user" / "pytest-3" / "popen-gw0"
+    worker.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    target = (
+        outside / "test_retained9" if kind.startswith("external") else worker / "test_retained9"
+    )
+    if kind in {"sibling-dir", "external-dir"}:
+        target.mkdir(parents=True)
+        (target / "private").write_bytes(b"x" * 16)
+    elif kind == "sibling-file":
+        target.write_bytes(b"not a directory")
+    elif kind == "sibling-symlink":
+        outside.mkdir()
+        target.symlink_to(outside, target_is_directory=True)
+    alias = worker / "test_retainedcurrent"
+    alias.symlink_to(target, target_is_directory=True)
+
+    resolved = alias.resolve(strict=False)
+    assert resolved.is_relative_to(lane.resolve()) is (
+        kind in {"sibling-missing", "sibling-dir", "sibling-file"}
+    )
+    assert TR._pytest_current_alias(alias) is admitted
+    got = TR.usage(lane)
+    assert (got.error == "") is admitted
+    if not admitted:
+        assert got.error == "could not read an aliased pytest invocation root"
+        if kind != "sibling-file":
+            assert got.bytes == 0 and got.files == 0
+
+
+def test_an_aliased_lane_root_remains_an_external_alias_error(tmp_path):
+    real = tmp_path / "real-lane"
+    worker = real / "pytest-of-user" / "pytest-3" / "popen-gw0"
+    worker.mkdir(parents=True)
+    (worker / "fixture").write_bytes(b"private")
+    alias = tmp_path / "lane-alias"
+    alias.symlink_to(real, target_is_directory=True)
+    assert alias.resolve(strict=False) == real.resolve()
+
+    got = TR.usage(alias)
+    assert got.error == "could not read an aliased pytest invocation root"
+    assert got.bytes == 0 and got.files == 0
+    assert (worker / "fixture").read_bytes() == b"private"
+
+
 def test_a_scoped_test_directory_alias_fails_closed_and_no_symlink_is_followed(tmp_path):
     repo = tmp_path / "proj"
     cfg = _cfg(max_bytes=10**6)
