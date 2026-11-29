@@ -196,6 +196,28 @@ def test_opencode_binary_is_a_verified_route_and_takes_auto(tmp_path, tree):
     assert "--auto" in lp.spec.argv and lp.spec.argv[0] == "/x/opencode"
 
 
+def test_opencode_v2_argv_uses_process_cwd_without_a_directory_flag(tmp_path, tree):
+    """B-opencode-v2-dir-flag: V2.3.0 rejects --dir; --worktree is not a cwd alias."""
+    b = OC.Binary("opencode", "/x/opencode", "opencode v2.3.0", True)
+
+    lp = prep(tmp_path, tree, binary=b, state=approved("opencode"))
+
+    assert isinstance(lp, OC.LanePrep)
+    assert lp.spec.cwd == str(tree[1])
+    assert lp.spec.argv == (
+        "/x/opencode",
+        "run",
+        OC.MESSAGE,
+        "--format",
+        "json",
+        "--model",
+        "{model}",
+        "--auto",
+        "--file",
+        "{prompt_file}",
+    )
+
+
 def test_binary_override_by_env_var_beats_path_and_stays_absolute(tmp_path):
     d, _ = fake_bin(tmp_path, "opencode", ver="1.19.0")
     off = lambda n, path=None: None  # noqa: E731
