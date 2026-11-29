@@ -225,3 +225,32 @@ def test_named_bug_own_id_verbatim_text_still_asks(repo):
         agent="a",
     )
     assert out.exit == 3, out
+
+
+def test_named_identical_bug_against_its_task_is_related(repo):
+    summary = "B-feature: Fix sprint velocity export: drop duplicate export rows"
+    parent = A.task_add(
+        repo,
+        "T-parent",
+        title="Sprint velocity export",
+        agent="seed",
+    )
+    assert parent.exit == 0
+    found = A.bug_found(
+        repo,
+        id="B-feature",
+        summary=summary,
+        item="T-parent",
+        no_task=True,
+        agent="seed",
+    )
+    assert found.exit == 0
+    out = A.task_add(
+        repo,
+        "T-feature",
+        title=summary,
+        body=summary,
+        parent="T-parent",
+        agent="a",
+    )
+    assert out.exit == 0, out.reason

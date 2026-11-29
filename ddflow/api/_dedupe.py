@@ -244,6 +244,7 @@ def rows(st, matcher, cands, text: str, *, grace_s: int = 0) -> list[dict[str, A
         bg = st.bugs.get(c.id) if c.kind == "bug" else None
         if bg is not None:
             row.update({"severity": bg.severity} if bg.severity else {})
+            row["item"] = bg.item
             if bg.scope != "project":  # shown only when it is the unusual one
                 row["scope"] = bg.scope
         out.append(row)
@@ -377,7 +378,11 @@ def _exact_cross_refusal(
     if exact is None or exact.kind == rec.kind:
         return None
     exact_row = next((r for r in shown if r["id"] == exact.id), None)
-    if exact_row is not None and "filed_against" in exact_row["flags"]:
+    if exact_row is not None and (
+        "filed_against" in exact_row["flags"]
+        or "same_item" in exact_row["flags"]
+        or (rec.item and exact_row.get("item") == rec.item)
+    ):
         return None
     return O.refused(
         rec.event_kind,
@@ -404,6 +409,7 @@ def _ask_trigger_refusal(shown: list[dict[str, Any]], rec: Record, cfg: Config) 
         if r["score"] >= cfg.dedupe.ask_threshold
         and r["id"] not in named_bugs
         and "filed_against" not in r["flags"]
+        and "same_item" not in r["flags"]
     ]
     if not triggers:
         return None
@@ -428,6 +434,9 @@ def _named_identical_refusal(
             for r in shown
             if r["kind"] == "bug"
             and "named" in r["flags"]
+            and "same_item" not in r["flags"]
+            and "filed_against" not in r["flags"]
+            and not (rec.item and r.get("item") == rec.item)
             and " ".join(r["title"].split()).casefold() in texts
         ),
         None,
@@ -452,7 +461,14 @@ def _choose_nonask(
     if (
         exact is not None
         and exact.kind != rec.kind
-        and not (exact_row is not None and "filed_against" in exact_row["flags"])
+        and not (
+            exact_row is not None
+            and (
+                "filed_against" in exact_row["flags"]
+                or "same_item" in exact_row["flags"]
+                or (rec.item and exact_row.get("item") == rec.item)
+            )
+        )
     ):
         return (
             Answer(),
@@ -472,6 +488,7 @@ def _choose_nonask(
             if r["kind"] != rec.kind
             and "identical" in r["flags"]
             and "filed_against" not in r["flags"]
+            and "same_item" not in r["flags"]
         ),
         None,
     )
