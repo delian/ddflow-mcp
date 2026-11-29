@@ -366,6 +366,52 @@ def _named_cross_kind(shown: list[dict[str, Any]], rec: Record, cfg: Config) -> 
     )
 
 
+def _exact_cross_refusal(
+    found: Any, shown: list[dict[str, Any]], rec: Record, cfg: Config
+) -> O.Outcome | None:
+    exact = found.identical
+    if exact is None or exact.kind == rec.kind:
+        return None
+    exact_row = next((r for r in shown if r["id"] == exact.id), None)
+    if exact_row is not None and "filed_against" in exact_row["flags"]:
+        return None
+    return O.refused(
+        rec.event_kind,
+        _reason(shown, min(cfg.dedupe.show_floor, cfg.dedupe.ask_threshold)),
+        id=rec.rid,
+        candidates=shown,
+        options=options(shown),
+    )
+
+
+def _ask_trigger_refusal(shown: list[dict[str, Any]], rec: Record, cfg: Config) -> O.Outcome | None:
+    named_bugs = (
+        {
+            r["id"]
+            for r in shown
+            if rec.kind == "task" and r["kind"] == "bug" and "named" in r["flags"]
+        }
+        if cfg.dedupe.task_names_bug_related
+        else set()
+    )
+    triggers = [
+        r
+        for r in shown
+        if r["score"] >= cfg.dedupe.ask_threshold
+        and r["id"] not in named_bugs
+        and "filed_against" not in r["flags"]
+    ]
+    if not triggers:
+        return None
+    return O.refused(
+        rec.event_kind,
+        _reason(shown, min(cfg.dedupe.show_floor, cfg.dedupe.ask_threshold)),
+        id=rec.rid,
+        candidates=shown,
+        options=options(shown),
+    )
+
+
 def _choose_answer(
     answer: Answer,
     found: Any,
@@ -377,36 +423,10 @@ def _choose_answer(
     if answer:
         return answer, False, None
     if found.action != "ask":
-        named_bugs = (
-            {
-                r["id"]
-                for r in shown
-                if rec.kind == "task" and r["kind"] == "bug" and "named" in r["flags"]
-            }
-            if cfg.dedupe.task_names_bug_related
-            else set()
-        )
         if found.action == "show":
-            triggers = [
-                r
-                for r in shown
-                if r["kind"] != rec.kind
-                and r["score"] >= cfg.dedupe.ask_threshold
-                and r["id"] not in named_bugs
-                and "filed_against" not in r["flags"]
-            ]
-            if triggers:
-                return (
-                    Answer(),
-                    False,
-                    O.refused(
-                        rec.event_kind,
-                        _reason(shown, min(cfg.dedupe.show_floor, cfg.dedupe.ask_threshold)),
-                        id=rec.rid,
-                        candidates=shown,
-                        options=options(shown),
-                    ),
-                )
+            refused = _ask_trigger_refusal(shown, rec, cfg)
+            if refused is not None:
+                return Answer(), False, refused
         named = _named_cross_kind(shown, rec, cfg)
         if named.target:
             return named, True, None
@@ -414,51 +434,12 @@ def _choose_answer(
     exact = found.identical
     if exact is not None and exact.kind == rec.kind:
         return Answer("duplicate_of", exact.id), True, None
-    exact_row = next((r for r in shown if r["id"] == exact.id), None) if exact is not None else None
-    if (
-        exact is not None
-        and exact.kind != rec.kind
-        and not (exact_row is not None and "filed_against" in exact_row["flags"])
-    ):
-        return (
-            Answer(),
-            False,
-            O.refused(
-                rec.event_kind,
-                _reason(shown, min(cfg.dedupe.show_floor, cfg.dedupe.ask_threshold)),
-                id=rec.rid,
-                candidates=shown,
-                options=options(shown),
-            ),
-        )
-    named_bugs = (
-        {
-            r["id"]
-            for r in shown
-            if rec.kind == "task" and r["kind"] == "bug" and "named" in r["flags"]
-        }
-        if cfg.dedupe.task_names_bug_related
-        else set()
-    )
-    ask_triggers = [
-        r
-        for r in shown
-        if r["score"] >= cfg.dedupe.ask_threshold
-        and r["id"] not in named_bugs
-        and "filed_against" not in r["flags"]
-    ]
-    if ask_triggers:
-        return (
-            Answer(),
-            False,
-            O.refused(
-                rec.event_kind,
-                _reason(shown, min(cfg.dedupe.show_floor, cfg.dedupe.ask_threshold)),
-                id=rec.rid,
-                candidates=shown,
-                options=options(shown),
-            ),
-        )
+    refused = _exact_cross_refusal(found, shown, rec, cfg)
+    if refused is not None:
+        return Answer(), False, refused
+    refused = _ask_trigger_refusal(shown, rec, cfg)
+    if refused is not None:
+        return Answer(), False, refused
     named = _named_cross_kind(shown, rec, cfg)
     if named.target:
         return named, True, None
