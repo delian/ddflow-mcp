@@ -316,6 +316,19 @@ def _attach_approval(result: dict[str, Any], row: dict[str, Any], why: str) -> d
     return result
 
 
+def _off_visibility(
+    cfg, row, verb, item, lane, controller, repo
+) -> dict[str, Any]:
+    result = _off_action(row, verb, lane, item)
+    identity = row.get("approval")
+    if verb == "approve-relay" and isinstance(identity, dict) and all(
+        identity.get(key) for key in ("id", "digest", "expires_at")
+    ):
+        result = _attach_approval(result, row, str(row.get("verb") or "approve-relay"))
+        result["next_call"] = _monitor_call(cfg, row, verb, item, lane, controller, repo)
+    return result
+
+
 def _monitor_action(
     cfg: Any,
     row: dict[str, Any],
@@ -330,7 +343,7 @@ def _monitor_action(
     item = str(row.get("item") or "")
     lane = str(launch.get("lane") or row.get("lane") or "")
     if row.get("mode") == "off" or _mode(cfg, verb) == "off":
-        return _off_action(row, verb, lane, item)
+        return _off_visibility(cfg, row, verb, item, lane, controller, repo)
     if verb == "refill":
         lane = lane or controller
     call = _monitor_call(cfg, row, verb, item, lane, controller, repo)
@@ -338,9 +351,7 @@ def _monitor_action(
     result = {
         **row,
         "schema": ACTION_SCHEMA,
-        "id": str(row.get("id") or _action_id(verb, lane, item))
-        .replace("fill:", "refill:", 1)
-        .replace("question:", "approve-relay:", 1),
+        "id": _contract_action_id(row, verb, lane, item),
         "verb": verb,
         "mode": {"operator_unavailable": "ask"}.get(row.get("state"), _mode(cfg, verb)),
         "lane": lane,
@@ -437,7 +448,7 @@ def _monitored(
             launch=rest.launches.get(str(row.get("item") or ""), {}),
             send_max_chars=rest.send_max_chars,
         )
-        if action["mode"] == "off":
+        if action["mode"] == "off" and verb not in {"approve-relay", "wait"}:
             omitted += 1
         else:
             actions.append(_launch_budget_row(action, rest.launches_remaining))
@@ -681,7 +692,7 @@ def _bounded(
             *waits[: _wait_budget(relays, explicit, passive_budget)],
         ]
     omitted = len(actions) - len(kept)
-    if not kept and cap and _mode(cfg, "wait") != "off":
+    if not kept and (cap or _mode(cfg, "wait") == "off"):
         kept = [
             mechanical_action(
                 cfg,
