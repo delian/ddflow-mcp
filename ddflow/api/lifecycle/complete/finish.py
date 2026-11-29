@@ -10,7 +10,6 @@ from typing import Any
 from ....core import outcome as O
 from ....core.events import parse_changelog
 from ....core.model import fold
-from ....infra import worktree as W
 from ....services import completion as CM
 from ....services import gate_accept as GA
 from ....services import leases as L
@@ -19,7 +18,6 @@ from ....services import phase_release as PR
 from ....services import progress_line as PL
 from ....services import session_note_report as FNR
 from ....services import umbrella as UM
-from ....services import verify_shas as VS
 from ....services.export import refresh as RF
 from ....services.gates import skip_followup as SF
 from ..._base import _load_fresh
@@ -35,6 +33,7 @@ from ..author import (
 )
 from ..heartbeat import _commit_events, _inbox, _waiters
 from ..planning import plan_for
+from .sha import _same_recorded_landing, _validated_completion_sha
 from .approval import (
     _ask_hint,
     _auto_complete_unavailable,
@@ -100,51 +99,6 @@ def _check_report(item: str, v, hard: list[str], it, agent: str, cfg=None) -> O.
     else:
         lines.append(_closing_tail(False, agent, it, list(v.unmet_gates), cfg))
     return O.failed("item.checked", "\n".join(lines), **data)
-
-
-def _same_recorded_landing(repo: Path, it, candidate: str, resolved: str) -> bool:
-    """Whether ``resolved`` is this exact landing or its on-base patch-equivalent twin."""
-    known = W.rev(repo, candidate)
-    if resolved in (candidate, known):
-        return True
-    # Reuse verify_shas' identity rule, but compare only the two candidates rather than
-    # running its 400-commit search for an object I already have. An unreachable old commit
-    # cannot be diffed here and therefore cannot establish a twin; it stays a mismatch.
-    base = getattr(it, "base", "") or W.default_branch(repo)
-    if not known or not VS._is_ancestor(repo, resolved, base):
-        return False
-    wanted = VS._patch_id(repo, candidate)
-    return bool(wanted and wanted == VS._patch_id(repo, resolved))
-
-
-def _validated_completion_sha(repo: Path, it, sha: str) -> tuple[str, str, str]:
-    """Return (resolved, refusal, warning) for an explicit completion SHA.
-
-    An on-base patch-equivalent of a readable recorded landing is the same work, not a typo.
-    ``landed_after`` is accepted alongside ``merged_sha`` across local, pull-request and older
-    forms. An item with neither can complete without merging, but the object must be a commit.
-    VF-verify-shas chose a warning for a real non-matching commit; only a non-commit is refused.
-    """
-    if not sha:
-        return "", "", ""
-    resolved = W.rev(repo, sha)
-    if not resolved:
-        return "", f"{sha!r} names no commit in this repository", ""
-    recorded = {candidate for candidate in (it.merged_sha, it.landed_after) if candidate}
-    # Missing candidates still cannot match every commit vacuously. A real mismatch is made
-    # visible rather than silently accepted, exactly as the original verify-shas design decided.
-    matching = {
-        candidate for candidate in recorded if _same_recorded_landing(repo, it, candidate, resolved)
-    }
-    if recorded and not matching:
-        expected = ", ".join(sorted(candidate[:12] for candidate in recorded))
-        warning = (
-            f"{sha!r} resolved to {resolved[:12]}, which does not match this item's "
-            f"recorded landing {expected}. If that was the wrong completion argument, correct "
-            f"the new record with `ddflow correct {it.id} --field sha --text SHA --reason WHY`."
-        )
-        return resolved, "", warning
-    return resolved, "", ""
 
 
 def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion facet; the verdict is one story
