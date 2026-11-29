@@ -41,6 +41,10 @@ def _item(repo, item="T1"):
     return fold(EventLog(repo).read_all(), strict=False).items[item]
 
 
+def _add_task(repo, item: str, glob: str) -> None:
+    _cli_ok(run_cli(repo, "task", "add", item, "--title", item, "--globs", glob))
+
+
 @pytest.fixture
 def tree(repo, monkeypatch) -> Path:
     """T1 claimed from inside its own worktree with NO --agent, by the holder's control session:
@@ -49,7 +53,7 @@ def tree(repo, monkeypatch) -> Path:
     assert run_cli(repo, "init")[0] == 0
     subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
     subprocess.run(["git", "-C", str(repo), "commit", "-qm", "adopt"], check=True)
-    assert run_cli(repo, "task", "add", "T1", "--title", "T1", "--globs", "a.py")[0] == 0
+    _add_task(repo, "T1", "a.py")
     seeded = A.claim(repo, "T1", agent="seed")  # makes the tree
     assert seeded.exit == 0, seeded.reason
     where = Path(seeded.data["worktree"])
@@ -93,7 +97,7 @@ def test_another_session_wearing_the_trees_name_cannot_pause_the_live_claim(
 def test_the_refusal_names_the_real_holder_of_another_lanes_item(repo, tree, monkeypatch):
     """The tree-name explanation is for a claim under that name only: an item a NAMED lane
     holds is refused with its holder, not with a route that cannot work."""
-    assert run_cli(repo, "task", "add", "T2", "--title", "T2", "--globs", "b.py")[0] == 0
+    _add_task(repo, "T2", "b.py")
     assert A.claim(repo, "T2", agent="alice", no_worktree=True).exit == 0
     as_session(monkeypatch, REVIEWER)
     out = A.pause(repo, "T2", note=NOTE, agent="", called_from=tree)
@@ -127,7 +131,7 @@ def test_a_named_holder_is_not_asked_for_its_session(repo, monkeypatch):
     new session under the same identity keeps stopping its own work."""
     monkeypatch.delenv("DDFLOW_AGENT", raising=False)
     assert run_cli(repo, "init")[0] == 0
-    assert run_cli(repo, "task", "add", "T1", "--title", "T1", "--globs", "a.py")[0] == 0
+    _add_task(repo, "T1", "a.py")
     as_session(monkeypatch, HOLDER)
     assert A.claim(repo, "T1", agent="lane-a").exit == 0
     as_session(monkeypatch, REVIEWER)
@@ -241,7 +245,7 @@ def test_two_process_claims_use_each_leases_session_not_the_latest_lane_owner(
     monkeypatch.delenv("DDFLOW_AGENT", raising=False)
     _cli_ok(run_cli(repo, "init"))
     for item, glob in (("T1", "a.py"), ("T2", "b.py")):
-        _cli_ok(run_cli(repo, "task", "add", item, "--title", item, "--globs", glob))
+        _add_task(repo, item, glob)
 
     def call(session_id: str | None, *argv: str) -> tuple[int, str, str]:
         as_real_subprocess_session(monkeypatch, tmp_path, session_id)
