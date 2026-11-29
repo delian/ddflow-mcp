@@ -353,7 +353,7 @@ def _monitor_action(
     if launch.get("blocked") and result["mode"] != "off":
         result = _blocked_launch(result, launch["blocked"], controller, repo)
         result.pop("agent_action", None)
-    if result["mode"] == "ask" or result.get("state") == "operator_unavailable":
+    if result["mode"] in {"ask", result.get("state")}:
         result["mode"] = "ask"
         result.pop("agent_action", None)
         if result.get("state") == "actionable":
