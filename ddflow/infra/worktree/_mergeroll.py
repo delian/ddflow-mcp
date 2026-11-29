@@ -25,9 +25,10 @@ from __future__ import annotations
 
 import os
 import stat
+import sys
 from pathlib import Path
 
-from ddflow.adapters import proc as P  # noqa: F401 -- compatibility process-port patch point
+from ddflow.adapters import proc as P
 from ddflow.adapters.fs import (
     move_path_nofollow,
     new_file_mode,
@@ -41,15 +42,6 @@ from ddflow.adapters.fs import (
 from .. import fsio as RFS
 from .. import git as G
 from .. import worktree as _W
-from ._mergeroll_capture import (
-    _CAPTURE_DIR_MODE,
-    _CAPTURE_FORMAT,
-    _CAPTURE_MARKER,
-    _CAPTURE_PAYLOAD,
-    _CAPTURE_PENDING_FORMAT,
-    _chmod_capture_fd,
-    _mkdir_capture_isolated,
-)
 from ._mergeroll_git import (
     _blob,
     _core_symlinks_disabled,
@@ -67,6 +59,11 @@ from ._mergeroll_inspect import (
     _left_on_disk,
 )
 from ._mergeroll_recovery import (
+    _CAPTURE_DIR_MODE,
+    _CAPTURE_FORMAT,
+    _CAPTURE_MARKER,
+    _CAPTURE_PAYLOAD,
+    _CAPTURE_PENDING_FORMAT,
     _recover_captures,
     _recover_one_capture,  # noqa: F401 -- recovery export
     _return_capture,
@@ -199,6 +196,51 @@ def _capture_matches(
     if exact:
         return True, ""
     return False, f"{path}: changed after validation; its original entry is protected, not put back"
+
+
+def _chmod_capture_fd(fd: int) -> None:
+    """Permission one open capture directory, never the path a peer may have substituted."""
+    try:
+        os.fchmod(fd, _CAPTURE_DIR_MODE)
+    except OSError as original:
+        # Linux O_PATH descriptors reject fchmod. Their stable proc/devfd name still names
+        # the OPEN directory even when the capture pathname has become somebody else's link.
+        for root in ("/proc/self/fd", "/dev/fd"):
+            try:
+                Path(root, str(fd)).chmod(_CAPTURE_DIR_MODE)
+            except OSError:
+                continue
+            return
+        raise original
+
+
+def _mkdir_capture_isolated(path: Path) -> tuple[int, int]:
+    """Create in a child's own umask and return the fresh directory's device and inode."""
+    try:
+        made = P.run(
+            [
+                sys.executable,
+                "-c",
+                "import os,sys; os.umask(0); os.mkdir(sys.argv[1], 0o700); "
+                "st=os.stat(sys.argv[1], follow_symlinks=False); "
+                "print(st.st_dev, st.st_ino)",
+                str(path),
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=P.TIMEOUTS["probe"],
+        )
+    except (OSError, P.TimeoutExpired) as exc:
+        raise OSError(f"isolated capture directory creation failed ({exc})") from exc
+    if made.returncode:
+        raise OSError(f"isolated capture directory creation failed: {made.stderr.strip()}")
+    try:
+        fields = tuple(int(field) for field in made.stdout.split())
+        reported_dev, reported_ino = fields
+    except ValueError as exc:
+        raise OSError("isolated capture directory creation reported invalid identity") from exc
+    return reported_dev, reported_ino
 
 
 def _new_capture_dir(path: Path) -> None:

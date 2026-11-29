@@ -318,8 +318,8 @@ def test_crash_recovery_recreates_a_nested_symlink_parent(tmp_path):
 
 def test_successful_put_back_reports_capture_cleanup_permission_error(tmp_path, monkeypatch):
     """A real cleanup denial remains an explicit problem after HEAD was restored."""
-    if os.name == "nt":
-        pytest.skip("directory mode denial is POSIX-specific")
+    if os.name == "nt" or os.geteuid() == 0:
+        pytest.skip("directory mode denial requires an unprivileged POSIX process")
     from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
@@ -363,3 +363,10 @@ def test_marked_capture_with_a_damaged_payload_is_named_and_retained(tmp_path, p
 
     assert "payload" in problem and "for a person" in problem
     assert scratch.is_dir()
+
+
+def test_capture_cleanup_denial_probe_is_skipped_under_uid_zero(tmp_path, monkeypatch):
+    """A privileged process cannot manufacture a mode-bit denial, so the probe must skip."""
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    with pytest.raises(pytest.skip.Exception):
+        test_successful_put_back_reports_capture_cleanup_permission_error(tmp_path, monkeypatch)

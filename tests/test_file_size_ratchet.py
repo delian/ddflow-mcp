@@ -35,7 +35,11 @@ def test_merge_race_modules_stay_under_the_size_limit():
         *(ROOT / "ddflow/infra/worktree").glob("_mergeroll_*.py"),
         *(ROOT / "tests").glob("test_merge_head_race_*.py"),
     ]
-    bad = [f"{path.relative_to(ROOT)} is {path.stat().st_size} bytes" for path in paths if path.stat().st_size > LIMIT]
+    bad = [
+        f"{path.relative_to(ROOT)} is {path.stat().st_size} bytes"
+        for path in paths
+        if path.stat().st_size > LIMIT
+    ]
     assert not bad, "merge-race modules must stay split:\n" + "\n".join(bad)
 
 

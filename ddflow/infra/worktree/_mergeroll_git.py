@@ -52,8 +52,13 @@ def _staged_entry(tree: Path, path: str) -> tuple[str, str] | None:
     r = _W.git(tree, "ls-files", "-s", "--", _literal(path))
     if not r.ok:
         return None
-    mode, blob, stage = [*r.out.split("\t", 1)[0].split(), "", "", ""][:3]
-    return (mode, blob) if stage == "0" else ("", "")
+    for line in r.out.splitlines():
+        metadata, reported = line.split("\t", 1)
+        if reported != path:
+            continue  # a literal directory pathspec also matches its children
+        mode, blob, stage = [*metadata.split(), "", "", ""][:3]
+        return (mode, blob) if stage == "0" else ("", "")
+    return ("", "")
 
 
 def _unmerged_entries(tree: Path, path: str) -> tuple[tuple[str, str, str], ...] | None:
@@ -63,7 +68,10 @@ def _unmerged_entries(tree: Path, path: str) -> tuple[tuple[str, str, str], ...]
         return None
     entries = []
     for line in r.out.splitlines():
-        mode, blob, stage = [*line.split("\t", 1)[0].split(), "", "", ""][:3]
+        metadata, reported = line.split("\t", 1)
+        if reported != path:
+            continue
+        mode, blob, stage = [*metadata.split(), "", "", ""][:3]
         if stage in {"1", "2", "3"}:
             entries.append((mode, blob, stage))
     return tuple(entries)

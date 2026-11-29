@@ -9,12 +9,12 @@ from pathlib import Path
 from ddflow.adapters.fs import link_file_exclusive, scan_capture_entries
 
 from .. import fsio as RFS
-from ._mergeroll_capture import (
-    _CAPTURE_FORMAT,
-    _CAPTURE_MARKER,
-    _CAPTURE_PAYLOAD,
-    _CAPTURE_PENDING_FORMAT,
-)
+
+_CAPTURE_MARKER = "CAPTURE"
+_CAPTURE_PAYLOAD = "payload"
+_CAPTURE_FORMAT = b"ddflow merge put-back capture v1\n"
+_CAPTURE_PENDING_FORMAT = b"ddflow merge put-back capture pending\n"
+_CAPTURE_DIR_MODE = 0o700
 
 #: Crash recovery is deliberately bounded; reaching either limit leaves named recovery state.
 _RECOVERY_DIRS = 32

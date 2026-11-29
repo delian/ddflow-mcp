@@ -272,3 +272,18 @@ def test_preplanted_private_index_symlink_is_never_followed_or_removed(tmp_path,
     assert problem
     assert candidate.is_symlink()
     assert victim.read_bytes() == b"do not overwrite\n"
+
+
+def test_directory_prefix_entries_are_not_exact_path_ownership(tmp_path, monkeypatch):
+    """A literal pathspec also matches a directory's children; index ownership needs an exact name."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    blob = "a" * 40
+    other = "b" * 40
+    listing = f"100644 {blob} 0\tpkg/peer.txt\n100644 {other} 2\tpkg/conflict.txt\n"
+    monkeypatch.setattr(W, "git", lambda *_args, **_kw: G.GitResult(0, listing, ""))
+
+    assert RB._staged_entry(tmp_path, "pkg") == ("", "")
+    assert RB._unmerged_entries(tmp_path, "pkg") == ()
+    assert RB._staged_entry(tmp_path, "pkg/peer.txt") == ("100644", blob)
+    assert RB._unmerged_entries(tmp_path, "pkg/conflict.txt") == (("100644", other, "2"),)
