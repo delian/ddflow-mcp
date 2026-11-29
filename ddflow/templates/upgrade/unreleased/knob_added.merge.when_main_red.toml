@@ -5,5 +5,5 @@ kind = "knob_added"
 key = "merge.when_main_red"
 new = '"promiscuous"'
 why = "The working merge target is a first-class red state (`ddflow main`: green, red or unknown); what a merge does while it is red."
-effect = "promiscuous (default): proven-unrelated merges land, overlap or unknown overlap is held. hold: refuses unrelated merges. warn: lands with a warning. allow: lands under an explicit policy."
+effect = "promiscuous (default): changed paths and failed-test reach prove unrelated merges; overlap or unknown reach is held. Existing explicit hold/warn values are preserved. allow lands under a person-approved policy with explicit merge-progress evidence and no red warning."
 impact = "additive"

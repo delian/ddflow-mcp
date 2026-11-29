@@ -27,13 +27,19 @@ default branch, not necessarily a branch literally named `main`.
 
 `[merge].when_main_red` has four modes:
 
-- `promiscuous` (default): land only when the branch is proven unrelated to red tests/files;
-  overlap or unknown overlap is held and names the evidence.
+- `promiscuous` (default): land only when the changed paths and the existing configured test-reach
+  selector prove the change unrelated to every new failing test. Directly changing a failing test,
+  changing a file that reaches it, unknown paths, a post-merge-check-only red, and cut, hub-limited
+  or unreadable reach evidence are held; unknown is never treated as unrelated.
 - `hold`: refuse every merge that does not fix the red working branch.
 - `warn`: land the branch and name the red working branch.
-- `allow`: land the branch under an explicit operator policy, without a red warning.
+- `allow`: land under the explicit person-approved operator policy without a red warning; merge
+  progress still records the red state and the effective `allow` policy as evidence.
 
-Known-red ids never make the working branch red.
+The merge records the effective policy and its overlap decision in progress output for CLI and MCP
+callers. Existing explicit `hold` and `warn` settings remain valid and are not rewritten by upgrade;
+only the default for an unset knob changes to `promiscuous`. Known-red ids never make the working
+branch red.
 
 Prompt examples: "is main green?" is `ddflow main` (over MCP the `main` object of `ddflow_status` (`ddflow_view` with `action=status`), which has the state, the owner, the fix task and the new failing ids; `--file` and `--full` are CLI only);
 "let merges through while main is red" is `ddflow config merge.when_main_red warn` (over MCP

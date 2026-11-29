@@ -43,7 +43,7 @@ from .merge_landing import (
     _scope_fields,
     _when,
 )
-from .merge_mainred import _main_red_gate, _with_main_bug
+from .merge_mainred import _source_with_red_gate, _with_main_bug
 from .merge_records import (
     _record_forced,
     _record_moves,
@@ -196,17 +196,13 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
             "worktree.merged", f"cannot merge {item}: {blocked}", id=item, sha="", dirty=[]
         )
     target = FS.target(repo, cfg, it, st)
-    if cfg.merge.when_main_red != "promiscuous":
-        if (held_back := _main_red_gate(repo, cfg, st, item, target, it, "", on_progress)) is not None:
-            return held_back
     borrowed = not it.worktree  # claimed --no-worktree: land the branch it was worked on
-    source = _what_to_land(repo, cfg, st, it, target, branch, called_from)
+    source = _source_with_red_gate(
+        repo, cfg, st, it, target, item, branch, called_from, on_progress
+    )
     if isinstance(source, O.Outcome):
         return source
     wt, dirty, outside = source
-    if cfg.merge.when_main_red == "promiscuous":
-        if (held_back := _main_red_gate(repo, cfg, st, item, target, it, wt.branch, on_progress)) is not None:
-            return held_back  # DX-main-red-state: working branch is red and this item does not fix it
     if (
         refusal := _landing_refusal(repo, cfg, st, it, wt, dirty, item, allow_dirty, allow_empty)
     ) is not None:

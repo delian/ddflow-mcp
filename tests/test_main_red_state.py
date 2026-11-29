@@ -17,7 +17,6 @@ from helpers import state as _state
 
 from ddflow.api import main_state as MS
 from ddflow.config import Config
-from ddflow.core import globs as GL
 from ddflow.core.model import State
 from ddflow.core.records import Bug, Item
 from ddflow.services import baseline_store as BS
@@ -244,32 +243,67 @@ def test_hold_refuses_an_unrelated_merge_and_warn_only_says_so() -> None:
     refuse, warn = MW.merge_verdict(cfg, red, "T5")
     assert not refuse and "main is red" in warn.lower()
     cfg.merge.when_main_red = "allow"
-    assert MW.merge_verdict(cfg, red, "T5") == ("", "")
+    refuse, evidence = MW.merge_verdict(cfg, red, "T5")
+    assert not refuse and "explicit operator policy" in evidence and "allow" in evidence
     assert MW.merge_verdict(cfg, red, "T9") == ("", "")
     green = _eval(State(), cfg, _shas(2), {})
     assert MW.merge_verdict(cfg, green, "T5") == ("", "")
 
 
-def test_claim_globs_cover_directories_and_wildcards_for_red_test_reach() -> None:
-    assert GL.inside("tests/test_red.py", "tests/")
-    assert GL.inside("tests/test_red.py", "tests")
-    assert GL.inside("tests/sub/test_red.py", "tests/*")
+def test_promiscuous_uses_changed_files_and_failed_test_reach(tmp_path, monkeypatch) -> None:
+    state = MW.MainState(MW.RED, branch="main", new=("tests/test_red.py::test_red",), checks=())
+    monkeypatch.setattr(LM.CH, "changed_paths", lambda *args, **kwargs: ["components/unrelated.py"])
+    monkeypatch.setattr(LM.TS, "select", lambda *args, **kwargs: LM.TS.Selection(base="main"))
+    assert LM._proven_unrelated(tmp_path, tmp_path, Config(), state, "main", "feature") is True
+
+    reached = LM.TS.Selection(
+        base="main", tests=[LM.TS.Selected("tests/test_red.py", "imports components.reached")]
+    )
+    monkeypatch.setattr(LM.TS, "select", lambda *args, **kwargs: reached)
+    assert LM._proven_unrelated(tmp_path, tmp_path, Config(), state, "main", "feature") is False
 
 
-def test_promiscuous_only_proves_documentation_extensions_unrelated(tmp_path, monkeypatch) -> None:
-    state = MW.MainState(
-        MW.RED,
-        branch="main",
-        new=("tests/test_red.py::test_red",),
-        checks=(),
+def test_promiscuous_never_treats_unknown_reach_as_unrelated(tmp_path, monkeypatch) -> None:
+    state = MW.MainState(MW.RED, branch="main", new=("tests/test_red.py::test_red",), checks=())
+    monkeypatch.setattr(LM.CH, "changed_paths", lambda *args, **kwargs: ["components/unrelated.py"])
+    for selection in (
+        None,
+        LM.TS.Selection(base="main", full="a hub changed"),
+        LM.TS.Selection(base="main", unparsed=["components/unparsed.py"]),
+        LM.TS.Selection(base="main", cut=[LM.TS.Selected("tests/test_cut.py", "budget")]),
+        LM.TS.Selection(base="main", cut_at=["components.hub"]),
+    ):
+        monkeypatch.setattr(LM.TS, "select", lambda *args, _selection=selection, **kwargs: _selection)
+        assert LM._proven_unrelated(tmp_path, tmp_path, Config(), state, "main", "feature") is None
+    monkeypatch.setattr(LM.CH, "changed_paths", lambda *args, **kwargs: None)
+    assert LM._proven_unrelated(tmp_path, tmp_path, Config(), state, "main", "feature") is None
+
+
+def test_red_state_and_post_merge_checks_are_relative_to_the_working_branch() -> None:
+    cfg = Config()
+    foreign = State()
+    foreign.ci_results.append(_bad("f" * 40, "ruff check", subject="main-fix"))
+    history = _shas(2)
+    got = MW.evaluate(
+        foreign, cfg, head=history[0], history=history, load=_loader({}), branch="release/2.x"
     )
-    it = type("Item", (), {"branch": "feature", "globs": ["docs/**"]})()
-    monkeypatch.setattr(
-        LM.CH,
-        "changed_paths",
-        lambda *args, **kwargs: ["docs/conf.py"],
+    assert got.state == MW.UNKNOWN and got.branch == "release/2.x"
+    assert got.as_dict()["branch"] == got.compact()["branch"] == "release/2.x"
+    assert "release/2.x" in got.line()
+
+    local = State()
+    local.ci_results.append(_bad(history[0], "ruff check", subject="release-fix"))
+    got = MW.evaluate(
+        local, cfg, head=history[0], history=history, load=_loader({}), branch="release/2.x"
     )
-    assert LM._proven_unrelated(tmp_path, state, it, "main", "feature") is None
+    assert got.red and got.owner == "release-fix"
+
+
+def test_existing_hold_warn_and_new_policy_values_remain_configurable(repo: Path) -> None:
+    _init(repo)
+    for mode in ("hold", "warn", "allow", "promiscuous"):
+        run_cli(repo, "config", "merge.when_main_red", mode)
+        assert Config.load(repo).merge.when_main_red == mode
 
 
 def test_promiscuous_is_the_default_and_only_lands_proven_unrelated_changes() -> None:
@@ -440,54 +474,48 @@ def test_allow_lands_an_item_without_a_red_warning(repo: Path) -> None:
     code, out, err = run_cli(repo, "merge", "T5")
     assert code == 0, out + err
     assert "landing T5 anyway" not in out + err
+    assert "explicit operator policy" in out + err and "when_main_red = allow" in out + err
 
 
-def test_promiscuous_lands_proven_unrelated_and_holds_unknown_or_overlap(repo: Path) -> None:
+def _merge_new_file(repo: Path, item: str, path: str, content: str) -> tuple[int, str, str]:
+    run_cli(repo, "task", "add", item, "--title", "t", "--globs", path)
+    code, out, err = run_cli(repo, "claim", item)
+    assert code == 0, out + err
+    tree = repo / ".ddflow" / "worktrees" / item
+    target = tree / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content)
+    _git(tree, "add", path)
+    _git(tree, "commit", "-qm", f"{item}: change")
+    return run_cli(repo, "merge", item)
+
+
+def test_promiscuous_lands_unrelated_code_and_holds_failed_test_reach(repo: Path) -> None:
     _init(repo)
+    (repo / "components").mkdir()
+    (repo / "tests").mkdir()
+    (repo / "components/unrelated.py").write_text("VALUE = 1\n")
+    (repo / "components/reached.py").write_text("VALUE = 1\n")
+    (repo / "tests/test_red.py").write_text("import components.reached\n\ndef test_red():\n    assert True\n")
+    _git(repo, "add", "components/unrelated.py", "components/reached.py", "tests/test_red.py")
+    _git(repo, "commit", "-qm", "sources")
     first = _git(repo, "rev-parse", "HEAD")
     _record(repo, first, {})
     second = _commit(repo, "base")
     _record(repo, second, {"tests/test_red.py::test_red": "bang"})
 
-    run_cli(repo, "task", "add", "T5", "--title", "t", "--globs", "docs/guide.md")
-    code, out, err = run_cli(repo, "claim", "T5")
+    code, out, err = _merge_new_file(repo, "T5", "components/unrelated.py", "VALUE = 2\n")
     assert code == 0, out + err
-    tree = repo / ".ddflow" / "worktrees" / "T5"
-    (tree / "docs").mkdir(exist_ok=True)
-    (tree / "docs/guide.md").write_text("ok")
-    _git(tree, "add", "docs/guide.md")
-    _git(tree, "commit", "-qm", "T5: other")
-    code, out, err = run_cli(repo, "merge", "T5")
-    assert code == 0, out + err
-    assert "proven unrelated" in out + err
+    assert "proven unrelated" in out + err and "test reach" in out + err
 
-    run_cli(repo, "task", "add", "T6", "--title", "t", "--globs", "tests/test_red.py")
-    code, out, err = run_cli(repo, "claim", "T6")
-    assert code == 0, out + err
-    tree = repo / ".ddflow" / "worktrees" / "T6"
-    (tree / "tests").mkdir(exist_ok=True)
-    (tree / "tests/test_red.py").write_text("red")
-    _git(tree, "add", "tests/test_red.py")
-    _git(tree, "commit", "-qm", "T6: overlap")
-    code, out, err = run_cli(repo, "merge", "T6")
+    code, out, err = _merge_new_file(repo, "T6", "components/reached.py", "VALUE = 2\n")
     assert code == 3
-    assert "overlaps" in (out + err).lower()
-
-    run_cli(repo, "task", "add", "T7", "--title", "t", "--globs", "ddflow/a.py")
-    code, out, err = run_cli(repo, "claim", "T7")
-    assert code == 0, out + err
-    tree = repo / ".ddflow" / "worktrees" / "T7"
-    (tree / "ddflow").mkdir(exist_ok=True)
-    (tree / "ddflow/a.py").write_text("a = 1")
-    _git(tree, "add", "ddflow/a.py")
-    _git(tree, "commit", "-qm", "T7: unknown")
-    code, out, err = run_cli(repo, "merge", "T7")
-    assert code == 3
-    assert "could not prove" in (out + err).lower()
+    assert "overlaps" in (out + err).lower() and "test_red.py" in out + err
 
 
 def test_warn_lets_an_unrelated_item_land_while_main_is_red(repo: Path) -> None:
     _red_repo(repo)
+    run_cli(repo, "config", "merge.when_main_red", "hold")
     _commit(repo, "base.txt")  # claim from a head after the red records
     run_cli(repo, "task", "add", "T5", "--title", "t", "--globs", "t5.txt")
     code, out, err = run_cli(repo, "claim", "T5")

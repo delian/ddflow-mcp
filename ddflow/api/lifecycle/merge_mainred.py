@@ -1,69 +1,111 @@
-"""What `merge` does about a red main (DX-main-red-state): the hold and the bug it files.
+"""What `merge` does about a red working branch (DX-main-red-state).
 
 Part of `ddflow.api.lifecycle`; the state is `services/mainwatch.py`."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 
-from ...core import globs as GL
 from ...core import outcome as O
 from ...services import changes as CH
 from ...services import mainwatch as MW
+from ...services import testscope as TSC
+from ...services import testselect as TS
 from ..main_state import file_red
+from .merge_target import _what_to_land
+
+
+def _red_test_files(test_ids: Sequence[str]) -> set[str] | None:
+    """The files behind red pytest node ids; None when any id cannot name a test file."""
+    files: set[str] = set()
+    for test_id in test_ids:
+        if "::" not in test_id:
+            return None
+        path = test_id.split("::", 1)[0]
+        if not path.endswith(".py"):
+            return None
+        files.add(path)
+    return files or None
+
+
+def _uncertain(selection: TS.Selection | None) -> bool:
+    """A bounded, cut or unparsed selection is evidence of unknown reach, never of disjointness."""
+    return selection is None or bool(
+        selection.full or selection.unparsed or selection.cut or selection.cut_at
+    )
 
 
 def _proven_unrelated(
-    repo: Path, state: MW.MainState, it, target: str, source_branch: str
+    repo: Path,
+    tree: Path | None,
+    cfg,
+    state: MW.MainState,
+    target: str,
+    source_branch: str,
 ) -> bool | None:
-    """Promiscuous merge evidence: True proven unrelated, False overlapping,
-    None when changed paths or red test reach could not be proved."""
-    if state.checks:
+    """True for disjoint changed paths and failed-test reach, False for overlap, None for unknown.
+
+    The selector runs on the SOURCE worktree, not the primary checkout. Its normal configured
+    bounds remain safety bounds here: anything cut, hub-limited or unreadable fails closed.
+    """
+    test_files = _red_test_files(state.new)
+    if state.checks or test_files is None or tree is None or not source_branch:
         return None
-    red_tests = list(state.new)
-    test_files: list[str] = []
-    for test_id in red_tests:
-        if "::" not in test_id:
-            return None
-        test_file = test_id.split("::", 1)[0]
-        if not test_file.endswith(".py"):
-            return None
-        test_files.append(test_file)
-    test_files = sorted(set(test_files))
-    if not test_files or not source_branch:
+    changed = CH.changed_paths(repo, target, tip=source_branch, include=("committed",), fork=True)
+    if not changed:
         return None
-    changed = CH.changed_paths(
-        repo, target, tip=source_branch, include=("committed",), fork=True
-    )
-    if changed is None or not changed:
+    if test_files.intersection(changed):
+        return False
+    selection = TS.select(tree, target, changed=changed, **TSC.limits(cfg))
+    if _uncertain(selection):
         return None
-    globs = list(it.globs or ())
-    for test_file in test_files:
-        if any(path == test_file or GL.match(path, test_file) for path in changed):
-            return False
-        if any(GL.inside(test_file, glob) for glob in globs):
-            return False
-    def safe_doc(path: str) -> bool:
-        return path.endswith((".md", ".mdx", ".rst", ".txt"))
-    return True if all(safe_doc(path) for path in changed) else None
+    reached = {test.path for test in selection.tests}
+    return False if test_files.intersection(reached) else True
 
 
 def _main_red_gate(
-    repo: Path, cfg, st, item: str, target: str, it, source_branch: str, say
+    repo: Path,
+    cfg,
+    st,
+    item: str,
+    target: str,
+    it,
+    source_branch: str,
+    say,
+    tree: Path | None = None,
 ) -> O.Outcome | None:
-    """The refusal `[merge].when_main_red = hold` makes of a merge that does not fix a red main,
-    else None (a warning goes to ``say``). Nobody forces past it: the way through is the red's
-    fix task, or a person setting `[merge].when_main_red = warn`."""
+    """Apply the configured red-branch policy, with fail-closed promiscuous overlap evidence."""
     if cfg.merge.when_main_red not in MW.WHEN_MAIN_RED:
         return None
     state = MW.current(repo, cfg, st, branch=target)
-    unrelated = _proven_unrelated(repo, state, it, target, source_branch) if (
-        cfg.merge.when_main_red == "promiscuous" and state.red
-    ) else None
-    refuse, warn = MW.merge_verdict(cfg, state, item, unrelated=unrelated)
-    if warn and say:
-        say(warn)
+    unrelated = (
+        _proven_unrelated(repo, tree, cfg, state, target, source_branch)
+        if cfg.merge.when_main_red == "promiscuous" and state.red
+        else None
+    )
+    refuse, evidence = MW.merge_verdict(cfg, state, item, unrelated=unrelated)
+    if evidence and say:
+        say(evidence)
     return O.refused("worktree.merged", refuse, id=item, sha="", dirty=[]) if refuse else None
+
+
+def _source_with_red_gate(repo, cfg, st, it, target, item, branch, called_from, say):
+    """Choose the source, applying hold/warn before that read and promiscuous after it.
+
+    Promiscuous needs the actual source branch and worktree for changed-path/test-reach evidence;
+    the other policies retain their historical refusal before source inspection.
+    """
+    if cfg.merge.when_main_red != "promiscuous":
+        held = _main_red_gate(repo, cfg, st, item, target, it, "", say)
+        if held is not None:
+            return held
+    source = _what_to_land(repo, cfg, st, it, target, branch, called_from)
+    if isinstance(source, O.Outcome) or cfg.merge.when_main_red != "promiscuous":
+        return source
+    wt = source[0]
+    held = _main_red_gate(repo, cfg, st, item, target, it, wt.branch, say, tree=wt.path)
+    return held if held is not None else source
 
 
 def _with_main_bug(ci_after: dict, repo: Path, cfg, agent: str) -> dict:

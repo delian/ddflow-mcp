@@ -110,7 +110,7 @@ class MainState:
         out: dict[str, Any] = {
             "state": self.state,
             "head": self.head,
-            "branch": self.branch,
+            "branch": self.branch or "main",
             "verified": self.verified,
             "evidence": self.evidence,
             "record": self.record,
@@ -139,6 +139,7 @@ class MainState:
         The shas stay out: a sha in status would change with every commit of a pinned fixture."""
         out: dict[str, Any] = {
             "state": self.state,
+            "branch": self.branch or "main",
             "evidence": self.evidence,
             "new_count": len(self.new),
             "owner": self.owner,
@@ -200,13 +201,21 @@ def _failed_ids(result: dict[str, Any]) -> list[str]:
     return [i for i in out if i]
 
 
-def _streak(st: Any) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
-    """``(failed streak newest first, the newest passed main result)``: the streak is the
-    failures since the last pass (empty when the latest main result passed). A result that
-    says ``unavailable`` is neither: the check could not run."""
+def _streak(
+    st: Any, history: Sequence[str] | None = None
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """The failed streak and newest pass on THIS branch, newest evidence first.
+
+    A result carrying a sha outside the target history belongs to another working branch. Legacy
+    results without a sha retain their prior meaning; ``evaluate``'s direct callers can also omit
+    history for compatibility with the original, unscoped pure-evidence API.
+    """
     streak: list[dict[str, Any]] = []
+    branch_shas = set(history) if history is not None else None
     for r in reversed(st.ci_results):
         if r.get("stage") not in MAIN_STAGES:
+            continue
+        if branch_shas is not None and r.get("sha") and r.get("sha") not in branch_shas:
             continue
         if r.get("status") == "unavailable":
             continue  # the check could not run: not a failure, and no pass either (B3227b88c1a)
@@ -296,8 +305,8 @@ class _Checks:
     last_ok: dict[str, Any] | None = None
 
 
-def _check_evidence(st: Any, cfg: Any) -> _Checks:
-    streak, last_ok = _streak(st)
+def _check_evidence(st: Any, cfg: Any, history: Sequence[str] | None = None) -> _Checks:
+    streak, last_ok = _streak(st, history)
     ids = sorted({c for r in streak for c in _failed_ids(r)})
     bugs, cleared = _bugs_of(st, cfg, ids)
     first = streak[-1] if streak else {}
@@ -390,7 +399,7 @@ def evaluate(
     """The state of main from the folded ``st``, ``history`` (shas, head first) and ``load``
     (a sha's baseline record or None). Pure: no git, no file."""
     max_behind = max(0, int(getattr(getattr(cfg, "baseline", None), "max_behind", 0) or 0))
-    chk = _check_evidence(st, cfg)
+    chk = _check_evidence(st, cfg, history if branch else None)
     suite = _suite_evidence(st, cfg, history, load, max_behind)
     common = _common(st, head, chk, suite)
     common["branch"] = branch or "main"
@@ -445,6 +454,12 @@ def fixes_main(state: MainState, item: str) -> bool:
     return item in state.fix_tasks or (bool(state.owner) and item == state.owner)
 
 
+def _new_tests_text(cfg: Any, state: MainState) -> str:
+    wire = state.as_dict(cfg)
+    more = f" (+{wire['new_more']} more)" if wire["new_more"] else ""
+    return ", ".join(wire["new"]) + more
+
+
 def merge_verdict(
     cfg: Any, state: MainState, item: str, *, unrelated: bool | None = None
 ) -> tuple[str, str]:
@@ -456,15 +471,22 @@ def merge_verdict(
     if mode == "warn":
         return "", f"{text}: landing {item} anyway ([merge].when_main_red = warn)"
     if mode == "allow":
-        return "", ""
+        return "", (
+            f"{text}: landing {item} under the explicit operator policy "
+            "([merge].when_main_red = allow)"
+        )
     if mode == "promiscuous":
         branch = state.branch or "working branch"
         if unrelated is True:
-            return "", f"{text}: landing {item} (proven unrelated to red tests/files; [merge].when_main_red = promiscuous)"
+            return "", (
+                f"{text}: landing {item} (proven unrelated to red tests/files by changed paths "
+                "and failed-test reach; [merge].when_main_red = promiscuous)"
+            )
         if unrelated is False:
             return (
                 f"cannot merge {item}: {text}. The change overlaps the red tests/files on "
-                f"{branch} ([merge].when_main_red = promiscuous).",
+                f"{branch}: {_new_tests_text(cfg, state)} "
+                "([merge].when_main_red = promiscuous).",
                 "",
             )
         return (
