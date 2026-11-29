@@ -326,6 +326,33 @@ def _argv(spec: Spec, inp: Inputs, model: str, profile: str, cwd: str, binary: s
     return argv
 
 
+_BACKGROUND_ARGS = ("run_in_background", "background", "is_background")
+_KNOWN_FACT = ("verified", "documented")
+
+
+def _native_safety_why(f: Facts) -> str:
+    """Why a native call cannot safely carry long work without detaining its control session."""
+    native = f.native
+    assert native is not None
+    if native.blocking != "no":
+        return (
+            f"native.blocking={native.blocking}: a blocking or unrecorded native call may not "
+            "carry long work; use a detached process"
+        )
+    if native.blocking_status not in _KNOWN_FACT:
+        return f"native.blocking=no is {native.blocking_status}, not known nonblocking"
+    if native.background != "yes":
+        return f"native.background={native.background}: no known background native route"
+    if native.background_status not in _KNOWN_FACT:
+        return f"native.background=yes is {native.background_status}, not a known background route"
+    if not any(
+        native.arguments.get(key) is True and key not in native.unverified_args
+        for key in _BACKGROUND_ARGS
+    ):
+        return "the native call has no effective background argument on record"
+    return ""
+
+
 def _native_why(spec: Spec, inp: Inputs) -> str:
     """Why the caller's own native subagent call cannot start this worker ("" = it can)."""
     f = inp.facts
@@ -335,6 +362,8 @@ def _native_why(spec: Spec, inp: Inputs) -> str:
         return f"{spec.worker} has no native subagent call on record"
     if inp.master != spec.worker:
         return f"the caller is {inp.master or 'unknown'}; a native call starts its own harness"
+    if why := _native_safety_why(f):
+        return why
     asked = [
         k
         for k, v in (
