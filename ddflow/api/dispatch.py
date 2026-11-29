@@ -189,9 +189,7 @@ def _complete_marker_locked(
     # Complete only after proving the event exists in the authoritative log. This is
     # never a way to cancel another process's still-unrecorded reservation.
     FS.atomic_write(done, json.dumps(material))
-    if pending is not None and not _delete_if_same(
-        pending, stream.get("_reservation_digest")
-    ):
+    if pending is not None and not _delete_if_same(pending, stream.get("_reservation_digest")):
         return False
     FS.fsync_dir(done.parent)
     # Reuse only the decision's verified checkpoint; otherwise repair from the log.

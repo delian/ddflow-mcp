@@ -318,13 +318,13 @@ def _attach_approval(result: dict[str, Any], row: dict[str, Any], why: str) -> d
     return result
 
 
-def _off_visibility(
-    cfg, row, verb, item, lane, controller, repo
-) -> dict[str, Any]:
+def _off_visibility(cfg, row, verb, item, lane, controller, repo) -> dict[str, Any]:
     result = _off_action(row, verb, lane, item)
     identity = row.get("approval")
-    if verb == "approve-relay" and isinstance(identity, dict) and all(
-        identity.get(key) for key in ("id", "digest", "expires_at")
+    if (
+        verb == "approve-relay"
+        and isinstance(identity, dict)
+        and all(identity.get(key) for key in ("id", "digest", "expires_at"))
     ):
         result = _attach_approval(result, row, str(row.get("verb") or "approve-relay"))
         result["next_call"] = _monitor_call(cfg, row, verb, item, lane, controller, repo)

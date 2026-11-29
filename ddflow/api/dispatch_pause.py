@@ -228,9 +228,7 @@ def _saved_transition(value: Any) -> tuple[int | str, ...] | None:
     return known
 
 
-def _newer_pause_flag(
-    log, before: Any, default: bool, saved_transition: Any = None
-) -> bool | None:
+def _newer_pause_flag(log, before: Any, default: bool, saved_transition: Any = None) -> bool | None:
     """Read appended flags which cannot predate the saved authoritative transition."""
     known = _saved_transition(saved_transition)
     try:
