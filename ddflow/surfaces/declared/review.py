@@ -274,7 +274,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "replace",
                 type="boolean",
-                help="triage: replace a settled verdict",
+                help="triage: required to re-triage a settled finding",
                 cli_only=True,
             ),
         ),
@@ -334,7 +334,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "replace",
                 type="boolean",
-                help="Replace a settled verdict.",
+                help="Required for every settled-finding re-triage.",
                 mcp_only=True,
             ),
         ),
