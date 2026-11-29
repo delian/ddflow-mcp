@@ -732,6 +732,7 @@
     "note": ["str"],
     "optimistic": ["list"],
     "resources": ["list"],
+    "session": ["str"],
     "ttl_s": ["int"],
     "worktree": ["str"]
    },
@@ -767,9 +768,11 @@
    "fields": {
     "at": ["float"],
     "branch": ["str"],
+    "event": ["str"],
     "globs": ["list"],
     "holder": ["str"],
     "resources": ["list"],
+    "session": ["str"],
     "worktree": ["str"]
    },
    "v": 1
