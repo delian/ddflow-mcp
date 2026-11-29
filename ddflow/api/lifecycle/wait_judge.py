@@ -237,6 +237,21 @@ def _judge_lease(st, cfg, target: str, others: dict[str, Any]) -> dict[str, Any]
     claimed, the caller goes on to what it was waiting to do."""
     out: dict[str, Any] = {"why": "", "waiting_on": [], "ready": [], "blocked": []}
     unfinished = {i: lz for i, lz in others.items() if not st.items[i].terminal}
+    if target in st.items:
+        lz = unfinished.get(target)
+        if lz is not None:
+            return {
+                **out,
+                "status": "blocked",
+                "waiting_on": [target],
+                "why": f"{target} is held by {lz.holder}",
+            }
+        return {
+            **out,
+            "status": "ready",
+            "ready": [target],
+            "why": f"no live lease holds item {target}",
+        }
     by_holder = {i: lz for i, lz in unfinished.items() if lz.holder == target}
     shared = shared_globs(cfg)
     held = by_holder or {

@@ -49,6 +49,13 @@ def test_wait_on_a_holder_blocks_while_it_holds_anything(proj):
     assert not out.data["woke"] and out.data["waiting_on"] == ["T1"], out.data
 
 
+def test_wait_on_an_item_id_blocks_while_the_item_is_held(proj):
+    out = A.wait(proj, lease="T1", timeout_s=0, agent=WAITER)
+    assert not out.data["woke"], out.data
+    assert out.data["waiting_on"] == ["T1"], out.data
+    assert "agent-holder" in out.reason, out.reason
+
+
 def test_wait_on_a_free_file_is_ready_at_once(proj):
     out = A.wait(proj, lease="src/free.py", timeout_s=0, agent=WAITER)
     assert out.data["woke"] and out.data["ready"] == ["src/free.py"], out.data
