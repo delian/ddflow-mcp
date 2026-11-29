@@ -450,7 +450,7 @@ def _needs_fix_task(st, b, cfg=None) -> bool:
 
 
 def _bind_existing_fix_task(
-    log, st, b, task_id: str, *, dry_run: bool
+    log, st, b, task_id: str, cfg, *, dry_run: bool
 ) -> O.Outcome:
     """Bind one bug to an existing task and append both sides of the fix link."""
     it = st.items.get(task_id)
@@ -461,7 +461,7 @@ def _bind_existing_fix_task(
             id=b.id,
             task=task_id,
         )
-    if b.fix_task and b.fix_task != task_id:
+    if b.fix_task and b.fix_task != task_id and not _needs_fix_task(st, b, cfg):
         return O.refused(
             "bug.file_tasks",
             f"bug {b.id} already has fix task {b.fix_task}",
@@ -531,7 +531,9 @@ def bug_file_tasks(
                     id=bug_id,
                 )
             if task_id:
-                return _bind_existing_fix_task(log, st, b, task_id, dry_run=dry_run)
+                return _bind_existing_fix_task(
+                    log, st, b, task_id, cfg, dry_run=dry_run
+                )
         todo = sorted(
             (
                 b

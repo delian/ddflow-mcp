@@ -136,3 +136,25 @@ def test_mcp_can_bind_an_open_bug_to_an_existing_task(repo):
     assert st.bugs["B-two"].fix_task == "T-existing"
     assert "B-two" in st.items["T-existing"].fixes
     assert "fix-B-two" not in st.items
+
+
+def test_binding_replaces_a_stale_removed_fix_task(repo):
+    seed(repo)
+    log = EventLog(repo, "seed")
+    log.append(
+        "task.added",
+        "T-stale",
+        {"title": "stale fix", "globs": ["src/a.py"], "extra": {"fixes": ["B-one"]}},
+    )
+    log.append("bug.found", "B-one", {"summary": "first stray", "fix_task": "T-stale"})
+    log.append("task.removed", "T-stale", {"reason": "removed"})
+    log.append(
+        "task.added",
+        "T-existing",
+        {"title": "existing implementation", "globs": ["src/a.py"], "tags": ["feature"]},
+    )
+    body = call(repo, {"id": "B-one", "task": "T-existing"})
+    assert body["linked"] == ["B-one"], body
+    st = state(repo)
+    assert st.bugs["B-one"].fix_task == "T-existing"
+    assert "B-one" in st.items["T-existing"].fixes
