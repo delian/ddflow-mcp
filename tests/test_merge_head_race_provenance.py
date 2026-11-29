@@ -1,0 +1,152 @@
+"""Bc803dd965d: merge rollback requires lineage joined before Git's first stage write."""
+
+from test_merge_head_race import RACE, _join, _put_back, _repo, _run
+
+from ddflow.config import Config
+from ddflow.infra import git as G
+from ddflow.infra import worktree as W
+from ddflow.infra.worktree import _merge as M
+from ddflow.infra.worktree import _merge_provenance as MP
+
+
+def test_preobservation_same_source_replacement_survives(tmp_path, monkeypatch):
+    """A peer restart before the first post-attempt observation is never this attempt's."""
+    repo = _repo(tmp_path)
+    real = W.git
+    replaced = []
+
+    def fail_after_peer_restarts(where, *args, **kw):
+        if args[:3] == ("merge", "--no-ff", "-m"):
+            staged = real(where, "merge", "--no-ff", "--no-commit", "item")
+            assert staged.ok, staged.err
+            assert real(repo, "merge", "--quit").ok
+            assert real(repo, "reset", "--merge").ok
+            restarted = real(repo, "merge", "--no-ff", "--no-commit", "item")
+            assert restarted.ok, restarted.err
+            replaced.append(restarted)
+            return G.GitResult(128, "", RACE)
+        return real(where, *args, **kw)
+
+    monkeypatch.setattr(W, "git", fail_after_peer_restarts)
+
+    r = M._merge_here(repo, Config(), "item", "merge item")
+
+    assert replaced
+    assert not r.ok and "is as it was" not in r.err
+    assert G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
+    assert (repo / "code.py").read_text() == "item\n"
+    assert (repo / "new.py").exists()
+
+
+def test_unprovenanced_put_back_cannot_adopt_a_restarted_manual_merge(tmp_path):
+    """Entry measurements are not provenance: an unknown ongoing manual merge stays intact."""
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert G.run(repo, "merge", "--quit").ok
+    assert G.run(repo, "reset", "--merge").ok
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+
+    paths, problems = MP._put_back(repo, "item", start)
+
+    assert paths == [] and problems
+    assert G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
+    assert (repo / "code.py").read_text() == "item\n"
+    assert (repo / "new.py").exists()
+
+
+def test_duplicate_settled_attempt_lines_are_an_ambiguous_rid(tmp_path):
+    """Even two identical settled records cannot vote their way into authorization."""
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert _join(repo).ok
+    message = repo / ".git" / "MERGE_MSG"
+    line = next(line for line in message.read_text().splitlines() if "ddflow-merge-attempt" in line)
+    message.write_text(f"{message.read_text().rstrip()}\n{line}\n")
+
+    paths, problems = MP._put_back(
+        repo, "item", start, provenance=MP._observe_merge_attempt(repo, "", "item")
+    )
+
+    assert paths == [] and problems
+    assert "ambiguous" in problems[0]
+    assert G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
+    assert (repo / "code.py").read_text() == "item\n"
+    assert (repo / "new.py").exists()
+
+
+def test_same_source_replacement_after_a_truthful_join_invalidates_it(tmp_path):
+    """The first candidate and durable comparison include token plus distinct path identities."""
+    from test_merge_head_race import _JOINED
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    provenance = _JOINED[repo] if _join(repo).ok else None
+    assert provenance is not None and not provenance.error
+    source_oid = _run(repo, "rev-parse", "item")
+    assert provenance.candidate[:2] == (provenance.candidate[0], source_oid)
+    assert provenance.candidate[0] and provenance.candidate[2] is not None
+    assert G.run(repo, "merge", "--quit").ok
+    assert G.run(repo, "reset", "--merge").ok
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+
+    paths, problems = _put_back(repo, "item", start)
+
+    assert paths == [] and problems
+    assert G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
+    assert (repo / "code.py").read_text() == "item\n"
+
+
+def test_squash_absent_marker_is_a_strategy_scoped_rid_not_stale_or_foreign(tmp_path):
+    repo = _repo(tmp_path)
+    token = MP._new_merge_attempt()
+    args = MP._merge_attempt_args(
+        ["merge", "--no-ff", "--no-commit", "-m", "joined squash", "item"], token
+    )
+    assert G.run(repo, *args).ok
+    staging = MP._observe_merge_attempt(repo, token, "item")
+    assert MP._drop_own_merge_head(repo, "item", staging) == []
+
+    provenance = MP._observe_merge_attempt(repo, token, "item", squash=True)
+
+    assert not provenance.error
+    assert provenance.candidate[0] == token
+    assert provenance.candidate[1] == "<squash-no-merge-head>"
+    assert provenance.candidate[2] is None
+    assert MP._merge_head_is_current(repo, provenance)
+    assert not MP._merge_head_is_current(repo, provenance, "item", squash=False)
+    assert not MP._merge_head_is_current(repo, provenance, "item", squash=None)
+
+
+def test_ordinary_joined_put_back_still_completes(tmp_path):
+    """A single truthful no-ff lineage restores paths and removes only its marker."""
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert _join(repo).ok
+
+    paths, problems = _put_back(repo, "item", start)
+
+    assert problems == [] and set(paths) == {"code.py", "new.py"}
+    assert not G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
+    assert (repo / "code.py").read_text() == "base\n"
+    assert not (repo / "new.py").exists()
+
+
+def test_an_already_open_merge_is_neither_restarted_nor_aborted(tmp_path):
+    repo = _repo(tmp_path)
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+
+    r = M._merge_here(repo, Config(), "item", "another merge")
+
+    assert not r.ok
+    assert _run(repo, "rev-parse", "MERGE_HEAD") == _run(repo, "rev-parse", "item")
+    assert (repo / "code.py").read_text() == "item\n"
+
+
+def test_provenance_comment_does_not_leak_into_successful_commit_message(tmp_path):
+    repo = _repo(tmp_path)
+
+    r = M._merge_here(repo, Config(), "item", "merge item")
+
+    assert r.ok, r.err
+    assert _run(repo, "log", "-1", "--pretty=%B") == "merge item"
