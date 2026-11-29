@@ -88,27 +88,31 @@ def test_b8be6c39eaf_text_priority_column_is_opt_in(repo):
 
     code, alias, err = run_cli(repo, "task", "list", "--priority")
     assert code == 0 and alias == text, err
-    assert _json_rows(repo, "list", "task", "--priority")["rows"] == _json_rows(
-        repo, "list", "task"
-    )["rows"], "the text selector neither filters nor changes the JSON projection"
+    assert (
+        _json_rows(repo, "list", "task", "--priority")["rows"]
+        == _json_rows(repo, "list", "task")["rows"]
+    ), "the text selector neither filters nor changes the JSON projection"
 
 
 def test_non_item_rows_do_not_invent_a_priority(repo):
     _seed(repo)
     assert run_cli(repo, "bug", "found", "--id", "B1", "--summary", "b", "--no-task")[0] == 0
-    assert run_cli(
-        repo,
-        "research",
-        "add",
-        "--id",
-        "R1",
-        "--question",
-        "q",
-        "--verdict",
-        "CONFIRMED",
-        "--probe",
-        "p",
-    )[0] == 0
+    assert (
+        run_cli(
+            repo,
+            "research",
+            "add",
+            "--id",
+            "R1",
+            "--question",
+            "q",
+            "--verdict",
+            "CONFIRMED",
+            "--probe",
+            "p",
+        )[0]
+        == 0
+    )
     for kind in ("bug", "research"):
         assert all("priority" not in row for row in _json_rows(repo, "list", kind)["rows"])
 
