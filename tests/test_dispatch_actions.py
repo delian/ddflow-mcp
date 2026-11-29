@@ -34,6 +34,16 @@ def test_default_contract_delay_matches_dispatch_config(cfg):
     assert stream["next_check_s"] == 60
 
 
+def test_real_dispatch_with_world_facts_honors_configured_delay(repo):
+    assert run_cli(repo, "config", "--set", "dispatch.next_check_s", "60")[0] == 0
+
+    stream = dispatch(repo, agent="controller", mode="plan", briefs=False)
+
+    assert stream.exit == 0
+    assert stream.data["next_in_s"] == 60
+    assert stream.data["next_check_s"] == 60
+
+
 def test_dispatch_fixture_has_one_typed_stream_and_stable_action_ids(log, cfg):
     st = _state(log)
     log.append("task.added", "READY3", {"parent": "P1", "priority": 5, "globs": ["r3/*"]})

@@ -2,28 +2,11 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
-from ..adapters import digest as DG
-from ..infra import fsio as FS
 from ..infra import procowner as PO
-from .dispatch_pause import _PENDING_MAX_BYTES
-
-
-def _pending_document(path: Path) -> tuple[dict[str, Any] | None, str | None]:
-    """Read and validate a bounded no-follow marker version."""
-    raw = FS.read_regular_file_nofollow(path, limit=_PENDING_MAX_BYTES + 1)
-    if raw is None or len(raw) > _PENDING_MAX_BYTES:
-        return None, None
-    try:
-        material = json.loads(raw)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
-        return None, None
-    if not isinstance(material, dict):
-        return None, None
-    return material, DG.content_digest(raw)
+from .dispatch_pause import _pending_document
 
 
 def _pending_process(log, pending: Path, resident: PO.Instance) -> tuple[str, str | None]:

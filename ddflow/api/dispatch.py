@@ -172,7 +172,7 @@ def _complete_marker_locked(
     pending: Path | None = None,
     checkpoint: dict | None = None,
 ) -> bool:
-    material = FS.read_json(done)
+    material = _pending_document(done)[0]
     if not isinstance(material, dict):
         material = {}
     audit = material.get("audit")
@@ -180,7 +180,7 @@ def _complete_marker_locked(
         audit = stream.get("_audit_locator") or _recent_audit_locator(log, stream["fingerprint"])
     if not _audit_is_proven(log, stream["fingerprint"], audit):
         _rebuild_index(log)
-        refreshed = FS.read_json(done)
+        refreshed = _pending_document(done)[0]
         if isinstance(refreshed, dict):
             material.update(refreshed)
         audit = material.get("audit")
@@ -282,7 +282,7 @@ def _begin_tick_locked(
     fingerprint = stream["fingerprint"]
     pending, done = _tick_paths(log.root, fingerprint)
     if done.exists():
-        material = FS.read_json(done)
+        material = _pending_document(done)[0]
         if (
             isinstance(material, dict)
             and material.get("fingerprint") is not None
@@ -728,7 +728,7 @@ def _audit_tick_inner(read: _Read, stream: dict[str, Any]) -> bool | None:
 def _pending_wait_action(read: _Read, stream: dict[str, Any]) -> dict[str, Any]:
     fingerprint = stream["fingerprint"]
     pending, _done = _tick_paths(read.repo, fingerprint)
-    marker = FS.read_json(pending)
+    marker = _pending_document(pending)[0]
     if not isinstance(marker, dict):
         marker = {}
     owner = marker.get("reservation") if isinstance(marker.get("reservation"), dict) else {}

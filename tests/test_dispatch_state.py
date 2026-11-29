@@ -79,11 +79,14 @@ def test_restored_stale_done_marker_is_reconciled(repo):
         if event["kind"] == "dispatch.acted":
             event["kind"] = "session.note"
             encoded = json.dumps(event, separators=(",", ":"))
-            if len(encoded) < len(line):
-                event["data"]["snapshot_padding"] = "x" * (len(line) - len(encoded))
-                encoded = json.dumps(event, separators=(",", ":"))
+            # A note's free-form subject preserves the byte length without changing
+            # the acted payload retained by this synthetic crash-recovery fixture.
+            event["subject"] += "x" * (len(line) - len(encoded))
+            encoded = json.dumps(event, separators=(",", ":"))
             event["id"] = Event.from_json(encoded).compute_id()
-            snapshot_line = encoded
+            snapshot_line = json.dumps(event, separators=(",", ":"))
+            assert len(snapshot_line) == len(line)
+            assert Event.from_json(snapshot_line).compute_id() == event["id"]
         preserved.append(snapshot_line)
     log.shard.write_text("\n".join(preserved) + "\n", encoding="utf-8")
     assert not [ev for ev in log.read_all() if ev.kind == "dispatch.acted"]
@@ -323,6 +326,39 @@ def test_deeply_nested_pending_marker_fails_closed(repo):
     done.write_text("[" * 2000 + "]" * 2000)
     assert api._pending_document(done) == (None, None)
     assert api._pending_process(EventLog(repo, "controller"), done)[0] == "unknown"
+
+
+@pytest.mark.parametrize("marker_name", ["paused", "done"])
+def test_deeply_nested_derived_marker_is_rebuilt_or_unavailable(repo, marker_name):
+    from ddflow.api import dispatch as api
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "READY", "--title", "ready")
+    log = EventLog(repo, "controller")
+    planned = dispatch(repo, agent="controller", mode="plan", briefs=False)
+    if marker_name == "paused":
+        log.append("dispatch.paused", "dispatch", {"paused": True})
+        marker_path = api._index_dir(repo) / "paused.json"
+    else:
+        _pending, marker_path = api._tick_paths(repo, planned.data["fingerprint"])
+    marker_path.parent.mkdir(parents=True, exist_ok=True)
+    marker_path.write_text("[" * 2000 + "]" * 2000, encoding="utf-8")
+    if marker_name == "paused":
+        assert api._pause_state(log) is None
+
+    result = dispatch(repo, agent="controller", mode="tick", briefs=False)
+
+    dangerous = [
+        action
+        for action in result.data["actions"]
+        if action["verb"] in {"recover", "resume", "refill"}
+    ]
+    assert not dangerous
+    assert result.data["starts"] == []
+    if marker_name == "paused":
+        assert result.exit == 0 and result.data["state"] == "paused"
+    else:
+        assert result.exit == 2 and result.data["state"] == "blocked"
 
 
 def test_pending_marker_uses_bounded_nofollow_port(repo, monkeypatch):

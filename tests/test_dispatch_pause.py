@@ -344,6 +344,16 @@ def test_nonboolean_pause_payload_fails_closed(tmp_path, bad):
         _newer_pause_flag(log, [(path.name, 0, 0)], False)
 
 
+def test_rebuild_returns_valid_unpaused_boolean_not_unavailability(repo):
+    from ddflow.api import dispatch as api
+
+    log = EventLog(repo, "controller")
+    log.append("session.note", "fixture", {"text": "unrelated progress"})
+
+    assert api._rebuild_index(log) is False
+    assert api._pause_state(log) is False
+
+
 @pytest.mark.parametrize("suffix", [b'{"broken"\n', b"\x80bad\n"])
 def test_malformed_append_never_reuses_cached_pause(repo, suffix):
     import ddflow.api.dispatch_pause as pause_api

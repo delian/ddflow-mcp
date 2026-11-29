@@ -17,6 +17,20 @@ _PAUSE_PROOF = "sha256-prefix-v1"
 _PENDING_MAX_BYTES = 4096
 
 
+def _pending_document(path: Path) -> tuple[dict[str, Any] | None, str | None]:
+    """Read and validate a bounded no-follow marker version."""
+    raw = FS.read_regular_file_nofollow(path, limit=_PENDING_MAX_BYTES + 1)
+    if raw is None or len(raw) > _PENDING_MAX_BYTES:
+        return None, None
+    try:
+        material = json.loads(raw)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+        return None, None
+    if not isinstance(material, dict):
+        return None, None
+    return material, DG.content_digest(raw)
+
+
 def _index_dir(repo: Path) -> Path:
     return repo / ".ddflow" / "local" / "dispatch-state-v1"
 
@@ -296,7 +310,7 @@ def _newer_pause_flag(log, before: Any, default: bool, saved_transition: Any = N
 
 def _pause_state(log, checkpoint: dict | None = None) -> bool | None:
     """Return a verified pause value and optionally the exact proof that licensed it."""
-    marker = FS.read_json(_index_dir(log.root) / "paused.json")
+    marker = _pending_document(_index_dir(log.root) / "paused.json")[0]
     if not isinstance(marker, dict) or type(marker.get("paused")) is not bool:
         return None
     before = marker.get("mark")
@@ -331,14 +345,8 @@ def _quarantine_stale_done(log, tools, fingerprint: str) -> bool:
     _pending, done = tools["tick_paths"](repo, fingerprint)
     if not done.exists():
         return True
-    raw = FS.read_regular_file_nofollow(done, limit=_PENDING_MAX_BYTES + 1)
-    if raw is None or len(raw) > _PENDING_MAX_BYTES:
-        return False
-    try:
-        document = json.loads(raw)
-    except (OSError, UnicodeDecodeError, ValueError, json.JSONDecodeError):
-        return False
-    if not isinstance(document, dict) or not _append_only_forward(document.get("mark"), log):
+    document, document_fingerprint = _pending_document(done)
+    if document is None or not _append_only_forward(document.get("mark"), log):
         return False
     locator = document.get("audit")
     if not isinstance(locator, dict) or not {"id", "shard", "offset", "bytes", "digest"} <= set(
@@ -353,7 +361,7 @@ def _quarantine_stale_done(log, tools, fingerprint: str) -> bool:
         return False
     recorded = document.get("fingerprint")
     return (recorded is None or recorded == fingerprint) and tools["delete_if_same"](
-        done, DG.content_digest(raw)
+        done, document_fingerprint
     )
 
 
