@@ -570,7 +570,11 @@ def test_durable_audit_repairs_pending_or_lost_marker(repo, monkeypatch, keep_pe
         if depth[0]:
             # Growing done/pause ledgers use the descriptor-size bound; only small
             # pending reservations retain the fixed byte cap.
-            expected_limit = None if args[0] == done else dispatch_api._PENDING_MAX_BYTES + 1
+            expected_limit = (
+                dispatch_api._marker_limit(repo) + 1
+                if args[0] == done
+                else dispatch_api._PENDING_MAX_BYTES + 1
+            )
             assert kwargs["limit"] == expected_limit
         return original_shard_read(*args, **kwargs)
 
@@ -1213,6 +1217,28 @@ def test_pause_failure_does_not_invent_pending_reservation(repo):
     assert code == 2
     assert "cold dispatch proof" in f"{out}\n{err}"
     assert "pending tick reservation" not in f"{out}\n{err}"
+
+
+def test_rejected_pause_change_leaves_checkpoint_consistent(repo):
+    import ddflow.api.dispatch_pause as pause_api
+    from ddflow.api import dispatch as api
+
+    log = EventLog(repo, "controller")
+    assert api._rebuild_index(log) is False
+    checkpoint = {"paused": False, "mark": [], "current_mark": [], "proof": {}, "transition": None}
+    stream = {"_pause_checkpoint": checkpoint, "fingerprint": "a" * 24}
+
+    def rejected_begin(*_args):
+        raise AssertionError("stale pause projection reached reservation")
+
+    tools = {"newer_pause": lambda *_: True, "begin_locked": rejected_begin}
+    result = pause_api._bounded_tick_attempt(
+        SimpleNamespace(repo=repo, log=log), stream, False, "reserve", tools
+    )
+
+    assert result is None
+    assert stream["_pause_checkpoint"] is checkpoint
+    assert checkpoint["paused"] is False
 
 
 def test_audit_eligibility_uses_authoritative_log_fallback(repo):

@@ -9,12 +9,13 @@ this adapter for the path operations: one implementation per function (r-adapter
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import secrets
 import shutil
 import stat
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 from .digest import hasher
 from .fsio_beneath import _EXEC_DIR_FLAGS, _walk_beneath
@@ -112,6 +113,24 @@ def _verify_parent(path: Path | str, identity: os.stat_result) -> None:
     current = parent.stat()
     if (current.st_dev, current.st_ino) != (identity.st_dev, identity.st_ino):
         raise OSError(f"parent directory changed during exclusive write: {parent}")
+
+
+def encode_json_bounded(value: Any, *, limit: int, sort_keys: bool = False) -> str | None:
+    """Encode JSON incrementally, or return None before exceeding a finite byte budget."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
+        raise ValueError("JSON byte limit must be a non-negative integer")
+    chunks: list[str] = []
+    size = 0
+    try:
+        encoder = json.JSONEncoder(ensure_ascii=True, sort_keys=sort_keys)
+        for chunk in encoder.iterencode(value):
+            size += len(chunk.encode("utf-8"))
+            if size > limit:
+                return None
+            chunks.append(chunk)
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise ValueError("value is not JSON-serializable") from exc
+    return "".join(chunks)
 
 
 def read_regular_file_nofollow(path: Path | str, *, limit: int | None = None) -> bytes | None:

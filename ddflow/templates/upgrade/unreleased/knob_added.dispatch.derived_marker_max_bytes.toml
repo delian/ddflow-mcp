@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "dispatch.derived_marker_max_bytes"
+new = '1048576'
+why = "Derived pause and completion markers may outgrow small pending reservations, but read and write budgets must stay bounded. Each marker is read at a hard ceiling and emitted incrementally without silently exceeding that budget; an oversized checkpoint remains backed by the authoritative event log, never truncated or duplicated."
+impact = "additive"

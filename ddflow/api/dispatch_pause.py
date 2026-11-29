@@ -8,6 +8,7 @@ from typing import Any
 
 from ..adapters import digest as DG
 from ..adapters.fsio import _read_nofollow as read_range_nofollow
+from ..config import Config
 from ..core.events import Event
 from ..infra import fsio as FS
 from ..services import lane_iolog_chain as TAIL
@@ -17,12 +18,30 @@ _PAUSE_PROOF = "sha256-prefix-v1"
 _PENDING_MAX_BYTES = 4096
 
 
+def _marker_limit(repo) -> int:
+    """The finite derived-marker byte budget from the existing configuration layers."""
+    return Config.load(repo).dispatch.derived_marker_max_bytes
+
+
+def _encode_marker(log, value, *, sort_keys=False) -> str:
+    """Encode a marker within its hard budget, never publishing an oversized document."""
+    text = FS.encode_json_bounded(value, limit=_marker_limit(log.root), sort_keys=sort_keys)
+    if text is None:
+        raise ValueError(
+            "derived checkpoint exceeds dispatch.derived_marker_max_bytes; "
+            "retry only with a higher finite configured budget"
+        )
+    return text
+
+
 def _pending_document(
-    path: Path, *, limit: int | None = _PENDING_MAX_BYTES
+    path: Path, *, limit: int = _PENDING_MAX_BYTES
 ) -> tuple[dict[str, Any] | None, str | None]:
-    """Read a validated no-follow marker, using a byte cap when the caller supplies one."""
-    raw = FS.read_regular_file_nofollow(path, limit=None if limit is None else limit + 1)
-    if raw is None or (limit is not None and len(raw) > limit):
+    """Read a validated no-follow marker, using a caller-scoped byte budget."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
+        raise ValueError("marker limit must be a non-negative integer")
+    raw = FS.read_regular_file_nofollow(path, limit=limit + 1)
+    if raw is None or len(raw) > limit:
         return None, None
     try:
         material = json.loads(raw)
@@ -314,7 +333,7 @@ def _bounded_tick_attempt(read, stream, projection_paused: bool, expected_decisi
     """Revalidate one prepared decision using only bounded mark/tail and marker work."""
     if not (_index_dir(read.repo) / "ready.json").exists():
         return None
-    checkpoint = stream["_pause_checkpoint"]
+    checkpoint = dict(stream["_pause_checkpoint"])
     paused = tools["newer_pause"](
         read.log,
         checkpoint["current_mark"],
@@ -323,9 +342,10 @@ def _bounded_tick_attempt(read, stream, projection_paused: bool, expected_decisi
     )
     if paused is None:
         return None
-    checkpoint["paused"] = paused
     if paused != projection_paused:
         return None
+    checkpoint["paused"] = paused
+    stream["_pause_checkpoint"] = checkpoint
     bounded = tools["begin_locked"](read.log, stream, {"audit": stream.get("_audit_locator")})
     if bounded == "done":
         kind = "done"
@@ -390,7 +410,7 @@ def _prepare_tick_state(log, stream, tools, done: Path | None = None, *, reuse_c
     stream = {**stream, "_pause_checkpoint": checkpoint}
     if done is None:
         return stream
-    material = _pending_document(done, limit=None)[0]
+    material = _pending_document(done, limit=_marker_limit(log.root))[0]
     locator = stream.get("_audit_locator")
     if locator is None and isinstance(material, dict):
         locator = material.get("audit")
@@ -407,7 +427,9 @@ def _prepare_tick_state(log, stream, tools, done: Path | None = None, *, reuse_c
 
 def _pause_state(log, checkpoint: dict | None = None) -> bool | None:
     """Return a verified pause value and optionally the exact proof that licensed it."""
-    marker = _pending_document(_index_dir(log.root) / "paused.json", limit=None)[0]
+    marker = _pending_document(_index_dir(log.root) / "paused.json", limit=_marker_limit(log.root))[
+        0
+    ]
     if not isinstance(marker, dict) or type(marker.get("paused")) is not bool:
         return None
     before = marker.get("mark")
@@ -442,7 +464,7 @@ def _quarantine_stale_done(log, tools, fingerprint: str) -> bool:
     _pending, done = tools["tick_paths"](repo, fingerprint)
     if not done.exists():
         return True
-    document, document_fingerprint = _pending_document(done, limit=None)
+    document, document_fingerprint = _pending_document(done, limit=_marker_limit(log.root))
     if document is None or not _append_only_forward(document.get("mark"), log):
         return False
     locator = document.get("audit")
@@ -457,9 +479,9 @@ def _quarantine_stale_done(log, tools, fingerprint: str) -> bool:
     if type(locator.get("bytes")) is not int or not 0 < locator["bytes"] <= _PENDING_MAX_BYTES:
         return False
     recorded = document.get("fingerprint")
-    return (recorded is None or recorded == fingerprint) and tools["delete_if_same"](
-        done, document_fingerprint
-    )
+    return (recorded is None or recorded == fingerprint) and tools.get(
+        "delete_done_if_same", tools["delete_if_same"]
+    )(done, document_fingerprint)
 
 
 def _read_audit_window(log, window: tuple[Path, int, int, int], reader=None) -> bytes | None:
@@ -492,7 +514,7 @@ def _publish_rebuild(log, events, marks, proof, audits, tools, expected_fingerpr
     repo = log.root
     for fingerprint, audit in audits.items():
         _pending, done = tools["tick_paths"](repo, fingerprint)
-        existing = FS.read_json(done)
+        existing = _pending_document(done, limit=_marker_limit(repo))[0]
         if (
             isinstance(existing, dict)
             and existing.get("fingerprint") is not None
@@ -511,14 +533,15 @@ def _publish_rebuild(log, events, marks, proof, audits, tools, expected_fingerpr
             continue
         FS.atomic_write(
             done,
-            json.dumps(
+            _encode_marker(
+                log,
                 {
                     "fingerprint": fingerprint,
                     "tick_id": f"tick:{fingerprint}",
                     "audit": audit,
                     "mark": marks,
                     "reservation_digest": reservation_digest,
-                }
+                },
             ),
         )
         if _pending.exists():
@@ -535,7 +558,7 @@ def _publish_rebuild(log, events, marks, proof, audits, tools, expected_fingerpr
     )
     FS.atomic_write(
         _index_dir(repo) / "ready.json",
-        json.dumps({"schema": "dispatch-index@1", "covered": len(events)}),
+        _encode_marker(log, {"schema": "dispatch-index@1", "covered": len(events)}),
     )
     return paused
 

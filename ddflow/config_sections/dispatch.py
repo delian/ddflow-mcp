@@ -39,6 +39,19 @@ def _tick_attempts(v: object) -> str:
     return "" if ok else "an integer from 1 through 8"
 
 
+_MIN_DERIVED_MARKER_BYTES = 4096
+_MAX_DERIVED_MARKER_BYTES = 16777216
+
+
+def _derived_marker_bytes(v: object) -> str:
+    ok = (
+        isinstance(v, int)
+        and not isinstance(v, bool)
+        and _MIN_DERIVED_MARKER_BYTES <= v <= _MAX_DERIVED_MARKER_BYTES
+    )
+    return "" if ok else "an integer from 4096 through 16777216 bytes"
+
+
 @declare("dispatch")
 @dataclass
 class DispatchConfig:
@@ -86,6 +99,11 @@ class DispatchConfig:
         2,
         doc="Bounded optimistic and guarded attempts for one tick lease audit (default 2, allowed 1-8). This limits reservation/marker recovery and writer-lock overhead independently of resume_per_lane_h, whose per-lane resume budget is unchanged.",
         check=_tick_attempts,
+    )
+    derived_marker_max_bytes: int = knob(
+        1048576,
+        doc="Maximum serialized bytes in a derived pause or done marker (default 1048576, allowed 4096-16777216). Small pending reservations keep their independent 4096-byte cap. Marker reads are capped and incremental writes fail before exceeding this budget; authoritative event-log history is never truncated. Rebuild or return a bounded cold-proof failure instead of accepting an oversized checkpoint.",
+        check=_derived_marker_bytes,
     )
     launches_per_h: int = knob(
         4,

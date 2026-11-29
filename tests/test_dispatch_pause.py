@@ -170,9 +170,20 @@ def test_foreign_live_pending_tick_is_never_stolen(repo, sleeper, monkeypatch):
 
 
 def _assert_pending_wait(read, owner, blocked, waiter):
-    assert waiter["verb"] == "wait" and waiter["mode"] == "ask"
-    assert waiter["state"] == "waiting_operator" and waiter["owner"] == "operator"
-    assert waiter["attempt_budget"] == 1
+    mode = read.cfg.dispatch.act.get("wait") or "auto"
+    assert waiter["verb"] == "wait" and waiter["mode"] == mode
+    expected_state = (
+        "operator_unavailable"
+        if read.cfg.dispatch.actions_max == 0
+        else "waiting_operator"
+        if mode == "ask"
+        else "wait"
+    )
+    assert waiter["state"] == expected_state
+    assert waiter["owner"] == (
+        "operator" if mode != "auto" or read.cfg.dispatch.actions_max == 0 else read.me
+    )
+    assert waiter["attempt_budget"] == int(mode != "off" and read.cfg.dispatch.actions_max != 0)
     assert waiter["retry_after_s"] == read.cfg.dispatch.next_check_s
     assert blocked.data["actions_total"] == 2
     assert blocked.data["actions_omitted"] == 1
@@ -344,7 +355,7 @@ def test_nonboolean_pause_payload_fails_closed(tmp_path, bad):
         _newer_pause_flag(log, [(path.name, 0, 0)], False)
 
 
-def test_growing_derived_markers_keep_valid_pause_and_done_evidence(repo):
+def _build_large_markers(repo):
     import ddflow.api.dispatch_pause as pause_api
     from ddflow.api import dispatch as api
 
@@ -358,7 +369,7 @@ def test_growing_derived_markers_keep_valid_pause_and_done_evidence(repo):
     assert pause_api._pause_state(log) is True
 
     log.append("dispatch.paused", "dispatch", {"paused": False, "controller": "controller"})
-    planned = dispatch(repo, agent="controller", mode="plan", briefs=False)
+    planned = api.dispatch(repo, agent="controller", mode="plan", briefs=False)
     assert planned.exit == 0
     fingerprint = planned.data["fingerprint"]
     log.append(
@@ -375,8 +386,38 @@ def test_growing_derived_markers_keep_valid_pause_and_done_evidence(repo):
     assert api._rebuild_index(log) is False
     _pending, done = api._tick_paths(repo, fingerprint)
     assert done.exists() and done.stat().st_size > api._PENDING_MAX_BYTES
+    return log, fingerprint, paused_path, done
 
-    result = dispatch(repo, agent="controller", mode="tick", briefs=False)
+
+def _expunge_audits_preserving_history(log):
+    from ddflow.core.events import Event
+
+    restored = []
+    for line in log.shard.read_text(encoding="utf-8").splitlines(keepends=True):
+        event = json.loads(line)
+        if event["kind"] != "dispatch.acted":
+            restored.append(line)
+            continue
+        event["kind"] = "session.note"
+        suffix = "\n" if line.endswith("\n") else ""
+        encoded = json.dumps(event, separators=(",", ":"))
+        padding = len(line) - len(suffix) - len(encoded)
+        assert padding >= 0
+        event["subject"] += "x" * padding
+        encoded = json.dumps(event, separators=(",", ":"))
+        event["id"] = Event.from_json(encoded).compute_id()
+        snapshot_line = json.dumps(event, separators=(",", ":")) + suffix
+        assert len(snapshot_line) == len(line)
+        assert Event.from_json(snapshot_line).compute_id() == event["id"]
+        restored.append(snapshot_line)
+    log.shard.write_text("".join(restored), encoding="utf-8")
+
+
+def test_growing_derived_markers_keep_valid_pause_and_done_evidence(repo):
+    from ddflow.api import dispatch as api
+
+    log, fingerprint, _paused_path, done = _build_large_markers(repo)
+    result = api.dispatch(repo, agent="controller", mode="tick", briefs=False)
 
     assert result.exit == 0
     assert result.data["fingerprint"] == fingerprint
@@ -385,7 +426,64 @@ def test_growing_derived_markers_keep_valid_pause_and_done_evidence(repo):
         for event in log.read_all()
         if event.kind == "dispatch.acted" and event.data.get("fingerprint") == fingerprint
     ]
-    assert len(audits) == 1
+    assert len(audits) == 1 and done.exists()
+
+
+def test_large_stale_done_is_quarantined_then_audited_once(repo):
+    from ddflow.api import dispatch as api
+
+    log, fingerprint, _paused_path, done = _build_large_markers(repo)
+    assert done.stat().st_size > api._PENDING_MAX_BYTES
+    _expunge_audits_preserving_history(log)
+
+    assert api._rebuild_index(log, fingerprint=fingerprint) is False
+    assert not done.exists()
+
+    retried = api.dispatch(repo, agent="controller", mode="tick", briefs=False)
+    assert retried.exit == 0
+    assert retried.data["fingerprint"] == fingerprint
+    assert (
+        len(
+            [
+                event
+                for event in log.read_all()
+                if event.kind == "dispatch.acted" and event.data.get("fingerprint") == fingerprint
+            ]
+        )
+        == 1
+    )
+
+
+def test_marker_budget_failure_preserves_previous_pause(repo, monkeypatch):
+    from ddflow.api import dispatch as api
+
+    log, fingerprint, paused_path, _done = _build_large_markers(repo)
+    before_pause = paused_path.read_bytes()
+    assert run_cli(repo, "config", "dispatch.derived_marker_max_bytes", "4096")[0] == 0
+    attempted_writes = []
+    actual_write = api.FS.atomic_write
+
+    def guarded_write(path, data, *, exclusive=False):
+        attempted_writes.append(path)
+        return actual_write(path, data, exclusive=exclusive)
+
+    monkeypatch.setattr(api.FS, "atomic_write", guarded_write)
+
+    assert api._rebuild_index(log, fingerprint=fingerprint) is None
+    assert not attempted_writes
+    assert paused_path.read_bytes() == before_pause
+
+
+def test_bounded_json_matches_json_dumps_at_byte_limit():
+    from ddflow.api import dispatch as api
+
+    record = {"fingerprint": "a" * 24, "mark": []}
+    expected = json.dumps(record, sort_keys=True)
+    assert (
+        api.FS.encode_json_bounded(record, limit=len(expected.encode()), sort_keys=True) == expected
+    )
+    assert api.FS.encode_json_bounded({"padding": "x" * 128}, limit=16) is None
+    assert api.FS.encode_json_bounded(record, limit=1) is None
 
 
 def test_pause_setting_recurses_no_cold_proof_inside_transaction(repo, monkeypatch):
@@ -426,6 +524,54 @@ def test_pause_setting_recurses_no_cold_proof_inside_transaction(repo, monkeypat
     assert ACT.is_paused(log.read_all()) is True
     assert pause_api._pause_state(log) is True
     assert depth[0] == 0
+
+
+@pytest.mark.parametrize(
+    ("wait_mode", "max_actions", "expected_mode", "expected_state", "expected_budget"),
+    [
+        ("auto", 8, "auto", "wait", 1),
+        ("ask", 8, "ask", "waiting_operator", 1),
+        ("off", 8, "off", "wait", 0),
+        ("auto", 0, "ask", "operator_unavailable", 0),
+    ],
+)
+def test_wait_modes_and_budget_preserve_bounded_inspection(
+    repo, wait_mode, max_actions, expected_mode, expected_state, expected_budget
+):
+    from ddflow.api import dispatch as api
+    from ddflow.config import Config
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "READY", "--title", "ready")
+    planned = dispatch(repo, agent="controller", mode="plan", briefs=False)
+    fingerprint = planned.data["fingerprint"]
+    stream = {"fingerprint": fingerprint, "tick_id": planned.data["tick_id"]}
+    assert api._begin_tick(EventLog(repo, "other-session"), stream) == "reserve"
+    run_cli(repo, "config", "dispatch.act.wait", wait_mode)
+    run_cli(repo, "config", "dispatch.actions_max", str(max_actions))
+    read = SimpleNamespace(repo=repo, me="controller", cfg=Config.load(repo))
+
+    action = api._pending_wait_action(read, stream)
+
+    assert action["mode"] == expected_mode
+    assert action["state"] == expected_state
+    assert action["attempt_budget"] == expected_budget
+    assert action["blocker"]["kind"] == "pending_reservation"
+    assert action["blocker"]["reserver"]["session"] == "other-session"
+    assert action["next_call"]["mcp"]["tool"] == "ddflow_lanes"
+    assert action["next_call"]["mcp"]["arguments"]["view"] == "owners"
+    assert wait_mode == "off" or action["next_call"]["cli"] in action["question"]
+    if max_actions == 0:
+        assert "no automatic action budget remains" in action["why"]
+    if wait_mode == "off":
+        assert "automatic wait and scheduled retries are disabled" in action["why"]
+        assert "question" not in action
+        assert "retry_after_s" not in action
+        blocked = dispatch(repo, agent="controller", mode="tick", briefs=False)
+        assert blocked.exit == 2
+        assert blocked.data["actions"][0]["mode"] == "off"
+        _pending, _done = api._tick_paths(repo, fingerprint)
+        assert _pending.exists()
 
 
 def test_rebuild_returns_valid_unpaused_boolean_not_unavailability(repo):

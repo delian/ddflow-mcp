@@ -59,8 +59,10 @@ from .dispatch_pause import (
     _bounded_tick_attempt,
     _cold_error,
     _ColdProofUnavailable,
+    _encode_marker,
     _index_dir,
     _make_pause_proof,
+    _marker_limit,
     _newer_pause_flag,
     _pause_state,
     _pause_transition,
@@ -88,6 +90,7 @@ from .dispatch_projection import (
 from .dispatch_projection import _launches as _projection_launches
 from .dispatch_projection import _stream as _projection_stream
 from .dispatch_reservation import _cold_failure_stream as _reservation_cold_stream
+from .dispatch_reservation import _delete_done_if_same as _reservation_delete_done
 from .dispatch_reservation import _pending_document, _reservation_for_completion
 from .dispatch_reservation import _pending_process as _classify_pending
 from .dispatch_reservation import _pending_wait_action as _reservation_wait_action
@@ -199,7 +202,7 @@ def _complete_marker_locked(
     pending: Path | None = None,
     checkpoint: dict | None = None,
 ) -> bool:
-    material = _pending_document(done, limit=None)[0]
+    material = _pending_document(done, limit=_marker_limit(log.root))[0]
     if not isinstance(material, dict):
         material = {}
     audit = material.get("audit")
@@ -223,7 +226,7 @@ def _complete_marker_locked(
             "reservation_digest": reservation_fingerprint,
         }
     )
-    FS.atomic_write(done, json.dumps(material))
+    FS.atomic_write(done, _encode_marker(log, material))
     FS.fsync_dir(done.parent)
     if pending is not None:
         _delete_if_same(pending, reservation_fingerprint)
@@ -244,17 +247,23 @@ def _complete_marker_locked(
     return True
 
 
-def _delete_if_same(pending: Path, fingerprint: str | None) -> bool:
-    """Unlink only the exact earlier version; another reserver's work disappears never."""
+def _delete_if_same(
+    pending: Path, fingerprint: str | None, *, limit: int = _PENDING_MAX_BYTES
+) -> bool:
+    """Unlink only the exact earlier bounded document version."""
     if not pending.exists():
         return True
-    _current, actual = _pending_document(pending)
+    _current, actual = _pending_document(pending, limit=limit)
     if actual is None:
         return False
     if actual != fingerprint:
         return False
     pending.unlink(missing_ok=True)
     return True
+
+
+def _delete_done_if_same(log, pending: Path, fingerprint: str | None) -> bool:
+    return _reservation_delete_done(log, pending, fingerprint, _delete_if_same, _marker_limit)
 
 
 def _pending_process(log, pending: Path) -> tuple[str, str | None]:
@@ -309,7 +318,7 @@ def _begin_tick_locked(
     fingerprint = stream["fingerprint"]
     pending, done = _tick_paths(log.root, fingerprint)
     if done.exists():
-        material = _pending_document(done, limit=None)[0]
+        material = _pending_document(done, limit=_marker_limit(log.root))[0]
         if (
             isinstance(material, dict)
             and material.get("fingerprint") is not None
@@ -378,7 +387,7 @@ def _write_pause(
     record = {"paused": paused, "controller": controller, "mark": shards, "proof": proof}
     if transition is not None:
         record["transition"] = transition
-    FS.atomic_write(_index_dir(repo) / "paused.json", json.dumps(record, sort_keys=True))
+    FS.atomic_write(_index_dir(repo) / "paused.json", _encode_marker(log, record, sort_keys=True))
 
 
 def _rebuild_index(log, *, fingerprint: str | None = None) -> bool | None:
@@ -392,6 +401,7 @@ def _rebuild_index(log, *, fingerprint: str | None = None) -> bool | None:
                 "tick_paths": _tick_paths,
                 "write_pause": _write_pause,
                 "delete_if_same": _delete_if_same,
+                "delete_done_if_same": lambda path, digest: _delete_done_if_same(log, path, digest),
                 "reservation_for_completion": _reservation_for_completion,
             },
             fingerprint,
@@ -784,11 +794,7 @@ def _dispatch_result(read: _Read, since: str) -> O.Outcome:
             data: dict[str, Any] = _bounded_result_view(read, stream)
             data["state"] = "blocked"
             total = int(data["actions_total"])
-            data["actions"] = (
-                []
-                if read.cfg.dispatch.act.get("wait") == "off"
-                else [_pending_wait_action(read, stream)]
-            )
+            data["actions"] = [_pending_wait_action(read, stream)]
             data["actions_total"] = total + len(data["actions"])
             data["actions_omitted"] = total
             data["starts"] = []
