@@ -172,9 +172,7 @@ def test_bd956f855e1_help_documents_item_lease_targets(proj, monkeypatch):
         for fragment in detailed_required:
             assert fragment in normalized, f"{label} omits {fragment!r}"
 
-    json_help = " ".join(
-        tool["inputSchema"]["properties"]["lease"]["description"].lower().split()
-    )
+    json_help = " ".join(tool["inputSchema"]["properties"]["lease"]["description"].lower().split())
     json_required = (
         "agent id (until it holds nothing)",
         "item id (until its holder releases)",
