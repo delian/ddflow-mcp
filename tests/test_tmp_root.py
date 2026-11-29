@@ -422,9 +422,7 @@ def test_nested_fixture_repository_alias_is_not_reclassified_as_lane_invocation(
     (outside / "private").write_bytes(b"x" * 100)
     nested.mkdir(parents=True)
     (nested / "test_alias0").symlink_to(outside, target_is_directory=True)
-    (nested / "test_escapecurrent").symlink_to(
-        outside / "test_escape0", target_is_directory=True
-    )
+    (nested / "test_escapecurrent").symlink_to(outside / "test_escape0", target_is_directory=True)
 
     got = TR.usage(lane)
     assert got.error == ""
@@ -447,7 +445,7 @@ def test_a_dangling_pytest_current_alias_is_ignored_after_cleanup(tmp_path):
     assert got.error == ""
     assert got.bytes == 0 and got.files == 0
     TR.ensure_room(repo, cfg, "me")
-    end = TR.finish_pytest_run(repo, cfg, current, green=True, now=1e9)
+    TR.finish_pytest_run(repo, cfg, current, green=True, now=1e9)
     assert not current.exists()
     assert TR.usage(lane).error == ""
 
