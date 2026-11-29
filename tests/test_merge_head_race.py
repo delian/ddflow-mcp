@@ -1383,6 +1383,349 @@ def test_head_executable_restore_honours_umask(tmp_path, mask, expected):
     assert problem == ""
     assert _run(repo, "show", ":tool.sh") == "base executable"
     assert (repo / "tool.sh").stat().st_mode & 0o777 == expected
+    assert list(repo.glob(".ddflow-put-back-*")) == []
+
+    from ddflow.services import tmproot as TR
+
+    measured = TR.usage(tmp_path)
+    assert measured.error == ""
+    assert not measured.truncated
+    assert (repo / "tool.sh") in tmp_path.rglob("tool.sh")
+
+
+def test_successful_put_back_reports_capture_cleanup_permission_error(tmp_path, monkeypatch):
+    """A real cleanup denial remains an explicit problem after HEAD was restored."""
+    if os.name == "nt":
+        pytest.skip("directory mode denial is POSIX-specific")
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    real_restore = RB._restore_head_exclusive
+    previous_mode = repo.stat().st_mode & 0o777
+
+    def deny_final_scratch_removal(*args):
+        problem = real_restore(*args)
+        if not problem:
+            repo.chmod(0o500)  # the capture contents can go, but its root cannot be unlinked
+        return problem
+
+    monkeypatch.setattr(RB, "_restore_head_exclusive", deny_final_scratch_removal)
+    try:
+        problem = RB._put_back_one(repo, "code.py", result, False, start)
+    finally:
+        repo.chmod(previous_mode)
+
+    assert "could not remove capture" in problem
+    assert "Permission denied" in problem
+    assert (repo / "code.py").read_text() == "base\n"
+    assert len(list(repo.glob(".ddflow-put-back-*"))) == 1
+
+
+def test_capture_never_reuses_or_removes_a_preexisting_peer_scratch(tmp_path, monkeypatch):
+    """A name reservation race cannot turn somebody else's directory into capture state."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    peer = repo / ".ddflow-put-back-peer"
+    peer.mkdir()
+    (peer / "notes.txt").write_text("pre-existing peer data\n")
+    peer.chmod(0o700)
+    monkeypatch.setattr(RB.RFS, "unused_dir", lambda *_args: peer)
+
+    problem = RB._put_back_one(repo, "code.py", result, False, start)
+
+    assert "could not create protected capture" in problem
+    assert (peer / "notes.txt").read_text() == "pre-existing peer data\n"
+    if os.name != "nt":
+        assert peer.stat().st_mode & 0o777 == 0o700
+    assert list(peer.iterdir()) == [peer / "notes.txt"]
+    assert (repo / "code.py").read_text() == "item\n"
+
+
+def test_capture_permission_failure_is_explicit_without_unsafe_cleanup(tmp_path, monkeypatch):
+    """A failed fresh setup is named, never removed through a replaceable pathname."""
+    if os.name == "nt":
+        pytest.skip("POSIX directory permission denial is required")
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    candidate = tmp_path / ".ddflow-put-back-denied"
+
+    def denied(_fd):
+        raise PermissionError("directory permissioning unsupported")
+
+    monkeypatch.setattr(RB, "_chmod_capture_fd", denied)
+    with pytest.raises(PermissionError, match="unsupported") as caught:
+        RB._new_capture_dir(candidate)
+
+    assert candidate.exists()
+    assert any("automatic removal" in note for note in caught.value.__notes__)
+
+
+def test_capture_permissioning_never_chmods_a_replacement_symlink_target(tmp_path, monkeypatch):
+    """The chmod retains its opened directory even if a peer replaces its pathname."""
+    if os.name == "nt":
+        pytest.skip("POSIX directory descriptors and symlink mode semantics are required")
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    candidate = tmp_path / ".ddflow-put-back-race"
+    moved = tmp_path / "moved-capture"
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    (victim / "notes.txt").write_text("peer target must stay private\n")
+    victim.chmod(0o750)
+    real_open = os.open
+    swapped = []
+
+    def open_then_replace(path, *args, **kwargs):
+        fd = real_open(path, *args, **kwargs)
+        if Path(path) == candidate and not swapped:
+            candidate.rename(moved)
+            candidate.symlink_to(victim, target_is_directory=True)
+            swapped.append((candidate, moved))
+        return fd
+
+    monkeypatch.setattr(os, "open", open_then_replace)
+    with pytest.raises(OSError, match="replaced"):
+        RB._new_capture_dir(candidate)
+
+    assert swapped, "the descriptor-to-chmod replacement window was not exercised"
+    assert victim.stat().st_mode & 0o777 == 0o750
+    assert (victim / "notes.txt").read_text() == "peer target must stay private\n"
+    assert moved.is_dir()
+
+
+def test_capture_permissioning_never_chmods_a_preopen_directory_replacement(tmp_path, monkeypatch):
+    """A peer directory swapped in before open is rejected before its mode can change."""
+    if os.name == "nt":
+        pytest.skip("POSIX directory descriptors and inode semantics are required")
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    candidate = tmp_path / ".ddflow-put-back-before-open"
+    moved = tmp_path / "moved-capture"
+    real_open = os.open
+    swapped = []
+
+    def replace_then_open(path, *args, **kwargs):
+        if Path(path) == candidate and not swapped:
+            candidate.rename(moved)
+            candidate.mkdir()
+            candidate.chmod(0o750)
+            swapped.append((candidate, moved))
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", replace_then_open)
+    with pytest.raises(OSError, match="replaced"):
+        RB._new_capture_dir(candidate)
+
+    assert swapped, "the pre-open directory replacement window was not exercised"
+    assert candidate.stat().st_mode & 0o777 == 0o750
+    assert list(candidate.iterdir()) == []
+    assert moved.is_dir()
+
+
+def test_capture_dir_is_owner_readable_and_private_under_umask0400(tmp_path):
+    """The descriptor path applies exactly 0700 and permits an immediate directory read."""
+    if os.name == "nt":
+        pytest.skip("POSIX mode and umask semantics are required")
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    candidate = tmp_path / ".ddflow-put-back-private"
+    before = os.umask(0o400)
+    try:
+        RB._new_capture_dir(candidate)
+    finally:
+        os.umask(before)
+
+    assert candidate.stat().st_mode & 0o777 == 0o700
+    with os.scandir(candidate) as entries:
+        assert list(entries) == []
+
+
+def test_capture_creation_without_execute_only_open_uses_process_local_umask(tmp_path, monkeypatch):
+    """Portable creation never changes the parent's or another thread's umask."""
+    if os.name == "nt":
+        pytest.skip("POSIX process umask semantics are required")
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    for option in ("O_PATH", "O_EXEC", "O_SEARCH"):
+        monkeypatch.delattr(os, option, raising=False)
+    candidate = tmp_path / ".ddflow-put-back-fallback"
+    before = os.umask(0o400)
+    try:
+        RB._new_capture_dir(candidate)
+        active_mask = os.umask(before)
+        os.umask(active_mask)
+    finally:
+        os.umask(before)
+
+    assert active_mask == 0o400
+    assert candidate.stat().st_mode & 0o777 == 0o700
+
+
+def test_capture_fallback_rejects_a_directory_replaced_after_child_creation(tmp_path, monkeypatch):
+    """The child's inode evidence, not a peer's matching mode, admits fallback creation."""
+    if os.name == "nt":
+        pytest.skip("POSIX process umask and inode semantics are required")
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    for option in ("O_PATH", "O_EXEC", "O_SEARCH"):
+        monkeypatch.delattr(os, option, raising=False)
+    candidate = tmp_path / ".ddflow-put-back-fallback-race"
+    moved = tmp_path / "moved-fallback-capture"
+    real_run = RB.P.run
+    swapped = []
+
+    def create_then_replace(*args, **kwargs):
+        result = real_run(*args, **kwargs)
+        if not swapped:
+            candidate.rename(moved)
+            candidate.mkdir(mode=0o700)
+            swapped.append((candidate, moved))
+        return result
+
+    monkeypatch.setattr(RB.P, "run", create_then_replace)
+    with pytest.raises(OSError, match="replaced"):
+        RB._new_capture_dir(candidate)
+
+    assert swapped, "the post-child fallback replacement window was not exercised"
+    assert candidate.is_dir() and moved.is_dir()
+
+
+def test_capture_permission_failure_preserves_an_empty_peer_replacement(tmp_path, monkeypatch):
+    """Identity failure is never permission to rmdir the peer's replacement directory."""
+    if os.name == "nt":
+        pytest.skip("POSIX directory descriptors and inode semantics are required")
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    candidate = tmp_path / ".ddflow-put-back-empty-race"
+    moved = tmp_path / "moved-capture"
+    real_open = os.open
+    swapped = []
+
+    def open_then_replace(path, *args, **kwargs):
+        fd = real_open(path, *args, **kwargs)
+        if Path(path) == candidate and not swapped:
+            candidate.rename(moved)
+            candidate.mkdir()
+            candidate.chmod(0o750)  # a peer's new, empty directory, not our inode
+            swapped.append((candidate, moved))
+        return fd
+
+    monkeypatch.setattr(os, "open", open_then_replace)
+    with pytest.raises(OSError, match="replaced"):
+        RB._new_capture_dir(candidate)
+
+    assert swapped, "the empty-directory replacement window was not exercised"
+    assert candidate.is_dir() and not candidate.is_symlink()
+    assert list(candidate.iterdir()) == []
+    assert candidate.stat().st_mode & 0o777 == 0o750
+    assert moved.is_dir()
+
+
+def test_capture_setup_failure_preserves_a_replaced_payload_tree(tmp_path, monkeypatch):
+    """Caller cleanup must not recursively remove a replacement it did not create."""
+    if os.name == "nt":
+        pytest.skip("POSIX directory descriptors and inode semantics are required")
+    if not any(getattr(os, name, None) for name in ("O_PATH", "O_EXEC", "O_SEARCH")):
+        pytest.skip("this caller-level replacement uses the descriptor creation seam")
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    real_open = os.open
+    replaced = []
+
+    def open_then_replace_payload(path, *args, **kwargs):
+        fd = real_open(path, *args, **kwargs)
+        candidate = Path(path) if isinstance(path, (str, os.PathLike)) else None
+        if (
+            candidate is not None
+            and candidate.name == RB._CAPTURE_PAYLOAD
+            and candidate.parent.name.startswith(".ddflow-put-back-")
+            and not replaced
+        ):
+            moved = candidate.with_name("moved-payload")
+            candidate.rename(moved)
+            candidate.mkdir()
+            candidate.chmod(0o750)
+            (candidate / "peer.txt").write_text("peer payload survives\n")
+            (candidate / "peer.txt").chmod(0o600)
+            replaced.append((candidate, moved))
+        return fd
+
+    monkeypatch.setattr(os, "open", open_then_replace_payload)
+    capture, problem = RB._capture_for_put_back(repo, "code.py", result, False, start)
+
+    assert capture is None and "could not create protected capture" in problem
+    assert replaced, "the caller-level payload replacement was not exercised"
+    peer = replaced[0][0]
+    assert (peer / "peer.txt").read_text() == "peer payload survives\n"
+    assert peer.stat().st_mode & 0o777 == 0o750
+
+    _paths, _problems = RB._put_back(repo, "item", start)
+
+    assert (peer / "peer.txt").read_text() == "peer payload survives\n"
+    assert not (repo / "peer.txt").exists()
+
+
+def test_final_marker_failure_returns_the_captured_entry(tmp_path, monkeypatch):
+    """A move followed by finalization failure restores the entry before reporting."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+    real_write = RB.RFS.atomic_write
+
+    def fail_final_marker(path, data, *args, **kwargs):
+        if Path(path).name == RB._CAPTURE_MARKER and data == RB._CAPTURE_FORMAT:
+            raise OSError(28, "capture marker filesystem full")
+        return real_write(path, data, *args, **kwargs)
+
+    monkeypatch.setattr(RB.RFS, "atomic_write", fail_final_marker)
+    capture, problem = RB._capture_for_put_back(repo, "code.py", result, False, start)
+
+    assert capture is None and "could not finalize" in problem
+    assert (repo / "code.py").read_text() == "item\n"
+    assert list(repo.glob(".ddflow-put-back-*")) == []
+
+
+def test_failed_move_is_an_explicit_pending_capture_not_empty_recovery(tmp_path, monkeypatch):
+    """When no entry was captured, recovery retains and names the pending tree."""
+    from ddflow.infra.worktree import _mergeroll as RB
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+
+    def denied(_src, _dst):
+        raise PermissionError("capture move denied")
+
+    monkeypatch.setattr(RB, "move_path_nofollow", denied)
+    capture, problem = RB._capture_for_put_back(repo, "code.py", result, False, start)
+    assert capture is None and "could not capture" in problem
+    scratch = next(repo.glob(".ddflow-put-back-*"))
+
+    problems = RB._recover_captures(repo)
+
+    assert any("incomplete" in message and str(scratch) in message for message in problems)
+    assert scratch.is_dir()
+    assert not (scratch / RB._CAPTURE_PAYLOAD / "code.py").exists()
 
 
 def test_executable_restore_never_chmods_a_peer_replacement_after_publication(
