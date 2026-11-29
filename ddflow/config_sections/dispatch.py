@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from ..core.dispatch_action import VERBS
 from ._docs import declare, knob
 
+_MAX_TICK_ATTEMPTS = 8
+
 
 def _whole(v: object) -> str:
     ok = isinstance(v, int) and not isinstance(v, bool) and v >= 0
@@ -24,6 +26,11 @@ def _action_modes(v: object) -> str:
         for k, mode in v.items()
     )
     return "" if ok else f"a table of dispatch verb ({', '.join(VERBS)}) = ask, auto or off"
+
+
+def _tick_attempts(v: object) -> str:
+    ok = isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= _MAX_TICK_ATTEMPTS
+    return "" if ok else "an integer from 1 through 8"
 
 
 @declare("dispatch")
@@ -68,6 +75,11 @@ class DispatchConfig:
         2,
         doc="Shared unattended resume budget (default 2): `[recovery] session_start=auto` counts `lane.resume` events per lane, while dispatch recovery counts per-item acquisitions following `item.paused`, `lease.expired`, a bare release of still-running work, or a measured wall-clock TTL lapse inside `[recovery] window_s`. Both use this same value and become unavailable when their respective count is exhausted; 0 disables both unattended routes. Guidance-only dispatch scope and person questions remain separate.",
         check=_whole,
+    )
+    tick_attempts: int = knob(
+        2,
+        doc="Bounded optimistic and guarded attempts for one tick lease audit (default 2, allowed 1-8). This limits reservation/marker recovery and writer-lock overhead independently of resume_per_lane_h, whose per-lane resume budget is unchanged.",
+        check=_tick_attempts,
     )
     launches_per_h: int = knob(
         4,

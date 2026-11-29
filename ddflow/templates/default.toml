@@ -181,6 +181,7 @@ nudge_max_items = 5
 verify_window_s = 3600
 actions_max = 8
 resume_per_lane_h = 2
+tick_attempts = 2
 launches_per_h = 4
 next_check_s = 240
 send_max_chars = 4000

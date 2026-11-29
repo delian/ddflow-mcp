@@ -412,6 +412,8 @@ def test_since_is_a_read_only_unchanged_cursor_and_tick_writes_once(repo):
 
 
 def test_marker_reservation_and_finalization_are_serialized(repo, monkeypatch):
+    from pathlib import Path
+
     from ddflow.api import dispatch as api
 
     log = EventLog(repo, "controller")
@@ -419,7 +421,9 @@ def test_marker_reservation_and_finalization_are_serialized(repo, monkeypatch):
     stream = {"fingerprint": "f" * 24, "tick_id": "tick:" + "f" * 24}
     original_tx = log.transaction
     original_write = api.FS.atomic_write
+    original_unlink = Path.unlink
     held = [0]
+    unlinked = []
 
     @contextmanager
     def observed_tx():
@@ -431,17 +435,25 @@ def test_marker_reservation_and_finalization_are_serialized(repo, monkeypatch):
                 held[0] -= 1
 
     def guarded_write(path, text, **kwargs):
-        if pending.parent == path.parent:
+        if Path(path) in {pending, done}:
             assert held[0], f"marker write escaped append lock: {path.name}"
         return original_write(path, text, **kwargs)
 
+    def guarded_unlink(path, *args, **kwargs):
+        if Path(path) in {pending, done}:
+            assert held[0], f"marker unlink escaped append lock: {path.name}"
+            unlinked.append(Path(path))
+        return original_unlink(path, *args, **kwargs)
+
     monkeypatch.setattr(log, "transaction", observed_tx)
     monkeypatch.setattr(api.FS, "atomic_write", guarded_write)
+    monkeypatch.setattr(Path, "unlink", guarded_unlink)
 
     assert api._begin_tick(log, stream) == "reserve"
     assert pending.exists() and not done.exists()
     api._complete_marker(log, stream, done, pending)
     assert done.exists() and not pending.exists()
+    assert unlinked == [pending]
     assert held[0] == 0
 
 
@@ -537,6 +549,93 @@ def test_pending_unproved_reservation_returns_unavailable_not_success(repo, monk
     assert result is False
     assert attempts[0] == 2
     assert not [ev for ev in log.read_all() if ev.kind == "dispatch.acted"]
+
+
+def test_tick_attempts_are_independent_of_resume_hour_budget(repo, monkeypatch):
+    from ddflow.api import dispatch as dispatch_api
+    from ddflow.config import Config
+    from ddflow.infra.log import EventLog
+
+    run_cli(repo, "init")
+    cfg = Config.load(repo)
+    cfg.dispatch.resume_per_lane_h = 3
+    cfg.dispatch.tick_attempts = 1
+    log = EventLog(repo, "controller")
+    read = SimpleNamespace(repo=repo, log=log, me="controller", cfg=cfg)
+    attempts = []
+
+    def cannot_reserve(_log, _stream):
+        attempts.append(_stream["tick_id"])
+
+    monkeypatch.setattr(dispatch_api, "_begin_tick", cannot_reserve)
+    stream = {
+        "fingerprint": "a" * 24,
+        "tick_id": "tick:" + "a" * 24,
+        "state": "work",
+        "actions": [],
+    }
+
+    assert dispatch_api._audit_tick(read, stream) is False
+    assert attempts == ["tick:" + "a" * 24]
+    assert not [ev for ev in log.read_all() if ev.kind == "dispatch.acted"]
+
+
+def test_tick_attempts_validation_rejects_unbounded_values():
+    from ddflow.config_sections.dispatch import _tick_attempts
+
+    assert all(_tick_attempts(value) == "" for value in (1, 2, 8))
+    assert all(_tick_attempts(value) for value in (True, 1.5, 0, 9, "2"))
+
+
+def test_cold_rebuild_cannot_resume_away_a_concurrent_pause(repo, monkeypatch):
+    import threading
+
+    from ddflow.api import dispatch as dispatch_api
+    from ddflow.infra.log import EventLog
+
+    run_cli(repo, "init")
+    assert not (dispatch_api._index_dir(repo) / "ready.json").exists()
+    log = EventLog(repo, "controller")
+    real_mark = log.mark
+    done = threading.Event()
+    errors = []
+    contended = [False]
+
+    def pause():
+        try:
+            result = dispatch(repo, agent="pauser", pause=True, briefs=False)
+            if result.exit != 0:
+                errors.append(f"pause exit={result.exit}: {result!r}")
+        except Exception as exc:
+            errors.append(repr(exc))
+        finally:
+            done.set()
+
+    writer = threading.Thread(target=pause, daemon=True)
+
+    def contend_after_history(*args, **kwargs):
+        if not contended[0]:
+            contended[0] = True
+            writer.start()
+            # With an atomic rebuild the writer may be blocked here; without it the
+            # pause event can land before this mark although the event snapshot was older.
+            done.wait(timeout=1.0)
+        return real_mark(*args, **kwargs)
+
+    monkeypatch.setattr(log, "mark", contend_after_history)
+    dispatch_api._rebuild_index(log)
+    writer.join(timeout=5)
+    assert not writer.is_alive(), f"pause writer did not finish: {errors}"
+    assert errors == [], errors
+    assert contended[0]
+
+    def pause_events():
+        return [ev for ev in EventLog(repo).read_all() if ev.kind == "dispatch.paused"]
+
+    assert len(pause_events()) == 1, "fixture failed to install the concurrent pause"
+    resumed = dispatch(repo, agent="controller", pause=False, briefs=False)
+    assert resumed.exit == 0
+    assert [ev.data.get("paused") for ev in pause_events()] == [True, False]
 
 
 def test_two_concurrent_ticks_collapse_to_one_acted_event(repo):
@@ -1577,7 +1676,29 @@ def test_legacy_monitor_mcp_with_no_arguments_is_normalized(cfg):
     }
 
 
-@pytest.mark.parametrize("mcp", ['ddflow_claim {"id":"ITEM"}', {"tool": 42}])
+def test_legacy_string_mcp_preserves_its_actual_arguments(cfg):
+    from ddflow.services.dispatch.actions import contract
+
+    arguments = {"id": "ITEM", "adopt": True}
+    row = {
+        "verb": "recover",
+        "item": "ITEM",
+        "state": "actionable",
+        "next_call": {
+            "cli": "ddflow recover ITEM --adopt --agent controller",
+            "mcp": f"ddflow_claim {json.dumps(arguments)}",
+            "instruction": "use the existing adoption route",
+        },
+    }
+    action = contract(cfg, [row], controller="controller")["actions"][0]
+    assert action["next_call"] == {
+        "cli": "ddflow recover ITEM --adopt --agent controller",
+        "mcp": {"tool": "ddflow_claim", "arguments": arguments},
+        "instruction": "use the existing adoption route",
+    }
+
+
+@pytest.mark.parametrize("mcp", ['ddflow_claim {"id":', {"tool": 42}])
 def test_malformed_legacy_monitor_mcp_degrades_instead_of_aborting(cfg, mcp):
     from ddflow.services.dispatch.actions import contract
 

@@ -8,6 +8,7 @@ and fingerprints. Only the API's locked tick audit has a side effect.
 
 from __future__ import annotations
 
+import json
 import shlex
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -257,6 +258,20 @@ def _mode(cfg: Any, verb: str) -> str:
     return cfg.dispatch.act.get(verb) or ("auto" if verb in AUTO else "ask")
 
 
+def _legacy_mcp_payload(text: str) -> dict[str, Any] | None:
+    """Translate a legacy ``tool JSON-object`` payload, without dropping its arguments."""
+    tool, _, encoded = text.strip().partition(" ")
+    if not tool:
+        return None
+    try:
+        arguments = json.loads(encoded) if encoded.strip() else {}
+    except (TypeError, ValueError, RecursionError):
+        return None
+    if not isinstance(arguments, dict):
+        return None
+    return {"tool": tool, "arguments": arguments}
+
+
 def _monitor_call(
     cfg: Any, row: dict[str, Any], verb: str, item: str, lane: str, controller: str, repo: Any
 ) -> dict[str, Any]:
@@ -281,6 +296,10 @@ def _monitor_call(
     call = row.get("next_call")
     if isinstance(call, dict) and call.get("cli") and call.get("mcp"):
         mcp = call["mcp"]
+        if isinstance(mcp, str):
+            normalized = _legacy_mcp_payload(mcp)
+            if normalized is not None:
+                return {**call, "mcp": normalized}
         if isinstance(mcp, dict):
             tool = mcp.get("tool") or mcp.get("m")
             arguments = mcp.get("arguments", mcp.get("a", {}))

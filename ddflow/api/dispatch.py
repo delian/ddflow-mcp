@@ -432,21 +432,22 @@ def _write_pause(repo: Path, log, paused: bool, controller: str) -> None:
 
 
 def _rebuild_index(log) -> bool:
-    """One cold bootstrap, always under the append transaction which decides its order."""
-    repo = log.root
-    events = log.read_all()
-    for fingerprint in ACT.acted_fingerprints(events):
-        _pending, done = _tick_paths(repo, fingerprint)
+    """Rebuild one event snapshot and its cached mark under the same append transaction."""
+    with log.transaction():
+        repo = log.root
+        events = log.read_all()
+        for fingerprint in ACT.acted_fingerprints(events):
+            _pending, done = _tick_paths(repo, fingerprint)
+            FS.atomic_write(
+                done, json.dumps({"fingerprint": fingerprint, "tick_id": f"tick:{fingerprint}"})
+            )
+        paused = ACT.is_paused(events)
+        _write_pause(repo, log, paused, "migrated")
         FS.atomic_write(
-            done, json.dumps({"fingerprint": fingerprint, "tick_id": f"tick:{fingerprint}"})
+            _index_dir(repo) / "ready.json",
+            json.dumps({"schema": "dispatch-index@1", "covered": len(events)}),
         )
-    paused = ACT.is_paused(events)
-    _write_pause(repo, log, paused, "migrated")
-    FS.atomic_write(
-        _index_dir(repo) / "ready.json",
-        json.dumps({"schema": "dispatch-index@1", "covered": len(events)}),
-    )
-    return paused
+        return paused
 
 
 def _append_only_forward(before: Any, log) -> bool:
@@ -893,8 +894,11 @@ def _audit_tick(read: _Read, stream: dict[str, Any]) -> bool:
     # Reservation and bounded target-history recovery are computed outside the append lock
     # when possible; the audit append advances derived markers only in the guarded body.
     def attempt() -> dict[str, Any] | None:
-        if not (_index_dir(read.repo) / "ready.json").exists():
-            _rebuild_index(read.log)
+        ready = _index_dir(read.repo) / "ready.json"
+        if not ready.exists():
+            with read.log.transaction():
+                if not ready.exists():
+                    _rebuild_index(read.log)
         paused = _pause_state(read.log)
         if paused is None:
             paused = _rebuild_index(read.log)
@@ -904,7 +908,7 @@ def _audit_tick(read: _Read, stream: dict[str, Any]) -> bool:
         pending, done = _tick_paths(read.repo, stream["fingerprint"])
         return {"done": decision == "done", "pending": pending, "path": done, "paused": paused}
 
-    for _ in range(max(1, read.cfg.dispatch.resume_per_lane_h)):
+    for _ in range(read.cfg.dispatch.tick_attempts):
         with read.log.decide_then_append(attempt) as decision:
             if decision is None:
                 continue

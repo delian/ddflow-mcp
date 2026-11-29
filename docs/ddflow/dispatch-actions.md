@@ -63,9 +63,10 @@ The top-level fields are:
 Every action has `id`, `verb`, `mode`, `state`, `lane`, `item`, `owner`, `why`, `evidence`, `actor`,
 and `next_call`. `next_call.cli` and `next_call.mcp` are equivalent, exact routes. Queue monitor
 actions retain their bounded deadline, remaining attempt budget and applicable `agent_action`.
-Pre-@2 `{m, a}` MCP aliases and omitted MCP arguments are normalized without dropping sibling
-call instruction fields. A malformed or legacy string MCP payload falls back to the matching
-generic action instead of aborting the other actions.
+Pre-@2 `tool JSON-object` string MCP payloads and `{m, a}` aliases normalize to canonical calls
+without dropping their arguments or sibling call instruction fields; omitted MCP arguments become
+an empty object. A malformed MCP payload falls back to the matching generic action instead of
+aborting the other actions.
 
 A refill's optional `send.text` is truncated inside a closing `<ddflow-record>` fence, so item or
 brief text cannot become an instruction outside that data fence. `send.chars`, `send.bounded` and
@@ -157,7 +158,17 @@ when possible, and it re-proves the mark before committing under contention. Eve
 conditional cleanup and done/pending marker update is serialized through the same append
 transaction. The durable audit append always precedes done-marker publication. Concurrent ticks
 for the same semantic fingerprint produce **at most one** audit event. The event carries
-`fingerprint`, `tick_id`, `controller`, `state` and the action count. A small derived index under `.ddflow/local/dispatch-state-v1` makes that lookup and
+`fingerprint`, `tick_id`, `controller`, `state` and the action count.
+
+`[dispatch].tick_attempts` bounds each tick's optimistic and guarded lease assessments (default 2;
+allowed 1-8), independently of the hourly `resume_per_lane_h` budget. An unproved reservation
+consuming those attempts returns `state=blocked` and never `dispatch.acted`.
+
+Cold bootstrap and repair read their event snapshot and write `paused.json`/`ready.json` marks
+through the same append transaction, so another controller cannot pause between that snapshot and
+its cached mark. Ordinary warm lookups still use only the bounded marker checks.
+
+A small derived index under `.ddflow/local/dispatch-state-v1` makes that lookup and
 the pause-flag read bounded inside the writer lock: it carries a cheap per-shard size/lamport
 mark. Because the logger is append-only, a normal heartbeat, claim or unrelated/new-shard write
 advances the derived dedup/pause checkpoint without rescanning history or adding a second audit.
