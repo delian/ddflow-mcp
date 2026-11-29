@@ -12,6 +12,7 @@ from ...core import clock
 from ...core.handlers.asks import asks_of
 from ..actors import Actor
 from ..ask import engine as E
+from . import audit as AU
 
 AskRefused = E.AskRefused
 
@@ -83,14 +84,21 @@ def _answer_form(r: dict[str, Any]) -> str:
     )
 
 
-def pending_line(state, shown: int = 3) -> str:
+def pending_line(
+    state, shown: int = 3, *, cfg=None, now: float | None = None, agent: str = ""
+) -> str:
     """One line for the brief and the status when a request waits for the operator, or "".
 
     Carries each request's DIGEST and answer form: the notice an MCP/chat surface renders for
     a remote operator says what to answer with, not only that an answer is wanted."""
     rows = waiting_for_a_person(state)
+    expiring = (
+        AU.expiring_brief(state, cfg, now=now, agent=agent)
+        if cfg is not None and now is not None
+        else ""
+    )
     if not rows:
-        return ""
+        return expiring
     names = ", ".join(_answer_form(r) for r in rows[:shown])
     more = f" (+{len(rows) - shown} more)" if len(rows) > shown else ""
     have_req = any(r["type"] != E.QUESTION for r in rows)
@@ -102,5 +110,10 @@ def pending_line(state, shown: int = 3) -> str:
         f"{len(rows)} {noun} wait for the operator: {names}{more}. "
         "`ddflow approvals pending` lists them with their digests; a person answers an "
         "approval with `ddflow approvals approve ID`, a question in chat (`ddflow approvals "
-        "ask ID` surfaces it, `ddflow approvals attest ID` records the answer)."
+        "ask ID` surfaces it, `ddflow approvals attest ID` records the answer)." + expiring
     )
+
+
+def expiring_brief(state, cfg, *, now: float, agent: str = "") -> str:
+    """The compact lane-targeted near-expiry block reused by brief/status surfaces."""
+    return AU.expiring_brief(state, cfg, now=now, agent=agent)

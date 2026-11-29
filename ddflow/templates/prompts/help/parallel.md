@@ -46,7 +46,9 @@ How many items may be in flight is the **parallelism limit**, set by `schedule.p
   failures) is bad on 3 of the last 4 samples. Samples are taken as commands run -- there
   is no daemon -- and kept in the git-ignored `.ddflow/local/flow/`; the limit is derived
   on this machine and never committed.
-- `fixed` — `schedule.max_parallel_tasks` is the limit, exactly as before auto existed.
+- `fixed` — `schedule.max_parallel_tasks` is the ceiling, not an exact live limit. Fixed
+  mode still samples signals and may lower admission down to `schedule.max_parallel_min`
+  or pause admission; it never raises above the fixed ceiling.
 
 Every live lease counts, worktree or not: a review task occupies an agent just as a coding
 task does. A shrink never touches a running lease; it only stops new admissions.

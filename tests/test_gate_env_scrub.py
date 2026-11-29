@@ -44,6 +44,42 @@ def test_a_gate_command_does_not_see_the_callers_identity(tmp_path, monkeypatch)
     assert "[unset|unset|unset]" in _gate(tmp_path, monkeypatch)
 
 
+def test_regression_gate_does_not_inherit_primary_checkout_code_roots(monkeypatch, tmp_path):
+    """A scratch/fixed-tree pytest must not import or discover ddflow through the caller's
+    primary checkout. Bug B73837f4cf7: PYTHONPATH and DDFLOW_LAUNCH_ROOT made landed
+    --fixed/pre-fix checks observe live primary state instead of the isolated scratch tree."""
+    primary = tmp_path / "primary"
+    primary.mkdir()
+    unrelated = tmp_path / "unrelated"
+    monkeypatch.delenv("DDFLOW_LAUNCH_ROOT", raising=False)
+    monkeypatch.setenv(
+        "PYTHONPATH",
+        os.pathsep.join(("src", str(primary), str(unrelated))),
+    )
+    show_roots = 'printf "[%s|%s]" "${PYTHONPATH-unset}" "${DDFLOW_LAUNCH_ROOT-unset}"'
+    outcome, ev = G.run_command_gate(
+        G.GateDef(id="regression_check", command=show_roots),
+        tmp_path,
+        code_root=primary,
+    )
+    assert outcome == "passed", ev
+    assert f"[src{os.pathsep}{unrelated}|unset]" in ev["tail"], ev
+
+
+def test_regression_gate_removes_launch_root(monkeypatch, tmp_path):
+    primary = tmp_path / "primary"
+    primary.mkdir()
+    monkeypatch.setenv("PYTHONPATH", str(primary))
+    monkeypatch.setenv("DDFLOW_LAUNCH_ROOT", str(primary))
+    show_roots = 'printf "[%s|%s]" "${PYTHONPATH-unset}" "${DDFLOW_LAUNCH_ROOT-unset}"'
+    outcome, ev = G.run_command_gate(
+        G.GateDef(id="regression_check", command=show_roots),
+        tmp_path,
+    )
+    assert outcome == "passed", ev
+    assert "[unset|unset]" in ev["tail"], ev
+
+
 def test_a_gate_command_does_not_see_the_callers_active_venv(tmp_path, monkeypatch):
     """B682472298e: a shell that activates a venv (the primary checkout's `.venv`, which
     every fleet agent's shell does) hands `VIRTUAL_ENV` to the gate command; a `uv run
@@ -203,12 +239,13 @@ def test_a_machine_local_scrub_env_reaches_a_gate_run_in_the_items_worktree(repo
     assert "[unset|unset|unset]" in json.loads(out)["evidence"]["tail"], out
 
 
-@pytest.mark.parametrize("global_json", [False, True])
-@pytest.mark.parametrize("typed_agent", [False])
+@pytest.mark.parametrize("global_json", [False, True, "between"])
+@pytest.mark.parametrize("typed_agent", [False, True])
+@pytest.mark.parametrize("gate_agent", [None, "chosen"])
 def test_b29b9b538f8_nested_ci_uses_the_typed_agents_temp_lane(
-    repo, monkeypatch, typed_agent, global_json
+    repo, monkeypatch, typed_agent, global_json, gate_agent
 ):
-    """Without an outer --agent, the claimed holder owns nested CI's temp lane."""
+    """The nested CLI uses the caller or gate-pinned lane, never configured [agent].id."""
     run_cli(repo, "init")
     probe = (
         "import json,os; from pathlib import Path; "
@@ -217,11 +254,30 @@ def test_b29b9b538f8_nested_ci_uses_the_typed_agents_temp_lane(
         "'agent':os.environ.get('DDFLOW_AGENT','unset')}))"
     )
     inner = f"{shlex.quote(sys.executable)} -c {shlex.quote(probe)}"
-    ci_cli = "ddflow --json" if global_json else "ddflow"
-    ci_command = f"{ci_cli} ci run --command {shlex.quote(inner)}"
-    if typed_agent:
-        (repo / ".ddflow" / "config.toml").write_text('[agent]\nid = "team-agent"\n')
-    (repo / ".ddflow" / "gates.toml").write_text(f"[gate.ci]\ncommand = {json.dumps(ci_command)}\n")
+    executable = {(True, None, False): "dd\\flow"}.get(
+        (typed_agent, gate_agent, global_json), "ddflow"
+    )
+    mode = (typed_agent, gate_agent, global_json)
+    command_prefix = {(True, "chosen", False): "DDFLOW_AGENT=chosen "}.get(mode, "")
+    ci_command = (
+        command_prefix
+        + {
+            False: f"{executable} ci run",
+            True: f"{executable} --json ci run",
+            "between": f"{executable} ci --json run",
+        }[global_json]
+        + f" --command {shlex.quote(inner)}"
+    )
+    if typed_agent or gate_agent:
+        (repo / ".ddflow" / "config.toml").write_text(
+            '[agent]\nid = "team-agent"\n[gates]\nkeep_env = ["DDFLOW_AGENT"]\n'
+        )
+    gate_env = {(True, "chosen", False): ""}.get(
+        mode, '\nenv = { DDFLOW_AGENT = "chosen" }' if gate_agent else ""
+    )
+    (repo / ".ddflow" / "gates.toml").write_text(
+        f"[gate.ci]\ncommand = {json.dumps(ci_command)}{gate_env}\n"
+    )
     subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
     subprocess.run(["git", "-C", str(repo), "commit", "-qm", "adopt"], check=True)
     run_cli(repo, "task", "add", "T1", "--title", "CI temp identity fixture", "--globs", "a.py")
@@ -255,13 +311,161 @@ def test_b29b9b538f8_nested_ci_uses_the_typed_agents_temp_lane(
 
     assert code == 0, (out, err)
     output_host = json.loads(out)["evidence"]["output_log_host"]
-    assert output_host == ("lane-7" if typed_agent else "ambient-must-not-leak")
+    expected_host = {
+        (False, None): "ambient-must-not-leak",
+        (False, "chosen"): "team-agent",
+        (True, None): "lane-7",
+        (True, "chosen"): "lane-7",
+    }[(typed_agent, gate_agent)]
+    assert output_host == expected_host
     seen = json.loads((repo / "seen.json").read_text())
-    lane = repo.resolve() / ".ddflow" / "local" / "tmp" / "lane-7"
-    assert seen == {"temp": str(lane), "agent": "unset"}, seen
+    lane = repo.resolve() / ".ddflow" / "local" / "tmp" / (gate_agent or "lane-7")
+    expected_agent = {
+        (False, None): "unset",
+        (False, "chosen"): "chosen",
+        (True, None): "ambient-must-not-leak",
+        (True, "chosen"): "chosen",
+    }[(typed_agent, gate_agent)]
+    assert seen == {"temp": str(lane), "agent": expected_agent}, seen
     after = {p.name for p in lane.parent.iterdir() if p.is_dir() and p.name != "cache"}
-    expected_outer = set() if typed_agent else {"ambient-must-not-leak"}
+    expected_outer = {
+        (False, None): {"ambient-must-not-leak"},
+        (False, "chosen"): {"chosen"},
+        (True, None): set(),
+        (True, "chosen"): {"chosen"},
+    }[(typed_agent, gate_agent)]
     assert after - before == expected_outer
+
+
+def test_b29b9b538f8_execution_binding_preserves_shell_and_fixed_identity():
+    from ddflow.services.gates import runner as R
+
+    configured = 'A=B ddflow ci run --root "$TMPDIR"/*.py'
+    assert R._with_ci_caller_argv(configured, "lane / space") == (
+        "A=B ddflow --agent='lane / space' ci run --root \"$TMPDIR\"/*.py"
+    )
+    assert R._with_ci_caller_argv("A=B /opt/ddflow ci run --full", "lane-7") == (
+        "A=B /opt/ddflow --agent=lane-7 ci run --full"
+    )
+    assert R._with_ci_caller_argv("ddflow ci run --agent=config-lane", "lane-7") == (
+        "ddflow ci run --agent=config-lane"
+    )
+    assert R._with_ci_caller_argv("ddflow --json ci run", "lane-7") == (
+        "ddflow --agent=lane-7 --json ci run"
+    )
+    assert R._with_ci_caller_argv("pytest", "lane-7") == "pytest"
+
+
+@pytest.mark.parametrize(
+    ("command", "bound"),
+    [
+        ("'ddflow' ci run", "'ddflow' --agent=lane-7 ci run"),
+        ('"ddflow" ci run', '"ddflow" --agent=lane-7 ci run'),
+        ("'/opt/ddflow' ci run", "'/opt/ddflow' --agent=lane-7 ci run"),
+        ('"/opt/ddflow" --json ci run', '"/opt/ddflow" --agent=lane-7 --json ci run'),
+        ("dd\\flow ci run", "dd\\flow --agent=lane-7 ci run"),
+        ('dd""flow ci run', 'dd""flow --agent=lane-7 ci run'),
+    ],
+)
+def test_b29b9b538f8_quoted_executable_receives_the_caller_binding(command, bound):
+    from ddflow.services.gates import runner as R
+
+    assert R._with_ci_caller_argv(command, "lane-7") == bound
+
+
+def test_b29b9b538f8_real_executable_wins_over_a_ddflow_valued_assignment():
+    from ddflow.services.gates import runner as R
+
+    assert R._with_ci_caller_argv("DDFLOW_BIN=/opt/ddflow ddflow ci run", "lane-7") == (
+        "DDFLOW_BIN=/opt/ddflow ddflow --agent=lane-7 ci run"
+    )
+    assert R._with_ci_caller_argv("/opt/ddflow/bin/ddflow ci run", "lane-7") == (
+        "/opt/ddflow/bin/ddflow --agent=lane-7 ci run"
+    )
+
+
+def test_b29b9b538f8_gate_pinned_agent_env_remains_authoritative():
+    from ddflow.services.gates import runner as R
+
+    assert (
+        R._with_ci_caller_argv("ddflow ci run", "lane-7", fixed_env={"DDFLOW_AGENT": "chosen"})
+        == "ddflow --agent=chosen ci run"
+    )
+    assert (
+        R._with_ci_caller_argv(
+            "ddflow --json ci run", "lane-7", fixed_env={"DDFLOW_AGENT": "chosen"}
+        )
+        == "ddflow --agent=chosen --json ci run"
+    )
+    assert R._with_ci_caller_argv("DDFLOW_AGENT=chosen ddflow ci run", "lane-7") == (
+        "DDFLOW_AGENT=chosen ddflow --agent=chosen ci run"
+    )
+    assert R._with_ci_caller_argv("env DDFLOW_AGENT=chosen ddflow ci run", "lane-7") == (
+        "env DDFLOW_AGENT=chosen ddflow --agent=chosen ci run"
+    )
+    assert R._with_ci_caller_argv("DDFLOW_AGENT=$HOME ddflow ci run", "lane-7") == (
+        "DDFLOW_AGENT=$HOME ddflow ci run"
+    )
+
+
+def test_b29b9b538f8_rejected_compound_shell_is_never_mangled():
+    from ddflow.services.gates import runner as R
+
+    for command in (
+        "which ddflow && ddflow ci run",
+        "ddflow ci run unit 2>&1 | tee -a .ddflow/local/gate.log",
+        "cd /repo  # run nested ddflow ci\nddflow ci run",
+    ):
+        assert not R._runs_nested_ci(command)
+        assert R._with_ci_caller_argv(command, "lane-7") == command
+
+
+def test_b29b9b538f8_explicit_caller_reaches_flake_reruns(tmp_path, monkeypatch):
+    """A rerun keeps the first run's resolved caller, not the derived/config identity."""
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from ddflow.api.gates import _execute as E
+
+    monkeypatch.setattr(E, "_lease_keeper", lambda *args: None)
+    monkeypatch.setattr(E, "_refresh_local_files", lambda *args: [])
+    monkeypatch.setattr(E.tmp_scope, "scope_for", lambda *args: nullcontext())
+    monkeypatch.setattr(E, "_superseded_run", lambda *args: "")
+    monkeypatch.setattr(E.TS, "run_command", lambda *args: "ddflow ci run")
+    monkeypatch.setattr(E.FK, "record", lambda *args, **kwargs: 0)
+    monkeypatch.setattr(E, "baseline_apply", lambda *args: ("failed", ""))
+    monkeypatch.setattr(E.R, "record_measured", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        E,
+        "run_watching_git",
+        lambda *args: ("failed", {"failed_tests": [{"id": "tests/test_x.py::test_x"}]}),
+    )
+    reruns = []
+    monkeypatch.setattr(
+        E.G,
+        "run_command_gate",
+        lambda *args, **kwargs: reruns.append(kwargs) or ("passed", {"failed_tests": []}),
+    )
+    E._execute(
+        SimpleNamespace(agent_id="operator-token"),
+        Config(),
+        tmp_path,
+        "lane-7",
+        SimpleNamespace(id="T1", lease=None),
+        "T1",
+        "ci",
+        gdef=G.GateDef(id="ci", command="ddflow ci run"),
+        gates={},
+        cwd=tmp_path,
+        scope=None,
+        forced=False,
+        rerun_failed=True,
+        started_on="",
+        started_at="",
+    )
+    assert len(reruns) == 1
+    assert reruns[0].get("log_host") == "operator-token"
+    assert reruns[0].get("nested_caller") == "lane-7"
 
 
 def test_nested_caller_env_rejects_compound_shell_commands():

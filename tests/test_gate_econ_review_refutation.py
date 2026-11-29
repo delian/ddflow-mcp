@@ -58,7 +58,14 @@ def test_settling_the_last_finding_after_the_cap_passes_on_refutation(repo, tmp_
     _setup(repo, tmp_path)
     for _ in (1, 2):
         assert api.review(repo, gate="critic", item="T1").data["outcome"] == "failed"
-    out = api.triage(repo, "T1", gate="critic", finding=1, verdict="refuted", probe="ran it: ok")
+    out = api.triage(
+        repo,
+        "T1",
+        gate="critic",
+        finding=1,
+        verdict="refuted",
+        probe="`pytest -k probe` ran it: ok",
+    )
     assert out.exit == OK, out.reason
     assert out.data["passed_on_refutation"] is True
     assert "passed ON REFUTATION (flagged)" in out.data["text"]
@@ -78,7 +85,9 @@ def test_settling_the_last_finding_after_the_cap_passes_on_refutation(repo, tmp_
 def test_before_the_cap_a_triage_leaves_the_gate_to_a_re_review(repo, tmp_path):
     _setup(repo, tmp_path)
     api.review(repo, gate="critic", item="T1")
-    out = api.triage(repo, "T1", gate="critic", finding=1, verdict="refuted", probe="ran it")
+    out = api.triage(
+        repo, "T1", gate="critic", finding=1, verdict="refuted", probe="`pytest -k probe`: ran it"
+    )
     assert out.exit == OK and out.data["passed_on_refutation"] is False
     assert _gate(repo).outcome == "failed"
     assert "PASSED ON REFUTATION" not in _status_line(repo)
@@ -88,12 +97,21 @@ def test_an_unsettled_finding_after_the_cap_holds_the_gate_and_names_the_operato
     _setup(repo, tmp_path, findings=2)
     api.review(repo, gate="critic", item="T1")
     api.review(repo, gate="critic", item="T1")
-    out = api.triage(repo, "T1", gate="critic", finding=1, verdict="refuted", probe="ran it")
+    out = api.triage(
+        repo, "T1", gate="critic", finding=1, verdict="refuted", probe="`pytest -k probe`: ran it"
+    )
     assert out.data["passed_on_refutation"] is False
     assert "1 finding(s) have no verdict" in out.data["text"]
     assert "--force --reason" in out.data["text"] and "operator" in out.data["text"]
     assert _gate(repo).outcome == "failed"
-    out = api.triage(repo, "T1", gate="critic", finding=2, verdict="confirmed", probe="t passes")
+    out = api.triage(
+        repo,
+        "T1",
+        gate="critic",
+        finding=2,
+        verdict="confirmed",
+        probe="`pytest -k probe`: t passes",
+    )
     assert out.data["passed_on_refutation"] is True
     flag = _gate(repo).evidence["passed_on_refutation"]
     assert (flag["refuted"], flag["confirmed"]) == (1, 1)
@@ -106,7 +124,14 @@ def test_findings_all_confirmed_and_fixed_pass_without_the_refutation_flag(repo,
     _setup(repo, tmp_path)
     for _ in (1, 2):
         api.review(repo, gate="critic", item="T1")
-    out = api.triage(repo, "T1", gate="critic", finding=1, verdict="confirmed", probe="t passes")
+    out = api.triage(
+        repo,
+        "T1",
+        gate="critic",
+        finding=1,
+        verdict="confirmed",
+        probe="`pytest -k probe`: t passes",
+    )
     assert out.exit == OK and out.data["passed_on_refutation"] is False
     assert "ON REFUTATION" not in out.data["text"]
     rec = _gate(repo)
@@ -127,7 +152,9 @@ def test_an_unlimited_budget_never_passes_on_refutation(repo, tmp_path, monkeypa
     _setup(repo, tmp_path)
     for _ in (1, 2, 3):
         api.review(repo, gate="critic", item="T1")
-    out = api.triage(repo, "T1", gate="critic", finding=1, verdict="refuted", probe="ran it")
+    out = api.triage(
+        repo, "T1", gate="critic", finding=1, verdict="refuted", probe="`pytest -k probe`: ran it"
+    )
     assert out.data["passed_on_refutation"] is False
     assert _gate(repo).outcome == "failed"
 
@@ -145,7 +172,9 @@ def test_the_refutation_pass_is_not_a_review_round(repo, tmp_path):
     _setup(repo, tmp_path)
     api.review(repo, gate="critic", item="T1")
     api.review(repo, gate="critic", item="T1")
-    api.triage(repo, "T1", gate="critic", finding=1, verdict="refuted", probe="ran it")
+    api.triage(
+        repo, "T1", gate="critic", finding=1, verdict="refuted", probe="`pytest -k probe`: ran it"
+    )
     assert _gate(repo).outcome == "passed"
     assert (
         api._rounds_used(fold(EventLog(repo).read_all(), strict=False).items["T1"], "critic") == 2

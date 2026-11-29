@@ -12,7 +12,7 @@ from ....services.approvals import consume as CN
 from ....services.approvals.canon import Canon
 
 
-def _only_unavailable(v, it) -> bool:
+def _only_unavailable(v, it, cfg=None) -> bool:
     """Would the standing `complete_unavailable` rule answer this completion: its ONLY unmet
     conditions are required gates recorded `unavailable`/`partial`/`skipped`. There must be a
     single blocker (the "required gate(s) not passed" one) and every unmet required gate a
@@ -26,7 +26,7 @@ def _only_unavailable(v, it) -> bool:
     records = [it.gates[g] for g in v.unmet_gates if g in it.gates]
     if any(((r.evidence or {}).get("baseline") or {}).get("unmeasured") for r in records):
         return False
-    if any(GA.person_only(it, g) for g in v.unmet_gates if g in it.gates):
+    if any(GA.person_only(it, g, cfg) for g in v.unmet_gates if g in it.gates):
         return False
     return set(v.unmet_gates) <= set(v.coverage_gaps)
 
@@ -38,7 +38,7 @@ def _auto_complete_unavailable(log, cfg, it, v, hard, approval, agent, force, st
     completion's stamp. An explicit `--approval request` stays a person ask (Bef8d328af3), and a
     failure or silence is never auto-answered -- `_only_unavailable` and the rule's own predicate
     both refuse it, so this never weakens a genuinely-failed gate."""
-    if v.may_complete or force or hard or approval or not _only_unavailable(v, it):
+    if v.may_complete or force or hard or approval or not _only_unavailable(v, it, cfg):
         return force, stamp
     ok, auto_stamp, _why = _approved_force(log, cfg, it.id, v.blockers, "", agent, v.unmet_gates)
     return (True, {"approval": auto_stamp}) if ok else (force, stamp)

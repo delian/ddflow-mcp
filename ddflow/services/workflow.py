@@ -344,8 +344,9 @@ def _parallel_findings(cfg: Config) -> list[Finding]:
                 "schedule.max_parallel_tasks",
                 f"is set to {OLD_PARALLEL_DEFAULT}, the old default an earlier `adopt` "
                 "wrote. Under auto (now the default) it is only the START value, so the "
-                "limit may rise to schedule.max_parallel_max. To keep exactly "
-                f"{OLD_PARALLEL_DEFAULT}: {_set_cmd(cfg, 'schedule.parallel', 'fixed', layer_of='schedule.max_parallel_tasks')}; "
+                "limit may rise to schedule.max_parallel_max. To use "
+                f"{OLD_PARALLEL_DEFAULT} as a fixed ceiling: {_set_cmd(cfg, 'schedule.parallel', 'fixed', layer_of='schedule.max_parallel_tasks')}; "
+                "fixed mode still lowers under bad signals and can pause admission. "
                 "to accept auto, remove the line from "
                 + (
                     ".ddflow/local/config.toml."

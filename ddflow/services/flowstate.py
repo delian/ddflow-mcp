@@ -381,9 +381,15 @@ def history_notes(cfg: Config, events: Sequence[Event], now: float | None = None
 
 def doctor_notes(repo: Path) -> list[str]:
     """Notes, never problems, and writing nothing: a ring that cannot be read or written
-    (auto then holds at its start value), and a local directory git does not ignore."""
+    (mode-appropriate fallback at the start/ceiling), and a local directory git does not ignore."""
 
     notes = []
+    cfg = Config.load(repo)
+    fixed = cfg.schedule.parallel != "auto"
+    if fixed:
+        fallback = f"fixed holds at schedule.max_parallel_tasks={cfg.schedule.max_parallel_tasks}"
+    else:
+        fallback = "auto holds at its start value"
     ring = ring_path(repo)
     nearest = next(
         (p for p in (ring.parent, ring.parent.parent, ring.parent.parent.parent) if p.exists()),
@@ -392,12 +398,11 @@ def doctor_notes(repo: Path) -> list[str]:
     if nearest is not None and not os.access(nearest, os.W_OK):
         notes.append(
             f"the adaptive parallelism ring ({RING.as_posix()}) cannot be written ({nearest} "
-            "is read-only) -- auto holds at its start value; make .ddflow/local/ writable"
+            f"is read-only) -- {fallback}; make .ddflow/local/ writable"
         )
     if ring.exists() and not os.access(ring, os.R_OK):
         notes.append(
-            f"the adaptive parallelism ring ({RING.as_posix()}) cannot be read -- auto holds "
-            "at its start value"
+            f"the adaptive parallelism ring ({RING.as_posix()}) cannot be read -- {fallback}"
         )
 
     probe = G.run(repo, "check-ignore", "-q", RING.as_posix(), timeout=P.TIMEOUTS["instant"])

@@ -400,7 +400,13 @@ class _Handlers:
         if callable(wants_text):
             wants_text = wants_text(args)
         if callable(payload):
-            payload = payload(args)
+            # A declared selector chooses the response form from the call AND may retain
+            # result-only optional fields. MCP has the bound named arguments here, before
+            # Outcome.body's result-side projection; the parsed CLI handlers likewise choose
+            # from their parse/full Outcome before asking body for the selected content.
+            # One fresh dict gives both views to ONE invocation: validated args win aliases,
+            # result.data stays untouched, and _invoke has already received the original args.
+            payload = payload({**result.data, **args})
         out = _outcome_result(
             result,
             payload,
