@@ -171,6 +171,10 @@
           "type": "boolean",
           "description": "List what would be filed; write nothing."
          },
+         "task": {
+          "type": "string",
+          "description": "Bind the bug to this existing open task instead of filing a fix task."
+         },
          "text": {
           "type": "string",
           "description": "Text to find in a bug's summary, title, scope, globs or tags (case-insensitive)."
