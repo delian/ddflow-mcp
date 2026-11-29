@@ -134,15 +134,10 @@ def _cleared_after_delta(runs: list, digest: str) -> bool:
         ev = run.evidence or {}
         if _cleared_by_unchanged_delta(ev, digest):
             cleared = True
-        elif isinstance(ev.get("unchanged_delta_fixed"), Mapping):
-            # Mismatched or unrelated resolution evidence is neutral for THIS digest.
-            # It must not undo clearing another digest; if this digest is raised again,
-            # the later raised finding is the real reset.
-            if digest in _digests_of(ev):
-                cleared = False
         elif str(ev.get("status") or "").upper() in ("UNAVAILABLE", "ERROR", "PARTIAL"):
             # Neutral runs neither clear an uncleared finding nor undo a prior clearing.
-            continue
+            if digest in _digests_of(ev):
+                cleared = False
         elif _complete_full_review(ev) and digest not in _digests_of(ev):
             # A complete clean full recheck is an independent recheck of the fixed tree.
             # It clears the old confirmed finding even if it did not re-carry it.

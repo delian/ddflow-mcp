@@ -357,6 +357,31 @@ def test_unavailable_with_no_confirmed_findings_is_not_a_confirmed_blocker():
     assert FR._confirmed_left(it, "critic", set(), lambda found: True) == []
 
 
+def test_partial_reraising_a_digest_revokes_prior_full_clearance():
+    from types import SimpleNamespace
+
+    from ddflow.services.gates.failed_review import _cleared_after_delta
+
+    runs = [
+        SimpleNamespace(evidence={"chunk_findings": [{"digest": "D1"}]}),
+        SimpleNamespace(
+            evidence={
+                "review_kind": "full",
+                "status": "REVIEWED",
+                "reviewed_head": "h2",
+                "chunk_findings": [],
+            }
+        ),
+        SimpleNamespace(
+            evidence={
+                "status": "PARTIAL",
+                "chunk_findings": [{"digest": "D1"}],
+            }
+        ),
+    ]
+    assert not _cleared_after_delta(runs, "D1")
+
+
 def test_unavailable_or_error_run_does_not_unclear_a_clean_full_round():
     from types import SimpleNamespace
 
