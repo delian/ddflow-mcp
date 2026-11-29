@@ -151,7 +151,26 @@ def test_b69949df6ea_a_dry_run_brief_shows_pending_without_consuming_it(proj):
 
     assert shown.ok
     assert "keep me pending" in shown.data["text"]
+    assert "retained copy could not be written" not in shown.data["text"]
+    assert "-1 message(s) left pending" not in shown.data["text"]
     assert len(IB.pending(proj, LANE)) == 1
+    assert IB.delivered(proj, LANE) == []
+
+
+def test_b69949df6ea_tiny_brief_budget_with_no_retained_copy_still_does_not_crash(
+    proj, monkeypatch
+):
+    assert _queue_status_at_cap(proj).ok
+    assert run_cli(proj, "config", "--set", "session.brief_max_tokens", "1")[0] == 0
+
+    def no_retained_copy(_path, _text):
+        raise OSError("simulated full filesystem")
+
+    monkeypatch.setattr(IB, "atomic_write", no_retained_copy)
+    shown = A.brief(proj, agent=LANE, check_recovery=False)
+
+    assert shown.ok
+    assert len(IB.pending(proj, LANE)) == 50
     assert IB.delivered(proj, LANE) == []
 
 

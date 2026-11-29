@@ -301,6 +301,8 @@ def _brief_block(messages: list[Message], cfg, *, delivered: bool, deferred: int
     cap = Budget(cfg.session.brief_max_tokens, "tokens").chars // 2
     if len(whole) <= cap:
         return whole
+    if not messages:
+        return whole[:cap]  # no retained message to index: keep the warning bounded
 
     newest = messages[-1]
     omitted = len(messages) - 1
@@ -331,7 +333,7 @@ def brief_block(repo: Path, cfg, agent: str, *, dry_run: bool = False) -> str:
             require_retain=True,
         )
     )
-    deferred = before - len(msgs)
+    deferred = 0 if dry_run else max(0, before - len(msgs))
     if not msgs and not deferred:
         return ""
     return _brief_block(msgs, cfg, delivered=not dry_run, deferred=deferred)
