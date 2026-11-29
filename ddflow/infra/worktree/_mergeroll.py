@@ -23,11 +23,14 @@ was put back; otherwise it stays, so the half-merge stays visible to a person an
 
 from __future__ import annotations
 
+import os
 import re
 import stat
+import sys
 from itertools import islice
 from pathlib import Path
 
+from ddflow.adapters import proc as P
 from ddflow.adapters.fs import (
     link_file_exclusive,
     move_path_nofollow,
@@ -54,6 +57,8 @@ _RECOVERY_ENTRIES = 64
 _CAPTURE_MARKER = "CAPTURE"
 _CAPTURE_PAYLOAD = "payload"
 _CAPTURE_FORMAT = b"ddflow merge put-back capture v1\n"
+_CAPTURE_PENDING_FORMAT = b"ddflow merge put-back capture pending\n"
+_CAPTURE_DIR_MODE = 0o700
 
 
 def _literal(path: str) -> str:
@@ -271,6 +276,109 @@ def _capture_matches(
     return False, f"{path}: changed after validation; its original entry is protected, not put back"
 
 
+def _chmod_capture_fd(fd: int) -> None:
+    """Permission one open capture directory, never the path a peer may have substituted."""
+    try:
+        os.fchmod(fd, _CAPTURE_DIR_MODE)
+    except OSError as original:
+        # Linux O_PATH descriptors reject fchmod. Their stable proc/devfd name still names
+        # the OPEN directory even when the capture pathname has become somebody else's link.
+        for root in ("/proc/self/fd", "/dev/fd"):
+            try:
+                Path(root, str(fd)).chmod(_CAPTURE_DIR_MODE)
+            except OSError:
+                continue
+            return
+        raise original
+
+
+def _mkdir_capture_isolated(path: Path) -> tuple[int, int]:
+    """Create in a child's own umask and return the fresh directory's device and inode."""
+    try:
+        made = P.run(
+            [
+                sys.executable,
+                "-c",
+                "import os,sys; os.umask(0); os.mkdir(sys.argv[1], 0o700); "
+                "st=os.stat(sys.argv[1], follow_symlinks=False); "
+                "print(st.st_dev, st.st_ino)",
+                str(path),
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=P.TIMEOUTS["probe"],
+        )
+    except (OSError, P.TimeoutExpired) as exc:
+        raise OSError(f"isolated capture directory creation failed ({exc})") from exc
+    if made.returncode:
+        raise OSError(f"isolated capture directory creation failed: {made.stderr.strip()}")
+    try:
+        fields = tuple(int(field) for field in made.stdout.split())
+        reported_dev, reported_ino = fields
+    except ValueError as exc:
+        raise OSError("isolated capture directory creation reported invalid identity") from exc
+    return reported_dev, reported_ino
+
+
+def _new_capture_dir(path: Path) -> None:
+    """Create one fresh owner-readable capture directory without reusing a peer's path.
+
+    Capture metadata is private implementation state, not a restored worktree file: an umask
+    that removes owner read must not make crash recovery or temp-tree measurement impossible.
+    ``mkdir`` without ``exist_ok`` is the ownership boundary. Permissioning uses a no-follow
+    descriptor and verifies its identity, never a pathname chmod through a replacement link.
+    Failed setup stays in place: a later pathname removal could delete a peer's replacement.
+    """
+    if os.name == "nt":
+        path.mkdir(mode=_CAPTURE_DIR_MODE)
+        return
+    execute_only = next(
+        (flag for name in ("O_PATH", "O_EXEC", "O_SEARCH") if (flag := getattr(os, name, None))),
+        None,
+    )
+    if execute_only is None:
+        created_identity = _mkdir_capture_isolated(path)
+    else:
+        path.mkdir(mode=_CAPTURE_DIR_MODE)
+    created = path.lstat()
+    if not stat.S_ISDIR(created.st_mode):
+        raise OSError(f"new capture path is not a directory: {path}")
+    if execute_only is None:
+        if (created.st_dev, created.st_ino) != created_identity:
+            raise OSError(f"new capture directory was replaced during permission setup: {path}")
+        if stat.S_IMODE(created.st_mode) != _CAPTURE_DIR_MODE:
+            raise OSError(f"could not make new capture directory owner-readable: {path}")
+        return
+    flags = execute_only | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        fd = os.open(path, flags)
+        try:
+            opened = os.fstat(fd)
+            current = path.lstat()
+            if (
+                not stat.S_ISDIR(current.st_mode)
+                or (current.st_dev, current.st_ino) != (created.st_dev, created.st_ino)
+                or (opened.st_dev, opened.st_ino) != (created.st_dev, created.st_ino)
+            ):
+                raise OSError(f"new capture directory was replaced during permission setup: {path}")
+            _chmod_capture_fd(fd)
+            opened = os.fstat(fd)
+            current = path.lstat()
+            if not stat.S_ISDIR(current.st_mode) or (current.st_dev, current.st_ino) != (
+                opened.st_dev,
+                opened.st_ino,
+            ):
+                raise OSError(f"new capture directory was replaced during permission setup: {path}")
+            if stat.S_IMODE(opened.st_mode) != _CAPTURE_DIR_MODE:
+                raise OSError(f"could not make new capture directory owner-readable: {path}")
+        finally:
+            os.close(fd)
+    except OSError as exc:
+        exc.add_note(f"automatic removal would be unsafe; fresh capture path left at {path}")
+        raise
+
+
 def _capture_for_put_back(
     tree: Path, path: str, result: str, conflicted: bool, start: str
 ) -> tuple[tuple[Path, Path] | None, str]:
@@ -291,22 +399,41 @@ def _capture_for_put_back(
         return None, f"{path}: not an ordinary file or symlink; left as found"
     scratch = None
     try:
-        scratch = RFS.ensure_ignored_dir(RFS.unused_dir(".ddflow-put-back-", tree))
+        candidate = RFS.unused_dir(".ddflow-put-back-", tree)
+        _new_capture_dir(candidate)
+        scratch = candidate
+        RFS.ensure_ignored_dir(scratch, mode=0o600)
         payload = scratch / _CAPTURE_PAYLOAD
         captured = payload / path
         # Anonymous lookalike directories are never recovery candidates. Payload is separate
         # from scratch's own .gitignore so even a captured root .gitignore cannot collide with it.
-        RFS.atomic_write(scratch / _CAPTURE_MARKER, _CAPTURE_FORMAT, exclusive=True)
-        captured.parent.mkdir(parents=True, exist_ok=True)
+        _new_capture_dir(payload)
+        current = payload
+        for part in captured.parent.relative_to(payload).parts:
+            current /= part
+            _new_capture_dir(current)
+        # A partial directory setup has no marker. A subsequent move stays explicitly pending
+        # until complete, so recovery cannot mistake absence or peer content for a final capture.
+        RFS.atomic_write(
+            scratch / _CAPTURE_MARKER, _CAPTURE_PENDING_FORMAT, mode=0o600, exclusive=True
+        )
     except OSError as exc:
-        if scratch is not None:
-            RFS.rmtree_owned(scratch)
-        return None, f"{path}: could not create protected capture ({exc}); left as found"
+        # Setup is uncertain after any replacement error: recursive cleanup could remove a
+        # peer's new payload. Name the ignored partial tree so its cleanup is a person decision.
+        retained = f"; partial scratch retained at {scratch}" if scratch is not None else ""
+        return None, (
+            f"{path}: could not create protected capture ({exc}); "
+            f"original entry left as found{retained}"
+        )
     try:
         move_path_nofollow(on_disk, captured)  # same filesystem; atomic capture of this entry
     except OSError as exc:
-        RFS.rmtree_owned(scratch)
         return None, f"{path}: could not capture for protected put-back ({exc}); left as found"
+    try:
+        RFS.atomic_write(scratch / _CAPTURE_MARKER, _CAPTURE_FORMAT, mode=0o600)
+    except OSError as exc:
+        reason = f"{path}: could not finalize capture marker ({exc})"
+        return None, _return_capture(tree, path, (scratch, captured), reason)
     try:
         exact, problem = _capture_matches(tree, path, result, conflicted, start, captured)
     except BaseException as exc:
@@ -348,9 +475,15 @@ def _recover_one_capture(tree: Path, scratch: Path) -> str:
     marker = scratch / _CAPTURE_MARKER
     try:
         marker_stat = marker.lstat()
-        if not stat.S_ISREG(marker_stat.st_mode) or marker_stat.st_size != len(_CAPTURE_FORMAT):
-            return ""  # successful inspection proves this is not the capture marker
-        if marker.read_bytes() != _CAPTURE_FORMAT:
+        formats = (_CAPTURE_FORMAT, _CAPTURE_PENDING_FORMAT)
+        marker_bytes = b""
+        if stat.S_ISREG(marker_stat.st_mode) and marker_stat.st_size in {
+            len(fmt) for fmt in formats
+        }:
+            marker_bytes = marker.read_bytes()
+        if marker_bytes == _CAPTURE_PENDING_FORMAT:
+            return f"{scratch}: incomplete capture setup or move; left for a person"
+        if marker_bytes != _CAPTURE_FORMAT:
             return ""
     except FileNotFoundError:
         return ""  # no marker means this prefix is not owned put-back recovery state
@@ -588,7 +721,13 @@ def _finish_put_back(
         reason = f"{path}: {problem}"
         return _return_capture(tree, path, capture, reason) if capture else reason
     if capture:
-        RFS.rmtree_owned(capture[0])
+        try:
+            RFS.rmtree_owned(capture[0], ignore_errors=False)
+        except (OSError, ValueError) as exc:
+            return (
+                f"{path}: put back, but could not remove capture {capture[0]} "
+                f"({exc}); left for a person"
+            )
     return ""
 
 

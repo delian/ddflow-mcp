@@ -1,0 +1,1 @@
+{"ids":["tests/test_architecture_guards.py::test_ratchet[unreferenced_functions]","tests/test_upgrade_dry_run_diagnostics.py::test_a_rehearsal_that_could_not_run_explains_itself_too_but_a_missing_old_ddflow_does_not","tests/test_upgrade_dry_run_diagnostics.py::test_a_passing_dry_run_writes_no_diagnostics"],"sha":"03514d525bf6ff29870a984983d7ad71f2b504a8"}
