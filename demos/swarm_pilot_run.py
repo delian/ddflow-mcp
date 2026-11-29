@@ -120,7 +120,20 @@ class Board:
             return bool(self.failure) or not self.left
 
 
-def _do_item(sb: T.Sandbox, lane: str, worker: Worker, item: T.ToyItem, tree: Path) -> None:
+def _target_git_dir(sb: T.Sandbox, checkout: Path) -> Path:
+    """The checkout-local git port, scrubbed of host GIT_* redirects by the sandbox."""
+    index = sb.git("rev-parse", "--path-format=absolute", "--git-path", "index", cwd=checkout)
+    return Path(index).parent
+
+
+def _do_item(
+    sb: T.Sandbox,
+    lane: str,
+    worker: Worker,
+    item: T.ToyItem,
+    tree: Path,
+    merge_timeout_s: float = MAX_S,
+) -> None:
     """One claimed item through its pipeline, one attempt per trip back from the gate."""
     for attempt in range(item.rework + 1):
         worker.work(tree, item, attempt)
@@ -139,7 +152,8 @@ def _do_item(sb: T.Sandbox, lane: str, worker: Worker, item: T.ToyItem, tree: Pa
     M.run_exclusive(
         sb.repo,
         lambda: sb.must("merge", item.id, agent=lane),
-        timeout_s=T.CALL_TIMEOUT_S,
+        timeout_s=merge_timeout_s,
+        locate=lambda checkout: _target_git_dir(sb, checkout),
     )
     sb.must("complete", item.id, "--model", AUTHOR_MODEL, agent=lane)
 
@@ -165,7 +179,9 @@ def _ready(sb: T.Sandbox, lane: str) -> list[str]:
     return [r["id"] for r in json.loads(out)["ready"]] if out.strip() else []
 
 
-def _lane(sb: T.Sandbox, lane: str, worker: Worker, board: Board) -> None:
+def _lane(
+    sb: T.Sandbox, lane: str, worker: Worker, board: Board, merge_timeout_s: float = MAX_S
+) -> None:
     by_id = {i.id: i for i in T.ITEMS}
     try:
         while not board.over():
@@ -173,7 +189,7 @@ def _lane(sb: T.Sandbox, lane: str, worker: Worker, board: Board) -> None:
             if got is None:
                 time.sleep(POLL_S)
                 continue
-            _do_item(sb, lane, worker, by_id[got[0]], got[1])
+            _do_item(sb, lane, worker, by_id[got[0]], got[1], merge_timeout_s)
             board.finish(got[0])
     except Exception as exc:  # the lane's thread: whatever stopped it is the run's failure
         board.fail(f"{lane}: {type(exc).__name__}: {exc}")
@@ -193,7 +209,7 @@ def run(sb: T.Sandbox, lanes: int, worker: Worker, *, max_s: float = MAX_S) -> N
     )
     board = Board(manifest["items"], max_s)
     threads = [
-        threading.Thread(target=_lane, args=(sb, f"{T.AGENT_PREFIX}lane-{n}", worker, board))
+        threading.Thread(target=_lane, args=(sb, f"{T.AGENT_PREFIX}lane-{n}", worker, board, max_s))
         for n in range(1, lanes + 1)
     ]
     for t in threads:

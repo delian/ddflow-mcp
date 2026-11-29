@@ -308,7 +308,7 @@ def test_no_review_gate_is_in_the_sandbox_pipeline(tiny):
 
 
 @contextlib.contextmanager
-def _announce_merge_lock(first: bool, release):
+def _announce_merge_lock(first: bool, release, unlocked):
     """Release the deterministic contender when B reaches the fixed lock boundary."""
     try:
         service = importlib.import_module("ddflow.services.merge")
@@ -326,6 +326,8 @@ def _announce_merge_lock(first: bool, release):
     def observed(*args, **kwargs):
         release.set()
         with original(*args, **kwargs):
+            if not unlocked.wait(60):
+                raise RuntimeError("coordinator A did not acknowledge its index-lock removal")
             yield
 
     service.fsio.file_lock = observed
@@ -335,7 +337,9 @@ def _announce_merge_lock(first: bool, release):
         service.fsio.file_lock = original
 
 
-def _serve_lane(repo: Path, item_id: str, tree: Path, lane: str, locked, release, results) -> None:
+def _serve_lane(
+    repo: Path, item_id: str, tree: Path, lane: str, locked, release, unlocked, results
+) -> None:
     """One real coordinator process, with a deterministic index-lock intersection at merge.
 
     Coordinator A owns the manually-created index lock until B has either finished its real
@@ -364,6 +368,7 @@ def _serve_lane(repo: Path, item_id: str, tree: Path, lane: str, locked, release
             if first:
                 index_lock.unlink()
                 owned = False
+                unlocked.set()
             return original_must(*argv, agent=agent)
         finally:
             if owned:
@@ -373,7 +378,7 @@ def _serve_lane(repo: Path, item_id: str, tree: Path, lane: str, locked, release
 
     sb.must = observed_must
     try:
-        with _announce_merge_lock(first, release):
+        with _announce_merge_lock(first, release, unlocked):
             R._do_item(sb, lane, R.StubWorker(0.0), T.ITEMS[int(item_id[-2:]) - 1], tree)
     except Exception as exc:  # collect both real lane outcomes in the parent
         results[lane] = f"{type(exc).__name__}: {exc}"
@@ -392,7 +397,8 @@ def test_two_coordinators_serving_lanes_share_one_primary_merge_lock(tmp_path):
 
     ctx = mp.get_context("spawn")
     with ctx.Manager() as manager:
-        locked, release, results = manager.Event(), manager.Event(), manager.dict()
+        locked, release, unlocked = manager.Event(), manager.Event(), manager.Event()
+        results = manager.dict()
         processes = []
         try:
             for lane, item in zip(
@@ -400,7 +406,16 @@ def test_two_coordinators_serving_lanes_share_one_primary_merge_lock(tmp_path):
             ):
                 process = ctx.Process(
                     target=_serve_lane,
-                    args=(sb.repo, item.id, Path(claims[lane]), lane, locked, release, results),
+                    args=(
+                        sb.repo,
+                        item.id,
+                        Path(claims[lane]),
+                        lane,
+                        locked,
+                        release,
+                        unlocked,
+                        results,
+                    ),
                 )
                 process.start()
                 processes.append(process)
@@ -416,6 +431,25 @@ def test_two_coordinators_serving_lanes_share_one_primary_merge_lock(tmp_path):
                     process.terminate()
                 process.join(30)
         assert dict(results) == {"toy-coordinator-a": "", "toy-coordinator-b": ""}
+
+
+def test_merge_lock_uses_run_budget_and_sandbox_git_environment(tmp_path, monkeypatch):
+    """The wait shares the run's bound and lock discovery ignores host GIT_* redirects."""
+    sb = _sandbox(tmp_path, items=T.ITEMS[:1], min_samples=1)
+    service = importlib.import_module("ddflow.services.merge")
+    original = service.run_exclusive
+    seen = {}
+
+    def observed(checkout, operation, **kwargs):
+        seen.update(kwargs)
+        return original(checkout, operation, **kwargs)
+
+    monkeypatch.setattr(service, "run_exclusive", observed)
+    monkeypatch.setenv("GIT_DIR", str(ROOT / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(ROOT))
+    R.run(sb, 1, R.StubWorker(0.0), max_s=123)
+    assert seen["timeout_s"] == 123
+    assert seen["locate"](sb.repo) == sb.repo / ".git"
 
 
 # -- the report ---------------------------------------------------------------------------------
