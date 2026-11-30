@@ -222,22 +222,23 @@ def configure(
     target = str(CW.config_file(repo, local=layer == "local"))
 
     stamp: dict[str, Any] = {}
-    if edit.set and approval:
+    if (edit.set or edit.append_toml) and approval:
         if not AP.agent_marker(agent):
             return O.refused(
                 "config",
                 "--approval is an agent's route; a person configures it directly",
-                key=edit.set,
+                key=edit.set or "append-toml",
                 value=edit.value,
                 rows=[],
                 text="",
             )
+        approval_target = edit.set or edit.append_toml
         canon = Canon(
             verb="config.set",
             agent=log.agent_id,
-            item=edit.set,
-            target=edit.value,
-            state=APCS.config_set_state(edit.set, edit.value, layer),
+            item=edit.set or "append-toml",
+            target=edit.value if edit.set else approval_target,
+            state=APCS.config_set_state(edit.set or "append-toml", approval_target, layer),
         )
         decision = CN.operator_gate(log, cfg, canon, approval_id=approval)
         if not decision.ok:
@@ -258,7 +259,14 @@ def configure(
     if edit.set:
         # What a person typed: `5` and `true` are literals unless the knob declares text.
         value = _set_value(edit.set, edit.value)
-        res = CW.apply_edit(repo, CW.SetPairs([(edit.set, value)]), layer=layer, agent=agent)
+        res = CW.apply_edit(
+            repo,
+            CW.SetPairs([(edit.set, value)]),
+            layer=layer,
+            person=not bool(AP.agent_marker(agent)),
+            approved=bool(stamp),
+            agent=agent,
+        )
         if res.error:
             # A key that is not plain (D-plain-keys) is refused, not failed: exit 3.
             done = O.refused if isinstance(res.error, CW.KeyRefused) else O.failed
@@ -291,7 +299,14 @@ def configure(
         # Validated BEFORE writing: an agent composing TOML gets a parse error back as a
         # readable message instead of leaving the project with a config no later command
         # can load.
-        res = CW.apply_edit(repo, CW.AppendText(edit.append_toml), layer=layer, agent=agent)
+        res = CW.apply_edit(
+            repo,
+            CW.AppendText(edit.append_toml),
+            layer=layer,
+            person=not bool(AP.agent_marker(agent)),
+            approved=bool(stamp),
+            agent=agent,
+        )
         if res.error:
             done = O.refused if isinstance(res.error, CW.KeyRefused) else O.failed
             return done("config", res.error, path="", rows=[], text="")
