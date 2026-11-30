@@ -310,6 +310,8 @@ def _newer_pause_flag(
         marks = _shard_mark(log)
     except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
         return None
+    if before and not _append_only_forward(before, log):
+        return None
     changed = [name for name, size, high in marks if previous.get(name) != (size, high)]
     dimensions = {name: size for name, size, _high in marks}
     candidates = []

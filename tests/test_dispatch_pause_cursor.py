@@ -90,3 +90,26 @@ def test_resume_refresh_restores_retained_legacy_projection(repo, monkeypatch):
     assert stream["chains"] is plan
     assert read.rows is rows and read.move_rows is moves and read.lane_plan is plan
     assert seen == [(rows, moves, plan)]
+
+
+def test_removed_winner_shard_disallows_stale_cached_flag(repo):
+    log = EventLog(repo, "a")
+    log.append("dispatch.paused", "dispatch", {"paused": True, "controller": "a"})
+    old_shards = set(log.shards())
+    EventLog(repo, "z").append("dispatch.paused", "dispatch", {"paused": False, "controller": "z"})
+    winning_shard = next(path for path in log.shards() if path not in old_shards)
+    before = api._shard_mark(log)
+    event = next(
+        event
+        for event in reversed(log.read_all())
+        if event.kind == "dispatch.paused" and event.data.get("paused") is False
+    )
+    winner = {"lamport": event.lamport, "agent": event.agent, "id": event.id or event.compute_id()}
+    assert pause._newer_pause_flag(log, before, False, winner) is False
+    # Ordinary unchanged history and a non-pause empty bootstrap remain valid.
+    bootstrap = EventLog(repo / "bootstrap", "controller")
+    bootstrap.append("dispatch.acted", "bootstrap", {})
+    assert pause._newer_pause_flag(bootstrap, [], False) is False
+
+    winning_shard.unlink()
+    assert pause._newer_pause_flag(log, before, False, winner) is None
