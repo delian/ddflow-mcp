@@ -160,3 +160,16 @@ def test_each_scoped_category_keeps_its_best_item_and_the_rest_is_still_cut():
     # the budget holds the first in rank order; the scoped floors are added, they displace nothing
     assert shown == ["d-wide", "d-path", "r-path"], got.text
     assert got.trimmed == ("d-path-2",), got.trimmed
+
+
+def test_a_floor_that_repeats_a_shown_text_is_not_also_counted_as_folded():
+    records = [
+        _rec("d-wide", body="same words"),
+        _rec("d-path", globs=["src/*"], body="same words"),
+    ]
+    for r in records:
+        r.title = "Same"
+    got = GI.inject(records, globs=["src/x"], budget=Budget(500, "chars"))
+    # the files' own decision is still quoted (never starved), so nothing was folded away
+    assert [a.record.id for a in got.shown] == ["d-wide", "d-path"], got.text
+    assert got.duplicates == 0 and got.trimmed == ()

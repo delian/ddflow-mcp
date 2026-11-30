@@ -224,6 +224,10 @@ def inject(
     )
 
 
+def _digest(a: Applies) -> str:
+    return textsim.digest(a.record.title, a.record.body)
+
+
 def _floors(rest: list[Applies], have: list[Applies]) -> list[Applies]:
     """What is quoted whatever the budget, so that no governing category is starved
     (B86f685aa08): the best-ranked scoped decision (else the best decision) when ``have``
@@ -259,15 +263,15 @@ def _fit(
         taken = {c.id for c in got.kept.get("guidance", [])}
         duplicates = got.duplicates
     have = held + [a for a in rest if a.record.id in taken]
-    taken |= {a.record.id for a in _floors(rest, have)}
-    kept = [a for a in rest if a.record.id in taken]
     # `pack` folds a repeat by not keeping it; a repeat is not "cut to the budget".
-    seen = {textsim.digest(a.record.title, a.record.body) for a in kept}
-    cut = [
-        a.record.id
-        for a in rest
-        if a.record.id not in taken and textsim.digest(a.record.title, a.record.body) not in seen
-    ]
+    seen = {_digest(a) for a in rest if a.record.id in taken}
+    floors = _floors(rest, have)
+    # a floor `pack` had folded is quoted after all, so it no longer counts as folded
+    duplicates -= sum(_digest(a) in seen for a in floors)
+    taken |= {a.record.id for a in floors}
+    kept = [a for a in rest if a.record.id in taken]
+    seen |= {_digest(a) for a in floors}
+    cut = [a.record.id for a in rest if a.record.id not in taken and _digest(a) not in seen]
     return kept, cut, duplicates
 
 
