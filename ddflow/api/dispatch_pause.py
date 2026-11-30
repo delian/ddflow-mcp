@@ -17,6 +17,7 @@ from ..services.dispatch import actions as ACT
 
 _PAUSE_PROOF = "sha256-prefix-v1"
 _PENDING_MAX_BYTES = 4096
+_BUDGET_ERROR = "derived checkpoint exceeds dispatch.derived_marker_max_bytes"
 
 
 def _marker_limit(repo) -> int:
@@ -28,11 +29,19 @@ def _encode_marker(log, value, *, sort_keys=False) -> str:
     """Encode a marker within its hard budget, never publishing an oversized document."""
     text = FS.encode_json_bounded(value, limit=_marker_limit(log.root), sort_keys=sort_keys)
     if text is None:
-        raise ValueError(
-            "derived checkpoint exceeds dispatch.derived_marker_max_bytes; "
-            "retry only with a higher finite configured budget"
-        )
+        raise ValueError(f"{_BUDGET_ERROR}; retry only with a higher finite configured budget")
     return text
+
+
+def _within_marker_budget(writer, *args, **kwargs) -> bool:
+    """Run a marker writer without mistaking its budget overflow for another failure."""
+    try:
+        writer(*args, **kwargs)
+    except ValueError as error:
+        if str(error).startswith(_BUDGET_ERROR):
+            return False
+        raise
+    return True
 
 
 def _pending_document(

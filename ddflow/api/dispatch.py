@@ -73,6 +73,7 @@ from .dispatch_pause import (
     _shard_file,
     _shard_mark,
     _verified_pause_checkpoint,
+    _within_marker_budget,
 )
 from .dispatch_pause import (
     _read_audit_window as _read_audit_bytes,
@@ -227,10 +228,9 @@ def _complete_marker_locked(
             "reservation_digest": reservation_fingerprint,
         }
     )
-    FS.atomic_write(done, _encode_marker(log, material))
+    if not _within_marker_budget(FS.atomic_write, done, _encode_marker(log, material)):
+        return False
     FS.fsync_dir(done.parent)
-    if pending is not None:
-        _delete_if_same(pending, reservation_fingerprint)
     # Reuse the decision's verified checkpoint. Only the bounded appended window
     # may need revalidation while this transaction is held.
     if checkpoint is None:
@@ -242,7 +242,12 @@ def _complete_marker_locked(
         paused = _pause_with_transition(log, checkpoint, _newer_pause_flag)
     if paused is None:
         return False
-    _write_pause(log.root, log, paused, log.agent_id, checkpoint=checkpoint)
+    if not _within_marker_budget(
+        _write_pause, log.root, log, paused, log.agent_id, checkpoint=checkpoint
+    ):
+        return False
+    if pending is not None:
+        _delete_if_same(pending, reservation_fingerprint)
     return True
 
 

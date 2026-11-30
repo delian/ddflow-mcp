@@ -141,6 +141,83 @@ def test_cold_audit_locations_use_shared_fingerprint_port(repo, monkeypatch):
     assert api._audit_is_proven(log, "audit-port", locations["audit-port"])
 
 
+def test_warm_marker_budget_exceeded_is_bounded_and_reuses_audit(repo):
+    from ddflow.config import Config
+
+    run_cli(repo, "init")
+    fingerprint = "a" * 24
+    log = EventLog(repo, "controller")
+    log.append("dispatch.paused", "dispatch", {"paused": False, "controller": "controller"})
+    assert api._rebuild_index(log) is False
+    read = SimpleNamespace(repo=repo, log=log, me="controller", cfg=Config.load(repo))
+    stream = {
+        "fingerprint": fingerprint,
+        "tick_id": f"tick:{fingerprint}",
+        "state": "work",
+        "actions": [],
+    }
+    assert api._begin_tick(read.log, stream) == "reserve"
+    pending, done = api._tick_paths(repo, fingerprint)
+    assert pending.exists() and not done.exists()
+    prior_pause = (api._index_dir(repo) / "paused.json").read_bytes()
+    assert run_cli(repo, "config", "dispatch.derived_marker_max_bytes", "4096")[0] == 0
+    for index in range(40):
+        EventLog(repo, f"peer-{index:02d}").append(
+            "session.note", "worker", {"text": "unrelated heartbeat"}
+        )
+    marks = api._shard_mark(log)
+    required_pause = {
+        "paused": False,
+        "controller": log.agent_id,
+        "mark": marks,
+        "proof": api._make_pause_proof(log, marks),
+    }
+    with pytest.raises(
+        ValueError, match=r"derived checkpoint exceeds dispatch\.derived_marker_max_bytes"
+    ):
+        pause._encode_marker(log, required_pause, sort_keys=True)
+
+    checkpoint = pause._verified_pause_checkpoint(log, lambda: api._rebuild_index(log))
+    assert checkpoint is not None
+    assert checkpoint["paused"] is False
+    log.append(
+        "dispatch.acted",
+        "dispatch",
+        {
+            "fingerprint": fingerprint,
+            "tick_id": stream["tick_id"],
+            "controller": read.me,
+            "state": stream["state"],
+            "actions": len(stream["actions"]),
+        },
+    )
+
+    result = api._within_marker_budget(
+        api._write_pause,
+        log.root,
+        log,
+        checkpoint["paused"],
+        log.agent_id,
+        checkpoint=checkpoint,
+    )
+    assert result is False
+    assert pending.exists()
+    assert (api._index_dir(repo) / "paused.json").read_bytes() == prior_pause
+    locator = pause._audit_locations(log)[fingerprint]
+    assert api._audit_is_proven(log, fingerprint, locator)
+
+    assert run_cli(repo, "config", "dispatch.derived_marker_max_bytes", "65536")[0] == 0
+    assert api._complete_marker_locked(log, stream, done, pending, checkpoint) is True
+    assert not pending.exists()
+    assert json.loads(done.read_text())["fingerprint"] == fingerprint
+    audits = [
+        event
+        for event in log.read_all()
+        if event.kind == "dispatch.acted" and event.data.get("fingerprint") == fingerprint
+    ]
+    assert len(audits) == 1
+
+
 def _assert_cold_paused_tick(repo, log, before):
     following = api.dispatch(repo, agent="controller", mode="tick", briefs=False)
     assert following.data["state"] == "paused"
