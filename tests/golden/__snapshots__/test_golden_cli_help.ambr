@@ -4029,7 +4029,7 @@
 # ---
 # name: test_help[ddflow spawn]
   '''
-  usage: ddflow spawn [-h] [--plan] [--run] [--template TEMPLATE] [--worker WORKER] [--master MASTER] [--model MODEL] [--route ROUTE] [--effort EFFORT] [--permissions PERMISSIONS] [--budget-usd BUDGET_USD] [--item ITEM] [--worktree {new,adopt,none}] [--task TASK] [--remote] [--depth DEPTH] [--result] [--blocking] [--timeout TIMEOUT] [{status,wait,stop}] [lane]
+  usage: ddflow spawn [-h] [--plan] [--run] [--template TEMPLATE] [--worker WORKER] [--master MASTER] [--native-tool NATIVE_TOOL] [--model MODEL] [--route ROUTE] [--effort EFFORT] [--permissions PERMISSIONS] [--budget-usd BUDGET_USD] [--item ITEM] [--worktree {new,adopt,none}] [--task TASK] [--remote] [--depth DEPTH] [--result] [--blocking] [--timeout TIMEOUT] [{status,wait,stop}] [lane]
   
   positional arguments:
     {status,wait,stop}    `status <lane>`: read a lane started with --run (--result: its result);
@@ -4045,6 +4045,8 @@
     --worker WORKER       the worker's harness id (ddflow harness list)
     --master MASTER       the caller's harness id, `person`, or `auto` (the default: read from the
                           environment)
+    --native-tool NATIVE_TOOL
+                          Qualified native spawn tool exposed in the caller's session, if known.
     --model MODEL         Worker model id.
     --route ROUTE         Model-catalog route (provider endpoint).
     --effort EFFORT       Effort level the worker harness supports.
