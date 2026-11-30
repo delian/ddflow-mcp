@@ -175,7 +175,7 @@ def _shard_file(log, marker_name: str) -> Path:
 
 
 def _make_pause_proof(log, mark: Any) -> dict[str, Any]:
-    """Digest every consumed prefix while the caller holds the append transaction."""
+    """Digest consumed prefixes; warm preparation does this before its transaction."""
     digests = {}
     for name, size, _high in mark:
         digest = FS.digest_regular_file_nofollow(_shard_file(log, name), upto=size)
@@ -403,6 +403,16 @@ def _verified_pause_checkpoint(log, rebuild) -> dict | None:
         checkpoint = {}
         paused = _pause_state(log, checkpoint)
         if type(paused) is bool:
+            current = checkpoint.get("current_mark")
+            if checkpoint.get("mark") != current:
+                try:
+                    checkpoint = {
+                        **checkpoint,
+                        "mark": current,
+                        "proof": _make_pause_proof(log, current),
+                    }
+                except (OSError, ValueError, TypeError):
+                    return None
             return checkpoint
         if not _shard_mark(log):
             if rebuild() is None:
