@@ -152,7 +152,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "reason",
-                help="Wake reason.",
+                help=", ".join(REASONS) + ". Free text in text.",
                 cli_help="the wake kind; free text goes in --text",
                 cli_type=_wake_reason,
                 default="message",
