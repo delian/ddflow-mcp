@@ -89,7 +89,7 @@ def _entry_key(e: CF.Entry) -> tuple[int, str, str, str, str]:
 
 
 def _shown_keys(cur: SN.Seen) -> set[tuple[int, str, str, str, str]]:
-    """Non-lane entries already shown while the cursor waits behind an omitted one.
+    """Entries already shown while the cursor waits behind an omitted one.
 
     Missing or malformed schema-1 ``extra`` data simply replays: it never loses a change.
     """
@@ -142,7 +142,7 @@ def _unshown(found: list[CF.Entry], cur: SN.Seen) -> list[CF.Entry]:
         e
         for e in found
         if not (at is not None and e.kind == NT.KIND and _lane_key(e) <= at)
-        and (e.kind == NT.KIND or _entry_key(e) not in shown)
+        and _entry_key(e) not in shown
     ]
 
 
@@ -158,8 +158,9 @@ def _ack(
     """Acknowledge delivered entries, leaving every entry cut for length pending.
 
     While a backlog drains, the mark sits immediately before its earliest omitted entry and
-    empty shard sizes force a reread. ``lane_after`` suppresses lane repeats; ``shown_after``
-    does the same for non-lane entries above that mark. Both clear after the final delivery.
+    empty shard sizes force a reread. Legacy ``lane_after`` positions remain readable;
+    ``shown_after`` suppresses exactly the entries already shown above that mark, so a newly
+    readable lane below another lane's position is never swallowed. Both clear after the drain.
     A count-only output remains the configured full delivery and advances normally.
     """
     lanes = sorted((e for e in found if e.kind == NT.KIND), key=_lane_key)
@@ -174,10 +175,7 @@ def _ack(
         next_mark = min(e.lamport for e in cut) - 1
         # Entries at or below the new mark can never be read again; retaining their keys would
         # only grow the cursor. The rest are replay identities, not record text or secrets.
-        extra: dict[str, Any] = _replay_extra(cur, next_mark, shown_others)
-        if shown_lanes:
-            last = max(shown_lanes, key=_lane_key)
-            extra["lane_after"] = [last.lamport, last.id]
+        extra: dict[str, Any] = _replay_extra(cur, next_mark, [*shown_lanes, *shown_others])
         SN.advance(repo, reader, next_mark, (), delivered=kinds, pushed=True, extra=extra)
         return
     clear = {key: None for key in ("lane_after", "shown_after") if cur.extra.get(key) is not None}

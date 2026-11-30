@@ -392,10 +392,25 @@ def test_a_shown_lane_is_not_repeated_behind_a_cut_record(repo, clock, monkeypat
     clock.t += cfg.changes.min_interval_s + 1
     first = HD.push(repo, lead, cfg, "lead")
     assert LANE in first and "r-short" in first and "r-omitted" not in first
+    late = "aa-late-lane"
+    REG.write(
+        REG.Entry(lane=late, repo=str(repo), item="X-2", master="lead", holder=late, state="ended")
+    )
+    late_end = CF.Entry(
+        kind="lane",
+        id=late,
+        verb="finished",
+        by=late,
+        at="",
+        lamport=15,
+        binding=True,
+        summary="late but unread lane end",
+    )
+    monkeypatch.setattr(CF, "changes", lambda *a, **k: [omitted, lane, short, late_end])
     clock.t += cfg.changes.min_interval_s + 1
     second = HD.push(repo, lead, cfg, "lead")
 
-    assert "r-omitted" in second
+    assert "r-omitted" in second and late in second
     assert (first + second).count(f'id="{LANE}"') == 1
 
 
