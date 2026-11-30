@@ -227,6 +227,34 @@ def test_identical_fences_still_leave_the_older_change_pending(repo, clock, monk
     assert API.report(repo, {}, "agent-b").data["total"] == 0
 
 
+def test_replay_keeps_multiplicity_for_matching_event_identities(repo):
+    """B8d6e2961e0: two equal-key occurrences require two independent deliveries."""
+
+    def entry():
+        return CF.Entry(
+            kind="rule",
+            id="r-same",
+            verb="edited",
+            by="agent-a",
+            at="",
+            lamport=20,
+            binding=True,
+            summary="same text",
+        )
+
+    found = [entry(), entry()]
+    text = "\n".join(HD._lines(found, 1))
+    HD._ack(repo, "agent-b", SN.Seen(mark=0), found, text, 20, ())
+
+    cur = SN.read(repo, "agent-b")
+    assert cur.mark == 19
+    assert len(HD._unshown(found, cur)) == 1
+
+    remaining = HD._unshown(found, cur)
+    HD._ack(repo, "agent-b", cur, remaining, "\n".join(HD._lines(remaining, 1)), 20, ())
+    assert "shown_after" not in SN.read(repo, "agent-b").extra
+
+
 def test_same_lamport_replay_keys_stay_above_the_pending_mark(repo):
     """B8d6e2961e0: ``min_cut - 1`` keeps same-Lamport delivered IDs available."""
 

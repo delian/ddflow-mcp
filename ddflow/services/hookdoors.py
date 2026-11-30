@@ -88,21 +88,21 @@ def _entry_key(e: CF.Entry) -> tuple[int, str, str, str, str]:
     return (e.lamport, e.kind, e.id, e.verb, e.by)
 
 
-def _shown_keys(cur: SN.Seen) -> set[tuple[int, str, str, str, str]]:
+def _shown_keys(cur: SN.Seen) -> list[tuple[int, str, str, str, str]]:
     """Entries already shown while the cursor waits behind an omitted one.
 
     Missing or malformed schema-1 ``extra`` data simply replays: it never loses a change.
     """
     raw = cur.extra.get("shown_after")
     if not isinstance(raw, list):
-        return set()
-    out = set()
+        return []
+    out = []
     for row in raw:
         if not isinstance(row, list):
             continue
         try:
             lamport, kind, rid, verb, by = row
-            out.add((int(lamport), str(kind), str(rid), str(verb), str(by)))
+            out.append((int(lamport), str(kind), str(rid), str(verb), str(by)))
         except (TypeError, ValueError):
             continue
     return out
@@ -140,7 +140,7 @@ def _replay_extra(
 ) -> dict[str, list[list[object]]]:
     """JSON replay IDs above ``next_mark``; older IDs can never be read again."""
     keys = sorted(
-        {*_shown_keys(cur), *(_entry_key(e) for e in shown)},
+        [*_shown_keys(cur), *(_entry_key(e) for e in shown)],
         key=lambda key: (key[0], key[1:]),
     )
     return {"shown_after": [list(key) for key in keys if key[0] > next_mark]}
@@ -154,7 +154,14 @@ def _unshown(found: list[CF.Entry], cur: SN.Seen) -> list[CF.Entry]:
     the old position once, then exact identities preserve at-least-once without new repeats.
     """
     shown = _shown_keys(cur)
-    return [e for e in found if _entry_key(e) not in shown]
+    out = []
+    for e in found:
+        key = _entry_key(e)
+        if key not in shown:
+            out.append(e)
+            continue
+        shown.remove(key)  # one replay ID suppresses one occurrence, never its equal-key twin
+    return out
 
 
 def _ack(
