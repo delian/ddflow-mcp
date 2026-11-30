@@ -1,6 +1,7 @@
 # How delegation behaves, per harness (P-spawn.facts)
 
-Read 2026-11-16 by lane-spawn-facts. The values live in each descriptor
+Read 2026-11-16 by lane-spawn-facts; opencode's V2 contract and 2.3.0 operator observation were
+reconciled on 2026-11-29 for B-control-session-foreground. The values live in each descriptor
 (`ddflow/harnesses/<id>.toml`): a flat `[spawn]` section (`native.*` for the harness's own
 subagent call, `process.*` for an independent session) with provenance in
 `[facts."spawn.<key>"]`. `ddflow harness facts --agent <id>` lists them. The typed, strictly
@@ -8,10 +9,20 @@ loaded section is P-spawn.descriptor; it takes these values over.
 
 Keys: `native.tool`, `blocking` (does the call stop the parent's turn by default), `background`
 (can it run without stopping the parent), `steer`, `resume`, `abort` (all yes, no or unknown),
-`result` (how the output returns), `depth`, `isolation`. `unknown` is always status `unverified`:
+`background_arg` (the harness-defined argument name that must be true), `result` (how the output
+returns), `depth`, `isolation`. `unknown` is always status `unverified`:
 nothing is guessed. `verified` means read from a binary or observed (the fact carries its probe and
 tool version); `documented` means read from the vendor page named in `src`; a value from an agent
 report only is `unverified`.
+
+The spawn planner treats these as safety facts, not labels. A native route is usable for long work
+only when `native.blocking = no` and `native.background = yes` are verified or documented and the
+call carries an effective true background argument not listed as unverified. Its name comes from
+`native.background_arg` in the descriptor (overridable through the existing spawn fact-overrides
+route), never a provider-specific allowlist in planner code. Blocking, unknown and
+unverified leads fall through to a detached supervised/headless process, then to an explicit manual
+brief if no process exists. `spawn.route_order` therefore orders only safe routes; it never makes a
+blocking route eligible, and Ctrl+B/manual detachment is never part of the plan.
 
 ## What was probed, and what was not
 
@@ -58,9 +69,13 @@ a probe and version.
   whether the local session blocks, and steering, are not documented.
 - Claim 7 (Cline): `spawn_agent` blocks (the main agent waits), the final reply returns; nothing
   on background, steer, resume or abort.
-- Opencode: 1.19.0 observed blocking, background route returning false, abort freeing the
-  parent. DIFFERENCE: the current docs say subagents always run in the background and report when a
-  child goes idle. That is a later version, not observed; every opencode value is for 1.19.0.
+- Opencode: 1.19.0 observed blocking, background route returning false, and abort freeing the
+  parent. On 2026-11-29 the operator reported that installed opencode 2.3.0 likewise needed Ctrl+B
+  for every foreground task. DIFFERENCE: the official V2 agents documentation says subagents always
+  run in the background and report when a child goes idle. The documentation describes the intended
+  contract but does not reconcile the observed control-session blocking, and no new tool flag was
+  found or guessed. The planner therefore keeps `task`/`subtask` ineligible for long work and chooses
+  a detached supervised/headless process whose return leaves the control session free.
 - Grok: `run_in_background` default true comes from an agent report and is `unverified`; the docs
   page confirms only child sessions and a summary on return.
 
@@ -77,8 +92,10 @@ parent's busy state against the child's.
 
 ## opencode
 
-Spawn values are tied to version 1.19.0; see the DIFFERENCE above. A separate local headless probe
-on 2026-11-29 read OpenCode 2.3.0 `run --help`: `--worktree` starts a new session in a new git
+The 1.19.0 binary observation and the operator's 2.3.0 foreground/Ctrl+B observation agree on the
+safe planning result; the official V2 documentation difference stays recorded above rather than
+being converted into an unverified `background` argument. A separate local headless probe on
+2026-11-29 read OpenCode 2.3.0 `run --help`: `--worktree` starts a new session in a new git
 worktree, not a directory alias; `--dir` was rejected with exit 1. The shipped headless descriptor
 therefore relies on the lane's existing process cwd and still uses `--model`, `--format json`,
 `--file` and `--auto`. A legacy `dir_flag` is ignored for a detected V2-or-newer binary but remains
