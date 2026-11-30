@@ -85,8 +85,7 @@ COMMANDS: tuple[Command, ...] = (
     Command(
         path=("session", "prompt"),
         tool="ddflow_session_prompt",
-        description="Record the operator's prompt verbatim. Secrets are "
-        "redacted before anything touches disk. Call it once per operator turn.",
+        description="Record the operator's prompt once per turn, with secrets redacted before writing.",
         call=lambda repo, a, agent: _api().session_prompt(
             repo,
             a.get("session", "") or "",
@@ -213,9 +212,7 @@ COMMANDS: tuple[Command, ...] = (
     Command(
         path=("session", "note"),
         tool="ddflow_session_note",
-        description="Record something that happened during a session which is neither an "
-        "operator prompt nor a decision — a surprise, a dead end, why you changed "
-        "approach. It goes into the reconstruction alongside the prompts.",
+        description="Record a session note, such as a surprise, dead end, or change of approach.",
         call=lambda repo, a, agent: _api().session_note(
             repo,
             a.get("session", "") or "",
@@ -251,9 +248,7 @@ COMMANDS: tuple[Command, ...] = (
     Command(
         path=("session", "end"),
         tool="ddflow_session_end",
-        description="Close a session with a summary of what it achieved. The summary is what a "
-        "later reader sees before deciding whether to open the whole transcript, "
-        "so write it for someone who was not there.",
+        description="Close a session with a summary another reader can use to understand its outcome.",
         call=lambda repo, a, agent: _api().session_end(
             repo, a.get("session", "") or "", summary=a.get("summary", "") or "", agent=agent
         ),
