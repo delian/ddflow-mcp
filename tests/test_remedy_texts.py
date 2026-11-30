@@ -426,15 +426,19 @@ def test_markdown_occurrence_views_scan_each_line_once(monkeypatch):
 def test_markdown_occurrences_preserve_fenced_state_and_order():
     """Fences, indented blocks and duplicates produce the same exact occurrence tuples."""
     source = (
-        "```\nddflow nosuchone\n```\n"
+        "```\nddflow nosuchone\nddflow nosuchone\n```\n"
+        "  `ddflow nosuchone` and `ddflow nosuchone`\n"
         "  ddflow gate status\n"
         "bare ddflow nosuchignored\n"
         "`ddflow_nosuchtool`\n  ddflow nosuchtwo\n"
     )
     assert _occurrences("fake.md", source, _cli_leaves()) == [
         ("fake.md", "nosuchone", "fake.md:2", "ddflow nosuchone"),
-        ("fake.md", "ddflow_nosuchtool", "fake.md:6", "`ddflow_nosuchtool`"),
-        ("fake.md", "nosuchtwo", "fake.md:7", "ddflow nosuchtwo"),
+        ("fake.md", "nosuchone", "fake.md:3", "ddflow nosuchone"),
+        ("fake.md", "nosuchone", "fake.md:5", "`ddflow nosuchone` and `ddflow nosuchone`"),
+        ("fake.md", "nosuchone", "fake.md:5", "`ddflow nosuchone` and `ddflow nosuchone`"),
+        ("fake.md", "ddflow_nosuchtool", "fake.md:8", "`ddflow_nosuchtool`"),
+        ("fake.md", "nosuchtwo", "fake.md:9", "ddflow nosuchtwo"),
     ]
 
 
