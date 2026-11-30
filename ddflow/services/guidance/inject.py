@@ -10,11 +10,12 @@ its own budget and its own idea of what to cite. This is the one path they share
    it binds (block, warn, advisory), how specific its scope is (a gate, then files, then a
    category) and its priority; ties by id.
 3. **Pack.** PINNED guidance -- an always-scope rule that BLOCKS -- is
-   never trimmed, whatever the budget. (Merely naming no files is not a pin: a project with a
-   dozen such decisions would get a page of them at every claim.) The rest goes through the
-   context pack
-   (`services.contextpack.pack`): duplicates folded by text, cut to the budget's remainder
-   in rank order, every kept hit cited by ``kind:id``.
+   never trimmed, whatever the budget, and does not spend it; nor do the reserved rules. (Merely
+   naming no files is not a pin: a project with a dozen such decisions would get a page of them
+   at every claim.) The budget is the REST's: the best decision and the best path-scoped rule are
+   quoted whatever it is (B86f685aa08: no governing category is starved), then the context pack
+   (`services.contextpack.pack`) takes what is left: duplicates folded by text, cut in rank
+   order, every kept hit cited by ``kind:id``.
 4. **Fence.** Every body is somebody's words and travels inside the provenance fence
    (`core.provenance`), with who recorded it and whether to trust it, after the one line that
    says fenced text is data.
@@ -185,11 +186,14 @@ def inject(
 ) -> Injection:
     """Select, rank, pack and fence the guidance that governs work on ``globs`` at ``gate``.
 
-    ``budget`` bounds the UNPINNED guidance (None: no bound); pinned guidance is whole and
-    comes off the budget first. ``verify`` is for a review gate: its block tells the reviewer
-    to check the change against each item and cite the id. ``reserve_rules`` rules that
-    govern the work (best ranked first) are quoted before the budget is spent on the rest
-    (B91e1d67c87): advisory, they would rank below every warning and never be shown.
+    ``budget`` (None: no bound) bounds the guidance that is neither pinned nor a reserved rule;
+    those two have their own ceilings (pinned: whole; reserved: ``reserve_rules`` quotes of
+    BODY_CHARS) and take nothing from it. Within it the best decision (file-, gate- or
+    category-scoped if one governs) and the best scoped rule are quoted even when they do not
+    fit. ``verify`` is for a review gate: its block tells the reviewer to check the change
+    against each item and cite the id. ``reserve_rules`` rules that govern the work (best
+    ranked first) are quoted ahead of the rest (B91e1d67c87): advisory, they would rank below
+    every warning and never be shown.
     """
     applied = sorted(
         resolve(records, globs=globs, gate=gate, categories=categories, shared=shared),
@@ -203,9 +207,9 @@ def inject(
     held = [a for a in rest if a.record.kind == RULE.kind][: max(0, reserve_rules)]
     lines += [_line(a, cap=BODY_CHARS) for a in held]
     rest = [a for a in rest if a not in held]
-    kept, trimmed, duplicates = _fit(rest, lines, budget)
-    kept = held + kept
-    lines += [_line(a, cap=BODY_CHARS) for a in kept[len(held) :]]
+    fitted, trimmed, duplicates = _fit(rest, budget, held)
+    lines += [_line(a, cap=BODY_CHARS) for a in fitted]
+    kept = held + fitted
     cut = _cut_line(trimmed) if trimmed else ""
     if cut:
         lines.append(cut)
@@ -220,27 +224,45 @@ def inject(
     )
 
 
+def _floors(rest: list[Applies], held: list[Applies]) -> list[Applies]:
+    """The items quoted whatever the budget, so that no governing category is starved
+    (B86f685aa08): the best-ranked scoped decision (else the best decision) and the best-ranked
+    scoped rule, unless a reserved rule is already a scoped one."""
+    decisions = [a for a in rest if a.record.kind != RULE.kind]
+    out = ([a for a in decisions if not always(a.record)] or decisions)[:1]
+    if all(always(a.record) for a in held):
+        out += [a for a in rest if a.record.kind == RULE.kind and not always(a.record)][:1]
+    return out
+
+
 def _fit(
-    rest: list[Applies], pinned_lines: list[str], budget: Budget | None
+    rest: list[Applies], budget: Budget | None, held: list[Applies]
 ) -> tuple[list[Applies], list[str], int]:
-    """The unpinned items that fit what the pinned lines leave of ``budget`` (all, with no
-    budget): (kept in rank order, ids cut, repeats folded away)."""
+    """The items of ``rest`` (neither pinned nor reserved) that the budget holds, the floors
+    first (all, with no budget): (kept in rank order, ids cut, repeats folded away)."""
     if budget is None or not rest:
         return list(rest), [], 0
-    left = budget.limit - sum(budget.cost(ln) for ln in pinned_lines)
-    if left <= 0:
-        return [], [a.record.id for a in rest], 0
-    got = pack({"guidance": [_candidate(a) for a in rest]}, Budget(left, budget.unit))
-    taken = {c.id for c in got.kept.get("guidance", [])}
+
+    def digest(a: Applies) -> str:
+        return textsim.digest(a.record.title, a.record.body)
+
+    floors = _floors(rest, held)
+    floor_ids = {a.record.id for a in floors}
+    floor_text = {digest(a) for a in floors}
+    others = [a for a in rest if a.record.id not in floor_ids]
+    new = [a for a in others if digest(a) not in floor_text]
+    duplicates = len(others) - len(new)
+    left = budget.limit - sum(budget.cost(_line(a, cap=BODY_CHARS)) for a in floors)
+    taken = set(floor_ids)
+    if new and left > 0:
+        got = pack({"guidance": [_candidate(a) for a in new]}, Budget(left, budget.unit))
+        taken |= {c.id for c in got.kept.get("guidance", [])}
+        duplicates += got.duplicates
     kept = [a for a in rest if a.record.id in taken]
     # `pack` folds a repeat by not keeping it; a repeat is not "cut to the budget".
-    seen = {textsim.digest(a.record.title, a.record.body) for a in kept}
-    cut = [
-        a.record.id
-        for a in rest
-        if a.record.id not in taken and textsim.digest(a.record.title, a.record.body) not in seen
-    ]
-    return kept, cut, got.duplicates
+    seen = {digest(a) for a in kept}
+    cut = [a.record.id for a in new if a.record.id not in taken and digest(a) not in seen]
+    return kept, cut, duplicates
 
 
 def _cut_line(trimmed: list[str]) -> str:
