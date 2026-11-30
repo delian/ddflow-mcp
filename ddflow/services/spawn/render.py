@@ -57,7 +57,11 @@ def _instruct_lines(plan: dict[str, Any], brief_chars: int) -> list[str]:
     elif ins.get("native_call"):
         c = ins["native_call"]
         lines += [f"make this call from your session: {c['tool']}"]
-        lines += [f"  {k}: {v!r}" for k, v in c["arguments"].items() if k != "prompt"]
+        lines += [
+            f"  {k}: {v!r}"
+            for k, v in c["arguments"].items()
+            if k != c.get("message_arg", "prompt")
+        ]
     elif ins.get("manual_brief"):
         lines += ["give the worker this brief:", _cut(ins["manual_brief"], brief_chars)]
     return lines
