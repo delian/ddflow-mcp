@@ -74,22 +74,25 @@ def _table() -> dict[str, Any]:
     return TOML.read(paths.package_dir() / "templates" / DATA).get("harness", {})
 
 
+def _tri_value(value: object) -> str:
+    return value if isinstance(value, str) and value in harnessv2.SPAWN_TRI else "unknown"
+
+
 def _native(raw: dict[str, Any] | None) -> Native | None:
     if not raw:
         return None
-    status = raw.get("status", "unverified")
     return Native(
         tool=raw["tool"],
         arguments=dict(raw.get("arguments", {})),
-        status=status,
+        status=raw.get("status", "unverified"),
         source=raw.get("source", ""),
         unverified_args=tuple(raw.get("unverified_args", ())),
-        blocking=raw.get("blocking", "unknown"),
-        blocking_status=status if "blocking" in raw else "unverified",
-        background=raw.get("background", "unknown"),
-        background_status=status if "background" in raw else "unverified",
+        blocking=_tri_value(raw.get("blocking")),
+        blocking_status=raw.get("blocking_status", "unverified"),
+        background=_tri_value(raw.get("background")),
+        background_status=raw.get("background_status", "unverified"),
         background_arg=raw.get("background_arg", ""),
-        background_arg_status=status if "background_arg" in raw else "unverified",
+        background_arg_status=raw.get("background_arg_status", "unverified"),
         scopes=tuple(raw.get("scopes", ())),
         message_arg=raw.get("message_arg", "prompt"),
         name_arg=raw.get("name_arg", "description"),
@@ -162,7 +165,7 @@ def _native_semantics(
     for name in ("blocking", "background", "background_arg"):
         key = f"native.{name}"
         value = spawn.get(key) if spawn is not None else None
-        changes[name] = (value or "") if name == "background_arg" else (value or "unknown")
+        changes[name] = (value or "") if name == "background_arg" else _tri_value(value)
         changes[f"{name}_status"] = (
             "unverified"
             if over and key in over

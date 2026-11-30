@@ -71,6 +71,7 @@ def test_codex_collaboration_returns_a_background_call_without_a_toggle(repo):
     assert plan["agent_action"] is None
     call = plan["instruct"]["native_call"]
     assert call["tool"] == "collaboration.spawn_agent"
+    assert call["tool"] in plan["instruct"]["how"]
     assert call["arguments"] == {
         "task_name": "codex_worker",
         "message": "Do the task.",
@@ -102,8 +103,7 @@ def test_intrinsic_background_requires_evidence_that_no_toggle_is_needed():
     spawn = replace(
         inp.facts.spawn, values={**inp.facts.spawn.values, "native.background_arg": "none"}
     )
-    native = replace(inp.facts.native, background_arg_status="unverified")
-    inp = replace(inp, facts=replace(inp.facts, spawn=spawn, native=native))
+    inp = replace(inp, facts=replace(inp.facts, spawn=spawn))
 
     plan = P.plan(_spec("claude"), inp)
 
@@ -127,3 +127,59 @@ def test_distinct_item_names_remain_distinct_in_native_tool():
         assert plan.claim["mcp"]["arguments"]["id"] == item
         assert plan.claim["mcp"]["arguments"]["as_agent"] == f"codex-{item}"
     assert names[0] != names[1]
+
+
+def test_native_table_requires_provenance_for_each_safety_fact():
+    from ddflow.services.spawn import facts as F
+
+    native = F._native(
+        {
+            "tool": "collaboration.spawn_agent",
+            "status": "documented",
+            "blocking": "no",
+            "background": "yes",
+            "background_status": "unverified",
+            "background_arg": "none",
+        }
+    )
+
+    assert native.blocking_status == "unverified"
+    assert native.background_status == "unverified"
+    assert native.background_arg_status == "unverified"
+
+
+def test_native_table_normalizes_invalid_safety_values():
+    from ddflow.services.spawn import facts as F
+
+    native = F._native({"tool": "spawn_agent", "blocking": True, "background": "maybe"})
+
+    assert native.blocking == "unknown"
+    assert native.background == "unknown"
+
+
+def test_supervised_wait_is_reflected_in_plan_only_mode(repo, monkeypatch):
+    from ddflow.api import spawn as api
+
+    inp = _inputs("claude", master="claude", item=P.ItemInfo("X1"), run=_approved_run())
+    monkeypatch.setattr(api, "_inputs", lambda *_args: inp)
+
+    out = api.spawn(repo, plan=True, worker="claude", model="m", item="X1", blocking=True)
+
+    assert out.exit == 0, out.reason
+    assert out.data["plan"]["route"] == "run"
+
+
+def test_long_native_task_name_fits_the_planner_name_budget():
+    inp = _inputs("codex", master="codex", item=P.ItemInfo("Long.Item" * 12))
+
+    plan = P.plan(_spec("codex", native_tool="collaboration.spawn_agent"), inp)
+
+    assert len(plan.instruct["native_call"]["arguments"]["task_name"]) <= 48
+
+
+def test_a_named_supervised_model_can_fill_a_missing_model():
+    inp = _inputs("claude", master="claude", item=P.ItemInfo("X1"), run=_approved_run())
+
+    plan = P.plan(_spec("claude", model=""), inp)
+
+    assert plan.route == "run"

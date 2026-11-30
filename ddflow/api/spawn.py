@@ -308,7 +308,7 @@ def _dispatch(  # noqa: PLR0913 -- one parameter per field of the worker spec
         depth,
         given,
         native_tool=native_tool,
-        blocking=blocking and not plan,
+        blocking=blocking,
     )
     inp = _inputs(Path(repo), spec, master, remote, agent)
     plan_ = P.plan(spec, inp)

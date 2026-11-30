@@ -27,8 +27,8 @@ import shlex
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
-from ...adapters.digest import content_digest
 from ...config_sections.spawn import SpawnConfig
+from ...core.digest import content_digest
 from ..facts import READABLE
 from . import runroute as RR
 from .facts import BINARY, BRIEF, PROMPT_FILE, Facts
@@ -56,7 +56,7 @@ class Spec:
     depth: int = 0  #: how deep the caller itself is (0 = the top; a spawned worker is 1)
     master: str = ""  #: the caller's harness as the caller wrote it ("" = not given: auto)
     native_tool: str = ""  #: the qualified native tool exposed in the caller's session
-    blocking: bool = False  #: the one-call engine was asked to wait for a supervised run
+    blocking: bool = False  #: the caller requested waiting for a supervised run
 
 
 @dataclass(frozen=True)
@@ -350,9 +350,9 @@ def _native_safety_why(f: Facts, native_tool: str) -> str:
         return f"native.background=yes is {native.background_status}, not a known background route"
     if native.status not in READABLE:
         return f"native call and its arguments are {native.status}, not a known safe route"
-    argument = (f.spawn.get("native.background_arg") if f.spawn else None) or native.background_arg
-    if argument == "none" and native.background_arg_status in READABLE:
+    if native.background_arg == "none" and native.background_arg_status in READABLE:
         return ""
+    argument = (f.spawn.get("native.background_arg") if f.spawn else None) or native.background_arg
     if (
         not argument
         or argument in ("unknown", "none")
@@ -376,13 +376,15 @@ def _native_why(spec: Spec, inp: Inputs) -> str:
         return f"the caller is {inp.master or 'unknown'}; a native call starts its own harness"
     if why := _native_safety_why(f, spec.native_tool):
         return why
+    if inp.spawn.require_model and not spec.model:
+        return "the native call would use the caller's unnamed model"
     asked = [
         k
         for k, v in (
             ("effort", spec.effort),
             ("budget", spec.budget_usd),
             ("permissions", spec.permissions or inp.spawn.default_profile),
-            ("route", spec.route or inp.route),
+            ("route", inp.route),
         )
         if v not in ("", None)
     ]
@@ -600,7 +602,7 @@ def _withhold_run_call(spec: Spec, inp: Inputs, p: Plan) -> None:
 def _run_first(spec: Spec, inp: Inputs) -> bool:
     """The supervised run will be the route: its template names the model, so the plan's own
     --model is not required (the run ignores it)."""
-    if "process" not in inp.spawn.route_order or _native_first(spec, inp):
+    if "process" not in inp.spawn.route_order:
         return False
     run = RR.run_info(spec, inp.remote, inp.run)
     return bool(RR.run_route(spec, run, inp.spawn.default_profile)["usable"])
@@ -661,10 +663,12 @@ def _model_note(spec: Spec, inp: Inputs, p: Plan, model: str) -> None:
 def _native_task_name(spec: Spec) -> str:
     """Return a valid task name without folding distinct item IDs onto the same name."""
     name = f"{spec.worker}_{spec.item or 'worker'}"
-    if re.fullmatch(r"[a-z0-9_]{1,48}", name):
+    max_length = 48
+    if len(name) <= max_length and re.fullmatch(r"[a-z0-9_]+", name):
         return name
-    stem = re.sub(r"[^a-z0-9_]", "_", name.lower())[:48]
-    return f"{stem}_{content_digest(name, length=12)}"
+    suffix = f"_{content_digest(name, length=12)}"
+    stem = re.sub(r"[^a-z0-9_]", "_", name.lower())[: max_length - len(suffix)]
+    return f"{stem}{suffix}"
 
 
 def _route_body(spec: Spec, inp: Inputs, p: Plan, model: str, profile: str, cwd: str) -> None:
@@ -678,6 +682,7 @@ def _route_body(spec: Spec, inp: Inputs, p: Plan, model: str, profile: str, cwd:
         return
     if p.route == "native":
         assert f.native is not None
+        tool = spec.native_tool if f.native.scopes else f.native.tool
         args = {
             **f.native.arguments,
             **({"model": model} if model else {}),
@@ -698,13 +703,13 @@ def _route_body(spec: Spec, inp: Inputs, p: Plan, model: str, profile: str, cwd:
         p.instruct = {
             "kind": "native_call",
             "native_call": {
-                "tool": spec.native_tool if f.native.scopes else f.native.tool,
+                "tool": tool,
                 "arguments": args,
                 "status": f.native.status,
                 "source": f.native.source,
                 "message_arg": f.native.message_arg,
             },
-            "how": f"make this {f.native.tool} call from your own session",
+            "how": f"make this {tool} call from your own session",
         }
         return
     argv = _argv(spec, inp, model, profile, cwd, f.binary)
