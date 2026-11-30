@@ -674,6 +674,8 @@ def _refresh_pause_projection(read: _Read, stream: dict[str, Any]) -> bool | Non
     read.events = current
     paused = ACT.is_paused(current)
     if previous_paused is not None and paused != previous_paused:
+        if not paused and (original := vars(read).get("_undrained")):
+            read.rows, read.move_rows, read.lane_plan = original
         stream.update(_stream(read))
         _apply_drain(read)
         read.move_rows = _allowed_resume_moves(read.move_rows, stream["actions"])
@@ -760,6 +762,7 @@ def _apply_drain(read: _Read) -> None:
     """A drain covers the legacy projections too, not just dispatch@2 actions."""
     if not (ACT.is_paused(read.events) or not read.cfg.dispatch.enabled):
         return
+    vars(read).setdefault("_undrained", (read.rows, read.move_rows, read.lane_plan))
     read.rows = []
     read.move_rows = [row for row in read.move_rows if row.get("verb") != "RESUME"]
     read.lane_plan = {"chains": []}

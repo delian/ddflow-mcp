@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from conftest import run_cli
 
 from ddflow.api import dispatch as api
@@ -44,3 +46,47 @@ def test_verified_checkpoint_rebases_proof_before_bounded_finalization(repo, mon
     for path, offset, size in windows:
         assert offset == expected_offsets[path.name]
         assert 0 < size - offset <= pause._PENDING_MAX_BYTES
+
+
+def test_resume_refresh_restores_retained_legacy_projection(repo, monkeypatch):
+    run_cli(repo, "init")
+    log = EventLog(repo, "controller")
+    log.append("dispatch.paused", "dispatch", {"paused": True, "controller": "controller"})
+    rows = [{"item": "READY", "lane": "controller", "note": "ready"}]
+    moves = [{"verb": "RESUME", "lane": "controller", "text": "resume"}]
+    plan = {"chains": [{"id": "ready-chain", "after": ["READY"]}]}
+    read = SimpleNamespace(
+        log=log,
+        cfg=SimpleNamespace(dispatch=SimpleNamespace(enabled=True)),
+        events=log.read_all(),
+        rows=rows,
+        move_rows=moves,
+        lane_plan=plan,
+    )
+    api._apply_drain(read)
+    assert read.rows == [] and read.move_rows == []
+    assert read.lane_plan["chains"] == []
+
+    seen = []
+
+    def restore(current):
+        seen.append((current.rows, current.move_rows, current.lane_plan))
+        return {
+            "actions": [{"verb": "refill"}],
+            "starts": current.rows,
+            "chains": current.lane_plan,
+        }
+
+    monkeypatch.setattr(api, "_stream", restore)
+    # The advisory filter's own behavior is not the object of this projection probe.
+    monkeypatch.setattr(api, "_allowed_resume_moves", lambda rows, _actions: rows)
+    EventLog(repo, "peer").append(
+        "dispatch.paused", "dispatch", {"paused": False, "controller": "peer"}
+    )
+
+    stream = {"actions": []}
+    assert api._refresh_pause_projection(read, stream) is False
+    assert stream["starts"] is rows
+    assert stream["chains"] is plan
+    assert read.rows is rows and read.move_rows is moves and read.lane_plan is plan
+    assert seen == [(rows, moves, plan)]
