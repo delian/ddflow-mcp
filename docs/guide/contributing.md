@@ -279,7 +279,9 @@ gates   = ["rubber_duck"]
 To enable auto-launch, configure `launch.command` from an operator terminal and run
 `ddflow reviewers approve NAME`. For existing launch configurations, approve the reviewer
 before its next automatic start. Changes to the launch settings require fresh approval.
-A reviewer with an answering endpoint can still be used while launch approval is pending.
+A hand-edited reviewer entry can use an answering endpoint while launch approval is pending.
+Tool-written entries from before launch settings were fingerprinted need fresh approval to
+retain their reviewer trust.
 
 **Keys are never written to the config.** Only `api_key_env`, the *name* of an
 environment variable — the config file is committed, and a key in git is a leaked key.

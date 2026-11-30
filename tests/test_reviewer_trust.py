@@ -10,6 +10,7 @@ tool-written HTTP reviewer is recorded, and its reviews count only once a person
 from __future__ import annotations
 
 import sys
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -118,6 +119,11 @@ def test_http_reviewer_launch_requires_approval_of_the_current_entry(proj, monke
     assert "ddflow reviewers approve lan" in run().reason
     start.assert_not_called()
 
+    # A responding endpoint does not need its separately configured start command.
+    monkeypatch.setattr(engine, "_url_ok", lambda _url: True)
+    assert engine.ensure_running(reviewer(), repo=proj) == (True, "")
+    start.assert_not_called()
+
 
 def test_reviewers_add_refuses_a_command_preset_under_an_agent_identity(proj):
     code, _out, err = run_cli(proj, "reviewers", "add", "--preset", "claude-cli", agent="bot")
@@ -147,6 +153,44 @@ def test_a_tool_written_http_reviewer_is_recorded(proj):
     st = fold(EventLog(proj).read_all())
     dig = RT.digest_of(proj, "lan")
     assert dig and dig in st.reviewer_writes, st.reviewer_writes
+
+
+def test_readiness_only_launch_edits_require_fresh_reviewer_approval(proj, log, cfg):
+    from conftest import add_block
+
+    ready = HTTP + 'launch = { ready_url = "http://127.0.0.1:9/ready" }\n'
+    add_block(proj, ready, own="reviewers.toml")
+    assert run_cli(proj, "reviewers", "approve", "lan")[0] == 0
+    approved = RT.digest_of(proj, "lan")
+
+    add_block(proj, ready.replace("/ready", "/health"), own="reviewers.toml")
+
+    assert RT.digest_of(proj, "lan") != approved
+    ok, why = _independent(proj, log, cfg, "lan")
+    assert not ok and "reviewers approve lan" in why, why
+
+
+def test_a_pre_upgrade_reviewer_write_still_requires_approval(proj, log, monkeypatch):
+    from ddflow.services.review import engine, load_reviewers
+
+    path = proj / ".ddflow" / "local" / "reviewers.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(HTTP_LAUNCH, encoding="utf-8")
+    rev = next(rev for rev in load_reviewers(proj) if rev.name == "lan")
+    old_digest = RT.digest(replace(rev, launch={}))
+    log.append("reviewer.configured", "lan", {"digest": old_digest, "kind": "openai"})
+    current = RT.digest_of(proj, "lan")
+    assert current != old_digest
+
+    pending = RT.pending(proj, fold(log.read_all()))
+    assert [row["digest"] for row in pending if row["name"] == "lan"] == [current]
+    monkeypatch.setattr(engine, "_url_ok", lambda _url: True)
+    ok, why = engine.ensure_running(rev, repo=proj)
+    assert not ok and "reviewers approve lan" in why, why
+
+    assert run_cli(proj, "reviewers", "approve", "lan")[0] == 0
+    ok, why = engine.ensure_running(rev, repo=proj)
+    assert ok, why
 
 
 def test_its_reviews_do_not_count_until_a_person_approves(proj, log, cfg):

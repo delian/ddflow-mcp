@@ -57,6 +57,7 @@ class ReviewerRefused(ValueError):
 
 class ReviewerIdentity(NamedTuple):
     digest: str
+    legacy_digest: str
     kind: str
     executable: bool
 
@@ -69,13 +70,18 @@ def _executable(rev: Any) -> bool:
     return rev.kind == "command" or bool(_launch_command(rev))
 
 
-def digest(rev: Any) -> str:
-    """A stable fingerprint of a reviewer's identity fields."""
+def _digests(rev: Any) -> tuple[str, str]:
     body: dict[str, Any] = {k: str(getattr(rev, k, "") or "") for k in IDENTITY}
-    if _launch_command(rev):
-        # Preserve recorded approvals for entries without a launch command.
-        body["launch"] = rev.launch
-    return content_digest(canonical(body), length=16)
+    legacy = content_digest(canonical(body), length=16)
+    if not (launch := getattr(rev, "launch", None)):
+        return legacy, ""
+    body["launch"] = launch
+    return content_digest(canonical(body), length=16), legacy
+
+
+def digest(rev: Any) -> str:
+    """A stable fingerprint of a reviewer's identity and launch settings."""
+    return _digests(rev)[0]
 
 
 def snapshot(repo: Path) -> dict[str, ReviewerIdentity] | None:
@@ -85,7 +91,7 @@ def snapshot(repo: Path) -> dict[str, ReviewerIdentity] | None:
 
     try:
         return {
-            r.name: ReviewerIdentity(digest(r), r.kind, _executable(r))
+            r.name: ReviewerIdentity(*_digests(r), r.kind, _executable(r))
             for r in load_reviewers(Path(repo))
         }
     except Exception:
@@ -98,16 +104,25 @@ def digest_of(repo: Path, name: str) -> str:
     return identity.digest if identity else ""
 
 
-def launch_approved(repo: Path | None, rev: Any) -> bool:
-    """A person must have approved the exact reviewer entry before it starts a server."""
+def requires_launch_approval(repo: Path | None, rev: Any, *, starting: bool) -> bool:
+    """Require exact approval to start a server or use an entry with legacy write provenance.
+
+    The old digest identifies previously recorded tool writes. It cannot approve the
+    launch settings it omitted, and an entry with that provenance must not start
+    contributing independent reviews merely because the digest format changed.
+    """
     if repo is None:
-        return False
+        return starting
     try:
-        state = fold(EventLog(repo).read_all(), strict=False)
-        return state.reviewer_approvals.get(digest(rev), {}).get("name") == rev.name
-    except Exception:
-        # Unreadable approval evidence must never authorize a command.
-        return False
+        log = EventLog(repo, log_cfg=Config.load(repo).log)
+        state = fold(log.read_all(), strict=False)
+        current, legacy = _digests(rev)
+        if state.reviewer_approvals.get(current, {}).get("name") == rev.name:
+            return False
+        return starting or legacy in state.reviewer_writes
+    except (OSError, ValueError):
+        # Unreadable approval evidence cannot authorize a launch-capable entry.
+        return True
 
 
 def _files(repo: Path) -> tuple[Path, ...]:
@@ -203,7 +218,7 @@ def pending(repo: Path, st: Any) -> list[dict[str, Any]]:
     out = []
     for name, identity in sorted((snapshot(repo) or {}).items()):
         dig = identity.digest
-        w = st.reviewer_writes.get(dig)
+        w = st.reviewer_writes.get(dig) or st.reviewer_writes.get(identity.legacy_digest)
         if w and dig not in st.reviewer_approvals:
             out.append({"name": name, "digest": dig, "kind": identity.kind, **w})
     return out
