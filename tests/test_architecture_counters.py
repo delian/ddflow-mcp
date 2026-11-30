@@ -35,7 +35,12 @@ from architecture_guards_support import (
 from ddflow.config import Config
 
 #: What this checks, read by `ddflow tests --item`: see test_architecture_guards.py.
-GOVERNS = ("ddflow/**", ".importlinter", "tests/guard_baselines/**")
+GOVERNS = (
+    "ddflow/**",
+    ".importlinter",
+    "tests/guard_baselines/**",
+    "tests/architecture_guards_support.py",
+)
 
 
 def _iter_counter_cases() -> Iterator[tuple[str, str, int]]:
@@ -162,6 +167,10 @@ def test_unreferenced_source_respects_the_configured_file_size_budget(
     cap = Config.load(ROOT).quality.max_file_bytes
     assert cap == configured
     _assert_unreferenced_source_budget(cap)
+
+
+def test_file_size_budget_check_selects_when_its_measured_source_changes() -> None:
+    assert "tests/architecture_guards_support.py" in GOVERNS
 
 
 def test_every_guard_has_its_own_baseline_file_and_nothing_else_is_there() -> None:
