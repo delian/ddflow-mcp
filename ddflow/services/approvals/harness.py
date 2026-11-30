@@ -41,6 +41,7 @@ TOOL = "AskUserQuestion"
 CODEX_WORK_QUESTION = "request_user_input_async"
 CODEX_REPLY_START = "<send_user_message_question_reply>\n"
 CODEX_REPLY_END = "\n</send_user_message_question_reply>"
+CODEX_QUESTION_KEY_FIELDS = 3
 #: attest's message begins with this while the person has simply not answered yet (exit 2)
 WAITING = "nothing to attest yet: "
 VIA = "harness"
@@ -406,13 +407,17 @@ def _codex_replies(payload: dict) -> list:
     parts = metadata.get("content_item_metadata")
     if not isinstance(parts, list) or len(parts) != 1 or not isinstance(parts[0], dict):
         return []
-    if metadata.get("content_item_kinds") != ["user.text"] or parts[0].get("provenance") != {"type": "user"}:
+    if metadata.get("content_item_kinds") != ["user.text"] or parts[0].get("provenance") != {
+        "type": "user"
+    }:
         return []
     part = content[0]
     if not isinstance(part, dict) or part.get("type") != "input_text":
         return []
     value = part.get("text")
-    if not isinstance(value, str) or not (value.startswith(CODEX_REPLY_START) and value.endswith(CODEX_REPLY_END)):
+    if not isinstance(value, str) or not (
+        value.startswith(CODEX_REPLY_START) and value.endswith(CODEX_REPLY_END)
+    ):
         return []
     return _json_field(value.removeprefix(CODEX_REPLY_START).removesuffix(CODEX_REPLY_END), list)
 
@@ -424,7 +429,11 @@ def _note_codex(out: list, calls: dict[str, list], accepted: set[str], row: dict
         return
     kind = payload.get("type")
     call_id = payload.get("call_id")
-    if isinstance(call_id, str) and kind == "function_call" and payload.get("name") == CODEX_WORK_QUESTION:
+    if (
+        isinstance(call_id, str)
+        and kind == "function_call"
+        and payload.get("name") == CODEX_WORK_QUESTION
+    ):
         questions = _json_field(payload.get("arguments"), dict).get("questions")
         if isinstance(questions, list):
             calls[call_id] = questions
@@ -436,7 +445,7 @@ def _note_codex(out: list, calls: dict[str, list], accepted: set[str], row: dict
             if not isinstance(reply, dict):
                 continue
             key = _json_field(reply.get("questionItemId"), list)
-            if len(key) != 3 or key[0] != CODEX_WORK_QUESTION:
+            if len(key) != CODEX_QUESTION_KEY_FIELDS or key[0] != CODEX_WORK_QUESTION:
                 continue
             _, source, index = key
             if not isinstance(source, str) or source not in accepted or type(index) is not int:
@@ -449,7 +458,9 @@ def _note_codex(out: list, calls: dict[str, list], accepted: set[str], row: dict
             answer = reply.get("answer")
             if isinstance(title, str) and isinstance(answer, str) and answer:
                 if isinstance(options, list) and (not options or answer in options):
-                    out.append((title, f"codex:{source}:{index}", answer, str(row.get("timestamp", ""))))
+                    out.append(
+                        (title, f"codex:{source}:{index}", answer, str(row.get("timestamp", "")))
+                    )
 
 
 def scan(path: Path, question: str, marker: str) -> list[Attested]:

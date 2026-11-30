@@ -7,6 +7,7 @@ plan's `run` field says whether that call is available and why not.
     ddflow spawn --plan --worker kilo --model provider/model --item X1
     ddflow spawn --plan --worker claude --model sonnet --effort low --budget-usd 2 --permissions plan
     ddflow spawn --plan --worker claude --master claude --model sonnet   # same harness: a native call
+    ddflow spawn --plan --worker codex --master codex --native-tool collaboration.spawn_agent --model gpt-6.2-sol --item X1
     ddflow spawn --plan --worker kilo --route lan-vllm --model m --remote  # a remote server: instruct only
 
 The parameters are the worker spec: `--worker` (harness id), `--master` (the caller's harness,
@@ -14,6 +15,13 @@ The parameters are the worker spec: `--worker` (harness id), `--master` (the cal
 route), `--effort`, `--permissions` (a profile of the worker's harness), `--budget-usd`, `--item`,
 `--worktree new|adopt|none`, `--task` (text added to the item's brief), `--depth` (the caller's
 own spawn depth) and `--remote` (ddflow runs where it cannot reach your shell or files).
+
+For a session that exposes `collaboration.spawn_agent` with `message` and `task_name`, use
+`--native-tool collaboration.spawn_agent` (`native_tool` in MCP). This identifies the active
+Codex tool contract. The call returns a handle while the worker runs, so the plan provides no
+background flag. The native worker claims the item itself and works in the returned worktree.
+A Codex harness name or local executable version alone leaves its native tool contract unknown.
+A separate credential-backed launch requires the operator's permission.
 
 ## One call: plan and act (P-spawn.engine)
 
@@ -36,7 +44,8 @@ item=I` (`blocking=true timeout=N`). Prompt: "get kilo to do X1" -> `ddflow spaw
   worktree, budget stop), `native` (the caller's own harness starts a subagent with its built-in call
   and the plan prints the arguments), `process` (an argv run as a separate process) or `manual` (a
   printed brief for a harness whose facts nobody read). The order tried is `spawn.route_order`;
-  `run` is tried first wherever `process` is allowed, and is usable when `spawn.enabled` is on, the
+  a usable native route first in that order takes precedence over a supervised run. Otherwise
+  `run` is tried first wherever `process` is allowed. It is usable when `spawn.enabled` is on, the
   kill file is absent, a person approved a lane template for the worker and an `--item` is named;
   the template names the model and budget, so a run needs no `--model`; a `--model` or `--route`
   picks the approved template that names exactly it (none: the `process` route), and an explicit

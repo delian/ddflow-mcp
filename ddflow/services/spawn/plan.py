@@ -28,9 +28,8 @@ from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
 from ...config_sections.spawn import SpawnConfig
-from ..facts import READABLE
 from . import runroute as RR
-from .facts import BINARY, BRIEF, PROMPT_FILE, Facts
+from .facts import BINARY, BRIEF, PROMPT_FILE, Facts, native_safety_why, native_task_name
 from .runroute import DIR, RunInfo
 
 SCHEMA = "spawn_plan@1"
@@ -54,6 +53,8 @@ class Spec:
     task: str = ""  #: free text added to the item's brief (the whole brief without an item)
     depth: int = 0  #: how deep the caller itself is (0 = the top; a spawned worker is 1)
     master: str = ""  #: the caller's harness as the caller wrote it ("" = not given: auto)
+    native_tool: str = ""  #: the qualified native tool exposed in the caller's session
+    blocking: bool = False  #: the caller requested waiting for a supervised run
 
 
 @dataclass(frozen=True)
@@ -144,7 +145,9 @@ def _again(spec: Spec, **change: Any) -> str:
     """The exact call that repeats this one with ``change`` (a flag, or `-flag` to drop one)."""
     parts = ["ddflow spawn --plan", f"--worker {shlex.quote(spec.worker)}"]
     given = {
+        "blocking": spec.blocking,
         "master": spec.master,
+        "native-tool": spec.native_tool,
         "model": spec.model,
         "route": spec.route,
         "effort": spec.effort,
@@ -154,9 +157,15 @@ def _again(spec: Spec, **change: Any) -> str:
         "worktree": "" if spec.worktree == "new" else spec.worktree,
     }
     for k, v in change.items():
-        given[k.replace("_", "-")] = v
+        flag = k.replace("_", "-")
+        if flag.startswith("-"):
+            given.pop(flag[1:], None)
+        else:
+            given[flag] = v
     for k, v in given.items():
-        if v != "":
+        if v is True:
+            parts.append(f"--{k}")
+        elif v is not False and v != "":
             parts.append(f"--{k} {shlex.quote(str(v))}")
     return " ".join(parts)
 
@@ -327,45 +336,21 @@ def _argv(spec: Spec, inp: Inputs, model: str, profile: str, cwd: str, binary: s
     return argv
 
 
-def _native_safety_why(f: Facts) -> str:
-    """Why a native call cannot safely carry long work without detaining its control session."""
-    native = f.native
-    assert native is not None
-    if native.blocking != "no":
-        return (
-            f"native.blocking={native.blocking}: a blocking or unrecorded native call may not "
-            "carry long work; use a detached process"
-        )
-    if native.blocking_status not in READABLE:
-        return f"native.blocking=no is {native.blocking_status}, not known nonblocking"
-    if native.background != "yes":
-        return f"native.background={native.background}: no known background native route"
-    if native.background_status not in READABLE:
-        return f"native.background=yes is {native.background_status}, not a known background route"
-    if native.status not in READABLE:
-        return f"native call and its arguments are {native.status}, not a known safe route"
-    argument = f.spawn.get("native.background_arg") if f.spawn is not None else ""
-    if (
-        not argument
-        or argument in ("unknown", "none")
-        or native.arguments.get(argument) is not True
-        or argument in native.unverified_args
-    ):
-        return "the native call has no effective background argument on record"
-    return ""
-
-
 def _native_why(spec: Spec, inp: Inputs) -> str:
     """Why the caller's own native subagent call cannot start this worker ("" = it can)."""
     f = inp.facts
+    if spec.blocking:
+        return "--blocking requests a supervised run"
     if not inp.caller_agent:
         return "a native call is made by an agent; the caller is a person"
     if not (f and f.native):
         return f"{spec.worker} has no native subagent call on record"
     if inp.master != spec.worker:
         return f"the caller is {inp.master or 'unknown'}; a native call starts its own harness"
-    if why := _native_safety_why(f):
+    if why := native_safety_why(f, spec.native_tool):
         return why
+    if inp.spawn.require_model and not spec.model:
+        return "the native call would use the caller's unnamed model"
     asked = [
         k
         for k, v in (
@@ -379,17 +364,28 @@ def _native_why(spec: Spec, inp: Inputs) -> str:
     return f"a native call cannot set {', '.join(asked)} per call" if asked else ""
 
 
+def _native_first(spec: Spec, inp: Inputs) -> bool:
+    return inp.spawn.route_order[:1] == ["native"] and not _native_why(spec, inp)
+
+
 def _consider(spec: Spec, inp: Inputs, run: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-    """Each route in the configured order, usable or why not. The supervised `run` route comes
-    first wherever `process` is allowed: it is a process route ddflow supervises."""
+    """A usable native-first route precedes supervised processes; otherwise run keeps priority."""
     f = inp.facts
     out = []
-    if run is not None and "process" in inp.spawn.route_order:
-        out.append(RR.run_route(spec, run, inp.spawn.default_profile))
+    supervised = (
+        RR.run_route(spec, run, inp.spawn.default_profile)
+        if run is not None and "process" in inp.spawn.route_order
+        else None
+    )
+    native_first = _native_first(spec, inp)
+    if supervised and not native_first:
+        out.append(supervised)
     for r in inp.spawn.route_order:
         if r == "native":
             why = _native_why(spec, inp)
             out.append({"route": r, "usable": not why, "why": why or "same harness, built-in call"})
+            if supervised and native_first:
+                out.append(supervised)
         elif r == "process":
             why = "" if f and f.argv else f"no headless facts for {spec.worker}"
             why = why or RR.unrendered(f.argv if f else (), inp.brief_file)
@@ -648,11 +644,12 @@ def _route_body(spec: Spec, inp: Inputs, p: Plan, model: str, profile: str, cwd:
         return
     if p.route == "native":
         assert f.native is not None
+        tool = spec.native_tool if f.native.scopes else f.native.tool
         args = {
             **f.native.arguments,
             **({"model": model} if model else {}),
-            "prompt": inp.brief,
-            "description": f"{spec.worker} worker {spec.item}".strip(),
+            f.native.message_arg: inp.brief,
+            f.native.name_arg: native_task_name(f.native, spec.worker, spec.item),
         }
         for a in f.native.unverified_args:
             p.unverified.append(
@@ -664,12 +661,13 @@ def _route_body(spec: Spec, inp: Inputs, p: Plan, model: str, profile: str, cwd:
         p.instruct = {
             "kind": "native_call",
             "native_call": {
-                "tool": f.native.tool,
+                "tool": tool,
                 "arguments": args,
                 "status": f.native.status,
                 "source": f.native.source,
+                "message_arg": f.native.message_arg,
             },
-            "how": f"make this {f.native.tool} call from your own session",
+            "how": f"make this {tool} call from your own session",
         }
         return
     argv = _argv(spec, inp, model, profile, cwd, f.binary)
