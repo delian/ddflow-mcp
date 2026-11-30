@@ -26,8 +26,17 @@ import os
 import sys
 from pathlib import Path
 
-from ..config_sections._layers import tolerating_conflicts
+from ..api import cap_blas_threads
+from ..api import items as A_ITEMS
+from ..api import loops as _loops
+from ..api import progress as _progress
+from ..api import surf_setup as SS
+from ..api.cmdlog import cmdlog, repo_root
+from ..api.guard_launch import guard_foreign_launch
 from ..api.refs import provide_upgrade_vocabulary
+from ..api.tmp_scope import scope_of as tmp_scope_of
+from ..api.waves_auto import scope_of
+from ..config_sections._layers import tolerating_conflicts
 from ..core import clock
 from ..core import progress as PR
 from ..core.model import fold
@@ -210,14 +219,6 @@ def _cli_vocabulary(parser: argparse.ArgumentParser) -> tuple[set[str], set[str]
 def main(argv: list[str] | None = None) -> int:
     """Run the CLI. A reader that stops reading (`ddflow list task | head -1`) is normal
     shell use: it ends quietly with `PIPE_CLOSED`, not with a traceback (B9834dabc40)."""
-    typed = list(sys.argv[1:] if argv is None else argv)
-    if typed == ["--version"]:
-        from ddflow import __version__
-
-        print(f"ddflow {__version__}")
-        return OK
-    from ..api import cap_blas_threads
-
     cap_blas_threads()
     return run_quietly(_main, argv)
 
@@ -228,8 +229,6 @@ def _guard_foreign_launch() -> int:
     Delegates to ``ddflow.api`` (surfaces reach infra/services only through api); the
     guard itself lives in ``ddflow/api/guard_launch.py``.
     """
-    from ..api.guard_launch import guard_foreign_launch
-
     return guard_foreign_launch()
 
 
@@ -292,8 +291,6 @@ def _remember_command(
 ) -> None:
     """DX-command-log: record this command (argv shape + exit code + stderr tail) in the
     git-ignored .ddflow/local/cmdlog.jsonl, so a repro bundle can list the last N."""
-    from ..api.cmdlog import cmdlog, repo_root
-
     try:
         root = repo_root(
             Path(getattr(args, "repo", None) or os.environ.get("DDFLOW_REPO") or Path.cwd())
@@ -318,9 +315,6 @@ def _remember_command(
 
 
 def _run(args: argparse.Namespace) -> int:
-    from ..api.tmp_scope import scope_of as tmp_scope_of
-    from ..api.waves_auto import scope_of
-
     with tolerating_conflicts(parsed_path(args) in CONFLICT_SAFE):
         ctx = Ctx(args)
     if getattr(args, "allow_older", False):
