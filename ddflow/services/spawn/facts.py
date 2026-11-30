@@ -40,6 +40,11 @@ class Native:
     blocking_status: str = "unverified"
     background: str = "unknown"
     background_status: str = "unverified"
+    background_arg: str = ""
+    background_arg_status: str = "unverified"
+    scopes: tuple[str, ...] = ()  #: qualified caller tool names that share this call contract
+    message_arg: str = "prompt"
+    name_arg: str = "description"
 
 
 @dataclass(frozen=True)
@@ -72,12 +77,22 @@ def _table() -> dict[str, Any]:
 def _native(raw: dict[str, Any] | None) -> Native | None:
     if not raw:
         return None
+    status = raw.get("status", "unverified")
     return Native(
         tool=raw["tool"],
         arguments=dict(raw.get("arguments", {})),
-        status=raw.get("status", "unverified"),
+        status=status,
         source=raw.get("source", ""),
         unverified_args=tuple(raw.get("unverified_args", ())),
+        blocking=raw.get("blocking", "unknown"),
+        blocking_status=status if "blocking" in raw else "unverified",
+        background=raw.get("background", "unknown"),
+        background_status=status if "background" in raw else "unverified",
+        background_arg=raw.get("background_arg", ""),
+        background_arg_status=status if "background_arg" in raw else "unverified",
+        scopes=tuple(raw.get("scopes", ())),
+        message_arg=raw.get("message_arg", "prompt"),
+        name_arg=raw.get("name_arg", "description"),
     )
 
 
@@ -144,10 +159,10 @@ def _native_semantics(
     if native is None:
         return None
     changes: dict[str, str] = {}
-    for name in ("blocking", "background"):
+    for name in ("blocking", "background", "background_arg"):
         key = f"native.{name}"
         value = spawn.get(key) if spawn is not None else None
-        changes[name] = value if value in ("yes", "no", "unknown") else "unknown"
+        changes[name] = (value or "") if name == "background_arg" else (value or "unknown")
         changes[f"{name}_status"] = (
             "unverified"
             if over and key in over
@@ -172,6 +187,10 @@ def _native_of(
     if _unset(tool):
         return _native_semantics(tab, h, spawn, over)
     if tab is not None and tab.tool == tool:
+        if tab.scopes and not any(k.startswith("native.") for k in over or {}):
+            # This table entry describes a narrower tool contract than the descriptor's
+            # harness-wide facts. The planner only uses it when the caller exposes that tool.
+            return tab
         return _native_semantics(tab, h, spawn, over)
     if over and "native.tool" in over:
         status, source = "unverified", f"override of {h.id} [spawn] native.tool"

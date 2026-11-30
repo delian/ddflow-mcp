@@ -1,0 +1,129 @@
+"""A same-harness background spawn prefers the caller's verified native tool."""
+
+from test_spawn_plan import _inputs, _spec
+
+from ddflow.config_sections.spawn import SpawnConfig
+from ddflow.services.spawn import plan as P
+
+
+def _approved_run() -> P.RunInfo:
+    return P.RunInfo(
+        enabled=True,
+        approved=("claude-lane",),
+        serves=(("claude-lane", "m", "lan"),),
+    )
+
+
+def test_default_native_route_precedes_an_approved_supervised_process():
+    inp = _inputs("claude", master="claude", item=P.ItemInfo("X1"), run=_approved_run())
+
+    plan = P.plan(_spec("claude"), inp)
+
+    assert plan.route == "native"
+    assert plan.instruct["native_call"]["arguments"]["run_in_background"] is True
+    assert plan.agent_action is None
+
+
+def test_explicit_process_first_keeps_the_approved_supervised_process():
+    inp = _inputs(
+        "claude",
+        master="claude",
+        item=P.ItemInfo("X1"),
+        run=_approved_run(),
+        spawn=SpawnConfig(route_order=["process", "native", "manual"]),
+    )
+
+    plan = P.plan(_spec("claude"), inp)
+
+    assert plan.route == "run"
+
+
+def test_explicit_model_route_keeps_the_approved_supervised_process():
+    inp = _inputs(
+        "claude",
+        master="claude",
+        item=P.ItemInfo("X1"),
+        run=_approved_run(),
+        route=P.RouteInfo("lan", "m"),
+    )
+
+    plan = P.plan(_spec("claude", route="lan"), inp)
+
+    assert plan.route == "run"
+
+
+def test_codex_collaboration_returns_a_background_call_without_a_toggle(repo):
+    from ddflow.api import spawn as api
+
+    out = api.spawn(
+        repo,
+        plan=True,
+        worker="codex",
+        master="codex",
+        native_tool="collaboration.spawn_agent",
+        model="gpt-6.2-sol",
+        task="Do the task.",
+    )
+
+    assert out.exit == 0, out.reason
+    plan = out.data["plan"]
+    assert plan["route"] == "native"
+    assert plan["agent_action"] is None
+    call = plan["instruct"]["native_call"]
+    assert call["tool"] == "collaboration.spawn_agent"
+    assert call["arguments"] == {
+        "task_name": "codex_worker",
+        "message": "Do the task.",
+        "fork_turns": "none",
+        "model": "gpt-6.2-sol",
+    }
+    assert "0.171.0" in call["source"]
+    assert out.data["text"].count("Do the task.") == 1
+
+
+def test_other_codex_protocol_is_not_treated_as_collaboration_spawn():
+    plan = P.plan(
+        _spec("codex", native_tool="multi_agent_v1.spawn_agent"),
+        _inputs("codex", master="codex"),
+    )
+
+    assert plan.route == "process"
+    assert plan.agent_action["background"] is True
+    assert (
+        "native.blocking=unknown"
+        in next(c for c in plan.considered if c["route"] == "native")["why"]
+    )
+
+
+def test_intrinsic_background_requires_evidence_that_no_toggle_is_needed():
+    from dataclasses import replace
+
+    inp = _inputs("claude", master="claude")
+    spawn = replace(
+        inp.facts.spawn, values={**inp.facts.spawn.values, "native.background_arg": "none"}
+    )
+    native = replace(inp.facts.native, background_arg_status="unverified")
+    inp = replace(inp, facts=replace(inp.facts, spawn=spawn, native=native))
+
+    plan = P.plan(_spec("claude"), inp)
+
+    assert plan.route == "process"
+
+
+def test_explicit_supervised_wait_does_not_choose_native():
+    inp = _inputs("claude", master="claude", item=P.ItemInfo("X1"), run=_approved_run())
+
+    plan = P.plan(_spec("claude", blocking=True), inp)
+
+    assert plan.route == "run"
+
+
+def test_distinct_item_names_remain_distinct_in_native_tool():
+    names = []
+    for item in ("Task-a", "Task.a"):
+        inp = _inputs("codex", master="codex", item=P.ItemInfo(item))
+        plan = P.plan(_spec("codex", native_tool="collaboration.spawn_agent"), inp)
+        names.append(plan.instruct["native_call"]["arguments"]["task_name"])
+        assert plan.claim["mcp"]["arguments"]["id"] == item
+        assert plan.claim["mcp"]["arguments"]["as_agent"] == f"codex-{item}"
+    assert names[0] != names[1]
