@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -59,6 +60,18 @@ HYPHENATED_MENTION = re.compile(r"\bddflow([_ ])([a-z][a-z_-]*(?: [a-z][a-z_-]*)
 _CODE_SPAN = re.compile(r"`([^`\n]+)`")
 
 
+def _mention_lines(lines: Iterable[str]) -> Iterator[list[tuple[str, str]]]:
+    """Each line's mentions, carrying fence state through the input exactly once."""
+    fenced = False
+    for line in lines:
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+            yield []
+            continue
+        fragments = [line] if fenced or line[:1].isspace() else _CODE_SPAN.findall(line)
+        yield [m for fragment in fragments for m in HYPHENATED_MENTION.findall(fragment)]
+
+
 def mentions(text: str) -> list[tuple[str, str]]:
     """Every `(separator, command)` a page NAMES, from code context only, with hyphenated
     words kept whole.
@@ -69,16 +82,7 @@ def mentions(text: str) -> list[tuple[str, str]]:
     page: a command appears in backticks or in an indented block, and prose starts at
     column zero. A fenced block sits at column ZERO, so all three contexts are named.
     """
-    out: list[tuple[str, str]] = []
-    fenced = False
-    for line in text.splitlines():
-        if line.lstrip().startswith("```"):
-            fenced = not fenced
-            continue
-        fragments = [line] if fenced or line[:1].isspace() else _CODE_SPAN.findall(line)
-        for fragment in fragments:
-            out.extend(HYPHENATED_MENTION.findall(fragment))
-    return out
+    return [m for found in _mention_lines(text.splitlines()) for m in found]
 
 
 def unmapped_tools(tools) -> list[str]:
@@ -99,7 +103,7 @@ def unknown_cli_mentions(mentions: list[str], leaves: set[str] | None = None) ->
     tops = {leaf.split()[0] for leaf in leaves}
     #: A top-level command that HAS subcommands. Naming one without a valid subcommand
     #: is the failure this catches -- `ddflow gate check` reads as real and is not.
-    parents = {t for t in tops if any(leaf.startswith(f"{t} ") for leaf in leaves)}
+    parents = {leaf.partition(" ")[0] for leaf in leaves if " " in leaf}
     unknown: list[str] = []
     for mention in mentions:
         if mention in leaves:
@@ -144,6 +148,21 @@ def test_a_missing_tool_is_reported_by_its_name_alone():
     """Only the first word of a `ddflow_` mention is checked, so only it is reported:
     one missing tool is one entry, however the sentence around it continues."""
     assert unknown_mentions(mentions("`ddflow_nosuch with apply=true`")) == ["ddflow_nosuch"]
+
+
+def test_parent_detection_indexes_leaves_instead_of_rescanning_per_top():
+    """Parent lookup is linear in the leaf table, with identical resolver results."""
+
+    class Leaf(str):
+        prefix_probes = 0
+
+        def startswith(self, *args):
+            type(self).prefix_probes += 1
+            return super().startswith(*args)
+
+    leaves = {Leaf(x) for x in ("gate run", "gate status", "claim", "bug show")}
+    assert unknown_cli_mentions(["gate", "nosuch"], leaves) == ["gate", "nosuch"]
+    assert Leaf.prefix_probes <= len(leaves)
 
 
 # -- it answers the question -----------------------------------------------------------
