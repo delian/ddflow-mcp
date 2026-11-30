@@ -1,0 +1,1 @@
+{"ids":["tests/test_architecture_guards.py::test_ratchet[deferred_imports]","tests/test_architecture_guards.py::test_ratchet[unreferenced_functions]","tests/test_layering.py::test_no_mutually_importing_pair_has_a_module_level_edge"],"sha":"0ddd08b772951c42bcef97985f975b6613c91085"}

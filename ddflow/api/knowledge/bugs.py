@@ -82,7 +82,8 @@ def bug_found(  # noqa: PLR0913 -- BACKLOG B179: a BugDraft record, as task_add'
     the commit that found it) or ``[bugs].file_task`` is off, the same transaction files
     its fix task -- `_file_fix_task` -- and the reply carries ``fix_task``. ``globs`` are
     the fix task's files, kept verbatim; absent, the bug's own found scope when its text
-    names at most `[bugs].named_scope_at` files, else the item's that exist in the tree
+    names at most `[bugs].named_scope_at` files, else the item's filtered by inherit_globs (naming
+    other files keeps only their source globs) that exist in the tree
     (a ddflow-scoped bug never takes the found scope: `--globs` names its files). An OPEN bug-fix task named as ``item`` (one fixing no other bug) is
     the fix itself and nothing new is filed."""
     scope = (scope or "").strip().lower()
