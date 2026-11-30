@@ -14,12 +14,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from test_review_triage import _full_review, _setup, _state
 
-import ddflow.api.review_settle as ST
+import ddflow.api.review as ST
 from ddflow.services.gates.outcomes import on_refutation
 
 
-def _tri(repo, n, verdict="refuted", probe="`pytest -k probe` ran it: no such bug"):
-    return ST.triage(repo, "T1", gate="critic", finding=n, verdict=verdict, probe=probe)
+def _tri(repo, n, verdict="refuted", probe="`pytest -k probe` ran it: no such bug", **extra):
+    return ST.triage(repo, "T1", gate="critic", finding=n, verdict=verdict, probe=probe, **extra)
 
 
 def test_retriage_to_confirmed_revokes_the_pass_on_refutation(repo, tmp_path):
@@ -34,7 +34,9 @@ def test_retriage_to_confirmed_revokes_the_pass_on_refutation(repo, tmp_path):
     assert gate.evidence["passed_on_refutation"]["confirmed"] == 0
 
     # finding 1 was refuted; re-triaging it CONFIRMED revives a confirmed, unfixed defect.
-    redone = _tri(repo, 1, "confirmed", "reproduced: a.py:1 is really wrong on this input")
+    redone = _tri(
+        repo, 1, "confirmed", "reproduced: a.py:1 is really wrong on this input", replace=True
+    )
     assert redone.exit == 0, redone.reason
     gate = _state(repo).gates["critic"]
     assert "passed_on_refutation" not in (gate.evidence or {}), (
@@ -59,7 +61,9 @@ def test_noop_retriage_keeps_the_pass_on_refutation(repo, tmp_path):
     assert gate.evidence["passed_on_refutation"]["confirmed"] == 0
 
     # re-triaging an already-refuted finding again as refuted: confirmed count stays 0, no revoke.
-    again = _tri(repo, 2, "refuted", "`pytest -k two`: still no such bug on this input")
+    again = _tri(
+        repo, 2, "refuted", "`pytest -k two`: still no such bug on this input", replace=True
+    )
     assert again.exit == 0, again.reason
     gate = _state(repo).gates["critic"]
     assert gate.outcome == "passed", "a no-op re-triage must not revoke the pass"

@@ -232,3 +232,19 @@ def test_the_delta_merges_into_the_record_keeping_earlier_triage(repo, tmp_path)
     # the earlier finding keeps its verdict (same digest); the new one is untriaged
     assert counts == {"findings": 2, "refuted": 0, "confirmed": 1, "untriaged": 1}, counts
     assert "#2" in out.data["text"], "the delta's finding says its place in the merged record"
+
+    # DX-triage-overwrite-warning: use that printed number, not the earlier round's #1.
+    triaged = api.triage(
+        repo, "T1", gate="critic", finding=2, verdict="refuted", probe="`pytest -k delta`: clean"
+    )
+    assert triaged.exit == OK, triaged.reason
+    events = [e for e in EventLog(repo).read_all() if e.kind == "review.triaged"]
+    assert events[-1].data["digest"] == ev["chunk_findings"][1]["digest"]
+    assert events[-1].data["digest"] != ev["chunk_findings"][0]["digest"]
+    after = fold(EventLog(repo).read_all(), strict=False)
+    assert G.triage_counts(after.items["T1"], "critic") == {
+        "findings": 2,
+        "refuted": 1,
+        "confirmed": 1,
+        "untriaged": 0,
+    }

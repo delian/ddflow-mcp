@@ -26,6 +26,7 @@ def test_the_hint_says_a_re_stated_verdict_settles_only_the_reviewed_files():
     h = _hint()
     assert "ddflow review triage X-1 --gate critic --finding" in h
     assert "every file changed since that round is one a confirmed finding cites" in h
+    assert "--replace" in h
     assert "a confirmed verdict means the finding is fixed" in h
     # tests and reviewed docs are exempt by the review config: never named as blocking
     assert "triage_ignore_globs or doc_globs exempts (tests, reviewed docs)" in h
@@ -70,7 +71,9 @@ def test_the_filing_route_does_what_the_hint_says(repo, tmp_path):
     assert _gate(repo).outcome == "failed"  # a re-stated verdict does not settle this
     st = fold(EventLog(repo).read_all(), strict=False)
     assert GD.failed_review_blockers(st, Config.load(repo), "T1", None)
-    api.triage(repo, "T1", gate="critic", finding=1, verdict="confirmed", probe="filed as T1")
+    api.triage(
+        repo, "T1", gate="critic", finding=1, verdict="confirmed", probe="filed as T1", replace=True
+    )
     st = fold(EventLog(repo).read_all(), strict=False)
     assert _gate(repo).outcome == "failed"
     assert not GD.failed_review_blockers(st, Config.load(repo), "T1", None)
