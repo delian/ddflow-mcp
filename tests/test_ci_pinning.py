@@ -149,6 +149,8 @@ def _unpinned_uses(path: Path) -> list[str]:
         if not m:
             continue
         value, _, comment = m.group(2).strip().partition(" #")
+        if m.group(0).lstrip().startswith(("{", ",")):  # flow style: the value ends here
+            value = re.split(r"[,}]", value, maxsplit=1)[0]
         ref = value.strip().strip("\"'")
         if ref.startswith("./.github/") or _PINNED_IMAGE.fullmatch(ref):
             continue
@@ -179,6 +181,7 @@ _SHA = "0123456789abcdef0123456789abcdef01234567"
         '- uses: "actions/checkout@v5"',
         "- 'uses': actions/checkout@main",
         "- {name: x, uses: actions/checkout@v5}",
+        "- {uses: actions/checkout@v5, name: x} # v5",
         f"- uses: actions/checkout@{_SHA[:7]} # v5",
         f"- uses: actions/checkout@{_SHA}",
         "- uses: docker://alpine:3.20",
@@ -201,6 +204,8 @@ def test_a_floating_action_ref_is_reported_with_file_and_line(tmp_path: Path, li
         f'  uses: "github/codeql-action/init@{_SHA}"  # v4.39.3',
         f"- uses: docker://alpine@sha256:{_SHA}{_SHA[:24]}",
         "- uses: ./.github/actions/local",
+        f"- {{uses: actions/checkout@{_SHA}}} # v5.1.0",
+        f"- {{name: x, uses: 'actions/checkout@{_SHA}', with: {{a: 1}}}} # v5.1.0",
         "# uses: actions/checkout@v5",
         '- run: echo "the step uses: nothing"',
     ],
