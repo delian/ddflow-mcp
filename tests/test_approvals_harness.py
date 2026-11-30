@@ -114,6 +114,10 @@ def _approved_row(row):
     return [_asked(row["text"]), _answered(row["text"], yes)]
 
 
+def _state_row(log, ask_id):
+    return H.E.get(fold(log.read_all(), strict=False), ask_id)
+
+
 def test_codex_work_question_reply_is_bound_to_the_native_call(log, cfg):
     row = _file(log, cfg)
     question = H.payload(row, cfg)["questions"][0]["question"]
@@ -160,6 +164,16 @@ def test_codex_work_question_reply_is_bound_to_the_native_call(log, cfg):
     )
     hit = H.find(cfg, row)
     assert hit is not None and hit.answer == yes
+
+    # a proof recorded under the earlier namespace still verifies; another call's does not
+    ok, message = H.attest(log, cfg, row["id"])
+    assert ok, message
+    answered = _state_row(log, row["id"])
+    assert answered["proof"] == f"{tool}:{call_id}:0"
+    assert H.verify(answered, cfg)
+    assert H.verify({**answered, "proof": f"codex:{call_id}:0"}, cfg)
+    assert not H.verify({**answered, "proof": "codex:call_other:0"}, cfg)
+    assert not H.verify({**answered, "proof": f"codex:{call_id}:1"}, cfg)
 
 
 def test_the_payload_is_the_rendered_text_with_three_labelled_options_for_a_generic_request(

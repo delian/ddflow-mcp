@@ -625,6 +625,15 @@ def find(cfg: Config, row: dict[str, Any], *, typed_only: bool = False) -> Attes
     return hits[-1] if hits else None
 
 
+def _proves(hit: Attested, proof: Any) -> bool:
+    """Whether ``hit`` is the answer the recorded ``proof`` names. A reply-tool proof recorded
+    before the tool named it has another namespace and the same ``<call>:<index>``."""
+    if hit.tool_use_id == proof:
+        return True
+    tool, _, place = hit.tool_use_id.partition(":")
+    return tool == CODEX_WORK_QUESTION and str(proof).partition(":")[2] == place
+
+
 def verify(row: dict[str, Any], cfg: Config) -> bool:
     """Re-check a recorded harness answer from the transcript (the level verifier): the proof
     tool_use id must still be there, answered the way the row records (approve, +window,
@@ -634,15 +643,15 @@ def verify(row: dict[str, Any], cfg: Config) -> bool:
         if row.get("options"):
             # a multiple-choice question records the selected option as the outcome
             return any(
-                h.tool_use_id == row.get("proof") and h.answer == row.get("outcome")
+                _proves(h, row.get("proof")) and h.answer == row.get("outcome")
                 for h in find_all(cfg, row)
             )
         return any(
-            h.tool_use_id == row.get("proof") and h.answer == row.get("answer")
+            _proves(h, row.get("proof")) and h.answer == row.get("answer")
             for h in find_all(cfg, row)
         )
     return any(
-        h.tool_use_id == row.get("proof") and _outcome(h.answer, row["id"]) == row.get("outcome")
+        _proves(h, row.get("proof")) and _outcome(h.answer, row["id"]) == row.get("outcome")
         for h in find_all(cfg, row)
     )
 
