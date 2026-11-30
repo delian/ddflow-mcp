@@ -174,6 +174,9 @@ def test_codex_work_question_reply_is_bound_to_the_native_call(log, cfg):
     assert H.verify({**answered, "proof": f"codex:{call_id}:0"}, cfg)
     assert not H.verify({**answered, "proof": "codex:call_other:0"}, cfg)
     assert not H.verify({**answered, "proof": f"codex:{call_id}:1"}, cfg)
+    # no other namespace borrows this answer: typed: would grant what a typed answer grants
+    for namespace in ("typed", "kilo", "x", ""):
+        assert not H.verify({**answered, "proof": f"{namespace}:{call_id}:0"}, cfg), namespace
 
 
 def test_the_payload_is_the_rendered_text_with_three_labelled_options_for_a_generic_request(

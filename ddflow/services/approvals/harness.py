@@ -627,11 +627,17 @@ def find(cfg: Config, row: dict[str, Any], *, typed_only: bool = False) -> Attes
 
 def _proves(hit: Attested, proof: Any) -> bool:
     """Whether ``hit`` is the answer the recorded ``proof`` names. A reply-tool proof recorded
-    before the tool named it has another namespace and the same ``<call>:<index>``."""
+    before the tool named it holds its harness's id there, with the same ``<call>:<index>``.
+    Only a harness that writes transcripts counts, so never ``typed:``, which grants more."""
     if hit.tool_use_id == proof:
         return True
     tool, _, place = hit.tool_use_id.partition(":")
-    return tool == CODEX_WORK_QUESTION and str(proof).partition(":")[2] == place
+    namespace, _, recorded = str(proof).partition(":")
+    return (
+        tool == CODEX_WORK_QUESTION
+        and recorded == place
+        and any(h.id == namespace and h.transcripts for h in harnessreg.load())
+    )
 
 
 def verify(row: dict[str, Any], cfg: Config) -> bool:
