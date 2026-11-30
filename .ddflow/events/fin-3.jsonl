@@ -669,3 +669,4 @@
 {"agent":"fin-3","data":{"gate":"unit_tests"},"id":"e06bd5d6e17f67b3882af1548","kind":"gate.started","lamport":261380,"schema":1,"subject":"AUM-commit-provenance","ts":"2026-11-30T15:08:41.142567Z"}
 {"agent":"fin-3","data":{"at":1796052232.068282,"holder":"fin-3"},"id":"e63df7f530e25221be757884b","kind":"lease.renewed","lamport":261469,"schema":1,"subject":"AUM-commit-provenance","ts":"2026-11-30T15:23:52.448717Z"}
 {"agent":"fin-3","data":{"at":1796053145.7131686,"holder":"fin-3"},"id":"ebbeddb906d5190534944b5e2","kind":"lease.renewed","lamport":261548,"schema":1,"subject":"AUM-commit-provenance","ts":"2026-11-30T15:39:08.416944Z"}
+{"agent":"fin-3","data":{"at":1796054058.3349578,"holder":"fin-3"},"id":"ed9aa605d6b27ed5f9ccb236f","kind":"lease.renewed","lamport":261583,"schema":1,"subject":"AUM-commit-provenance","ts":"2026-11-30T15:54:19.070534Z"}
