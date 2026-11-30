@@ -12,8 +12,10 @@ import tomllib
 import pytest
 from conftest import run_cli
 
+from ddflow.config import Config
 from ddflow.services import configwrite as CW
 from ddflow.services.approvals import config_guard as AG
+from ddflow.services.gates import load_gates
 
 AGENT = "probe-agent"
 LAYERS = ("file", "local")
@@ -125,6 +127,16 @@ def test_no_tool_write_clears_a_human_gate_by_table_value(repo, person):
         res = CW.apply_edit(repo, _pairs("gate.sign", raw), person=person, agent=AGENT)
         assert "human" in res.error, (raw, res)
         assert _text(repo, "file") == seeded
+
+
+def test_a_local_table_value_cannot_declare_a_committed_human_gate_false(repo):
+    """The committed declaration wins at load anyway; the write is refused as the other
+    spellings of `human = false` are, and the gate stays a checkpoint."""
+    _seed(repo, "file", '[gate.sign]\nhuman = true\nprompt = "p"\n')
+    res = _agent_write(repo, _pairs("gate.sign", '{ human = false, prompt = "p" }'), "local")
+    assert "human" in res.error, res
+    assert _text(repo, "local") == ""
+    assert load_gates(repo, Config.load(repo))["sign"].human is True
 
 
 def test_the_command_line_refuses_the_table_spelling(repo):

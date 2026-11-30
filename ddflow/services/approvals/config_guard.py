@@ -74,11 +74,15 @@ def problem(prev: dict[str, Any], now: dict[str, Any]) -> str:
             f"[approvals].{FORBID} only tightens: no tool lifts it. The operator edits the file "
             "that sets it."
         )
-    human = _gate_field(now, "human")
+    was, human = _gate_field(prev, "human"), _gate_field(now, "human")
+    # A `human` that goes away, or that the edit sets to anything but true: the same two
+    # things the by-name and appended-text guards refuse.
     if lost := sorted(
         f"gate.{gid}.human"
-        for gid, was in _gate_field(prev, "human").items()
-        if was and human.get(gid) is not True and human.get(gid) != was
+        for gid in {*was, *human}
+        if human.get(gid, _ABSENT) != was.get(gid, _ABSENT)
+        and human.get(gid) is not True
+        and (gid in human or was[gid])
     ):
         return (
             f"refusing to clear {', '.join(lost)}: whether a gate is a human checkpoint is the "
