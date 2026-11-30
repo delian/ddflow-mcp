@@ -141,10 +141,14 @@ def test_the_unreferenced_census_counts_what_it_says() -> None:
     ]
 
 
+def _assert_unreferenced_source_budget() -> None:
+    if not (cap := Config.load().quality.max_file_bytes):
+        return
+    assert (ROOT / "tests/architecture_guards_support.py").stat().st_size <= cap
+
+
 def test_unreferenced_source_stays_within_file_size_budget() -> None:
-    assert (ROOT / "tests/architecture_guards_support.py").stat().st_size <= (
-        Config.load().quality.max_file_bytes
-    )
+    _assert_unreferenced_source_budget()
 
 
 @pytest.mark.parametrize("configured", [0, 32000])
@@ -154,9 +158,7 @@ def test_unreferenced_source_respects_the_configured_file_size_budget(
     monkeypatch.setenv("DDFLOW_QUALITY_MAX_FILE_BYTES", str(configured))
     cap = Config.load().quality.max_file_bytes
     assert cap == configured
-    if not cap:
-        return  # The documented disabled state permits any size.
-    assert (ROOT / "tests/architecture_guards_support.py").stat().st_size <= cap
+    _assert_unreferenced_source_budget()
 
 
 def test_every_guard_has_its_own_baseline_file_and_nothing_else_is_there() -> None:
