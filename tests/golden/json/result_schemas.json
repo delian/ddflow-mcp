@@ -3327,8 +3327,11 @@
   "shape": "object",
   "payload": [
    "now",
+   "match",
    "metrics",
-   "text"
+   "text",
+   "truncated",
+   "next"
   ],
   "output_schema": {
    "type": "object",
@@ -3337,8 +3340,11 @@
      "const": "paths@1"
     },
     "now": {},
+    "match": {},
     "metrics": {},
     "text": {},
+    "truncated": {},
+    "next": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},

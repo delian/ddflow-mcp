@@ -35,6 +35,7 @@ COMMANDS: dict[str, tuple[str, str, tuple[str, str] | None, str]] = {
     "recover": ("ddflow recover", "ddflow_recover", ("--item ID", "item=ID"), "found"),
     "next": ("ddflow next", "ddflow_next", ("--phase ID", "phase=ID"), "blocked"),
     "status": ("ddflow status", "ddflow_status", ("--by-tag KEY", "by_tag=KEY"), ""),
+    "paths": ("ddflow paths", "ddflow_paths", ("--match TEXT", "match=TEXT"), "metrics"),
 }
 #: The board lists `_cut_board` cuts itself.
 #: The shortest a long string is clipped to when one row alone passes the cap.
@@ -109,6 +110,21 @@ def _cut_board(data: dict[str, Any], limit: int, start: int, info: dict[str, int
             data[key] = data[key][:limit]
 
 
+def _cut_path_metrics(data: dict[str, Any], limit: int, start: int, info: dict[str, int]) -> None:
+    """Page every table inside the paths answer at one shared cursor."""
+    metrics = data.get("metrics")
+    if not isinstance(metrics, dict):
+        return
+    for key, value in list(metrics.items()):
+        if key.startswith("_") or not isinstance(value, list):
+            continue
+        if len(value) > limit or start:
+            info[key] = len(value)
+            metrics[key] = _slice(key, value, limit, start)
+            if start + limit < len(value):
+                info["next_row"] = max(info.get("next_row", 0), start + limit)
+
+
 def _cut_lists(command: str, data: dict[str, Any], limit: int, start: int) -> dict[str, int]:
     """Cut `data`'s lists in place; return {list: real length} (+ board extras)."""
     info: dict[str, int] = {}
@@ -154,6 +170,8 @@ def _entry(command: str) -> tuple[str, str, tuple[str, str] | None, str]:
     is `next` listing one state: the calls it names keep the state, and its `items` list pages.
     A non-lane ``next`` narrowed with its own flags carries them in the token, so a cut
     list's page footer names the SAME filtered list (B-next-paging-drops-filters)."""
+    if command.startswith("paths"):
+        return _paths_entry(command)
     if command.startswith("next --state "):
         return _state_entry("next", command[len("next --state ") :])
     if command.startswith("next --lane "):
@@ -164,6 +182,34 @@ def _entry(command: str) -> tuple[str, str, tuple[str, str] | None, str]:
             return entry
     cli, tool, narrow, paged = COMMANDS[command]
     return cli, tool, narrow, paged
+
+
+def _paths_entry(command: str) -> tuple[str, str, tuple[str, str] | None, str]:
+    """The paths cap token, retaining its item filter and page size in follow-up calls."""
+    cli, tool, narrow, paged = COMMANDS["paths"]
+    rest = command[len("paths") :].strip()
+    if not rest:
+        return cli, tool, narrow, paged
+    parts = shlex.split(rest)
+    match = next((p[len("--match=") :] for p in parts if p.startswith("--match=")), None)
+    limit = next((p[len("--limit=") :] for p in parts if p.startswith("--limit=")), None)
+    c_args = [_flag_arg("--match", match)] if match is not None else []
+    t_args = [f"match={shlex.quote(match)}"] if match is not None else []
+    if limit is not None:
+        c_args.append(_flag_arg("--limit", limit))
+        t_args.append(f"limit={shlex.quote(limit)}")
+    return (
+        f"{cli} {' '.join(c_args)}",
+        f"{tool} {' '.join(t_args)}",
+        narrow if match is None else None,
+        paged,
+    )
+
+
+def paths_token(match: str, limit: int | None = None) -> str:
+    """The cap command token for paths, with values kept distinct from option names."""
+    out = "paths" + (f" --match={shlex.quote(match)}" if match else "")
+    return out + (f" --limit={limit}" if limit is not None else "")
 
 
 def _state_entry(base: str, rest: str) -> tuple[str, str, tuple[str, str] | None, str]:
@@ -368,6 +414,8 @@ def _fit(
     while True:
         work = _copy_data(original)
         info = _cut_lists(command, work, limit, start)
+        if command.startswith("paths"):
+            _cut_path_metrics(work, limit, start, info)
         if budget and command != "board" and _body_size(work) > budget:
             _cut_fields(work, info, budget)
         if not budget or _body_size(work) <= budget:
@@ -391,12 +439,22 @@ def _clip_strings(value: Any, n: int) -> Any:
 def _mark_oversized(clipped: dict[str, Any], info: dict[str, int], budget: int) -> None:
     """Last resort, still over ``budget`` (a row of hundreds of fields): the largest lists
     are replaced by one marker row each, until it fits; a list that fits keeps its rows."""
-    lists = [k for k, v in clipped.items() if isinstance(v, list) and v and not k.startswith("_")]
-    for k in sorted(lists, key=lambda k: -len(json.dumps(clipped[k], default=str))):
+    owners = [clipped]
+    if isinstance(clipped.get("metrics"), dict):
+        owners.append(clipped["metrics"])
+    lists = [
+        (owner, key)
+        for owner in owners
+        for key, value in owner.items()
+        if isinstance(value, list) and value and not key.startswith("_")
+    ]
+    for owner, key in sorted(
+        lists, key=lambda item: -len(json.dumps(item[0][item[1]], default=str))
+    ):
         if _body_size(clipped) <= budget:
             break
-        info.setdefault(k, len(clipped[k]))
-        clipped[k] = [{"cut": f"{info[k]} row(s) too large for [output].max_chars"}]
+        info.setdefault(key, len(owner[key]))
+        owner[key] = [{"cut": f"{info[key]} row(s) too large for [output].max_chars"}]
 
 
 def _clip_rows(work: dict[str, Any], info: dict[str, int], budget: int) -> dict[str, Any]:
@@ -478,6 +536,7 @@ def apply(
     cursor: int = 0,
     cfg: Any = None,
     wire: bool = False,
+    refresh_text: Any = None,
 ) -> Outcome:
     """`out` with the default caps applied (mutated and returned).
 
@@ -496,6 +555,8 @@ def apply(
     budget = _wire_budget(chars, wire, out.data)
     start = max(0, int(cursor or 0)) if _entry(command)[3] else 0
     work, limit, info = _fit(command, out.data, rows, start, budget if chars else 0)
+    if refresh_text is not None:
+        work["text"] = refresh_text(work.get("metrics"))
     text, cut_chars = _cut_text(
         work.get("text"), budget if chars else 0, cfg.output.non_ascii_weight
     )
@@ -544,7 +605,15 @@ def _annotate(
     return work
 
 
-def from_args(repo: Any, out: Outcome, command: str, a: Any, *, wire: bool = False) -> Outcome:
+def from_args(
+    repo: Any,
+    out: Outcome,
+    command: str,
+    a: Any,
+    *,
+    wire: bool = False,
+    refresh_text: Any = None,
+) -> Outcome:
     """`apply` for a call whose arguments are ``a`` (a dict of the MCP/declared arguments, or
     an argparse namespace): reads its ``full`` and ``cursor``."""
     get = a.get if isinstance(a, dict) else (lambda k, d=None: getattr(a, k, d))
@@ -552,7 +621,24 @@ def from_args(repo: Any, out: Outcome, command: str, a: Any, *, wire: bool = Fal
         cursor = int(get("cursor", 0) or 0)
     except (TypeError, ValueError):
         cursor = 0
-    return apply(repo, out, command, full=bool(get("full", False)), cursor=cursor, wire=wire)
+    cfg = None
+    try:
+        limit = int(get("limit")) if get("limit") is not None else None
+    except (TypeError, ValueError):
+        limit = None
+    if limit is not None and limit >= 0:
+        cfg = Config.load(repo)
+        cfg.output.max_rows = limit
+    return apply(
+        repo,
+        out,
+        command,
+        full=bool(get("full", False)),
+        cursor=cursor,
+        cfg=cfg,
+        wire=wire,
+        refresh_text=refresh_text,
+    )
 
 
 def status_args(repo: Any, a: Any) -> dict[str, Any]:

@@ -34,11 +34,13 @@ LANES: tuple[tuple[str, ...], ...] = (
 )
 
 
-def _items(ctx: Context) -> dict[str, list]:
-    """item -> its gate verdicts in time order."""
+def _items(ctx: Context, match: str = "") -> dict[str, list]:
+    """Item id containing ``match`` (case-insensitively) -> its gate verdicts in time order."""
     outs: dict[str, list] = defaultdict(list)
+    needle = match.casefold()
     for o in ctx.facts.outcomes:
-        outs[o.item].append(o)
+        if not needle or needle in o.item.casefold():
+            outs[o.item].append(o)
     return {item: sorted(rows, key=lambda o: o.at) for item, rows in outs.items()}
 
 
@@ -121,16 +123,17 @@ def out_of_order(ctx: Context, items: dict | None = None) -> list[dict]:
     return out
 
 
-def overlap(ctx: Context) -> dict:
+def overlap(ctx: Context, items: dict | None = None) -> dict:
     """the burst overlap: the summed process time vs its union (what the concurrent view
     saves), as WINDOW TOTALS over the same per-item pairs -- never the sum of two medians of
     different series. ``burst_share`` is the union's fraction of the sum, and is ``None``
     (``unavailable``) when the sibling ``paths`` view has too few samples to state it."""
     data = paths.build(ctx)
-    rows = data["paths"]
+    rows = [p for p in data["paths"] if items is None or p["item"] in items]
     sum_s = sum(p["process_sum_s"] for p in rows)
     union_s = sum(p["process_union_s"] for p in rows)
-    unavailable = bool(data["unavailable"]) or sum_s == 0
+    minimum = int(ctx.cfg.metrics.min_samples)
+    unavailable = len(rows) < max(minimum, 1) or sum_s == 0
     return {
         "union_s": union_s,
         "sum_s": sum_s,
@@ -141,12 +144,12 @@ def overlap(ctx: Context) -> dict:
     }
 
 
-def build(ctx: Context) -> dict:
-    items = _items(ctx)
+def build(ctx: Context, match: str = "") -> dict:
+    items = _items(ctx, match)
     return {
         "directly_follows": directly_follows(ctx, items),
         "variants": variants(ctx, items),
-        "overlap": overlap(ctx),
+        "overlap": overlap(ctx, items),
         "superseded_passes": superseded_passes(ctx, items),
         "out_of_order": out_of_order(ctx, items),
         "next": {
@@ -168,6 +171,9 @@ def text(data: dict) -> str:
     """The human form, shared by CLI and MCP."""
     out = ["workflow-path variants"]
     for r in data["directly_follows"]:
+        if "cut" in r:
+            out.append(f"  {r['cut']}")
+            continue
         gap = r["median_gap_s"]
         out.append(
             f"  {r['a']} -> {r['b']}: {r['n']} (median gap {gap:.0f}s)"
@@ -175,7 +181,10 @@ def text(data: dict) -> str:
             else f"  {r['a']} -> {r['b']}: {r['n']}"
         )
     out.append("top variants")
-    out += [f"  {' -> '.join(r['sequence'])}: {r['n']}" for r in data["variants"][:8]]
+    out += [
+        f"  {r['cut']}" if "cut" in r else f"  {' -> '.join(r['sequence'])}: {r['n']}"
+        for r in data["variants"]
+    ]
     ov = data["overlap"]
     if not ov.get("unavailable"):
         out.append(
