@@ -16,6 +16,7 @@ from typing import Any
 from ...adapters.toml import DEFAULT as TOML
 from ...infra import paths
 from .. import harnessreg, harnessv2
+from ..facts import READABLE
 
 DATA = "spawn_facts.toml"
 #: The placeholders an argv template may carry; every other word is literal. `{prompt_file}` is
@@ -286,6 +287,38 @@ def _from_descriptor(h: Any, over: dict[str, str] | None = None) -> Facts | None
         unverified=(*tab.unverified, *no_budget, *table_status, *((note,) if stream else ())),
         spawn=spawn,
     )
+
+
+def native_safety_why(f: Facts, native_tool: str) -> str:
+    """Why a native call cannot safely carry long work without detaining its control session."""
+    native = f.native
+    assert native is not None
+    if native.scopes and native_tool not in native.scopes:
+        return "native.blocking=unknown for the caller's tool; name its qualified tool with --native-tool"
+    if native.blocking != "no":
+        return (
+            f"native.blocking={native.blocking}: a blocking or unrecorded native call may not "
+            "carry long work; use a detached process"
+        )
+    if native.blocking_status not in READABLE:
+        return f"native.blocking=no is {native.blocking_status}, not known nonblocking"
+    if native.background != "yes":
+        return f"native.background={native.background}: no known background native route"
+    if native.background_status not in READABLE:
+        return f"native.background=yes is {native.background_status}, not a known background route"
+    if native.status not in READABLE:
+        return f"native call and its arguments are {native.status}, not a known safe route"
+    if native.background_arg == "none" and native.background_arg_status in READABLE:
+        return ""
+    argument = (f.spawn.get("native.background_arg") if f.spawn else None) or native.background_arg
+    if (
+        not argument
+        or argument in ("unknown", "none")
+        or native.arguments.get(argument) is not True
+        or argument in native.unverified_args
+    ):
+        return "the native call has no effective background argument on record"
+    return ""
 
 
 def known(harness: str) -> bool:
