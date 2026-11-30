@@ -1,0 +1,2 @@
+{"agent":"lane-weights-identity","data":{"format_level":1,"install":"source-tree","version":"0.2.15"},"id":"e960316fcfb54481c5b11d28a","kind":"ddflow.seen","lamport":261807,"schema":1,"subject":"ddflow","ts":"2026-11-30T16:43:43.157441Z"}
+{"agent":"lane-weights-identity","data":{"cwd":"$HOME/src/ddflow","implicit":true,"model":"","tool":"claude"},"id":"e48bdee1912b358f39aefc6d7","kind":"session.started","lamport":261808,"schema":1,"subject":"s20261130T164338-1074568","ts":"2026-11-30T16:43:45.117273Z"}

@@ -154,7 +154,7 @@ def _error(text: str, exit_code: int) -> dict[str, Any]:
 
 def create_worker(srv: Any, msg: dict[str, Any], agent: str) -> dict[str, Any]:
     """`CreateTaskResult` for a worker operation, or a blocking fallback at task capacity."""
-    mid = msg.get("id")
+    msg.get("id")
     local = srv.repo / ".ddflow" / "local" / "tasks"
     local.mkdir(parents=True, exist_ok=True)
     # The cap check and the launch are one step across every server process of the project.
