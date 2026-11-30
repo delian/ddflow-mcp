@@ -136,10 +136,13 @@ def _fmt(x: float | None) -> str:
 
 
 def _extract(root: Path, sha: str) -> tuple[Path, list[str]]:
+    """Selector inputs only: event history is listed, but never read or selected."""
     raw = Path(tempfile.mkdtemp())
     try:
         data = subprocess.run(
-            ["git", "-C", str(root), "archive", sha], capture_output=True, check=True
+            ["git", "-C", str(root), "archive", sha, "--", ".", ":(exclude).ddflow"],
+            capture_output=True,
+            check=True,
         )
         with tarfile.open(fileobj=io.BytesIO(data.stdout)) as tar:
             tar.extractall(raw, filter="data")
@@ -335,6 +338,24 @@ def make_repo(tmp: Path) -> tuple[Path, dict[str, str]]:
 
 
 LIMITS = {"max_files": 100, "hub_importers": 3, "max_hops": 2, "name_max_tests": 30}
+
+
+def test_replay_archives_skip_only_ddflow_history_and_keep_selector_sources(tmp_path):
+    """The metadata still lists history; extraction omits it and no selector source/test."""
+    repo, _ = make_repo(tmp_path)
+    _write(repo, ".ddflow/events/history.jsonl", '{"event":"large and irrelevant"}\n')
+    _write(repo, "pkg/leaf.py", "def leaf():\n    return 3\n")
+    _g(repo, "add", "-A")
+    _g(repo, "commit", "-q", "-m", "history beside selector source")
+    raw, listed = _extract(repo, "HEAD")
+    try:
+        missing = {name for name in listed if not (raw / name).is_file()}
+        assert missing == {".ddflow/events/history.jsonl"}
+        assert ".ddflow/events/history.jsonl" in listed
+        assert "return 3" in (raw / "pkg/leaf.py").read_text("utf-8")
+        assert (raw / "tests/test_leaf.py").is_file()
+    finally:
+        shutil.rmtree(raw, ignore_errors=True)
 
 
 def test_a_leaf_merge_selects_its_tests_only_and_keeps_recall(tmp_path):
