@@ -115,6 +115,25 @@ def test_removed_winner_shard_disallows_stale_cached_flag(repo):
     assert pause._newer_pause_flag(log, before, False, winner) is None
 
 
+def _assert_cold_paused_tick(repo, log, before):
+    following = api.dispatch(repo, agent="controller", mode="tick", briefs=False)
+    assert following.data["state"] == "paused"
+    assert following.data["starts"] == []
+    after = [event for event in log.read_all() if event.kind == "dispatch.acted"]
+    assert len(after) - len(before) <= 1
+    added = [event for event in after if event not in before]
+    if added:
+        fingerprint = added[0].data["fingerprint"]
+        locator = pause._audit_locations(log).get(fingerprint)
+        assert locator is not None
+        assert api._audit_is_proven(log, fingerprint, locator)
+    repeated = api.dispatch(repo, agent="controller", mode="tick", briefs=False)
+    assert repeated.data["state"] == "paused"
+    audits = [event for event in log.read_all() if event.kind == "dispatch.acted"]
+    assert audits == after
+    assert len({event.data["fingerprint"] for event in audits}) == len(audits)
+
+
 def test_large_new_shard_is_not_read_under_append_transaction(repo, monkeypatch):
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "READY", "--title", "ready")
@@ -156,19 +175,4 @@ def test_large_new_shard_is_not_read_under_append_transaction(repo, monkeypatch)
         )
 
     monkeypatch.setattr(pause.TAIL, "tail_bytes", original_tail)
-    following = api.dispatch(repo, agent="controller", mode="tick", briefs=False)
-    assert following.data["state"] == "paused"
-    assert following.data["starts"] == []
-    after = [event for event in log.read_all() if event.kind == "dispatch.acted"]
-    assert len(after) - len(before) <= 1
-    for event in after:
-        if event not in before:
-            fingerprint = event.data["fingerprint"]
-            locator = pause._audit_locations(log).get(fingerprint)
-            assert locator is not None
-            assert api._audit_is_proven(log, fingerprint, locator)
-    repeated = api.dispatch(repo, agent="controller", mode="tick", briefs=False)
-    assert repeated.data["state"] == "paused"
-    audits = [event for event in log.read_all() if event.kind == "dispatch.acted"]
-    assert audits == after
-    assert len({event.data["fingerprint"] for event in audits}) == len(audits)
+    _assert_cold_paused_tick(repo, log, before)
