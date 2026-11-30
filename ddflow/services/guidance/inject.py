@@ -257,22 +257,17 @@ def _fit(
     if budget is None or not rest:
         return list(rest), [], 0
     taken: set[str] = set()
-    duplicates = 0
     if budget.limit > 0:
         got = pack({"guidance": [_candidate(a) for a in rest]}, budget)
         taken = {c.id for c in got.kept.get("guidance", [])}
-        duplicates = got.duplicates
     have = held + [a for a in rest if a.record.id in taken]
-    # `pack` folds a repeat by not keeping it; a repeat is not "cut to the budget".
-    seen = {_digest(a) for a in rest if a.record.id in taken}
-    floors = _floors(rest, have)
-    # a floor `pack` had folded is quoted after all, so it no longer counts as folded
-    duplicates -= sum(_digest(a) in seen for a in floors)
-    taken |= {a.record.id for a in floors}
+    taken |= {a.record.id for a in _floors(rest, have)}
     kept = [a for a in rest if a.record.id in taken]
-    seen |= {_digest(a) for a in floors}
-    cut = [a.record.id for a in rest if a.record.id not in taken and _digest(a) not in seen]
-    return kept, cut, duplicates
+    # counted from what is finally quoted: a repeat of a quoted text is folded, the rest is cut
+    seen = {_digest(a) for a in kept}
+    left = [a for a in rest if a.record.id not in taken]
+    cut = [a.record.id for a in left if _digest(a) not in seen]
+    return kept, cut, len(left) - len(cut)
 
 
 def _cut_line(trimmed: list[str]) -> str:

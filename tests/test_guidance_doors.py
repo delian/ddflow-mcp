@@ -173,3 +173,15 @@ def test_a_floor_that_repeats_a_shown_text_is_not_also_counted_as_folded():
     # the files' own decision is still quoted (never starved), so nothing was folded away
     assert [a.record.id for a in got.shown] == ["d-wide", "d-path"], got.text
     assert got.duplicates == 0 and got.trimmed == ()
+
+
+def test_a_twin_of_a_quoted_floor_is_counted_as_folded_not_lost():
+    records = [
+        _rec("d-wide", body="short"),
+        _rec("d-path", globs=["src/*"], body="long text " * 40),
+        _rec("d-path-twin", globs=["src/*"], body="long text " * 40),
+    ]
+    records[2].title = records[1].title
+    got = GI.inject(records, globs=["src/x"], budget=Budget(60, "chars"))
+    assert [a.record.id for a in got.shown] == ["d-wide", "d-path"], got.text
+    assert got.duplicates == 1 and got.trimmed == ()
