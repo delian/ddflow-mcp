@@ -397,7 +397,8 @@ def _unreferenced(sources: dict[str, str]) -> list[str]:
         defs += [
             (path, n.lineno, n.name)
             for n in tree.body
-            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and not n.decorator_list
+            # A decorator consumes/registers the definition even with no later name lookup.
         ]
         for n in ast.walk(tree):
             used.update(_node_references(n))
