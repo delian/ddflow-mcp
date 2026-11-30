@@ -1,0 +1,238 @@
+"""Dispatch rebuilds, rejected candidates and cold-index rollback tests."""
+
+from __future__ import annotations
+
+import json
+import threading
+from contextlib import contextmanager
+from types import SimpleNamespace
+
+from conftest import run_cli
+
+from ddflow.api.dispatch import dispatch
+from ddflow.infra.log import EventLog
+
+pytest_plugins = "test_lane_owner_epoch"
+
+
+def test_pause_failure_does_not_invent_pending_reservation(repo):
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "READY", "--title", "ready")
+    EventLog(repo, "controller").append(
+        "dispatch.paused", "dispatch", {"paused": "not-a-boolean", "controller": "other"}
+    )
+
+    result = dispatch(repo, agent="controller", mode="tick", briefs=False)
+    code, out, err = run_cli(repo, "dispatch", "--tick", "--agent", "controller", "--json")
+
+    assert result.exit == 2 and result.data["state"] == "blocked"
+    assert not [
+        action
+        for action in result.data["actions"]
+        if action["verb"] in {"recover", "resume", "refill"}
+    ]
+    assert all(
+        not action["id"].startswith("wait:reservation:") for action in result.data["actions"]
+    )
+    assert result.data["starts"] == [] and result.data["moves"] == []
+    assert code == 2
+    assert "cold dispatch proof" in f"{out}\n{err}"
+    assert "pending tick reservation" not in f"{out}\n{err}"
+
+
+def test_rejected_pause_change_leaves_checkpoint_consistent(repo):
+    import ddflow.api.dispatch_pause as pause_api
+    from ddflow.api import dispatch as api
+
+    log = EventLog(repo, "controller")
+    assert api._rebuild_index(log) is False
+    checkpoint = {"paused": False, "mark": [], "current_mark": [], "proof": {}, "transition": None}
+    stream = {"_pause_checkpoint": checkpoint, "fingerprint": "a" * 24}
+
+    def rejected_begin(*_args):
+        raise AssertionError("stale pause projection reached reservation")
+
+    tools = {"newer_pause": lambda *_: True, "begin_locked": rejected_begin}
+    result = pause_api._bounded_tick_attempt(
+        SimpleNamespace(repo=repo, log=log), stream, False, "reserve", tools
+    )
+
+    assert result is None
+    assert stream["_pause_checkpoint"] is checkpoint
+    assert checkpoint["paused"] is False
+
+
+def test_audit_eligibility_uses_authoritative_log_fallback(repo):
+    from ddflow.api.dispatch import _requires_audit
+
+    read = SimpleNamespace(
+        events=None, log=EventLog(repo, "controller"), mode="plan", monitor_dirty=False
+    )
+    read.log.append("dispatch.paused", "dispatch", {"paused": None})
+    assert _requires_audit(read, {"unchanged": False}) is True
+    valid_read = SimpleNamespace(
+        events=None,
+        log=EventLog(repo / "empty", "controller"),
+        mode="plan",
+        monitor_dirty=False,
+    )
+    assert _requires_audit(valid_read, {"unchanged": False}) is False
+
+
+def test_contended_rebuild_refuses_full_locked_scan(repo, monkeypatch):
+    from ddflow.api import dispatch as api
+
+    run_cli(repo, "init")
+    log = EventLog(repo, "controller")
+    log.append("session.note", "seed", {"text": "one valid historical event"})
+    depth = [0]
+    calls = [0]
+    violations = []
+    original_tx = EventLog.transaction
+    original_history = EventLog.read_all
+    original_proof = api._make_pause_proof
+
+    @contextmanager
+    def measured_tx(self):
+        with original_tx(self):
+            depth[0] += 1
+            try:
+                yield self
+            finally:
+                depth[0] -= 1
+
+    def moving_marks(event_log):
+        calls[0] += 1
+        name = event_log.shard.name
+        return [[name, event_log.shard.stat().st_size, calls[0]]]
+
+    def history_outside(*args, **kwargs):
+        if depth[0]:
+            violations.append("history")
+        return original_history(*args, **kwargs)
+
+    def proof_outside(*args, **kwargs):
+        if depth[0]:
+            violations.append("proof")
+        return original_proof(*args, **kwargs)
+
+    import ddflow.api.dispatch_pause as pause_api
+
+    monkeypatch.setattr(EventLog, "transaction", measured_tx)
+    monkeypatch.setattr(EventLog, "read_all", history_outside)
+    monkeypatch.setattr(pause_api, "_shard_mark", moving_marks)
+    monkeypatch.setattr(api, "_make_pause_proof", proof_outside)
+    before = [ev for ev in log.read_all() if ev.kind == "dispatch.acted"]
+    idx = api._index_dir(repo)
+    idx.mkdir(parents=True, exist_ok=True)
+    (idx / "ready.json").write_text('{"schema":"dispatch-index@1"}')
+    (idx / "paused.json").write_text(json.dumps({"paused": False, "proof": {}}))
+    result = dispatch(repo, agent="controller", mode="tick", briefs=False)
+
+    assert result.exit == 2
+    assert result.data["state"] == "blocked"
+    assert result.data["starts"] == []
+    assert not [a for a in result.data["actions"] if a["verb"] in {"recover", "resume", "refill"}]
+    assert [ev for ev in log.read_all() if ev.kind == "dispatch.acted"] == before
+    assert api.FS.read_json(idx / "paused.json") == {"paused": False, "proof": {}}
+    assert violations == []
+
+
+def test_cold_rebuild_reads_outside_lock_and_publishes_inside(repo, monkeypatch):
+    from ddflow.api import dispatch as api
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "READY", "--title", "ready")
+    log = EventLog(repo, "controller")
+    depth = [0]
+    calls = []
+    original_tx = EventLog.transaction
+    original_history = EventLog.read_all
+    original_locations = api._audit_locations
+    original_proof = api._make_pause_proof
+    original_pause = api._write_pause
+
+    @contextmanager
+    def checked_tx(self):
+        with original_tx(self):
+            depth[0] += 1
+            try:
+                yield self
+            finally:
+                depth[0] -= 1
+
+    def measured(name, fn):
+        def checked(*args, **kwargs):
+            if name == "pause_write":
+                assert depth[0] > 0
+            else:
+                assert depth[0] == 0
+            calls.append(name)
+            return fn(*args, **kwargs)
+
+        return checked
+
+    monkeypatch.setattr(EventLog, "transaction", checked_tx)
+    monkeypatch.setattr(EventLog, "read_all", measured("history", original_history))
+    monkeypatch.setattr(api, "_audit_locations", measured("audit_locations", original_locations))
+    monkeypatch.setattr(api, "_make_pause_proof", measured("proof", original_proof))
+    monkeypatch.setattr(api, "_write_pause", measured("pause_write", original_pause))
+
+    assert api._rebuild_index(log) is False
+    assert calls == ["history", "audit_locations", "proof", "pause_write"]
+    assert (api._index_dir(repo) / "ready.json").exists()
+
+
+def test_cold_rebuild_cannot_resume_away_a_concurrent_pause(repo, monkeypatch):
+
+    from ddflow.api import dispatch as dispatch_api
+    from ddflow.infra.log import EventLog
+
+    run_cli(repo, "init")
+    assert not (dispatch_api._index_dir(repo) / "ready.json").exists()
+    log = EventLog(repo, "controller")
+    real_mark = log.mark
+    done = threading.Event()
+    errors = []
+    contended = [False]
+
+    def pause():
+        try:
+            result = dispatch(repo, agent="pauser", pause=True, briefs=False)
+            if result.exit != 0:
+                errors.append(f"pause exit={result.exit}: {result!r}")
+        except Exception as exc:
+            errors.append(repr(exc))
+        finally:
+            done.set()
+
+    writer = threading.Thread(target=pause, daemon=True)
+
+    def contend_after_history(*args, **kwargs):
+        if not contended[0]:
+            contended[0] = True
+            writer.start()
+            # With an atomic rebuild the writer may be blocked here; without it the
+            # pause event can land before this mark although the snapshot was older.
+            done.wait(timeout=1.0)
+        return real_mark(*args, **kwargs)
+
+    monkeypatch.setattr(log, "mark", contend_after_history)
+    dispatch_api._rebuild_index(log)
+    writer.join(timeout=5)
+    assert not writer.is_alive(), f"pause writer did not finish: {errors}"
+    assert errors == [], errors
+    assert contended[0]
+    assert dispatch_api._pause_state(log) is True
+    checkpoint = dispatch(repo, agent="controller", briefs=False)
+    assert checkpoint.data["state"] == "paused"
+    assert checkpoint.data["starts"] == []
+    assert not [a for a in checkpoint.data["actions"] if a["verb"] in {"refill", "resume"}]
+
+    def pause_events():
+        return [ev for ev in EventLog(repo).read_all() if ev.kind == "dispatch.paused"]
+
+    assert len(pause_events()) == 1, "fixture failed to install the concurrent pause"
+    resumed = dispatch(repo, agent="controller", pause=False, briefs=False)
+    assert resumed.exit == 0
+    assert [ev.data.get("paused") for ev in pause_events()] == [True, False]

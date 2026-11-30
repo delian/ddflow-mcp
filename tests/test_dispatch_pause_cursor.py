@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
+import pytest
 from conftest import run_cli
 
 from ddflow.api import dispatch as api
 from ddflow.api import dispatch_pause as pause
+from ddflow.api.dispatch import dispatch
 from ddflow.infra.log import EventLog
 
 
@@ -197,3 +202,207 @@ def test_large_new_shard_is_not_read_under_append_transaction(repo, monkeypatch)
 
     monkeypatch.setattr(pause.TAIL, "tail_bytes", original_tail)
     _assert_cold_paused_tick(repo, log, before)
+
+
+def test_tick_finalization_cannot_overwrite_a_later_pause(repo, monkeypatch):
+    from ddflow.api import dispatch as dispatch_api
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "READY", "--title", "ready")
+    inserted = [False]
+    original = dispatch_api._complete_marker
+
+    def pause_before_final_marker(log, stream, done, pending=None):
+        # Drive the second controller between the audit append and final pause-cache write.
+        # Its real pause event must survive finalization, whether true concurrently or nested.
+        if not inserted[0]:
+            inserted[0] = True
+            assert dispatch(repo, agent="pauser", pause=True, briefs=False).exit == 0
+        return original(log, stream, done, pending)
+
+    monkeypatch.setattr(dispatch_api, "_complete_marker", pause_before_final_marker)
+    assert dispatch(repo, agent="controller", mode="tick", briefs=False).exit == 0
+    assert dispatch_api._pause_state(EventLog(repo, "controller")) is True
+
+    resumed = dispatch(repo, agent="controller", pause=False, briefs=False)
+    assert resumed.exit == 0
+    values = [
+        ev.data.get("paused") for ev in EventLog(repo).read_all() if ev.kind == "dispatch.paused"
+    ]
+    assert values == [True, False]
+
+
+@pytest.mark.parametrize("before", [None, {}, [[]], [["shard", 1]]])
+def test_newer_pause_flag_rejects_malformed_marks(before):
+    from ddflow.api.dispatch_pause import _newer_pause_flag
+
+    assert _newer_pause_flag(SimpleNamespace(), before, True) is None
+
+
+def test_newer_pause_flag_reconstructs_after_unreadable_mark(monkeypatch):
+    import ddflow.api.dispatch_pause as pause_api
+
+    def unreadable(_log):
+        raise OSError("shard unreadable")
+
+    monkeypatch.setattr(pause_api, "_shard_mark", unreadable)
+    assert pause_api._newer_pause_flag(SimpleNamespace(), [["shard", 1, 0]], True) is None
+
+
+def test_unreadable_appended_shard_requires_repair(repo, monkeypatch):
+    import ddflow.api.dispatch_pause as pause_api
+
+    def unreadable(_path, _window):
+        raise FileNotFoundError("marked shard disappeared")
+
+    monkeypatch.setattr(pause_api.TAIL, "tail_bytes", unreadable)
+    assert pause_api._appended_events(repo / "shard", 1, 10) is None
+
+
+def test_markers_reject_larger_history_with_rewound_lamport(repo):
+    from ddflow.api import dispatch as dispatch_api
+    from ddflow.config import Config
+    from ddflow.infra.log import EventLog
+
+    fingerprint = "c" * 24
+    stream = {
+        "fingerprint": fingerprint,
+        "tick_id": f"tick:{fingerprint}",
+        "state": "work",
+        "actions": [],
+    }
+    log = EventLog(repo, "controller")
+    for item in (fingerprint, "b" * 24):
+        log.append(
+            "dispatch.acted",
+            "dispatch",
+            {
+                "fingerprint": item,
+                "tick_id": f"tick:{item}",
+                "controller": "controller",
+                "state": "work",
+                "actions": 0,
+            },
+        )
+    _pending, done = dispatch_api._tick_paths(repo, fingerprint)
+    dispatch_api._complete_marker(log, stream, done)
+    dispatch_api._write_pause(repo, log, False, "controller")
+
+    before = json.loads(done.read_text(encoding="utf-8"))
+    cached_pause = json.loads(
+        (dispatch_api._index_dir(repo) / "paused.json").read_text(encoding="utf-8")
+    )
+    real_highs = [shard[2] for shard in before["mark"]]
+    assert real_highs and all(0 < high == real_highs[0] for high in real_highs)
+    assert [shard[2] for shard in cached_pause["mark"]] == real_highs
+    original_size = log.shard.stat().st_size
+    restored = json.loads(log.shard.read_text(encoding="utf-8").splitlines()[-1])
+    restored["kind"] = "dispatch.paused"
+    restored["lamport"] = max(0, real_highs[0] - 1)
+    restored["data"] = {"paused": True, "controller": "controller", "note": "x" * 4096}
+    log.shard.write_text(json.dumps(restored) + "\n", encoding="utf-8")
+    assert log.shard.stat().st_size > original_size
+    assert dispatch_api._append_only_forward(before["mark"], log) is False
+    assert dispatch_api._append_only_forward(cached_pause["mark"], log) is False
+
+    read = SimpleNamespace(repo=repo, log=log, me="controller", cfg=Config.load(repo))
+    assert dispatch_api._audit_tick(read, stream) is False
+    assert [ev for ev in log.read_all() if ev.kind == "dispatch.acted"] == []
+    paused_path = dispatch_api._index_dir(repo) / "paused.json"
+    assert json.loads(paused_path.read_text(encoding="utf-8"))["paused"] is True
+    # Neither falsely acknowledge a completed tick nor replay work whose outcome is
+    # unknown after a history restore. Unknown is explicit unavailability, with no audit.
+    assert dispatch_api._audit_tick(read, stream) is False
+    assert [ev for ev in log.read_all() if ev.kind == "dispatch.acted"] == []
+
+
+def test_same_process_tick_audits_are_serialized(monkeypatch):
+    from ddflow.api import dispatch as dispatch_api
+
+    first_entered = threading.Event()
+    second_entered = threading.Event()
+    release = threading.Event()
+    counter_lock = threading.Lock()
+    active = [0]
+
+    def fake_audit(_read, stream):
+        with counter_lock:
+            active[0] += 1
+            assert active[0] == 1
+        entered = first_entered if stream["id"] == 1 else second_entered
+        entered.set()
+        assert release.wait(5)
+        with counter_lock:
+            active[0] -= 1
+        return True
+
+    monkeypatch.setattr(dispatch_api, "_audit_tick_inner", fake_audit)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(dispatch_api._audit_tick, None, {"id": 1})
+        assert first_entered.wait(5)
+        second = pool.submit(dispatch_api._audit_tick, None, {"id": 2})
+        assert not second_entered.wait(0.2)
+        release.set()
+        assert first.result(timeout=10) is True
+        assert second.result(timeout=10) is True
+    assert active[0] == 0
+
+
+def test_two_concurrent_ticks_collapse_to_one_acted_event(repo):
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "READY", "--title", "ready")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        rows = list(
+            pool.map(
+                lambda _n: dispatch(repo, agent="controller", mode="tick", briefs=False),
+                range(2),
+            )
+        )
+
+    assert all(row.exit == 0 for row in rows)
+    assert len({row.data["fingerprint"] for row in rows}) == 1
+    assert len([e for e in EventLog(repo).read_all() if e.kind == "dispatch.acted"]) == 1
+
+
+def test_malformed_pause_after_cursor_is_not_unchanged(repo):
+    first = dispatch(repo, agent="controller", mode="plan", briefs=False)
+    fingerprint = first.data["fingerprint"]
+    EventLog(repo, "controller").append("dispatch.paused", "dispatch", {"paused": None})
+
+    result = dispatch(repo, agent="controller", mode="plan", briefs=False, since=fingerprint)
+
+    assert result.exit == 2
+    assert result.data["state"] == "blocked"
+    assert result.data["unchanged"] is False
+    assert result.data["starts"] == []
+    assert not [a for a in result.data["actions"] if a["verb"] in {"recover", "resume", "refill"}]
+
+
+def test_pause_between_projection_and_audit_never_emits_stale_refill(repo, monkeypatch):
+    from ddflow.api import dispatch as api
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "READY", "--title", "ready")
+    real_stream = api._stream
+    injected = [False]
+
+    def interleaved(read):
+        projected = real_stream(read)
+        if not injected[0]:
+            injected[0] = True
+            read.log.append("dispatch.paused", "dispatch", {"paused": True, "controller": "other"})
+        return projected
+
+    monkeypatch.setattr(api, "_stream", interleaved)
+    result = api.dispatch(repo, agent="controller", mode="tick", briefs=False)
+
+    assert result.exit == 0
+    assert result.data["state"] == "paused"
+    assert result.data["starts"] == []
+    assert result.data["moves"] == []
+    assert result.data["chains"]["chains"] == []
+    assert not [a for a in result.data["actions"] if a["verb"] in {"recover", "resume", "refill"}]
+    audits = [ev for ev in EventLog(repo, "controller").read_all() if ev.kind == "dispatch.acted"]
+    assert len(audits) == 1
+    assert audits[0].data["fingerprint"] == result.data["fingerprint"]
