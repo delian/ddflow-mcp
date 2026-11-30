@@ -165,6 +165,11 @@ def _append_only_forward(before: Any, log) -> bool:
         return False
 
 
+def _prefix_is_forward(log, before: Any) -> bool:
+    """Allow an empty bootstrap, otherwise require preservation of marked shards."""
+    return not before or _append_only_forward(before, log)
+
+
 def _shard_file(log, marker_name: str) -> Path:
     """Resolve LogMark's shard NAME to a live path; do not read a same-named other file."""
     expected = Path(marker_name).name
@@ -310,7 +315,7 @@ def _newer_pause_flag(
         marks = _shard_mark(log)
     except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
         return None
-    if before and not _append_only_forward(before, log):
+    if not _prefix_is_forward(log, before):
         return None
     changed = [name for name, size, high in marks if previous.get(name) != (size, high)]
     dimensions = {name: size for name, size, _high in marks}
