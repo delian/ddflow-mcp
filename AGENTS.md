@@ -1,6 +1,6 @@
 # ddflow
 
-<!-- ddflow:begin rules/work-queue ddflow=0.2.13 fmt=1 sha=737a3f9cf5a4 -->
+<!-- ddflow:begin rules/work-queue ddflow=0.2.15 fmt=1 sha=737a3f9cf5a4 -->
 ## Work queue — ddflow
 
 Work here is a queue of **phases** containing **tasks**, with declared dependencies
