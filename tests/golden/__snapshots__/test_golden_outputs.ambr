@@ -1483,6 +1483,13 @@
           allowed 1-8). This limits reservation/marker recovery and writer-lock
           overhead independently of resume_per_lane_h, whose per-lane resume budget is
           unchanged.
+      dispatch.derived_marker_max_bytes = 1048576   [default]
+          Maximum serialized bytes in a derived pause or done marker (default 1048576,
+          allowed 4096-16777216). Small pending reservations keep their independent
+          4096-byte cap. Marker reads are capped and incremental writes fail before
+          exceeding this budget; authoritative event-log history is never truncated.
+          Rebuild or return a bounded cold-proof failure instead of accepting an
+          oversized checkpoint.
       dispatch.launches_per_h = 4   [default]
           Most fresh refill claims per rolling hour (default 4, D-autodrive-answers),
           counted from first-ever lease.acquired records with no earlier item.started;
