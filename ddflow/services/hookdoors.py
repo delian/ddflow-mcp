@@ -83,15 +83,16 @@ def _lane_key(e: CF.Entry) -> tuple[int, str]:
     return (e.lamport, e.id)
 
 
-def _entry_key(e: CF.Entry) -> tuple[int, str, str, str, str]:
-    """The stable, JSON-safe identity of one delivered record change."""
-    return (e.lamport, e.kind, e.id, e.verb, e.by)
+def _entry_key(e: CF.Entry) -> tuple[int, str, str, str, str, str]:
+    """The source event identity plus its ordering fields; record fields alone can collide."""
+    return (e.lamport, e.kind, e.id, e.verb, e.by, e.event_id)
 
 
-def _shown_keys(cur: SN.Seen) -> list[tuple[int, str, str, str, str]]:
+def _shown_keys(cur: SN.Seen) -> list[tuple[int, str, str, str, str, str]]:
     """Entries already shown while the cursor waits behind an omitted one.
 
     Missing or malformed schema-1 ``extra`` data simply replays: it never loses a change.
+    A legacy five-field row keeps an empty event identity for synthetic/older entries.
     """
     raw = cur.extra.get("shown_after")
     if not isinstance(raw, list):
@@ -101,8 +102,11 @@ def _shown_keys(cur: SN.Seen) -> list[tuple[int, str, str, str, str]]:
         if not isinstance(row, list):
             continue
         try:
-            lamport, kind, rid, verb, by = row
-            out.append((int(lamport), str(kind), str(rid), str(verb), str(by)))
+            lamport, kind, rid, verb, by, *tail = row
+            if len(tail) > 1:
+                continue
+            event_id = str(tail[0]) if tail else ""
+            out.append((int(lamport), str(kind), str(rid), str(verb), str(by), event_id))
         except (TypeError, ValueError):
             continue
     return out
