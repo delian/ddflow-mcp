@@ -446,6 +446,16 @@ def test_no_mutually_importing_pair_has_a_module_level_edge():
     )
 
 
+def test_the_triaging_settlement_engine_does_not_import_its_api():
+    """B14ffa0c34a: the shared settlement engine stays independent of its API caller."""
+    engine = "api.review.triaging_settle"
+    api = "api.review.triaging"
+
+    _engine_eager, engine_imports = _edges(PKG / "api/review/triaging_settle.py")
+
+    assert api not in engine_imports, f"{engine} must not import {api}, even function-locally"
+
+
 def test_the_cycle_detector_resolves_a_PACKAGE_relative_import_correctly(tmp_path):
     """A package is its own package: `from .x` in `a/b/__init__.py` means `a.b.x`.
 
