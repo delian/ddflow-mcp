@@ -349,6 +349,56 @@ def test_the_remembered_set_never_livelocks_past_its_cap(repo, clock, monkeypatc
         assert joined.count(f'id="{lane}"') == 1, lane  # every end shown exactly once
 
 
+def test_a_shown_lane_is_not_repeated_behind_a_cut_record(repo, clock, monkeypatch):
+    """B8d6e2961e0: a non-lane cut must also hold the displayed lane cursor."""
+    cfg = Config.load(repo)
+    lead = EventLog(repo, "lead")
+    cursor = HD.push(repo, lead, cfg, "lead")
+    assert cursor == ""
+    monkeypatch.setattr(cfg.changes, "brief_max_lines", 2)
+    lane = CF.Entry(
+        kind="lane",
+        id=LANE,
+        verb="finished",
+        by=LANE,
+        at="",
+        lamport=20,
+        binding=True,
+        summary="lane done",
+    )
+    short = CF.Entry(
+        kind="rule",
+        id="r-short",
+        verb="added",
+        by="agent-a",
+        at="",
+        lamport=30,
+        binding=True,
+        summary="short",
+    )
+    omitted = CF.Entry(
+        kind="rule",
+        id="r-omitted",
+        verb="added",
+        by="agent-a",
+        at="",
+        lamport=10,
+        binding=True,
+        summary="was cut",
+    )
+    monkeypatch.setattr(CF, "changes", lambda *a, **k: [omitted, lane, short])
+    _end(repo)
+
+    clock.t += cfg.changes.min_interval_s + 1
+    first = HD.push(repo, lead, cfg, "lead")
+    assert LANE in first and "r-short" in first and "r-omitted" not in first
+    clock.t += cfg.changes.min_interval_s + 1
+    second = HD.push(repo, lead, cfg, "lead")
+
+    assert "r-omitted" in second
+    assert (first + second).count(f'id="{LANE}"') == 1
+
+
 def test_a_long_middle_lane_line_is_not_skipped_by_a_shorter_later_one(repo, clock, monkeypatch):
     cfg = Config.load(repo)
     lead = EventLog(repo, "lead")

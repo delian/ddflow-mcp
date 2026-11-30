@@ -175,7 +175,7 @@ def _ack(
         # Entries at or below the new mark can never be read again; retaining their keys would
         # only grow the cursor. The rest are replay identities, not record text or secrets.
         extra: dict[str, Any] = _replay_extra(cur, next_mark, shown_others)
-        if cut_lanes and shown_lanes:
+        if shown_lanes:
             last = max(shown_lanes, key=_lane_key)
             extra["lane_after"] = [last.lamport, last.id]
         SN.advance(repo, reader, next_mark, (), delivered=kinds, pushed=True, extra=extra)

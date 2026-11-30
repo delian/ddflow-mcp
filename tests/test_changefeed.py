@@ -207,6 +207,34 @@ def test_truncated_pushes_drain_the_backlog_exactly_once(repo, clock, monkeypatc
     assert HD.push(repo, b, cfg, "agent-b") == ""
 
 
+def test_same_lamport_replay_keys_stay_above_the_pending_mark(repo):
+    """B8d6e2961e0: ``min_cut - 1`` keeps same-Lamport delivered IDs available."""
+
+    def entry(rid):
+        return CF.Entry(
+            kind="rule",
+            id=rid,
+            verb="added",
+            by="agent-a",
+            at="",
+            lamport=20,
+            binding=True,
+            summary=rid,
+        )
+
+    shown, omitted = entry("r-shown"), entry("r-omitted")
+    found = [shown, omitted]
+    text = "\n".join(HD._lines(found, 1))
+    assert "r-shown" in text and "r-omitted" not in text
+
+    HD._ack(repo, "agent-b", SN.Seen(mark=0), found, text, 20, ())
+
+    cur = SN.read(repo, "agent-b")
+    assert cur.mark == 19
+    assert cur.extra["shown_after"] == [[20, "rule", "r-shown", "added", "agent-a"]]
+    assert HD._unshown(found, cur) == [omitted]
+
+
 def test_a_secret_in_a_reason_is_redacted_and_a_title_is_fenced(repo):
     a, _b = _two(repo)
     key = "AKIA" + "ABCDEFGHIJKLMNOP"  # assembled: a literal one trips the secret scan
