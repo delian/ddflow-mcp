@@ -207,6 +207,26 @@ def test_truncated_pushes_drain_the_backlog_exactly_once(repo, clock, monkeypatc
     assert HD.push(repo, b, cfg, "agent-b") == ""
 
 
+def test_identical_fences_still_leave_the_older_change_pending(repo, clock, monkeypatch):
+    """B8d6e2961e0: equal display text must not acknowledge two event occurrences."""
+    from ddflow.api import changes as API
+
+    a, b = _two(repo)
+    cfg = Config.load(repo)
+    monkeypatch.setattr(cfg.changes, "brief_max_lines", 1)
+    HD.push(repo, b, cfg, "agent-b")
+    first = _rule(a, "r-same", "def.updated", enforcement="block")
+    second = _rule(a, "r-same", "def.updated", enforcement="block")
+    assert first.lamport < second.lamport
+    shown = HD.push(repo, b, cfg, "agent-b")
+    assert shown.count("<ddflow-record kind=") == 1 and "+1 more" in shown
+
+    drained = API.report(repo, {}, "agent-b")
+    assert drained.data["total"] == 1
+    assert [e["lamport"] for e in drained.data["entries"]] == [first.lamport]
+    assert API.report(repo, {}, "agent-b").data["total"] == 0
+
+
 def test_same_lamport_replay_keys_stay_above_the_pending_mark(repo):
     """B8d6e2961e0: ``min_cut - 1`` keeps same-Lamport delivered IDs available."""
 

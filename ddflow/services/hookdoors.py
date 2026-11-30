@@ -108,12 +108,31 @@ def _shown_keys(cur: SN.Seen) -> set[tuple[int, str, str, str, str]]:
     return out
 
 
-def _displayed(entries: list[CF.Entry], text: str) -> tuple[list[CF.Entry], list[CF.Entry]]:
-    """Partition non-lane entries into those the door text carried and those left pending."""
-    return (
-        [e for e in entries if _fence(e) in text],
-        [e for e in entries if _fence(e) not in text],
-    )
+def _door_line(e: CF.Entry) -> str:
+    return f"- {'[binding] ' if e.binding else ''}{_fence(e)}"
+
+
+def _displayed(
+    entries: list[CF.Entry], text: str, *, prefix: bool = False
+) -> tuple[list[CF.Entry], list[CF.Entry]]:
+    """Partition entry OCCURRENCES by the exact lines emitted, consuming duplicate fences.
+
+    With ``prefix``, a lane end after the first omitted occurrence returns to the pending
+    partition even if it was emitted, preserving the existing ordered lane delivery contract.
+    """
+    available = text.splitlines()
+    shown, cut = [], []
+    for e in entries:
+        line = _door_line(e)
+        if line not in available:
+            cut.append(e)
+            continue
+        available.remove(line)
+        shown.append(e)
+    if prefix and cut:
+        first = next(i for i, e in enumerate(entries) if e is cut[0])
+        return entries[:first], entries[first:]
+    return shown, cut
 
 
 def _replay_extra(
@@ -158,9 +177,12 @@ def _ack(
     lanes = sorted((e for e in found if e.kind == NT.KIND), key=_lane_key)
     # Only the in-order lane PREFIX counts as shown: a skipped long line stays ahead of shorter
     # later lines, preserving their exact-once order when one door cuts for length.
-    first_cut = next((i for i, e in enumerate(lanes) if _fence(e) not in text), len(lanes))
-    shown_lanes, cut_lanes = lanes[:first_cut], lanes[first_cut:]
-    shown_others, cut_others = _displayed([e for e in found if e.kind != NT.KIND], text)
+    shown_lanes, cut_lanes = _displayed(lanes, text, prefix=True)
+    others = sorted(
+        (e for e in found if e.kind != NT.KIND),
+        key=lambda e: (not e.binding, -e.lamport, ""),
+    )
+    shown_others, cut_others = _displayed(others, text)
     cut = [*cut_lanes, *cut_others]
     kinds = CF.summarize(found)["kinds"]
     if cut and (shown_lanes or shown_others):
@@ -184,7 +206,7 @@ def _lines(entries: list[CF.Entry], max_lines: int) -> list[str]:
             (0, False, *_lane_key(e)) if e.kind == NT.KIND else (1, not e.binding, -e.lamport, "")
         ),
     )
-    shown = [f"- {'[binding] ' if e.binding else ''}{_fence(e)}" for e in ranked[:max_lines]]
+    shown = [_door_line(e) for e in ranked[:max_lines]]
     more = len(ranked) - len(shown)
     if more > 0:
         shown.append(f"+{more} more: `ddflow changes`")
