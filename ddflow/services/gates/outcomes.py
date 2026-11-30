@@ -299,14 +299,15 @@ ANSWERED_REVIEW_NOTE = "all findings triaged: not blocking"
 
 
 def _answered_failed_reviews(it, gates: list[str], defs, unresolved) -> dict[str, str]:
-    """gate -> ``ANSWERED_REVIEW_NOTE`` for a review gate recorded FAILED whose findings a
-    re-review could no longer change (its failure is answered, `unresolved_review_failure`
-    has nothing left), else absent. A failed suite gate (`ci`, `unit_tests`) has no numbered
-    findings and is never "answered", so it stays a plain failure."""
+    """gate -> its note for an answered FAILED or all-refuted passed-on-refutation review.
+    A refuted pass needs zero confirmed/untriaged and every finding refuted; FAILED stays
+    governed by `unresolved`. A failed suite gate is never "answered", so it stays failed."""
     out: dict[str, str] = {}
     for g in gates:
         if it.gate_outcome(g) != "failed":
-            continue
+            c = triage_counts(it, g) if on_refutation(it, g) else None
+            if not c or any((c["untriaged"], c["confirmed"], c["refuted"] != c["findings"])):
+                continue
         gd = (defs or {}).get(g)
         if gd is not None and not gd.reviewer:
             continue  # a command gate: a failure is a failure, never an answered one
