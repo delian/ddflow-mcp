@@ -915,7 +915,7 @@
     'ddflow_session': '''
       {
        "name": "ddflow_session",
-       "description": "The session log. Set `action`; required arguments in brackets: note(text), end(session), prompt(text), start, ask(verb), asks, withdraw(id), message(to,text), inbox, work.",
+       "description": "The session log. Set `action`; required arguments in brackets: note(text), end(session), prompt(text), start, ask(verb), asks, withdraw(id), message(to,text), inbox, receipt(id), ack(id), work.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -929,7 +929,7 @@
          },
          "item": {
           "type": "string",
-          "description": "Item it concerns."
+          "description": "Item record reference."
          },
          "as_agent": {
           "type": "string",
@@ -950,6 +950,10 @@
          "tool": {
           "type": "string",
           "description": "Your harness, e.g. 'claude-code'."
+         },
+         "mailbox": {
+          "type": "boolean",
+          "description": "Register a local inbox."
          },
          "verb": {
           "type": "string",
@@ -975,11 +979,31 @@
          },
          "id": {
           "type": "string",
-          "description": "The request id."
+          "description": "Message receipt ID."
          },
          "to": {
           "type": "string",
-          "description": "The receiving agent (lane) id."
+          "description": "Verified instance address or legacy agent ID."
+         },
+         "decision": {
+          "type": "string",
+          "description": "Accepted decision record reference."
+         },
+         "key": {
+          "type": "string",
+          "description": "Idempotency key for this instance request."
+         },
+         "ttl_s": {
+          "type": "number",
+          "description": "Instance message lifetime in seconds."
+         },
+         "live": {
+          "type": "boolean",
+          "description": "Request optional live notification."
+         },
+         "as_address": {
+          "type": "string",
+          "description": "Select one of your verified caller addresses."
          },
          "tmp": {
           "type": "boolean",
@@ -1001,6 +1025,8 @@
            "withdraw",
            "message",
            "inbox",
+           "receipt",
+           "ack",
            "work"
           ],
           "description": "What to do; see the tool description for each action's arguments."

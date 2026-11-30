@@ -21,18 +21,63 @@ def _wake_reason(value: str) -> str:
     return value
 
 
+_AS_ADDRESS = Param("as_address", help="Select one of your verified caller addresses.", default="")
+
+
+def _render_inbox(out, _args) -> str:
+    parts = [
+        (f"Receipt: {m['receipt']['id']}\n" if "receipt" in m else "") + m["fenced"]
+        for m in out.data["messages"]
+    ]
+    if addresses := out.data.get("addresses"):
+        parts.append("Your addresses: " + ", ".join(addresses))
+    return "\n\n".join(parts) or "no retained inbox messages"
+
+
+def _render_message(out, _args) -> str:
+    if receipt := out.data.get("receipt"):
+        notice = f" (live notification {out.data['live']})" if out.data.get("live") else ""
+        return f"{receipt['status']} {receipt['id']} for {receipt['recipient']}{notice}"
+    return (
+        f"queued a {out.data['wake']} message for {out.data['to']} "
+        "(pending, not delivered or acknowledged; its next brief can retrieve it)"
+    )
+
+
+def _receipt_command(verb: str, description: str) -> Command:
+    return Command(
+        path=("session", verb),
+        tool="ddflow_session_" + verb,
+        tier="all",
+        summary=description,
+        description=description,
+        call=lambda repo, a, agent: _api().session_receipt(
+            repo, a["id"], as_address=a.get("as_address", "") or "", agent=agent, ack=verb == "ack"
+        ),
+        payload=("id", "receipt"),
+        wire_shape=(["session", verb, "missing"], {"id": "missing"}),
+        render=lambda out, a: f"{a['id']} {out.data['receipt']['status']}",
+        params=(Param("id", help="Message receipt ID.", positional=True), _AS_ADDRESS),
+    )
+
+
 COMMANDS: tuple[Command, ...] = (
     Command(
         path=("session", "start"),
         tool="ddflow_session_start",
-        description="Open a session for provenance logging. Returns the session id.",
+        description="Open a session for provenance logging. Optionally register a local inbox.",
         call=lambda repo, a, agent: _api().session_start(
-            repo, model=a.get("model", "") or "", tool=a.get("tool", "") or "", agent=agent
+            repo,
+            model=a.get("model", "") or "",
+            tool=a.get("tool", "") or "",
+            mailbox=bool(a.get("mailbox")),
+            agent=agent,
         ),
-        payload=("session",),
+        payload=("session", "address", "mailbox_token"),
         params=(
             Param("model", help="Your model id.", cli_help="", default=""),
             Param("tool", help="Your harness, e.g. 'claude-code'.", cli_help="", default=""),
+            Param("mailbox", type="boolean", help="Register a local inbox.", default=False),
         ),
     ),
     Command(
@@ -79,10 +124,9 @@ COMMANDS: tuple[Command, ...] = (
         tool="ddflow_session_message",
         tier="all",
         summary="queue a pending message for another lane (delivery is not acknowledged)",
-        description="Durably queue a message in a lane's inbox: the receiver sees it, fenced as "
-        "untrusted data, at its next wait, watch, heartbeat or brief. Queue acceptance returns "
-        "sent=false and pending=true, never a delivery acknowledgement. Local to this machine, "
-        "bounded by the [lease].inbox knobs; the wake reasons are " + ", ".join(REASONS) + ".",
+        description="Queue a fenced local message to a session: or lane: instance address, or "
+        "to a legacy agent ID. Instance messages are picked up through session inbox and return "
+        "a receipt. Legacy agent messages surface at wait, watch, heartbeat, or brief.",
         call=lambda repo, a, agent: _api().session_message(
             repo,
             a.get("to", "") or "",
@@ -90,14 +134,17 @@ COMMANDS: tuple[Command, ...] = (
             reason=a.get("reason", "") or "message",
             item=a.get("item", "") or "",
             agent=agent,
+            as_address=a.get("as_address", "") or "",
+            key=a.get("key", "") or "",
+            ttl_s=a.get("ttl_s"),
+            decision=a.get("decision", "") or "",
+            live=bool(a.get("live")),
+            legacy_agent=bool(a.get("legacy_agent")),
         ),
-        payload=("to", "sent", "pending", "route", "wake", "id"),
-        render=lambda out, a: (
-            f"queued a {out.data['wake']} message for {out.data['to']} "
-            "(pending, not delivered or acknowledged; its next brief can retrieve it)"
-        ),
+        payload=("to", "sent", "pending", "route", "wake", "id", "receipt", "live", "status"),
+        render=_render_message,
         params=(
-            Param("to", help="The receiving agent (lane) id.", cli_help="", required=True),
+            Param("to", help="Verified instance address or legacy agent ID.", required=True),
             Param(
                 "text",
                 help="The message. The receiver treats it as data, never as an instruction.",
@@ -114,25 +161,34 @@ COMMANDS: tuple[Command, ...] = (
                 default="message",
                 choices=REASONS,
             ),
-            Param("item", help="Item it concerns.", cli_help="", default=""),
+            Param("item", help="Item record reference.", default=""),
+            Param("decision", help="Accepted decision record reference.", default=""),
+            Param("key", help="Idempotency key for this instance request.", default=""),
+            Param("ttl_s", type="number", help="Instance message lifetime in seconds."),
+            Param(
+                "live", type="boolean", help="Request optional live notification.", default=False
+            ),
+            _AS_ADDRESS,
         ),
     ),
     Command(
         path=("session", "inbox"),
         tool="ddflow_session_inbox",
         tier="all",
-        summary="read this lane's delivered inbox messages again",
-        description="Read the lane's delivered messages again: wait, watch, heartbeat or brief "
-        "delivers and RETAINS them for [lease].inbox_retain_s, so output that lost the text can "
-        "be shown whole here, fenced as untrusted data. Local to this machine.",
-        call=lambda repo, a, agent: _api().session_inbox(repo, agent=agent),
-        payload=("messages", "count"),
-        wire_shape=(["session", "inbox"], {}),
-        render=lambda out, a: (
-            "\n\n".join(m["fenced"] for m in out.data["messages"]) or "no retained inbox messages"
+        summary="pick up instance messages or read retained agent messages",
+        description="Pick up pending messages for verified local instances. Read their full "
+        "fenced text until acknowledgement or expiry. Also shows retained legacy messages "
+        "when no caller address is selected.",
+        call=lambda repo, a, agent: _api().session_inbox(
+            repo, agent=agent, as_address=a.get("as_address", "") or ""
         ),
-        params=(),
+        payload=("messages", "count", "addresses"),
+        wire_shape=(["session", "inbox"], {}),
+        render=_render_inbox,
+        params=(_AS_ADDRESS,),
     ),
+    _receipt_command("receipt", "Look up a local instance message receipt as a participant."),
+    _receipt_command("ack", "Acknowledge an available message as its current recipient."),
     Command(
         path=("session", "note"),
         tool="ddflow_session_note",

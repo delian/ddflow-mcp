@@ -247,6 +247,12 @@ JSON while `task add` returned prose for no reason either could state. Each pros
 now carries its justification as the `prose_reason` of its declaration in
 `ddflow/surfaces/exemptions.py`.
 
+## Local session messaging
+
+[Local session and lane messages](../ddflow/session-messaging.md) explains how
+to address a live controller or worker, pick up a fenced notice, and acknowledge
+its receipt from the CLI or MCP.
+
 ## Command reference
 
 The repo a command works on is the one the current directory is in; `ddflow --repo <path> ...`

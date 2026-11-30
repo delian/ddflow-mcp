@@ -3868,6 +3868,20 @@
   
   '''
 # ---
+# name: test_help[ddflow session ack]
+  '''
+  usage: ddflow session ack [-h] [--as-address AS_ADDRESS] id
+  
+  positional arguments:
+    id                    Message receipt ID.
+  
+  options:
+    -h, --help            show this help message and exit
+    --as-address AS_ADDRESS
+                          Select one of your verified caller addresses.
+  
+  '''
+# ---
 # name: test_help[ddflow session adopt-orphans]
   '''
   usage: ddflow session adopt-orphans [-h]
@@ -3892,10 +3906,12 @@
 # ---
 # name: test_help[ddflow session inbox]
   '''
-  usage: ddflow session inbox [-h]
+  usage: ddflow session inbox [-h] [--as-address AS_ADDRESS]
   
   options:
-    -h, --help  show this help message and exit
+    -h, --help            show this help message and exit
+    --as-address AS_ADDRESS
+                          Select one of your verified caller addresses.
   
   '''
 # ---
@@ -3914,15 +3930,21 @@
 # ---
 # name: test_help[ddflow session message]
   '''
-  usage: ddflow session message [-h] --to TO [--text TEXT] [--reason {message,ready,merge_offer,yield}] [--item ITEM]
+  usage: ddflow session message [-h] --to TO [--text TEXT] [--reason {message,ready,merge_offer,yield}] [--item ITEM] [--decision DECISION] [--key KEY] [--ttl-s TTL_S] [--live] [--as-address AS_ADDRESS]
   
   options:
     -h, --help            show this help message and exit
-    --to TO
+    --to TO               Verified instance address or legacy agent ID.
     --text TEXT           the message text
     --reason {message,ready,merge_offer,yield}
                           the wake kind; free text goes in --text
-    --item ITEM
+    --item ITEM           Item record reference.
+    --decision DECISION   Accepted decision record reference.
+    --key KEY             Idempotency key for this instance request.
+    --ttl-s TTL_S         Instance message lifetime in seconds.
+    --live                Request optional live notification.
+    --as-address AS_ADDRESS
+                          Select one of your verified caller addresses.
   
   '''
 # ---
@@ -3959,6 +3981,20 @@
   
   '''
 # ---
+# name: test_help[ddflow session receipt]
+  '''
+  usage: ddflow session receipt [-h] [--as-address AS_ADDRESS] id
+  
+  positional arguments:
+    id                    Message receipt ID.
+  
+  options:
+    -h, --help            show this help message and exit
+    --as-address AS_ADDRESS
+                          Select one of your verified caller addresses.
+  
+  '''
+# ---
 # name: test_help[ddflow session show]
   '''
   usage: ddflow session show [-h] id
@@ -3973,23 +4009,26 @@
 # ---
 # name: test_help[ddflow session start]
   '''
-  usage: ddflow session start [-h] [--model MODEL] [--tool TOOL]
+  usage: ddflow session start [-h] [--model MODEL] [--tool TOOL] [--mailbox]
   
   options:
     -h, --help     show this help message and exit
     --model MODEL
     --tool TOOL
+    --mailbox      Register a local inbox.
   
   '''
 # ---
 # name: test_help[ddflow session]
   '''
-  usage: ddflow session [-h] {start,prompt,message,inbox,note,adopt-orphans,end,list,show} ...
+  usage: ddflow session [-h] {start,prompt,message,inbox,receipt,ack,note,adopt-orphans,end,list,show} ...
   
   positional arguments:
-    {start,prompt,message,inbox,note,adopt-orphans,end,list,show}
+    {start,prompt,message,inbox,receipt,ack,note,adopt-orphans,end,list,show}
       message             queue a pending message for another lane (delivery is not acknowledged)
-      inbox               read this lane's delivered inbox messages again
+      inbox               pick up instance messages or read retained agent messages
+      receipt             Look up a local instance message receipt as a participant.
+      ack                 Acknowledge an available message as its current recipient.
       adopt-orphans       attach prompts/notes recorded with no session id to a session
       list                sessions, newest first: agent, span, items, prompts, state
       show                one session: every prompt and note in order, redacted
@@ -5216,6 +5255,7 @@
     'ddflow schedule watch list',
     'ddflow search',
     'ddflow session',
+    'ddflow session ack',
     'ddflow session adopt-orphans',
     'ddflow session end',
     'ddflow session inbox',
@@ -5223,6 +5263,7 @@
     'ddflow session message',
     'ddflow session note',
     'ddflow session prompt',
+    'ddflow session receipt',
     'ddflow session show',
     'ddflow session start',
     'ddflow show',

@@ -10,18 +10,32 @@ from ...core import outcome as O
 from ...services import eventcommit as EC
 from ...services import handoff_pack as HP
 from ...services import inbox as IB
+from ...services import session_mail as SM
 from ...services import sessions as S
+from ...services.wake import sinks as WAKE
 from .._base import _load
 from ..schedule_tick import lazy as _schedule_tick
 from .self_assessment import auto_file
 
 
-def session_start(repo: Path, *, model: str = "", tool: str = "", agent: str = "") -> O.Outcome:
-
+def session_start(
+    repo: Path, *, model: str = "", tool: str = "", mailbox: bool = False, agent: str = ""
+) -> O.Outcome:
     log, cfg, _st = _load(repo, agent)
-    started = S.start(log, cfg, model=model, agent_tool=tool)
+    data = {"address": "", "mailbox_token": ""}
+    if mailbox:
+        try:
+            binding, token = SM.registration(log, cfg)
+        except SM.Refusal as exc:
+            return O.refused("session.started", str(exc))
+    else:
+        binding, token = None, ""
+    started = S.start(log, cfg, model=model, agent_tool=tool, mailbox=binding)
+    if mailbox:
+        data["address"] = SM.Directory(log, cfg, lanes=False).resolve(f"session:{started}").instance
+        data["mailbox_token"] = token
     _schedule_tick(repo, via="session_start", agent=agent)  # lazy, never raises
-    return O.ok("session.started", session=started)
+    return O.ok("session.started", session=started, **data)
 
 
 #: Why an empty session record is refused rather than written.
@@ -85,8 +99,20 @@ def session_note(
     return O.ok("session.note", session=sid, how=how, item=item or "")
 
 
-def session_message(
-    repo: Path, to: str, text: str, *, reason: str = "message", item: str = "", agent: str = ""
+def session_message(  # noqa: PLR0913 -- shared CLI/MCP message fields
+    repo: Path,
+    to: str,
+    text: str,
+    *,
+    reason: str = "message",
+    item: str = "",
+    agent: str = "",
+    as_address: str = "",
+    key: str = "",
+    ttl_s: float | None = None,
+    decision: str = "",
+    live: bool = False,
+    legacy_agent: bool = False,
 ) -> O.Outcome:
     """Durably queue a message for ``to``'s next wait, watch, heartbeat or brief.
 
@@ -95,6 +121,56 @@ def session_message(
     names the new portable fallback: the receiver's next brief drains the same inbox.
     """
     log, cfg, _st = _load(repo, agent)
+    if not legacy_agent and to.startswith(("session:", "lane:")):
+        try:
+            receipt, fresh = SM.queue(
+                log,
+                cfg,
+                to,
+                text,
+                actor=as_address,
+                reason=reason or "message",
+                item=item,
+                decision=decision,
+                key=key,
+                ttl_s=ttl_s,
+            )
+        except SM.Refusal as exc:
+            return O.refused("session.message", str(exc), to=to, status="refused")
+        if receipt["status"] == "refused":
+            return O.refused("session.message", receipt["reason"], to=to, receipt=receipt)
+        notice = ""
+        if live:
+            notice = "unsupported"
+            if not fresh:
+                notice = "replayed"
+            elif cfg.wake.sink == "command":
+                # A configured notifier sees only the verified route and the receipt ID.
+                # Mailbox acceptance already committed, so notifier failure cannot roll it back.
+                try:
+                    notified = WAKE.wake(
+                        log, cfg, repo, receipt["recipient"], "message", receipt["id"]
+                    )
+                    notice = "accepted" if notified.exit == O.OK else "failed"
+                except (OSError, ValueError):
+                    notice = "failed"
+        return O.ok(
+            "session.message",
+            to=to,
+            sent=False,
+            pending=receipt["status"] == "queued",
+            route="session_inbox",
+            wake=reason or "message",
+            id=receipt["id"],
+            receipt=receipt,
+            live=notice,
+        )
+    if as_address or key or ttl_s is not None or decision or live:
+        return O.refused(
+            "session.message",
+            "instance messaging options require a session: or lane: address",
+            to=to,
+        )
     msg, why = IB.send(
         repo,
         to,
@@ -133,14 +209,33 @@ def session_message(
     return O.ok("session.message", to=to, wake=msg.reason, id=msg.id, **pending)
 
 
-def session_inbox(repo: Path, *, agent: str = "") -> O.Outcome:
-    """The lane's retained delivered messages, fenced as untrusted data, oldest first. The
-    read verb of bug B-inbox-message-gone-after-heartbeat: wait, watch, heartbeat or brief
-    delivers and retains a message (`[lease].inbox_retain_s`), and this re-reads it after
-    truncated output lost the text."""
+def session_inbox(repo: Path, *, agent: str = "", as_address: str = "") -> O.Outcome:
+    """Read retained legacy messages and pick up messages for verified instances."""
     log, cfg, _st = _load(repo, agent)
-    msgs = IB.delivered(repo, cfg.agent.id or log.agent_id, retain_s=cfg.lease.inbox_retain_s)
-    return O.ok("session.inbox", messages=IB.view(msgs), count=len(msgs))
+    try:
+        addressed, addresses = SM.inbox(log, cfg, actor=as_address)
+    except SM.Refusal as exc:
+        return O.refused("session.inbox", str(exc))
+    legacy = (
+        []
+        if as_address
+        else IB.view(IB.delivered(repo, log.agent_id, retain_s=cfg.lease.inbox_retain_s))
+    )
+    messages = [*legacy, *addressed]
+    return O.ok("session.inbox", messages=messages, count=len(messages), addresses=addresses)
+
+
+def session_receipt(
+    repo: Path, id: str, *, as_address: str = "", agent: str = "", ack: bool = False
+) -> O.Outcome:
+    """Look up a receipt, or acknowledge it as the exact current recipient."""
+    log, cfg, _st = _load(repo, agent)
+    key = "session.ack" if ack else "session.receipt"
+    try:
+        receipt = SM.receipt(log, cfg, id, actor=as_address, ack=ack)
+    except SM.Refusal as exc:
+        return O.refused(key, str(exc), id=id, receipt=None)
+    return O.ok(key, id=id, receipt=receipt)
 
 
 def session_adopt_orphans(repo: Path, *, agent: str = "") -> O.Outcome:
@@ -153,7 +248,12 @@ def session_adopt_orphans(repo: Path, *, agent: str = "") -> O.Outcome:
 def session_end(repo: Path, session: str, *, summary: str = "", agent: str = "") -> O.Outcome:
 
     log, cfg, _st = _load(repo, agent)
-    S.end(log, session, summary=summary)
+    try:
+        with log.decide_then_append(lambda: SM.Directory(log, cfg, lanes=False)) as directory:
+            directory.check_close(session)
+            S.end(log, session, summary=summary)
+    except SM.Refusal as exc:
+        return O.refused("session.ended", str(exc), session=session)
     assessed = auto_file(repo, text=summary, trigger="session_end", agent=agent)
     return O.ok(
         "session.ended",
