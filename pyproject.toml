@@ -58,7 +58,7 @@ dependencies = [
 [project.scripts]
 # Two entry points on purpose. `ddflow` is the human/CI surface; `ddflow-mcp` is what
 # an MCP client spawns, so the client's config never has to carry a subcommand.
-ddflow = "ddflow.surfaces.cli:main"
+ddflow = "ddflow.surfaces.startup:main"
 # `ddflow-mcp` is the stdlib shim (ddflow.mcpshim.shim): it holds the client's connection while a
 # worker child serves it. One-line fallback to the previous in-process server: set
 # DDFLOW_MCP_SHIM=0 in the MCP server's environment, or run `python -m ddflow.surfaces.mcp`.
