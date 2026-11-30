@@ -171,9 +171,7 @@ def _valid_cursor(read: Any, since: str, fingerprint: str) -> bool:
     if events is None:
         events = read.log.read_all()
     return bool(
-        not read.monitor_dirty
-        and since == fingerprint
-        and ACT.valid_pause_evidence(events)
+        not read.monitor_dirty and since == fingerprint and ACT.valid_pause_evidence(events)
     )
 
 

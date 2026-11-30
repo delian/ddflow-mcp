@@ -115,6 +115,27 @@ def test_removed_winner_shard_disallows_stale_cached_flag(repo):
     assert pause._newer_pause_flag(log, before, False, winner) is None
 
 
+def test_cold_audit_locations_use_shared_fingerprint_port(repo, monkeypatch):
+    log = EventLog(repo, "controller")
+    log.append("dispatch.acted", "audit", {"fingerprint": "audit-port"})
+    original = pause.ACT.acted_fingerprints
+    calls = []
+
+    def observed(events):
+        batch = list(events)
+        calls.extend(batch)
+        return original(batch)
+
+    monkeypatch.setattr(pause.ACT, "acted_fingerprints", observed)
+    locations = pause._audit_locations(log)
+    assert any(
+        event.kind == "dispatch.acted" and event.data.get("fingerprint") == "audit-port"
+        for event in calls
+    )
+    assert "audit-port" in locations
+    assert api._audit_is_proven(log, "audit-port", locations["audit-port"])
+
+
 def _assert_cold_paused_tick(repo, log, before):
     following = api.dispatch(repo, agent="controller", mode="tick", briefs=False)
     assert following.data["state"] == "paused"

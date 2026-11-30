@@ -135,10 +135,9 @@ def _audit_locations(log) -> dict[str, dict[str, Any]]:
             except (AttributeError, KeyError, TypeError, UnicodeDecodeError, ValueError) as error:
                 offset += len(line)
                 raise ValueError("authoritative shard contains an unparseable record") from error
-            if event.kind == "dispatch.acted":
-                fingerprint = event.data.get("fingerprint")
-                if isinstance(fingerprint, str) and fingerprint:
-                    locations.setdefault(fingerprint, _audit_locator(path, event, offset, record))
+            fingerprint = event.data.get("fingerprint")
+            if isinstance(fingerprint, str) and fingerprint in ACT.acted_fingerprints([event]):
+                locations.setdefault(fingerprint, _audit_locator(path, event, offset, record))
             offset += len(line)
     return locations
 
