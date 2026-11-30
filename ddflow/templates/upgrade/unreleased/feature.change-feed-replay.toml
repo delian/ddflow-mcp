@@ -1,0 +1,6 @@
+[[change]]
+kind = "feature"
+key = "change-feed-bounded-replay"
+why = "A truncated hook push or brief advanced the reader past entries hidden behind +N more, so the next default ddflow changes could never show them (bug B8d6e2961e0)."
+effect = "Bounded doors now acknowledge only delivered entries: the cursor waits before the earliest omission and per-reader replay IDs suppress repeats until the backlog drains. Public door/CLI output and cursor file schema stay unchanged; old cursor files need no migration or restart and unrelated readers are untouched. Unsafe legacy lane high-water thresholds are cleared conservatively (an old position may replay once rather than hiding a newly readable lane)."
+impact = "additive"
