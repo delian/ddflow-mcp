@@ -56,7 +56,7 @@ def test_warm_tick_and_pause_use_bounded_index_under_lock(repo, monkeypatch):
 
     def checked_digest(*args, **kwargs):
         assert not depth[0], "a full prefix digest happened inside the append transaction"
-        digests.append(*args)
+        digests.append((depth[0], args[0]))
         return actual_digest(*args, **kwargs)
 
     monkeypatch.setattr(proof_fs, "digest_regular_file_nofollow", checked_digest)
@@ -79,15 +79,20 @@ def test_warm_tick_and_pause_use_bounded_index_under_lock(repo, monkeypatch):
     monkeypatch.setattr(dispatch_api, "_audit_tick", observed_audit)
     monkeypatch.setattr(dispatch_api, "_verified_pause_checkpoint", successful_checkpoint)
     monkeypatch.setattr(pause_api, "_verified_pause_checkpoint", successful_checkpoint)
+    before_pause = len(digests)
     assert dispatch(repo, agent="controller", pause=True, briefs=False).data["state"] == "paused"
     assert dispatch_api._pause_state(EventLog(repo, "controller")) is True
+    diagnostic_calls = len(digests)
     assert dispatch(repo, agent="controller", mode="tick", briefs=False).exit == 0
     resumed = dispatch(repo, agent="controller", pause=False, briefs=False)
     assert resumed.data["state"] == "work"
     assert entered[0] > 0
     assert len(calls) == 1
-    # Warm checkpoint advancement may recompute prefix proofs outside the lock;
-    # checked_digest above remains the lock-boundary assertion for every one.
+    # Validating saved and advanced prefixes happens outside the append lock;
+    # bound this fixture's proof work explicitly rather than losing the measurement.
+    assert before_pause < len(digests) <= before_pause + 13
+    assert diagnostic_calls < len(digests) <= diagnostic_calls + 8
+    assert all(depth == 0 for depth, _path in digests)
 
 
 def test_foreign_live_pending_tick_is_never_stolen(repo, sleeper, monkeypatch):
