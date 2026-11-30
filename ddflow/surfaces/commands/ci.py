@@ -74,7 +74,8 @@ def cmd_ci(a, c: Ctx) -> int:
     )
     out = AR.run(c.repo, ref=ref, agent=c.log.agent_id, base=a.base, command=a.command, called_from=where,
                  full=bool(getattr(a, "full", False)),
-                timeout_s=getattr(a, "timeout", None))  # fmt: skip
+                timeout_s=getattr(a, "timeout", None),
+                record_full=bool(a.ref))  # fmt: skip
     return _print_run(out, c)
 
 

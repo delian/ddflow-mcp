@@ -222,7 +222,11 @@ class _Handlers:
         # made the string path non-reentrant. `api` is where a protocol adapter
         # belongs: above the domain, beside the other surface, not THROUGH it.
         if task_mode == "worker":
-            return _TASKS.create_worker(self, msg, agent)
+            worker = _TASKS.create_worker(self, msg, agent)
+            if not worker.get(_TASKS.FALLBACK):
+                return worker
+            # Capacity is a scheduling limit, not an operation failure. Fall back to the
+            # normal typed call instead of dropping or falsely failing the caller's request.
         if spec.get("identify") and modern:
             return _ok(mid, _text(_modern_identify_note(agent)))
         if spec.get("identify"):
