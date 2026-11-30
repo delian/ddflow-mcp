@@ -144,9 +144,8 @@ def agent_name(spec: Spec) -> str:
 def _again(spec: Spec, **change: Any) -> str:
     """The exact call that repeats this one with ``change`` (a flag, or `-flag` to drop one)."""
     parts = ["ddflow spawn --plan", f"--worker {shlex.quote(spec.worker)}"]
-    if spec.blocking:
-        parts.append("--blocking")
     given = {
+        "blocking": spec.blocking,
         "master": spec.master,
         "native-tool": spec.native_tool,
         "model": spec.model,
@@ -158,9 +157,15 @@ def _again(spec: Spec, **change: Any) -> str:
         "worktree": "" if spec.worktree == "new" else spec.worktree,
     }
     for k, v in change.items():
-        given[k.replace("_", "-")] = v
+        flag = k.replace("_", "-")
+        if flag.startswith("-"):
+            given.pop(flag[1:], None)
+        else:
+            given[flag] = v
     for k, v in given.items():
-        if v != "":
+        if v is True:
+            parts.append(f"--{k}")
+        elif v is not False and v != "":
             parts.append(f"--{k} {shlex.quote(str(v))}")
     return " ".join(parts)
 

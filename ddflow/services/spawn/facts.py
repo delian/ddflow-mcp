@@ -338,13 +338,17 @@ def native_task_name(native: Native, worker: str, item: str) -> str:
     if native.name_separator is None and not (pattern or native.name_lowercase or limit):
         return f"{worker} worker {item}".strip()
     separator = "_" if native.name_separator is None else native.name_separator
+    if pattern:
+        separator = re.sub(pattern, "", separator)
     name = f"{worker}{separator}{item or 'worker'}"
     stem = name.lower() if native.name_lowercase else name
     if pattern:
-        stem = re.sub(pattern, separator, stem)
+        stem = re.sub(pattern, lambda _match: separator, stem)
     if name == stem and (not limit or len(stem) <= limit):
         return stem
     digest = content_digest(name, length=12)
+    if pattern:
+        digest = re.sub(pattern, "", digest)
     suffix = f"{separator}{digest}"
     if limit and limit <= len(suffix):
         return digest[:limit]

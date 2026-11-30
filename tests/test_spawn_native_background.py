@@ -233,4 +233,28 @@ def test_native_tool_name_applies_case_and_length_without_a_character_pattern():
     plan = P.plan(_spec("codex", native_tool="collaboration.spawn_agent"), inp)
 
     name = plan.instruct["native_call"]["arguments"]["task_name"]
-    assert len(name) == 20 and name == name.lower() and " " not in name
+    assert len(name) == 20 and name == name.lower()
+    assert name.startswith("codex_l_")
+
+
+def test_native_tool_with_alphanumeric_grammar_drops_an_invalid_default_separator():
+    from dataclasses import replace
+
+    inp = _inputs("codex", master="codex", item=P.ItemInfo("fix"))
+    native = replace(inp.facts.native, name_disallowed="[^a-z0-9]", name_separator=None)
+    inp = replace(inp, facts=replace(inp.facts, native=native))
+
+    plan = P.plan(_spec("codex", native_tool="collaboration.spawn_agent"), inp)
+
+    assert plan.instruct["native_call"]["arguments"]["task_name"] == "codexfix"
+
+
+def test_plan_retry_can_set_and_drop_supervised_wait():
+    import shlex
+
+    with_wait = shlex.split(P._again(_spec("claude"), blocking=True))
+    without_wait = shlex.split(P._again(_spec("claude", blocking=True), **{"-blocking": True}))
+
+    assert with_wait.count("--blocking") == 1 and "True" not in with_wait
+    with_wait.remove("--blocking")
+    assert with_wait == without_wait
