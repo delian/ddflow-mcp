@@ -221,6 +221,11 @@ def _revoke_refutation_pass(log, cfg, st, item: str, gate: str, mirrored, verdic
     return "\n".join(parts)
 
 
+def _delta_waits_for_unchanged(rec, counts: dict[str, int]) -> bool:
+    """Whether immediate refutation settlement would steal a delta's recorded outcome."""
+    return (rec.evidence or {}).get("review_kind") == "delta" and not counts.get("confirmed")
+
+
 def _hold_shape(ev: dict[str, Any]) -> bool:
     """Is ``ev`` the record of a clean delta an untriaged earlier finding held (``_hold``)?
     New records carry the `held_pass` marker; one written before it existed has the same

@@ -37,6 +37,7 @@ from .triage_probe import (  # noqa: F401  (read here by callers and tests)
 )
 from .triaging_settle import (  # noqa: F401  (the names this module's callers and tests still read here)
     _confirmed_files,
+    _delta_waits_for_unchanged,
     _dropped_unrechecked,
     _held_and_settled,
     _hold_shape,
@@ -455,6 +456,11 @@ def _pass_on_refutation(
             continue
         counts = GD.triage_counts(it, g) or {}
         if counts.get("untriaged", 1) or not counts.get("refuted"):
+            continue
+        # An all-refuted delta keeps its recorded outcome: `_unchanged_delta` releases a
+        # clean delta's held pass, while a delta failed by its own findings stays failed.
+        # A mixed delta still settles here when its earlier confirmed findings were fixed.
+        if _delta_waits_for_unchanged(rec, counts):
             continue
         if GD.unresolved_review_failure(it, g, confirmed_only=True):
             continue
