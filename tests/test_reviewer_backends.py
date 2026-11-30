@@ -22,6 +22,7 @@ from ddflow.services.review import (
     REVIEWED,
     UNAVAILABLE,
     Reviewer,
+    engine,
     family_of,
     parse,
     review,
@@ -114,9 +115,11 @@ def test_an_unknown_kind_is_reported_not_guessed():
     assert "unknown reviewer kind" in res.reason
 
 
-def test_a_failed_launch_does_not_leave_a_process_behind():
+def test_a_failed_launch_does_not_leave_a_process_behind(monkeypatch):
     """A reviewer stuck 'starting' forever is indistinguishable from one that is down,
     except that it also holds a process."""
+    monkeypatch.setattr(engine.RT, "launch_approved", lambda _repo, _reviewer: True)
+    monkeypatch.setattr(engine, "_url_ok", lambda _url: False)
     res = review(
         Reviewer(
             name="l",

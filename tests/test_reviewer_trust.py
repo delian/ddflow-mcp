@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -33,6 +35,7 @@ HTTP = (
     '[[reviewer]]\nname = "lan"\nbase_url = "http://127.0.0.1:9/v1"\n'
     'model = "gemini-2.5-pro"\nfamily = "google"\ngates = ["critic"]\n'
 )
+HTTP_LAUNCH = HTTP + 'launch = { command = "mock reviewer launcher" }\n'
 
 
 @pytest.fixture(autouse=True)
@@ -72,6 +75,48 @@ def test_configure_refuses_a_command_reviewer(proj, local):
     assert out.exit != 0 and "command" in out.reason, out.reason
     assert _reviewers_text(proj) == before, "a refused write must leave no trace"
     assert "indep" not in RT.snapshot(proj)
+
+
+@pytest.mark.parametrize("local", [True, False])
+def test_configure_refuses_an_http_reviewer_launch_command(proj, local):
+    before = _reviewers_text(proj)
+    out = AS.configure(proj, AS.ConfigEdit(append_toml=HTTP_LAUNCH, local=local))
+    assert out.exit != 0 and "person" in out.reason, out.reason
+    assert _reviewers_text(proj) == before
+
+
+def test_http_reviewer_launch_requires_approval_of_the_current_entry(proj, monkeypatch):
+    from conftest import add_block
+
+    from ddflow.services.review import engine, load_reviewers, review
+
+    def reviewer():
+        return next(rev for rev in load_reviewers(proj) if rev.name == "lan")
+
+    def run():
+        return review(reviewer(), "fixture diff", intent="fixture", repo=proj)
+
+    start = Mock(return_value=SimpleNamespace(unavailable=SimpleNamespace(reason="mock stopped")))
+    monkeypatch.setattr(engine, "_url_ok", lambda _url: False)
+    monkeypatch.setattr(engine._RUNNER, "start", start)
+    add_block(proj, HTTP_LAUNCH, own="reviewers.toml", person=True)
+
+    assert "ddflow reviewers approve lan" in run().reason
+    start.assert_not_called()
+
+    assert run_cli(proj, "reviewers", "approve", "lan")[0] == 0
+    assert "mock stopped" in run().reason
+    start.assert_called_once()
+    start.reset_mock()
+
+    add_block(
+        proj,
+        HTTP_LAUNCH.replace("mock reviewer launcher", "changed fixture"),
+        own="reviewers.toml",
+        person=True,
+    )
+    assert "ddflow reviewers approve lan" in run().reason
+    start.assert_not_called()
 
 
 def test_reviewers_add_refuses_a_command_preset_under_an_agent_identity(proj):
