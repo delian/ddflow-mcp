@@ -197,7 +197,8 @@ def retrieve(
 ) -> Retrieval:
     """Everything the project remembers that bears on work on ``globs`` (tagged ``tags``,
     described by ``text``) at ``gate``, cut to ``budget`` (None: no bound), with a closing
-    `left out:` line. An empty Retrieval (no text) when nothing bears on the work."""
+    `left out:` line. The budget is not a ceiling on the whole block: pinned and reserved
+    guidance and the one best record of each category are carried past it (B86f685aa08). An empty Retrieval (no text) when nothing bears on the work."""
     globs, tags = list(globs), list(tags)
     gbudget = Budget(int(budget.limit * GUIDANCE_SHARE), budget.unit) if budget else None
     inj = GI.for_work(cfg, st, globs, tags, gate=gate, budget=gbudget, heading=heading)

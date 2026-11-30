@@ -95,8 +95,8 @@ recorded it:
   would get a page at every claim. `claim`, `gate status` and the reviewers' block spend a
   budget (a quarter of `[session].brief_max_tokens`) on the guidance that is neither pinned nor
   a reserved rule (`[session].claim_rules_reserved`) -- those take nothing from it, however long
-  they are. No governing category is starved: the best decision (one scoped to the files, gate or
-  tags first) and the best scoped rule are quoted even when they do not fit. The rest goes in rank
+  they are. No governing category is starved: when the budget holds no decision scoped to the
+  files, gate or tags (or no such rule), the best one is added past it. The rest goes in rank
   order, folding repeated text, quoting a long body to 600 characters and ending with one line
   that names what was cut. The brief keeps its own hard cap: what ranks first leads its
   section, so a section's cut from the bottom reaches it last.

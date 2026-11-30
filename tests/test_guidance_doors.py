@@ -118,6 +118,18 @@ def test_each_kind_of_record_keeps_its_best_hit_under_any_budget_B86f685aa08(rep
     assert {"lesson:L-zebra", "memory:M-zebra", "research:R-zebra"} <= set(got.shown), got.text
 
 
+def test_the_block_goes_past_the_budget_only_by_what_is_never_starved_B86f685aa08(repo):
+    _project(repo)
+    _log, cfg, st = _load(repo, "a1")
+    budget = GI.door_budget(cfg)
+    got = RT.retrieve(cfg, st, globs=["src/zebra/*"], text="rotate", budget=budget)
+    # what is never starved sits in the guidance block; the index adds at most one budget more
+    assert budget.cost(got.text) <= budget.cost(got.guidance.text) + budget.limit, got.text
+    # and the guidance block itself is bounded: pinned text and a few clipped quotes
+    quoted = [a.record.id for a in got.guidance.shown if a.record.id not in got.guidance.pinned]
+    assert len(quoted) <= cfg.session.claim_rules_reserved + 3, quoted
+
+
 def _rec(rid, *, kind="decision", globs=(), enf="advisory", body="do it"):
     return GuidanceRecord(
         id=rid, kind=kind, title=rid, body=body, scope=Scope(globs=tuple(globs)), enforcement=enf
@@ -145,5 +157,6 @@ def test_each_scoped_category_keeps_its_best_item_and_the_rest_is_still_cut():
     ]
     got = GI.inject(records, globs=["src/x"], budget=Budget(1, "chars"))
     shown = [a.record.id for a in got.shown]
-    assert shown == ["d-path", "r-path"], got.text
-    assert got.trimmed == ("d-wide", "d-path-2"), got.trimmed
+    # the budget holds the first in rank order; the scoped floors are added, they displace nothing
+    assert shown == ["d-wide", "d-path", "r-path"], got.text
+    assert got.trimmed == ("d-path-2",), got.trimmed

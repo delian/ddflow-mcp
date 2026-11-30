@@ -12,10 +12,10 @@ its own budget and its own idea of what to cite. This is the one path they share
 3. **Pack.** PINNED guidance -- an always-scope rule that BLOCKS -- is
    never trimmed, whatever the budget, and does not spend it; nor do the reserved rules. (Merely
    naming no files is not a pin: a project with a dozen such decisions would get a page of them
-   at every claim.) The budget is the REST's: the best decision and the best path-scoped rule are
-   quoted whatever it is (B86f685aa08: no governing category is starved), then the context pack
-   (`services.contextpack.pack`) takes what is left: duplicates folded by text, cut in rank
-   order, every kept hit cited by ``kind:id``.
+   at every claim.) The budget is the REST's, which goes through the context pack
+   (`services.contextpack.pack`): duplicates folded by text, cut in rank order, every kept hit
+   cited by ``kind:id``. If that leaves out every scoped decision or every scoped rule, the best
+   one is quoted anyway (B86f685aa08: no governing category is starved).
 4. **Fence.** Every body is somebody's words and travels inside the provenance fence
    (`core.provenance`), with who recorded it and whether to trust it, after the one line that
    says fenced text is data.
@@ -39,7 +39,7 @@ from ...core.textcut import clip
 from ..contextpack import Candidate, pack
 from ..doctypes.guidance import records as doctype_records
 from . import deffields as DF
-from .kinds import RULE, decision_record
+from .kinds import DECISION, RULE, decision_record
 from .record import GuidanceRecord
 from .resolve import ALWAYS, CATEGORY, GATE, GLOBS, Applies, resolve
 
@@ -188,9 +188,9 @@ def inject(
 
     ``budget`` (None: no bound) bounds the guidance that is neither pinned nor a reserved rule;
     those two have their own ceilings (pinned: whole; reserved: ``reserve_rules`` quotes of
-    BODY_CHARS) and take nothing from it. Within it the best decision (file-, gate- or
-    category-scoped if one governs) and the best scoped rule are quoted even when they do not
-    fit. ``verify`` is for a review gate: its block tells the reviewer to check the change
+    BODY_CHARS) and take nothing from it. Beyond it, the best decision (file-, gate- or
+    category-scoped if one governs) and the best scoped rule are added when it holds none: they
+    never displace what it does hold. ``verify`` is for a review gate: its block tells the reviewer to check the change
     against each item and cite the id. ``reserve_rules`` rules that govern the work (best
     ranked first) are quoted ahead of the rest (B91e1d67c87): advisory, they would rank below
     every warning and never be shown.
@@ -224,44 +224,50 @@ def inject(
     )
 
 
-def _floors(rest: list[Applies], held: list[Applies]) -> list[Applies]:
-    """The items quoted whatever the budget, so that no governing category is starved
-    (B86f685aa08): the best-ranked scoped decision (else the best decision) and the best-ranked
-    scoped rule, unless a reserved rule is already a scoped one."""
-    decisions = [a for a in rest if a.record.kind != RULE.kind]
-    out = ([a for a in decisions if not always(a.record)] or decisions)[:1]
-    if all(always(a.record) for a in held):
-        out += [a for a in rest if a.record.kind == RULE.kind and not always(a.record)][:1]
+def _floors(rest: list[Applies], have: list[Applies]) -> list[Applies]:
+    """What is quoted whatever the budget, so that no governing category is starved
+    (B86f685aa08): the best-ranked scoped decision (else the best decision) when ``have``
+    carries no such one, and likewise the best-ranked scoped rule."""
+
+    def scoped(items: list[Applies], kind: str) -> list[Applies]:
+        return [a for a in items if a.record.kind == kind and not always(a.record)]
+
+    decisions = scoped(rest, DECISION.kind) or [a for a in rest if a.record.kind == DECISION.kind]
+    out = []
+    if decisions and not any(
+        a.record.kind == DECISION.kind and (not always(a.record) or always(decisions[0].record))
+        for a in have
+    ):
+        out.append(decisions[0])
+    if not scoped(have, RULE.kind):
+        out += scoped(rest, RULE.kind)[:1]
     return out
 
 
 def _fit(
     rest: list[Applies], budget: Budget | None, held: list[Applies]
 ) -> tuple[list[Applies], list[str], int]:
-    """The items of ``rest`` (neither pinned nor reserved) that the budget holds, the floors
-    first (all, with no budget): (kept in rank order, ids cut, repeats folded away)."""
+    """The items of ``rest`` (neither pinned nor reserved) to quote (all, with no budget): what
+    the budget holds in rank order, plus the floors it did not: (kept in rank order, ids cut,
+    repeats folded away)."""
     if budget is None or not rest:
         return list(rest), [], 0
-
-    def digest(a: Applies) -> str:
-        return textsim.digest(a.record.title, a.record.body)
-
-    floors = _floors(rest, held)
-    floor_ids = {a.record.id for a in floors}
-    floor_text = {digest(a) for a in floors}
-    others = [a for a in rest if a.record.id not in floor_ids]
-    new = [a for a in others if digest(a) not in floor_text]
-    duplicates = len(others) - len(new)
-    left = budget.limit - sum(budget.cost(_line(a, cap=BODY_CHARS)) for a in floors)
-    taken = set(floor_ids)
-    if new and left > 0:
-        got = pack({"guidance": [_candidate(a) for a in new]}, Budget(left, budget.unit))
-        taken |= {c.id for c in got.kept.get("guidance", [])}
-        duplicates += got.duplicates
+    taken: set[str] = set()
+    duplicates = 0
+    if budget.limit > 0:
+        got = pack({"guidance": [_candidate(a) for a in rest]}, budget)
+        taken = {c.id for c in got.kept.get("guidance", [])}
+        duplicates = got.duplicates
+    have = held + [a for a in rest if a.record.id in taken]
+    taken |= {a.record.id for a in _floors(rest, have)}
     kept = [a for a in rest if a.record.id in taken]
     # `pack` folds a repeat by not keeping it; a repeat is not "cut to the budget".
-    seen = {digest(a) for a in kept}
-    cut = [a.record.id for a in new if a.record.id not in taken and digest(a) not in seen]
+    seen = {textsim.digest(a.record.title, a.record.body) for a in kept}
+    cut = [
+        a.record.id
+        for a in rest
+        if a.record.id not in taken and textsim.digest(a.record.title, a.record.body) not in seen
+    ]
     return kept, cut, duplicates
 
 
