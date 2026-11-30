@@ -108,55 +108,51 @@ APPROVAL_SENSITIVE_KEYS = frozenset(
 )
 
 
-def _agent_config_refusal(edit: Edit, agent: str) -> str:
-    why = agent_marker(agent)
-    if not why:
-        return ""
-    keys: set[str] = set()
+def _edited_keys(edit: Edit) -> set[str]:
+    """The dotted `section.key` names a set or an append writes (`[gate.*]` is judged apart)."""
     if isinstance(edit, SetPairs):
-        keys = {".".join(_key_parts(key)) for key, _value in edit.pairs}
-    elif isinstance(edit, AppendText):
-        data = tomllib.loads(edit.text)
-        for section, values in data.items():
-            if not isinstance(values, dict):
-                continue
-            for key, _value in values.items():
-                if section == "gate":
-                    continue
-                keys.add(f"{section}.{key}")
+        return {".".join(_key_parts(key)) for key, _value in edit.pairs}
+    if not isinstance(edit, AppendText):
+        return set()
+    return {
+        f"{section}.{key}"
+        for section, values in tomllib.loads(edit.text).items()
+        if section != "gate" and isinstance(values, dict)
+        for key in values
+    }
+
+
+def _gate_command_keys(edit: Edit, keys: set[str]) -> list[str]:
+    """The `gate.<id>.command` keys this edit writes."""
+    if isinstance(edit, SetPairs):
+        return [key for key in keys if key.startswith("gate.") and key.endswith(".command")]
+    return [
+        f"gate.{gate_id}.command"
+        for gate_id, values in (tomllib.loads(edit.text).get("gate") or {}).items()
+        if isinstance(values, dict) and "command" in values
+    ]
+
+
+def _agent_config_refusal(edit: Edit) -> str:
+    """Why an AGENT's unapproved edit needs a person, or "". The caller has asked
+    `agent_marker` whether this is an agent's write."""
+    keys = _edited_keys(edit)
     if keys & APPROVAL_SENSITIVE_KEYS:
         sensitive = ", ".join(sorted(keys & APPROVAL_SENSITIVE_KEYS))
         return KeyRefused(
             f"refusing agent config edit of {sensitive}: standing approval settings need a "
             "person's approval; re-run with `--approval request`, then spend the answered ID."
         )
-    if isinstance(edit, SetPairs):
-        gate_keys = [key for key in keys if key.startswith("gate.") and key.endswith(".command")]
-    else:
-        gate_keys = [
-            f"gate.{gate_id}.command"
-            for gate_id, values in (tomllib.loads(edit.text).get("gate") or {}).items()
-            if isinstance(values, dict) and "command" in values
-        ]
-    if gate_keys:
+    if gate_keys := _gate_command_keys(edit, keys):
         return KeyRefused(
             f"refusing agent gate command edit of {', '.join(sorted(gate_keys))}: "
             "gate commands need a person's approval."
         )
-    forbidden = "hooks.forbidden_commands"
-    if forbidden in keys:
+    if "hooks.forbidden_commands" in keys:
         return KeyRefused(
             "refusing agent edit of hooks.forbidden_commands: weakening the command guard "
             "needs a person's approval."
         )
-    if isinstance(edit, AppendText):
-        data = tomllib.loads(edit.text)
-        hooks = data.get("hooks") or {}
-        if isinstance(hooks, dict) and "forbidden_commands" in hooks:
-            return KeyRefused(
-                "refusing agent edit of hooks.forbidden_commands: weakening the command guard "
-                "needs a person's approval."
-            )
     return ""
 
 
@@ -322,7 +318,7 @@ def apply_edit(
     if refusal:
         return EditResult(refusal)
     if person is False and agent_marker(agent) and not approved:
-        refusal = _agent_config_refusal(edit, agent)
+        refusal = _agent_config_refusal(edit)
         if refusal:
             return EditResult(refusal)
     own = edit.own if isinstance(edit, Block) and layer == "local" and edit.own else "config.toml"
