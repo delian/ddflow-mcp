@@ -83,18 +83,48 @@ def _lane_key(e: CF.Entry) -> tuple[int, str]:
     return (e.lamport, e.id)
 
 
+def _entry_key(e: CF.Entry) -> tuple[int, str, str, str, str]:
+    """The stable, JSON-safe identity of one delivered record change."""
+    return (e.lamport, e.kind, e.id, e.verb, e.by)
+
+
+def _shown_keys(cur: SN.Seen) -> set[tuple[int, str, str, str, str]]:
+    """Non-lane entries already shown while the cursor waits behind an omitted one.
+
+    Missing or malformed schema-1 ``extra`` data simply replays: it never loses a change.
+    """
+    raw = cur.extra.get("shown_after")
+    if not isinstance(raw, list):
+        return set()
+    out = set()
+    for row in raw:
+        if not isinstance(row, list):
+            continue
+        try:
+            lamport, kind, rid, verb, by = row
+            out.add((int(lamport), str(kind), str(rid), str(verb), str(by)))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
 def _unshown(found: list[CF.Entry], cur: SN.Seen) -> list[CF.Entry]:
-    """``found`` without the lane ends a door already showed while the cursor waits behind a
-    lane end cut for length (P-spawn.notify): those at or before the remembered position."""
+    """Remove only entries this reader already saw while omitted entries remain pending."""
     after = cur.extra.get("lane_after")
-    if not isinstance(after, list):
-        return found
-    try:
-        lamport, lane = after
-        at = (int(lamport), str(lane))
-    except (TypeError, ValueError):  # a hand-edited value: show everything again
-        return found
-    return [e for e in found if not (e.kind == NT.KIND and _lane_key(e) <= at)]
+    at = None
+    if isinstance(after, list):
+        try:
+            lamport, lane = after
+            at = (int(lamport), str(lane))
+        except (TypeError, ValueError):  # a hand-edited value: show lanes again
+            at = None
+    shown = _shown_keys(cur)
+    return [
+        e
+        for e in found
+        if not (at is not None and e.kind == NT.KIND and _lane_key(e) <= at)
+        and (e.kind == NT.KIND or _entry_key(e) not in shown)
+    ]
 
 
 def _ack(
@@ -106,27 +136,38 @@ def _ack(
     mark: int,
     sizes: tuple[tuple[str, int], ...],
 ) -> None:
-    """Move the cursor after ``text`` was delivered: past everything, unless a lane end was cut
-    for length: then only to just before the first one cut, with no shard sizes (the next door
-    reads again), and the position of the last lane end shown (Lamport clock, id: two values,
-    bounded) so the next door starts after it; every lane end drains in order, none repeats. A
-    count-only output (no record shown at all) is the configured delivery and moves on. Other
-    kinds keep today's cut-and-count (B8d6e2961e0)."""
+    """Acknowledge delivered entries, leaving every entry cut for length pending.
+
+    While a backlog drains, the mark sits immediately before its earliest omitted entry and
+    empty shard sizes force a reread. ``lane_after`` suppresses lane repeats; ``shown_after``
+    does the same for non-lane entries above that mark. Both clear after the final delivery.
+    A count-only output remains the configured full delivery and advances normally.
+    """
     lanes = sorted((e for e in found if e.kind == NT.KIND), key=_lane_key)
-    # only the in-order PREFIX counts as shown: a later, shorter line the length cut let through
-    # after a skipped one is shown again by the next door (a repeat, never a loss)
+    # Only the in-order lane PREFIX counts as shown: a skipped long line stays ahead of shorter
+    # later lines, preserving their exact-once order when one door cuts for length.
     first_cut = next((i for i, e in enumerate(lanes) if _fence(e) not in text), len(lanes))
-    shown, cut = lanes[:first_cut], lanes[first_cut:]
+    shown_lanes, cut_lanes = lanes[:first_cut], lanes[first_cut:]
+    others = [e for e in found if e.kind != NT.KIND]
+    shown_others = [e for e in others if _fence(e) in text]
+    cut = [*cut_lanes, *(e for e in others if _fence(e) not in text)]
     kinds = CF.summarize(found)["kinds"]
-    if cut and shown:
-        last = max(shown, key=_lane_key)
-        SN.advance(
-            repo, reader, min(e.lamport for e in cut) - 1, (), delivered=kinds, pushed=True,
-            extra={"lane_after": [last.lamport, last.id]},
-        )  # fmt: skip
+    if cut and (shown_lanes or shown_others):
+        next_mark = min(e.lamport for e in cut) - 1
+        # Entries at or below the new mark can never be read again; retaining their keys would
+        # only grow the cursor. The rest are replay identities, not record text or secrets.
+        shown = sorted(
+            {*_shown_keys(cur), *(_entry_key(e) for e in shown_others)},
+            key=lambda key: (key[0], key[1:]),
+        )
+        extra: dict[str, Any] = {"shown_after": [list(key) for key in shown if key[0] > next_mark]}
+        if cut_lanes and shown_lanes:
+            last = max(shown_lanes, key=_lane_key)
+            extra["lane_after"] = [last.lamport, last.id]
+        SN.advance(repo, reader, next_mark, (), delivered=kinds, pushed=True, extra=extra)
         return
-    clear = {"lane_after": None} if cur.extra.get("lane_after") else None
-    SN.advance(repo, reader, mark, sizes, delivered=kinds, pushed=True, extra=clear)
+    clear = {key: None for key in ("lane_after", "shown_after") if cur.extra.get(key) is not None}
+    SN.advance(repo, reader, mark, sizes, delivered=kinds, pushed=True, extra=clear or None)
 
 
 def _lines(entries: list[CF.Entry], max_lines: int) -> list[str]:

@@ -148,6 +148,65 @@ def test_tiny_brief_budget_keeps_the_count_line(repo, clock):
     assert "more: `ddflow changes`" in text
 
 
+@pytest.mark.parametrize("door", ["push", "brief"])
+def test_a_truncated_door_replays_omitted_entries_without_touching_other_readers(
+    repo, clock, monkeypatch, door
+):
+    """B8d6e2961e0: entries behind `+N more` stay pending for this reader only."""
+    from ddflow.api import changes as API
+
+    a, b = _two(repo)
+    other = EventLog(repo, "other")
+    cfg = Config.load(repo)
+    monkeypatch.setattr(cfg.changes, "brief_max_lines", 1)
+    if door == "push":
+        HD.push(repo, b, cfg, "agent-b")
+    else:
+        HD.brief_section(repo, b, cfg, fold(b.read_all(), strict=False), "agent-b")
+    HD.push(repo, other, cfg, "other")
+    for rid in ("r-one", "r-two"):
+        _rule(a, rid, enforcement="block")
+
+    if door == "push":
+        first = HD.push(repo, b, cfg, "agent-b")
+    else:
+        first = HD.brief_section(repo, b, cfg, fold(b.read_all(), strict=False), "agent-b")
+    assert "r-two" in first and "r-one" not in first and "+1 more" in first
+
+    drained = API.report(repo, {}, "agent-b")
+    assert drained.data["total"] == 1
+    assert [e["id"] for e in drained.data["entries"]] == ["r-one"]
+    assert "shown_after" not in SN.read(repo, "agent-b").extra
+    assert API.report(repo, {}, "agent-b").data["total"] == 0
+    other_changes = API.report(repo, {}, "other")
+    assert other_changes.data["total"] == 2
+    assert {e["id"] for e in other_changes.data["entries"]} == {"r-one", "r-two"}
+
+
+def test_truncated_pushes_drain_the_backlog_exactly_once(repo, clock, monkeypatch):
+    """B8d6e2961e0: replay ids disappear when the last bounded page is delivered."""
+    a, b = _two(repo)
+    cfg = Config.load(repo)
+    monkeypatch.setattr(cfg.changes, "brief_max_lines", 1)
+    HD.push(repo, b, cfg, "agent-b")
+    for rid in ("r-one", "r-two", "r-three"):
+        _rule(a, rid, enforcement="block")
+
+    pages = []
+    for _ in range(3):
+        clock.t += cfg.changes.min_interval_s + 1
+        pages.append(HD.push(repo, b, cfg, "agent-b"))
+
+    joined = "\n".join(pages)
+    for rid in ("r-one", "r-two", "r-three"):
+        assert joined.count(f'id="{rid}"') == 1
+    cur = SN.read(repo, "agent-b")
+    assert "shown_after" not in cur.extra
+    assert cur.mark == max(e.lamport for e in b.read_all())
+    clock.t += cfg.changes.min_interval_s + 1
+    assert HD.push(repo, b, cfg, "agent-b") == ""
+
+
 def test_a_secret_in_a_reason_is_redacted_and_a_title_is_fenced(repo):
     a, _b = _two(repo)
     key = "AKIA" + "ABCDEFGHIJKLMNOP"  # assembled: a literal one trips the secret scan
