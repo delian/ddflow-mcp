@@ -32,7 +32,7 @@ from architecture_guards_support import (
     _unreferenced,
 )
 
-from ddflow.config_sections.quality import QualityConfig
+from ddflow.config import Config
 
 #: What this checks, read by `ddflow tests --item`: see test_architecture_guards.py.
 GOVERNS = ("ddflow/**", ".importlinter", "tests/guard_baselines/**")
@@ -143,8 +143,20 @@ def test_the_unreferenced_census_counts_what_it_says() -> None:
 
 def test_unreferenced_source_stays_within_file_size_budget() -> None:
     assert (ROOT / "tests/architecture_guards_support.py").stat().st_size <= (
-        QualityConfig().max_file_bytes
+        Config.load().quality.max_file_bytes
     )
+
+
+@pytest.mark.parametrize("configured", [0, 32000])
+def test_unreferenced_source_respects_the_configured_file_size_budget(
+    monkeypatch, configured: int
+) -> None:
+    monkeypatch.setenv("DDFLOW_QUALITY_MAX_FILE_BYTES", str(configured))
+    cap = Config.load().quality.max_file_bytes
+    assert cap == configured
+    if not cap:
+        return  # The documented disabled state permits any size.
+    assert (ROOT / "tests/architecture_guards_support.py").stat().st_size <= cap
 
 
 def test_every_guard_has_its_own_baseline_file_and_nothing_else_is_there() -> None:
