@@ -9,7 +9,7 @@ P-spawn.descriptor's job; this file holds the falsifiable claims of the research
 - `verified` / `documented` carry a source, a date, and (verified) the probe that re-reads it;
 - the two binaries installed here (claude, kilo) have a free `--help` probe behind a verified fact;
 - the Kilo task tool's blocking stays an operator-observed LEAD (`unverified`), while opencode's
-  blocking is observed on 1.19.0 and its later documentation difference is recorded, not merged;
+  blocking is observed on 1.19.0 and 2.3.0 and its V2 documentation difference is recorded, not merged;
 - the research document lists every harness and says which probes need consent or credentials.
 """
 
@@ -111,11 +111,14 @@ def test_kilo_blocking_is_a_lead_not_a_fact():
 
 
 def test_opencode_blocking_observed_and_the_docs_difference_is_kept():
+    """B-control-session-foreground: V2 documentation does not erase the operator's observation."""
     h, values = spawn("opencode")
     node = h.facts["spawn.native.blocking"]
     assert values["native.blocking"] == "yes"
-    assert node["s"] == "verified" and node["ver"] == "1.19.0"
-    assert "background" in node["note"].lower() and "docs" in node["note"].lower()
+    assert node["s"] == "verified" and node["ver"] == "2.3.0"
+    note = node["note"].lower()
+    for observed in ("ctrl+b", "1.19.0", "always run in the background", "official v2"):
+        assert observed in note
 
 
 def test_claude_background_and_continue_are_recorded():
@@ -127,6 +130,15 @@ def test_claude_background_and_continue_are_recorded():
         in values["native.result"] + values["native.tool"] + h.facts["spawn.native.steer"]["note"]
     )
     assert "--bg" in values["process.session"]
+
+
+def test_claude_declares_its_effective_background_argument_name():
+    """B-control-session-foreground rubber-duck #1: the name is descriptor data, not code."""
+    from ddflow.services.spawn import facts as F
+
+    got = F.load("claude")
+    assert got.spawn.get("native.background_arg") == "run_in_background"
+    assert got.native.arguments[got.spawn.get("native.background_arg")] is True
 
 
 @pytest.mark.parametrize(
@@ -148,6 +160,27 @@ def test_research_document_covers_every_harness_and_consent():
         assert word in text, word
     for n in range(1, 8):
         assert f"Claim {n}" in text, f"claim {n}"
+
+
+def test_research_reconciles_the_opencode_v2_background_contract_with_observed_blocking():
+    """B-control-session-foreground: record both sides instead of guessing a new task flag."""
+    text = " ".join(DOC.read_text(encoding="utf-8").split())
+    for evidence in ("2.3.0", "Ctrl+B", "official V2", "always run in the background"):
+        assert evidence in text
+
+
+@pytest.mark.parametrize("filename", ("opencode.md", "kilo-cline.md"))
+def test_driver_guidance_plans_safe_background_routes_without_manual_detachment(filename):
+    """B-control-session-foreground: emitted guidance and its template make the same safe promise."""
+    root = Path(__file__).resolve().parent.parent
+    template = root / "ddflow/templates/drivers/deltas" / filename
+    emitted = root / "docs/ddflow/drivers/deltas" / filename
+    body = template.read_text(encoding="utf-8")
+    assert body in emitted.read_text(encoding="utf-8")
+    text = " ".join(body.split())
+    assert "`ddflow spawn --plan`" in text
+    assert "Never require Ctrl+B or any other manual detachment." in text
+    assert "background" in text.lower() and "native" in text.lower()
 
 
 def test_copilot_plans_carry_the_task_after_its_prompt_flag_not_as_a_subcommand():
