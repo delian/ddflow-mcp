@@ -53,10 +53,21 @@ BUG_INVALID_FIELDS = (
 def file_tasks_call(repo, a: dict, agent: str):
     """`bug file-tasks`: one bug's task (`id`), every bug's (`all`), else a preview."""
     bug = a.get("id") or ""
+    task = a.get("task") or ""
     if bug and a.get("all"):
         return O.failed("bug.file_tasks", "pass a bug id or --all/all, not both")
+    if task and not bug:
+        return O.failed(
+            "bug.file_tasks",
+            "pass a bug id with task; --task cannot be used with --all or a preview",
+        )
     return _api().bug_file_tasks(
-        repo, bug_id=bug, every=bool(a.get("all")), dry_run=bool(a.get("dry_run")), agent=agent
+        repo,
+        bug_id=bug,
+        every=bool(a.get("all")),
+        dry_run=bool(a.get("dry_run")),
+        task_id=task,
+        agent=agent,
     )
 
 

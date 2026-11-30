@@ -298,6 +298,34 @@ def test_a_run_whose_ids_are_each_owned_by_a_bug_is_linked_not_refiled(repo) -> 
     assert GB._linked(repo, "worker", [a, c]) == ""
 
 
+def test_a_mixed_owned_and_new_set_files_only_the_unowned_ids(repo, monkeypatch) -> None:
+    """A mixed baseline-red set reuses owned bugs and files only the ids no open bug names."""
+    from ddflow.api import gate_baseline as GB
+
+    _project(repo)
+    a = ID
+    b = "tests/test_y.py::test_b"
+    c = "tests/test_z.py::test_c"
+    run_cli(repo, "bug", "found", "--summary", f"{a} fails on main", agent="worker")
+    run_cli(repo, "bug", "found", "--summary", f"{b} fails on main", agent="worker")
+    assert GB._unowned(repo, "worker", [a, b, c]) == [c]
+    found = {
+        "base": "main",
+        "base_sha": "1" * 40,
+        "red": True,
+        "not_filed": "",
+    }
+    seen = {}
+
+    def capture_bug_found(_repo, **kwargs):
+        seen.update(kwargs)
+        return SimpleNamespace(exit=0, data={"id": "B-new"})
+
+    monkeypatch.setattr(GB, "bug_found", capture_bug_found)
+    assert GB._file(repo, "worker", "T1", "unit_tests", [c], found) == "B-new"
+    assert seen["test_ids"] == [c]
+
+
 def _ci_project(repo, n: int, *, extra_fail: str = "") -> None:
     """A project whose `ci` gate runs `ddflow ci run` over a fake pytest failing ``n`` tests on
     the base too (and ``extra_fail`` only in the item's tree)."""
