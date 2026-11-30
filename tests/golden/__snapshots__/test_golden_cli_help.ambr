@@ -2139,10 +2139,10 @@
 # ---
 # name: test_help[ddflow list]
   '''
-  usage: ddflow list [-h] [--query QUERY] [--state STATE] [--phase PHASE] [--tag TAG] [--owner OWNER] [--since SINCE] [--match MATCH] [--limit LIMIT] [--offset OFFSET] [--all] [--priority] [--item ITEM] [--severity {low,medium,high,critical}] [--sort {severity}] [{task,phase,bug,research,lesson,session,search}]
+  usage: ddflow list [-h] [--query QUERY] [--state STATE] [--phase PHASE] [--tag TAG] [--owner OWNER] [--since SINCE] [--match MATCH] [--limit LIMIT] [--offset OFFSET] [--all] [--priority] [--item ITEM] [--severity {low,medium,high,critical}] [--sort {severity}] [{task,phase,bug,research,lesson,decision,session,search}]
   
   positional arguments:
-    {task,phase,bug,research,lesson,session,search}
+    {task,phase,bug,research,lesson,decision,session,search}
                           what to list
   
   options:
@@ -2166,6 +2166,9 @@
                           only rows of this severity (one of critical/high/medium/low)
     --sort {severity}     order the rows by severity (critical first, id as the tiebreak); default:
                           newest change first
+  
+  For kind=decision: --all includes superseded decisions; --since keeps only decisions recorded at
+  or after an ISO date; --limit returns the newest N decisions (default 25; 0 = all).
   
   '''
 # ---
@@ -4913,8 +4916,8 @@
                           match)
       identify            who this shell is and which layer named it (declaring is `--agent` /
                           DDFLOW_AGENT)
-      list                list tasks, phases, bugs, research notes, lessons or sessions (what
-                          `<kind> list` shows); `search --query TEXT` is `ddflow search`
+      list                list tasks, phases, bugs, research notes, decisions, lessons or sessions
+                          (what `<kind> list` shows); `search --query TEXT` is `ddflow search`
       archdeps            the external-dependency census: families, importing modules, home,
                           violations
       changes             what changed in the log since you last looked: rules, decisions, lessons;

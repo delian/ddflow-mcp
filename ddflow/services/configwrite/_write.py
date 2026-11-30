@@ -18,8 +18,10 @@ from .. import reviewer_trust as RT
 from .. import shared_files as SF
 from .. import workflow as WF
 from ..approvals import config_guard as AG
+from ..identity import agent_marker
 from ._edits import (
     DEFAULT_GUARDS,
+    AppendText,
     Block,
     Edit,
     EditResult,
@@ -91,6 +93,71 @@ def _human_refusal(verb: str, blocked: list[str]) -> str:
         f"checkpoint is the operator's decision, not a configurable preference. "
         f"Set `human` in .ddflow/gates.toml, which no tool writes."
     )
+
+
+APPROVAL_SENSITIVE_KEYS = frozenset(
+    {
+        "approvals.policy",
+        "approvals.policy_max_uses",
+        "approvals.policy_pin_recipes",
+        "approvals.policy_unavailable_runs",
+        "approvals.auto_approve_after_retries",
+        "approvals.standing_window_s",
+        "approvals.standing_verbs",
+    }
+)
+
+
+def _agent_config_refusal(edit: Edit, agent: str) -> str:
+    why = agent_marker(agent)
+    if not why:
+        return ""
+    keys: set[str] = set()
+    if isinstance(edit, SetPairs):
+        keys = {".".join(_key_parts(key)) for key, _value in edit.pairs}
+    elif isinstance(edit, AppendText):
+        data = tomllib.loads(edit.text)
+        for section, values in data.items():
+            if not isinstance(values, dict):
+                continue
+            for key, _value in values.items():
+                if section == "gate":
+                    continue
+                keys.add(f"{section}.{key}")
+    if keys & APPROVAL_SENSITIVE_KEYS:
+        sensitive = ", ".join(sorted(keys & APPROVAL_SENSITIVE_KEYS))
+        return KeyRefused(
+            f"refusing agent config edit of {sensitive}: standing approval settings need a "
+            "person's approval; re-run with `--approval request`, then spend the answered ID."
+        )
+    if isinstance(edit, SetPairs):
+        gate_keys = [key for key in keys if key.startswith("gate.") and key.endswith(".command")]
+    else:
+        gate_keys = [
+            f"gate.{gate_id}.command"
+            for gate_id, values in (tomllib.loads(edit.text).get("gate") or {}).items()
+            if isinstance(values, dict) and "command" in values
+        ]
+    if gate_keys:
+        return KeyRefused(
+            f"refusing agent gate command edit of {', '.join(sorted(gate_keys))}: "
+            "gate commands need a person's approval."
+        )
+    forbidden = "hooks.forbidden_commands"
+    if forbidden in keys:
+        return KeyRefused(
+            "refusing agent edit of hooks.forbidden_commands: weakening the command guard "
+            "needs a person's approval."
+        )
+    if isinstance(edit, AppendText):
+        data = tomllib.loads(edit.text)
+        hooks = data.get("hooks") or {}
+        if isinstance(hooks, dict) and "forbidden_commands" in hooks:
+            return KeyRefused(
+                "refusing agent edit of hooks.forbidden_commands: weakening the command guard "
+                "needs a person's approval."
+            )
+    return ""
 
 
 def _text_refusal(text: str) -> str:
@@ -231,6 +298,7 @@ def apply_edit(
     guards: Guards = DEFAULT_GUARDS,
     dry_run: bool = False,
     person: bool = False,
+    approved: bool = False,
     agent: str = "",
 ) -> EditResult:
     """The one way ddflow changes a config file: ``edit`` applied to ``layer``'s file.
@@ -253,6 +321,10 @@ def apply_edit(
     refusal = _key_refusal(edit.pairs) if isinstance(edit, SetPairs) else _text_refusal(edit.text)
     if refusal:
         return EditResult(refusal)
+    if person is False and agent_marker(agent) and not approved:
+        refusal = _agent_config_refusal(edit, agent)
+        if refusal:
+            return EditResult(refusal)
     own = edit.own if isinstance(edit, Block) and layer == "local" and edit.own else "config.toml"
     path = TC.layer_path(repo, layer, own)
     if layer == "local":

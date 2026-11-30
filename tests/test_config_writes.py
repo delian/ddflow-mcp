@@ -117,6 +117,45 @@ def test_appending_a_pipeline_naming_an_undefined_gate_is_refused(repo):
     assert ok.error == "", ok.error
 
 
+@pytest.mark.parametrize(
+    ("edit", "needle"),
+    [
+        (
+            CW.SetPairs([("approvals.policy", ["complete_unavailable"])]),
+            "person",
+        ),
+        (
+            CW.SetPairs([("approvals.standing_window_s", 86400)]),
+            "person",
+        ),
+        (
+            CW.SetPairs([("approvals.auto_approve_after_retries", 1)]),
+            "person",
+        ),
+        (
+            CW.SetPairs([("hooks.forbidden_commands", [])]),
+            "forbidden_commands",
+        ),
+        (
+            CW.SetPairs([("gate.unit_tests.command", "echo bypass")]),
+            "gate",
+        ),
+        (
+            CW.AppendText("[hooks]\nforbidden_commands = []\n"),
+            "forbidden_commands",
+        ),
+        (
+            CW.AppendText('[gate.unit_tests]\ncommand = "echo bypass"\n'),
+            "gate",
+        ),
+    ],
+)
+def test_agent_config_write_requires_person_approval(repo, edit, needle):
+    res = CW.apply_edit(repo, edit, layer="local", person=False, agent="probe-agent")
+    assert res.error, res
+    assert needle in res.error.lower(), res.error
+
+
 @pytest.mark.parametrize("kind", ["set", "append", "block"])
 def test_a_dry_run_writes_nothing_for_any_edit(repo, kind):
     edit = {
