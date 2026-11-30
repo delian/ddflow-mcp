@@ -130,8 +130,10 @@ def dispose_finished(
     """
     if not (cfg.worktree.dispose_finished and cfg.worktree.remove_on_merge):
         return False, ""  # `remove_on_merge = false` is the standing "keep my trees" setting
-    if not it.worktree or it.adopted:
+    if it.adopted:
         return False, ""
+    if not it.worktree:
+        return _drop_branch(repo, cfg, log, it)
     path = W.load_path(repo, it.worktree)
     if not path.exists():
         return _drop_branch(repo, cfg, log, it)
@@ -164,6 +166,9 @@ def _drop_branch(repo: Path, cfg: Config, log: EventLog, it: Item) -> tuple[bool
         kind, _why = held.why("", it.branch)
         if kind:
             return False, ""
+        base = it.base or cfg.worktree.base_ref or W.default_branch(root)
+        if not W.is_merged(root, it.branch, base):
+            return False, f"branch {it.branch} kept: its tip is not merged into {base}"
         done = W.git(root, "branch", "-d", it.branch)
     if done.ok:
         return False, f"branch {it.branch} removed (its worktree was already gone)"

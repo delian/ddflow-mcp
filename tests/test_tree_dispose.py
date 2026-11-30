@@ -15,12 +15,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
+from helpers import git, rpc_call, tool_json
 
 from ddflow import api
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 from ddflow.infra.worktree import branch_exists
 from ddflow.services import onboard as ON
+from ddflow.surfaces.mcp import Server
 
 OK = 0
 
@@ -76,6 +78,15 @@ def test_finished_lane_cleanup_removes_only_its_tree_after_the_worker_leaves(rep
     assert _recorded_tree(repo) == ""
     assert sibling.exists()
     assert run_cli(repo, "cleanup", "--item", "T1", "--apply", agent="sweeper")[0] == 2
+
+    # A worktree removal can leave the branch behind. The subsequent cleanup only
+    # drops it once Git can prove that its tip is reachable from the base.
+    git(repo, "branch", "ddflow/T1")
+    result = rpc_call(Server(repo, "sweeper"), "ddflow_cleanup", item="T1", apply=True)
+    body = tool_json(result)
+    assert body["item"] == "T1" and body["performed"]
+    assert not branch_exists(repo, "ddflow/T1")
+    assert sibling.exists()
 
 
 def test_onboard_apply_records_the_tree_it_removed(repo):
