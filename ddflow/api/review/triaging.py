@@ -8,6 +8,7 @@ from typing import Any
 
 from ...core import blobref as B
 from ...core import outcome as O
+from ...core.digest import content_digest
 from ...infra import worktree as W
 from ...services import gates as GD
 from ...services import logblobs as LB
@@ -24,7 +25,7 @@ from ..gates import item_tree
 from ..knowledge.regression import _unresolved_tests
 from ..review_finding_ref import resolve as resolve_finding
 from .findings import _chunk_numbers, _finding_listing, _mirror_sibling_gates, _review_gate_ids
-from .records import _prior_evidence, _unrechecked_confirmed
+from .records import _item_intent, _prior_evidence, _unrechecked_confirmed
 from .triage_probe import (  # noqa: F401  (read here by callers and tests)
     _BARE_TEST,
     _NODE,
@@ -371,15 +372,18 @@ def _redo_hint(cfg, it, item: str, gate: str) -> str:
 
 
 def _reviewed_snapshot(repo: Path, cfg, st, it, called_from) -> dict[str, Any]:
-    """The `reviewed_paths` evidence of a round: the content of the item's changed set, so a
-    later triage compares those files and not the whole tree. {} when it cannot be read, or
-    for a review of no item."""
+    """The item intent and changed-set content a round starts with, for later change checks.
+
+    The intent digest covers review context that lives in the event log rather than the tree.
+    ``reviewed_paths`` is omitted when it cannot be read; a review of no item records neither.
+    """
     if it is None:
         return {}
+    evidence = {"reviewed_intent": content_digest(_item_intent(it))}
     wt, _held = item_tree(repo, cfg, st, it, called_from)
     paths = changed_paths(repo, it) if wt is not None and wt.exists() else None
     snap = RP.path_snapshot(wt, paths) if paths is not None and wt is not None else None
-    return {} if snap is None else {RP.REVIEWED_PATHS_FIELD: snap}
+    return evidence if snap is None else {**evidence, RP.REVIEWED_PATHS_FIELD: snap}
 
 
 def _moved_paths(repo: Path, it, wt, recorded: dict) -> list[str] | None:
