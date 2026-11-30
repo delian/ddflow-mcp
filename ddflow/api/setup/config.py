@@ -351,7 +351,7 @@ def configure(
         stamp: dict[str, Any] = {}
         if approval:
             refused, stamp = _approval_stamp(log, cfg, edit, layer, approval, marked)
-            if refused:
+            if refused is not None:  # an Outcome that refused is falsy
                 return refused
         write = _set_knob if edit.set else _append_blocks
         return write(
