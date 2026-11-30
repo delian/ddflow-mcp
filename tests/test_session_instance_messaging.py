@@ -12,6 +12,7 @@ from conftest import run_cli
 from ddflow import api
 from ddflow.api.setup.session import _lifecycle_lines
 from ddflow.config import Config
+from ddflow.core import outcome as O
 from ddflow.infra import procowner as PO
 from ddflow.infra.log import EventLog
 from ddflow.services import session_mail as SM
@@ -241,3 +242,48 @@ def test_mcp_family_and_cli_use_the_same_local_mailbox(project, monkeypatch):
     assert call("peer", "ack", id=mid)["receipt"]["status"] == "acknowledged"
     use(monkeypatch, sender)
     assert call("control", "receipt", id=mid)["receipt"]["status"] == "acknowledged"
+
+
+def test_live_notifier_acceptance_keeps_queue_and_only_runs_once(project, monkeypatch):
+    from ddflow.services.wake import sinks
+
+    sender = session(project, "control", "codex")
+    recipient = session(project, "peer", "opencode")
+    use(monkeypatch, sender)
+    assert run_cli(project, "config", "--set", "wake.sink", "command")[0] == 0
+    requests = []
+
+    def notify(_log, _cfg, _repo, target, reason, payload):
+        requests.append((target, reason, payload))
+        return O.ok("wake")
+
+    monkeypatch.setattr(sinks, "wake", notify)
+    sent = api.session_message(
+        project, recipient["address"], "private text", agent="control", key="retry", live=True
+    )
+    assert sent.data["live"] == "accepted"
+    assert requests == [(recipient["address"], "message", sent.data["id"])]
+    replay = api.session_message(
+        project, recipient["address"], "private text", agent="control", key="retry", live=True
+    )
+    assert replay.data["live"] == "replayed"
+    assert replay.data["receipt"]["status"] == "queued"
+    assert len(requests) == 1
+
+
+def test_instance_queue_refuses_full_and_unknown_record_reference(project, monkeypatch):
+    sender = session(project, "control", "codex")
+    recipient = session(project, "peer", "opencode")
+    use(monkeypatch, sender)
+    assert run_cli(project, "config", "--set", "lease.inbox_max_pending", "1")[0] == 0
+    target = recipient["address"]
+    assert api.session_message(project, target, "item", agent="control", item="missing").exit == 3
+    assert (
+        api.session_message(project, target, "decision", agent="control", decision="missing").exit
+        == 3
+    )
+    assert api.session_message(project, target, "first", agent="control").ok
+    full = api.session_message(project, target, "second", agent="control")
+    assert full.exit == 3 and full.data["receipt"]["status"] == "refused"
+    use(monkeypatch, recipient)
+    assert api.session_inbox(project, agent="peer").data["count"] == 1

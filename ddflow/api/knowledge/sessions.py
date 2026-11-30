@@ -99,6 +99,20 @@ def session_note(
     return O.ok("session.note", session=sid, how=how, item=item or "")
 
 
+def _notify_message(log, cfg, repo: Path, receipt: dict, fresh: bool) -> str:
+    if not fresh:
+        return "replayed"
+    if cfg.wake.sink != "command":
+        return "unsupported"
+    # The configured notifier sees only the verified route and receipt ID. The mailbox
+    # committed already. A notifier failure cannot roll back that acceptance.
+    try:
+        result = WAKE.wake(log, cfg, repo, receipt["recipient"], "message", receipt["id"])
+    except (OSError, ValueError):
+        return "failed"
+    return "accepted" if result.ok else "failed"
+
+
 def session_message(  # noqa: PLR0913 -- shared CLI/MCP message fields
     repo: Path,
     to: str,
@@ -114,12 +128,7 @@ def session_message(  # noqa: PLR0913 -- shared CLI/MCP message fields
     live: bool = False,
     legacy_agent: bool = False,
 ) -> O.Outcome:
-    """Durably queue a message for ``to``'s next wait, watch, heartbeat or brief.
-
-    Queue acceptance is NOT delivery or acknowledgement: ``sent`` stays false until a
-    transport can prove delivery (this command has no such transport). The pending route
-    names the new portable fallback: the receiver's next brief drains the same inbox.
-    """
+    """Queue a local instance or legacy agent message. Queue acceptance leaves it pending."""
     log, cfg, _st = _load(repo, agent)
     if not legacy_agent and to.startswith(("session:", "lane:")):
         try:
@@ -139,21 +148,7 @@ def session_message(  # noqa: PLR0913 -- shared CLI/MCP message fields
             return O.refused("session.message", str(exc), to=to, status="refused")
         if receipt["status"] == "refused":
             return O.refused("session.message", receipt["reason"], to=to, receipt=receipt)
-        notice = ""
-        if live:
-            notice = "unsupported"
-            if not fresh:
-                notice = "replayed"
-            elif cfg.wake.sink == "command":
-                # A configured notifier sees only the verified route and the receipt ID.
-                # Mailbox acceptance already committed, so notifier failure cannot roll it back.
-                try:
-                    notified = WAKE.wake(
-                        log, cfg, repo, receipt["recipient"], "message", receipt["id"]
-                    )
-                    notice = "accepted" if notified.exit == O.OK else "failed"
-                except (OSError, ValueError):
-                    notice = "failed"
+        notice = _notify_message(log, cfg, repo, receipt, fresh) if live else ""
         return O.ok(
             "session.message",
             to=to,
