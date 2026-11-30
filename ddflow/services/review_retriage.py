@@ -37,7 +37,7 @@ def settled_by_retriage(
         f"every finding of {gate} already has a verdict and its review budget is spent "
         f"({used} of {cap} rounds), so a further round would add nothing: re-state one verdict "
         f"(`ddflow review triage {item} --gate {gate} --finding 1 --refuted|--confirmed "
-        '--probe "..."`) and the gate settles from the verdicts on record, as long as every '
+        '--probe "..." --replace`) and the gate settles from the verdicts on record, as long as every '
         "file changed since that round is one a confirmed finding cites (its fix) or one "
         "[review].triage_ignore_globs or doc_globs exempts (tests, reviewed docs), and a "
         "confirmed verdict means the finding is fixed. Any other changed file (another module, a "

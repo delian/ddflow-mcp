@@ -8,10 +8,10 @@ system temp directory is used only when the operator opts in (``[tmp].allow_syst
 
 * `shared_root` / `lane_dir` resolve the folders (pure; ``create=True`` makes them).
 * `active` is the scope a command runs in: `tempfile`, `fsio` and the environment every child
-  inherits (``TMPDIR``, pytest's ``PYTEST_DEBUG_TEMPROOT``) point at the lane folder. It makes
-  nothing until something asks for a temporary path.
+  inherits (``TMPDIR``, pytest's ``PYTEST_DEBUG_TEMPROOT``) point at the lane folder, which is
+  private and present from the moment it is exported.
 * `env_for` is the environment of a child started for ANOTHER lane (a lane launch): that lane's own
-  folder, never the launcher's.
+  private folder, never the launcher's.
 * `socket_dir` is a short per-lane folder for Unix sockets (a path is at most 107 bytes); it fails
   closed, naming the length, rather than hand back a path `bind` would refuse. (The pty adapter,
   `adapters.pty`, can also reach a longer path through a directory descriptor on Linux; a socket user
@@ -115,14 +115,21 @@ def make_private(d: Path) -> None:
         d.chmod(0o700)
 
 
-def env_for(repo: Path, cfg: Config, lane: str, *, create: bool = False) -> dict[str, str]:
-    """The environment a child started for ``lane`` gets: its OWN lane folder as ``TMPDIR`` and
-    ``PYTEST_DEBUG_TEMPROOT`` (not the launcher's), and with ``[tmp].cache_in_project`` the package
-    caches inside the project. Empty for the system opt-in."""
+def env_for(repo: Path, cfg: Config, lane: str, *, create: bool = True) -> dict[str, str]:
+    """The environment a child started for ``lane`` gets: its OWN lane folder as ``TMPDIR``,
+    ``TMP``, ``TEMP`` and ``PYTEST_DEBUG_TEMPROOT`` (not the launcher's), plus package caches
+    inside the project. These variables route harness/runtime/tool-output temp spills to the
+    lane root. The folder is made private before export; ``create=False`` is for a caller that
+    already made it. Empty for the system opt-in."""
     if is_system(repo, cfg):
         return {}
     lane_path = lane_dir(repo, cfg, lane, create=create)
-    env = {"TMPDIR": str(lane_path), "PYTEST_DEBUG_TEMPROOT": str(lane_path)}
+    env = {
+        "TMPDIR": str(lane_path),
+        "TMP": str(lane_path),
+        "TEMP": str(lane_path),
+        "PYTEST_DEBUG_TEMPROOT": str(lane_path),
+    }
     if cfg.tmp.cache_in_project:
         cache = shared_root(repo, cfg) / "cache"
         env["UV_CACHE_DIR"] = str(cache / "uv")
@@ -141,8 +148,8 @@ def lane_env(repo: Path, cfg: Config, lane: str) -> dict[str, str]:
 @contextlib.contextmanager
 def active(repo: Path, cfg: Config, lane: str) -> Iterator[Path]:
     """Run a block with the lane's temp folder as the process's temp directory (``tempfile``,
-    `fsio`, and the environment of every child). Nothing is created until a temporary path is
-    asked for. The system opt-in changes nothing."""
+    `fsio`, and the environment of every child). The folder is made before it is exported.
+    The system opt-in changes nothing."""
     path = lane_dir(repo, cfg, lane)
     if is_system(repo, cfg):
         yield path
@@ -158,7 +165,7 @@ def active(repo: Path, cfg: Config, lane: str) -> Iterator[Path]:
     _OPEN.append((path, int(cfg.tmp.max_bytes), Path(repo), cfg))
     try:
         with fsio.temp_scope(
-            shared, path, env_for(repo, cfg, lane), make=lambda: make_private(path)
+            shared, path, env_for(repo, cfg, lane, create=False), make=lambda: make_private(path)
         ):
             yield path
     finally:
@@ -223,7 +230,8 @@ def _pytest_current_alias(path: Path) -> bool:
     The link may be absolute (pytest's normal form) or relative, but its target must be a direct
     sibling numbered test directory with the same (possibly length-truncated) basename prefix.
     The target is inspected without following the link, and its real contents are still measured
-    under that numbered path. Any escape, non-directory, dangling or additional alias is invalid.
+    under that numbered path. Any escape, non-directory or additional alias is invalid; a dangling
+    direct sibling is stale cleanup state after its numbered target has been removed.
     """
     if not path.name.endswith("current") or not _pytest_invocation(path):
         return False
@@ -241,6 +249,8 @@ def _pytest_current_alias(path: Path) -> bool:
         return False
     try:
         info = (path.parent / target.name).stat(follow_symlinks=False)
+    except FileNotFoundError:
+        return True
     except OSError:
         return False
     return stat.S_ISDIR(info.st_mode) and not stat.S_ISLNK(info.st_mode)
@@ -344,7 +354,11 @@ def usage(path: Path, *, max_files: int = SCAN_MAX_FILES) -> Usage:
             info = entry.stat(follow_symlinks=False)
             mode = info.st_mode
             if stat.S_ISLNK(mode):
-                if _pytest_invocation(child) and not _pytest_current_alias(child):
+                if (
+                    invocation is None
+                    and _pytest_invocation(child)
+                    and not _pytest_current_alias(child)
+                ):
                     raise _AliasedInvocation("aliased pytest invocation root")
                 continue
             if stat.S_ISDIR(mode):

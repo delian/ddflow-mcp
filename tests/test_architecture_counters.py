@@ -32,8 +32,15 @@ from architecture_guards_support import (
     _unreferenced,
 )
 
+from ddflow.config import Config
+
 #: What this checks, read by `ddflow tests --item`: see test_architecture_guards.py.
-GOVERNS = ("ddflow/**", ".importlinter", "tests/guard_baselines/**")
+GOVERNS = (
+    "ddflow/**",
+    ".importlinter",
+    "tests/guard_baselines/**",
+    "tests/architecture_guards_support.py",
+)
 
 
 def _iter_counter_cases() -> Iterator[tuple[str, str, int]]:
@@ -129,11 +136,41 @@ def test_the_unreferenced_census_counts_what_it_says() -> None:
         "b.py": "from a import used\nimport a\na.by_attr()\nCMD = 'from a import in_string as m; m()'\n",
         "c.py": 'row = {"last_seen": "last_seen", "watch.last_seen": "watch.last_seen"}\n',
         "d.py": '__all__ = ["public_api"]\n__all__ += ["public_api_two"]\n__all__.extend(["public_api_three"])\n',
+        "e.py": "@rule\ndef registered(): pass\n@functools.cache\ndef dead_cache(): pass\ndef uncovered(): pass\n",
     }
     assert _unreferenced(sources) == [
         "a.py:2 dead",
         "a.py:6 last_seen",
+        "e.py:4 dead_cache",
+        "e.py:5 uncovered",
     ]
+
+
+def _assert_unreferenced_source_budget(cap: int) -> None:
+    if not cap:
+        return
+    assert (ROOT / "tests/architecture_guards_support.py").stat().st_size <= cap
+
+
+def test_unreferenced_source_stays_within_file_size_budget() -> None:
+    cap = Config.load(ROOT).quality.max_file_bytes
+    if not cap:
+        pytest.skip("file-size checks disabled by quality.max_file_bytes=0")
+    _assert_unreferenced_source_budget(cap)
+
+
+@pytest.mark.parametrize("configured", [0, 32000])
+def test_unreferenced_source_respects_the_configured_file_size_budget(
+    monkeypatch, configured: int
+) -> None:
+    monkeypatch.setenv("DDFLOW_QUALITY_MAX_FILE_BYTES", str(configured))
+    cap = Config.load(ROOT).quality.max_file_bytes
+    assert cap == configured
+    _assert_unreferenced_source_budget(cap)
+
+
+def test_file_size_budget_check_selects_when_its_measured_source_changes() -> None:
+    assert "tests/architecture_guards_support.py" in GOVERNS
 
 
 def test_every_guard_has_its_own_baseline_file_and_nothing_else_is_there() -> None:

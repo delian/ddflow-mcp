@@ -65,6 +65,75 @@ def test_a_path_the_item_changes_now_and_the_round_never_saw_is_named(tmp_path):
     assert "other.py" in out.why
 
 
+def _matching_final_tree(tmp_path):
+    from types import SimpleNamespace
+
+    from ddflow.config import Config
+    from ddflow.services import gates as G
+
+    d = _tree(tmp_path)
+    it = _item(path_snapshot(d, ["mine.py"]))
+    it.base = subprocess.run(
+        ["git", "-C", str(d), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    (d / "other.py").write_text("2\n")
+    _git(d, "add", "other.py")
+    _git(d, "commit", "-qm", "branch gained a file while review ran")
+    head = subprocess.run(
+        ["git", "-C", str(d), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    # The round's final tree matches HEAD, but its input snapshot did not include other.py.
+    it.gates["critic"].evidence["tree_sha"] = f"{head}+clean"
+    it.gates["critic"].evidence["review_kind"] = "full"
+    state = SimpleNamespace(items={"T1": it})
+    notes = G.stale_evidence_detail(state, Config(), "T1", d, landed=head)
+    assert notes == [], "the whole-tree digest alone cannot expose the missing input file"
+    return d, it, notes, head
+
+
+def test_a_matching_final_tree_cannot_hide_unreviewed_new_files_B864dbb6c52(tmp_path):
+    """B864dbb6c52: reviewed_paths stays authoritative when a commit lands mid-review."""
+    d, it, notes, head = _matching_final_tree(tmp_path)
+    (out,) = C.refine_stale_notes(notes, it, d, head, ["mine.py", "other.py"])
+    assert "other.py" in out.why
+
+
+def test_disjoint_reuse_cannot_hide_unreviewed_new_files_Ba2b258f157(tmp_path):
+    """Ba2b258f157: the disjoint policy receives the same input-snapshot check."""
+    d, it, notes, head = _matching_final_tree(tmp_path)
+    (out,) = C.refine_stale_notes(notes, it, d, head, ["mine.py", "other.py"], reuse="disjoint")
+    assert "other.py" in out.why
+
+
+def test_an_unknown_changed_set_emits_no_synthetic_note_Bde337082cd(tmp_path):
+    """Bde337082cd: no moved paths can be claimed when the changed set is unreadable."""
+    d = _tree(tmp_path)
+    it = _item(path_snapshot(d, ["mine.py"]))
+    assert C.refine_stale_notes([], it, d, "", None) == []
+
+
+def test_an_empty_snapshot_emits_no_synthetic_note_Bde337082cd(tmp_path):
+    """Bde337082cd: an unreadable input snapshot is not proof of moved content."""
+    d = _tree(tmp_path)
+    it = _item({})
+    assert C.refine_stale_notes([], it, d, "", ["mine.py"]) == []
+
+
+def test_non_review_passed_gate_with_snapshot_is_not_candidate_Be19d4a3108(tmp_path):
+    """Be19d4a3108: reviewed_paths appears on manual gate records too."""
+    d, it, notes, head = _matching_final_tree(tmp_path)
+    it.gates = {
+        "research": SimpleNamespace(
+            outcome="passed",
+            evidence={
+                "reviewed_paths": it.gates["critic"].evidence["reviewed_paths"],
+                "tree_sha": f"{head}+clean",
+            },
+        )
+    }
+    assert C.refine_stale_notes(notes, it, d, head, ["mine.py", "other.py"]) == []
+
+
 def test_a_landed_commit_is_compared_by_its_own_tree(tmp_path):
     d = _tree(tmp_path)
     it = _item(path_snapshot(d, ["mine.py"]))

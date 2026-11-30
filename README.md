@@ -645,6 +645,12 @@ needs a line written by hand here.
 </details>
 <!-- ddflow:end README/commands -->
 
+`ddflow paths --match TEXT` keeps only items whose id contains `TEXT` (case-insensitive).
+Its tables honour `[output].max_rows` and `[output].max_chars`; `--limit N` overrides the
+row limit for one call, a truncated answer names the next `--cursor`, and `--full` lifts
+both caps when `[output].allow_full` permits it. MCP `ddflow_view action=paths` and
+`ddflow_paths` accept the equivalent `match`, `limit`, `cursor` and `full` arguments.
+
 ### Agent portability
 
 One canonical driver, [`templates/drivers/implement-phase.md`](ddflow/templates/drivers/implement-phase.md),
@@ -748,7 +754,7 @@ ddflow.surfaces.tool_table README.md` rewrites it, and refuses a table edited by
 given `--force`) and a test fails when it differs, so its count, groups and tiers cannot
 drift. The groups are the ones `ddflow help` prints.
 
-<!-- ddflow:begin README/tools sha=7f4658884f63 -->
+<!-- ddflow:begin README/tools sha=5712088db23a -->
 **Profiles** (`[mcp].tools`; nothing a profile hides is removed: every tool and every old name stays callable):
 
 - `lean` (17 tools): the default (`[mcp].tools = auto`): the 10 hot singles and 7 families
@@ -853,7 +859,7 @@ drift. The groups are the ones `ddflow help` prints.
 | Gates and review | `ddflow_gate_verify` | core | Break what a gate guards and require it to NOTICE: applies each mutation registered on the gate, runs it… |
 | Gates and review | `ddflow_pins` | all | BEFORE rewording an instruction file (rulebook, driver, AGENTS.md, CLAUDE.md, prompt template): which of its… |
 | Gates and review | `ddflow_review` | core | Run the configured cross-family reviewer over an item's diff and record the result: the critic gate… |
-| Gates and review | `ddflow_review_triage` | standard | Record your triage of ONE finding of an item's recorded `ddflow review`: it is refuted (probe = the run that… |
+| Gates and review | `ddflow_review_triage` | standard | Triage ONE recorded finding: refuted (probe proves false) or confirmed (probe names fix/test). |
 | Gates and review | `ddflow_reviewers_detect` | all | Probe well-known local ports for an OpenAI-compatible model server (ollama, vLLM, LM Studio, llama.cpp… |
 | Gates and review | `ddflow_reviewers_list` | standard | Show the configured reviewers, their families and which gates they serve. |
 | Gates and review | `ddflow_tests` | standard | AFTER EACH CHANGE: the tests your change reaches (changed tests, tests importing a changed module directly… |
@@ -896,8 +902,8 @@ drift. The groups are the ones `ddflow help` prints.
 | What the project remembers | `ddflow_session_ask` | all | File an approval request for a gated command (complete --force, gate skip, claim --force ...); returns its… |
 | What the project remembers | `ddflow_session_asks` | all | Your own approval requests and their state (pending, approved, spent). |
 | What the project remembers | `ddflow_session_end` | core | Close a session with a summary of what it achieved. |
-| What the project remembers | `ddflow_session_inbox` | all | Read the lane's delivered messages again: `ddflow heartbeat` delivers and RETAINS them for… |
-| What the project remembers | `ddflow_session_message` | all | Put a message in a lane's inbox: the receiver sees it, fenced as untrusted data, at its next wait, watch or… |
+| What the project remembers | `ddflow_session_inbox` | all | Read the lane's delivered messages again: wait, watch, heartbeat or brief delivers and RETAINS them for… |
+| What the project remembers | `ddflow_session_message` | all | Durably queue a message in a lane's inbox: the receiver sees it, fenced as untrusted data, at its next wait… |
 | What the project remembers | `ddflow_session_note` | core | Record something that happened during a session which is neither an operator prompt nor a decision — a… |
 | What the project remembers | `ddflow_session_prompt` | core | Record the operator's prompt verbatim. |
 | What the project remembers | `ddflow_session_start` | core | Open a session for provenance logging. |

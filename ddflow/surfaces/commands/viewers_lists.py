@@ -51,6 +51,12 @@ _ALL_HELP = {
     "": "list every row, not one page (up to the most a list gives)",
 }
 _SHARED_FLAGS = ("state", "phase", "tag", "owner", "since", "match")
+_PRIORITY_PARAM = Param(
+    "priority",
+    type="boolean",
+    cli_only=True,
+    help="include the stored priority column in text output (JSON rows always carry it; no reordering)",
+)
 
 
 #: Phases are few and a page of them hides most (199 phases, 50 shown, the oldest-touched
@@ -86,6 +92,8 @@ def _filter_params(kind: str) -> tuple[Param, ...]:
     # Every kind takes --all so one command line works for any kind; only bugs and lessons
     # narrow by default, so for the others it changes nothing.
     out.append(Param("all", type="boolean", help=_ALL_HELP.get(kind, _ALL_HELP[""])))
+    if kind == "task":
+        out.append(_PRIORITY_PARAM)
     if kind == "bug":
         out.append(
             Param("item", default=None, help="only bugs filed in or against this queue item id")
@@ -124,10 +132,12 @@ _CONTROL = re.compile(
 )
 
 
-def _line(kind: str, r: dict[str, Any]) -> str:
+def _line(kind: str, r: dict[str, Any], *, priority: bool = False) -> str:
     parts = [f"  {r['id']:<18} {r['state']:<10}"]
     if kind == "phase":
         parts.append(f" {r['done']}/{r['total']:<4}")
+    if priority:
+        parts.append(f" {r['priority']:>8}")
     parts.append(f" {_CONTROL.sub('', r['title'])}")
     tail = [x for x in (r["owner"] and f"@{r['owner']}", r["updated"][:10]) if x]
     if tail:
@@ -223,9 +233,9 @@ def _warn_cut(out, c: Ctx) -> None:
         print(cut_notice(out.data), file=sys.stderr)
 
 
-def _print_rows(kind: str, out, defaulted: bool) -> None:
+def _print_rows(kind: str, out, defaulted: bool, *, priority: bool = False) -> None:
     for r in out.data["rows"]:
-        print(_line(kind, r))
+        print(_line(kind, r, priority=priority))
     d = out.data
     if d["clamped_from"]:
         print(f"\n(--limit {d['clamped_from']} cut to {d['limit']}, the most a list gives)")
@@ -263,7 +273,7 @@ def cmd_list(a, c: Ctx) -> int:
     if out.exit != OK:
         print(out.reason, file=sys.stdout if out.exit == NOTHING else sys.stderr)
         return out.exit
-    _print_rows(kind, out, defaulted)
+    _print_rows(kind, out, defaulted, priority=getattr(a, "priority", False))
     _warn_cut(out, c)
     return OK
 

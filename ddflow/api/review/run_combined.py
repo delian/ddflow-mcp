@@ -38,7 +38,13 @@ _LENSES = {
 
 def _combined_change_lines(cfg, st, args, plain: bool, alike: bool) -> tuple[int, bool]:
     """Diff size and whether this scope is eligible to combine; zero is a real size."""
-    if not (plain and alike):
+    approved_delta = (
+        args["force"]
+        and args["approval"] not in ("", "request")
+        and args["delta"]
+        and not (args["chunks"] or args["commit"] or args["base"])
+    )
+    if not ((plain or approved_delta) and alike):
         return 0, False
     under = int(cfg.review.combined_under_lines or 0)
     if under > 0 or (args["force"] and args["approval"]):
@@ -74,10 +80,12 @@ def _review_gates(asked: list[str], args: dict[str, Any]) -> O.Outcome:
     Combined: ONE full review whose intent names every gate's lens, recorded for each gate
     with the same findings and a shared `review_id` (each gate's findings are triaged on
     that gate). Only for a plain review of known lenses (`_LENSES`), served by the same
-    reviewers, with every gate in budget: `--chunk`, `--delta`, `--commit` and `--base` work on one gate's record. An
-    approved forced round stays combined even over the line threshold: separating it would
-    spend one single-use approval per gate (Bea2c015b5e). An agent's unapproved forced call
-    is preflighted against every capped sibling before any gate runs; a terminal person's
+    reviewers, with every gate in budget: `--chunk`, `--commit` and `--base` work on one
+    gate's record, as does `--delta` without a real multi-gate force approval. An approved
+    forced round (including its delta form) stays combined even over the line threshold:
+    separating it would spend one single-use approval per gate (Bea2c015b5e, B9b814e16c8).
+    The delta form upgrades to a full review of the same tree. An agent's unapproved forced
+    call is preflighted against every capped sibling before any gate runs; a terminal person's
     reason-forced call, or one fully covered by standing grants, runs gate by gate so each
     gate keeps its own forcing evidence. The change is measured as the changed lines of the
     diff a full review would send.
@@ -220,14 +228,15 @@ def _review_combined(asked, args, lines: int, under: int, log, cfg) -> O.Outcome
         else f"{lines} changed line(s) in an explicitly approved forced round"
     )
     say(f"combined review {rid}: {why}, so one review stands for {names}")
-    # A FULL round whatever `delta_default` says: the other gates copy its record, and a
-    # delta's record is merged with the first gate's own earlier findings.
+    # A FULL round whatever `delta_default` or an approved forced `--delta` says: every gate
+    # copies one record, whose coverage must therefore span all of their earlier findings.
     out = _run()._review_gate(
         **{
             **args,
             "gate": asked[0],
             "intent": intent,
             "full": True,
+            "delta": False,
             "extra_evidence": {"review_id": rid, "combined_gates": asked},
         }
     )

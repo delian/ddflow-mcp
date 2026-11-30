@@ -22,7 +22,17 @@ def test_task_add_refuses_an_unknown_need_and_writes_nothing(repo):
     code, out, err = run_cli(repo, "task", "add", "T", "--title", "t", "--needs", "NO-SUCH-ID")
     assert code != 0
     assert "NO-SUCH-ID" in out + err
+    assert "--allow-unknown-needs" in out + err
     assert "T" not in _items(repo)  # nothing filed: the refusal leaves the queue unchanged
+
+
+def test_cross_repo_unknown_need_names_the_allow_unknown_needs_flag(repo):
+    _two(repo)
+    code, out, err = run_cli(repo, "task", "add", "T", "--title", "t", "--needs", "other:repo/T7")
+    assert code != 0
+    assert "other:repo/T7" in out + err
+    assert "--allow-unknown-needs" in out + err
+    assert "T" not in _items(repo)
 
 
 def test_task_add_names_the_nearest_real_id(repo):

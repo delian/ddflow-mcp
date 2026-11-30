@@ -134,6 +134,14 @@ def _cleared_after_delta(runs: list, digest: str) -> bool:
         ev = run.evidence or {}
         if _cleared_by_unchanged_delta(ev, digest):
             cleared = True
+        elif str(ev.get("status") or "").upper() in ("UNAVAILABLE", "ERROR", "PARTIAL"):
+            # Neutral runs neither clear an uncleared finding nor undo a prior clearing.
+            if digest in _digests_of(ev):
+                cleared = False
+        elif _complete_full_review(ev) and digest not in _digests_of(ev):
+            # A complete clean full recheck is an independent recheck of the fixed tree.
+            # It clears the old confirmed finding even if it did not re-carry it.
+            cleared = True
         elif _is_delta_round(ev):
             cleared = digest not in set(ev["delta_raised"] or [])
         elif (
@@ -306,6 +314,6 @@ def _confirmed_blockers(
         + "; ".join(rows)
         + f". Fix it and re-review (`ddflow review {it.id} --gate <gate> --delta`), file it as a "
         "bug or task and name its id in the triage probe (`ddflow review triage ... --confirmed "
-        '--probe "filed as <id>"`), or the OPERATOR waives it with `ddflow gate skip '
+        '--probe "filed as <id>" --replace`), or the OPERATOR waives it with `ddflow gate skip '
         f"{it.id} <gate> --reason ...` (forcing the completion does not lift it)."
     ]
