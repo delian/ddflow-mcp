@@ -108,6 +108,25 @@ def _shown_keys(cur: SN.Seen) -> set[tuple[int, str, str, str, str]]:
     return out
 
 
+def _displayed(entries: list[CF.Entry], text: str) -> tuple[list[CF.Entry], list[CF.Entry]]:
+    """Partition non-lane entries into those the door text carried and those left pending."""
+    return (
+        [e for e in entries if _fence(e) in text],
+        [e for e in entries if _fence(e) not in text],
+    )
+
+
+def _replay_extra(
+    cur: SN.Seen, next_mark: int, shown: list[CF.Entry]
+) -> dict[str, list[list[object]]]:
+    """JSON replay IDs above ``next_mark``; older IDs can never be read again."""
+    keys = sorted(
+        {*_shown_keys(cur), *(_entry_key(e) for e in shown)},
+        key=lambda key: (key[0], key[1:]),
+    )
+    return {"shown_after": [list(key) for key in keys if key[0] > next_mark]}
+
+
 def _unshown(found: list[CF.Entry], cur: SN.Seen) -> list[CF.Entry]:
     """Remove only entries this reader already saw while omitted entries remain pending."""
     after = cur.extra.get("lane_after")
@@ -148,19 +167,14 @@ def _ack(
     # later lines, preserving their exact-once order when one door cuts for length.
     first_cut = next((i for i, e in enumerate(lanes) if _fence(e) not in text), len(lanes))
     shown_lanes, cut_lanes = lanes[:first_cut], lanes[first_cut:]
-    others = [e for e in found if e.kind != NT.KIND]
-    shown_others = [e for e in others if _fence(e) in text]
-    cut = [*cut_lanes, *(e for e in others if _fence(e) not in text)]
+    shown_others, cut_others = _displayed([e for e in found if e.kind != NT.KIND], text)
+    cut = [*cut_lanes, *cut_others]
     kinds = CF.summarize(found)["kinds"]
     if cut and (shown_lanes or shown_others):
         next_mark = min(e.lamport for e in cut) - 1
         # Entries at or below the new mark can never be read again; retaining their keys would
         # only grow the cursor. The rest are replay identities, not record text or secrets.
-        shown = sorted(
-            {*_shown_keys(cur), *(_entry_key(e) for e in shown_others)},
-            key=lambda key: (key[0], key[1:]),
-        )
-        extra: dict[str, Any] = {"shown_after": [list(key) for key in shown if key[0] > next_mark]}
+        extra: dict[str, Any] = _replay_extra(cur, next_mark, shown_others)
         if cut_lanes and shown_lanes:
             last = max(shown_lanes, key=_lane_key)
             extra["lane_after"] = [last.lamport, last.id]
