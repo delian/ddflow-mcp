@@ -29,5 +29,6 @@ forced past: land the fix, or a person sets `warn`.
 
 Prompt examples: "is main green?" is `ddflow main` (over MCP the `main` object of `ddflow_status` (`ddflow_view` with `action=status`), which has the state, the owner, the fix task and the new failing ids; `--file` and `--full` are CLI only);
 "let merges through while main is red" is `ddflow config merge.when_main_red warn` (an agent
-needs a person's approval: add `--approval request`, then re-run with the answered id).
+needs a person's approval: add `--approval request`, then re-run with the answered id; MCP
+`ddflow_configure` takes no approval id yet, so use the command line).
 

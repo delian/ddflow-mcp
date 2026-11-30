@@ -13,6 +13,7 @@ import pytest
 from conftest import run_cli
 
 from ddflow.services import configwrite as CW
+from ddflow.services.approvals import config_guard as AG
 
 AGENT = "probe-agent"
 LAYERS = ("file", "local")
@@ -87,11 +88,12 @@ def test_an_agent_may_still_edit_what_leaves_the_protected_values_alone(repo):
         res = _agent_write(repo, edit, "file")
         assert res.error == "", (edit, res.error)
     held = tomllib.loads(_text(repo, "file"))
-    assert held["gate"]["unit_tests"]["command"] == "p"
+    assert held["gate"]["unit_tests"] == {"command": "p", "timeout_s": 60}
+    assert held["lease"]["ttl_s"] == 5400 and held["memory"]["max_chars"] == 200
 
 
 def test_a_person_and_an_approved_agent_still_write_them(repo):
-    edit = SPELLINGS["gate table"]
+    edit = _pairs("gate.unit_tests", '{ command = "echo mine" }')
     assert CW.apply_edit(repo, edit, person=True).error == ""
     approved = CW.apply_edit(
         repo,
@@ -101,6 +103,17 @@ def test_a_person_and_an_approved_agent_still_write_them(repo):
         approved=True,
     )
     assert approved.error == "", approved.error
+    held = tomllib.loads(_text(repo, "file"))
+    assert held["gate"]["unit_tests"]["command"] == "echo mine"
+    assert held["merge"]["when_main_red"] == "warn"
+
+
+@pytest.mark.parametrize("key", AG.APPROVAL_SENSITIVE_KEYS)
+def test_every_protected_key_is_refused_when_it_appears_or_goes(key):
+    section, _, knob = key.partition(".")
+    held = {section: {knob: "x"}}
+    for prev, now in (({}, held), (held, {})):
+        assert key in AG.agent_problem(prev, now)
 
 
 @pytest.mark.parametrize("person", [True, False])
