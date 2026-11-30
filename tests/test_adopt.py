@@ -164,8 +164,24 @@ def test_the_project_instruction_block_stays_short(repo):
     block = text.split("ddflow:begin rules/work-queue")[1].split("ddflow:end rules/work-queue")[0]
     words = len(block.split())
     assert words < 400, f"the managed block has grown to {words} words"
-    for must in ("ddflow_brief", "Claim before you edit", "unavailable", "Exit codes"):
+    for must in (
+        "ddflow_brief", "Claim before you edit", "Delegate implementation by default",
+        "never delegate again", "unavailable", "Exit codes",
+    ):
         assert must in block, f"the block lost {must!r}"
+
+
+def test_delegate_adoption(repo):
+    from ddflow.services.adopt._skills import skill_path
+    names = "codex,claude,copilot,kilo,opencode"
+    assert run_cli(repo, "adopt", "--agents", names)[0] == 0
+    docs = [(repo / skill_path(a)).read_text() for a in names.split(",")]
+    for s in (
+        "genuine implementation request", "create no item, claim or worker",
+        "known nonblocking", "detached `process` fallback", "`manual` fallback",
+        "never delegates onward",
+    ):
+        assert all(s in t for t in docs), s
 
 
 def test_every_supported_agent_is_named_where_a_user_would_look(repo):

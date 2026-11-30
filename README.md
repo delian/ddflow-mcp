@@ -512,7 +512,7 @@ command parser (`python -m ddflow.surfaces.command_table README.md` rewrites it,
 `ddflow pins regenerate` does so after a merge), so a command added on another branch never
 needs a line written by hand here.
 
-<!-- ddflow:begin README/commands sha=c0e182e0fe4a -->
+<!-- ddflow:begin README/commands sha=7f227c885d8a -->
 <details><summary>All 124 commands</summary>
 
 | Command | What it does |
@@ -611,7 +611,7 @@ needs a line written by hand here.
 | `ddflow mcp` | run the MCP stdio server over this repository |
 | `ddflow search` | search tasks, phases, bugs, research, decisions, lessons, sessions, prompts, rules, skills, agents, jobs… |
 | `ddflow identify` | who this shell is and which layer named it (declaring is `--agent` / DDFLOW_AGENT) |
-| `ddflow list` | list tasks, phases, bugs, research notes, lessons or sessions (what `<kind> list` shows); `search --query… |
+| `ddflow list` | list tasks, phases, bugs, research notes, decisions, lessons or sessions (what `<kind> list` shows); `search… |
 | `ddflow archdeps` | the external-dependency census: families, importing modules, home, violations |
 | `ddflow changes` | what changed in the log since you last looked: rules, decisions, lessons; binding first |
 | `ddflow checkpoint` | commit the event shards alone, mid-task, so a clone or pull sees the log |
