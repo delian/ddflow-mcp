@@ -49,7 +49,7 @@ class Native:
     message_arg: str = "prompt"
     name_arg: str = "description"
     name_disallowed: str = ""
-    name_separator: str = "_"
+    name_separator: str | None = None
     name_lowercase: bool = False
     name_max_chars: int = 0  #: zero leaves the generated name untruncated
 
@@ -104,7 +104,7 @@ def _native(raw: dict[str, Any] | None) -> Native | None:
         message_arg=raw.get("message_arg", "prompt"),
         name_arg=raw.get("name_arg", "description"),
         name_disallowed=raw.get("name_disallowed", ""),
-        name_separator=raw.get("name_separator", "_"),
+        name_separator=raw.get("name_separator"),
         name_lowercase=raw.get("name_lowercase", False),
         name_max_chars=raw.get("name_max_chars", 0),
     )
@@ -333,14 +333,15 @@ def native_safety_why(f: Facts, native_tool: str) -> str:
 
 def native_task_name(native: Native, worker: str, item: str) -> str:
     """Format the name argument using the recorded contract of the native tool."""
-    if not native.name_disallowed:
-        return f"{worker} worker {item}".strip()
-    separator = native.name_separator
-    name = f"{worker}{separator}{item or 'worker'}"
-    stem = re.sub(
-        native.name_disallowed, separator, name.lower() if native.name_lowercase else name
-    )
     limit = native.name_max_chars
+    pattern = native.name_disallowed
+    if native.name_separator is None and not (pattern or native.name_lowercase or limit):
+        return f"{worker} worker {item}".strip()
+    separator = "_" if native.name_separator is None else native.name_separator
+    name = f"{worker}{separator}{item or 'worker'}"
+    stem = name.lower() if native.name_lowercase else name
+    if pattern:
+        stem = re.sub(pattern, separator, stem)
     if name == stem and (not limit or len(stem) <= limit):
         return stem
     digest = content_digest(name, length=12)

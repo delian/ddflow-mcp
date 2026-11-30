@@ -221,3 +221,16 @@ def test_native_tool_name_uses_its_recorded_character_and_length_constraints():
 
     name = plan.instruct["native_call"]["arguments"]["task_name"]
     assert len(name) == 32 and "-" in name and "_" not in name
+
+
+def test_native_tool_name_applies_case_and_length_without_a_character_pattern():
+    from dataclasses import replace
+
+    inp = _inputs("codex", master="codex", item=P.ItemInfo("LONG_ID_WITH_OTHER_WORDS"))
+    native = replace(inp.facts.native, name_disallowed="", name_lowercase=True, name_max_chars=20)
+    inp = replace(inp, facts=replace(inp.facts, native=native))
+
+    plan = P.plan(_spec("codex", native_tool="collaboration.spawn_agent"), inp)
+
+    name = plan.instruct["native_call"]["arguments"]["task_name"]
+    assert len(name) == 20 and name == name.lower() and " " not in name
