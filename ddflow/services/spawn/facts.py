@@ -9,7 +9,7 @@ it never guesses a flag (r-agent-parity: a fact nobody read is unverified).
 from __future__ import annotations
 
 import shlex
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cache
 from typing import Any
 
@@ -25,13 +25,21 @@ BINARY, BRIEF, PROMPT_FILE = "{binary}", "{brief}", "{prompt_file}"
 
 @dataclass(frozen=True)
 class Native:
-    """The caller's own subagent call, printed and never made by ddflow."""
+    """The caller's own subagent call, printed and never made by ddflow.
+
+    Blocking and background values retain their descriptor provenance: a ``no`` or ``yes``
+    lead whose fact is unverified is not a known-safe delegation contract.
+    """
 
     tool: str
     arguments: dict[str, Any]
     status: str
     source: str
     unverified_args: tuple[str, ...] = ()
+    blocking: str = "unknown"
+    blocking_status: str = "unverified"
+    background: str = "unknown"
+    background_status: str = "unverified"
 
 
 @dataclass(frozen=True)
@@ -121,6 +129,33 @@ def _unset(value: str | None) -> bool:
     return value is None or value == "unknown"
 
 
+def _native_semantics(
+    native: Native | None,
+    h: Any,
+    spawn: harnessv2.Spawn | None,
+    over: dict[str, str] | None,
+) -> Native | None:
+    """Attach the typed descriptor's blocking facts without losing their provenance.
+
+    An override changes the value but supplies no new evidence, so its safety status is
+    ``unverified`` just like an overridden native tool. Table-only native calls keep the
+    dataclass's conservative unknown defaults.
+    """
+    if native is None:
+        return None
+    changes: dict[str, str] = {}
+    for name in ("blocking", "background"):
+        key = f"native.{name}"
+        value = spawn.get(key) if spawn is not None else None
+        changes[name] = value if value in ("yes", "no", "unknown") else "unknown"
+        changes[f"{name}_status"] = (
+            "unverified"
+            if over and key in over
+            else h.facts.get(f"spawn.{key}", {}).get("s", "unverified")
+        )
+    return replace(native, **changes)
+
+
 def _native_of(
     h: Any, spawn: harnessv2.Spawn | None, tab: Native | None, over: dict[str, str] | None = None
 ) -> Native | None:
@@ -135,16 +170,17 @@ def _native_of(
     if tool == "none":
         return None
     if _unset(tool):
-        return tab
+        return _native_semantics(tab, h, spawn, over)
     if tab is not None and tab.tool == tool:
-        return tab
+        return _native_semantics(tab, h, spawn, over)
     if over and "native.tool" in over:
         status, source = "unverified", f"override of {h.id} [spawn] native.tool"
     else:
         got = h.facts.get("spawn.native.tool", {})
         status, source = got.get("s", "unverified"), got.get("src", f"descriptor {h.id} [spawn]")
     args = tab.arguments if tab else {}
-    return Native(tool=str(tool), arguments=dict(args), status=status, source=source)
+    native = Native(tool=str(tool), arguments=dict(args), status=status, source=source)
+    return _native_semantics(native, h, spawn, over)
 
 
 def _native_only(

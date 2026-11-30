@@ -171,7 +171,7 @@ def test_a_missing_gate_definition_does_not_excuse_a_failed_built_in_review_gate
 
 
 def test_a_confirmed_finding_a_later_full_round_dropped_still_needs_a_delta(repo, tmp_path):
-    """The critic's finding: the check looked only at the latest record's findings."""
+    """A later clean full round that drops the old finding rechecks the fixed tree."""
     _setup(repo, tmp_path)
     _failed_and_confirmed(repo)  # R1 raises #1, confirmed
     _commit(repo, "x.py", "x = 1\n")
@@ -180,7 +180,7 @@ def test_a_confirmed_finding_a_later_full_round_dropped_still_needs_a_delta(repo
     assert out.data["outcome"] == "failed", out.data
     t = api.triage(repo, "T1", gate="critic", finding=1, verdict="refuted", probe="y.py is fine")
     assert t.exit == 0, t.reason
-    assert BLOCKER in _complete(repo)[1]
+    assert BLOCKER not in _complete(repo)[1]
 
 
 def test_a_delta_that_is_empty_because_the_fix_is_at_the_reviewed_head_settles_it(repo, tmp_path):
@@ -206,9 +206,7 @@ def test_a_delta_that_is_empty_because_the_fix_is_at_the_reviewed_head_settles_i
         probe="`pytest -k probe`: the nit is fine",
     )
     assert t.exit == 0, t.reason
-    assert BLOCKER in _complete(repo)[1]
-    out2 = api.review(repo, gate="critic", item="T1", branch="feat")  # delta_default -> empty delta
-    assert BLOCKER not in _complete(repo)[1], out2.data
+    assert BLOCKER not in _complete(repo)[1]
 
 
 def test_a_mix_of_one_dropped_and_one_carried_confirmed_finding_releases_nothing(repo, tmp_path):

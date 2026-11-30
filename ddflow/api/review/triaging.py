@@ -8,6 +8,7 @@ from typing import Any
 
 from ...core import blobref as B
 from ...core import outcome as O
+from ...core.digest import content_digest
 from ...infra import worktree as W
 from ...services import gates as GD
 from ...services import logblobs as LB
@@ -24,7 +25,7 @@ from ..gates import item_tree
 from ..knowledge.regression import _unresolved_tests
 from ..review_finding_ref import resolve as resolve_finding
 from .findings import _chunk_numbers, _finding_listing, _mirror_sibling_gates, _review_gate_ids
-from .records import _prior_evidence, _unrechecked_confirmed
+from .records import _item_intent, _prior_evidence, _unrechecked_confirmed
 from .triage_probe import (  # noqa: F401  (read here by callers and tests)
     _BARE_TEST,
     _NODE,
@@ -38,6 +39,7 @@ from .triage_probe import (  # noqa: F401  (read here by callers and tests)
 from .triaging_settle import (  # noqa: F401  (the names this module's callers and tests still read here)
     _confirmed_files,
     _movement_is_confirmed_fix,
+    _pass_on_refutation,
     _release_settled,
     _revoke_refutation_pass,
     _settle_after_cap,
@@ -141,21 +143,28 @@ def _replaced_note(prior: dict[str, Any] | None, verdict: str, probe: str) -> st
     )
 
 
-def _settled_answer(it, item, gate, finding, digest, verdict, probe, bad) -> O.Outcome | None:
-    """A refusal when this triage would flip a finding settled as REFUTED to confirmed on a
-    probe that cannot be checked, else None (B9ce0128a19: a probe ``x`` rewrote four refuted
-    findings as confirmed and the gate counters went from 4/4 to 0/8). A re-triage with
-    evidence stays allowed -- `review.triaged` keeps both, and the text names what it replaced."""
+def _settled_answer(
+    it, item, gate, finding, digest, verdict, probe, bad, replace: bool
+) -> O.Outcome | None:
+    """Enforce evidence and explicit replacement for a changed settled verdict."""
     prior = it.triage.get(gate, {}).get(digest)
-    if not prior or prior.get("verdict") != "refuted" or verdict != "confirmed":
+    previous = (prior or {}).get("verdict")
+    if not prior:
         return None
-    if _checkable(probe):
+    if previous == "refuted" and verdict == "confirmed" and not _checkable(probe):
+        return bad(
+            f"{item}.{gate} finding #{finding} is already refuted (by {prior.get('by', '?')}, "
+            f"probe: {prior.get('probe', '')}); flipping it to confirmed needs a probe that names a "
+            f"test, a file path, a commit sha or a described run, not {probe!r}."
+        )
+    if replace:
         return None
-    return bad(
-        f"{item}.{gate} finding #{finding} is already refuted (by {prior.get('by', '?')}, "
-        f"probe: {prior.get('probe', '')}); flipping it to confirmed needs a probe that names a "
-        f"test, a file path, a commit sha or a described run, not {probe!r}."
+    why = (
+        f"{item}.{gate} finding #{finding} is already {previous} "
+        f"(by {prior.get('by', '?')}, probe: {prior.get('probe', '')}); pass --replace to "
+        f"record a new {verdict} triage over that earlier verdict."
     )
+    return O.refused("review.triage", why, id=item, gate=gate, text=why)
 
 
 def triage(
@@ -166,6 +175,7 @@ def triage(
     finding: int | str = 0,
     verdict: str = "",
     probe: str = "",
+    replace: bool = False,
     agent: str = "",
 ) -> O.Outcome:
     """Record the author's triage of ONE finding of a gate's recorded `ddflow review`.
@@ -173,11 +183,12 @@ def triage(
     ``finding`` is the number `ddflow review` printed (#N) -- the finding's place in the
     recorded review's per-chunk findings -- or a unique digest prefix (6+ hex characters). ``verdict`` is ``refuted`` -- ``probe`` is the
     run that shows the finding false -- or ``confirmed`` -- ``probe`` is the fix or test
-    that answers it. Appends a `review.triaged` event; the gate's outcome is untouched
-    (decision D-review-triage: a review that reported findings stays `failed`, and that
-    does not block completion -- the log now shows what became of each finding) --
-    except once the review budget is spent: the triage that settles the gate's LAST
-    finding records it passed on refutation, flagged (`_settle_after_cap`).
+    that answers it. Any re-triage of a settled finding needs ``replace=True``.
+    Appends a `review.triaged` event;
+    the gate's outcome is untouched
+    (decision D-review-triage), except for the immediate all-refuted and after-cap
+    settlements in `triaging_settle`, subject to their confirmed-finding and stale-tree
+    restrictions.
 
     Finding numbers are per gate, so an omitted ``gate`` is never defaulted (bug
     Bca71987363): it resolves only when exactly one gate has numbered findings, else it
@@ -227,7 +238,9 @@ def triage(
             f"a refutation needs a probe that can be checked later -- {REFUTATION_FORM} -- "
             f"not {probe.strip()!r}"
         )
-    settled = _settled_answer(it, item, gate, finding, f["digest"], verdict, probe.strip(), bad)
+    settled = _settled_answer(
+        it, item, gate, finding, f["digest"], verdict, probe.strip(), bad, replace
+    )
     if settled is not None:
         return settled
     replaced = it.triage.get(gate, {}).get(f["digest"])
@@ -268,6 +281,7 @@ def triage(
     text += _replaced_note(replaced, verdict, probe)
     revoke = _revoke_refutation_pass(log, cfg, st, item, gate, mirrored, verdict)
     text = f"{text}\n{revoke}" if revoke else text
+    text, this_refuted = _pass_on_refutation(repo, item, gate, mirrored, agent, text, this_refuted)
     return O.ok(
         "review.triage",
         id=item,
@@ -358,15 +372,18 @@ def _redo_hint(cfg, it, item: str, gate: str) -> str:
 
 
 def _reviewed_snapshot(repo: Path, cfg, st, it, called_from) -> dict[str, Any]:
-    """The `reviewed_paths` evidence of a round: the content of the item's changed set, so a
-    later triage compares those files and not the whole tree. {} when it cannot be read, or
-    for a review of no item."""
+    """The item intent and changed-set content a round starts with, for later change checks.
+
+    The intent digest covers review context that lives in the event log rather than the tree.
+    ``reviewed_paths`` is omitted when it cannot be read; a review of no item records neither.
+    """
     if it is None:
         return {}
+    evidence = {"reviewed_intent": content_digest(_item_intent(it))}
     wt, _held = item_tree(repo, cfg, st, it, called_from)
     paths = changed_paths(repo, it) if wt is not None and wt.exists() else None
     snap = RP.path_snapshot(wt, paths) if paths is not None and wt is not None else None
-    return {} if snap is None else {RP.REVIEWED_PATHS_FIELD: snap}
+    return evidence if snap is None else {**evidence, RP.REVIEWED_PATHS_FIELD: snap}
 
 
 def _moved_paths(repo: Path, it, wt, recorded: dict) -> list[str] | None:

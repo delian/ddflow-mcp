@@ -13,6 +13,7 @@ from conftest import run_cli
 from ddflow.api import lifecycle as A
 from ddflow.api import session_message, watch_target
 from ddflow.api.lifecycle.wait import _bounded
+from ddflow.config import Config
 from ddflow.services import inbox as IB
 from ddflow.services import watch as W
 from ddflow.surfaces.tools._common import _wait_timeout
@@ -103,6 +104,181 @@ def test_the_inbox_refuses_when_full_and_when_misaddressed(proj):
     assert session_message(proj, LANE, "1", agent="c").ok
     assert session_message(proj, LANE, "2", agent="c").ok
     assert not session_message(proj, LANE, "3", agent="c").ok
+
+
+def _queue_status_at_cap(proj):
+    for n in range(49):
+        msg, why = IB.send(proj, LANE, f"seed-{n}")
+        assert msg, why
+    return session_message(proj, LANE, "actual status table", agent="reporter")
+
+
+def test_b69949df6ea_pending_is_not_sent_and_the_cap_refusal_names_a_route(proj):
+    """The exact 50-message repro: queued is not an ack, and a cap loses no false state."""
+    queued = _queue_status_at_cap(proj)
+
+    assert queued.ok
+    assert queued.data["sent"] is False
+    assert queued.data["pending"] is True
+    assert queued.data["route"] == "next_brief"
+    assert len(IB.pending(proj, LANE)) == 50
+
+    refused = session_message(proj, LANE, "a second report", agent="reporter")
+    assert not refused.ok
+    assert refused.data["sent"] is False
+    assert refused.data["pending"] is False
+    assert "task result" in refused.reason
+    assert "control session" in refused.reason
+
+
+def test_b69949df6ea_the_next_brief_delivers_and_retains_the_capped_inbox(proj):
+    assert _queue_status_at_cap(proj).ok
+
+    shown = A.brief(proj, agent=LANE, check_recovery=False)
+
+    assert shown.ok
+    assert "actual status table" in shown.data["text"]
+    assert IB.pending(proj, LANE) == []
+    retained = IB.delivered(proj, LANE)
+    assert len(retained) == 50
+    assert retained[-1].text == "actual status table"
+
+
+def test_b69949df6ea_a_dry_run_brief_shows_pending_without_consuming_it(proj):
+    queued = session_message(proj, LANE, "keep me pending", agent="reporter")
+    assert queued.ok
+
+    shown = A.brief(proj, agent=LANE, check_recovery=False, dry_run=True)
+
+    assert shown.ok
+    assert "keep me pending" in shown.data["text"]
+    assert "retained copy could not be written" not in shown.data["text"]
+    assert "-1 message(s) left pending" not in shown.data["text"]
+    assert len(IB.pending(proj, LANE)) == 1
+    assert IB.delivered(proj, LANE) == []
+
+
+def test_b69949df6ea_deferred_comes_from_the_same_scan_that_attempts_delivery(proj, monkeypatch):
+    read_pending = IB.pending
+    scans = 0
+
+    def queue_then_read(repo, agent, **kwargs):
+        nonlocal scans
+        scans += 1
+        if scans == 1:
+            msg, why = IB.send(repo, agent, "arrived during the scan")
+            assert msg, why
+        return read_pending(repo, agent, **kwargs)
+
+    monkeypatch.setattr(IB, "pending", queue_then_read)
+    write = IB.atomic_write
+
+    def fail_retained(path, text):
+        if path.parent.name == "delivered":
+            raise OSError("full")
+        return write(path, text)
+
+    monkeypatch.setattr(IB, "atomic_write", fail_retained)
+    block = IB.brief_block(proj, Config.load(proj), LANE)
+
+    assert scans == 2  # one cap check inside IB.send, then ONE delivery snapshot
+    assert "1 message(s) left pending" in block
+    assert [m.text for m in read_pending(proj, LANE)] == ["arrived during the scan"]
+
+
+def test_b69949df6ea_tiny_mixed_delivery_deferred_count_never_renders_message_repr(
+    proj, monkeypatch
+):
+    for text in ("secret deferred body ```", "retained body"):
+        msg, why = IB.send(proj, LANE, text)
+        assert msg, why
+    write = IB.atomic_write
+    first_file = IB.pending(proj, LANE)[0].file
+
+    def fail_first_retained(path, text):
+        if path.parent.name == "delivered" and path.name == first_file:
+            raise OSError("full")
+        return write(path, text)
+
+    monkeypatch.setattr(IB, "atomic_write", fail_first_retained)
+    assert run_cli(proj, "config", "--set", "session.brief_max_tokens", "1")[0] == 0
+    block = IB.brief_block(proj, Config.load(proj), LANE)
+
+    assert len(block) <= 2
+    assert block.startswith("1")  # one deferred, one delivered; never repr(list[Message])
+    assert "Message" not in block
+    assert "secret" not in block
+    assert [m.text for m in IB.pending(proj, LANE)] == ["secret deferred body ```"]
+    assert [m.text for m in IB.delivered(proj, LANE)] == ["retained body"]
+
+
+def test_b69949df6ea_tiny_brief_budget_with_no_retained_copy_still_does_not_crash(
+    proj, monkeypatch
+):
+    assert _queue_status_at_cap(proj).ok
+    assert run_cli(proj, "config", "--set", "session.brief_max_tokens", "1")[0] == 0
+
+    def no_retained_copy(_path, _text):
+        raise OSError("simulated full filesystem")
+
+    monkeypatch.setattr(IB, "atomic_write", no_retained_copy)
+    block = IB.brief_block(proj, Config.load(proj), LANE)
+
+    assert 0 < len(block) <= 2
+    assert block.startswith("50")
+    assert not block.startswith("##")
+    assert len(IB.pending(proj, LANE)) == 50
+    assert IB.delivered(proj, LANE) == []
+
+
+def test_b69949df6ea_tiny_dry_run_budget_bounds_nonempty_output_without_partial_fence(proj):
+    assert session_message(proj, LANE, "pending body", agent="reporter").ok
+    assert run_cli(proj, "config", "--set", "session.brief_max_tokens", "1")[0] == 0
+
+    block = IB.brief_block(proj, Config.load(proj), LANE, dry_run=True)
+
+    assert 0 < len(block) <= 2
+    assert block.startswith("1")
+    assert "ddflow-message" not in block
+    assert len(IB.pending(proj, LANE)) == 1
+
+
+def test_b69949df6ea_brief_never_discards_a_message_its_retained_copy_cannot_hold(
+    proj, monkeypatch
+):
+    assert _queue_status_at_cap(proj).ok
+    write = IB.atomic_write
+
+    def fail_retained(path, text):
+        if path.parent.name == "delivered":
+            raise OSError("simulated full filesystem")
+        return write(path, text)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(IB, "atomic_write", fail_retained)
+        shown = A.brief(proj, agent=LANE, check_recovery=False)
+        assert shown.ok
+        assert "50 message(s) left pending" in shown.data["text"]
+        assert "retained copy" in shown.data["text"]
+        assert len(IB.pending(proj, LANE)) == 50
+        assert IB.delivered(proj, LANE) == []
+
+    recovered = A.brief(proj, agent=LANE, check_recovery=False)
+    assert "actual status table" in recovered.data["text"]
+    assert IB.pending(proj, LANE) == []
+    assert len(IB.delivered(proj, LANE)) == 50
+
+
+def test_b69949df6ea_dry_run_truncation_names_a_route_that_can_reach_pending_text(proj):
+    assert _queue_status_at_cap(proj).ok
+
+    shown = A.brief(proj, agent=LANE, check_recovery=False, dry_run=True)
+
+    assert shown.ok
+    assert "normal `ddflow brief`" in shown.data["text"]
+    assert "Full delivered texts: `ddflow session inbox`" not in shown.data["text"]
+    assert len(IB.pending(proj, LANE)) == 50
+    assert IB.delivered(proj, LANE) == []
 
 
 def test_the_ttl_drops_an_old_message(proj):

@@ -70,7 +70,7 @@ def test_the_wheel_declares_both_entry_points(wheel):
         .read(next(n for n in zipfile.ZipFile(wheel).namelist() if n.endswith("entry_points.txt")))
         .decode()
     )
-    assert "ddflow = ddflow.surfaces.cli:main" in entry
+    assert "ddflow = ddflow.surfaces.startup:main" in entry
     assert "ddflow-mcp = ddflow.mcpshim.shim:main" in entry
 
 
