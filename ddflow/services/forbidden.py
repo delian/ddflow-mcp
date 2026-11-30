@@ -493,6 +493,15 @@ def _data_refusal(
     )
 
 
+def _effective_cd(words: list[str], cwd: str) -> str | None:
+    """The directory a `cd` command changes to, or None when words are not a cd command."""
+    head = _head(words)
+    if not head or head[0].rsplit("/", 1)[-1] != "cd" or len(head) < 2:
+        return None
+    target = head[1]
+    return posixpath.normpath(target if target.startswith("/") else posixpath.join(cwd, target))
+
+
 def check(
     command: str,
     cfg: Config,
@@ -512,11 +521,8 @@ def check(
     cmds = _commands(command)
     effective_cwd = str(cwd or Path.cwd())
     for words in cmds:
-        head = _head(words)
-        if head and head[0].rsplit("/", 1)[-1] == "cd" and len(head) > 1:
-            effective_cwd = posixpath.normpath(
-                head[1] if head[1].startswith("/") else posixpath.join(effective_cwd, head[1])
-            )
+        if changed := _effective_cd(words, effective_cwd):
+            effective_cwd = changed
             continue
         if any(matches(a, words, ordered=False) for a in cfg.hooks.allowed_commands):
             continue
