@@ -94,11 +94,10 @@ def _human_refusal(verb: str, blocked: list[str]) -> str:
     )
 
 
-def _agent_refusal(path: Path, prev: str, text: str) -> str:
+def _agent_refusal(prev: str, text: str) -> str:
     """Why an agent without a person's approval may not make this write, or "": judged on
-    the parsed file before and after, so no spelling of an edit walks past it."""
-    if path.name != "config.toml":
-        return ""
+    the parsed file before and after, whichever file it is, so no spelling of an edit and
+    no target walks past it."""
     return KeyRefused(AG.agent_problem(_parsed(prev), _parsed(text)))
 
 
@@ -279,7 +278,7 @@ def apply_edit(
         text, failure = _compose(prev, edit)
         failure = failure or _result_problem(repo, edit, layer, path, prev, text, guards)
         if not failure and not person and not approved and agent_marker(agent):
-            failure = _agent_refusal(path, prev, text)
+            failure = _agent_refusal(prev, text)
         if failure:
             return EditResult(failure, text)
         if not dry_run:
