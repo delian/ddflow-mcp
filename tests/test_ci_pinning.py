@@ -131,8 +131,8 @@ def _action_files(root: Path = ROOT) -> list[Path]:
     return sorted(found)
 
 
-# A `uses` key in block or flow style, bare or quoted.
-_USES = re.compile(r"""(?:^-?\s*|[{,]\s*)(["']?)uses\1\s*:(.*)$""")
+# A `uses` key in block or flow style, bare or quoted, after any YAML anchor or tag.
+_USES = re.compile(r"""(?:^-?\s*|[{,]\s*)(?:[&!]\S*\s+)*(["']?)uses\1\s*:(.*)$""")
 _PINNED_ACTION = re.compile(r"[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+@[0-9a-f]{40}")
 _PINNED_IMAGE = re.compile(r"docker://\S+@sha256:[0-9a-f]{64}")
 
@@ -182,6 +182,9 @@ _SHA = "0123456789abcdef0123456789abcdef01234567"
         "- 'uses': actions/checkout@main",
         "- {name: x, uses: actions/checkout@v5}",
         "- {uses: actions/checkout@v5, name: x} # v5",
+        "- &step uses: actions/checkout@v5",
+        "- !!str uses: actions/checkout@v5",
+        "- {name: x, &k uses: actions/checkout@v5}",
         f"- uses: actions/checkout@{_SHA[:7]} # v5",
         f"- uses: actions/checkout@{_SHA}",
         "- uses: docker://alpine:3.20",
