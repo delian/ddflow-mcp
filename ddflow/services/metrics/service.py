@@ -167,8 +167,8 @@ def _paths(ctx: Context) -> Answer:
     return _figure(ctx, paths_build, paths_ok, paths_text, "figure")
 
 
-def _variants(ctx: Context) -> Answer:
-    return _figure(ctx, variants_build, variants_ok, variants_text, "figure")
+def _variants(ctx: Context, match: str = "") -> Answer:
+    return _figure(ctx, lambda c: variants_build(c, match), variants_ok, variants_text, "figure")
 
 
 def _retro(item: str, events: Sequence[Event], facts: Any, state: State) -> Answer:
@@ -190,7 +190,7 @@ def _lanes(events: Sequence[Event], cfg: Config, now: float, floor: float | None
     return Answer(not reason, reason, metrics={**g, **u}, text=text_lanes(g, u))
 
 
-def run(  # noqa: C901, PLR0911 -- one return per view in a dispatch table, like ``Server.handle``
+def run(  # noqa: C901, PLR0911, PLR0913 -- one view dispatch and its optional selectors
     events: Sequence[Event],
     state: State,
     cfg: Config,
@@ -201,6 +201,7 @@ def run(  # noqa: C901, PLR0911 -- one return per view in a dispatch table, like
     phase: str = "",
     since: str = "",
     group_by: str = "",
+    match: str = "",
     probes: Probes | None = None,
 ) -> Answer:
     """``now`` is an argument, not a read of the clock: a test freezes it."""
@@ -230,7 +231,7 @@ def run(  # noqa: C901, PLR0911 -- one return per view in a dispatch table, like
     if view == "paths":
         return _paths(ctx)
     if view == "variants":
-        return _variants(ctx)
+        return _variants(ctx, match)
     if view == "skips":
         a = audit(ctx)
         return Answer(True, metrics=a, text=text_skips(a))
