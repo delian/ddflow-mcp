@@ -57,6 +57,19 @@ def _reviewers_text(repo: Path) -> str:
     return "".join(p.read_text() for p in RT._files(repo) if p.exists())
 
 
+def _mcp_append(repo: Path, toml: str, *, local: bool) -> dict:
+    from ddflow.surfaces.mcp import Server
+
+    return Server(repo, called_from=repo).handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "ddflow_configure", "arguments": {"toml": toml, "local": local}},
+        }
+    )["result"]
+
+
 def _independent(repo: Path, log, cfg, name: str) -> tuple[bool, str]:
     """Record a critic pass the way `ddflow review` does, then ask the check."""
     gd = G.load_gates(repo, cfg)
@@ -70,10 +83,10 @@ def _independent(repo: Path, log, cfg, name: str) -> tuple[bool, str]:
 
 @pytest.mark.parametrize("local", [True, False])
 def test_configure_refuses_a_command_reviewer(proj, local):
-    """The reproduction: MCP ddflow_configure is an agent surface, always."""
+    """MCP is an agent surface even when the caller gives no agent name."""
     before = _reviewers_text(proj)
-    out = AS.configure(proj, AS.ConfigEdit(append_toml=FAKE_CMD, local=local))
-    assert out.exit != 0 and "command" in out.reason, out.reason
+    result = _mcp_append(proj, FAKE_CMD, local=local)
+    assert result.get("isError") and "command" in result["content"][0]["text"], result
     assert _reviewers_text(proj) == before, "a refused write must leave no trace"
     assert "indep" not in RT.snapshot(proj)
 
@@ -81,8 +94,8 @@ def test_configure_refuses_a_command_reviewer(proj, local):
 @pytest.mark.parametrize("local", [True, False])
 def test_configure_refuses_an_http_reviewer_launch_command(proj, local):
     before = _reviewers_text(proj)
-    out = AS.configure(proj, AS.ConfigEdit(append_toml=HTTP_LAUNCH, local=local))
-    assert out.exit != 0 and "person" in out.reason, out.reason
+    result = _mcp_append(proj, HTTP_LAUNCH, local=local)
+    assert result.get("isError") and "person" in result["content"][0]["text"], result
     assert _reviewers_text(proj) == before
 
 
