@@ -88,9 +88,12 @@ def run(sc: Scenario) -> None:
         sc.git("-c", "user.email=a@b", "-c", "user.name=t", "commit", "-qm", "ddflow: adopt")
 
         sc.step("ALPHA configures the project through MCP")
-        alpha.tool(
+        # A gate command is code ddflow runs, so only the operator may set it.
+        _, code = alpha.tool(
             "ddflow_configure", set="gate.unit_tests.command", value="python3 -m pytest tests/ -q"
         )
+        sc.check("an agent may not set a gate command", code == 3, f"exit {code}")
+        sc.operator_gate_command("unit_tests", "python3 -m pytest tests/ -q")
         alpha.tool("ddflow_configure", set="enforce.commit_without_lease", value="block")
         # A CI runner has no model server, so CI always takes the no-reviewer path below.
         # The pre-push hook sets DDFLOW_DEMO_NO_REVIEWER to take that same path on a machine
