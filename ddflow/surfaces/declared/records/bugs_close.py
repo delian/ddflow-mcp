@@ -29,7 +29,8 @@ COMMANDS: tuple[Command, ...] = (
         description="Close a bug. Requires the regression test that would catch it again: "
         "write it, watch it FAIL against the unfixed code, then close. "
         "`tag`: instead add/remove the tags (`add`, `remove`) of the open or closed bug `id`.",
-        call=lambda repo, a, agent: (
+        wants_progress=True,
+        call=lambda repo, a, agent, on_progress=None: (
             _bug_tag(repo, a, agent=agent)
             if _tagging(a)
             else _api().bug_fixed(

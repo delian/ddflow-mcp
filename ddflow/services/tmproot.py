@@ -116,14 +116,20 @@ def make_private(d: Path) -> None:
 
 
 def env_for(repo: Path, cfg: Config, lane: str, *, create: bool = True) -> dict[str, str]:
-    """The environment a child started for ``lane`` gets: its OWN lane folder as ``TMPDIR`` and
-    ``PYTEST_DEBUG_TEMPROOT`` (not the launcher's), and with ``[tmp].cache_in_project`` the package
-    caches inside the project. The folder is made private before it is exported; ``create=False``
-    is for a caller that has already made it. Empty for the system opt-in."""
+    """The environment a child started for ``lane`` gets: its OWN lane folder as ``TMPDIR``,
+    ``TMP``, ``TEMP`` and ``PYTEST_DEBUG_TEMPROOT`` (not the launcher's), plus package caches
+    inside the project. These variables route harness/runtime/tool-output temp spills to the
+    lane root. The folder is made private before export; ``create=False`` is for a caller that
+    already made it. Empty for the system opt-in."""
     if is_system(repo, cfg):
         return {}
     lane_path = lane_dir(repo, cfg, lane, create=create)
-    env = {"TMPDIR": str(lane_path), "PYTEST_DEBUG_TEMPROOT": str(lane_path)}
+    env = {
+        "TMPDIR": str(lane_path),
+        "TMP": str(lane_path),
+        "TEMP": str(lane_path),
+        "PYTEST_DEBUG_TEMPROOT": str(lane_path),
+    }
     if cfg.tmp.cache_in_project:
         cache = shared_root(repo, cfg) / "cache"
         env["UV_CACHE_DIR"] = str(cache / "uv")
@@ -224,7 +230,8 @@ def _pytest_current_alias(path: Path) -> bool:
     The link may be absolute (pytest's normal form) or relative, but its target must be a direct
     sibling numbered test directory with the same (possibly length-truncated) basename prefix.
     The target is inspected without following the link, and its real contents are still measured
-    under that numbered path. Any escape, non-directory, dangling or additional alias is invalid.
+    under that numbered path. Any escape, non-directory or additional alias is invalid; a dangling
+    direct sibling is stale cleanup state after its numbered target has been removed.
     """
     if not path.name.endswith("current") or not _pytest_invocation(path):
         return False
@@ -242,6 +249,8 @@ def _pytest_current_alias(path: Path) -> bool:
         return False
     try:
         info = (path.parent / target.name).stat(follow_symlinks=False)
+    except FileNotFoundError:
+        return True
     except OSError:
         return False
     return stat.S_ISDIR(info.st_mode) and not stat.S_ISLNK(info.st_mode)
@@ -345,7 +354,11 @@ def usage(path: Path, *, max_files: int = SCAN_MAX_FILES) -> Usage:
             info = entry.stat(follow_symlinks=False)
             mode = info.st_mode
             if stat.S_ISLNK(mode):
-                if _pytest_invocation(child) and not _pytest_current_alias(child):
+                if (
+                    invocation is None
+                    and _pytest_invocation(child)
+                    and not _pytest_current_alias(child)
+                ):
                     raise _AliasedInvocation("aliased pytest invocation root")
                 continue
             if stat.S_ISDIR(mode):

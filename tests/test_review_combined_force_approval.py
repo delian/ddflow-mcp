@@ -69,10 +69,17 @@ def _item(repo: Path):
     return fold(EventLog(repo, "probe").read_all(), strict=False).items["T1"]
 
 
-def _forced_review(repo: Path, reason: str, approval: str = "", agent: str = "bot", **extra):
+def _forced_review(
+    repo: Path,
+    reason: str,
+    approval: str = "",
+    agent: str = "bot",
+    gate: str = GATES,
+    **extra,
+):
     return api.review(
         repo,
-        gate=GATES,
+        gate=gate,
         item="T1",
         branch="feat",
         force=True,
@@ -83,8 +90,8 @@ def _forced_review(repo: Path, reason: str, approval: str = "", agent: str = "bo
     )
 
 
-def _approval(repo: Path) -> str:
-    out = _forced_review(repo, "combined re-review after main moved", approval="request")
+def _approval(repo: Path, **extra) -> str:
+    out = _forced_review(repo, "combined re-review after main moved", approval="request", **extra)
     assert out.exit == 3, out.reason
     code, pending, err = run_cli(repo, "--json", "approvals", "pending")
     assert code == 0, err
@@ -228,8 +235,35 @@ def test_blob_backed_exclusions_fail_closed_when_unreadable(repo, monkeypatch):
     assert api.triaging._filtered_moved(repo, it, None, {}, cfg) == seen
 
 
+@pytest.mark.parametrize("gates", ["critic,rubber_duck", "rubber_duck,critic"])
+def test_approved_forced_delta_spends_one_approval_for_all_gates(repo, tmp_path, gates):
+    """B9b814e16c8: an approved multi-gate delta is one combined, single-use round."""
+    seen = _setup(repo, tmp_path)
+    first = api.review(repo, gate=gates, item="T1", branch="feat")
+    assert first.exit == 0, first.reason
+    _advance_x(repo, "new work for the approved delta")
+    approval = _approval(repo, gate=gates, delta=True)
+    calls_before = _calls(seen)
+
+    out = _forced_review(repo, "combined approved delta", approval, gate=gates, delta=True)
+
+    assert out.exit == 0, out.reason
+    assert _calls(seen) == calls_before + 1
+    for gate in gates.split(","):
+        evidence = _item(repo).gates[gate].evidence
+        assert evidence["review_kind"] == "full"
+        assert evidence["rounds"] == 2
+        assert set(evidence["combined_gates"]) == set(gates.split(","))
+        assert approval in evidence["budget_forced"]
+
+    replay = _forced_review(repo, "an unapproved extra delta", approval, gate=gates, delta=True)
+    assert replay.exit == 3
+    assert "request a new approval" in replay.reason
+    assert _calls(seen) == calls_before + 1
+
+
 def test_forced_delta_stays_gate_by_gate(repo, tmp_path):
-    """Approval for a forced round never turns an explicit delta into a combined full round."""
+    """A person's forced round never turns an explicit delta into a combined full round."""
     seen = _setup(repo, tmp_path)
     first = api.review(repo, gate=GATES, item="T1", branch="feat")
     assert first.exit == 0, first.reason

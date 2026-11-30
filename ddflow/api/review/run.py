@@ -438,7 +438,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
         "findings": _finding_rows(results),
         "text": "\n".join(transcript),
     }
-    return _answer_outcome(identifying, data)
+    return _answer_outcome(identifying, data, named=named)
 
 
 def _rerun_refusal(prior, res, item: str, gate: str):
@@ -457,7 +457,7 @@ def _rerun_refusal(prior, res, item: str, gate: str):
     return O.Outcome(kind="review", data={"id": item, "gate": gate}, exit=O.REFUSED, reason=why)
 
 
-def _answer_outcome(identifying, data: dict[str, Any]):
+def _answer_outcome(identifying, data: dict[str, Any], named=None):
     """The MCP/CLI answer for a gate's identifying run: OK on REVIEWED, refused with the
     failing reviewer's status otherwise. Extracted from `_review_gate` so its branch count
     stays under the complexity ratchet."""
@@ -473,5 +473,6 @@ def _answer_outcome(identifying, data: dict[str, Any]):
         kind="review",
         data=data,
         exit=exit_code,
-        reason=identifying.reason or f"{len(identifying.findings)} finding(s)",
+        reason=(named or identifying).reason
+        or f"{len((named or identifying).findings)} finding(s)",
     )

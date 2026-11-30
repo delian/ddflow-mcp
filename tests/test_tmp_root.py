@@ -160,8 +160,31 @@ def test_a_lane_gets_its_own_tmpdir_not_the_launchers(tmp_path, monkeypatch):
     env = TR.env_for(repo, _cfg(cache_in_project=False), "lane-7", create=True)
     lane = repo / ".ddflow" / "local" / "tmp" / "lane-7"
     assert env["TMPDIR"] == str(lane) and env["PYTEST_DEBUG_TEMPROOT"] == str(lane)
+    assert env["TMP"] == str(lane) and env["TEMP"] == str(lane)
     assert lane.is_dir()
     assert "UV_CACHE_DIR" not in env and "XDG_CACHE_HOME" not in env
+
+
+def test_child_tool_output_temp_contract_uses_the_lane_root(tmp_path):
+    repo = tmp_path / "proj"
+    env = TR.env_for(repo, _cfg(cache_in_project=False), "lane-tool", create=True)
+    lane = repo / ".ddflow" / "local" / "tmp" / "lane-tool"
+    child = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import os, tempfile; "
+            "assert os.environ['TMPDIR'] == os.environ['TMP'] == os.environ['TEMP']; "
+            "print(tempfile.mkdtemp(prefix='copilot-tool-output-'))",
+        ],
+        env={**os.environ, **env},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    spill = Path(child.stdout.strip())
+    assert spill.is_dir()
+    assert spill.parent == lane
 
 
 def test_env_for_makes_its_exported_root_before_a_child_uses_it(tmp_path):
@@ -207,14 +230,19 @@ def test_a_gate_or_ci_test_command_is_in_the_project_unless_the_knob_says_otherw
 
     repo = tmp_path / "proj"
     monkeypatch.setenv("TMPDIR", "/callers/tmp")
+    monkeypatch.setenv("TMP", "/callers/tmp")
+    monkeypatch.setenv("TEMP", "/callers/tmp")
     monkeypatch.delenv("PYTEST_DEBUG_TEMPROOT", raising=False)
     lane = repo / ".ddflow" / "local" / "tmp" / "me"
     with TR.active(repo, _cfg(), "me"):
         assert os.environ["TMPDIR"] == str(lane)  # ddflow itself and its other children
+        assert os.environ["TMP"] == str(lane)
+        assert os.environ["TEMP"] == str(lane)
         off = Config()
         off.tmp.tests_in_project = False
         env = gateenv.child_env(off, ci=True)
         assert env["TMPDIR"] == "/callers/tmp" and "PYTEST_DEBUG_TEMPROOT" not in env
+        assert env["TMP"] == "/callers/tmp" and env["TEMP"] == "/callers/tmp"
         env = gateenv.child_env(Config(), ci=True)  # the default: the project's folder
         assert env["TMPDIR"] == str(lane) and env["PYTEST_DEBUG_TEMPROOT"] == str(lane)
         assert lane.is_dir()  # made for the child that inherits it
@@ -224,11 +252,15 @@ def test_an_unset_callers_temp_is_unset_again_for_the_test_command(tmp_path, mon
     from ddflow.services import gateenv
 
     monkeypatch.delenv("TMPDIR", raising=False)
+    monkeypatch.delenv("TMP", raising=False)
+    monkeypatch.delenv("TEMP", raising=False)
     with TR.active(tmp_path / "proj", _cfg(), "me"):
         assert "TMPDIR" in os.environ
         off = Config()
         off.tmp.tests_in_project = False
         assert "TMPDIR" not in gateenv.child_env(off, ci=True)
+        assert "TMP" not in gateenv.child_env(off, ci=True)
+        assert "TEMP" not in gateenv.child_env(off, ci=True)
 
 
 def test_a_child_python_makes_its_temp_files_in_the_lane_dir(tmp_path):
@@ -436,6 +468,105 @@ def test_pytest_current_link_is_a_typed_alias_not_another_test_invocation(tmp_pa
     got = TR.usage(lane)
     assert got.bytes == 14 and got.files == 3
     assert got.error == "" and got.truncated is False
+
+
+def test_nested_fixture_repository_alias_is_not_reclassified_as_lane_invocation(tmp_path):
+    lane = TR.lane_dir(tmp_path / "proj", _cfg(), "me", create=True)
+    outer = lane / "pytest-of-user" / "pytest-3" / "test_outer0"
+    nested = outer / "fixture-repository" / "pytest-of-user" / "pytest-3" / "popen-gw0"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "private").write_bytes(b"x" * 100)
+    nested.mkdir(parents=True)
+    (nested / "test_alias0").symlink_to(outside, target_is_directory=True)
+    (nested / "test_escapecurrent").symlink_to(outside / "test_escape0", target_is_directory=True)
+
+    got = TR.usage(lane)
+    assert got.error == ""
+    assert got.bytes == 0 and got.files == 0
+    assert (outside / "private").read_bytes() == b"x" * 100
+
+
+def test_a_dangling_pytest_current_alias_is_ignored_after_cleanup(tmp_path):
+    lane = TR.lane_dir(tmp_path / "proj", _cfg(), "me", create=True)
+    repo = tmp_path / "proj"
+    cfg = _cfg(max_bytes=10**6)
+    current = lane / "pytest-of-user" / "pytest-3"
+    worker = current / "popen-gw0"
+    worker.mkdir(parents=True)
+    (worker / "test_retainedcurrent").symlink_to(
+        worker / "test_retained9", target_is_directory=True
+    )
+
+    got = TR.usage(lane)
+    assert got.error == ""
+    assert got.bytes == 0 and got.files == 0
+    assert (worker / "test_retainedcurrent").resolve(strict=False).is_relative_to(lane.resolve())
+    TR.ensure_room(repo, cfg, "me")
+    end = TR.finish_pytest_run(repo, cfg, current, green=True, now=1e9)
+    assert end.removed == ("pytest-3",)
+    assert not current.exists() and not current.is_symlink()
+    assert TR.report(repo, cfg, "me")["over"] is False
+    assert TR.usage(lane).error == ""
+
+
+@pytest.mark.parametrize(
+    ("kind", "admitted"),
+    [
+        ("sibling-missing", True),
+        ("sibling-dir", True),
+        ("sibling-file", False),
+        ("sibling-symlink", False),
+        ("external-dir", False),
+        ("external-missing", False),
+    ],
+)
+def test_only_a_direct_sibling_current_alias_gets_the_dangling_exemption(tmp_path, kind, admitted):
+    """The stale-target exemption never relocates the target base or admits another alias."""
+    lane = TR.lane_dir(tmp_path / "proj", _cfg(), "me", create=True)
+    worker = lane / "pytest-of-user" / "pytest-3" / "popen-gw0"
+    worker.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    target = (
+        outside / "test_retained9" if kind.startswith("external") else worker / "test_retained9"
+    )
+    if kind in {"sibling-dir", "external-dir"}:
+        target.mkdir(parents=True)
+        (target / "private").write_bytes(b"x" * 16)
+    elif kind == "sibling-file":
+        target.write_bytes(b"not a directory")
+    elif kind == "sibling-symlink":
+        outside.mkdir()
+        target.symlink_to(outside, target_is_directory=True)
+    alias = worker / "test_retainedcurrent"
+    alias.symlink_to(target, target_is_directory=True)
+
+    resolved = alias.resolve(strict=False)
+    assert resolved.is_relative_to(lane.resolve()) is (
+        kind in {"sibling-missing", "sibling-dir", "sibling-file"}
+    )
+    assert TR._pytest_current_alias(alias) is admitted
+    got = TR.usage(lane)
+    assert (got.error == "") is admitted
+    if not admitted:
+        assert got.error == "could not read an aliased pytest invocation root"
+        if kind != "sibling-file":
+            assert got.bytes == 0 and got.files == 0
+
+
+def test_an_aliased_lane_root_remains_an_external_alias_error(tmp_path):
+    real = tmp_path / "real-lane"
+    worker = real / "pytest-of-user" / "pytest-3" / "popen-gw0"
+    worker.mkdir(parents=True)
+    (worker / "fixture").write_bytes(b"private")
+    alias = tmp_path / "lane-alias"
+    alias.symlink_to(real, target_is_directory=True)
+    assert alias.resolve(strict=False) == real.resolve()
+
+    got = TR.usage(alias)
+    assert got.error == "could not read an aliased pytest invocation root"
+    assert got.bytes == 0 and got.files == 0
+    assert (worker / "fixture").read_bytes() == b"private"
 
 
 def test_a_scoped_test_directory_alias_fails_closed_and_no_symlink_is_followed(tmp_path):

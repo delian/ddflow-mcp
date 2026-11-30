@@ -349,7 +349,7 @@ def _record_review(  # noqa: PLR0913 -- everything the run knew when it finished
     linked = _link_refuted(log, it, gate, reviewed)
     if linked:
         held = max(0, held - len(linked))
-    outcome, reason = _hold(outcome, _reason_of(best, reviewed), held, say)
+    outcome, reason = _hold(outcome, _reason_of(named, reviewed), held, say)
     if clean_pass and outcome == "failed":
         evidence["held_pass"] = True
     _record(
