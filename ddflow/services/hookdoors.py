@@ -128,22 +128,14 @@ def _replay_extra(
 
 
 def _unshown(found: list[CF.Entry], cur: SN.Seen) -> list[CF.Entry]:
-    """Remove only entries this reader already saw while omitted entries remain pending."""
-    after = cur.extra.get("lane_after")
-    at = None
-    if isinstance(after, list):
-        try:
-            lamport, lane = after
-            at = (int(lamport), str(lane))
-        except (TypeError, ValueError):  # a hand-edited value: show lanes again
-            at = None
+    """Remove only entries this reader already saw while omitted entries remain pending.
+
+    Legacy ``lane_after`` is deliberately not a filter: its threshold cannot distinguish an
+    already-shown lane from a newly readable lower-position lane. A soft upgrade may replay
+    the old position once, then exact identities preserve at-least-once without new repeats.
+    """
     shown = _shown_keys(cur)
-    return [
-        e
-        for e in found
-        if not (at is not None and e.kind == NT.KIND and _lane_key(e) <= at)
-        and _entry_key(e) not in shown
-    ]
+    return [e for e in found if _entry_key(e) not in shown]
 
 
 def _ack(
@@ -158,7 +150,7 @@ def _ack(
     """Acknowledge delivered entries, leaving every entry cut for length pending.
 
     While a backlog drains, the mark sits immediately before its earliest omitted entry and
-    empty shard sizes force a reread. Legacy ``lane_after`` positions remain readable;
+    empty shard sizes force a reread. Legacy ``lane_after`` thresholds are retired and cleared;
     ``shown_after`` suppresses exactly the entries already shown above that mark, so a newly
     readable lane below another lane's position is never swallowed. Both clear after the drain.
     A count-only output remains the configured full delivery and advances normally.
@@ -176,6 +168,7 @@ def _ack(
         # Entries at or below the new mark can never be read again; retaining their keys would
         # only grow the cursor. The rest are replay identities, not record text or secrets.
         extra: dict[str, Any] = _replay_extra(cur, next_mark, [*shown_lanes, *shown_others])
+        extra["lane_after"] = None
         SN.advance(repo, reader, next_mark, (), delivered=kinds, pushed=True, extra=extra)
         return
     clear = {key: None for key in ("lane_after", "shown_after") if cur.extra.get(key) is not None}

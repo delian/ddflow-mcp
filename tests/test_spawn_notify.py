@@ -414,6 +414,27 @@ def test_a_shown_lane_is_not_repeated_behind_a_cut_record(repo, clock, monkeypat
     assert (first + second).count(f'id="{LANE}"') == 1
 
 
+def test_a_legacy_lane_threshold_replays_rather_than_losing_a_new_lane():
+    """B8d6e2961e0: an old high-water mark cannot identify newly readable lane ends."""
+
+    def lane(lamport, lane_id):
+        return CF.Entry(
+            kind="lane",
+            id=lane_id,
+            verb="finished",
+            by=lane_id,
+            at="",
+            lamport=lamport,
+            binding=True,
+            summary="lane end",
+        )
+
+    shown_before_upgrade, unread = lane(20, LANE), lane(15, "aa-late-lane")
+    legacy = SN.Seen(mark=9, extra={"lane_after": [20, LANE]})
+
+    assert HD._unshown([shown_before_upgrade, unread], legacy) == [shown_before_upgrade, unread]
+
+
 def test_a_long_middle_lane_line_is_not_skipped_by_a_shorter_later_one(repo, clock, monkeypatch):
     cfg = Config.load(repo)
     lead = EventLog(repo, "lead")
