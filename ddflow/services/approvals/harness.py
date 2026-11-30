@@ -38,6 +38,10 @@ from ..ask import engine as E
 from . import policy as PO
 
 TOOL = "AskUserQuestion"
+CODEX_WORK_QUESTION = "request_user_input_async"
+CODEX_REPLY_START = "<send_user_message_question_reply>\n"
+CODEX_REPLY_END = "\n</send_user_message_question_reply>"
+CODEX_QUESTION_KEY_FIELDS = 3
 #: attest's message begins with this while the person has simply not answered yet (exit 2)
 WAITING = "nothing to attest yet: "
 VIA = "harness"
@@ -364,11 +368,16 @@ def _note_results(
 @cache
 def _answers_cached(path: str, mtime_ns: int, size: int) -> tuple[tuple[str, str, str, str], ...]:
     uses: dict[str, tuple[str | None, list[str]]] = {}  # tool_use id -> (uuid, questions)
+    codex_calls: dict[str, list] = {}
+    codex_accepted: set[str] = set()
     out: list[tuple[str, str, str, str]] = []
     for line in _lines_cached(path, mtime_ns, size):
         try:
             row = json.loads(line)
         except ValueError:
+            continue
+        if row.get("type") == "response_item":
+            _note_codex(out, codex_calls, codex_accepted, row)
             continue
         content = (row.get("message") or {}).get("content")
         if not isinstance(content, list):
@@ -378,6 +387,80 @@ def _answers_cached(path: str, mtime_ns: int, size: int) -> tuple[tuple[str, str
         elif row.get("type") == "user":
             _note_results(out, uses, row, content)
     return tuple(out)
+
+
+def _json_field(value: Any, expected: type) -> Any:
+    try:
+        decoded = json.loads(value)
+    except (TypeError, ValueError):
+        return expected()
+    return decoded if isinstance(decoded, expected) else expected()
+
+
+def _codex_replies(payload: dict) -> list:
+    if payload.get("role") != "user":
+        return []
+    metadata = payload.get("internal_chat_message_metadata_passthrough")
+    content = payload.get("content")
+    if not isinstance(metadata, dict) or not isinstance(content, list) or len(content) != 1:
+        return []
+    parts = metadata.get("content_item_metadata")
+    if not isinstance(parts, list) or len(parts) != 1 or not isinstance(parts[0], dict):
+        return []
+    if metadata.get("content_item_kinds") != ["user.text"] or parts[0].get("provenance") != {
+        "type": "user"
+    }:
+        return []
+    part = content[0]
+    if not isinstance(part, dict) or part.get("type") != "input_text":
+        return []
+    value = part.get("text")
+    if not isinstance(value, str) or not (
+        value.startswith(CODEX_REPLY_START) and value.endswith(CODEX_REPLY_END)
+    ):
+        return []
+    return _json_field(value.removeprefix(CODEX_REPLY_START).removesuffix(CODEX_REPLY_END), list)
+
+
+def _note_codex(out: list, calls: dict[str, list], accepted: set[str], row: dict) -> None:
+    """Bind a Codex Work user reply to the exact question in the accepted tool call."""
+    payload = row.get("payload")
+    if not isinstance(payload, dict):
+        return
+    kind = payload.get("type")
+    call_id = payload.get("call_id")
+    if (
+        isinstance(call_id, str)
+        and kind == "function_call"
+        and payload.get("name") == CODEX_WORK_QUESTION
+    ):
+        questions = _json_field(payload.get("arguments"), dict).get("questions")
+        if isinstance(questions, list):
+            calls[call_id] = questions
+    elif isinstance(call_id, str) and kind == "function_call_output" and call_id in calls:
+        if _json_field(payload.get("output"), dict).get("accepted") is True:
+            accepted.add(call_id)
+    elif kind == "message":
+        for reply in _codex_replies(payload):
+            if not isinstance(reply, dict):
+                continue
+            key = _json_field(reply.get("questionItemId"), list)
+            if len(key) != CODEX_QUESTION_KEY_FIELDS or key[0] != CODEX_WORK_QUESTION:
+                continue
+            _, source, index = key
+            if not isinstance(source, str) or source not in accepted or type(index) is not int:
+                continue
+            questions = calls[source]
+            if not 0 <= index < len(questions) or not isinstance(questions[index], dict):
+                continue
+            title = questions[index].get("title")
+            options = questions[index].get("options", [])
+            answer = reply.get("answer")
+            if isinstance(title, str) and isinstance(answer, str) and answer:
+                if isinstance(options, list) and (not options or answer in options):
+                    out.append(
+                        (title, f"codex:{source}:{index}", answer, str(row.get("timestamp", "")))
+                    )
 
 
 def scan(path: Path, question: str, marker: str) -> list[Attested]:
