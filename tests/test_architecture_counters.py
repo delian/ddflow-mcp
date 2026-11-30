@@ -129,12 +129,13 @@ def test_the_unreferenced_census_counts_what_it_says() -> None:
         "b.py": "from a import used\nimport a\na.by_attr()\nCMD = 'from a import in_string as m; m()'\n",
         "c.py": 'row = {"last_seen": "last_seen", "watch.last_seen": "watch.last_seen"}\n',
         "d.py": '__all__ = ["public_api"]\n__all__ += ["public_api_two"]\n__all__.extend(["public_api_three"])\n',
-        "e.py": "@rule\ndef registered(): pass\ndef uncovered(): pass\n",
+        "e.py": "@rule\ndef registered(): pass\n@functools.cache\ndef dead_cache(): pass\ndef uncovered(): pass\n",
     }
     assert _unreferenced(sources) == [
         "a.py:2 dead",
         "a.py:6 last_seen",
-        "e.py:3 uncovered",
+        "e.py:4 dead_cache",
+        "e.py:5 uncovered",
     ]
 
 
