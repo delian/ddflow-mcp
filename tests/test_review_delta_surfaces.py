@@ -184,6 +184,14 @@ def test_a_clean_delta_does_not_clear_findings_nobody_triaged(repo, tmp_path):
     assert out.data["outcome"] == "passed", out.data
 
 
+def test_delta_settlement_engine_has_one_implementation_behind_the_legacy_api():
+    """B14ffa0c34a compatibility: old imports share the engine, without reintroducing its cycle."""
+    from ddflow.api.review import triaging, triaging_settle
+
+    assert triaging._unchanged_delta is triaging_settle._unchanged_delta
+    assert triaging._unchanged_delta.__module__ == "ddflow.api.review.triaging_settle"
+
+
 def test_an_unchanged_delta_after_settled_triage_passes_the_gate_and_counts_no_round(
     repo, tmp_path
 ):

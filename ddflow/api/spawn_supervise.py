@@ -23,7 +23,9 @@ from typing import Any
 
 from ..adapters import proc as _proc
 from ..adapters.clock import DEFAULT as CLOCK
+from ..config import Config
 from ..core import outcome as O
+from ..core.schedule import dep_status
 from ..services import jobs as J
 from ..services import modelreg
 from ..services.lane_driver import Result
@@ -68,9 +70,11 @@ class Tee:
         return getattr(self._d, name)
 
 
-def _world(repo: Path, lane: str, st: Any, templates: dict[str, T.Template]) -> score.World:
-    """The other live spawned lanes, so ``launch`` judges ``max_lanes``, the family cap and the glob
-    overlap on the real fleet (this lane itself is excluded: it is being started)."""
+def _world(
+    repo: Path, lane: str, st: Any, templates: dict[str, T.Template], cfg: Config
+) -> score.World:
+    """The other live spawned lanes and satisfied needs, so ``launch`` judges the real fleet and
+    the scheduler's dependency verdicts (this lane itself is excluded: it is being started)."""
     live = []
     for e in REG.entries(repo):
         if e.lane == lane or not REG.live(e, CLOCK.wall()):
@@ -78,7 +82,8 @@ def _world(repo: Path, lane: str, st: Any, templates: dict[str, T.Template]) -> 
         item = st.items.get(e.item)
         fam = templates[e.template].family if e.template in templates else ""
         live.append(score.Live(e.item, tuple(item.globs) if item else (), fam))
-    return score.World(live=tuple(live))
+    done = frozenset(n for it in st.items.values() for n in it.needs if dep_status(st, n, cfg)[0])
+    return score.World(done=done, live=tuple(live))
 
 
 def _self() -> dict[str, Any]:
@@ -198,7 +203,7 @@ def supervise(repo: Path, lane: str) -> int:
     req = LN.Request(
         template=t, item=e.item, agent=e.holder or lane, repo=repo, worktree=Path(e.worktree),
         home=Path(e.home), state=st, cat=modelreg.load(local_dir=repo / LOCAL),
-        world=_world(repo, lane, st, templates), cfg=run_cfg, log=log,
+        world=_world(repo, lane, st, templates, cfg), cfg=run_cfg, log=log,
     )  # fmt: skip
     r = LN.launch(req)
     if isinstance(r, LN.Refused):
