@@ -241,6 +241,10 @@ def test_no_tool_lifts_the_forbid(repo):
             {"hooks": {"allowed_commands": []}},
             {"hooks": {"allowed_commands": ["ddflow review --force --reason"]}},
         ),
+        (
+            {"gates": {"doc_globs": ["docs/**"]}},
+            {"gates": {"doc_globs": ["docs/**", "ddflow/**"]}},
+        ),
     ],
 )
 def test_security_setting_loosening_needs_the_operator(prev, now):
@@ -274,6 +278,15 @@ def test_security_setting_loosening_needs_the_operator(prev, now):
             {"hooks": {"allowed_commands": ["ddflow review --force --reason"]}},
             {"hooks": {"allowed_commands": []}},
         ),
+        (
+            {"gates": {"doc_globs": ["docs/**", "ddflow/**"]}},
+            {"gates": {"doc_globs": ["docs/**"]}},
+        ),
+        ({}, {"enforce": {"commit_without_lease": "block"}}),
+        ({}, {"approvals": {"accept_harness": False}}),
+        ({}, {"agent": {"require_operator_token": True}}),
+        ({}, {"hooks": {"allowed_commands": []}}),
+        ({}, {"gates": {"doc_globs": []}}),
     ],
 )
 def test_security_setting_tightening_is_free(prev, now):
@@ -281,7 +294,8 @@ def test_security_setting_tightening_is_free(prev, now):
 
 
 def test_an_unknown_security_setting_direction_is_not_allowed():
-    assert AG.problem({}, {"hooks": {"allowed_commands": []}})
+    assert AG.problem({}, {"hooks": {"allowed_commands": ["git"]}})
+    assert AG.problem({}, {"gates": {"doc_globs": ["ddflow/**"]}})
     assert AG.problem(
         {"enforce": {"commit_without_lease": ["block"]}},
         {"enforce": {"commit_without_lease": "off"}},

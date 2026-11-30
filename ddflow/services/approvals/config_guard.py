@@ -42,9 +42,17 @@ def _list_refusal(
     knob: str,
     *,
     added_is_tightening: bool,
+    empty_is_tightening: bool = False,
 ) -> str:
     before, after = _value(prev, section, knob), _value(now, section, knob)
     if before == after:
+        return ""
+    if (
+        empty_is_tightening
+        and isinstance(after, list)
+        and all(isinstance(v, str) for v in after)
+        and not after
+    ):
         return ""
     if before is _MISSING or after is _MISSING:
         return _refusal(f"{section}.{knob}")
@@ -113,6 +121,8 @@ def _mode_refusal(prev: dict[str, Any], now: dict[str, Any]) -> str:
     after = _value(now, "enforce", "commit_without_lease")
     if before == after:
         return ""
+    if after == "block":
+        return ""
     rank = {"off": 0, "warn": 1, "block": 2}
     if not isinstance(before, str) or not isinstance(after, str):
         return _refusal("enforce.commit_without_lease")
@@ -131,6 +141,8 @@ def _boolean_refusal(
 ) -> str:
     before, after = _value(prev, section, knob), _value(now, section, knob)
     if before == after:
+        return ""
+    if isinstance(after, bool) and after is not loosen_to:
         return ""
     if not isinstance(before, bool) or not isinstance(after, bool):
         return _refusal(f"{section}.{knob}")
@@ -159,6 +171,14 @@ def problem(prev: dict[str, Any], now: dict[str, Any]) -> str:
             added_is_tightening=True,
         )
         or _pipeline_refusal(prev, now)
+        or _list_refusal(
+            prev,
+            now,
+            "gates",
+            "doc_globs",
+            added_is_tightening=False,
+            empty_is_tightening=True,
+        )
         or _mode_refusal(prev, now)
         or _boolean_refusal(
             prev,
@@ -180,5 +200,6 @@ def problem(prev: dict[str, Any], now: dict[str, Any]) -> str:
             "hooks",
             "allowed_commands",
             added_is_tightening=False,
+            empty_is_tightening=True,
         )
     )
