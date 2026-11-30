@@ -33,6 +33,10 @@ When Jinja2 is not installed the strict stdlib renderer is used. It understands 
 
 The earlier position that `.ddflow/prompts` is trusted code is superseded for rendering: a prompt file is now text with a bounded vocabulary, not a program. Hooks and scripts you commit remain code, and are as trusted as the repository.
 
+## Settings an agent cannot change alone
+
+A config write by an agent needs a person's approval when it changes a gate's `command`, `[hooks].forbidden_commands`, `[merge].require_gates` or `when_main_red`, `[premerge].enabled`, or the `[approvals]` settings whose documentation says so. No tool write at all clears a gate's `human` flag. The guard compares the parsed file before and after the write, so the spelling of the edit (a table value, an inline table, an appended block) makes no difference. The route is `ddflow config KEY VALUE --approval request`, then the answered id. It judges writes made through ddflow; a process that edits the file itself is outside it.
+
 ## The forbidden-command guard
 
 `[hooks].forbidden_commands` (the process killers, `git push`, the recursive delete of the event log, `--force`, ...) is checked by the agent's Bash hook before a command runs. The guard targets an **agent's mistakes**, not an adversary: it is not a shell parser, and a person who wants to run a forbidden command can. It reads the ordinary shapes an agent writes as the commands they hold, so a forbidden command inside one is still refused:

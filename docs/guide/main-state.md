@@ -28,6 +28,6 @@ item that broke main still land. `warn` lands the branch and names the red. A ho
 forced past: land the fix, or a person sets `warn`.
 
 Prompt examples: "is main green?" is `ddflow main` (over MCP the `main` object of `ddflow_status` (`ddflow_view` with `action=status`), which has the state, the owner, the fix task and the new failing ids; `--file` and `--full` are CLI only);
-"let merges through while main is red" is `ddflow config merge.when_main_red warn` (over MCP
-`ddflow_configure`).
+"let merges through while main is red" is `ddflow config merge.when_main_red warn` (an agent
+needs a person's approval: add `--approval request`, then re-run with the answered id).
 
