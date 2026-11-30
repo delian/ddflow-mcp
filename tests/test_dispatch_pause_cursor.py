@@ -141,65 +141,69 @@ def test_cold_audit_locations_use_shared_fingerprint_port(repo, monkeypatch):
     assert api._audit_is_proven(log, "audit-port", locations["audit-port"])
 
 
-def test_warm_marker_budget_exceeded_is_bounded_and_reuses_audit(repo):
-    from ddflow.config import Config
+def _genuinely_rebased_checkpoint(log):
+    earlier = api._shard_mark(log)
+    assert run_cli(log.root, "config", "dispatch.derived_marker_max_bytes", "65536")[0] == 0
+    for index in range(40):
+        EventLog(log.root, f"peer-{index:02d}").append(
+            "session.note", "worker", {"text": "unrelated heartbeat"}
+        )
+    # Establish a valid full-prefix proof before lowering the budget. This isolates
+    # overflow finalization from the separately-tested stale-proof repair.
+    assert api._rebuild_index(log) is False
+    checkpoint = pause._verified_pause_checkpoint(log, lambda: api._rebuild_index(log))
+    assert checkpoint is not None
+    assert checkpoint["current_mark"] != earlier
+    assert checkpoint["paused"] is False
+    marks = checkpoint["current_mark"]
+    assert checkpoint["mark"] == marks
+    assert checkpoint["proof"] == pause._make_pause_proof(log, marks)
+    return checkpoint
 
+
+def test_warm_marker_budget_exceeded_is_bounded_and_reuses_audit(repo):
     run_cli(repo, "init")
     fingerprint = "a" * 24
     log = EventLog(repo, "controller")
     log.append("dispatch.paused", "dispatch", {"paused": False, "controller": "controller"})
     assert api._rebuild_index(log) is False
-    read = SimpleNamespace(repo=repo, log=log, me="controller", cfg=Config.load(repo))
     stream = {
         "fingerprint": fingerprint,
         "tick_id": f"tick:{fingerprint}",
         "state": "work",
         "actions": [],
     }
-    assert api._begin_tick(read.log, stream) == "reserve"
+    assert api._begin_tick(log, stream) == "reserve"
     pending, done = api._tick_paths(repo, fingerprint)
-    assert pending.exists() and not done.exists()
+    assert pending.exists()
+    assert not done.exists()
+    checkpoint = _genuinely_rebased_checkpoint(log)
     prior_pause = (api._index_dir(repo) / "paused.json").read_bytes()
     assert run_cli(repo, "config", "dispatch.derived_marker_max_bytes", "4096")[0] == 0
-    for index in range(40):
-        EventLog(repo, f"peer-{index:02d}").append(
-            "session.note", "worker", {"text": "unrelated heartbeat"}
-        )
-    marks = api._shard_mark(log)
     required_pause = {
         "paused": False,
         "controller": log.agent_id,
-        "mark": marks,
-        "proof": api._make_pause_proof(log, marks),
+        "mark": checkpoint["current_mark"],
+        "proof": checkpoint["proof"],
     }
     with pytest.raises(
         ValueError, match=r"derived checkpoint exceeds dispatch\.derived_marker_max_bytes"
     ):
         pause._encode_marker(log, required_pause, sort_keys=True)
 
-    checkpoint = pause._verified_pause_checkpoint(log, lambda: api._rebuild_index(log))
-    assert checkpoint is not None
-    assert checkpoint["paused"] is False
     log.append(
         "dispatch.acted",
         "dispatch",
         {
             "fingerprint": fingerprint,
             "tick_id": stream["tick_id"],
-            "controller": read.me,
+            "controller": log.agent_id,
             "state": stream["state"],
             "actions": len(stream["actions"]),
         },
     )
-
-    result = api._within_marker_budget(
-        api._write_pause,
-        log.root,
-        log,
-        checkpoint["paused"],
-        log.agent_id,
-        checkpoint=checkpoint,
-    )
+    with log.transaction():
+        result = api._complete_marker_locked(log, stream, done, pending, checkpoint)
     assert result is False
     assert pending.exists()
     assert (api._index_dir(repo) / "paused.json").read_bytes() == prior_pause

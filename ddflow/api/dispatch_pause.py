@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 import json
+from functools import wraps
 from pathlib import Path
 from typing import Any
 
@@ -33,15 +34,19 @@ def _encode_marker(log, value, *, sort_keys=False) -> str:
     return text
 
 
-def _within_marker_budget(writer, *args, **kwargs) -> bool:
-    """Run a marker writer without mistaking its budget overflow for another failure."""
-    try:
-        writer(*args, **kwargs)
-    except ValueError as error:
-        if str(error).startswith(_BUDGET_ERROR):
-            return False
-        raise
-    return True
+def _within_marker_budget(writer):
+    """Translate only derived-marker budget overflow into an unavailable result."""
+
+    @wraps(writer)
+    def guarded(*args, **kwargs):
+        try:
+            return writer(*args, **kwargs)
+        except ValueError as error:
+            if str(error).startswith(_BUDGET_ERROR):
+                return False
+            raise
+
+    return guarded
 
 
 def _pending_document(

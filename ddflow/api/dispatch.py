@@ -197,6 +197,7 @@ def _complete_marker(log, stream: dict[str, Any], done: Path, pending: Path | No
         return _complete_marker_locked(log, stream, done, pending, stream["_pause_checkpoint"])
 
 
+@_within_marker_budget
 def _complete_marker_locked(
     log,
     stream: dict[str, Any],
@@ -228,8 +229,7 @@ def _complete_marker_locked(
             "reservation_digest": reservation_fingerprint,
         }
     )
-    if not _within_marker_budget(FS.atomic_write, done, _encode_marker(log, material)):
-        return False
+    FS.atomic_write(done, _encode_marker(log, material))
     FS.fsync_dir(done.parent)
     # Reuse the decision's verified checkpoint. Only the bounded appended window
     # may need revalidation while this transaction is held.
@@ -242,10 +242,7 @@ def _complete_marker_locked(
         paused = _pause_with_transition(log, checkpoint, _newer_pause_flag)
     if paused is None:
         return False
-    if not _within_marker_budget(
-        _write_pause, log.root, log, paused, log.agent_id, checkpoint=checkpoint
-    ):
-        return False
+    _write_pause(log.root, log, paused, log.agent_id, checkpoint=checkpoint)
     if pending is not None:
         _delete_if_same(pending, reservation_fingerprint)
     return True
