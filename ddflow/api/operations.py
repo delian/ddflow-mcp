@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core import outcome as O
+from ..core.model import fold
 from ..core.plain import plain
 from ..infra import fsio
 from ..infra import worktree as W
@@ -51,13 +52,45 @@ from .pin_files import pins_regenerate  # noqa: F401 -- `pins`' sibling: the MCP
 from .schedule_run import record_run
 
 
-def cleanup(repo: Path, *, apply: bool = False, agent: str = "") -> O.Outcome:
+def _cleanup_finished(repo: Path, item: str, *, apply: bool, agent: str) -> O.Outcome:
+    data: dict[str, Any] = {
+        "item": item,
+        "trees": [],
+        "stale_branches": [],
+        "orphan_blobs": [],
+        "performed": [],
+    }
+    if not apply:
+        return O.refused("cleanup", "Single-item cleanup requires --apply.", **data)
+    log, cfg, _ = _load(repo, agent)
+    # The item could have reopened after the worker exited.
+    with log.transaction():
+        current = fold(log.read_all(), strict=False).items.get(item)
+        if current is None:
+            return O.refused("cleanup", f"Unknown item {item}.", **data)
+        if current.lease or not (current.terminal or current.removed):
+            return O.refused("cleanup", f"{item} must be finished and released.", **data)
+        had_branch = bool(current.branch and W.branch_exists(repo, current.branch))
+        removed, why = CL.dispose_finished(repo, cfg, log, current, callers=(Path.cwd(),))
+        branch_removed = had_branch and not W.branch_exists(repo, current.branch)
+    if removed or branch_removed:
+        message = f"Removed the finished worktree of {item}." if removed else why
+        if removed and why:
+            message += f" {why}"
+        data["performed"] = [message]
+        return O.ok("cleanup", **data)
+    return O.nothing("cleanup", why or f"No eligible finished worktree remains for {item}.", **data)
+
+
+def cleanup(repo: Path, *, apply: bool = False, item: str = "", agent: str = "") -> O.Outcome:
     """Classify every ddflow worktree and branch; with `apply`, land the safe ones.
 
     A tree holding UNCOMMITTED work is reported and never touched, whatever `apply` says.
     That is the whole value of the sweep: it does not destroy what it found.
     """
 
+    if item:
+        return _cleanup_finished(repo, item, apply=apply, agent=agent)
     log, cfg, _ = _load(repo, agent)
     st = Store(repo, cfg).ensure(log)
     plan = CL.survey(repo, cfg, st)

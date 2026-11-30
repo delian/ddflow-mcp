@@ -25,7 +25,11 @@ def _print_orphans(orphans: list[str]) -> None:
 
 def cmd_cleanup(a, c: Ctx) -> int:
     """Classify every ddflow worktree and branch; with --apply, land the safe ones."""
-    out = A.cleanup(c.repo, apply=a.apply, agent=c.requested_agent)
+    out = A.cleanup(c.repo, apply=a.apply, item=a.item or "", agent=c.requested_agent)
+    if a.item:
+        message = out.reason or "\n".join(out.data["performed"])
+        c.out(message, out.body(("item", "performed")))
+        return out.exit
     if c.json and not a.apply:
         emit_json(out.body(("trees", "stale_branches", "orphan_blobs")))
         return out.exit

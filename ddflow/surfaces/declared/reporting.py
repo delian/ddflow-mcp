@@ -248,8 +248,13 @@ COMMANDS: tuple[Command, ...] = (
                 help="Perform the safe actions.",
                 cli_help="perform the safe actions listed below (default: report only)",
             ),
+            Param(
+                "item", help="With apply, dispose only this finished item's worktree and branch."
+            ),
         ),
-        call=lambda repo, a, agent: _api().cleanup(repo, apply=bool(a.get("apply")), agent=agent),
+        call=lambda repo, a, agent: _api().cleanup(
+            repo, apply=bool(a.get("apply")), item=a.get("item") or "", agent=agent
+        ),
         payload=("trees", "stale_branches", "orphan_blobs"),
     ),
     Command(

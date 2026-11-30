@@ -39,6 +39,7 @@ Say, in a few lines: the worker (harness, model, route), the item and its globs,
 
 - To stop a supervised lane: `ddflow spawn stop <lane>` (interrupt, then a stop after `lanes.stop_grace_s`). A process you started: stop it by its pid. Never kill by name.
 - When it ends, read what it left: `ddflow show <id>` (gates, lease), `ddflow report <id> --brief`, the branch `ddflow/<id>`. The worker merges and completes its own item through the gates; you do not complete it for it.
+- After you confirm the worker has exited and its item is finished, run `ddflow cleanup --item <id> --apply` from the coordinator's checkout before reusing the lane.
 - Tell the operator in one short block: worker, item, how it ended, gates, what is left.
 
 ## Never

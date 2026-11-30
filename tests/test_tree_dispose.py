@@ -19,6 +19,7 @@ from conftest import run_cli
 from ddflow import api
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
+from ddflow.infra.worktree import branch_exists
 from ddflow.services import onboard as ON
 
 OK = 0
@@ -53,6 +54,26 @@ def test_cleanup_apply_records_the_tree_it_removed(repo):
     api.cleanup(repo, apply=True, agent="sweeper")
     assert not tree.exists(), "fixture: cleanup should remove a released merged tree"
     assert _recorded_tree(repo) == "", "the fold still points at the removed tree"
+
+
+def test_finished_lane_cleanup_removes_only_its_tree_after_the_worker_leaves(repo):
+    tree = _released_tree(repo)
+    assert run_cli(repo, "task", "add", "T2", "--title", "Sibling", "--globs", "b.py")[0] == OK
+    assert run_cli(repo, "claim", "T2", agent="worker-2")[0] == OK
+    sibling = _tree_of(repo, "T2")
+    assert run_cli(repo, "release", "T2", agent="worker-2")[0] == OK
+    assert run_cli(repo, "claim", "T1", agent="worker")[0] == OK
+    code, out, err = run_cli(tree, "abandon", "T1", "--reason", "fixture", agent="worker")
+    assert code == OK, out + err
+    assert tree.exists(), "a worker must be able to finish from its own checkout"
+
+    code, out, err = run_cli(repo, "cleanup", "--item", "T1", "--apply", agent="sweeper")
+    assert code == OK, out + err
+    assert not tree.exists()
+    assert not branch_exists(repo, "ddflow/T1")
+    assert _recorded_tree(repo) == ""
+    assert sibling.exists()
+    assert run_cli(repo, "cleanup", "--item", "T1", "--apply", agent="sweeper")[0] == 2
 
 
 def test_onboard_apply_records_the_tree_it_removed(repo):
