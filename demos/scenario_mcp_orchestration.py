@@ -1,4 +1,4 @@
-"""Scenario 5 — a whole multi-phase project, driven end to end over MCP.
+"""Scenario 5 — a whole multi-phase project, agents driving it over MCP.
 
 This is the scenario the others are pieces of. Two agents, each a separate MCP client
 process, build a real Python library across two dependent phases: they bootstrap the
@@ -46,7 +46,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def run(sc: Scenario) -> None:
-    sc.head("SCENARIO 5 — a two-phase project built end to end, entirely over MCP")
+    sc.head("SCENARIO 5 — a two-phase project agents over MCP, one operator CLI write")
     sc.make_repo("taskmetrics", SCAFFOLD)
     alpha = McpClient(sc.repo, ROOT, agent="alpha")
     beta = McpClient(sc.repo, ROOT, agent="beta")
