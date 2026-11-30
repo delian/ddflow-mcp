@@ -253,7 +253,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
         ),
         call=lambda repo, a, agent: _api().cleanup(
-            repo, apply=bool(a.get("apply")), item=a.get("item") or "", agent=agent
+            repo, apply=bool(a.get("apply")), item=a.get("item"), agent=agent
         ),
         payload=("trees", "stale_branches", "orphan_blobs"),
     ),

@@ -67,6 +67,8 @@ def test_finished_lane_cleanup_removes_only_its_tree_after_the_worker_leaves(rep
     assert code == OK, out + err
     assert tree.exists(), "a worker must be able to finish from its own checkout"
 
+    assert run_cli(repo, "cleanup", "--item", "", "--apply", agent="sweeper")[0] == 3
+    assert tree.exists() and sibling.exists()
     code, out, err = run_cli(repo, "cleanup", "--item", "T1", "--apply", agent="sweeper")
     assert code == OK, out + err
     assert not tree.exists()

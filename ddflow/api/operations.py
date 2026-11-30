@@ -82,14 +82,16 @@ def _cleanup_finished(repo: Path, item: str, *, apply: bool, agent: str) -> O.Ou
     return O.nothing("cleanup", why or f"No eligible finished worktree remains for {item}.", **data)
 
 
-def cleanup(repo: Path, *, apply: bool = False, item: str = "", agent: str = "") -> O.Outcome:
+def cleanup(
+    repo: Path, *, apply: bool = False, item: str | None = None, agent: str = ""
+) -> O.Outcome:
     """Classify every ddflow worktree and branch; with `apply`, land the safe ones.
 
     A tree holding UNCOMMITTED work is reported and never touched, whatever `apply` says.
     That is the whole value of the sweep: it does not destroy what it found.
     """
 
-    if item:
+    if item is not None:
         return _cleanup_finished(repo, item, apply=apply, agent=agent)
     log, cfg, _ = _load(repo, agent)
     st = Store(repo, cfg).ensure(log)
