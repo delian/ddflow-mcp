@@ -70,7 +70,10 @@ def apply(  # noqa: PLR0913, PLR0917
     if unran := _guards_unran(gate, ev):
         ev["reason"] = unran
         return result, unran
-    bug = _linked(repo, agent, ids) or _file(repo, agent, it.id, gate, ids, found)
+    bug = _linked(repo, agent, ids)
+    if not bug:
+        new_ids = _unowned(repo, agent, ids)
+        bug = _file(repo, agent, it.id, gate, new_ids, found)
     found["bug"] = bug
     found["auto"] = BL.auto_decision(cfg, cwd or repo, base, ids, found, TSC.limits(cfg))
     reason = BR.reason_text(ids, bug)
@@ -197,6 +200,8 @@ def _guards_unran(gate: str, ev: dict[str, Any]) -> str:
 def _file(
     repo: Path, agent: str, item: str, gate: str, ids: list[str], found: dict[str, Any]
 ) -> str:
+    if not ids:
+        return ""
     sha = found["base_sha"]
     out = bug_found(
         repo,
@@ -224,6 +229,13 @@ def _fix_globs(repo: Path, ids: list[str]) -> list[str]:
     globs, which are the test files only and left main-red fix tasks ineditable (B83543b98f4)."""
     tests = sorted({i.partition("::")[0] for i in ids})
     return sorted(set(exercised_scope(repo, ids)) | {t for t in tests if t})
+
+
+def _unowned(repo: Path, agent: str, ids: list[str]) -> list[str]:
+    """Only failing ids no open bug already names."""
+    _log, _cfg, st = _load(repo, agent)
+    open_bugs = [b for b in st.bugs.values() if not (b.fixed_at or b.invalid_at)]
+    return [test_id for test_id in ids if not any(_owns(b, test_id) for b in open_bugs)]
 
 
 def _linked(repo: Path, agent: str, ids: list[str]) -> str:
