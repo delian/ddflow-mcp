@@ -456,6 +456,11 @@ def _pass_on_refutation(
         counts = GD.triage_counts(it, g) or {}
         if counts.get("untriaged", 1) or not counts.get("refuted"):
             continue
+        # An all-refuted delta keeps its recorded outcome: `_unchanged_delta` releases a
+        # clean delta's held pass, while a delta failed by its own findings stays failed.
+        # A mixed delta still settles here when its earlier confirmed findings were fixed.
+        if (rec.evidence or {}).get("review_kind") == "delta" and not counts.get("confirmed"):
+            continue
         if GD.unresolved_review_failure(it, g, confirmed_only=True):
             continue
         if stale := reviewed_other_tree(repo, cfg, st, item, g):
