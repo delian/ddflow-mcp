@@ -33,6 +33,11 @@
 # If Docker Hub is one credential too many, delete that login step and
 # the two `docker.io/...` tags — ghcr.io alone still satisfies the OCI entries an IDE
 # marketplace needs, and server.json lists both so a client picks whichever resolves.
+#
+# Every `uses:` here and in every workflow is a full commit sha with the release it is, in a
+# comment: these jobs hold id-token, contents and packages write and the Docker Hub token,
+# and a tag or branch can be moved. To update, read the sha from the action's own repository
+# (`git ls-remote`), never from a third-party page. tests/test_ci_pinning.py enforces it.
 name: publish
 
 on:
@@ -99,10 +104,10 @@ jobs:
       version: ${{ steps.decide.outputs.version }}
       sha: ${{ steps.decide.outputs.sha }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0       # the last release is found in history, to read what changed since
-      - uses: astral-sh/setup-uv@v10.2.0
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
       - id: decide
         run: |
           set -eu
@@ -210,10 +215,10 @@ jobs:
     if: needs.gate.outputs.publish == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ needs.gate.outputs.sha }}
-      - uses: astral-sh/setup-uv@v10.2.0
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
       - name: Refuse a release the upgrade manifest does not announce
         # A knob or event kind changed with no entry in ddflow/templates/upgrade/ would
         # reach a project's operator unannounced. `[release].manifest_lint` (default block)
@@ -268,10 +273,10 @@ jobs:
     permissions:
       id-token: write          # OIDC trusted publishing; no PyPI token stored
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ needs.gate.outputs.sha }}
-      - uses: astral-sh/setup-uv@v10.2.0
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
       - name: Verify the tag matches the declared version
         run: |
           # A tag that disagrees with ddflow/__init__.py (where pyproject.toml's dynamic
@@ -300,7 +305,7 @@ jobs:
               sys.exit(f"OCI identifiers not tagged {want}: {bad}")
           PY
       - run: uv build
-      - uses: pypa/gh-action-pypi-publish@release/v1
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
 
   docker:
     needs: [gate, verify]
@@ -316,24 +321,24 @@ jobs:
       contents: read
       packages: write          # ghcr.io, via the workflow's own GITHUB_TOKEN
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ needs.gate.outputs.sha }}
-      - uses: docker/setup-qemu-action@v4
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to ghcr.io
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Log in to Docker Hub
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: Build and push
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           # arm64 as well as amd64: an operator on an Apple-silicon laptop running this
@@ -379,7 +384,7 @@ jobs:
     permissions:
       id-token: write          # OIDC auth to the MCP registry via GitHub identity
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ needs.gate.outputs.sha }}
       - name: Install mcp-publisher
@@ -465,7 +470,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ needs.gate.outputs.sha }}
       - name: Tag and release

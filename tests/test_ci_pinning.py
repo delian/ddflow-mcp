@@ -1,8 +1,11 @@
 """CI reproducibility: nothing the pipeline runs may float (MT-ci-self-pin).
 
+Action refs are checked in EVERY workflow (SEC-publish-workflow-pins): a moved tag in a
+job that holds publish credentials is a credential theft, not only a flaky build.
+
 A tool fetched unpinned (`uv run --with bandit`), a `uv run` that may rewrite the lock,
 an advisory audit (`|| echo`), a moving base image or a tag-pinned action each make the
-same commit pass on Monday and fail on Tuesday. These tests read the workflow and the
+same commit pass on Monday and fail on Tuesday. These tests read the workflows and the
 Dockerfile as text and fail naming the offending line, so a new unpinned tool cannot slip in.
 """
 
@@ -10,6 +13,8 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 CI = ROOT / ".github" / "workflows" / "ci.yml"
@@ -118,13 +123,102 @@ def test_pip_audit_audits_the_runtime_set_only() -> None:
     assert not bad, "\n".join(bad)
 
 
-def test_actions_are_pinned_by_commit_sha() -> None:
+def _action_files(root: Path = ROOT) -> list[Path]:
+    """Every file that can name an action: all workflows, and local composite actions."""
+    gh = root / ".github"
+    found = {*gh.glob("workflows/*.yml"), *gh.glob("workflows/*.yaml")}
+    found |= {*gh.rglob("action.yml"), *gh.rglob("action.yaml")}
+    return sorted(found)
+
+
+# A `uses` key in block or flow style, bare or quoted.
+_USES = re.compile(r"""(?:^-?\s*|[{,]\s*)(["']?)uses\1\s*:(.*)$""")
+_PINNED_ACTION = re.compile(r"[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+@[0-9a-f]{40}")
+_PINNED_IMAGE = re.compile(r"docker://\S+@sha256:[0-9a-f]{64}")
+
+
+def _unpinned_uses(path: Path) -> list[str]:
+    """`uses:` lines of one file that can float, each as `file:line: why`.
+
+    Allowed: `owner/repo[/path]@<40-hex>  # vN[.N.N]`, an image by digest, and a local
+    `./.github/` path (the same commit, and itself scanned). Anything unreadable is refused.
+    """
     bad = []
-    for n, line in _code_lines(CI):
-        m = re.match(r"-?\s*uses:\s*(\S+)@(\S+)", line)
-        if m and not re.fullmatch(r"[0-9a-f]{40}", m.group(2)):
-            bad.append(f"ci.yml:{n}: {m.group(1)}@{m.group(2)} is not a 40-hex sha")
+    for n, line in _code_lines(path):
+        m = _USES.search(line)
+        if not m:
+            continue
+        value, _, comment = m.group(2).strip().partition(" #")
+        ref = value.strip().strip("\"'")
+        if ref.startswith("./.github/") or _PINNED_IMAGE.fullmatch(ref):
+            continue
+        where = f"{path.name}:{n}"
+        if not _PINNED_ACTION.fullmatch(ref):
+            bad.append(f"{where}: {ref or line} is not pinned to a 40-hex sha")
+        elif not re.match(r"\s*v\d+(\.\d+)*\b", comment):
+            bad.append(f"{where}: {ref} has no `# vX.Y.Z` version comment")
+    return bad
+
+
+def test_actions_are_pinned_by_commit_sha() -> None:
+    files = _action_files()
+    assert {"ci.yml", "publish.yml"} <= {f.name for f in files}, files
+    bad = [problem for f in files for problem in _unpinned_uses(f)]
     assert not bad, "\n".join(bad)
+
+
+_SHA = "0123456789abcdef0123456789abcdef01234567"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "- uses: actions/checkout@v5",
+        "- uses: pypa/gh-action-pypi-publish@release/v1",
+        "  uses: docker/login-action@v4  # v4.8.0",
+        '- uses: "actions/checkout@v5"',
+        "- 'uses': actions/checkout@main",
+        "- {name: x, uses: actions/checkout@v5}",
+        f"- uses: actions/checkout@{_SHA[:7]} # v5",
+        f"- uses: actions/checkout@{_SHA}",
+        "- uses: docker://alpine:3.20",
+        "- uses: actions/checkout",
+        "- uses: ./elsewhere/my-action",
+        "- uses:",
+    ],
+)
+def test_a_floating_action_ref_is_reported_with_file_and_line(tmp_path: Path, line: str) -> None:
+    f = tmp_path / "other.yaml"
+    f.write_text(f"steps:\n{line}\n", encoding="utf-8")
+    problems = _unpinned_uses(f)
+    assert len(problems) == 1 and problems[0].startswith("other.yaml:2: "), problems
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        f"- uses: actions/checkout@{_SHA} # v5",
+        f'  uses: "github/codeql-action/init@{_SHA}"  # v4.39.3',
+        f"- uses: docker://alpine@sha256:{_SHA}{_SHA[:24]}",
+        "- uses: ./.github/actions/local",
+        "# uses: actions/checkout@v5",
+        '- run: echo "the step uses: nothing"',
+    ],
+)
+def test_a_pinned_or_local_ref_is_accepted(tmp_path: Path, line: str) -> None:
+    f = tmp_path / "other.yml"
+    f.write_text(f"steps:\n{line}\n", encoding="utf-8")
+    assert _unpinned_uses(f) == []
+
+
+def test_every_workflow_and_local_action_is_scanned(tmp_path: Path) -> None:
+    names = ["workflows/a.yml", "workflows/b.yaml", "actions/x/action.yml", "other/action.yaml"]
+    for name in names:
+        f = tmp_path / ".github" / name
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("x: 1\n", encoding="utf-8")
+    got = {f.relative_to(tmp_path / ".github").as_posix() for f in _action_files(tmp_path)}
+    assert got == set(names)
 
 
 def test_dockerfile_base_images_carry_a_digest() -> None:
