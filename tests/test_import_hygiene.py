@@ -64,7 +64,6 @@ def test_version_launcher_does_not_import_api_or_declared_surfaces():
     assert int(_probe(code)) == 0
 
 
-
 def test_no_ddflow_module_imports_yaml_at_module_level():
     top = re.compile(r"^(import yaml|from yaml\b)", re.M)
     offenders = [
