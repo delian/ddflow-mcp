@@ -39,7 +39,6 @@ from .triage_probe import (  # noqa: F401  (read here by callers and tests)
 from .triaging_settle import (  # noqa: F401  (the names this module's callers and tests still read here)
     _confirmed_files,
     _movement_is_confirmed_fix,
-    _pass_on_refutation,
     _release_settled,
     _revoke_refutation_pass,
     _settle_after_cap,
@@ -438,6 +437,61 @@ def _moved_for(repo: Path, cfg, st, item: str, gate: str) -> list[str] | None:
         return []
     wt, _held = item_tree(repo, cfg, st, it, None)
     return _filtered_moved(repo, it, wt, ev, cfg)
+
+
+def _pass_on_refutation(
+    repo, item: str, gate: str, mirrored: list[str], agent: str, text: str, passed: bool
+) -> tuple[str, bool]:
+    """Apply the former review_settle wrapper exactly once after the core triage."""
+    for g in (gate, *(mirrored or [])):
+        log, cfg, st = _load(repo, agent)
+        it = st.items.get(item)
+        rec = it.gates.get(g) if it else None
+        if rec is None or rec.outcome != "failed" or not cfg.review.settle_all_refuted:
+            continue
+        counts = GD.triage_counts(it, g) or {}
+        if counts.get("untriaged", 1) or not counts.get("refuted"):
+            continue
+        if GD.unresolved_review_failure(it, g, confirmed_only=True):
+            continue
+        if stale := reviewed_other_tree(repo, cfg, st, item, g):
+            if stale not in text:
+                text = f"{text}\n{g} stays {rec.outcome}: {stale}"
+            continue
+        mine = it.triage.get(g, {})
+        found = LB.full(rec.evidence or {}).get("chunk_findings") or []
+        refutations = [
+            {"finding": n, "digest": f["digest"], "probe": mine[f["digest"]].get("probe", "")}
+            for n, f in enumerate(found, 1)
+            if mine.get(f["digest"], {}).get("verdict") == "refuted"
+        ]
+        mark = {
+            "passed_on_refutation": {
+                "refuted": counts["refuted"],
+                "confirmed": counts["confirmed"],
+                "rounds": _rounds_used(it, g),
+                "max_rounds": cfg.review.max_rounds,
+                "refutations": refutations,
+            }
+        }
+        GD.record(
+            log,
+            cfg,
+            item,
+            g,
+            "passed",
+            reason="",
+            evidence={**(rec.evidence or {}), **mark},
+            by=rec.by,
+        )
+        text = (
+            f"{text}\nrecorded {item}.{g} = passed ON REFUTATION (flagged): "
+            f"{counts['refuted']} refuted, {counts['confirmed']} confirmed (fixed); "
+            f"no hand-recording needed"
+        )
+        if g == gate:
+            passed = True
+    return text, passed
 
 
 def _name_paths(paths: list[str], cap: int = 5) -> str:

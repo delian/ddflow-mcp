@@ -6,10 +6,8 @@ from typing import Any
 
 from ...core import outcome as O
 from ...services import gates as GD
-from ...services import logblobs as LB
 from ...services.gates.outcomes import _review_evidence
 from ...services.gates.rounds import rounds_used as _rounds_used
-from .._base import _load
 
 
 def _confirmed_files(it, gate: str) -> set[str]:
@@ -219,61 +217,3 @@ def _revoke_refutation_pass(log, cfg, st, item: str, gate: str, mirrored, verdic
         )
         parts.append(f"{item}.{g} reverted to failed: {live['confirmed']} confirmed finding(s)")
     return "\n".join(parts)
-
-
-def _pass_on_refutation(
-    repo, item: str, gate: str, mirrored: list[str], agent: str, text: str, passed: bool
-) -> tuple[str, bool]:
-    """Apply the former review_settle wrapper exactly once after the core triage."""
-    # Local import: triaging imports this module's settlement helpers during startup.
-    from .triaging import reviewed_other_tree
-
-    for g in (gate, *(mirrored or [])):
-        log, cfg, st = _load(repo, agent)
-        it = st.items.get(item)
-        rec = it.gates.get(g) if it else None
-        if rec is None or rec.outcome != "failed" or not cfg.review.settle_all_refuted:
-            continue
-        counts = GD.triage_counts(it, g) or {}
-        if counts.get("untriaged", 1) or not counts.get("refuted"):
-            continue
-        if GD.unresolved_review_failure(it, g, confirmed_only=True):
-            continue
-        if stale := reviewed_other_tree(repo, cfg, st, item, g):
-            if stale not in text:
-                text = f"{text}\n{g} stays {rec.outcome}: {stale}"
-            continue
-        mine = it.triage.get(g, {})
-        found = LB.full(rec.evidence or {}).get("chunk_findings") or []
-        refutations = [
-            {"finding": n, "digest": f["digest"], "probe": mine[f["digest"]].get("probe", "")}
-            for n, f in enumerate(found, 1)
-            if mine.get(f["digest"], {}).get("verdict") == "refuted"
-        ]
-        mark = {
-            "passed_on_refutation": {
-                "refuted": counts["refuted"],
-                "confirmed": counts["confirmed"],
-                "rounds": _rounds_used(it, g),
-                "max_rounds": cfg.review.max_rounds,
-                "refutations": refutations,
-            }
-        }
-        GD.record(
-            log,
-            cfg,
-            item,
-            g,
-            "passed",
-            reason="",
-            evidence={**(rec.evidence or {}), **mark},
-            by=rec.by,
-        )
-        text = (
-            f"{text}\nrecorded {item}.{g} = passed ON REFUTATION (flagged): "
-            f"{counts['refuted']} refuted, {counts['confirmed']} confirmed (fixed); "
-            f"no hand-recording needed"
-        )
-        if g == gate:
-            passed = True
-    return text, passed
