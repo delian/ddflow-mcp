@@ -167,3 +167,13 @@ def test_a_deep_chain_of_constructs_is_bounded_and_still_found():
     for _ in range(6):
         cmd = "eval '" + cmd.replace("'", "'\\''") + "'"
     assert _check(cmd) is not None
+
+
+def test_cd_into_ddflow_then_relative_recursive_rm_is_refused(tmp_path):
+    repo = tmp_path / "repo"
+    cwd = repo / ".ddflow"
+    cwd.mkdir(parents=True)
+    cmd = "cd " + str(cwd) + " && rm -rf ."
+    r = FB.check(cmd, Config(), env={}, cwd=str(repo))
+    assert r is not None
+    assert r.path_guard

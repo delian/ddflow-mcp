@@ -21,6 +21,7 @@ An entry that starts with `-` is a flag and matches in any command.
 from __future__ import annotations
 
 import os
+import posixpath
 import re
 from pathlib import Path
 from typing import Any
@@ -486,7 +487,7 @@ def _data_refusal(
     return (
         _discard_refusal(words, cwd)
         or _gate_kill_refusal(words, cwd)
-        or path_refusal(words, lifted or set())
+        or path_refusal(words, lifted or set(), cwd)
         or (None if "pytest" in (lifted or ()) else _pytest_refusal(words))
         or venv_refusal(words, cwd, env or {}, lifted or set())
     )
@@ -509,7 +510,14 @@ def check(
         return None
     primary: bool | None = None
     cmds = _commands(command)
+    effective_cwd = str(cwd or Path.cwd())
     for words in cmds:
+        head = _head(words)
+        if head and head[0].rsplit("/", 1)[-1] == "cd" and len(head) > 1:
+            effective_cwd = posixpath.normpath(
+                head[1] if head[1].startswith("/") else posixpath.join(effective_cwd, head[1])
+            )
+            continue
         if any(matches(a, words, ordered=False) for a in cfg.hooks.allowed_commands):
             continue
         for raw in entries:
@@ -523,7 +531,7 @@ def check(
                 if not primary:
                     continue
             return Refusal(entry, _shown(words), _instead(entry, words))
-        if r := _data_refusal(words, cwd or Path.cwd(), lifted, env):
+        if r := _data_refusal(words, effective_cwd, lifted, env):
             return r
     return None
 
