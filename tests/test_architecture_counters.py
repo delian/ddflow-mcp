@@ -148,6 +148,8 @@ def _assert_unreferenced_source_budget() -> None:
 
 
 def test_unreferenced_source_stays_within_file_size_budget() -> None:
+    if not Config.load().quality.max_file_bytes:
+        pytest.skip("file-size checks disabled by quality.max_file_bytes=0")
     _assert_unreferenced_source_budget()
 
 
