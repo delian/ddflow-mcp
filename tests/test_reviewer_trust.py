@@ -118,7 +118,9 @@ def test_http_reviewer_launch_requires_approval_of_the_current_entry(proj, monke
     assert "ddflow reviewers approve lan" in run().reason
     start.assert_not_called()
 
-    assert run_cli(proj, "reviewers", "approve", "lan")[0] == 0
+    code, out, err = run_cli(proj, "reviewers", "approve", "lan")
+    assert code == 0, err
+    assert "mock reviewer launcher" in out, "the person must see the command they approved"
     assert "mock stopped" in run().reason
     start.assert_called_once()
     start.reset_mock()

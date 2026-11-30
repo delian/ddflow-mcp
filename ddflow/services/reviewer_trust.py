@@ -279,6 +279,8 @@ def approve(
         raise ReviewerRefused(str(exc)) from exc
     who = granted.actor.user
     where = rev.command if rev.kind == "command" else rev.base_url
+    if rev.kind != "command" and (starts := _launch_command(rev)):
+        where += f", launch command {starts!r}"
     return (
         f"reviewer {name!r} approved by {who}: kind {rev.kind}, {where}, model "
         f"{rev.model or '-'}, family {rev.resolved_family() or 'unknown'} (digest {dig})"
