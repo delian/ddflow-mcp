@@ -74,7 +74,11 @@ def _cleanup_finished(repo: Path, item: str, *, apply: bool, agent: str) -> O.Ou
         removed, why = CL.dispose_finished(repo, cfg, log, current, callers=(Path.cwd(),))
         branch_removed = had_branch and not W.branch_exists(repo, current.branch)
     if removed or branch_removed:
-        message = f"Removed the finished worktree of {item}." if removed else why
+        message = (
+            f"Removed the finished worktree of {item}."
+            if removed
+            else f"Removed the merged local branch {current.branch}."
+        )
         if removed and why:
             message += f" {why}"
         data["performed"] = [message]

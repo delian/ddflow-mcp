@@ -63,11 +63,14 @@ def test_finished_lane_cleanup_removes_only_its_tree_after_the_worker_leaves(rep
     assert run_cli(repo, "task", "add", "T2", "--title", "Sibling", "--globs", "b.py")[0] == OK
     assert run_cli(repo, "claim", "T2", agent="worker-2")[0] == OK
     sibling = _tree_of(repo, "T2")
-    assert run_cli(repo, "release", "T2", agent="worker-2")[0] == OK
     assert run_cli(repo, "claim", "T1", agent="worker")[0] == OK
+    assert run_cli(repo, "cleanup", "--item", "T1", "--apply", agent="sweeper")[0] == 3
+    assert tree.exists() and branch_exists(repo, "ddflow/T1")
     code, out, err = run_cli(tree, "abandon", "T1", "--reason", "fixture", agent="worker")
     assert code == OK, out + err
     assert tree.exists(), "a worker must be able to finish from its own checkout"
+    assert run_cli(tree, "cleanup", "--item", "T1", "--apply", agent="worker")[0] == 2
+    assert tree.exists()
 
     assert run_cli(repo, "cleanup", "--item", "", "--apply", agent="sweeper")[0] == 3
     assert tree.exists() and sibling.exists()
@@ -76,17 +79,29 @@ def test_finished_lane_cleanup_removes_only_its_tree_after_the_worker_leaves(rep
     assert not tree.exists()
     assert not branch_exists(repo, "ddflow/T1")
     assert _recorded_tree(repo) == ""
-    assert sibling.exists()
+    assert sibling.exists() and branch_exists(repo, "ddflow/T2")
     assert run_cli(repo, "cleanup", "--item", "T1", "--apply", agent="sweeper")[0] == 2
+
+
+def test_finished_lane_cleanup_reports_merged_branch_only_removal_over_mcp(repo):
+    tree = _released_tree(repo)
+    assert run_cli(repo, "claim", "T1", agent="worker")[0] == OK
+    assert run_cli(repo, "abandon", "T1", "--reason", "fixture", agent="worker")[0] == OK
+    assert not tree.exists()
 
     # A worktree removal can leave the branch behind. The subsequent cleanup only
     # drops it once Git can prove that its tip is reachable from the base.
-    git(repo, "branch", "ddflow/T1")
+    unmerged = git(repo, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Unmerged fixture")
+    git(repo, "branch", "ddflow/T1", unmerged)
+    assert run_cli(repo, "cleanup", "--item", "T1", "--apply", agent="sweeper")[0] == 2
+    assert branch_exists(repo, "ddflow/T1")
+    git(repo, "branch", "-f", "ddflow/T1", "HEAD")
     result = rpc_call(Server(repo, "sweeper"), "ddflow_cleanup", item="T1", apply=True)
     body = tool_json(result)
-    assert body["item"] == "T1" and body["performed"]
+    assert body["item"] == "T1" and body["performed"] == [
+        "Removed the merged local branch ddflow/T1."
+    ]
     assert not branch_exists(repo, "ddflow/T1")
-    assert sibling.exists()
 
 
 def test_onboard_apply_records_the_tree_it_removed(repo):
