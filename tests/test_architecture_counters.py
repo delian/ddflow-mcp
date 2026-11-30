@@ -32,6 +32,8 @@ from architecture_guards_support import (
     _unreferenced,
 )
 
+from ddflow.config_sections.quality import QualityConfig
+
 #: What this checks, read by `ddflow tests --item`: see test_architecture_guards.py.
 GOVERNS = ("ddflow/**", ".importlinter", "tests/guard_baselines/**")
 
@@ -137,6 +139,12 @@ def test_the_unreferenced_census_counts_what_it_says() -> None:
         "e.py:4 dead_cache",
         "e.py:5 uncovered",
     ]
+
+
+def test_unreferenced_source_stays_within_file_size_budget() -> None:
+    assert (ROOT / "tests/architecture_guards_support.py").stat().st_size <= (
+        QualityConfig().max_file_bytes
+    )
 
 
 def test_every_guard_has_its_own_baseline_file_and_nothing_else_is_there() -> None:

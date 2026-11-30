@@ -407,8 +407,6 @@ def _unreferenced(sources: dict[str, str]) -> list[str]:
             for n in tree.body
             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
             and not any(_registration_decorator(d) for d in n.decorator_list)
-            # Only a registration decorator consumes the definition; cache-style wrappers
-            # (and unknown decorators) still need a caller or an explicit kept entry.
         ]
         for n in ast.walk(tree):
             used.update(_node_references(n))
