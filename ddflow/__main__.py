@@ -1,3 +1,3 @@
-from .surfaces.cli import main
+from .startup import main
 
 raise SystemExit(main())
