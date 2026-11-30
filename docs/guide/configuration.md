@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1052 knobs across 102 sections, every one documented in place and listed, with its default
+1053 knobs across 102 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -149,8 +149,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=13c3228dec3f -->
-<details><summary>All 1052 knobs across 102 sections</summary>
+<!-- ddflow:begin README/knobs sha=f660d8e376b0 -->
+<details><summary>All 1053 knobs across 102 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -583,6 +583,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `lease.reconcile_tests` | `"affected"` | `full` \| `affected` \| `off` |
 | `lease.inbox_max_chars` | `2000` |  |
 | `lease.inbox_max_pending` | `50` |  |
+| `lease.inbox_max_receipts` | `1000` |  |
 | `lease.inbox_ttl_s` | `86400` |  |
 | `lease.inbox_retain_s` | `86400` |  |
 | `lease.wait_cap_s` | `1800` |  |
