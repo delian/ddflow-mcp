@@ -113,3 +113,62 @@ def test_removed_winner_shard_disallows_stale_cached_flag(repo):
 
     winning_shard.unlink()
     assert pause._newer_pause_flag(log, before, False, winner) is None
+
+
+def test_large_new_shard_is_not_read_under_append_transaction(repo, monkeypatch):
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "READY", "--title", "ready")
+    assert (
+        api.dispatch(repo, agent="controller", pause=True, briefs=False).data["state"] == "paused"
+    )
+    assert api.dispatch(repo, agent="controller", pause=False, briefs=False).data["state"] == "work"
+    assert api.dispatch(repo, agent="controller", mode="tick", briefs=False).exit == 0
+    log = EventLog(repo, "controller")
+    before = [event for event in log.read_all() if event.kind == "dispatch.acted"]
+    checkpoint = pause._verified_pause_checkpoint(log, lambda: api._rebuild_index(log))
+    assert checkpoint is not None
+    assert checkpoint["paused"] is False
+    assert checkpoint.get("transition") is not None
+    assert (
+        pause._newer_pause_flag(
+            log, checkpoint["current_mark"], checkpoint["paused"], checkpoint.get("transition")
+        )
+        is False
+    )
+
+    EventLog(repo, "peer").append(
+        "dispatch.paused",
+        "dispatch",
+        {"paused": True, "controller": "peer", "padding": "x" * 5000},
+    )
+
+    def reject_read(*_args):
+        raise AssertionError("oversized tail was read under the append transaction")
+
+    original_tail = pause.TAIL.tail_bytes
+    monkeypatch.setattr(pause.TAIL, "tail_bytes", reject_read)
+    with log.transaction():
+        assert (
+            pause._newer_pause_flag(
+                log, checkpoint["current_mark"], checkpoint["paused"], checkpoint.get("transition")
+            )
+            is None
+        )
+
+    monkeypatch.setattr(pause.TAIL, "tail_bytes", original_tail)
+    following = api.dispatch(repo, agent="controller", mode="tick", briefs=False)
+    assert following.data["state"] == "paused"
+    assert following.data["starts"] == []
+    after = [event for event in log.read_all() if event.kind == "dispatch.acted"]
+    assert len(after) - len(before) <= 1
+    for event in after:
+        if event not in before:
+            fingerprint = event.data["fingerprint"]
+            locator = pause._audit_locations(log).get(fingerprint)
+            assert locator is not None
+            assert api._audit_is_proven(log, fingerprint, locator)
+    repeated = api.dispatch(repo, agent="controller", mode="tick", briefs=False)
+    assert repeated.data["state"] == "paused"
+    audits = [event for event in log.read_all() if event.kind == "dispatch.acted"]
+    assert audits == after
+    assert len({event.data["fingerprint"] for event in audits}) == len(audits)
