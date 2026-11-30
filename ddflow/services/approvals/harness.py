@@ -422,6 +422,32 @@ def _codex_replies(payload: dict) -> list:
     return _json_field(value.removeprefix(CODEX_REPLY_START).removesuffix(CODEX_REPLY_END), list)
 
 
+def _codex_answer(
+    reply: Any, calls: dict[str, list], accepted: set[str]
+) -> tuple[str, str, str] | None:
+    """``(question title, proof id, answer)`` of one reply to an accepted question, or None."""
+    if not isinstance(reply, dict):
+        return None
+    key = _json_field(reply.get("questionItemId"), list)
+    if len(key) != CODEX_QUESTION_KEY_FIELDS or key[0] != CODEX_WORK_QUESTION:
+        return None
+    _, source, index = key
+    if not isinstance(source, str) or source not in accepted or type(index) is not int:
+        return None
+    questions = calls[source]
+    if not 0 <= index < len(questions) or not isinstance(questions[index], dict):
+        return None
+    title = questions[index].get("title")
+    options = questions[index].get("options", [])
+    answer = reply.get("answer")
+    if not (isinstance(title, str) and isinstance(answer, str) and answer):
+        return None
+    if not isinstance(options, list) or (options and answer not in options):
+        return None
+    # The proof names the asking tool, then the call and the question's place in it.
+    return title, f"{CODEX_WORK_QUESTION}:{source}:{index}", answer
+
+
 def _note_codex(out: list, calls: dict[str, list], accepted: set[str], row: dict) -> None:
     """Bind a Codex Work user reply to the exact question in the accepted tool call."""
     payload = row.get("payload")
@@ -442,25 +468,8 @@ def _note_codex(out: list, calls: dict[str, list], accepted: set[str], row: dict
             accepted.add(call_id)
     elif kind == "message":
         for reply in _codex_replies(payload):
-            if not isinstance(reply, dict):
-                continue
-            key = _json_field(reply.get("questionItemId"), list)
-            if len(key) != CODEX_QUESTION_KEY_FIELDS or key[0] != CODEX_WORK_QUESTION:
-                continue
-            _, source, index = key
-            if not isinstance(source, str) or source not in accepted or type(index) is not int:
-                continue
-            questions = calls[source]
-            if not 0 <= index < len(questions) or not isinstance(questions[index], dict):
-                continue
-            title = questions[index].get("title")
-            options = questions[index].get("options", [])
-            answer = reply.get("answer")
-            if isinstance(title, str) and isinstance(answer, str) and answer:
-                if isinstance(options, list) and (not options or answer in options):
-                    out.append(
-                        (title, f"codex:{source}:{index}", answer, str(row.get("timestamp", "")))
-                    )
+            if found := _codex_answer(reply, calls, accepted):
+                out.append((*found, str(row.get("timestamp", ""))))
 
 
 def scan(path: Path, question: str, marker: str) -> list[Attested]:
