@@ -302,25 +302,29 @@ def _answered_failed_reviews(it, gates: list[str], defs, unresolved) -> dict[str
     """gate -> its not-blocking note after an all-refuted review has been settled.
 
     ``triage`` can settle FAILED to passed-on-refutation before status is rendered, so the
-    explanation must cover that recorded result too. Confirmed or untriaged findings never
-    receive the note; command-gate failures and unresolved reviews remain untouched.
+    explanation must cover that recorded result too, but only for zero confirmed and zero
+    untriaged findings. Existing FAILED adjudication, command gates and unresolved reviews
+    remain untouched.
     """
     out: dict[str, str] = {}
     for g in gates:
-        if it.gate_outcome(g) != "failed" and not on_refutation(it, g):
+        failed = it.gate_outcome(g) == "failed"
+        if not failed and not on_refutation(it, g):
             continue
         gd = (defs or {}).get(g)
         if gd is not None and not gd.reviewer:
             continue  # a command gate: a failure is a failure, never an answered one
-        counts = triage_counts(it, g)
-        if (
-            counts is None
-            or counts["untriaged"]
-            or counts["confirmed"]
-            or counts["refuted"] != counts["findings"]
-            or unresolved(it, g)
-        ):
+        if unresolved(it, g):
             continue
+        if not failed:
+            counts = triage_counts(it, g)
+            if (
+                counts is None
+                or counts["untriaged"]
+                or counts["confirmed"]
+                or counts["refuted"] != counts["findings"]
+            ):
+                continue
         out[g] = ANSWERED_REVIEW_NOTE
     return out
 
