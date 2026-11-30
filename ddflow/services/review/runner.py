@@ -50,7 +50,9 @@ from .runner_race import (  # noqa: F401  (the names this module's callers and t
 )
 
 
-def _preflight(rev: Reviewer, diff: str, res: ReviewResult) -> ReviewResult | None:
+def _preflight(
+    rev: Reviewer, diff: str, res: ReviewResult, repo: Path | None
+) -> ReviewResult | None:
     """Everything that makes a review impossible before a single request is sent.
 
     Returns the finished (UNAVAILABLE) result, or None to proceed. Separated out
@@ -79,7 +81,7 @@ def _preflight(rev: Reviewer, diff: str, res: ReviewResult) -> ReviewResult | No
     # review is a surprise nobody wants by default, so this runs only when the reviewer
     # carries a `launch` block.
     if rev.launch:
-        ok, note = ensure_running(rev)
+        ok, note = ensure_running(rev, repo=repo)
         if not ok:
             res.status, res.reason = UNAVAILABLE, note
             return res
@@ -356,7 +358,7 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
     res = ReviewResult(reviewer=rev.name, model=rev.model, family=rev.resolved_family())
     started = time.time()
 
-    problem = _preflight(rev, diff, res)
+    problem = _preflight(rev, diff, res, repo)
     if problem is not None:
         return problem
 

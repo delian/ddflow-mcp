@@ -37,6 +37,7 @@ from ...infra import proc as P
 from ...infra.container import rewrite_localhost
 from .. import cmdrunner as CR
 from .. import review_keys
+from .. import reviewer_trust as RT
 from ..cmdrunner import Declared
 from ..gates.reviewers import git_state, git_state_change
 from .model import Finding, Reviewer
@@ -512,7 +513,7 @@ def parse(text: str) -> tuple[list[Finding], bool]:
     return findings, status is not None
 
 
-def ensure_running(rev: Reviewer, *, on_log=None) -> tuple[bool, str]:
+def ensure_running(rev: Reviewer, *, repo: Path | None = None, on_log=None) -> tuple[bool, str]:
     """Start a local server if one is configured and is not already answering.
 
     Returns ``(available, note)``. Never raises, and never leaves a half-started process
@@ -525,7 +526,18 @@ def ensure_running(rev: Reviewer, *, on_log=None) -> tuple[bool, str]:
         return True, ""
     spec = rev.launch_spec()
     probe_url = spec.ready_url or (rev.base_url.rstrip("/") + "/models")
-    if _url_ok(probe_url):
+    answering = _url_ok(probe_url)
+    starting = bool(spec.command) and not answering
+    if (
+        rev.launch
+        and (answering or starting)
+        and RT.requires_launch_approval(repo, rev, starting=starting)
+    ):
+        return False, (
+            f"reviewer {rev.name!r} needs approval of its launch settings. "
+            f"Run `ddflow reviewers approve {rev.name}` from an operator terminal."
+        )
+    if answering:
         return True, ""
     if not spec.command:
         return False, (
@@ -533,7 +545,6 @@ def ensure_running(rev: Reviewer, *, on_log=None) -> tuple[bool, str]:
             f"command. Start the server yourself, or add one:\n"
             f'  launch = {{ command = "ollama serve" }}'
         )
-
     cmd = spec.command.replace("{model}", rev.model)
     if on_log:
         on_log(f"starting {rev.name}: {cmd}")

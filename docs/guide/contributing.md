@@ -276,10 +276,12 @@ family  = "anthropic"
 gates   = ["rubber_duck"]
 ```
 
-Auto-launch is **opt-in per reviewer** — starting a multi-gigabyte model server as a
-side effect of asking for a code review is a surprise nobody wants by default. When it
-fails it never leaves a half-started process behind, because a reviewer stuck "starting"
-forever is indistinguishable from one that is down except that it also holds a process.
+To enable auto-launch, configure `launch.command` from an operator terminal and run
+`ddflow reviewers approve NAME`. For existing launch configurations, approve the reviewer
+before its next automatic start. Changes to the launch settings require fresh approval.
+A hand-edited reviewer entry can use an answering endpoint while launch approval is pending.
+Tool-written entries from before launch settings were fingerprinted need fresh approval to
+retain their reviewer trust.
 
 **Keys are never written to the config.** Only `api_key_env`, the *name* of an
 environment variable — the config file is committed, and a key in git is a leaked key.
