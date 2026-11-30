@@ -1,0 +1,2 @@
+{"agent":"codex-CO-session-messaging","data":{"format_level":1,"install":"source-tree","version":"0.2.15"},"id":"e0e3cc174ccf89a6a8e40defc","kind":"ddflow.seen","lamport":261249,"schema":1,"subject":"ddflow","ts":"2026-11-30T14:43:10.742260Z"}
+{"agent":"codex-CO-session-messaging","data":{"cwd":"$HOME/src/ddflow","implicit":true,"model":"","tool":""},"id":"efffedc51efe497e66e6f02ac","kind":"session.started","lamport":261250,"schema":1,"subject":"s20261130T144310-3646065","ts":"2026-11-30T14:43:10.850909Z"}
