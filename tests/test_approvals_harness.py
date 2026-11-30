@@ -120,11 +120,13 @@ def test_codex_work_question_reply_is_bound_to_the_native_call(log, cfg):
     yes, no = H.labels(row["id"])
     tool = "request_user_input_async"
     call_id = "call_test"
-    reply = [{
-        "answer": yes,
-        "question": " ".join(question.split())[:512],
-        "questionItemId": json.dumps([tool, call_id, 0]),
-    }]
+    reply = [
+        {
+            "answer": yes,
+            "question": " ".join(question.split())[:512],
+            "questionItemId": json.dumps([tool, call_id, 0]),
+        }
+    ]
     call = {
         "type": "function_call",
         "name": tool,
@@ -138,18 +140,24 @@ def test_codex_work_question_reply_is_bound_to_the_native_call(log, cfg):
             "content_item_kinds": ["user.text"],
             "content_item_metadata": [{"provenance": {"type": "user"}}],
         },
-        "content": [{
-            "type": "input_text",
-            "text": "<send_user_message_question_reply>\n"
-            + json.dumps(reply)
-            + "\n</send_user_message_question_reply>",
-        }],
+        "content": [
+            {
+                "type": "input_text",
+                "text": "<send_user_message_question_reply>\n"
+                + json.dumps(reply)
+                + "\n</send_user_message_question_reply>",
+            }
+        ],
     }
     accepted = {"type": "function_call_output", "call_id": call_id, "output": '{"accepted":true}'}
-    _transcript(cfg, "codex", [
-        {"type": "response_item", "timestamp": row["requested_at"], "payload": payload}
-        for payload in (call, accepted, answer)
-    ])
+    _transcript(
+        cfg,
+        "codex",
+        [
+            {"type": "response_item", "timestamp": row["requested_at"], "payload": payload}
+            for payload in (call, accepted, answer)
+        ],
+    )
     hit = H.find(cfg, row)
     assert hit is not None and hit.answer == yes
 
