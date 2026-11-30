@@ -58,6 +58,9 @@ def _cleanup_finished(repo: Path, item: str, *, apply: bool, agent: str) -> O.Ou
         "trees": [],
         "stale_branches": [],
         "orphan_blobs": [],
+        "needs_human": 0,
+        "actionable": 0,
+        "applied": apply,
         "performed": [],
     }
     if not apply:
@@ -104,6 +107,7 @@ def cleanup(
         "trees": [plain(t) for t in plan.trees],
         "stale_branches": [plain(t) for t in plan.stale_branches],
         "orphan_blobs": EC.orphan_blobs(repo),
+        "item": "",
         "needs_human": len(plan.needs_human),
         "actionable": len(plan.actionable),
         "applied": apply,

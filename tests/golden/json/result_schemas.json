@@ -745,7 +745,9 @@
   "payload": [
    "trees",
    "stale_branches",
-   "orphan_blobs"
+   "orphan_blobs",
+   "item",
+   "performed"
   ],
   "output_schema": {
    "type": "object",
@@ -756,6 +758,8 @@
     "trees": {},
     "stale_branches": {},
     "orphan_blobs": {},
+    "item": {},
+    "performed": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
