@@ -3878,7 +3878,7 @@
   options:
     -h, --help            show this help message and exit
     --as-address AS_ADDRESS
-                          Select one of your verified caller addresses.
+                          Verified caller address.
   
   '''
 # ---
@@ -3911,7 +3911,7 @@
   options:
     -h, --help            show this help message and exit
     --as-address AS_ADDRESS
-                          Select one of your verified caller addresses.
+                          Verified caller address.
   
   '''
 # ---
@@ -3930,21 +3930,22 @@
 # ---
 # name: test_help[ddflow session message]
   '''
-  usage: ddflow session message [-h] --to TO [--text TEXT] [--reason {message,ready,merge_offer,yield}] [--item ITEM] [--decision DECISION] [--key KEY] [--ttl-s TTL_S] [--live] [--as-address AS_ADDRESS]
+  usage: ddflow session message [-h] --to TO [--text TEXT] [--reason {message,ready,merge_offer,yield}] [--item ITEM] [--decision DECISION] [--key KEY] [--ttl-s TTL_S] [--live] [--legacy-agent] [--as-address AS_ADDRESS]
   
   options:
     -h, --help            show this help message and exit
-    --to TO               Verified instance address or legacy agent ID.
+    --to TO               Recipient address or agent ID.
     --text TEXT           the message text
     --reason {message,ready,merge_offer,yield}
                           the wake kind; free text goes in --text
-    --item ITEM           Item record reference.
-    --decision DECISION   Accepted decision record reference.
-    --key KEY             Idempotency key for this instance request.
-    --ttl-s TTL_S         Instance message lifetime in seconds.
-    --live                Request optional live notification.
+    --item ITEM           Related item ID.
+    --decision DECISION   Decision record ID.
+    --key KEY             Retry key.
+    --ttl-s TTL_S         Message lifetime in seconds.
+    --live                Request live notification.
+    --legacy-agent        Use a literal agent ID.
     --as-address AS_ADDRESS
-                          Select one of your verified caller addresses.
+                          Verified caller address.
   
   '''
 # ---
@@ -3991,7 +3992,7 @@
   options:
     -h, --help            show this help message and exit
     --as-address AS_ADDRESS
-                          Select one of your verified caller addresses.
+                          Verified caller address.
   
   '''
 # ---
@@ -4027,8 +4028,9 @@
     {start,prompt,message,inbox,receipt,ack,note,adopt-orphans,end,list,show}
       message             queue a pending message for another lane (delivery is not acknowledged)
       inbox               pick up instance messages or read retained agent messages
-      receipt             Look up a local instance message receipt as a participant.
-      ack                 Acknowledge an available message as its current recipient.
+      receipt             Look up the state of a local message as its sender or verified recipient.
+      ack                 Acknowledge a local message after pickup as its current verified
+                          recipient.
       adopt-orphans       attach prompts/notes recorded with no session id to a session
       list                sessions, newest first: agent, span, items, prompts, state
       show                one session: every prompt and note in order, redacted

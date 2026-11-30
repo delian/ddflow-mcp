@@ -3633,7 +3633,9 @@
   "payload": [
    "messages",
    "count",
-   "addresses"
+   "addresses",
+   "id",
+   "receipt"
   ],
   "output_schema": {
    "type": "object",
@@ -3644,58 +3646,6 @@
     "messages": {},
     "count": {},
     "addresses": {},
-    "export_refresh": {},
-    "ci": {},
-    "progress": {},
-    "guidance": {},
-    "glob_warnings": {},
-    "refusal": {}
-   },
-   "additionalProperties": true
-  },
-  "array_schema": null
- },
- "ddflow_session_receipt": {
-  "command": "session_receipt",
-  "schema": "session_receipt@1",
-  "shape": "object",
-  "payload": [
-   "id",
-   "receipt"
-  ],
-  "output_schema": {
-   "type": "object",
-   "properties": {
-    "schema": {
-     "const": "session_receipt@1"
-    },
-    "id": {},
-    "receipt": {},
-    "export_refresh": {},
-    "ci": {},
-    "progress": {},
-    "guidance": {},
-    "glob_warnings": {},
-    "refusal": {}
-   },
-   "additionalProperties": true
-  },
-  "array_schema": null
- },
- "ddflow_session_ack": {
-  "command": "session_ack",
-  "schema": "session_ack@1",
-  "shape": "object",
-  "payload": [
-   "id",
-   "receipt"
-  ],
-  "output_schema": {
-   "type": "object",
-   "properties": {
-    "schema": {
-     "const": "session_ack@1"
-    },
     "id": {},
     "receipt": {},
     "export_refresh": {},

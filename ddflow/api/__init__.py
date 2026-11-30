@@ -135,7 +135,6 @@ from .knowledge import (
     session_message,
     session_note,
     session_prompt,
-    session_receipt,
     session_start,
     similar,
 )
@@ -427,7 +426,6 @@ __all__ = [
     "session_message",
     "session_note",
     "session_prompt",
-    "session_receipt",
     "session_start",
     "show",
     "show_report",

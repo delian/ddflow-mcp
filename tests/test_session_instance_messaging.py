@@ -36,6 +36,10 @@ def session(project, agent, tool):
     return outcome.data
 
 
+def receipt(project, mid, **kwargs):
+    return api.session_inbox(project, receipt_id=mid, **kwargs)
+
+
 def use(monkeypatch, account):
     monkeypatch.setenv(_TOKEN, account["mailbox_token"])
 
@@ -51,12 +55,12 @@ def test_same_agent_name_requires_the_exact_control_session(project, monkeypatch
     assert sent.data["receipt"]["status"] == "queued" and not sent.data["sent"]
     assert api.session_inbox(project, agent="shared", as_address=second["address"]).exit == 3
     assert api.session_end(project, second["session"], agent="shared").exit == 3
-    assert api.session_receipt(project, mid, agent="shared", ack=True).exit == 3
+    assert receipt(project, mid, agent="shared", ack=True).exit == 3
     assert api.session_inbox(project, agent="shared").data["count"] == 0
 
     use(monkeypatch, second)
     assert api.session_inbox(project, agent="stranger").data["count"] == 0
-    assert api.session_receipt(project, mid, agent="shared", ack=True).exit == 3
+    assert receipt(project, mid, agent="shared", ack=True).exit == 3
     messages = api.session_inbox(project, agent="shared").data["messages"]
     assert len(messages) == 1
     assert "text" not in messages[0]
@@ -65,15 +69,13 @@ def test_same_agent_name_requires_the_exact_control_session(project, monkeypatch
     assert messages[0]["receipt"]["status"] == "available"
     for _ in range(2):
         assert (
-            api.session_receipt(project, mid, agent="shared", ack=True).data["receipt"]["status"]
+            receipt(project, mid, agent="shared", ack=True).data["receipt"]["status"]
             == "acknowledged"
         )
     assert api.session_inbox(project, agent="shared").data["count"] == 0
 
     use(monkeypatch, first)
-    assert api.session_receipt(project, mid, agent="shared").data["receipt"]["status"] == (
-        "acknowledged"
-    )
+    assert receipt(project, mid, agent="shared").data["receipt"]["status"] == ("acknowledged")
 
 
 def test_pending_expiry_retries_refusal_and_optional_wake(project, monkeypatch):
@@ -103,18 +105,14 @@ def test_pending_expiry_retries_refusal_and_optional_wake(project, monkeypatch):
         == 3
     )
     time += 4
-    assert api.session_receipt(project, mid, agent="control").data["receipt"]["status"] == (
-        "expired"
-    )
+    assert receipt(project, mid, agent="control").data["receipt"]["status"] == ("expired")
     fallback = api.session_message(project, target, "hi", agent="control", live=True)
     assert fallback.data["live"] == "unsupported"
     assert fallback.data["receipt"]["status"] == "queued"
     refused = api.session_message(project, "session:missing", "hi", agent="control")
     assert refused.exit == 3
     assert (
-        api.session_receipt(project, refused.data["receipt"]["id"], agent="control").data[
-            "receipt"
-        ]["status"]
+        receipt(project, refused.data["receipt"]["id"], agent="control").data["receipt"]["status"]
         == "refused"
     )
 
@@ -148,11 +146,8 @@ def test_owner_change_fences_lane_and_control_to_lane_and_back(project, monkeypa
     owner = [event for event in log.read_all() if event.kind == OW.KIND][-1]
     log.append(OW.KIND, "worker", {**owner.data, "epoch": owner.data["epoch"] + 1})
     assert api.session_inbox(project, agent="worker").data["count"] == 0
-    assert api.session_receipt(project, sent.data["id"], agent="worker", ack=True).exit == 3
-    assert (
-        api.session_receipt(project, sent.data["id"], agent="control").data["receipt"]["status"]
-        == "expired"
-    )
+    assert receipt(project, sent.data["id"], agent="worker", ack=True).exit == 3
+    assert receipt(project, sent.data["id"], agent="control").data["receipt"]["status"] == "expired"
     assert api.session_message(project, lane, "stale", agent="control").exit == 3
 
 
@@ -180,8 +175,7 @@ def test_session_end_and_same_id_reopen_fence_the_old_mailbox(project, monkeypat
         project, f"session:{recipient['session']}@{event.id}", "new", agent="control"
     ).ok
     assert (
-        api.session_receipt(project, first.data["id"], agent="control").data["receipt"]["status"]
-        == "expired"
+        receipt(project, first.data["id"], agent="control").data["receipt"]["status"] == "expired"
     )
 
 
@@ -207,10 +201,24 @@ def test_cli_and_hook_share_the_receipt_and_dry_run_leaves_pending(project, monk
     mid = json.loads(out)["id"]
     use(monkeypatch, recipient)
     assert "hook notice" in "\n".join(_lifecycle_lines(project, "peer", "", dry_run=True))
-    assert api.session_receipt(project, mid, agent="peer").data["receipt"]["status"] == "queued"
+    assert receipt(project, mid, agent="peer").data["receipt"]["status"] == "queued"
     assert "hook notice" in "\n".join(_lifecycle_lines(project, "peer", "", dry_run=False))
-    assert api.session_receipt(project, mid, agent="peer").data["receipt"]["status"] == "available"
+    assert receipt(project, mid, agent="peer").data["receipt"]["status"] == "available"
     assert run_cli(project, "--agent", "peer", "session", "ack", mid)[0] == 0
+    code, text, error = run_cli(
+        project,
+        "--json",
+        "session",
+        "message",
+        "--to",
+        "session:literal",
+        "--text",
+        "legacy notice",
+        "--legacy-agent",
+        agent="peer",
+    )
+    assert code == 0, error
+    assert json.loads(text)["route"] == "next_brief"
 
 
 def test_mcp_family_and_cli_use_the_same_local_mailbox(project, monkeypatch):
@@ -233,15 +241,17 @@ def test_mcp_family_and_cli_use_the_same_local_mailbox(project, monkeypatch):
         assert not reply.get("isError"), reply
         return json.loads(reply["content"][0]["text"])
 
-    sent = call("control", "message", to=recipient["address"], text="from MCP")
+    request = {"to": recipient["address"], "text": "from MCP", "key": "via-mcp"}
+    sent = call("control", "message", **request)
     mid = sent["id"]
+    assert call("control", "message", **request)["id"] == mid
     use(monkeypatch, recipient)
     code, text, error = run_cli(project, "--json", "session", "inbox", agent="peer")
     assert code == 0, error
     assert json.loads(text)["messages"][0]["receipt"]["id"] == mid
-    assert call("peer", "ack", id=mid)["receipt"]["status"] == "acknowledged"
+    assert call("peer", "inbox", receipt_id=mid, ack=True)["receipt"]["status"] == "acknowledged"
     use(monkeypatch, sender)
-    assert call("control", "receipt", id=mid)["receipt"]["status"] == "acknowledged"
+    assert call("control", "inbox", receipt_id=mid)["receipt"]["status"] == "acknowledged"
 
 
 def test_live_notifier_acceptance_keeps_queue_and_only_runs_once(project, monkeypatch):

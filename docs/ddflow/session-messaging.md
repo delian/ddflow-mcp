@@ -19,9 +19,12 @@ ddflow session receipt "$message_id"
 ddflow session ack "$message_id"
 ```
 
-Use `ddflow_session` with the corresponding `start`, `message`, `inbox`,
-`receipt`, or `ack` action over MCP. Each surface uses the same checkout-local
-mailbox and authorization. Where supported, a SessionStart hook can pick up
+Over MCP, use the `ddflow_session` actions `start`, `message`, and `inbox`.
+Pass `receipt_id` to `inbox` to look up a receipt. Add `ack: true` to
+acknowledge it. Both surfaces use the same checkout-local authorization. The full MCP profile or direct tool help lists
+advanced options for retries, lifetime, decision references, live notifications,
+and literal legacy targets. The session family accepts those options too.
+Where supported, a SessionStart hook can pick up
 pending messages for its verified caller. Headless sessions without hook
 output can poll `session inbox` directly.
 

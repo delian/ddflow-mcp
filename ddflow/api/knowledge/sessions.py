@@ -204,8 +204,21 @@ def session_message(  # noqa: PLR0913 -- shared CLI/MCP message fields
     return O.ok("session.message", to=to, wake=msg.reason, id=msg.id, **pending)
 
 
-def session_inbox(repo: Path, *, agent: str = "", as_address: str = "") -> O.Outcome:
-    """Read retained legacy messages and pick up messages for verified instances."""
+def session_inbox(
+    repo: Path,
+    *,
+    agent: str = "",
+    as_address: str = "",
+    receipt_id: str = "",
+    ack: bool = False,
+) -> O.Outcome:
+    """Pick up local mail, or address a receipt without picking up other messages."""
+    if receipt_id or ack:
+        if not receipt_id:
+            return O.refused("session.inbox", "acknowledgement requires a receipt ID")
+        out = _receipt_outcome(repo, receipt_id, agent=agent, as_address=as_address, ack=ack)
+        out.data.update(messages=[], count=0, addresses=[])
+        return out
     log, cfg, _st = _load(repo, agent)
     try:
         addressed, addresses = SM.inbox(log, cfg, actor=as_address)
@@ -217,10 +230,17 @@ def session_inbox(repo: Path, *, agent: str = "", as_address: str = "") -> O.Out
         else IB.view(IB.delivered(repo, log.agent_id, retain_s=cfg.lease.inbox_retain_s))
     )
     messages = [*legacy, *addressed]
-    return O.ok("session.inbox", messages=messages, count=len(messages), addresses=addresses)
+    return O.ok(
+        "session.inbox",
+        messages=messages,
+        count=len(messages),
+        addresses=addresses,
+        id="",
+        receipt=None,
+    )
 
 
-def session_receipt(
+def _receipt_outcome(
     repo: Path, id: str, *, as_address: str = "", agent: str = "", ack: bool = False
 ) -> O.Outcome:
     """Look up a receipt, or acknowledge it as the exact current recipient."""
