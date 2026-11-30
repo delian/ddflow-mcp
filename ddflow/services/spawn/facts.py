@@ -8,12 +8,14 @@ it never guesses a flag (r-agent-parity: a fact nobody read is unverified).
 
 from __future__ import annotations
 
+import re
 import shlex
 from dataclasses import dataclass, field, replace
 from functools import cache
 from typing import Any
 
 from ...adapters.toml import DEFAULT as TOML
+from ...core.digest import content_digest
 from ...infra import paths
 from .. import harnessreg, harnessv2
 from ..facts import READABLE
@@ -46,6 +48,10 @@ class Native:
     scopes: tuple[str, ...] = ()  #: qualified caller tool names that share this call contract
     message_arg: str = "prompt"
     name_arg: str = "description"
+    name_disallowed: str = ""
+    name_separator: str = "_"
+    name_lowercase: bool = False
+    name_max_chars: int = 0  #: zero leaves the generated name untruncated
 
 
 @dataclass(frozen=True)
@@ -97,6 +103,10 @@ def _native(raw: dict[str, Any] | None) -> Native | None:
         scopes=tuple(raw.get("scopes", ())),
         message_arg=raw.get("message_arg", "prompt"),
         name_arg=raw.get("name_arg", "description"),
+        name_disallowed=raw.get("name_disallowed", ""),
+        name_separator=raw.get("name_separator", "_"),
+        name_lowercase=raw.get("name_lowercase", False),
+        name_max_chars=raw.get("name_max_chars", 0),
     )
 
 
@@ -308,9 +318,9 @@ def native_safety_why(f: Facts, native_tool: str) -> str:
         return f"native.background=yes is {native.background_status}, not a known background route"
     if native.status not in READABLE:
         return f"native call and its arguments are {native.status}, not a known safe route"
-    if native.background_arg == "none" and native.background_arg_status in READABLE:
-        return ""
     argument = (f.spawn.get("native.background_arg") if f.spawn else None) or native.background_arg
+    if argument == native.background_arg == "none" and native.background_arg_status in READABLE:
+        return ""
     if (
         not argument
         or argument in ("unknown", "none")
@@ -319,6 +329,26 @@ def native_safety_why(f: Facts, native_tool: str) -> str:
     ):
         return "the native call has no effective background argument on record"
     return ""
+
+
+def native_task_name(native: Native, worker: str, item: str) -> str:
+    """Format the name argument using the recorded contract of the native tool."""
+    if not native.name_disallowed:
+        return f"{worker} worker {item}".strip()
+    separator = native.name_separator
+    name = f"{worker}{separator}{item or 'worker'}"
+    stem = re.sub(
+        native.name_disallowed, separator, name.lower() if native.name_lowercase else name
+    )
+    limit = native.name_max_chars
+    if name == stem and (not limit or len(stem) <= limit):
+        return stem
+    digest = content_digest(name, length=12)
+    suffix = f"{separator}{digest}"
+    if limit and limit <= len(suffix):
+        return digest[:limit]
+    room = limit - len(suffix) if limit else len(stem)
+    return f"{stem[:room]}{suffix}"
 
 
 def known(harness: str) -> bool:

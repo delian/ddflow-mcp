@@ -163,8 +163,10 @@ def test_supervised_wait_is_reflected_in_plan_only_mode(repo, monkeypatch):
     inp = _inputs("claude", master="claude", item=P.ItemInfo("X1"), run=_approved_run())
     monkeypatch.setattr(api, "_inputs", lambda *_args: inp)
 
+    default = api.spawn(repo, plan=True, worker="claude", model="m", item="X1")
     out = api.spawn(repo, plan=True, worker="claude", model="m", item="X1", blocking=True)
 
+    assert default.data["plan"]["route"] == "native"
     assert out.exit == 0, out.reason
     assert out.data["plan"]["route"] == "run"
 
@@ -183,3 +185,39 @@ def test_a_named_supervised_model_can_fill_a_missing_model():
     plan = P.plan(_spec("claude", model=""), inp)
 
     assert plan.route == "run"
+
+
+def test_intrinsic_background_does_not_ignore_a_recorded_toggle_name():
+    from dataclasses import replace
+
+    inp = _inputs("codex", master="codex")
+    spawn = replace(
+        inp.facts.spawn, values={**inp.facts.spawn.values, "native.background_arg": "notify"}
+    )
+    inp = replace(inp, facts=replace(inp.facts, spawn=spawn))
+
+    plan = P.plan(_spec("codex", native_tool="collaboration.spawn_agent"), inp)
+
+    assert plan.route == "process"
+
+
+def test_plan_retry_keeps_explicit_supervised_wait():
+    plan = P.plan(_spec("claude", model="", blocking=True), _inputs("claude", master="claude"))
+
+    retry = next(row["next"] for row in plan.refused if row["code"] == "model_hidden")
+    assert "--blocking" in retry
+
+
+def test_native_tool_name_uses_its_recorded_character_and_length_constraints():
+    from dataclasses import replace
+
+    inp = _inputs("codex", master="codex", item=P.ItemInfo("Long.Item" * 12))
+    native = replace(
+        inp.facts.native, name_disallowed="[^a-z0-9-]", name_separator="-", name_max_chars=32
+    )
+    inp = replace(inp, facts=replace(inp.facts, native=native))
+
+    plan = P.plan(_spec("codex", native_tool="collaboration.spawn_agent"), inp)
+
+    name = plan.instruct["native_call"]["arguments"]["task_name"]
+    assert len(name) == 32 and "-" in name and "_" not in name

@@ -107,6 +107,13 @@ background_arg = "none"
 background_arg_status = "documented"
 message_arg = "message"
 name_arg = "task_name"
+# The V2 agent path uses lowercase ASCII letters, digits and underscores. ddflow bounds the name
+# it generates; the protocol itself does not enforce a maximum in this version.
+# https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/protocol/src/agent_path.rs
+name_disallowed = "[^a-z0-9_]"
+name_separator = "_"
+name_lowercase = true
+name_max_chars = 48
 
 [harness.codex.native.arguments]
 # V2 accepts a per-call model override with a fresh history; the ddflow brief supplies task context.

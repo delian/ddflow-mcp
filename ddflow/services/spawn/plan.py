@@ -28,9 +28,8 @@ from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
 from ...config_sections.spawn import SpawnConfig
-from ...core.digest import content_digest
 from . import runroute as RR
-from .facts import BINARY, BRIEF, PROMPT_FILE, Facts, native_safety_why
+from .facts import BINARY, BRIEF, PROMPT_FILE, Facts, native_safety_why, native_task_name
 from .runroute import DIR, RunInfo
 
 SCHEMA = "spawn_plan@1"
@@ -145,6 +144,8 @@ def agent_name(spec: Spec) -> str:
 def _again(spec: Spec, **change: Any) -> str:
     """The exact call that repeats this one with ``change`` (a flag, or `-flag` to drop one)."""
     parts = ["ddflow spawn --plan", f"--worker {shlex.quote(spec.worker)}"]
+    if spec.blocking:
+        parts.append("--blocking")
     given = {
         "master": spec.master,
         "native-tool": spec.native_tool,
@@ -627,17 +628,6 @@ def _model_note(spec: Spec, inp: Inputs, p: Plan, model: str) -> None:
         p.notes.append(f"{f.harness} names no model flag: the model {model!r} is not passed")
 
 
-def _native_task_name(spec: Spec) -> str:
-    """Return a valid task name without folding distinct item IDs onto the same name."""
-    name = f"{spec.worker}_{spec.item or 'worker'}"
-    max_length = 48
-    if len(name) <= max_length and re.fullmatch(r"[a-z0-9_]+", name):
-        return name
-    suffix = f"_{content_digest(name, length=12)}"
-    stem = re.sub(r"[^a-z0-9_]", "_", name.lower())[: max_length - len(suffix)]
-    return f"{stem}{suffix}"
-
-
 def _route_body(spec: Spec, inp: Inputs, p: Plan, model: str, profile: str, cwd: str) -> None:
     f = inp.facts
     if p.route == "manual" or f is None:
@@ -654,11 +644,7 @@ def _route_body(spec: Spec, inp: Inputs, p: Plan, model: str, profile: str, cwd:
             **f.native.arguments,
             **({"model": model} if model else {}),
             f.native.message_arg: inp.brief,
-            f.native.name_arg: (
-                _native_task_name(spec)
-                if f.native.scopes
-                else f"{spec.worker} worker {spec.item}".strip()
-            ),
+            f.native.name_arg: native_task_name(f.native, spec.worker, spec.item),
         }
         for a in f.native.unverified_args:
             p.unverified.append(
