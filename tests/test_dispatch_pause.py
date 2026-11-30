@@ -48,6 +48,7 @@ def test_warm_tick_and_pause_use_bounded_index_under_lock(repo, monkeypatch):
         return original_read(self, *args, **kwargs)
 
     from ddflow.api import dispatch as dispatch_api
+    from ddflow.api import dispatch_pause as pause_api
     from ddflow.infra import fsio as proof_fs
 
     digests = []
@@ -66,9 +67,18 @@ def test_warm_tick_and_pause_use_bounded_index_under_lock(repo, monkeypatch):
         calls.append(stream["fingerprint"])
         return original_audit(read, stream)
 
+    original_verified = pause_api._verified_pause_checkpoint
+
+    def successful_checkpoint(*args, **kwargs):
+        checkpoint = original_verified(*args, **kwargs)
+        assert checkpoint is not None, "warm checkpoint preparation rejected valid evidence"
+        return checkpoint
+
     monkeypatch.setattr(EventLog, "transaction", observed_tx)
     monkeypatch.setattr(EventLog, "read_all", no_history_scan)
     monkeypatch.setattr(dispatch_api, "_audit_tick", observed_audit)
+    monkeypatch.setattr(dispatch_api, "_verified_pause_checkpoint", successful_checkpoint)
+    monkeypatch.setattr(pause_api, "_verified_pause_checkpoint", successful_checkpoint)
     assert dispatch(repo, agent="controller", pause=True, briefs=False).data["state"] == "paused"
     assert dispatch_api._pause_state(EventLog(repo, "controller")) is True
     assert dispatch(repo, agent="controller", mode="tick", briefs=False).exit == 0
