@@ -1,10 +1,13 @@
 """Result-based guards for security-relevant config changes.
 
-The typed-chat opt-in is person-only. The same result comparison now protects settings whose
-loosening needs the operator: weakening gate/workflow coverage, lease enforcement, harness
-approval acceptance, operator-token enforcement or hook-command exemptions. Tightening stays
-free; an unknown direction is refused. The guard reads no identity, so an alternate spelling or
-edit route cannot bypass it."""
+The typed-chat opt-in is written by no tool. The same result comparison protects settings
+whose loosening needs the operator: weakening gate/workflow coverage, lease enforcement,
+harness approval acceptance, operator-token enforcement or hook-command exemptions
+(D-config-guard-answers-2026-11-30). Tightening stays free; an unknown direction counts as
+loosening. The direction is judged on the values in force, so a key the file did not hold is
+not unknown. The writer says whether this write is the operator's -- their own shell, or an
+approval they answered (D-config-guard-operator-loosens-2026-12-01); this module reads no
+identity."""
 
 from __future__ import annotations
 
@@ -149,8 +152,17 @@ def _boolean_refusal(
     return _refusal(f"{section}.{knob}") if after is loosen_to else ""
 
 
-def problem(prev: dict[str, Any], now: dict[str, Any]) -> str:
-    """Why this edit may not be written by a tool, or ""."""
+def problem(
+    prev: dict[str, Any],
+    now: dict[str, Any],
+    *,
+    effective: tuple[dict[str, Any], dict[str, Any]] | None = None,
+    operator: bool = False,
+) -> str:
+    """Why this edit may not be written, or "". ``prev``/``now`` are the written file's tables;
+    ``effective`` the values in force before and after (None when they cannot be read, and
+    then a key the file did not hold has no known direction). ``operator``: this write is
+    theirs, so the loosening checks do not apply; the typed-chat toggles always do."""
     if _held(now, ON) and not _held(prev, ON):
         return (
             f"[approvals].{ON} lets a typed chat answer approve a tier-3 act: no tool writes it. "
@@ -162,6 +174,10 @@ def problem(prev: dict[str, Any], now: dict[str, Any]) -> str:
             f"[approvals].{FORBID} only tightens: no tool lifts it. The operator edits the file "
             "that sets it."
         )
+    return "" if operator else _loosening(*(effective or (prev, now)))
+
+
+def _loosening(prev: dict[str, Any], now: dict[str, Any]) -> str:
     return (
         _list_refusal(
             prev,
