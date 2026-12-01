@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import threading
 from contextlib import contextmanager
+from pathlib import Path
 from types import SimpleNamespace
 
 from conftest import run_cli
@@ -236,3 +237,13 @@ def test_cold_rebuild_cannot_resume_away_a_concurrent_pause(repo, monkeypatch):
     resumed = dispatch(repo, agent="controller", pause=False, briefs=False)
     assert resumed.exit == 0
     assert [ev.data.get("paused") for ev in pause_events()] == [True, False]
+
+
+def test_dispatch_regression_files_stay_within_the_size_limit():
+    """B9035dda3ba: the dispatch regressions were split by responsibility; keep each one small."""
+    limit = 30000
+    files = sorted(Path(__file__).parent.glob("test_dispatch*.py"))
+
+    assert files
+    assert {f.name: f.stat().st_size for f in files if f.stat().st_size > limit} == {}
+
