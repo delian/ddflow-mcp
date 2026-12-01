@@ -218,11 +218,29 @@ def find_all(cfg: Config, row: dict[str, Any]) -> list[Attested]:
 
 
 def find(cfg: Config, row: dict[str, Any], *, typed_only: bool = False) -> Attested | None:
-    """The newest accepted answer to this request's question (``typed_only``: a typed one)."""
+    """The newest applicable answer; filter channel before judging ordering metadata.
+
+    Dated answers keep chronological order across channels. Within one physical transcript,
+    an unknown-time row after the latest dated candidate carries the actual later row order.
+    Unknown times in one channel never turn an older answer in another channel into the newest.
+    """
     hits = find_all(cfg, row)
     if typed_only:
         hits = [h for h in hits if h.channel == "typed"]
-    return hits[-1] if hits else None
+    if not hits:
+        return None
+    if all(h.at for h in hits):
+        return hits[-1]
+    dated = [h for h in hits if h.at]
+    if not dated:
+        return hits[-1]
+    latest = max(
+        enumerate(dated), key=lambda item: (clock.epoch(item[1].at, default=0.0), item[0])
+    )[1]
+    physical = hits[-1]
+    if not physical.at and physical.file == latest.file:
+        return physical
+    return latest
 
 
 def _declares_native_operation(tool: str, cfg: Config | None) -> bool:

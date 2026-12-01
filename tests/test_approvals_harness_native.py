@@ -446,6 +446,19 @@ def test_transcript_caches_are_bounded_and_broken_files_are_skipped(cfg):
     assert root.is_dir()  # the fabricated root, never a host transcript directory
 
 
+def test_a_missing_timestamp_does_not_make_an_older_dated_answer_newest(monkeypatch, cfg):
+    older_approval = H.Attested(
+        "older", "Approve Q1", "2026-02-01T00:00:00Z", "store.db", channel="session"
+    )
+    newer_denial = H.Attested("newer", "Deny Q1", "2026-03-01T00:00:00Z", "new.jsonl")
+    unknown = H.Attested("unknown", "Approve Q1", "", "old.jsonl")
+    monkeypatch.setattr(
+        H._core, "find_all", lambda config, row: [unknown, newer_denial, older_approval]
+    )
+
+    assert H.find(cfg, {}) is newer_denial
+
+
 def test_timestampless_channels_follow_actual_transcript_row_order(log, cfg):
     row = _file(log, cfg)
     _yes, no = H.labels(row["id"])
@@ -591,7 +604,12 @@ def test_malformed_json_object_rows_are_ignored(log, cfg):
     path = _transcript(
         cfg,
         "malformed",
-        [None, [], {"type": "user", "message": 5}, {"type": "assistant", "message": 5}],
+        [
+            None,
+            [],
+            {"type": "user", "origin": {"kind": "human"}, "message": 5},
+            {"type": "assistant", "message": 5},
+        ],
     )
     assert H._answers_of(str(path), "") == ()
     assert H._typed_of(str(path)) == ()

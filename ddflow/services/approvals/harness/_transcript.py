@@ -388,7 +388,10 @@ TYPED = re.compile(r"^\s*(approve|deny)\s+(Q[0-9a-f]+)\s+([0-9a-f]+)\s*$", re.IG
 
 
 def _human_text(row: dict[str, Any]) -> str:
-    content = (row.get("message") or {}).get("content")
+    message = row.get("message") or {}
+    if not isinstance(message, dict):
+        return ""
+    content = message.get("content")
     if isinstance(content, str):
         return content
     if isinstance(content, list):
