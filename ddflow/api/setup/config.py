@@ -13,6 +13,7 @@ from typing import Any
 
 from ...config import RENAMED, SECTION_CLASSES, ReviewConfig, is_source_tree
 from ...core import outcome as O
+from ...core.handlers.asks import asks_of
 from ...infra import tomlcfg as TC
 from ...infra import worktree as W
 from ...services import approval as AP
@@ -204,13 +205,23 @@ def _config_refused(why: str, **data: Any) -> O.Outcome:
 
 
 def _approval_stamp(
-    log, cfg, edit: ConfigEdit, layer: str, approval: str, marked: bool
+    log, cfg, state, edit: ConfigEdit, layer: str, approval: str, marked: bool
 ) -> tuple[O.Outcome | None, dict[str, Any]]:
     """``(refusal, {})``, or ``(None, stamp)`` for the operator's approval of this write."""
     if not marked:
         return _config_refused(
             "--approval is an agent's route; a person configures it directly",
             key=edit.set or "append-toml",
+            value=edit.value,
+        ), {}
+    # A config approval may loosen a check, so only the agent that asked spends it: stricter
+    # than the general rule that an approval binds the command. Refused before it is used.
+    asker = (asks_of(state).get(approval) or {}).get("requested_by", "")
+    if asker and asker != log.agent_id:
+        return _config_refused(
+            f"refusing: {approval} was requested by {asker}, not {log.agent_id}: request your "
+            "own with `--approval request`",
+            key=edit.set,
             value=edit.value,
         ), {}
     approval_target = edit.set or edit.append_toml
@@ -339,7 +350,7 @@ def configure(
     edit = edit or ConfigEdit()
     if edit.defaults:
         return _packaged_defaults(repo, edit.write)
-    log, cfg, _st = _load(repo, agent)
+    log, cfg, state = _load(repo, agent)
     layer = _default_layer(cfg, edit)
     # Machine-local keys (parallelism, reviewers, companions) default to the local layer:
     # this machine's own answer must not reach the committed file silently (DX-machine-local-keys).
@@ -350,7 +361,7 @@ def configure(
         marked = bool(AP.agent_marker(agent))
         stamp: dict[str, Any] = {}
         if approval:
-            refused, stamp = _approval_stamp(log, cfg, edit, layer, approval, marked)
+            refused, stamp = _approval_stamp(log, cfg, state, edit, layer, approval, marked)
             if refused is not None:  # an Outcome that refused is falsy
                 return refused
         write = _set_knob if edit.set else _append_blocks
