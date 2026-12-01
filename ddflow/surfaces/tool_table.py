@@ -27,7 +27,8 @@ def overview() -> str:
     notes = {
         "lean": (
             f": the default (`[mcp].tools = auto`): the {len(F.HOT_SINGLES)} hot singles and "
-            f"{len(P.family_tools('lean'))} families"
+            f"{len(P.family_tools('lean'))} families, plus "
+            + ", ".join(f"`{t}`" for t in P.direct_tools("lean") if t not in F.HOT_SINGLES)
         ),
         "families": ": every family beside the hot singles",
         "hot+families": (
