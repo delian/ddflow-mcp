@@ -1,0 +1,265 @@
+"""Which merged change broke a failing test (CL-member-probe).
+
+Only the failing test ids are run, never the suite, on subsets of the merged range: the commit
+before it plus the chosen changes, in a throwaway worktree (`ci.scratch.merge_tree`). The search
+is `services.bisect.ddmin`; there is no second one.
+
+Nothing is cleared on a guess. ``found`` -- the only state that names culprits and clears the
+rest -- needs a confirmed failure with them, and a pass of every other change together. A subset
+that cannot be built, a run that could not be made, a failure that does not repeat and a spent
+probe cap each leave every change a suspect.
+
+Ports: git and worktrees through `infra.worktree` and `ci.scratch`; the test run is a callable
+(``Runner``), by default the command-gate runner with the project's own test command.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from ...config import Config
+from ...core.bookkeeping import is_state
+from ...infra import worktree as W
+from .. import testselect as TS
+from ..bisect import ddmin
+from ..gates import runner as G
+from ..gates.defs import GateDef
+from .scratch import merge_tree, scratch_git
+
+FOUND = "found"
+#: Subsets that could not be built or run stopped the search short of an answer.
+UNDECIDED = "undecided"
+#: The whole range passes, or a failure did not repeat: flaky, or not from these commits.
+NOT_REPRODUCIBLE = "not_reproducible"
+#: The ids already fail on the commit before the range.
+PREEXISTING = "preexisting"
+CAP = "cap_reached"
+UNAVAILABLE = "unavailable"
+
+#: The id the probe run goes by: not `unit_tests`, whose results are cached by content.
+GATE_ID = "member_probe"
+#: pytest's own exit code for "tests ran and some failed".
+_TESTS_FAILED = 1
+
+#: ``run(tree, ids)``: True passed, False failed, None could not tell.
+Runner = Callable[[Path, list[str]], "bool | None"]
+
+
+@dataclass(frozen=True)
+class Member:
+    """One change of the range: who it is, and the commit that landed it."""
+
+    name: str
+    sha: str
+
+
+@dataclass(frozen=True)
+class Culprit:
+    state: str
+    why: str
+    culprits: tuple[str, ...] = ()
+    #: Shown to pass without the culprits (``found`` only).
+    cleared: tuple[str, ...] = ()
+    #: Every change that may be to blame when the search could not say.
+    suspects: tuple[str, ...] = ()
+    probes: int = 0
+    failing: tuple[str, ...] = ()
+
+
+class _Stop(Exception):
+    def __init__(self, state: str, why: str) -> None:
+        super().__init__(why)
+        self.state, self.why = state, why
+
+
+def _pick(tree: Path, sha: str) -> bool:
+    parents = W.git(tree, "rev-list", "--parents", "-n", "1", sha).out.split()[1:]
+    mainline = ["-m", "1"] if len(parents) > 1 else []
+    return scratch_git(
+        tree, "cherry-pick", "--allow-empty", "--keep-redundant-commits", *mainline, sha
+    ).ok
+
+
+class _Probes:
+    """The bounded, remembered runs of one search."""
+
+    def __init__(self, repo, base, members, failing, run, max_probes) -> None:
+        self.repo, self.base, self.members = repo, base, members
+        self.failing, self.run, self.max = list(failing), run, max_probes
+        self.spent = 0
+        self.unknown = False
+        self._seen: dict[tuple[int, ...], bool | None] = {}
+
+    def _once(self, chosen: tuple[int, ...]) -> bool | None:
+        # A prefix of the range is a commit that exists: check it out as it landed.
+        prefix = chosen == tuple(range(len(chosen)))
+        if prefix:
+            start = self.members[chosen[-1]].sha if chosen else self.base
+        else:
+            start = self.base
+        with merge_tree(self.repo, start, "") as (tree, _why):
+            if tree is None:
+                return None
+            if not prefix and not all(_pick(tree, self.members[i].sha) for i in chosen):
+                return None  # it needs a change that was left out: unknown, never bad
+            if self.spent >= self.max:
+                raise _Stop(CAP, f"the cap of {self.max} probe runs is spent")
+            self.spent += 1
+            return self.run(tree, self.failing)
+
+    def passes(self, chosen: Sequence[int]) -> bool | None:
+        key = tuple(chosen)
+        if key not in self._seen:
+            got = self._once(key)
+            if got is False:  # a bad verdict is run once more: a flake blames nobody
+                again = self._once(key)
+                if again is True:
+                    raise _Stop(NOT_REPRODUCIBLE, "a failure did not repeat: the test is flaky")
+                got = again
+            self._seen[key] = got
+        return self._seen[key]
+
+    def fails(self, chosen: Sequence[int]) -> bool:
+        got = self.passes(chosen)
+        self.unknown = self.unknown or got is None
+        return got is False
+
+
+def _search(probes: _Probes, everything: list[int]) -> list[int]:
+    """The indexes of every culprit; `_Stop` when no honest answer can be given."""
+    whole = probes.passes(everything)
+    if whole is None:
+        raise _Stop(UNAVAILABLE, "the failing tests could not be run on the tested commit")
+    if whole:
+        raise _Stop(NOT_REPRODUCIBLE, "the failing tests pass on the tested commit")
+    before = probes.passes(())
+    if before is None:
+        raise _Stop(UNAVAILABLE, "the failing tests could not be run before the range")
+    if not before:
+        raise _Stop(PREEXISTING, "the failing tests already fail before the range")
+    found: list[int] = []
+    # One culprit set at a time, until what is left passes together: two independent
+    # breakages must both be named before anyone is cleared.
+    while True:
+        rest = [i for i in everything if i not in found]
+        got = probes.passes(rest)
+        if got is None:
+            raise _Stop(UNDECIDED, "the other changes cannot be built without the culprit")
+        if got:
+            return sorted(found)
+        hit = ddmin(rest, probes.fails)
+        if probes.unknown:
+            raise _Stop(UNDECIDED, "some subsets could not be built or run")
+        found += hit
+
+
+def probe_members(
+    repo: Path,
+    base_sha: str,
+    members: Sequence[Member],
+    failing: Sequence[str],
+    run: Runner,
+    *,
+    max_probes: int = 200,
+) -> Culprit:
+    """Which of ``members`` (oldest first, all after ``base_sha``) make ``failing`` fail."""
+    names = tuple(m.name for m in members)
+    ids = tuple(failing)
+    if not members or not ids:
+        return Culprit(UNAVAILABLE, "no change or no failing test to probe", suspects=names)
+    probes = _Probes(repo, base_sha, list(members), ids, run, max_probes)
+    try:
+        found = _search(probes, list(range(len(members))))
+    except _Stop as stop:
+        suspects = () if stop.state == PREEXISTING else names
+        return Culprit(stop.state, stop.why, suspects=suspects, probes=probes.spent, failing=ids)
+    bad = tuple(names[i] for i in found)
+    return Culprit(
+        FOUND,
+        f"{len(bad)} of {len(names)} change(s) make the failing tests fail",
+        culprits=bad,
+        cleared=tuple(n for i, n in enumerate(names) if i not in found),
+        probes=probes.spent,
+        failing=ids,
+    )
+
+
+def commit_members(repo: Path, base_sha: str, head: str, names: Mapping[str, str]) -> list[Member]:
+    """The first-parent commits of ``base_sha..head`` that change more than ddflow's own
+    records, oldest first, each named by ``names`` (sha -> item) or its short sha."""
+    listed = W.git(repo, "rev-list", "--first-parent", "--reverse", f"{base_sha}..{head}")
+    out: list[Member] = []
+    for sha in listed.out.split() if listed.ok else []:
+        changed = W.git(repo, "diff", "--name-only", f"{sha}^1", sha)
+        if changed.ok and all(is_state(p) for p in changed.out.splitlines() if p):
+            continue
+        out.append(Member(names.get(sha) or sha[:12], sha))
+    return out
+
+
+def _asked(tree: Path, test_id: str) -> str:
+    """What to hand pytest for ``test_id`` in ``tree``: "" when its file is not there (the
+    change that adds it is left out, so there is nothing to fail); the file when the test's
+    name is not in it, so a file that no longer loads still fails and a file that merely lacks
+    the test does not read as pytest's "not found"; else the id itself."""
+    path, _, rest = test_id.partition("::")
+    file = tree / path
+    if not file.is_file():
+        return ""
+    if not rest:
+        return test_id
+    name = rest.rsplit("::", 1)[-1].split("[", 1)[0]
+    text = file.read_text(encoding="utf-8", errors="replace")
+    return test_id if re.search(rf"\b{re.escape(name)}\b", text) else path
+
+
+def _verdict(outcome: str, ev: Mapping[str, Any], asked: list[str]) -> bool | None:
+    """True passed, False one of the asked ids failed, None could not tell. A whole file asked
+    in place of a test it lacks (``asked``) fails only when it does not load."""
+    if outcome == "passed":
+        return True
+    if outcome != "failed":
+        return None
+    tests = str(ev.get("exit")) == str(_TESTS_FAILED)
+    widened = any("::" not in a for a in asked)
+    if tests and not widened:
+        return False
+    named = {str(i) for i in ev.get("failed_tests") or ()}
+    files = {a.partition("::")[0] for a in asked}
+    if named & (set(asked) if tests else files):
+        return False
+    return True if tests else None
+
+
+def pytest_runner(
+    command: str,
+    cfg: Config | None,
+    *,
+    timeout_s: int = 0,
+    tick: Callable[[], None] | None = None,
+    tick_s: float = 0,
+) -> Runner:
+    """A `Runner` over the project's test command ``command``, narrowed to the ids asked."""
+
+    def run(tree: Path, ids: list[str]) -> bool | None:
+        asked = list(dict.fromkeys(a for i in ids if (a := _asked(tree, i))))
+        if not asked:
+            return True
+        narrowed = TS.run_command(command, asked, tree)
+        if not narrowed:
+            return None
+        limit = {"timeout_s": timeout_s} if timeout_s else {}
+        outcome, ev = G.run_command_gate(
+            GateDef(id=GATE_ID, command=f"{narrowed} -m ''", **limit),
+            tree,
+            cfg=cfg if cfg is not None else Config.load(tree),
+            on_tick=tick,
+            tick_s=tick_s,
+        )
+        return _verdict(outcome, ev, asked)
+
+    return run

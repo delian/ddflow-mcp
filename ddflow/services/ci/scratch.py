@@ -114,6 +114,22 @@ def _remove_on_signals(repo: Path, tree: Path, marker: Path) -> Iterator[None]:
             pass
 
 
+def scratch_git(tree: Path, *args: str, **kw) -> G.GitResult:
+    """git in a throwaway tree: no hook of the repository runs (a post-merge hook once ran the
+    golden suite past the git timeout: B36c484af97) and the commit has an identity."""
+    return W.git(
+        tree,
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "user.name=ddflow",
+        "-c",
+        "user.email=ddflow@localhost",
+        *args,
+        **kw,
+    )
+
+
 def _regen_after_merge(tree: Path) -> None:
     """Re-record the fast after-merge pins a merge just made stale, in the throwaway tree.
 
@@ -217,23 +233,7 @@ def merge_tree(
                 base
                 and W.git(repo, "merge-base", "--is-ancestor", base, ref, timeout=left()).code != 0
             ):
-                # No hook of the repository runs in the scratch merge (core.hooksPath): the
-                # post-merge hook regenerated pins by running the golden suite, which outlived
-                # the git timeout and was reported as a conflict (B36c484af97).
-                m = W.git(
-                    tree,
-                    "-c",
-                    "core.hooksPath=/dev/null",
-                    "-c",
-                    "user.name=ddflow",
-                    "-c",
-                    "user.email=ddflow@localhost",
-                    "merge",
-                    "--no-edit",
-                    "--no-ff",
-                    base,
-                    timeout=left(),
-                )
+                m = scratch_git(tree, "merge", "--no-edit", "--no-ff", base, timeout=left())
                 said = m.out or m.err
                 # A conflict is git's own answer: exit 1, or histories with nothing in common.
                 # Anything else (killed at the timeout, a base it cannot resolve, a lock held:

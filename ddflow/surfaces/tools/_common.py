@@ -214,6 +214,7 @@ def _bisect(repo, a):
         timeout_s=float(a.get("timeout") or 600),
         repeat=a.get("repeat", 1),
         max_runs=a.get("max_runs", 200),
+        members=a.get("members", "") or "",
     )
 
 
