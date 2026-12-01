@@ -562,7 +562,8 @@ above (the answer to a failure costs nothing extra and stays):
   already have taken effect: an old record class under new code raises one after a write.
 
 Three writes are not run by the stale server at all. `ddflow_claim`, `ddflow_complete` and
-`ddflow_merge` go to a fresh CLI process on the code on disk, with the same arguments, the same
+`ddflow_merge` go to a fresh CLI process on the code on disk, with the same arguments (a
+claim's `force` excepted, below), the same
 identity (the tree-derived default when none was declared) and, for a claim, the tree the
 caller stands in; `_meta.fresh_process` says so. This is so old gate rules do not decide a
 completion, and so a claim cannot write the lease and then report that it failed. A claim sent
