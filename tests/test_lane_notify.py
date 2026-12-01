@@ -61,7 +61,9 @@ def test_lane_milestones_reach_only_the_controller_once(tmp_path: Path, route: s
         assert reports.count(f"{verb} by worker") == 1
     assert "private" not in reports
     assert "bot-ask" not in reports
-    worker.append("item.started", "ONE", {})  # retry across cursor advances
+    worker.append("item.started", "TWO", {})
+    assert "handed off by worker" in hookdoors.mcp_note(tmp_path, lead, cfg, "lead")
+    worker.append("item.started", "TWO", {})  # retry across cursor advances
     assert hookdoors.mcp_note(tmp_path, lead, cfg, "lead") == ""
 
     if route == "native":
@@ -93,3 +95,97 @@ def test_changes_delivers_lane_reports_that_did_not_fit_an_mcp_note(tmp_path: Pa
     entries = report(tmp_path, {}, agent="lead").data["entries"]
     assert [entry["verb"] for entry in entries] == ["handed off"]
     assert not report(tmp_path, {}, agent="lead").data["entries"]
+
+
+@pytest.mark.parametrize("claimed", [True, False])
+def test_fast_native_approval_and_exit_survive_a_late_directive(tmp_path: Path, claimed: bool):
+    (tmp_path / ".ddflow").mkdir()
+    cfg = Config.load(tmp_path)
+    cfg.changes.min_interval_s = 0
+    lead = EventLog(tmp_path, "lead")
+    worker = EventLog(tmp_path, "worker")
+    hookdoors.start_cursor(tmp_path, lead, "lead")
+    if claimed:
+        worker.append("item.started", "ONE", {})
+    worker.append("ask.requested", "a1", {"id": "a1", "subject": "ONE"})
+    worker.append("session.ended", "worker-session", {"summary": "private result"})
+    assert hookdoors.mcp_note(tmp_path, lead, cfg, "lead") == ""
+    lane_directive.record(lead, cfg, "controller", "worker", "brief", item="ONE", agent_id="handle")
+    delivered = [row["verb"] for row in report(tmp_path, {}, agent="lead").data["entries"]]
+    assert delivered == ["started", "awaits approval", "ended"]
+    assert not report(tmp_path, {}, agent="lead").data["entries"]
+
+
+def test_a_temporarily_unreadable_supervised_owner_does_not_ack_the_reports(tmp_path: Path):
+    from ddflow.services.spawn import notify
+
+    (tmp_path / ".ddflow").mkdir()
+    cfg = Config.load(tmp_path)
+    cfg.changes.min_interval_s = 0
+    lead = EventLog(tmp_path, "lead")
+    worker = EventLog(tmp_path, "worker")
+    hookdoors.start_cursor(tmp_path, lead, "lead")
+    entry = registry.Entry(
+        lane="worker", repo=str(tmp_path), master="lead", holder="worker", item="ONE"
+    )
+    registry.write(entry)
+    registry.path(tmp_path, "worker").write_text("{partial", encoding="utf-8")
+    worker.append("item.started", "ONE", {})
+    with pytest.raises(notify.MasterUnavailable):
+        hookdoors.push(tmp_path, lead, cfg, "lead")
+    assert report(tmp_path, {}, agent="lead").exit == 2
+    registry.write(entry)
+    assert "started by worker" in hookdoors.mcp_note(tmp_path, lead, cfg, "lead")
+    assert hookdoors.mcp_note(tmp_path, lead, cfg, "lead") == ""
+
+
+def test_new_blocker_after_resuming_the_same_item_is_reported(tmp_path: Path):
+    (tmp_path / ".ddflow").mkdir()
+    lead = EventLog(tmp_path, "lead")
+    worker = EventLog(tmp_path, "worker")
+    hookdoors.start_cursor(tmp_path, lead, "lead")
+    registry.write(
+        registry.Entry(
+            lane="worker", repo=str(tmp_path), master="lead", holder="worker", item="ONE"
+        )
+    )
+    worker.append("item.started", "ONE", {})
+    worker.append("item.blocked", "ONE", {"reason": "first"})
+    assert [r["verb"] for r in report(tmp_path, {}, agent="lead").data["entries"]] == [
+        "started",
+        "blocked",
+    ]
+    worker.append("item.started", "ONE", {})
+    worker.append("item.started", "ONE", {})
+    worker.append("item.blocked", "ONE", {"reason": "second"})
+    assert [r["verb"] for r in report(tmp_path, {}, agent="lead").data["entries"]] == [
+        "handed off",
+        "blocked",
+    ]
+
+
+def test_a_supervised_start_precedes_a_terminal_exit_in_one_note(tmp_path: Path):
+    (tmp_path / ".ddflow").mkdir()
+    cfg = Config.load(tmp_path)
+    lead = EventLog(tmp_path, "lead")
+    worker = EventLog(tmp_path, "worker")
+    hookdoors.start_cursor(tmp_path, lead, "lead")
+    worker.append("item.started", "ONE", {})
+    registry.write(
+        registry.Entry(
+            lane="worker",
+            repo=str(tmp_path),
+            master="lead",
+            holder="worker",
+            item="ONE",
+            started_at=9_999_999_999.0,
+        )
+    )
+    worker.append(
+        "lane.ended",
+        "ONE",
+        {"lane": "worker", "item": "ONE", "class": "ok", "detail": "private transcript"},
+    )
+    note = hookdoors.mcp_note(tmp_path, lead, cfg, "lead")
+    assert 0 <= note.index("started by worker") < note.index("finished by worker")
+    assert "private" not in note

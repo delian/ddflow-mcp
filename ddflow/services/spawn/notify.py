@@ -15,7 +15,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ...core.clock import epoch
 from ...core.events import Event
 from .. import lane_directive as LD
 from ..lanes import registry as REG
@@ -46,7 +45,6 @@ class Route:
     first_item: str
     launch: str
     native: bool = False
-    started_at: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -56,6 +54,7 @@ class Milestone:
     verb: str
     summary: str
     by: str
+    lamport: int
 
 
 def _native_route(event: Event) -> Route | None:
@@ -70,14 +69,11 @@ def _native_route(event: Event) -> Route | None:
     return Route(target[1], event.agent, str(data["item"]), event.id, native=True)
 
 
-def _milestone(event: Event, route: Route) -> Milestone:
+def _milestone(event: Event, route: Route, verb: str, mark: int) -> Milestone:
     if event.kind == "session.note":
-        return Milestone(event, route.lane, "started", f"item {route.first_item}", route.lane)
-    verb = _MILESTONES[event.kind]
+        return Milestone(event, route.lane, verb, f"item {route.first_item}", route.lane, mark)
     summary = f"item {event.subject}"
-    if event.kind == "item.started" and event.subject != route.first_item:
-        verb = "handed off"
-    elif event.kind == "worktree.merged" and (sha := event.data.get("sha")):
+    if event.kind == "worktree.merged" and (sha := event.data.get("sha")):
         summary += f" at {str(sha)[:12]}"
     elif event.kind == "ask.requested":
         ask = event.data.get("id") or event.subject
@@ -88,72 +84,117 @@ def _milestone(event: Event, route: Route) -> Milestone:
         summary += f". Read `ddflow show {event.subject}`"
     elif event.kind == "session.ended":
         summary = "worker session ended. Check the item separately with `ddflow show`"
-    return Milestone(event, route.lane, verb, summary, event.agent)
+    return Milestone(event, route.lane, verb, summary, event.agent, mark)
+
+
+def _supervised_routes(repo: Path, actors: set[str]) -> dict[str, Route]:
+    routes = {}
+    for actor in actors:
+        entry, present = REG.read_checked(repo, actor)
+        if entry is None:
+            if present:
+                raise MasterUnavailable(actor)
+            continue
+        if entry.holder in ("", actor):
+            routes[actor] = Route(entry.lane, entry.master, entry.item, entry.lane)
+    return routes
+
+
+def _initial_item_event(event: Event, item: str) -> bool:
+    if event.kind == "ask.requested":
+        return event.data.get("subject") == item
+    return event.kind in ("item.started", "item.blocked", "item.paused") and event.subject == item
+
+
+def _early_events(pending: list[Event], first_item: str) -> list[Event]:
+    """Replay from the worker's assigned item start through its first terminal event."""
+    start = next(
+        (i for i, e in enumerate(pending) if _initial_item_event(e, first_item)),
+        len(pending),
+    )
+    end = next(
+        (i + 1 for i in range(start, len(pending)) if pending[i].kind == "session.ended"),
+        len(pending),
+    )
+    return pending[start:end]
 
 
 def _routed(
-    events: Sequence[Event], supervised: dict[str, Route], actors: set[str]
-) -> Iterator[tuple[Event, Route]]:
+    events: Sequence[Event],
+    supervised: dict[str, Route],
+    launches: dict[str, Route],
+    actors: set[str],
+) -> Iterator[tuple[Event, Route, int]]:
     native: dict[str, Route] = {}
+    staged = {route.lane: [] for route in launches.values()}
     for event in events:
-        if launch := _native_route(event):
-            if (
-                launch.lane in actors
-                and launch.lane not in supervised
-                and launch.lane not in native
-            ):
+        if launch := launches.get(event.id):
+            if launch.lane in native:
+                continue
+            yield event, launch, event.lamport
+            early = _early_events(staged.pop(launch.lane, []), launch.first_item)
+            for previous in early:
+                yield previous, launch, event.lamport
+            if not early or early[-1].kind != "session.ended":
                 native[launch.lane] = launch
-                yield event, launch
+            else:
+                staged[launch.lane] = []
             continue
         if event.kind not in _MILESTONES or event.agent not in actors:
             continue
         route = supervised.get(event.agent) or native.get(event.agent)
-        if route is None or (route.started_at and epoch(event.ts) < route.started_at):
+        if route is None:
+            if event.agent in staged:
+                staged[event.agent].append(event)
             continue
-        if event.kind == "session.ended" and native.pop(event.agent, None) is None:
-            continue  # only its supervisor observes the supervised lane exit
-        yield event, route
+        if event.kind == "session.ended":
+            if native.pop(event.agent, None) is None:
+                continue  # the supervisor supplies the observed lane exit
+            staged[event.agent] = []
+        yield event, route, event.lamport
 
 
-def _belongs(event: Event, route: Route, reader: str) -> bool:
-    if route.master != reader:
-        return False
+def _transition(event: Event, route: Route, active: dict[str, str]) -> str:
+    """Suppress retries of the current claim, preserving new lifecycle occurrences."""
     if event.kind == "session.note":
-        return True
-    if event.agent == reader or (
-        event.kind == "ask.requested" and event.data.get("bot_answerable") is True
-    ):
-        return False
-    return not (route.native and event.kind == "item.started" and event.subject == route.first_item)
+        active[route.launch] = route.first_item
+        return "started"
+    prior = active.get(route.launch)
+    if event.kind == "item.started":
+        active[route.launch] = event.subject
+        if prior == event.subject:
+            return ""
+        return "started" if prior is None else "handed off"
+    if event.kind in ("item.blocked", "item.paused", "item.completed") and prior == event.subject:
+        active[route.launch] = ""
+    return _MILESTONES[event.kind]
 
 
 def milestones(repo: Path, events: Sequence[Event], reader: str, since: int) -> list[Milestone]:
-    """Project existing lifecycle events for the controller, with one report per milestone.
-
-    Native routes start with the controller's recorded launch directive. Supervised routes
-    use the same registry as their terminal event. Older events establish the dedupe keys,
-    so a renewed claim after the reader's cursor advances does not report a second start.
-    """
+    """Project Lamport-ordered lifecycle events for the controller's change cursor."""
     actors = {e.agent for e in events if e.kind in _MILESTONES and e.lamport > since}
     actors.update(launch.lane for e in events if e.lamport > since and (launch := _native_route(e)))
     if not actors:
         return []
-    supervised = {
-        entry.holder or entry.lane: Route(
-            entry.lane, entry.master, entry.item, entry.lane, started_at=entry.started_at
-        )
-        for entry in REG.entries(repo)
+    supervised = _supervised_routes(repo, actors)
+    launches = {
+        e.id: route
+        for e in events
+        if (route := _native_route(e)) and route.lane in actors and route.lane not in supervised
     }
-    seen: set[tuple[str, str, str, str]] = set()
+    active: dict[str, str] = {}
     reports = []
-    for event, route in _routed(events, supervised, actors):
-        if not _belongs(event, route, reader):
+    for event, route, mark in _routed(events, supervised, launches, actors):
+        if route.master != reader:
             continue
-        key = (route.lane, route.launch, event.kind, event.subject)
-        if key not in seen and event.lamport > since:
-            reports.append(_milestone(event, route))
-        seen.add(key)
+        verb = _transition(event, route, active)
+        if verb and mark > since and not _quiet_ask(event):
+            reports.append(_milestone(event, route, verb, mark))
     return reports
+
+
+def _quiet_ask(event: Event) -> bool:
+    return event.kind == "ask.requested" and event.data.get("bot_answerable") is True
 
 
 def verb_of(klass: str) -> str:

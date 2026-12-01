@@ -137,7 +137,7 @@ def lane_milestone(report: NT.Milestone, clean: Callable[[str], str]) -> Entry:
     event = report.event
     return Entry(
         kind=NT.KIND, id=_one_line(report.lane, clean), verb=report.verb,
-        by=_one_line(report.by, clean), at=event.ts, lamport=event.lamport, binding=True,
+        by=_one_line(report.by, clean), at=event.ts, lamport=report.lamport, binding=True,
         summary=_one_line(report.summary, clean), event_id=_event_id(event),
     )  # fmt: skip
 

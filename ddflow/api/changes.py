@@ -19,6 +19,7 @@ from ..core.model import fold
 from ..services import changefeed as CF
 from ..services import hookdoors as HD
 from ..services import seen as SN
+from ..services.spawn.notify import MasterUnavailable
 from ._base import _load
 
 KIND = "changes.report"
@@ -139,7 +140,12 @@ def report(repo: Path, args: dict, agent: str = "") -> O.Outcome:
         return O.ok(KIND, entries=[], total=0, binding=0, acked=True, reader=reader, limit=0)
     if args.get("weakening"):
         return _out(_weakening(fold(events, strict=False), HD._clean(cfg)), reader, limit=limit)
-    found, delivering = _read(repo, log, cfg, args, events)
+    try:
+        found, delivering = _read(repo, log, cfg, args, events)
+    except MasterUnavailable as exc:
+        return O.nothing(
+            KIND, str(exc), entries=[], total=0, binding=0, acked=False, reader=reader, limit=limit
+        )
     if delivering:
         SN.advance(
             repo,
