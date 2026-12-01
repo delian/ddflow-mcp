@@ -402,7 +402,8 @@ def _record_unavailable_reliably(log, cfg, repo, it, gate, reason, evidence, gat
 
 
 def _say_progress(text: str) -> None:
-    print(text, file=sys.stderr, flush=True)
+    sys.stderr.write(text + "\n")
+    sys.stderr.flush()
 
 
 @contextlib.contextmanager
@@ -422,7 +423,10 @@ def _progress_watch(
     Ports and adapters: the clock is the `CLOCK` port, the suite-lock read is
     `suitelock.progress_text` (services layer, read-only), the output is the injectable ``say``
     (default: stderr), the wait is a `threading.Event`; this api-layer function only composes."""
-    every = float(getattr(getattr(cfg, "ci", None), "progress_s", 0) or 0)
+    try:
+        every = float(cfg.ci.progress_s or 0)
+    except AttributeError:  # a caller with no config object: no lines
+        every = 0.0
     if every <= 0:
         yield
         return
