@@ -112,6 +112,11 @@ def _early_events(pending: list[Event], first_item: str) -> list[Event]:
         (i for i, e in enumerate(pending) if _initial_item_event(e, first_item)),
         len(pending),
     )
+    if start == len(pending):
+        terminal = next(
+            (event for event in reversed(pending) if event.kind == "session.ended"), None
+        )
+        return [terminal] if terminal else []
     end = next(
         (i + 1 for i in range(start, len(pending)) if pending[i].kind == "session.ended"),
         len(pending),
@@ -140,6 +145,11 @@ def _routed(
             else:
                 staged[launch.lane] = []
             continue
+        if event.kind == EVENT:
+            route = supervised.get(event.agent)
+            if route and route.lane == event.data.get("lane"):
+                yield event, route, event.lamport
+            continue
         if event.kind not in _MILESTONES or event.agent not in actors:
             continue
         route = supervised.get(event.agent) or native.get(event.agent)
@@ -159,6 +169,9 @@ def _transition(event: Event, route: Route, active: dict[str, str]) -> str:
     if event.kind == "session.note":
         active[route.launch] = route.first_item
         return "started"
+    if event.kind == EVENT:
+        active.pop(route.launch, None)
+        return ""  # the ordinary change feed reports this exit
     prior = active.get(route.launch)
     if event.kind == "item.started":
         active[route.launch] = event.subject

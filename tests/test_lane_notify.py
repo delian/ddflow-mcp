@@ -189,3 +189,41 @@ def test_a_supervised_start_precedes_a_terminal_exit_in_one_note(tmp_path: Path)
     note = hookdoors.mcp_note(tmp_path, lead, cfg, "lead")
     assert 0 <= note.index("started by worker") < note.index("finished by worker")
     assert "private" not in note
+
+
+@pytest.mark.parametrize("unmatched_ask", [False, True])
+def test_native_exit_without_a_claim_survives_a_late_directive(tmp_path: Path, unmatched_ask: bool):
+    (tmp_path / ".ddflow").mkdir()
+    cfg = Config.load(tmp_path)
+    lead = EventLog(tmp_path, "lead")
+    worker = EventLog(tmp_path, "worker")
+    hookdoors.start_cursor(tmp_path, lead, "lead")
+    if unmatched_ask:
+        worker.append("ask.requested", "different-ask", {"id": "different-ask", "subject": "OTHER"})
+    worker.append("session.ended", "worker-session", {})
+    assert hookdoors.mcp_note(tmp_path, lead, cfg, "lead") == ""
+    lane_directive.record(lead, cfg, "controller", "worker", "brief", item="ONE", agent_id="handle")
+    assert [r["verb"] for r in report(tmp_path, {}, agent="lead").data["entries"]] == [
+        "started",
+        "ended",
+    ]
+    worker.append("item.started", "ONE", {})
+    assert not report(tmp_path, {}, agent="lead").data["entries"]
+
+
+def test_a_supervised_terminal_resets_the_next_run_on_the_same_lane(tmp_path: Path):
+    (tmp_path / ".ddflow").mkdir()
+    lead = EventLog(tmp_path, "lead")
+    worker = EventLog(tmp_path, "worker")
+    hookdoors.start_cursor(tmp_path, lead, "lead")
+    entry = registry.Entry(
+        lane="worker", repo=str(tmp_path), master="lead", holder="worker", item="ONE"
+    )
+    registry.write(entry)
+    worker.append("item.started", "ONE", {})
+    assert [r["verb"] for r in report(tmp_path, {}, agent="lead").data["entries"]] == ["started"]
+    worker.append("lane.ended", "ONE", {"lane": "worker", "item": "ONE", "class": "ok"})
+    assert [r["verb"] for r in report(tmp_path, {}, agent="lead").data["entries"]] == ["finished"]
+    registry.write(entry)
+    worker.append("item.started", "ONE", {})
+    assert [r["verb"] for r in report(tmp_path, {}, agent="lead").data["entries"]] == ["started"]
