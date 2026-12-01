@@ -401,7 +401,7 @@ def _lines_cached(path: str, mtime_ns: int, size: int) -> tuple[str, ...]:
 
 def _answers_of(
     path: str, question_tool: str = CODEX_WORK_QUESTION
-) -> tuple[tuple[str, str, str, str], ...]:
+) -> tuple[tuple[str, str, str, str, str], ...]:
     """Accepted answers by file stat and declared native operation (bug Bdb4ef97bd5).
 
     Per-ask scans share one extraction. Changed files or a different operation force a new read;
@@ -456,13 +456,13 @@ def _note_results(
         at = str(row.get("timestamp", ""))
         for question in questions:
             if question and (ans := _text(answers.get(question))):
-                out.append((question, tid, ans, at))
+                out.append((question, tid, ans, at, "transcript"))
 
 
 @cache
 def _answers_cached(
     path: str, question_tool: str, mtime_ns: int, size: int
-) -> tuple[tuple[str, str, str, str], ...]:
+) -> tuple[tuple[str, str, str, str, str], ...]:
     uses: dict[str, tuple[str | None, list[str]]] = {}  # tool_use id -> (uuid, questions)
     codex_calls: dict[str, list] = {}
     codex_accepted: set[str] = set()
@@ -575,7 +575,7 @@ def _note_codex(
     elif kind == "message":
         for reply in _codex_replies(payload):
             if found := _codex_answer(reply, calls, accepted, question_tool):
-                out.append((*found, str(row.get("timestamp", ""))))
+                out.append((*found, str(row.get("timestamp", "")), "native"))
 
 
 def scan(
@@ -583,22 +583,17 @@ def scan(
     question: str,
     marker: str,
     question_tool: str = CODEX_WORK_QUESTION,
-    *,
-    native_only: bool | None = None,
 ) -> list[Attested]:
-    """Accepted exact-question answers, optionally ordinary-only or native-operation-only.
+    """Accepted exact-question answers in extraction order, with parser provenance.
 
     Direct callers retain the shipped native default. ``marker`` is the ask id, already present
     as a substring of ``question``; caching is by file stat and native operation.
     """
-    found: list[Attested] = []
-    for q, tid, ans, at in _answers_of(str(path), question_tool):
-        native = bool(question_tool) and tid.startswith(f"{question_tool}:")
-        if q == question and (native_only is None or native == native_only):
-            found.append(
-                Attested(tid, ans, at, str(path), channel="native" if native else "transcript")
-            )
-    return found
+    return [
+        Attested(tid, ans, at, str(path), channel=channel)
+        for q, tid, ans, at, channel in _answers_of(str(path), question_tool)
+        if q == question
+    ]
 
 
 #: What the person types in their own chat: `approve|deny <request id> <first characters of the digest>`
@@ -743,10 +738,10 @@ def find_all(cfg: Config, row: dict[str, Any]) -> list[Attested]:
     hits: list[Attested] = []
     surfaced = _surfaced_question(row)
     for path in _files(cfg, since):
-        hits += scan(path, surfaced, row["id"], question_tool="", native_only=False)
-        for question_tool in sorted(_native_tools(cfg, path)):
-            hits += scan(path, surfaced, row["id"], question_tool, native_only=True)
+        for question_tool in sorted(_native_tools(cfg, path)) or [""]:
+            hits += scan(path, surfaced, row["id"], question_tool)
         hits += scan_typed(path, row, cfg.approvals.min_digest_chars)
+    hits = list(dict.fromkeys(hits))  # shared ordinary results when roots have multiple owners
     for store in _session_stores(cfg):
         hits += scan_session_store(store, surfaced, row["id"], since)
     hits.sort(key=lambda h: clock.epoch(h.at, default=0.0))
@@ -759,6 +754,14 @@ def find(cfg: Config, row: dict[str, Any], *, typed_only: bool = False) -> Attes
     if typed_only:
         hits = [h for h in hits if h.channel == "typed"]
     return hits[-1] if hits else None
+
+
+def _declares_native_operation(tool: str, cfg: Config | None) -> bool:
+    """Is this proof prefix an operation reserved for declared native parser evidence?"""
+    return any(
+        h.transcripts is not None and not h.transcripts.none and h.transcripts.question_tool == tool
+        for h in harnessreg.load_in(cfg.root if cfg is not None else None)
+    )
 
 
 def _native_proof_owners(
@@ -792,7 +795,7 @@ def _proves(hit: Attested, proof: Any, cfg: Config | None = None) -> bool:
     namespace, _, recorded = str(proof).partition(":")
     exact = hit.tool_use_id == str(proof)
     if exact and hit.channel != "native":
-        return True
+        return not _declares_native_operation(tool, cfg)
     if hit.channel != "native" or recorded != place:
         return False
     source = hit.file.strip()

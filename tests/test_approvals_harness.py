@@ -213,6 +213,127 @@ def test_codex_work_question_reply_is_bound_to_the_native_call(
         assert not H.verify({**answered, "proof": f"{namespace}:{call_id}:0"}, cfg), namespace
 
 
+def test_an_operation_prefix_does_not_turn_an_ordinary_result_into_native_evidence(log, cfg):
+    row = _file(log, cfg)
+    question = row["text"]
+    operation = "project_ask"
+    native_shaped_id = f"{operation}:call:0"
+    path = _transcript(
+        cfg,
+        "ordinary-prefix",
+        [
+            _asked(question, tool_id=native_shaped_id),
+            _answered(question, H.labels(row["id"])[0], tool_id=native_shaped_id),
+        ],
+    )
+
+    hit = H.scan(path, question, row["id"], operation)
+    assert len(hit) == 1 and hit[0].channel == "transcript"
+    assert not H._proves(hit[0], "codex:call:0")
+
+
+def test_a_session_proof_cannot_impersonate_a_declared_native_operation(cfg, tmp_path, monkeypatch):
+    """Native operation names are proof channels too, not aliases for a session harness."""
+    root = tmp_path / "native"
+    monkeypatch.setattr(
+        H.harnessreg,
+        "load_in",
+        lambda project_root=None, directory=None: [
+            SimpleNamespace(
+                id="codex",
+                transcripts=SimpleNamespace(
+                    none=False,
+                    root=(str(root),),
+                    session_db="",
+                    question_tool=H.CODEX_WORK_QUESTION,
+                ),
+            )
+        ],
+    )
+    proof = f"{H.CODEX_WORK_QUESTION}:call:0"
+    hit = H.Attested(
+        proof, "Approve Q1", "2026-10-23T10:00:00Z", str(tmp_path / "store.db"), channel="session"
+    )
+
+    assert not H._proves(hit, proof, cfg)
+
+
+def test_native_and_ordinary_answers_keep_transcript_order_without_timestamps(
+    log, cfg, monkeypatch
+):
+    row = _file(log, cfg)
+    root = Path(cfg.approvals.transcript_dirs[0]) / "native-sessions"
+    cfg.approvals.transcript_dirs = [str(root)]
+    monkeypatch.setattr(
+        H.harnessreg,
+        "load_in",
+        lambda root=None, directory=None: [
+            SimpleNamespace(
+                id="codex",
+                transcripts=SimpleNamespace(
+                    none=False,
+                    root=(str(root),),
+                    session_db="",
+                    question_tool=H.CODEX_WORK_QUESTION,
+                ),
+            )
+        ],
+    )
+    question = H.payload(row, cfg)["questions"][0]["question"]
+    yes, no = H.labels(row["id"])
+    call_id = "call_ordered"
+    reply = json.dumps(
+        [
+            {
+                "answer": yes,
+                "question": question,
+                "questionItemId": json.dumps([H.CODEX_WORK_QUESTION, call_id, 0]),
+            }
+        ]
+    )
+    answer_text = (
+        f"<send_user_message_question_reply>\n{reply}\n</send_user_message_question_reply>"
+    )
+    native = [
+        {
+            "type": "response_item",
+            "payload": {
+                "type": "function_call",
+                "name": H.CODEX_WORK_QUESTION,
+                "call_id": call_id,
+                "arguments": json.dumps({"questions": [{"title": question, "options": [yes, no]}]}),
+            },
+        },
+        {
+            "type": "response_item",
+            "payload": {
+                "type": "function_call_output",
+                "call_id": call_id,
+                "output": '{"accepted":true}',
+            },
+        },
+        {
+            "type": "response_item",
+            "payload": {
+                "type": "message",
+                "role": "user",
+                "content": [{"type": "input_text", "text": answer_text}],
+                "internal_chat_message_metadata_passthrough": {
+                    "content_item_kinds": ["user.text"],
+                    "content_item_metadata": [{"provenance": {"type": "user"}}],
+                },
+            },
+        },
+    ]
+    ordinary = [_asked(row["text"]), _answered(row["text"], no)]
+    for entry in ordinary:
+        entry.pop("timestamp", None)
+    _transcript(cfg, "rollout-ordered", [*native, *ordinary])
+
+    hit = H.find(cfg, row)
+    assert hit is not None and hit.answer == no and hit.tool_use_id == "U1"
+
+
 def test_old_codex_reply_proof_is_not_accepted_under_another_registered_harness(
     log, cfg, monkeypatch
 ):
