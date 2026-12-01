@@ -94,7 +94,7 @@ def test_claim_does_not_return_ok_or_could_not_run_when_reopen_stale_merge_times
     real_append = EventLog.append
 
     def timeout_reworked(self, kind: str, subject: str, data=None, **kwargs):
-        if kind == "item.reworked":
+        if kind in ("item.reworked", "lease.released"):
             raise AppendLockTimeout("contended events.lock (waited 30s)")
         return real_append(self, kind, subject, data, **kwargs)
 
