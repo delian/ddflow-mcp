@@ -203,7 +203,8 @@ def _file_fix_task(
         f"Fixes bug {bug_id}: {summary.strip()}{where}\n\n"
         f"Write the regression test first and watch it FAIL on the unfixed code; then "
         f"`ddflow complete {tid} --regression-test <test>` closes the bug with the task "
-        f"(or `ddflow bug fixed {bug_id} --regression-test <test>` first)."
+        f"(`ddflow bug fixed {bug_id} --regression-test <test>` only after the fix has "
+        f"landed on the base: it refuses an unlanded fix)."
     )
     kept, dropped = fix_task_globs(
         log.root,
