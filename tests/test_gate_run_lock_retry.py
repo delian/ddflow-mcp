@@ -79,7 +79,9 @@ def test_gate_run_retries_a_held_events_lock_and_stops_cleanly(repo, tmp_path, m
 _STARTUP_LIMIT_S = 180.0
 
 
-def _wait_for_marker(marker: Path, child: subprocess.Popen, limit_s: float = _STARTUP_LIMIT_S) -> float:
+def _wait_for_marker(
+    marker: Path, child: subprocess.Popen, limit_s: float = _STARTUP_LIMIT_S
+) -> float:
     """Wait for `marker` (the gate command's readiness signal); return the seconds taken.
     An early child exit fails at once with its code and output instead of waiting out the
     limit; a timeout names the elapsed time."""
@@ -92,9 +94,13 @@ def _wait_for_marker(marker: Path, child: subprocess.Popen, limit_s: float = _ST
             except subprocess.TimeoutExpired:
                 so, se = "", "(output not collected: a descendant holds the pipe)"
             out = f"{so or ''}{se or ''}"
-            raise AssertionError(f"the gate child exited with code {code} before its command started: {out.strip()[-2000:]}")
+            raise AssertionError(
+                f"the gate child exited with code {code} before its command started: {out.strip()[-2000:]}"
+            )
         if time.monotonic() - t0 > limit_s:
-            raise AssertionError(f"the gate command never started within {limit_s:g}s (child still running)")
+            raise AssertionError(
+                f"the gate command never started within {limit_s:g}s (child still running)"
+            )
         time.sleep(0.1)
     return time.monotonic() - t0
 
@@ -143,12 +149,18 @@ def test_a_running_gate_does_not_hold_the_events_lock(repo, tmp_path):
 
 # --- the startup/readiness wait of the test above, tested on its own -------------------
 
+
 def test_wait_for_marker_rides_out_a_slow_start(tmp_path):
     # A child that is slow to start (a loaded host) must not fail the wait: the marker is
     # the readiness signal, the limit is only a generous bound.
     marker = tmp_path / "m"
     child = subprocess.Popen(
-        [sys.executable, "-c", "import sys,time,pathlib; time.sleep(2); pathlib.Path(sys.argv[1]).write_text('ready'); time.sleep(30)", str(marker)],
+        [
+            sys.executable,
+            "-c",
+            "import sys,time,pathlib; time.sleep(2); pathlib.Path(sys.argv[1]).write_text('ready'); time.sleep(30)",
+            str(marker),
+        ],
     )
     try:
         waited = _wait_for_marker(marker, child, limit_s=60)
@@ -182,7 +194,9 @@ def test_wait_for_marker_reports_an_early_child_exit_at_once(tmp_path):
         msg = str(e)
     else:
         raise AssertionError("an exited child must fail the wait")
-    assert time.monotonic() - t0 < 60  # well inside the 60s limit: no waiting it out for a dead child
+    assert (
+        time.monotonic() - t0 < 60
+    )  # well inside the 60s limit: no waiting it out for a dead child
     assert "exited" in msg and "7" in msg and "boom" in msg
 
 
