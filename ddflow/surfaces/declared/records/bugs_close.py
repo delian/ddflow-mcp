@@ -45,6 +45,7 @@ COMMANDS: tuple[Command, ...] = (
                 verify_reason=a.get("verify_reason", "") or "",
                 mutation=mutation_of(a),
                 landed=a.get("landed", "") or "",
+                fix_commit=a.get("fix_commit", "") or "",
                 lint_exempt=a.get("lint_exempt", "") or "",
                 agent=agent,
             )
@@ -81,6 +82,11 @@ COMMANDS: tuple[Command, ...] = (
                 "landed",
                 help="A commit already on the base that holds the fix (the fix task was claimed after it landed): the test must fail on its first parent and pass on it; the fix task is ended naming it.",
                 cli_help="a commit already on the base that holds the fix: the test must fail on its first parent and pass on it; the bug's fix task is ended naming it",
+                default="",
+            ),
+            Param(
+                "fix_commit",
+                help="Repair commit on the reporting item's unmerged branch. The test must fail on its first parent and pass on the current branch head.",
                 default="",
             ),
             Param(
@@ -139,6 +145,7 @@ COMMANDS: tuple[Command, ...] = (
             "skip_regression_verify",
             "verify_reason",
             "landed",
+            "fix_commit",
             "lint_exempt",
             *MUTATION_ORDER,
         ),

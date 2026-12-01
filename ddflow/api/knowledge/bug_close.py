@@ -48,6 +48,7 @@ def bug_fixed(  # noqa: PLR0913 -- one keyword per close facet, all keyword-only
     verify_reason: str = "",
     mutation: dict[str, str] | None = None,
     landed: str = "",
+    fix_commit: str = "",
     lint_exempt: str = "",
 ) -> O.Outcome:
     """Close a bug. Refuses without the test that would catch it again.
@@ -62,6 +63,10 @@ def bug_fixed(  # noqa: PLR0913 -- one keyword per close facet, all keyword-only
     own and no landing, so the pre-fix source is otherwise unknowable. The test must FAIL on
     the commit's first parent and PASS on the commit; the fix task, now pointless, is ended
     naming the commit (unless somebody else holds it or another open bug needs it).
+
+    `fix_commit` names a repair on the reporting item's unmerged branch. Run the test
+    on that commit's first parent and on the current branch head. This proves defects
+    introduced after the item forked, where the common base already passes the test.
 
     `regression_test` is one test or several: a list (a repeated CLI flag, an MCP
     array), each entry itself split on ',' and ';' outside a parametrize id's brackets
@@ -85,6 +90,14 @@ def bug_fixed(  # noqa: PLR0913 -- one keyword per close facet, all keyword-only
     `verified-by-mutation` with the mutation and the run (B Bc262739f62).
     """
     entry: dict[str, Any] = {}
+    fix_commit = fix_commit.strip()
+    if fix_commit and (landed.strip() or lint_exempt or mutation or not verify_regression):
+        return O.refused(
+            "bug.fixed",
+            "--fix-commit requires a regression test run and cannot be combined with "
+            "--landed, --lint-exempt, a mutation or --skip-regression-verify.",
+            id=item,
+        )
     if changelog:
         try:
             entry = parse_changelog(changelog)
@@ -136,6 +149,7 @@ def bug_fixed(  # noqa: PLR0913 -- one keyword per close facet, all keyword-only
         reason=verify_reason,
         mutation=mutation,
         landed=landed,
+        fix_commit=fix_commit,
     )
     if refusal is not None:
         return refusal
@@ -179,9 +193,12 @@ def _verified_close(
     reason: str,
     mutation: dict[str, str] | None,
     landed: str,
+    fix_commit: str = "",
 ) -> tuple[O.Outcome | None, str, dict[str, Any], tuple[str, str] | None]:
     """`(refusal or None, verdict, evidence, landing)`: the landing the close names and the
     check that the regression test fails without the fix (B-bugfix-verified)."""
+    if fix_commit:
+        return _verified_branch_close(repo, cfg, st, item, tests, fix_commit)
     landing, why = _landing_for(repo, cfg, landed, tests, verify_regression)
     if why:
         return O.refused("bug.fixed", why, id=item), "", {}, landing
@@ -229,6 +246,69 @@ def _verified_close(
             landing,
         )
     return None, verified, verify_ev, landing
+
+
+def _verified_branch_close(repo, cfg, st, item: str, tests: list[str], ref: str):
+    """Require measured fail/pass evidence for an explicitly named local repair."""
+    if not tests or not all(_is_node_id(test) for test in tests):
+        return (
+            O.refused("bug.fixed", "--fix-commit requires pytest node IDs.", id=item),
+            "",
+            {},
+            None,
+        )
+    tree, sources, why = _branch_fix_sources(repo, cfg, st, item, ref)
+    if why:
+        return O.refused("bug.fixed", f"--fix-commit: {why}", id=item), "", {}, None
+    fix, before, head = sources
+    status, evidence = G.verify_regression_test(
+        repo, cfg, tree=tree, base=before, tests=tests, after=head
+    )
+    verified, evidence = _regression_status(status, evidence, G)
+    if verified != "verified":
+        why = (
+            evidence.get("reason")
+            or "the test must fail before the repair and pass on the branch head"
+        )
+        return O.refused("bug.fixed", f"cannot close {item}: {why}", id=item), "", {}, None
+    return (
+        None,
+        verified,
+        {**evidence, "fix_commit": fix, "pre_fix_sha": before, "fixed_head": head},
+        None,
+    )
+
+
+def _branch_fix_sources(repo, cfg, st, item: str, ref: str):
+    """Resolve the repair and compare only immutable commits on the reporting branch."""
+    bug = st.bugs[item]
+    fixing = _fixing_item(st, cfg, item)
+    if _owns_unlanded_fix(fixing, bug):
+        return None, (), "the bug's own fix task must land before the bug can close"
+    if (
+        fixing is None
+        or fixing.id != bug.item
+        or not fixing.worktree
+        or fixing.merged_sha
+        or fixing.landed_after
+    ):
+        return None, (), "the reporting item must have an unmerged worktree"
+    tree = W.load_path(repo, fixing.worktree)
+    tip = W.rev(tree, "HEAD") if tree.is_dir() else ""
+    if not tip or (fixing.branch and W.rev(repo, fixing.branch) != tip):
+        return None, (), "the reporting item's branch is not checked out in its worktree"
+    fix = W.rev(tree, ref)
+    if not fix or not W.git(repo, "merge-base", "--is-ancestor", fix, tip).ok:
+        return None, (), "the repair commit is not on the reporting item's branch"
+    base = W.rev(
+        repo, fixing.base_sha or fixing.base or cfg.worktree.base_ref or W.default_branch(repo)
+    )
+    if not base or W.git(repo, "merge-base", "--is-ancestor", fix, base).ok:
+        return None, (), "the repair commit must be after the reporting item forked from its base"
+    before = W.rev(repo, f"{fix}^1")
+    if not before:
+        return None, (), "the repair commit has no parent to verify"
+    return tree, (fix, before, tip), ""
 
 
 def _landing_for(
