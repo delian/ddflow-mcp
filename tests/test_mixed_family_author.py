@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ddflow.config import Config
 from ddflow.core.model import fold
 from ddflow.services import gates as G
-from ddflow.services.gates.reviewers import independence_tier
+from ddflow.services.gates.reviewers import independence_tier, review_tier
 
 
 @pytest.fixture
@@ -97,6 +97,7 @@ def test_copilot_router_aliases_require_a_reviewer_outside_the_pool(log, cfg, gd
         tier, why = independence_tier(state, cfg, "T1", model)
         assert tier == "none", why
         assert f"[agent.routers] ({key!r})" in why, why
+        assert review_tier(cfg, model, "gpt-6") == "none"
 
     # A name containing "auto" still follows the rule for other unknown authors.
     assert independence_tier(state, cfg, "T1", "auto-mystery")[0] == "family"
@@ -112,6 +113,7 @@ def test_copilot_router_aliases_require_a_reviewer_outside_the_pool(log, cfg, gd
         families.remove("anthropic")
     for model in aliases:
         assert independence_tier(state, cfg, "T1", model)[0] == "family"
+        assert review_tier(cfg, model, "claude-sonnet-5") == "family"
 
 
 def test_an_empty_router_is_matched_case_blind_and_still_refused(log, cfg, gd):
@@ -121,6 +123,7 @@ def test_an_empty_router_is_matched_case_blind_and_still_refused(log, cfg, gd):
     ok, why = _check(log, cfg, gd, "copilot/hydrafusion-preview", _deepseek_review())
     assert not ok, why
     assert "a router in [agent].routers with no families listed" in why, why
+    assert review_tier(cfg, "copilot/hydrafusion-preview", "gpt-6") == "none"
 
 
 def test_a_configured_router_is_matched_case_blind(log, cfg, gd):

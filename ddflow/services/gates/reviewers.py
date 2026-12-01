@@ -305,9 +305,8 @@ def is_author_model(model: str, author: str, families: dict[str, str] | None = N
 def review_tier(cfg: Config, author_model: str, rev_model: str, rev_family: str = "") -> str:
     """The independence tier of ONE review against the author: `family` (the reviewer's
     family is outside the author's), `model` (the same family, a different model id), or
-    `none`. The author's own model never counts; a reviewer whose family is not
-    recognised, or an author that is a bare family or an unknown model, establishes
-    nothing. The one place a tier is decided (D-reviewer-independence-soft)."""
+    `none`. The author's own model never counts. An unknown reviewer family, author
+    family, or router pool cannot establish independence (D-reviewer-independence-soft)."""
     routed, author_fam = _author_identity(author_model, cfg)
     named = bool(rev_model.strip())
     named_family = bool(family_name_of(rev_model, cfg.agent.families))
@@ -319,7 +318,7 @@ def review_tier(cfg: Config, author_model: str, rev_model: str, rev_family: str 
         .lower()
     )
     own = is_author_model(rev_model, author_model, cfg.agent.families)
-    if not fam or (routed is None and not author_fam) or own:
+    if not fam or not (routed or author_fam) or own:
         return "none"  # nothing established, or the author's own model
     if fam not in (routed if routed is not None else [author_fam]):
         return "family"
