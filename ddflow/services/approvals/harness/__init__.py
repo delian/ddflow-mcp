@@ -1,7 +1,8 @@
 """The harness channel (L2): a person answers an AskUserQuestion in the agent's own chat.
 
 This package is the former ``ddflow/services/approvals/harness.py`` split by storage and
-attestation concern (r-small-files): ``_transcript`` reads JSONL transcripts, ``_session``
+attestation concern (r-small-files): ``_cache`` owns content generations and listing reuse,
+``_transcript`` reads JSONL transcripts, ``_session``
 resolves descriptor-owned SQLite stores, and ``_core`` owns payloads, proof verification and
 attestation. The old import path and every helper it exposed remain available through lazy
 name re-exports; the sibling modules are real attributes for targeted monkeypatches.
@@ -12,6 +13,7 @@ from __future__ import annotations
 
 from ddflow.core import _reexport
 
+from . import _cache as _cache
 from . import _core as _core
 from . import _session as _session
 from . import _transcript as _transcript
@@ -62,13 +64,14 @@ _SUBMODULE_OF = {
     "_native_tools": "_transcript",
     "_files": "_transcript",
     "_mtime": "_transcript",
-    "_listing_cache": "_transcript",
-    "_batch_get": "_transcript",
+    "_listing_cache": "_cache",
+    "_batch_get": "_cache",
     "_is_sqlite": "_transcript",
     "_text": "_transcript",
-    "_stat_key": "_transcript",
-    "_lines": "_transcript",
-    "_lines_cached": "_transcript",
+    "_stat_key": "_cache",
+    "_content_key": "_cache",
+    "_lines": "_cache",
+    "_lines_cached": "_cache",
     "_answers_of": "_transcript",
     "_note_uses": "_transcript",
     "_note_results": "_transcript",

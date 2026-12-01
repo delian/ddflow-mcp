@@ -202,9 +202,40 @@ def test_a_kilo_text_part_is_not_an_answer(log, cfg):
     assert not ok and message.startswith(H.WAITING)
 
 
+def test_legacy_session_lookup_resolves_the_store_matching_each_called_path(
+    cfg, tmp_path, monkeypatch
+):
+    first, second = tmp_path / "first.db", tmp_path / "second.db"
+    _kilo_db(cfg, [], first)
+    _kilo_db(cfg, [], second)
+    monkeypatch.setattr(
+        H.harnessreg,
+        "session_stores",
+        lambda root=None: (
+            H.harnessreg.TranscriptStore("first", str(first), "tool_a"),
+            H.harnessreg.TranscriptStore("second", str(second), "tool_b"),
+        ),
+    )
+    question = "Q42 proceed?"
+    raw = json.dumps(_kilo_question(question, "yes")["data"])
+    tools = []
+
+    def rows(path, question_tool, *generation):
+        tools.append(question_tool)
+        return ((1, 1000, raw),)
+
+    monkeypatch.setattr(H._session, "_question_parts_cached", rows)
+    hits = H.scan_kilo(second, question, "42", 0.0)
+    assert [hit.tool_use_id for hit in hits] == ["second:prt_1"]
+    assert tools == ["tool_b"]
+    assert H._kilo_question_parts(str(second)) == ((1, 1000, raw),)
+    assert tools == ["tool_b", "tool_b"]
+    assert H._session.KILO_TOOL == ""
+
+
 def test_a_kilo_uncompleted_question_is_not_an_answer(log, cfg):
     row = _file(log, _kilo_cfg(cfg))
-    _kilo_db(cfg, [_kilo_question(row["text"], None, status="in_progress")])
+    _kilo_db(cfg, [_kilo_question(row["text"], H.labels(row["id"])[0], status="in_progress")])
     ok, message = H.attest(log, cfg, row["id"])
     assert not ok and message.startswith(H.WAITING)
 
@@ -284,6 +315,17 @@ def test_the_newest_answer_across_both_channels_wins(log, cfg):
         "\n".join(json.dumps(r) for r in [_asked(row["text"]), _answered(row["text"], yes)]) + "\n"
     )
     assert H.find(cfg, row).tool_use_id == "U1"  # 2026-10-23 > 1970: the newer Claude answer
+
+    later = [
+        _asked(row["text"], uid="A2", tool_id="U2"),
+        _answered(row["text"], "Deny " + row["id"], uid="A2", tool_id="U2"),
+    ]
+    for entry in later:
+        entry.pop("timestamp", None)
+    with (cdir / "s1.jsonl").open("a") as fh:
+        for entry in later:
+            fh.write(json.dumps(entry) + "\n")
+    assert H.find(cfg, row).tool_use_id == "U2"  # undated later row > older SQLite approval
 
     con = sqlite3.connect(kilo)
     con.execute("UPDATE part SET time_created = ? WHERE id = ?", (9999999999999, part["id"]))

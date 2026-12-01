@@ -16,6 +16,7 @@ file. Accepted for tier T2 only -- except a TYPED answer to a T3 act when the op
 from __future__ import annotations
 
 import json
+from math import isfinite
 from pathlib import Path
 from typing import Any
 
@@ -209,11 +210,17 @@ def find_all(cfg: Config, row: dict[str, Any]) -> list[Attested]:
             for hit in _session.scan_session_store(store, surfaced, row["id"], since)
             if _proves(hit, hit.tool_use_id, cfg)
         ]
-    if hits and all(h.at for h in hits):
+    if hits and all(_epoch_if_known(h.at) is not None for h in hits):
         hits.sort(key=lambda h: clock.epoch(h.at, default=0.0))
     # An unknown-time answer must not jump behind an earlier dated answer. With any
     # missing timestamp, preserve absolute extraction/file order; complete dates sort normally.
     return hits
+
+
+def _epoch_if_known(at: str) -> float | None:
+    """Only a genuinely parseable timestamp has an order; missing/bad times are both unknown."""
+    value = clock.epoch(at, default=float("nan"))
+    return value if isfinite(value) else None
 
 
 def find(cfg: Config, row: dict[str, Any], *, typed_only: bool = False) -> Attested | None:
@@ -228,21 +235,21 @@ def find(cfg: Config, row: dict[str, Any], *, typed_only: bool = False) -> Attes
         hits = [h for h in hits if h.channel == "typed"]
     if not hits:
         return None
-    if all(h.at for h in hits):
-        return max(
-            enumerate(hits), key=lambda item: (clock.epoch(item[1].at, default=0.0), item[0])
-        )[1]
-    latest_index, latest = max(
-        ((i, h) for i, h in enumerate(hits) if h.at),
-        key=lambda item: (clock.epoch(item[1].at, default=0.0), item[0]),
-        default=(0, None),
+    epochs = [_epoch_if_known(hit.at) for hit in hits]
+    latest_index = max(
+        (i for i, epoch in enumerate(epochs) if epoch is not None),
+        key=lambda i: (epochs[i], i),
+        default=None,
     )
-    if latest is None:
+    if latest_index is None:
         return hits[-1]
-    # Other files/stores appended later cannot undo a later unknown-time row in
+    latest = hits[latest_index]
+    if all(epoch is not None for epoch in epochs):
+        return latest
+    # Other files/stores appended later cannot undo a later missing/bad-time row in
     # the SAME transcript as the globally latest dated answer.
-    for physical in hits[latest_index + 1 :]:
-        if not physical.at and physical.file == latest.file:
+    for i, physical in enumerate(hits[latest_index + 1 :], start=latest_index + 1):
+        if epochs[i] is None and physical.file == latest.file:
             latest = physical
     return latest
 

@@ -117,6 +117,21 @@ def test_codex_work_question_reply_is_bound_to_the_native_call(
         assert not H.verify({**answered, "proof": f"{namespace}:{call_id}:0"}, cfg), namespace
 
 
+@pytest.mark.parametrize("missing", ["call", "acceptance"])
+def test_native_reply_requires_matching_accepted_call(log, cfg, missing):
+    row = _file(log, cfg)
+    question = row["text"]
+    yes, no = H.labels(row["id"])
+    rows = _native_answer_rows(question, yes, no, "project_ask", "call_1")
+    removed = "function_call" if missing == "call" else "function_call_output"
+    path = _transcript(
+        cfg,
+        f"missing-{missing}",
+        [entry for entry in rows if entry["payload"]["type"] != removed],
+    )
+    assert H.scan(path, question, row["id"], "project_ask") == []
+
+
 def test_an_operation_prefix_does_not_turn_an_ordinary_result_into_native_evidence(
     log, cfg, monkeypatch
 ):
@@ -430,12 +445,11 @@ def test_old_codex_reply_proof_is_not_accepted_under_another_registered_harness(
     kilo_like = other_root / "rollout-copied.jsonl"
     other_root.mkdir(parents=True, exist_ok=True)
     kilo_like.write_text(codex_path.read_text())
-    outside_hit = H.Attested(
-        tool_use_id=f"{tool}:{call_id}:0",
-        answer=yes,
-        at="2026-10-23T10:00:02Z",
-        file=str(kilo_like),
-    )
+    copied = H.scan(kilo_like, question, row["id"], tool)
+    assert len(copied) == 1 and copied[0].channel == "native"
+    outside_hit = copied[0]
+    assert not H._proves(outside_hit, f"other:{call_id}:0", cfg)
+    assert not H._proves(outside_hit, outside_hit.tool_use_id, cfg)
     assert not H._proves(outside_hit, f"kilo:{call_id}:0")
     assert not H._proves(outside_hit, f"codex:{call_id}:0")
     assert not H._proves(
@@ -456,6 +470,7 @@ def test_old_codex_reply_proof_is_not_accepted_under_another_registered_harness(
 def test_a_same_size_transcript_rewrite_invalidates_cache(cfg):
     path = _transcript(cfg, "same-size", [{"value": 1}])
     assert H._lines(str(path)) == ('{"value": 1}',)
+    before_digest = H._content_key(str(path))[3]
     before = path.stat()
     path.write_text(json.dumps({"value": 2}) + "\n")
     os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
@@ -463,6 +478,7 @@ def test_a_same_size_transcript_rewrite_invalidates_cache(cfg):
     assert (after.st_mtime_ns, after.st_size) == (before.st_mtime_ns, before.st_size)
     assert after.st_ctime_ns != before.st_ctime_ns
     assert H._lines(str(path)) == ('{"value": 2}',)
+    assert H._content_key(str(path))[3] != before_digest
 
 
 def test_transcript_caches_are_bounded_and_broken_files_are_skipped(cfg, monkeypatch):
@@ -505,6 +521,13 @@ def test_typed_only_orders_its_own_dated_answers_not_irrelevant_extracted_rows(m
     )
 
     assert H.find(cfg, {}, typed_only=True) is newer_typed
+
+
+def test_an_unparseable_timestamp_uses_physical_order_not_epoch_zero(monkeypatch, cfg):
+    dated_approval = H.Attested("old", "Approve Q1", "2020-01-01T00:00:00Z", "one.jsonl")
+    later_denial = H.Attested("new", "Deny Q1", "not-a-date", "one.jsonl")
+    monkeypatch.setattr(H._core, "find_all", lambda config, row: [dated_approval, later_denial])
+    assert H.find(cfg, {}) is later_denial
 
 
 def test_a_dated_denial_after_an_untimed_approval_wins(monkeypatch, cfg):
@@ -568,6 +591,7 @@ def test_timestampless_channels_follow_actual_transcript_row_order(log, cfg):
     for answer in ordinary:
         answer.pop("timestamp", None)
     _transcript(cfg, "ordered", [typed, *ordinary])
+    assert {hit.channel for hit in H.find_all(cfg, row)} == {"typed", "transcript"}
     assert H.attest(log, cfg, row["id"])[0]
     assert _state_row(log, row["id"])["outcome"] == "denied"
 
@@ -603,6 +627,37 @@ def test_a_timestamped_older_answer_does_not_outrank_a_newer_unknown_time_answer
     assert H.find(cfg, row).answer == no
     assert H.attest(log, cfg, row["id"])[0]
     assert _state_row(log, row["id"])["outcome"] == "denied"
+
+
+def test_a_later_dated_answer_wins_over_an_earlier_untimed_answer(log, cfg, monkeypatch):
+    row = _file(log, cfg)
+    root = Path(cfg.approvals.transcript_dirs[0]) / "mirror-times"
+    cfg.approvals.transcript_dirs = [str(root)]
+    monkeypatch.setattr(
+        H.harnessreg,
+        "load_in",
+        lambda project_root=None, directory=None: [
+            SimpleNamespace(
+                id="custom",
+                transcripts=SimpleNamespace(
+                    none=False, root=(str(root),), session_db="", question_tool="project_ask"
+                ),
+            )
+        ],
+    )
+    question = H.payload(row, cfg)["questions"][0]["question"]
+    yes, no = H.labels(row["id"])
+    ordinary = [_asked(row["text"]), _answered(row["text"], no)]
+    for entry in ordinary:
+        entry.pop("timestamp", None)
+    native = _native_answer_rows(question, yes, no, "project_ask", "call_later")
+    for entry in native:
+        entry["timestamp"] = "2020-01-01T00:00:00Z"
+    _transcript(cfg, "mirror", [*ordinary, *native])
+
+    assert H.find(cfg, row).answer == yes
+    assert H.attest(log, cfg, row["id"])[0]
+    assert _state_row(log, row["id"])["outcome"] == "approved"
 
 
 def test_one_pending_listing_memoizes_more_than_the_lru_capacity(log, cfg):

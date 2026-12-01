@@ -12,7 +12,8 @@ from ....config import Config
 from ....core import clock
 from ....infra.docindex import read_only_rows
 from ... import harnessreg
-from ._transcript import Attested, _batch_get, _is_sqlite, _resolved, _stat_key
+from ._cache import _batch_get, _stat_key
+from ._transcript import Attested, _is_sqlite, _resolved
 
 
 @dataclass(frozen=True)
@@ -24,11 +25,39 @@ class _SessionStore:
     question_tool: str
 
 
-# The old Kilo-specific public names remain import-compatible, but their VALUES come from
-# descriptor data just like every other store. The ambiguous/unprovided case is unavailable.
-_KILO_DESCRIPTOR = stores[0] if len(stores := harnessreg.session_stores()) == 1 else None
-KILO_DB = _KILO_DESCRIPTOR.path if _KILO_DESCRIPTOR is not None else ""
-KILO_TOOL = _KILO_DESCRIPTOR.question_tool if _KILO_DESCRIPTOR is not None else ""
+# The old Kilo-specific public names remain import-compatible, resolved per call through
+# descriptors rather than captured as a second, stale registry at package import.
+
+
+def _singleton_legacy_store() -> harnessreg.TranscriptStore | None:
+    stores = harnessreg.session_stores()
+    return stores[0] if len(stores) == 1 else None
+
+
+def __getattr__(name: str) -> str:
+    """Old constants stay lazy: importing this package reads no descriptors or stores."""
+    if name not in {"KILO_DB", "KILO_TOOL"}:
+        raise AttributeError(name)
+    store = _singleton_legacy_store()
+    if store is None:
+        return ""
+    return store.path if name == "KILO_DB" else store.question_tool
+
+
+def _legacy_store_for_path(path: str | Path) -> harnessreg.TranscriptStore | None:
+    """The unique declared store owning this actual path or configured checked filename."""
+    stores = harnessreg.session_stores()
+    resolved = _resolved(path)
+    exact = [store for store in stores if _resolved(store.path) == resolved]
+    if len(exact) == 1:
+        return exact[0]
+    named = [store for store in stores if Path(store.path).name == resolved.name]
+    return named[0] if len(named) == 1 else None
+
+
+def _legacy_question_tool(path: str) -> str:
+    store = _legacy_store_for_path(path)
+    return store.question_tool if store is not None else globals().get("KILO_TOOL", "")
 
 
 def _kilo_dbs(cfg: Config) -> list[Path]:
@@ -58,18 +87,20 @@ def _kilo_question_parts_cached(
     wal_ctime_ns: int = -1,
 ) -> tuple[tuple[Any, ...], ...]:
     """Compatibility signature and LRU/cache-control surface over descriptor-owned rows."""
-    if _KILO_DESCRIPTOR is None:
+    question_tool = _legacy_question_tool(path)
+    if not question_tool:
         return ()
     return _question_parts_cached(
-        path, KILO_TOOL, mtime_ns, size, ctime_ns, wal_mtime_ns, wal_size, wal_ctime_ns
+        path, question_tool, mtime_ns, size, ctime_ns, wal_mtime_ns, wal_size, wal_ctime_ns
     )
 
 
 def scan_kilo(path: str | Path, question: str, marker: str, since: float) -> list[Attested]:
     """Legacy wrapper over the descriptor-owned session scanner, never a guessed second store."""
-    if _KILO_DESCRIPTOR is None:
+    declared = _legacy_store_for_path(path)
+    if declared is None:
         return []
-    store = _SessionStore(_KILO_DESCRIPTOR.harness, _resolved(path), _KILO_DESCRIPTOR.question_tool)
+    store = _SessionStore(declared.harness, _resolved(path), declared.question_tool)
     return scan_session_store(store, question, marker, since)
 
 

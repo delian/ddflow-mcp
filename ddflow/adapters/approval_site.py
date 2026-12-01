@@ -64,7 +64,10 @@ class SystemApprovalSite:
                 continue  # a missing parent directory is the same absence
             except (OSError, ValueError):
                 return True  # an unreadable layer may be the one that forbids
-            if (data.get("approvals") or {}).get("forbid_chat_for_t3") is True:
+            approvals = data.get("approvals") or {}
+            if not isinstance(approvals, dict):
+                return True  # a truthy malformed layer is uninterpretable: fail closed too
+            if approvals.get("forbid_chat_for_t3") is True:
                 return True
         return False
 

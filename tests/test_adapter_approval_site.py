@@ -22,7 +22,8 @@ def _real(monkeypatch):
 CONFORMANCE = {"ApprovalSite": {"real": _real, "cases": _cases}}
 
 
-def test_system_site_fails_closed_on_a_dangling_layer_and_a_read_error(tmp_path):
+def test_system_site_fails_closed_on_a_dangling_layer_and_a_read_error(tmp_path, monkeypatch):
+    monkeypatch.delenv("DDFLOW_APPROVALS_FORBID_CHAT_FOR_T3", raising=False)
     cfg = Config()
     broken = tmp_path / "broken"
     broken.symlink_to(tmp_path / "missing")
@@ -39,6 +40,10 @@ def test_system_site_fails_closed_on_a_dangling_layer_and_a_read_error(tmp_path)
         raise OSError("permission denied")
 
     assert SystemApprovalSite().forbidden(cfg, [permission_error], unreadable) is True
+    assert (
+        SystemApprovalSite().forbidden(cfg, [permission_error], lambda path: {"approvals": "yes"})
+        is True
+    )
 
 
 def test_fake_can_override_the_merged_value_without_ambient_monkeypatches():

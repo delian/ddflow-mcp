@@ -4,9 +4,6 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
-from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -14,38 +11,16 @@ from typing import Any
 
 from ....config import Config
 from ... import harnessreg
+from . import _cache
+from ._cache import _batch_get, _content_key, _lines_cached
+
+_listing_cache = _cache._listing_cache  # preserve the old module's patch point
 
 TOOL = "AskUserQuestion"
 CODEX_WORK_QUESTION = "request_user_input_async"
 CODEX_REPLY_START = "<send_user_message_question_reply>\n"
 CODEX_REPLY_END = "\n</send_user_message_question_reply>"
 CODEX_QUESTION_KEY_FIELDS = 3
-
-#: One pending-approval listing shares per-file reads even when its corpus exceeds the
-#: process-level LRU capacity. The per-listing dict is discarded; long-lived entries stay LRU-bounded.
-_SCANS: ContextVar[dict[tuple, Any] | None] = ContextVar("approval_scans", default=None)
-
-
-@contextmanager
-def _listing_cache() -> Iterator[None]:
-    if _SCANS.get() is not None:
-        yield
-        return
-    token = _SCANS.set({})
-    try:
-        yield
-    finally:
-        _SCANS.reset(token)
-
-
-def _batch_get(key: tuple, read: Callable[[], Any]) -> Any:
-    memo = _SCANS.get()
-    if memo is not None and key in memo:
-        return memo[key]
-    result = read()
-    if memo is not None:
-        memo[key] = result
-    return result
 
 
 @dataclass(frozen=True)
@@ -145,29 +120,6 @@ def _text(answer: Any) -> str:
     return answer[0] if isinstance(answer, list) and len(answer) == 1 else ""
 
 
-def _stat_key(path: str) -> tuple[int, int, int]:
-    try:
-        st = Path(path).stat()
-    except OSError:
-        return (-1, -1, -1)  # missing/unreadable: a stable failed-read key, never re-fired
-    return (st.st_mtime_ns, st.st_size, st.st_ctime_ns)
-
-
-def _lines(path: str) -> tuple[str, ...]:
-    """One transcript's lines, cached by the file's stat: an unchanged file is read once (bug
-    Bdb4ef97bd5 -- listing N overrides read the corpus N times), a rewritten one is re-read
-    (attest must see the transcript change mid-process)."""
-    return _lines_cached(path, *_stat_key(path))
-
-
-@lru_cache(maxsize=64)
-def _lines_cached(path: str, mtime_ns: int, size: int, ctime_ns: int = -1) -> tuple[str, ...]:
-    try:
-        return tuple(Path(path).read_text(errors="replace").splitlines())
-    except FileNotFoundError:
-        return ()  # a rotated file cannot answer; a transient unrelated OSError is NOT cached empty
-
-
 def _answers_of(
     path: str, question_tool: str | tuple[str, ...] = CODEX_WORK_QUESTION
 ) -> tuple[tuple, ...]:
@@ -183,10 +135,10 @@ def _answers_of(
         if question_tool
         else ()
     )
-    stat_key = _stat_key(path)
+    content_key = _content_key(path)
     return _batch_get(
-        ("answers", path, tools, *stat_key),
-        lambda: _answers_cached(path, tools, *stat_key),
+        ("answers", path, tools, *content_key),
+        lambda: _answers_cached(path, tools, *content_key),
     )
 
 
@@ -246,13 +198,18 @@ def _note_results(
 
 @lru_cache(maxsize=64)
 def _answers_cached(
-    path: str, question_tool: tuple[str, ...], mtime_ns: int, size: int, ctime_ns: int = -1
+    path: str,
+    question_tool: tuple[str, ...],
+    mtime_ns: int,
+    size: int,
+    ctime_ns: int = -1,
+    content_digest: bytes = b"",
 ) -> tuple[tuple, ...]:
     uses: dict[str, tuple[str | None, list[str]]] = {}  # tool_use id -> (uuid, questions)
     codex_calls: dict[str, tuple[str, list]] = {}
     codex_accepted: set[str] = set()
     out: list[tuple] = []
-    for ordinal, line in enumerate(_lines_cached(path, mtime_ns, size, ctime_ns)):
+    for ordinal, line in enumerate(_lines_cached(path, mtime_ns, size, ctime_ns, content_digest)):
         try:
             row = json.loads(line)
         except ValueError:
@@ -413,14 +370,16 @@ def _typed_of(path: str) -> tuple[tuple, ...]:
     harness marked ``origin.kind == human`` whose whole text is `approve|deny <request id>
     <digest prefix>`; an agent's text, a tool result, a notification and a quotation in a
     longer message are not such rows."""
-    stat_key = _stat_key(path)
-    return _batch_get(("typed", path, *stat_key), lambda: _typed_cached(path, *stat_key))
+    content_key = _content_key(path)
+    return _batch_get(("typed", path, *content_key), lambda: _typed_cached(path, *content_key))
 
 
 @lru_cache(maxsize=64)
-def _typed_cached(path: str, mtime_ns: int, size: int, ctime_ns: int = -1) -> tuple[tuple, ...]:
+def _typed_cached(
+    path: str, mtime_ns: int, size: int, ctime_ns: int = -1, content_digest: bytes = b""
+) -> tuple[tuple, ...]:
     out: list[tuple] = []
-    for ordinal, line in enumerate(_lines_cached(path, mtime_ns, size, ctime_ns)):
+    for ordinal, line in enumerate(_lines_cached(path, mtime_ns, size, ctime_ns, content_digest)):
         try:
             row = json.loads(line)
         except ValueError:
