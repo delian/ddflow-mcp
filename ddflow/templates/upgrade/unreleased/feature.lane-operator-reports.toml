@@ -1,0 +1,6 @@
+[[change]]
+kind = "feature"
+key = "lane-operator-reports"
+why = "An operator could miss worker approvals, blockers, landings and exits until asking for a status update."
+effect = "The existing change feed delivers lane milestones to their controller. Refresh the adopted delegate guidance with ddflow adopt so the controller relays those reports in the operator chat. Existing event and cursor files are read without a migration."
+impact = "additive"
