@@ -257,10 +257,11 @@ _IGNORES = re.compile(r"--ignore(?:-glob)?\b")
 _CONFIG_FILES = ("pytest.ini", "tox.ini", "setup.cfg", "pyproject.toml")
 
 
-def _ignores_paths(command: str, tree: Path) -> bool:
+def _ignores_paths(gdef: GateDef, tree: Path) -> bool:
     """Whether the command or the project's pytest config leaves paths out of the run: such a
-    suite is narrowed, and pytest does not count what it ignored."""
-    texts = [command]
+    suite is narrowed, and pytest does not count what it ignored. The command, the gate's own
+    environment and the config files are every place the project can say so."""
+    texts = [gdef.command, gdef.env.get("PYTEST_ADDOPTS", "")]
     for name in _CONFIG_FILES:
         try:
             texts.append((tree / name).read_text(encoding="utf-8"))
@@ -377,7 +378,7 @@ def _run_suite(
     is no pass."""
     if not _names_pytest(gdef.command) or not TS.run_command(gdef.command, ["test_any.py"], tree):
         return {"result": UNAVAILABLE, "why": "the test command does not run pytest"}
-    if not SS._runs_whole_suite(replace(gdef, id=GATE_ID)) or _ignores_paths(gdef.command, tree):
+    if not SS._runs_whole_suite(replace(gdef, id=GATE_ID)) or _ignores_paths(gdef, tree):
         return {
             "result": UNAVAILABLE,
             "why": "the test command is narrowed to test files, not a whole suite",

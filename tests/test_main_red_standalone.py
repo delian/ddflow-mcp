@@ -867,3 +867,17 @@ def test_a_command_that_ignores_paths_is_not_a_whole_suite(repo: Path) -> None:
     )
     code, said = _merge(repo, "T1", CALC_OK)
     _held(repo, code, said, "whole suite", "narrowed")
+
+
+def test_ignored_paths_from_the_gates_environment_are_not_a_whole_suite(repo: Path) -> None:
+    _hub_project(repo, {"tests/test_far.py": "def test_far():\n    assert 0\n"})
+    target = _git(repo, "rev-parse", "main")
+    source = _branch(repo, "infra", {"pyproject.toml": "[project]\nname = 'x'\n"})
+    cfg = Config.load(repo)
+    gates = RP.load_gates(repo, cfg)
+    env = {"PYTEST_ADDOPTS": "--ignore=tests/test_far.py"}
+    gates["unit_tests"] = replace(gates["unit_tests"], env=env)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(RP, "load_gates", lambda *a, **k: gates)
+        proof = RP.prove(repo, cfg, source_sha=source, target_sha=target)
+    assert not proof.ok and "narrowed" in proof.why, proof.text()
