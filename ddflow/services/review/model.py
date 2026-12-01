@@ -15,6 +15,7 @@ from typing import Any
 
 from ...adapters.clock import DEFAULT as CLOCK
 from ...config import Config, _is_code_tree, family_for
+from ...config_sections.agent import match_family
 from ...core.digest import content_digest
 from ...infra import tomlcfg
 from .. import modelreg as _modelreg
@@ -39,6 +40,12 @@ WELL_KNOWN_ENDPOINTS: tuple[tuple[str, str], ...] = (
 #: The old name for `config.family_for` (the one implementation; `gates.family_of` is the same
 #: question asked with a project's `[agent].families`). Callers and tests import it from here.
 family_of = family_for
+
+
+def configured_reviewer_family(model: str, families: dict[str, str]) -> str:
+    """Keep project ambiguity as unknown and leave an absent hint to shipped defaults."""
+    family = match_family(model, families)
+    return "" if family is None else family or "unknown"
 
 
 #: Ready-made settings for the providers people actually use, READ from the model catalog
@@ -476,7 +483,7 @@ def load_reviewers(root: Path) -> list[Reviewer]:
     for name, block in blocks.items():
         rev = Reviewer(**{**block, "name": name})
         if not rev.family and families is not None:
-            rev.family = family_for(rev.model, families)
+            rev.family = configured_reviewer_family(rev.model, families)
         out.append(rev)
     return out
 

@@ -15,7 +15,6 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .. import config as C
 from ..infra import proc as P
 
 #: Runs in a fresh interpreter: the tree's own knobs and event kinds, as JSON.
@@ -34,7 +33,7 @@ class FreshError(Exception):
 
 def fresh() -> tuple[dict[str, Any], set[str]]:
     """The knob defaults and event kinds of the tree on disk, read by a new interpreter."""
-    root = Path(C.__file__).resolve().parent.parent
+    root = Path(__file__).resolve().parents[2]
     done = P.capture([sys.executable, "-c", _FRESH], cwd=root, timeout=TIMEOUT_S)
     if done.error is not None:
         raise FreshError(f"could not read the running code from a fresh process: {done.error}")
