@@ -71,7 +71,10 @@ def test_the_operator_may_loosen_from_their_own_shell_or_by_approval(repo):
     run_cli(repo, "init")
     code, out, err = run_cli(repo, "config", "--set", "gates.task_pipeline", "implement,merge")
     assert code == OK, out + err
-    run_cli(repo, "config", "--set", "gates.task_pipeline", "implement,unit_tests,merge")
+    code, out, err = run_cli(
+        repo, "config", "--set", "gates.task_pipeline", "implement,unit_tests,merge"
+    )
+    assert code == OK, out + err  # unit_tests is back, so the approved write below loosens
     approved = _set(repo, "gates.task_pipeline", "implement,merge", agent="bot", approved=True)
     assert not approved.error, approved.error
 
