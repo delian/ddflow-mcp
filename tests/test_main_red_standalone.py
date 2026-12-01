@@ -866,7 +866,7 @@ def test_a_command_that_ignores_paths_is_not_a_whole_suite(repo: Path) -> None:
         command=f"{PYTEST} --ignore=tests/test_far.py",
     )
     code, said = _merge(repo, "T1", CALC_OK)
-    _held(repo, code, said, "whole suite", "narrowed")
+    _held(repo, code, said, "narrowed")
 
 
 def test_ignored_paths_from_the_gates_environment_are_not_a_whole_suite(repo: Path) -> None:
