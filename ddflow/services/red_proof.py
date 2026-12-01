@@ -193,7 +193,9 @@ def _select_all(
             return _Chosen(result=UNAVAILABLE, why=f"the selector could not read {_some(group)}")
         tests = {t.path for t in sel.tests if (tree / t.path).is_file()}
         # a document needs no covering test, nor a suffix the selector knows (a picture)
-        why = _not_narrowed(group, sel) if required or sel.full else ""
+        # an incomplete selection is never "no covering test", for documents neither
+        incomplete = sel.full or sel.unparsed or sel.cut
+        why = _not_narrowed(group, sel) if required or incomplete else ""
         if why:
             picked.unnarrowed.append(why)
         elif required and not tests:
@@ -283,9 +285,14 @@ def _run_named(
     return said
 
 
-def _run_suite(tree: Path, gdef: GateDef, red: set[str], run: dict[str, Any]) -> dict[str, Any]:
-    """Run the whole suite; it passes when every failure is one already red on the target. A
-    run that did not finish, or whose failures cannot all be named, is no pass."""
+def _run_suite(
+    tree: Path, gdef: GateDef, named_tests: Sequence[str], red: set[str], run: dict[str, Any]
+) -> dict[str, Any]:
+    """Run the whole suite; it passes when every failure is one already red on the target and
+    outside ``named_tests``. A run that did not finish, or whose failures cannot all be named,
+    is no pass."""
+    if not TS.run_command(gdef.command, ["test_any.py"], tree):
+        return {"result": UNAVAILABLE, "why": "the test command does not run pytest"}
     outcome, ev, output = _execute(tree, gdef, gdef.command, run)
     said = _said(gdef.command, outcome, ev)
     counts = TC.counts_of(said["counts"])
@@ -300,6 +307,9 @@ def _run_suite(tree: Path, gdef: GateDef, red: set[str], run: dict[str, Any]) ->
             return {**said, "why": "not every failure of the suite can be named", "failing": ids}
         if new:
             return {**said, "failing": new}
+        covering = tuple(i for i in ids if i.split("::", 1)[0] in named_tests)
+        if covering:  # it passed alone and failed here: still a test that covers the change
+            return {**said, "failing": covering, "already_red": covering}
         said.update(result=PASSED, why="", tolerated=ids)
     if said["result"] == PASSED and not counts.get(PASSED):
         said.update(result=UNAVAILABLE, why="no test passed in the suite")
@@ -317,8 +327,8 @@ def _run(
         if said["result"] != PASSED:
             return said
     if chosen.unnarrowed:
-        suite = _run_suite(tree, gdef, red, run)
-        suite["command"] = " && ".join(c for c in (said.get("command"), suite["command"]) if c)
+        suite = _run_suite(tree, gdef, tests, red, run)
+        suite["command"] = " && ".join(c for c in (said.get("command"), suite.get("command")) if c)
         said.update(suite)
     return said
 

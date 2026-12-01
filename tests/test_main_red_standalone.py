@@ -564,3 +564,45 @@ def test_an_unreadable_forge_tip_holds_the_reds_fix_too(repo: Path, monkeypatch)
         repo, Config(), object(), "T9", base="main", head_sha="d" * 40, tip=lambda: ""
     )
     assert "cannot be read" in held and proof is None
+
+
+def test_documents_with_an_unreadable_graph_are_not_documents_only(repo: Path) -> None:
+    """An incomplete selection is not "no covering test": the whole suite decides."""
+    _project(
+        repo, {"pkg/broken.py": "def (:\n", "tests/test_far.py": "def test_far():\n    assert 0\n"}
+    )
+    code, said = _merge(repo, "T1", {"notes.md": "words\n"})
+    _held(repo, code, said, "whole suite", "tests/test_far.py::test_far")
+
+
+def test_a_known_red_of_a_named_test_file_is_never_tolerated(repo: Path) -> None:
+    """It passed alone and failed in the suite: whether the change causes it cannot be told."""
+    flaky = (
+        "import os\nfrom pkg.calc import double\n\n\ndef test_double():\n    assert double(2) == 4\n\n\n"
+        "def test_order():\n    assert 'ORDER_MARK' not in os.environ\n"
+    )
+    first = "import os\n\n\ndef test_a():\n    os.environ['ORDER_MARK'] = '1'\n"
+    _project(
+        repo,
+        {**HUB_USER, "tests/test_calc.py": flaky, "tests/test_aaa.py": first},
+    )
+    run_cli(repo, "config", "gates.unit_tests_hub_importers", "1")
+    head = _commit_files(repo, {"base2.md": "more\n"}, "the red moves")
+    _record(repo, head, {RED_ID: "bang", "tests/test_calc.py::test_order": "order"})
+    code, said = _merge(repo, "T1", CALC_OK)
+    _held(repo, code, said, "already red", "tests/test_calc.py::test_order", "cannot be told")
+
+
+def test_a_suite_command_that_is_not_pytest_is_unavailable(repo: Path) -> None:
+    _project(repo)
+    target = _git(repo, "rev-parse", "main")
+    source = _branch(repo, "infra", {"pytest.ini": "[pytest]\nxfail_strict = true\n"})
+    cfg = Config.load(repo)
+    gates = RP.load_gates(repo, cfg)
+    gates["unit_tests"] = replace(gates["unit_tests"], command="echo '1 passed'")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(RP, "load_gates", lambda *a, **k: gates)
+        patch.setattr(RP.TS.G, "uses_pytest", lambda *a, **k: False)
+        proof = RP.prove(repo, cfg, source_sha=source, target_sha=target)
+    assert not proof.ok and proof.result == "unavailable", proof.text()
+    assert "pytest" in proof.why
