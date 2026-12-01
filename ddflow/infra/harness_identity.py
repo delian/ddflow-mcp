@@ -37,6 +37,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from ..adapters.proc import process_stat as _stat
 from ..core.agentname import is_valid
 from .fsio import atomic_write, file_lock, replace_text
 from .paths import common_dir
@@ -56,22 +57,6 @@ SHELLS = frozenset({"sh", "dash", "bash", "zsh"})
 _SCOPE = "session:"
 
 _MAX_DEPTH = 64
-
-
-def _stat(pid: int) -> tuple[str, int, str] | None:
-    """(comm, ppid, start time) of `pid`, or None when it cannot be read."""
-    try:
-        # Bytes, decoded leniently: a `comm` may be any bytes, cut mid-character.
-        raw = Path(f"/proc/{pid}/stat").read_bytes().decode("utf-8", "replace")
-    except OSError:
-        return None
-    # comm is in parentheses and may itself contain spaces or ')'.
-    comm, _, rest = raw[raw.find("(") + 1 :].rpartition(")")
-    fields = rest.split()
-    try:
-        return comm, int(fields[1]), fields[19]
-    except (IndexError, ValueError):
-        return None
 
 
 def _dir(repo: Path | str) -> Path | None:
