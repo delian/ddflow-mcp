@@ -6,6 +6,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 
@@ -63,6 +65,17 @@ def test_kills_group_by_sender_and_gate_with_lost_time():
     gates = {r["gate"]: r for r in m["by_gate"]}
     assert gates["ci"]["runs"] == 3 and gates["ci"]["lost_s"] == 430.0  # 300 + 100 + (50 - 20)
     assert "claude" in a.text and "by gate" in a.text
+
+
+@pytest.mark.parametrize(
+    ("sender", "known"), [({}, 0), ({"sender": "unreadable"}, 0), ({"sender": "known"}, 1)]
+)
+def test_unreadable_sender_does_not_count_as_known(sender, known):
+    kill = {"signal": "SIGTERM", "sender_pid": 7, "sender_comm": "unreadable", **sender}
+    report = _run([_ev("gate.unavailable", "ci", {"kill": kill})])
+    assert report.ok, report.reason
+    assert report.metrics["killed"] == 1
+    assert report.metrics["with_sender_facts"] == known
 
 
 def test_since_bounds_the_window():
