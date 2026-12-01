@@ -37,19 +37,29 @@ def _set_enforce(repo: Path, **values: str) -> None:
     path = repo / ".ddflow" / "config.toml"
     text = path.read_text()
     lines = text.splitlines()
-    try:
-        start = lines.index("[enforce]")
-    except ValueError:
+    section = next(
+        (
+            index
+            for index, line in enumerate(lines)
+            if re.match(r"^\s*\[enforce\]\s*(?:#.*)?$", line)
+        ),
+        None,
+    )
+    if section is None:
         lines.extend(["", "[enforce]", *[f'{key} = "{value}"' for key, value in values.items()]])
     else:
         end = next(
-            (index for index in range(start + 1, len(lines)) if lines[index].startswith("[")),
+            (
+                index
+                for index in range(section + 1, len(lines))
+                if re.match(r"^\s*\[[^]]+\]\s*(?:#.*)?$", lines[index])
+            ),
             len(lines),
         )
         for key, value in values.items():
-            prefix = f"{key} ="
-            for index in range(start + 1, end):
-                if lines[index].strip().startswith(prefix):
+            key_pattern_compact = re.compile(rf"^\s*{re.escape(key)}\s*=")
+            for index in range(section + 1, end):
+                if key_pattern_compact.match(lines[index]):
                     lines[index] = f'{key} = "{value}"'
                     break
             else:
