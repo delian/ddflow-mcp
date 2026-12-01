@@ -16,6 +16,7 @@ from typing import Any
 
 from ...adapters import notify as N
 from ...adapters.clock import DEFAULT as CLOCK
+from ...adapters.env import DEFAULT as ENV
 from ...core import clock
 from ...core import outcome as O
 from ...core import progress as PR
@@ -464,7 +465,9 @@ def _guarded(log, cfg, repo, agent, it, item, gate, **run):
     try:
         with (
             RUN.terminating(KF.enabled(cfg)),
-            _progress_watch(cfg, agent) if gate == "ci" else nullcontext(),
+            _progress_watch(cfg, agent or ENV.get("DDFLOW_AGENT") or "")
+            if gate == "ci"
+            else nullcontext(),
         ):
             return _execute(log, cfg, repo, agent, it, item, gate, **run)
     except RUN.RunTerminated as stop:

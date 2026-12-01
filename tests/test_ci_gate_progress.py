@@ -63,7 +63,7 @@ def test_a_zero_interval_keeps_the_gate_silent():
     assert lines == []
 
 
-def _guarded_with(monkeypatch, gate: str) -> list[str]:
+def _guarded_with(monkeypatch, gate: str, agent: str = "lane-x") -> list[str]:
     from contextlib import contextmanager
 
     seen: list[str] = []
@@ -78,7 +78,7 @@ def _guarded_with(monkeypatch, gate: str) -> list[str]:
     monkeypatch.setattr(GR.RUN, "terminating", lambda _e: __import__("contextlib").nullcontext())
     monkeypatch.setattr(GR.RUN, "clear_started", lambda _m: None)
     run = {"started_on": "", "started_at": "", "gates": {}, "forced": False, "marker": None}
-    assert GR._guarded(None, _cfg(), None, "lane-x", None, "it", gate, **run) == "done"
+    assert GR._guarded(None, _cfg(), None, agent, None, "it", gate, **run) == "done"
     return seen
 
 
@@ -105,3 +105,8 @@ def test_no_line_is_said_after_the_run_ended():
         threading.Timer(0.3, release.set).start()
     time.sleep(0.2)
     assert lines == []  # the line made after the run ended is dropped
+
+
+def test_without_an_agent_argument_the_environment_identity_is_watched(monkeypatch):
+    monkeypatch.setenv("DDFLOW_AGENT", "env-lane")
+    assert _guarded_with(monkeypatch, "ci", agent="") == ["env-lane"]
