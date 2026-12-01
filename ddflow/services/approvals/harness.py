@@ -294,10 +294,11 @@ def _store_candidates(
         _SessionStore(store.harness, _resolved(store.path), store.question_tool)
         for store in declared
     ]
+    declared_paths = {candidate.path for candidate in candidates}
     for raw in cfg.approvals.transcript_dirs:
         path = _resolved(raw)
-        if path in superseded_paths:
-            continue  # the old owner was overridden: never re-alias it to another harness
+        if path in superseded_paths or path in declared_paths:
+            continue  # superseded paths are unavailable; declared paths keep their own identity
         matching = [
             store
             for store in declared

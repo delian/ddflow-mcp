@@ -674,6 +674,29 @@ def test_configured_alias_reads_only_the_declared_store(log, cfg, tmp_path, monk
     assert reads == [store]
 
 
+def test_a_configured_declared_path_keeps_its_descriptor_owner(cfg, repo, tmp_path, monkeypatch):
+    """A config entry equal to a declared path cannot make that exact store ambiguous."""
+    override = tmp_path / "override" / "kilo.db"
+    other = "~/other/kilo.db"
+    cfg.root = repo
+    cfg.approvals.transcript_dirs = [str(override)]
+    _kilo_db(cfg, [], override)
+
+    def stores(root=None):
+        if root is None:
+            return (
+                H.harnessreg.TranscriptStore("kilo", "~/.local/share/kilo/kilo.db", "question"),
+                H.harnessreg.TranscriptStore("other", other, "question"),
+            )
+        return (
+            H.harnessreg.TranscriptStore("kilo", str(override), "question"),
+            H.harnessreg.TranscriptStore("other", other, "question"),
+        )
+
+    monkeypatch.setattr(H.harnessreg, "session_stores", stores)
+    assert H._session_stores(cfg) == [H._SessionStore("kilo", override, "question")]
+
+
 @pytest.mark.parametrize("removed", [False, True], ids=["moved", "removed"])
 def test_a_superseded_store_cannot_be_reassigned_to_another_harness(
     cfg, repo, tmp_path, monkeypatch, removed
