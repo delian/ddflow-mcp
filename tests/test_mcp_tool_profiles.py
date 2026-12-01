@@ -49,11 +49,12 @@ def test_the_profiles_and_their_counts():
     assert len(P.advertised_names("hot+families")) == 36
 
 
-def test_the_lean_core_lists_the_companion_check_inside_the_reviewers_family():
-    """The charter's startup companion check stays reachable without a tenth hot single
-    (D-mcp-tool-families: 9 hot singles)."""
-    assert "ddflow_reviewers" in P.advertised_names("lean")
-    assert "ddflow_companions" not in P.advertised_names("lean")
+def test_companions_is_listed_by_lean_without_being_a_tenth_hot_single():
+    """D-mcp-tool-families: 9 hot singles, 24 tools on `families`. The startup companion check is
+    still listed to a default client."""
+    assert len(F.HOT_SINGLES) == 9 and "ddflow_companions" not in F.HOT_SINGLES
+    assert "ddflow_companions" in P.advertised_names("lean")
+    assert "ddflow_companions" not in P.advertised_names("families")
     assert F.placement("ddflow_companions") == ("ddflow_reviewers", "companions")
 
 

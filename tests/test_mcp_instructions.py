@@ -155,8 +155,6 @@ def test_the_charter_requires_one_startup_companion_permission_check(repo):
     vars_["actionable_companions"] = [{"id": "context7", "state_word": "installed, not registered"}]
     text = P.render(P.resolve("mcp_instructions", repo), **vars_)
     assert "At first connection" in text
-    # a lean client lists no companions tool of its own: the charter names the family route
-    assert "`ddflow_reviewers action=companions`" in text
     assert "Ask the operator once" in text
     assert "explicit install consent" in text
     assert "explicit register consent" in text
