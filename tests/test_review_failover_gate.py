@@ -97,6 +97,40 @@ def test_gate_order_entry_limits_the_gate_to_the_named_reviewers(tmp_path):
     assert ev["failover"]["chain"] == ["a"]
 
 
+def test_gate_order_with_no_eligible_reviewer_records_unavailable(repo, log, monkeypatch):
+    from helpers import git
+
+    from ddflow.api import review as api
+    from ddflow.core.model import fold
+
+    log.append("task.added", "T1", {"title": "Review the change"})
+    git(repo, "checkout", "-qb", "review-me")
+    (repo / "change.py").write_text("changed = True\n", encoding="utf-8")
+    git(repo, "add", "change.py")
+    git(repo, "commit", "-qm", "Change")
+    monkeypatch.setenv("DDFLOW_REVIEW_GATE_ORDER", '["critic=other-gate"]')
+    monkeypatch.setattr(
+        RV,
+        "load_reviewers",
+        lambda _repo: [
+            rev("eligible"),
+            RV.Reviewer(name="other-gate", gates=["rubber_duck"]),
+        ],
+    )
+    calls = []
+    monkeypatch.setattr(RV, "review", lambda reviewer, *_a, **_kw: calls.append(reviewer))
+
+    result = api.review(repo, item="T1", gate="critic", branch="review-me")
+
+    assert result.exit == 2
+    assert result.data["outcome"] == "unavailable"
+    assert "[review].gate_order" in result.reason and "other-gate" in result.reason
+    assert calls == []
+    recorded = fold(log.read_all()).items["T1"].gates["critic"]
+    assert recorded.outcome == "unavailable"
+    assert recorded.evidence["failover"]["chain"] == []
+
+
 def test_whole_chain_down_gate_gets_unavailable(tmp_path):
     a, b = rev("a"), rev("b")
     calls = []

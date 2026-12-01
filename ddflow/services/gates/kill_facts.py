@@ -8,7 +8,7 @@ fixes (detach, a handler, the harness timeout) could not be ranked. On Linux
 * blocks the three signals in the calling (main) thread, so a thread started afterwards
   inherits the block and the kernel leaves them pending for the watcher;
 * reads them on a daemon watcher thread with ``sigtimedwait`` (sender pid and uid);
-* names the sender from ``/proc/<pid>/comm|status`` and its ancestry, at once, before the
+* names the sender from ``/proc/<pid>/stat`` and its ancestry, at once, before the
   sender can exit;
 * wakes the main thread with ``SIGUSR2`` (a Python handler there raises the usual
   `RunTerminated`, so a blocking wait is interrupted as a real signal would).
@@ -26,20 +26,18 @@ import signal
 import sys
 import threading
 from collections.abc import Callable, Iterator
-from pathlib import Path
 from typing import Any
 
 from ...adapters.clock import DEFAULT as CLOCK
 from ...core.cutoff import CUT_OFF
 from ...infra import proc as P
 
-#: The signals a run's owner takes: a harness timeout, a hangup, a Ctrl-C.
-CAPTURED = ("SIGTERM", "SIGHUP", "SIGINT")
+#: The signals a run's owner captures and the process adapter clears before exec.
+CAPTURED = P.CAPTURED_SIGNALS
 #: How far up the process tree the sender's ancestry reads.
 ANCESTRY_MAX = 5
 #: Poll period of the watcher's wait, seconds: bounds how long a stopped run waits to join it.
 POLL_S = 0.2
-_PROC = Path("/proc")
 _SPAWN = "SIGUSR2"  # the watcher's wake-up of the main thread; ddflow uses it nowhere else
 
 
@@ -53,25 +51,6 @@ def supported() -> bool:
     )
 
 
-def _comm(pid: int) -> str:
-    try:
-        return (_PROC / str(pid) / "comm").read_text(encoding="utf-8", errors="replace").strip()
-    except OSError:
-        return ""
-
-
-def _ppid(pid: int) -> int:
-    try:
-        for line in (
-            (_PROC / str(pid) / "status").read_text(encoding="utf-8", errors="replace").splitlines()
-        ):
-            if line.startswith("PPid:"):
-                return int(line.split()[1])
-    except (OSError, ValueError, IndexError):
-        pass
-    return 0
-
-
 def sender_facts(pid: int, uid: int | None = None) -> dict[str, Any]:
     """What /proc says of the process that sent the signal. ``pid`` 0 (the kernel or a
     sender outside this pid namespace) is ``sender: unknown``; a pid whose name cannot be
@@ -82,17 +61,17 @@ def sender_facts(pid: int, uid: int | None = None) -> dict[str, Any]:
         out["sender_uid"] = int(uid)
     if pid <= 0:
         return {**out, "sender": "unknown", "sender_comm": "unknown", "sender_ancestry": []}
-    comm = _comm(pid)
-    if not comm:
+    stat = P.process_stat(pid)
+    if stat is None or not (comm := stat[0].strip()):
         return {**out, "sender": "unreadable", "sender_comm": "unreadable", "sender_ancestry": []}
-    names, cur, seen = [], pid, set()
+    names, cur, seen = [comm], stat[1], {pid}
     while cur > 0 and cur not in seen and len(names) < ANCESTRY_MAX:
-        seen.add(cur)
-        name = _comm(cur)
-        if not name:
+        ancestor = P.process_stat(cur)
+        if ancestor is None or not (name := ancestor[0].strip()):
             break
+        seen.add(cur)
         names.append(name)
-        cur = _ppid(cur)
+        cur = ancestor[1]
     return {
         **out,
         "sender": "known",
@@ -156,9 +135,10 @@ def terminated_evidence(started_on: str, signame: str, facts: dict[str, Any] | N
 def owner_alive(owner_pid: int) -> bool:
     """Whether the process that launched the run (its parent when it started) still lives
     and is still the parent: False once it died (the run was reparented)."""
-    if owner_pid <= 1:
+    if owner_pid <= 1 or P.parent_pid() != owner_pid:
         return False
-    return P.parent_pid() == owner_pid and _comm(owner_pid) != ""
+    owner = P.process_stat(owner_pid)
+    return bool(owner and owner[0].strip())
 
 
 class Watch:
