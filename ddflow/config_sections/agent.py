@@ -212,7 +212,7 @@ class AgentConfig:
     )
     families: dict[str, str] = knob(
         factory=lambda: dict(FAMILY_HINTS),
-        doc="Case-insensitive model-name token to pretraining-family map. Tokens can end before version digits, as in qwen2.5. Empty keys match nothing. A name with no match or matches from multiple families has unknown lineage and cannot establish independence.",
+        doc="Case-insensitive model-name token to pretraining-family map. An unversioned hint can end before version digits. Empty keys match nothing. A name with no match or matches from multiple families has unknown lineage and cannot establish independence.",
     )
     family: str = knob(
         "",
