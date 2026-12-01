@@ -100,11 +100,19 @@ def test_finished_lane_cleanup_reports_merged_branch_only_removal_over_mcp(repo)
     assert run_cli(repo, "cleanup", "--item", "T1", "--apply", agent="sweeper")[0] == 2
     assert branch_exists(repo, "ddflow/T1")
     git(repo, "branch", "-f", "ddflow/T1", "HEAD")
+    code, out, err = run_cli(repo, "--json", "cleanup", "--item", "T1", "--apply", agent="sweeper")
+    assert code == OK, out + err
+    assert not branch_exists(repo, "ddflow/T1")
+
+    git(repo, "branch", "ddflow/T1", "HEAD")
     result = rpc_call(Server(repo, "sweeper"), "ddflow_cleanup", item="T1", apply=True)
-    body = tool_json(result)
-    assert body["item"] == "T1" and body["performed"] == [
-        "Removed the merged local branch ddflow/T1."
-    ]
+    body = json.loads(out)
+    assert tool_json(result) == body
+    assert body == {
+        "schema": "cleanup@1",
+        "item": "T1",
+        "performed": ["Removed the merged local branch ddflow/T1."],
+    }
     assert not branch_exists(repo, "ddflow/T1")
 
 

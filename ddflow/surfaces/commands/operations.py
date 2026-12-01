@@ -10,6 +10,7 @@ from ...api import pin_files as PF
 from ...api import surf_setup as SS
 from ...core import provenance as PV
 from ..context import FAIL, NOTHING, OK, REFUSED, Ctx
+from ..declared.reporting import cleanup_payload
 from ..render import emit_json
 
 
@@ -28,10 +29,10 @@ def cmd_cleanup(a, c: Ctx) -> int:
     out = A.cleanup(c.repo, apply=a.apply, item=a.item, agent=c.requested_agent)
     if a.item is not None:
         message = out.reason or "\n".join(out.data["performed"])
-        c.out(message, out.body(("item", "performed")))
+        c.out(message, out.body(cleanup_payload))
         return out.exit
     if c.json and not a.apply:
-        emit_json(out.body(("trees", "stale_branches", "orphan_blobs")))
+        emit_json(out.body(cleanup_payload))
         return out.exit
     orphans = out.data.get("orphan_blobs") or []
     if out.exit == NOTHING:

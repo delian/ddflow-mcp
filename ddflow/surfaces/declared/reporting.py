@@ -45,6 +45,13 @@ _CLEANUP_EPILOG = (
 )
 
 
+def cleanup_payload(data: dict) -> tuple[str, ...]:
+    """Select the scoped receipt or the existing sweep report on both surfaces."""
+    if "item" in data:
+        return "item", "performed"
+    return "trees", "stale_branches", "orphan_blobs"
+
+
 def _text(out, a) -> str:
     # `digest --ask <id>` with no such entry is `nothing`: its data carries no `text`, so
     # fall back to the reason that names the miss (a `KeyError` here would mask it).
@@ -256,7 +263,7 @@ COMMANDS: tuple[Command, ...] = (
         call=lambda repo, a, agent: _api().cleanup(
             repo, apply=bool(a.get("apply")), item=a.get("item"), agent=agent
         ),
-        payload=("trees", "stale_branches", "orphan_blobs", "item", "performed"),
+        payload=cleanup_payload,
     ),
     Command(
         path=("rebuild",),
