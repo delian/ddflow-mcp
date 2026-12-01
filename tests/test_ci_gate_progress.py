@@ -136,3 +136,8 @@ def test_a_thread_that_cannot_start_never_stops_the_run(monkeypatch):
     with GR._progress_watch(cfg, "agent-a", lambda _t: None, text=lambda s: "x"):
         ran.append(1)
     assert ran == [1]
+
+
+def test_a_missing_config_keeps_the_watcher_silent():
+    with GR._progress_watch(None, "agent-a", lambda _t: None):
+        pass

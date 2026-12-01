@@ -422,7 +422,7 @@ def _progress_watch(
     Ports and adapters: the clock is the `CLOCK` port, the suite-lock read is
     `suitelock.progress_text` (services layer, read-only), the output is the injectable ``say``
     (default: stderr), the wait is a `threading.Event`; this api-layer function only composes."""
-    every = float(getattr(cfg.ci, "progress_s", 0) or 0)
+    every = float(getattr(getattr(cfg, "ci", None), "progress_s", 0) or 0)
     if every <= 0:
         yield
         return
