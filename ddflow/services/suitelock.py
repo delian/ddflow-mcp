@@ -218,7 +218,7 @@ def progress_text(
     lock = f"{len(held)} {'suite' if len(held) == 1 else 'suites'} running, {waiting} waiting"
     if mine:
         return (
-            f"ci gate: testing; a suite slot is held under this agent id ({lock}), {secs} elapsed"
+            f"ci gate: running; a suite slot is held under this agent id ({lock}), {secs} elapsed"
         )
     if held or waiting:
         return f"ci gate: running; suite lock: {lock}, {secs} elapsed"

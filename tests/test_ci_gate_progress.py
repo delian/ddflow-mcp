@@ -27,7 +27,7 @@ def test_progress_text_with_no_suite_entry_says_so(tmp_path: Path):
 def test_progress_text_says_testing_when_the_agent_holds_a_slot(tmp_path: Path):
     with SL.hold(_cfg(), "agent-a", tmp_path, say=lambda _t: None):
         text = SL.progress_text(_cfg(), "agent-a", 40.0, tmp_path)
-    assert "testing" in text and "40s" in text
+    assert "held under this agent id" in text and "40s" in text
 
 
 def test_progress_text_gives_the_lock_counts_when_another_holds_the_slot(tmp_path: Path):
@@ -39,7 +39,7 @@ def test_progress_text_gives_the_lock_counts_when_another_holds_the_slot(tmp_pat
 def test_a_longer_holder_label_is_not_mistaken_for_the_agent(tmp_path: Path):
     with SL.hold(_cfg(), "agent-ab", tmp_path, say=lambda _t: None):
         text = SL.progress_text(_cfg(), "agent-a", 5.0, tmp_path)
-    assert "testing" not in text
+    assert "held under this agent id" not in text
 
 
 def test_the_watcher_speaks_on_an_interval_and_stops_with_the_run():
