@@ -22,8 +22,8 @@ _SERVER = re.compile(
 )
 #: Bedrock's `[region.]vendor.` before the model and `-vN:M` after it.
 _BEDROCK = re.compile(
-    r"^(?:(?:us|eu|apac|global)\.)?(?:anthropic|meta|mistral|cohere|amazon)\."
-    r"(?=claude|llama|mistral|mixtral|command|titan|nova)"
+    r"^(?:(?:us|eu|apac|global)\.)?(?:anthropic|meta|mistral|cohere|amazon|ai21)\."
+    r"(?=claude|llama|mistral|mixtral|command|titan|nova|jamba)"
 )
 _BEDROCK_REV = re.compile(r"-v\d+:\d+$")
 
