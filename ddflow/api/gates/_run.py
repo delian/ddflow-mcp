@@ -440,7 +440,11 @@ def _progress_watch(
                         say(line)
 
     thread = threading.Thread(target=loop, daemon=True, name="ci-gate-progress")
-    thread.start()
+    try:
+        thread.start()
+    except RuntimeError:  # no thread to be had: the run goes on without progress lines
+        yield
+        return
     try:
         yield
     finally:

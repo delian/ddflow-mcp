@@ -123,3 +123,16 @@ def test_without_agent_or_lease_the_log_agent_is_watched(monkeypatch):
     assert _guarded_with(monkeypatch, "ci", agent="", it=it, log=NS(agent_id="log-lane")) == [
         "log-lane"
     ]
+
+
+def test_a_thread_that_cannot_start_never_stops_the_run(monkeypatch):
+    def refuse(self):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(GR.threading.Thread, "start", refuse)
+    cfg = _cfg()
+    cfg.ci.progress_s = 0.05
+    ran: list[int] = []
+    with GR._progress_watch(cfg, "agent-a", lambda _t: None, text=lambda s: "x"):
+        ran.append(1)
+    assert ran == [1]
