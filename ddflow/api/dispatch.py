@@ -73,6 +73,7 @@ from .dispatch_pause import (
     _record_pause_flag,
     _shard_file,
     _shard_mark,
+    _unreserved_audit,
     _verified_pause_checkpoint,
     _within_marker_budget,
 )
@@ -93,7 +94,13 @@ from .dispatch_projection import (
 from .dispatch_projection import _launches as _projection_launches
 from .dispatch_projection import _stream as _projection_stream
 from .dispatch_reservation import _delete_done_if_same as _reservation_delete_done
-from .dispatch_reservation import _pending_document, _proof_wait_stream, _reservation_for_completion
+from .dispatch_reservation import (
+    _done_tick,
+    _observable_reservation,
+    _pending_document,
+    _proof_wait_stream,
+    _reservation_for_completion,
+)
 from .dispatch_reservation import _pending_process as _classify_pending
 from .dispatch_reservation import _pending_wait_action as _reservation_wait_action
 from .lane_chains import lane_chains
@@ -310,7 +317,10 @@ def _begin_tick(log, stream: dict[str, Any]) -> str | None:
             return _begin_tick_locked(
                 log,
                 stream,
-                reconciliation={"audit": audits.get(fingerprint)},
+                reconciliation={
+                    "audit": audits.get(fingerprint),
+                    "mark": DG.of_obj(before, algo="sha256"),
+                },
             )
     return None
 
@@ -322,18 +332,7 @@ def _begin_tick_locked(
     fingerprint = stream["fingerprint"]
     pending, done = _tick_paths(log.root, fingerprint)
     if done.exists():
-        material = _pending_document(done, limit=_marker_limit(log.root))[0]
-        if (
-            isinstance(material, dict)
-            and material.get("fingerprint") is not None
-            and material.get("fingerprint") != fingerprint
-        ):
-            return None
-        audit = material.get("audit") if isinstance(material, dict) else None
-        if not _audit_is_proven(log, fingerprint, audit):
-            # The outer recovery loop repairs this snapshot without an outer append lock.
-            return None
-        return "done" if _audit_is_proven(log, fingerprint, audit) else None
+        return _done_tick(log, done, fingerprint, _audit_is_proven)
     pending_state, pending_digest = _pending_process(log, pending)
     stream["_reservation_digest"] = pending_digest
     audit = _recent_audit_locator(log, fingerprint)
@@ -355,12 +354,15 @@ def _begin_tick_locked(
         # A provably dead reservation was removed; fall through to a fresh reservation.
     if reconciliation is None:
         return None
+    resident = asdict(_resident(log))
+    if not _observable_reservation(resident):
+        return _unreserved_audit(log, stream, reconciliation)
     marker = json.dumps(
         {
             "fingerprint": fingerprint,
             "tick_id": stream["tick_id"],
             "reservation_id": ENTROPY.DEFAULT.uuid4().replace("-", ""),
-            "reservation": asdict(_resident(log)),
+            "reservation": resident,
         }
     )
     try:

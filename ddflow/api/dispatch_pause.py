@@ -401,7 +401,7 @@ def _bounded_tick_attempt(read, stream, projection_paused: bool, expected_decisi
     bounded = tools["begin_locked"](read.log, stream, {"audit": stream.get("_audit_locator")})
     if bounded == "done":
         kind = "done"
-    elif expected_decision == bounded == "reserve":
+    elif expected_decision == bounded and bounded in {"reserve", "unreserved"}:
         kind = "reserve"
     else:
         return None
@@ -412,6 +412,16 @@ def _bounded_tick_attempt(read, stream, projection_paused: bool, expected_decisi
         "path": done,
         "checkpoint": checkpoint if type(paused) is bool else None,
     }
+
+
+def _unreserved_audit(log, stream, reconciliation) -> str | None:
+    """Verify the preflight absence proof when no durable owner can be named."""
+    expected = reconciliation.get("mark", stream.get("_unreserved_mark"))
+    marks = _read_shard_mark(log)
+    if marks is None or expected != DG.of_obj(marks, algo="sha256"):
+        return None
+    stream["_unreserved_mark"] = expected
+    return "unreserved"
 
 
 class _ColdProofUnavailable(ValueError):

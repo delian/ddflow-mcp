@@ -8,7 +8,18 @@ from typing import Any
 
 from ..infra import procowner as PO
 from ..services.dispatch import actions as ACT
-from .dispatch_pause import _cold_error, _pending_document
+from .dispatch_pause import _cold_error, _marker_limit, _pending_document
+
+
+def _observable_reservation(reservation: Any) -> bool:
+    return (
+        isinstance(reservation, dict)
+        and type(reservation.get("pid")) is int
+        and all(
+            isinstance(reservation.get(key), str) and reservation.get(key)
+            for key in ("session", "boot_id", "pidns", "start", "host")
+        )
+    )
 
 
 def _pending_process(log, pending: Path, resident: PO.Instance) -> tuple[str, str | None]:
@@ -17,12 +28,7 @@ def _pending_process(log, pending: Path, resident: PO.Instance) -> tuple[str, st
     if material is None or not material.get("reservation_id"):
         return "unknown", None
     reservation = material.get("reservation")
-    if not isinstance(reservation, dict) or type(reservation.get("pid")) is not int:
-        return "unknown", marker_fingerprint
-    if not all(
-        isinstance(reservation.get(key), str) and reservation.get(key)
-        for key in ("session", "boot_id", "pidns", "start", "host")
-    ):
+    if not _observable_reservation(reservation) or not _observable_reservation(vars(resident)):
         return "unknown", marker_fingerprint
     fields = ("session", "boot_id", "pidns", "host", "start")
     same = (
@@ -42,6 +48,18 @@ def _pending_process(log, pending: Path, resident: PO.Instance) -> tuple[str, st
         return "unknown", marker_fingerprint
     verdict, _why = PO.verdict(owner, resident)
     return verdict, marker_fingerprint
+
+
+def _done_tick(log, done: Path, fingerprint: str, audit_is_proven) -> str | None:
+    """Confirm the done marker names the requested stream and has a durable audit."""
+    material = _pending_document(done, limit=_marker_limit(log.root))[0]
+    if isinstance(material, dict) and material.get("fingerprint") not in (None, fingerprint):
+        return None
+    audit = material.get("audit") if isinstance(material, dict) else None
+    if not audit_is_proven(log, fingerprint, audit):
+        # The outer recovery loop can repair this snapshot outside the append lock.
+        return None
+    return "done" if audit_is_proven(log, fingerprint, audit) else None
 
 
 def _reservation_for_completion(

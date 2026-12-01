@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from contextlib import contextmanager
 from types import SimpleNamespace
 
@@ -295,6 +296,85 @@ def test_warm_shard_mark_read_failure_blocks_tick_and_resume(repo, monkeypatch, 
     assert wait["next_call"]["mcp"]["arguments"]["plan"] is True
     pauses = [e.data["paused"] for e in EventLog(repo).read_all() if e.kind == "dispatch.paused"]
     assert pauses == [True]
+
+
+@pytest.mark.parametrize("pending_owner", ["", "remote", "unobservable-local"])
+def test_tick_without_kernel_identity_uses_no_unverifiable_reservation(
+    repo, monkeypatch, pending_owner
+):
+    from dataclasses import asdict
+
+    from ddflow.api import dispatch as dispatch_api
+
+    run_cli(repo, "init")
+    assert run_cli(repo, "task", "add", "READY", "--title", "ready")[0] == 0
+    proposed = dispatch(repo, agent="controller", briefs=False).data
+    fingerprint = proposed["fingerprint"]
+    pending, done = dispatch_api._tick_paths(repo, fingerprint)
+    if pending_owner:
+        owner = asdict(dispatch_api._resident(EventLog(repo, "other-controller")))
+        if pending_owner == "remote":
+            owner["host"] = "other-host"
+        dispatch_api.FS.atomic_write(
+            pending,
+            json.dumps({"reservation_id": "unknown-foreign", "reservation": owner}),
+        )
+        original = pending.read_bytes()
+    if pending_owner != "unobservable-local":
+        monkeypatch.setattr(dispatch_api.PO, "boot_id", lambda: "")
+        monkeypatch.setattr(dispatch_api.PO, "pid_namespace", lambda: "")
+    monkeypatch.setattr(dispatch_api.PO, "proc_start", lambda _pid: "")
+
+    result = dispatch(repo, agent="controller", mode="tick", briefs=False)
+    audits = [e for e in EventLog(repo).read_all() if e.kind == "dispatch.acted"]
+
+    if pending_owner:
+        assert result.exit == 2 and result.data["state"] == "blocked"
+        assert pending.read_bytes() == original and not done.exists()
+        assert not audits
+    else:
+        assert result.exit == 0 and result.data["fingerprint"] == fingerprint
+        assert any(a["verb"] == "refill" and a["item"] == "READY" for a in result.data["actions"])
+        assert done.exists() and not pending.exists()
+        assert len(audits) == 1 and audits[0].data["fingerprint"] == fingerprint
+        assert dispatch(repo, agent="controller", mode="tick", briefs=False).exit == 0
+        assert [e for e in EventLog(repo).read_all() if e.kind == "dispatch.acted"] == audits
+
+
+def test_unreserved_tick_rechecks_for_a_concurrent_audit(repo, monkeypatch):
+    from ddflow.api import dispatch as dispatch_api
+
+    run_cli(repo, "init")
+    assert run_cli(repo, "task", "add", "READY", "--title", "ready")[0] == 0
+    plan = dispatch(repo, agent="controller", briefs=False).data
+    monkeypatch.setattr(dispatch_api.PO, "pid_namespace", lambda: "")
+    decide_then_append = EventLog.decide_then_append
+    concurrent = None
+
+    @contextmanager
+    def audit_after_preflight(log, decide, *args, **kwargs):
+        nonlocal concurrent
+        if concurrent is None:
+            concurrent = EventLog(repo, "other-controller").append(
+                "dispatch.acted",
+                "dispatch",
+                {
+                    "fingerprint": plan["fingerprint"],
+                    "tick_id": plan["tick_id"],
+                    "controller": "other-controller",
+                    "state": plan["state"],
+                    "actions": len(plan["actions"]),
+                },
+            )
+        with decide_then_append(log, decide, *args, **kwargs) as result:
+            yield result
+
+    monkeypatch.setattr(EventLog, "decide_then_append", audit_after_preflight)
+    result = dispatch(repo, agent="controller", mode="tick", briefs=False)
+
+    assert result.exit == 0 and result.data["fingerprint"] == plan["fingerprint"]
+    audits = [e for e in EventLog(repo).read_all() if e.kind == "dispatch.acted"]
+    assert concurrent is not None and audits == [concurrent]
 
 
 def test_done_write_failure_preserves_reservation_and_single_audit(repo, monkeypatch):

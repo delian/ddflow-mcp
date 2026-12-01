@@ -115,8 +115,9 @@ The caps are set by config file, `ddflow config`, or the existing configuration 
 | `dispatch.send_max_chars` | `4000` | Maximum fenced send text, including the fence |
 
 A zero launch allowance never admits an auto refill. The ready item instead carries an exact
-person-only claim route, `waiting_operator` state and `launch_budget` evidence. Remaining allowance
-is spent only by selected auto refills; legacy `starts` contains only their final actionable items.
+person-only claim route, `waiting_operator` state and `launch_budget` evidence. The planner allocates
+the allowance from its event-log snapshot to selected auto refills. Legacy `starts` shows their final
+actionable items. The standalone `ddflow claim` route uses ordinary lease admission.
 Permissions are evaluated before admission, so an `off` row or a resume with
 `[lanes].auto_resume=off` turns an advisor RESUME into an `ask`, `waiting_operator`
 instruction owned by `operator`; its `question`, `attempt_budget=1`, and `retry_after_s`
@@ -198,7 +199,9 @@ verification re-reads only that exact record, even after unrelated appends; matc
 cache marks alone are not proof of a completed audit. Legacy or malformed locators are repaired from
 authoritative log bytes, never trusted as unaided proof. The ordered event log remains authoritative. An
 interrupted tick reservation is reserved through `infra.procowner` process metadata (host, boot,
-pid namespace, pid and start time). A pending marker cannot be removed merely because none of us
+pid namespace, pid and start time). If the process cannot establish that identity, a fresh tick
+revalidates the absence of an audit under the append lock and commits without a pending marker.
+A pending marker cannot be removed merely because none of us
 has seen its event yet: it must show a provably dead reserver, be resumable by that same process,
 or already have an authoritative durable audit. Otherwise return exit 2 with `state=blocked` and
 a bounded owner-inspection `wait` action (unless `act.wait=off`): it carries the pending-marker
