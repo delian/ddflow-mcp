@@ -1499,9 +1499,10 @@
           necessary work.
       dispatch.next_check_s = 240   [default]
           Seconds after which the control session should re-read an idle dispatch
-          stream (default 240, allowed 1-86400). The stream is advice, not a timer: a
-          wait action names this delay and an unchanged --since fingerprint remains a
-          cheap no-op. Zero is rejected rather than advising immediate repeated reads.
+          stream (default 240, allowed 1-269 or 3600-86400). A short delay reuses the
+          prompt cache, while a long delay avoids frequent cold reads. A wait action
+          suggests this delay, and an unchanged --since fingerprint remains a cheap
+          no-op.
       dispatch.send_max_chars = 4000   [default]
           Maximum characters, including the provenance fence, in one refill action's
           bounded send text (default 4000). The text is truncated inside the closing
