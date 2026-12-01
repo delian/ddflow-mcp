@@ -415,7 +415,14 @@ def test_a_forge_merge_is_proved_for_the_head_it_would_land(repo: Path) -> None:
     def ask(head: str, tips=(base, base)):
         seen = iter(tips)
         return RP.forge_merge_hold(
-            repo, cfg, _state(repo), "T1", base="main", head_sha=head, tip=lambda: next(seen)
+            repo,
+            cfg,
+            _state(repo),
+            "T1",
+            base="main",
+            head_sha=head,
+            tip=lambda: next(seen),
+            queued=lambda: False,
         )
 
     held, proof = ask(good)
@@ -436,7 +443,14 @@ def test_a_forge_merge_is_not_gated_by_the_other_modes(repo: Path) -> None:
         cfg = Config.load(repo)
         cfg.merge.when_main_red = mode
         held, proof = RP.forge_merge_hold(
-            repo, cfg, _state(repo), "T1", base="main", head_sha="d" * 40, tip=lambda: ""
+            repo,
+            cfg,
+            _state(repo),
+            "T1",
+            base="main",
+            head_sha="d" * 40,
+            tip=lambda: "",
+            queued=lambda: False,
         )
         assert not held and proof is None
 
@@ -527,6 +541,7 @@ def test_an_unreadable_forge_tip_holds_even_when_the_local_base_looks_green(repo
         base="main",
         head_sha="d" * 40,
         tip=lambda: "",
+        queued=lambda: False,
     )
     assert "cannot be read" in held and proof is None
 
@@ -554,6 +569,7 @@ def test_a_forge_tip_that_does_not_resolve_here_holds(repo: Path) -> None:
         base="main",
         head_sha="d" * 40,
         tip=lambda: "c" * 40,
+        queued=lambda: False,
     )
     assert "cannot be read" in held and proof is None
 
@@ -562,7 +578,14 @@ def test_an_unreadable_forge_tip_holds_the_reds_fix_too(repo: Path, monkeypatch)
     state = MW.MainState(MW.RED, head="a" * 40, branch="main", new=(RED_ID,), fix_tasks=("T9",))
     monkeypatch.setattr(RP.MW, "current", lambda *a, **k: state)
     held, proof = RP.forge_merge_hold(
-        repo, Config(), object(), "T9", base="main", head_sha="d" * 40, tip=lambda: ""
+        repo,
+        Config(),
+        object(),
+        "T9",
+        base="main",
+        head_sha="d" * 40,
+        tip=lambda: "",
+        queued=lambda: False,
     )
     assert "cannot be read" in held and proof is None
 
@@ -627,20 +650,21 @@ def test_only_reds_of_the_remote_tip_are_tolerated_for_a_forge_merge(monkeypatch
 
     monkeypatch.setattr(RP, "prove", prove)
     held, _ = RP.forge_merge_hold(
-        Path(), Config(), object(), "T1", base="main", head_sha="d" * 40, tip=lambda: tip
-    )
+        Path(), Config(), object(), "T1", base="main", head_sha="d" * 40, tip=lambda: tip, queued=lambda: False,
+    )  # fmt: skip
     assert held and asked == [()]
 
 
-def test_an_always_run_guard_covers_a_documents_only_change(repo: Path) -> None:
-    """The guard names no changed file: only its declaration makes it cover the change."""
+def test_an_always_run_guard_does_not_stop_a_documents_only_change(repo: Path) -> None:
+    """Operator 2026-12-01: nothing to run, even where an always-run guard is declared."""
     guard = (
         "from pathlib import Path\n\nALWAYS = True\n\n\ndef test_guard():\n"
         "    assert not list(Path('do' + 'cs').glob('q*'))\n"
     )
     _project(repo, {"tests/test_guard.py": guard})
     code, said = _merge(repo, "T1", {"docs/qzx.txt": "words\n"})
-    _held(repo, code, said, "tests/test_guard.py::test_guard")
+    assert code == 0, said
+    assert "documents only, nothing to run" in said
 
 
 def test_fail_fast_from_pytest_config_does_not_cut_the_suite_short(repo: Path) -> None:
@@ -655,3 +679,62 @@ def test_fail_fast_from_pytest_config_does_not_cut_the_suite_short(repo: Path) -
     )
     code, said = _merge(repo, "T1", CALC_OK)
     _held(repo, code, said, "tests/test_zzz.py::test_z")
+
+
+def _hold_for(repo: Path, queued, **kw):
+    return RP.forge_merge_hold(
+        repo,
+        Config.load(repo),
+        _state(repo),
+        "T1",
+        base="main",
+        head_sha=kw.get("head", "d" * 40),
+        tip=lambda: _git(repo, "rev-parse", "main"),
+        queued=queued,
+    )
+
+
+def test_a_queue_on_a_red_base_holds_before_any_run(repo: Path, monkeypatch) -> None:
+    """The queue would land the proved head later, on a base no run has seen."""
+    _project(repo)
+
+    def unexpected(*a, **k):
+        raise AssertionError("no run for a merge the queue would defer")
+
+    monkeypatch.setattr(RP, "prove", unexpected)
+    held, proof = _hold_for(repo, lambda: True)
+    assert "merge queue" in held and proof is None
+    held, proof = _hold_for(repo, lambda: None)
+    assert "cannot be asked" in held and proof is None
+
+
+def test_no_queue_on_a_red_base_proves_the_head(repo: Path) -> None:
+    _project(repo)
+    good = _branch(repo, "good", CALC_OK)
+    held, proof = _hold_for(repo, lambda: False, head=good)
+    assert not held and proof.ok
+
+
+def test_the_reds_fix_needs_no_queue_answer(repo: Path, monkeypatch) -> None:
+    state = MW.MainState(MW.RED, head="a" * 40, branch="main", new=(RED_ID,), fix_tasks=("T1",))
+    monkeypatch.setattr(RP.MW, "current", lambda *a, **k: state)
+    held, proof = RP.forge_merge_hold(
+        Path(), Config(), object(), "T1", base="main", head_sha="d" * 40, tip=lambda: "c" * 40,
+        queued=lambda: True,
+    )  # fmt: skip
+    assert not held and proof is None
+
+
+def test_pr_sync_does_not_enqueue_on_a_red_queue_protected_base(pr_red) -> None:
+    repo, forge = pr_red
+    forge.set(merge_queue=True)
+    _change(repo, "T1", CALC_OK)
+    pass_pipeline(repo, "T1", omit=("merge",))
+    code, out, err = run_cli(repo, "merge", "T1", "--model", "claude-opus-5")
+    assert code == 0, out + err
+    forge.edit(1, checks=[{"status": "COMPLETED", "conclusion": "SUCCESS"}], author="operator")
+    forge.approve(1, login="alice")
+    code, out, err = run_cli(repo, "--json", "pr", "sync")
+    assert code == 0, out + err
+    assert not forge.calls("pr", "merge"), "enqueued a head the queue would land later"
+    assert "merge queue" in json.loads(out)["waiting"][0]["note"]

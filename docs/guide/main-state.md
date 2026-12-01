@@ -62,8 +62,8 @@ stops at its first failure, times out, is partial or could not run holds too.
 The merge is also held when a test of the change fails, when a changed code file has no covering
 test, when the command is unset or does not run pytest, and when a run is unavailable, times out, is
 partial or no test passed. A change of documents only (`[gates].doc_globs`; a `.py` file is never a
-document) with no covering test and no always-run guard lands, recorded as `documents-only`:
-"documents only, nothing to run"; where guards are declared they cover it and are run. A document a test reads is run like any other change. A project whose tests are not pytest is
+document) with no covering test lands, recorded as `documents-only`: "documents only, nothing to run", even
+where an always-run guard is declared. A document a test reads is run like any other change. A project whose tests are not pytest is
 therefore held on a red branch, as under `hold`.
 
 The run's source, target and merged tree, its tests, command, counts and result are printed as
@@ -76,8 +76,9 @@ be read holds, and a base that moved during the run is run again at the next syn
 no expected base, so a commit reaching the base between that check and the forge's merge is not
 seen; nor is one reaching a local target between the same check and `git merge`. `pr_merge = "auto"` is not requested while the base is red: the forge would merge later,
 past any run. One requested while the base was green is allowed to stay with the forge even if the
-base turns red before it merges (an operator decision). A forge merge queue may only enqueue a proved head and land it later on a newer base, which is not
-run again. A merge a person makes on the forge is theirs.
+base turns red before it merges (an operator decision). On a red base ddflow asks the forge whether merges into it go through a merge queue (or merge train)
+and does not merge there: the queue would land the head later, on a base no run has seen. A forge
+that cannot be asked holds too. A merge a person makes on the forge is theirs.
 
 `UNKNOWN` at a resolved head means no red was established (no suite record, or a post-merge check
 that did not run tests), so no policy applies. A target that cannot be resolved is different: every

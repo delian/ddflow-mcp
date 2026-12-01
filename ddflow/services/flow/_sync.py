@@ -495,7 +495,7 @@ def _apply(
     if not ready:
         rep.waiting.append(_waiting(it.id, info))
         return
-    if _held_back(repo, cfg, log, it, info, rep):
+    if _held_back(repo, cfg, log, forge, it, info, rep):
         return
     try:
         # The target's tip BEFORE the forge merges: where a rebase's commits will start.
@@ -569,14 +569,28 @@ def _held_for_a_person(cfg: Config, it: Item, info: FG.PRInfo, rep: SyncReport) 
 
 
 def _held_back(
-    repo: Path, cfg: Config, log: EventLog, it: Item, info: FG.PRInfo, rep: SyncReport
+    repo: Path,
+    cfg: Config,
+    log: EventLog,
+    forge: FG.Forge,
+    it: Item,
+    info: FG.PRInfo,
+    rep: SyncReport,
 ) -> bool:
     """May ddflow not ask the forge to merge now: no person approved, or the base is red."""
-    return _held_for_a_person(cfg, it, info, rep) or _held_for_red(repo, cfg, log, it, info, rep)
+    return _held_for_a_person(cfg, it, info, rep) or _held_for_red(
+        repo, cfg, log, forge, it, info, rep
+    )
 
 
 def _held_for_red(
-    repo: Path, cfg: Config, log: EventLog, it: Item, info: FG.PRInfo, rep: SyncReport
+    repo: Path,
+    cfg: Config,
+    log: EventLog,
+    forge: FG.Forge,
+    it: Item,
+    info: FG.PRInfo,
+    rep: SyncReport,
 ) -> bool:
     """True (and the request reported waiting, saying why) while the base is red and the head
     the forge would merge has not passed standalone (`[merge].when_main_red = promiscuous`).
@@ -593,6 +607,7 @@ def _held_for_red(
         head_sha=info.head_sha,
         tip=lambda: _remote_tip(repo, cfg, info.base),
         keep_output=GL.run_log_writer(repo, it.id, RP.GATE_ID),
+        queued=lambda: forge.base_queued(info.base),
     )
     if proof is not None:
         rep.changes.append(Change(it.id, "red_proof", proof.text(), info.url))

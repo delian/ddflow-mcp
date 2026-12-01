@@ -11,8 +11,7 @@ infrastructure, an unreadable graph) the whole suite runs as well, and only fail
 on the target are tolerated -- none of them among the named tests, for which nobody can tell
 whether the change causes the failure. Anything else holds: a code file no test covers, a command
 that is not pytest, a timeout, a partial result, a run in which no test passed. Could-not-run is
-never passed. One change has nothing to run: documents only, with no covering test and no
-always-run guard.
+never passed. One change has nothing to run: documents only, with no covering test.
 
 Ports: git and worktrees through `infra.worktree`, selection through `testselect`, the run
 through the command-gate runner. No network, agent or provider is involved.
@@ -207,12 +206,11 @@ def _select_all(
     return picked
 
 
-def _uncovered(changed: list[str], docs: list[str], guards: set[str]) -> _Chosen:
-    """A change no test reaches: documents run the declared guards, or nothing; code is held."""
+def _uncovered(changed: list[str], docs: list[str]) -> _Chosen:
+    """A change no test reaches: documents have nothing to run (operator 2026-12-01, even where
+    an always-run guard is declared); code is held."""
     if len(docs) != len(changed):
         return _undetermined(f"no test covers the change ({_some(changed)})")
-    if guards:
-        return _Chosen(covering=tuple(sorted(guards)))
     return _Chosen(result=DOCUMENTS_ONLY, why="documents only, nothing to run")
 
 
@@ -232,7 +230,7 @@ def _choose(cfg: Config, tree: Path, base: str) -> _Chosen:
         return picked
     guards = set(CS.always_tests(cfg, tree))  # a declared guard covers every change
     if not own and not picked.tests and not picked.unnarrowed:
-        return _uncovered(changed, docs, guards)
+        return _uncovered(changed, docs)
     covering = (picked.tests | guards) - own
     return _Chosen(
         tuple(sorted(own)),
@@ -428,6 +426,7 @@ def forge_merge_hold(
     base: str,
     head_sha: str,
     tip: Callable[[], str],
+    queued: Callable[[], bool | None],
     deferred: bool = False,
     **run: Any,
 ) -> tuple[str, Proof | None]:
@@ -454,6 +453,13 @@ def forge_merge_hold(
         return (
             f"{base} is red and an auto-merge happens later, onto a base no run has seen; a "
             f"person merges it, or run `ddflow merge` again once {base} is green {mode}"
+        ), None
+    if (asked := queued()) is not False:  # a queue lands it later, on a base no run has seen
+        return (
+            f"{base} is red and its merges go through a merge queue, which would land the "
+            f"head later on a newer base {mode}"
+            if asked
+            else f"{base} is red and whether it has a merge queue cannot be asked {mode}"
         ), None
     state = replace(state, branch=base)
     # Only what is red on the tip that would be landed on may fail: the local base's reds are not.

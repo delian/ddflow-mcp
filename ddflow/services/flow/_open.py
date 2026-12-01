@@ -168,6 +168,7 @@ def _request_auto_merge(
         base=out.base,
         head_sha=info.head_sha,
         tip=lambda: _remote_tip(repo, cfg, out.base),
+        queued=lambda: forge.base_queued(out.base),
         deferred=True,
     )
     if held:
