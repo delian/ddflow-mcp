@@ -70,6 +70,7 @@ class Owned:
     at: float
     event: str
     launch_parent: bool = False
+    launch_parent_pidns: str = ""
 
     @property
     def instance(self) -> PO.Instance:
@@ -106,6 +107,7 @@ def _owned(e: Event) -> Owned:
         at=CK.epoch(e.ts),
         event=e.id,
         launch_parent=d.get("launch_parent") is True,
+        launch_parent_pidns=str(d.get("launch_parent_pidns") or ""),
     )
 
 
@@ -155,6 +157,16 @@ def _same(rec: Owned, here: PO.Instance) -> bool:
     return rec.instance.key == here.key
 
 
+def _same_process(rec: Owned, here: PO.Instance) -> bool:
+    """Compare the recorded process at the same level of authority."""
+    if rec.launch_parent != isinstance(here, PO.DeclaredParent):
+        return False
+    instance = rec.instance
+    if rec.launch_parent:
+        instance = replace(instance, pidns=rec.launch_parent_pidns)
+    return instance.key == here.key
+
+
 def _data(lane: str, here: PO.Instance, epoch: int, via: str, prev: Owned | None) -> dict[str, Any]:
     launch_parent = isinstance(here, PO.DeclaredParent)
     return {
@@ -170,7 +182,11 @@ def _data(lane: str, here: PO.Instance, epoch: int, via: str, prev: Owned | None
         "start": PV.clean(here.start),
         "prev_epoch": prev.epoch if prev else 0,
         "prev_session": PV.clean(prev.session) if prev else "",
-        **({"launch_parent": True} if launch_parent else {}),
+        **(
+            {"launch_parent": True, "launch_parent_pidns": PV.clean(here.pidns)}
+            if launch_parent
+            else {}
+        ),
     }
 
 
@@ -182,12 +198,7 @@ def _write(
     refreshes the instance at the same epoch: the owner did not change. ``refresh`` writes that
     same-epoch record for the same process too: a granted claim dates its owner record, so
     the record is never older than the lease it was made with (`not_the_claimer`)."""
-    if (
-        cur is not None
-        and cur.instance.key == here.key
-        and cur.session == here.session
-        and not refresh
-    ):
+    if cur is not None and _same_process(cur, here) and cur.session == here.session and not refresh:
         return None
     if cur is not None and _same(cur, here):
         epoch = cur.epoch

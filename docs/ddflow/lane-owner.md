@@ -37,7 +37,9 @@ lists, orphans first:
   recorded, or by a command under no session).
 - `mine`: this control session owns it. `peer`: another live session does.
 - A declared owner with only launch parent evidence appears as an undecided `peer`. The parent
-  may be a short-lived command wrapper. Contact the coordinator or the operator for resolution.
+  may be a short-lived command wrapper. The original coordinator can resume using its declared
+  identity. For an operator decision, `ddflow show <id>` identifies the current lease holder and
+  `ddflow recover --plan --item <id>` shows the available recovery actions.
 
 A lane whose owner is dead and which holds no unfinished lease is a finished lane, not an orphan
 (`--all` lists it). Rows are cut at `[lanes] fleet_max_rows` and say how many were left out.

@@ -63,6 +63,25 @@ def test_a_claim_uses_its_declared_coordinator_and_launch_parent(
     assert _row(repo, "delivery-lane")["class"] == "peer"
 
 
+def test_repeated_adoption_by_the_same_declared_owner_writes_nothing(
+    repo, monkeypatch, undiscoverable_harness
+):
+    if not (PO.proc_start(P.current_pid()) and PO.pid_namespace()):
+        pytest.skip("requires observable process start time and namespace")
+    _add_task(repo)
+    monkeypatch.setenv("DDFLOW_COORDINATOR", "control-east")
+    code, out, err = run_cli(repo, "claim", "T1", "--no-worktree", agent="delivery-lane")
+    assert code == 0, out + err
+
+    code, out, err = run_cli(repo, "lanes", "adopt", "delivery-lane", "--epoch", "1")
+
+    assert code == 0, out + err
+    records = [event.data for event in EventLog(repo).read_all() if event.kind == "lane.owned"]
+    assert [record["epoch"] for record in records] == [1]
+    assert records[0]["pidns"] == ""
+    assert records[0]["launch_parent_pidns"] == PO.pid_namespace()
+
+
 def test_as_agent_records_the_subagent_lane_under_the_server_coordinator(
     repo, monkeypatch, undiscoverable_harness
 ):
