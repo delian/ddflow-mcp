@@ -188,6 +188,13 @@ def test_a_session_store_namespace_cannot_impersonate_typed_chat(log, cfg, tmp_p
     assert not ok
     assert asks_of(_state(log))[row["id"]]["state"] == "pending"
 
+    log.append("ask.answered", row["id"], {
+        "id": row["id"], "outcome": "approved", "by": "x", "human": True,
+        "digest": row["digest"], "via": "harness", "level": 2, "proof": ordinary.tool_use_id,
+        "source": "terminal",
+    })  # fmt: skip
+    assert not C.operator_gate(log, cfg, _canon(), approval_id=row["id"]).ok
+
 
 def test_a_spend_after_the_opt_in_is_switched_off_is_refused(log, cfg, tmp_path):
     row = _file(log, cfg)

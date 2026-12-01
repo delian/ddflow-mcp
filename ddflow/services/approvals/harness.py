@@ -816,21 +816,23 @@ def verify(row: dict[str, Any], cfg: Config) -> bool:
     """Re-check a recorded harness answer from the transcript (the level verifier): the proof
     tool_use id must still be there, answered the way the row records (approve, +window,
     deny, a question's chosen option, or a question's free text). A later duplicate answer to
-    the same question does not undo it."""
+    the same question does not undo it. Above LEVEL, only the structured typed-chat channel
+    can qualify, however another parser's proof id is spelled."""
+    hits = find_all(cfg, row)
+    if row.get("min_level", 0) > LEVEL:
+        hits = [hit for hit in hits if hit.channel == "typed"]
     if row.get("type") == E.QUESTION:
         if row.get("options"):
             # a multiple-choice question records the selected option as the outcome
             return any(
-                _proves(h, row.get("proof"), cfg) and h.answer == row.get("outcome")
-                for h in find_all(cfg, row)
+                _proves(h, row.get("proof"), cfg) and h.answer == row.get("outcome") for h in hits
             )
         return any(
-            _proves(h, row.get("proof"), cfg) and h.answer == row.get("answer")
-            for h in find_all(cfg, row)
+            _proves(h, row.get("proof"), cfg) and h.answer == row.get("answer") for h in hits
         )
     return any(
         _proves(h, row.get("proof"), cfg) and _outcome(h.answer, row["id"]) == row.get("outcome")
-        for h in find_all(cfg, row)
+        for h in hits
     )
 
 
