@@ -158,7 +158,7 @@ def test_wait_for_marker_rides_out_a_slow_start(tmp_path):
         [
             sys.executable,
             "-c",
-            "import sys,time,pathlib; time.sleep(2); pathlib.Path(sys.argv[1]).write_text('ready'); time.sleep(30)",
+            "import os,sys,time,pathlib; time.sleep(2); t=sys.argv[1]+'.tmp'; pathlib.Path(t).write_text('ready'); os.replace(t, sys.argv[1]); time.sleep(300)",
             str(marker),
         ],
     )
