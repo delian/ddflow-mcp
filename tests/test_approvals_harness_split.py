@@ -25,7 +25,8 @@ DEFINED = """
     _codex_answer _note_codex scan _human_text _typed_of _typed_cached scan_typed _session_answer
     _question_parts _question_parts_cached scan_session_store find_all find _declares_native_operation
     _native_proof_owners _proves verify t3_refusal attest attest_pending E harnessreg read_only_rows
-    KILO_DB KILO_TOOL scan_kilo
+    KILO_DB KILO_TOOL scan_kilo _kilo_dbs _kilo_answer _kilo_question_parts
+    _kilo_question_parts_cached
 """.split()
 ORIGINAL_TESTS = """
     test_codex_work_question_reply_is_bound_to_the_native_call
@@ -87,6 +88,12 @@ def test_legacy_kilo_names_resolve_from_the_single_descriptor_store():
     assert H.KILO_DB == stores[0].path
     assert H.KILO_TOOL == stores[0].question_tool
     assert callable(H.scan_kilo)
+    assert callable(H._kilo_dbs)
+    assert H._kilo_answer({"status": "completed", "questions": []}, "q?") == ""
+    assert callable(H._kilo_question_parts)
+    cached = H._kilo_question_parts_cached
+    assert cached.cache_info().maxsize == 64
+    cached.cache_clear()
 
 
 def test_the_old_module_is_gone_and_every_source_part_is_small():

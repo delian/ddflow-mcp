@@ -31,6 +31,33 @@ KILO_DB = _KILO_DESCRIPTOR.path if _KILO_DESCRIPTOR is not None else ""
 KILO_TOOL = _KILO_DESCRIPTOR.question_tool if _KILO_DESCRIPTOR is not None else ""
 
 
+def _kilo_dbs(cfg: Config) -> list[Path]:
+    """Legacy name for the descriptor-owned SQLite candidates (one checked path each)."""
+    return [store.path for store in _session_stores(cfg)]
+
+
+def _kilo_answer(state: Any, question: str) -> str:
+    """Legacy name for extraction from a descriptor-declared question-tool part."""
+    return _session_answer(state, question)
+
+
+def _kilo_question_parts(path: str) -> tuple[tuple[Any, ...], ...]:
+    """Legacy per-stat query adapter using the unique declared legacy store's generated key."""
+    return _kilo_question_parts_cached(path, *_stat_key(path))
+
+
+@lru_cache(maxsize=64)
+def _kilo_question_parts_cached(
+    path: str, mtime_ns: int, size: int, ctime_ns: int = -1
+) -> tuple[tuple[Any, ...], ...]:
+    """Compatibility signature and LRU/cache-control surface over descriptor-owned rows."""
+    if _KILO_DESCRIPTOR is None:
+        return ()
+    return _question_parts_cached(
+        path, KILO_TOOL, mtime_ns, size, ctime_ns, *_stat_key(f"{path}-wal")
+    )
+
+
 def scan_kilo(path: str | Path, question: str, marker: str, since: float) -> list[Attested]:
     """Legacy wrapper over the descriptor-owned session scanner, never a guessed second store."""
     if _KILO_DESCRIPTOR is None:
