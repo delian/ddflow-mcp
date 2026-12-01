@@ -409,3 +409,47 @@ def test_auto_merge_is_not_requested_for_a_head_that_fails(pr_red) -> None:
     assert code == 0, out + err
     assert not forge.calls("pr", "merge")
     assert "auto-merge not requested" in out + err
+
+
+def test_a_marker_excluded_covering_test_still_runs(repo: Path) -> None:
+    """The project's own marker filter must not make a covering test pass by not running."""
+    _project(
+        repo,
+        {
+            "pytest.ini": "[pytest]\nmarkers =\n    slow: slow\naddopts = -m 'not slow'\n",
+            "tests/test_calc.py": (
+                "import pytest\nfrom pkg.calc import double\n\n\n"
+                "def test_double():\n    assert double\n\n\n"
+                "@pytest.mark.slow\ndef test_double_slow():\n    assert double(2) == 4\n"
+            ),
+        },
+    )
+    code, said = _merge(repo, "T1", {"pkg/calc.py": "def double(x):\n    return 3 * x\n"})
+    _held(repo, code, said, "tests/test_calc.py::test_double_slow")
+
+
+def test_an_unreadable_forge_tip_holds_even_when_the_local_base_looks_green(repo: Path) -> None:
+    run_cli(repo, "init")
+    held, proof = RP.forge_merge_hold(
+        repo,
+        Config.load(repo),
+        _state(repo),
+        "T1",
+        base="main",
+        head_sha="d" * 40,
+        tip=lambda: "",
+    )
+    assert "cannot be read" in held and proof is None
+
+
+def test_auto_merge_is_not_armed_on_a_red_base(pr_red) -> None:
+    """The forge would merge later, onto a base no run has seen."""
+    repo, forge = pr_red
+    with (repo / ".ddflow" / "config.toml").open("a") as fh:
+        fh.write('pr_merge = "auto"\n')
+    _change(repo, "T1", CALC_OK)
+    pass_pipeline(repo, "T1", omit=("merge",))
+    code, out, err = run_cli(repo, "merge", "T1", "--model", "claude-opus-5")
+    assert code == 0, out + err
+    assert not forge.calls("pr", "merge")
+    assert "auto-merge not requested" in out + err and "later" in out + err

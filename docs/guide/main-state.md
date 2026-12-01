@@ -42,12 +42,13 @@ The source commit is fixed, merged with the target commit in a clean detached wo
 tests run there. Exactly that source commit lands (on every back-merge too), and the merge is
 refused if the target gained anything but ddflow's own log while the tests ran. The tests are:
 
-- the test files the change adds or modifies, with the marker filter off;
+- the test files the change adds or modifies;
 - the tests the selector finds for each changed code file (`[gates].unit_tests_max_hops`,
   `unit_tests_hub_importers`, `unit_tests_name_max_tests` and the reads index; no file budget);
 - the always-run guards (`[ci].always_tests` and files declaring `ALWAYS = True`).
 
-They run with `[gate.unit_tests].command` and that gate's timeout. Using a file the red test also
+They run with `[gate.unit_tests].command` and that gate's timeout, with the marker filter off
+(`-m ''`): a test the project's own filter would deselect has not been verified. Using a file the red test also
 uses is not by itself a reason to hold. The merge is held when a test fails (one already red on the
 branch included, and the refusal says so), when a changed code file has no covering test, when only
 the whole suite could answer (a hub module, test infrastructure, an unknown file type), when the
@@ -59,9 +60,12 @@ The run's source, target and merged tree, its tests, command, counts and result 
 merge progress and returned as `red_proof`; the full output is kept under `.ddflow/runs/`.
 
 With `[flow].integration = "pr"`, opening a request lands nothing. Before ddflow itself asks the
-forge to merge (`pr_merge = "auto"`, or `on_approval` at `pr sync`) it runs the same tests for the
-request's current head against the base's current tip, so a newer head is run again. A merge a
-person makes on the forge is theirs.
+forge to merge at `pr sync` (`pr_merge = "on_approval"`) it runs the same tests for the request's
+current head against the base's tip on the remote, so a newer head is run again; a tip that cannot
+be read holds, and a base that moved during the run is run again at the next sync. The forge takes
+no expected base, so a commit reaching the base between that check and the forge's merge is not
+seen. `pr_merge = "auto"` is not requested while the base is red: the forge would merge later,
+past any run. A merge a person makes on the forge is theirs.
 
 `UNKNOWN` at a resolved head means no red was established (no suite record, or a post-merge check
 that did not run tests), so no policy applies. A target that cannot be resolved is different: every

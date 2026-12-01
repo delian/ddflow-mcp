@@ -185,50 +185,37 @@ def _run(
     cfg: Config,
     tree: Path,
     gdef: GateDef,
-    chosen: _Chosen,
+    tests: Sequence[str],
     *,
     keep_output: Callable[[str], str] | None,
     tick: Callable[[], None] | None,
     tick_s: float,
 ) -> dict[str, Any]:
-    """The change's own tests, then the covering ones; the `Proof` fields of what they said.
-    The change's own tests run with the marker filter off: a deselected one is not verified."""
-    said: dict[str, Any] = {"result": PASSED, "why": "", "command": "", "counts": ""}
-    commands: list[str] = []
-    counts: list[str] = []
-    for files, every_marker in ((chosen.own, True), (chosen.covering, False)):
-        if not files:
-            continue
-        cmd = TS.run_command(gdef.command, list(files), tree)
-        if not cmd:
-            return {**said, "result": UNAVAILABLE, "why": "the test command does not run pytest"}
-        if every_marker:
-            cmd += " -m ''"
-        outcome, ev = G.run_command_gate(
-            replace(gdef, id=GATE_ID, command=cmd),
-            tree,
-            cfg=cfg,
-            keep_output=keep_output,
-            on_tick=tick,
-            tick_s=tick_s,
-        )
-        commands.append(cmd)
-        line = TC.last_count_line(str(ev.get("tail", "")))
-        counts.append(line)
-        said.update(
-            command=" && ".join(commands),
-            counts=" / ".join(c for c in counts if c),
-            log=str(ev.get("output_log", "")),
-        )
-        if outcome != PASSED:
-            return {
-                **said,
-                "result": outcome,
-                "why": str(ev.get("reason", "")),
-                "failing": tuple(ev.get("failed_tests") or ()),
-            }
-        if not TC.counts_of(line).get(PASSED):
-            return {**said, "result": UNAVAILABLE, "why": f"no test passed in {_some(files)}"}
+    """Run ``tests``; the `Proof` fields of what they said. The marker filter is off: a test
+    the project's own filter deselects has not run, and would not be verified."""
+    cmd = TS.run_command(gdef.command, list(tests), tree)
+    if not cmd:
+        return {"result": UNAVAILABLE, "why": "the test command does not run pytest"}
+    cmd += " -m ''"
+    outcome, ev = G.run_command_gate(
+        replace(gdef, id=GATE_ID, command=cmd),
+        tree,
+        cfg=cfg,
+        keep_output=keep_output,
+        on_tick=tick,
+        tick_s=tick_s,
+    )
+    line = TC.last_count_line(str(ev.get("tail", "")))
+    said = {
+        "result": outcome,
+        "why": str(ev.get("reason", "")),
+        "command": cmd,
+        "counts": line,
+        "log": str(ev.get("output_log", "")),
+        "failing": tuple(ev.get("failed_tests") or ()),
+    }
+    if outcome == PASSED and not TC.counts_of(line).get(PASSED):
+        said.update(result=UNAVAILABLE, why=f"no test passed in {_some(tests)}")
     return said
 
 
@@ -258,14 +245,15 @@ def prove(
             base = replace(base, tree=found.out if found.ok else "", cut_at=chosen.cut_at)
             if chosen.result:
                 return replace(base, result=chosen.result, why=chosen.why)
-            said = _run(cfg, tree, gdef, chosen, keep_output=keep_output, tick=tick, tick_s=tick_s)
+            tests = tuple(sorted({*chosen.own, *chosen.covering}))
+            said = _run(cfg, tree, gdef, tests, keep_output=keep_output, tick=tick, tick_s=tick_s)
     # A run that broke is a run that did not happen: hold, and say why.
     except (OSError, ValueError, RuntimeError, P.TimeoutExpired) as exc:
         return replace(base, why=f"the standalone run broke ({type(exc).__name__}: {exc})"[:600])
     red = set(red_ids)
     return replace(
         base,
-        tests=tuple(sorted({*chosen.own, *chosen.covering})),
+        tests=tests,
         already_red=tuple(i for i in said.get("failing", ()) if i in red),
         **said,
     )
@@ -318,25 +306,34 @@ def forge_merge_hold(
     base: str,
     head_sha: str,
     tip: Callable[[], str],
+    deferred: bool = False,
     **run: Any,
 ) -> tuple[str, Proof | None]:
     """``(why ddflow may not ask the forge to merge ``head_sha`` now, the run)``; ``""`` when it
     may. For the merges ddflow starts itself; a person's merge on the forge is theirs. ``tip``
-    reads the forge's current tip of ``base``: it is read before and after the run. Only
+    reads the forge's current tip of ``base``: it is read before and after the run, and one that
+    cannot be read holds (nothing says the base is not red). ``deferred``: the forge would
+    merge later (auto-merge), so on a red base no run can stand for what it will land on. Only
     promiscuous gates here -- hold, warn and allow keep deciding at `ddflow merge`."""
     if cfg.merge.when_main_red != "promiscuous":
         return "", None
     before = tip()
     states = [MW.current(repo, cfg, st, branch=ref) for ref in (before, base) if ref]
-    if not any(s.head for s in states):
-        return MW.merge_verdict(cfg, states[-1], item)[0], None
     state = next((s for s in states if s.red), None)
-    if state is None or MW.fixes_main(state, item):
+    if state is not None and MW.fixes_main(state, item):
         return "", None
+    mode = "([merge].when_main_red = promiscuous)"
     if not before:
         return (
-            f"{base} is red and its tip on the remote cannot be read, so what the merge would "
-            "land is unknown ([merge].when_main_red = promiscuous)"
+            f"the tip of {base} on the remote cannot be read, so whether it is red and what "
+            f"the merge would land are unknown {mode}"
+        ), None
+    if state is None:
+        return "", None
+    if deferred:
+        return (
+            f"{base} is red and an auto-merge happens later, onto a base no run has seen; a "
+            f"person merges it, or run `ddflow merge` again once {base} is green {mode}"
         ), None
     state = replace(state, branch=base)
     proof = prove(repo, cfg, source_sha=head_sha, target_sha=before, red_ids=state.failing, **run)
@@ -344,6 +341,6 @@ def forge_merge_hold(
     if not refusal and tip() != before:
         refusal = (
             f"{base} moved during the standalone run of {head_sha[:12]}; it is run again at the "
-            "next sync ([merge].when_main_red = promiscuous)"
+            f"next sync {mode}"
         )
     return refusal, proof

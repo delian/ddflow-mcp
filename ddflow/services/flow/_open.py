@@ -159,8 +159,8 @@ def _request_auto_merge(
     out: Opened,
 ) -> None:
     """`[flow].pr_merge = "auto"`: ask the forge to merge once it may. On a red base under
-    promiscuous it is asked only for a head whose tests passed standalone."""
-    held, proof = RP.forge_merge_hold(
+    promiscuous it is not asked: the forge would merge later, past any run made now."""
+    held, _ = RP.forge_merge_hold(
         repo,
         cfg,
         _state(log),
@@ -168,9 +168,8 @@ def _request_auto_merge(
         base=out.base,
         head_sha=info.head_sha,
         tip=lambda: _remote_tip(repo, cfg, out.base),
+        deferred=True,
     )
-    if proof is not None:
-        out.warnings.append(proof.text())
     if held:
         out.warnings.append(f"auto-merge not requested: {held}")
         return
