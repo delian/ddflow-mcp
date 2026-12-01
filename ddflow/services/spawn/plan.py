@@ -259,7 +259,7 @@ def _checks(spec: Spec, inp: Inputs, p: Plan, model: str, name: str) -> str:
     return _flag_checks(spec, inp, p, f)
 
 
-def _route_checks(spec: Spec, inp: Inputs, p: Plan, name: str) -> None:
+def _route_checks(spec: Spec, inp: Inputs, p: Plan, name: str = "") -> None:
     if inp.route and inp.route.problem:
         _refuse(
             p,
@@ -286,6 +286,7 @@ def _route_checks(spec: Spec, inp: Inputs, p: Plan, name: str) -> None:
     if spec.item and inp.item is None:
         _refuse(p, "item_unknown", f"no item {spec.item!r}", "ddflow list")
     if inp.brief_problem:
+        name = name or agent_name(spec)
         _refuse(
             p,
             "brief_failed",
