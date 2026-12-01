@@ -119,10 +119,21 @@ def test_a_sibling_model_still_reaches_tier_model():
     assert GR.review_tier(Config(), "qwen3-32b", "qwen3-14b-q4_k_m") == "model"
 
 
-def test_repository_path_without_a_leaf_does_not_establish_model_tier():
-    cfg = Config()
-    for author, reviewer in (("qwen3-32b", "qwen3-14b/"), ("qwen3-14b/", "qwen3-32b")):
-        assert GR.review_tier(cfg, author, reviewer) == "none"
+@pytest.mark.parametrize(
+    "author,reviewer",
+    [
+        ("qwen3-32b", "qwen3-14b/"),
+        ("qwen3-14b/", "qwen3-32b"),
+        ("qwen3-32b", "claude-sonnet-4-5/"),
+        ("claude-sonnet-4-5/", "qwen3-32b"),
+    ],
+)
+def test_repository_path_without_a_leaf_does_not_establish_independence(author, reviewer):
+    assert GR.review_tier(Config(), author, reviewer) == "none"
+
+
+def test_declared_family_can_prove_independence_without_a_model_id():
+    assert GR.review_tier(Config(), "qwen3-32b", "", "anthropic") == "family"
 
 
 def test_configured_model_prefixes_keep_their_tags():
@@ -146,3 +157,24 @@ def test_complete_refuses_a_quantised_copy_of_the_author(repo, log, cfg):
     G.record(log, cfg, "T1", "critic", "passed", evidence={"model": "qwen3-32b-q4_k_m"}, gates=gd)
     state = fold(log.read_all())
     assert GR.independence_tier(state, cfg, "T1", "Qwen/Qwen3-32B")[0] == "none"
+
+
+@pytest.mark.parametrize(
+    "extra_evidence",
+    [
+        {},
+        {"reviewer_panel": [{"reviewer": "reviewer", "family": "anthropic"}]},
+        {"reviewer_families": ["anthropic"]},
+    ],
+)
+def test_complete_refuses_a_reviewer_with_no_model_leaf(repo, log, cfg, extra_evidence):
+    gd = G.load_gates(repo, cfg)
+    item(log)
+    evidence = {
+        "model": "claude-sonnet-4-5/",
+        "reviewer": "reviewer",
+        "family": "anthropic",
+        **extra_evidence,
+    }
+    G.record(log, cfg, "T1", "critic", "passed", evidence=evidence, gates=gd)
+    assert GR.independence_tier(fold(log.read_all()), cfg, "T1", "qwen3-32b")[0] == "none"

@@ -141,16 +141,20 @@ def _reviewer_fams(
             unapproved.append((gname, who))
             continue
         m = str(rec.evidence.get("model", rec.by) or "").strip()
-        fam = (
-            (
-                _declared_family(rec.evidence)
-                or family_name_of(m, cfg.agent.families)
-                or family_of(m, cfg).strip().lower()
-                or _configured_reviewer_family(m, named_families or {})
+        bare_family = family_name_of(m, cfg.agent.families)
+        malformed = bool(m) and not bare_family and not has_model_name(m)
+        fam = ""
+        if not malformed:
+            fam = (
+                (
+                    _declared_family(rec.evidence)
+                    or bare_family
+                    or family_of(m, cfg)
+                    or _configured_reviewer_family(m, named_families or {})
+                )
+                .strip()
+                .lower()
             )
-            .strip()
-            .lower()
-        )
         # An UNIDENTIFIED identifying reviewer stays anonymous, but does not erase the
         # actual panel families the review recorded (bug B2110668745).
         if not fam:
@@ -160,11 +164,14 @@ def _reviewer_fams(
         # A gate dispatched to several reviewers records only its identifying pass above;
         # the panel's other families are carried in `reviewer_families` so a clean
         # cross-family round is still visible (bug B1a30dc3303).
-        fams += [(gname, ff) for ff in _panel_families(state, rec.evidence) if ff != fam]
+        panel = _panel_families(state, rec.evidence, omit_identifying=malformed)
+        fams += [(gname, ff) for ff in panel if ff != fam]
     return fams, anonymous, unapproved
 
 
-def _panel_families(state: State, evidence: dict[str, Any]) -> list[str]:
+def _panel_families(
+    state: State, evidence: dict[str, Any], *, omit_identifying: bool = False
+) -> list[str]:
     """The panel's other families a review recorded: from `reviewer_panel`, each member's
     family only when its entry is not an unapproved tool-written one; from the older
     `reviewer_families` list otherwise. 'unknown' is never a family (B28cca10042)."""
@@ -174,12 +181,16 @@ def _panel_families(state: State, evidence: dict[str, Any]) -> list[str]:
             m.get("family", "")
             for m in panel
             if isinstance(m, dict)
+            and not (omit_identifying and m.get("reviewer") == evidence.get("reviewer"))
             and not _unapproved_reviewer(
                 state, {"reviewer": m.get("reviewer"), "reviewer_digest": m.get("reviewer_digest")}
             )
         ]
     else:
         raw = list(evidence.get("reviewer_families") or [])
+        if omit_identifying:
+            identifying = str(evidence.get("family") or "").strip().lower()
+            raw = [fam for fam in raw if str(fam or "").strip().lower() != identifying]
     out = [str(f or "").strip().lower() for f in raw]  # a JSON null is no family
     return [f for f in out if f and f != "unknown"]
 
@@ -200,10 +211,10 @@ def _author_identity(author_model: str, cfg: Config) -> tuple[list[str] | None, 
     author is no configured family.
     """
     bare_family = family_name_of(author_model, cfg.agent.families)
-    routed = None if bare_family else router_set(author_model, cfg.agent.routers)
-    author_fam = (
-        (bare_family or family_of(author_model, cfg)).strip().lower() if routed is None else ""
-    )
+    if bare_family or not has_model_name(author_model):
+        return None, bare_family
+    routed = router_set(author_model, cfg.agent.routers)
+    author_fam = family_of(author_model, cfg).strip().lower() if routed is None else ""
     return routed, author_fam
 
 
@@ -278,6 +289,10 @@ def review_tier(cfg: Config, author_model: str, rev_model: str, rev_family: str 
     recognised, or an author that is a bare family or an unknown model, establishes
     nothing. The one place a tier is decided (D-reviewer-independence-soft)."""
     routed, author_fam = _author_identity(author_model, cfg)
+    named = bool(rev_model.strip())
+    named_family = bool(family_name_of(rev_model, cfg.agent.families))
+    if named and not named_family and not has_model_name(rev_model):
+        return "none"
     fam = (
         (_declared_family({"reviewer": "x", "family": rev_family}) or family_of(rev_model, cfg))
         .strip()
@@ -289,8 +304,6 @@ def review_tier(cfg: Config, author_model: str, rev_model: str, rev_family: str 
     if fam not in (routed if routed is not None else [author_fam]):
         return "family"
     bare = bool(family_name_of(author_model, cfg.agent.families))
-    named_family = bool(family_name_of(rev_model, cfg.agent.families))  # a family is no model
-    named = has_model_name(rev_model) and has_model_name(author_model)
     return "model" if routed is None and named and not bare and not named_family else "none"
 
 
