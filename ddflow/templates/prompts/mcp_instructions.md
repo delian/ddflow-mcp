@@ -50,7 +50,9 @@ ddflow manages this repository's work queue. Hooks, leases and gate refusals enf
 2. Claim before you edit: `ddflow_next`, `ddflow_claim` (an isolated worktree), `ddflow_gate_status`, `ddflow_merge`, `ddflow_complete` (PR flow: merge parks the item; take the next, do not complete).
 3. Genuine implementation requests create/select an item, then use `delegate`; status and read-only turns create no lane. Start only approved nonblocking routes. A managed worker implements its item and never delegates onward.
 4. Missing or ambiguous needs: ask the operator, never guess.
-{% if actionable_companions %}5. At first connection, verify companions once with `ddflow_companions`. Ask the operator once for explicit install consent and explicit register consent, record each approval or decline, and do not ask again for that gap in this session. Adopt only the explicitly approved actions.{% endif %}
+{% if actionable_companions %}
+5. At first connection, verify companions once with `ddflow_companions`. Ask the operator once for explicit install consent and explicit register consent, record each approval or decline, and do not ask again for that gap in this session. Adopt only the explicitly approved actions.
+{% endif %}
 6. A tool or reviewer that could not run is `unavailable`, never `passed`. A bug needs a regression test.
 7. Record as you go: the operator's words verbatim (`ddflow_session_prompt`), decisions, bugs before fixing, lessons.
 8. Before ending, for any reason: run `ddflow stop` (shell).
