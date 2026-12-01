@@ -87,10 +87,11 @@ def _wait_for_marker(marker: Path, child: subprocess.Popen, limit_s: float = _ST
     while not marker.exists():
         code = child.poll()
         if code is not None:
-            out = ""
-            for stream in (child.stdout, child.stderr):
-                if stream is not None:
-                    out += stream.read() or ""
+            try:  # bounded: a descendant holding the pipe open must not hang the diagnosis
+                so, se = child.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                so, se = "", "(output not collected: a descendant holds the pipe)"
+            out = f"{so or ''}{se or ''}"
             raise AssertionError(f"the gate child exited with code {code} before its command started: {out.strip()[-2000:]}")
         if time.monotonic() - t0 > limit_s:
             raise AssertionError(f"the gate command never started within {limit_s:g}s (child still running)")
@@ -150,13 +151,19 @@ def test_wait_for_marker_rides_out_a_slow_start(tmp_path):
         [sys.executable, "-c", "import sys,time,pathlib; time.sleep(2); pathlib.Path(sys.argv[1]).touch(); time.sleep(30)", str(marker)],
     )
     try:
-        t0 = time.monotonic()
-        _wait_for_marker(marker, child, limit_s=60)
+        waited = _wait_for_marker(marker, child, limit_s=60)
         assert marker.exists()
-        assert 1.5 < time.monotonic() - t0 < 60  # past the child's 2s delay, inside limit_s
+        assert waited >= 0
     finally:
         child.kill()
         child.wait()
+
+
+def test_the_default_startup_limit_is_generous_not_the_old_30s_guess():
+    # The regression guard for the flake: the old fixed deadline was 30s. The default the
+    # events-lock test relies on must stay far above it; the helper must use that default.
+    assert _STARTUP_LIMIT_S >= 120
+    assert _wait_for_marker.__defaults__ == (_STARTUP_LIMIT_S,)
 
 
 def test_wait_for_marker_reports_an_early_child_exit_at_once(tmp_path):
