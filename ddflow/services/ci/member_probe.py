@@ -200,12 +200,30 @@ def probe_members(
     )
 
 
+def split_ids(text: str) -> list[str]:
+    """The test ids of a comma-separated list: a comma inside a parameter's brackets is part of
+    the id (``test_x[a,b]``)."""
+    out: list[str] = []
+    depth, start = 0, 0
+    for i, ch in enumerate(text):
+        depth += (ch == "[") - (ch == "]" and depth > 0)
+        if ch == "," and depth == 0:
+            out.append(text[start:i])
+            start = i + 1
+    out.append(text[start:])
+    return [t.strip() for t in out if t.strip()]
+
+
 def commit_members(repo: Path, base_sha: str, head: str, names: Mapping[str, str]) -> list[Member]:
     """The first-parent commits of ``base_sha..head`` that change more than ddflow's own
     records, oldest first, each named by ``names`` (sha -> item) or its short sha."""
     listed = W.git(repo, "rev-list", "--first-parent", "--reverse", f"{base_sha}..{head}")
+    if not listed.ok:
+        raise ValueError(
+            f"git could not list {base_sha[:12]}..{head[:12]}: {listed.err or listed.out}"
+        )
     out: list[Member] = []
-    for sha in listed.out.split() if listed.ok else []:
+    for sha in listed.out.split():
         changed = W.git(repo, "diff", "--name-only", f"{sha}^1", sha)
         if changed.ok and all(is_state(p) for p in changed.out.splitlines() if p):
             continue

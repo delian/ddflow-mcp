@@ -80,12 +80,15 @@ def _members(repo: Path, victim: str, cmd: str, spec: str, timeout_s: float, cap
             "bisect", f"the command must contain {B.PLACEHOLDER} where the test list goes"
         )
     command = standalone.sub("", cmd)  # nothing else of the command is touched
-    members = MP.commit_members(repo, base_sha, head_sha, _member_names(repo))
+    try:
+        members = MP.commit_members(repo, base_sha, head_sha, _member_names(repo))
+    except ValueError as exc:
+        return O.nothing("bisect", str(exc), mode="members", state=MP.UNAVAILABLE, victim=victim)
     got = MP.probe_members(
         repo,
         base_sha,
         members,
-        csv_list(victim),
+        MP.split_ids(victim),
         MP.pytest_runner(command, Config.load(repo), timeout_s=timeout_s),
         max_probes=cap,
     )

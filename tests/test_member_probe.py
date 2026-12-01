@@ -358,3 +358,18 @@ def test_a_quoted_placeholder_is_a_placeholder(cmd, monkeypatch, repo):
     )
     API.bisect(repo, FAILING[0], cmd, members="HEAD..HEAD")
     assert seen == ["pytest -q "]
+
+
+def test_a_comma_inside_a_parameter_is_part_of_the_id():
+    assert MP.split_ids("a.py::t[x,y], b.py::u") == ["a.py::t[x,y]", "b.py::u"]
+    assert MP.split_ids("a.py::t[1],a.py::t[2]") == ["a.py::t[1]", "a.py::t[2]"]
+
+
+def test_a_range_git_cannot_list_is_unavailable_not_empty(repo):
+    from ddflow.api import bisect as API
+
+    out = API.bisect(repo, FAILING[0], "pytest {tests}", members="HEAD..HEAD")
+    assert out.exit == 2 and out.data["state"] == MP.UNAVAILABLE  # an empty range
+    base = git(repo, "rev-parse", "HEAD")
+    with pytest.raises(ValueError, match="could not list"):
+        MP.commit_members(repo, base, "0" * 40, {})
