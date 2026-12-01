@@ -52,7 +52,8 @@ def test_a_write_tool_names_its_path(shape, tool):
 @pytest.mark.parametrize("tool", ["view", "grep", "glob", "some-server-tool"])
 def test_a_tool_that_does_not_write_names_no_path(shape, tool):
     """A flat-list hook has no matcher, so every call arrives: judging a read would refuse it,
-    and under a lazy lease would lock the file it only read."""
+    and under a lazy lease would lock the file it only read. A tool not known to write is not
+    judged either, as under Claude's write matcher (`claudehooks.WRITE_MATCHER`)."""
     assert CK.paths_of(_payload(tool, shape({"path": "src/b.py"}))) == []
 
 
@@ -61,10 +62,37 @@ def test_the_editor_view_command_is_a_read(shape):
     assert CK.paths_of(_payload("str_replace_editor", args)) == []
 
 
+PATCH = """*** Begin Patch
+*** Add File: new.py
++x
+*** Update File: src/b.py
+*** Move to: src/c.py
+@@
+-*** Update File: not/a/header.py
+*** Delete File: old.py
+*** End Patch
+"""
+NAMED = ["new.py", "src/b.py", "src/c.py", "old.py"]
+
+
 @pytest.mark.parametrize(
     "args",
-    ["*** Begin Patch", "[1]", '"x"', "", None, 7, [], "[" * 100_000],
-    ids=["patch", "list", "string", "empty", "none", "number", "array", "deep"],
+    [PATCH, {"input": PATCH}, json.dumps({"patch": PATCH}), PATCH.replace("\n", "\r\n")],
+    ids=["text", "object", "json_string", "crlf"],
+)
+def test_apply_patch_names_the_files_of_its_headers(args):
+    """The patch grammar and the argument shape are NOT documented by GitHub and not recorded."""
+    assert CK.paths_of(_payload("apply_patch", args)) == NAMED
+
+
+def test_patch_text_outside_apply_patch_names_nothing():
+    assert CK.paths_of(_payload("edit", PATCH)) == []
+
+
+@pytest.mark.parametrize(
+    "args",
+    ["not a patch", "[1]", '"x"', "", None, 7, [], "[" * 100_000],
+    ids=["text", "list", "string", "empty", "none", "number", "array", "deep"],
 )
 def test_unreadable_arguments_name_nothing(args):
     assert CK.paths_of(_payload("edit", args)) == []

@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -41,6 +42,10 @@ ARG_KEYS = ("tool_input", "toolArgs", "args")
 #: The Copilot tools that write files. Its hook has no matcher, so reads arrive too: judging
 #: one would refuse it, and under a lazy lease would lock the file it only read.
 COPILOT_WRITE_TOOLS = ("create", "edit", "str_replace_editor", "apply_patch")
+#: The lines of an ``apply_patch`` patch text that name a file it writes.
+PATCH_HEADER = re.compile(
+    r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+?)[ \t\r]*$", re.MULTILINE
+)
 REFUSE = 2
 NOTE_CRASH = "ddflow lane hook: the lease check could not run; the call is allowed (not checked)."
 
@@ -67,14 +72,18 @@ def tool_args(payload: Any) -> dict[str, Any]:
 
 
 def paths_of(payload: Any) -> list[str]:
-    """File paths a tool call may write, read from its arguments (`tool_args`)."""
+    """File paths a tool call may write, read from its arguments (`tool_args`); for Copilot's
+    ``apply_patch`` also from the patch's headers, in a bare patch text or a field of one."""
     inp = tool_args(payload)
-    if not inp:
-        return []
-    if "toolArgs" in payload and (
-        payload.get("toolName") not in COPILOT_WRITE_TOOLS or inp.get("command") == "view"
-    ):
-        return []
+    if isinstance(payload, dict) and "toolArgs" in payload:
+        tool = payload.get("toolName")
+        if tool not in COPILOT_WRITE_TOOLS or inp.get("command") == "view":
+            return []
+        if tool == "apply_patch":
+            texts = inp.values() if inp else (payload["toolArgs"],)
+            named = [n for t in texts if isinstance(t, str) for n in PATCH_HEADER.findall(t)]
+            if named:
+                return named
     return [str(inp[k]) for k in PATH_KEYS if isinstance(inp.get(k), str) and inp[k]]
 
 
