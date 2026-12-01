@@ -400,6 +400,23 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
                     alternatives=_alts(offer, state, cfg, item_id, holder, now),
                 )
 
+        # The answer is built BEFORE anything is written: whatever stops it being built (a
+        # long-lived server holding an older `Lease` than this module) must leave no lease
+        # behind a call that then reports failure (Bstale-claim-half-write).
+        lease = Lease(
+            holder=holder,
+            acquired_at=now,
+            renewed_at=now,
+            ttl_s=cfg.lease.ttl_s,
+            session=session,
+            worktree=worktree,
+            branch=branch,
+            globs=mine,
+            note=note,
+            resources=wants,
+            optimistic=optimistic,
+            mode="lazy" if lazy else "declared",
+        )
         _record_claimed_globs(log, it, globs, resources)
         log.append(
             "lease.acquired",
@@ -422,20 +439,7 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
         )
         PK.note_reclaimed(log, state, item_id, holder)
         _tell(granted)
-        return Lease(
-            holder=holder,
-            acquired_at=now,
-            renewed_at=now,
-            ttl_s=cfg.lease.ttl_s,
-            session=session,
-            worktree=worktree,
-            branch=branch,
-            globs=mine,
-            note=note,
-            resources=wants,
-            optimistic=optimistic,
-            mode="lazy" if lazy else "declared",
-        )
+        return lease
 
 
 def _prejudge(

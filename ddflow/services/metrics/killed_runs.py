@@ -30,13 +30,17 @@ def _facts_of(evidence: dict[str, Any]) -> dict[str, Any] | None:
     """The kill an outcome's evidence records, normalised; None when it records none."""
     kill = evidence.get("kill")
     if isinstance(kill, dict) and kill.get("signal"):
+        sender_comm = str(kill.get("sender_comm") or UNREADABLE)
+        sender_pid = int(kill.get("sender_pid") or 0)
+        sender = kill.get("sender")
+        known = sender == "known" if sender else sender_comm not in (UNREADABLE, "unreadable")
         return {
             "signal": str(kill["signal"]),
-            "sender_comm": str(kill.get("sender_comm") or UNREADABLE),
-            "sender_pid": int(kill.get("sender_pid") or 0),
+            "sender_comm": sender_comm,
+            "sender_pid": sender_pid,
             "owner_alive": kill.get("owner_alive"),
             "lost_s": max(0.0, float(kill.get("lost_s") or 0.0)),
-            "recorded": int(kill.get("sender_pid") or 0) > 0,
+            "recorded": sender_pid > 0 and known,
         }
     if name := evidence.get("terminated_by"):
         return {
