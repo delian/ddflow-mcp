@@ -231,11 +231,7 @@ def test_cold_read_oserror_becomes_blocked(repo, monkeypatch, pause):
     assert not [a for a in result.data["actions"] if a["verb"] in {"recover", "resume", "refill"}]
 
     cursor = result.data["fingerprint"]
-    again = dispatch(repo, agent="controller", mode="tick", briefs=False, pause=pause, since=cursor)
-    assert again.exit == 2 and again.data["state"] == "blocked"
-    assert again.data["fingerprint"] == cursor
-    assert again.data["unchanged"] is True and again.data["actions"] == []
-    assert not [ev for ev in EventLog(repo).read_all() if ev.kind == "dispatch.acted"]
+    _assert_repeated_cold_wait_is_unchanged(repo, pause, cursor)
 
     if pause is None:
         monkeypatch.setattr(dispatch_api, "_make_pause_proof", original)
@@ -245,6 +241,14 @@ def test_cold_read_oserror_becomes_blocked(repo, monkeypatch, pause):
         assert any(
             a["verb"] == "refill" and a["item"] == "READY" for a in recovered.data["actions"]
         )
+
+
+def _assert_repeated_cold_wait_is_unchanged(repo, pause, cursor):
+    again = dispatch(repo, agent="controller", mode="tick", briefs=False, pause=pause, since=cursor)
+    assert again.exit == 2 and again.data["state"] == "blocked"
+    assert again.data["fingerprint"] == cursor
+    assert again.data["unchanged"] is True and again.data["actions"] == []
+    assert not [ev for ev in EventLog(repo).read_all() if ev.kind == "dispatch.acted"]
 
 
 def test_torn_existing_audit_cannot_publish_ready_or_duplicate(repo):
