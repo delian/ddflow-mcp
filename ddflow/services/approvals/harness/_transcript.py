@@ -59,11 +59,14 @@ class Attested:
 
 
 def _resolved(raw: str | Path) -> Path:
-    path = Path(raw).expanduser()
     try:
-        return path.resolve()  # collapse a symlink alias: the same store is read once
-    except (OSError, RuntimeError):
-        return path.absolute()  # an untraversable component or symlink loop: keep the spelling
+        path = Path(raw).expanduser()
+        try:
+            return path.resolve()  # collapse a symlink alias: the same store is read once
+        except (OSError, RuntimeError):
+            return path.absolute()
+    except (OSError, RuntimeError, ValueError):
+        return Path("/__ddflow_unresolved_transcript_root__")  # an invalid home names no store
 
 
 def _dirs(cfg: Config) -> list[Path]:
@@ -161,8 +164,8 @@ def _lines(path: str) -> tuple[str, ...]:
 def _lines_cached(path: str, mtime_ns: int, size: int, ctime_ns: int = -1) -> tuple[str, ...]:
     try:
         return tuple(Path(path).read_text(errors="replace").splitlines())
-    except OSError:
-        return ()  # a discovered file rotated away is unavailable, never an exception per ask
+    except FileNotFoundError:
+        return ()  # a rotated file cannot answer; a transient unrelated OSError is NOT cached empty
 
 
 def _answers_of(

@@ -43,18 +43,25 @@ def _kilo_answer(state: Any, question: str) -> str:
 
 def _kilo_question_parts(path: str) -> tuple[tuple[Any, ...], ...]:
     """Legacy per-stat query adapter using the unique declared legacy store's generated key."""
-    return _kilo_question_parts_cached(path, *_stat_key(path))
+    generation = (*_stat_key(path), *_stat_key(f"{path}-wal"))
+    return _kilo_question_parts_cached(path, *generation)
 
 
 @lru_cache(maxsize=64)
 def _kilo_question_parts_cached(
-    path: str, mtime_ns: int, size: int, ctime_ns: int = -1
+    path: str,
+    mtime_ns: int,
+    size: int,
+    ctime_ns: int = -1,
+    wal_mtime_ns: int = -1,
+    wal_size: int = -1,
+    wal_ctime_ns: int = -1,
 ) -> tuple[tuple[Any, ...], ...]:
     """Compatibility signature and LRU/cache-control surface over descriptor-owned rows."""
     if _KILO_DESCRIPTOR is None:
         return ()
     return _question_parts_cached(
-        path, KILO_TOOL, mtime_ns, size, ctime_ns, *_stat_key(f"{path}-wal")
+        path, KILO_TOOL, mtime_ns, size, ctime_ns, wal_mtime_ns, wal_size, wal_ctime_ns
     )
 
 
@@ -205,7 +212,11 @@ def scan_session_store(
     """
     found: list[Attested] = []
     for pid, created, raw in _question_parts(store):
-        if raw is None or not isinstance(created, (int, float)) or isinstance(created, bool):
+        if (
+            not isinstance(raw, str)
+            or not isinstance(created, (int, float))
+            or isinstance(created, bool)
+        ):
             continue  # a NULL/malformed time_created/data the SQL filter once dropped: skip, never compare
         if created < since * 1000 or marker not in raw:
             continue

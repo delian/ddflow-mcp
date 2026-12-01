@@ -158,7 +158,6 @@ def test_an_operation_prefix_does_not_turn_an_ordinary_result_into_native_eviden
 
 def test_a_session_proof_cannot_impersonate_a_declared_native_operation(cfg, tmp_path, monkeypatch):
     """Native operation names are proof channels too, not aliases for a session harness."""
-    root = tmp_path / "native"
     monkeypatch.setattr(
         H.harnessreg,
         "load_in",
@@ -167,8 +166,8 @@ def test_a_session_proof_cannot_impersonate_a_declared_native_operation(cfg, tmp
                 id="codex",
                 transcripts=SimpleNamespace(
                     none=False,
-                    root=(str(root),),
-                    session_db="",
+                    root=(str(tmp_path),),
+                    session_db=str(tmp_path / "store.db"),
                     question_tool=H.CODEX_WORK_QUESTION,
                 ),
             )
@@ -254,6 +253,7 @@ def test_native_and_ordinary_answers_keep_transcript_order_without_timestamps(
         entry.pop("timestamp", None)
     _transcript(cfg, "rollout-ordered", [*native, *ordinary])
 
+    assert {candidate.answer for candidate in H.find_all(cfg, row)} == {yes, no}
     hit = H.find(cfg, row)
     assert hit is not None and hit.answer == no and hit.tool_use_id == "U1"
 
@@ -330,6 +330,7 @@ def test_old_codex_reply_proof_is_not_accepted_under_another_registered_harness(
     tool = "request_user_input_async"
     call_id = "call_cross_harness"
     codex_root = Path(cfg.approvals.transcript_dirs[0]) / "codex-sessions"
+    other_root = codex_root.parent / "other-native-sessions"
     cfg.approvals.transcript_dirs = [str(codex_root)]
     monkeypatch.setattr(
         H.harnessreg,
@@ -343,7 +344,16 @@ def test_old_codex_reply_proof_is_not_accepted_under_another_registered_harness(
                     session_db="",
                     question_tool="request_user_input_async",
                 ),
-            )
+            ),
+            SimpleNamespace(
+                id="other",
+                transcripts=SimpleNamespace(
+                    none=False,
+                    root=(str(other_root),),
+                    session_db="",
+                    question_tool="question",
+                ),
+            ),
         ],
     )
 
@@ -417,7 +427,8 @@ def test_old_codex_reply_proof_is_not_accepted_under_another_registered_harness(
         cfg,
     )
 
-    kilo_like = codex_path.with_name("codex.jsonl")
+    kilo_like = other_root / "rollout-copied.jsonl"
+    other_root.mkdir(parents=True, exist_ok=True)
     kilo_like.write_text(codex_path.read_text())
     outside_hit = H.Attested(
         tool_use_id=f"{tool}:{call_id}:0",
@@ -454,7 +465,7 @@ def test_a_same_size_transcript_rewrite_invalidates_cache(cfg):
     assert H._lines(str(path)) == ('{"value": 2}',)
 
 
-def test_transcript_caches_are_bounded_and_broken_files_are_skipped(cfg):
+def test_transcript_caches_are_bounded_and_broken_files_are_skipped(cfg, monkeypatch):
     root = Path(cfg.approvals.transcript_dirs[0])
     good = _transcript(cfg, "good", [{"value": 1}])
     (good.parent / "rotated.jsonl").symlink_to(good.parent / "missing.jsonl")
@@ -463,11 +474,26 @@ def test_transcript_caches_are_bounded_and_broken_files_are_skipped(cfg):
     assert H._answers_cached.cache_info().maxsize == 64
     assert H._typed_cached.cache_info().maxsize == 64
     assert H._lines(str(good.parent / "missing.jsonl")) == ()
+    cfg.approvals.transcript_dirs = ["~ddflow-no-such-user/transcripts", str(root)]
+    assert H._files(cfg, 0) == [good]
+    H._lines_cached.cache_clear()
+    real_read = Path.read_text
+
+    def denied(self, *args, **kwargs):
+        raise OSError("EMFILE")
+
+    monkeypatch.setattr(Path, "read_text", denied)
+    with pytest.raises(OSError, match="EMFILE"):
+        H._lines(str(good))
+    monkeypatch.setattr(Path, "read_text", real_read)
+    assert H._lines(str(good)) == ('{"value": 1}',)
     assert root.is_dir()  # the fabricated root, never a host transcript directory
 
 
 def test_typed_only_orders_its_own_dated_answers_not_irrelevant_extracted_rows(monkeypatch, cfg):
-    undated_ordinary = H.Attested("ordinary", "Approve Q1", "", "ordinary.jsonl")
+    undated_ordinary = H.Attested(
+        "ordinary", "Approve Q1", "2026-04-01T00:00:00Z", "ordinary.jsonl"
+    )
     newer_typed = H.Attested(
         "typed:new", "Deny Q1", "2026-03-01T00:00:00Z", "deny.jsonl", channel="typed"
     )
@@ -481,11 +507,19 @@ def test_typed_only_orders_its_own_dated_answers_not_irrelevant_extracted_rows(m
     assert H.find(cfg, {}, typed_only=True) is newer_typed
 
 
+def test_a_dated_denial_after_an_untimed_approval_wins(monkeypatch, cfg):
+    earlier_approval = H.Attested("older", "Approve Q1", "", "one.jsonl")
+    dated_denial = H.Attested("deny", "Deny Q1", "2026-12-01T00:00:00Z", "one.jsonl")
+    monkeypatch.setattr(H._core, "find_all", lambda config, row: [earlier_approval, dated_denial])
+
+    assert H.find(cfg, {}) is dated_denial
+
+
 def test_malformed_tool_use_input_does_not_hide_the_next_valid_answer(log, cfg):
     row = _file(log, cfg)
     malformed = {"type": "assistant", "uuid": "bad"}
     malformed["message"] = {
-        "content": [{"type": "tool_use", "id": "Ubad", "name": H.TOOL, "input": []}]
+        "content": [{"type": "tool_use", "id": "Ubad", "name": H.TOOL, "input": "malformed"}]
     }
     yes, _no = H.labels(row["id"])
     _transcript(
@@ -686,6 +720,7 @@ def test_a_legacy_proof_does_not_invent_a_missing_operation_namespace(cfg, tmp_p
         answer="Approve Q1",
         at="2026-10-23T10:00:00Z",
         file=str(root / "rollout-1.jsonl"),
+        channel="native",
     )
     cfg.approvals.transcript_dirs = [str(root)]
     monkeypatch.setattr(

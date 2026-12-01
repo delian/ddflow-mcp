@@ -350,6 +350,8 @@ def test_session_cache_tracks_database_and_wal_generations(tmp_path):
     store = H._SessionStore("fixture", path, "question")
     H._question_parts_cached.cache_clear()
     assert H._question_parts(store) == ()
+    H._kilo_question_parts_cached.cache_clear()
+    assert H._kilo_question_parts(str(path)) == ()
     before = H._session._stat_key(path)
     con.execute(
         "INSERT INTO part VALUES (?, ?, ?)",
@@ -360,8 +362,10 @@ def test_session_cache_tracks_database_and_wal_generations(tmp_path):
     assert Path(f"{path}-wal").exists()
     assert len(read_only_rows(path, "SELECT id, time_created, data FROM part")) == 1
     assert len(H._question_parts(store)) == 1  # RED while the key names only the main DB stat
+    assert len(H._kilo_question_parts(str(path))) == 1  # and the legacy adapter misses no WAL row
     con.close()
     H._question_parts_cached.cache_clear()
+    H._kilo_question_parts_cached.cache_clear()
 
 
 def test_session_cache_is_bounded():

@@ -1,0 +1,48 @@
+"""ApprovalSite conformance plus the real adapter's fail-closed layer contract."""
+
+from __future__ import annotations
+
+from ddflow.adapters.approval_site import SystemApprovalSite
+from ddflow.adapters.fakes.approval_site import FakeApprovalSite
+from ddflow.config import Config
+
+
+def _cases(site):
+    cfg = Config()
+    assert site.forbidden(cfg, [], lambda path: {}) is False
+    cfg.approvals.forbid_chat_for_t3 = True
+    assert site.forbidden(cfg, [], lambda path: {}) is True
+
+
+def _real(monkeypatch):
+    monkeypatch.delenv("DDFLOW_APPROVALS_FORBID_CHAT_FOR_T3", raising=False)
+    return SystemApprovalSite()
+
+
+CONFORMANCE = {"ApprovalSite": {"real": _real, "cases": _cases}}
+
+
+def test_system_site_fails_closed_on_a_dangling_layer_and_a_read_error(tmp_path):
+    cfg = Config()
+    broken = tmp_path / "broken"
+    broken.symlink_to(tmp_path / "missing")
+
+    def unused(path):
+        raise AssertionError("a dangling layer must not reach the loader")
+
+    assert SystemApprovalSite().forbidden(cfg, [broken], unused) is True
+
+    permission_error = tmp_path / "permission-error"
+    permission_error.touch()
+
+    def unreadable(path):
+        raise OSError("permission denied")
+
+    assert SystemApprovalSite().forbidden(cfg, [permission_error], unreadable) is True
+
+
+def test_fake_can_override_the_merged_value_without_ambient_monkeypatches():
+    cfg = Config()
+    assert FakeApprovalSite(result=True).forbidden(cfg, [], lambda path: {}) is True
+    cfg.approvals.forbid_chat_for_t3 = True
+    assert FakeApprovalSite(result=False).forbidden(cfg, [], lambda path: {}) is False

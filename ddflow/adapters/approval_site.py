@@ -24,7 +24,11 @@ _TRUE = ("1", "true", "yes", "on")
 @port
 @runtime_checkable
 class ApprovalSite(Protocol):
-    """Layer/environment input for a T3 chat restriction."""
+    """Layer/environment input for a T3 chat restriction.
+
+    Default: ddflow.adapters.approval_site.SystemApprovalSite; shared deterministic tests use
+    ddflow.adapters.fakes.approval_site.FakeApprovalSite.
+    """
 
     def forbidden(
         self,

@@ -15,8 +15,6 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from conftest import run_cli
-
 from approvals_harness_support import (
     _answered,
     _approved_row,
@@ -26,6 +24,8 @@ from approvals_harness_support import (
     _state,
     _transcript,
 )
+from conftest import run_cli
+
 from ddflow.core.handlers.asks import asks_of
 from ddflow.services.approvals import consume as C
 from ddflow.services.approvals import harness as H
@@ -189,8 +189,10 @@ def test_harness_imports_no_http_roots_and_holds_no_http_home_entry():
 
     here = Path(__file__).resolve().parents[1]
     harness = here / "ddflow" / "services" / "approvals" / "harness"
+    parts = list(harness.glob("*.py"))
+    assert parts, "scan zero harness files would make the no-network assertion vacuous"
     roots = set()
-    for part in harness.glob("*.py"):
+    for part in parts:
         for node in ast.walk(ast.parse(part.read_text("utf-8"))):
             if isinstance(node, ast.Import):
                 roots.update(n.name.split(".")[0] for n in node.names)

@@ -146,6 +146,8 @@ def test_scan_session_store_skips_a_null_timestamp_or_data_row(monkeypatch):
             (3, "not-a-number", "{}"),
             (4, 123, "null"),
             (5, 123, "[]"),
+            (6, 123, b"{}"),
+            (7, 123, 5),
         )
 
     H._question_parts_cached.cache_clear()  # do not inherit the preceding test's missing-file miss

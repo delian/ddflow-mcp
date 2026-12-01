@@ -82,15 +82,15 @@ def _typed(row):
             "message": {"content": f"approve {row['id']} {row['digest'][:8]}"}}  # fmt: skip
 
 
-def test_t3_restriction_can_be_injected_without_touching_ambient_state(cfg):
-    class Site:
-        def forbidden(self, config, layers, load):
-            return config.approvals.forbid_chat_for_t3 is True
+def test_t3_restriction_can_be_injected_without_touching_ambient_state(cfg, monkeypatch):
+    from ddflow.adapters.fakes.approval_site import FakeApprovalSite
 
-    cfg.approvals.forbid_chat_for_t3 = True
-    assert H._forbidden(cfg, site=Site()) is True
     cfg.approvals.forbid_chat_for_t3 = False
-    assert H._forbidden(cfg, site=Site()) is False
+    monkeypatch.setenv("DDFLOW_APPROVALS_FORBID_CHAT_FOR_T3", "0")
+    assert H._forbidden(cfg, site=FakeApprovalSite(result=True)) is True
+    cfg.approvals.forbid_chat_for_t3 = True
+    monkeypatch.setenv("DDFLOW_APPROVALS_FORBID_CHAT_FOR_T3", "1")
+    assert H._forbidden(cfg, site=FakeApprovalSite(result=False)) is False
 
 
 def test_a_typed_answer_approves_a_t3_act_and_is_graded(log, cfg):
