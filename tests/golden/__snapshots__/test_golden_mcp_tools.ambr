@@ -99,6 +99,10 @@
           "type": "string",
           "description": "A commit already on the base that holds the fix (the fix task was claimed after it landed): the test must fail on ..."
          },
+         "fix_commit": {
+          "type": "string",
+          "description": "Repair commit on the reporting item's unmerged branch. ..."
+         },
          "lint_exempt": {
           "type": "string",
           "description": "For a CI-filed LINT bug (a check that is not a test, e.g. ..."
