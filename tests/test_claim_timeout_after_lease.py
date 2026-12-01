@@ -1,0 +1,84 @@
+"""B-claim-timeout-after-lease: event append contention after lease acquisition must not
+make claim return could-not-run while holding the lease and worktree."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from conftest import run_cli
+
+from ddflow.api.lifecycle import claim
+from ddflow.core import outcome as O
+from ddflow.infra.log import EventLog
+from ddflow.infra.log._lock import AppendLockTimeout
+
+
+@pytest.fixture
+def project(repo: Path) -> Path:
+    assert run_cli(repo, "init")[0] == 0
+    assert run_cli(repo, "task", "add", "T1", "--title", "one", "--globs", "a.txt")[0] == 0
+    return repo
+
+
+def test_claim_returns_consistent_lease_when_post_bind_append_times_out(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_append = EventLog.append
+
+    def flaky_append(self, kind: str, subject: str, data=None, **kwargs):
+        if kind == "item.started":
+            raise AppendLockTimeout("contended events.lock (waited 30s)")
+        return real_append(self, kind, subject, data, **kwargs)
+
+    monkeypatch.setattr(EventLog, "append", flaky_append)
+
+    out = claim(project, "T1", agent="me")
+    assert out.ok, f"expected claim to succeed, got exit={out.exit} reason={out.reason}"
+    assert out.data["item"] == "T1"
+    assert out.data["holder"] == "me"
+    assert out.data["worktree"]
+    assert Path(out.data["worktree"]).is_dir()
+    assert out.data["branch"] == "ddflow/T1"
+
+
+def test_claim_handles_timeout_during_worktree_bind_without_silent_could_not_run(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_append = EventLog.append
+
+    def always_timeout_after_lease(self, kind: str, subject: str, data=None, **kwargs):
+        if kind in ("worktree.created", "lease.released"):
+            raise AppendLockTimeout("contended events.lock (waited 30s)")
+        return real_append(self, kind, subject, data, **kwargs)
+
+    monkeypatch.setattr(EventLog, "append", always_timeout_after_lease)
+
+    out = claim(project, "T1", agent="me")
+    assert out.exit != O.NOTHING, "must not return could-not-run while holding the lease"
+    assert not out.ok
+    assert "lease" in (out.reason or "").lower()
+    assert "T1" in (out.reason or "")
+
+
+def test_claim_releases_lease_when_worktree_bind_times_out_and_undo_succeeds(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_append = EventLog.append
+
+    def timeout_bind_only(self, kind: str, subject: str, data=None, **kwargs):
+        if kind == "worktree.created":
+            raise AppendLockTimeout("contended events.lock (waited 30s)")
+        return real_append(self, kind, subject, data, **kwargs)
+
+    monkeypatch.setattr(EventLog, "append", timeout_bind_only)
+
+    with pytest.raises(AppendLockTimeout):
+        claim(project, "T1", agent="me")
+
+    rc, out, _ = run_cli(project, "--json", "show", "T1")
+    assert rc == 0
+    data = json.loads(out)
+    assert not (data.get("item", data).get("lease"))
+
