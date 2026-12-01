@@ -7,7 +7,7 @@ import re
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -55,6 +55,7 @@ class Attested:
     at: str
     file: str
     channel: str = "transcript"  #: parser identity, independent of any harness/proof string prefix
+    order: int = field(default=-1, compare=False)  #: physical row order, not proof identity
 
 
 def _resolved(raw: str | Path) -> Path:
@@ -166,7 +167,7 @@ def _lines_cached(path: str, mtime_ns: int, size: int, ctime_ns: int = -1) -> tu
 
 def _answers_of(
     path: str, question_tool: str | tuple[str, ...] = CODEX_WORK_QUESTION
-) -> tuple[tuple[str, str, str, str, str], ...]:
+) -> tuple[tuple, ...]:
     """Accepted answers by file stat and declared native operation (bug Bdb4ef97bd5).
 
     Per-ask scans share one extraction. Changed files or a different operation force a new read;
@@ -206,7 +207,11 @@ def _note_uses(
 
 
 def _note_results(
-    out: list, uses: dict[str, tuple[str | None, list[str]]], row: dict[str, Any], content: list
+    out: list,
+    uses: dict[str, tuple[str | None, list[str]]],
+    row: dict[str, Any],
+    content: list,
+    ordinal: int,
 ) -> None:
     """The accepted answers of a user row for exact questions one of its tool_uses asked."""
     for b in content:
@@ -232,18 +237,18 @@ def _note_results(
         at = str(row.get("timestamp") or "")
         for question in questions:
             if question and (ans := _text(answers.get(question))):
-                out.append((question, tid, ans, at, "transcript"))
+                out.append((question, tid, ans, at, "transcript", ordinal))
 
 
 @lru_cache(maxsize=64)
 def _answers_cached(
     path: str, question_tool: tuple[str, ...], mtime_ns: int, size: int, ctime_ns: int = -1
-) -> tuple[tuple[str, str, str, str, str], ...]:
+) -> tuple[tuple, ...]:
     uses: dict[str, tuple[str | None, list[str]]] = {}  # tool_use id -> (uuid, questions)
     codex_calls: dict[str, tuple[str, list]] = {}
     codex_accepted: set[str] = set()
-    out: list[tuple[str, str, str, str]] = []
-    for line in _lines_cached(path, mtime_ns, size, ctime_ns):
+    out: list[tuple] = []
+    for ordinal, line in enumerate(_lines_cached(path, mtime_ns, size, ctime_ns)):
         try:
             row = json.loads(line)
         except ValueError:
@@ -252,7 +257,7 @@ def _answers_cached(
             continue
         if row.get("type") == "response_item":
             if question_tool:
-                _note_codex(out, codex_calls, codex_accepted, row, question_tool)
+                _note_codex(out, codex_calls, codex_accepted, row, question_tool, ordinal)
             continue
         message = row.get("message") or {}
         if not isinstance(message, dict):
@@ -263,7 +268,7 @@ def _answers_cached(
         if row.get("type") == "assistant":
             _note_uses(uses, row, content)
         elif row.get("type") == "user":
-            _note_results(out, uses, row, content)
+            _note_results(out, uses, row, content, ordinal)
     return tuple(out)
 
 
@@ -335,6 +340,7 @@ def _note_codex(
     accepted: set[str],
     row: dict,
     question_tool: tuple[str, ...],
+    ordinal: int,
 ) -> None:
     """Bind a Codex Work user reply to the exact question in the accepted tool call."""
     payload = row.get("payload")
@@ -356,7 +362,7 @@ def _note_codex(
     elif kind == "message":
         for reply in _codex_replies(payload):
             if found := _codex_answer(reply, calls, accepted):
-                out.append((*found, str(row.get("timestamp") or ""), "native"))
+                out.append((*found, str(row.get("timestamp") or ""), "native", ordinal))
 
 
 def scan(
@@ -371,8 +377,8 @@ def scan(
     as a substring of ``question``; caching is by file stat and native operation.
     """
     return [
-        Attested(tid, ans, at, str(path), channel=channel)
-        for q, tid, ans, at, channel in _answers_of(str(path), question_tool)
+        Attested(tid, ans, at, str(path), channel=channel, order=ordinal)
+        for q, tid, ans, at, channel, ordinal in _answers_of(str(path), question_tool)
         if q == question
     ]
 
@@ -394,7 +400,7 @@ def _human_text(row: dict[str, Any]) -> str:
     return ""
 
 
-def _typed_of(path: str) -> tuple[tuple[str, str, str, str, str], ...]:
+def _typed_of(path: str) -> tuple[tuple, ...]:
     """Every answer the person TYPED in their own chat -- ``(ask id, Approve|Deny, prefix,
     at, uuid)`` -- extracted, cached by the file's stat (bug Bdb4ef97bd5). A user row the
     harness marked ``origin.kind == human`` whose whole text is `approve|deny <request id>
@@ -405,11 +411,9 @@ def _typed_of(path: str) -> tuple[tuple[str, str, str, str, str], ...]:
 
 
 @lru_cache(maxsize=64)
-def _typed_cached(
-    path: str, mtime_ns: int, size: int, ctime_ns: int = -1
-) -> tuple[tuple[str, str, str, str, str], ...]:
-    out: list[tuple[str, str, str, str, str]] = []
-    for line in _lines_cached(path, mtime_ns, size, ctime_ns):
+def _typed_cached(path: str, mtime_ns: int, size: int, ctime_ns: int = -1) -> tuple[tuple, ...]:
+    out: list[tuple] = []
+    for ordinal, line in enumerate(_lines_cached(path, mtime_ns, size, ctime_ns)):
         try:
             row = json.loads(line)
         except ValueError:
@@ -428,7 +432,7 @@ def _typed_cached(
             continue
         word = "Approve" if m.group(1).lower() == "approve" else "Deny"
         out.append((m.group(2), word, m.group(3).lower(), str(row.get("timestamp") or ""),
-                    str(row.get("uuid", ""))))  # fmt: skip
+                    str(row.get("uuid", "")), ordinal))  # fmt: skip
     return tuple(out)
 
 
@@ -436,8 +440,17 @@ def scan_typed(path: Path, ask: dict[str, Any], min_chars: int) -> list[Attested
     """Answers the person TYPED in their chat for exactly this ask (bug Bdb4ef97bd5: extracted
     once per process, then filtered, instead of re-walking the file per ask)."""
     found: list[Attested] = []
-    for ask_id, word, prefix, at, uuid in _typed_of(str(path)):
+    for ask_id, word, prefix, at, uuid, ordinal in _typed_of(str(path)):
         if ask_id != ask["id"] or len(prefix) < min_chars or not ask["digest"].startswith(prefix):
             continue
-        found.append(Attested(f"typed:{uuid}", f"{word} {ask_id}", at, str(path), channel="typed"))
+        found.append(
+            Attested(
+                f"typed:{uuid}",
+                f"{word} {ask_id}",
+                at,
+                str(path),
+                channel="typed",
+                order=ordinal,
+            )
+        )
     return found

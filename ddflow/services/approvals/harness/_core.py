@@ -192,6 +192,7 @@ def find_all(cfg: Config, row: dict[str, Any]) -> list[Attested]:
     hits: list[Attested] = []
     surfaced = _surfaced_question(row)
     for path in _transcript._files(cfg, since):
+        page: list[Attested] = []
         question_tools = tuple(sorted(_transcript._native_tools(cfg, path)))
         for hit in scan(path, surfaced, row["id"], question_tools):
             if hit.channel == "native":
@@ -204,8 +205,9 @@ def find_all(cfg: Config, row: dict[str, Any]) -> list[Attested]:
                     continue
                 if len(owners) != 1:
                     continue  # never record what verification must reject under the same config
-            hits.append(hit)
-        hits += scan_typed(path, row, cfg.approvals.min_digest_chars)
+            page.append(hit)
+        page += scan_typed(path, row, cfg.approvals.min_digest_chars)
+        hits += sorted(page, key=lambda h: h.order)  # physical row order across parser channels
     for store in _session._session_stores(cfg):
         hits += _session.scan_session_store(store, surfaced, row["id"], since)
     if hits and all(h.at for h in hits):

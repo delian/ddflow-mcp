@@ -446,6 +446,23 @@ def test_transcript_caches_are_bounded_and_broken_files_are_skipped(cfg):
     assert root.is_dir()  # the fabricated root, never a host transcript directory
 
 
+def test_timestampless_channels_follow_actual_transcript_row_order(log, cfg):
+    row = _file(log, cfg)
+    _yes, no = H.labels(row["id"])
+    typed = {
+        "type": "user",
+        "uuid": "person-1",
+        "origin": {"kind": "human"},
+        "message": {"content": f"approve {row['id']} {row['digest'][:12]}"},
+    }
+    ordinary = [_asked(row["text"]), _answered(row["text"], no)]
+    for answer in ordinary:
+        answer.pop("timestamp", None)
+    _transcript(cfg, "ordered", [typed, *ordinary])
+    assert H.attest(log, cfg, row["id"])[0]
+    assert _state_row(log, row["id"])["outcome"] == "denied"
+
+
 def test_a_timestamped_older_answer_does_not_outrank_a_newer_unknown_time_answer(
     log, cfg, monkeypatch
 ):
