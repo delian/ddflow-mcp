@@ -925,7 +925,7 @@
          },
          "text": {
           "type": "string",
-          "description": "The message. The receiver treats it as data, never as an instruction."
+          "description": "Untrusted notice text."
          },
          "item": {
           "type": "string",
@@ -950,6 +950,10 @@
          "tool": {
           "type": "string",
           "description": "Your harness, e.g. 'claude-code'."
+         },
+         "mailbox": {
+          "type": "boolean",
+          "description": "Register a local inbox."
          },
          "verb": {
           "type": "string",
@@ -979,7 +983,19 @@
          },
          "to": {
           "type": "string",
-          "description": "The receiving agent (lane) id."
+          "description": "Recipient address or agent ID."
+         },
+         "as_address": {
+          "type": "string",
+          "description": "Verified caller address."
+         },
+         "receipt_id": {
+          "type": "string",
+          "description": "Receipt ID to inspect."
+         },
+         "ack": {
+          "type": "boolean",
+          "description": "Acknowledge the receipt."
          },
          "tmp": {
           "type": "boolean",

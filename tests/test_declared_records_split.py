@@ -35,6 +35,8 @@ PATHS = [
     ("session", "prompt"),
     ("session", "message"),
     ("session", "inbox"),
+    ("session", "receipt"),
+    ("session", "ack"),
     ("session", "note"),
     ("session", "adopt-orphans"),
     ("session", "end"),
