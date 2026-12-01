@@ -20,7 +20,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from ddflow.config import Config
+from ddflow.config import Config, router_set
 from ddflow.core.model import fold
 from ddflow.services import gates as G
 from ddflow.services.gates.reviewers import independence_tier, review_tier
@@ -102,10 +102,6 @@ def test_copilot_router_aliases_require_a_reviewer_outside_the_pool(log, cfg, gd
     # A name containing "auto" still follows the rule for other unknown authors.
     assert independence_tier(state, cfg, "T1", "auto-mystery")[0] == "family"
 
-    cfg.agent.routers = {"hydrafusion": ["openai"]}
-    for model in aliases:
-        assert independence_tier(state, cfg, "T1", model)[0] == "none"
-
     cfg.agent.routers = {key: ["openai", "anthropic"] for key in aliases.values()}
     for model in aliases:
         assert independence_tier(state, cfg, "T1", model)[0] == "none"
@@ -136,7 +132,7 @@ def test_an_unknown_author_refusal_names_both_knobs(log, cfg, gd):
     """With the router entry removed, the author is merely unknown -- and the remedy must
     say a router belongs in [agent].routers, or the operator maps it to one family."""
     cfg.agent.routers = {}
-    ok, why = _check(log, cfg, gd, "custom-router", _deepseek_review())
+    ok, why = _check(log, cfg, gd, "hydrafusion", _deepseek_review())
     assert not ok, why
     assert "[agent].families" in why and "[agent].routers" in why, why
 
@@ -163,6 +159,7 @@ def test_routers_load_from_toml_and_appear_in_config_explain(tmp_path):
     cfg = Config.load(tmp_path, env={})
     assert cfg.agent.routers == {"hydrafusion": ["anthropic", "openai"]}
     assert cfg.sources["agent.routers"] == "file"
+    assert router_set("fusion", cfg.agent.routers) is None
     assert router_coverage_notes(Config().agent.routers) == []
     assert "shipped router names: fusion, auto." in router_coverage_notes(cfg.agent.routers)[0]
     rows = {k: doc for k, _v, _s, doc in cfg.explain()}

@@ -153,12 +153,11 @@ def router_set(model: str, routers: dict[str, list[str]]) -> list[str] | None:
     `hydra = ["anthropic"]` hide
     `hydrafusion = ["openai", ...]`, and an openai reviewer then passed as independent
     of work openai wrote (B15af2d6420). Any matching entry left empty keeps the whole
-    answer "set unknown" -- another entry's members are not the full set. A project
-    can replace its map, but an uncovered shipped router still has an unknown set.
+    answer "set unknown" -- another entry's members are not the full set.
     """
     keys = router_keys(model, routers)
     if not keys:
-        return [] if router_keys(model, ROUTER_HINTS) else None
+        return None
     found: set[str] = set()
     for key in keys:
         these = {m.strip().lower() for m in routers[key] if m.strip()}
@@ -259,8 +258,8 @@ class AgentConfig:
             "only the bare model name. A reviewer must be outside the union of all "
             "matching entries. Any empty matching entry makes the router's family set "
             "unknown. The shipped keys `fusion`, `hydrafusion`, and `auto` have empty "
-            "sets. An overridden map keeps its entries, and any uncovered shipped "
-            "router still needs its provider families configured. From the env, JSON only."
+            "sets. A project map replaces these defaults. Doctor reports any shipped "
+            "names the project map does not cover. From the env, JSON only."
         ),
         # TOML arrives typed and `_coerce` passes it through untouched, so a string where a
         # list belongs (`hydrafusion = "openai"`) would iterate as letters: a set of nonsense
