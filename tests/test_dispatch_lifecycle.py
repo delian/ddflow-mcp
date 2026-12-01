@@ -148,7 +148,35 @@ def test_plan_alias_and_view_family_share_the_same_contract(repo):
     )
     mcp = json.loads(response["result"]["content"][0]["text"])
     assert mcp["schema"] == "dispatch@2"
-    assert [a["id"] for a in mcp["actions"]] == [a["id"] for a in body["actions"]]
+    assert len(mcp["actions"]) == len(body["actions"]) > 0
+    for cli_action, mcp_action in zip(body["actions"], mcp["actions"], strict=True):
+        for field in ("id", "mode", "lane", "item", "why", "evidence", "next_call"):
+            assert cli_action[field] == mcp_action[field]
+
+
+def test_conflicting_pause_flags_do_not_record_a_transition(repo):
+    from ddflow.surfaces.mcp import Server
+
+    assert run_cli(repo, "init")[0] == 0
+    code, out, err = run_cli(repo, "dispatch", "--pause", "--resume", agent="controller")
+    response = Server(repo, agent="controller").handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "ddflow_view",
+                "arguments": {"action": "dispatch", "pause": True, "resume": True},
+            },
+        }
+    )
+
+    assert code == 3
+    assert "Choose either pause or resume" in out + err
+    result = response["result"]
+    assert result["_meta"]["exit"] == 3
+    assert "Choose either pause or resume" in result["content"][0]["text"]
+    assert not [event for event in EventLog(repo).read_all() if event.kind == "dispatch.paused"]
 
 
 def test_descriptor_capabilities_drive_generic_send_fallback(cfg):

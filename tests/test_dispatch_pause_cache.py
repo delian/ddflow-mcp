@@ -144,11 +144,11 @@ def test_tick_attempts_validation_rejects_unbounded_values():
     assert all(_tick_attempts(value) for value in (True, 1.5, 0, 9, "2"))
 
 
-def test_idle_delay_validation_rejects_immediate_rereads():
+def test_idle_delay_validation_accepts_cache_friendly_intervals():
     from ddflow.config_sections.dispatch import _idle_delay
 
-    assert all(_idle_delay(value) == "" for value in (1, 240, 3600, 86400))
-    assert all(_idle_delay(value) for value in (True, 0, -1, 86401, 1.5, "240"))
+    assert all(_idle_delay(value) == "" for value in (1, 240, 269, 3600, 86400))
+    assert all(_idle_delay(value) for value in (True, 0, -1, 270, 1800, 3599, 86401, 1.5, "240"))
 
 
 @pytest.mark.parametrize("entry", ["tick", "pause"])
@@ -215,9 +215,13 @@ def test_cold_read_oserror_becomes_blocked(repo, monkeypatch, pause):
     result = dispatch(repo, agent="controller", mode="tick", briefs=False, pause=pause)
 
     assert result.exit == 2
-    assert result.data["state"] == "waiting"
+    assert result.data["state"] == "blocked"
     assert result.data["starts"] == []
     assert "two bounded rebuild attempts" in result.reason
+    (wait,) = result.data["actions"]
+    assert wait["verb"] == "wait" and wait["blocker"]["kind"] == "cold_dispatch_proof"
+    assert wait["retry_after_s"] == result.data["next_in_s"]
+    assert wait["next_call"]["mcp"]["arguments"]["plan"] is True
     assert not (dispatch_api._index_dir(repo) / "ready.json").exists()
     assert not [ev for ev in EventLog(repo).read_all() if ev.kind == "dispatch.paused"]
     assert not [a for a in result.data["actions"] if a["verb"] in {"recover", "resume", "refill"}]
@@ -250,9 +254,9 @@ def test_torn_existing_audit_cannot_publish_ready_or_duplicate(repo):
     assert result.data["state"] == "blocked"
     assert result.data["starts"] == []
     assert not [ev for ev in log.read_all() if ev.kind == "dispatch.acted"][1:]
-    _pending, done = dispatch_api._tick_paths(repo, fingerprint)
-    assert not done.exists()
-    assert not (dispatch_api._index_dir(repo) / "ready.json").exists()
+    index = dispatch_api._index_dir(repo)
+    assert not list(index.glob("*/*.json"))
+    assert not (index / "ready.json").exists()
 
 
 def test_done_write_failure_preserves_reservation_and_single_audit(repo, monkeypatch):

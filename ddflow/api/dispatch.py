@@ -92,9 +92,8 @@ from .dispatch_projection import (
 )
 from .dispatch_projection import _launches as _projection_launches
 from .dispatch_projection import _stream as _projection_stream
-from .dispatch_reservation import _cold_failure_stream as _reservation_cold_stream
 from .dispatch_reservation import _delete_done_if_same as _reservation_delete_done
-from .dispatch_reservation import _pending_document, _reservation_for_completion
+from .dispatch_reservation import _pending_document, _proof_wait_stream, _reservation_for_completion
 from .dispatch_reservation import _pending_process as _classify_pending
 from .dispatch_reservation import _pending_wait_action as _reservation_wait_action
 from .lane_chains import lane_chains
@@ -514,27 +513,20 @@ def dispatch(
     try:
         checkpoint_error = _set_pause(log, cfg, st, me, pause)
     except _ColdProofUnavailable as exc:
-        stream = ACT.contract(cfg, [], controller=me, repo=repo)
+        stream = _proof_wait_stream(cfg, me, repo)
         return O.nothing("dispatch", str(exc), **_with_legacy_view(stream, mode=mode))
     except ValueError as exc:
         stream = ACT.contract(cfg, [], controller=me, repo=repo)
         return O.refused("dispatch", str(exc), **_with_legacy_view(stream, mode=mode))
     if checkpoint_error:
-        stream = ACT.contract(
-            cfg,
-            [],
-            rest=ACT.Rest(
-                paused=bool(pause) or not cfg.dispatch.enabled, next_in_s=cfg.dispatch.next_check_s
-            ),
-            controller=me,
-            repo=repo,
-        )
-        data = _with_legacy_view(stream, mode=mode)
         transition = "paused" if pause else "resumed"
-        data["text"] = (
+        reason = (
             f"Dispatch {transition} in the event log. The pause checkpoint could not be "
-            f"updated ({checkpoint_error}).\n{data['text']}"
+            f"updated ({checkpoint_error})."
         )
+        stream = _proof_wait_stream(cfg, me, repo, reason=reason, kind="pause_checkpoint")
+        data = _with_legacy_view(stream, mode=mode)
+        data["text"] = f"{reason}\n{data['text']}"
         return O.ok("dispatch", **data)
     p = plan_for(
         repo,
@@ -783,7 +775,9 @@ def _dispatch_result(read: _Read, since: str) -> O.Outcome:
                 return O.nothing(
                     "dispatch",
                     str(_cold_error(read.cfg)),
-                    **_with_legacy_view(_reservation_cold_stream(read), mode=read.mode),
+                    **_with_legacy_view(
+                        _proof_wait_stream(read.cfg, read.me, read.repo), mode=read.mode
+                    ),
                 )
             data: dict[str, Any] = _bounded_result_view(read, stream)
             data["state"] = "blocked"

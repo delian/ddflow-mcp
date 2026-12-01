@@ -70,9 +70,8 @@ def _delete_done_if_same(log, pending: Path, fingerprint, delete_if_same, marker
     return delete_if_same(pending, fingerprint)
 
 
-def _configured_wait(read, action, *, kind: str, why: str, next_check_s: int, instruction: str):
+def _configured_wait(cfg, controller, action, *, kind: str, why: str, instruction: str):
     """Apply wait mode and automatic-action budgets without hiding the blocking reason."""
-    cfg = read.cfg.dispatch
     mode = cfg.act.get("wait") or "auto"
     zero_budget = cfg.actions_max == 0
     if zero_budget and mode != "off":
@@ -80,7 +79,7 @@ def _configured_wait(read, action, *, kind: str, why: str, next_check_s: int, in
     state = "waiting_operator" if mode == "ask" else "wait"
     if zero_budget:
         state = "operator_unavailable"
-    owner = "operator" if mode != "auto" or zero_budget else read.me or "control-session"
+    owner = "operator" if mode != "auto" or zero_budget else controller or "control-session"
     blocker = dict(action.get("blocker") or {})
     blocker.update({"kind": kind, "detail": why})
     bounded = {
@@ -102,7 +101,7 @@ def _configured_wait(read, action, *, kind: str, why: str, next_check_s: int, in
         bounded.pop("retry_after_s", None)
     else:
         bounded["question"] = f"{why}. {instruction}: {action['next_call']['cli']}"
-        bounded["retry_after_s"] = next_check_s
+        bounded["retry_after_s"] = cfg.next_check_s
     if zero_budget:
         bounded["why"] = f"{bounded['why']}; no automatic action budget remains"
         bounded["blocker"]["detail"] = bounded["why"]
@@ -137,7 +136,8 @@ def _pending_wait_action(read, stream: dict[str, Any], tools) -> dict[str, Any]:
     args = {"view": "owners"}
     cli = ACT._target("ddflow lanes owners", args, read.me, read.repo)
     return _configured_wait(
-        read,
+        read.cfg.dispatch,
+        read.me,
         {
             "schema": "dispatch_action@2",
             "id": f"wait:reservation:{fingerprint}",
@@ -158,34 +158,35 @@ def _pending_wait_action(read, stream: dict[str, Any], tools) -> dict[str, Any]:
         },
         kind="pending_reservation",
         why=why,
-        next_check_s=read.cfg.dispatch.next_check_s,
         instruction="Inspect reservation owners before retrying",
     )
 
 
-def _cold_failure_stream(read) -> dict[str, Any]:
-    """Explain a missing pause/audit proof without inventing a pending reservation."""
-    result = ACT.contract(read.cfg, [], controller=read.me, repo=read.repo)
+def _proof_wait_stream(
+    cfg, controller: str, repo: Path, *, reason: str = "", kind: str = "cold_dispatch_proof"
+) -> dict[str, Any]:
+    """Expose a proof or checkpoint blocker with a bounded read-only next call."""
+    result = ACT.contract(cfg, [], controller=controller, repo=repo)
     result["state"] = "blocked"
-    reason = (
-        f"{_cold_error(read.cfg)}; pause/done marker budget is "
-        f"dispatch.derived_marker_max_bytes={read.cfg.dispatch.derived_marker_max_bytes}"
+    reason = reason or (
+        f"{_cold_error(cfg)}; pause/done marker budget is "
+        f"dispatch.derived_marker_max_bytes={cfg.dispatch.derived_marker_max_bytes}"
     )
     inspection = ACT.mechanical_action(
-        read.cfg,
+        cfg,
         "wait",
-        controller=read.me,
-        repo=read.repo,
+        controller=controller,
+        repo=repo,
         why=reason,
-        evidence=[{"kind": "cold_dispatch_proof", "detail": reason}],
+        evidence=[{"kind": kind, "detail": reason}],
     )
     result["actions"] = [
         _configured_wait(
-            read,
+            cfg.dispatch,
+            controller,
             inspection,
-            kind="cold_dispatch_proof",
+            kind=kind,
             why=reason,
-            next_check_s=read.cfg.dispatch.next_check_s,
             instruction="Recheck without overwriting durable state",
         )
     ]

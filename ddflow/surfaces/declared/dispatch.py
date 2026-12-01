@@ -13,7 +13,11 @@ from ..registry import Command, Param, by_tool
 def _call(repo, a, agent):
     """Import the read half lazily, inside the call (the api reaches jinja2)."""
     from ...api.dispatch import dispatch
+    from ...core.outcome import refused
 
+    if a.get("pause") and a.get("resume"):
+        reason = "Choose either pause or resume for one dispatch call."
+        return refused("dispatch", reason, text=reason)
     return dispatch(
         repo,
         mode="tick" if a.get("tick") else "plan",

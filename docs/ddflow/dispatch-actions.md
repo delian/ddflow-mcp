@@ -63,6 +63,8 @@ The top-level fields are:
 Every action has `id`, `verb`, `mode`, `state`, `lane`, `item`, `owner`, `why`, `evidence`, `actor`,
 and `next_call`. `next_call.cli` and `next_call.mcp` are equivalent, exact routes. Queue monitor
 actions retain their bounded deadline, remaining attempt budget and applicable `agent_action`.
+Invoke `next_call.mcp` on the same repository-bound MCP server that returned the dispatch stream.
+The CLI route carries `--repo` so it also works from a different shell working directory.
 Pre-@2 `tool JSON-object` string MCP payloads and `{m, a}` aliases normalize to canonical calls
 without dropping their arguments or sibling call instruction fields; omitted MCP arguments become
 an empty object. A malformed MCP payload falls back to the matching generic action instead of
@@ -109,7 +111,7 @@ The caps are set by config file, `ddflow config`, or the existing configuration 
 | `dispatch.actions_max` | `8` | Automatic work *and waits* per pass (automatic work fills the cap first). Pending approvals and explicit person-only recovery/adoption questions stay exact and visible; passive zero-cap fallback preserves the established single manual route |
 | `dispatch.resume_per_lane_h` | `2` | Durable per-item/lane recovery and resume attempt circuit |
 | `dispatch.launches_per_h` | `4` | Global fresh-refill allowance in the last hour, measured from first-ever `lease.acquired` records with no preceding `item.started`. Recovery/resume uses its separate circuit. Legacy `starts` is filtered by the same final allowance, cap and permissions |
-| `dispatch.next_check_s` | `240` | Idle re-read delay in seconds, from 1 through 86400; 0 is rejected instead of advising immediate repeated reads. No timer is installed |
+| `dispatch.next_check_s` | `240` | Idle re-read delay in seconds. Use 1–269 for prompt cache reuse or 3600–86400 for infrequent cold reads. No timer is installed |
 | `dispatch.send_max_chars` | `4000` | Maximum fenced send text, including the fence |
 
 A zero launch allowance never admits an auto refill. The ready item instead carries an exact
@@ -220,7 +222,10 @@ ddflow dispatch --pause       # replay-safe dispatch.paused=true; running work d
 ddflow dispatch --resume      # dispatch.paused=false; does not resume a native session
 ```
 
-The pause write happens only when the value changes. The newest flag is global and replay-safe.
+Pass one flag per call. The pause write happens only when the value changes. The newest flag is
+global and replay-safe. A failed proof returns `blocked` and leaves the flag as it was. A failed
+checkpoint write after a successful flag change reports the recorded transition and a `blocked`
+stream. Both outcomes give a read-only wait action according to the configured wait policy.
 `dispatch.enabled=false` has equivalent drain behavior without recording a flag.
 
 Create `.ddflow/local/dispatch.stop` for the operator's hard stop. Dispatch exits 3 with

@@ -162,7 +162,7 @@ def test_peer_owned_launch_template_is_never_a_refill_target(repo, monkeypatch):
 
 
 def test_recent_completion_produces_real_verify_action(repo):
-    import ddflow.surfaces.cli  # noqa: F401
+    from ddflow.surfaces.mcp import Server
 
     run_cli(repo, "task", "add", "DONE", "--title", "completed")
     EventLog(repo, "fixture").append("item.completed", "DONE", {"kind": "task"})
@@ -172,11 +172,21 @@ def test_recent_completion_produces_real_verify_action(repo):
 
     assert action["item"] == "DONE" and action["mode"] == "auto"
     assert action["verification"]["item"] == "DONE"
-    assert action["next_call"]["mcp"]["tool"] == "ddflow_verify"
-    assert action["next_call"]["cli"].startswith("ddflow verify DONE")
-    code, out, err = run_cli(repo, *shlex.split(action["next_call"]["cli"])[1:])
-    assert code in {1, 2}, out + err
-    assert out or err
+    call = action["next_call"]
+    code, out, err = run_cli(repo, "--json", *shlex.split(call["cli"])[1:])
+    assert code == 1, out + err
+    verified = json.loads(out)
+    assert verified["schema"] == "verify@1" and verified["item"] == "DONE"
+    mcp = Server(repo, agent="controller").handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": call["mcp"]["tool"], "arguments": call["mcp"]["arguments"]},
+        }
+    )["result"]
+    assert mcp["_meta"]["exit"] == code
+    assert json.loads(mcp["content"][0]["text"]) == verified
     again = dispatch(repo, agent="controller", briefs=False, since=result.data["fingerprint"])
     assert again.data["unchanged"] is True
     assert again.data["actions"] == []

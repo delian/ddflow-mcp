@@ -333,9 +333,11 @@ def test_applied_resume_reports_checkpoint_failure_without_actions(repo, monkeyp
     assert "Dispatch resumed" in result.data["text"]
     assert "pause checkpoint" in result.data["text"]
     assert result.data["starts"] == [] and result.data["moves"] == []
-    assert not [
-        row for row in result.data["actions"] if row["verb"] in {"recover", "resume", "refill"}
-    ]
+    assert result.data["state"] == "blocked"
+    (wait,) = result.data["actions"]
+    assert wait["verb"] == "wait" and wait["blocker"]["kind"] == "pause_checkpoint"
+    assert wait["retry_after_s"] == result.data["next_in_s"]
+    assert wait["next_call"]["mcp"]["arguments"]["plan"] is True
 
 
 def _rewrite_latest_pause_prefix(log, desired):
@@ -376,24 +378,31 @@ def test_rewritten_prefix_invalidates_cached_pause_despite_growing_mark(repo, de
 
 
 @pytest.mark.parametrize(
-    "saved_clock",
+    ("saved_clock", "expected"),
     [
-        {"lamport": "5", "agent": "prior-owner", "id": "prior"},
-        {"lamport": 0, "agent": None, "id": "prior"},
+        ({"lamport": "5", "agent": "prior-owner", "id": "prior"}, None),
+        ({"lamport": 5, "agent": None, "id": "prior"}, None),
+        ({"lamport": 5, "agent": "prior-owner", "id": "prior"}, False),
     ],
 )
-def test_malformed_saved_clock_cannot_override_order(tmp_path, saved_clock):
+def test_malformed_saved_clock_cannot_override_order(tmp_path, saved_clock, expected):
     from ddflow.api.dispatch_pause import _newer_pause_flag
 
     path = tmp_path / "restored.jsonl"
-    record = {"kind": "dispatch.paused", "subject": "dispatch", "data": {"paused": False}}
+    record = {
+        "kind": "dispatch.paused",
+        "subject": "dispatch",
+        "agent": "restored-owner",
+        "lamport": 6,
+        "data": {"paused": False},
+    }
     record["id"] = Event.from_json(json.dumps(record)).compute_id()
     path.write_text(json.dumps(record) + "\n", encoding="utf-8")
     log = SimpleNamespace(
-        mark=lambda **_kwargs: SimpleNamespace(shards=[(path.name, path.stat().st_size, 1)]),
+        mark=lambda **_kwargs: SimpleNamespace(shards=[(path.name, path.stat().st_size, 6)]),
         shards=lambda: [path],
     )
-    assert _newer_pause_flag(log, [(path.name, 0, 0)], True, saved_clock) is None
+    assert _newer_pause_flag(log, [(path.name, 0, 0)], True, saved_clock) is expected
 
 
 def test_full_replay_rejects_missing_agent_type():

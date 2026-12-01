@@ -10,6 +10,8 @@ from ..core.dispatch_action import VERBS
 from ._docs import declare, knob
 
 _MAX_TICK_ATTEMPTS = 8
+_LAST_SHORT_IDLE_DELAY_S = 269
+_FIRST_LONG_IDLE_DELAY_S = 3600
 _MAX_IDLE_DELAY_S = 86400
 
 
@@ -19,8 +21,19 @@ def _whole(v: object) -> str:
 
 
 def _idle_delay(v: object) -> str:
-    ok = isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= _MAX_IDLE_DELAY_S
-    return "" if ok else f"an integer from 1 through {_MAX_IDLE_DELAY_S}"
+    ok = (
+        isinstance(v, int)
+        and not isinstance(v, bool)
+        and (
+            1 <= v <= _LAST_SHORT_IDLE_DELAY_S or _FIRST_LONG_IDLE_DELAY_S <= v <= _MAX_IDLE_DELAY_S
+        )
+    )
+    return (
+        ""
+        if ok
+        else f"an integer from 1 through {_LAST_SHORT_IDLE_DELAY_S} or "
+        f"{_FIRST_LONG_IDLE_DELAY_S} through {_MAX_IDLE_DELAY_S}"
+    )
 
 
 def _action_modes(v: object) -> str:
@@ -112,7 +125,7 @@ class DispatchConfig:
     )
     next_check_s: int = knob(
         240,
-        doc="Seconds after which the control session should re-read an idle dispatch stream (default 240, allowed 1-86400). The stream is advice, not a timer: a wait action names this delay and an unchanged --since fingerprint remains a cheap no-op. Zero is rejected rather than advising immediate repeated reads.",
+        doc="Seconds after which the control session should re-read an idle dispatch stream (default 240, allowed 1-269 or 3600-86400). A short delay reuses the prompt cache, while a long delay avoids frequent cold reads. A wait action suggests this delay, and an unchanged --since fingerprint remains a cheap no-op.",
         check=_idle_delay,
     )
     send_max_chars: int = knob(
