@@ -72,8 +72,10 @@ def view_list(  # noqa: PLR0913 -- one reader carries every viewer filter
         return O.refused("view.list", str(exc), **empty_list(kind, limit))
     rows = view.rows
     if kind == "task":
+        model = cfg.metrics.planning_model()
         rows = [
-            {**row, "complexity_estimate": plain(estimate(st.items[row["id"]]))} for row in rows
+            {**row, "complexity_estimate": plain(estimate(st.items[row["id"]], model=model))}
+            for row in rows
         ]
     data: dict[str, Any] = {
         "record_kind": view.kind,

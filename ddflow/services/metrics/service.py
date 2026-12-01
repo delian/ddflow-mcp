@@ -152,7 +152,16 @@ def _own_fold(
     if view == "estimate":
         if probes is None:
             return Answer(False, "estimate needs a git probe to measure actual landings")
-        data = estimate_build(events, state, now, phase, floor, probes, cfg.metrics.min_samples)
+        data = estimate_build(
+            events,
+            state,
+            now,
+            phase,
+            floor,
+            probes,
+            cfg.metrics.min_samples,
+            model=cfg.metrics.planning_model(),
+        )
         ok = estimate_ok(data)
         return Answer(
             ok,

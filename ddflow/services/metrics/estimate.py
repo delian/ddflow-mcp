@@ -4,14 +4,19 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import asdict
+from typing import Protocol
 
 from ...core import clock, complexity, progress
 from ...core.events import Event
 from ...core.model import Item, State
-from .lockgit import Probes
 
 _KINDS = {"task.added", "worktree.merged", "item.completed"}
 _SOURCES = ("calibrated", "filer")
+
+
+class LandingProbe(Protocol):
+    def landed_lines(self, before: str, after: str) -> int | None:
+        """Measured changed text lines, or None if a landing cannot be measured."""
 
 
 def _filed(event: Event) -> Item:
@@ -52,8 +57,8 @@ def _history(events: Sequence[Event], now: float) -> tuple[dict, dict, dict]:
     return filed, landed, completed
 
 
-def _summarize(pairs: list[tuple[int, int]], minimum: int) -> dict:
-    figures = asdict(complexity.backtest(pairs))
+def _summarize(pairs: list[tuple[int, int]], minimum: int, model: complexity.Model) -> dict:
+    figures = asdict(complexity.backtest(pairs, model))
     if figures["samples"] < minimum:
         figures.update(rank_correlation=None, within_one=None)
     if figures["small_samples"] < minimum:
@@ -67,10 +72,12 @@ def build(
     now: float,
     phase: str,
     since: float | None,
-    probes: Probes,
+    probes: LandingProbe,
     minimum: int,
+    *,
+    model: complexity.Model = complexity.DEFAULT_MODEL,
 ) -> dict:
-    calibration_end = clock.epoch(f"{complexity.CALIBRATION}T00:00:00Z")
+    calibration_end = clock.epoch(f"{model.cutoff}T00:00:00Z")
     start = max(since or calibration_end, calibration_end)
     filed, landed, completed = _history(events, now)
     groups: dict[str, list[tuple[int, int]]] = {source: [] for source in _SOURCES}
@@ -78,6 +85,9 @@ def build(
     for item in sorted(filed.keys() & completed.keys()):
         created, draft = filed[item]
         if created < start or (phase and progress.phase_of(state, item) != phase):
+            continue
+        planned = complexity.estimate(_filed(draft), model=model)
+        if planned is None:
             continue
         landing = landed.get(item)
         if landing is None or not created <= landing[0] <= completed[item]:
@@ -90,12 +100,11 @@ def build(
         if lines is None:
             unmeasured += 1
             continue
-        planned = complexity.estimate(_filed(draft))
         groups[planned.source].append((planned.lines, lines))
     return {
-        "calibration": complexity.CALIBRATION,
+        "calibration": model.cutoff,
         "unmeasured": unmeasured,
-        **{source: _summarize(pairs, minimum) for source, pairs in groups.items()},
+        **{source: _summarize(pairs, minimum, model) for source, pairs in groups.items()},
     }
 
 

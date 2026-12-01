@@ -16,6 +16,7 @@ from ddflow.core.complexity import (
     Estimate,
     backtest,
     bucket,
+    configured_model,
     estimate,
     valid_lines,
 )
@@ -76,6 +77,62 @@ def test_filer_estimate_is_recorded_and_visible(repo):
     code, out, err = run_cli(repo, "brief", "--item", "PLAN")
     assert code == 0, out + err
     assert "Planning estimate 67 changed lines (S, filer)" in out
+
+
+def test_project_planning_model_changes_the_shared_read_views(repo):
+    assert run_cli(repo, "init")[0] == 0
+    config = (
+        '{ cutoff = "2026-11-01", intercept = 2.0, margin = 1.0, '
+        "size_limits = [1, 5, 20, 100], weights = {}, title_terms = {}, body_terms = {} }"
+    )
+    code, out, err = run_cli(repo, "config", "--set", "metrics.estimate_model", config)
+    assert code == 0, out + err
+    assert run_cli(repo, "task", "add", "PLAN", "--title", "A task")[0] == 0
+
+    code, out, err = run_cli(repo, "--json", "show", "PLAN")
+    assert code == 0, out + err
+    expected = {
+        "lines": 6,
+        "size": "M",
+        "source": "calibrated",
+        "calibration": "2026-11-01",
+    }
+    assert json.loads(out)["complexity_estimate"] == expected
+    code, out, err = run_cli(repo, "--json", "list", "task")
+    assert code == 0, out + err
+    assert json.loads(out)["rows"][0]["complexity_estimate"] == expected
+    code, out, err = run_cli(repo, "brief", "--item", "PLAN")
+    assert code == 0, out + err
+    assert "Planning estimate 6 changed lines (M, calibrated)" in out
+
+
+def test_project_can_turn_off_automatic_estimates_and_keep_filer_values(repo):
+    assert run_cli(repo, "init")[0] == 0
+    code, out, err = run_cli(
+        repo, "config", "--set", "metrics.estimate_model", "{ enabled = false }"
+    )
+    assert code == 0, out + err
+    assert run_cli(repo, "task", "add", "AUTO", "--title", "Automatic planning")[0] == 0
+    assert (
+        run_cli(repo, "task", "add", "FILED", "--title", "Filed", "--estimate-lines", "30")[0] == 0
+    )
+    code, out, err = run_cli(repo, "--json", "list", "task")
+    assert code == 0, out + err
+    planning = {row["id"]: row.get("complexity_estimate") for row in json.loads(out)["rows"]}
+    assert planning["AUTO"] is None
+    assert planning["FILED"]["lines"] == 30 and planning["FILED"]["source"] == "filer"
+    code, out, err = run_cli(repo, "brief", "--item", "AUTO")
+    assert code == 0, out + err
+    assert "Planning estimate" not in out
+
+
+def test_project_rejects_invalid_size_boundaries(repo):
+    assert run_cli(repo, "init")[0] == 0
+    code, out, err = run_cli(
+        repo, "config", "--set", "metrics.estimate_model", "{ size_limits = [1, 5, 5, 10] }"
+    )
+    assert code != 0
+    assert "invalid planning model setting 'size_limits'" in out + err
 
 
 def test_nonpositive_filer_estimate_is_refused(repo):
@@ -141,6 +198,17 @@ def test_backtest_uses_average_ranks_for_ties_and_preserves_unknowns():
     assert tied.within_one == 1.0 and tied.small_samples == 2 and tied.small_over_400 == 0.0
     risky = backtest([(150, 401), (300, 440)])
     assert risky.within_one == 0.5 and risky.small_over_400 == 1.0
+
+
+def test_backtest_uses_project_bands_and_keeps_the_published_400_line_benchmark():
+    pairs = [(1, 21), (10, 401)]
+    model = configured_model({"size_limits": [1, 5, 20, 100]})
+    defaults = backtest(pairs)
+    custom = backtest(pairs, model)
+    assert defaults.within_one == 0.5
+    assert custom.within_one == 0.0
+    assert custom.small_samples == defaults.small_samples == 2
+    assert custom.small_over_400 == defaults.small_over_400 == 0.5
 
 
 @pytest.mark.parametrize("landed", [0, 450])

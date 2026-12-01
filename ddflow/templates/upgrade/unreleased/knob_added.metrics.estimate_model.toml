@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "metrics.estimate_model"
+new = "{}"
+why = "Projects can use their own changed-line calibration or keep only estimates supplied by the filer. An empty table uses the shipped model."
+impact = "additive"

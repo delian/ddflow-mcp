@@ -168,7 +168,7 @@ def show(repo: Path, item: str, *, agent: str = "", history: bool = False) -> O.
     led = LG.build(_log.read_all(), item) if it.state == "done" else None
     shown = absolutise(repo, plain(it))
     if it.is_work:
-        shown["complexity_estimate"] = plain(estimate(it))
+        shown["complexity_estimate"] = plain(estimate(it, model=cfg.metrics.planning_model()))
     # A task's effective dependencies are its own `needs` plus every phase ancestor's;
     # print that, not only what the task declares itself (B8981fa81bd).
     shown["needs"] = inherited_need_ids(st, it)

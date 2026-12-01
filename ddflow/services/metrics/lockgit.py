@@ -34,9 +34,6 @@ class Probes(Protocol):
     def conflicts(self, base: str, head: str) -> bool | None:
         """Would merging ``head`` onto ``base`` conflict textually; None when git cannot say."""
 
-    def landed_lines(self, before: str, after: str) -> int | None:
-        """Added and deleted lines across an actual landing, excluding generated output."""
-
 
 _DEFAULT_LINE_EXCLUSIONS = (
     *(f"{directory}**" for directory in bookkeeping.LOG_LAYER),
@@ -92,6 +89,7 @@ class GitProbes:
         return None if got is None else [p for p in got if not bookkeeping.is_state(p)]
 
     def landed_lines(self, before: str, after: str) -> int | None:
+        """Added and deleted lines across an actual landing, excluding generated output."""
         if not (_COMMIT.fullmatch(before) and _COMMIT.fullmatch(after)):
             return None
         rows = G.paths(

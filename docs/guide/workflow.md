@@ -230,6 +230,16 @@ from their filing details. `ddflow show`, `ddflow list task` and `ddflow brief -
 the planning estimate separately from the description. A new lease records the estimate it saw
 when it was granted. Gates and fast-track eligibility use the actual diff.
 
+The project can set `metrics.estimate_model` to choose its calibration. An empty table uses
+the shipped model. A table may supply the training cutoff date, intercept, planning margin,
+four ascending size boundaries, structural weights and word weights for titles and bodies.
+The structural weight names are `globs`, `areas`, `needs`, `title_length`, `body_length`,
+`bug_fix`, `tests`, `source`, `docs`, `wildcard`, `unscoped`, `regression`, `repro` and
+`title_test`. When the project supplies a weight table, omitted entries have zero weight.
+Use `ddflow config --explain --filter metrics.estimate_model` for the option details. Set
+`metrics.estimate_model = { enabled = false }` in the project config or pass the same table to
+`ddflow config --set metrics.estimate_model` or `ddflow_configure` to keep only filer estimates.
+
 `ddflow metrics estimate` compares estimates against completed landings outside the calibration
 window. Use `--phase` or `--since` to narrow the comparison. It reports rank correlation,
 the share within one size band, and the share estimated at 150 lines or fewer that exceeded 400.

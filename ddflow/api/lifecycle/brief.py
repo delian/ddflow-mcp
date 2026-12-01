@@ -359,11 +359,13 @@ def _sweep_stamp(repo: Path) -> None:
         pass  # a stamp that cannot be written only means the next brief sweeps too
 
 
-def _planning_estimate(state, item: str) -> str:
+def _planning_estimate(state, item: str, cfg) -> str:
     current = state.items.get(item)
     if current is None or not current.is_work:
         return ""
-    plan = estimate(current)
+    plan = estimate(current, model=cfg.metrics.planning_model())
+    if plan is None:
+        return ""
     return f"Planning estimate {plan.lines} changed lines ({plan.size}, {plan.source}).\n\n"
 
 
@@ -528,7 +530,7 @@ def brief(
     contest_text = _contest_block(repo, cfg, log, st)
     paused_text = _paused_block(st, cfg, item, log.agent_id)
     lanes_text = RL.brief_block(repo, log, cfg, st, p, recovery, (item_arg, held_ids), dry_run)
-    reports_block += _planning_estimate(st, item)
+    reports_block += _planning_estimate(st, item, cfg)
     prepended = (
         inbox_text
         + paused_text
