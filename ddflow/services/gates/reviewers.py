@@ -239,7 +239,9 @@ def _author_no_identity_refusal(author_model: str, routed, author_fam: str, cfg:
     "" for anything else. Each branch was a `reviewer_independence` early return; moved
     out so that function keeps its branch count under the architecture guard."""
     if routed == []:
-        keys = router_keys(author_model, cfg.agent.routers) or router_keys(author_model, ROUTER_HINTS)
+        keys = router_keys(author_model, cfg.agent.routers) or router_keys(
+            author_model, ROUTER_HINTS
+        )
         entries = ", ".join(repr(key) for key in keys)
         return (
             f"the author's model {author_model!r} is a router in [agent].routers with "

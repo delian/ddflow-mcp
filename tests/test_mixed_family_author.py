@@ -87,7 +87,6 @@ def test_the_shipped_router_has_no_members_and_refuses_naming_the_knob(log, cfg,
     assert "[agent].families" not in why, why
 
 
-
 def test_copilot_router_aliases_require_a_reviewer_outside_the_pool(log, cfg, gd):
     _item(log)
     for gate, model in (("critic", "gpt-6"), ("rubber_duck", "claude-sonnet-5")):
