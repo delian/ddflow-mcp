@@ -247,8 +247,7 @@ def _on_pre_tool(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _
                 logged = denial
             else:
                 return _HookResult(result="denied", deny=denial, note=denial)
-    tool_input = p.raw.get("tool_input")
-    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    command = CK.tool_args(p.raw).get("command")
     if p.tool.lower() not in ("bash", "run_shell_command", "shell") or not isinstance(command, str):
         return (
             _HookResult(result="logged", note=logged) if logged else _HookResult(result="allowed")
