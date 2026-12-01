@@ -199,6 +199,7 @@ sources = ["https://docs.github.com/en/copilot/reference/hooks-reference"]
 record = "R-hx-copilot"
 unverified = [
   "session id env var",
+  "preToolUse payload: toolName/toolArgs are read from the hooks docs (toolArgs object or JSON string), file-tool argument keys are undocumented, no payload recorded; probe: a stub model that calls tools",
   "MCP prompts as commands",
   "a failed turn's exit code and the stream of a real tool call; probe: one service call (ask first)",
   "--usage-output-file and --max-ai-credits (help only; credits, not USD)",
