@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..core import globspec as GS
 from ..core import schedule as SCH
+from ..core.complexity import valid_lines
 from ..core.defaults import DEFAULT_PRIORITY
 from ..core.model import DONE, WORK_KINDS, Item
 from . import leases as L
@@ -39,6 +40,7 @@ _FIELDS = (
     "globs",
     "resources",
     "body",
+    "estimate_lines",
     "tags",
     "priority",
     "line",
@@ -133,6 +135,7 @@ class TaskDraft:
     globs: list[str] | None = None
     resources: list[str] | None = None
     body: str | None = None
+    estimate_lines: int | None = None
     tags: list[str] | None = None
     priority: int | None = None
     line: str | None = None
@@ -171,6 +174,8 @@ class Added:
 
 def problem_of(draft: TaskDraft) -> str:
     """Why the draft's id, globs or kind cannot be recorded, or "" (needs no state)."""
+    if draft.estimate_lines is not None and not valid_lines(draft.estimate_lines):
+        return "estimate-lines must be a positive integer"
     return (
         bad_id(draft.id)
         or GS.problem(draft.globs or [])
@@ -349,6 +354,7 @@ def add_task(
         globs=list(draft.globs or []),
         resources=list(draft.resources or []),
         body=draft.body or "",
+        estimate_lines=draft.estimate_lines,
         tags=list(draft.tags or []),
         priority=DEFAULT_PRIORITY if draft.priority is None else draft.priority,
         line=draft.line or "",

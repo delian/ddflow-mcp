@@ -10,6 +10,7 @@ from ...adapters.clock import DEFAULT as CLOCK
 from ...core import clock
 from ...core import corrections as CORR
 from ...core import outcome as O
+from ...core.complexity import estimate
 from ...core.plain import plain
 from ...core.records import contested_summary, record_pools
 from ...core.schedule import plan_blocker
@@ -166,6 +167,8 @@ def show(repo: Path, item: str, *, agent: str = "", history: bool = False) -> O.
 
     led = LG.build(_log.read_all(), item) if it.state == "done" else None
     shown = absolutise(repo, plain(it))
+    if it.is_work:
+        shown["complexity_estimate"] = plain(estimate(it))
     # A task's effective dependencies are its own `needs` plus every phase ancestor's;
     # print that, not only what the task declares itself (B8981fa81bd).
     shown["needs"] = inherited_need_ids(st, it)

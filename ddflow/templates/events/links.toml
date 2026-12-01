@@ -66,7 +66,7 @@ checked = "knowledge.research_add"
 [[kind]]
 name = "task.added"
 doc = "A task was added to the queue."
-fields = { "body" = ["str"], "dedupe" = ["dict"], "extends" = ["str"], "fixes" = ["list"], "globs" = ["list"], "kind" = ["str"], "line" = ["str"], "needs" = ["list"], "parent" = ["str"], "port_from" = ["str"], "port_of" = ["str"], "port_strategy" = ["str"], "priority" = ["int"], "related" = ["str"], "resources" = ["list"], "source" = ["str"], "tags" = ["list"], "title" = ["str"] }
+fields = { "body" = ["str"], "dedupe" = ["dict"], "estimate_lines" = ["int"], "extends" = ["str"], "fixes" = ["list"], "globs" = ["list"], "kind" = ["str"], "line" = ["str"], "needs" = ["list"], "parent" = ["str"], "port_from" = ["str"], "port_of" = ["str"], "port_strategy" = ["str"], "priority" = ["int"], "related" = ["str"], "resources" = ["list"], "source" = ["str"], "tags" = ["list"], "title" = ["str"] }
 text = ["body", "title", "line"]
 lookup = { "kind" = "a kind word", "port_from" = "an id", "port_of" = "an id", "port_strategy" = "a strategy word", "source" = "an origin id or path" }
 checked = "items.task_add"

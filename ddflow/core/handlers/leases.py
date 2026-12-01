@@ -111,6 +111,9 @@ def _h_lease_acquired(st: State, ev: Event) -> None:
         globs=list(d.get("globs", [])),
         note=d.get("note", ""),
         resources=list(d.get("resources", [])),
+        complexity_estimate=dict(d["complexity_estimate"])
+        if isinstance(d.get("complexity_estimate"), dict)
+        else {},
         clone=str(d.get("clone", "")),
         optimistic=list(d.get("optimistic", [])),
         mode=_mode_of(d),

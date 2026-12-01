@@ -10,6 +10,7 @@ clean.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Protocol
@@ -31,6 +32,24 @@ class Probes(Protocol):
     def conflicts(self, base: str, head: str) -> bool | None:
         """Would merging ``head`` onto ``base`` conflict textually; None when git cannot say."""
 
+    def landed_lines(self, before: str, after: str) -> int | None:
+        """Added and deleted lines across an actual landing, excluding generated output."""
+
+
+# These views are rendered from the ledger, as are *.ambr snapshot outputs.
+_GENERATED_VIEWS = {"docs/ddflow/QUEUE.md", "docs/ddflow/RESEARCH.md", "docs/ddflow/LESSONS.md"}
+_COMMIT = re.compile(r"[0-9a-f]{7,64}")
+
+
+def _changed_lines(rows: list[str]) -> int:
+    lines = 0
+    for row in rows:
+        added, removed, path = row.split("\t", 2)
+        if bookkeeping.is_log_layer(path) or path in _GENERATED_VIEWS or path.endswith(".ambr"):
+            continue
+        lines += sum(int(value) for value in (added, removed) if value.isdecimal())
+    return lines
+
 
 class GitProbes:
     def __init__(
@@ -49,6 +68,21 @@ class GitProbes:
             return None
         got = G.paths(self.repo, "diff", "--name-only", before, after)
         return None if got is None else [p for p in got if not bookkeeping.is_state(p)]
+
+    def landed_lines(self, before: str, after: str) -> int | None:
+        if not (_COMMIT.fullmatch(before) and _COMMIT.fullmatch(after)):
+            return None
+        rows = G.paths(
+            self.repo,
+            "diff",
+            "--numstat",
+            "--no-renames",
+            before,
+            after,
+            "--",
+            timeout=self.timeout_s,
+        )
+        return None if rows is None else _changed_lines(rows)
 
     def code_tree(self, sha: str) -> str | None:
         if not sha:

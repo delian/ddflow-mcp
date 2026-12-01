@@ -8,6 +8,8 @@ from typing import Any
 from ..core import limits as LIM
 from ..core import outcome as O
 from ..core import progress as PR
+from ..core.complexity import estimate
+from ..core.plain import plain
 from ..services import search as S
 from ..services import session_view as SV
 from ..services import viewers as V
@@ -68,9 +70,14 @@ def view_list(  # noqa: PLR0913 -- one reader carries every viewer filter
         # A refusal keeps the list shape (no rows), so a reader of `.rows` never meets a
         # missing key.
         return O.refused("view.list", str(exc), **empty_list(kind, limit))
+    rows = view.rows
+    if kind == "task":
+        rows = [
+            {**row, "complexity_estimate": plain(estimate(st.items[row["id"]]))} for row in rows
+        ]
     data: dict[str, Any] = {
         "record_kind": view.kind,
-        "rows": view.rows,
+        "rows": rows,
         "total": view.total,
         "shown": len(view.rows),
         "limit": view.limit,

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..complexity import valid_lines
 from ..events import Event, changelog_of
 from ..records import ABANDONED, BLOCKED, DONE, OPEN, RUNNING, WORK_KINDS, Item, State
 from ._common import _item
@@ -89,6 +90,8 @@ def _apply_definition(st: State, it: Item, d: dict[str, Any], kind: str) -> None
     it.globs = list(d.get("globs", it.globs))
     it.resources = list(d.get("resources", it.resources))
     it.body = d.get("body", it.body)
+    estimate = d.get("estimate_lines")
+    it.estimate_lines = estimate if valid_lines(estimate) else None
     it.needs_apply = d.get("needs_apply", it.needs_apply)
     it.inherit = bool(d.get("inherit", it.inherit))
     it.tags = list(d.get("tags", it.tags))

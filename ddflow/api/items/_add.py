@@ -287,6 +287,7 @@ class TaskDraft:
     needs: str = ""
     globs: str = ""
     body: str = ""
+    estimate_lines: int | None = None
     tags: str = ""
     priority: int | None = None
     line: str = ""
@@ -345,6 +346,7 @@ def task_add(
         parent=draft.parent,
         globs=GS.parse(draft.globs),
         body=draft.body,
+        estimate_lines=draft.estimate_lines,
         tags=csv_list(draft.tags),
         priority=draft.priority,
         resources=_csv_none_when_empty(draft.resources),

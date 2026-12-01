@@ -60,7 +60,7 @@ def run_metrics(
                 cfg.locks.probe_merge_tree_min_git,
                 cfg.gates.doc_globs,
             )
-            if view in ("locks", "suitewaste")
+            if view in ("locks", "suitewaste", "estimate")
             else None
         ),
     )
