@@ -148,12 +148,15 @@ def test_wait_for_marker_rides_out_a_slow_start(tmp_path):
     # the readiness signal, the limit is only a generous bound.
     marker = tmp_path / "m"
     child = subprocess.Popen(
-        [sys.executable, "-c", "import sys,time,pathlib; time.sleep(2); pathlib.Path(sys.argv[1]).touch(); time.sleep(30)", str(marker)],
+        [sys.executable, "-c", "import sys,time,pathlib; time.sleep(2); pathlib.Path(sys.argv[1]).write_text('ready'); time.sleep(30)", str(marker)],
     )
     try:
         waited = _wait_for_marker(marker, child, limit_s=60)
-        assert marker.exists()
-        assert waited >= 0
+        # It returned on the marker (written only after the child's delay), with the child
+        # still alive: neither a timeout nor an exit ended the wait.
+        assert marker.read_text() == "ready"
+        assert child.poll() is None
+        assert isinstance(waited, float)
     finally:
         child.kill()
         child.wait()
