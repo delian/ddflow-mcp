@@ -232,18 +232,27 @@ def test_stale_server_forwards_allow_older_version(
     project: Path, stale: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """B9db1e4d066: fresh-process route forwards `allow_older_version` end-to-end and rejects non-strings."""
+    from test_upgrade_stamp import stamp_newer
+
+    stamp_newer(project)
+    _break_in_process(monkeypatch)
+
+    # Without allow_older_version, the fresh CLI refuses the skewed write with exit 3.
+    refused = _call(Server(project), {"id": "T1", "as_agent": "me"})
+    assert refused["_meta"]["exit"] == 3, _text(refused)
+
     # Non-string allow_older_version returns the same bad-arguments error as the in-process path.
     bad = _call(Server(project), {"id": "T1", "as_agent": "me", "allow_older_version": True})
     assert bad["isError"] is True
     assert "bad arguments: allow_older_version must be a string" in _text(bad)
 
-    # Real fresh-process execution with allow_older_version succeeds through the CLI parser.
-    _break_in_process(monkeypatch)
+    # Real fresh-process execution with allow_older_version overrides skew and succeeds.
     res = _call(
         Server(project),
         {"id": "T1", "as_agent": "me", "allow_older_version": "operator insisted"},
     )
     assert res["isError"] is False and res["_meta"]["exit"] == 0, _text(res)
+    assert _events(project, "skew.overridden") == 1
     code, shown, _ = run_cli(project, "show", "T1")
     assert code == 0 and "lease me" in shown
 
