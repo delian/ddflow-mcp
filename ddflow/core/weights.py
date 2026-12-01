@@ -13,28 +13,27 @@ author's own work. A deployment's private suffix cannot be recognised from the t
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 
 #: Known server prefixes also accept a bare, unversioned model after the colon.
 _SERVER = re.compile(
     r"^(?:ollama|openai|anthropic|google|vertex|bedrock|openrouter|lmstudio|vllm|hosted_vllm"
     r"|llamacpp|local):"
 )
-#: Bedrock's `[region.]vendor.` before the model and `-vN:M` after it.
-_BEDROCK = re.compile(
-    r"^(?:(?:us|eu|apac|global)\.)?(?:anthropic|meta|mistral|cohere|amazon|ai21)\."
-    r"(?=claude|llama|mistral|mixtral|command|titan|nova|jamba|j2)"
-)
+#: Bedrock's `[region.]vendor.` and `-vN:M`, with the older Jurassic `-vN` form.
 _BEDROCK_REV = re.compile(r"-v\d+:\d+$")
-_PROVIDER_PREFIX = re.compile(r"^[a-z][a-z0-9_.-]*:(?=[a-z])")
-_BEDROCK_PROVIDER = re.compile(r"^(?:(?:us|eu|apac|global)\.)?[a-z][a-z0-9-]*\.")
+_BEDROCK_PROVIDER = re.compile(r"^(?:(?:us|eu|apac|global)\.)?[a-z][a-z0-9-]*\.(?=[a-z])")
+_JURASSIC_PROVIDER = re.compile(r"^(?:(?:us|eu|apac|global)\.)?ai21\.(?=j2-)")
+_PROVIDER_PREFIX = re.compile(r"^([a-z][a-z0-9_.-]*):(?=[a-z])")
 
 _START = r"(?<![a-z0-9])(?<!\d\.)"
 _END = r"(?!\.\d|[a-z0-9])"
 
 #: Quantisation, precision and file format: the same weights, stored differently.
 _FORMAT = re.compile(
-    r"(?<![a-z0-9])(?:i?q[1-8](?:-(?:k|0|1|s|m|l|xs|xxs|xl|nl))*|tq[12]-0"
-    r"|(?:bf|fp|f)(?:4|8|16|32)|nf4"
+    r"(?<![a-z0-9])(?:(?:q4-0|iq4-nl)-(?:4-[48]|8-8)"
+    r"|i?q[1-8](?:-(?:k|0|1|s|m|l|xs|xxs|xl|nl))*|tq[12]-0"
+    r"|(?:mx|nv)fp4|f8-e4m3|(?:bf|fp|f)(?:4|8|16|32)|nf4"
     r"|int[48]|[2-8]-?bit|\d+(?:\.\d+)?-?bpw|w\d+a\d+|awq|gptq|exl[23]|gguf|ggml|mlx|bnb|dwq"
     r"|qat|ud|i1|imat(?:rix)?|safetensors|onnx|unsloth|quant(?:ized)?)(?![a-z0-9])"
 )
@@ -58,10 +57,11 @@ def _leaf(model: str) -> str:
 
 def _parts(s: str) -> _Parts:
     """(name, sizes, stamps) of an id; an empty name when it names no model."""
-    if re.match(r"^(?:bedrock:)?(?:(?:us|eu|apac|global)\.)?ai21\.j2-", s):
-        s = re.sub(r"-v\d+$", "", s)
     s = _SERVER.sub("", s)
-    s = _BEDROCK_REV.sub("", _BEDROCK.sub("", s))
+    jurassic = _JURASSIC_PROVIDER.match(s)
+    if jurassic:
+        s = re.sub(r"-v\d+$", "", s[jurassic.end() :])
+    s = _BEDROCK_REV.sub("", s)
     s = re.sub(r"[\s_:@-]+", "-", s)
     s = _SERVING.sub("", _FORMAT.sub("", s))
     stamps = tuple(x.replace("-", "") for x in _STAMP.findall(s))
@@ -74,35 +74,39 @@ def _parts(s: str) -> _Parts:
     return tuple(name), sizes, stamps
 
 
-def _identities(model: str) -> list[tuple[_Parts, bool]]:
-    """Canonical forms, with a flag for identities inferred from an ambiguous colon."""
+def _identities(model: str, is_model: Callable[[str], bool]) -> list[tuple[_Parts, bool]]:
+    """Canonical forms and whether each still needs evidence from the other id."""
+    model = _SERVER.sub("", model)
     identities = [(_parts(model), False)]
-    target = _PROVIDER_PREFIX.sub("", model)
-    inferred_prefix = target != model
-    if not inferred_prefix and _BEDROCK_REV.search(model):
+    prefix = _PROVIDER_PREFIX.match(model)
+    target = model
+    needs_match = False
+    if prefix and not is_model(prefix[1]):
+        target = model[prefix.end() :]
+        needs_match = not is_model(target)
+    elif _BEDROCK_REV.search(model):
         target = _BEDROCK_PROVIDER.sub("", model)
     if target != model:
         candidate = _parts(target)
         name, sizes, stamps = candidate
         # A colon can also separate a model from its tag. Require a full model
         # spelling after a custom prefix before comparing it as a second identity.
-        if name and (len(name) > 1 or sizes or stamps):
-            identities.append((candidate, inferred_prefix))
+        if name and (len(name) > 1 or sizes or stamps or not needs_match):
+            identities.append((candidate, needs_match))
     return identities
 
 
-def same_weights(one: str, other: str) -> bool:
+def same_weights(one: str, other: str, *, is_model: Callable[[str], bool]) -> bool:
     """Do the two ids name the same weights, as far as their text can show?"""
     one, other = _leaf(one), _leaf(other)
     if one and one == other:
         return True
-    others = _identities(other)
+    others = _identities(other, is_model)
     return any(
         a
         and a == b
-        # A shared one-word tag with a size is insufficient to infer two provider prefixes.
-        and (len(a) > 1 or not (a_from_prefix and b_from_prefix))
+        and not (a_needs_match and b_needs_match)
         and all(not x or not y or x == y for x, y in ((asize, bsize), (astamp, bstamp)))
-        for (a, asize, astamp), a_from_prefix in _identities(one)
-        for (b, bsize, bstamp), b_from_prefix in others
+        for (a, asize, astamp), a_needs_match in _identities(one, is_model)
+        for (b, bsize, bstamp), b_needs_match in others
     )

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from ...config import Config, family_for, router_set
-from ...config_sections.agent import family_name_of
+from ...config_sections.agent import FAMILY_HINTS, family_name_of, match_family
 from ...core.bookkeeping import STATE_EXCLUDE
 from ...core.digest import content_digest, hasher
 from ...core.model import State
@@ -260,10 +260,13 @@ def reviewer_independence(
     return tier != "none", why
 
 
-def is_author_model(model: str, author: str) -> bool:
+def is_author_model(model: str, author: str, families: dict[str, str] | None = None) -> bool:
     """Is ``model`` the author's own weights (the hard floor), however the id is spelled?
     Prefix, case, server tag, quantisation and naming style make no other model."""
-    return same_weights(model, author)
+    model_hints = FAMILY_HINTS if families is None else {**FAMILY_HINTS, **families}
+    return same_weights(
+        model, author, is_model=lambda ident: match_family(ident, model_hints) is not None
+    )
 
 
 def review_tier(cfg: Config, author_model: str, rev_model: str, rev_family: str = "") -> str:
@@ -278,7 +281,7 @@ def review_tier(cfg: Config, author_model: str, rev_model: str, rev_family: str 
         .strip()
         .lower()
     )
-    own = is_author_model(rev_model, author_model)
+    own = is_author_model(rev_model, author_model, cfg.agent.families)
     if not fam or (routed is None and not author_fam) or own:
         return "none"  # nothing established, or the author's own model
     if fam not in (routed if routed is not None else [author_fam]):

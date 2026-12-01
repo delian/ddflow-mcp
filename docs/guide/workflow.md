@@ -654,7 +654,10 @@ independence requirement on its own.)
 **The author's own weights never count, however the id is spelled.** The comparison
 normalises repository prefixes, provider prefixes before full model names, server tags
 (`qwen3:32b`, `:latest`, `[1m]`), formats and quantisation (`.gguf`, `-q4_k_m`, `-TQ1_0`,
-`-AWQ`), `-Instruct`, and punctuation. `Qwen/Qwen3-32B` and `qwen3:32b-q8_0` identify the
+`-AWQ`), `-Instruct`, and punctuation. The shipped and configured family hints distinguish
+recognised model names before a colon from custom provider prefixes. When two custom prefixes
+would leave only a shared tag, the comparison requires a family hint for the target model.
+`Qwen/Qwen3-32B` and `qwen3:32b-q8_0` identify the
 same weights. Another size, generation or variant (`-mini`,
 `-coder`) is another model. Where one id leaves out the size or the date, the two are taken as
 the same. A deployment's private suffix cannot be recognised from the name.

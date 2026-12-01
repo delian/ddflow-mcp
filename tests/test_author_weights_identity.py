@@ -5,10 +5,12 @@ D-reviewer-independence-soft)."""
 import pytest
 from test_gates import item
 
+from ddflow.api.review.tier import prefer_independent
 from ddflow.config import Config
 from ddflow.core.model import fold
 from ddflow.services import gates as G
 from ddflow.services.gates import reviewers as GR
+from ddflow.services.review.model import Reviewer
 
 SAME = [
     # the two pairs reproduced in the bug
@@ -23,6 +25,15 @@ SAME = [
     ("qwen3-32b", "qwen3-32b-IQ1_M.gguf"),
     ("qwen3-32b", "qwen3-32b-TQ1_0.gguf"),
     ("qwen3-32b", "qwen3-32b-TQ2_0.gguf"),
+    ("qwen3-32b", "qwen3-32b-Q4_0_4_4.gguf"),
+    ("qwen3-32b", "qwen3-32b-Q4_0_4_8.gguf"),
+    ("qwen3-32b", "qwen3-32b-Q4_0_8_8.gguf"),
+    ("qwen3-32b", "qwen3-32b-IQ4_NL_4_4.gguf"),
+    ("qwen3-32b", "qwen3-32b-IQ4_NL_4_8.gguf"),
+    ("qwen3-32b", "qwen3-32b-IQ4_NL_8_8.gguf"),
+    ("qwen3-32b", "qwen3-32b-MXFP4.gguf"),
+    ("qwen3-32b", "qwen3-32b-NVFP4.gguf"),
+    ("qwen3-32b", "qwen3-32b-F8_E4M3.gguf"),
     ("qwen3-32b", "qwen3-32b@q4_k_m"),
     ("Qwen3.8-Flash-Next", "Qwen/Qwen3.8-Flash-Next-FP8"),
     ("qwen3:32b", "hf.co/bartowski/Qwen_Qwen3-32B-GGUF:Q4_K_M"),
@@ -34,6 +45,9 @@ SAME = [
     ("qwen3:32b", "acme2:qwen3:32b"),
     ("qwen3-32b", "acme:qwen3-32b"),
     ("mixtral-8x7b", "acme:mixtral-8x7b"),
+    ("prospector-8x7b", "acme:prospector-8x7b"),
+    ("acme:mixtral-8x7b", "other:mixtral-8x7b"),
+    ("acme:mixtral-8x7b", "acme2:mixtral-8x7b"),
     ("acme:qwen3-32b", "acme2:qwen3-32b"),
     ("qwen3:32b-q4_k_m", "acme:qwen3:32b-q4_k_m"),
     ("qwen3:32b-instruct", "acme2:qwen3:32b-instruct"),
@@ -48,6 +62,7 @@ SAME = [
     ("claude-sonnet-4-5", "claude-sonnet-4-5-20250929"),
     ("claude-sonnet-4-5", "claude-sonnet-4-5@20250929"),
     ("claude-sonnet-4-5", "us.anthropic.claude-sonnet-4-5-20250929-v1:0"),
+    ("claude-sonnet-4-5", "bedrock:us.anthropic.claude-sonnet-4-5-20250929-v1:0"),
     ("qwen3-32b", "us.custom.qwen3-32b-v1:0"),
     ("mai-code-2-flash", "MAI Code 2 Flash"),
     ("ai21.jamba-1-5-mini-v1:0", "jamba-1.5-mini"),
@@ -63,6 +78,8 @@ DIFFERENT = [
     ("acme:qwen3-32b", "acme2:qwen3-8b"),
     ("qwen3:reasoning", "llama3:reasoning"),
     ("qwen3:reasoning-32b", "llama3:reasoning-32b"),
+    ("acme:reasoning-32b", "other:reasoning-32b"),
+    ("acme:reasoning-v2-32b", "other:reasoning-v2-32b"),
     ("qwen3-32b", "qwen2.5-32b"),
     ("qwen3-32b", "qwen3-coder-32b"),
     ("claude-opus-5-5", "claude-sonnet-5-5"),
@@ -92,6 +109,16 @@ def test_another_size_generation_or_tier_stays_a_different_model(author, reviewe
 
 def test_a_sibling_model_still_reaches_tier_model():
     assert GR.review_tier(Config(), "qwen3-32b", "qwen3-14b-q4_k_m") == "model"
+
+
+def test_configured_model_prefixes_keep_their_tags():
+    cfg = Config()
+    cfg.agent.families = {"scout": "family-a", "sage": "family-b"}
+    cfg.agent.family = "scout:reasoning-v2-32b"
+    reviewer = Reviewer("other", model="sage:reasoning-v2-32b", family="family-b")
+    assert GR.review_tier(cfg, cfg.agent.family, reviewer.model, reviewer.family) == "family"
+    assert prefer_independent(fold([]), cfg, "author", [reviewer]) == [reviewer]
+    assert GR.is_author_model("acme:scout-32b", "other:scout-32b", cfg.agent.families)
 
 
 @pytest.mark.parametrize("a,b", [("", ""), ("", "qwen3"), ("latest", "q4_k_m")])
