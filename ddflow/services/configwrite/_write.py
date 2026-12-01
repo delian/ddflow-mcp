@@ -43,6 +43,7 @@ from ._problems import (
     _appended_keys,
     _gate_table_problems,
     _guarded_human_gates,
+    _guarded_values,
     _human_cleared,
     _new_range_problems,
     _parsed,
@@ -254,7 +255,14 @@ def _workflow_refusal(repo: Path, before: set[str], text: str, layer: str) -> st
 
 
 def _result_problem(
-    repo: Path, edit: Edit, layer: str, path: Path, prev: str, text: str, guards: Guards
+    repo: Path,
+    edit: Edit,
+    layer: str,
+    path: Path,
+    prev: str,
+    text: str,
+    guards: Guards,
+    operator: bool,
 ) -> str:
     """Why the composed ``text`` may not replace ``prev`` in ``path``, or "".
 
@@ -280,7 +288,14 @@ def _result_problem(
         return KeyRefused(_range_refusal(new_range))
     return (
         _gate_problem(prev, text)
-        or KeyRefused(AG.problem(_parsed(prev), _parsed(text)))
+        or KeyRefused(
+            AG.problem(
+                _parsed(prev),
+                _parsed(text),
+                effective=_guarded_values(repo, prev, text, local),
+                operator=operator,
+            )
+        )
         or _human_removed(repo, edit, prev, text, layer)
         or (_workflow_refusal(repo, before, text, layer) if guards.workflow else "")
     )
@@ -317,7 +332,9 @@ def apply_edit(
     refusal = _key_refusal(edit.pairs) if isinstance(edit, SetPairs) else _text_refusal(edit.text)
     if refusal:
         return EditResult(refusal)
-    if person is False and agent_marker(agent) and not approved:
+    # The operator's write: a person's own shell, or an agent spending their approval.
+    operator = person or approved or not agent_marker(agent)
+    if not operator:
         refusal = _agent_config_refusal(edit)
         if refusal:
             return EditResult(refusal)
@@ -335,7 +352,7 @@ def apply_edit(
         if refused := format_problem(prev, path):
             return EditResult(refused, prev)
         text, failure = _compose(prev, edit)
-        failure = failure or _result_problem(repo, edit, layer, path, prev, text, guards)
+        failure = failure or _result_problem(repo, edit, layer, path, prev, text, guards, operator)
         if failure:
             return EditResult(failure, text)
         if not dry_run:
