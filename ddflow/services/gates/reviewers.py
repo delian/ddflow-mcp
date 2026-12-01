@@ -8,11 +8,11 @@ from pathlib import Path
 from typing import Any
 
 from ...config import Config, family_for, router_set
-from ...config_sections.agent import FAMILY_HINTS, family_name_of, match_family
+from ...config_sections.agent import AgentConfig, family_name_of, match_family
 from ...core.bookkeeping import STATE_EXCLUDE
 from ...core.digest import content_digest, hasher
 from ...core.model import State
-from ...core.weights import same_weights
+from ...core.weights import has_model_name, same_weights
 from ...infra import git as GIT
 from ..approvals import hints
 from .defs import DEFAULT_GATES, GateDef
@@ -263,7 +263,9 @@ def reviewer_independence(
 def is_author_model(model: str, author: str, families: dict[str, str] | None = None) -> bool:
     """Is ``model`` the author's own weights (the hard floor), however the id is spelled?
     Prefix, case, server tag, quantisation and naming style make no other model."""
-    model_hints = FAMILY_HINTS if families is None else {**FAMILY_HINTS, **families}
+    model_hints = AgentConfig().families
+    if families is not None:
+        model_hints.update(families)
     return same_weights(
         model, author, is_model=lambda ident: match_family(ident, model_hints) is not None
     )
@@ -288,7 +290,7 @@ def review_tier(cfg: Config, author_model: str, rev_model: str, rev_family: str 
         return "family"
     bare = bool(family_name_of(author_model, cfg.agent.families))
     named_family = bool(family_name_of(rev_model, cfg.agent.families))  # a family is no model
-    named = bool(rev_model.strip()) and bool(author_model.strip())
+    named = has_model_name(rev_model) and has_model_name(author_model)
     return "model" if routed is None and named and not bare and not named_family else "none"
 
 

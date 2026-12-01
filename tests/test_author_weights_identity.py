@@ -46,6 +46,7 @@ SAME = [
     ("qwen3-32b", "acme:qwen3-32b"),
     ("mixtral-8x7b", "acme:mixtral-8x7b"),
     ("prospector-8x7b", "acme:prospector-8x7b"),
+    ("acme:prospector-8x7b", "acme:prospector-8x7b-Q4_K_M"),
     ("acme:mixtral-8x7b", "other:mixtral-8x7b"),
     ("acme:mixtral-8x7b", "acme2:mixtral-8x7b"),
     ("acme:qwen3-32b", "acme2:qwen3-32b"),
@@ -63,6 +64,11 @@ SAME = [
     ("claude-sonnet-4-5", "claude-sonnet-4-5@20250929"),
     ("claude-sonnet-4-5", "us.anthropic.claude-sonnet-4-5-20250929-v1:0"),
     ("claude-sonnet-4-5", "bedrock:us.anthropic.claude-sonnet-4-5-20250929-v1:0"),
+    ("claude-sonnet-4-5", "acme:us.anthropic.claude-sonnet-4-5-20250929-v1:0"),
+    ("claude-v2", "anthropic.claude-v2"),
+    ("claude-v2", "bedrock:anthropic.claude-v2"),
+    ("command-text-v14", "cohere.command-text-v14"),
+    ("titan-text-express-v1", "amazon.titan-text-express-v1"),
     ("qwen3-32b", "us.custom.qwen3-32b-v1:0"),
     ("mai-code-2-flash", "MAI Code 2 Flash"),
     ("ai21.jamba-1-5-mini-v1:0", "jamba-1.5-mini"),
@@ -80,6 +86,8 @@ DIFFERENT = [
     ("qwen3:reasoning-32b", "llama3:reasoning-32b"),
     ("acme:reasoning-32b", "other:reasoning-32b"),
     ("acme:reasoning-v2-32b", "other:reasoning-v2-32b"),
+    ("acme.reasoning-v2-32b", "other.reasoning-v2-32b"),
+    ("acme:reasoning-32b", "other:acme-reasoning-32b"),
     ("qwen3-32b", "qwen2.5-32b"),
     ("qwen3-32b", "qwen3-coder-32b"),
     ("claude-opus-5-5", "claude-sonnet-5-5"),
@@ -109,6 +117,12 @@ def test_another_size_generation_or_tier_stays_a_different_model(author, reviewe
 
 def test_a_sibling_model_still_reaches_tier_model():
     assert GR.review_tier(Config(), "qwen3-32b", "qwen3-14b-q4_k_m") == "model"
+
+
+def test_repository_path_without_a_leaf_does_not_establish_model_tier():
+    cfg = Config()
+    for author, reviewer in (("qwen3-32b", "qwen3-14b/"), ("qwen3-14b/", "qwen3-32b")):
+        assert GR.review_tier(cfg, author, reviewer) == "none"
 
 
 def test_configured_model_prefixes_keep_their_tags():

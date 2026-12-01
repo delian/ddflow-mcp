@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from typing import NamedTuple
 
 #: Known server prefixes also accept a bare, unversioned model after the colon.
 _SERVER = re.compile(
@@ -22,7 +23,7 @@ _SERVER = re.compile(
 )
 #: Bedrock's `[region.]vendor.` and `-vN:M`, with the older Jurassic `-vN` form.
 _BEDROCK_REV = re.compile(r"-v\d+:\d+$")
-_BEDROCK_PROVIDER = re.compile(r"^(?:(?:us|eu|apac|global)\.)?[a-z][a-z0-9-]*\.(?=[a-z])")
+_DOTTED_PROVIDER = re.compile(r"^(?:(?:us|eu|apac|global)\.)?[a-z][a-z0-9-]*\.(?=[a-z])")
 _JURASSIC_PROVIDER = re.compile(r"^(?:(?:us|eu|apac|global)\.)?ai21\.(?=j2-)")
 _PROVIDER_PREFIX = re.compile(r"^([a-z][a-z0-9_.-]*):(?=[a-z])")
 
@@ -50,6 +51,12 @@ _ORGS = ("meta", "google", "mistralai")
 _Parts = tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]
 
 
+class _Identity(NamedTuple):
+    parts: _Parts
+    inferred: bool
+    corroborates: bool
+
+
 def _leaf(model: str) -> str:
     """The id without its repository path and bracketed suffix, lowercased."""
     return re.sub(r"\[[^\]]*\]", "", model.strip().lower()).rsplit("/", 1)[-1].strip()
@@ -74,26 +81,49 @@ def _parts(s: str) -> _Parts:
     return tuple(name), sizes, stamps
 
 
-def _identities(model: str, is_model: Callable[[str], bool]) -> list[tuple[_Parts, bool]]:
-    """Canonical forms and whether each still needs evidence from the other id."""
+def _identities(model: str, is_model: Callable[[str], bool]) -> list[_Identity]:
+    """Try a server namespace and an inner provider namespace in order."""
     model = _SERVER.sub("", model)
-    identities = [(_parts(model), False)]
-    prefix = _PROVIDER_PREFIX.match(model)
     target = model
-    needs_match = False
+    alternatives: list[tuple[str, bool]] = []
+    prefix = _PROVIDER_PREFIX.match(target)
     if prefix and not is_model(prefix[1]):
-        target = model[prefix.end() :]
-        needs_match = not is_model(target)
-    elif _BEDROCK_REV.search(model):
-        target = _BEDROCK_PROVIDER.sub("", model)
-    if target != model:
+        target = _SERVER.sub("", target[prefix.end() :])
+        alternatives.append((target, is_model(target)))
+    vendor = _DOTTED_PROVIDER.match(target)
+    if vendor:
+        invocation_id = bool(_BEDROCK_REV.search(target))
+        target = target[vendor.end() :]
+        alternatives.append((target, invocation_id or is_model(target)))
+
+    # A raw id with a possible but unclassified namespace cannot corroborate an
+    # inferred alias. Two equal raw identities can still match without inference.
+    direct_evidence = not alternatives or any(known for _, known in alternatives)
+    identities = [_Identity(_parts(model), inferred=False, corroborates=direct_evidence)]
+    for target, known in alternatives:
         candidate = _parts(target)
         name, sizes, stamps = candidate
-        # A colon can also separate a model from its tag. Require a full model
-        # spelling after a custom prefix before comparing it as a second identity.
-        if name and (len(name) > 1 or sizes or stamps or not needs_match):
-            identities.append((candidate, needs_match))
+        if name and (known or len(name) > 1 or sizes or stamps):
+            identities.append(_Identity(candidate, inferred=True, corroborates=known))
     return identities
+
+
+def _matches(first: _Identity, second: _Identity) -> bool:
+    if (first.inferred or second.inferred) and not (first.corroborates or second.corroborates):
+        return False
+    a, asize, astamp = first.parts
+    b, bsize, bstamp = second.parts
+    return (
+        bool(a)
+        and a == b
+        and all(not x or not y or x == y for x, y in ((asize, bsize), (astamp, bstamp)))
+    )
+
+
+def has_model_name(model: str) -> bool:
+    """Whether the leaf names a model after discarding formats and serving tags."""
+    name, _, _ = _parts(_leaf(model))
+    return bool(name)
 
 
 def same_weights(one: str, other: str, *, is_model: Callable[[str], bool]) -> bool:
@@ -102,11 +132,4 @@ def same_weights(one: str, other: str, *, is_model: Callable[[str], bool]) -> bo
     if one and one == other:
         return True
     others = _identities(other, is_model)
-    return any(
-        a
-        and a == b
-        and not (a_needs_match and b_needs_match)
-        and all(not x or not y or x == y for x, y in ((asize, bsize), (astamp, bstamp)))
-        for (a, asize, astamp), a_needs_match in _identities(one, is_model)
-        for (b, bsize, bstamp), b_needs_match in others
-    )
+    return any(_matches(a, b) for a in _identities(one, is_model) for b in others)
