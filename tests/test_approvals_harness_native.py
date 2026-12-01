@@ -18,6 +18,7 @@ from approvals_harness_support import (
     _transcript,
 )
 
+from ddflow.services.approvals import consume as C
 from ddflow.services.approvals import harness as H
 
 pytest_plugins = ("approvals_harness_support",)
@@ -461,6 +462,42 @@ def test_one_pending_listing_memoizes_more_than_the_lru_capacity(log, cfg):
     assert len(results) == 2 and all(not result["ok"] for result in results)
     assert H._answers_cached.cache_info().misses == 65
     assert H._typed_cached.cache_info().misses == 65
+
+
+def test_an_operation_named_typed_does_not_revoke_a_genuine_typed_answer(log, cfg, monkeypatch):
+    row = _file(log, cfg)
+    root = Path(cfg.approvals.transcript_dirs[0])
+    monkeypatch.setattr(
+        H.harnessreg,
+        "load_in",
+        lambda project_root=None, directory=None: [
+            SimpleNamespace(
+                id="custom",
+                transcripts=SimpleNamespace(
+                    none=False, root=(str(root),), session_db="", question_tool="typed"
+                ),
+            )
+        ],
+    )
+    _transcript(
+        cfg,
+        "typed-channel",
+        [
+            {
+                "type": "user",
+                "uuid": "person-1",
+                "origin": {"kind": "human"},
+                "timestamp": "2026-12-01T12:00:00Z",
+                "message": {"content": f"approve {row['id']} {row['digest'][:12]}"},
+            }
+        ],
+    )
+    assert H.attest(log, cfg, row["id"])[0]
+    answered = _state_row(log, row["id"])
+    assert answered["via"] == "harness" and answered["proof"].startswith("typed:")
+    assert H.verify(answered, cfg)
+    spent = C.operator_gate(log, cfg, _canon(), approval_id=row["id"])
+    assert spent.ok and spent.stamp["level"] == 2
 
 
 def test_a_custom_native_answer_verifies_without_a_codex_filename(log, cfg, tmp_path, monkeypatch):

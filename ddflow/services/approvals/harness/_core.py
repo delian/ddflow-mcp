@@ -272,6 +272,8 @@ def _proves(hit: Attested, proof: Any, cfg: Config | None = None) -> bool:
     tool, _, place = hit.tool_use_id.partition(":")
     namespace, _, recorded = str(proof).partition(":")
     exact = hit.tool_use_id == str(proof)
+    if exact and hit.channel == "typed":
+        return True  # a descriptor operation named 'typed' cannot revoke a genuine typed row
     if exact and hit.channel != "native":
         return not _declares_native_operation(tool, cfg)
     if hit.channel != "native" or recorded != place:
