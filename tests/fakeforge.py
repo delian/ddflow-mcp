@@ -267,6 +267,9 @@ def main(argv: list[str]) -> int:  # noqa: C901, PLR0911 -- one branch per faked
                 text = next(a for a in argv if a.startswith("body=")).split("=", 1)[1]
                 thread["comments"].append({"author": {"login": "ddflow-agent"}, "body": text})
             return done(out=json.dumps({"data": {"ok": True}}))
+        if "mergeQueue(branch" in query:  # does the base have a merge queue at all
+            queue = {"id": "MQ_1"} if st.get("merge_queue") else None
+            return done(out=json.dumps({"data": {"repository": {"mergeQueue": queue}}}))
         number = int(next(a for a in argv if a.startswith("number=")).split("=", 1)[1])
         pr = next(p for p in prs if p["number"] == number)
         entry = pr.get("queue")

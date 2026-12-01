@@ -336,6 +336,11 @@ class Forge(Protocol):
     def merge(self, number: int, *, strategy: str, head_sha: str, auto: bool) -> str:
         """Merge (or enqueue) the request; the forge's answer."""
 
+    def base_queued(self, base: str) -> bool | None:
+        """Whether a merge into ``base`` only ENQUEUES (a merge queue, a merge train): the
+        request lands later, on a base nobody has seen. None when it could not be asked --
+        never "no"."""
+
     def set_base(self, number: int, base: str) -> None:
         """Change the request's base branch."""
 
