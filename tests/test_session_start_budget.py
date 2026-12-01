@@ -96,6 +96,21 @@ def test_the_start_cost_stays_under_its_ceiling(repo):
     assert cost.over == 0, cost.line()
 
 
+def test_the_start_cost_with_all_tools_stays_under_its_ceiling(repo):
+    """B7270cd9569: [mcp].tools = all must stay under START_COST_CEILING even when auto defaults to lean."""
+    _adopted(repo)
+    run_cli(repo, "config", "mcp.tools", "all")
+    cfg = Config.load(repo)
+    cost = SC.measure(
+        start_texts(repo, "x"),
+        bytes_per_token=cfg.session.start_bytes_per_token,
+        budget=cfg.session.context_budget_tokens,
+    )
+    assert all(cost.parts.values()), cost.parts
+    assert cost.tokens <= START_COST_CEILING, cost.line()
+    assert cost.over == 0, cost.line()
+
+
 def test_measuring_leaves_the_once_per_version_notice_alone(repo):
     """Counting the handshake and the brief must not use up the upgrade notice or sweep."""
     from ddflow.api.lifecycle.brief import _upgrade_notices
