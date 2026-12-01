@@ -49,6 +49,7 @@ SAME = [
 ]
 
 DIFFERENT = [
+    ("deepseek-v2", "deepseek-v3"),
     ("qwen3-32b", "qwen3-14b"),
     ("qwen3:32b", "qwen3:8b"),
     ("qwen3-32b", "qwen2.5-32b"),

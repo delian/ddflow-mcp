@@ -25,7 +25,7 @@ _BEDROCK = re.compile(
     r"^(?:(?:us|eu|apac|global)\.)?(?:anthropic|meta|mistral|cohere|amazon|ai21)\."
     r"(?=claude|llama|mistral|mixtral|command|titan|nova|jamba|j2)"
 )
-_BEDROCK_REV = re.compile(r"(?:-v\d+(?::\d+)?)$")
+_BEDROCK_REV = re.compile(r"-v\d+:\d+$")
 
 _START = r"(?<![a-z0-9])(?<!\d\.)"
 _END = r"(?!\.\d|[a-z0-9])"
@@ -57,6 +57,8 @@ def _leaf(model: str) -> str:
 def _parts(model: str) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
     """(name, sizes, stamps) of an id; an empty name when it names no model."""
     s = _leaf(model)
+    if s.startswith("ai21.j2-"):
+        s = re.sub(r"-v\d+$", "", s)
     # A provider deployment can add an unnamed prefix before another server tag:
     # `acme:qwen3:32b`. It has two colons, unlike a model tag such as `qwen3:32b`.
     if s.count(":") >= _DEPLOYMENT_TAG_COLONS:
