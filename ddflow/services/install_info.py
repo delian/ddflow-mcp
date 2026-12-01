@@ -434,7 +434,7 @@ def named_launch_root(root: Path, env: Env = ENV) -> bool:
         return False
 
 
-def in_checkout_family(start: Path, primary: Path) -> bool:
+def in_checkout_family(start: Path, primary: Path, tmp_root: Path | None = None) -> bool:
     """Whether ``start`` lies in the ``primary`` checkout or one of its linked worktrees.
 
     EVERY enclosing directory is asked, not just the nearest git tree: a directory (even a
@@ -446,7 +446,12 @@ def in_checkout_family(start: Path, primary: Path) -> bool:
     try:
         want = primary.resolve()
         here = Path(start).resolve()
-        if here.is_relative_to(want / ".ddflow" / "local" / "tmp"):
+        roots = [want / ".ddflow" / "local" / "tmp"]
+        if tmp_root is not None:
+            root = tmp_root.resolve()
+            if root not in roots:
+                roots.append(root)
+        if any(here.is_relative_to(root) for root in roots):
             # ddflow's own scratch space (a test's fixture project, a sandbox): a place a launcher
             # makes for a run, no lane's tree. A pytest run's `tmp_path` is here now (TMP-root).
             return False

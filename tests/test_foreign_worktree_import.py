@@ -420,6 +420,29 @@ def test_a_sandbox_in_the_projects_temp_folder_is_outside_the_family(checkout, m
     assert capsys.readouterr().err == ""
 
 
+def test_a_sandbox_in_an_explicit_project_tmp_root_is_outside_the_family(
+    checkout, monkeypatch, capsys
+):
+    from ddflow.api.guard_launch import guard_foreign_launch
+    from ddflow.core.outcome import OK
+
+    primary, tree = checkout
+    (primary / ".ddflow").mkdir(exist_ok=True)
+    (primary / ".ddflow" / "config.toml").write_text(
+        '[tmp]\nroot = ".ddflow/local/msg"\n', encoding="utf-8"
+    )
+    monkeypatch.setattr(PATHS, "package_parent", lambda: tree)
+    monkeypatch.setenv("PYTHONPATH", str(tree))
+    monkeypatch.setattr(I, "repoint_shared_editable", lambda foreign, primary: pytest.fail("reset"))
+    tail = Path(".ddflow/local/msg/lane-x/pytest-of-u/pytest-0/proj")
+    box = primary / tail
+    box.mkdir(parents=True)
+    _git(box, "init", "-q", "-b", "main")
+    monkeypatch.chdir(box)
+    assert guard_foreign_launch() == OK
+    assert capsys.readouterr().err == ""
+
+
 def test_the_projects_other_local_folders_do_not_leave_the_family(checkout, monkeypatch):
     """Only the temp folder is scratch: a directory elsewhere under `.ddflow/local` (or a
     folder merely NAMED tmp elsewhere in the checkout) is still the checkout's own."""
