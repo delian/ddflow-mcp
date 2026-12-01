@@ -79,6 +79,10 @@ def _refused(refs: list[R.Refusal], **extra: Any) -> O.Outcome:
     return O.refused("spawn", why, refused=[r.to_dict() for r in refs], text=text, **extra)
 
 
+class IdentityRegistryError(OSError):
+    """Lane identity storage could not be checked or written."""
+
+
 def taken_names(repo: Path, log: Any, st: Any) -> tuple[str, ...]:
     """Every identity a fresh worker must avoid, whatever launch route wrote it.
 
@@ -87,12 +91,10 @@ def taken_names(repo: Path, log: Any, st: Any) -> tuple[str, ...]:
     are collisions on case-insensitive filesystems too.
     """
     holders = tuple(it.lease.holder for it in st.items.values() if it.lease and it.lease.holder)
-    registry = tuple(
-        name
-        for entry in REG.all_entries(repo)
-        for name in (entry.lane, entry.holder, entry.master)
-        if name
-    )
+    try:
+        registry = REG.identity_names(repo)
+    except OSError as exc:
+        raise IdentityRegistryError(f"the lane registry could not be read: {exc}") from exc
     return (*(p.stem for p in log.shards()), *holders, *registry)
 
 
@@ -101,6 +103,19 @@ def current_name(st: Any, item: str, agent: str) -> str:
     it = st.items.get(item) if item else None
     lease = it.lease if it is not None else None
     return lease.holder if lease is not None and lease.holder == agent else ""
+
+
+def reserve_plan_name(repo: Path, cfg: Any, lane: str) -> None:
+    """Reserve the name before returning a process or native plan that the caller may run."""
+    try:
+        REG.reserve_name(
+            repo, lane, now=CLOCK.wall(), max_age_s=cfg.spawn.brief_max_age_s,
+            timeout_s=cfg.lease.acquire_timeout_s,
+        )  # fmt: skip
+    except FileExistsError:
+        raise
+    except OSError as exc:
+        raise IdentityRegistryError(f"the launch identity could not be reserved: {exc}") from exc
 
 
 def _reserve(
@@ -124,7 +139,10 @@ def _reserve(
             log=str(here / REG.DIR / f"{lane}.log"), budget_usd=t.budget_usd, route=t.route,
             started_at=CLOCK.wall(),
         )  # fmt: skip
-        REG.write(entry, exclusive=True)
+        REG.reserve_name(
+            repo, lane, now=CLOCK.wall(), max_age_s=cfg.spawn.brief_max_age_s,
+            timeout_s=cfg.lease.acquire_timeout_s, entry=entry,
+        )  # fmt: skip
         reserved.append(entry)
 
     naming.generate(
@@ -233,13 +251,20 @@ def _start(repo: Path, t: T.Template, item: str, caller: str, depth: int) -> O.O
     worktree = got.data.get("worktree") or ""
     entry.holder = holder
     entry.worktree = worktree
+    entry.started_at = CLOCK.wall()  # claim can be slow; allow the full supervisor startup grace
     here = repo.resolve()
     try:
         REG.write(entry)
     except OSError as exc:
         why = f"the claimed lane could not be registered: {exc}"
-        release(repo, item, note=f"spawn {lane} was not registered", agent=holder)
-        _discard_reservation(repo, lane)
+        released = release(repo, item, note=f"spawn {lane} was not registered", agent=holder)
+        if released.ok:
+            _discard_reservation(repo, lane)
+        else:
+            why += (
+                f"\nThe lease release for {holder} failed: {released.reason}. "
+                f"Inspect the preserved reservation and run ddflow recover --item {item} --plan."
+            )
         return O.failed("spawn", why)
     _hear_the_end(repo, caller)
     brief_file = launch_brief(repo, item, lane, caller)

@@ -221,9 +221,18 @@ def _inputs(repo: Path, spec: P.Spec, master: str, remote: bool, agent: str) -> 
     who, by_agent = _master(master, _env.DEFAULT.snapshot())
     facts = F.load(spec.worker)
     taken = SR.taken_names(repo, log, st)
-    current = SR.current_name(st, spec.item, log.agent_id)
+    # Adoption explicitly reuses existing work. Starting a child is fresh even if its
+    # caller happens to be the item's lease holder.
+    current = SR.current_name(st, spec.item, log.agent_id) if spec.worktree == "adopt" else ""
     hostname = H.hostname()
-    name = P.agent_name(spec, config=cfg.naming, taken=taken, current=current, hostname=hostname)
+    name = P.agent_name(
+        spec,
+        config=cfg.naming,
+        taken=taken,
+        current=current,
+        hostname=hostname,
+        reserve=lambda candidate: SR.reserve_plan_name(repo, cfg, candidate),
+    )
     item, brief, why = _item_and_brief(repo, cfg, st, spec, agent, name)
     far = _remote(cfg.spawn.where, remote)
     brief_file, written = (
@@ -335,14 +344,17 @@ def _dispatch(  # noqa: PLR0913 -- one parameter per field of the worker spec
         inp = _inputs(Path(repo), spec, master, remote, agent)
     except N.NameRefused as exc:
         row = {"code": "identity_collision", "reason": str(exc), "next": P._again(spec)}
+        who, _ = _master(master, _env.DEFAULT.snapshot())
+        data = P.Plan(worker=spec.worker, master=who, brief=spec.task, refused=[row]).to_dict()
         return O.refused(
             "spawn",
-            f"identity_collision: {exc}",
-            plan={"ready": False, "identity": {}, "refused": [row]},
-            refused=[row],
-            text=f"spawn refused, nothing started:\n  identity_collision: {exc}\n"
-            f"    next: {P._again(spec)}",
+            f"identity_collision: {exc} -- next: {row['next']}",
+            plan=data,
+            text=R.refusals(data),
+            engine={} if plan else CH.choose(data).to_dict(),
         )
+    except SR.IdentityRegistryError as exc:
+        return O.failed("spawn", str(exc))
     plan_ = P.plan(spec, inp)
     if not plan_.ready and not plan_.refused:  # cannot happen: ready is false only with a refusal
         plan_.refused.append(

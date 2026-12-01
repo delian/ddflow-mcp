@@ -23,7 +23,7 @@ or that a cap forbids, is a ``refused`` entry that names the exact next call (r-
 from __future__ import annotations
 
 import shlex
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
@@ -146,6 +146,7 @@ def agent_name(
     taken: Iterable[str] = (),
     current: str = "",
     hostname: str = "",
+    reserve: Callable[[str], None] | None = None,
 ) -> str:
     """One fresh launch identity under the shared naming policy (or the recorded resume name).
 
@@ -160,6 +161,7 @@ def agent_name(
         hostname=hostname,
         taken=taken,
         current=current,
+        reserve=reserve,
     ).name
 
 

@@ -7,16 +7,20 @@ claim and detached job, plus the real exclusive lane registry.
 from __future__ import annotations
 
 import json
+import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace as NS
 
+import pytest
 from conftest import run_cli
 from test_spawn_plan import _inputs, _spec
 
+from ddflow.api import spawn as API
 from ddflow.config import Config
 from ddflow.core import naming
+from ddflow.core import outcome as O
 from ddflow.services.lanes import registry as REG
 from ddflow.services.spawn import plan as P
 
@@ -60,11 +64,9 @@ def test_same_agent_resume_keeps_its_recorded_legacy_name_case_and_spelling():
 
 
 def test_two_identical_api_plans_never_share_a_brief_file(repo):
-    from ddflow.api import spawn as api
-
     run_cli(repo, "init")
     args = {"plan": True, "worker": "hermes", "model": "m", "master": "claude", "task": "same"}
-    one, two = (api.spawn(repo, **args) for _ in range(2))
+    one, two = (API.spawn(repo, **args) for _ in range(2))
     pa = one.data["plan"]
     pb = two.data["plan"]
     name = pa["identity"]["agent"]
@@ -153,7 +155,6 @@ def test_core_reservation_retries_a_race_case_folds_and_preserves_resume():
 
 def _fake_launch(monkeypatch, tmp_path, claim_impl):
     from ddflow.api import spawn_run as SR
-    from ddflow.core import outcome as O
 
     cfg = Config()
     cfg.naming.template = "{role}-{rand}"
@@ -175,11 +176,20 @@ def _fake_launch(monkeypatch, tmp_path, claim_impl):
     return SR, template, cfg
 
 
+def _race_candidates(monkeypatch):
+    local = threading.local()
+
+    def draw(_alphabet):
+        count = getattr(local, "count", 0)
+        local.count = count + 1
+        return "b" if count < 4 else "c"
+
+    monkeypatch.setattr(naming.secrets, "choice", draw)
+
+
 def test_concurrent_identical_supervised_launches_reserve_unique_names_before_claiming(
     tmp_path, monkeypatch
 ):
-    from ddflow.core import outcome as O
-
     barrier = threading.Barrier(2, timeout=10)
     claims = []
     claims_lock = threading.Lock()
@@ -191,16 +201,7 @@ def test_concurrent_identical_supervised_launches_reserve_unique_names_before_cl
         return O.ok("claim", holder=agent, worktree="/work/" + agent)
 
     SR, template, _cfg = _fake_launch(monkeypatch, tmp_path, claim)
-    local = threading.local()
-
-    def draw(_alphabet):
-        # Both launchers first choose bbbb. The exclusive registry lets one win; only its
-        # competitor retries, with a deterministic different suffix.
-        count = getattr(local, "count", 0)
-        local.count = count + 1
-        return "b" if count < 4 else "c"
-
-    monkeypatch.setattr(naming.secrets, "choice", draw)
+    _race_candidates(monkeypatch)
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [
             pool.submit(SR._start, tmp_path, template, f"X-{i}", "lead", 0) for i in range(2)
@@ -224,8 +225,6 @@ def test_concurrent_identical_supervised_launches_reserve_unique_names_before_cl
 def test_atomic_registry_collisions_stop_at_the_shared_bound_before_any_claim(
     tmp_path, monkeypatch
 ):
-    from ddflow.core import outcome as O
-
     claims = []
     attempts = []
 
@@ -251,8 +250,6 @@ def test_atomic_registry_collisions_stop_at_the_shared_bound_before_any_claim(
 
 
 def test_a_refused_claim_removes_only_its_own_fresh_registry_reservation(tmp_path, monkeypatch):
-    from ddflow.core import outcome as O
-
     SR, template, _cfg = _fake_launch(
         monkeypatch,
         tmp_path,
@@ -265,3 +262,175 @@ def test_a_refused_claim_removes_only_its_own_fresh_registry_reservation(tmp_pat
 
     assert out.exit == O.REFUSED
     assert [e.lane for e in REG.all_entries(tmp_path)] == ["keep-me"]
+
+
+def test_new_workers_from_current_holder_do_not_reuse_its_identity(tmp_path, monkeypatch):
+    holder = "Legacy.Holder"
+    log = NS(agent_id=holder, shards=lambda: [])
+    st = NS(items={"X1": NS(lease=NS(holder=holder))})
+    monkeypatch.setattr(API, "_load", lambda *a, **kw: (log, Config(), st))
+    monkeypatch.setattr(
+        API, "_item_and_brief", lambda *a: (P.ItemInfo("X1", str(tmp_path)), "brief", "")
+    )
+    args = {
+        "plan": True,
+        "worker": "kilo",
+        "model": "m",
+        "master": "claude",
+        "item": "X1",
+        "agent": holder,
+    }
+
+    first, second = (API.spawn(tmp_path, **args) for _ in range(2))
+    resumed = API.spawn(tmp_path, **args, worktree="adopt")
+
+    assert first.ok and second.ok and resumed.ok
+    first_id, second_id = [out.data["plan"]["identity"]["agent"] for out in (first, second)]
+    assert first_id != second_id and holder not in (first_id, second_id)
+    assert resumed.data["plan"]["identity"]["agent"] == holder
+
+
+def test_slow_claim_refreshes_starting_grace_before_supervisor_launch(tmp_path, monkeypatch):
+    wall = [100.0]
+
+    def claim(_repo, _item, *, agent, **_kw):
+        wall[0] += REG.STARTING_GRACE_S + 1
+        return O.ok("claim", holder=agent, worktree="/worker")
+
+    SR, template, _cfg = _fake_launch(monkeypatch, tmp_path, claim)
+    monkeypatch.setattr(SR, "CLOCK", NS(wall=lambda: wall[0]))
+
+    def start(_repo, _item, _command, **_kw):
+        (lane,) = REG.all_entries(tmp_path)
+        assert REG.live(lane, wall[0])
+        return O.ok("job", pid=123)
+
+    monkeypatch.setattr(SR, "job_detach", start)
+    assert SR._start(tmp_path, template, "X1", "lead", 0).ok
+
+
+def test_api_collision_keeps_the_normal_plan_shape(tmp_path, monkeypatch):
+    cfg = Config()
+    cfg.naming.template = "{role}-{rand}"
+    cfg.naming.max_tries = 1
+    log = NS(agent_id="lead", shards=lambda: [])
+    st = NS(items={})
+    REG.write(REG.Entry(lane="WORKER-BBBB", repo=str(tmp_path)))
+    monkeypatch.setattr(API, "_load", lambda *a, **kw: (log, cfg, st))
+    monkeypatch.setattr(naming.secrets, "choice", lambda _alphabet: "b")
+
+    out = API.spawn(tmp_path, worker="hermes", model="m", master="claude")
+
+    assert out.exit == O.REFUSED
+    plan = out.data["plan"]
+    assert plan["schema"] == P.SCHEMA
+    assert plan.keys() == P.Plan(worker="hermes", master="claude").to_dict().keys()
+    assert plan["refused"][0]["code"] == "identity_collision"
+    assert out.data["engine"]["action"] == "refuse"
+
+
+def test_unreadable_case_twin_registry_file_still_reserves_the_name(tmp_path):
+    from ddflow.api import spawn_run
+
+    REG.directory(tmp_path).mkdir(parents=True)
+    REG.path(tmp_path, "Legacy-Case").write_text("interrupted write")
+    log = NS(shards=lambda: [])
+    st = NS(items={})
+
+    assert "Legacy-Case" in spawn_run.taken_names(tmp_path, log, st)
+
+
+def test_failed_release_after_registration_error_keeps_the_recovery_route(tmp_path, monkeypatch):
+    SR, template, _cfg = _fake_launch(
+        monkeypatch, tmp_path, lambda *a, agent, **kw: O.ok("claim", holder=agent)
+    )
+    write = REG.write
+
+    def fail_finalize(entry, *, exclusive=False):
+        if not exclusive:
+            raise OSError("registry finalization failed")
+        write(entry, exclusive=True)
+
+    monkeypatch.setattr(REG, "write", fail_finalize)
+    monkeypatch.setattr(SR, "release", lambda *a, **kw: O.failed("release", "lease store busy"))
+
+    out = SR._start(tmp_path, template, "X1", "lead", 0)
+
+    assert out.exit == O.FAIL
+    assert "lease store busy" in out.reason
+    assert "ddflow recover --item X1 --plan" in out.reason
+    assert len(REG.all_entries(tmp_path)) == 1
+
+
+@pytest.mark.parametrize("launch_supervisor", [False, True])
+def test_concurrent_spawns_do_not_share_identity(tmp_path, monkeypatch, launch_supervisor):
+    SR, template, cfg = _fake_launch(
+        monkeypatch, tmp_path, lambda *a, agent, **kw: O.ok("claim", holder=agent)
+    )
+    log = NS(agent_id="lead", shards=lambda: [])
+    st = NS(items={})
+    monkeypatch.setattr(API, "_load", lambda *a: (log, cfg, st))
+    monkeypatch.setattr(API, "_item_and_brief", lambda *a: (P.ItemInfo("kl", ""), "brief", ""))
+    barrier = threading.Barrier(2, timeout=10)
+    taken_names = SR.taken_names
+
+    def same_snapshot(*a):
+        snapshot = taken_names(*a)
+        barrier.wait()
+        return snapshot
+
+    monkeypatch.setattr(SR, "taken_names", same_snapshot)
+    _race_candidates(monkeypatch)
+
+    def plan():
+        return API.spawn(tmp_path, plan=True, worker="kilo", model="m", master="claude", item="kl")
+
+    def start():
+        return SR._start(tmp_path, template, "kl", "lead", 0)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(plan)
+        second = pool.submit(start if launch_supervisor else plan)
+        planned, other = first.result(timeout=15), second.result(timeout=15)
+
+    assert planned.ok and other.ok
+    plan_id = planned.data["plan"]["identity"]["agent"]
+    other_id = (
+        other.data["lane"]["holder"]
+        if launch_supervisor
+        else other.data["plan"]["identity"]["agent"]
+    )
+    assert {plan_id, other_id} == {"kl-bbbb", "kl-cccc"}
+    assert [e.lane for e in REG.all_entries(tmp_path)] == ([other_id] if launch_supervisor else [])
+    assert not REG.stop_requested(tmp_path, plan_id)
+
+
+def test_stale_plan_reservations_age_out_without_counting_as_workers(tmp_path):
+    REG.reserve_name(tmp_path, "old-plan", now=100, max_age_s=100, timeout_s=1)
+    marker = REG.directory(tmp_path) / "plans" / "old-plan"
+    os.utime(marker, (100, 100))
+    assert REG.all_entries(tmp_path) == []
+    with pytest.raises(FileExistsError):
+        REG.reserve_name(tmp_path, "old-plan", now=200, max_age_s=100, timeout_s=1)
+
+    entry = REG.Entry(lane="old-plan", repo=str(tmp_path), started_at=201)
+    REG.reserve_name(tmp_path, "old-plan", now=201, max_age_s=100, timeout_s=1, entry=entry)
+
+    assert not marker.exists()
+    assert REG.read(tmp_path, "old-plan") == entry
+
+
+def test_unreadable_identity_storage_fails_without_emitting_a_plan(tmp_path, monkeypatch):
+    cfg = Config()
+    log = NS(agent_id="lead", shards=lambda: [])
+    st = NS(items={})
+    monkeypatch.setattr(API, "_load", lambda *a: (log, cfg, st))
+    path = REG.directory(tmp_path)
+    path.parent.mkdir(parents=True)
+    path.write_text("not a directory")
+
+    out = API.spawn(tmp_path, plan=True, worker="hermes", model="m", master="claude")
+
+    assert out.exit == O.FAIL
+    assert out.data["plan"] == {}
+    assert "lane registry could not be read" in out.reason
