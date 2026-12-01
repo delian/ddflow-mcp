@@ -175,6 +175,21 @@ def count_at_last_run(st: State, name: str, current: int | None = None) -> int:
     return 0 if current is not None and n > current else n
 
 
+def record_count_cadence(
+    log: Any, st: State, name: str, *, evidence: Mapping[str, Any] | None = None
+) -> int:
+    """Append `cadence.ran` for a count-based (or calendar) pass with `result` and
+    `evidence["baseline"]` set from `done_counts(st)`, returning the recorded baseline."""
+    tasks, phases = done_counts(st)
+    unit = count_unit(name)
+    count = tasks if unit == "tasks" else phases
+    ev = dict(evidence or {})
+    if unit:
+        ev["baseline"] = count
+    log.append("cadence.ran", name, {"result": str(count), "evidence": ev})
+    return count
+
+
 def period_days(value: Any) -> float | None:
     """A calendar period in days, or None when ``value`` is not one: a number (not a bool)
     that is finite and above zero. The ONE test, for a `[cadence] every_days` entry and a

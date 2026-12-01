@@ -19,7 +19,7 @@ from ..services.ci import outlog as OL
 from ..services.flakes import failed_tests
 from ..services.gates import baseline as BL
 from ..services.gates.handrecord import CI_RUN
-from ..services.schedule import done_counts
+from ..services.schedule import record_count_cadence
 from ._base import _load
 from .ci import lease_tick, status
 from .gates import Evidence, record
@@ -348,18 +348,11 @@ def run(
         }
     if res.ok:
         if full:  # the periodic full-suite pass a phase close reads (schedule.phase_full_suite)
-            done_tasks, _ = done_counts(st)
-            log.append(
-                "cadence.ran",
+            record_count_cadence(
+                log,
+                st,
                 "integration_tests",
-                {
-                    "result": str(done_tasks),
-                    "evidence": {
-                        "note": f"ci run --full on {ref}",
-                        "sha": res.sha,
-                        "baseline": done_tasks,
-                    },
-                },
+                evidence={"note": f"ci run --full on {ref}", "sha": res.sha},
             )
         return O.ok("ci.run", **data)
     if res.status == "failed":

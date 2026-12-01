@@ -84,3 +84,34 @@ def test_count_at_last_run_reads_evidence_baseline_and_falls_back_to_result():
     assert count_at_last_run(st, "bad_baseline", 12) == 0
     assert count_at_last_run(st, "bool_baseline", 12) == 0
     assert count_at_last_run(st, "above_current", 10) == 0
+
+
+def test_phase_suite_run_and_stands_record_done_task_baseline(repo, monkeypatch):
+    """Phase-close full-suite run and delta revalidation record the done-task baseline."""
+    from ddflow.api.lifecycle.complete import checks
+    from ddflow.config import Config
+    from ddflow.infra import worktree as W
+
+    assert run_cli(repo, "init")[0] == 0
+    log = EventLog(repo, "agent-test")
+    log.append("phase.added", "P0", {"title": "P0"})
+    _complete_tasks(log, 6)
+    log.append("task.added", "P0.T1", {"title": "P0.T1", "kind": "task", "parent": "P0"})
+    log.append("worktree.merged", "P0.T1", {"sha": "abc", "kind": "task"})
+    log.append("item.completed", "P0.T1", {})
+    st = fold(log.read_all(), strict=False)
+    cfg = Config.load(repo)
+    cfg.schedule.phase_full_suite = "run"
+
+    monkeypatch.setattr(checks.CI, "run", lambda *a, **kw: NS(ok=True, reason=""))
+    assert checks._phase_suite(repo, cfg, log, st, st.items["P0"], "agent-test") == ""
+    after_phase = {d["cadence"]: d for d in operations.cadence(repo).data.get("due", [])}
+    assert "integration_tests" not in after_phase, after_phase
+
+    # Revalidation (_stands) also records the current done-task baseline (7).
+    head = W.rev(repo, "HEAD")
+    monkeypatch.setattr(checks.RV, "assess", lambda *a, **kw: NS(kind=checks.RV.STANDS, note="ok"))
+    assert checks._stands(repo, cfg, log)(head) == "ok"
+    st2 = fold(log.read_all(), strict=False)
+    assert st2.cadences["integration_tests"][-1]["evidence"]["baseline"] == 7
+    assert count_at_last_run(st2, "integration_tests", 7) == 7
