@@ -232,15 +232,18 @@ def find(cfg: Config, row: dict[str, Any], *, typed_only: bool = False) -> Attes
         return max(
             enumerate(hits), key=lambda item: (clock.epoch(item[1].at, default=0.0), item[0])
         )[1]
-    dated = [h for h in hits if h.at]
-    if not dated:
+    latest_index, latest = max(
+        ((i, h) for i, h in enumerate(hits) if h.at),
+        key=lambda item: (clock.epoch(item[1].at, default=0.0), item[0]),
+        default=(0, None),
+    )
+    if latest is None:
         return hits[-1]
-    latest = max(
-        enumerate(dated), key=lambda item: (clock.epoch(item[1].at, default=0.0), item[0])
-    )[1]
-    physical = hits[-1]
-    if not physical.at and physical.file == latest.file:
-        return physical
+    # Other files/stores appended later cannot undo a later unknown-time row in
+    # the SAME transcript as the globally latest dated answer.
+    for physical in hits[latest_index + 1 :]:
+        if not physical.at and physical.file == latest.file:
+            latest = physical
     return latest
 
 

@@ -495,6 +495,19 @@ def test_malformed_tool_use_input_does_not_hide_the_next_valid_answer(log, cfg):
     assert H.find(cfg, row).answer == yes
 
 
+def test_later_unknown_time_row_wins_even_after_another_store_is_appended(monkeypatch, cfg):
+    dated_approval = H.Attested("dated", "Approve Q1", "2026-02-01T00:00:00Z", "one.jsonl")
+    later_denial = H.Attested("later", "Deny Q1", "", "one.jsonl")
+    older_session = H.Attested(
+        "older", "Approve Q1", "2020-01-01T00:00:00Z", "store.db", channel="session"
+    )
+    monkeypatch.setattr(
+        H._core, "find_all", lambda config, row: [dated_approval, later_denial, older_session]
+    )
+
+    assert H.find(cfg, {}) is later_denial
+
+
 def test_a_missing_timestamp_does_not_make_an_older_dated_answer_newest(monkeypatch, cfg):
     older_approval = H.Attested(
         "older", "Approve Q1", "2026-02-01T00:00:00Z", "store.db", channel="session"
