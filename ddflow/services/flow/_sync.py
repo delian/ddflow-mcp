@@ -24,6 +24,7 @@ from .. import red_proof as RP
 from ..cleanup import dispose_tree
 from ..gates import failed_review as GO
 from ..gates import measured as GR
+from ..gates import runner as GL
 from ._core import _state, target
 from ._cut import _sync_releases
 from ._report import Change, SyncReport
@@ -591,6 +592,7 @@ def _held_for_red(
         base=info.base,
         head_sha=info.head_sha,
         tip=lambda: _remote_tip(repo, cfg, info.base),
+        keep_output=GL.run_log_writer(repo, it.id, RP.GATE_ID),
     )
     if proof is not None:
         rep.changes.append(Change(it.id, "red_proof", proof.text(), info.url))

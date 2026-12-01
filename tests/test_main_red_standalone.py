@@ -480,6 +480,7 @@ def test_pr_sync_asks_the_forge_to_merge_only_a_head_that_passed(pr_red) -> None
     body = approve_and_sync()
     assert not forge.calls("pr", "merge"), "merged a head whose test fails"
     assert "tests/test_calc.py::test_double" in body["waiting"][0]["note"]
+    assert list((repo / ".ddflow" / "runs" / "T1").glob("merge_standalone-*.log"))
 
     _commit_files(tree, CALC_OK, "T1: fix")
     _git(tree, "push", "-q", "origin", "HEAD")
@@ -629,3 +630,14 @@ def test_only_reds_of_the_remote_tip_are_tolerated_for_a_forge_merge(monkeypatch
         Path(), Config(), object(), "T1", base="main", head_sha="d" * 40, tip=lambda: tip
     )
     assert held and asked == [()]
+
+
+def test_an_always_run_guard_covers_a_documents_only_change(repo: Path) -> None:
+    """The guard names no changed file: only its declaration makes it cover the change."""
+    guard = (
+        "from pathlib import Path\n\nALWAYS = True\n\n\ndef test_guard():\n"
+        "    assert not list(Path('do' + 'cs').glob('q*'))\n"
+    )
+    _project(repo, {"tests/test_guard.py": guard})
+    code, said = _merge(repo, "T1", {"docs/qzx.txt": "words\n"})
+    _held(repo, code, said, "tests/test_guard.py::test_guard")

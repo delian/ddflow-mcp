@@ -11,7 +11,8 @@ infrastructure, an unreadable graph) the whole suite runs as well, and only fail
 on the target are tolerated -- none of them among the named tests, for which nobody can tell
 whether the change causes the failure. Anything else holds: a code file no test covers, a command
 that is not pytest, a timeout, a partial result, a run in which no test passed. Could-not-run is
-never passed. One change has nothing to run: documents only, with no covering test.
+never passed. One change has nothing to run: documents only, with no covering test and no
+always-run guard.
 
 Ports: git and worktrees through `infra.worktree`, selection through `testselect`, the run
 through the command-gate runner. No network, agent or provider is involved.
@@ -205,6 +206,15 @@ def _select_all(
     return picked
 
 
+def _uncovered(changed: list[str], docs: list[str], guards: set[str]) -> _Chosen:
+    """A change no test reaches: documents run the declared guards, or nothing; code is held."""
+    if len(docs) != len(changed):
+        return _undetermined(f"no test covers the change ({_some(changed)})")
+    if guards:
+        return _Chosen(covering=tuple(sorted(guards)))
+    return _Chosen(result=DOCUMENTS_ONLY, why="documents only, nothing to run")
+
+
 def _choose(cfg: Config, tree: Path, base: str) -> _Chosen:
     """The tests of the change ``base``..HEAD of ``tree``."""
     found = CH.changed_paths(tree, base, include=("committed",))
@@ -219,11 +229,10 @@ def _choose(cfg: Config, tree: Path, base: str) -> _Chosen:
     picked = _select_all(cfg, tree, base, listed, code, docs)
     if isinstance(picked, _Chosen):
         return picked
+    guards = set(CS.always_tests(cfg, tree))  # a declared guard covers every change
     if not own and not picked.tests and not picked.unnarrowed:
-        if len(docs) == len(changed):
-            return _Chosen(result=DOCUMENTS_ONLY, why="documents only, nothing to run")
-        return _undetermined(f"no test covers the change ({_some(changed)})")
-    covering = (picked.tests | set(CS.always_tests(cfg, tree))) - own
+        return _uncovered(changed, docs, guards)
+    covering = (picked.tests | guards) - own
     return _Chosen(
         tuple(sorted(own)),
         tuple(sorted(covering)),
