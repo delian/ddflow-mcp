@@ -216,6 +216,7 @@ def _approval_stamp(
         ), {}
     # A config approval may loosen a check, so only the agent that asked spends it: stricter
     # than the general rule that an approval binds the command. Refused before it is used.
+    # Callers that never named themselves share the tree's derived identity and are one here.
     asker = (asks_of(state).get(approval) or {}).get("requested_by", "")
     if asker and asker != log.agent_id:
         return _config_refused(

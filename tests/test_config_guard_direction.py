@@ -90,3 +90,19 @@ def test_a_local_override_does_not_hide_a_committed_loosening(repo):
     out = _set(repo, "gates.task_pipeline", "implement,merge", agent="bot")
     assert out.error and "needs the operator" in out.error
     assert _file(repo).read_text() == before
+
+
+def test_a_kind_override_is_judged_against_the_pipeline_that_kind_ran(repo):
+    """A kind with no override runs its base pipeline: keeping or tightening it is free."""
+    run_cli(repo, "init")
+    kept = '[gates.kind_pipelines]\ndoc = ["rules", "implement", "standards", "dedupe", "merge"]\n'
+    out = CW.apply_edit(repo, CW.AppendText(kept), agent="bot")
+    assert not out.error, out.error
+
+
+def test_a_kind_override_that_drops_unit_tests_is_still_refused(repo):
+    run_cli(repo, "init")
+    out = CW.apply_edit(
+        repo, CW.AppendText('[gates.kind_pipelines]\nbug = ["implement", "merge"]\n'), agent="bot"
+    )
+    assert out.error and "needs the operator" in out.error

@@ -15,6 +15,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from ...config import CONFIG_FORMAT, RENAMED, Config, parallel_range_problems
+from ...config_sections._kinds import KINDS
 from .. import install_info as II
 from .. import workflow as WF
 from ..gates import GateDef, load_gates, pipelined
@@ -71,7 +72,14 @@ def _guarded_values(repo: Path, prev: str, text: str, local: bool) -> tuple[dict
 
     def values(candidate: str) -> dict:
         cfg = _effective(repo, candidate, local)[1]
-        return {name: asdict(getattr(cfg, name)) for name in _GUARDED_SECTIONS}
+        held = {name: asdict(getattr(cfg, name)) for name in _GUARDED_SECTIONS}
+        # Per kind, the pipeline it RUNS: an override replaces its base, no override is it.
+        gates = held["gates"]
+        gates["kind_pipelines"] = {
+            kind: gates["kind_pipelines"].get(kind, gates[spec.base])
+            for kind, spec in KINDS.items()
+        }
+        return held
 
     try:
         return values(prev), values(text)
