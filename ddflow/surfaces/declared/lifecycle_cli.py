@@ -306,13 +306,13 @@ CLAIM_BODY = (
     "branch",
     "base",
     "rebound",
-    "here",
     "port",
     "port_advice",
-    "broke",
-    "claim_notes",
     "globs",
     "tree",
+    "here",
+    "broke",
+    "claim_notes",
 )
 
 
