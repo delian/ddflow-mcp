@@ -633,11 +633,10 @@ def _proves(hit: Attested, proof: Any) -> bool:
         return True
     tool, _, place = hit.tool_use_id.partition(":")
     namespace, _, recorded = str(proof).partition(":")
-    return (
-        tool == CODEX_WORK_QUESTION
-        and recorded == place
-        and any(h.id == namespace and h.transcripts for h in harnessreg.load())
-    )
+    if namespace != "codex":
+        return False
+    source = Path(hit.file).name.lower()
+    return tool == CODEX_WORK_QUESTION and recorded == place and ("codex" in source)
 
 
 def verify(row: dict[str, Any], cfg: Config) -> bool:

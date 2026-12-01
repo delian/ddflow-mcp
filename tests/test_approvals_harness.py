@@ -179,6 +179,25 @@ def test_codex_work_question_reply_is_bound_to_the_native_call(log, cfg):
         assert not H.verify({**answered, "proof": f"{namespace}:{call_id}:0"}, cfg), namespace
 
 
+def test_old_codex_reply_proof_is_not_accepted_under_another_registered_harness(log, cfg):
+    codex_hit = H.Attested(
+        tool_use_id="request_user_input_async:call_cross_harness:0",
+        answer="Approve",
+        at="2026-10-23T10:00:01Z",
+        file="codex.jsonl",
+    )
+    assert H._proves(codex_hit, "codex:call_cross_harness:0")
+
+    other_hit = H.Attested(
+        tool_use_id="request_user_input_async:call_cross_harness:0",
+        answer="Approve",
+        at="2026-10-23T10:00:01Z",
+        file="kilo.db",
+    )
+    for namespace in ("kilo", "x", "typed", ""):
+        assert not H._proves(other_hit, f"{namespace}:call_cross_harness:0")
+
+
 def test_the_payload_is_the_rendered_text_with_three_labelled_options_for_a_generic_request(
     log, cfg
 ):
