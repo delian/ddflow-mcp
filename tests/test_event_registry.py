@@ -58,6 +58,17 @@ def test_every_kind_of_the_snapshot_is_declared() -> None:
     assert set(snap) == {k.name for k in DECLARED}
 
 
+def test_provenance_fields_are_in_the_canonical_lookup_schema() -> None:
+    """B5038c9eb46: completion writers and the merge fork base are identities, not text."""
+    done = EK.EVENT_KINDS.get("item.completed")
+    merged = EK.EVENT_KINDS.get("worktree.merged")
+    assert done.fields["authors"] == ("list",)
+    assert merged.fields["fork_before"] == ("str",)
+    lookups = EK.verbatim_fields(DECLARED)
+    assert ("item.completed", "authors") in lookups
+    assert ("worktree.merged", "fork_before") in lookups
+
+
 @pytest.mark.parametrize(
     "text, message",
     [
