@@ -230,6 +230,16 @@ def test_parse_accepts_a_minimal_descriptor():
         (lambda t: t.replace("rank = 99", 'rank = "99"'), "expected int"),
         (lambda t: t.replace("[mcp]", '[mcp]\ncolour = "red"'), "unknown key"),
         (lambda t: t + '\n[plugin]\nnone = true\nmanifest = "x"\n', "none = true and also"),
+        (
+            lambda t: (
+                t
+                + (
+                    '\n[transcripts]\nnone = true\nsession_db = "~/session.db"\n'
+                    'question_tool = "question"\n'
+                )
+            ),
+            "none = true and also",
+        ),
         (lambda t: t + "\n[skills]\n", "is empty: omit it"),
         (lambda t: t + "\n[env]\n", "is empty: omit it"),
         (

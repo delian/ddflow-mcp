@@ -321,6 +321,32 @@ def test_old_codex_reply_proof_is_not_accepted_under_another_registered_harness(
     )
 
 
+def test_a_legacy_proof_does_not_invent_a_missing_operation_namespace(cfg, tmp_path, monkeypatch):
+    """A roots-only override leaves the operation unverified; config is not an alias for it."""
+    root = tmp_path / "sessions"
+    hit = H.Attested(
+        tool_use_id="request_user_input_async:call_missing:0",
+        answer="Approve Q1",
+        at="2026-10-23T10:00:00Z",
+        file=str(root / "rollout-1.jsonl"),
+    )
+    cfg.approvals.transcript_dirs = [str(root)]
+    monkeypatch.setattr(
+        H.harnessreg,
+        "load_in",
+        lambda project_root=None: [
+            SimpleNamespace(
+                id="codex",
+                transcripts=SimpleNamespace(
+                    none=False, root=(str(root),), session_db="", question_tool=""
+                ),
+            )
+        ],
+    )
+
+    assert not H._proves(hit, "codex:call_missing:0", cfg)
+
+
 def test_the_payload_is_the_rendered_text_with_three_labelled_options_for_a_generic_request(
     log, cfg
 ):
@@ -582,9 +608,11 @@ def test_project_session_store_override_replaces_the_shipped_default(
     log, cfg, repo, tmp_path, monkeypatch
 ):
     """The factory resolves descriptor context, never the stale shipped path or a literal."""
-    store = tmp_path / "isolated-session-store.db"
+    store = tmp_path / "override" / "kilo.db"
+    stale = tmp_path / "home" / ".local" / "share" / "kilo" / "kilo.db"
     cfg.root = repo
-    cfg.approvals.transcript_dirs = []
+    # A formerly configured shipped path must not be globalized over the project override.
+    cfg.approvals.transcript_dirs = [str(stale)]
     row = _file(log, cfg)
     yes, _ = H.labels(row["id"])
     _kilo_db(cfg, [_kilo_question(row["text"], yes)], store)
@@ -596,7 +624,6 @@ def test_project_session_store_override_replaces_the_shipped_default(
         shipped.replace('session_db = "~/.local/share/kilo/kilo.db"', f'session_db = "{store}"')
     )
 
-    stale = tmp_path / "home" / ".local" / "share" / "kilo" / "kilo.db"
     _kilo_db(cfg, [_kilo_question("an unrelated question", yes)], stale)
     reads = []
     real_rows = H.read_only_rows
@@ -621,6 +648,47 @@ def test_configured_sqlite_fallback_requires_a_declared_store_filename(log, cfg,
 
     ok, message = H.attest(log, cfg, row["id"])
     assert not ok and message.startswith(H.WAITING)
+
+
+def test_configured_alias_reads_only_the_declared_store(log, cfg, tmp_path, monkeypatch):
+    """An alias needs no guessed semantics: the declared store itself supplies identity/path."""
+    descriptor = H.harnessreg.get("kilo")
+    assert descriptor is not None and descriptor.transcripts is not None
+    store = Path(descriptor.transcripts.session_db).expanduser()
+    alias = tmp_path / "session-alias"
+    alias.symlink_to(store)
+    cfg.approvals.transcript_dirs = [str(alias)]
+    row = _file(log, cfg)
+    yes, _ = H.labels(row["id"])
+    _kilo_db(cfg, [_kilo_question(row["text"], yes)], store)
+
+    reads = []
+    real_rows = H.read_only_rows
+
+    def recording_rows(path, *args, **kwargs):
+        reads.append(Path(path))
+        return real_rows(path, *args, **kwargs)
+
+    monkeypatch.setattr(H, "read_only_rows", recording_rows)
+    assert H.attest(log, cfg, row["id"])[0]
+    assert reads == [store]
+
+
+def test_an_ambiguous_declared_store_is_unavailable(cfg, tmp_path, monkeypatch):
+    """Two harness identities for one SQLite path fail closed instead of borrowing a namespace."""
+    store = tmp_path / "shared.db"
+    _kilo_db(cfg, [], store)
+    cfg.approvals.transcript_dirs = []
+    monkeypatch.setattr(
+        H.harnessreg,
+        "session_stores",
+        lambda root=None: (
+            H.harnessreg.TranscriptStore("first", str(store), "question"),
+            H.harnessreg.TranscriptStore("second", str(store), "question"),
+        ),
+    )
+
+    assert H._session_stores(cfg) == []
 
 
 def test_a_kilo_deny_label_denies(log, cfg):

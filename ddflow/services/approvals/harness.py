@@ -278,17 +278,32 @@ def _session_stores(cfg: Config) -> list[_SessionStore]:
     """Resolve declared stores plus the one configured, filename-checked fallback.
 
     A configured SQLite file inherits storage semantics only when its checked filename belongs
-    to exactly one declared store. Declared paths remain per-harness (including project
-    overrides); no absolute override is globalized and an ambiguous path is never read.
+    to exactly one declared store. A project override of a declared location replaces that
+    harness's fallback instead of globalizing the previous absolute path. An ambiguous path is
+    never read.
+
+    Ports and adapters: ``harnessreg`` is the descriptor/data layer, this frozen record and
+    resolver are service-layer values, and SQLite reads stay on the existing
+    ``infra.docindex.read_only_rows`` port. Path resolution adds no new external dependency.
     """
     declared = harnessreg.session_stores(cfg.root)
+    shipped_paths = {store.harness: _resolved(store.path) for store in harnessreg.session_stores()}
+    overridden = {
+        store.harness
+        for store in declared
+        if store.harness in shipped_paths and _resolved(store.path) != shipped_paths[store.harness]
+    }
     candidates = [
         _SessionStore(store.harness, _resolved(store.path), store.question_tool)
         for store in declared
     ]
     for raw in cfg.approvals.transcript_dirs:
         path = _resolved(raw)
-        matching = [store for store in declared if Path(store.path).name == Path(raw).name]
+        matching = [
+            store
+            for store in declared
+            if store.harness not in overridden and Path(store.path).name == Path(raw).name
+        ]
         if len(matching) == 1:
             store = matching[0]
             candidates.append(_SessionStore(store.harness, path, store.question_tool))
