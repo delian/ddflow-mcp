@@ -399,12 +399,7 @@ def _in_configured_tmp(real: Path) -> bool:
         return False
     try:
         shared = tmproot.shared_root(primary, Config.load(primary)).resolve()
-    except (
-        OSError,
-        RuntimeError,
-        ValueError,
-        tomllib.TOMLDecodeError,
-    ):  # a bad config leaves the tree foreign
+    except (OSError, RuntimeError, ValueError):  # ValueError covers a malformed TOML file
         return False
     return shared in (real.parent, real.parent.parent)
 

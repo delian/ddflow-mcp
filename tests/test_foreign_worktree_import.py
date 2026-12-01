@@ -500,21 +500,37 @@ def test_a_scratch_named_tree_outside_the_configured_tmp_root_is_still_foreign(
     assert I.foreign_launch_root() is not None
 
 
-def test_an_unreadable_tmp_configuration_leaves_a_scratch_named_tree_foreign(
-    checkout, monkeypatch, tmp_path
-):
-    """A configuration fault (a malformed file, a symlink loop as the root) must never excuse a tree."""
-    primary, _tree = checkout
+def _scratch_under_custom_root(primary, monkeypatch, tmp_path, config_text):
     (primary / ".ddflow").mkdir()
-    (primary / ".ddflow" / "config.toml").write_text("[tmp\nroot = ")
+    (primary / ".ddflow" / "config.toml").write_text(config_text)
     lane = primary / ".ddflow" / "local" / "tmp-custom" / "lane"
     lane.mkdir(parents=True)
     scratch = lane / "ddflow-ci.case"
     _git(primary, "worktree", "add", "-q", str(scratch), "--detach")
     monkeypatch.setattr(I, "SYSTEM_TEMP_DIRS", (tmp_path / "elsewhere",))
     monkeypatch.setattr(PATHS, "package_parent", scratch.resolve)
+
+
+def test_a_malformed_tmp_configuration_leaves_a_scratch_named_tree_foreign(
+    checkout, monkeypatch, tmp_path
+):
+    """A configuration fault must never excuse a tree: refuse, never excuse, on a doubt."""
+    primary, _tree = checkout
+    _scratch_under_custom_root(primary, monkeypatch, tmp_path, "[tmp\nroot = ")
     assert I.foreign_launch_root() is not None
-    monkeypatch.setattr(
-        I.tmproot, "shared_root", lambda *a: (_ for _ in ()).throw(RuntimeError("loop"))
+
+
+def test_a_tmp_root_that_cannot_be_resolved_leaves_a_scratch_named_tree_foreign(
+    checkout, monkeypatch, tmp_path
+):
+    primary, _tree = checkout
+    _scratch_under_custom_root(
+        primary, monkeypatch, tmp_path, '[tmp]\nroot = ".ddflow/local/tmp-custom"\n'
     )
-    assert I.foreign_launch_root() is not None
+    assert I.foreign_launch_root() is None  # the valid configuration excuses it ...
+
+    def loop(*_a):
+        raise RuntimeError("Symlink loop")
+
+    monkeypatch.setattr(I.tmproot, "shared_root", loop)
+    assert I.foreign_launch_root() is not None  # ... and a resolution fault does not
