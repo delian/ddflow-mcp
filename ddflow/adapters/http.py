@@ -163,6 +163,15 @@ def host_of(url: str) -> str:
         return ""
 
 
+def endpoint_address(url: str) -> tuple[str, int]:
+    """The host and effective HTTP(S) port, independent of path and credentials."""
+    endpoint = urllib.parse.urlsplit(url)
+    port = endpoint.port
+    if port is None:
+        port = 443 if endpoint.scheme == "https" else 80
+    return endpoint.hostname or "", port
+
+
 def require_http_url(url: str) -> None:
     """Raise `HttpSchemeError` unless ``url`` is http(s): `urlopen` follows `file:` too, and
     an address from a config file must never read a local file (bandit B310)."""

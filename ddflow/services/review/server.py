@@ -10,10 +10,11 @@ import math
 from collections.abc import Callable
 from contextlib import ExitStack, suppress
 from pathlib import Path
-from urllib.parse import urlsplit
 
+from ...adapters import proc_log
 from ...adapters.clock import DEFAULT as CLOCK
 from ...adapters.fsio import close_fd, open_append_nofollow
+from ...adapters.http import endpoint_address
 from ...core.digest import content_digest
 from ...infra import fsio, paths, proc
 from ...infra.container import rewrite_localhost
@@ -27,11 +28,9 @@ def _store(repo: Path, url: str) -> tuple[LocalStore, str]:
     """A shareable local store and a filename-safe identity for the listening socket."""
     common = paths.common_dir(repo, ask_git=False)
     root = common.parent if common and common.name == ".git" else repo
-    endpoint = urlsplit(rewrite_localhost(url))
-    host = endpoint.hostname or ""
+    host, port = endpoint_address(rewrite_localhost(url))
     if host in ("localhost", "::1"):
         host = "127.0.0.1"
-    port = endpoint.port or (443 if endpoint.scheme == "https" else 80)
     return LocalStore(root / ".ddflow" / "local" / "reviewer-servers"), content_digest(
         f"{host}:{port}"
     )[:20]
@@ -72,6 +71,17 @@ def _launch_refusal(
     return ""
 
 
+def _still_answering(
+    probe: Callable[[str], bool], url: str, lock_path: Path, timeout_s: float
+) -> bool:
+    """Wait out an owned launch without creating state for an external endpoint."""
+    try:
+        with fsio.file_lock(lock_path, timeout_s, create=False, read_only=True):
+            return probe(url)
+    except FileNotFoundError:
+        return True
+
+
 def ensure_running(
     reviewer: Reviewer,
     runner: CommandRunner,
@@ -86,17 +96,27 @@ def ensure_running(
     try:
         spec = _checked_spec(reviewer)
         probe_url = spec.ready_url or (reviewer.base_url.rstrip("/") + "/models")
+        answering = probe(probe_url)
+        refusal = _launch_refusal(reviewer, spec, repo, answering)
+        if refusal:
+            return False, refusal
+        slot = _store(repo, reviewer.base_url) if repo is not None and reviewer.launch else None
+        if slot is None:
+            if answering:
+                return True, ""
+            return False, "a reviewer server launch requires a local project"
+        store, key = slot
+        lock_name = f"{key}.launch"
+        lock_path = fsio.lock_path_for(store.path(lock_name))
+        if answering and _still_answering(probe, probe_url, lock_path, spec.ready_timeout_s):
+            return True, ""
         with ExitStack() as lock:
-            slot = _store(repo, reviewer.base_url) if repo is not None and reviewer.launch else None
-            if slot is not None:
-                store, key = slot
-                lock.enter_context(store.lock(f"{key}.launch", timeout_s=spec.ready_timeout_s))
+            lock.enter_context(store.lock(lock_name, timeout_s=spec.ready_timeout_s))
+            # A previous review could have stopped or started this endpoint while we waited.
             answering = probe(probe_url)
             refusal = _launch_refusal(reviewer, spec, repo, answering)
             if refusal or answering:
                 return not refusal, refusal
-            if slot is None:
-                return False, "a reviewer server launch requires a local project"
             if spec.stop_after and lifetime is None:
                 return False, "reviewer launch stop_after requires an active review"
             with ExitStack() as cleanup:
@@ -137,7 +157,7 @@ def _start(
     log_fd = open_append_nofollow(log_path)
     try:
         started = runner.start(
-            Declared(command, f"reviewer {reviewer.name!r} launch command"),
+            Declared(proc_log.shell_line(command), f"reviewer {reviewer.name!r} launch command"),
             stdout=log_fd,
             stderr=log_fd,
             check_installed=False,
@@ -172,7 +192,9 @@ def _start(
             # poll reaped the child, so the group ID must no longer be signalled.
             cleanup.pop_all()
             mark("exited")
-            return False, f"{reviewer.name!r} exited with {child.returncode}; log: {log_path}"
+            return False, (
+                f"{reviewer.name!r} exited immediately with {child.returncode}; log: {log_path}"
+            )
         if probe(probe_url):
             mark("running")
             ready = True

@@ -4,16 +4,21 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
+import sys
 from contextlib import ExitStack
 from dataclasses import replace
+from io import BytesIO
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 
+from ddflow.adapters import proc, proc_log
+from ddflow.infra import fsio
 from ddflow.services import review as reviews
 from ddflow.services import reviewer_trust
-from ddflow.services.review import engine
+from ddflow.services.review import engine, server
 
 DIFF = "diff --git a/file.py b/file.py\n--- a/file.py\n+++ b/file.py\n@@ -0,0 +1 @@\n+x = 1\n"
 
@@ -46,7 +51,7 @@ def local_reviewer(monkeypatch):
         events.append("stop")
         process.returncode = 0
 
-    monkeypatch.setattr(engine, "_url_ok", Mock(side_effect=[False, True]))
+    monkeypatch.setattr(engine, "_url_ok", Mock(side_effect=[False, False, True, True]))
     monkeypatch.setattr(engine._RUNNER, "start", Mock(side_effect=start))
     monkeypatch.setattr(reviews, "_race", race)
     monkeypatch.setattr(engine.P, "stop_group", stop)
@@ -71,14 +76,25 @@ def test_review_tracks_its_server_and_obeys_stop_after(repo, local_reviewer, sto
     assert (directory / entry["log"]).read_text() == "fixture stdout\nfixture stderr\n"
 
 
-def test_review_does_not_stop_an_already_running_server(repo, monkeypatch, local_reviewer):
+@pytest.mark.parametrize("stale_lock", [False, True])
+def test_review_does_not_stop_an_already_running_server(
+    repo, monkeypatch, local_reviewer, stale_lock
+):
     reviewer, events, _process = local_reviewer
     monkeypatch.setattr(engine, "_url_ok", Mock(return_value=True))
+    lock = Mock(side_effect=PermissionError("read-only local state"))
+    monkeypatch.setattr(server.LocalStore, "lock", lock)
+    if stale_lock:
+        store, key = server._store(repo, reviewer.base_url)
+        path = fsio.lock_path_for(store.path(f"{key}.launch"))
+        path.parent.mkdir(parents=True)
+        path.touch()
 
     result = reviews.review(reviewer, DIFF, intent="fixture", repo=repo)
 
     assert result.status == reviews.REVIEWED, result.reason
     assert events == ["review"]
+    lock.assert_not_called()
 
 
 def test_review_keeps_the_launch_approval_barrier(repo, local_reviewer):
@@ -90,6 +106,24 @@ def test_review_keeps_the_launch_approval_barrier(repo, local_reviewer):
     assert result.status == reviews.UNAVAILABLE
     assert "ddflow reviewers approve inert-reviewer" in result.reason
     assert events == []
+
+
+def test_a_review_without_a_project_cannot_authorize_a_launch(monkeypatch):
+    reviewer = reviews.Reviewer(
+        name="inert-reviewer",
+        model="sample-model",
+        base_url="http://127.0.0.1:9/v1",
+        launch={"command": "inert fixture"},
+    )
+    start = Mock()
+    monkeypatch.setattr(engine._RUNNER, "start", start)
+    monkeypatch.setattr(engine, "_url_ok", Mock(return_value=False))
+
+    result = reviews.review(reviewer, DIFF, intent="fixture")
+
+    assert result.status == reviews.UNAVAILABLE
+    assert "needs approval" in result.reason
+    start.assert_not_called()
 
 
 def test_a_readiness_timeout_stops_the_server_group_and_keeps_the_log(repo, local_reviewer):
@@ -133,3 +167,40 @@ def test_stop_after_owns_the_endpoint_until_cleanup(repo, local_reviewer):
         assert events == ["start"]
 
     assert events == ["start", "stop"]
+
+
+def test_launch_log_keeps_draining_after_the_retention_limit(tmp_path):
+    output = b"fixture output\n" * 20_000
+    source = BytesIO(output)
+    log = tmp_path / "retained.log"
+    prefix = b"earlier output\n"
+    log.write_bytes(prefix)
+
+    with log.open("ab") as retained:
+        proc_log._drain(source, retained, limit=64)
+
+    assert log.read_bytes() == prefix + output[: 64 - len(prefix)]
+    assert source.tell() == len(output)
+
+
+def test_launch_log_adapter_keeps_the_command_in_its_owned_group(monkeypatch):
+    command = "inert fixture 'with spaces'"
+    assert shlex.split(proc_log.shell_line(command)) == [
+        "exec",
+        sys.executable,
+        "-m",
+        "ddflow.adapters.proc_log",
+        command,
+    ]
+    child = MagicMock(stdout=BytesIO())
+    child.__enter__.return_value = child
+    child.wait.return_value = 7
+    start = Mock(return_value=child)
+    stdout = proc.subprocess.STDOUT
+    monkeypatch.setattr(proc, "subprocess", SimpleNamespace(Popen=start, STDOUT=stdout))
+
+    assert proc_log._run(command) == 7
+
+    start.assert_called_once_with(
+        command, shell=True, stdin=proc.DEVNULL, stdout=proc.PIPE, stderr=stdout
+    )

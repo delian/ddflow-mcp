@@ -18,7 +18,7 @@ import tempfile
 import time
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, BinaryIO, Protocol, runtime_checkable
 
 from . import tempscope as _ts
 from .ports import port
@@ -328,6 +328,25 @@ def open_append_nofollow(path: Path | str, mode: int = 0o600) -> int:
     return os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, mode)
 
 
+def append_capped(target: BinaryIO, chunk: bytes, limit: int) -> int:
+    """Append while below the file's size limit, returning remaining bytes.
+
+    Keep the descriptor locked through the size check and write so simultaneous
+    writers observe the same limit. A busy descriptor raises `BlockingIOError`.
+    """
+    fd = target.fileno()
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        capacity = max(0, limit - os.fstat(fd).st_size)
+        retained = chunk[:capacity]
+        if retained:
+            target.write(retained)
+            target.flush()
+        return capacity - len(retained)
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+
+
 def _read_nofollow(path: Path | str, start: int | None, n: int) -> tuple[bytes, int]:
     """(up to ``n`` bytes from ``start`` (None: the last ``n``), the size); no symlink, no FIFO block."""
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -401,20 +420,25 @@ def file_lock(
     *,
     poll_s: float = LOCK_POLL_S,
     create: bool = True,
+    read_only: bool = False,
 ) -> Iterator[None]:
     """Hold an exclusive `flock` on the file `lock` (created if missing) for the block.
     ``create=False`` locks only a file that is there (`FileNotFoundError` otherwise, nothing
     made): a probe of someone else's lock file must not bring a removed one back.
+    ``read_only=True`` opens an existing file for locking without requiring write access.
 
     `timeout_s=None` waits as long as it takes; a number gives up with `LockTimeout` when
     someone else still holds it after that many seconds (0: one try), retrying every
     `poll_s` until then. The lock is released
     when the block ends, by an exception too, and with the process if it dies.
     """
+    if read_only and create:
+        raise ValueError("a read-only lock must already exist")
     lock = Path(lock)
     if create:
         lock.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(lock, (os.O_CREAT if create else 0) | os.O_RDWR, 0o600)
+    access = os.O_RDONLY if read_only else os.O_RDWR
+    fd = os.open(lock, (os.O_CREAT if create else 0) | access, 0o600)
     try:
         if timeout_s is None:
             fcntl.flock(fd, fcntl.LOCK_EX)
