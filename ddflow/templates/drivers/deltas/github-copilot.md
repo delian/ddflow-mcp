@@ -34,7 +34,8 @@ Only the items below differ.
      only when its family is outside the combined set. `ddflow doctor` identifies
      shipped router names your project map does not cover. ddflow treats those names
      as routers with an unknown provider pool. If a project uses one of these names
-     for a single-family model, map that exact model name in `[agent.families]`.
+     for a single-family model, remove matching entries from `[agent.routers]` and map
+     that exact model name in `[agent.families]`.
 
 ## MCP registration
 

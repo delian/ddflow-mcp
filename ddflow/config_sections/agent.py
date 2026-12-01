@@ -259,9 +259,9 @@ class AgentConfig:
             "matching entries. Any empty matching entry makes the router's family set "
             "unknown. The shipped keys `fusion`, `hydrafusion`, and `auto` have empty "
             "sets. A project map replaces these defaults. Doctor reports uncovered "
-            "shipped names. Reviewer independence treats those names as unknown routers "
-            "unless the project explicitly maps the model name in `families`. From the env, "
-            "JSON only."
+            "shipped names. A known single-family model using a shipped router name must "
+            "have no matching router entry and an exact model name entry in `families`. "
+            "From the env, JSON only."
         ),
         # TOML arrives typed and `_coerce` passes it through untouched, so a string where a
         # list belongs (`hydrafusion = "openai"`) would iterate as letters: a set of nonsense

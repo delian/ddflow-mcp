@@ -120,6 +120,28 @@ def test_copilot_router_aliases_require_a_reviewer_outside_the_pool(log, cfg, gd
         assert review_tier(cfg, model, "claude-sonnet-5") == "family"
 
 
+def test_an_uncovered_router_keeps_findings_blocking(cfg):
+    from ddflow.api.review.records import _blocking_findings
+    from ddflow.services import review as RV
+
+    cfg.agent.routers = {"hydrafusion": ["openai", "anthropic"]}
+    finding = RV.Finding("HIGH", "Reviewer found a defect")
+    results = [
+        RV.ReviewResult("openai-reviewer", "gpt-6", "openai", RV.REVIEWED, [finding]),
+        RV.ReviewResult("other-reviewer", "deepseek-v4", "deepseek", RV.REVIEWED),
+    ]
+    assert _blocking_findings(results, None, "critic", False, cfg, "copilot-fusion-gpt-6") == (
+        [finding],
+        [],
+        False,
+    )
+
+
+def test_a_matching_router_entry_takes_priority_over_an_exact_family(cfg):
+    cfg.agent.families["fusion"] = "openai"
+    assert review_tier(cfg, "fusion", "claude-sonnet-5") == "none"
+
+
 def test_an_empty_router_is_matched_case_blind_and_still_refused(log, cfg, gd):
     """Substring and case-blind, like `[agent].families`: a served name such as
     `copilot/hydrafusion-preview` is still the router, not an unknown author."""
