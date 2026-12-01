@@ -241,6 +241,11 @@ def split_ids(text: str) -> list[str]:
 def commit_members(repo: Path, base_sha: str, head: str, names: Mapping[str, str]) -> list[Member]:
     """The first-parent commits of ``base_sha..head`` that change more than ddflow's own
     records, oldest first, each named by ``names`` (sha -> item) or its short sha."""
+    if W.git(repo, "merge-base", "--is-ancestor", base_sha, head).code != 0:
+        raise ValueError(
+            f"{base_sha[:12]} is not an ancestor of {head[:12]}: the range must be one line of "
+            "history, or subsets would be built on a different base than the tested commit"
+        )
     listed = W.git(repo, "rev-list", "--first-parent", "--reverse", f"{base_sha}..{head}")
     if not listed.ok:
         raise ValueError(

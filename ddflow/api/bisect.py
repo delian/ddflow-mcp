@@ -83,6 +83,14 @@ def _member_data(got: MP.Culprit, victim: str, candidates: int) -> dict[str, Any
     }
 
 
+def _relative(repo: Path, test_id: str) -> str:
+    """``test_id`` with its file made repository-relative ("" when it is outside): an absolute
+    path would make every probe read the primary checkout, not the subset under test."""
+    path, sep, rest = test_id.partition("::")
+    shown = _norm(repo, path)
+    return "" if PurePath(shown).is_absolute() or shown.startswith("..") else shown + sep + rest
+
+
 def _members(repo: Path, victim: str, cmd: str, spec: str, timeout_s: float, cap: int) -> O.Outcome:
     """`--members BASE..HEAD`: which change of that range makes the failing test(s) fail."""
     base, sep, head = spec.partition("..")
@@ -96,6 +104,9 @@ def _members(repo: Path, victim: str, cmd: str, spec: str, timeout_s: float, cap
             "bisect", f"the command must contain {B.PLACEHOLDER} where the test list goes"
         )
     command = standalone.sub("", cmd)  # nothing else of the command is touched
+    ids = [_relative(repo, i) for i in MP.split_ids(victim)]
+    if any(not i for i in ids):
+        return O.failed("bisect", "a test id names a file outside the repository")
     try:
         members = MP.commit_members(repo, base_sha, head_sha, _member_names(repo))
     except ValueError as exc:
@@ -106,7 +117,7 @@ def _members(repo: Path, victim: str, cmd: str, spec: str, timeout_s: float, cap
         repo,
         base_sha,
         members,
-        MP.split_ids(victim),
+        ids,
         MP.pytest_runner(command, Config.load(repo), timeout_s=timeout_s),
         max_probes=cap,
     )

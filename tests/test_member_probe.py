@@ -374,7 +374,7 @@ def test_a_range_git_cannot_list_is_unavailable_not_empty(repo):
     out = API.bisect(repo, FAILING[0], "pytest {tests}", members="HEAD..HEAD")
     assert out.exit == 2 and out.data["state"] == MP.UNAVAILABLE  # an empty range
     base = git(repo, "rev-parse", "HEAD")
-    with pytest.raises(ValueError, match="could not list"):
+    with pytest.raises(ValueError, match="ancestor|could not list"):
         MP.commit_members(repo, base, "0" * 40, {})
 
 
@@ -429,3 +429,27 @@ def test_a_wrapper_is_never_swapped_for_plain_pytest(repo):
     (repo / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
     for wrapper in ("make test", "tox -e py311 --"):
         assert MP.pytest_runner(wrapper, None)(repo, FAILING) is None
+
+
+def test_a_range_over_diverged_history_is_refused(repo):
+    base = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "-b", "side")
+    side = commit(repo, {"side.txt": "x\n"}, "side")
+    git(repo, "checkout", "-q", "main")
+    commit(repo, {"main.txt": "x\n"}, "main")
+    with pytest.raises(ValueError, match="not an ancestor"):
+        MP.commit_members(repo, git(repo, "rev-parse", "main"), side, {})
+    assert base
+
+
+def test_an_absolute_victim_path_is_read_in_the_subset_not_the_primary(repo):
+    from ddflow.api import bisect as API
+
+    base = git(repo, "rev-parse", "HEAD")
+    bad = merge(repo, "bad", {"tests/test_x.py": "def test_x():\n    assert False\n"})
+    cmd = f"{sys.executable} -m pytest -q -p no:cacheprovider {{tests}}"
+    out = API.bisect(repo, f"{repo}/tests/test_x.py::test_x", cmd, members=f"{base}..main")
+    assert out.data["state"] == "found"
+    assert out.data["polluters"] == [bad[:12]]
+    out = API.bisect(repo, "/etc/hosts::t", cmd, members=f"{base}..main")
+    assert out.exit == 1
