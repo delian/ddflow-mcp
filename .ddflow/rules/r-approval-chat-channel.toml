@@ -3,7 +3,7 @@ title = "Approvals surface only through the operator's chat, never over SSH"
 tags = ["approvals", "harness", "chat"]
 scope = "project"
 priority = 50
-globs = ["ddflow/services/approvals/harness.py"]
+globs = ["ddflow/services/approvals/harness/**"]
 created = "2026-11-03T16:42:10.291040+00:00"
 updated = "2026-11-03T16:42:10.291054+00:00"
 
