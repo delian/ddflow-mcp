@@ -449,7 +449,10 @@ def in_checkout_family(start: Path, primary: Path, tmp_root: Path | None = None)
         roots = [want / ".ddflow" / "local" / "tmp"]
         if tmp_root is not None:
             root = tmp_root.resolve()
-            if root not in roots:
+            # An explicit root may be an ancestor of the checkout (for example `/tmp`
+            # or the project root itself). It must never replace the canonical
+            # scratch root or excuse the primary/linked worktree itself.
+            if root not in roots and not want.is_relative_to(root):
                 roots.append(root)
         if any(here.is_relative_to(root) for root in roots):
             # ddflow's own scratch space (a test's fixture project, a sandbox): a place a launcher

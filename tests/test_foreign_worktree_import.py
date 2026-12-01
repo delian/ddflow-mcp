@@ -443,6 +443,21 @@ def test_a_sandbox_in_an_explicit_project_tmp_root_is_outside_the_family(
     assert capsys.readouterr().err == ""
 
 
+def test_canonical_and_custom_roots_are_both_scratch_space(checkout):
+    primary, _tree = checkout
+    canonical = primary / ".ddflow" / "local" / "tmp" / "lane"
+    custom = primary / ".ddflow" / "local" / "msg" / "lane"
+    assert I.in_checkout_family(canonical, primary) is False
+    assert I.in_checkout_family(custom, primary, custom.parent) is False
+
+
+@pytest.mark.parametrize("custom", [".", ".."])
+def test_an_ancestor_custom_root_never_excuses_the_checkout(checkout, custom):
+    primary, _tree = checkout
+    root = (primary / custom).resolve()
+    assert I.in_checkout_family(primary, primary, root) is True
+
+
 def test_the_projects_other_local_folders_do_not_leave_the_family(checkout, monkeypatch):
     """Only the temp folder is scratch: a directory elsewhere under `.ddflow/local` (or a
     folder merely NAMED tmp elsewhere in the checkout) is still the checkout's own."""
