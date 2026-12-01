@@ -45,6 +45,7 @@ from .. import harnessreg as HR
 from .. import sessions as S
 
 KIND = "lane.owned"
+_COORDINATOR_ENV = "DDFLOW_COORDINATOR"
 #: Why a row is in each class, worst first: the order the view lists them in.
 CLASSES = ("orphan", "unowned", "mine", "peer")
 #: Items a row names (the rest are counted): rows stay short whatever a lane holds.
@@ -127,19 +128,23 @@ def _last_of_top(recs: list[Owned]) -> Owned:
 
 
 def current_instance(cfg: Config) -> PO.Instance | None:
-    """The control session this command runs under; None when it runs under none."""
+    """Resolve the harness session or bind a declared coordinator to the launch parent."""
     own = cfg.lane_owner.sessions_dir
-    return PO.current(
+    environ = ENV.snapshot()
+    discovered = PO.current(
         (own,) if own else HR.session_dirs(),
         HR.session_pid_vars(),
         HR.session_env_vars(),
-        ENV.snapshot(),
+        environ,
     )
+    return discovered or PO.declared_parent(PV.clean(environ.get(_COORDINATOR_ENV, "")))
 
 
 def _same(rec: Owned, here: PO.Instance) -> bool:
-    """``here`` is the session ``rec`` names (by id), or exactly its process life."""
-    return bool(rec.session and rec.session == here.session) or rec.instance.key == here.key
+    """Use named sessions when available and process life for older unnamed records."""
+    if rec.session and here.session:
+        return rec.session == here.session
+    return rec.instance.key == here.key
 
 
 def _data(lane: str, here: PO.Instance, epoch: int, via: str, prev: Owned | None) -> dict[str, Any]:
@@ -166,7 +171,12 @@ def _write(
     refreshes the instance at the same epoch: the owner did not change. ``refresh`` writes that
     same-epoch record for the same process too: a granted claim dates its owner record, so
     the record is never older than the lease it was made with (`not_the_claimer`)."""
-    if cur is not None and cur.instance.key == here.key and not refresh:
+    if (
+        cur is not None
+        and cur.instance.key == here.key
+        and cur.session == here.session
+        and not refresh
+    ):
         return None
     if cur is not None and _same(cur, here):
         epoch = cur.epoch
@@ -238,6 +248,25 @@ def _holds(st: Any) -> dict[str, list[str]]:
         if ls is not None and not it.terminal and not getattr(it, "removed", False):
             out.setdefault(ls.holder, []).append(iid)
     return out
+
+
+def unowned_notes(events: Sequence[Event], st: Any, cfg: Config) -> list[str]:
+    """Name the unfinished lanes whose claims recorded no coordinator."""
+    if not cfg.lane_owner.record_on_claim:
+        return []
+    lanes = sorted(_holds(st).keys() - latest(events).keys())
+    cap = int(cfg.lanes.fleet_max_rows)
+    shown = lanes[:cap] if cap > 0 else lanes
+    notes = [
+        f"lane {PV.clean(lane)} has unfinished leases and no owner on record. "
+        f"Set {_COORDINATOR_ENV} before launch when the harness has no session discovery."
+        for lane in shown
+    ]
+    if len(shown) < len(lanes):
+        notes.append(
+            f"{len(lanes) - len(shown)} more unowned lanes; run `ddflow lanes owners --all`."
+        )
+    return notes
 
 
 def view(

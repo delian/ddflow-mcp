@@ -88,6 +88,17 @@ def _here(session: str, pid: int, start: str) -> Instance:
     return Instance(session, boot_id(), pid_namespace(), hostname(), pid, start)
 
 
+def declared_parent(session: str) -> Instance | None:
+    """Bind a declared coordinator to the observable life of the launching parent."""
+    if not session:
+        return None
+    pid = P.parent_pid()
+    start = proc_start(pid) if pid > 1 else ""
+    if not start or P.parent_pid() != pid:
+        return None
+    return _here(session, pid, start)
+
+
 def _session_file(root: Path, pid: int) -> dict | None:
     try:
         data = json.loads((root / f"{pid}.json").read_text(encoding="utf-8"))

@@ -10,12 +10,16 @@ than duplicating `XA-spawn-lineage` and `AD-lane-chain-ledger`).
 ## The record
 
 `ddflow claim` writes one `lane.owned` event (`[lane_owner] record_on_claim`): the lane, the
-owning harness session id, its instance (host, boot id, pid namespace, pid and process start time,
-read from the harness session file or `CLAUDE_PID` and `CLAUDE_CODE_SESSION_ID`) and an EPOCH.
+owning control session, its process instance (host, boot id, pid namespace, pid and process
+start time) and an epoch. ddflow discovers the session through the harness descriptor. If the
+harness offers no session discovery, set `DDFLOW_COORDINATOR` in the environment before
+launching ddflow or its MCP server. ddflow uses that declared id and checks the launch parent's
+process start time. A missing or unreadable parent leaves ownership unrecorded.
 The first owner is epoch 1; another owner instance claiming the lane takes the next epoch; the
 same instance claiming again writes nothing, and the same session in a new process life only
 refreshes the instance at the same epoch. The owner's heartbeat is the lane's own: a renewal of
-one of its leases. A command under no known session records no owner.
+one of its leases. An MCP `ddflow_claim` with `as_agent` records the named agent's lane under the
+server's coordinator.
 
 ## See the owners
 
@@ -33,6 +37,8 @@ lists, orphans first:
 
 A lane whose owner is dead and which holds no unfinished lease is a finished lane, not an orphan
 (`--all` lists it). Rows are cut at `[lanes] fleet_max_rows` and say how many were left out.
+`ddflow doctor` names lanes that hold unfinished leases without a recorded owner when ownership
+recording is enabled.
 `services.lanes.owner.orphans(...)` is the same list as a short Python read, the seam the
 session-start resume (`resume-lanes.md`) builds on.
 
