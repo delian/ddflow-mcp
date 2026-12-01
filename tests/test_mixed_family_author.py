@@ -102,6 +102,12 @@ def test_copilot_router_aliases_require_a_reviewer_outside_the_pool(log, cfg, gd
     # A name containing "auto" still follows the rule for other unknown authors.
     assert independence_tier(state, cfg, "T1", "auto-mystery")[0] == "family"
 
+    cfg.agent.routers = {"hydrafusion": ["openai", "anthropic"]}
+    for model in (*aliases, "copilot-fusion-gpt-6"):
+        assert independence_tier(state, cfg, "T1", model)[0] == "none"
+    cfg.agent.families["FuSiOn"] = "openai"
+    assert independence_tier(state, cfg, "T1", "fusion")[0] == "family"
+
     cfg.agent.routers = {key: ["openai", "anthropic"] for key in aliases.values()}
     for model in aliases:
         assert independence_tier(state, cfg, "T1", model)[0] == "none"
@@ -129,10 +135,9 @@ def test_a_configured_router_is_matched_case_blind(log, cfg, gd):
 
 
 def test_an_unknown_author_refusal_names_both_knobs(log, cfg, gd):
-    """With the router entry removed, the author is merely unknown -- and the remedy must
-    say a router belongs in [agent].routers, or the operator maps it to one family."""
+    """A missing custom router is unknown and the remedy names both identity maps."""
     cfg.agent.routers = {}
-    ok, why = _check(log, cfg, gd, "hydrafusion", _deepseek_review())
+    ok, why = _check(log, cfg, gd, "custom-router", _deepseek_review())
     assert not ok, why
     assert "[agent].families" in why and "[agent].routers" in why, why
 

@@ -8,7 +8,13 @@ from pathlib import Path
 from typing import Any
 
 from ...config import Config, family_for, router_set
-from ...config_sections.agent import AgentConfig, family_name_of, match_family, router_keys
+from ...config_sections.agent import (
+    ROUTER_HINTS,
+    AgentConfig,
+    family_name_of,
+    match_family,
+    router_keys,
+)
 from ...core.bookkeeping import STATE_EXCLUDE
 from ...core.digest import MARKER, content_digest, hasher
 from ...core.model import State
@@ -223,6 +229,14 @@ def _author_identity(author_model: str, cfg: Config) -> tuple[list[str] | None, 
     routed = router_set(author_model, cfg.agent.routers)
     if routed is not None:
         return routed, ""
+    if router_keys(author_model, ROUTER_HINTS):
+        # An old override may omit a shipped router. Only an explicit single-family
+        # model entry can override it; a provider substring in the model name cannot.
+        model_key = author_model.strip().lower()
+        for hint, family in cfg.agent.families.items():
+            if hint.strip().lower() == model_key and (family := family.strip().lower()):
+                return None, family
+        return [], ""
     if not has_model_name(author_model, cfg.agent.families):
         return None, ""
     return None, family_of(author_model, cfg).strip().lower()
@@ -233,7 +247,9 @@ def _author_no_identity_refusal(author_model: str, routed, author_fam: str, cfg:
     "" for anything else. Each branch was a `reviewer_independence` early return; moved
     out so that function keeps its branch count under the architecture guard."""
     if routed == []:
-        keys = router_keys(author_model, cfg.agent.routers)
+        keys = router_keys(author_model, cfg.agent.routers) or router_keys(
+            author_model, ROUTER_HINTS
+        )
         entries = ", ".join(repr(key) for key in keys)
         return (
             f"the author's model {author_model!r} is a router in [agent].routers with "

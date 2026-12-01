@@ -133,7 +133,7 @@ def router_coverage_notes(routers: dict[str, list[str]]) -> list[str]:
     names = ", ".join(missing)
     return [
         f"[agent].routers does not cover these shipped router names: {names}. "
-        "Add entries for the missing names and list every family they route to."
+        "If you use these names for routers, add entries listing every family they route to."
     ]
 
 
@@ -258,8 +258,10 @@ class AgentConfig:
             "only the bare model name. A reviewer must be outside the union of all "
             "matching entries. Any empty matching entry makes the router's family set "
             "unknown. The shipped keys `fusion`, `hydrafusion`, and `auto` have empty "
-            "sets. A project map replaces these defaults. Doctor reports any shipped "
-            "names the project map does not cover. From the env, JSON only."
+            "sets. A project map replaces these defaults. Doctor reports uncovered "
+            "shipped names. Reviewer independence treats those names as unknown routers "
+            "unless the project explicitly maps the model name in `families`. From the env, "
+            "JSON only."
         ),
         # TOML arrives typed and `_coerce` passes it through untouched, so a string where a
         # list belongs (`hydrafusion = "openai"`) would iterate as letters: a set of nonsense
