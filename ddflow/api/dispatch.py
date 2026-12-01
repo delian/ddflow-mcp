@@ -70,6 +70,7 @@ from .dispatch_pause import (
     _prepare_tick_state,
     _rebuild_marker_index,
     _recent_audit_locator,
+    _record_pause_flag,
     _shard_file,
     _shard_mark,
     _verified_pause_checkpoint,
@@ -125,6 +126,7 @@ __all__ = [
     "_launches",
     "_owners",
     "_pause_state",
+    "_pause_transition",
     "_pending_document",
     "_scope_ids",
     "_shard_file",
@@ -180,6 +182,8 @@ def _state_ports(log):
         "begin_locked": _begin_tick_locked,
         "newer_pause": _newer_pause_flag,
         "tick_paths": _tick_paths,
+        "verified_pause": _verified_pause_checkpoint,
+        "write_pause": _write_pause,
     }
 
 
@@ -436,36 +440,10 @@ def _audit_is_proven(log, fingerprint: str, locator: Any) -> bool:
     )
 
 
-def _set_pause(log, cfg, st, controller: str, pause: bool | None) -> None:
-    """Set/clear the replay-safe drain flag only when its value actually changes."""
-    if pause is None:
-        return
-    pause_checkpoint = _verified_pause_checkpoint(log, lambda: _rebuild_index(log))
-    if pause_checkpoint is None:
-        raise _cold_error(cfg)
-    if pause_checkpoint["paused"] == pause:
-        return
-    with log.transaction():
-        current = pause_checkpoint["paused"]
-        if pause_checkpoint.get("current_mark") != _shard_mark(log):
-            current = _pause_with_transition(log, pause_checkpoint, _newer_pause_flag)
-        if type(current) is not bool:
-            raise _cold_error(cfg)
-        pause_checkpoint["paused"] = current
-        if current != pause:
-            appended = log.append(
-                "dispatch.paused",
-                "dispatch",
-                {"paused": pause, "controller": controller},
-            )
-            _write_pause(
-                log.root,
-                log,
-                pause,
-                controller,
-                checkpoint=pause_checkpoint,
-                transition=_pause_transition([appended]),
-            )
+def _set_pause(log, cfg, st, controller: str, pause: bool | None) -> str:
+    return (
+        "" if pause is None else _record_pause_flag(log, cfg, controller, pause, _state_ports(log))
+    )
 
 
 @dataclass
@@ -534,13 +512,30 @@ def dispatch(
             **_with_legacy_view(stream, mode=mode),
         )
     try:
-        _set_pause(log, cfg, st, me, pause)
+        checkpoint_error = _set_pause(log, cfg, st, me, pause)
     except _ColdProofUnavailable as exc:
         stream = ACT.contract(cfg, [], controller=me, repo=repo)
         return O.nothing("dispatch", str(exc), **_with_legacy_view(stream, mode=mode))
     except ValueError as exc:
         stream = ACT.contract(cfg, [], controller=me, repo=repo)
         return O.refused("dispatch", str(exc), **_with_legacy_view(stream, mode=mode))
+    if checkpoint_error:
+        stream = ACT.contract(
+            cfg,
+            [],
+            rest=ACT.Rest(
+                paused=bool(pause) or not cfg.dispatch.enabled, next_in_s=cfg.dispatch.next_check_s
+            ),
+            controller=me,
+            repo=repo,
+        )
+        data = _with_legacy_view(stream, mode=mode)
+        transition = "paused" if pause else "resumed"
+        data["text"] = (
+            f"Dispatch {transition} in the event log. The pause checkpoint could not be "
+            f"updated ({checkpoint_error}).\n{data['text']}"
+        )
+        return O.ok("dispatch", **data)
     p = plan_for(
         repo,
         log,

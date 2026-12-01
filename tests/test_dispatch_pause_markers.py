@@ -303,6 +303,41 @@ def _cached_pause_transition(repo, desired):
     return log, marker, flags
 
 
+@pytest.mark.parametrize("failure", ["budget", "io"])
+def test_applied_resume_reports_checkpoint_failure_without_actions(repo, monkeypatch, failure):
+    from ddflow.api import dispatch as api
+
+    log, marker, before_flags = _cached_pause_transition(repo, True)
+    if failure == "budget":
+        assert run_cli(repo, "config", "--set", "dispatch.derived_marker_max_bytes", "4096")[0] == 0
+        assert marker.stat().st_size < 4096
+        for index in range(48):
+            EventLog(repo, f"growth-{index}").append(
+                "session.note", "fixture", {"text": "grow mark"}
+            )
+    else:
+        original_write = api.FS.atomic_write
+
+        def fail_pause_checkpoint(path, *args, **kwargs):
+            if path == marker:
+                raise OSError("simulated pause checkpoint write failure")
+            return original_write(path, *args, **kwargs)
+
+        monkeypatch.setattr(api.FS, "atomic_write", fail_pause_checkpoint)
+
+    result = dispatch(repo, agent="controller", mode="tick", pause=False, briefs=False)
+
+    flags = [ev.data["paused"] for ev in log.read_all() if ev.kind == "dispatch.paused"]
+    assert flags == [*before_flags, False]
+    assert result.exit == 0
+    assert "Dispatch resumed" in result.data["text"]
+    assert "pause checkpoint" in result.data["text"]
+    assert result.data["starts"] == [] and result.data["moves"] == []
+    assert not [
+        row for row in result.data["actions"] if row["verb"] in {"recover", "resume", "refill"}
+    ]
+
+
 def _rewrite_latest_pause_prefix(log, desired):
     from ddflow.api import dispatch as dispatch_api
 

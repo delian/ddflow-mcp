@@ -451,6 +451,40 @@ def _verified_pause_checkpoint(log, rebuild) -> dict | None:
     return None
 
 
+def _record_pause_flag(log, cfg, controller: str, pause: bool, tools) -> str:
+    """Record a changed flag and report any derived checkpoint failure after it lands."""
+    checkpoint = tools["verified_pause"](log, tools["rebuild"])
+    if checkpoint is None:
+        raise _cold_error(cfg)
+    if checkpoint["paused"] == pause:
+        return ""
+    with log.transaction():
+        current = checkpoint["paused"]
+        if checkpoint.get("current_mark") != _shard_mark(log):
+            current = _pause_with_transition(log, checkpoint, tools["newer_pause"])
+        if type(current) is not bool:
+            raise _cold_error(cfg)
+        if current == pause:
+            return ""
+        checkpoint["paused"] = current
+        event = log.append(
+            "dispatch.paused", "dispatch", {"paused": pause, "controller": controller}
+        )
+        try:
+            tools["write_pause"](
+                log.root,
+                log,
+                pause,
+                controller,
+                checkpoint=checkpoint,
+                transition=_pause_transition([event]),
+            )
+        except (OSError, ValueError) as exc:
+            # Readers can reconstruct the flag from the authoritative log.
+            return str(exc) or type(exc).__name__
+    return ""
+
+
 def _prepare_tick_state(log, stream, tools, done: Path | None = None, *, reuse_checkpoint=False):
     """Prepare bounded validation outside callback transactions, preserving facade ports."""
     if not (_index_dir(log.root) / "ready.json").exists() and tools["rebuild"]() is None:
