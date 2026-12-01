@@ -757,3 +757,17 @@ def test_a_refusal_does_not_claim_a_whole_suite_that_never_ran(repo: Path) -> No
     code, said = _merge(repo, "T1", {"pkg/calc.py": "def double(x):\n    return 3 * x\n"})
     _held(repo, code, said, "tests/test_calc.py::test_double")
     assert "whole suite run" not in said
+
+
+def test_a_command_narrowed_to_files_is_not_a_whole_suite(repo: Path) -> None:
+    _hub_project(repo, command=f"{PYTEST} tests/test_calc.py")
+    code, said = _merge(repo, "T1", CALC_OK)
+    _held(repo, code, said, "whole suite", "narrowed")
+
+
+def test_a_deselected_test_in_the_whole_suite_is_partial(repo: Path, monkeypatch) -> None:
+    """The deselected new failure must not be hidden behind a tolerated known red."""
+    monkeypatch.setenv("PYTEST_ADDOPTS", "--deselect=tests/test_far.py::test_far")
+    _hub_project(repo, {"tests/test_far.py": "def test_far():\n    assert 0\n"})
+    code, said = _merge(repo, "T1", CALC_OK)
+    _held(repo, code, said, "partial", "deselected")

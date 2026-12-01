@@ -40,6 +40,7 @@ from .ci.runner_stages import TESTS_FAILED
 from .ci.scratch import merge_tree
 from .ci.types import CONFLICT
 from .gates import runner as G
+from .gates import suite_shape as SS
 from .gates import testcmd as TC
 from .gates.defs import GateDef, load_gates
 
@@ -308,9 +309,16 @@ def _run_suite(
     is no pass."""
     if not TS.run_command(gdef.command, ["test_any.py"], tree):
         return {"result": UNAVAILABLE, "why": "the test command does not run pytest"}
+    if not SS._runs_whole_suite(replace(gdef, id=GATE_ID)):
+        return {
+            "result": UNAVAILABLE,
+            "why": "the test command is narrowed to test files, not a whole suite",
+        }
     outcome, ev, output = _execute(tree, gdef, gdef.command, run)
     said = _said(gdef.command, outcome, ev)
     counts = TC.counts_of(said["counts"])
+    if outcome in (PASSED, FAILED) and counts.get("deselected"):
+        return {**said, "result": PARTIAL, "why": f"{counts['deselected']} test(s) were deselected"}
     if outcome == FAILED:
         if TS.fail_fast(gdef.command):
             return {**said, "result": PARTIAL, "why": "the suite stops at its first failure"}
