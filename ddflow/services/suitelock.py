@@ -206,29 +206,23 @@ def running(
 def progress_text(
     cfg: Any, agent: str, elapsed_s: float, directory: Path | str | None = None
 ) -> str:
-    """One line saying what a foreground ``ci`` gate is doing, read-only from the suite lock:
-    ``testing`` when ``agent`` is the exact holder of a slot (the holder label is the agent id
-    `ci run` was started under), ``busy`` when other suites run or wait but none is this run's
-    (it may be queued under another label, between stages, or a selected set that takes no
-    slot), else that no suite entry exists. A caller blocked in the gate otherwise cannot tell a live queue from a stall
+    """One line saying what a foreground ``ci`` gate is doing, read-only from the suite lock.
+    It states only what the lock shows and never claims ownership it cannot prove: a held slot
+    whose holder label equals ``agent`` (the agent id `ci run` was started under; two runs under
+    one id are indistinguishable here) is reported as such, otherwise the line gives the lock's
+    own counts. A caller blocked in the gate otherwise cannot tell a live queue from a stall
     (B-ci-gate-silent-progress)."""
     held, waiting = running(cfg, directory)
     secs = f"{int(elapsed_s)}s"
-    mine = next((r for r in held if agent and r.get("holder") == agent), None)
-    others = len(held) - (1 if mine else 0)
-    plural = "suite" if others == 1 else "suites"
-    if mine is not None:
+    mine = any(agent and r.get("holder") == agent for r in held)
+    lock = f"{len(held)} {'suite' if len(held) == 1 else 'suites'} running, {waiting} waiting"
+    if mine:
         return (
-            f"ci gate: testing, holding a suite slot ({others} other {plural} running, "
-            f"{waiting} waiting), {secs} elapsed"
+            f"ci gate: testing; a suite slot is held under this agent id ({lock}), {secs} elapsed"
         )
     if held or waiting:
-        return (
-            f"ci gate: running; the suite lock is busy ({len(held)} "
-            f"{'suite' if len(held) == 1 else 'suites'} running, {waiting} waiting, none of them "
-            f"this run's), {secs} elapsed"
-        )
-    return f"ci gate: running, no suite queue entry (starting or selected), {secs} elapsed"
+        return f"ci gate: running; suite lock: {lock}, {secs} elapsed"
+    return f"ci gate: running; no suite lock entry yet, {secs} elapsed"
 
 
 # -- the queue --------------------------------------------------------------------------

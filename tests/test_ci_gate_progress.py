@@ -21,7 +21,7 @@ def _cfg() -> Config:
 
 def test_progress_text_with_no_suite_entry_says_so(tmp_path: Path):
     text = SL.progress_text(_cfg(), "agent-a", 12.0, tmp_path)
-    assert "12s" in text and "no suite" in text
+    assert "12s" in text and "no suite lock entry" in text
 
 
 def test_progress_text_says_testing_when_the_agent_holds_a_slot(tmp_path: Path):
@@ -30,10 +30,10 @@ def test_progress_text_says_testing_when_the_agent_holds_a_slot(tmp_path: Path):
     assert "testing" in text and "40s" in text
 
 
-def test_progress_text_says_busy_when_another_holds_the_slot(tmp_path: Path):
+def test_progress_text_gives_the_lock_counts_when_another_holds_the_slot(tmp_path: Path):
     with SL.hold(_cfg(), "agent-b", tmp_path, say=lambda _t: None):
         text = SL.progress_text(_cfg(), "agent-a", 5.0, tmp_path)
-    assert "busy" in text and "1 suite running" in text and "testing" not in text
+    assert "1 suite running" in text and "testing" not in text
 
 
 def test_a_longer_holder_label_is_not_mistaken_for_the_agent(tmp_path: Path):
