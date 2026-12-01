@@ -44,13 +44,17 @@ def _stat_key(path: str) -> tuple[int, int, int]:
     return (st.st_mtime_ns, st.st_size, st.st_ctime_ns)
 
 
-def _content_key(path: str) -> tuple[int, int, int, bytes]:
-    """A cheap content identity plus stat: same-stat/coarse-clock rewrites must re-read."""
+def _content_digest(path: str) -> bytes:
     try:
         content = Path(path).read_bytes()
     except FileNotFoundError:
         content = b""
-    return (*_stat_key(path), hashlib.blake2b(content, digest_size=16).digest())
+    return hashlib.blake2b(content, digest_size=16).digest()
+
+
+def _content_key(path: str) -> tuple[int, int, int, bytes]:
+    """Stat plus one content digest per listing/Memoired generation; re-read on a rewrite."""
+    return (*_stat_key(path), _batch_get(("content", path), lambda: _content_digest(path)))
 
 
 @lru_cache(maxsize=64)

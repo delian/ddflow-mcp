@@ -660,11 +660,19 @@ def test_a_later_dated_answer_wins_over_an_earlier_untimed_answer(log, cfg, monk
     assert _state_row(log, row["id"])["outcome"] == "approved"
 
 
-def test_one_pending_listing_memoizes_more_than_the_lru_capacity(log, cfg):
+def test_one_pending_listing_memoizes_more_than_the_lru_capacity(log, cfg, monkeypatch):
     _file(log, cfg)
     _file(log, cfg, _canon(item="T2"))
     for i in range(65):
         _transcript(cfg, f"empty-{i}", [])
+    reads = []
+    original_read = Path.read_bytes
+
+    def counted_read(path, *args, **kwargs):
+        reads.append(str(path))
+        return original_read(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_bytes", counted_read)
     H._answers_cached.cache_clear()
     H._typed_cached.cache_clear()
 
@@ -673,6 +681,7 @@ def test_one_pending_listing_memoizes_more_than_the_lru_capacity(log, cfg):
     assert len(results) == 2 and all(not result["ok"] for result in results)
     assert H._answers_cached.cache_info().misses == 65
     assert H._typed_cached.cache_info().misses == 65
+    assert len(reads) == 65  # one content read per file, not two scans x 65 full hashes
 
 
 def test_an_operation_named_typed_does_not_revoke_a_genuine_typed_answer(log, cfg, monkeypatch):
