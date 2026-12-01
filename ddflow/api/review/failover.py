@@ -28,8 +28,9 @@ def run_reviewers(
     exactly: only those run, as one chain, and the gate's other reviewers are stopped. With no
     such entry, reviewers outside the chain (un-prioritised ones) run as before; the chain
     yields ONE pair, the reviewer that answered (or the last failure), and its attempts and
-    members go to ``evidence["failover"]`` (no chain: nothing is added). A ``rerun`` of
-    recorded chunks asks the reviewer that ran them: it never fails over."""
+    members go to ``evidence["failover"]``. An explicit order with no eligible reviewer
+    records its requested names and reason there without yielding a result. A ``rerun``
+    of recorded chunks asks the reviewer that ran them and never fails over."""
     rc = cfg.review
     gate_order = RP.parse_gate_order(rc.gate_order)
     chain, rest = RP.order(revs, gate, default=list(rc.priority_default), gate_order=gate_order)
@@ -41,6 +42,17 @@ def run_reviewers(
         # findings), so the un-named reviewers must not run. A rerun asks the reviewers that
         # ran the recorded chunks, exactly as recorded, so it keeps `rest` untouched.
         rest = []
+        if not chain:
+            requested = gate_order[gate]
+            evidence["failover"] = {
+                "chain": [],
+                "requested": requested,
+                "reason": (
+                    f"[review].gate_order names no eligible reviewer for gate {gate!r}. "
+                    f"Requested {', '.join(requested)}. "
+                    "List a reviewer enabled for this gate or remove the gate's explicit order."
+                ),
+            }
     for r in rest:
         yield r, one(r)
     if not chain:
