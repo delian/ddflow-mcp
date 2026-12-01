@@ -8,4 +8,6 @@ killed-run report (`services.metrics.killed_runs`), which may not import each ot
 
 from __future__ import annotations
 
-CUT_OFF: frozenset[str] = frozenset({"SIGHUP", "SIGINT", "SIGQUIT", "SIGTERM", "SIGKILL"})
+from ..adapters.proc import CAPTURED_SIGNALS
+
+CUT_OFF: frozenset[str] = frozenset((*CAPTURED_SIGNALS, "SIGQUIT", "SIGKILL"))
