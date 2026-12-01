@@ -498,3 +498,23 @@ def test_a_scratch_named_tree_outside_the_configured_tmp_root_is_still_foreign(
     monkeypatch.setattr(I, "SYSTEM_TEMP_DIRS", (tmp_path / "elsewhere",))
     monkeypatch.setattr(PATHS, "package_parent", scratch.resolve)
     assert I.foreign_launch_root() is not None
+
+
+def test_an_unreadable_tmp_configuration_leaves_a_scratch_named_tree_foreign(
+    checkout, monkeypatch, tmp_path
+):
+    """A configuration fault (a malformed file, a symlink loop as the root) must never excuse a tree."""
+    primary, _tree = checkout
+    (primary / ".ddflow").mkdir()
+    (primary / ".ddflow" / "config.toml").write_text("[tmp\nroot = ")
+    lane = primary / ".ddflow" / "local" / "tmp-custom" / "lane"
+    lane.mkdir(parents=True)
+    scratch = lane / "ddflow-ci.case"
+    _git(primary, "worktree", "add", "-q", str(scratch), "--detach")
+    monkeypatch.setattr(I, "SYSTEM_TEMP_DIRS", (tmp_path / "elsewhere",))
+    monkeypatch.setattr(PATHS, "package_parent", scratch.resolve)
+    assert I.foreign_launch_root() is not None
+    monkeypatch.setattr(
+        I.tmproot, "shared_root", lambda *a: (_ for _ in ()).throw(RuntimeError("loop"))
+    )
+    assert I.foreign_launch_root() is not None
