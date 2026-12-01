@@ -558,7 +558,19 @@ above (the answer to a failure costs nothing extra and stays):
   `restart_required` and exit 3, instead of `internal error`; it says the call may already have
   taken effect before it failed, and for `ddflow_merge` that the merge may already have landed
   (`git log main`, `ddflow show <item>`), so a landed merge is not reported as failed;
-* an argument error (an unknown knob) gets the same note appended.
+* an argument error (an unknown knob) gets the same note appended, and says the call may
+  already have taken effect: an old record class under new code raises one after a write.
+
+Three writes are not run by the stale server at all. `ddflow_claim`, `ddflow_complete` and
+`ddflow_merge` go to a fresh CLI process on the code on disk, with the same arguments (a
+claim's `force` excepted, below), the same
+identity (the tree-derived default when none was declared) and, for a claim, the tree the
+caller stands in; `_meta.fresh_process` says so. This is so old gate rules do not decide a
+completion, and so a claim cannot write the lease and then report that it failed. A claim sent
+this way never carries `force` (over MCP an agent's is dropped). If the fresh process cannot
+run or dies, the answer is an error that says the call may already have taken effect: read
+`ddflow show <item>` before retrying. A server started before this behaviour does not have
+it until it is restarted once.
 
 A server whose code has not changed is not second-guessed: the same errors stay internal errors.
 Fix: reconnect the MCP server in the client (Claude Code: `/mcp`, pick ddflow, Reconnect).
