@@ -48,16 +48,21 @@ def _reservation_for_completion(
     done_material: dict[str, Any], stream: dict[str, Any], pending: Path | None
 ) -> tuple[str | None, bool]:
     """Preserve a durable reservation binding, or repair a matching legacy marker."""
-    binding = stream.get("_reservation_digest")
-    if binding is None:
-        binding = done_material.get("reservation_digest")
+    fields = ("fingerprint", "tick_id")
+    if any(key in done_material and done_material[key] != stream.get(key) for key in fields):
+        return None, False
+    binding = done_material.get("reservation_digest", stream.get("_reservation_digest"))
+    if binding is not None and not isinstance(binding, str):
+        return None, False
     if pending is None or not pending.exists():
         return binding, True
     material, actual = _pending_document(pending)
-    if binding is None and isinstance(material, dict):
-        if all(material.get(key) == stream.get(key) for key in ("fingerprint", "tick_id")):
-            # Legacy done markers have no binding. Reconstruct only from the pending
-            # marker for this exact stream, and persist it before deleting anything.
+    # A present null records completion with no reservation. Only missing legacy
+    # fields can be migrated from a pending marker for this exact stream.
+    if "reservation_digest" not in done_material and "_reservation_digest" not in stream:
+        if isinstance(material, dict) and all(
+            material.get(key) == stream.get(key) for key in fields
+        ):
             binding = actual
     return binding, isinstance(binding, str) and binding == actual
 

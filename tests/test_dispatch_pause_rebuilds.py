@@ -63,6 +63,39 @@ def test_rejected_pause_change_leaves_checkpoint_consistent(repo):
     assert checkpoint["paused"] is False
 
 
+def test_cold_rebuild_preserves_unbound_done_when_pending_is_restored(repo):
+    from dataclasses import asdict
+
+    from ddflow.api import dispatch as api
+
+    fingerprint = "b" * 24
+    tick_id = f"tick:{fingerprint}"
+    log = EventLog(repo, "controller")
+    pending, done = api._tick_paths(repo, fingerprint)
+    log.append(
+        "dispatch.acted",
+        "dispatch",
+        {"fingerprint": fingerprint, "tick_id": tick_id, "controller": "controller"},
+    )
+    assert api._rebuild_index(log) is False
+    assert api.FS.read_json(done)["reservation_digest"] is None
+
+    restored = {
+        "fingerprint": fingerprint,
+        "tick_id": tick_id,
+        "reservation_id": "restored-after-audit",
+        "reservation": asdict(api._resident(log)),
+    }
+    api.FS.atomic_write(pending, json.dumps(restored))
+
+    assert api._rebuild_index(log) is False
+    assert api.FS.read_json(pending) == restored
+    assert api.FS.read_json(done)["reservation_digest"] is None
+    stream = {"fingerprint": fingerprint, "tick_id": tick_id}
+    assert api._complete_marker(log, stream, done, pending) is False
+    assert api.FS.read_json(pending) == restored
+
+
 def test_audit_eligibility_uses_authoritative_log_fallback(repo):
     from ddflow.api.dispatch import _requires_audit
 

@@ -619,19 +619,10 @@ def _publish_rebuild(log, events, marks, proof, audits, tools, expected_fingerpr
     for fingerprint, audit in audits.items():
         _pending, done = tools["tick_paths"](repo, fingerprint)
         existing = _pending_document(done, limit=_marker_limit(repo))[0]
-        if (
-            isinstance(existing, dict)
-            and existing.get("fingerprint") is not None
-            and existing.get("fingerprint") != fingerprint
-        ):
-            continue
-        material = (
-            existing
-            if isinstance(existing, dict)
-            else {"fingerprint": fingerprint, "tick_id": f"tick:{fingerprint}"}
-        )
+        stream = {"fingerprint": fingerprint, "tick_id": f"tick:{fingerprint}"}
+        material = existing if isinstance(existing, dict) else {}
         reservation_digest, matches = tools["reservation_for_completion"](
-            material, material, _pending
+            material, stream, _pending
         )
         if not matches:
             continue
@@ -640,8 +631,7 @@ def _publish_rebuild(log, events, marks, proof, audits, tools, expected_fingerpr
             _encode_marker(
                 log,
                 {
-                    "fingerprint": fingerprint,
-                    "tick_id": f"tick:{fingerprint}",
+                    **stream,
                     "audit": audit,
                     "mark": marks,
                     "reservation_digest": reservation_digest,
