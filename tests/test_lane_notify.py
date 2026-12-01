@@ -227,3 +227,25 @@ def test_a_supervised_terminal_resets_the_next_run_on_the_same_lane(tmp_path: Pa
     registry.write(entry)
     worker.append("item.started", "ONE", {})
     assert [r["verb"] for r in report(tmp_path, {}, agent="lead").data["entries"]] == ["started"]
+
+
+def test_manual_changes_replays_owned_lane_when_push_is_disabled(tmp_path):
+    (tmp_path / ".ddflow").mkdir()
+    cfg = Config.load(tmp_path)
+    cfg.changes.enabled = False
+    lead = EventLog(tmp_path, "lead")
+    worker = EventLog(tmp_path, "worker")
+    assert not report(tmp_path, {}, agent="lead").data["entries"]
+    lane_directive.record(lead, cfg, "controller", "worker", "brief", item="ONE", agent_id="handle")
+    worker.append("item.started", "ONE", {})
+    worker.append("worktree.merged", "ONE", {"sha": "0123456789abcdef"})
+    worker.append("item.completed", "ONE", {})
+    worker.append("session.ended", "worker-session", {})
+    assert hookdoors.mcp_note(tmp_path, lead, cfg, "lead") == ""
+    assert [e["verb"] for e in report(tmp_path, {}, agent="lead").data["entries"]] == [
+        "started",
+        "merged",
+        "completed",
+        "ended",
+    ]
+    assert not report(tmp_path, {}, agent="lead").data["entries"]

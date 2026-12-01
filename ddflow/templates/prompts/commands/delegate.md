@@ -46,7 +46,7 @@ Say, in a few lines: the worker (harness, model, route), the item and its globs,
 
 ## 4. Start it, then watch without blocking
 
-Run `ddflow brief` before starting the lane to initialize this controller's change cursor. For a native launch, record the returned handle and the worker's ddflow identity with `ddflow lanes directive <lane> --item <id> --agent-id <handle> --text-file <brief>`.
+Run `ddflow brief` before starting the lane to initialize this controller's change cursor. If automatic change injection is off, run `ddflow changes` to initialize it. For a native launch, record the returned handle and the worker's ddflow identity with `ddflow lanes directive <lane> --item <id> --agent-id <handle> --text-file <brief>`.
 
 - `run`: the call returns at once with the lane id. Watch with `ddflow spawn status <lane>` (MCP `ddflow_spawn verb=status lane`): `starting` -> `running` -> `ended` (or `failed`), the lane's recent events, and one `lane.ended` record with its class (`ok`, `no_result`, `budget_stopped`, `operator_stopped`, `transient`, `crash`, ...).
 - `process`: you started it; its exit code and stdout are the result. Record it with the plan's `record` call (it is stored as `agent_reported`, never as verified).
