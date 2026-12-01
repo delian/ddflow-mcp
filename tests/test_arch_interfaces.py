@@ -350,6 +350,18 @@ def test_real_tree_ratchet_against_committed_baseline():
     assert {f.kind for f in census.families} == set(I.KINDS)
 
 
+def test_proc_adapter_has_one_shell_spawn_boundary(tmp_path: Path):
+    path = "adapters/proc.py"
+    repo = _tree(tmp_path, {path: (ROOT / "ddflow" / path).read_text()})
+    shell_sites = [
+        site
+        for family in I.scan(repo).families
+        if (family.kind, family.family) == ("program", "sh")
+        for site in family.sites
+    ]
+    assert len(shell_sites) == 1, shell_sites
+
+
 def test_scan_is_cheap_enough_for_the_suite():
     started = time.process_time()  # CPU time: immune to a preempted runner
     I.scan(ROOT)
