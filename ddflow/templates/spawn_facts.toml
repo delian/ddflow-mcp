@@ -92,6 +92,33 @@ unverified = [
 [harness.codex.permissions]
 workspace-write = ["--sandbox", "workspace-write"]
 
+# Codex V2 returns a task handle after starting the worker. V1 uses a different call shape,
+# and a Codex executable version or MCP client name alone does not identify the active tool.
+[harness.codex.native]
+tool = "spawn_agent"
+scopes = ["collaboration.spawn_agent"]
+status = "documented"
+source = "Codex CLI 0.171.0 V2 handler https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/core/src/tools/handlers/multi_agents_v2/spawn.rs; collaboration.spawn_agent observed returning a task handle in the 2026-11-30 Codex control session"
+blocking = "no"
+blocking_status = "documented"
+background = "yes"
+background_status = "documented"
+background_arg = "none"
+background_arg_status = "documented"
+message_arg = "message"
+name_arg = "task_name"
+# The V2 agent path uses lowercase ASCII letters, digits and underscores. ddflow bounds the name
+# it generates; the protocol itself does not enforce a maximum in this version.
+# https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/protocol/src/agent_path.rs
+name_disallowed = "[^a-z0-9_]"
+name_separator = "_"
+name_lowercase = true
+name_max_chars = 48
+
+[harness.codex.native.arguments]
+# V2 accepts a per-call model override with a fresh history; the ddflow brief supplies task context.
+fork_turns = "none"
+
 # The descriptor's [headless] (gemini, prompt on stdin or positional in a non-TTY) wins for argv,
 # model flag and permissions; this row adds what it has no field for. Container probe of
 # @google/gemini-cli 0.71.1, 2026-11-26 (probes/agents/gemini).

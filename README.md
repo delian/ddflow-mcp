@@ -512,7 +512,7 @@ command parser (`python -m ddflow.surfaces.command_table README.md` rewrites it,
 `ddflow pins regenerate` does so after a merge), so a command added on another branch never
 needs a line written by hand here.
 
-<!-- ddflow:begin README/commands sha=c0e182e0fe4a -->
+<!-- ddflow:begin README/commands sha=7f227c885d8a -->
 <details><summary>All 124 commands</summary>
 
 | Command | What it does |
@@ -611,7 +611,7 @@ needs a line written by hand here.
 | `ddflow mcp` | run the MCP stdio server over this repository |
 | `ddflow search` | search tasks, phases, bugs, research, decisions, lessons, sessions, prompts, rules, skills, agents, jobs… |
 | `ddflow identify` | who this shell is and which layer named it (declaring is `--agent` / DDFLOW_AGENT) |
-| `ddflow list` | list tasks, phases, bugs, research notes, lessons or sessions (what `<kind> list` shows); `search --query… |
+| `ddflow list` | list tasks, phases, bugs, research notes, decisions, lessons or sessions (what `<kind> list` shows); `search… |
 | `ddflow archdeps` | the external-dependency census: families, importing modules, home, violations |
 | `ddflow changes` | what changed in the log since you last looked: rules, decisions, lessons; binding first |
 | `ddflow checkpoint` | commit the event shards alone, mid-task, so a clone or pull sees the log |
@@ -741,6 +741,12 @@ Delegating between agents: what each agent is as a worker ddflow starts, and as 
 Any agent is the master the same way: the `delegate` prompt (MCP prompt, `ddflow prompts get delegate`, and the `ddflow-delegate` skill `adopt` writes into each agent's skills directory) starts with `ddflow spawn --plan --master auto`, which picks the route for this pair.
 <!-- ddflow:end README/delegate -->
 
+When the caller's session exposes `collaboration.spawn_agent`, a Codex-to-Codex plan can use
+`--native-tool collaboration.spawn_agent` (`native_tool` over MCP). The default route order
+prefers the verified background native call over an approved supervised template. The worker
+claims its ddflow item under its own identity and uses the worktree returned by the claim.
+See [the spawn plan guide](docs/ddflow/spawn-plan.md).
+
 `ddflow harness record <id>` turns one live session into the payload fixtures the conformance suite replays; a tier-2 agent has a checklist a person walks under `docs/ddflow/agents/checklist/`.
 
 CI, Make or a human need no row: the CLI is complete on its own.
@@ -754,7 +760,7 @@ ddflow.surfaces.tool_table README.md` rewrites it, and refuses a table edited by
 given `--force`) and a test fails when it differs, so its count, groups and tiers cannot
 drift. The groups are the ones `ddflow help` prints.
 
-<!-- ddflow:begin README/tools sha=5712088db23a -->
+<!-- ddflow:begin README/tools sha=f3d3e7a73997 -->
 **Profiles** (`[mcp].tools`; nothing a profile hides is removed: every tool and every old name stays callable):
 
 - `lean` (17 tools): the default (`[mcp].tools = auto`): the 10 hot singles and 7 families
@@ -901,12 +907,12 @@ drift. The groups are the ones `ddflow help` prints.
 | What the project remembers | `ddflow_research_add` | standard | Record a research finding. |
 | What the project remembers | `ddflow_session_ask` | all | File an approval request for a gated command (complete --force, gate skip, claim --force ...); returns its… |
 | What the project remembers | `ddflow_session_asks` | all | Your own approval requests and their state (pending, approved, spent). |
-| What the project remembers | `ddflow_session_end` | core | Close a session with a summary of what it achieved. |
-| What the project remembers | `ddflow_session_inbox` | all | Read the lane's delivered messages again: wait, watch, heartbeat or brief delivers and RETAINS them for… |
-| What the project remembers | `ddflow_session_message` | all | Durably queue a message in a lane's inbox: the receiver sees it, fenced as untrusted data, at its next wait… |
-| What the project remembers | `ddflow_session_note` | core | Record something that happened during a session which is neither an operator prompt nor a decision — a… |
-| What the project remembers | `ddflow_session_prompt` | core | Record the operator's prompt verbatim. |
-| What the project remembers | `ddflow_session_start` | core | Open a session for provenance logging. |
+| What the project remembers | `ddflow_session_end` | core | Close a session with a summary another reader can use to understand its outcome. |
+| What the project remembers | `ddflow_session_inbox` | all | Pick up a local inbox notice, inspect a receipt, or acknowledge pickup. |
+| What the project remembers | `ddflow_session_message` | all | Queue a fenced notice for a verified session, lane, or legacy agent. |
+| What the project remembers | `ddflow_session_note` | core | Record a session note, such as a surprise, dead end, or change of approach. |
+| What the project remembers | `ddflow_session_prompt` | core | Record the operator's prompt once per turn, with secrets redacted before writing. |
+| What the project remembers | `ddflow_session_start` | core | Open a provenance session and optionally register a local inbox. |
 | What the project remembers | `ddflow_session_withdraw` | all | Take back your own approval request while it waits (the asker only). |
 | What the project remembers | `ddflow_similar` | core | 'IS THIS ALREADY FILED?' -- the existing records most like a text, BEFORE you file a bug, task, lesson or… |
 | What the project remembers | `ddflow_work_path` | all | A lane's or item's work dir, made if missing (default yours); all=true lists. |
