@@ -433,7 +433,9 @@ def _progress_watch(
     def loop() -> None:
         while not stop.wait(every):
             with contextlib.suppress(Exception):  # a progress line never breaks the run
-                say(describe(CLOCK.monotonic() - began))
+                line = describe(CLOCK.monotonic() - began)
+                if not stop.is_set():  # the run ended while the line was being made
+                    say(line)
 
     thread = threading.Thread(target=loop, daemon=True, name="ci-gate-progress")
     thread.start()
