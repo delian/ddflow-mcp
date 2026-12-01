@@ -215,13 +215,68 @@ def test_gate_order_does_not_print_excluded_reviewers_in_order_line(repo, log, m
     (repo / "change.py").write_text("changed = True\n", encoding="utf-8")
     git(repo, "add", "change.py")
     git(repo, "commit", "-qm", "Change")
-    monkeypatch.setenv("DDFLOW_REVIEW_GATE_ORDER", '["critic=slow"]')
     monkeypatch.setattr(
         RV,
         "load_reviewers",
         lambda _repo: [
             RV.Reviewer(
                 name="slow", model="grok-4.7", family="xai", gates=["critic"], priority=90
+            ),
+            RV.Reviewer(
+                name="fast",
+                model="gemini-3.5-flash-lite",
+                family="google",
+                gates=["critic"],
+                priority=10,
+            ),
+            RV.Reviewer(
+                name="other",
+                model="kimi-k2",
+                family="moonshot",
+                gates=["critic"],
+                priority=1,
+            ),
+        ],
+    )
+    calls = []
+    monkeypatch.setattr(
+        RV,
+        "review",
+        lambda r, *_a, **_kw: (calls.append(r.name) or res(r, RV.REVIEWED)),
+    )
+
+    for order_spec in ('["critic=slow"]', '["critic=slow,fast"]'):
+        calls.clear()
+        monkeypatch.setenv("DDFLOW_REVIEW_GATE_ORDER", order_spec)
+        result = api.review(repo, item="T1", gate="critic", branch="review-me", force=True, reason="test")
+        assert result.exit == 0
+        assert calls == ["slow"]
+        order_lines = [
+            line for line in result.data["text"].splitlines() if line.startswith("→ order ")
+        ]
+        assert order_lines == [], f"unexpected order line for {order_spec}: {order_lines}"
+
+
+def test_priority_default_chain_keeps_chain_order_end_to_end(repo, log, monkeypatch):
+    from helpers import git
+
+    from ddflow.api import review as api
+
+    log.append("task.added", "T1", {"title": "Review the change"})
+    git(repo, "checkout", "-qb", "review-me")
+    (repo / "change.py").write_text("changed = True\n", encoding="utf-8")
+    git(repo, "add", "change.py")
+    git(repo, "commit", "-qm", "Change")
+    monkeypatch.setenv("DDFLOW_REVIEW_PRIORITY_DEFAULT", '["slow"]')
+    monkeypatch.setattr(
+        RV,
+        "load_reviewers",
+        lambda _repo: [
+            RV.Reviewer(
+                name="slow", model="grok-4.7", family="xai", gates=["critic"], priority=90
+            ),
+            RV.Reviewer(
+                name="other", model="kimi-k2", family="moonshot", gates=["critic"], priority=50
             ),
             RV.Reviewer(
                 name="fast",
@@ -242,38 +297,10 @@ def test_gate_order_does_not_print_excluded_reviewers_in_order_line(repo, log, m
     result = api.review(repo, item="T1", gate="critic", branch="review-me")
 
     assert result.exit == 0
-    assert calls == ["slow"]
+    assert calls == ["fast", "other", "slow"]
     order_lines = [
         line for line in result.data["text"].splitlines() if line.startswith("→ order ")
     ]
-    assert order_lines == [], f"unexpected order line with excluded reviewer: {order_lines}"
-
-
-def test_priority_default_chain_excluded_from_cross_family_order_line():
-    from ddflow.api.review import run as RUN
-    from ddflow.config import Config
-    from ddflow.config_sections.review import ReviewConfig
-
-    slow = RV.Reviewer(name="slow", model="grok-4.7", family="xai", gates=["critic"], priority=90)
-    fast = RV.Reviewer(
-        name="fast", model="gemini-3.5-flash-lite", family="google", gates=["critic"], priority=10
-    )
-    other = RV.Reviewer(
-        name="other", model="kimi-k2", family="moonshot", gates=["critic"], priority=50
-    )
-    c = Config(review=ReviewConfig(priority_default=["slow"]))
-    lines = []
-    ordered = RUN._order_cross_family_first(
-        [slow, fast, other], "", c, lines.append, gate="critic"
-    )
-    assert [r.name for r in ordered] == ["slow", "fast", "other"]
-    assert lines == []
-
-    lines2 = []
-    ordered2 = RUN._order_cross_family_first(
-        [slow, other, fast], "", c, lines2.append, gate="critic"
-    )
-    assert [r.name for r in ordered2] == ["slow", "fast", "other"]
-    assert lines2 == ["→ order (cross-family first, then priority): fast, other"]
+    assert order_lines == ["→ order (cross-family first, then priority): fast, other, slow"]
 
 

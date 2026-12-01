@@ -116,13 +116,13 @@ def _order_cross_family_first(revs, author_model: str, cfg, say, gate: str = "")
         priority_default = list(getattr(rc, "priority_default", ()) or ())
         chain, rest = RP.order(revs, gate, default=priority_default, gate_order=gate_order)
         if chain:
-            ordered_rest = sorted(rest, key=rank)
-            if [r.name for r in ordered_rest] != [r.name for r in rest]:
+            ordered = sorted(rest, key=rank) + chain
+            if [r.name for r in ordered] != [r.name for r in revs]:
                 say(
                     "→ order (cross-family first, then priority): "
-                    + ", ".join(r.name for r in ordered_rest)
+                    + ", ".join(r.name for r in ordered)
                 )
-            return chain + ordered_rest
+            return ordered
 
     ordered = sorted(revs, key=rank)
     if [r.name for r in ordered] != [r.name for r in revs]:
