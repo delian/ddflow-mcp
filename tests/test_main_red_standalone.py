@@ -641,3 +641,17 @@ def test_an_always_run_guard_covers_a_documents_only_change(repo: Path) -> None:
     _project(repo, {"tests/test_guard.py": guard})
     code, said = _merge(repo, "T1", {"docs/qzx.txt": "words\n"})
     _held(repo, code, said, "tests/test_guard.py::test_guard")
+
+
+def test_fail_fast_from_pytest_config_does_not_cut_the_suite_short(repo: Path) -> None:
+    """`-x` in pytest.ini would stop at the known red and never run the new failure."""
+    _hub_project(
+        repo,
+        {
+            "pytest.ini": "[pytest]\naddopts = -x\n",
+            "tests/test_aaa.py": "def test_a():\n    pass\n",
+            "tests/test_zzz.py": "def test_z():\n    assert 0\n",
+        },
+    )
+    code, said = _merge(repo, "T1", CALC_OK)
+    _held(repo, code, said, "tests/test_zzz.py::test_z")

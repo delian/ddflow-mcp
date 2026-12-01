@@ -25,6 +25,7 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from ..adapters.env import DEFAULT as ENV
 from ..config import Config
 from ..core.bookkeeping import is_state
 from ..core.globs import match as globs_match
@@ -252,8 +253,12 @@ def _execute(
         seen.append(out)
         return keep(out) if keep else ""
 
+    # A `-x` in a config file or the environment would leave tests unrun: lift it. One written
+    # in the command itself wins over this and is judged partial.
+    addopts = gdef.env.get("PYTEST_ADDOPTS", ENV.get("PYTEST_ADDOPTS", ""))
+    env = {**gdef.env, "PYTEST_ADDOPTS": f"{addopts} --maxfail=0".strip()}
     outcome, ev = G.run_command_gate(
-        replace(gdef, id=GATE_ID, command=command),
+        replace(gdef, id=GATE_ID, command=command, env=env),
         tree,
         cfg=run["cfg"],
         keep_output=capture,
