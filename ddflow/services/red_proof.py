@@ -291,7 +291,13 @@ def _said(command: str, outcome: str, ev: dict[str, Any]) -> dict[str, Any]:
 
 
 def _run_named(
-    tree: Path, gdef: GateDef, tests: Sequence[str], red: set[str], run: dict[str, Any]
+    tree: Path,
+    gdef: GateDef,
+    tests: Sequence[str],
+    red: set[str],
+    run: dict[str, Any],
+    *,
+    own: bool = False,
 ) -> dict[str, Any]:
     """Run ``tests``; the `Proof` fields of what they said. The marker filter is off: a test
     the project's own filter deselects has not run, and would not be verified."""
@@ -311,6 +317,9 @@ def _run_named(
         said.update(result=PARTIAL, why=f"{counts['deselected']} test(s) were deselected")
     elif outcome == PASSED and not counts.get(PASSED):
         said.update(result=UNAVAILABLE, why=f"no test passed in {_some(tests)}")
+    elif outcome == PASSED and own and counts.get("skipped"):
+        # a test of the change that was skipped has not been verified
+        said.update(result=PARTIAL, why=f"{counts['skipped']} test(s) of the change were skipped")
     return said
 
 
@@ -362,18 +371,26 @@ def _run_suite(
 def _run(
     tree: Path, gdef: GateDef, chosen: _Chosen, red: set[str], run: dict[str, Any]
 ) -> dict[str, Any]:
-    """The named tests, then -- where they cannot be narrowed -- the whole suite."""
-    tests = tuple(sorted({*chosen.own, *chosen.covering}))
-    said: dict[str, Any] = {"tests": tests}
-    if tests:
-        said.update(_run_named(tree, gdef, tests, red, run))
+    """The change's own tests, then the covering ones, then -- where they cannot be narrowed --
+    the whole suite. The first that is not a pass is the answer."""
+    said: dict[str, Any] = {"tests": tuple(sorted({*chosen.own, *chosen.covering}))}
+    commands: list[str] = []
+    steps = [
+        lambda: _run_named(tree, gdef, chosen.own, red, run, own=True) if chosen.own else None,
+        lambda: _run_named(tree, gdef, chosen.covering, red, run) if chosen.covering else None,
+        lambda: _run_suite(tree, gdef, said["tests"], red, run) if chosen.unnarrowed else None,
+    ]
+    for step in steps:
+        got = step()
+        if got is None:
+            continue
+        if got.get("command"):
+            commands.append(got["command"])
+            if step is steps[2]:
+                said["whole_suite"] = chosen.unnarrowed  # said only once a suite was started
+        said.update(got, command=" && ".join(commands))
         if said["result"] != PASSED:
-            return said
-    if chosen.unnarrowed:
-        said["whole_suite"] = chosen.unnarrowed  # said only once it ran
-        suite = _run_suite(tree, gdef, tests, red, run)
-        suite["command"] = " && ".join(c for c in (said.get("command"), suite.get("command")) if c)
-        said.update(suite)
+            break
     return said
 
 

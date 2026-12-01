@@ -816,3 +816,35 @@ def test_a_command_without_pytest_is_never_replaced_by_a_guess(repo: Path) -> No
             proof = RP.prove(repo, cfg, source_sha=source, target_sha=target)
         assert not proof.ok and proof.result == "unavailable", (command, proof.text())
         assert "pytest" in proof.why
+
+
+def test_a_skipped_test_of_the_change_is_not_verified(repo: Path) -> None:
+    """One own test passes, another is skipped: the skipped one has not run."""
+    _project(repo)
+    skipped = (
+        "import pytest\n\n\ndef test_ran():\n    pass\n\n\n"
+        "@pytest.mark.skip(reason='later')\ndef test_never():\n    assert 0\n"
+    )
+    code, said = _merge(
+        repo,
+        "T1",
+        {
+            **CALC_OK,
+            "tests/test_calc.py": FILES["tests/test_calc.py"],
+            "tests/test_skip.py": skipped,
+        },
+    )
+    _held(repo, code, said, "partial", "skipped", "tests/test_skip.py")
+
+
+def test_a_suite_that_never_started_is_not_said_to_have_run(repo: Path) -> None:
+    _project(repo)
+    target = _git(repo, "rev-parse", "main")
+    source = _branch(repo, "infra", {"pyproject.toml": "[project]\nname = 'x'\n"})
+    cfg = Config.load(repo)
+    gates = RP.load_gates(repo, cfg)
+    gates["unit_tests"] = replace(gates["unit_tests"], command="make test")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(RP, "load_gates", lambda *a, **k: gates)
+        proof = RP.prove(repo, cfg, source_sha=source, target_sha=target)
+    assert proof.result == "unavailable" and "whole suite run" not in proof.text()
