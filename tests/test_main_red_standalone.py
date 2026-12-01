@@ -453,3 +453,26 @@ def test_auto_merge_is_not_armed_on_a_red_base(pr_red) -> None:
     assert code == 0, out + err
     assert not forge.calls("pr", "merge")
     assert "auto-merge not requested" in out + err and "later" in out + err
+
+
+def test_a_forge_tip_that_does_not_resolve_here_holds(repo: Path) -> None:
+    run_cli(repo, "init")  # the local base is green: it must not stand in for an unknown tip
+    held, proof = RP.forge_merge_hold(
+        repo,
+        Config.load(repo),
+        _state(repo),
+        "T1",
+        base="main",
+        head_sha="d" * 40,
+        tip=lambda: "c" * 40,
+    )
+    assert "cannot be read" in held and proof is None
+
+
+def test_an_unreadable_forge_tip_holds_the_reds_fix_too(repo: Path, monkeypatch) -> None:
+    state = MW.MainState(MW.RED, head="a" * 40, branch="main", new=(RED_ID,), fix_tasks=("T9",))
+    monkeypatch.setattr(RP.MW, "current", lambda *a, **k: state)
+    held, proof = RP.forge_merge_hold(
+        repo, Config(), object(), "T9", base="main", head_sha="d" * 40, tip=lambda: ""
+    )
+    assert "cannot be read" in held and proof is None

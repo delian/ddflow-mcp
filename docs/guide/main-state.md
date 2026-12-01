@@ -64,8 +64,9 @@ forge to merge at `pr sync` (`pr_merge = "on_approval"`) it runs the same tests 
 current head against the base's tip on the remote, so a newer head is run again; a tip that cannot
 be read holds, and a base that moved during the run is run again at the next sync. The forge takes
 no expected base, so a commit reaching the base between that check and the forge's merge is not
-seen. `pr_merge = "auto"` is not requested while the base is red: the forge would merge later,
-past any run. A merge a person makes on the forge is theirs.
+seen; nor is one reaching a local target between the same check and `git merge`. `pr_merge = "auto"` is not requested while the base is red: the forge would merge later,
+past any run. One requested while the base was green stays with the forge even if the base turns
+red before it merges. A merge a person makes on the forge is theirs.
 
 `UNKNOWN` at a resolved head means no red was established (no suite record, or a post-merge check
 that did not run tests), so no policy applies. A target that cannot be resolved is different: every

@@ -318,17 +318,15 @@ def forge_merge_hold(
     if cfg.merge.when_main_red != "promiscuous":
         return "", None
     before = tip()
-    states = [MW.current(repo, cfg, st, branch=ref) for ref in (before, base) if ref]
-    state = next((s for s in states if s.red), None)
-    if state is not None and MW.fixes_main(state, item):
-        return "", None
     mode = "([merge].when_main_red = promiscuous)"
-    if not before:
+    remote = MW.current(repo, cfg, st, branch=before) if before else None
+    if remote is None or not remote.head:  # the local base never stands in for it
         return (
             f"the tip of {base} on the remote cannot be read, so whether it is red and what "
             f"the merge would land are unknown {mode}"
         ), None
-    if state is None:
+    state = remote if remote.red else MW.current(repo, cfg, st, branch=base)
+    if not state.red or MW.fixes_main(state, item):
         return "", None
     if deferred:
         return (
