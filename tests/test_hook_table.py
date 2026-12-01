@@ -331,3 +331,12 @@ def test_launchers_recognise_every_table_hook_with_a_dead_launcher(repo: Path, h
     assert len(found) == 1, found
     assert h.file in found[0].where
 
+
+def test_gemini_before_tool_matcher_is_the_documented_tool_names(repo: Path) -> None:
+    """Gemini's built-in shell and file-writing tools (tools reference); its BeforeTool matcher
+    is a regex on the tool name (hooks reference). A literal, not the constant under test."""
+    API.hooks(repo, action="install", gemini=True)
+    groups = _read(repo, GEMINI)["hooks"]["BeforeTool"]
+    assert [g["matcher"] for g in groups] == ["run_shell_command|write_file|replace"]
+    assert "timeout" not in groups[0]["hooks"][0]  # Gemini's default (60000 ms) applies
+    assert "hooks run pre_tool --harness gemini" in groups[0]["hooks"][0]["command"]
