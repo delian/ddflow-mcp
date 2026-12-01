@@ -222,6 +222,7 @@ def _stream(read: Any, *, brief_text=None) -> dict[str, Any]:
             owners=owners,
             epochs=epochs,
             launches_remaining=read.launch_remaining,
+            resumes_remaining=read.remaining,
             next_in_s=read.cfg.dispatch.next_check_s,
             paused=ACT.is_paused(read.events) or not read.cfg.dispatch.enabled,
             send_max_chars=read.cfg.dispatch.send_max_chars,

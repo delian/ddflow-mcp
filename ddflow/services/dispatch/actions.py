@@ -19,7 +19,7 @@ from .actions_common import (
     Rest,
     _lane_facts,
     _needs_adoption,
-    _resume_ask,
+    _resume_policy,
     _self_control,
     bounded_send,
     harness_capabilities,
@@ -565,8 +565,8 @@ def _steered_step(
         )
     if action["mode"] == "off":
         return None, 1
-    if verb == "resume" and cfg.lanes.auto_resume == "off":
-        return _resume_ask(action, rest.next_in_s), 0
+    if verb == "resume":
+        return _resume_policy(cfg, rest, action), 0
     return action, 0
 
 

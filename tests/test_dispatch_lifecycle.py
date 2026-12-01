@@ -29,7 +29,7 @@ def _steering_fixture(repo, monkeypatch, owner_kind, resume_mode):
             "rows": [
                 {
                     "lane": "own-lane",
-                    "item": "PAUSED",
+                    "items": ["PAUSED"],
                     "class": owner_kind,
                     "session": "owner-session",
                     "epoch": 1,
@@ -67,6 +67,27 @@ def test_advisor_resume_honors_lanes_auto_resume_off(repo, monkeypatch):
     assert "lanes.auto_resume=off" in action["why"]
     assert "ddflow lanes resume own-lane" in action["question"]
     assert "ddflow lanes resume own-lane" in action["next_call"]["cli"]
+    assert result.data["moves"] == []
+    assert "steer RESUME" not in result.data["text"]
+
+
+@pytest.mark.parametrize(("cap", "remaining"), [(0, {}), (2, {"PAUSED": 0})])
+def test_advisor_resume_honors_the_shared_resume_budget(repo, monkeypatch, cap, remaining):
+    _steering_fixture(repo, monkeypatch, "mine", "auto")
+    assert run_cli(repo, "config", "--set", "dispatch.resume_per_lane_h", str(cap))[0] == 0
+    monkeypatch.setattr(
+        "ddflow.api.dispatch.ORCH.remaining_resume_attempts", lambda *_args: remaining
+    )
+
+    result = dispatch(repo, agent="controller", briefs=False)
+
+    action = next(a for a in result.data["actions"] if a["verb"] == "resume")
+    assert action["item"] == "PAUSED"
+    assert action["mode"] == "ask" and action["state"] == "waiting_operator"
+    assert action["owner"] == "operator" and action["attempt_budget"] == 0
+    assert action["blocker"]["kind"] == "resume_budget"
+    assert "ddflow lanes resume own-lane" in action["next_call"]["cli"]
+    assert "agent_action" not in action
     assert result.data["moves"] == []
     assert "steer RESUME" not in result.data["text"]
 

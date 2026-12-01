@@ -36,6 +36,7 @@ class Rest:
     paused: bool = False
     killed: bool = False
     send_max_chars: int = 4000
+    resumes_remaining: dict[str, int] = field(default_factory=dict)
 
 
 def _lane_facts(lanes: dict[str, Any], lane: str) -> dict[str, Any]:
@@ -78,6 +79,25 @@ def _resume_ask(action: dict[str, Any], next_check_s: int) -> dict[str, Any]:
         next_check_s=next_check_s,
         instruction="Resume explicitly",
     )
+
+
+def _resume_policy(cfg: Any, rest: Rest, action: dict[str, Any]) -> dict[str, Any]:
+    """Apply the resume policy to advice that had no matching monitor row."""
+    if cfg.lanes.auto_resume == "off":
+        return _resume_ask(action, rest.next_in_s)
+    cap = cfg.dispatch.resume_per_lane_h
+    available = min(cap, rest.resumes_remaining.get(action["item"], cap))
+    if action["mode"] != "auto" or available > 0:
+        return action
+    question = _wait_ask(
+        action,
+        kind="resume_budget",
+        why=f"{action['why']}. No automatic resume attempts remain for this checkpoint",
+        next_check_s=rest.next_in_s,
+        instruction="Inspect before resuming",
+    )
+    question["attempt_budget"] = 0
+    return question
 
 
 def stop_path(repo: Path | str) -> Path:
