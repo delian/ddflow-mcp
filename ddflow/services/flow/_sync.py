@@ -20,6 +20,7 @@ from ...infra import worktree as W
 from ...infra.log import EventLog
 from .. import completion as CM
 from .. import gates as G
+from .. import red_proof as RP
 from ..cleanup import dispose_tree
 from ..gates import failed_review as GO
 from ..gates import measured as GR
@@ -493,7 +494,7 @@ def _apply(
     if not ready:
         rep.waiting.append(_waiting(it.id, info))
         return
-    if _held_for_a_person(cfg, it, info, rep):
+    if _held_for_a_person(cfg, it, info, rep) or _held_for_red(repo, cfg, log, it, info, rep):
         return
     try:
         # The target's tip BEFORE the forge merges: where a rebase's commits will start.
@@ -562,6 +563,34 @@ def _held_for_a_person(cfg: Config, it: Item, info: FG.PRInfo, rep: SyncReport) 
     row["note"] = "; ".join(x for x in (row.get("note", ""), person.reason) if x)
     if cfg.flow.pr_bot_approvals == "signal" and person.bots:
         row["bot_approvals"] = list(person.bots)
+    rep.waiting.append(row)
+    return True
+
+
+def _held_for_red(
+    repo: Path, cfg: Config, log: EventLog, it: Item, info: FG.PRInfo, rep: SyncReport
+) -> bool:
+    """True (and the request reported waiting, saying why) while the base is red and the head
+    the forge would merge has not passed standalone (`[merge].when_main_red = promiscuous`).
+    Asked right before ddflow's own `forge.merge`, so a newer head is run again."""
+    if cfg.merge.when_main_red != "promiscuous":
+        return False
+    W.fetch(repo, cfg.flow.remote, it.branch)
+    reason, proof = RP.forge_merge_hold(
+        repo,
+        cfg,
+        _state(log),
+        it.id,
+        base=info.base,
+        head_sha=info.head_sha,
+        tip=lambda: _remote_tip(repo, cfg, info.base),
+    )
+    if proof is not None:
+        rep.changes.append(Change(it.id, "red_proof", proof.text(), info.url))
+    if not reason:
+        return False
+    row = _waiting(it.id, info)
+    row["note"] = "; ".join(x for x in (row.get("note", ""), reason) if x)
     rep.waiting.append(row)
     return True
 

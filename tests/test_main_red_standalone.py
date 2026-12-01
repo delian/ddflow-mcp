@@ -1,0 +1,411 @@
+"""`[merge].when_main_red = promiscuous`: a standalone run of the change's own tests.
+
+D-promiscuous-standalone-proof-2026-12-01. While the working branch is red a merge lands only
+when the tests the change adds or modifies, and the tests covering the files it changes, pass
+on the exact content that would land (the fixed source SHA merged with the target) in a clean
+detached worktree. Anything that could not be run, or could not be determined, holds.
+
+Real git, real pytest, temporary repositories; no network.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from conftest import pass_pipeline, run_cli
+from fakeforge import STATE_ENV, Forge, install
+from helpers import git as _git
+from helpers import state as _state
+
+from ddflow import api
+from ddflow.config import Config
+from ddflow.services import baseline_store as BS
+from ddflow.services import mainwatch as MW
+from ddflow.services import red_proof as RP
+
+PYTEST = f"{sys.executable} -m pytest -q -p no:cacheprovider"
+#: The failing id the red record names. It is a record only: the file itself passes unless a
+#: test case says otherwise, so a hold can only come from what the standalone run saw.
+RED_ID = "tests/test_red.py::test_red"
+
+FILES = {
+    "pytest.ini": "[pytest]\n",
+    "pkg/__init__.py": "",
+    "pkg/calc.py": "def double(x):\n    return 2 * x\n",
+    "pkg/shared.py": "VALUE = 1\n",
+    "pkg/lonely.py": "VALUE = 1\n",
+    "tests/test_calc.py": (
+        "from pkg.calc import double\n\n\ndef test_double():\n    assert double(2) == 4\n"
+    ),
+    "tests/test_red.py": ("from pkg import shared\n\n\ndef test_red():\n    assert shared.VALUE\n"),
+}
+
+
+def _write(root: Path, files: dict[str, str]) -> None:
+    for name, text in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+
+def _commit_files(root: Path, files: dict[str, str], message: str) -> str:
+    _write(root, files)
+    _git(root, "add", *files)
+    _git(root, "commit", "-qm", message)
+    return _git(root, "rev-parse", "HEAD")
+
+
+def _record(repo: Path, sha: str, failing: dict[str, str]) -> None:
+    command = MW.suite_command(repo, Config.load(repo))
+    BS.baseline_for(repo, sha, command, lambda: BS.Measured(dict(failing)), keep_days=14)
+
+
+def _project(repo: Path, files: dict[str, str] | None = None, command: str = PYTEST) -> None:
+    """A project whose working branch is RED (one new failing id at its head)."""
+    run_cli(repo, "init")
+    run_cli(repo, "config", "gate.unit_tests.command", command)
+    first = _commit_files(repo, {**FILES, **(files or {})}, "sources")
+    _record(repo, first, {})
+    second = _commit_files(repo, {"base.md": "base\n"}, "base")
+    _record(repo, second, {RED_ID: "bang"})
+    assert MW.current(repo, Config.load(repo), _state(repo)).red
+
+
+def _claim(repo: Path, item: str, *globs: str) -> Path:
+    run_cli(repo, "task", "add", item, "--title", "t", "--globs", ",".join(globs))
+    code, out, err = run_cli(repo, "claim", item)
+    assert code == 0, out + err
+    return repo / ".ddflow" / "worktrees" / item
+
+
+def _change(repo: Path, item: str, files: dict[str, str]) -> Path:
+    tree = _claim(repo, item, *files)
+    _commit_files(tree, files, f"{item}: change")
+    return tree
+
+
+def _merge(repo: Path, item: str, files: dict[str, str]) -> tuple[int, str]:
+    _change(repo, item, files)
+    code, out, err = run_cli(repo, "merge", item)
+    return code, out + err
+
+
+def _held(repo: Path, code: int, said: str, *needles: str) -> None:
+    assert code == 3, said
+    low = said.lower()
+    assert "when_main_red = promiscuous" in low, said
+    for needle in needles:
+        assert needle.lower() in low, said
+
+
+CALC_OK = {"pkg/calc.py": "def double(x):\n    return x + x\n"}
+
+
+def test_promiscuous_is_the_default() -> None:
+    assert Config().merge.when_main_red == "promiscuous"
+
+
+def test_a_change_whose_tests_pass_standalone_lands_and_records_the_run(repo: Path) -> None:
+    _project(repo)
+    tree = _change(repo, "T1", CALC_OK)
+    source = _git(tree, "rev-parse", "HEAD")
+    holder = _state(repo).items["T1"].lease.holder
+    said: list[str] = []
+    result = api.merge_item(repo, "T1", agent=holder, on_progress=said.append)
+    assert result.exit == 0, getattr(result, "reason", "")
+    proof = result.data["red_proof"]
+    assert proof["result"] == "passed" and proof["source_sha"] == source
+    assert proof["tests"] == ["tests/test_calc.py"]
+    assert proof["target_sha"] and proof["tree"] and proof["command"]
+    lines = "\n".join(said)
+    assert source[:12] in lines and "tests/test_calc.py" in lines and "passed" in lines
+    assert (repo / "pkg/calc.py").read_text() == CALC_OK["pkg/calc.py"]
+
+
+def test_a_failing_test_of_the_change_holds(repo: Path) -> None:
+    _project(repo)
+    code, said = _merge(repo, "T1", {"pkg/calc.py": "def double(x):\n    return 3 * x\n"})
+    _held(repo, code, said, "failed", "tests/test_calc.py::test_double")
+    assert "already red" not in said
+    assert (repo / "pkg/calc.py").read_text() == FILES["pkg/calc.py"]
+
+
+def test_a_failing_test_the_change_adds_holds(repo: Path) -> None:
+    _project(repo)
+    files = {**CALC_OK, "tests/test_new.py": "def test_new():\n    assert False\n"}
+    code, said = _merge(repo, "T1", files)
+    _held(repo, code, said, "tests/test_new.py::test_new")
+
+
+def test_a_covering_test_already_red_on_the_branch_holds_and_says_so(repo: Path) -> None:
+    _project(
+        repo,
+        {"tests/test_red.py": "from pkg import shared\n\n\ndef test_red():\n    assert 0\n"},
+    )
+    code, said = _merge(repo, "T1", {"pkg/shared.py": "VALUE = 2\n"})
+    _held(repo, code, said, "already red", RED_ID)
+
+
+def test_overlap_with_a_red_tests_files_alone_does_not_hold(repo: Path) -> None:
+    _project(repo)
+    code, said = _merge(repo, "T1", {"pkg/shared.py": "VALUE = 2\n"})
+    assert code == 0, said
+    assert "tests/test_red.py" in said and "passed" in said
+
+
+def test_a_code_file_no_test_covers_holds(repo: Path) -> None:
+    _project(repo)
+    code, said = _merge(repo, "T1", {**CALC_OK, "pkg/lonely.py": "VALUE = 2\n"})
+    _held(repo, code, said, "no test", "pkg/lonely.py")
+
+
+def test_a_docs_only_change_with_no_covering_test_holds(repo: Path) -> None:
+    _project(repo)
+    code, said = _merge(repo, "T1", {"notes.md": "words\n"})
+    _held(repo, code, said, "no test")
+
+
+def test_documents_beside_covered_code_need_no_test_of_their_own(repo: Path) -> None:
+    _project(repo)
+    code, said = _merge(repo, "T1", {**CALC_OK, "notes.md": "words\n"})
+    assert code == 0, said
+
+
+def test_a_change_to_test_infrastructure_cannot_be_bounded(repo: Path) -> None:
+    _project(repo)
+    code, said = _merge(repo, "T1", {**CALC_OK, "tests/conftest.py": "X = 1\n"})
+    _held(repo, code, said, "tests/conftest.py")
+
+
+def test_a_hub_change_the_selector_cannot_bound_holds(repo: Path) -> None:
+    _project(repo, {"pkg/uses_a.py": "from pkg import calc\n"})
+    run_cli(repo, "config", "gates.unit_tests_hub_importers", "1")
+    code, said = _merge(repo, "T1", CALC_OK)
+    _held(repo, code, said, "hub")
+
+
+@pytest.mark.parametrize(
+    ("command", "needle"),
+    [("no-such-test-runner-xyz run pytest -q", "not on path"), ("", "not set")],
+    ids=["missing-runner", "unset"],
+)
+def test_a_run_that_cannot_happen_is_unavailable(repo: Path, command: str, needle: str) -> None:
+    _project(repo)
+    target = _git(repo, "rev-parse", "main")
+    source = _branch(repo, "good", CALC_OK)
+    cfg = Config.load(repo)
+    gates = RP.load_gates(repo, cfg)
+    gates["unit_tests"] = replace(gates["unit_tests"], command=command)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(RP, "load_gates", lambda *a, **k: gates)
+        proof = RP.prove(repo, cfg, source_sha=source, target_sha=target)
+    assert not proof.ok and proof.result == "unavailable", proof.text()
+    assert needle in proof.text().lower(), proof.text()
+
+
+def test_a_run_that_times_out_holds(repo: Path) -> None:
+    _project(repo)
+    run_cli(repo, "config", "--set", "gate.unit_tests.timeout_s", "3")
+    slow = "import time\nfrom pkg.calc import double\n\n\ndef test_double():\n    time.sleep(60)\n"
+    code, said = _merge(repo, "T1", {**CALC_OK, "tests/test_calc.py": slow})
+    _held(repo, code, said, "unavailable")
+
+
+def test_a_run_in_which_no_test_passed_holds(repo: Path) -> None:
+    _project(repo)
+    skipped = (
+        "import pytest\nfrom pkg.calc import double\n\n"
+        "pytestmark = pytest.mark.skip(reason='no')\n\n\ndef test_double():\n    assert double\n"
+    )
+    code, said = _merge(repo, "T1", {**CALC_OK, "tests/test_calc.py": skipped})
+    _held(repo, code, said, "no test passed")
+
+
+def test_the_tests_run_on_the_source_merged_with_the_target(repo: Path) -> None:
+    _project(repo)
+    _change(repo, "T1", CALC_OK)  # passes on its own branch
+    head = _commit_files(
+        repo,
+        {
+            "tests/test_calc.py": (
+                "from pkg import calc\n\n\ndef test_double():\n"
+                "    assert 'x + x' not in open(calc.__file__).read()\n"
+            )
+        },
+        "the target moves on",
+    )
+    _record(repo, head, {RED_ID: "bang", "tests/test_other.py::test_o": "new"})
+    code, out, err = run_cli(repo, "merge", "T1")
+    _held(repo, code, out + err, "tests/test_calc.py::test_double")
+
+
+def test_only_the_proved_source_sha_lands(repo: Path, monkeypatch) -> None:
+    _project(repo)
+    tree = _change(repo, "T1", CALC_OK)
+    original = RP.TS.select
+    advanced = []
+
+    def advance(*args, **kwargs):
+        if not advanced:
+            advanced.append(True)
+            _commit_files(tree, {"pkg/lonely.py": "VALUE = 3\n"}, "unproven later commit")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(RP.TS, "select", advance)
+    holder = _state(repo).items["T1"].lease.holder
+    result = api.merge_item(repo, "T1", agent=holder)
+    assert result.exit == 0, getattr(result, "reason", "")
+    assert advanced
+    assert _git(repo, "show", "main:pkg/lonely.py") == "VALUE = 1"
+    assert _git(repo, "show", "main:pkg/calc.py").endswith("return x + x")
+
+
+def test_a_target_that_moves_during_the_run_holds(repo: Path, monkeypatch) -> None:
+    _project(repo)
+    _change(repo, "T1", CALC_OK)
+    original = RP.TS.select
+    moved = []
+
+    def move_target(*args, **kwargs):
+        if not moved:
+            moved.append(_commit_files(repo, {"pkg/lonely.py": "VALUE = 9\n"}, "someone else"))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(RP.TS, "select", move_target)
+    holder = _state(repo).items["T1"].lease.holder
+    result = api.merge_item(repo, "T1", agent=holder)
+    assert moved
+    _held(repo, result.exit, result.reason, "moved")
+    assert _git(repo, "show", "main:pkg/calc.py").endswith("return 2 * x")
+
+
+def test_the_fix_task_of_the_red_runs_no_proof(repo: Path, monkeypatch) -> None:
+    state = MW.MainState(MW.RED, head="a" * 40, branch="main", new=(RED_ID,), fix_tasks=("T9",))
+    monkeypatch.setattr(RP.MW, "current", lambda *a, **k: state)
+
+    def unexpected(*a, **k):
+        raise AssertionError("the red's fix task is not proved")
+
+    monkeypatch.setattr(RP, "prove", unexpected)
+    got = RP.judge(repo, Config(), object(), "T9", branch="main", source_sha="b" * 40)
+    assert not got.refusal and got.proof is None
+
+
+def test_a_green_branch_runs_no_proof(repo: Path, monkeypatch) -> None:
+    run_cli(repo, "init")
+
+    def unexpected(*a, **k):
+        raise AssertionError("green needs no proof")
+
+    monkeypatch.setattr(RP, "prove", unexpected)
+    code, said = _merge(repo, "T1", {"new.md": "x\n"})
+    assert code == 0, said
+
+
+# ---- a merge the forge does for ddflow ------------------------------------------------------
+
+
+def _branch(repo: Path, name: str, files: dict[str, str]) -> str:
+    _git(repo, "checkout", "-qb", name)
+    sha = _commit_files(repo, files, name)
+    _git(repo, "checkout", "-q", "main")
+    return sha
+
+
+def test_a_forge_merge_is_proved_for_the_head_it_would_land(repo: Path) -> None:
+    _project(repo)
+    cfg = Config.load(repo)
+    base = _git(repo, "rev-parse", "main")
+    good = _branch(repo, "good", CALC_OK)
+    bad = _branch(repo, "bad", {"pkg/calc.py": "def double(x):\n    return 3 * x\n"})
+
+    def ask(head: str, tips=(base, base)):
+        seen = iter(tips)
+        return RP.forge_merge_hold(
+            repo, cfg, _state(repo), "T1", base="main", head_sha=head, tip=lambda: next(seen)
+        )
+
+    held, proof = ask(good)
+    assert not held and proof.ok and proof.source_sha == good
+    held, proof = ask(bad)  # a newer head is judged by its own run
+    assert "tests/test_calc.py::test_double" in held and not proof.ok
+    held, _ = ask(good, tips=(base, "c" * 40))
+    assert "moved" in held
+    held, _ = ask(good, tips=("", ""))
+    assert "cannot be read" in held
+    held, _ = ask("d" * 40)
+    assert "unavailable" in held
+
+
+def test_a_forge_merge_is_not_gated_by_the_other_modes(repo: Path) -> None:
+    _project(repo)
+    for mode in ("hold", "warn", "allow"):
+        cfg = Config.load(repo)
+        cfg.merge.when_main_red = mode
+        held, proof = RP.forge_merge_hold(
+            repo, cfg, _state(repo), "T1", base="main", head_sha="d" * 40, tip=lambda: ""
+        )
+        assert not held and proof is None
+
+
+@pytest.fixture
+def pr_red(repo: Path, tmp_path: Path, monkeypatch):
+    """A PR-flow project on a fake forge, with a red working branch."""
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True)
+    _git(repo, "remote", "add", "origin", str(remote))
+    _project(repo)
+    with (repo / ".ddflow" / "config.toml").open("a") as fh:
+        fh.write('\n[flow]\nintegration = "pr"\nforge = "github"\n')
+    _git(repo, "add", ".ddflow")
+    _git(repo, "commit", "-qm", "chore: adopt ddflow")
+    _record(repo, _git(repo, "rev-parse", "HEAD"), {RED_ID: "bang", "tests/x.py::t": "new"})
+    _git(repo, "push", "-q", "origin", "main")
+    bindir, state = install(tmp_path, remote)
+    monkeypatch.setenv("PATH", f"{bindir}:{Path('/usr/bin')}:{Path('/bin')}")
+    monkeypatch.setenv(STATE_ENV, str(state))
+    forge = Forge(state)
+    forge.set(viewer="operator")
+    return repo, forge
+
+
+def test_pr_sync_asks_the_forge_to_merge_only_a_head_that_passed(pr_red) -> None:
+    repo, forge = pr_red
+    tree = _change(repo, "T1", {"pkg/calc.py": "def double(x):\n    return 3 * x\n"})
+    pass_pipeline(repo, "T1", omit=("merge",))
+    code, out, err = run_cli(repo, "merge", "T1", "--model", "claude-opus-5")
+    assert code == 0, out + err  # opening a request lands nothing
+    assert "waits for a standalone run" in out + err
+
+    def approve_and_sync() -> dict:
+        forge.edit(1, checks=[{"status": "COMPLETED", "conclusion": "SUCCESS"}], author="operator")
+        forge.approve(1, login="alice")
+        code, out, err = run_cli(repo, "--json", "pr", "sync")
+        assert code == 0, out + err
+        return json.loads(out)
+
+    body = approve_and_sync()
+    assert not forge.calls("pr", "merge"), "merged a head whose test fails"
+    assert "tests/test_calc.py::test_double" in body["waiting"][0]["note"]
+
+    _commit_files(tree, CALC_OK, "T1: fix")
+    _git(tree, "push", "-q", "origin", "HEAD")
+    approve_and_sync()
+    assert forge.calls("pr", "merge"), "the newer head passed and is merged"
+
+
+def test_auto_merge_is_not_requested_for_a_head_that_fails(pr_red) -> None:
+    repo, forge = pr_red
+    with (repo / ".ddflow" / "config.toml").open("a") as fh:
+        fh.write('pr_merge = "auto"\n')
+    _change(repo, "T1", {"pkg/calc.py": "def double(x):\n    return 3 * x\n"})
+    pass_pipeline(repo, "T1", omit=("merge",))
+    code, out, err = run_cli(repo, "merge", "T1", "--model", "claude-opus-5")
+    assert code == 0, out + err
+    assert not forge.calls("pr", "merge")
+    assert "auto-merge not requested" in out + err

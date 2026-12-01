@@ -284,10 +284,12 @@ ddflow release <ID>
 **Working branch red.** `ddflow main` (over MCP: the `main` object of `ddflow_status`, i.e. `ddflow_view` with `action=status`) says whether the configured working branch is green, red or
 unknown, the last verified sha, the failing tests split into known-red and new, the owner item
 and the fix task; `ddflow status` and the brief show it. While it is red, the default
-`[merge].when_main_red = promiscuous` lands only a change proven unrelated by files and failed-test
-reach; overlap or unknown reach is refused. `hold` refuses every unrelated merge, `warn` lands with
-a warning, and the person-approved `allow` lands with explicit policy evidence and no red warning.
-Land the red's fix task first, or ask the operator (`docs/guide/main-state.md`). Known-red ids never make the branch red.
+`[merge].when_main_red = promiscuous` lands a merge only when the change's own tests pass
+standalone (the source merged with the target); a failure, a code file no test covers or a run
+that could not happen holds it. `hold` refuses every merge but the fix, `warn` lands with a
+warning, `allow` lands without one. Fix what the refusal names or land the red's fix task first;
+loosening the knob is the operator's (`docs/guide/main-state.md`). Known-red ids never make the
+branch red.
 
 **Update the README in the same task.** A task that changes what a user or agent sees
 (a command, flag, MCP tool, config knob, event kind, gate behaviour, default, refusal

@@ -498,22 +498,15 @@ def fixes_main(state: MainState, item: str) -> bool:
     return item in state.fix_tasks or (bool(state.owner) and item == state.owner)
 
 
-def _new_tests_text(cfg: Any, state: MainState) -> str:
-    wire = state.as_dict(cfg)
-    more = f" (+{wire['new_more']} more)" if wire["new_more"] else ""
-    return ", ".join(wire["new"]) + more
-
-
-def merge_verdict(
-    cfg: Any, state: MainState, item: str, *, unrelated: bool | None = None
-) -> tuple[str, str]:
-    """``(refusal, warning)`` for landing ``item`` under ``[merge].when_main_red``."""
+def merge_verdict(cfg: Any, state: MainState, item: str, *, proof: Any = None) -> tuple[str, str]:
+    """``(refusal, warning)`` for landing ``item`` under ``[merge].when_main_red``. ``proof``
+    is the standalone run (`red_proof.Proof`) promiscuous decides by; without one it holds."""
     mode = getattr(getattr(cfg, "merge", None), "when_main_red", "")
     if mode in WHEN_MAIN_RED and state.state == UNKNOWN and not state.head:
         text = f"{state.line()} (`ddflow main`)"
         return (
-            f"cannot merge {item}: {text}. The target branch does not resolve, so red state and "
-            f"test overlap are unknown; [merge].when_main_red = {mode} never treats that as green.",
+            f"cannot merge {item}: {text}. The target branch does not resolve, so whether it is "
+            f"red is unknown; [merge].when_main_red = {mode} never treats that as green.",
             "",
         )
     if mode not in WHEN_MAIN_RED or not state.red or fixes_main(state, item):
@@ -527,22 +520,15 @@ def merge_verdict(
             "([merge].when_main_red = allow)"
         )
     if mode == "promiscuous":
-        branch = state.branch or "working branch"
-        if unrelated is True:
+        if proof is not None and proof.ok:
             return "", (
-                f"{text}: landing {item} (proven unrelated to red tests/files by changed paths "
-                "and failed-test reach; [merge].when_main_red = promiscuous)"
+                f"{text}: landing {item}, its tests passed standalone "
+                f"([merge].when_main_red = promiscuous); {proof.text()}"
             )
-        if unrelated is False:
-            return (
-                f"cannot merge {item}: {text}. The change overlaps the red tests/files on "
-                f"{branch}: {_new_tests_text(cfg, state)} "
-                "([merge].when_main_red = promiscuous).",
-                "",
-            )
+        said = proof.text() if proof is not None else "no standalone run was made"
         return (
-            f"cannot merge {item}: {text}. Could not prove {item} unrelated to red tests/files "
-            f"on {branch} ([merge].when_main_red = promiscuous); no merge is assumed safe.",
+            f"cannot merge {item}: {text}. The change's tests did not pass standalone "
+            f"([merge].when_main_red = promiscuous): {said}",
             "",
         )
     fix = f" Land {', '.join(state.fix_tasks)} first." if state.fix_tasks else ""
@@ -564,6 +550,6 @@ def brief_block(repo: Path, cfg: Any, st: Any) -> str:
         "hold": " Merges that do not fix it are held ([merge].when_main_red = hold).",
         "warn": " Merges still land, with a warning ([merge].when_main_red = warn).",
         "allow": " Merges still land under the explicit allow policy ([merge].when_main_red = allow).",
-        "promiscuous": " Proven-unrelated merges land; overlap or unknown overlap is held ([merge].when_main_red = promiscuous).",
+        "promiscuous": " A merge lands when its own tests pass standalone ([merge].when_main_red = promiscuous).",
     }.get(mode, "")
     return f"## Working branch is red\n\n{state.line()}.{held} `ddflow main` has the failing tests.\n\n"

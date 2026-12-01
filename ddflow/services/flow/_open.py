@@ -19,7 +19,9 @@ from ...infra.log import EventLog
 from .. import choices as CH
 from .. import completion as CM
 from .. import leases as L
+from .. import red_proof as RP
 from ._core import _state, stacked_on, target
+from ._sync import _remote_tip
 from .pr_template import render_body
 
 
@@ -143,6 +145,21 @@ def open_request(
     CH.adopt_defaults(log, cfg, ["pr_merge", "on_changes_requested", "stack"])
     out.ok, out.number, out.url = True, info.number, info.url
     if cfg.flow.pr_merge == "auto" and on is None:
+        # A red base under promiscuous: auto-merge is asked only for a head that passed.
+        held, proof = RP.forge_merge_hold(
+            repo,
+            cfg,
+            _state(log),
+            item_id,
+            base=out.base,
+            head_sha=info.head_sha,
+            tip=lambda: _remote_tip(repo, cfg, out.base),
+        )
+        if proof is not None:
+            out.warnings.append(proof.text())
+        if held:
+            out.warnings.append(f"auto-merge not requested: {held}")
+            return out
         try:
             forge.merge(
                 info.number,
