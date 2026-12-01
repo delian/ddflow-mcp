@@ -405,19 +405,22 @@ def test_plan_for_unmeasurable_expired_lease_offers_release_then_claim_without_f
     from ddflow.api import lifecycle as LC
     from ddflow.api import reporting as RP_API
 
-    wt = Path(_crashed_leaves_work(repo, work=False))
-    (wt / ".git").unlink()
-    (wt / ".git").write_text("gitdir: /nonexistent/broken\n")
+    import time
 
-    code, out, _ = run_cli(repo, "recover", "--all", "--plan", "--json")
-    assert code == 0
-    rows = json.loads(out)
+    _crashed_leaves_work(repo, work=False)
+    # Mark this clone as different from the holder's clone so the tree cannot be measured here;
+    # `localize` clocks a newly-seen foreign lease from its first observation on this clone.
+    (repo / ".ddflow" / "local" / "clone-id").write_text("other-clone\n")
+    RP_API.recover(repo, all=True, plan=True, agent="next")
+    time.sleep(1.2)
+
+    rec_plan = RP_API.recover(repo, all=True, plan=True, agent="next")
+    assert rec_plan.exit == 0, rec_plan
+    rows = rec_plan.data["found"]
     t1 = next(r for r in rows if r["item"] == "T1")
     assert t1["cls"] == "propose"
     assert "--force" not in t1["command"], t1["command"]
-    assert "ddflow release T1" in t1["command"] and "ddflow claim T1" in t1["command"], t1[
-        "command"
-    ]
+    assert t1["command"] == "ddflow release T1 && ddflow claim T1", t1["command"]
 
     # `recover --apply` leaves the unmeasurable entry untouched.
     rec = RP_API.recover(repo, all=True, apply=True, agent="op")
@@ -425,14 +428,8 @@ def test_plan_for_unmeasurable_expired_lease_offers_release_then_claim_without_f
     lease = fold(EventLog(repo, "r").read_all()).items["T1"].lease
     assert lease is not None and lease.holder == "crashed" and not lease.expired_at
 
-    # The named route works for an agent without `--force` (once the broken tree is
-    # pruned, plain `release` clears the expired lease and plain `claim` succeeds).
+    # The named route works directly for an agent without `--force`.
     rel = LC.release(repo, "T1", agent="next")
     assert rel.exit == 0, rel.reason
-    import shutil
-    import subprocess
-
-    shutil.rmtree(wt)
-    subprocess.run(["git", "-C", str(repo), "worktree", "prune"], check=True)
     claimed = LC.claim(repo, "T1", agent="next")
     assert claimed.exit == 0, claimed.reason
