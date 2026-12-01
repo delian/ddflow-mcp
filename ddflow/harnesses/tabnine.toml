@@ -44,3 +44,8 @@ date = "2026-10-09"
 sources = ["https://docs.tabnine.com/main/getting-started/tabnine-cli.md"]
 unverified = ["native AGENTS.md"]
 
+[facts."hooks.emitter"]
+s = "documented"
+src = "https://docs.tabnine.com/main/getting-started/tabnine-cli/features/hooks"
+d = "2026-12-01"
+note = "BeforeTool deny reply {\"decision\": \"deny\", \"reason\"}, plus a hookSpecificOutput block for VS Code, which shares this variant (that Tabnine ignores it is not verified); not observed to block a live client"
