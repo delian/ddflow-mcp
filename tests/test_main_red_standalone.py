@@ -738,3 +738,22 @@ def test_pr_sync_does_not_enqueue_on_a_red_queue_protected_base(pr_red) -> None:
     assert code == 0, out + err
     assert not forge.calls("pr", "merge"), "enqueued a head the queue would land later"
     assert "merge queue" in json.loads(out)["waiting"][0]["note"]
+
+
+def test_a_deselected_test_of_the_change_makes_the_run_partial(repo: Path, monkeypatch) -> None:
+    """`--deselect` from the environment would leave a changed test unrun but the run green."""
+    monkeypatch.setenv("PYTEST_ADDOPTS", "--deselect=tests/test_calc.py::test_double_b")
+    two = (
+        "from pkg.calc import double\n\n\ndef test_double():\n    assert double(2) == 4\n\n\n"
+        "def test_double_b():\n    assert 0\n"
+    )
+    _project(repo)
+    code, said = _merge(repo, "T1", {**CALC_OK, "tests/test_calc.py": two})
+    _held(repo, code, said, "partial", "deselected")
+
+
+def test_a_refusal_does_not_claim_a_whole_suite_that_never_ran(repo: Path) -> None:
+    _hub_project(repo)
+    code, said = _merge(repo, "T1", {"pkg/calc.py": "def double(x):\n    return 3 * x\n"})
+    _held(repo, code, said, "tests/test_calc.py::test_double")
+    assert "whole suite run" not in said

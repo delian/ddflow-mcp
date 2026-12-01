@@ -292,7 +292,10 @@ def _run_named(
         "failing": failing,
         "already_red": tuple(i for i in failing if i in red),
     }
-    if outcome == PASSED and not TC.counts_of(said["counts"]).get(PASSED):
+    counts = TC.counts_of(said["counts"])
+    if outcome == PASSED and counts.get("deselected"):
+        said.update(result=PARTIAL, why=f"{counts['deselected']} test(s) were deselected")
+    elif outcome == PASSED and not counts.get(PASSED):
         said.update(result=UNAVAILABLE, why=f"no test passed in {_some(tests)}")
     return said
 
@@ -333,12 +336,13 @@ def _run(
 ) -> dict[str, Any]:
     """The named tests, then -- where they cannot be narrowed -- the whole suite."""
     tests = tuple(sorted({*chosen.own, *chosen.covering}))
-    said: dict[str, Any] = {"tests": tests, "whole_suite": chosen.unnarrowed}
+    said: dict[str, Any] = {"tests": tests}
     if tests:
         said.update(_run_named(tree, gdef, tests, red, run))
         if said["result"] != PASSED:
             return said
     if chosen.unnarrowed:
+        said["whole_suite"] = chosen.unnarrowed  # said only once it ran
         suite = _run_suite(tree, gdef, tests, red, run)
         suite["command"] = " && ".join(c for c in (said.get("command"), suite.get("command")) if c)
         said.update(suite)
