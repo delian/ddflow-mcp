@@ -17,6 +17,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 from test_bug_regression_verified import ALWAYS_PASSES, FAILS_FIRST, _commit, _worktree
@@ -89,11 +91,23 @@ def test_branch_only_fix_verifies_the_named_repair_and_current_head(repo):
     assert proof["prefix_outcome"] == "failed" and proof["fix_outcome"] == "passed"
 
 
-def test_branch_only_proof_refuses_base_commit_through_mcp(repo):
+@pytest.mark.parametrize(
+    ("source", "reason"),
+    [
+        ("base", "repair commit must be after"),
+        ("diverged", "repair commit is not on the reporting item's branch"),
+    ],
+)
+def test_branch_only_proof_refuses_commit_outside_the_item_through_mcp(repo, source, reason):
     from ddflow.surfaces.mcp import Server
 
     _found_in_task(repo, branch_only=True)
-    base = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+    if source == "diverged":
+        (repo / "src.py").write_text("def f():\n    return 2  # unrelated work on main\n")
+        _commit(repo, "advance main after the item forked")
+    candidate = subprocess.check_output(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"], text=True
+    ).strip()
     response = Server(repo).handle(
         {
             "jsonrpc": "2.0",
@@ -104,14 +118,14 @@ def test_branch_only_proof_refuses_base_commit_through_mcp(repo):
                 "arguments": {
                     "id": "B1",
                     "regression_test": "tests/test_f.py::test_f",
-                    "fix_commit": base,
+                    "fix_commit": candidate,
                 },
             },
         }
     )["result"]
 
     assert response["_meta"]["exit"] == REFUSED
-    assert "repair commit must be after" in response["content"][0]["text"]
+    assert reason in response["content"][0]["text"]
     assert not [event for event in EventLog(repo).read_all() if event.kind == "bug.fixed"]
 
 
