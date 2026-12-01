@@ -462,3 +462,39 @@ def test_the_refusal_says_the_install_was_reset_only_when_it_was(checkout, monke
     monkeypatch.setattr(I, "repoint_shared_editable", lambda foreign, primary: True)
     assert guard_foreign_launch() == FAIL
     assert "was reset" in capsys.readouterr().err
+
+
+def test_a_scratch_tree_under_the_projects_configured_tmp_root_is_not_foreign(
+    checkout, monkeypatch, tmp_path
+):
+    """B-custom-tmp-foreign-scratch: a nested command has its own TMPDIR (so no scope names the
+    configured root) and the tree sits in `<project>/<custom root>/<lane>/`: the project's
+    `[tmp].root` still says it is ddflow's own scratch, not another lane's code."""
+    primary, _tree = checkout
+    (primary / ".ddflow").mkdir()
+    (primary / ".ddflow" / "config.toml").write_text('[tmp]\nroot = ".ddflow/local/tmp-custom"\n')
+    lane = primary / ".ddflow" / "local" / "tmp-custom" / "lane"
+    lane.mkdir(parents=True)
+    scratch = lane / "ddflow-ci.case"
+    _git(primary, "worktree", "add", "-q", str(scratch), "--detach")
+    nested = tmp_path / "nested-tmp"
+    nested.mkdir()
+    monkeypatch.setenv("TMPDIR", str(nested))
+    monkeypatch.setattr(I, "SYSTEM_TEMP_DIRS", (tmp_path / "elsewhere",))
+    monkeypatch.setattr(PATHS, "package_parent", scratch.resolve)
+    assert I.foreign_launch_root() is None
+
+
+def test_a_scratch_named_tree_outside_the_configured_tmp_root_is_still_foreign(
+    checkout, monkeypatch, tmp_path
+):
+    primary, _tree = checkout
+    (primary / ".ddflow").mkdir()
+    (primary / ".ddflow" / "config.toml").write_text('[tmp]\nroot = ".ddflow/local/tmp-custom"\n')
+    other = primary / ".ddflow" / "local" / "tmp-other" / "lane"
+    other.mkdir(parents=True)
+    scratch = other / "ddflow-ci.case"
+    _git(primary, "worktree", "add", "-q", str(scratch), "--detach")
+    monkeypatch.setattr(I, "SYSTEM_TEMP_DIRS", (tmp_path / "elsewhere",))
+    monkeypatch.setattr(PATHS, "package_parent", scratch.resolve)
+    assert I.foreign_launch_root() is not None
