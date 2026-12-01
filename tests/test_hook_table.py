@@ -340,3 +340,30 @@ def test_gemini_before_tool_matcher_is_the_documented_tool_names(repo: Path) -> 
     assert [g["matcher"] for g in groups] == ["run_shell_command|write_file|replace"]
     assert "timeout" not in groups[0]["hooks"][0]  # Gemini's default (60000 ms) applies
     assert "hooks run pre_tool --harness gemini" in groups[0]["hooks"][0]["command"]
+
+
+def _gemini_pre_tool(repo: Path, tool: str, tool_input: dict) -> tuple[int, dict]:
+    import os
+    import subprocess
+    import sys
+
+    root = str(Path(__file__).resolve().parents[1])
+    p = subprocess.run(
+        [sys.executable, "-m", "ddflow", "--repo", str(repo), "hooks", "run", "pre_tool",
+         "--harness", "gemini"],
+        input=json.dumps({"session_id": "s", "tool_name": tool, "tool_input": tool_input}),
+        capture_output=True, text=True, cwd=repo, timeout=120,
+        env={**os.environ, "PYTHONPATH": root},
+    )
+    return p.returncode, json.loads(p.stdout.strip().splitlines()[-1])
+
+
+def test_gemini_pre_tool_hook_denies_a_forbidden_shell_command_in_geminis_reply_shape(
+    repo: Path,
+) -> None:
+    """The installed BeforeTool hook runs this handler; a deny is exit 0 plus the documented
+    {"decision": "deny", "reason"} on stdout, so the hook line's `|| true` cannot swallow it.
+    Handler behaviour only: a real Gemini honouring it was NOT observed."""
+    code, reply = _gemini_pre_tool(repo, "run_shell_command", {"command": "git stash"})
+    assert code == 0
+    assert reply["decision"] == "deny" and "git stash" in reply["reason"]
