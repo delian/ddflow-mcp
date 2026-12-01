@@ -13,6 +13,7 @@ from ...services import review as RV
 from ...services import reviewer_trust as RT
 from ...services.gates import measured as GR
 from ...services.gates.failed_review import _cleared_after_delta
+from ...services.gates.review_author import _author_identity
 from ..gates import item_tree
 
 PROGRESS_EVERY_S = 60
@@ -350,18 +351,11 @@ def _normalise_family(value) -> str:
 
 
 def _author_single_family(cfg, author_model: str) -> str | None:
-    """The AUTHOR's one family for the same-family discount, or None when none can be
-    named: an empty author model, a name no map recognises, or a router author (a SET of
-    families has no single line a reviewer can be shown on or off). Mirrors
-    `gates._author_identity` over its exported pieces."""
+    """Use the same author identity for the discount and the independence check."""
     if not author_model:
         return None
-    bare = GD.family_name_of(author_model, cfg.agent.families)
-    routed = None if bare else GD.router_set(author_model, cfg.agent.routers)
-    if routed is not None:
-        return None
-    fam = (bare or GD.family_of(author_model, cfg) or "").strip().lower()
-    return None if fam in ("", "unknown") else fam
+    _routed, family = _author_identity(author_model, cfg)
+    return family if family and family != _UNKNOWN_FAMILY else None
 
 
 def _rev_family(r, cfg) -> str:

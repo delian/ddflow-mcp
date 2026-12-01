@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import re
 import tomllib
+from dataclasses import asdict
 from pathlib import Path
 
 from ...config import CONFIG_FORMAT, RENAMED, Config, parallel_range_problems
+from ...config_sections._kinds import KINDS
 from .. import install_info as II
 from .. import workflow as WF
 from ..gates import GateDef, load_gates, pipelined
@@ -58,6 +60,31 @@ def _effective(repo: Path, text: str, local: bool):
     else:
         cfg._apply(data, "file")
     return data, cfg
+
+
+#: The sections `approvals.config_guard` compares.
+_GUARDED_SECTIONS = ("gates", "enforce", "approvals", "agent", "hooks", "merge")
+
+
+def _guarded_values(repo: Path, prev: str, text: str, local: bool) -> tuple[dict, dict] | None:
+    """The guarded sections' values in force before and after the edit, judged as `_effective`
+    judges them, or None when either side does not load (the guard then reads the file alone)."""
+
+    def values(candidate: str) -> dict:
+        cfg = _effective(repo, candidate, local)[1]
+        held = {name: asdict(getattr(cfg, name)) for name in _GUARDED_SECTIONS}
+        # Per kind, the pipeline it RUNS: an override replaces its base, no override is it.
+        gates = held["gates"]
+        gates["kind_pipelines"] = {
+            kind: gates["kind_pipelines"].get(kind, gates[spec.base])
+            for kind, spec in KINDS.items()
+        }
+        return held
+
+    try:
+        return values(prev), values(text)
+    except (AttributeError, KeyError, OSError, TypeError, ValueError):
+        return None
 
 
 def _range_problems(repo: Path, text: str, local: bool) -> set[tuple[str, str]]:

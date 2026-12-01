@@ -247,8 +247,7 @@ def _on_pre_tool(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _
                 logged = denial
             else:
                 return _HookResult(result="denied", deny=denial, note=denial)
-    tool_input = p.raw.get("tool_input")
-    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    command = CK.tool_args(p.raw).get("command")
     if p.tool.lower() not in ("bash", "run_shell_command", "shell") or not isinstance(command, str):
         return (
             _HookResult(result="logged", note=logged) if logged else _HookResult(result="allowed")
@@ -259,13 +258,10 @@ def _on_pre_tool(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _
             _HookResult(result="logged", note=logged) if logged else _HookResult(result="allowed")
         )
     if not dry_run:
-        try:
-            holds = (
-                HI.emit_deny(plan, "pre_tool", "") is not None
-            )  # only a refusal that holds is recorded
-        except Exception:
-            holds = True
-        if holds:
+        # Only a refusal that holds is recorded: a reply merely documented, or marked
+        # unverified by its descriptor, was never shown to block.
+        h = HR.get(p.harness)
+        if h is not None and HI.native_door(plan.emitter, h.facts):
             try:
                 log, _who = ID.open_log(
                     repo, cfg, agent, lock_timeout_s=min(cfg.lease.acquire_timeout_s, 3.0)

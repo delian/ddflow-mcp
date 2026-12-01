@@ -422,6 +422,32 @@ def _codex_replies(payload: dict) -> list:
     return _json_field(value.removeprefix(CODEX_REPLY_START).removesuffix(CODEX_REPLY_END), list)
 
 
+def _codex_answer(
+    reply: Any, calls: dict[str, list], accepted: set[str]
+) -> tuple[str, str, str] | None:
+    """``(question title, proof id, answer)`` of one reply to an accepted question, or None."""
+    if not isinstance(reply, dict):
+        return None
+    key = _json_field(reply.get("questionItemId"), list)
+    if len(key) != CODEX_QUESTION_KEY_FIELDS or key[0] != CODEX_WORK_QUESTION:
+        return None
+    _, source, index = key
+    if not isinstance(source, str) or source not in accepted or type(index) is not int:
+        return None
+    questions = calls[source]
+    if not 0 <= index < len(questions) or not isinstance(questions[index], dict):
+        return None
+    title = questions[index].get("title")
+    options = questions[index].get("options", [])
+    answer = reply.get("answer")
+    if not (isinstance(title, str) and isinstance(answer, str) and answer):
+        return None
+    if not isinstance(options, list) or (options and answer not in options):
+        return None
+    # The proof names the asking tool, then the call and the question's place in it.
+    return title, f"{CODEX_WORK_QUESTION}:{source}:{index}", answer
+
+
 def _note_codex(out: list, calls: dict[str, list], accepted: set[str], row: dict) -> None:
     """Bind a Codex Work user reply to the exact question in the accepted tool call."""
     payload = row.get("payload")
@@ -442,33 +468,17 @@ def _note_codex(out: list, calls: dict[str, list], accepted: set[str], row: dict
             accepted.add(call_id)
     elif kind == "message":
         for reply in _codex_replies(payload):
-            if not isinstance(reply, dict):
-                continue
-            key = _json_field(reply.get("questionItemId"), list)
-            if len(key) != CODEX_QUESTION_KEY_FIELDS or key[0] != CODEX_WORK_QUESTION:
-                continue
-            _, source, index = key
-            if not isinstance(source, str) or source not in accepted or type(index) is not int:
-                continue
-            questions = calls[source]
-            if not 0 <= index < len(questions) or not isinstance(questions[index], dict):
-                continue
-            title = questions[index].get("title")
-            options = questions[index].get("options", [])
-            answer = reply.get("answer")
-            if isinstance(title, str) and isinstance(answer, str) and answer:
-                if isinstance(options, list) and (not options or answer in options):
-                    out.append(
-                        (title, f"codex:{source}:{index}", answer, str(row.get("timestamp", "")))
-                    )
+            if found := _codex_answer(reply, calls, accepted):
+                out.append((*found, str(row.get("timestamp", ""))))
 
 
 def scan(path: Path, question: str, marker: str) -> list[Attested]:
     """The accepted answers to exactly ``question`` in one transcript (``marker`` is the ask id,
     a cheap substring of ``question``; the answers are extracted once, bug Bdb4ef97bd5)."""
-    name = path.name
     return [
-        Attested(tid, ans, at, name) for q, tid, ans, at in _answers_of(str(path)) if q == question
+        Attested(tid, ans, at, str(path))
+        for q, tid, ans, at in _answers_of(str(path))
+        if q == question
     ]
 
 
@@ -526,7 +536,7 @@ def scan_typed(path: Path, ask: dict[str, Any], min_chars: int) -> list[Attested
     for ask_id, word, prefix, at, uuid in _typed_of(str(path)):
         if ask_id != ask["id"] or len(prefix) < min_chars or not ask["digest"].startswith(prefix):
             continue
-        found.append(Attested(f"typed:{uuid}", f"{word} {ask_id}", at, path.name))
+        found.append(Attested(f"typed:{uuid}", f"{word} {ask_id}", at, str(path)))
     return found
 
 
@@ -588,7 +598,7 @@ def scan_kilo(path: Path, question: str, marker: str, since: float) -> list[Atte
             continue
         ans = _kilo_answer(data.get("state"), question)
         if ans:
-            found.append(Attested(f"kilo:{pid}", ans, clock.iso_at(created / 1000), path.name))
+            found.append(Attested(f"kilo:{pid}", ans, clock.iso_at(created / 1000), str(path)))
     return found
 
 
@@ -616,6 +626,49 @@ def find(cfg: Config, row: dict[str, Any], *, typed_only: bool = False) -> Attes
     return hits[-1] if hits else None
 
 
+def _proves(hit: Attested, proof: Any, cfg: Config | None = None) -> bool:
+    """Whether ``hit`` is the answer the recorded ``proof`` names. A reply-tool proof recorded
+    before the tool named it holds its harness's id there, with the same ``<call>:<index>``.
+    Only a harness that writes transcripts counts, so never ``typed:``, which grants more."""
+    tool, _, place = hit.tool_use_id.partition(":")
+    namespace, _, recorded = str(proof).partition(":")
+    if hit.tool_use_id == str(proof) and tool != CODEX_WORK_QUESTION:
+        return True
+    if hit.tool_use_id == str(proof):
+        namespace = "codex"
+        recorded = place
+    if namespace != "codex":
+        return False
+    if tool != CODEX_WORK_QUESTION or recorded != place:
+        return False
+    source = hit.file.strip()
+    if not source:
+        return False
+    source_name = Path(source).name.lower()
+    if not (source_name.startswith("rollout-") and source_name.endswith(".jsonl")):
+        return False
+    roots: list[str] = []
+    codex = next((h for h in harnessreg.load() if h.id == "codex"), None)
+    if codex is not None and codex.transcripts:
+        roots.extend(codex.transcripts.root)
+    if cfg is not None:
+        roots.extend(cfg.approvals.transcript_dirs)
+    if not roots:
+        return False
+    try:
+        hit_path = Path(source).expanduser()
+        hit_path = hit_path.resolve()
+        for root in roots:
+            try:
+                if hit_path.is_relative_to(Path(root).expanduser().resolve()):
+                    return True
+            except (OSError, ValueError):
+                continue
+        return False
+    except (OSError, ValueError):
+        return False
+
+
 def verify(row: dict[str, Any], cfg: Config) -> bool:
     """Re-check a recorded harness answer from the transcript (the level verifier): the proof
     tool_use id must still be there, answered the way the row records (approve, +window,
@@ -625,15 +678,15 @@ def verify(row: dict[str, Any], cfg: Config) -> bool:
         if row.get("options"):
             # a multiple-choice question records the selected option as the outcome
             return any(
-                h.tool_use_id == row.get("proof") and h.answer == row.get("outcome")
+                _proves(h, row.get("proof"), cfg) and h.answer == row.get("outcome")
                 for h in find_all(cfg, row)
             )
         return any(
-            h.tool_use_id == row.get("proof") and h.answer == row.get("answer")
+            _proves(h, row.get("proof"), cfg) and h.answer == row.get("answer")
             for h in find_all(cfg, row)
         )
     return any(
-        h.tool_use_id == row.get("proof") and _outcome(h.answer, row["id"]) == row.get("outcome")
+        _proves(h, row.get("proof"), cfg) and _outcome(h.answer, row["id"]) == row.get("outcome")
         for h in find_all(cfg, row)
     )
 

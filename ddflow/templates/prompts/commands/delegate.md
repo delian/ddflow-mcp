@@ -17,16 +17,24 @@ A managed worker given an item implements that item itself. It never delegates o
 
     ddflow spawn --plan --worker <harness> --model <model> --item <id> --master auto
 
-MCP: `ddflow_spawn plan=true worker model item master=auto` (in a lean tool list it is `ddflow_admin action=spawn`). The plan names the route, first usable wins (`[spawn].route_order`):
+Over MCP use `ddflow_spawn plan=true worker model item master=auto` (the family tool is `ddflow_admin action=spawn`).
+
+For Codex-to-Codex work, look for `collaboration.spawn_agent` with `message` and `task_name` in your current tool list. When exposed, tell the planner which native tool you can call.
+
+    ddflow spawn --plan --worker codex --model <model> --item <id> --master codex --native-tool collaboration.spawn_agent
+
+Over MCP use `ddflow_spawn plan=true worker=codex model=<model> item=<id> master=codex native_tool=collaboration.spawn_agent` (or the same arguments to `ddflow_admin action=spawn`). Use the selected native call for Codex-to-Codex work. If the tool contract is unavailable or the plan selects a different route, report the blocked Codex-to-Codex launch. Use a host login or API route only for a cross-harness launch the operator has explicitly approved.
+
+Read the selected route in the plan. The planner applies `[spawn].route_order` and the recorded capabilities.
 
 | `plan.route` | what it means | what you do |
 |---|---|---|
 | `run` | `[spawn].enabled` is on and a person approved a lane template for this worker | the plan's `run.call`: `ddflow spawn --run --template <T> --item <id>` (MCP `ddflow_spawn run=true template item`). ddflow claims the item for the lane, gives it a private home with only the ddflow MCP server, runs it in its own worktree, enforces the budget and watches it |
-| `native` | the worker is your own harness and the planner verified a known nonblocking subagent call with an effective background argument | make the `instruct.native_call` from your session, with the brief the plan gives |
+| `native` | the worker is your own harness and the planner verified a known nonblocking subagent call that runs in the background by design or through its recorded argument | make the `instruct.native_call` from your session, with the brief the plan gives |
 | `process` | the worker's headless argv is known | run `agent_action.argv` in `agent_action.cwd` (the item's worktree, after the printed `claim`) with the plan's `run_with`; `agent_action.background` is true |
 | `manual` | nothing above is usable | hand `instruct.manual_brief` to the operator for a session of its own |
 
-Only `run` is the full ddflow-managed mode, and only after its configured template and permissions are approved. Otherwise use the plan's known-safe native route or detached `process` fallback; when those are unavailable, take the `manual` fallback or report the refusal `unavailable`. Blocking or unknown native behavior is never a reason to implement inline or guess a launcher.
+Only `run` is the full ddflow-managed mode, and only after its configured template and permissions are approved. Follow the plan's native route or an approved detached `process` fallback where the launch rules above allow it; when those are unavailable, take the `manual` fallback or report the refusal `unavailable`. Blocking or unknown native behavior is never a reason to implement inline or guess a launcher.
 
 Capabilities come from the worker's harness descriptor and the plan, never from a harness's name or a generic subagent assumption. Unsupported compaction, token/turn control, resume or launcher behavior stays `unverified` or `unavailable`: do not invent flags or claim a cap that the selected route cannot enforce.
 
@@ -40,7 +48,7 @@ Say, in a few lines: the worker (harness, model, route), the item and its globs,
 
 - `run`: the call returns at once with the lane id. Watch with `ddflow spawn status <lane>` (MCP `ddflow_spawn verb=status lane`): `starting` -> `running` -> `ended` (or `failed`), the lane's recent events, and one `lane.ended` record with its class (`ok`, `no_result`, `budget_stopped`, `operator_stopped`, `transient`, `crash`, ...).
 - `process`: you started it; its exit code and stdout are the result. Record it with the plan's `record` call (it is stored as `agent_reported`, never as verified).
-- `native`: a selected native call is known nonblocking and returns while the worker runs. A blocking call, or one whose blocking/background behavior is unknown (including Kilo's and opencode's `task` and Codex's currently unverified `spawn_agent`), is not permitted even for short implementation work. Plan the approved `run` or detached `process` route instead; if no safe route remains, report the manual/unavailable outcome.
+- `native`: make the plan's exact call and keep the returned handle for status and coordination while the worker runs. Treat unknown or blocking calls as unavailable for implementation and follow the approved fallback rules above.
 - Check back between your own steps; do not sit in a loop or in `ddflow wait` for a worker. Every wait is bounded.
 
 ## 5. Stop, finish, report
