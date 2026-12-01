@@ -400,14 +400,21 @@ def _lines_cached(path: str, mtime_ns: int, size: int) -> tuple[str, ...]:
 
 
 def _answers_of(
-    path: str, question_tool: str = CODEX_WORK_QUESTION
+    path: str, question_tool: str | tuple[str, ...] = CODEX_WORK_QUESTION
 ) -> tuple[tuple[str, str, str, str, str], ...]:
     """Accepted answers by file stat and declared native operation (bug Bdb4ef97bd5).
 
     Per-ask scans share one extraction. Changed files or a different operation force a new read;
     an empty operation parses only ordinary AskUserQuestion results.
     """
-    return _answers_cached(path, question_tool, *_stat_key(path))
+    tools = (
+        tuple(sorted(set(filter(None, question_tool))))
+        if isinstance(question_tool, tuple)
+        else (question_tool,)
+        if question_tool
+        else ()
+    )
+    return _answers_cached(path, tools, *_stat_key(path))
 
 
 def _note_uses(
@@ -461,10 +468,10 @@ def _note_results(
 
 @cache
 def _answers_cached(
-    path: str, question_tool: str, mtime_ns: int, size: int
+    path: str, question_tool: tuple[str, ...], mtime_ns: int, size: int
 ) -> tuple[tuple[str, str, str, str, str], ...]:
     uses: dict[str, tuple[str | None, list[str]]] = {}  # tool_use id -> (uuid, questions)
-    codex_calls: dict[str, list] = {}
+    codex_calls: dict[str, tuple[str, list]] = {}
     codex_accepted: set[str] = set()
     out: list[tuple[str, str, str, str]] = []
     for line in _lines_cached(path, mtime_ns, size):
@@ -520,21 +527,21 @@ def _codex_replies(payload: dict) -> list:
 
 
 def _codex_answer(
-    reply: Any,
-    calls: dict[str, list],
-    accepted: set[str],
-    question_tool: str = CODEX_WORK_QUESTION,
+    reply: Any, calls: dict[str, tuple[str, list]], accepted: set[str]
 ) -> tuple[str, str, str] | None:
-    """``(question title, proof id, answer)`` of one reply to an accepted question, or None."""
+    """``(question title, proof id, answer)`` of one accepted call's reply, or None."""
     if not isinstance(reply, dict):
         return None
     key = _json_field(reply.get("questionItemId"), list)
-    if len(key) != CODEX_QUESTION_KEY_FIELDS or key[0] != question_tool:
+    if len(key) != CODEX_QUESTION_KEY_FIELDS:
         return None
-    _, source, index = key
+    question_tool, source, index = key
     if not isinstance(source, str) or source not in accepted or type(index) is not int:
         return None
-    questions = calls[source]
+    call = calls[source]
+    if call[0] != question_tool:
+        return None
+    questions = call[1]
     if not 0 <= index < len(questions) or not isinstance(questions[index], dict):
         return None
     title = questions[index].get("title")
@@ -550,10 +557,10 @@ def _codex_answer(
 
 def _note_codex(
     out: list,
-    calls: dict[str, list],
+    calls: dict[str, tuple[str, list]],
     accepted: set[str],
     row: dict,
-    question_tool: str = CODEX_WORK_QUESTION,
+    question_tool: tuple[str, ...],
 ) -> None:
     """Bind a Codex Work user reply to the exact question in the accepted tool call."""
     payload = row.get("payload")
@@ -564,17 +571,17 @@ def _note_codex(
     if (
         isinstance(call_id, str)
         and kind == "function_call"
-        and payload.get("name") == question_tool
+        and payload.get("name") in question_tool
     ):
         questions = _json_field(payload.get("arguments"), dict).get("questions")
         if isinstance(questions, list):
-            calls[call_id] = questions
+            calls[call_id] = (payload["name"], questions)
     elif isinstance(call_id, str) and kind == "function_call_output" and call_id in calls:
         if _json_field(payload.get("output"), dict).get("accepted") is True:
             accepted.add(call_id)
     elif kind == "message":
         for reply in _codex_replies(payload):
-            if found := _codex_answer(reply, calls, accepted, question_tool):
+            if found := _codex_answer(reply, calls, accepted):
                 out.append((*found, str(row.get("timestamp", "")), "native"))
 
 
@@ -582,7 +589,7 @@ def scan(
     path: Path,
     question: str,
     marker: str,
-    question_tool: str = CODEX_WORK_QUESTION,
+    question_tool: str | tuple[str, ...] = CODEX_WORK_QUESTION,
 ) -> list[Attested]:
     """Accepted exact-question answers in extraction order, with parser provenance.
 
@@ -738,10 +745,9 @@ def find_all(cfg: Config, row: dict[str, Any]) -> list[Attested]:
     hits: list[Attested] = []
     surfaced = _surfaced_question(row)
     for path in _files(cfg, since):
-        for question_tool in sorted(_native_tools(cfg, path)) or [""]:
-            hits += scan(path, surfaced, row["id"], question_tool)
+        question_tools = tuple(sorted(_native_tools(cfg, path)))
+        hits += scan(path, surfaced, row["id"], question_tools)
         hits += scan_typed(path, row, cfg.approvals.min_digest_chars)
-    hits = list(dict.fromkeys(hits))  # shared ordinary results when roots have multiple owners
     for store in _session_stores(cfg):
         hits += scan_session_store(store, surfaced, row["id"], since)
     hits.sort(key=lambda h: clock.epoch(h.at, default=0.0))

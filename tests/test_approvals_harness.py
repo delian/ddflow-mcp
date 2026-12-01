@@ -116,6 +116,36 @@ def _approved_row(row):
     return [_asked(row["text"]), _answered(row["text"], yes)]
 
 
+def _native_answer_rows(question, answer, alternative, tool, call_id):
+    question_id = json.dumps([tool, call_id, 0])
+    reply_text = (
+        "<send_user_message_question_reply>\n"
+        + json.dumps([{"answer": answer, "question": question, "questionItemId": question_id}])
+        + "\n</send_user_message_question_reply>"
+    )
+    call = {
+        "type": "function_call",
+        "name": tool,
+        "call_id": call_id,
+        "arguments": json.dumps(
+            {"questions": [{"title": question, "options": [answer, alternative]}]}
+        ),
+    }
+    accepted = {"type": "function_call_output", "call_id": call_id, "output": '{"accepted":true}'}
+    answer_row = {
+        "type": "message",
+        "role": "user",
+        "content": [{"type": "input_text", "text": reply_text}],
+        "internal_chat_message_metadata_passthrough": {
+            "content_item_kinds": ["user.text"],
+            "content_item_metadata": [{"provenance": {"type": "user"}}],
+        },
+    }
+    return [
+        {"type": "response_item", "payload": payload} for payload in (call, accepted, answer_row)
+    ]
+
+
 def _state_row(log, ask_id):
     return H.E.get(fold(log.read_all(), strict=False), ask_id)
 
@@ -332,6 +362,40 @@ def test_native_and_ordinary_answers_keep_transcript_order_without_timestamps(
 
     hit = H.find(cfg, row)
     assert hit is not None and hit.answer == no and hit.tool_use_id == "U1"
+
+
+def test_multiple_native_owners_keep_their_transcript_order(log, cfg, monkeypatch):
+    row = _file(log, cfg)
+    root = Path(cfg.approvals.transcript_dirs[0]) / "shared-native"
+    cfg.approvals.transcript_dirs = [str(root)]
+
+    def owner(name, tool):
+        return SimpleNamespace(
+            id=name,
+            transcripts=SimpleNamespace(
+                none=False, root=(str(root),), session_db="", question_tool=tool
+            ),
+        )
+
+    monkeypatch.setattr(
+        H.harnessreg,
+        "load_in",
+        lambda project_root=None, directory=None: [owner("alpha", "ask_a"), owner("beta", "ask_b")],
+    )
+    question = H.payload(row, cfg)["questions"][0]["question"]
+    yes, no = H.labels(row["id"])
+    _transcript(
+        cfg,
+        "rollout-multi-owner",
+        [
+            *_native_answer_rows(question, yes, no, "ask_b", "call_older"),
+            *_native_answer_rows(question, no, yes, "ask_a", "call_newer"),
+        ],
+    )
+
+    hit = H.find(cfg, row)
+    assert hit is not None and hit.answer == no
+    assert hit.tool_use_id == "ask_a:call_newer:0"
 
 
 def test_old_codex_reply_proof_is_not_accepted_under_another_registered_harness(
