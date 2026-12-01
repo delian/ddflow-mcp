@@ -45,6 +45,7 @@ SAME = [
     ("claude-sonnet-4-5", "us.anthropic.claude-sonnet-4-5-20250929-v1:0"),
     ("mai-code-2-flash", "MAI Code 2 Flash"),
     ("ai21.jamba-1-5-mini-v1:0", "jamba-1.5-mini"),
+    ("ai21.j2-ultra-v1", "j2-ultra"),
 ]
 
 DIFFERENT = [
