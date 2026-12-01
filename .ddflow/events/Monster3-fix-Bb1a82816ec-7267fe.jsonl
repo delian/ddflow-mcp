@@ -1,0 +1,2 @@
+{"agent":"Monster3-fix-Bb1a82816ec-7267fe","data":{"format_level":1,"install":"source-tree","version":"0.2.15"},"id":"e3b730425810f2dc81f045120","kind":"ddflow.seen","lamport":264864,"schema":1,"subject":"ddflow","ts":"2026-12-01T09:02:58.019530Z"}
+{"agent":"Monster3-fix-Bb1a82816ec-7267fe","data":{"gate":"critic"},"id":"e094ee5de1fa97310211c868a","kind":"gate.started","lamport":264865,"schema":1,"subject":"fix-Bb1a82816ec","ts":"2026-12-01T09:02:58.211337Z"}
