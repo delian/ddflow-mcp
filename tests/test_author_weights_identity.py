@@ -29,6 +29,7 @@ SAME = [
     ("gpt-oss:120b", "gpt-oss:120b-cloud"),
     ("qwen3:32b", "ollama:qwen3:32b"),
     ("qwen3:32b", "acme:qwen3:32b"),
+    ("qwen3:32b", "acme2:qwen3:32b"),
     ("qwen3:latest", "qwen3:8b"),  # the tag hides the size: not shown to differ
     # naming style
     ("llama3.1:8b", "meta-llama/Meta-Llama-3.1-8B-Instruct"),
