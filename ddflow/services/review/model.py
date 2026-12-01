@@ -69,6 +69,7 @@ class LaunchSpec:
     ready_url: str = ""
     ready_timeout_s: int = 120
     stop_after: bool = False
+    log_max_bytes: int = 1024 * 1024
 
 
 @dataclass

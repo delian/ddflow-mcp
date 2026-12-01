@@ -63,11 +63,14 @@ def local_reviewer(monkeypatch):
 def test_review_tracks_its_server_and_obeys_stop_after(repo, local_reviewer, stop_after):
     reviewer, events, process = local_reviewer
     reviewer.launch["stop_after"] = stop_after
+    reviewer.launch["log_max_bytes"] = 256
 
     result = reviews.review(reviewer, DIFF, intent="fixture", repo=repo)
 
     assert result.status == reviews.REVIEWED, result.reason
     assert events == ["start", "review"] + (["stop"] if stop_after else [])
+    declaration = engine._RUNNER.start.call_args.args[0]
+    assert shlex.split(declaration.line)[-2] == "256"
     directory = repo / ".ddflow" / "local" / "reviewer-servers"
     [record] = directory.glob("*.json")
     entry = json.loads(record.read_text())["data"]
@@ -185,11 +188,12 @@ def test_launch_log_keeps_draining_after_the_retention_limit(tmp_path):
 
 def test_launch_log_adapter_keeps_the_command_in_its_owned_group(monkeypatch):
     command = "inert fixture 'with spaces'"
-    assert shlex.split(proc_log.shell_line(command)) == [
+    assert shlex.split(proc_log.shell_line(command, 256)) == [
         "exec",
         sys.executable,
         "-m",
         "ddflow.adapters.proc_log",
+        "256",
         command,
     ]
     child = MagicMock(stdout=BytesIO())
@@ -199,7 +203,7 @@ def test_launch_log_adapter_keeps_the_command_in_its_owned_group(monkeypatch):
     stdout = proc.subprocess.STDOUT
     monkeypatch.setattr(proc, "subprocess", SimpleNamespace(Popen=start, STDOUT=stdout))
 
-    assert proc_log._run(command) == 7
+    assert proc_log._run(command, 256) == 7
 
     start.assert_called_once_with(
         command, shell=True, stdin=proc.DEVNULL, stdout=proc.PIPE, stderr=stdout

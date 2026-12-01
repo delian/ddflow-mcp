@@ -45,6 +45,8 @@ def _checked_spec(reviewer: Reviewer) -> LaunchSpec:
         raise ValueError("reviewer launch ready_timeout_s must be a finite nonnegative duration")
     if not isinstance(spec.stop_after, bool):
         raise ValueError("reviewer launch stop_after must be a boolean")
+    if type(spec.log_max_bytes) is not int or spec.log_max_bytes < 0:
+        raise ValueError("reviewer launch log_max_bytes must be a nonnegative integer")
     if not isinstance(spec.command, str) or not isinstance(spec.ready_url, str):
         raise ValueError("reviewer launch command and ready_url must be strings")
     return spec
@@ -157,7 +159,10 @@ def _start(
     log_fd = open_append_nofollow(log_path)
     try:
         started = runner.start(
-            Declared(proc_log.shell_line(command), f"reviewer {reviewer.name!r} launch command"),
+            Declared(
+                proc_log.shell_line(command, spec.log_max_bytes),
+                f"reviewer {reviewer.name!r} launch command",
+            ),
             stdout=log_fd,
             stderr=log_fd,
             check_installed=False,

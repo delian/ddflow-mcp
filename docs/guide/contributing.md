@@ -285,8 +285,9 @@ retain their reviewer trust.
 
 Set `stop_after = true` inside `launch` to stop the server ddflow starts when its review
 finishes or is cancelled. The default is `false`, and an already-running server keeps its
-own lifecycle. The last observed PID and state and up to 1 MiB of launch output per
-endpoint are stored in `.ddflow/local/reviewer-servers/`.
+own lifecycle. Launch output and the last observed PID and state are stored in
+`.ddflow/local/reviewer-servers/`. Set `launch.log_max_bytes` to adjust the per-endpoint
+log limit from its 1 MiB default. Set it to `0` to stop retaining output.
 
 **Keys are never written to the config.** Only `api_key_env`, the *name* of an
 environment variable — the config file is committed, and a key in git is a leaked key.
