@@ -30,6 +30,8 @@ SAME = [
     ("qwen3:32b", "ollama:qwen3:32b"),
     ("qwen3:32b", "acme:qwen3:32b"),
     ("qwen3:32b", "acme2:qwen3:32b"),
+    ("qwen3:32b-q4_k_m", "acme:qwen3:32b-q4_k_m"),
+    ("qwen3:32b-instruct", "acme2:qwen3:32b-instruct"),
     ("gpt-5:latest", "acme:gpt-5:latest"),
     ("gpt-5:latest", "acme2:gpt-5:latest"),
     ("qwen3:latest", "qwen3:8b"),  # the tag hides the size: not shown to differ

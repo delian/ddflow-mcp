@@ -61,7 +61,10 @@ def _parts(model: str) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...
     # `acme:qwen3:32b`. It has two colons, unlike a model tag such as `qwen3:32b`.
     if s.count(":") >= _DEPLOYMENT_TAG_COLONS:
         head, rest = s.split(":", 1)
-        if head and re.search(r":(?:latest|cloud|free|local|q\d|[a-z]*\d+(?:\.\d+)?[bm])$", rest):
+        if head and re.search(
+            r":(?:latest|cloud|free|local|q\d|[a-z]*\d+(?:\.\d+)?[bm])",
+            rest,
+        ):
             s = rest
     s = _SERVER.sub("", s)
     s = _BEDROCK_REV.sub("", _BEDROCK.sub("", s))
