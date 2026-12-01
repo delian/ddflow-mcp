@@ -1,0 +1,86 @@
+"""Regression tests for B597b6f5481: `ci run --full` must record the done-task
+baseline on `cadence.ran` `integration_tests`, not `"0"`, so `ddflow cadence` does
+not keep `integration_tests` due forever."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from types import SimpleNamespace as NS
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from conftest import run_cli
+
+from ddflow.api import cirun, operations
+from ddflow.core.model import fold
+from ddflow.infra.log import EventLog
+from ddflow.services.schedule import count_at_last_run
+
+
+def _complete_tasks(log: EventLog, count: int, *, start: int = 0) -> None:
+    for i in range(start, start + count):
+        tid = f"T{i}"
+        log.append("task.added", tid, {"title": tid, "kind": "task"})
+        log.append("item.completed", tid, {})
+
+
+def test_ci_run_full_records_done_task_baseline_so_integration_tests_clears(repo):
+    """B597b6f5481: a passing `ci run --full` must record the current done-task count
+    so `integration_tests` is no longer due until another `every_tasks` tasks finish."""
+    assert run_cli(repo, "init")[0] == 0
+    log = EventLog(repo, "agent-test")
+    _complete_tasks(log, 6)
+
+    before = {d["cadence"]: d for d in operations.cadence(repo).data.get("due", [])}
+    assert "integration_tests" in before
+
+    out = cirun.run(repo, full=True, command="sh -c true")
+    assert out.exit == 0, out.reason
+
+    st = fold(log.read_all(), strict=False)
+    last = st.cadences["integration_tests"][-1]
+    assert last["evidence"].get("baseline") == 6, last
+    assert count_at_last_run(st, "integration_tests", 6) == 6
+
+    after = {d["cadence"]: d for d in operations.cadence(repo).data.get("due", [])}
+    assert "integration_tests" not in after, after
+
+    _complete_tasks(log, 4, start=6)  # 10 total: 4 since last run (< 5)
+    still_clear = {d["cadence"]: d for d in operations.cadence(repo).data.get("due", [])}
+    assert "integration_tests" not in still_clear, still_clear
+
+    _complete_tasks(log, 1, start=10)  # 11 total: 5 since last run (>= 5)
+    due_again = {d["cadence"]: d for d in operations.cadence(repo).data.get("due", [])}
+    assert due_again["integration_tests"]["since"] == 5
+
+
+def test_cadence_ran_records_baseline_in_evidence(repo):
+    """`ddflow cadence --ran <count-pass>` records `evidence.baseline` beside `result`."""
+    assert run_cli(repo, "init")[0] == 0
+    log = EventLog(repo, "agent-test")
+    _complete_tasks(log, 3)
+
+    out = operations.cadence(repo, ran="integration_tests", note="manual run")
+    assert out.exit == 0, out.reason
+
+    st = fold(log.read_all(), strict=False)
+    last = st.cadences["integration_tests"][-1]
+    assert last["evidence"].get("baseline") == 3
+    assert count_at_last_run(st, "integration_tests", 3) == 3
+
+
+def test_count_at_last_run_reads_evidence_baseline_and_falls_back_to_result():
+    st = NS(
+        cadences={
+            "integration_tests": [{"result": "passed", "evidence": {"baseline": 10}}],
+            "dedupe_sweep": [{"result": "7", "evidence": {"note": "legacy"}}],
+            "bad_baseline": [{"result": "7", "evidence": {"baseline": "bad"}}],
+            "bool_baseline": [{"result": "7", "evidence": {"baseline": True}}],
+            "above_current": [{"result": "15", "evidence": {"baseline": 15}}],
+        }
+    )
+    assert count_at_last_run(st, "integration_tests", 12) == 10
+    assert count_at_last_run(st, "dedupe_sweep", 12) == 7
+    assert count_at_last_run(st, "bad_baseline", 12) == 0
+    assert count_at_last_run(st, "bool_baseline", 12) == 0
+    assert count_at_last_run(st, "above_current", 10) == 0

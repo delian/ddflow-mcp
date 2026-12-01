@@ -119,6 +119,7 @@ def cadence(repo: Path, *, ran: str = "", note: str = "", agent: str = "") -> O.
                 f"{', '.join(sorted(known))}",
                 due=[],
             )
+        ev: dict[str, Any] = {"note": note}
         if ran == "lessons_compression":
             live = [x for x in st.lessons.values() if x.live]
             result = json.dumps(
@@ -127,8 +128,12 @@ def cadence(repo: Path, *, ran: str = "", note: str = "", agent: str = "") -> O.
         else:
             # A calendar cadence is timed by the run event's own timestamp; what it
             # records here is incidental.
-            result = str(done_tasks if count_unit(ran) == "tasks" else done_phases)
-        log.append("cadence.ran", ran, {"result": result, "evidence": {"note": note}})
+            unit = count_unit(ran)
+            count = done_tasks if unit == "tasks" else done_phases
+            result = str(count)
+            if unit:
+                ev["baseline"] = count
+        log.append("cadence.ran", ran, {"result": result, "evidence": ev})
         return O.ok("cadence.ran", cadence=ran, due=[])
 
     due = due_cadences(repo, cfg, st, calendar=calendar)

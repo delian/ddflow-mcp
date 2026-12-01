@@ -149,17 +149,27 @@ def count_unit(name: str) -> str:
 
 
 def count_at_last_run(st: State, name: str, current: int | None = None) -> int:
-    """The completion count the LAST `cadence.ran` of `name` recorded. A malformed or
-    absent `result` reads as 0 -- treating an unparseable record as "it never ran" errs
-    toward reporting (bug Bb3a7d65b95: `ddflow cadence` raised on one).
+    """The completion count the LAST `cadence.ran` of `name` recorded. Reads
+    `evidence["baseline"]` when present, falling back to `result` for older records. A
+    malformed or absent value reads as 0 -- treating an unparseable record as "it never
+    ran" errs toward reporting (bug Bb3a7d65b95: `ddflow cadence` raised on one).
 
     A baseline ABOVE `current` (the count now) is out of reach for the moment: most often it was
     recorded when imported history still counted, but a reopened completion lowers the
     count too. It reads as 0 -- the pass reports rather than staying quiet until the count
     outgrows a number that included history (over-reporting, the stated policy above)."""
     runs = st.cadences.get(name, [])
+    if not runs:
+        return 0
+    last = runs[-1]
+    ev = last.get("evidence")
+    raw = (
+        ev.get("baseline") if isinstance(ev, dict) and "baseline" in ev else last.get("result", "0")
+    )
+    if isinstance(raw, bool):
+        return 0
     try:
-        n = int(runs[-1].get("result", "0") or 0) if runs else 0
+        n = int(raw or 0)
     except (TypeError, ValueError):
         return 0
     return 0 if current is not None and n > current else n
