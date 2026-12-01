@@ -606,3 +606,26 @@ def test_a_suite_command_that_is_not_pytest_is_unavailable(repo: Path) -> None:
         proof = RP.prove(repo, cfg, source_sha=source, target_sha=target)
     assert not proof.ok and proof.result == "unavailable", proof.text()
     assert "pytest" in proof.why
+
+
+def test_only_reds_of_the_remote_tip_are_tolerated_for_a_forge_merge(monkeypatch) -> None:
+    """A stale red local base decides that a run is needed, not what may fail in it."""
+    tip = "c" * 40
+    states = {
+        tip: MW.MainState(MW.UNKNOWN, head=tip, branch=tip),
+        "main": MW.MainState(
+            MW.RED, head="a" * 40, branch="main", new=(RED_ID,), failing=(RED_ID,)
+        ),
+    }
+    monkeypatch.setattr(RP.MW, "current", lambda repo, cfg, st, branch="": states[branch])
+    asked: list = []
+
+    def prove(repo, cfg, **kwargs):
+        asked.append(tuple(kwargs["red_ids"]))
+        return RP.Proof(kwargs["source_sha"], kwargs["target_sha"], "failed")
+
+    monkeypatch.setattr(RP, "prove", prove)
+    held, _ = RP.forge_merge_hold(
+        Path(), Config(), object(), "T1", base="main", head_sha="d" * 40, tip=lambda: tip
+    )
+    assert held and asked == [()]

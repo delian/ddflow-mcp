@@ -442,7 +442,8 @@ def forge_merge_hold(
             f"person merges it, or run `ddflow merge` again once {base} is green {mode}"
         ), None
     state = replace(state, branch=base)
-    proof = prove(repo, cfg, source_sha=head_sha, target_sha=before, red_ids=state.failing, **run)
+    # Only what is red on the tip that would be landed on may fail: the local base's reds are not.
+    proof = prove(repo, cfg, source_sha=head_sha, target_sha=before, red_ids=remote.failing, **run)
     refusal = MW.merge_verdict(cfg, state, item, proof=proof)[0]
     if not refusal and tip() != before:
         refusal = (
