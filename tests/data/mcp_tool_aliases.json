@@ -94,6 +94,11 @@
   "0.2.8",
   "1.0"
  ],
+ "ddflow_companions": [
+  "ddflow_reviewers action=companions",
+  "0.2.8",
+  "1.0"
+ ],
  "ddflow_companions_add": [
   "ddflow_reviewers action=companions_add",
   "0.2.8",
