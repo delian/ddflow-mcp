@@ -56,7 +56,8 @@ MCP `as_agent`. Replan unused instructions after `[spawn].brief_max_age_s`, when
 reservation may expire. A supervised run reports the lane identity it reserved for that actual
 launch. The reservation gives that launch a distinct stop marker and ownership record.
 `--worktree adopt` under the existing holder identity resumes that worker with its recorded spelling.
-Declared agent names keep the operator's chosen spelling.
+Declared agent names keep the operator's chosen spelling. If an older recorded name is usable only
+on the CLI, the plan points to the exact `ddflow --agent ... brief` call for that worktree.
 
 After upgrading, restart older launchers and reconnect older MCP servers before relying on this
 guarantee. Use `ddflow --version` on each launcher to check for a version that allocates

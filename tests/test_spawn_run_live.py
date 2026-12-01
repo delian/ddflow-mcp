@@ -445,6 +445,7 @@ def test_one_call_reports_the_identity_of_the_lane_it_started(tmp_path, monkeypa
     )
     preview = P.Plan(worker="kilo", master="claude", ready=True, route="run").to_dict()
     preview["identity"] = {"agent": "preview-kilo-cccc"}
+    preview["brief"] = "This lease belongs to preview-kilo-cccc."
     preview["run"]["call"] = {"mcp": {"arguments": {"template": "kl", "item": "X1"}}}
 
     out = API._engine(tmp_path, preview, "", _inputs("kilo"), False, None, 0, "lead")
@@ -458,6 +459,8 @@ def test_one_call_reports_the_identity_of_the_lane_it_started(tmp_path, monkeypa
         "mcp": {"as_agent": name},
     }
     assert preview["identity"]["agent"] == "preview-kilo-cccc"
+    assert not out.data["plan"]["brief"]
+    assert "preview-kilo-cccc" in preview["brief"]
 
 
 def test_impossible_naming_policy_uses_configuration_refusal_on_all_routes(tmp_path, monkeypatch):
@@ -498,3 +501,37 @@ def test_wrong_reservation_directory_type_is_a_storage_failure(tmp_path, monkeyp
     assert out.exit == O.FAIL
     assert "could not be reserved" in out.reason
     assert len(attempts) == cfg.naming.rand_length
+
+
+def test_reservation_checks_plan_case_twins_in_its_critical_section(tmp_path):
+    REG.reserve_name(tmp_path, "Worker-X", now=1, max_age_s=100, timeout_s=1)
+    with pytest.raises(FileExistsError):
+        REG.reserve_name(tmp_path, "worker-x", now=1, max_age_s=100, timeout_s=1)
+
+
+def test_adoption_with_a_cli_only_name_keeps_the_existing_owner(tmp_path, monkeypatch):
+    holder = "Legacy / person"
+    log = NS(agent_id=holder, shards=lambda: [])
+    st = NS(
+        items={"X1": NS(lease=NS(holder=holder), removed=False, worktree=str(tmp_path), tags=[])}
+    )
+    monkeypatch.setattr(API, "_load", lambda *a: (log, Config(), st))
+    monkeypatch.setattr(API, "agent_brief", lambda *a, **kw: O.ok("brief", brief="worker brief"))
+
+    out = API.spawn(
+        tmp_path,
+        plan=True,
+        worker="kilo",
+        model="m",
+        master="claude",
+        item="X1",
+        worktree="adopt",
+        agent=holder,
+    )
+
+    assert out.exit == O.REFUSED
+    (row,) = out.data["refused"]
+    assert row["code"] == "resume_requires_cli"
+    assert holder in row["reason"]
+    assert row["next"] == "ddflow --agent 'Legacy / person' brief X1"
+    assert out.data["plan"]["claim"] is None and out.data["plan"]["identity"] == {}

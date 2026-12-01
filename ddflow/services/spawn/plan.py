@@ -29,7 +29,7 @@ from typing import Any
 
 from ...config_sections.naming import NamingConfig
 from ...config_sections.spawn import SpawnConfig
-from ...core import naming
+from ...core import agentname, naming
 from . import runroute as RR
 from .facts import BINARY, BRIEF, PROMPT_FILE, Facts, native_safety_why, native_task_name
 from .runroute import DIR, RunInfo
@@ -139,8 +139,16 @@ def _refuse(p: Plan, code: str, reason: str, nxt: str) -> None:
     p.refused.append({"code": code, "reason": reason, "next": nxt})
 
 
+class ResumeRequiresCLI(naming.NameRefused):
+    def __init__(self, name: str, item: str) -> None:
+        self.next_call = shlex.join(["ddflow", "--agent", name, "brief", item])
+        super().__init__(f"resume the worktree under its recorded CLI identity {name!r}")
+
+
 def identity_refusal(exc: naming.NameRefused, retry: str) -> dict[str, str]:
     """One configuration or collision refusal for all launch routes."""
+    if isinstance(exc, ResumeRequiresCLI):
+        return {"code": "resume_requires_cli", "reason": str(exc), "next": exc.next_call}
     if isinstance(exc, naming.NameCollision):
         return {"code": "identity_collision", "reason": str(exc), "next": retry}
     return {
@@ -165,6 +173,8 @@ def agent_name(
     distinct. The caller gathers taken shard, lease and registry identities; every comparison
     and collision retry stays in ``core.naming``.
     """
+    if current and not agentname.is_valid(current):
+        raise ResumeRequiresCLI(current, spec.item)
     return naming.generate(
         config or NamingConfig(),
         role=spec.item or "worker",

@@ -407,7 +407,8 @@ def _engine(
     args = call["mcp"]["arguments"]
     run = SR.run(repo, template=args["template"], item=args["item"], depth=depth, agent=agent)
     if run.ok:
-        data = {**data, "identity": P.identity_for(run.data["lane"]["holder"])}
+        # The supervisor renders a separate brief for the claimed lane.
+        data = {**data, "identity": P.identity_for(run.data["lane"]["holder"]), "brief": ""}
     started = replace(
         run, data={**run.data, "plan": data, "engine": engine}
     )  # never mutate a reply

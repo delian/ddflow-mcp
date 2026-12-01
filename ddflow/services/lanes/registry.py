@@ -18,6 +18,7 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
+from ...core import naming
 from ...infra import fsio
 from .. import jobs as J
 
@@ -216,8 +217,9 @@ def reserve_name(
     with fsio.file_lock(directory(repo) / ".identity.lock", timeout_s):
         if plans.exists() and not plans.is_dir():
             raise NotADirectoryError(f"the launch reservation path is not a directory: {plans}")
-        _prune_plan_names(plans, now, max_age_s)
-        if marker.exists() or path(repo, lane).exists():
+        used = _active_plan_names(plans, now, max_age_s)
+        used.update(map(naming.fold, _lane_names(repo)))
+        if naming.fold(lane) in used or path(repo, lane).exists():
             raise FileExistsError(lane)
         if entry is None:
             fsio.atomic_write(marker, "", mode=0o600, exclusive=True)
@@ -225,15 +227,19 @@ def reserve_name(
             write(entry, exclusive=True)
 
 
-def _prune_plan_names(plans: Path, now: float, max_age_s: int) -> None:
-    if max_age_s <= 0 or not plans.is_dir():
-        return
+def _active_plan_names(plans: Path, now: float, max_age_s: int) -> set[str]:
+    if not plans.is_dir():
+        return set()
+    active = set()
     for p in plans.iterdir():
         try:
-            if p.is_file() and now - p.stat().st_mtime > max_age_s:
+            if max_age_s > 0 and p.is_file() and now - p.stat().st_mtime > max_age_s:
                 p.unlink()
+                continue
         except OSError:
-            continue
+            pass
+        active.add(naming.fold(p.name))
+    return active
 
 
 def identity_names(repo: Path | str) -> tuple[str, ...]:
