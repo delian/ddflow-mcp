@@ -82,3 +82,27 @@ def test_claim_releases_lease_when_worktree_bind_times_out_and_undo_succeeds(
     data = json.loads(out)
     assert not (data.get("item", data).get("lease"))
 
+
+def test_claim_does_not_return_ok_or_could_not_run_when_reopen_stale_merge_times_out(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ddflow.infra.log import EventLog as _EventLog
+
+    log = _EventLog(project, agent_id="me")
+    log.append("worktree.merged", "T1", {"sha": "deadbeef1234", "base": "main"})
+
+    real_append = EventLog.append
+
+    def timeout_reworked(self, kind: str, subject: str, data=None, **kwargs):
+        if kind == "item.reworked":
+            raise AppendLockTimeout("contended events.lock (waited 30s)")
+        return real_append(self, kind, subject, data, **kwargs)
+
+    monkeypatch.setattr(EventLog, "append", timeout_reworked)
+
+    out = claim(project, "T1", agent="me")
+    assert not out.ok, "must not return ok with merged_sha still set in the log"
+    assert out.exit != O.NOTHING, "must not return could-not-run while holding the lease"
+    assert "item.reworked" in (out.reason or "")
+    assert "lease" in (out.reason or "").lower()
+

@@ -338,17 +338,20 @@ def _record_started(log, cfg, item: str, timeout_notes: list[str]) -> None:
 
 
 def _reopen_stale_merge_safe(
-    log, claimed, item: str, tree_bound: bool, timeout_notes: list[str]
-) -> dict[str, str]:
-    """Reopen a stale merge, recording a warning instead of aborting on lock timeout."""
+    log, claimed, item: str, tree_bound: bool, holder: str
+) -> dict[str, str] | O.Outcome:
+    """Reopen a stale merge; on lock timeout, fail honestly with the held lease rather than
+    returning ok with merged_sha still set or exiting 2 (could-not-run)."""
     try:
         return _reopen_stale_merge(log, claimed, item, tree_bound)
-    except AppendLockTimeout:
-        timeout_notes.append(
-            "events.lock contended after binding worktree: item.reworked was not recorded; "
-            f"re-run `ddflow claim {item}` if merged_sha is still set."
+    except AppendLockTimeout as exc:
+        return O.failed(
+            "item.claimed",
+            f"lease is held by {holder}, but reopening the stale merge "
+            f"({claimed.merged_sha[:12]}) timed out on events.lock ({exc}); "
+            f"re-run `ddflow claim {item}` to record item.reworked.",
+            id=item,
         )
-        return {}
 
 
 def _note_on_claim_safe(repo: Path, item: str, wt, agent: str) -> None:
@@ -358,6 +361,34 @@ def _note_on_claim_safe(repo: Path, item: str, wt, agent: str) -> None:
     except AppendLockTimeout:
         if wt is not None:
             wt.sync_note = "auto-sync: skipped (events.lock contended)"
+
+
+def _attach_claim_warnings(
+    out: O.Outcome,
+    stand: Path,
+    cfg,
+    lz,
+    stale_notes: list[str],
+    notes: list,
+    checked,
+    agent_id: str,
+    timeout_notes: list[str],
+    bug_globs: list[str] | None,
+) -> None:
+    """Attach glob, timeout, and bug-glob warnings to a successful claim outcome."""
+    warned = [
+        *missing_globs(stand, cfg, lz.globs),
+        *hot_file_warnings(cfg, lz.globs),
+        *stale_notes,
+        *_claim_warnings(notes, checked),
+        *_no_globs_warning(lz.globs, out.data["item"], agent_id),
+    ]
+    if warned:
+        out.data["glob_warnings"] = warned
+    if timeout_notes:
+        out.data["warnings"] = timeout_notes
+    if bug_globs:
+        out.data["globs_from_bug"] = bug_globs
 
 
 def _claim_once(  # noqa: PLR0913 -- the door's own flags
@@ -464,28 +495,21 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     # A re-claim of an already-merged item reopens its stale merge, recorded only once the
     # claim has otherwise succeeded: nothing after this point can refuse it, so a refusal
     # never strands the item half-reopened (B-rework-of-merged-item-keeps-stale-merge).
-    out.data.update(_reopen_stale_merge_safe(log, claimed, item, wt is not None, timeout_notes))
+    reopened = _reopen_stale_merge_safe(log, claimed, item, wt is not None, lz.holder)
+    if isinstance(reopened, O.Outcome):
+        return reopened
+    out.data.update(reopened)
     out.data.update(_restarted_abandoned(events, claimed, item))
     # A glob the item declares lives on the item's own branch, not the primary's: a re-claim
     # that rebinds to the item's recorded tree must check THAT tree, or a file committed on the
     # branch but missing (or moved) on main warns that it does not exist
     # (B-claim-glob-warning-ignores-item-tree).
     stand = Path(wt.path) if wt is not None else repo
-    warned = [
-        *missing_globs(stand, cfg, lz.globs),
-        *hot_file_warnings(cfg, lz.globs),
-        *stale_notes,
-        *_claim_warnings(notes, checked),
-        *_no_globs_warning(lz.globs, item, log.agent_id),
-    ]
-    if warned:
-        out.data["glob_warnings"] = warned
-    if timeout_notes:
-        out.data["warnings"] = timeout_notes
+    _attach_claim_warnings(
+        out, stand, cfg, lz, stale_notes, notes, checked, log.agent_id, timeout_notes, bug_globs
+    )
     out.data.update(OG.claim_fields(st, cfg, item, repo))
     out.data.update(_paused_fields(target_item))
-    if bug_globs:
-        out.data["globs_from_bug"] = bug_globs
     return _with_notes(out, notes)
 
 
