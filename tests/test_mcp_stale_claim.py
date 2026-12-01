@@ -223,21 +223,27 @@ def test_stale_server_claim_preserves_here_broke_and_claim_notes(
     res = _call(Server(project), {"id": "T1", "as_agent": "me"})
     assert res["_meta"]["exit"] == 0, _text(res)
     body = json.loads(res["content"][0]["text"])
-    for field in ("here", "broke", "claim_notes"):
-        assert field in body, f"missing {field!r} in fresh claim body: {sorted(body)}"
+    assert body["here"] is False
+    assert body["broke"] == []
+    assert body["claim_notes"] is None
 
 
 def test_stale_server_forwards_allow_older_version(
     project: Path, stale: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """B9db1e4d066: fresh-process route forwards `allow_older_version` as CLI flags."""
-    calls = _fake_fresh(monkeypatch, (0, '{"result": "ok"}', ""))
+    """B9db1e4d066: fresh-process route forwards `allow_older_version` end-to-end and rejects non-strings."""
+    # Non-string allow_older_version returns the same bad-arguments error as the in-process path.
+    bad = _call(Server(project), {"id": "T1", "as_agent": "me", "allow_older_version": True})
+    assert bad["isError"] is True
+    assert "bad arguments: allow_older_version must be a string" in _text(bad)
+
+    # Real fresh-process execution with allow_older_version succeeds through the CLI parser.
+    _break_in_process(monkeypatch)
     res = _call(
         Server(project),
         {"id": "T1", "as_agent": "me", "allow_older_version": "operator insisted"},
     )
-    assert res["isError"] is False
-    (argv,) = calls
-    assert "--allow-older-version" in argv
-    assert "--reason=operator insisted" in argv
+    assert res["isError"] is False and res["_meta"]["exit"] == 0, _text(res)
+    code, shown, _ = run_cli(project, "show", "T1")
+    assert code == 0 and "lease me" in shown
 
