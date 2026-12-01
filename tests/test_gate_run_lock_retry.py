@@ -181,26 +181,42 @@ def test_the_default_startup_limit_is_generous_not_the_old_30s_guess():
     assert _wait_for_marker.__defaults__ == (_STARTUP_LIMIT_S,)
 
 
-def test_wait_for_marker_reports_an_early_child_exit_at_once(tmp_path, monkeypatch):
-    # "At once" is proven by the polling step, not by a wall-clock guess that load could
-    # break: every pause the helper takes is short, so a dead child is noticed on the next
-    # poll, never after a coarse fixed wait.
-    pauses: list[float] = []
-    real_sleep = time.sleep
-    monkeypatch.setattr(time, "sleep", lambda s: (pauses.append(s), real_sleep(s)))
+def test_wait_for_marker_reports_an_early_child_exit_with_its_code_and_output(tmp_path):
     child = subprocess.Popen(
         [sys.executable, "-c", "import sys; sys.stderr.write('boom'); sys.exit(7)"],
         stderr=subprocess.PIPE,
         text=True,
     )
     try:
-        _wait_for_marker(tmp_path / "never", child, limit_s=600)
+        _wait_for_marker(tmp_path / "never", child, limit_s=60)
     except AssertionError as e:
         msg = str(e)
     else:
         raise AssertionError("an exited child must fail the wait")
-    assert max(pauses, default=0) <= 1  # short polls only
     assert "exited" in msg and "7" in msg and "boom" in msg
+
+
+def test_wait_for_marker_notices_a_dead_child_within_one_poll_step(tmp_path, monkeypatch):
+    # On a fake clock (no real waiting): the child is already dead, so the helper must
+    # report it before it has paused longer than one poll step, however large limit_s is.
+    now = [0.0]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(time, "sleep", lambda s: now.__setitem__(0, now[0] + s))
+
+    class DeadChild:
+        def poll(self):
+            return 7
+
+        def communicate(self, timeout=None):
+            return "", "boom"
+
+    try:
+        _wait_for_marker(tmp_path / "never", DeadChild(), limit_s=600)  # type: ignore[arg-type]
+    except AssertionError as e:
+        assert "exited with code 7" in str(e)
+    else:
+        raise AssertionError("an exited child must fail the wait")
+    assert now[0] <= 1.0  # at most one short pause passed, not a coarse fixed wait
 
 
 def test_wait_for_marker_names_the_elapsed_time_when_the_limit_passes(tmp_path):
