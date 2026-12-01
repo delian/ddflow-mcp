@@ -29,9 +29,11 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 from ...adapters.clock import DEFAULT as CLOCK
-from ...core.cutoff import CAPTURED_SIGNALS, CUT_OFF
+from ...core.cutoff import CUT_OFF
 from ...infra import proc as P
 
+#: The signals a run's owner captures and the process adapter clears before exec.
+CAPTURED = P.CAPTURED_SIGNALS
 #: How far up the process tree the sender's ancestry reads.
 ANCESTRY_MAX = 5
 #: Poll period of the watcher's wait, seconds: bounds how long a stopped run waits to join it.
@@ -162,7 +164,7 @@ class Watch:
 
 
 def _signums() -> list[int]:
-    return [int(getattr(signal, n)) for n in CAPTURED_SIGNALS if hasattr(signal, n)]
+    return [int(getattr(signal, n)) for n in CAPTURED if hasattr(signal, n)]
 
 
 @contextlib.contextmanager
@@ -188,7 +190,7 @@ def capturing(
 
     saved: dict[int, Any] = {}
     try:
-        for n in CAPTURED_SIGNALS:
+        for n in CAPTURED:
             if hasattr(signal, n):
                 saved[int(getattr(signal, n))] = signal.signal(getattr(signal, n), fallback)
         if callable(record):
