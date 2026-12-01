@@ -270,26 +270,6 @@
        }
       }
     ''',
-    'ddflow_companions': '''
-      {
-       "name": "ddflow_companions",
-       "description": "Which companion MCP servers serve this project's gates, which are installed, which an agent launches. Without them, agent gates pass on assertion. Exit 2: a default one is missing or unregistered. Read-only; never installs or launches.",
-       "inputSchema": {
-        "type": "object",
-        "properties": {
-         "no_probe": {
-          "type": "boolean",
-          "description": "Skip the detection probes (faster, less certain)."
-         },
-         "as_agent": {
-          "type": "string",
-          "description": "Subagent name, this call only."
-         }
-        },
-        "additionalProperties": false
-       }
-      }
-    ''',
     'ddflow_complete': '''
       {
        "name": "ddflow_complete",
@@ -797,6 +777,148 @@
          }
         },
         "additionalProperties": false
+       }
+      }
+    ''',
+    'ddflow_reviewers': '''
+      {
+       "name": "ddflow_reviewers",
+       "description": "Reviews, reviewers, companions and pull requests. Set `action`; required arguments in brackets: pr_sync, pr_status, pr_threads(id), companions, companions_verify, companions_add, detect, list, review(id), review_triage(id).",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "item": {
+          "type": "string",
+          "description": "Only this item (optional)."
+         },
+         "as_agent": {
+          "type": "string",
+          "description": "Subagent name, this call only."
+         },
+         "id": {
+          "type": "string",
+          "description": "Comma-separated ids; default: every installed one."
+         },
+         "thread": {
+          "type": "string",
+          "description": "Thread id, as listed."
+         },
+         "reply": {
+          "type": "string",
+          "description": "Reply text."
+         },
+         "resolve": {
+          "type": "boolean",
+          "description": "Resolve it."
+         },
+         "no_probe": {
+          "type": "boolean",
+          "description": "Skip the detection probes (faster, less certain)."
+         },
+         "agents": {
+          "type": "string",
+          "description": "Comma-separated agent keys (default: claude)."
+         },
+         "dry_run": {
+          "type": "boolean",
+          "description": "Report the exact entry that would be written; write nothing."
+         },
+         "write": {
+          "type": "boolean",
+          "description": "Append the discovered reviewers to .ddflow/local/reviewers.toml."
+         },
+         "shared": {
+          "type": "boolean",
+          "description": "With write: commit them to .ddflow/config.toml instead, for every clone. ..."
+         },
+         "gate": {
+          "type": "string",
+          "description": "critic|rubber_duck|rubber_duck,critic"
+         },
+         "intent": {
+          "type": "string",
+          "description": "What the change is MEANT to do; the reviewer flags where the diff disagrees. Defaults to the item's title and body."
+         },
+         "base": {
+          "type": "string",
+          "description": "Ref to diff against (default: the base branch)."
+         },
+         "context": {
+          "type": "string",
+          "description": "Extra context for the reviewer."
+         },
+         "commit": {
+          "type": "string",
+          "description": "Review this ONE landed commit (against its first parent) instead of the item's branch: the after-merge review, when ..."
+         },
+         "branch": {
+          "type": "string",
+          "description": "Review this branch against base, for an item claimed with no_worktree (default: the branch checked out where this ..."
+         },
+         "delta": {
+          "type": "boolean",
+          "description": "Recheck only what changed since the reviewed head."
+         },
+         "full": {
+          "type": "boolean",
+          "description": "Force a full round (when delta_default is on)."
+         },
+         "exclude": {
+          "type": "string",
+          "description": "Comma-separated globs left out of THIS review's diff instead of [review].exclude_globs (and the item's ..."
+         },
+         "include_pinned": {
+          "type": "boolean",
+          "description": "Send the files pins.toml owns too (golden snapshots, transcripts) for this review."
+         },
+         "chunk": {
+          "type": "array",
+          "description": "Re-review ONLY these chunk numbers (as the recorded review numbered them, e.g. [5]) and merge into that record; ...",
+          "items": {
+           "type": "string"
+          }
+         },
+         "approval": {
+          "type": "string",
+          "description": "an agent: 'request' files an operator approval to lift the review-round budget, then the approval id the refusal ..."
+         },
+         "finding": {
+          "type": "string",
+          "description": "Finding #N or digest prefix (6+ hex)."
+         },
+         "verdict": {
+          "type": "string",
+          "description": "refuted or confirmed."
+         },
+         "probe": {
+          "type": "string",
+          "description": "The evidence for the verdict."
+         },
+         "replace": {
+          "type": "boolean",
+          "description": "Required for every settled-finding re-triage."
+         },
+         "action": {
+          "type": "string",
+          "enum": [
+           "pr_sync",
+           "pr_status",
+           "pr_threads",
+           "companions",
+           "companions_verify",
+           "companions_add",
+           "detect",
+           "list",
+           "review",
+           "review_triage"
+          ],
+          "description": "What to do; see the tool description for each action's arguments."
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "action"
+        ]
        }
       }
     ''',
@@ -1614,7 +1736,6 @@
     'ddflow_brief',
     'ddflow_bug',
     'ddflow_claim',
-    'ddflow_companions',
     'ddflow_complete',
     'ddflow_gate',
     'ddflow_heartbeat',
@@ -1623,6 +1744,7 @@
     'ddflow_memory',
     'ddflow_merge',
     'ddflow_next',
+    'ddflow_reviewers',
     'ddflow_rule',
     'ddflow_session',
     'ddflow_show',
