@@ -402,10 +402,10 @@ def test_plan_for_unmeasurable_expired_lease_offers_release_then_claim_without_f
     not measure must not offer `claim <id> --force`, because agents cannot use `--force`
     and `recover --apply` leaves the entry untouched; it names plain `release` then
     `claim`, which works without `--force`."""
+    import time
+
     from ddflow.api import lifecycle as LC
     from ddflow.api import reporting as RP_API
-
-    import time
 
     _crashed_leaves_work(repo, work=False)
     # Mark this clone as different from the holder's clone so the tree cannot be measured here;
