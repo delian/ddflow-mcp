@@ -21,7 +21,6 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from ddflow.config import Config
-from ddflow.config_sections.agent import router_coverage_notes
 from ddflow.core.model import fold
 from ddflow.services import gates as G
 from ddflow.services.gates.reviewers import independence_tier
@@ -152,6 +151,8 @@ def test_a_single_family_author_with_a_same_family_reviewer_is_still_refused(log
 
 
 def test_routers_load_from_toml_and_appear_in_config_explain(tmp_path):
+    from ddflow.config_sections.agent import router_coverage_notes
+
     (tmp_path / ".ddflow").mkdir()
     (tmp_path / ".ddflow" / "config.toml").write_text(
         '[agent]\nrouters = { hydrafusion = ["anthropic", "openai"] }\n', "utf-8"
