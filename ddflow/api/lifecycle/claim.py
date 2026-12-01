@@ -287,6 +287,79 @@ def _no_globs_warning(globs: list[str], item: str, agent: str) -> list[str]:
     ]
 
 
+def _bind_tree_safe(
+    repo: Path,
+    log,
+    cfg,
+    st,
+    item: str,
+    want,
+    held_before: bool,
+    called_from: Path | None,
+    no_worktree: bool,
+    holder: str,
+) -> _Bound | O.Outcome:
+    """Bind the worktree, rolling back a fresh lease if events.lock times out."""
+    try:
+        return _bind_tree(repo, log, cfg, st, item, want, held_before, called_from, no_worktree)
+    except AppendLockTimeout as exc:
+        # The lease is already committed; release it if we just acquired it so we do not
+        # return could-not-run while holding a live lease. If even the release times out
+        # (or the caller already held it), report the held lease instead of exiting 2
+        # (B-claim-timeout-after-lease).
+        if not held_before:
+            try:
+                _undo_claim(log, item, held_before, "claim timed out: could not bind worktree")
+            except AppendLockTimeout:
+                pass
+            else:
+                raise
+        return O.failed(
+            "item.claimed",
+            f"lease is held by {holder}, but binding the worktree timed out on "
+            f"events.lock ({exc}); re-run `ddflow claim {item}` to rebind.",
+            id=item,
+        )
+
+
+def _record_started(log, cfg, item: str, timeout_notes: list[str]) -> None:
+    """Record item.started and default choices in one transaction; best-effort on lock timeout."""
+    try:
+        with log.transaction():
+            log.append("item.started", item, {})
+            # The first branch made is where the branching model starts to matter: an unmade
+            # choice is defaulted here, on the record, and followed from now on.
+            CHO.adopt_defaults(log, cfg, ["model", "integration"])
+    except AppendLockTimeout:
+        timeout_notes.append(
+            "events.lock contended after binding worktree: item.started was not recorded; "
+            "lease and worktree are active."
+        )
+
+
+def _reopen_stale_merge_safe(
+    log, claimed, item: str, tree_bound: bool, timeout_notes: list[str]
+) -> dict[str, str]:
+    """Reopen a stale merge, recording a warning instead of aborting on lock timeout."""
+    try:
+        return _reopen_stale_merge(log, claimed, item, tree_bound)
+    except AppendLockTimeout:
+        timeout_notes.append(
+            "events.lock contended after binding worktree: item.reworked was not recorded; "
+            f"re-run `ddflow claim {item}` if merged_sha is still set."
+        )
+        return {}
+
+
+def _note_on_claim_safe(repo: Path, item: str, wt, agent: str) -> None:
+    """Auto-sync an existing tree on claim; skip rather than aborting on lock timeout."""
+    try:
+        note_on_claim(repo, item, wt, agent)
+    except AppendLockTimeout:
+        if wt is not None:
+            wt.sync_note = "auto-sync: skipped (events.lock contended)"
+
+
 def _claim_once(  # noqa: PLR0913 -- the door's own flags
     repo: Path,
     item: str,
@@ -357,28 +430,9 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
         return lz
 
     _leave_line(repo, log.agent_id, item)
-    try:
-        bound = _bind_tree(repo, log, cfg, st, item, want, held_before, called_from, no_worktree)
-    except AppendLockTimeout as exc:
-        # The lease is already committed; release it if we just acquired it so we do not
-        # return could-not-run while holding a live lease. If even the release times out
-        # (or the caller already held it), report the held lease instead of exiting 2
-        # (B-claim-timeout-after-lease).
-        released = False
-        if not held_before:
-            try:
-                _undo_claim(log, item, held_before, "claim timed out: could not bind worktree")
-                released = True
-            except AppendLockTimeout:
-                pass
-        if released:
-            raise
-        return O.failed(
-            "item.claimed",
-            f"lease is held by {lz.holder}, but binding the worktree timed out on "
-            f"events.lock ({exc}); re-run `ddflow claim {item}` to rebind.",
-            id=item,
-        )
+    bound = _bind_tree_safe(
+        repo, log, cfg, st, item, want, held_before, called_from, no_worktree, lz.holder
+    )
     if isinstance(bound, O.Outcome):
         return bound
     wt = bound.wt
@@ -387,25 +441,11 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
         _undo_claim(log, item, held_before, "claim refused: submodule not initialised")
         return checked
     _bring_local_files(repo, cfg, wt)
-    try:
-        note_on_claim(repo, item, wt, agent)  # a bound existing tree may lag its base (auto_sync)
-    except AppendLockTimeout:
-        if wt is not None:
-            wt.sync_note = "auto-sync: skipped (events.lock contended)"
+    _note_on_claim_safe(repo, item, wt, agent)  # a bound existing tree may lag its base (auto_sync)
     if wt is not None:  # a pin file merges through its driver in the tree an agent works in
         PM.ensure_driver(Path(wt.path), cfg)
     timeout_notes: list[str] = []
-    try:
-        with log.transaction():
-            log.append("item.started", item, {})
-            # The first branch made is where the branching model starts to matter: an unmade
-            # choice is defaulted here, on the record, and followed from now on.
-            CHO.adopt_defaults(log, cfg, ["model", "integration"])
-    except AppendLockTimeout:
-        timeout_notes.append(
-            "events.lock contended after binding worktree: item.started was not recorded; "
-            "lease and worktree are active."
-        )
+    _record_started(log, cfg, item, timeout_notes)
     target_item = st.items.get(item)
     port = _apply_port(repo, cfg, log, st, item, target_item, wt, bound.ours)
     # A REBOUND or ADOPTED tree is the resume path (its branch, and whatever work it still
@@ -424,13 +464,7 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     # A re-claim of an already-merged item reopens its stale merge, recorded only once the
     # claim has otherwise succeeded: nothing after this point can refuse it, so a refusal
     # never strands the item half-reopened (B-rework-of-merged-item-keeps-stale-merge).
-    try:
-        out.data.update(_reopen_stale_merge(log, claimed, item, wt is not None))
-    except AppendLockTimeout:
-        timeout_notes.append(
-            "events.lock contended after binding worktree: item.reworked was not recorded; "
-            f"re-run `ddflow claim {item}` if merged_sha is still set."
-        )
+    out.data.update(_reopen_stale_merge_safe(log, claimed, item, wt is not None, timeout_notes))
     out.data.update(_restarted_abandoned(events, claimed, item))
     # A glob the item declares lives on the item's own branch, not the primary's: a re-claim
     # that rebinds to the item's recorded tree must check THAT tree, or a file committed on the
