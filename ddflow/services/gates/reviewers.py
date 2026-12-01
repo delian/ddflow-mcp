@@ -12,6 +12,7 @@ from ...config_sections.agent import family_name_of
 from ...core.bookkeeping import STATE_EXCLUDE
 from ...core.digest import content_digest, hasher
 from ...core.model import State
+from ...core.weights import same_weights
 from ...infra import git as GIT
 from ..approvals import hints
 from .defs import DEFAULT_GATES, GateDef
@@ -259,14 +260,10 @@ def reviewer_independence(
     return tier != "none", why
 
 
-def _bare(model: str) -> str:
-    """A model id without its provider prefix, lowercased: `a/claude-x` is `claude-x`."""
-    return model.strip().lower().rsplit("/", 1)[-1]
-
-
 def is_author_model(model: str, author: str) -> bool:
-    """Is ``model`` the author's own model (the hard floor), prefix and case blind?"""
-    return bool(_bare(model)) and _bare(model) == _bare(author)
+    """Is ``model`` the author's own weights (the hard floor), however the id is spelled?
+    Prefix, case, server tag, quantisation and naming style make no other model."""
+    return same_weights(model, author)
 
 
 def review_tier(cfg: Config, author_model: str, rev_model: str, rev_family: str = "") -> str:
@@ -281,19 +278,15 @@ def review_tier(cfg: Config, author_model: str, rev_model: str, rev_family: str 
         .strip()
         .lower()
     )
-    # A provider prefix does not make another model: compare the last path segment.
-    m, a = _bare(rev_model), _bare(author_model)
-    if not fam or (routed is None and not author_fam) or (m and m == a):
+    own = is_author_model(rev_model, author_model)
+    if not fam or (routed is None and not author_fam) or own:
         return "none"  # nothing established, or the author's own model
     if fam not in (routed if routed is not None else [author_fam]):
         return "family"
     bare = bool(family_name_of(author_model, cfg.agent.families))
     named_family = bool(family_name_of(rev_model, cfg.agent.families))  # a family is no model
-    return (
-        "model"
-        if routed is None and m and a and m != a and not bare and not named_family
-        else "none"
-    )
+    named = bool(rev_model.strip()) and bool(author_model.strip())
+    return "model" if routed is None and named and not bare and not named_family else "none"
 
 
 def model_tier_of(state: State, cfg: Config, item_id: str, author_model: str, gates, fams) -> str:

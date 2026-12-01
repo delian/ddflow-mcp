@@ -649,6 +649,13 @@ defaults the reviewer to the agent id, so a `standards` gate recorded with no `-
 arrived as family "host-12345", compared unequal to "anthropic", and satisfied the
 independence requirement on its own.)
 
+**The author's own weights never count, however the id is spelled.** A repository prefix, a
+server tag (`qwen3:32b`, `:latest`, `[1m]`), a quantisation or file format (`-q4_k_m`, `-AWQ`,
+`.gguf`), `-Instruct`, `.` against `-`, and a release date on one side only make no other model:
+`Qwen/Qwen3-32B` cannot review `qwen3:32b-q8_0`. Another size, generation or variant (`-mini`,
+`-coder`) is another model. Where one id leaves out the size or the date, the two are taken as
+the same. A deployment's private suffix cannot be recognised from the name.
+
 `--model` on `gate record` names the *reviewer*; the author's model is `complete --model`
 (or the one declared at `session start`). Recording the author's own model on a reviewer
 gate used to overwrite the reviewer's, and `complete` then judged independence against the
