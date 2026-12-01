@@ -23,7 +23,7 @@ VERB = "gate.skip.failed_review"
 
 @pytest.fixture(autouse=True)
 def _a_person(monkeypatch, tmp_path):
-    for var in ("DDFLOW_AGENT", *AP.HARNESS_MARKERS):
+    for var in ("DDFLOW_AGENT", "DDFLOW_APPROVALS_FORBID_CHAT_FOR_T3", *AP.HARNESS_MARKERS):
         monkeypatch.delenv(var, raising=False)
     # Descriptor paths resolve below an isolated HOME; configured stores stay in tmp_path too.
     # The old constant is patched as well so the regression still fails safely on unfixed code.

@@ -16,11 +16,10 @@ file. Accepted for tier T2 only -- except a TYPED answer to a T3 act when the op
 from __future__ import annotations
 
 import json
-import os
-import stat
 from pathlib import Path
 from typing import Any
 
+from ddflow.adapters import approval_site as _site
 from ddflow.services.approvals import harness as _facade  # old callers patch H.find at runtime
 
 from ....config import Config
@@ -42,33 +41,12 @@ TYPED_PROOF = "typed:"
 #: The grade a tier-3 act approved by a typed chat answer carries in the audit trail.
 GRADE_T3_CHAT = "L2-typed"
 KNOB_T3 = "approvals.accept_chat_for_t3"
-_TRUE = ("1", "true", "yes", "on")
 
 
-def _forbidden(cfg: Config) -> bool:
-    """`forbid_chat_for_t3` true in ANY layer (the merged value, each file layer read raw, the
-    environment): a later layer saying false must not undo a tightening below it."""
-    if cfg.approvals.forbid_chat_for_t3:
-        return True
-    if os.environ.get("DDFLOW_APPROVALS_FORBID_CHAT_FOR_T3", "").strip().lower() in _TRUE:
-        return True
-    if cfg.root is None:
-        return False
-    for layer in LAYERS:
-        path = layer_path(cfg.root, layer)
-        try:
-            if not stat.S_ISREG(os.stat(path).st_mode):
-                continue  # the config loader skips a non-regular file too; opening a FIFO would hang
-            data = read_toml(path)
-        except FileNotFoundError:
-            if os.path.islink(path):
-                return True  # a dangling symlink is a layer that exists and cannot be read: fail closed
-            continue  # no such layer (a missing parent directory is the same absence)
-        except (OSError, ValueError):
-            return True  # a layer that exists and cannot be read may be the one that forbids: fail closed
-        if (data.get("approvals") or {}).get("forbid_chat_for_t3") is True:
-            return True
-    return False
+def _forbidden(cfg: Config, *, site: _site.ApprovalSite | None = None) -> bool:
+    """Resolve ambient approval restrictions through the policy adapter, never inline OS state."""
+    layers = [layer_path(cfg.root, layer) for layer in LAYERS] if cfg.root is not None else []
+    return (site or _site.DEFAULT).forbidden(cfg, layers, read_toml)
 
 
 def chat_t3(cfg: Config) -> bool:

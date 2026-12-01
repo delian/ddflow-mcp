@@ -133,7 +133,7 @@ def test_an_operation_prefix_does_not_turn_an_ordinary_result_into_native_eviden
 
     hit = H.scan(path, question, row["id"], operation)
     assert len(hit) == 1 and hit[0].channel == "transcript"
-    assert not H._proves(hit[0], "codex:call:0")
+    assert not H._proves(hit[0], f"{operation}:call:0")
 
 
 def test_a_session_proof_cannot_impersonate_a_declared_native_operation(cfg, tmp_path, monkeypatch):
@@ -262,14 +262,14 @@ def test_multiple_native_owners_keep_their_transcript_order(log, cfg, monkeypatc
         cfg,
         "rollout-multi-owner",
         [
-            *_native_answer_rows(question, yes, no, "ask_b", "call_older"),
-            *_native_answer_rows(question, no, yes, "ask_a", "call_newer"),
+            *_native_answer_rows(question, yes, no, "ask_a", "call_older"),
+            *_native_answer_rows(question, no, yes, "ask_b", "call_newer"),
         ],
     )
 
     hit = H.find(cfg, row)
     assert hit is not None and hit.answer == no
-    assert hit.tool_use_id == "ask_a:call_newer:0"
+    assert hit.tool_use_id == "ask_b:call_newer:0"
 
 
 def test_old_codex_reply_proof_is_not_accepted_under_another_registered_harness(
@@ -413,6 +413,7 @@ def test_transcript_caches_are_bounded_and_broken_files_are_skipped(cfg):
     assert H._lines_cached.cache_info().maxsize == 64
     assert H._answers_cached.cache_info().maxsize == 64
     assert H._typed_cached.cache_info().maxsize == 64
+    assert H._lines(str(good.parent / "missing.jsonl")) == ()
     assert root.is_dir()  # the fabricated root, never a host transcript directory
 
 

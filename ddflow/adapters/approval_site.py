@@ -1,0 +1,68 @@
+"""Ambient configuration input for harness-chat tier restrictions (the ApprovalSite port).
+
+The service owns the decision and its structured descriptors; this adapter owns the real
+process environment and layer-file reads. Tests/embedding hosts inject the same small port
+instead of the service consulting ambient OS state itself.
+"""
+
+from __future__ import annotations
+
+import os
+import stat
+from collections.abc import Callable, Iterable
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+
+from .ports import port
+
+if TYPE_CHECKING:
+    from ..config import Config
+
+_TRUE = ("1", "true", "yes", "on")
+
+
+@port
+@runtime_checkable
+class ApprovalSite(Protocol):
+    """Layer/environment input for a T3 chat restriction."""
+
+    def forbidden(
+        self,
+        cfg: Config,
+        layers: Iterable[Path],
+        load: Callable[[Path], dict[str, Any]],
+    ) -> bool:
+        """Any supplied layer or environment answer forbids chat-opted T3 approval."""
+
+
+class SystemApprovalSite:
+    """The real process environment and configuration files."""
+
+    def forbidden(
+        self,
+        cfg: Config,
+        layers: Iterable[Path],
+        load: Callable[[Path], dict[str, Any]],
+    ) -> bool:
+        """A tightening in ANY layer wins, including a layer that cannot be read."""
+        if cfg.approvals.forbid_chat_for_t3:
+            return True
+        if os.environ.get("DDFLOW_APPROVALS_FORBID_CHAT_FOR_T3", "").strip().lower() in _TRUE:
+            return True
+        for path in layers:
+            try:
+                if not stat.S_ISREG(os.stat(path).st_mode):
+                    continue  # the config loader skips non-regular files; opening a FIFO would hang
+                data = load(path)
+            except FileNotFoundError:
+                if os.path.islink(path):
+                    return True  # a dangling symlink exists but cannot be read: fail closed
+                continue  # a missing parent directory is the same absence
+            except (OSError, ValueError):
+                return True  # an unreadable layer may be the one that forbids
+            if (data.get("approvals") or {}).get("forbid_chat_for_t3") is True:
+                return True
+        return False
+
+
+DEFAULT = SystemApprovalSite()

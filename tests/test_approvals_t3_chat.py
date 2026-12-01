@@ -82,6 +82,17 @@ def _typed(row):
             "message": {"content": f"approve {row['id']} {row['digest'][:8]}"}}  # fmt: skip
 
 
+def test_t3_restriction_can_be_injected_without_touching_ambient_state(cfg):
+    class Site:
+        def forbidden(self, config, layers, load):
+            return config.approvals.forbid_chat_for_t3 is True
+
+    cfg.approvals.forbid_chat_for_t3 = True
+    assert H._forbidden(cfg, site=Site()) is True
+    cfg.approvals.forbid_chat_for_t3 = False
+    assert H._forbidden(cfg, site=Site()) is False
+
+
 def test_a_typed_answer_approves_a_t3_act_and_is_graded(log, cfg):
     row = _file(log, cfg)
     assert row["min_level"] == 4

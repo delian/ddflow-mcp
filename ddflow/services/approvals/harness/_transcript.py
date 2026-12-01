@@ -158,7 +158,10 @@ def _lines(path: str) -> tuple[str, ...]:
 
 @lru_cache(maxsize=64)
 def _lines_cached(path: str, mtime_ns: int, size: int, ctime_ns: int = -1) -> tuple[str, ...]:
-    return tuple(Path(path).read_text(errors="replace").splitlines())
+    try:
+        return tuple(Path(path).read_text(errors="replace").splitlines())
+    except OSError:
+        return ()  # a discovered file rotated away is unavailable, never an exception per ask
 
 
 def _answers_of(

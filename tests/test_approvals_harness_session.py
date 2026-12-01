@@ -285,6 +285,12 @@ def test_the_newest_answer_across_both_channels_wins(log, cfg):
     )
     assert H.find(cfg, row).tool_use_id == "U1"  # 2026-10-23 > 1970: the newer Claude answer
 
+    con = sqlite3.connect(kilo)
+    con.execute("UPDATE part SET time_created = ? WHERE id = ?", (9999999999999, part["id"]))
+    con.commit()
+    con.close()
+    assert H.find(cfg, row).tool_use_id == "kilo:prt_1"  # reverse: the newer SQLite answer
+
 
 def test_an_answer_in_kilo_to_the_canonical_ask_is_auto_attested_to_approved(log, cfg):
     """The auto-attest loop flips a canonical answered Kilo question to approved."""

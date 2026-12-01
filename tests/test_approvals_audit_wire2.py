@@ -152,6 +152,7 @@ def test_scan_session_store_skips_a_null_timestamp_or_data_row(monkeypatch):
             (5, 123, "[]"),
         )
 
+    H._question_parts_cached.cache_clear()  # do not inherit the preceding test's missing-file miss
     monkeypatch.setattr(H._session, "_question_parts", malformed_rows)
     # A NULL/non-numeric time_created or NULL data row is dropped, not compared
     # (Bdb4ef97bd5: `None < x` and `"str" < x` raise). The call assertion proves the
