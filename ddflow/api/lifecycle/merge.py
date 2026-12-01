@@ -123,6 +123,23 @@ def _say_proof_comes_later(repo, cfg, st, item, target, say) -> None:
         )
 
 
+def _land(repo, cfg, wt, item: str, proof, message: str):
+    """``(git's merge, None)``, or ``(None, refusal)`` when the target moved since the run.
+    After a standalone run the commit that was run lands, not the branch's newer tip."""
+    if (moved := _target_moved(repo, item, wt.base, proof)) is not None:
+        return None, moved
+    landing = replace(wt, branch=proof.source_sha) if proof else wt
+    return W.merge(repo, cfg, landing, message=message), None
+
+
+def _source(repo, cfg, st, it, target: str, branch: str, called_from, say):
+    """What to land (`_what_to_land`), or why not -- a red working branch first, before
+    any git action (DX-main-red-state: `hold` and a target that does not resolve)."""
+    if (held_back := _main_red_gate(repo, cfg, st, it.id, target, say)) is not None:
+        return held_back
+    return _what_to_land(repo, cfg, st, it, target, branch, called_from)
+
+
 def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may override, plus where it stands
     repo: Path,
     item: str,
@@ -210,10 +227,8 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
             "worktree.merged", f"cannot merge {item}: {blocked}", id=item, sha="", dirty=[]
         )
     target = FS.target(repo, cfg, it, st)
-    if (held_back := _main_red_gate(repo, cfg, st, item, target, on_progress)) is not None:
-        return held_back  # DX-main-red-state: the working branch is red; this does not fix it
     borrowed = not it.worktree  # claimed --no-worktree: land the branch it was worked on
-    source = _what_to_land(repo, cfg, st, it, target, branch, called_from)
+    source = _source(repo, cfg, st, it, target, branch, called_from, on_progress)
     if isinstance(source, O.Outcome):
         return source
     wt, dirty, outside = source
@@ -280,12 +295,11 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     # as "landed anyway". Under ff-only the helper commits nothing, so `landed_before` equals
     # `merge_since`: still the right read for `_landed_anyway`, just with no shard commit stepped.
     landed_before = W.rev(repo, wt.base)
-    if (moved := _target_moved(repo, item, wt.base, proof)) is not None:
-        return moved
     (on_progress or (lambda _line: None))(f"merging {wt.branch} into {wt.base} ...")
     renew()
-    landing = replace(wt, branch=proof.source_sha) if proof else wt
-    r = W.merge(repo, cfg, landing, message=message or f"merge {item}: {it.title}")
+    r, moved = _land(repo, cfg, wt, item, proof, message or f"merge {item}: {it.title}")
+    if moved is not None:
+        return moved
     landed_note = _landed_note(repo, wt, landed_before, branch_head, r)
     if (
         failed := _failed_landing_outcome(

@@ -24,6 +24,7 @@ from typing import Any
 from ..config import Config
 from ..core.bookkeeping import is_state
 from ..core.globs import match as globs_match
+from ..infra import proc as P
 from ..infra import worktree as W
 from . import changes as CH
 from . import ci_scope as CS
@@ -117,41 +118,63 @@ def _undetermined(why: str) -> _Chosen:
     return _Chosen(result=UNDETERMINED, why=why)
 
 
-def _choose(cfg: Config, tree: Path, base: str) -> _Chosen:
-    """The tests of the change ``base``..HEAD of ``tree``, one selection per changed code file
-    so that one covered file never vouches for an uncovered one."""
-    changed = CH.changed_paths(tree, base, include=("committed",))
-    listed = TS._listed(tree)
+def _covering(
+    cfg: Config, tree: Path, base: str, listed: list[str], group: list[str], required: bool
+) -> tuple[set[str], set[str], _Chosen | None]:
+    """``(tests, hubs not passed, why not)`` the selector gives for ``group``."""
+    bounds = {**TSC.limits(cfg), "max_files": 0}  # a budget cut would make the run partial
+    sel = TS.select(tree, base, changed=group, listed=listed, **bounds)
+    named = _some(group)
+    why = None
+    tests: set[str] = set()
+    cut_at: set[str] = set()
+    if sel is None:
+        why = _Chosen(result=UNAVAILABLE, why=f"the selector could not read {named}")
+    elif sel.full:
+        why = _undetermined(f"no bounded set of tests covers {named}: {sel.full}")
+    elif sel.unparsed:
+        why = _undetermined(f"coverage of {named} is unknown: unread {_some(sel.unparsed)}")
+    elif sel.cut:
+        why = _Chosen(result=PARTIAL, why=f"the selection for {named} was cut")
+    else:
+        tests = {t.path for t in sel.tests if (tree / t.path).is_file()}
+        cut_at = set(sel.cut_at)
+        if required and not tests:
+            why = _undetermined(f"no test covers {named}")
+    return tests, cut_at, why
+
+
+def _unbounded(changed: list[str] | None, listed: list[str] | None) -> _Chosen | None:
+    """Why the change as a whole cannot be selected for, or None."""
     if changed is None or listed is None:
         return _Chosen(result=UNAVAILABLE, why="git could not say what the merge would change")
-    changed = [c for c in changed if not is_state(c)]
     if not changed:
         return _undetermined("no test can be determined: only ddflow records change")
     if why := CS._infrastructure(changed):
         return _undetermined(f"no test can be determined: {why}")
+    return None
+
+
+def _choose(cfg: Config, tree: Path, base: str) -> _Chosen:
+    """The tests of the change ``base``..HEAD of ``tree``, one selection per changed code file
+    so that one covered file never vouches for an uncovered one."""
+    found_paths = CH.changed_paths(tree, base, include=("committed",))
+    changed = None if found_paths is None else [c for c in found_paths if not is_state(c)]
+    listed = TS._listed(tree)
+    if why := _unbounded(changed, listed):
+        return why
     own = {c for c in changed if TS.is_test_file(c) and (tree / c).is_file()}
     rest = [c for c in changed if not TS.is_test_file(c)]
     docs = [c for c in rest if any(globs_match(c, g) for g in cfg.gates.doc_globs)]
-    code = [c for c in rest if c not in docs]
-    bounds = {**TSC.limits(cfg), "max_files": 0}  # a budget cut would make the run partial
+    groups = [([c], True) for c in rest if c not in docs] + ([(docs, False)] if docs else [])
     found: set[str] = set()
     cut_at: set[str] = set()
-    for group, required in [([c], True) for c in code] + ([(docs, False)] if docs else []):
-        sel = TS.select(tree, base, changed=group, listed=listed, **bounds)
-        named = _some(group)
-        if sel is None:
-            return _Chosen(result=UNAVAILABLE, why=f"the selector could not read {named}")
-        if sel.full:
-            return _undetermined(f"no bounded set of tests covers {named}: {sel.full}")
-        if sel.unparsed:
-            return _undetermined(f"coverage of {named} is unknown: unread {_some(sel.unparsed)}")
-        if sel.cut:
-            return _Chosen(result=PARTIAL, why=f"the selection for {named} was cut")
-        tests = {t.path for t in sel.tests if (tree / t.path).is_file()}
-        if required and not tests:
-            return _undetermined(f"no test covers {named}")
+    for group, required in groups:
+        tests, hubs, refused = _covering(cfg, tree, base, listed, group, required)
+        if refused is not None:
+            return refused
         found |= tests
-        cut_at |= set(sel.cut_at)
+        cut_at |= hubs
     if not own and not found:
         return _undetermined(f"no test covers the change ({_some(changed)})")
     covering = (found | set(CS.always_tests(cfg, tree))) - own
@@ -220,7 +243,7 @@ def prove(
     tick: Callable[[], None] | None = None,
     tick_s: float = 0,
 ) -> Proof:
-    """Run the change's tests on ``source_sha`` merged with ``target_sha``. Never raises."""
+    """Run the change's tests on ``source_sha`` merged with ``target_sha``."""
     base = Proof(source_sha, target_sha, UNAVAILABLE)
     gdef = load_gates(repo, cfg).get(MW.UNIT_TESTS)
     if gdef is None or not gdef.is_command_gate:
@@ -236,7 +259,8 @@ def prove(
             if chosen.result:
                 return replace(base, result=chosen.result, why=chosen.why)
             said = _run(cfg, tree, gdef, chosen, keep_output=keep_output, tick=tick, tick_s=tick_s)
-    except Exception as exc:  # a run that broke is a run that did not happen: hold, say why
+    # A run that broke is a run that did not happen: hold, and say why.
+    except (OSError, ValueError, RuntimeError, P.TimeoutExpired) as exc:
         return replace(base, why=f"the standalone run broke ({type(exc).__name__}: {exc})"[:600])
     red = set(red_ids)
     return replace(

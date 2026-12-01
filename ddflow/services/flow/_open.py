@@ -145,31 +145,44 @@ def open_request(
     CH.adopt_defaults(log, cfg, ["pr_merge", "on_changes_requested", "stack"])
     out.ok, out.number, out.url = True, info.number, info.url
     if cfg.flow.pr_merge == "auto" and on is None:
-        # A red base under promiscuous: auto-merge is asked only for a head that passed.
-        held, proof = RP.forge_merge_hold(
-            repo,
-            cfg,
-            _state(log),
-            item_id,
-            base=out.base,
-            head_sha=info.head_sha,
-            tip=lambda: _remote_tip(repo, cfg, out.base),
-        )
-        if proof is not None:
-            out.warnings.append(proof.text())
-        if held:
-            out.warnings.append(f"auto-merge not requested: {held}")
-            return out
-        try:
-            forge.merge(
-                info.number,
-                strategy=cfg.worktree.merge_strategy,
-                head_sha=info.head_sha,
-                auto=True,
-            )
-        except (FG.ForgeError, FG.ForgeUnavailable) as exc:
-            out.warnings.append(
-                f"auto-merge could not be requested ({exc}); `pr sync` will still "
-                f"complete the item once a person merges it."
-            )
+        _request_auto_merge(repo, cfg, log, forge, item_id, info, out)
     return out
+
+
+def _request_auto_merge(
+    repo: Path,
+    cfg: Config,
+    log: EventLog,
+    forge: FG.Forge,
+    item_id: str,
+    info: FG.PRInfo,
+    out: Opened,
+) -> None:
+    """`[flow].pr_merge = "auto"`: ask the forge to merge once it may. On a red base under
+    promiscuous it is asked only for a head whose tests passed standalone."""
+    held, proof = RP.forge_merge_hold(
+        repo,
+        cfg,
+        _state(log),
+        item_id,
+        base=out.base,
+        head_sha=info.head_sha,
+        tip=lambda: _remote_tip(repo, cfg, out.base),
+    )
+    if proof is not None:
+        out.warnings.append(proof.text())
+    if held:
+        out.warnings.append(f"auto-merge not requested: {held}")
+        return
+    try:
+        forge.merge(
+            info.number,
+            strategy=cfg.worktree.merge_strategy,
+            head_sha=info.head_sha,
+            auto=True,
+        )
+    except (FG.ForgeError, FG.ForgeUnavailable) as exc:
+        out.warnings.append(
+            f"auto-merge could not be requested ({exc}); `pr sync` will still "
+            f"complete the item once a person merges it."
+        )

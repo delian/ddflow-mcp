@@ -494,7 +494,7 @@ def _apply(
     if not ready:
         rep.waiting.append(_waiting(it.id, info))
         return
-    if _held_for_a_person(cfg, it, info, rep) or _held_for_red(repo, cfg, log, it, info, rep):
+    if _held_back(repo, cfg, log, it, info, rep):
         return
     try:
         # The target's tip BEFORE the forge merges: where a rebase's commits will start.
@@ -565,6 +565,13 @@ def _held_for_a_person(cfg: Config, it: Item, info: FG.PRInfo, rep: SyncReport) 
         row["bot_approvals"] = list(person.bots)
     rep.waiting.append(row)
     return True
+
+
+def _held_back(
+    repo: Path, cfg: Config, log: EventLog, it: Item, info: FG.PRInfo, rep: SyncReport
+) -> bool:
+    """May ddflow not ask the forge to merge now: no person approved, or the base is red."""
+    return _held_for_a_person(cfg, it, info, rep) or _held_for_red(repo, cfg, log, it, info, rep)
 
 
 def _held_for_red(
