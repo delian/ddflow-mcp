@@ -207,13 +207,14 @@ def progress_text(
     cfg: Any, agent: str, elapsed_s: float, directory: Path | str | None = None
 ) -> str:
     """One line saying what a foreground ``ci`` gate is doing, read-only from the suite lock:
-    ``testing`` when ``agent`` holds a slot, ``queued`` when suites run or wait ahead of it,
-    else that no suite entry exists yet (starting, or running a selected set that takes no
-    slot). A caller blocked in the gate otherwise cannot tell a live queue from a stall
+    ``testing`` when ``agent`` is the exact holder of a slot (the holder label is the agent id
+    `ci run` was started under), ``busy`` when other suites run or wait but none is this run's
+    (it may be queued under another label, between stages, or a selected set that takes no
+    slot), else that no suite entry exists. A caller blocked in the gate otherwise cannot tell a live queue from a stall
     (B-ci-gate-silent-progress)."""
     held, waiting = running(cfg, directory)
     secs = f"{int(elapsed_s)}s"
-    mine = next((r for r in held if agent and agent in str(r.get("holder", ""))), None)
+    mine = next((r for r in held if agent and r.get("holder") == agent), None)
     others = len(held) - (1 if mine else 0)
     plural = "suite" if others == 1 else "suites"
     if mine is not None:
@@ -223,8 +224,9 @@ def progress_text(
         )
     if held or waiting:
         return (
-            f"ci gate: queued ({len(held)} {'suite' if len(held) == 1 else 'suites'} running, "
-            f"{waiting} waiting), {secs} elapsed"
+            f"ci gate: running; the suite lock is busy ({len(held)} "
+            f"{'suite' if len(held) == 1 else 'suites'} running, {waiting} waiting, none of them "
+            f"this run's), {secs} elapsed"
         )
     return f"ci gate: running, no suite queue entry (starting or selected), {secs} elapsed"
 

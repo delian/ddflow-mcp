@@ -8,7 +8,6 @@ from __future__ import annotations
 import contextlib
 import sys
 import threading
-import time
 from collections.abc import Callable, Iterator
 from contextlib import nullcontext
 from dataclasses import replace
@@ -418,19 +417,23 @@ def _progress_watch(
     block ends. The gate captures its command's output, so without this a foreground caller
     cannot tell a queued or testing run from a stalled one (B-ci-gate-silent-progress). A
     daemon thread only READS the suite lock's state and writes a line, so it touches none of
-    the run's bookkeeping; 0 keeps it silent; it never outlives the block."""
+    the run's bookkeeping; 0 keeps it silent; it never outlives the block.
+
+    Ports and adapters: the clock is the `CLOCK` port, the suite-lock read is
+    `suitelock.progress_text` (services layer, read-only), the output is the injectable ``say``
+    (default: stderr), the wait is a `threading.Event`; this api-layer function only composes."""
     every = float(getattr(cfg.ci, "progress_s", 0) or 0)
     if every <= 0:
         yield
         return
     stop = threading.Event()
-    began = time.monotonic()
+    began = CLOCK.monotonic()
     describe = text or (lambda elapsed: SL.progress_text(cfg, agent, elapsed))
 
     def loop() -> None:
         while not stop.wait(every):
             with contextlib.suppress(Exception):  # a progress line never breaks the run
-                say(describe(time.monotonic() - began))
+                say(describe(CLOCK.monotonic() - began))
 
     thread = threading.Thread(target=loop, daemon=True, name="ci-gate-progress")
     thread.start()
