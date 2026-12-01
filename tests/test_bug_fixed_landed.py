@@ -286,4 +286,6 @@ def test_the_fix_task_body_does_not_advise_closing_the_bug_before_the_fix_lands(
     body = json.loads(run_cli(repo, "--json", "show", "fix-B1")[1])["body"]
     assert "--regression-test" in body
     assert "first)" not in body
-    assert "bug fixed" not in body or "after" in body.split("bug fixed")[1]
+    assert "only after the fix has landed" in body
+    assert "could-not-run" in body
+    assert "fails on the unfixed code and passes on the fix" in body
