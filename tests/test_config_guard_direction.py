@@ -77,3 +77,16 @@ def test_no_writer_turns_the_typed_chat_opt_in_on(repo):
     run_cli(repo, "init")
     out = _set(repo, "approvals.accept_chat_for_t3", CW.Spelled("true"), approved=True)
     assert out.error and "no tool writes it" in out.error
+
+
+def test_a_local_override_does_not_hide_a_committed_loosening(repo):
+    """A committed write is judged alone: every clone gets it without this machine's layer."""
+    run_cli(repo, "init")
+    kept = _set(
+        repo, "gates.task_pipeline", "implement,unit_tests,merge", layer="local", agent="bot"
+    )
+    assert not kept.error, kept.error
+    before = _file(repo).read_text()
+    out = _set(repo, "gates.task_pipeline", "implement,merge", agent="bot")
+    assert out.error and "needs the operator" in out.error
+    assert _file(repo).read_text() == before
