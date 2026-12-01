@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 from _cli_helpers import run_cli
@@ -19,10 +23,13 @@ from ddflow.surfaces.mcp import Server
 
 @pytest.fixture
 def undiscoverable_harness(monkeypatch, tmp_path):
-    monkeypatch.setenv("DDFLOW_LANE_OWNER_SESSIONS_DIR", str(tmp_path / "empty-sessions"))
+    sessions = tmp_path / "empty-sessions"
+    sessions.mkdir()
+    monkeypatch.setenv("DDFLOW_LANE_OWNER_SESSIONS_DIR", str(sessions))
     monkeypatch.delenv("DDFLOW_COORDINATOR", raising=False)
     for name in (*HR.session_pid_vars(), *HR.session_env_vars()):
         monkeypatch.delenv(name, raising=False)
+    return sessions
 
 
 def _add_task(repo):
@@ -77,6 +84,68 @@ def test_as_agent_records_the_subagent_lane_under_the_server_coordinator(
     lease = next(event for event in events if event.kind == "lease.acquired")
     assert (lease.data["holder"], lease.data["session"]) == ("worker-agent", "controller")
     assert server.agent == "server-agent"
+
+
+def test_an_exited_claim_launcher_does_not_make_live_work_adoptable(
+    repo, monkeypatch, undiscoverable_harness
+):
+    if not PO.proc_start(P.current_pid()):
+        pytest.skip("requires observable process start times")
+    _add_task(repo)
+    monkeypatch.setenv("DDFLOW_COORDINATOR", "control-east")
+    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
+    launcher = "import subprocess\nimport sys\nraise SystemExit(subprocess.call(sys.argv[1:]))"
+    command = [
+        sys.executable,
+        "-c",
+        launcher,
+        sys.executable,
+        "-m",
+        "ddflow",
+        "--repo",
+        str(repo),
+        "--agent",
+        "delivery-lane",
+        "claim",
+        "T1",
+        "--no-worktree",
+    ]
+    claimed = subprocess.run(
+        command, cwd=repo, env=env, capture_output=True, text=True, timeout=120
+    )
+    assert claimed.returncode == 0, claimed.stdout + claimed.stderr
+    assert run_cli(repo, "heartbeat", "T1", agent="delivery-lane")[0] == 0
+
+    monkeypatch.setenv("DDFLOW_COORDINATOR", "control-west")
+    row = _row(repo, "delivery-lane")
+    assert (row["class"], row["decided"]) == ("peer", False)
+    code, out, err = run_cli(repo, "lanes", "adopt", "delivery-lane", "--epoch", "1")
+    assert code == 3 and "launch parent" in out + err
+    owner = OW.latest(EventLog(repo).read_all())["delivery-lane"]
+    assert (owner.epoch, owner.launch_parent, owner.pidns) == (1, True, "")
+
+
+def test_late_discovery_keeps_the_declared_coordinator_for_the_same_process(
+    repo, monkeypatch, undiscoverable_harness
+):
+    pid = P.current_pid()
+    start = PO.proc_start(pid)
+    if not start:
+        pytest.skip("requires observable process start times")
+    _add_task(repo)
+    monkeypatch.setenv("DDFLOW_COORDINATOR", "control-east")
+    assert run_cli(repo, "claim", "T1", "--no-worktree", agent="delivery-lane")[0] == 0
+    session = undiscoverable_harness / f"{pid}.json"
+    session.write_text(
+        json.dumps({"sessionId": "native-session", "procStart": start}), encoding="utf-8"
+    )
+
+    row = _row(repo, "delivery-lane")
+
+    assert (row["class"], row["epoch"], row["session"]) == ("mine", 1, "control-east")
+    assert run_cli(repo, "claim", "T1", "--no-worktree", agent="delivery-lane")[0] == 0
+    owner = OW.latest(EventLog(repo).read_all())["delivery-lane"]
+    assert (owner.epoch, owner.session, owner.launch_parent) == (1, "control-east", False)
 
 
 def test_doctor_names_unowned_lanes_with_unfinished_leases(repo, undiscoverable_harness):

@@ -40,6 +40,10 @@ class Instance:
         return f"{self.host}:{self.boot_id}:{self.pidns}:{self.pid}:{self.start}"
 
 
+class DeclaredParent(Instance):
+    """The launching process observed for a declared coordinator."""
+
+
 def boot_id() -> str:
     """The kernel's boot id ('' when unreadable): another value means the machine restarted."""
     try:
@@ -84,8 +88,8 @@ def _ppid(pid: int) -> int:
     return got[1] if got else 0
 
 
-def _here(session: str, pid: int, start: str) -> Instance:
-    return Instance(session, boot_id(), pid_namespace(), hostname(), pid, start)
+def _here(session: str, pid: int, start: str, *, kind: type[Instance] = Instance) -> Instance:
+    return kind(session, boot_id(), pid_namespace(), hostname(), pid, start)
 
 
 def declared_parent(session: str) -> Instance | None:
@@ -96,7 +100,7 @@ def declared_parent(session: str) -> Instance | None:
     start = proc_start(pid) if pid > 1 else ""
     if not start or P.parent_pid() != pid:
         return None
-    return _here(session, pid, start)
+    return _here(session, pid, start, kind=DeclaredParent)
 
 
 def _session_file(root: Path, pid: int) -> dict | None:

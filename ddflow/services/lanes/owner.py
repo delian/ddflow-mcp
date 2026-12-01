@@ -31,7 +31,7 @@ lives only in these events; the folded state carries nothing (``core/handlers/la
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from ...adapters.clock import DEFAULT as CLOCK
@@ -69,6 +69,7 @@ class Owned:
     prev_session: str
     at: float
     event: str
+    launch_parent: bool = False
 
     @property
     def instance(self) -> PO.Instance:
@@ -104,6 +105,7 @@ def _owned(e: Event) -> Owned:
         prev_session=str(d.get("prev_session") or ""),
         at=CK.epoch(e.ts),
         event=e.id,
+        launch_parent=d.get("launch_parent") is True,
     )
 
 
@@ -137,7 +139,13 @@ def current_instance(cfg: Config) -> PO.Instance | None:
         HR.session_env_vars(),
         environ,
     )
-    return discovered or PO.declared_parent(PV.clean(environ.get(_COORDINATOR_ENV, "")))
+    declared = PO.declared_parent(PV.clean(environ.get(_COORDINATOR_ENV, "")))
+    if discovered is None:
+        return declared
+    if declared is not None and discovered.key == declared.key:
+        # Discovery may become available after the same process used the declaration.
+        return replace(discovered, session=declared.session)
+    return discovered
 
 
 def _same(rec: Owned, here: PO.Instance) -> bool:
@@ -148,18 +156,21 @@ def _same(rec: Owned, here: PO.Instance) -> bool:
 
 
 def _data(lane: str, here: PO.Instance, epoch: int, via: str, prev: Owned | None) -> dict[str, Any]:
+    launch_parent = isinstance(here, PO.DeclaredParent)
     return {
         "lane": lane,
         "epoch": epoch,
         "via": via,
         "session": PV.clean(here.session),
         "boot_id": PV.clean(here.boot_id),
-        "pidns": PV.clean(here.pidns),
+        # Older readers compare namespaces before deciding process liveness.
+        "pidns": "" if launch_parent else PV.clean(here.pidns),
         "host": PV.clean(here.host),
         "pid": here.pid,
         "start": PV.clean(here.start),
         "prev_epoch": prev.epoch if prev else 0,
         "prev_session": PV.clean(prev.session) if prev else "",
+        **({"launch_parent": True} if launch_parent else {}),
     }
 
 
@@ -228,6 +239,8 @@ def _judge(
     """(class, decided, why) of the lane whose owner is ``rec``, seen from ``here``."""
     if here is not None and _same(rec, here):
         return "mine", True, "this control session owns it"
+    if rec.launch_parent:
+        return "peer", False, f"owner {PV.clean(rec.session)} has launch parent evidence only"
     state, why = PO.verdict(rec.instance, here)
     if state == "dead":
         return "orphan", True, f"owner session {PV.clean(rec.session) or '?'}: {why}"
@@ -264,7 +277,7 @@ def unowned_notes(events: Sequence[Event], st: Any, cfg: Config) -> list[str]:
     ]
     if len(shown) < len(lanes):
         notes.append(
-            f"{len(lanes) - len(shown)} more unowned lanes; run `ddflow lanes owners --all`."
+            f"{len(lanes) - len(shown)} more unowned lanes. Run `ddflow lanes owners --all`."
         )
     return notes
 
@@ -406,6 +419,11 @@ def _refusal(
         )
     if _same(cur, here):
         return ""
+    if cur.launch_parent:
+        return (
+            f"lane {lane} has only launch parent evidence for {PV.clean(cur.session)}. "
+            "Contact that coordinator or ask the operator to resolve ownership."
+        )
     cls, decided, why = _judge(cfg, st, cur, here, now)
     stalled = cfg.lane_owner.ttl_s > 0 and now - beat(st, cur, lane) > cfg.lane_owner.ttl_s
     if cls == "peer" and decided:

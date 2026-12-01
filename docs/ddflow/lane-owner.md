@@ -15,6 +15,8 @@ start time) and an epoch. ddflow discovers the session through the harness descr
 harness offers no session discovery, set `DDFLOW_COORDINATOR` in the environment before
 launching ddflow or its MCP server. ddflow uses that declared id and checks the launch parent's
 process start time. A missing or unreadable parent leaves ownership unrecorded.
+When a valid harness session later identifies the same process, ddflow retains the declared
+coordinator's name and uses the verified process on subsequent claims.
 The first owner is epoch 1; another owner instance claiming the lane takes the next epoch; the
 same instance claiming again writes nothing, and the same session in a new process life only
 refreshes the instance at the same epoch. The owner's heartbeat is the lane's own: a renewal of
@@ -34,6 +36,8 @@ lists, orphans first:
 - `unowned`: a lane holding a lease with no owner on record (claimed before owners were
   recorded, or by a command under no session).
 - `mine`: this control session owns it. `peer`: another live session does.
+- A declared owner with only launch parent evidence appears as an undecided `peer`. The parent
+  may be a short-lived command wrapper. Contact the coordinator or the operator for resolution.
 
 A lane whose owner is dead and which holds no unfinished lease is a finished lane, not an orphan
 (`--all` lists it). Rows are cut at `[lanes] fleet_max_rows` and say how many were left out.
