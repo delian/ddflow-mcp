@@ -328,6 +328,8 @@ def _run_named(
     cmd = TS.run_command(gdef.command, list(tests), tree) if _names_pytest(gdef.command) else ""
     if not cmd:
         return {"result": UNAVAILABLE, "why": "the test command does not run pytest"}
+    if _ignores_paths(gdef, tree):  # an ignored test file never runs, and nothing counts it
+        return {"result": UNAVAILABLE, "why": "the test command is narrowed: it ignores paths"}
     cmd += " -m ''"
     outcome, ev, _ = _execute(tree, gdef, cmd, run)
     failing = tuple(ev.get("failed_tests") or ())

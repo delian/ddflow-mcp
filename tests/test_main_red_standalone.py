@@ -881,3 +881,14 @@ def test_ignored_paths_from_the_gates_environment_are_not_a_whole_suite(repo: Pa
         patch.setattr(RP, "load_gates", lambda *a, **k: gates)
         proof = RP.prove(repo, cfg, source_sha=source, target_sha=target)
     assert not proof.ok and "narrowed" in proof.why, proof.text()
+
+
+def test_an_ignored_test_file_of_the_change_is_not_verified(repo: Path) -> None:
+    """The named run needs the same narrowing check as the suite."""
+    _project(repo, {"pytest.ini": "[pytest]\naddopts = --ignore=tests/test_skip.py\n"})
+    code, said = _merge(
+        repo,
+        "T1",
+        {**CALC_OK, "tests/test_skip.py": "def test_never():\n    assert 0\n"},
+    )
+    _held(repo, code, said, "narrowed", "tests/test_skip.py")
