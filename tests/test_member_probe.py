@@ -212,3 +212,84 @@ def test_ddflow_bisect_members_needs_a_range(repo):
     out = API.bisect(repo, FAILING[0], "pytest {tests}", members="main")
     assert out.exit == 1
     assert "BASE..HEAD" in out.reason
+
+
+def test_a_base_pass_that_does_not_repeat_blames_nobody(repo):
+    base, members = range_of(repo, 3)
+    calls: list = []
+
+    def run(tree: Path, ids: list[str]) -> bool | None:
+        held = sum((tree / f"m{i}.txt").is_file() for i in (1, 2, 3))
+        calls.append(held)
+        if held == 0:
+            return calls.count(0) == 1  # passes once, then fails: flaky before the range
+        return False
+
+    got = find(repo, base, members, run)
+    assert got.state == MP.NOT_REPRODUCIBLE
+    assert (got.culprits, got.cleared) == ((), ())
+
+
+def test_the_clearing_pass_is_run_twice(repo):
+    base, members = range_of(repo, 3)
+    rest: list = []
+
+    def run(tree: Path, ids: list[str]) -> bool | None:
+        has = [(tree / f"m{i}.txt").is_file() for i in (1, 2, 3)]
+        if has == [True, False, True]:  # everything but the culprit
+            rest.append(1)
+            return len(rest) == 1
+        return not has[1]
+
+    got = find(repo, base, members, run)
+    assert got.state == MP.NOT_REPRODUCIBLE
+    assert got.cleared == ()
+
+
+def test_a_test_moved_by_a_later_change_does_not_clear_the_one_that_broke_it(repo):
+    base = git(repo, "rev-parse", "HEAD")
+    broke = MP.Member("broke", merge(repo, "broke", {"bug.txt": "x\n"}))
+    moved = MP.Member(
+        "moved", merge(repo, "moved", {"tests/test_y.py": "def test_y():\n    pass\n"})
+    )
+
+    def run(tree: Path, ids: list[str]) -> bool | None:
+        return not ((tree / "bug.txt").is_file() and (tree / "tests/test_y.py").is_file())
+
+    got = find(repo, base, [broke, moved], run)
+    assert got.state == MP.FOUND
+    assert got.culprits == ("broke", "moved")
+
+
+@pytest.mark.parametrize(
+    ("ev", "wanted", "asked", "expected"),
+    [
+        # a file asked by the caller: any failing node in it is the failure asked about
+        ({"exit": 1, "failed_tests": ["tests/test_b.py::test_b"]},
+         ["tests/test_a.py::test_a", "tests/test_b.py"],
+         ["tests/test_a.py::test_a", "tests/test_b.py"], False),
+        # a file run in place of a missing test: another test failing is not the one asked
+        ({"exit": 1, "failed_tests": ["tests/test_b.py::test_other"]},
+         ["tests/test_b.py::test_new"], ["tests/test_b.py"], True),
+        # a parametrised id asked without its parameter
+        ({"exit": 1, "failed_tests": ["tests/test_b.py::test_y[1]"]},
+         ["tests/test_a.py::test_new", "tests/test_b.py::test_y"],
+         ["tests/test_a.py", "tests/test_b.py::test_y"], False),
+        # the file did not load
+        ({"exit": 2, "failed_tests": ["tests/test_b.py"]},
+         ["tests/test_b.py::test_y"], ["tests/test_b.py::test_y"], False),
+        # nothing about what was asked: unknown
+        ({"exit": 3, "failed_tests": []},
+         ["tests/test_b.py::test_y"], ["tests/test_b.py::test_y"], None),
+    ],
+)  # fmt: skip
+def test_the_verdict_matches_failures_to_what_was_asked(ev, wanted, asked, expected):
+    assert MP._verdict("failed", ev, wanted, asked) is expected
+
+
+def test_ddflow_bisect_members_needs_the_placeholder_too(repo):
+    from ddflow.api import bisect as API
+
+    out = API.bisect(repo, FAILING[0], "pytest -q", members="HEAD..HEAD")
+    assert out.exit == 1
+    assert "{tests}" in out.reason

@@ -123,6 +123,17 @@ class _Probes:
             self._seen[key] = got
         return self._seen[key]
 
+    def confirmed_pass(self, chosen: Sequence[int]) -> bool | None:
+        """`passes`, run once more when it passed: a pass that clears somebody (the commit
+        before the range, the changes left without the culprit) must not be a lucky one."""
+        got = self.passes(chosen)
+        if got is not True:
+            return got
+        again = self._once(tuple(chosen))
+        if again is False:
+            raise _Stop(NOT_REPRODUCIBLE, "a pass did not repeat: the test is flaky")
+        return again
+
     def fails(self, chosen: Sequence[int]) -> bool:
         got = self.passes(chosen)
         self.unknown = self.unknown or got is None
@@ -136,7 +147,7 @@ def _search(probes: _Probes, everything: list[int]) -> list[int]:
         raise _Stop(UNAVAILABLE, "the failing tests could not be run on the tested commit")
     if whole:
         raise _Stop(NOT_REPRODUCIBLE, "the failing tests pass on the tested commit")
-    before = probes.passes(())
+    before = probes.confirmed_pass(())
     if before is None:
         raise _Stop(UNAVAILABLE, "the failing tests could not be run before the range")
     if not before:
@@ -146,7 +157,7 @@ def _search(probes: _Probes, everything: list[int]) -> list[int]:
     # breakages must both be named before anyone is cleared.
     while True:
         rest = [i for i in everything if i not in found]
-        got = probes.passes(rest)
+        got = probes.confirmed_pass(rest)
         if got is None:
             raise _Stop(UNDECIDED, "the other changes cannot be built without the culprit")
         if got:
@@ -217,20 +228,30 @@ def _asked(tree: Path, test_id: str) -> str:
     return test_id if re.search(rf"\b{re.escape(name)}\b", text) else path
 
 
-def _verdict(outcome: str, ev: Mapping[str, Any], asked: list[str]) -> bool | None:
-    """True passed, False one of the asked ids failed, None could not tell. A whole file asked
-    in place of a test it lacks (``asked``) fails only when it does not load."""
+def _is_wanted(failed: str, wanted: str) -> bool:
+    """Whether the failure pytest names is the test (or file) that was asked about."""
+    path = wanted.partition("::")[0]
+    if failed == path:
+        return True  # the whole file did not load
+    if "::" not in wanted:
+        return failed.partition("::")[0] == path
+    return failed == wanted or failed.startswith(f"{wanted}[")
+
+
+def _verdict(
+    outcome: str, ev: Mapping[str, Any], wanted: list[str], asked: list[str]
+) -> bool | None:
+    """True passed, False one of the ``wanted`` tests failed, None could not tell. ``asked`` is
+    what pytest was given: a whole file stands in for a test it lacks (`_asked`), and another
+    test of that file failing is not the failure asked about."""
     if outcome == "passed":
         return True
     if outcome != "failed":
         return None
     tests = str(ev.get("exit")) == str(_TESTS_FAILED)
-    widened = any("::" not in a for a in asked)
-    if tests and not widened:
-        return False
-    named = {str(i) for i in ev.get("failed_tests") or ()}
-    files = {a.partition("::")[0] for a in asked}
-    if named & (set(asked) if tests else files):
+    if tests and set(asked) <= set(wanted):
+        return False  # nothing but wanted tests ran
+    if any(_is_wanted(str(f), w) for f in ev.get("failed_tests") or () for w in wanted):
         return False
     return True if tests else None
 
@@ -260,6 +281,6 @@ def pytest_runner(
             on_tick=tick,
             tick_s=tick_s,
         )
-        return _verdict(outcome, ev, asked)
+        return _verdict(outcome, ev, ids, asked)
 
     return run
