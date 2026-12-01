@@ -262,13 +262,12 @@ def _verdict(
     ev: Mapping[str, Any],
     wanted: list[str],
     asked: list[str],
-    *,
-    stops_early: bool = False,
 ) -> bool | None:
     """True passed, False one of the ``wanted`` tests failed, None could not tell. ``asked`` is
     what pytest was given: a whole file stands in for a test it lacks (`_asked`), and another
-    test of that file failing is not the failure asked about, but only a run that went to its end
-    and named every failure can say so (``stops_early``: the command stops at the first one)."""
+    test of that file failing cannot clear anything: whether the run went to its end and named
+    every failure is not knowable from here (`-x` in a config file, an unparsed summary), so a
+    failure that is none of the wanted ones is unknown, never a pass."""
     if outcome == "passed":
         return True
     if outcome != "failed":
@@ -278,8 +277,7 @@ def _verdict(
         return False  # nothing but wanted tests ran
     if any(_is_wanted(str(f), w) for f in ev.get("failed_tests") or () for w in wanted):
         return False
-    complete = tests and not stops_early and not ev.get("failed_tests_more")
-    return True if complete else None
+    return None
 
 
 def pytest_runner(
@@ -307,6 +305,6 @@ def pytest_runner(
             on_tick=tick,
             tick_s=tick_s,
         )
-        return _verdict(outcome, ev, ids, asked, stops_early=TS.fail_fast(narrowed))
+        return _verdict(outcome, ev, ids, asked)
 
     return run

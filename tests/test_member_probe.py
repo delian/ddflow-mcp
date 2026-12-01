@@ -268,9 +268,9 @@ def test_a_test_moved_by_a_later_change_does_not_clear_the_one_that_broke_it(rep
         ({"exit": 1, "failed_tests": ["tests/test_b.py::test_b"]},
          ["tests/test_a.py::test_a", "tests/test_b.py"],
          ["tests/test_a.py::test_a", "tests/test_b.py"], False),
-        # a file run in place of a missing test: another test failing is not the one asked
+        # a file run in place of a missing test: another test failing is unknown, never a pass
         ({"exit": 1, "failed_tests": ["tests/test_b.py::test_other"]},
-         ["tests/test_b.py::test_new"], ["tests/test_b.py"], True),
+         ["tests/test_b.py::test_new"], ["tests/test_b.py"], None),
         # a parametrised id asked without its parameter
         ({"exit": 1, "failed_tests": ["tests/test_b.py::test_y[1]"]},
          ["tests/test_a.py::test_new", "tests/test_b.py::test_y"],
@@ -322,15 +322,18 @@ def test_only_the_placeholder_is_taken_out_of_the_command(monkeypatch, repo):
     assert seen == ['pytest -q --deselect "t.py::t[a  b]" ']
 
 
-def test_a_run_that_stops_early_or_cuts_its_failures_cannot_say_the_asked_test_passed():
-    ev = {"exit": 1, "failed_tests": ["tests/a.py::other"]}
+def test_an_unrelated_failure_beside_a_widened_ask_is_never_a_pass():
     wanted, asked = (
         ["tests/a.py::test_new", "tests/b.py::test_b"],
         ["tests/a.py", "tests/b.py::test_b"],
     )
-    assert MP._verdict("failed", ev, wanted, asked) is True
-    assert MP._verdict("failed", ev, wanted, asked, stops_early=True) is None
-    assert MP._verdict("failed", {**ev, "failed_tests_more": 3}, wanted, asked) is None
+    for ev in (
+        {"exit": 1, "failed_tests": ["tests/a.py::other"]},
+        {"exit": 1, "failed_tests": []},  # a summary that could not be parsed
+        {"exit": 1, "failed_tests": ["tests/a.py::other"], "failed_tests_more": 3},
+    ):
+        assert MP._verdict("failed", ev, wanted, asked) is None
+    assert MP._verdict("passed", {}, wanted, asked) is True
 
 
 def test_a_fractional_timeout_is_kept_not_dropped(monkeypatch, repo):
