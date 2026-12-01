@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -36,6 +37,15 @@ from ...services.leases.model import LeaseError
 PROBE_DIR = "ddflow-hook-probe"
 #: Keys a tool call's input may carry a file path under (Claude, opencode/kilo, Gemini).
 PATH_KEYS = ("file_path", "filePath", "path", "notebook_path", "filepath")
+#: Keys a tool call carries its arguments under (``toolArgs`` is Copilot's camelCase form).
+ARG_KEYS = ("tool_input", "toolArgs", "args")
+#: The Copilot tools that write files. Its hook has no matcher, so reads arrive too: judging
+#: one would refuse it, and under a lazy lease would lock the file it only read.
+COPILOT_WRITE_TOOLS = ("create", "edit", "str_replace_editor", "apply_patch")
+#: The lines of an ``apply_patch`` patch text that name a file it writes.
+PATCH_HEADER = re.compile(
+    r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+?)[ \t\r]*$", re.MULTILINE
+)
 REFUSE = 2
 NOTE_CRASH = "ddflow lane hook: the lease check could not run; the call is allowed (not checked)."
 
@@ -47,13 +57,33 @@ _DATA_ERRORS = (OSError, LookupError, AttributeError, TypeError, ValueError)
 _FAIL_OPEN = (*_DATA_ERRORS, RuntimeError, ArithmeticError, ImportError)
 
 
-def paths_of(payload: Any) -> list[str]:
-    """File paths named by a tool call: ``tool_input`` (or ``args``) of the payload."""
+def tool_args(payload: Any) -> dict[str, Any]:
+    """A tool call's arguments, under the first of ``ARG_KEYS`` present. They may be an object
+    or a JSON string (Copilot's docs show both); {} when neither reads as an object."""
     if not isinstance(payload, dict):
-        return []
-    inp = payload.get("tool_input", payload.get("args"))
-    if not isinstance(inp, dict):
-        return []
+        return {}
+    inp = next((payload[k] for k in ARG_KEYS if k in payload), None)
+    if isinstance(inp, str):
+        try:
+            inp = json.loads(inp)
+        except (ValueError, RecursionError):
+            return {}
+    return inp if isinstance(inp, dict) else {}
+
+
+def paths_of(payload: Any) -> list[str]:
+    """File paths a tool call may write, read from its arguments (`tool_args`); for Copilot's
+    ``apply_patch`` also from the patch's headers, in a bare patch text or a field of one."""
+    inp = tool_args(payload)
+    if isinstance(payload, dict) and "toolArgs" in payload:
+        tool = payload.get("toolName")
+        if tool not in COPILOT_WRITE_TOOLS or inp.get("command") == "view":
+            return []
+        if tool == "apply_patch":
+            texts = inp.values() if inp else (payload["toolArgs"],)
+            named = [n for t in texts if isinstance(t, str) for n in PATCH_HEADER.findall(t)]
+            if named:
+                return named
     return [str(inp[k]) for k in PATH_KEYS if isinstance(inp.get(k), str) and inp[k]]
 
 
