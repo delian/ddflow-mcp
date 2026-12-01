@@ -289,4 +289,3 @@ def test_stale_server_forwards_allow_older_version(
     assert _events(project, "skew.overridden") == 1
     code, shown, _ = run_cli(project, "show", "T1")
     assert code == 0 and "lease me" in shown
-
