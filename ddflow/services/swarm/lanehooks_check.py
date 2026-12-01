@@ -42,6 +42,24 @@ ARG_KEYS = ("tool_input", "toolArgs", "args")
 #: The Copilot tools that write files. Its hook has no matcher, so reads arrive too: judging
 #: one would refuse it, and under a lazy lease would lock the file it only read.
 COPILOT_WRITE_TOOLS = ("create", "edit", "str_replace_editor", "apply_patch")
+#: Tool names that only read, across the hooks that send every call (no matcher). A read names
+#: a path too, and judged like a write it would be refused now that the deny reply is printed.
+#: Compared lower-cased.
+READ_TOOLS = frozenset(
+    {
+        "read",
+        "read_file",
+        "read_many_files",
+        "view",
+        "grep",
+        "grep_search",
+        "search_files",
+        "search_file_content",
+        "glob",
+        "ls",
+        "list_directory",
+    }
+)
 #: The lines of an ``apply_patch`` patch text that name a file it writes.
 PATCH_HEADER = re.compile(
     r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+?)[ \t\r]*$", re.MULTILINE
@@ -75,6 +93,8 @@ def paths_of(payload: Any) -> list[str]:
     """File paths a tool call may write, read from its arguments (`tool_args`); for Copilot's
     ``apply_patch`` also from the patch's headers, in a bare patch text or a field of one."""
     inp = tool_args(payload)
+    if isinstance(payload, dict) and str(payload.get("tool_name", "")).lower() in READ_TOOLS:
+        return []
     if isinstance(payload, dict) and "toolArgs" in payload:
         tool = payload.get("toolName")
         if tool not in COPILOT_WRITE_TOOLS or inp.get("command") == "view":

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import shlex
 import sys
 from io import DEFAULT_BUFFER_SIZE
@@ -26,7 +25,7 @@ def _drain(source: BinaryIO, target: BinaryIO, limit: int, log_path: Path) -> No
         if remaining:
             try:
                 with fsio.file_lock(log_path, 0, create=False, read_only=True):
-                    capacity = max(0, limit - os.fstat(target.fileno()).st_size)
+                    capacity = max(0, limit - fsio.fd_size(target.fileno()))
                     retained = chunk[:capacity]
                     target.write(retained)
                     target.flush()

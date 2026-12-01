@@ -4,16 +4,20 @@ from __future__ import annotations
 
 import pytest
 from test_merge_head_race import (
+    _JOINED,
     RACE,
     G,
     M,
     W,
+    _join,
     _racing_git,
     _repo,
     _run,
+    _stage_attempt,
 )
 
 from ddflow.config import Config
+from ddflow.infra.worktree import _merge_provenance as MP
 
 
 def test_a_peer_merge_opened_after_put_back_is_never_aborted(tmp_path, monkeypatch):
@@ -32,14 +36,20 @@ def test_a_peer_merge_opened_after_put_back_is_never_aborted(tmp_path, monkeypat
         if args[:2] == ("merge", "--abort"):
             aborts.append(args)
             return original(where, *args, **kw)
-        r = racing(where, *args, **kw)
-        if args[:2] == ("merge", "--quit") and r.ok:
-            assert original(repo, "merge", "--no-ff", "--no-commit", "other").ok
-            (repo / "other.txt").write_text("peer's staged resolution\n")
-            assert G.run(repo, "add", "other.txt").ok
-        return r
+        return racing(where, *args, **kw)
+
+    real_release = MP._release_lock_file
+
+    def peer_after_owned_drop(location):
+        real_release(location)
+        if location.name != "index.lock":
+            return
+        assert original(repo, "merge", "--no-ff", "--no-commit", "other").ok
+        (repo / "other.txt").write_text("peer's staged resolution\n")
+        assert G.run(repo, "add", "other.txt").ok
 
     monkeypatch.setattr(W, "git", git)
+    monkeypatch.setattr(MP, "_release_lock_file", peer_after_owned_drop)
 
     r = M._merge_here(repo, Config(), "item", "merge item")
 
@@ -61,7 +71,7 @@ def test_a_second_lost_race_also_protects_a_restaged_peer_path(tmp_path, monkeyp
         nonlocal attempts
         if args[:1] == ("merge",) and args[1:2] not in (("--abort",), ("--quit",)):
             attempts += 1
-            staged = original(where, "merge", "--no-ff", "--no-commit", "item")
+            staged = _stage_attempt(original, where, args)
             assert staged.ok, staged.err
             if attempts == 2:
                 (repo / "code.py").write_text("peer's second-race replacement\n")
@@ -176,7 +186,7 @@ def test_a_conflicting_peer_squash_before_retry_is_never_reset(tmp_path, monkeyp
     (repo / "shard.jsonl").write_text("main shard\n")
     _run(repo, "commit", "-qam", "main work")
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     original = W.git
     real_head = M.head_sha
     retries = []
@@ -199,7 +209,7 @@ def test_a_conflicting_peer_squash_before_retry_is_never_reset(tmp_path, monkeyp
     monkeypatch.setattr(W, "git", git)
     monkeypatch.setattr(M, "head_sha", head)
 
-    r, _again, _protected = M._after_lost_race(
+    r, _again, _protected, _provenance = M._after_lost_race(
         repo,
         ["merge", "--no-ff", "-m", "retry", "item"],
         Config(),
@@ -207,6 +217,7 @@ def test_a_conflicting_peer_squash_before_retry_is_never_reset(tmp_path, monkeyp
         False,
         "item",
         start,
+        _JOINED[repo],
     )
 
     assert (repo / "peer.txt").read_text() == "peer's squash resolution\n", r.err
@@ -233,7 +244,7 @@ def test_a_peer_squash_after_the_final_snapshot_is_never_reset(tmp_path, monkeyp
     (repo / "shard.jsonl").write_text("main shard\n")
     _run(repo, "commit", "-qam", "main work")
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     original = W.git
     real_retry = M._merge_retrying_stash
     destructive = []
@@ -254,7 +265,7 @@ def test_a_peer_squash_after_the_final_snapshot_is_never_reset(tmp_path, monkeyp
     monkeypatch.setattr(W, "git", git)
     monkeypatch.setattr(M, "_merge_retrying_stash", retry)
 
-    r, start, protected = M._after_lost_race(
+    r, start, protected, provenance = M._after_lost_race(
         repo,
         ["merge", "--no-ff", "-m", "retry", "item"],
         Config(),
@@ -262,8 +273,9 @@ def test_a_peer_squash_after_the_final_snapshot_is_never_reset(tmp_path, monkeyp
         False,
         "item",
         start,
+        _JOINED[repo],
     )
-    finished = M._finish_failed_merge(repo, "item", r, False, start, protected)
+    finished = M._finish_failed_merge(repo, "item", r, False, start, protected, provenance)
     if finished is not None:
         r = finished
 
@@ -278,7 +290,7 @@ def test_unchanged_peer_output_after_the_final_snapshot_is_left_untouched(tmp_pa
     """A retry refused over same-source peer output did not create that output."""
     repo = _repo(tmp_path)
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     original = W.git
     real_retry = M._merge_retrying_stash
 
@@ -288,7 +300,7 @@ def test_unchanged_peer_output_after_the_final_snapshot_is_left_untouched(tmp_pa
 
     monkeypatch.setattr(M, "_merge_retrying_stash", retry)
 
-    r, start, protected = M._after_lost_race(
+    r, start, protected, provenance = M._after_lost_race(
         repo,
         ["merge", "--no-ff", "-m", "retry", "item"],
         Config(),
@@ -296,8 +308,9 @@ def test_unchanged_peer_output_after_the_final_snapshot_is_left_untouched(tmp_pa
         False,
         "item",
         start,
+        _JOINED[repo],
     )
-    finished = M._finish_failed_merge(repo, "item", r, False, start, protected)
+    finished = M._finish_failed_merge(repo, "item", r, False, start, protected, provenance)
     if finished is not None:
         r = finished
 
@@ -316,21 +329,25 @@ def test_a_peer_merge_after_a_clean_second_put_back_is_not_reported_clean(tmp_pa
     _run(repo, "commit", "-qm", "other work")
     _run(repo, "checkout", "-q", "main")
     original = W.git
-    quits = 0
+    drops = 0
 
     def git(where, *args, **kw):
-        nonlocal quits
         if args[:1] == ("merge",) and args[1:2] not in (("--abort",), ("--quit",)):
-            assert original(where, "merge", "--no-ff", "--no-commit", "item").ok
+            assert _stage_attempt(original, where, args).ok
             return G.GitResult(128, "", RACE)
-        r = original(where, *args, **kw)
-        if args[:2] == ("merge", "--quit") and r.ok:
-            quits += 1
-            if quits == 2:
-                assert original(repo, "merge", "--no-ff", "--no-commit", "other").ok
-        return r
+        return original(where, *args, **kw)
+
+    real_release = MP._release_lock_file
+
+    def peer_after_second_drop(location):
+        nonlocal drops
+        real_release(location)
+        drops += location.name == "index.lock"
+        if drops == 2:
+            assert original(repo, "merge", "--no-ff", "--no-commit", "other").ok
 
     monkeypatch.setattr(W, "git", git)
+    monkeypatch.setattr(MP, "_release_lock_file", peer_after_second_drop)
 
     r = M._merge_here(repo, Config(), "item", "merge item")
 
@@ -348,7 +365,7 @@ def test_a_lost_race_result_never_claims_a_same_sha_peer_merge(tmp_path):
     _run(repo, "add", "code.py")
     lost = G.GitResult(128, "", RACE)
 
-    r = M._finish_failed_merge(repo, "item", lost, False, start, False)
+    r = M._finish_failed_merge(repo, "item", lost, False, start, False, None)
 
     assert not r.ok and "another merge" in r.err.casefold(), r.err
     assert (repo / "code.py").read_text() == "peer's same-branch resolution\n"
@@ -369,13 +386,18 @@ def test_no_retry_while_another_merge_is_open(tmp_path, monkeypatch):
     def git(where, *args, **kw):
         if args[:1] == ("merge",) and args[1:2] not in (("--abort",), ("--quit",)):
             calls["merges"] += 1
-        r = racing(where, *args, **kw)
-        if args[:2] == ("merge", "--quit") and r.ok:  # a peer starts its merge right after
+        return racing(where, *args, **kw)
+
+    real_release = MP._release_lock_file
+
+    def peer_after_owned_drop(location):
+        real_release(location)
+        if location.name == "index.lock":
             assert W.git.__wrapped__(repo, "merge", "--no-ff", "--no-commit", "other").ok
-        return r
 
     git.__wrapped__ = W.git
     monkeypatch.setattr(W, "git", git)
+    monkeypatch.setattr(MP, "_release_lock_file", peer_after_owned_drop)
 
     r = M._merge_here(repo, Config(), "item", "merge item")
 
