@@ -63,7 +63,7 @@ def test_a_zero_interval_keeps_the_gate_silent():
     assert lines == []
 
 
-def _guarded_with(monkeypatch, gate: str, agent: str = "lane-x") -> list[str]:
+def _guarded_with(monkeypatch, gate: str, agent: str = "lane-x", it=None, log=None) -> list[str]:
     from contextlib import contextmanager
 
     seen: list[str] = []
@@ -78,7 +78,7 @@ def _guarded_with(monkeypatch, gate: str, agent: str = "lane-x") -> list[str]:
     monkeypatch.setattr(GR.RUN, "terminating", lambda _e: __import__("contextlib").nullcontext())
     monkeypatch.setattr(GR.RUN, "clear_started", lambda _m: None)
     run = {"started_on": "", "started_at": "", "gates": {}, "forced": False, "marker": None}
-    assert GR._guarded(None, _cfg(), None, agent, None, "it", gate, **run) == "done"
+    assert GR._guarded(log, _cfg(), None, agent, it, "it", gate, **run) == "done"
     return seen
 
 
@@ -107,6 +107,19 @@ def test_no_line_is_said_after_the_run_ended():
     assert lines == []  # the line made after the run ended is dropped
 
 
-def test_without_an_agent_argument_the_environment_identity_is_watched(monkeypatch):
-    monkeypatch.setenv("DDFLOW_AGENT", "env-lane")
-    assert _guarded_with(monkeypatch, "ci", agent="") == ["env-lane"]
+def test_without_an_agent_argument_the_lease_holder_is_watched(monkeypatch):
+    from types import SimpleNamespace as NS
+
+    it = NS(lease=NS(holder="lease-lane"))
+    assert _guarded_with(monkeypatch, "ci", agent="", it=it, log=NS(agent_id="log-lane")) == [
+        "lease-lane"
+    ]
+
+
+def test_without_agent_or_lease_the_log_agent_is_watched(monkeypatch):
+    from types import SimpleNamespace as NS
+
+    it = NS(lease=None)
+    assert _guarded_with(monkeypatch, "ci", agent="", it=it, log=NS(agent_id="log-lane")) == [
+        "log-lane"
+    ]

@@ -16,7 +16,6 @@ from typing import Any
 
 from ...adapters import notify as N
 from ...adapters.clock import DEFAULT as CLOCK
-from ...adapters.env import DEFAULT as ENV
 from ...core import clock
 from ...core import outcome as O
 from ...core import progress as PR
@@ -452,6 +451,12 @@ def _progress_watch(
         thread.join(2)
 
 
+def _effective_caller(log, it, agent: str) -> str:
+    """The identity the nested `ci run` takes its suite slot under: the same rule `_execute`
+    uses to name its caller (the argument, else the item's lease holder, else the log's agent)."""
+    return agent or (it.lease.holder if it.lease is not None else log.agent_id) or ""
+
+
 def _guarded(log, cfg, repo, agent, it, item, gate, **run):
     """`_execute` with the started-marker held and a SIGTERM/SIGHUP turned into a recorded
     `unavailable` (B58842554a7). ``run`` is `_execute`'s keywords."""
@@ -465,7 +470,7 @@ def _guarded(log, cfg, repo, agent, it, item, gate, **run):
     try:
         with (
             RUN.terminating(KF.enabled(cfg)),
-            _progress_watch(cfg, agent or ENV.get("DDFLOW_AGENT") or "")
+            _progress_watch(cfg, _effective_caller(log, it, agent))
             if gate == "ci"
             else nullcontext(),
         ):
