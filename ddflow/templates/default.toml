@@ -625,7 +625,7 @@ brief_items = 12
 
 [merge]
 require_gates = "warn"
-when_main_red = "hold"
+when_main_red = "promiscuous"
 
 [merge_queue]
 max_batch = 5
