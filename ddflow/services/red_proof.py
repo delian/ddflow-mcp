@@ -24,7 +24,6 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from ..adapters.env import DEFAULT as ENV
 from ..config import Config
 from ..core.bookkeeping import is_state
 from ..core.globs import match as globs_match
@@ -254,8 +253,11 @@ def _execute(
 
     # A `-x` in a config file or the environment would leave tests unrun: lift it. One written
     # in the command itself wins over this and is judged partial.
-    addopts = gdef.env.get("PYTEST_ADDOPTS", ENV.get("PYTEST_ADDOPTS", ""))
-    env = {**gdef.env, "PYTEST_ADDOPTS": f"{addopts} --maxfail=0".strip()}
+    # The ambient PYTEST_ADDOPTS is whoever runs ddflow's, not the project's suite: left out.
+    env = {
+        **gdef.env,
+        "PYTEST_ADDOPTS": f"{gdef.env.get('PYTEST_ADDOPTS', '')} --maxfail=0".strip(),
+    }
     outcome, ev = G.run_command_gate(
         replace(gdef, id=GATE_ID, command=command, env=env),
         tree,
@@ -371,8 +373,6 @@ def prove(
     """Run the change's tests on ``source_sha`` merged with ``target_sha``."""
     base = Proof(source_sha, target_sha, UNAVAILABLE)
     gdef = load_gates(repo, cfg).get(MW.UNIT_TESTS)
-    if gdef is None or not gdef.is_command_gate:
-        return replace(base, why="[gate.unit_tests].command is not set, so no test can be run")
     try:
         with merge_tree(repo, source_sha, target_sha) as (tree, failure):
             if tree is None:
@@ -383,6 +383,10 @@ def prove(
             base = replace(base, tree=found.out if found.ok else "", cut_at=chosen.cut_at)
             if chosen.result:
                 return replace(base, result=chosen.result, why=chosen.why)
+            if gdef is None or not gdef.is_command_gate:
+                return replace(
+                    base, why="[gate.unit_tests].command is not set, so no test can be run"
+                )
             run = {"cfg": cfg, "keep_output": keep_output, "tick": tick, "tick_s": tick_s}
             said = _run(tree, gdef, chosen, set(red_ids), run)
     # A run that broke is a run that did not happen: hold, and say why.

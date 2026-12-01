@@ -740,14 +740,15 @@ def test_pr_sync_does_not_enqueue_on_a_red_queue_protected_base(pr_red) -> None:
     assert "merge queue" in json.loads(out)["waiting"][0]["note"]
 
 
-def test_a_deselected_test_of_the_change_makes_the_run_partial(repo: Path, monkeypatch) -> None:
-    """`--deselect` from the environment would leave a changed test unrun but the run green."""
-    monkeypatch.setenv("PYTEST_ADDOPTS", "--deselect=tests/test_calc.py::test_double_b")
+def test_a_deselected_test_of_the_change_makes_the_run_partial(repo: Path) -> None:
+    """`--deselect` in the project's config would leave a changed test unrun but the run green."""
     two = (
         "from pkg.calc import double\n\n\ndef test_double():\n    assert double(2) == 4\n\n\n"
         "def test_double_b():\n    assert 0\n"
     )
-    _project(repo)
+    _project(
+        repo, {"pytest.ini": "[pytest]\naddopts = --deselect=tests/test_calc.py::test_double_b\n"}
+    )
     code, said = _merge(repo, "T1", {**CALC_OK, "tests/test_calc.py": two})
     _held(repo, code, said, "partial", "deselected")
 
@@ -765,9 +766,37 @@ def test_a_command_narrowed_to_files_is_not_a_whole_suite(repo: Path) -> None:
     _held(repo, code, said, "whole suite", "narrowed")
 
 
-def test_a_deselected_test_in_the_whole_suite_is_partial(repo: Path, monkeypatch) -> None:
+def test_a_deselected_test_in_the_whole_suite_is_partial(repo: Path) -> None:
     """The deselected new failure must not be hidden behind a tolerated known red."""
-    monkeypatch.setenv("PYTEST_ADDOPTS", "--deselect=tests/test_far.py::test_far")
-    _hub_project(repo, {"tests/test_far.py": "def test_far():\n    assert 0\n"})
+    _hub_project(
+        repo,
+        {
+            "pytest.ini": "[pytest]\naddopts = --deselect=tests/test_far.py::test_far\n",
+            "tests/test_far.py": "def test_far():\n    assert 0\n",
+        },
+    )
     code, said = _merge(repo, "T1", CALC_OK)
     _held(repo, code, said, "partial", "deselected")
+
+
+def test_the_environment_cannot_narrow_the_proof(repo: Path, monkeypatch) -> None:
+    """An ambient PYTEST_ADDOPTS belongs to whoever runs ddflow, not to the project's suite."""
+    monkeypatch.setenv("PYTEST_ADDOPTS", "--ignore=tests/test_far.py")
+    _hub_project(repo, {"tests/test_far.py": "def test_far():\n    assert 0\n"})
+    code, said = _merge(repo, "T1", CALC_OK)
+    _held(repo, code, said, "tests/test_far.py::test_far")
+
+
+def test_documents_only_needs_no_test_command(repo: Path) -> None:
+    _project(repo)
+    target = _git(repo, "rev-parse", "main")
+    source = _branch(repo, "docs", {"notes.md": "words\n"})
+    cfg = Config.load(repo)
+    gates = RP.load_gates(repo, cfg)
+    gates["unit_tests"] = replace(gates["unit_tests"], command="")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(RP, "load_gates", lambda *a, **k: gates)
+        docs = RP.prove(repo, cfg, source_sha=source, target_sha=target)
+        code = RP.prove(repo, cfg, source_sha=_branch(repo, "code", CALC_OK), target_sha=target)
+    assert docs.ok and docs.result == "documents-only"
+    assert not code.ok and code.result == "unavailable"
