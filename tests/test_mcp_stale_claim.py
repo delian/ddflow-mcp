@@ -139,14 +139,25 @@ def test_stale_server_claims_in_a_fresh_process_with_the_same_arguments(
     assert argv[argv.index("--agent") + 1] == "me"
 
 
-@pytest.mark.parametrize("name", ["ddflow_claim", "ddflow_complete", "ddflow_merge"])
-def test_an_unidentified_connection_still_writes_as_an_agent(
-    project: Path, stale: None, monkeypatch: pytest.MonkeyPatch, name: str
-) -> None:
+def _forwarded_agent(project: Path, monkeypatch: pytest.MonkeyPatch, name: str) -> str:
     calls = _fake_fresh(monkeypatch, (0, "ok", ""))
     _call(Server(project), {"id": "T1"}, name=name)
     (argv,) = calls
-    assert argv[argv.index("--agent") + 1].strip()
+    return argv[argv.index("--agent") + 1].strip()
+
+
+def test_an_unidentified_connection_still_claims_under_a_name(
+    project: Path, stale: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert _forwarded_agent(project, monkeypatch, "ddflow_claim")
+
+
+@pytest.mark.parametrize("name", ["ddflow_complete", "ddflow_merge"])
+def test_an_unidentified_connection_never_forwards_an_empty_agent(
+    project: Path, stale: None, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """B056f13df42: `--agent ""` lets the child take an agent's `force` for a person's."""
+    assert _forwarded_agent(project, monkeypatch, name)
 
 
 def test_a_fresh_claim_that_could_not_answer_says_it_may_have_landed(
