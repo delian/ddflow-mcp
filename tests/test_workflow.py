@@ -206,7 +206,8 @@ def test_dropping_a_gate_that_is_in_no_pipeline_says_so(repo):
     conf.write_text(
         conf.read_text()
         + '\n[gates]\ntask_pipeline = ["implement", "merge"]\n'
-        + 'phase_pipeline = ["research", "merge"]\nrequired = ["implement", "merge"]\n'
+        + 'phase_pipeline = ["research", "merge"]\npromotion_pipeline = ["merge"]\n'
+        + 'required = ["implement", "merge"]\n'
     )
     code, _out, err = run_cli(repo, "workflow", "drop", "unit_tests")
     assert code == NOTHING, err
