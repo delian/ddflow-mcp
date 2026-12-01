@@ -46,6 +46,8 @@ SAME = [
     ("mai-code-2-flash", "MAI Code 2 Flash"),
     ("ai21.jamba-1-5-mini-v1:0", "jamba-1.5-mini"),
     ("ai21.j2-ultra-v1", "j2-ultra"),
+    ("us.ai21.j2-ultra-v1", "j2-ultra"),
+    ("bedrock:ai21.j2-ultra-v1", "j2-ultra"),
 ]
 
 DIFFERENT = [
