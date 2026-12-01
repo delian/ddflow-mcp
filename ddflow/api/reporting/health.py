@@ -9,6 +9,7 @@ from typing import Any
 
 from ...adapters.clock import DEFAULT as CLOCK
 from ...config import Config
+from ...config_sections.agent import router_coverage_notes
 from ...core import graph_needs as GN
 from ...core import outcome as O
 from ...core import progress as PR
@@ -449,6 +450,7 @@ def doctor(  # noqa: PLR0915 -- the doctor registry grows one statement per find
     # unknown key (Bf3566bbacd) -- asked of the config's bookkeeping, never of the entry's
     # text, which holds the user's own spelling (roborev on 183bcf03 and eb6a482d).
     CC.report(repo, cfg, problems, notes)
+    notes.extend(router_coverage_notes(cfg.agent.routers))
     # Events this code has no handler for: the fold skipped them (B168), so every number
     # below is computed WITHOUT them. A note, as an unknown config knob is named but the
     # old code keeps working -- the remedy is the same: bring in the newer ddflow.
