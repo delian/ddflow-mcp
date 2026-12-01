@@ -279,8 +279,8 @@ def _session_stores(cfg: Config) -> list[_SessionStore]:
 
     A configured SQLite file inherits storage semantics only when its checked filename belongs
     to exactly one declared store. A project override of a declared location replaces that
-    harness's fallback instead of globalizing the previous absolute path. An ambiguous path is
-    never read.
+    harness's fallback instead of globalizing the previous absolute path. A superseded shipped
+    path cannot be reassigned to another declaration, and an ambiguous path is never read.
 
     Ports and adapters: ``harnessreg`` is the descriptor/data layer, this frozen record and
     resolver are service-layer values, and SQLite reads stay on the existing
@@ -293,12 +293,15 @@ def _session_stores(cfg: Config) -> list[_SessionStore]:
         for store in declared
         if store.harness in shipped_paths and _resolved(store.path) != shipped_paths[store.harness]
     }
+    superseded_paths = {shipped_paths[harness] for harness in overridden}
     candidates = [
         _SessionStore(store.harness, _resolved(store.path), store.question_tool)
         for store in declared
     ]
     for raw in cfg.approvals.transcript_dirs:
         path = _resolved(raw)
+        if path in superseded_paths:
+            continue  # the old owner was overridden: never re-alias it to another harness
         matching = [
             store
             for store in declared

@@ -674,6 +674,32 @@ def test_configured_alias_reads_only_the_declared_store(log, cfg, tmp_path, monk
     assert reads == [store]
 
 
+def test_a_superseded_store_cannot_be_reassigned_to_another_harness(
+    cfg, repo, tmp_path, monkeypatch
+):
+    """A stale shipped path disappears with its overridden owner, not under a new namespace."""
+    stale = Path("~/.local/share/kilo/kilo.db").expanduser()
+    override = tmp_path / "override" / "kilo.db"
+    other = "~/other/kilo.db"  # unchanged: fallback can consider only this other declaration
+    cfg.root = repo
+    cfg.approvals.transcript_dirs = [str(stale)]
+    _kilo_db(cfg, [], stale)
+
+    def stores(root=None):
+        if root is None:
+            return (
+                H.harnessreg.TranscriptStore("kilo", "~/.local/share/kilo/kilo.db", "question"),
+                H.harnessreg.TranscriptStore("other", "~/other/kilo.db", "question"),
+            )
+        return (
+            H.harnessreg.TranscriptStore("kilo", str(override), "question"),
+            H.harnessreg.TranscriptStore("other", str(other), "question"),
+        )
+
+    monkeypatch.setattr(H.harnessreg, "session_stores", stores)
+    assert H._session_stores(cfg) == []
+
+
 def test_an_ambiguous_declared_store_is_unavailable(cfg, tmp_path, monkeypatch):
     """Two harness identities for one SQLite path fail closed instead of borrowing a namespace."""
     store = tmp_path / "shared.db"
