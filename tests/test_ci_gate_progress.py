@@ -85,3 +85,25 @@ def _guarded_with(monkeypatch, gate: str) -> list[str]:
 def test_the_ci_gate_run_is_watched_and_other_gates_are_not(monkeypatch):
     assert _guarded_with(monkeypatch, "ci") == ["lane-x"]
     assert _guarded_with(monkeypatch, "critic") == []
+
+
+def test_no_line_is_said_after_the_run_ended():
+    import threading
+
+    lines: list[str] = []
+    entered, release = threading.Event(), threading.Event()
+
+    def slow_say(text: str) -> None:
+        entered.set()
+        release.wait(5)
+        lines.append(text)
+
+    cfg = _cfg()
+    cfg.ci.progress_s = 0.02
+    with GR._progress_watch(cfg, "agent-a", slow_say, text=lambda s: "late"):
+        assert entered.wait(3)  # a line is being said as the run ends
+        threading.Timer(0.3, release.set).start()
+    # the exit waited for that line (bounded); nothing may follow it
+    n = len(lines)
+    time.sleep(0.2)
+    assert len(lines) == n and n <= 1, lines

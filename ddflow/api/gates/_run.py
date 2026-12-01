@@ -427,6 +427,7 @@ def _progress_watch(
         yield
         return
     stop = threading.Event()
+    speaking = threading.Lock()
     began = CLOCK.monotonic()
     describe = text or (lambda elapsed: SL.progress_text(cfg, agent, elapsed))
 
@@ -434,15 +435,19 @@ def _progress_watch(
         while not stop.wait(every):
             with contextlib.suppress(Exception):  # a progress line never breaks the run
                 line = describe(CLOCK.monotonic() - began)
-                if not stop.is_set():  # the run ended while the line was being made
-                    say(line)
+                with speaking:  # the check and the line are one step: none after the run
+                    if not stop.is_set():
+                        say(line)
 
     thread = threading.Thread(target=loop, daemon=True, name="ci-gate-progress")
     thread.start()
     try:
         yield
     finally:
+        got = speaking.acquire(timeout=2)  # waits out a line being said, bounded
         stop.set()
+        if got:
+            speaking.release()
         thread.join(2)
 
 
