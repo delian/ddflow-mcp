@@ -374,7 +374,7 @@ def test_a_range_git_cannot_list_is_unavailable_not_empty(repo):
     out = API.bisect(repo, FAILING[0], "pytest {tests}", members="HEAD..HEAD")
     assert out.exit == 2 and out.data["state"] == MP.UNAVAILABLE  # an empty range
     base = git(repo, "rev-parse", "HEAD")
-    with pytest.raises(ValueError, match="ancestor|could not list"):
+    with pytest.raises(ValueError, match=r"ancestor|could not list"):
         MP.commit_members(repo, base, "0" * 40, {})
 
 
@@ -453,3 +453,46 @@ def test_an_absolute_victim_path_is_read_in_the_subset_not_the_primary(repo):
     assert out.data["polluters"] == [bad[:12]]
     out = API.bisect(repo, "/etc/hosts::t", cmd, members=f"{base}..main")
     assert out.exit == 1
+
+
+def test_a_base_beside_the_first_parent_line_is_refused(repo):
+    git(repo, "checkout", "-q", "-b", "side")
+    side = commit(repo, {"side.txt": "x\n"}, "side")
+    git(repo, "checkout", "-q", "main")
+    commit(repo, {"m1.txt": "x\n"}, "m1")
+    git(repo, "merge", "-q", "--no-ff", "-m", "merge side", "side")
+    with pytest.raises(ValueError, match="first-parent"):
+        MP.commit_members(repo, side, "main", {})
+
+
+def test_a_rename_into_the_records_is_still_a_change(repo):
+    commit(repo, {".ddflow/config.toml": "[ci]\nx = 1\n"}, "config")
+    base = git(repo, "rev-parse", "HEAD")
+    git(repo, "config", "diff.renames", "true")
+    git(repo, "checkout", "-q", "-b", "mv")
+    (repo / ".ddflow/events").mkdir(parents=True)
+    git(repo, "mv", ".ddflow/config.toml", ".ddflow/events/config.toml")
+    git(repo, "commit", "-q", "-m", "mv")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "merge", "-q", "--no-ff", "-m", "merge mv", "mv")
+    assert len(MP.commit_members(repo, base, "main", {})) == 1
+
+
+@pytest.mark.parametrize("cmd", ["tox -e pytest --", "make pytest", "make test"])
+def test_a_wrapper_that_only_mentions_pytest_is_not_pytest(cmd):
+    assert MP._names_pytest(cmd) is False
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    ["pytest -q", "uv run --with pytest-xdist pytest -q", "python -m pytest", "FOO=1 pytest -q"],
+)
+def test_pytest_and_its_runners_are_pytest(cmd):
+    assert MP._names_pytest(cmd) is True
+
+
+def test_a_directory_that_starts_with_dots_is_inside_the_repository(repo):
+    from ddflow.api import bisect as API
+
+    assert API._relative(repo, f"{repo}/..fixtures/test_x.py::t") == "..fixtures/test_x.py::t"
+    assert API._relative(repo, "../x.py::t") == ""

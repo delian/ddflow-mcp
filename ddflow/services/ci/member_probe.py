@@ -251,9 +251,15 @@ def commit_members(repo: Path, base_sha: str, head: str, names: Mapping[str, str
         raise ValueError(
             f"git could not list {base_sha[:12]}..{head[:12]}: {listed.err or listed.out}"
         )
+    oldest = listed.out.split()[:1]
+    if oldest and W.rev(repo, f"{oldest[0]}^1") != base_sha:
+        raise ValueError(
+            f"{base_sha[:12]} is not on the first-parent line of {head[:12]}: subsets would not "
+            "be the changes that landed after it"
+        )
     out: list[Member] = []
     for sha in listed.out.split():
-        changed = W.git(repo, "diff", "--name-only", f"{sha}^1", sha)
+        changed = W.git(repo, "diff", "--name-only", "--no-renames", f"{sha}^1", sha)
         if changed.ok and all(p.startswith(_RECORDS) for p in changed.out.splitlines() if p):
             continue
         out.append(Member(names.get(sha) or sha[:12], sha))
@@ -309,12 +315,38 @@ def _verdict(
     return None
 
 
+#: What may stand before `pytest` in a command and still be one: pytest itself or a runner of it.
+_RUNNERS = frozenset(
+    {
+        "pytest",
+        "py.test",
+        "python",
+        "python3",
+        "uv",
+        "uvx",
+        "poetry",
+        "pipenv",
+        "pdm",
+        "hatch",
+        "rye",
+    }
+)
+
+
 def _names_pytest(command: str) -> bool:
+    """Whether ``command`` runs pytest itself or through a Python runner (`uv run pytest`,
+    `python -m pytest`): a wrapper (`make`, `tox`) that merely mentions it is not, and
+    `TS.run_command` would put plain pytest in its place."""
     try:
         words = shlex.split(command)
     except ValueError:
         return False
-    return any(PurePosixPath(w).name in ("pytest", "py.test") for w in words)
+    while words and re.fullmatch(r"[A-Za-z_]\w*=.*", words[0]):
+        words.pop(0)  # VAR=value in front
+    if not words or not any(PurePosixPath(w).name in ("pytest", "py.test") for w in words):
+        return False
+    first = PurePosixPath(words[0]).name
+    return first in _RUNNERS or first.startswith("python3.")
 
 
 def pytest_runner(

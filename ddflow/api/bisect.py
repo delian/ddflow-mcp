@@ -88,7 +88,8 @@ def _relative(repo: Path, test_id: str) -> str:
     path would make every probe read the primary checkout, not the subset under test."""
     path, sep, rest = test_id.partition("::")
     shown = _norm(repo, path)
-    return "" if PurePath(shown).is_absolute() or shown.startswith("..") else shown + sep + rest
+    parts = PurePath(shown).parts
+    return "" if PurePath(shown).is_absolute() or parts[:1] == ("..",) else shown + sep + rest
 
 
 def _members(repo: Path, victim: str, cmd: str, spec: str, timeout_s: float, cap: int) -> O.Outcome:
