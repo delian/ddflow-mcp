@@ -2,6 +2,7 @@
 
 from ddflow.config import Config
 from ddflow.core.events import Event
+from ddflow.core.model import fold
 from ddflow.core.records import Item, Lease, State
 from ddflow.services import mergequeue, parking
 from ddflow.services.dispatch.supervise import supervise
@@ -32,7 +33,7 @@ def test_a_merge_wakes_the_planner_and_makes_its_park_resumable(tmp_path):
     cfg = Config()
     _park(state, "fix", "worker")
     landed = _landing("blocker", "sha")
-    before = supervise(tmp_path, state, cfg, 1, stopped_lanes={"worker"}, landings=[landed])
+    before = supervise(tmp_path, state, cfg, 1, stopped_lanes={"worker"})
     assert not before.resumes
     assert before.tick_after is None
     state.items["blocker"].merged_sha = "sha"
@@ -70,19 +71,32 @@ def test_a_lane_holding_another_live_lease_is_not_offered_a_resume(tmp_path):
     assert result.resumes == ()
 
 
-def test_a_batch_requests_one_tick_at_the_latest_current_landing(tmp_path):
+def test_a_batch_requests_one_tick_at_the_latest_recorded_landing(tmp_path):
     state = _state("first", "last")
-    state.items["first"].merged_sha = "first-sha"
-    state.items["last"].merged_sha = "last-sha"
     latest = _landing("last", "last-sha")
     events = [
         _landing("first", "first-sha"),
         latest,
-        _landing("last", "stale-sha"),
+        _landing("last", ""),
         Event(kind="item.completed", subject="last"),
     ]
+    # The cursor can observe landings before this state is refreshed.
+    assert not state.items["last"].merged_sha
     result = supervise(tmp_path, state, Config(), 1, stopped_lanes=set(), landings=events)
     assert result.tick_after == latest
+
+
+def test_removing_a_landed_item_does_not_cancel_its_refill(tmp_path):
+    landing = _landing("blocker", "sha")
+    events = [
+        Event("task.added", "blocker"),
+        landing,
+        Event("task.removed", "blocker"),
+    ]
+    state = fold(events)
+    assert state.items["blocker"].removed
+    result = supervise(tmp_path, state, Config(), 1, stopped_lanes=set(), landings=events)
+    assert result.tick_after == landing
 
 
 def test_supervision_preserves_the_integrators_live_order(tmp_path):

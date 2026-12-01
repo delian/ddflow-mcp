@@ -20,6 +20,8 @@ from .. import mergequeue, parking
 
 @dataclass(frozen=True)
 class Resume:
+    """Advice for one parked item. Dispatch determines its execution policy separately."""
+
     item: str
     lane: str
     worktree: str
@@ -55,14 +57,13 @@ def _resume_candidates(
     return tuple(resumes)
 
 
-def _last_landing(state: State, events: Sequence[Event]) -> Event | None:
+def _last_landing(events: Sequence[Event]) -> Event | None:
     for event in reversed(events):
         if event.kind != "worktree.merged":
             continue
-        item = state.items.get(event.subject)
-        if item is not None and not item.removed and item.merged_sha:
-            if item.merged_sha == event.data.get("sha"):
-                return event
+        sha = event.data.get("sha")
+        if isinstance(sha, str) and sha:
+            return event
     return None
 
 
@@ -77,13 +78,15 @@ def supervise(
 ) -> Supervision:
     """Inspect stopped lanes owned by this controller and its newly observed event batch.
 
-    Pass the events since the last observed cursor in log order. A batch of successful
-    landings requires one fresh tick. Resume candidates are ordered oldest first and
-    still need normal scheduler admission. The queue is advisory here, including when
-    a different controller is integrating its head.
+    Pass the events since the last observed cursor in log order. A recorded landing
+    requests a fresh tick even when the folded state has yet to observe it. Resume
+    candidates are ordered oldest first.
+    `lanes.auto_resume` controls whether they are advised. The controller's dispatch
+    action policy and scheduler admission determine how the advice can be acted on.
+    Queue order is advisory here, including when a peer is integrating its head.
     """
     return Supervision(
         _resume_candidates(state, cfg, now, stopped_lanes),
         tuple(entry.item for entry in mergequeue.live(repo)),
-        _last_landing(state, landings),
+        _last_landing(landings),
     )
