@@ -105,4 +105,3 @@ def test_claim_does_not_return_ok_or_could_not_run_when_reopen_stale_merge_times
     assert out.exit != O.NOTHING, "must not return could-not-run while holding the lease"
     assert "item.reworked" in (out.reason or "")
     assert "lease" in (out.reason or "").lower()
-
