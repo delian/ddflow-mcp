@@ -43,6 +43,8 @@ Note from the coordinator: {{ note }}
 ## Finish
 
 `ddflow merge {{ item }} --model <your model family>`, then `ddflow complete {{ item }} --model <your model family>`. End your run with `ddflow session end` (MCP: `ddflow_session action=end`): it commits your event shard, and if it names a dirty file it gives the exact command — run it, then `ddflow session end` again, so nothing of yours is left uncommitted. Commit messages: short, no Co-Authored-By trailer, no model names.
+
+Use the controller's verified session and a stable key for exceptional blocker or handoff reports. A queued receipt awaits pickup. In a continuous lane, end the session when the lane exits.
 <!-- section: forbidden -->
 ## Never
 

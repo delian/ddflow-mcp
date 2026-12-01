@@ -89,6 +89,10 @@ def _delivers(args: dict, mark: int | None, kinds: list[str]) -> bool:
     )
 
 
+def _includes_lane_reports(args: dict, kinds: list[str]) -> bool:
+    return not args.get("mine") and (not kinds or "lane" in kinds)
+
+
 def _read(repo: Path, log, cfg, args: dict, events) -> tuple[list[CF.Entry], bool]:
     """``(changes, delivering)`` for the arguments: ``delivering`` is true when the reader's
     cursor is the base (so the caller moves it)."""
@@ -106,9 +110,13 @@ def _read(repo: Path, log, cfg, args: dict, events) -> tuple[list[CF.Entry], boo
         kinds=kinds or None,
         exclude_agent=reader if hide_own else None,
         only_agent=reader if args.get("mine") else None,
+        relevant_to=HD._masters_lanes(repo, reader, None),
         binding_kinds=HD._binding_kinds(),
         clean=HD._clean(cfg),
     )
+    if _includes_lane_reports(args, kinds):
+        found.extend(HD.lane_milestones(repo, events, cfg, reader, base))
+        found.sort(key=lambda e: (e.lamport, e.id))
     found = [e for e in found if e.at >= date] if date else found
     return (HD._unshown(found, cur) if delivering else found), delivering
 
