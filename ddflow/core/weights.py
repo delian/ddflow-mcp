@@ -74,10 +74,12 @@ def _parts(s: str) -> _Parts:
     return tuple(name), sizes, stamps
 
 
-def _identities(model: str) -> list[_Parts]:
-    identities = [_parts(model)]
+def _identities(model: str) -> list[tuple[_Parts, bool]]:
+    """Canonical forms, with a flag for identities inferred from an ambiguous colon."""
+    identities = [(_parts(model), False)]
     target = _PROVIDER_PREFIX.sub("", model)
-    if target == model and _BEDROCK_REV.search(model):
+    inferred_prefix = target != model
+    if not inferred_prefix and _BEDROCK_REV.search(model):
         target = _BEDROCK_PROVIDER.sub("", model)
     if target != model:
         candidate = _parts(target)
@@ -85,7 +87,7 @@ def _identities(model: str) -> list[_Parts]:
         # A colon can also separate a model from its tag. Require a full model
         # spelling after a custom prefix before comparing it as a second identity.
         if name and (len(name) > 1 or sizes or stamps):
-            identities.append(candidate)
+            identities.append((candidate, inferred_prefix))
     return identities
 
 
@@ -98,7 +100,9 @@ def same_weights(one: str, other: str) -> bool:
     return any(
         a
         and a == b
+        # A shared one-word tag with a size is insufficient to infer two provider prefixes.
+        and (len(a) > 1 or not (a_from_prefix and b_from_prefix))
         and all(not x or not y or x == y for x, y in ((asize, bsize), (astamp, bstamp)))
-        for a, asize, astamp in _identities(one)
-        for b, bsize, bstamp in others
+        for (a, asize, astamp), a_from_prefix in _identities(one)
+        for (b, bsize, bstamp), b_from_prefix in others
     )
