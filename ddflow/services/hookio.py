@@ -312,6 +312,13 @@ DENY_REPLIES: dict[str, Deny] = {
 DENY_EMITTERS = frozenset({"plain"})
 
 
+def native_door(emitter: str, facts: dict[str, Any]) -> bool:
+    """Whether a deny of this dialect is reported as a native door (the ladder, and the
+    recorded refusal): the variant is one, and the descriptor does not mark its reply
+    unverified (`[facts."hooks.emitter"]`)."""
+    return emitter in DENY_EMITTERS and facts.get("hooks.emitter", {}).get("s") != "unverified"
+
+
 def emit_deny(plan: Plan, event: str, reason: str) -> str | None:
     """The stdout that asks the agent to refuse the tool call it is about to run, with
     ``reason``; None when this agent's hook dialect has no such reply (ddflow then cannot

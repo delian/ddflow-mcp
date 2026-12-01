@@ -170,7 +170,7 @@ def test_a_write_outside_the_lease_is_refused(repo, monkeypatch, harness, tool):
 
 def test_the_ladder_claims_no_blocking_that_was_not_shown():
     """A documented reply is not an observed refusal: the harness table does not upgrade."""
-    for hid in ("gemini", "copilot", "cursor", "vscode", "grok", "openhands", "goose"):
+    for hid in ("gemini", "copilot", "cursor", "vscode", "grok", "openhands", "goose", "devin"):
         assert H.event_level(HR.get(hid), "pre_tool") != H.NATIVE, hid
 
 
@@ -183,7 +183,9 @@ def test_each_added_reply_is_recorded_as_not_shown_to_block(harness):
     assert "not observed" in fact["note"]
 
 
-@pytest.mark.parametrize(("harness", "recorded"), [("claude", True), ("copilot", False)])
+@pytest.mark.parametrize(
+    ("harness", "recorded"), [("claude", True), ("copilot", False), ("devin", False)]
+)
 def test_only_a_reported_native_door_is_recorded_as_a_refusal(repo, monkeypatch, harness, recorded):
     """The session note says "Refused": not for a reply that was never shown to block."""
     from ddflow.services import forbidden as FB
