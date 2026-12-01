@@ -149,7 +149,7 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=7d99b2f89828 -->
+<!-- ddflow:begin README/knobs sha=72b4e76e8079 -->
 <details><summary>All 1053 knobs across 102 sections</summary>
 
 | Knob | Default | Values |
@@ -164,7 +164,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `agent.reviewer_independence` | `"model"` | `family` \| `model` \| `off` |
 | `agent.families` | (long: see `ddflow config --explain`) |  |
 | `agent.family` | `""` |  |
-| `agent.routers` | `{hydrafusion = []}` |  |
+| `agent.routers` | (long: see `ddflow config --explain`) |  |
 | `agent.roles` | (long: see `ddflow config --explain`) |  |
 | `agent.actors` | `{}` |  |
 | `agent.default_role` | `"agent"` |  |
