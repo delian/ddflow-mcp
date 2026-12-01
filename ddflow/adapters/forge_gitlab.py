@@ -93,6 +93,14 @@ class GitLab:
         """An API answer that is not JSON (a job trace)."""
         return _check(_run(self.repo, ["glab", "api", *args]), what)
 
+    def base_queued(self, base: str) -> bool | None:
+        """Whether the project merges through merge trains (a project setting, not per base)."""
+        try:
+            d = self._api("-X", "GET", "projects/:id", what="the project's merge settings")
+        except (ForgeError, ForgeUnavailable):
+            return None
+        return bool((d or {}).get("merge_trains_enabled")) if isinstance(d, dict) else None
+
     def checks(self, number: int) -> list[CheckRow]:
         """The jobs of the request's head pipeline, one `CheckRow` each (one page)."""
         d = self._api("-X", "GET", f"projects/:id/merge_requests/{number}", what=f"view !{number}")
