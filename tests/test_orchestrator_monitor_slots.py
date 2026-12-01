@@ -11,6 +11,7 @@ from conftest import run_cli
 from test_orchestrator_monitor import (
     _committed_paused_worktree,
     _init_repo,
+    _own_recovery_lanes,
     _request_paused_approval,
 )
 
@@ -27,9 +28,10 @@ from ddflow.services.orchestrator import (
 from ddflow.surfaces.mcp import Server
 
 
-def test_b92_recovery_waits_instead_of_exceeding_an_occupied_slot(repo):
+def test_b92_recovery_waits_instead_of_exceeding_an_occupied_slot(repo, monkeypatch):
     """Roborev 5362: a recovery claim needs the same free-slot admission as other work."""
     _init_repo(repo)
+    _own_recovery_lanes(repo, monkeypatch)
     assert run_cli(repo, "config", "--set", "schedule.parallel", "fixed")[0] == 0
     assert run_cli(repo, "config", "--set", "schedule.max_parallel_tasks", "1")[0] == 0
     for item, filename in (("BUSY", "b.py"), ("STALL", "s.py")):
@@ -79,6 +81,7 @@ def _assert_deferred_recovery_lifecycle(repo: Path, recovery: list[dict]):
 def test_b92_two_recoveries_share_one_free_slot(repo, monkeypatch):
     """Roborev 5372: starts and recovery claims must allocate the same free slot."""
     _init_repo(repo)
+    _own_recovery_lanes(repo, monkeypatch)
     assert run_cli(repo, "config", "--set", "schedule.parallel", "fixed")[0] == 0
     assert run_cli(repo, "config", "--set", "schedule.max_parallel_tasks", "2")[0] == 0
     for item in ("BUSY", "STALL-A", "STALL-B"):
@@ -114,6 +117,7 @@ def test_b92_monitor_does_not_duplicate_recovery_when_admission_revisits_interru
 ):
     """Roborev 5398: one interrupted item has one autonomous route per monitor pass."""
     _init_repo(repo)
+    _own_recovery_lanes(repo, monkeypatch)
     assert (
         run_cli(repo, "task", "add", "W", "--title", "interrupted", "--globs", "paths/w.py")[0] == 0
     )
@@ -133,9 +137,10 @@ def test_b92_monitor_does_not_duplicate_recovery_when_admission_revisits_interru
     assert [row["verb"] for row in actions if row["item"] == "W"] == ["recover"]
 
 
-def test_b92_overlapping_recovery_globs_are_serialized(repo):
+def test_b92_overlapping_recovery_globs_are_serialized(repo, monkeypatch):
     """Roborev 5385: recovery shares the claim/plan glob-admission predicate."""
     _init_repo(repo)
+    _own_recovery_lanes(repo, monkeypatch)
     assert run_cli(repo, "config", "--set", "schedule.parallel", "fixed")[0] == 0
     assert run_cli(repo, "config", "--set", "schedule.max_parallel_tasks", "3")[0] == 0
     for item in ("A", "B"):
@@ -157,9 +162,10 @@ def test_b92_overlapping_recovery_globs_are_serialized(repo):
     assert by_item["OTHER"]["next_call"]["mcp"]["tool"] == "ddflow_claim"
 
 
-def test_b92_recovery_respects_ordinary_vs_reserved_slots(repo):
+def test_b92_recovery_respects_ordinary_vs_reserved_slots(repo, monkeypatch):
     """Roborev 5385: only reserved-eligible work may take the remaining reserved share."""
     _init_repo(repo)
+    _own_recovery_lanes(repo, monkeypatch)
     assert run_cli(repo, "config", "--set", "schedule.parallel", "fixed")[0] == 0
     assert run_cli(repo, "config", "--set", "schedule.max_parallel_tasks", "2")[0] == 0
     assert run_cli(repo, "config", "--set", "schedule.reserved_slots", "1")[0] == 0
@@ -183,9 +189,10 @@ def test_b92_recovery_respects_ordinary_vs_reserved_slots(repo):
     assert by_item["RES"]["state"] == "actionable"
 
 
-def test_b92_live_resource_shortfall_blocks_recovery_under_both_policies(repo):
+def test_b92_live_resource_shortfall_blocks_recovery_under_both_policies(repo, monkeypatch):
     """Roborev 5386: physical resources are admission, regardless of readiness display policy."""
     _init_repo(repo)
+    _own_recovery_lanes(repo, monkeypatch)
     for key, value in (
         ("schedule.resources", '["gpu=2"]'),
         ("schedule.parallel", "fixed"),
@@ -210,9 +217,10 @@ def test_b92_live_resource_shortfall_blocks_recovery_under_both_policies(repo):
         assert row["next_call"]["mcp"]["tool"] == "ddflow_dispatch"
 
 
-def test_b92_reserved_claims_clamp_ordinary_share(repo):
+def test_b92_reserved_claims_clamp_ordinary_share(repo, monkeypatch):
     """Roborev 5388: two reserved recoveries cannot leave ordinary work a third slot."""
     _init_repo(repo)
+    _own_recovery_lanes(repo, monkeypatch)
     assert run_cli(repo, "config", "--set", "schedule.parallel", "fixed")[0] == 0
     assert run_cli(repo, "config", "--set", "schedule.max_parallel_tasks", "2")[0] == 0
     assert run_cli(repo, "config", "--set", "schedule.reserved_slots", "1")[0] == 0
@@ -235,9 +243,10 @@ def test_b92_reserved_claims_clamp_ordinary_share(repo):
         assert other["next_call"]["mcp"]["tool"] == "ddflow_dispatch"
 
 
-def test_b92_same_pass_recovery_resources_are_allocated(repo):
+def test_b92_same_pass_recovery_resources_are_allocated(repo, monkeypatch):
     """Roborev 5386: earlier admitted resource claims spend the same-pass capacity."""
     _init_repo(repo)
+    _own_recovery_lanes(repo, monkeypatch)
     assert run_cli(repo, "config", "--set", "schedule.resources", '["gpu=1"]')[0] == 0
     assert run_cli(repo, "config", "--set", "schedule.parallel", "fixed")[0] == 0
     assert run_cli(repo, "config", "--set", "schedule.max_parallel_tasks", "3")[0] == 0
@@ -275,9 +284,10 @@ def test_b92_merged_completion_is_not_blocked_by_live_globs(repo):
     assert row["next_call"]["mcp"]["tool"] == "ddflow_complete"
 
 
-def test_b92_no_worktree_recovery_uses_a_free_flight_slot(repo):
+def test_b92_no_worktree_recovery_uses_a_free_flight_slot(repo, monkeypatch):
     """Roborev 5363: tree exhaustion does not block an item that takes no worktree."""
     _init_repo(repo)
+    _own_recovery_lanes(repo, monkeypatch)
     assert run_cli(repo, "config", "--set", "schedule.parallel", "fixed")[0] == 0
     assert run_cli(repo, "config", "--set", "schedule.max_parallel_tasks", "3")[0] == 0
     assert run_cli(repo, "config", "--set", "worktree.max_parallel", "1")[0] == 0

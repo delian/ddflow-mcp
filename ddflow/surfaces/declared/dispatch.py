@@ -33,7 +33,7 @@ def _text(out, a) -> str:
 COMMANDS: tuple[Command, ...] = (
     Command(
         path=("dispatch",),
-        summary="bounded dispatch@2 actions with exact calls, stable cursors and peer-safe refill",
+        summary="bounded dispatch@2 actions with exact calls, stable fingerprints and peer-safe refill",
         tool="ddflow_dispatch",
         family="ddflow_view",
         action="dispatch",

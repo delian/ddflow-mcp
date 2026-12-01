@@ -20,6 +20,7 @@ Refill is advised here and performed by the control session (D-autodrive-answers
 from __future__ import annotations
 
 import json
+import os
 import shlex
 import subprocess
 import time
@@ -102,9 +103,10 @@ def test_b92_autonomous_recover_claims_and_revalidates_the_preserved_work(log, c
     assert row["agent_action"]["call"]["tool"] == "ddflow_claim"
 
 
-def test_b92_foreign_expired_lease_uses_its_executable_measured_adoption(repo):
+def test_b92_foreign_expired_lease_uses_its_executable_measured_adoption(repo, monkeypatch):
     """The emitted CLI adopts the clean foreign lease under the advertised controller."""
     _init_repo(repo)
+    _own_recovery_lanes(repo, monkeypatch)
     assert run_cli(repo, "task", "add", "STALL", "--title", "crashed", "--globs", "b.py")[0] == 0
     code, out, err = run_cli(repo, "claim", "STALL", agent="foreign-lane")
     assert code == 0, out + err
@@ -190,9 +192,10 @@ def test_b92_item_repo_text_never_replaces_the_actual_target(cfg):
     assert args[-4:] == ["--agent", "controller", "--repo", "/a/target checkout"]
 
 
-def test_b92_foreign_expired_lease_adopts_via_the_exact_mcp_payload(repo):
+def test_b92_foreign_expired_lease_adopts_via_the_exact_mcp_payload(repo, monkeypatch):
     """Critic#6 refutation: adopt is a declared boolean and the real MCP route executes it."""
     _init_repo(repo)
+    _own_recovery_lanes(repo, monkeypatch)
     assert run_cli(repo, "task", "add", "STALL", "--title", "crashed", "--globs", "b.py")[0] == 0
     code, out, err = run_cli(repo, "claim", "STALL", agent="foreign-lane")
     assert code == 0, out + err
@@ -214,9 +217,10 @@ def test_b92_foreign_expired_lease_adopts_via_the_exact_mcp_payload(repo):
     assert fold(EventLog(repo).read_all()).items["STALL"].lease.holder == "controller"
 
 
-def test_b92_unmarked_ttl_lapsed_adoption_spends_resume_budget(repo):
+def test_b92_unmarked_ttl_lapsed_adoption_spends_resume_budget(repo, monkeypatch):
     """Roborev 5314: wall-clock expiry needs no marker to bind the next recovery attempt."""
     _init_repo(repo)
+    _own_recovery_lanes(repo, monkeypatch)
     assert run_cli(repo, "config", "--set", "lease.ttl_s", "1")[0] == 0
     assert run_cli(repo, "config", "--set", "lease.grace_s", "0")[0] == 0
     assert run_cli(repo, "task", "add", "STALL", "--title", "crashed", "--globs", "b.py")[0] == 0
@@ -239,6 +243,7 @@ def test_b92_unmarked_ttl_lapsed_adoption_spends_resume_budget(repo):
 def test_b92_dirty_foreign_lapsed_lease_is_manual_not_an_adopt_loop(repo, monkeypatch):
     """Roborev 5324: an unusable adoption must not starve independent work every pass."""
     _init_repo(repo)
+    _own_recovery_lanes(repo, monkeypatch)
     assert run_cli(repo, "config", "--set", "lease.ttl_s", "1")[0] == 0
     assert run_cli(repo, "config", "--set", "lease.grace_s", "0")[0] == 0
     assert run_cli(repo, "config", "--set", "dispatch.actions_max", "1")[0] == 0
@@ -385,6 +390,13 @@ def _init_repo(repo: Path) -> None:
         ],
         check=True,
     )
+
+
+def _own_recovery_lanes(repo: Path, monkeypatch) -> None:
+    """Make claims in this test belong to the control session that runs the tick."""
+    from test_lane_owner_epoch import _controller
+
+    _controller(monkeypatch, repo.parent, "s-recovery-controller", os.getpid())
 
 
 def _committed_paused_worktree(repo: Path) -> Path:
