@@ -246,4 +246,3 @@ def test_dispatch_regression_files_stay_within_the_size_limit():
 
     assert files
     assert {f.name: f.stat().st_size for f in files if f.stat().st_size > limit} == {}
-
