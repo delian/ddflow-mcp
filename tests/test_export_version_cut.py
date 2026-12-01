@@ -32,6 +32,32 @@ def _done(repo: Path, item: str, title: str, sha: str) -> None:
     log.append("item.completed", item, {"sha": sha})
 
 
+def _set_enforce(repo: Path, **values: str) -> None:
+    """Set fixture-only enforcement policy without invoking the config approval guard."""
+    path = repo / ".ddflow" / "config.toml"
+    text = path.read_text()
+    lines = text.splitlines()
+    try:
+        start = lines.index("[enforce]")
+    except ValueError:
+        lines.extend(["", "[enforce]", *[f'{key} = "{value}"' for key, value in values.items()]])
+    else:
+        end = next(
+            (index for index in range(start + 1, len(lines)) if lines[index].startswith("[")),
+            len(lines),
+        )
+        for key, value in values.items():
+            prefix = f"{key} ="
+            for index in range(start + 1, end):
+                if lines[index].strip().startswith(prefix):
+                    lines[index] = f'{key} = "{value}"'
+                    break
+            else:
+                lines.insert(end, f'{key} = "{value}"')
+                end += 1
+    path.write_text("\n".join(lines).rstrip() + "\n")
+
+
 @pytest.fixture
 def proj(repo):
     """main: baseline v1.0.0, then two done tasks (one feat, one fix) not yet released."""
@@ -275,8 +301,7 @@ def test_cut_with_changelog_commits_under_a_blocking_generated_views_policy(proj
     removes it before the commit, so the committed file never matched: with
     [enforce].generated_views = block the commit was refused as 'stale: the log moved'."""
     repo = proj
-    assert run_cli(repo, "config", "enforce.generated_views", "block")[0] == 0
-    assert run_cli(repo, "config", "enforce.commit_without_lease", "off")[0] == 0  # not under test
+    _set_enforce(repo, generated_views="block", commit_without_lease="off")
     _git(repo, "add", ".ddflow")
     _git(repo, "commit", "-qm", "chore: block generated views")
     hcode, hout, herr = run_cli(repo, "hooks", "install")
@@ -318,8 +343,7 @@ def test_gitflow_cut_commits_the_changelog_under_a_blocking_generated_views_poli
     """The scratch-worktree path: the tag is made in the repo, the commit happens in another
     worktree of it, and the hook there must see the tag."""
     repo, _forge, remote = gitflow_pr
-    assert run_cli(repo, "config", "enforce.generated_views", "block")[0] == 0
-    assert run_cli(repo, "config", "enforce.commit_without_lease", "off")[0] == 0
+    _set_enforce(repo, generated_views="block", commit_without_lease="off")
     _git(repo, "add", ".ddflow")
     _git(repo, "commit", "-qm", "chore: block generated views")
     assert run_cli(repo, "hooks", "install")[0] == 0
