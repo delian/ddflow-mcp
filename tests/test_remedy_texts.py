@@ -19,7 +19,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_help import _cli_leaves, mentions, unknown_cli_mentions, unknown_mentions
+from test_help import _cli_leaves, _mention_lines, mentions, unknown_cli_mentions, unknown_mentions
 
 from ddflow.core.model import fold
 from ddflow.infra import worktree as W
@@ -335,16 +335,11 @@ def _occurrences(rel: str, source: str, leaves: set[str]) -> list[Occurrence]:
             for m in unknown_mentions(mentions(text), leaves):
                 out.append((rel, m, f"{rel}:{lineno}", text))
         return out
-    # Markdown: `command_mentions` must see the whole page (a fenced block changes what
-    # counts as code), so a line's mentions are what the page up to it adds -- its
-    # results only ever extend as lines are appended.
+    # Markdown's fence state spans lines, but each line is parsed exactly once.
     lines = source.splitlines()
-    seen = 0
-    for i, line in enumerate(lines):
-        upto = mentions("\n".join(lines[: i + 1]))
-        for m in unknown_mentions(upto[seen:], leaves):
+    for i, (line, found) in enumerate(zip(lines, _mention_lines(lines), strict=True)):
+        for m in unknown_mentions(found, leaves):
             out.append((rel, m, f"{rel}:{i + 1}", line.strip()))
-        seen = len(upto)
     return out
 
 
@@ -404,6 +399,47 @@ def test_an_entry_approves_only_the_occurrence_it_names():
     found = _occurrences("fake.md", md, _cli_leaves())
     unknown, _ = _judge(found, {("fake.md", "writes", "that is what ddflow writes."): "p"})
     assert unknown == ["fake.md:3: `writes`"], unknown
+
+
+def test_markdown_occurrence_views_scan_each_line_once(monkeypatch):
+    """Growing-prefix reparses are forbidden; unknown output and locations stay exact."""
+    import test_help as help_text
+
+    lines = [f"line {i} `ddflow gate status`" for i in range(1, 10)]
+    lines.append("last `ddflow nosuchcmd`")
+    real = help_text.HYPHENATED_MENTION
+    scanned = []
+
+    class CountPattern:
+        @staticmethod
+        def findall(fragment):
+            scanned.append(fragment)
+            return real.findall(fragment)
+
+    monkeypatch.setattr(help_text, "HYPHENATED_MENTION", CountPattern)
+    assert _occurrences("fake.md", "\n".join(lines), _cli_leaves()) == [
+        ("fake.md", "nosuchcmd", "fake.md:10", lines[-1])
+    ]
+    assert scanned == ["ddflow gate status"] * 9 + ["ddflow nosuchcmd"]
+
+
+def test_markdown_occurrences_preserve_fenced_state_and_order():
+    """Fences, indented blocks and duplicates produce the same exact occurrence tuples."""
+    source = (
+        "```\nddflow nosuchone\nddflow nosuchone\n```\n"
+        "  `ddflow nosuchone` and `ddflow nosuchone`\n"
+        "  ddflow gate status\n"
+        "bare ddflow nosuchignored\n"
+        "`ddflow_nosuchtool`\n  ddflow nosuchtwo\n"
+    )
+    assert _occurrences("fake.md", source, _cli_leaves()) == [
+        ("fake.md", "nosuchone", "fake.md:2", "ddflow nosuchone"),
+        ("fake.md", "nosuchone", "fake.md:3", "ddflow nosuchone"),
+        ("fake.md", "nosuchone", "fake.md:5", "`ddflow nosuchone` and `ddflow nosuchone`"),
+        ("fake.md", "nosuchone", "fake.md:5", "`ddflow nosuchone` and `ddflow nosuchone`"),
+        ("fake.md", "ddflow_nosuchtool", "fake.md:8", "`ddflow_nosuchtool`"),
+        ("fake.md", "nosuchtwo", "fake.md:9", "ddflow nosuchtwo"),
+    ]
 
 
 def test_the_ratchet_catches_a_fake_command():

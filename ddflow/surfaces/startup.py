@@ -9,9 +9,8 @@ import sys
 def main(argv: list[str] | None = None) -> int:
     typed = list(sys.argv[1:] if argv is None else argv)
     if typed == ["--version"]:
-        from ddflow import __version__
-
-        sys.stdout.write(f"ddflow {__version__}\n")
+        version = importlib.import_module("ddflow").__version__
+        sys.stdout.write(f"ddflow {version}\n")
         return 0
     cli = importlib.import_module("ddflow.surfaces.cli")
     return cli.main(typed)
