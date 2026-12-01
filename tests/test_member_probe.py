@@ -320,3 +320,41 @@ def test_only_the_placeholder_is_taken_out_of_the_command(monkeypatch, repo):
         repo, FAILING[0], 'pytest -q --deselect "t.py::t[a  b]" {tests}', members="HEAD..HEAD"
     )
     assert seen == ['pytest -q --deselect "t.py::t[a  b]" ']
+
+
+def test_a_run_that_stops_early_or_cuts_its_failures_cannot_say_the_asked_test_passed():
+    ev = {"exit": 1, "failed_tests": ["tests/a.py::other"]}
+    wanted, asked = (
+        ["tests/a.py::test_new", "tests/b.py::test_b"],
+        ["tests/a.py", "tests/b.py::test_b"],
+    )
+    assert MP._verdict("failed", ev, wanted, asked) is True
+    assert MP._verdict("failed", ev, wanted, asked, stops_early=True) is None
+    assert MP._verdict("failed", {**ev, "failed_tests_more": 3}, wanted, asked) is None
+
+
+def test_a_fractional_timeout_is_kept_not_dropped(monkeypatch, repo):
+    seen: list[int] = []
+
+    def fake(gdef, tree, **kw):
+        seen.append(gdef.timeout_s)
+        return "passed", {}
+
+    monkeypatch.setattr(MP.G, "run_command_gate", fake)
+    run = MP.pytest_runner(f"{sys.executable} -m pytest -q", None, timeout_s=0.5)
+    assert run(repo, FAILING) is True
+    assert seen == [1]
+
+
+@pytest.mark.parametrize("cmd", ["pytest -q {tests}", 'pytest -q "{tests}"', "pytest -q '{tests}'"])
+def test_a_quoted_placeholder_is_a_placeholder(cmd, monkeypatch, repo):
+    from ddflow.api import bisect as API
+
+    seen: list[str] = []
+    monkeypatch.setattr(
+        API.MP,
+        "pytest_runner",
+        lambda command, cfg, **kw: seen.append(command) or (lambda t, i: True),
+    )
+    API.bisect(repo, FAILING[0], cmd, members="HEAD..HEAD")
+    assert seen == ["pytest -q "]

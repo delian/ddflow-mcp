@@ -15,6 +15,7 @@ Ports: git and worktrees through `infra.worktree` and `ci.scratch`; the test run
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -239,11 +240,17 @@ def _is_wanted(failed: str, wanted: str) -> bool:
 
 
 def _verdict(
-    outcome: str, ev: Mapping[str, Any], wanted: list[str], asked: list[str]
+    outcome: str,
+    ev: Mapping[str, Any],
+    wanted: list[str],
+    asked: list[str],
+    *,
+    stops_early: bool = False,
 ) -> bool | None:
     """True passed, False one of the ``wanted`` tests failed, None could not tell. ``asked`` is
     what pytest was given: a whole file stands in for a test it lacks (`_asked`), and another
-    test of that file failing is not the failure asked about."""
+    test of that file failing is not the failure asked about, but only a run that went to its end
+    and named every failure can say so (``stops_early``: the command stops at the first one)."""
     if outcome == "passed":
         return True
     if outcome != "failed":
@@ -253,14 +260,15 @@ def _verdict(
         return False  # nothing but wanted tests ran
     if any(_is_wanted(str(f), w) for f in ev.get("failed_tests") or () for w in wanted):
         return False
-    return True if tests else None
+    complete = tests and not stops_early and not ev.get("failed_tests_more")
+    return True if complete else None
 
 
 def pytest_runner(
     command: str,
     cfg: Config | None,
     *,
-    timeout_s: int = 0,
+    timeout_s: float = 0,
     tick: Callable[[], None] | None = None,
     tick_s: float = 0,
 ) -> Runner:
@@ -273,7 +281,7 @@ def pytest_runner(
         narrowed = TS.run_command(command, asked, tree)
         if not narrowed:
             return None
-        limit = {"timeout_s": timeout_s} if timeout_s else {}
+        limit = {"timeout_s": max(1, math.ceil(timeout_s))} if timeout_s else {}
         outcome, ev = G.run_command_gate(
             GateDef(id=GATE_ID, command=f"{narrowed} -m ''", **limit),
             tree,
@@ -281,6 +289,6 @@ def pytest_runner(
             on_tick=tick,
             tick_s=tick_s,
         )
-        return _verdict(outcome, ev, ids, asked)
+        return _verdict(outcome, ev, ids, asked, stops_early=TS.fail_fast(narrowed))
 
     return run

@@ -74,7 +74,7 @@ def _members(repo: Path, victim: str, cmd: str, spec: str, timeout_s: float, cap
     head_sha = W.rev(repo, head or "HEAD") if sep else ""
     if not base_sha or not head_sha:
         return O.failed("bisect", f"--members takes BASE..HEAD, two commits; got {spec!r}")
-    standalone = re.compile(rf"(?<!\S){re.escape(B.PLACEHOLDER)}(?!\S)")
+    standalone = re.compile(rf"""(?<!\S)(["']?){re.escape(B.PLACEHOLDER)}\1(?!\S)""")
     if not standalone.search(cmd):
         return O.failed(
             "bisect", f"the command must contain {B.PLACEHOLDER} where the test list goes"
@@ -86,7 +86,7 @@ def _members(repo: Path, victim: str, cmd: str, spec: str, timeout_s: float, cap
         base_sha,
         members,
         csv_list(victim),
-        MP.pytest_runner(command, Config.load(repo), timeout_s=int(timeout_s)),
+        MP.pytest_runner(command, Config.load(repo), timeout_s=timeout_s),
         max_probes=cap,
     )
     data: dict[str, Any] = {
