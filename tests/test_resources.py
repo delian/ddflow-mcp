@@ -12,11 +12,14 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 
 from ddflow.core.model import Lease
 from ddflow.core.schedule import parse_resources, resource_shortfall
+from ddflow.infra.log import EventLog
 
 OK, FAIL, NOTHING, REFUSED = 0, 1, 2, 3
 
@@ -36,6 +39,11 @@ def _setup(repo: Path, caps: str = '["gpu=8"]') -> None:
 
 def test_parsing_counts_and_refuses_a_count_that_is_not_one():
     assert parse_resources(["gpu:4", "vllm-fleet", "gpu:2"]) == {"gpu": 6, "vllm-fleet": 1}
+    assert parse_resources(["gpu:4", " gpu = 2 ", "named=pool", "named=0"]) == {
+        "gpu": 6,
+        "named=pool": 1,
+        "named=0": 1,
+    }
     for bad in (["gpu:0"], ["gpu:-1"], ["gpu:four"]):
         try:
             parse_resources(bad)
@@ -80,6 +88,25 @@ def test_next_withholds_work_whose_resources_are_in_use_and_says_why(repo):
     run_cli(repo, "release", "TRAIN", agent="alice")
     _c, out, _ = run_cli(repo, "--json", "next", agent="bob")
     assert "EVAL" in {r["id"] for r in json.loads(out)["ready"]}
+
+
+@pytest.mark.parametrize(("item", "legacy_spec"), [("TRAIN", "gpu=6"), ("EVAL", "gpu=4")])
+def test_stored_legacy_count_reserves_the_same_resource(repo, item, legacy_spec):
+    _setup(repo)
+    EventLog(repo).append("task.updated", item, {"resources": [legacy_spec]})
+    code, _out, err = run_cli(repo, "claim", "TRAIN", "--no-worktree", agent="alice")
+    assert code == OK, err
+
+    code, out, _err = run_cli(repo, "--json", "next", agent="bob")
+    assert code == OK
+    queue = json.loads(out)
+    assert "EVAL" not in {row["id"] for row in queue["ready"]}
+    blocked = {row["item"]: row for row in queue["blocked"]}
+    assert blocked["EVAL"]["reason"] == "resources"
+
+    code, _out, err = run_cli(repo, "claim", "EVAL", "--no-worktree", agent="bob")
+    assert code == REFUSED
+    assert "6 of 8 in use by TRAIN" in err
 
 
 def test_a_claim_can_declare_less_than_the_item_and_a_new_claim_fits(repo):
@@ -133,8 +160,6 @@ def test_a_capacity_style_spec_is_refused_not_stored_as_a_name(tmp_path):
     from ddflow.core.schedule import problem
 
     assert "gpu:1" in problem(["gpu=1"]) and problem(["gpu:1"]) == ""
-    # a record stored before the check still reads, as the name it always was
-    assert parse_resources(["gpu=1"]) == {"gpu=1": 1}
     run_cli(tmp_path, "init")
     code, out, err = run_cli(
         tmp_path,
