@@ -353,7 +353,7 @@ def _gemini_pre_tool(repo: Path, tool: str, tool_input: dict) -> tuple[int, dict
          "--harness", "gemini"],
         input=json.dumps({"session_id": "s", "tool_name": tool, "tool_input": tool_input}),
         capture_output=True, text=True, cwd=repo, timeout=120,
-        env={**os.environ, "PYTHONPATH": root},
+        env={**os.environ, "PYTHONPATH": root, "DDFLOW_HOOKS_ALLOW": ""},
     )
     return p.returncode, json.loads(p.stdout.strip().splitlines()[-1])
 
