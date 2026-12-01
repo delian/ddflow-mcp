@@ -105,10 +105,12 @@ def test_listing_three_harness_approvals_scans_the_store_once_not_once_per_ask(
     t2.write_text("{}")
 
     kilo_reads: list[str] = []
-    monkeypatch.setattr(H, "read_only_rows", lambda p, *a, **k: kilo_reads.append(str(p)) or [])
-    monkeypatch.setattr(H, "_files", lambda cfg, since: [t1, t2])
     monkeypatch.setattr(
-        H,
+        H._session, "read_only_rows", lambda p, *a, **k: kilo_reads.append(str(p)) or []
+    )
+    monkeypatch.setattr(H._transcript, "_files", lambda cfg, since: [t1, t2])
+    monkeypatch.setattr(
+        H._session,
         "_session_stores",
         lambda cfg: [H._SessionStore("fixture", Path("/nonexistent/session.db"), "question")],
     )
@@ -144,7 +146,7 @@ def test_scan_session_store_skips_a_null_timestamp_or_data_row(monkeypatch):
         calls.append(store)
         return ((1, None, "{}"), (2, 123, None), (3, "not-a-number", "{}"))
 
-    monkeypatch.setattr(H, "_question_parts", malformed_rows)
+    monkeypatch.setattr(H._session, "_question_parts", malformed_rows)
     # A NULL/non-numeric time_created or NULL data row is dropped, not compared
     # (Bdb4ef97bd5: `None < x` and `"str" < x` raise). The call assertion proves the
     # guard ran rather than obtaining [] from a cache primed by the preceding test.

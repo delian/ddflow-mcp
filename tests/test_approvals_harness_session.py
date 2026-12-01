@@ -1,0 +1,326 @@
+"""Descriptor-owned SQLite session answers, overrides, and cross-channel ordering."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from approvals_harness_support import (
+    _answered,
+    _asked,
+    _canon,
+    _file,
+    _kilo_cfg,
+    _kilo_db,
+    _kilo_question,
+    _kilo_text,
+    _kilo_tool,
+    _question,
+    _state,
+)
+from ddflow.core.handlers.asks import asks_of
+from ddflow.services.approvals import consume as C
+from ddflow.services.approvals import harness as H
+from ddflow.services.ask import engine as E
+
+pytest_plugins = ("approvals_harness_support",)
+
+
+def test_a_kilo_question_answer_attests_and_the_agent_spends_it(log, cfg):
+    row = _file(log, _kilo_cfg(cfg))
+    yes, _ = H.labels(row["id"])
+    _kilo_db(cfg, [_kilo_question(row["text"], yes)])
+    ok, message = H.attest(log, cfg, row["id"])
+    assert ok, message
+    got = asks_of(_state(log))[row["id"]]
+    assert got["outcome"] == "approved" and got["via"] == "harness" and got["proof"] == "kilo:prt_1"
+    assert E.verified_level(got, cfg) == 2
+    spent = C.operator_gate(log, cfg, _canon(), approval_id=row["id"])
+    assert spent.ok and spent.stamp["via"] == "harness" and spent.stamp["level"] == 2
+
+
+def test_project_session_store_override_replaces_the_shipped_default(
+    log, cfg, repo, tmp_path, monkeypatch
+):
+    """The factory resolves descriptor context, never the stale shipped path or a literal."""
+    store = tmp_path / "override" / "kilo.db"
+    stale = tmp_path / "home" / ".local" / "share" / "kilo" / "kilo.db"
+    cfg.root = repo
+    # A formerly configured shipped path must not be globalized over the project override.
+    cfg.approvals.transcript_dirs = [str(stale)]
+    row = _file(log, cfg)
+    yes, _ = H.labels(row["id"])
+    _kilo_db(cfg, [_kilo_question(row["text"], yes)], store)
+
+    override = H.harnessreg.project_dir(repo) / "kilo.toml"
+    override.parent.mkdir(parents=True, exist_ok=True)
+    shipped = (H.harnessreg.HARNESS_DIR / "kilo.toml").read_text()
+    override.write_text(
+        shipped.replace('session_db = "~/.local/share/kilo/kilo.db"', f'session_db = "{store}"')
+    )
+
+    _kilo_db(cfg, [_kilo_question("an unrelated question", yes)], stale)
+    reads = []
+    real_rows = H.read_only_rows
+
+    def recording_rows(path, *args, **kwargs):
+        reads.append(Path(path))
+        return real_rows(path, *args, **kwargs)
+
+    monkeypatch.setattr(H._session, "read_only_rows", recording_rows)
+    ok, message = H.attest(log, cfg, row["id"])
+    assert ok, message
+    assert reads == [store]
+
+
+def test_configured_sqlite_fallback_requires_a_declared_store_filename(log, cfg, tmp_path):
+    """An arbitrary SQLite file is not assigned another harness's storage semantics."""
+    unproved_store = tmp_path / "unproved-name.db"
+    cfg.approvals.transcript_dirs = [str(unproved_store)]
+    row = _file(log, cfg)
+    yes, _ = H.labels(row["id"])
+    _kilo_db(cfg, [_kilo_question(row["text"], yes)])
+
+    ok, message = H.attest(log, cfg, row["id"])
+    assert not ok and message.startswith(H.WAITING)
+
+
+def test_configured_alias_reads_only_the_declared_store(log, cfg, tmp_path, monkeypatch):
+    """An alias needs no guessed semantics: the declared store itself supplies identity/path."""
+    descriptor = H.harnessreg.get("kilo")
+    assert descriptor is not None and descriptor.transcripts is not None
+    store = Path(descriptor.transcripts.session_db).expanduser()
+    alias = tmp_path / "session-alias"
+    alias.symlink_to(store)
+    cfg.approvals.transcript_dirs = [str(alias)]
+    row = _file(log, cfg)
+    yes, _ = H.labels(row["id"])
+    _kilo_db(cfg, [_kilo_question(row["text"], yes)], store)
+
+    reads = []
+    real_rows = H.read_only_rows
+
+    def recording_rows(path, *args, **kwargs):
+        reads.append(Path(path))
+        return real_rows(path, *args, **kwargs)
+
+    monkeypatch.setattr(H._session, "read_only_rows", recording_rows)
+    assert H.attest(log, cfg, row["id"])[0]
+    assert reads == [store]
+
+
+def test_a_configured_declared_path_keeps_its_descriptor_owner(cfg, repo, tmp_path, monkeypatch):
+    """A config entry equal to a declared path cannot make that exact store ambiguous."""
+    override = tmp_path / "override" / "kilo.db"
+    other = "~/other/kilo.db"
+    cfg.root = repo
+    cfg.approvals.transcript_dirs = [str(override)]
+    _kilo_db(cfg, [], override)
+
+    def stores(root=None):
+        if root is None:
+            return (
+                H.harnessreg.TranscriptStore("kilo", "~/.local/share/kilo/kilo.db", "question"),
+                H.harnessreg.TranscriptStore("other", other, "question"),
+            )
+        return (
+            H.harnessreg.TranscriptStore("kilo", str(override), "question"),
+            H.harnessreg.TranscriptStore("other", other, "question"),
+        )
+
+    monkeypatch.setattr(H.harnessreg, "session_stores", stores)
+    assert H._session_stores(cfg) == [H._SessionStore("kilo", override, "question")]
+
+
+@pytest.mark.parametrize("removed", [False, True], ids=["moved", "removed"])
+def test_a_superseded_store_cannot_be_reassigned_to_another_harness(
+    cfg, repo, tmp_path, monkeypatch, removed
+):
+    """A stale shipped path disappears with its overridden owner, not under a new namespace."""
+    stale = Path("~/.local/share/kilo/kilo.db").expanduser()
+    override = tmp_path / "override" / "kilo.db"
+    other = "~/other/kilo.db"  # unchanged: fallback can consider only this other declaration
+    cfg.root = repo
+    cfg.approvals.transcript_dirs = [str(stale)]
+    _kilo_db(cfg, [], stale)
+
+    def stores(root=None):
+        if root is None:
+            return (
+                H.harnessreg.TranscriptStore("kilo", "~/.local/share/kilo/kilo.db", "question"),
+                H.harnessreg.TranscriptStore("other", "~/other/kilo.db", "question"),
+            )
+        moved = (
+            () if removed else (H.harnessreg.TranscriptStore("kilo", str(override), "question"),)
+        )
+        return (*moved, H.harnessreg.TranscriptStore("other", str(other), "question"))
+
+    monkeypatch.setattr(H.harnessreg, "session_stores", stores)
+    assert H._session_stores(cfg) == []
+
+
+def test_an_ambiguous_declared_store_is_unavailable(cfg, tmp_path, monkeypatch):
+    """Two harness identities for one SQLite path fail closed instead of borrowing a namespace."""
+    store = tmp_path / "shared.db"
+    _kilo_db(cfg, [], store)
+    cfg.approvals.transcript_dirs = []
+    monkeypatch.setattr(
+        H.harnessreg,
+        "session_stores",
+        lambda root=None: (
+            H.harnessreg.TranscriptStore("first", str(store), "question"),
+            H.harnessreg.TranscriptStore("second", str(store), "question"),
+        ),
+    )
+
+    assert H._session_stores(cfg) == []
+
+
+def test_a_kilo_deny_label_denies(log, cfg):
+    row = _file(log, _kilo_cfg(cfg))
+    _, no = H.labels(row["id"])
+    _kilo_db(cfg, [_kilo_question(row["text"], no)])
+    assert H.attest(log, cfg, row["id"])[0]
+    got = C.operator_gate(log, cfg, _canon(), approval_id=row["id"])
+    assert not got.ok and "denied" in got.message
+
+
+def test_a_kilo_text_part_is_not_an_answer(log, cfg):
+    """The agent's own word in Kilo is a text part, not a question tool part: never an answer."""
+    row = _file(log, _kilo_cfg(cfg))
+    _kilo_db(cfg, [_kilo_text(f"Approve {row['id']}")])
+    ok, message = H.attest(log, cfg, row["id"])
+    assert not ok and message.startswith(H.WAITING)
+
+
+def test_a_kilo_uncompleted_question_is_not_an_answer(log, cfg):
+    row = _file(log, _kilo_cfg(cfg))
+    _kilo_db(cfg, [_kilo_question(row["text"], None, status="in_progress")])
+    ok, message = H.attest(log, cfg, row["id"])
+    assert not ok and message.startswith(H.WAITING)
+
+
+def test_a_malformed_kilo_part_does_not_crash(log, cfg):
+    """A malformed metadata shape degrades to WAITING, never raises."""
+    row = _file(log, _kilo_cfg(cfg))
+    bad = {
+        "id": "prt_bad",
+        "data": {
+            "type": "tool",
+            "tool": _kilo_tool(),
+            "callID": "call_bad",
+            "state": {
+                "status": "completed",
+                "input": {"questions": [{"question": row["text"]}]},
+                "metadata": [["yes"]],
+            },
+        },
+    }
+    _kilo_db(cfg, [bad])
+    ok, message = H.attest(log, cfg, row["id"])
+    assert not ok and message.startswith(H.WAITING)
+
+
+def test_a_kilo_answer_to_another_request_cannot_be_replayed(log, cfg):
+    first = _file(log, _kilo_cfg(cfg))
+    _kilo_db(cfg, [_kilo_question(first["text"], H.labels(first["id"])[0])])
+    second = _file(log, cfg, _canon(item="T2"))
+    assert not H.attest(log, cfg, second["id"])[0]
+
+
+def test_a_kilo_question_answer_never_satisfies_a_t3_verb(log, cfg):
+    t3 = _file(log, _kilo_cfg(cfg), _canon(verb="config.reviewer_command", item="", target=""))
+    _kilo_db(cfg, [_kilo_question(t3["text"], H.labels(t3["id"])[0])])
+    ok, message = H.attest(log, cfg, t3["id"])
+    assert not ok and "never approved over chat" in message
+
+
+def test_a_kilo_answer_holds_only_while_the_part_is_there(log, cfg):
+    row = _file(log, _kilo_cfg(cfg))
+    yes, _ = H.labels(row["id"])
+    path = _kilo_db(cfg, [_kilo_question(row["text"], yes)])
+    assert H.attest(log, cfg, row["id"])[0]
+    got = asks_of(_state(log))[row["id"]]
+    assert E.verified_level(got, cfg) == 2
+    path.unlink()  # the proof is gone (or never was)
+    assert E.verified_level(got, cfg) == 1
+
+
+def test_the_newest_answer_across_both_channels_wins(log, cfg):
+    """The newest answer wins, regardless of which transcript channel held it."""
+    root = Path(cfg.approvals.transcript_dirs[0]).parent
+    kilo = root / "kilo.db"
+    claude = root / "claude"
+    cfg.approvals.transcript_dirs = [str(claude), str(kilo)]
+
+    row = _file(log, cfg)
+    yes, _ = H.labels(row["id"])
+
+    con = sqlite3.connect(kilo)
+    con.execute(
+        "CREATE TABLE part (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, "
+        "time_created INTEGER NOT NULL, data TEXT NOT NULL)"
+    )
+    part = _kilo_question(row["text"], yes)
+    con.execute(
+        "INSERT INTO part (id, session_id, time_created, data) VALUES (?, ?, ?, ?)",
+        (part["id"], "ses_test", 1000, json.dumps(part["data"])),  # 1970: oldest
+    )
+    con.commit()
+    con.close()
+
+    cdir = claude / "slug"
+    cdir.mkdir(parents=True)
+    (cdir / "s1.jsonl").write_text(
+        "\n".join(json.dumps(r) for r in [_asked(row["text"]), _answered(row["text"], yes)]) + "\n"
+    )
+    assert H.find(cfg, row).tool_use_id == "U1"  # 2026-10-23 > 1970: the newer Claude answer
+
+
+def test_an_answer_in_kilo_to_the_canonical_ask_is_auto_attested_to_approved(log, cfg):
+    """The auto-attest loop flips a canonical answered Kilo question to approved."""
+    row = _file(log, _kilo_cfg(cfg))
+    yes, _ = H.labels(row["id"])
+    _kilo_db(cfg, [_kilo_question(row["text"], yes)])
+    results = H.attest_pending(log, cfg)
+    assert any(r["id"] == row["id"] and r["ok"] for r in results)
+    got = asks_of(_state(log))[row["id"]]
+    assert got["outcome"] == "approved" and got["via"] == "harness" and got["proof"] == "kilo:prt_1"
+    spent = C.operator_gate(log, cfg, _canon(), approval_id=row["id"])
+    assert spent.ok and spent.stamp["via"] == "harness" and spent.stamp["level"] == 2
+
+
+def test_auto_attest_leaves_a_request_without_an_answer_pending(log, cfg):
+    """Auto-attest waits, never invents: an unanswered request stays pending."""
+    row = _file(log, _kilo_cfg(cfg))
+    results = H.attest_pending(log, cfg)
+    assert any(r["id"] == row["id"] and not r["ok"] for r in results)
+    assert asks_of(_state(log))[row["id"]]["state"] == "pending"
+
+
+def test_a_free_text_question_answered_in_kilo_is_auto_attested(log, cfg):
+    """A free-text answer to the canonical surfaced question is found and attested."""
+    row = _question(log, _kilo_cfg(cfg))
+    surfaced = H._surfaced_question(row)
+    assert surfaced == f"{row['text']} [{row['id']}]"
+    _kilo_db(cfg, [_kilo_question(surfaced, "red")])
+    results = H.attest_pending(log, cfg)
+    assert any(r["id"] == row["id"] and r["ok"] for r in results)
+    got = asks_of(_state(log))[row["id"]]
+    assert got["outcome"] == E.ANSWERED_WORD and got["answer"] == "red"
+    assert H.verify(got, cfg)
+
+
+def test_a_multiple_choice_question_answered_in_kilo_is_auto_attested(log, cfg):
+    """A selected option becomes the outcome and leaves the free-text answer empty."""
+    row = _question(log, _kilo_cfg(cfg), options=("red", "blue"))
+    surfaced = H._surfaced_question(row)
+    _kilo_db(cfg, [_kilo_question(surfaced, "red")])
+    results = H.attest_pending(log, cfg)
+    assert any(r["id"] == row["id"] and r["ok"] for r in results)
+    got = asks_of(_state(log))[row["id"]]
+    assert got["outcome"] == "red" and got["answer"] == ""
+    assert H.verify(got, cfg)

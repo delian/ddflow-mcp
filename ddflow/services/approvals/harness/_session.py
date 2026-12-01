@@ -1,0 +1,172 @@
+"""Descriptor-owned SQLite session stores and their question-answer rows."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from functools import cache
+from pathlib import Path
+from typing import Any
+
+from ....config import Config
+from ....core import clock
+from ....infra.docindex import read_only_rows
+from ... import harnessreg
+from ._transcript import Attested, _is_sqlite, _resolved, _stat_key
+
+
+@dataclass(frozen=True)
+class _SessionStore:
+    """A resolved SQLite store and the descriptor context needed to read and attest it."""
+
+    harness: str
+    path: Path
+    question_tool: str
+
+
+def _fallback_stores(
+    cfg: Config,
+    declared: tuple[harnessreg.TranscriptStore, ...],
+    overridden: set[str],
+    superseded_paths: set[Path],
+) -> list[_SessionStore]:
+    """One configured fallback for a non-superseded, non-declared checked filename."""
+    declared_paths = {_resolved(store.path) for store in declared}
+    fallback = []
+    for raw in cfg.approvals.transcript_dirs:
+        path = _resolved(raw)
+        if path in superseded_paths or path in declared_paths:
+            continue  # superseded paths are unavailable; declared paths keep their own identity
+        matching = [
+            store
+            for store in declared
+            if store.harness not in overridden and Path(store.path).name == Path(raw).name
+        ]
+        if len(matching) == 1:
+            store = matching[0]
+            fallback.append(_SessionStore(store.harness, path, store.question_tool))
+    return fallback
+
+
+def _store_candidates(
+    cfg: Config, declared: tuple[harnessreg.TranscriptStore, ...]
+) -> list[_SessionStore]:
+    """Declare per-harness candidates and apply configured/overridden path precedence."""
+    shipped_paths = {store.harness: _resolved(store.path) for store in harnessreg.session_stores()}
+    overridden = {
+        store.harness
+        for store in declared
+        if store.harness in shipped_paths and _resolved(store.path) != shipped_paths[store.harness]
+    }
+    declared_harnesses = {store.harness for store in declared}
+    superseded_paths = {
+        path
+        for harness, path in shipped_paths.items()
+        if harness in overridden or harness not in declared_harnesses
+    }
+    candidates = [
+        _SessionStore(store.harness, _resolved(store.path), store.question_tool)
+        for store in declared
+    ]
+    return candidates + _fallback_stores(cfg, declared, overridden, superseded_paths)
+
+
+def _session_stores(cfg: Config) -> list[_SessionStore]:
+    """Resolve declared stores plus the one configured, filename-checked fallback.
+
+    A configured SQLite file inherits storage semantics only when its checked filename belongs
+    to exactly one declared store. A project override of a declared location replaces that
+    harness's fallback instead of globalizing the previous absolute path. A superseded shipped
+    path (moved or removed) cannot be reassigned to another declaration, and an ambiguous path
+    is never read.
+
+    Ports and adapters: ``harnessreg`` is the descriptor/data layer, this frozen record and
+    resolver are service-layer values, and SQLite reads stay on the existing
+    ``infra.docindex.read_only_rows`` port. Path resolution adds no new external dependency.
+    """
+    candidates = _store_candidates(cfg, harnessreg.session_stores(cfg.root))
+    unique: dict[Path, _SessionStore | None] = {}
+    for store in candidates:
+        previous = unique.get(store.path, store)
+        unique[store.path] = store if previous == store else None
+    return [
+        store
+        for store in unique.values()
+        if store is not None and store.path.is_file() and _is_sqlite(store.path)
+    ]
+
+
+def _session_answer(state: Any, question: str) -> str:
+    """The answer a completed question-tool part holds for exactly ``question``, or ""."""
+    if not isinstance(state, dict) or state.get("status") != "completed":
+        return ""
+    _input = state.get("input")
+    _meta = state.get("metadata")
+    if not isinstance(_input, dict) or not isinstance(_meta, dict):
+        return ""  # a part whose input/metadata is not a dict holds no answer
+    questions = _input.get("questions")
+    answers = _meta.get("answers")
+    if not isinstance(questions, list) or not isinstance(answers, list):
+        return ""
+    for i, q in enumerate(questions):
+        if isinstance(q, dict) and q.get("question") == question:
+            ans = answers[i] if i < len(answers) else None
+            return ans[0] if isinstance(ans, list) and len(ans) == 1 else ""
+    return ""
+
+
+def _question_parts(store: _SessionStore) -> tuple[tuple[Any, ...], ...]:
+    """Read one store once per stat and operation, not once per consumed ask (Bdb4ef97bd5).
+
+    Per-ask ``since`` and ``marker`` filters run after this shared read. Wrong, locked or missing
+    schemas yield no rows through the read-only adapter.
+    """
+    path = str(store.path)
+    return _question_parts_cached(path, store.question_tool, *_stat_key(path))
+
+
+@cache
+def _question_parts_cached(
+    path: str, question_tool: str, mtime_ns: int, size: int
+) -> tuple[tuple[Any, ...], ...]:
+    rows = read_only_rows(
+        Path(path),
+        "SELECT id, time_created, data FROM part "
+        "WHERE json_extract(data, '$.type') = 'tool' AND json_extract(data, '$.tool') = ? "
+        "ORDER BY time_created ASC",
+        (question_tool,),
+    )
+    return tuple(tuple(r) for r in rows)
+
+
+def scan_session_store(
+    store: _SessionStore, question: str, marker: str, since: float
+) -> list[Attested]:
+    """Answers to exactly ``question`` in a descriptor-contextual SQLite store.
+
+    Only the declared question-tool part counts; its ``state.metadata.answers`` holds the person's
+    selected option. The proof retains that descriptor's harness namespace rather than a service-
+    level alias. Typed-only T3 answers never come from this scanner.
+    """
+    found: list[Attested] = []
+    for pid, created, raw in _question_parts(store):
+        if raw is None or not isinstance(created, (int, float)) or isinstance(created, bool):
+            continue  # a NULL/malformed time_created/data the SQL filter once dropped: skip, never compare
+        if created < since * 1000 or marker not in raw:
+            continue
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            continue
+        ans = _session_answer(data.get("state"), question)
+        if ans:
+            found.append(
+                Attested(
+                    f"{store.harness}:{pid}",
+                    ans,
+                    clock.iso_at(created / 1000),
+                    str(store.path),
+                    channel="session",
+                )
+            )
+    return found

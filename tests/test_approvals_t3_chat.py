@@ -178,8 +178,10 @@ def test_a_session_store_namespace_cannot_impersonate_typed_chat(log, cfg, tmp_p
     })  # fmt: skip
 
     store = H._SessionStore("typed", tmp_path / "typed.db", "question")
-    monkeypatch.setattr(H, "_session_stores", lambda config: [store])
-    monkeypatch.setattr(H, "_question_parts", lambda current: ((1, time.time() * 1000, raw),))
+    monkeypatch.setattr(H._session, "_session_stores", lambda config: [store])
+    monkeypatch.setattr(
+        H._session, "_question_parts", lambda current: ((1, time.time() * 1000, raw),)
+    )
 
     ordinary = H.find(cfg, row)
     assert ordinary is not None and ordinary.tool_use_id == "typed:1"

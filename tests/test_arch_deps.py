@@ -199,7 +199,7 @@ BASELINE: dict[str, tuple[str, ...]] = {
         "ddflow.infra.worktree._paths",
         "ddflow.mcpshim.probe_server",
         "ddflow.services.approvals.audit",
-        "ddflow.services.approvals.harness",
+        "ddflow.services.approvals.harness._core",
         "ddflow.services.approvals.view",
         "ddflow.services.auth",
         "ddflow.services.backups",

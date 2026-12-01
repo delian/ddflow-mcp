@@ -182,13 +182,16 @@ def test_a_session_store_without_its_question_operation_is_refused():
         harnessreg.parse(_GOOD + '\n[transcripts]\nsession_db = "~/session.db"\n', "demo")
 
 
-def test_shipped_sqlite_session_facts_have_verified_provenance():
+def test_shipped_sqlite_session_facts_have_honest_provenance():
+    """The schema probe did not record Kilo's version, so it is evidence, not verification."""
     kilo = harnessreg.get("kilo")
     assert kilo is not None and kilo.transcripts is not None
     assert kilo.transcripts.session_db == "~/.local/share/kilo/kilo.db"
     for key in ("transcripts.session_db", "transcripts.question_tool"):
-        assert kilo.facts[key]["s"] == "verified"
+        assert kilo.facts[key]["s"] == "unverified"
         assert "Rea6bc8e958" in kilo.facts[key]["src"]
+        assert kilo.facts[key]["probe"]
+        assert "ver" not in kilo.facts[key]
 
 
 def test_hook_events_are_canonical_and_injection_is_mapped():
