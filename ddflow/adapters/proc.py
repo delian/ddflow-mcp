@@ -32,13 +32,14 @@ import signal
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, BinaryIO, NoReturn, Protocol, runtime_checkable
 
 from . import resources as R
 from .ports import port
 
-#: The signals a run owner may hold blocked while it reads their sender (kill_facts.CAPTURED).
-_OWNER_BLOCKS = ("SIGTERM", "SIGHUP", "SIGINT")
+#: Signals a run owner may block while it reads their sender.
+CAPTURED_SIGNALS = ("SIGTERM", "SIGHUP", "SIGINT")
 
 #: Re-exported so callers need only import this module.
 DEVNULL = subprocess.DEVNULL
@@ -102,6 +103,21 @@ def replace_process(path: str, argv: list[str], env: dict[str, str]) -> None:
 def current_pid() -> int:
     """This process's id (`os.getpid`)."""
     return os.getpid()
+
+
+def process_stat(pid: int) -> tuple[str, int, str] | None:
+    """Linux process name, parent PID and start clock ticks, or None if unavailable."""
+    try:
+        raw = Path(f"/proc/{pid}/stat").read_bytes().decode("utf-8", "replace")
+    except OSError:
+        return None
+    # The name may itself contain spaces or closing parentheses.
+    comm, _, rest = raw[raw.find("(") + 1 :].rpartition(")")
+    fields = rest.split()
+    try:
+        return comm, int(fields[1]), fields[19]
+    except (IndexError, ValueError):
+        return None
 
 
 def signal_pid(pid: int, sig: int, *, group: bool = False) -> bool:
@@ -180,7 +196,9 @@ def inherit_unblocked(kwargs: dict[str, Any]) -> dict[str, Any]:
         blocked = signal.pthread_sigmask(signal.SIG_BLOCK, [])
     except (OSError, ValueError):
         return kwargs
-    mine = sorted({getattr(signal, n) for n in _OWNER_BLOCKS if hasattr(signal, n)} & set(blocked))
+    mine = sorted(
+        {getattr(signal, n) for n in CAPTURED_SIGNALS if hasattr(signal, n)} & set(blocked)
+    )
     if not mine:
         return kwargs
     return {
