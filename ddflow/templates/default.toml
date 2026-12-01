@@ -14,7 +14,7 @@ managed_files_backup = true
 id = ""
 reviewer_family_must_differ = true
 reviewer_independence = "model"
-families = {qwen = "alibaba", claude = "anthropic", gpt = "openai", o1 = "openai", o3 = "openai", codex = "openai", gemini = "google", gemma = "google", llama = "meta", mistral = "mistral", mixtral = "mistral", deepseek = "deepseek", grok = "xai", phi = "microsoft", command = "cohere", yi- = "01ai", glm = "zhipu", nemotron = "nvidia", granite = "ibm", kimi = "moonshot", minimax = "minimax", ernie = "baidu"}
+families = {qwen = "alibaba", claude = "anthropic", gpt = "openai", o1 = "openai", o3 = "openai", codex = "openai", gemini = "google", gemma = "google", llama = "meta", mistral = "mistral", mixtral = "mistral", devstral = "mistral", magistral = "mistral", deepseek = "deepseek", grok = "xai", phi = "microsoft", command = "cohere", yi- = "01ai", glm = "zhipu", nemotron = "nvidia", granite = "ibm", kimi = "moonshot", minimax = "minimax", ernie = "baidu", smollm2 = "huggingface", gpt-j = "eleutherai", gpt-neo = "eleutherai", gpt-neox = "eleutherai", pythia = "eleutherai"}
 family = ""
 routers = {hydrafusion = []}
 roles = {operator = ["*"], bot = ["read", "claim", "note", "start_lane", "approve_marked"], agent = ["read", "claim", "note"], observer = ["read"]}
