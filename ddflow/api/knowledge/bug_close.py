@@ -91,13 +91,8 @@ def bug_fixed(  # noqa: PLR0913 -- one keyword per close facet, all keyword-only
     """
     entry: dict[str, Any] = {}
     fix_commit = fix_commit.strip()
-    if fix_commit and (landed.strip() or lint_exempt or mutation or not verify_regression):
-        return O.refused(
-            "bug.fixed",
-            "--fix-commit requires a regression test run and cannot be combined with "
-            "--landed, --lint-exempt, a mutation or --skip-regression-verify.",
-            id=item,
-        )
+    if why := _branch_proof_conflict(fix_commit, landed, lint_exempt, mutation, verify_regression):
+        return O.refused("bug.fixed", why, id=item)
     if changelog:
         try:
             entry = parse_changelog(changelog)
@@ -277,6 +272,15 @@ def _verified_branch_close(repo, cfg, st, item: str, tests: list[str], ref: str)
         {**evidence, "fix_commit": fix, "pre_fix_sha": before, "fixed_head": head},
         None,
     )
+
+
+def _branch_proof_conflict(fix_commit, landed, lint_exempt, mutation, verify_regression) -> str:
+    if fix_commit and (landed.strip() or lint_exempt or mutation or not verify_regression):
+        return (
+            "--fix-commit requires a regression test run and cannot be combined with "
+            "--landed, --lint-exempt, a mutation or --skip-regression-verify."
+        )
+    return ""
 
 
 def _branch_fix_sources(repo, cfg, st, item: str, ref: str):
