@@ -33,7 +33,9 @@ default branch, not necessarily a branch literally named `main`.
 - `allow`: land without a red warning; merge progress still records the red and the policy.
 
 The fix task of the red's bug and the item that broke the branch merge in every mode. Known-red
-ids never make the working branch red. An explicit `hold` or `warn` you already set is kept; only
+ids never make the working branch red. The bug filed for a red is named by its check or failing
+test ids, not by branch, so two branches failing the same ids share it: closing it for one clears
+the other (`B-redstate-bug-identity-per-branch`). An explicit `hold` or `warn` you already set is kept; only
 the default of an unset knob is `promiscuous`.
 
 ### The standalone run (`promiscuous`)
