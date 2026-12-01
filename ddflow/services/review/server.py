@@ -51,6 +51,27 @@ def _checked_spec(reviewer: Reviewer) -> LaunchSpec:
     return spec
 
 
+def _launch_refusal(
+    reviewer: Reviewer, spec: LaunchSpec, repo: Path | None, answering: bool
+) -> str:
+    starting = bool(spec.command) and not answering
+    if (
+        reviewer.launch
+        and (answering or starting)
+        and reviewer_trust.requires_launch_approval(repo, reviewer, starting=starting)
+    ):
+        return (
+            f"reviewer {reviewer.name!r} needs approval of its launch settings. "
+            f"Run `ddflow reviewers approve {reviewer.name}` from an operator terminal."
+        )
+    if not answering and not starting:
+        return (
+            f"{reviewer.base_url} is not answering, and reviewer {reviewer.name!r} has "
+            f"no launch command. Start the server yourself, or configure a launch command."
+        )
+    return ""
+
+
 def ensure_running(
     reviewer: Reviewer,
     runner: CommandRunner,
@@ -71,23 +92,9 @@ def ensure_running(
                 store, key = slot
                 lock.enter_context(store.lock(f"{key}.launch", timeout_s=spec.ready_timeout_s))
             answering = probe(probe_url)
-            starting = bool(spec.command) and not answering
-            if (
-                reviewer.launch
-                and (answering or starting)
-                and reviewer_trust.requires_launch_approval(repo, reviewer, starting=starting)
-            ):
-                return False, (
-                    f"reviewer {reviewer.name!r} needs approval of its launch settings. "
-                    f"Run `ddflow reviewers approve {reviewer.name}` from an operator terminal."
-                )
-            if answering:
-                return True, ""
-            if not spec.command:
-                return False, (
-                    f"{reviewer.base_url} is not answering, and reviewer {reviewer.name!r} has "
-                    f"no launch command. Start the server yourself, or configure a launch command."
-                )
+            refusal = _launch_refusal(reviewer, spec, repo, answering)
+            if refusal or answering:
+                return not refusal, refusal
             if slot is None:
                 return False, "a reviewer server launch requires a local project"
             if spec.stop_after and lifetime is None:
