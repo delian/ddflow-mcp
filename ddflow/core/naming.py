@@ -1,7 +1,8 @@
 """Lane and agent names: generated from a template, unique by construction (D-lane-naming-2026-11-11).
 
-Pure: strings in, a name out. The caller supplies the taken names (shard files, lease
-holders -- derived from the log, never stored here), the entropy and the host label.
+The caller supplies the taken names (shard files, lease holders -- derived from the log, never
+stored here), the entropy, the host label, and optionally an atomic reservation callback. No
+repository, clock, network or coordinator is read here.
 
 Two kinds of name never mix. A name a person or harness DECLARES (`--agent`, `DDFLOW_AGENT`,
 `as_agent`) is used as spelled, under today's rule (`core.agentname`): the user's word wins.
@@ -106,11 +107,15 @@ def clean(part: str, limit: int | None = None) -> str:
     return text
 
 
+def _knobs(cfg: Any) -> Any:
+    """A full Config or just its NamingConfig: one policy for core and injected callers."""
+    return getattr(cfg, "naming", cfg)
+
+
 def host_part(cfg: Any, hostname: str) -> str:
     """This machine's label: `[naming].host_label`, else the first label of ``hostname``."""
-    return clean(
-        cfg.naming.host_label or hostname.split(".", maxsplit=1)[0], cfg.naming.host_length
-    )
+    n = _knobs(cfg)
+    return clean(n.host_label or hostname.split(".", maxsplit=1)[0], n.host_length)
 
 
 def template_problem(template: str, scope: str) -> str:
@@ -151,7 +156,7 @@ def _join(template: str, values: dict[str, str]) -> str:
 def render(cfg: Any, *, role: str, family: str, host: str, rand: str = "", seq: int = 0) -> str:
     """The template filled and shortened to `[naming].max_length`: {role}, then {family},
     lose characters first; {host}, {rand} and {seq} are never cut."""
-    n = cfg.naming
+    n = _knobs(cfg)
     values = {
         "role": clean(role) or DEFAULT_ROLE,
         "family": clean(family),
@@ -186,14 +191,18 @@ def generate(
     taken: Iterable[str] = (),
     current: str = "",
     draw: Callable[[str], str] | None = None,
+    reserve: Callable[[str], None] | None = None,
 ) -> Resolved:
     """A name for a lane or agent ddflow names itself.
 
     ``host`` is the host label, or ``hostname`` the OS name it is derived from (`host_part`); ``taken`` is every name in use (shard files, lease holders). ``current`` is the name
     this same agent already holds: a valid one is kept (resume, restart and re-claim
     change nothing). Otherwise the template is rendered; a taken result is re-drawn
-    (`on_collision = suffix`) up to `[naming].max_tries` times, or refused (`refuse`)."""
-    n = cfg.naming
+    (`on_collision = suffix`) up to `[naming].max_tries` times, or refused (`refuse`).
+    ``reserve`` atomically takes a candidate before it is returned, raising FileExistsError
+    when another launcher won the same name. Static and atomic collisions share the same
+    retry bound; any other reservation error propagates."""
+    n = _knobs(cfg)
     host = host or (host_part(cfg, hostname) if hostname else "")
     if current and agentname.is_valid(current):
         # Before the template is read: a restart changes nothing, whatever the template says
@@ -218,8 +227,15 @@ def generate(
         )
         if problem := name_problem(name, max_length=n.max_length):
             raise NameRefused(f"the generated name {name!r} {problem}: change [naming].template")
-        if fold(name) not in used:
+        collision = fold(name) in used
+        if not collision and reserve is not None:
+            try:
+                reserve(name)
+            except FileExistsError:
+                collision = True
+        if not collision:
             return Resolved(name, GENERATED)
+        used.add(fold(name))
         if n.on_collision == "refuse":
             raise NameRefused(
                 f"the name {name!r} is already taken by another agent "

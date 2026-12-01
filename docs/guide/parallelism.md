@@ -46,6 +46,21 @@ The planner uses the harness facts and the controller's current tool contract.
 | `process` | The descriptor's headless argv, launched by the controller after the item claim | Detached with `agent_action.background = true`; use the returned `run_with`, preserve the claim and record the exit/result as `agent_reported` |
 | `manual` | No usable automatic route, or a person-only approval/remedy is outstanding | Return the printed brief/refusal honestly; never replace this with guessed flags or foreground implementation |
 
+**One worker launch, one instance identity.** Two independent launches get different generated
+names even when worker, item and launch second are identical. Both routes use the shared `[naming]`
+policy (`{role}-{family}-{host}-{rand}` by default): random suffixes keep offline hosts independent
+without a global coordinator or pre-launch counter. A process plan resolves its name once and uses
+that same value in its brief filename, claim arguments, `DDFLOW_AGENT` and MCP `as_agent`. A
+supervised run case-folds candidates against event shards, lease holders and the lane registry,
+atomically reserves its registry name before claiming, and retries collisions at most
+`[naming].max_tries` times. Stop markers and ownership records therefore belong to that instance,
+not to every launch of the same template. A same-agent resume keeps its recorded name, including
+legacy spelling; an explicitly declared agent name is never rewritten.
+
+After upgrading, restart older launchers and reconnect older MCP servers before relying on this
+guarantee. `ddflow --version` on each launcher is the mixed-version check: older launchers do not
+allocate per-instance identities.
+
 The scoped Codex call returns a handle while the worker runs and needs no background argument.
 When the verified native call is unavailable, report the blocked Codex-to-Codex launch. Host logins
 and API routes require a different worker harness and explicit operator approval for the launch.
