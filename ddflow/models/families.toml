@@ -1,6 +1,6 @@
-# Model families of the catalog (DRV-model-catalog). Order matters: a model name takes the FIRST
-# row whose needle it contains (the order of the former FAMILY_HINTS, which `modelreg.family_hints()`
-# rebuilds). A row id is the cache family of templates/context_families.toml where one exists
+# Model families of the catalog (DRV-model-catalog). A model name resolves by token hints when
+# exactly one row matches. `modelreg.family_hints()` rebuilds the review config's hint table.
+# A row id is the cache family of templates/context_families.toml where one exists
 # (claude, qwen, kimi, glm...), so cache and window facts are read from there; `vendor` is the
 # pretraining lineage review independence compares. Per-family numbers only ddflow reads and the
 # cache table lacks go in a row's own fact keys (none are known yet: left out, not guessed).
@@ -12,6 +12,9 @@ schema = 1
 
 [sources]
 family-hints = { path = "ddflow/config_sections/agent.py", note = "FAMILY_HINTS, carried 2026-10-30; the needle-to-vendor map review independence already used" }
+mistral-models = { url = "https://docs.mistral.ai/models", note = "Devstral and Magistral model families" }
+smollm2-card = { url = "https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct", note = "Hugging Face SmolLM2 model card" }
+eleutherai-models = { url = "https://huggingface.co/EleutherAI", note = "EleutherAI's published GPT-J, GPT-Neo, GPT-NeoX and Pythia models" }
 
 [family.qwen]
 identity = { v = { vendor = "alibaba", needles = ["qwen"] }, s = "documented", src = "family-hints", d = "2026-10-30" }
@@ -29,7 +32,7 @@ identity = { v = { vendor = "google", needles = ["gemini", "gemma"] }, s = "docu
 identity = { v = { vendor = "meta", needles = ["llama"] }, s = "documented", src = "family-hints", d = "2026-10-30" }
 
 [family.mistral]
-identity = { v = { vendor = "mistral", needles = ["mistral", "mixtral"] }, s = "documented", src = "family-hints", d = "2026-10-30" }
+identity = { v = { vendor = "mistral", needles = ["mistral", "mixtral", "devstral", "magistral"] }, s = "documented", src = "mistral-models", d = "2026-12-01" }
 
 [family.deepseek]
 identity = { v = { vendor = "deepseek", needles = ["deepseek"] }, s = "documented", src = "family-hints", d = "2026-10-30" }
@@ -63,6 +66,13 @@ identity = { v = { vendor = "minimax", needles = ["minimax"] }, s = "documented"
 
 [family.baidu]
 identity = { v = { vendor = "baidu", needles = ["ernie"] }, s = "documented", src = "family-hints", d = "2026-10-30" }
+
+[family.smollm2]
+identity = { v = { vendor = "huggingface", needles = ["smollm2"] }, s = "documented", src = "smollm2-card", d = "2026-12-01" }
+
+[family.eleutherai]
+# These GPT aliases collide with the generic OpenAI hint and resolve as unknown.
+identity = { v = { vendor = "eleutherai", needles = ["gpt-j", "gpt-neo", "gpt-neox", "pythia"] }, s = "documented", src = "eleutherai-models", d = "2026-12-01" }
 
 [family.local]
 note = "Self-hosted servers: the model behind one is of any family. Resolved by route class, never by name."

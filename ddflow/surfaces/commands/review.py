@@ -458,6 +458,7 @@ def _reviewers_test(a, c: Ctx) -> int:
             "@@ -1,3 +1,3 @@\n def f(items):\n-    return sum(items) / len(items)\n"
             "+    return sum(items) / len(items) if items else 0\n",
             intent="guard the empty-list case in the mean helper",
+            repo=c.repo,
         )
         lines.append(
             f"  {r.name}: {res.label} ({res.coverage()}, {res.elapsed_s:.1f}s)"

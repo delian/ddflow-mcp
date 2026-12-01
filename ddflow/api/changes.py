@@ -109,7 +109,8 @@ def _read(repo: Path, log, cfg, args: dict, events) -> tuple[list[CF.Entry], boo
         binding_kinds=HD._binding_kinds(),
         clean=HD._clean(cfg),
     )
-    return ([e for e in found if e.at >= date] if date else found), delivering
+    found = [e for e in found if e.at >= date] if date else found
+    return (HD._unshown(found, cur) if delivering else found), delivering
 
 
 def report(repo: Path, args: dict, agent: str = "") -> O.Outcome:
@@ -139,6 +140,7 @@ def report(repo: Path, args: dict, agent: str = "") -> O.Outcome:
             HD._sizes(log),
             delivered=CF.summarize(found)["kinds"],
             pushed=bool(found),
+            extra={"lane_after": None, "shown_after": None},
         )
     return _out(found, reader, limit=limit)
 

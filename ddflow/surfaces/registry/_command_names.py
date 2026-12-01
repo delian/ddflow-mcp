@@ -44,6 +44,8 @@ CLI_VERB_COMMANDS: dict[tuple[tuple[str, ...], str], str] = {
     (("research",), "list"): "list",
     (("research",), "show"): "show",
 }
+#: Positional kinds of the generic `list` command that another declared tool serves.
+CLI_LIST_KIND_COMMANDS = {"decision": "decision_list"}
 
 
 def command_for_path(
@@ -60,6 +62,9 @@ def command_for_path(
     for (where, dest), name in CLI_FLAG_COMMANDS.items():
         if where == path and args is not None and getattr(args, dest, False) is True:
             return name
+    kind = getattr(args, "kind", "") if args is not None else ""
+    if path == ("list",) and kind in CLI_LIST_KIND_COMMANDS:
+        return CLI_LIST_KIND_COMMANDS[kind]
     verb = getattr(args, "verb", None) if args is not None else None
     if verb and (path, verb) in CLI_VERB_COMMANDS:
         return CLI_VERB_COMMANDS[(path, verb)]

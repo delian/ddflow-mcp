@@ -422,7 +422,7 @@ def _validate_test(sec: Reserved, where: str) -> None:
 #: section documented absent.
 SPAWN_TRI = frozenset({"yes", "no", "unknown"})
 SPAWN_NATIVE_TRI = ("blocking", "background", "steer", "resume", "abort")
-SPAWN_NATIVE_TEXT = ("tool", "result", "isolation", "model_param", "effort_param")
+SPAWN_NATIVE_TEXT = ("tool", "result", "isolation", "model_param", "effort_param", "background_arg")
 SPAWN_PROCESS_TEXT = ("launch", "session", "continue_flag", "steer", "abort", "server")
 SPAWN_MANUAL_TEXT = ("open",)
 #: Every key a descriptor may write in `[spawn]`, with the kind of its value.

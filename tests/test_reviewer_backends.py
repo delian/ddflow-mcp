@@ -11,17 +11,21 @@ from __future__ import annotations
 import stat
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 
+from ddflow.services import reviewer_trust
 from ddflow.services.review import (
     PRESETS,
     REVIEWED,
     UNAVAILABLE,
     Reviewer,
+    engine,
     family_of,
     parse,
     review,
@@ -114,21 +118,32 @@ def test_an_unknown_kind_is_reported_not_guessed():
     assert "unknown reviewer kind" in res.reason
 
 
-def test_a_failed_launch_does_not_leave_a_process_behind():
-    """A reviewer stuck 'starting' forever is indistinguishable from one that is down,
-    except that it also holds a process."""
+def test_a_failed_launch_does_not_leave_a_process_behind(repo, monkeypatch):
+    """A reaped launcher should be reported without signalling a potentially reused PID."""
+    monkeypatch.setattr(
+        reviewer_trust, "requires_launch_approval", lambda _repo, _reviewer, *, starting: False
+    )
+    monkeypatch.setattr(engine, "_url_ok", lambda _url: False)
+    child = SimpleNamespace(pid=8192, returncode=1, poll=lambda: 1)
+    start = Mock(return_value=SimpleNamespace(proc=child, unavailable=None))
+    stop = Mock()
+    monkeypatch.setattr(engine._RUNNER, "start", start)
+    monkeypatch.setattr(engine.P, "stop_group", stop)
     res = review(
         Reviewer(
             name="l",
             base_url="http://127.0.0.1:59998/v1",
             model="m",
-            launch={"command": "sh -c 'exit 1'", "ready_timeout_s": 3},
+            launch={"command": "inert fixture", "ready_timeout_s": 3},
         ),
         DIFF,
         intent="x",
+        repo=repo,
     )
     assert res.status == UNAVAILABLE
-    assert "exited immediately" in res.reason or "did not become ready" in res.reason
+    assert "exited immediately with 1" in res.reason
+    start.assert_called_once()
+    stop.assert_not_called()
 
 
 def test_an_unknown_launch_field_is_an_error_not_a_silent_drop():

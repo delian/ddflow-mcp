@@ -186,14 +186,19 @@ def test_the_mcp_tools_advertise_the_local_and_shared_switches(repo):
 def _human_repo(repo: Path) -> None:
     run_cli(repo, "init")
     (repo / ".ddflow" / "gates.toml").write_text(HUMAN_GATE)
-    code, _o, err = run_cli(repo, "workflow", "pipeline", "task", "plan_approved,implement,merge")
+    code, _o, err = run_cli(
+        repo, "workflow", "pipeline", "task", "plan_approved,implement,unit_tests,merge"
+    )
     assert code == OK, err
 
 
 def test_a_local_pipeline_that_drops_a_human_gate_is_refused(repo):
     _human_repo(repo)
     out = AS.configure(
-        repo, AS.ConfigEdit(set="gates.task_pipeline", value='["implement", "merge"]', local=True)
+        repo,
+        AS.ConfigEdit(
+            set="gates.task_pipeline", value='["implement", "unit_tests", "merge"]', local=True
+        ),
     )
     assert out.exit != OK, "a local pipeline deleted the operator's checkpoint"
     assert "human-approval gate" in out.reason
@@ -205,7 +210,10 @@ def test_a_local_append_that_drops_a_human_gate_is_refused(repo):
     _human_repo(repo)
     out = AS.configure(
         repo,
-        AS.ConfigEdit(append_toml='[gates]\ntask_pipeline = ["implement", "merge"]\n', local=True),
+        AS.ConfigEdit(
+            append_toml='[gates]\ntask_pipeline = ["implement", "unit_tests", "merge"]\n',
+            local=True,
+        ),
     )
     assert out.exit != OK
     assert "human-approval gate" in out.reason
@@ -259,7 +267,9 @@ def test_a_local_edit_that_keeps_the_human_gate_is_allowed(repo):
     out = AS.configure(
         repo,
         AS.ConfigEdit(
-            set="gates.task_pipeline", value='["plan_approved", "implement", "merge"]', local=True
+            set="gates.task_pipeline",
+            value='["plan_approved", "implement", "unit_tests", "merge"]',
+            local=True,
         ),
     )
     assert out.exit == OK, out.reason

@@ -255,3 +255,23 @@ def test_a_fresh_interpreter_that_cannot_answer_stops_the_lint(monkeypatch):
 def test_the_fresh_interpreter_reports_this_trees_registry():
     knobs, kinds = UR.fresh()
     assert knobs == UM.knob_defaults() and kinds == UM.event_kinds()
+
+
+def test_fresh_registry_uses_this_checkout_with_another_on_pythonpath(tmp_path, monkeypatch):
+    # An alternate source tree advertises a different registry without copying the project.
+    package = tmp_path / "ddflow"
+    services = package / "services"
+    services.mkdir(parents=True)
+    (package / "__init__.py").touch()
+    (services / "__init__.py").touch()
+    (services / "upgrade_manifest.py").write_text(
+        "def knob_defaults():\n    return {'alternate.only': 1}\n\n"
+        "def event_kinds():\n    return {'alternate.event'}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+
+    knobs, kinds = UR.fresh()
+
+    assert knobs == UM.knob_defaults()
+    assert kinds == UM.event_kinds()

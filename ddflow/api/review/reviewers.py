@@ -17,6 +17,7 @@ from ...infra import tomlcfg as TC
 from ...services import modelreg, review_keys
 from ...services import review as RV
 from ...services.configwrite import Block, KeyRefused, ReviewerRefusal, apply_edit
+from ...services.review.model import configured_reviewer_family
 from ...views import human
 from .._base import _load
 
@@ -41,7 +42,7 @@ def reviewers_list(repo: Path, *, agent: str = "") -> O.Outcome:
     # Not cosmetic: an unclassified reviewer cannot satisfy the different-family
     # requirement, so `complete` refuses and the reason looks like it is about the review
     # rather than about a missing `family = "..."` line.
-    unclassified = [r["name"] for r in rows if not r["family"] and r["enabled"]]
+    unclassified = [r["name"] for r in rows if r["family"] in ("", "unknown") and r["enabled"]]
 
     # Names only: which enabled reviewer has neither its variable nor a readable key file.
     no_key = [
@@ -171,7 +172,7 @@ def reviewers_detect(
             # `family =` keeps that) -- and NOT written into the block: a written `family`
             # wins over `[agent].families` for good, and here it would only be a guess
             # (B98650136a8).
-            fam = family_for(m, cfg.agent.families) or family_for(m)
+            fam = configured_reviewer_family(m, cfg.agent.families) or family_for(m)
             rows.append({"url": url, "label": label, "model": m, "family": fam})
             # `reviewer_block` writes through tomlcfg.value, not "{m}": a model name is
             # whatever the endpoint reported, and a quote in it broke the block (Bb11e7a8186).

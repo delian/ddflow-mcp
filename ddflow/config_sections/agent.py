@@ -4,12 +4,13 @@ Re-exported from `ddflow.config`, which assembles `Config` from every section.""
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
 from ._docs import declare, knob
 
-#: Model-name substring -> pretraining family, used to answer the one question the
+#: Model-name tokens -> pretraining family, used to answer the one question the
 #: review stack rests on: "is this reviewer independent of the author?"
 #:
 #: One map, in one module. There were two — this one and a richer `FAMILY_HINTS` in
@@ -32,6 +33,8 @@ FAMILY_HINTS: dict[str, str] = {
     "llama": "meta",
     "mistral": "mistral",
     "mixtral": "mistral",
+    "devstral": "mistral",
+    "magistral": "mistral",
     "deepseek": "deepseek",
     "grok": "xai",
     "phi": "microsoft",
@@ -43,11 +46,42 @@ FAMILY_HINTS: dict[str, str] = {
     "kimi": "moonshot",
     "minimax": "minimax",
     "ernie": "baidu",
+    "smollm2": "huggingface",
+    "gpt-j": "eleutherai",
+    "gpt-neo": "eleutherai",
+    "gpt-neox": "eleutherai",
+    "pythia": "eleutherai",
 }
 
 
+def matches_family_hint(model: str, hint: str) -> bool:
+    """Match a case-insensitive literal at a model-name token boundary."""
+    if not hint:
+        return False
+    # Punctuation within the literal is significant. Punctuation at either edge
+    # is itself a boundary. A version digit can follow a word, as in qwen2.5,
+    # but a hint that ends with a digit is already a specific identifier.
+    left = r"(?<![^\W_])" if hint[0].isalnum() else ""
+    right = ""
+    if hint[-1].isalnum():
+        right = r"(?![^\W\d_])" if hint[-1].isalpha() else r"(?![^\W_])"
+    return re.search(f"{left}{re.escape(hint)}{right}", model, re.IGNORECASE) is not None
+
+
+def match_family(model: str, families: dict[str, str]) -> str | None:
+    """Return None for no matching hint and an empty string for ambiguous lineage."""
+    matched: dict[str, str] = {}
+    for hint, family in families.items():
+        if matches_family_hint(model or "", hint):
+            lineage = family.strip().lower()
+            matched.setdefault(lineage, family if lineage else "")
+    if not matched:
+        return None
+    return next(iter(matched.values())) if len(matched) == 1 else ""
+
+
 def family_for(model: str, families: dict[str, str] | None = None) -> str:
-    """Pretraining family for a model name, or ``""`` when it is not recognised.
+    """Pretraining family for a model name, or ``""`` if unknown or ambiguous.
 
     The empty string is deliberate. Both former implementations returned a non-empty
     stand-in for an unknown model — one the literal name, one the string "unknown" —
@@ -56,14 +90,7 @@ def family_for(model: str, families: dict[str, str] | None = None) -> str:
     family; the honest answer is "cannot tell", and a check built to refuse unverified
     independence must not be satisfied by the absence of information.
     """
-    low = (model or "").lower()
-    for needle, fam in (families if families is not None else FAMILY_HINTS).items():
-        # Case-blind, and an empty key matches nothing -- exactly as `router_set` reads
-        # its needles. A capitalised key used to be ignored and an empty one matched
-        # every model (B7f815b7d88).
-        if needle and needle.lower() in low:
-            return fam
-    return ""
+    return match_family(model, families if families is not None else FAMILY_HINTS) or ""
 
 
 def family_name_of(model: str, families: dict[str, str] | None = None) -> str:
@@ -94,10 +121,9 @@ def router_set(model: str, routers: dict[str, list[str]]) -> list[str] | None:
     returned as such, never as ``None``: "a router, set unknown" must refuse, and
     falling through to `family_for` would refuse with the wrong remedy.
 
-    Matched like `family_for`, by case-blind substring, and checked BEFORE it: a router
-    name may contain a family needle and must not be taken for that one family. But
-    where `family_for` may stop at the first match, this takes the UNION of every
-    matching entry: first-match-wins on key order let `hydra = ["anthropic"]` hide
+    Router entries use case-blind substrings, checked before family inference. The
+    result is the union of every matching entry: first-match-wins on key order let
+    `hydra = ["anthropic"]` hide
     `hydrafusion = ["openai", ...]`, and an openai reviewer then passed as independent
     of work openai wrote (B15af2d6420). Any matching entry left empty keeps the whole
     answer "set unknown" -- another entry's members are not the full set.
@@ -190,7 +216,7 @@ class AgentConfig:
     )
     families: dict[str, str] = knob(
         factory=lambda: dict(FAMILY_HINTS),
-        doc="Model-name substring (matched case-blind; an empty key matches nothing) to pretraining-family map, used to enforce the rule above. Extend it as new families appear; an unknown model establishes nothing -- an unrecognised author is refused, an unrecognised reviewer is not counted as different.",
+        doc="Case-insensitive model-name token to pretraining-family map. An unversioned hint can end before version digits. Empty keys match nothing. A name with no match or matches from multiple families has unknown lineage and cannot establish independence.",
     )
     family: str = knob(
         "",

@@ -70,4 +70,4 @@ def prefer_independent(st, cfg, agent: str, revs: list) -> list:
     ordered = sorted(revs, key=key)
     # The author's own model never counts as a reviewer: it is left out; when it is the
     # only reviewer the gate is unavailable.
-    return [r for r in ordered if not GR.is_author_model(r.model, author)]
+    return [r for r in ordered if not GR.is_author_model(r.model, author, cfg.agent.families)]

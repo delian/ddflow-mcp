@@ -58,10 +58,19 @@ def _cfg_of(log: EventLog) -> Config:
 
 
 def start(
-    log: EventLog, cfg: Config, *, model: str = "", agent_tool: str = "", session_id: str = ""
+    log: EventLog,
+    cfg: Config,
+    *,
+    model: str = "",
+    agent_tool: str = "",
+    session_id: str = "",
+    mailbox: dict | None = None,
 ) -> str:
     sid = session_id or new_session_id(cfg, log.read_all())
-    log.append("session.started", sid, {"model": model, "tool": agent_tool, "cwd": str(Path.cwd())})
+    data = {"model": model, "tool": agent_tool, "cwd": str(Path.cwd())}
+    if mailbox:
+        data["mailbox"] = mailbox
+    log.append("session.started", sid, data)
     return sid
 
 

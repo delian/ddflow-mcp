@@ -82,6 +82,14 @@ def clean(text: str, max_chars: int) -> tuple[str, bool]:
     return text[: max(0, max_chars)], len(text) > max_chars
 
 
+def message_body(text: str, max_chars: int) -> str:
+    max_chars = min(max_chars, READ_CAP)  # what a reader keeps whole
+    body, cut = clean(text, max_chars)
+    if cut and max_chars >= len(_CUT):  # the marker is inside the cap, never past it
+        body = body[: max_chars - len(_CUT)] + _CUT
+    return body
+
+
 def send(
     repo: Path,
     to: str,
@@ -103,10 +111,7 @@ def send(
     d = _dir(repo, to)
     if len(pending(repo, to, ttl_s=ttl_s)) >= max_pending:
         return None, f"{to}'s inbox holds {max_pending} messages already: it is not reading them"
-    max_chars = min(max_chars, READ_CAP)  # what a reader keeps whole
-    body, cut = clean(text, max_chars)
-    if cut and max_chars >= len(_CUT):  # the marker is inside the cap, never past it
-        body = body[: max_chars - len(_CUT)] + _CUT
+    body = message_body(text, max_chars)
     now = CLOCK.wall()
     msg = Message(
         to=to,

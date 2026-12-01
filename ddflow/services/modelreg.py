@@ -24,6 +24,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from ..config_sections.agent import matches_family_hint
 from ..core import clock
 from ..infra import paths
 from . import context_families as CF
@@ -254,8 +255,7 @@ class Resolved:
 
 
 def resolve(cat: Catalog, model: str) -> Resolved:
-    """A model name to its family: a listed model id (case-blind, exact), else the first
-    family whose needle the name contains, else `unknown`. Never a nearest neighbour."""
+    """Resolve an exact model id or the only family whose token hints match."""
     low = (model or "").strip().lower()
     if low:
         for rid, row in cat.model.items():
@@ -268,10 +268,14 @@ def resolve(cat: Catalog, model: str) -> Resolved:
                 return Resolved(
                     model, fam, _identity(cat.family[fam]).get("vendor", ""), "model", rid
                 )
+        matches = {}
         for fid, frow in cat.family.items():
             ident = _identity(frow)
-            if any(n and n.lower() in low for n in ident.get("needles", [])):
-                return Resolved(model, fid, ident.get("vendor", ""), "needle")
+            if any(matches_family_hint(low, hint) for hint in ident.get("needles", [])):
+                matches[fid] = ident.get("vendor", "")
+        if len(matches) == 1:
+            fid, vendor = matches.popitem()
+            return Resolved(model, fid, vendor, "needle")
     return Resolved(model, UNKNOWN, "", "unknown")
 
 

@@ -88,7 +88,12 @@ def act1_the_operator_speaks(sc, alpha, repo):
     # code; a typed-in pass of a command gate is refused). When a landing reconciles source
     # another item changed, `complete` asks for that run on the reconciled tree
     # (D-lease-hold-limit-r2); the shared event log alone is not a reconcile (B111590cbc4).
-    alpha.tool("ddflow_configure", set="gate.unit_tests.command", value="python3 -m pytest -q")
+    # A gate command is code ddflow runs, so only the operator may set it.
+    _, code = alpha.tool(
+        "ddflow_configure", set="gate.unit_tests.command", value="python3 -m pytest -q"
+    )
+    sc.check("an agent may not set a gate command", code == 3, f"exit {code}")
+    sc.operator_gate_command("unit_tests", "python3 -m pytest -q")
     session = alpha.jtool("ddflow_session_start", model="claude-opus-5", tool="claude-code")
     sid = session["session"]
     alpha.tool("ddflow_session_prompt", session=sid, text=U1)

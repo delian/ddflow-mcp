@@ -1,11 +1,12 @@
-"""Scenario 5 — a whole multi-phase project, driven end to end over MCP.
+"""Scenario 5 — a whole multi-phase project, agents driving it over MCP.
 
 This is the scenario the others are pieces of. Two agents, each a separate MCP client
 process, build a real Python library across two dependent phases: they bootstrap the
 project, configure it, discover a local reviewer, fill the queue, fan out on independent
 tasks, run real tests, get refused by the enforcement hook, merge, and close both phases
-— **without a single CLI call**. Everything goes through JSON-RPC, because that is the
-surface an agent actually uses.
+— every agent operation through JSON-RPC, because that is the surface an agent actually
+uses. The one exception is the operator's: setting a gate command, which an agent may not
+do, runs the CLI from a shell with no agent marker.
 
 The invented project is `taskmetrics`: parse duration strings, compute statistics, and
 render a report. It is chosen so the dependency graph is real rather than decorative —
@@ -45,7 +46,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def run(sc: Scenario) -> None:
-    sc.head("SCENARIO 5 — a two-phase project built end to end, entirely over MCP")
+    sc.head("SCENARIO 5 — a two-phase project agents over MCP, one operator CLI write")
     sc.make_repo("taskmetrics", SCAFFOLD)
     alpha = McpClient(sc.repo, ROOT, agent="alpha")
     beta = McpClient(sc.repo, ROOT, agent="beta")
@@ -72,7 +73,7 @@ def run(sc: Scenario) -> None:
             init["instructions"][-300:],
         )
 
-        sc.step("ALPHA bootstraps the project — no shell, only MCP")
+        sc.step("ALPHA bootstraps the project over MCP")
         out, code = alpha.tool("ddflow_setup", agents="claude")
         sc.check("ddflow_setup succeeded", code == 0, out[-300:])
         sc.check("it created the queue directory", (sc.repo / ".ddflow").is_dir())
@@ -87,10 +88,13 @@ def run(sc: Scenario) -> None:
         sc.git("add", "-A")
         sc.git("-c", "user.email=a@b", "-c", "user.name=t", "commit", "-qm", "ddflow: adopt")
 
-        sc.step("ALPHA configures the project through MCP")
-        alpha.tool(
+        sc.step("ALPHA configures the project through MCP; the operator sets the gate command")
+        # A gate command is code ddflow runs, so only the operator may set it.
+        _, code = alpha.tool(
             "ddflow_configure", set="gate.unit_tests.command", value="python3 -m pytest tests/ -q"
         )
+        sc.check("an agent may not set a gate command", code == 3, f"exit {code}")
+        sc.operator_gate_command("unit_tests", "python3 -m pytest tests/ -q")
         alpha.tool("ddflow_configure", set="enforce.commit_without_lease", value="block")
         # A CI runner has no model server, so CI always takes the no-reviewer path below.
         # The pre-push hook sets DDFLOW_DEMO_NO_REVIEWER to take that same path on a machine

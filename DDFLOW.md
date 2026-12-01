@@ -78,6 +78,11 @@ This file is auto-generated from `.ddflow/rules/` — do not hand-edit it.
   - Globs: ddflow/**
   - Priority: 90
 
+### General
+
+- **r-independent-guidance-budgets**: Independent guidance budgets
+  - Globs: ddflow/services/guidance/**, tests/test_memory_retrieval.py, tests/test_guidance_*.py
+
 ### Locking
 
 - **r-lock-cycle-selfheal**: ddflow heals an undetected circular wait by adding needs edges; agents never poll-wait or hold while waiting

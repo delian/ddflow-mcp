@@ -12,7 +12,7 @@ import json
 import os
 import re
 import sys
-import time as _time
+from contextlib import ExitStack
 from pathlib import Path
 
 from ...adapters.http import HttpProtocolError, HttpStatusError
@@ -39,6 +39,7 @@ from .. import cmdrunner as CR
 from .. import review_keys
 from ..cmdrunner import Declared
 from ..gates.reviewers import git_state, git_state_change
+from . import server
 from .model import Finding, Reviewer
 from .transport import _abort, _attach_to_running
 
@@ -512,59 +513,15 @@ def parse(text: str) -> tuple[list[Finding], bool]:
     return findings, status is not None
 
 
-def ensure_running(rev: Reviewer, *, on_log=None) -> tuple[bool, str]:
-    """Start a local server if one is configured and is not already answering.
-
-    Returns ``(available, note)``. Never raises, and never leaves a half-started process
-    behind: if the readiness probe never passes, the child is terminated and the reason
-    is returned. A reviewer stuck "starting" forever is indistinguishable from one that
-    is down, except that it also holds a process.
-    """
-
-    if rev.kind == "command":
-        return True, ""
-    spec = rev.launch_spec()
-    probe_url = spec.ready_url or (rev.base_url.rstrip("/") + "/models")
-    if _url_ok(probe_url):
-        return True, ""
-    if not spec.command:
-        return False, (
-            f"{rev.base_url} is not answering, and reviewer {rev.name!r} has no launch "
-            f"command. Start the server yourself, or add one:\n"
-            f'  launch = {{ command = "ollama serve" }}'
-        )
-
-    cmd = spec.command.replace("{model}", rev.model)
-    if on_log:
-        on_log(f"starting {rev.name}: {cmd}")
-    started = _RUNNER.start(
-        Declared(cmd, f"reviewer {rev.name!r} launch command"),
-        stdout=P.DEVNULL,
-        stderr=P.DEVNULL,
-        check_installed=False,
-    )
-    if started.unavailable is not None:
-        return (
-            False,
-            f"could not start {cmd!r}: {started.unavailable.reason.removeprefix('could not execute: ')}",
-        )
-    proc = started.proc
-
-    deadline = _time.monotonic() + spec.ready_timeout_s
-    while _time.monotonic() < deadline:
-        if proc.poll() is not None:
-            return False, (
-                f"the launch command {cmd!r} exited immediately with {proc.returncode}; "
-                f"{rev.base_url} is still not answering"
-            )
-        if _url_ok(probe_url):
-            return True, f"started {rev.name} via {cmd!r}"
-        _time.sleep(1.0)
-    proc.terminate()
-    return False, (
-        f"{cmd!r} did not become ready at {probe_url} within "
-        f"{spec.ready_timeout_s}s; the process was terminated"
-    )
+def ensure_running(
+    rev: Reviewer,
+    *,
+    repo: Path | None = None,
+    on_log=None,
+    lifetime: ExitStack | None = None,
+) -> tuple[bool, str]:
+    """Adopt an answering reviewer or start an approved server for this review."""
+    return server.ensure_running(rev, _RUNNER, _url_ok, repo=repo, on_log=on_log, lifetime=lifetime)
 
 
 #: A server answering 401/404 still IS a server: the question `_url_ok` asks is

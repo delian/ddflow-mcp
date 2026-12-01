@@ -114,6 +114,12 @@ class LeaseConfig:
         doc="Most undelivered messages a lane's inbox holds; a further send is refused rather than dropping an older one.",
         check=int_at_least(1),
     )
+    inbox_max_receipts: int = knob(
+        1000,
+        doc="Max instance-addressed messages and retained receipts per checkout. A full receipt "
+        "store refuses new requests until existing records expire.",
+        check=int_at_least(1),
+    )
     inbox_ttl_s: int = knob(
         86400,
         doc="Seconds an undelivered inbox message stays before it is dropped, so a lane that never reads cannot keep an inbox forever. 0 keeps them until read.",

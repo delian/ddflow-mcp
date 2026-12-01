@@ -12,6 +12,7 @@ import json
 import sqlite3
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -112,6 +113,191 @@ def _answered(question, answer, uid="A1", tool_id="U1", decision="accept"):
 def _approved_row(row):
     yes, _no = H.labels(row["id"])
     return [_asked(row["text"]), _answered(row["text"], yes)]
+
+
+def _state_row(log, ask_id):
+    return H.E.get(fold(log.read_all(), strict=False), ask_id)
+
+
+def test_codex_work_question_reply_is_bound_to_the_native_call(log, cfg, monkeypatch):
+    row = _file(log, cfg)
+    codex_root = Path(cfg.approvals.transcript_dirs[0]) / "codex-sessions"
+    cfg.approvals.transcript_dirs = [str(codex_root)]
+    monkeypatch.setattr(
+        H.harnessreg,
+        "load",
+        lambda: [SimpleNamespace(id="codex", transcripts=SimpleNamespace(root=(str(codex_root),)))],
+    )
+    question = H.payload(row, cfg)["questions"][0]["question"]
+    yes, no = H.labels(row["id"])
+    tool = "request_user_input_async"
+    call_id = "call_test"
+    reply = [
+        {
+            "answer": yes,
+            "question": " ".join(question.split())[:512],
+            "questionItemId": json.dumps([tool, call_id, 0]),
+        }
+    ]
+    call = {
+        "type": "function_call",
+        "name": tool,
+        "call_id": call_id,
+        "arguments": json.dumps({"questions": [{"title": question, "options": [yes, no]}]}),
+    }
+    answer = {
+        "type": "message",
+        "role": "user",
+        "internal_chat_message_metadata_passthrough": {
+            "content_item_kinds": ["user.text"],
+            "content_item_metadata": [{"provenance": {"type": "user"}}],
+        },
+        "content": [
+            {
+                "type": "input_text",
+                "text": "<send_user_message_question_reply>\n"
+                + json.dumps(reply)
+                + "\n</send_user_message_question_reply>",
+            }
+        ],
+    }
+    accepted = {"type": "function_call_output", "call_id": call_id, "output": '{"accepted":true}'}
+    codex_transcript = _transcript(
+        cfg,
+        "codex",
+        [
+            {"type": "response_item", "timestamp": row["requested_at"], "payload": payload}
+            for payload in (call, accepted, answer)
+        ],
+    )
+    rollout_transcript = codex_transcript.with_name("rollout-codex.jsonl")
+    codex_transcript.rename(rollout_transcript)
+    hit = H.find(cfg, row)
+    assert hit is not None and hit.answer == yes
+
+    # a proof recorded under the earlier namespace still verifies; another call's does not
+    ok, message = H.attest(log, cfg, row["id"])
+    assert ok, message
+    answered = _state_row(log, row["id"])
+    assert answered["proof"] == f"{tool}:{call_id}:0"
+    assert H.verify(answered, cfg)
+    assert H.verify({**answered, "proof": f"codex:{call_id}:0"}, cfg)
+    assert not H.verify({**answered, "proof": "codex:call_other:0"}, cfg)
+    assert not H.verify({**answered, "proof": f"codex:{call_id}:1"}, cfg)
+    # no other namespace borrows this answer: typed: would grant what a typed answer grants
+    for namespace in ("typed", "kilo", "x", ""):
+        assert not H.verify({**answered, "proof": f"{namespace}:{call_id}:0"}, cfg), namespace
+
+
+def test_old_codex_reply_proof_is_not_accepted_under_another_registered_harness(
+    log, cfg, monkeypatch
+):
+    row = _file(log, cfg)
+    question = H.payload(row, cfg)["questions"][0]["question"]
+    yes, _no = H.labels(row["id"])
+    tool = "request_user_input_async"
+    call_id = "call_cross_harness"
+    codex_root = Path(cfg.approvals.transcript_dirs[0]) / "codex-sessions"
+    cfg.approvals.transcript_dirs = [str(codex_root)]
+    monkeypatch.setattr(
+        H.harnessreg,
+        "load",
+        lambda: [SimpleNamespace(id="codex", transcripts=SimpleNamespace(root=(str(codex_root),)))],
+    )
+
+    reply = [
+        {
+            "answer": yes,
+            "question": " ".join(question.split())[:512],
+            "questionItemId": json.dumps([tool, call_id, 0]),
+        }
+    ]
+    codex_dir = codex_root / "2026" / "10" / "23"
+    codex_dir.mkdir(parents=True, exist_ok=True)
+    codex_path = codex_dir / "rollout-2026-10-23-uuid.jsonl"
+    codex_path.write_text(
+        "\n".join(
+            json.dumps(p)
+            for p in [
+                {
+                    "type": "response_item",
+                    "timestamp": "2026-10-23T10:00:00Z",
+                    "payload": {
+                        "type": "function_call",
+                        "name": tool,
+                        "call_id": call_id,
+                        "arguments": json.dumps(
+                            {"questions": [{"title": question, "options": [yes, yes]}]}
+                        ),
+                    },
+                },
+                {
+                    "type": "response_item",
+                    "timestamp": "2026-10-23T10:00:01Z",
+                    "payload": {
+                        "type": "function_call_output",
+                        "call_id": call_id,
+                        "output": '{"accepted":true}',
+                    },
+                },
+                {
+                    "type": "response_item",
+                    "timestamp": "2026-10-23T10:00:02Z",
+                    "payload": {
+                        "type": "message",
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "input_text",
+                                "text": "<send_user_message_question_reply>\n"
+                                + json.dumps(reply)
+                                + "\n</send_user_message_question_reply>",
+                            }
+                        ],
+                        "internal_chat_message_metadata_passthrough": {
+                            "content_item_kinds": ["user.text"],
+                            "content_item_metadata": [{"provenance": {"type": "user"}}],
+                        },
+                    },
+                },
+            ]
+        )
+        + "\n"
+    )
+
+    hits = H.scan(codex_path, question, row["id"])
+    assert hits
+    assert H._proves(hits[-1], f"codex:{call_id}:0")
+    found = H.find_all(cfg, row)
+    assert found and H._proves(found[-1], f"codex:{call_id}:0", cfg)
+    assert H.verify(
+        {**row, "proof": f"codex:{call_id}:0", "outcome": "approved"},
+        cfg,
+    )
+
+    kilo_like = codex_path.with_name("codex.jsonl")
+    kilo_like.write_text(codex_path.read_text())
+    outside_hit = H.Attested(
+        tool_use_id=f"{tool}:{call_id}:0",
+        answer=yes,
+        at="2026-10-23T10:00:02Z",
+        file=str(kilo_like),
+    )
+    assert not H._proves(outside_hit, f"kilo:{call_id}:0")
+    assert not H._proves(outside_hit, f"codex:{call_id}:0")
+    assert not H._proves(
+        H.Attested(
+            tool_use_id=f"{tool}:{call_id}:0",
+            answer=yes,
+            at="2026-10-23T10:00:02Z",
+            file=str(codex_dir.parent / "kilo.db"),
+        ),
+        f"codex:{call_id}:0",
+    )
+    assert not H.verify(
+        {**row, "proof": f"kilo:{call_id}:0", "outcome": "approved"},
+        cfg,
+    )
 
 
 def test_the_payload_is_the_rendered_text_with_three_labelled_options_for_a_generic_request(

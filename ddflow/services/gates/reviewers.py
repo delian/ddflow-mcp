@@ -8,10 +8,11 @@ from pathlib import Path
 from typing import Any
 
 from ...config import Config, family_for, router_set
-from ...config_sections.agent import family_name_of
+from ...config_sections.agent import AgentConfig, family_name_of, match_family
 from ...core.bookkeeping import STATE_EXCLUDE
-from ...core.digest import content_digest, hasher
+from ...core.digest import MARKER, content_digest, hasher
 from ...core.model import State
+from ...core.weights import has_model_name, same_weights
 from ...infra import git as GIT
 from ..approvals import hints
 from .defs import DEFAULT_GATES, GateDef
@@ -139,46 +140,64 @@ def _reviewer_fams(
         if who := _unapproved_reviewer(state, rec.evidence):
             unapproved.append((gname, who))
             continue
-        m = str(rec.evidence.get("model", rec.by) or "").strip()
-        fam = (
-            (
-                _declared_family(rec.evidence)
-                or family_name_of(m, cfg.agent.families)
-                or family_of(m, cfg).strip().lower()
-                or _configured_reviewer_family(m, named_families or {})
-            )
-            .strip()
-            .lower()
+        model = str(rec.evidence.get("model", rec.by) or "").strip()
+        if MARKER.fullmatch(model):
+            # A redacted name retains the independent family evidence of an approved reviewer.
+            model = ""
+        bare_family = family_name_of(model, cfg.agent.families)
+        malformed = (
+            bool(model) and not bare_family and not has_model_name(model, cfg.agent.families)
         )
+        fam = ""
+        if not malformed:
+            fam = _declared_family(rec.evidence) or bare_family or family_of(model, cfg)
+            fam = fam or _configured_reviewer_family(model, named_families or {})
+            fam = fam.strip().lower()
         # An UNIDENTIFIED identifying reviewer stays anonymous, but does not erase the
         # actual panel families the review recorded (bug B2110668745).
         if not fam:
-            anonymous.append(f"{gname}={m or 'no model'}")
+            anonymous.append(f"{gname}={model or 'no model'}")
         else:
             fams.append((gname, fam))
         # A gate dispatched to several reviewers records only its identifying pass above;
         # the panel's other families are carried in `reviewer_families` so a clean
         # cross-family round is still visible (bug B1a30dc3303).
-        fams += [(gname, ff) for ff in _panel_families(state, rec.evidence) if ff != fam]
+        panel = _panel_families(state, rec.evidence, omit_identifying=malformed)
+        fams += [(gname, ff) for ff in panel if ff != fam]
     return fams, anonymous, unapproved
 
 
-def _panel_families(state: State, evidence: dict[str, Any]) -> list[str]:
+def _panel_member_families(state: State, panel: list, exclude: str | None) -> list[str]:
+    if exclude == "":
+        # An invalid identifying model with no reviewer name cannot be separated out.
+        return []
+    return [
+        member.get("family", "")
+        for member in panel
+        if isinstance(member, dict)
+        and str(member.get("reviewer") or "") != exclude
+        and not _unapproved_reviewer(
+            state,
+            {"reviewer": member.get("reviewer"), "reviewer_digest": member.get("reviewer_digest")},
+        )
+    ]
+
+
+def _panel_families(state: State, evidence: dict[str, Any], *, omit_identifying: bool) -> list[str]:
     """The panel's other families a review recorded: from `reviewer_panel`, each member's
     family only when its entry is not an unapproved tool-written one; from the older
     `reviewer_families` list otherwise. 'unknown' is never a family (B28cca10042)."""
     panel = evidence.get("reviewer_panel")
     if isinstance(panel, list):
-        raw = [
-            m.get("family", "")
-            for m in panel
-            if isinstance(m, dict)
-            and not _unapproved_reviewer(
-                state, {"reviewer": m.get("reviewer"), "reviewer_digest": m.get("reviewer_digest")}
-            )
-        ]
+        exclude = str(evidence.get("reviewer") or "") if omit_identifying else None
+        raw = _panel_member_families(state, panel, exclude)
     else:
         raw = list(evidence.get("reviewer_families") or [])
+        if omit_identifying:
+            identifying = str(evidence.get("family") or "").strip().lower()
+            if not identifying:
+                return []
+            raw = [fam for fam in raw if str(fam or "").strip().lower() != identifying]
     out = [str(f or "").strip().lower() for f in raw]  # a JSON null is no family
     return [f for f in out if f and f != "unknown"]
 
@@ -199,11 +218,14 @@ def _author_identity(author_model: str, cfg: Config) -> tuple[list[str] | None, 
     author is no configured family.
     """
     bare_family = family_name_of(author_model, cfg.agent.families)
-    routed = None if bare_family else router_set(author_model, cfg.agent.routers)
-    author_fam = (
-        (bare_family or family_of(author_model, cfg)).strip().lower() if routed is None else ""
-    )
-    return routed, author_fam
+    if bare_family:
+        return None, bare_family
+    routed = router_set(author_model, cfg.agent.routers)
+    if routed is not None:
+        return routed, ""
+    if not has_model_name(author_model, cfg.agent.families):
+        return None, ""
+    return None, family_of(author_model, cfg).strip().lower()
 
 
 def _author_no_identity_refusal(author_model: str, routed, author_fam: str) -> str:
@@ -259,14 +281,15 @@ def reviewer_independence(
     return tier != "none", why
 
 
-def _bare(model: str) -> str:
-    """A model id without its provider prefix, lowercased: `a/claude-x` is `claude-x`."""
-    return model.strip().lower().rsplit("/", 1)[-1]
-
-
-def is_author_model(model: str, author: str) -> bool:
-    """Is ``model`` the author's own model (the hard floor), prefix and case blind?"""
-    return bool(_bare(model)) and _bare(model) == _bare(author)
+def is_author_model(model: str, author: str, families: dict[str, str] | None = None) -> bool:
+    """Is ``model`` the author's own weights (the hard floor), however the id is spelled?
+    Prefix, case, server tag, quantisation and naming style make no other model."""
+    model_hints = AgentConfig().families
+    if families is not None:
+        model_hints.update(families)
+    return same_weights(
+        model, author, is_model=lambda ident: match_family(ident, model_hints) is not None
+    )
 
 
 def review_tier(cfg: Config, author_model: str, rev_model: str, rev_family: str = "") -> str:
@@ -276,24 +299,22 @@ def review_tier(cfg: Config, author_model: str, rev_model: str, rev_family: str 
     recognised, or an author that is a bare family or an unknown model, establishes
     nothing. The one place a tier is decided (D-reviewer-independence-soft)."""
     routed, author_fam = _author_identity(author_model, cfg)
+    named = bool(rev_model.strip())
+    named_family = bool(family_name_of(rev_model, cfg.agent.families))
+    if named and not named_family and not has_model_name(rev_model, cfg.agent.families):
+        return "none"
     fam = (
         (_declared_family({"reviewer": "x", "family": rev_family}) or family_of(rev_model, cfg))
         .strip()
         .lower()
     )
-    # A provider prefix does not make another model: compare the last path segment.
-    m, a = _bare(rev_model), _bare(author_model)
-    if not fam or (routed is None and not author_fam) or (m and m == a):
+    own = is_author_model(rev_model, author_model, cfg.agent.families)
+    if not fam or (routed is None and not author_fam) or own:
         return "none"  # nothing established, or the author's own model
     if fam not in (routed if routed is not None else [author_fam]):
         return "family"
     bare = bool(family_name_of(author_model, cfg.agent.families))
-    named_family = bool(family_name_of(rev_model, cfg.agent.families))  # a family is no model
-    return (
-        "model"
-        if routed is None and m and a and m != a and not bare and not named_family
-        else "none"
-    )
+    return "model" if routed is None and named and not bare and not named_family else "none"
 
 
 def model_tier_of(state: State, cfg: Config, item_id: str, author_model: str, gates, fams) -> str:

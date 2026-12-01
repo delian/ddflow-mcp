@@ -1,0 +1,1 @@
+{"ids":["tests/test_session_start_budget.py::test_the_start_cost_stays_under_its_ceiling","tests/test_approvals_sites.py::test_the_marker_call_sites_are_exactly_the_ones_the_table_declares","tests/test_agent_literals_substring.py::test_the_substring_total_is_reported_and_bounded"],"sha":"5d889e03132102e6a4bc75d911be51ddf3039554"}

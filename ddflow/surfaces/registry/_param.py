@@ -58,6 +58,9 @@ class Param:
     #: Not offered on the MCP surface / on the CLI.
     cli_only: bool = False
     mcp_only: bool = False
+    #: Optional advanced argument omitted from the compact family listing.
+    #: The direct tool still describes it, and the family router accepts it.
+    listed_in_family: bool = True
     #: argparse's ``nargs`` (``"?"``: optional, so not required on MCP). On a flag, ``"?"``
     #: makes its value optional: ``--apply`` alone is ``const``, ``--apply repairs`` is
     #: ``repairs``, and left off it is ``default`` (``None``).

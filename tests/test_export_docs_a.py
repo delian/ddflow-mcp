@@ -190,15 +190,31 @@ def test_roadmap_empty_phases_and_dependency_in_review():
 
 
 def test_roadmap_scale_uses_the_index():
+    class CountedDict(dict):
+        full_reads = 0
+
+        def values(self):
+            type(self).full_reads += 1
+            return super().values()
+
+        def items(self):
+            type(self).full_reads += 1
+            return super().items()
+
+        def __iter__(self):
+            type(self).full_reads += 1
+            return super().__iter__()
+
     g = Log()
     for p in range(500):
         g.phase(f"P{p:04}", f"phase {p}", p)
         for t in range(10):
             g.task(f"P{p:04}.T{t}", f"P{p:04}", f"task {t}")
     q = g.query()
-    start = time.perf_counter()
+    counted = CountedDict(q.state.items)
+    q.state.items = counted
     body = _body("roadmap", q)
-    assert time.perf_counter() - start < 2.0
+    assert CountedDict.full_reads <= 10
     assert "P0499" in body
 
 

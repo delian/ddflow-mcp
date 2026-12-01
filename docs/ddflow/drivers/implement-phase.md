@@ -87,6 +87,27 @@ only the dry run.
 
 ## 2. The task loop — repeat until the phase is empty
 
+### Controller intake comes before this loop
+
+A **control session** does not take a genuine implementation request through this loop
+itself unless the operator explicitly asked for inline work. After pre-file triage, it
+creates or selects one item with its phase, needs, write globs, model and other caps, then
+follows the adopted `ddflow-delegate` skill (the `delegate` workflow command). Ask for
+the item's spawn plan using the skill's caller-tool hint when applicable. Start full
+ddflow-managed `run` lanes through configured, supervised, operator-approved templates
+and permissions. A native route needs verified nonblocking behavior, either intrinsic
+to the call or enabled by its recorded background argument. Use detached fallbacks
+only where the skill's launch and credential rules allow them. Report a blocked or
+manual outcome and keep the item available for coordination.
+
+Greetings, status-only requests, coordination and read-only explanations are answered in
+the control session: they create no item, claim or worker. The controller remains available
+for those messages, checks worker status between other steps, and never sits in an
+unbounded wait. A **managed worker** receiving an item is already the implementation lane:
+it follows this loop for that item, claims only when its brief/plan says to, runs its own
+gates, merges and completes its own work. It never applies controller intake recursively,
+delegates its item onward or starts a child; depth and child caps remain backstops.
+
 ### 2a. Pick work
 
 ```sh

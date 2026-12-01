@@ -1,0 +1,6 @@
+[[change]]
+kind = "feature"
+key = "spawn-background-native-safety"
+why = "Same-harness planning could select a native task even when its descriptor recorded blocking or unknown control-session behavior (bug B-control-session-foreground)."
+effect = "Long work now selects native delegation only for documented or verified nonblocking calls with an effective background argument; other harnesses use the existing detached supervised/headless process or manual fallback. The additive native.background_arg descriptor field and fact-overrides route preserve old descriptors and configurations, require no migration or forced restart, and leave the spawn plan schema and existing route_order knob unchanged; Claude retains its native background route."
+impact = "additive"

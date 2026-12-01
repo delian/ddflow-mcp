@@ -19,7 +19,8 @@ from stdio_wire import META_CAPS, META_VERSION, Wire, init_repo
 
 from ddflow.api import task_jobs as TJ
 from ddflow.core.outcome import Outcome
-from ddflow.surfaces import mcp, mcp_tasks as T
+from ddflow.surfaces import mcp
+from ddflow.surfaces import mcp_tasks as T
 from ddflow.surfaces.tools import TOOLS
 
 REV = "2026-07-28"

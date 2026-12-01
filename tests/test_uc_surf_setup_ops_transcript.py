@@ -70,6 +70,8 @@ SCRIPT: tuple[tuple[str, ...], ...] = (
     ("workflow","pipeline","task","implement,unit_tests,merge"), ("workflow","pipeline","task","implement,unit_tests,merge","--dry-run"),
     ("--json","workflow","pipeline","task","implement,merge"), ("workflow","pipeline","nosuch","a"),
     ("workflow","gate","g1","--command","true","--into","task"), ("workflow","gate","g1","--command","true","--dry-run"),
+    # an agent may not set a command (B582940d122): g1 becomes a prompt gate for the drops below
+    ("workflow","gate","g1","--prompt","p","--into","task"),
     ("workflow","gate","g2"), ("--json","workflow","gate","g2","--prompt","p"), ("workflow","gate","bad id","--command","x"),
     ("workflow","gate","g3","--into","task"), ("workflow","gate","g1","--after","nosuch","--into","task"),
     ("workflow","drop","g1"), ("workflow","drop","g1","--dry-run"), ("--json","workflow","drop","g1"), ("workflow","drop","nosuch"),

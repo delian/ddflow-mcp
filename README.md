@@ -741,6 +741,12 @@ Delegating between agents: what each agent is as a worker ddflow starts, and as 
 Any agent is the master the same way: the `delegate` prompt (MCP prompt, `ddflow prompts get delegate`, and the `ddflow-delegate` skill `adopt` writes into each agent's skills directory) starts with `ddflow spawn --plan --master auto`, which picks the route for this pair.
 <!-- ddflow:end README/delegate -->
 
+When the caller's session exposes `collaboration.spawn_agent`, a Codex-to-Codex plan can use
+`--native-tool collaboration.spawn_agent` (`native_tool` over MCP). The default route order
+prefers the verified background native call over an approved supervised template. The worker
+claims its ddflow item under its own identity and uses the worktree returned by the claim.
+See [the spawn plan guide](docs/ddflow/spawn-plan.md).
+
 `ddflow harness record <id>` turns one live session into the payload fixtures the conformance suite replays; a tier-2 agent has a checklist a person walks under `docs/ddflow/agents/checklist/`.
 
 CI, Make or a human need no row: the CLI is complete on its own.
