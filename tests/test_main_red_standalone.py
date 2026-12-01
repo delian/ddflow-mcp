@@ -800,3 +800,19 @@ def test_documents_only_needs_no_test_command(repo: Path) -> None:
         code = RP.prove(repo, cfg, source_sha=_branch(repo, "code", CALC_OK), target_sha=target)
     assert docs.ok and docs.result == "documents-only"
     assert not code.ok and code.result == "unavailable"
+
+
+def test_a_command_without_pytest_is_never_replaced_by_a_guess(repo: Path) -> None:
+    """pytest.ini is present: ddflow must still not run its own pytest in place of `make test`."""
+    _project(repo)
+    target = _git(repo, "rev-parse", "main")
+    source = _branch(repo, "code", CALC_OK)
+    cfg = Config.load(repo)
+    gates = RP.load_gates(repo, cfg)
+    for command in ("make test", "npm test", "uv run python -m unittest"):
+        gates["unit_tests"] = replace(gates["unit_tests"], command=command)
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(RP, "load_gates", lambda *a, **k: gates)
+            proof = RP.prove(repo, cfg, source_sha=source, target_sha=target)
+        assert not proof.ok and proof.result == "unavailable", (command, proof.text())
+        assert "pytest" in proof.why

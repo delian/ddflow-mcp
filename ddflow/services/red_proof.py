@@ -19,9 +19,10 @@ through the command-gate runner. No network, agent or provider is involved.
 
 from __future__ import annotations
 
+import shlex
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field, replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ..config import Config
@@ -240,6 +241,16 @@ def _choose(cfg: Config, tree: Path, base: str) -> _Chosen:
     )
 
 
+def _names_pytest(command: str) -> bool:
+    """Whether the configured command itself runs pytest: the proof never swaps in a pytest of
+    its own for another runner (`TS.run_command` would, for a project that merely uses pytest)."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return False
+    return any(PurePosixPath(w).name in ("pytest", "py.test") for w in words)
+
+
 def _execute(
     tree: Path, gdef: GateDef, command: str, run: dict[str, Any]
 ) -> tuple[str, dict[str, Any], str]:
@@ -284,7 +295,7 @@ def _run_named(
 ) -> dict[str, Any]:
     """Run ``tests``; the `Proof` fields of what they said. The marker filter is off: a test
     the project's own filter deselects has not run, and would not be verified."""
-    cmd = TS.run_command(gdef.command, list(tests), tree)
+    cmd = TS.run_command(gdef.command, list(tests), tree) if _names_pytest(gdef.command) else ""
     if not cmd:
         return {"result": UNAVAILABLE, "why": "the test command does not run pytest"}
     cmd += " -m ''"
@@ -303,13 +314,31 @@ def _run_named(
     return said
 
 
+def _judge_failures(
+    said: dict[str, Any], ev: dict[str, Any], output: str, named_tests: Sequence[str], red: set[str]
+) -> dict[str, Any]:
+    """The verdict on a whole suite that FAILED: only failures already red on the target, and
+    in no named test file, are tolerated."""
+    counts = TC.counts_of(said["counts"])
+    rows = {(f["id"], f["kind"]) for f in FK.failed_tests(output)}
+    ids = tuple(sorted({i for i, _ in rows}))
+    named = counts.get(FAILED, 0) + counts.get("error", 0)
+    if ev.get("exit") != TESTS_FAILED or not ids or len(rows) < named:
+        return {**said, "why": "not every failure of the suite can be named", "failing": ids}
+    if new := tuple(i for i in ids if i not in red):
+        return {**said, "failing": new}
+    if covering := tuple(i for i in ids if i.split("::", 1)[0] in named_tests):
+        return {**said, "failing": covering, "already_red": covering}  # it covers the change
+    return {**said, "result": PASSED, "why": "", "tolerated": ids}
+
+
 def _run_suite(
     tree: Path, gdef: GateDef, named_tests: Sequence[str], red: set[str], run: dict[str, Any]
 ) -> dict[str, Any]:
     """Run the whole suite; it passes when every failure is one already red on the target and
     outside ``named_tests``. A run that did not finish, or whose failures cannot all be named,
     is no pass."""
-    if not TS.run_command(gdef.command, ["test_any.py"], tree):
+    if not _names_pytest(gdef.command) or not TS.run_command(gdef.command, ["test_any.py"], tree):
         return {"result": UNAVAILABLE, "why": "the test command does not run pytest"}
     if not SS._runs_whole_suite(replace(gdef, id=GATE_ID)):
         return {
@@ -321,21 +350,10 @@ def _run_suite(
     counts = TC.counts_of(said["counts"])
     if outcome in (PASSED, FAILED) and counts.get("deselected"):
         return {**said, "result": PARTIAL, "why": f"{counts['deselected']} test(s) were deselected"}
+    if outcome == FAILED and TS.fail_fast(gdef.command):
+        return {**said, "result": PARTIAL, "why": "the suite stops at its first failure"}
     if outcome == FAILED:
-        if TS.fail_fast(gdef.command):
-            return {**said, "result": PARTIAL, "why": "the suite stops at its first failure"}
-        rows = {(f["id"], f["kind"]) for f in FK.failed_tests(output)}
-        ids = tuple(sorted({i for i, _ in rows}))
-        new = tuple(i for i in ids if i not in red)
-        named = counts.get(FAILED, 0) + counts.get("error", 0)
-        if ev.get("exit") != TESTS_FAILED or not ids or len(rows) < named:
-            return {**said, "why": "not every failure of the suite can be named", "failing": ids}
-        if new:
-            return {**said, "failing": new}
-        covering = tuple(i for i in ids if i.split("::", 1)[0] in named_tests)
-        if covering:  # it passed alone and failed here: still a test that covers the change
-            return {**said, "failing": covering, "already_red": covering}
-        said.update(result=PASSED, why="", tolerated=ids)
+        said = _judge_failures(said, ev, output, named_tests, red)
     if said["result"] == PASSED and not counts.get(PASSED):
         said.update(result=UNAVAILABLE, why="no test passed in the suite")
     return said
