@@ -181,22 +181,25 @@ def test_the_default_startup_limit_is_generous_not_the_old_30s_guess():
     assert _wait_for_marker.__defaults__ == (_STARTUP_LIMIT_S,)
 
 
-def test_wait_for_marker_reports_an_early_child_exit_at_once(tmp_path):
+def test_wait_for_marker_reports_an_early_child_exit_at_once(tmp_path, monkeypatch):
+    # "At once" is proven by the polling step, not by a wall-clock guess that load could
+    # break: every pause the helper takes is short, so a dead child is noticed on the next
+    # poll, never after a coarse fixed wait.
+    pauses: list[float] = []
+    real_sleep = time.sleep
+    monkeypatch.setattr(time, "sleep", lambda s: (pauses.append(s), real_sleep(s)))
     child = subprocess.Popen(
         [sys.executable, "-c", "import sys; sys.stderr.write('boom'); sys.exit(7)"],
         stderr=subprocess.PIPE,
         text=True,
     )
-    t0 = time.monotonic()
     try:
-        _wait_for_marker(tmp_path / "never", child, limit_s=60)
+        _wait_for_marker(tmp_path / "never", child, limit_s=600)
     except AssertionError as e:
         msg = str(e)
     else:
         raise AssertionError("an exited child must fail the wait")
-    assert (
-        time.monotonic() - t0 < 60
-    )  # well inside the 60s limit: no waiting it out for a dead child
+    assert max(pauses, default=0) <= 1  # short polls only
     assert "exited" in msg and "7" in msg and "boom" in msg
 
 
