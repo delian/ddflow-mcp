@@ -64,16 +64,20 @@ def test_finished_lane_cleanup_removes_only_its_tree_after_the_worker_leaves(rep
     assert run_cli(repo, "claim", "T2", agent="worker-2")[0] == OK
     sibling = _tree_of(repo, "T2")
     assert run_cli(repo, "claim", "T1", agent="worker")[0] == OK
-    assert run_cli(repo, "cleanup", "--item", "T1", "--apply", agent="sweeper")[0] == 3
+    code, out, err = run_cli(repo, "cleanup", "--item", "T1", "--apply", agent="sweeper")
+    assert code == 3 and "must be finished and released" in out + err
     assert tree.exists() and branch_exists(repo, "ddflow/T1")
     code, out, err = run_cli(tree, "abandon", "T1", "--reason", "fixture", agent="worker")
     assert code == OK, out + err
     assert tree.exists(), "a worker must be able to finish from its own checkout"
-    assert run_cli(tree, "cleanup", "--item", "T1", "--apply", agent="worker")[0] == 2
+    code, out, err = run_cli(tree, "cleanup", "--item", "T1", "--apply", agent="worker")
+    assert code == 2 and "you are standing in it" in out + err
     assert tree.exists()
 
     assert run_cli(repo, "cleanup", "--item", "", "--apply", agent="sweeper")[0] == 3
     assert tree.exists() and sibling.exists()
+    # A repo-wide sweep would remove this clean, merged sibling once released.
+    assert run_cli(repo, "release", "T2", agent="worker-2")[0] == OK
     code, out, err = run_cli(repo, "cleanup", "--item", "T1", "--apply", agent="sweeper")
     assert code == OK, out + err
     assert not tree.exists()
