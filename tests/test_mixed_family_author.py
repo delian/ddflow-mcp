@@ -107,6 +107,8 @@ def test_copilot_router_aliases_require_a_reviewer_outside_the_pool(log, cfg, gd
         assert independence_tier(state, cfg, "T1", model)[0] == "none"
     cfg.agent.families["FuSiOn"] = "openai"
     assert independence_tier(state, cfg, "T1", "fusion")[0] == "family"
+    cfg.agent.families["fusion"] = "anthropic"
+    assert independence_tier(state, cfg, "T1", "fusion")[0] == "none"
 
     cfg.agent.routers = {key: ["openai", "anthropic"] for key in aliases.values()}
     for model in aliases:
