@@ -231,3 +231,16 @@ def test_the_fake_knows_which_bases_have_a_queue():
     assert io.base_queued("main") is True and io.base_queued("dev") is False
     io.script["base_queued"] = ForgeUnavailable("down")
     assert io.base_queued("main") is None
+
+
+def test_github_graphql_errors_with_a_zero_exit_are_unknown_not_no_queue(monkeypatch):
+    errors = json.dumps({"data": {"repository": None}, "errors": [{"message": "boom"}]})
+    assert _github_answering(monkeypatch, _Proc(errors)).base_queued("main") is None
+    nothing = json.dumps({"data": {"repository": None}})
+    assert _github_answering(monkeypatch, _Proc(nothing)).base_queued("main") is None
+    assert (
+        _github_answering(monkeypatch, _Proc(json.dumps({"data": {"repository": {}}}))).base_queued(
+            "main"
+        )
+        is None
+    )

@@ -266,10 +266,14 @@ class GitHub:
         if p.returncode != 0:
             return None
         try:
-            repo = json.loads(p.stdout or "{}")["data"]["repository"] or {}
+            body = json.loads(p.stdout or "{}")
+            repo = body["data"]["repository"]
         except (json.JSONDecodeError, KeyError, TypeError):
             return None
-        return bool(repo.get("mergeQueue"))
+        # only a repository that names its mergeQueue (null: none) is an answer
+        if body.get("errors") or not isinstance(repo, dict) or "mergeQueue" not in repo:
+            return None
+        return bool(repo["mergeQueue"])
 
     def _info(self, d: dict[str, Any]) -> PRInfo:
         reviews = d.get("latestReviews") or []
