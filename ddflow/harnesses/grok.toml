@@ -17,7 +17,7 @@ claude_md = "yes"
 [hooks]
 style = "claude"
 file = ".grok/hooks/ddflow.json"
-emitter = "plain"
+emitter = "plain_deny_decision"
 block = "exit2"
 session_id = "sessionId"
 
@@ -230,3 +230,9 @@ s = "unverified"
 src = "agent report 2026-10-12, R-spawn"
 d = "2026-11-16"
 by = "docs read, lane-spawn-facts"
+
+[facts."hooks.emitter"]
+s = "documented"
+src = "https://docs.grok.com/build/features/hooks"
+d = "2026-12-01"
+note = "PreToolUse deny reply {\"decision\": \"deny\", \"reason\"}; not observed to block a live client. Its toolInput payload key is not read yet (B160abcc639)"

@@ -673,7 +673,7 @@ adoption installs no separate Kilo orchestrator agent or command. On upgrade fro
 earlier adoption, delete the obsolete `.kilo/agent/ddflow-orchestrator.md` and
 `.kilo/command/ddflow-wave.md`; `adopt` deliberately never deletes operator files.
 
-<!-- ddflow:begin README/agents sha=aa8a45aad081 -->
+<!-- ddflow:begin README/agents sha=a545dab8a040 -->
 | Agent | Id | MCP config written by `adopt` | Hook style | Best level |
 |---|---|---|---|---|
 | Claude Code | `claude` | `.mcp.json` | claude | native hook |
@@ -699,7 +699,7 @@ earlier adoption, delete the obsolete `.kilo/agent/ddflow-orchestrator.md` and
 | Goose | `goose` | none | claude | wired, not injected |
 | Sourcegraph Cody | `cody` | none | not verified | nv |
 | dsh (DeepSeek Harness) | `dsh` | `.ddflow/harness/dsh.cordis.yml` | claude | native hook |
-| Grok Build | `grok` | `.grok/config.toml` | claude | native hook |
+| Grok Build | `grok` | `.grok/config.toml` | claude | wired, not injected |
 | Mistral Vibe | `vibe` | `.vibe/config.toml` | toml_hooks | wired, not injected |
 | Hermes Agent (Nous Research) | `hermes` | none | claude | wired, not injected |
 

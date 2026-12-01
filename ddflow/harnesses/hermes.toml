@@ -21,7 +21,7 @@ claude_md = "fallback"
 [hooks]
 style = "claude"
 file = "~/.hermes/config.yaml"
-emitter = "silent"
+emitter = "silent_deny_block"
 block = "exit2"
 session_id = "session_id"
 inject = []
@@ -156,11 +156,11 @@ note = "the stdin object carries session_id"
 [facts."hooks.emitter"]
 s = "unverified"
 src = "https://hermes-agent.nousresearch.com/docs/user-guide/features/hooks"
-d = "2026-11-24"
+d = "2026-12-01"
+note = "pre_tool_call deny reply {\"decision\": \"block\", \"reason\"}; no context is printed; its shell tool \"terminal\" is not among those the command guard reads; documented only, not observed to block a live client"
 ver = "0.23.3"
 versions = "<0.24"
 expires = "2027-02-24"
-note = "silent: Hermes reads {\"decision\": \"block\"|\"modify\", ...} or {\"action\": ...} and treats empty output as a no-op; ddflow's `plain` dialect emits Claude's permissionDecision JSON, which Hermes does not document, so none is emitted"
 
 [facts."skills.dir"]
 s = "verified"

@@ -279,3 +279,9 @@ src = "https://geminicli.com/docs/core/subagents/"
 d = "2026-11-16"
 by = "docs read, lane-spawn-facts"
 note = "model defaults to inherit"
+
+[facts."hooks.emitter"]
+s = "documented"
+src = "https://github.com/google-gemini/gemini-cli/blob/main/docs/hooks/reference.md"
+d = "2026-12-01"
+note = "BeforeTool deny reply {\"decision\": \"deny\", \"reason\"}, plus a hookSpecificOutput block for VS Code, which shares this variant (that Gemini ignores it is not verified); not observed to block a live client. ddflow's install writes no BeforeTool hook for this agent"

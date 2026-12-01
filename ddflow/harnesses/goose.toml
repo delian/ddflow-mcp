@@ -21,7 +21,7 @@ native_why = "Goose reads .goosehints as well, and it is committed"
 [hooks]
 style = "claude"
 file = ".agents/plugins/ddflow/hooks/hooks.json"
-emitter = "silent"
+emitter = "silent_deny_block"
 block = "exit2"
 session_id = "session_id"
 inject = []
@@ -59,3 +59,8 @@ sources = ["https://goose-docs.ai/docs/guides/context-engineering/hooks/"]
 record = "R-hx-goose"
 unverified = ["hook banner reaching the model", "project MCP file"]
 
+[facts."hooks.emitter"]
+s = "documented"
+src = "https://goose-docs.ai/docs/guides/context-engineering/hooks/"
+d = "2026-12-01"
+note = "PreToolUse deny reply {\"decision\": \"block\", \"reason\"}; no context is printed; its tool names are not verified; not observed to block a live client"
