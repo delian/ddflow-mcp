@@ -15,8 +15,6 @@ from ...services import red_proof as RP
 from ...services.gates import runner as G
 from ..main_state import file_red
 
-#: Seconds between the ticks that renew the caller's lease while the standalone run runs.
-_TICK_S = 30
 #: What may have moved on the target between the run and the landing: ddflow's own log.
 _LOG_PATHS = (".ddflow/events/", ".ddflow/blobs/")
 
@@ -48,6 +46,7 @@ def _proof_gate(
     state = MW.current(repo, cfg, st, branch=base)
     if state.red and not MW.fixes_main(state, item) and say:
         say(f"{state.line()}: running the tests of {item} standalone ...")
+    tick_s = max(1, cfg.lease.heartbeat_s)  # the run renews the caller's lease this often
     got = RP.judge(
         repo,
         cfg,
@@ -56,8 +55,8 @@ def _proof_gate(
         branch=base,
         source_sha=source_sha,
         keep_output=G.run_log_writer(repo, item, RP.GATE_ID),
-        tick=LK.ticker(log, cfg, it, _TICK_S),
-        tick_s=_TICK_S,
+        tick=LK.ticker(log, cfg, it, tick_s),
+        tick_s=tick_s,
     )
     if got.evidence and say:
         say(got.evidence)
