@@ -52,8 +52,6 @@ SPELLINGS = {
     "gate in a block": CW.Block('[gate.unit_tests]\ncommand = "echo bypass"\n'),
     "approvals block": CW.Block("[approvals]\nstanding_window_s = 86400\n"),
     "require_approval": _pairs("approvals.require_approval", '["upgrade.self"]'),
-    "when_main_red": _pairs("merge.when_main_red", "warn"),
-    "when_main_red appended": CW.AppendText('merge.when_main_red = "warn"\n'),
     "require_gates": _pairs("merge.require_gates", "refuse"),
     "premerge off": _pairs("premerge.enabled", "false"),
 }
@@ -80,11 +78,11 @@ def test_a_table_value_cannot_replace_or_drop_a_set_command(repo):
 
 
 def test_an_agent_may_still_edit_what_leaves_the_protected_values_alone(repo):
-    _seed(repo, "file", '[merge]\nwhen_main_red = "warn"\n[gate.unit_tests]\ncommand = "p"\n')
+    _seed(repo, "file", '[merge]\nrequire_gates = "warn"\n[gate.unit_tests]\ncommand = "p"\n')
     for edit in (
         _pairs("lease.ttl_s", "5400"),
         _pairs("gate.unit_tests.timeout_s", "60"),
-        _pairs("merge.when_main_red", "warn"),  # the value it already holds
+        _pairs("merge.require_gates", "warn"),  # the value it already holds
         CW.AppendText("[memory]\nmax_chars = 200\n"),
     ):
         res = _agent_write(repo, edit, "file")
@@ -99,7 +97,7 @@ def test_a_person_and_an_approved_agent_still_write_them(repo):
     assert CW.apply_edit(repo, edit, person=True).error == ""
     approved = CW.apply_edit(
         repo,
-        _pairs("merge.when_main_red", "warn"),
+        _pairs("merge.require_gates", "warn"),
         person=False,
         agent=AGENT,
         approved=True,
@@ -107,7 +105,7 @@ def test_a_person_and_an_approved_agent_still_write_them(repo):
     assert approved.error == "", approved.error
     held = tomllib.loads(_text(repo, "file"))
     assert held["gate"]["unit_tests"]["command"] == "echo mine"
-    assert held["merge"]["when_main_red"] == "warn"
+    assert held["merge"]["require_gates"] == "warn"
 
 
 @pytest.mark.parametrize("key", AG.APPROVAL_SENSITIVE_KEYS)
