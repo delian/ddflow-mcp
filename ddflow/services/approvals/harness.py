@@ -109,6 +109,7 @@ class Attested:
     answer: str
     at: str
     file: str
+    channel: str = "transcript"  #: parser identity, independent of any harness/proof string prefix
 
 
 @dataclass(frozen=True)
@@ -256,6 +257,32 @@ def _dirs(cfg: Config) -> list[Path]:
     return out
 
 
+def _transcript_roots(transcripts: harnessreg.Transcripts, cfg: Config | None) -> list[str]:
+    """Declared transcript roots plus the shared configured fallback, when roots are declared."""
+    roots = list(transcripts.root)
+    if cfg is not None and roots:
+        roots.extend(cfg.approvals.transcript_dirs)
+    return roots
+
+
+def _native_tools(cfg: Config, path: Path) -> set[str]:
+    """Native JSONL operations declared by the descriptors owning this transcript path."""
+    hit_path = _resolved(path)
+    tools: set[str] = set()
+    for harness in harnessreg.load_in(cfg.root):
+        transcripts = harness.transcripts
+        if transcripts is None or transcripts.none or not transcripts.question_tool:
+            continue
+        for root in _transcript_roots(transcripts, cfg):
+            try:
+                if hit_path.is_relative_to(_resolved(root)):
+                    tools.add(transcripts.question_tool)
+                    break
+            except (OSError, RuntimeError, ValueError):
+                continue
+    return tools
+
+
 def _files(cfg: Config, since: float) -> list[Path]:
     found: list[Path] = []
     for base in _dirs(cfg):
@@ -372,12 +399,15 @@ def _lines_cached(path: str, mtime_ns: int, size: int) -> tuple[str, ...]:
     return tuple(Path(path).read_text(errors="replace").splitlines())
 
 
-def _answers_of(path: str) -> tuple[tuple[str, str, str, str], ...]:
-    """Every accepted AskUserQuestion answer in one transcript -- ``(question, tool_use id,
-    answer, at)`` -- extracted, cached by the file's stat (bug Bdb4ef97bd5): scanning per ask
-    walked every line once per consumed ask, the unbounded CPU path `gate list --overrides`
-    hit. A rewritten transcript re-extracts."""
-    return _answers_cached(path, *_stat_key(path))
+def _answers_of(
+    path: str, question_tool: str = CODEX_WORK_QUESTION
+) -> tuple[tuple[str, str, str, str], ...]:
+    """Accepted answers by file stat and declared native operation (bug Bdb4ef97bd5).
+
+    Per-ask scans share one extraction. Changed files or a different operation force a new read;
+    an empty operation parses only ordinary AskUserQuestion results.
+    """
+    return _answers_cached(path, question_tool, *_stat_key(path))
 
 
 def _note_uses(
@@ -430,7 +460,9 @@ def _note_results(
 
 
 @cache
-def _answers_cached(path: str, mtime_ns: int, size: int) -> tuple[tuple[str, str, str, str], ...]:
+def _answers_cached(
+    path: str, question_tool: str, mtime_ns: int, size: int
+) -> tuple[tuple[str, str, str, str], ...]:
     uses: dict[str, tuple[str | None, list[str]]] = {}  # tool_use id -> (uuid, questions)
     codex_calls: dict[str, list] = {}
     codex_accepted: set[str] = set()
@@ -441,7 +473,8 @@ def _answers_cached(path: str, mtime_ns: int, size: int) -> tuple[tuple[str, str
         except ValueError:
             continue
         if row.get("type") == "response_item":
-            _note_codex(out, codex_calls, codex_accepted, row)
+            if question_tool:
+                _note_codex(out, codex_calls, codex_accepted, row, question_tool)
             continue
         content = (row.get("message") or {}).get("content")
         if not isinstance(content, list):
@@ -487,13 +520,16 @@ def _codex_replies(payload: dict) -> list:
 
 
 def _codex_answer(
-    reply: Any, calls: dict[str, list], accepted: set[str]
+    reply: Any,
+    calls: dict[str, list],
+    accepted: set[str],
+    question_tool: str = CODEX_WORK_QUESTION,
 ) -> tuple[str, str, str] | None:
     """``(question title, proof id, answer)`` of one reply to an accepted question, or None."""
     if not isinstance(reply, dict):
         return None
     key = _json_field(reply.get("questionItemId"), list)
-    if len(key) != CODEX_QUESTION_KEY_FIELDS or key[0] != CODEX_WORK_QUESTION:
+    if len(key) != CODEX_QUESTION_KEY_FIELDS or key[0] != question_tool:
         return None
     _, source, index = key
     if not isinstance(source, str) or source not in accepted or type(index) is not int:
@@ -509,10 +545,16 @@ def _codex_answer(
     if not isinstance(options, list) or (options and answer not in options):
         return None
     # The proof names the asking tool, then the call and the question's place in it.
-    return title, f"{CODEX_WORK_QUESTION}:{source}:{index}", answer
+    return title, f"{question_tool}:{source}:{index}", answer
 
 
-def _note_codex(out: list, calls: dict[str, list], accepted: set[str], row: dict) -> None:
+def _note_codex(
+    out: list,
+    calls: dict[str, list],
+    accepted: set[str],
+    row: dict,
+    question_tool: str = CODEX_WORK_QUESTION,
+) -> None:
     """Bind a Codex Work user reply to the exact question in the accepted tool call."""
     payload = row.get("payload")
     if not isinstance(payload, dict):
@@ -522,7 +564,7 @@ def _note_codex(out: list, calls: dict[str, list], accepted: set[str], row: dict
     if (
         isinstance(call_id, str)
         and kind == "function_call"
-        and payload.get("name") == CODEX_WORK_QUESTION
+        and payload.get("name") == question_tool
     ):
         questions = _json_field(payload.get("arguments"), dict).get("questions")
         if isinstance(questions, list):
@@ -532,18 +574,31 @@ def _note_codex(out: list, calls: dict[str, list], accepted: set[str], row: dict
             accepted.add(call_id)
     elif kind == "message":
         for reply in _codex_replies(payload):
-            if found := _codex_answer(reply, calls, accepted):
+            if found := _codex_answer(reply, calls, accepted, question_tool):
                 out.append((*found, str(row.get("timestamp", ""))))
 
 
-def scan(path: Path, question: str, marker: str) -> list[Attested]:
-    """The accepted answers to exactly ``question`` in one transcript (``marker`` is the ask id,
-    a cheap substring of ``question``; the answers are extracted once, bug Bdb4ef97bd5)."""
-    return [
-        Attested(tid, ans, at, str(path))
-        for q, tid, ans, at in _answers_of(str(path))
-        if q == question
-    ]
+def scan(
+    path: Path,
+    question: str,
+    marker: str,
+    question_tool: str = CODEX_WORK_QUESTION,
+    *,
+    native_only: bool | None = None,
+) -> list[Attested]:
+    """Accepted exact-question answers, optionally ordinary-only or native-operation-only.
+
+    Direct callers retain the shipped native default. ``marker`` is the ask id, already present
+    as a substring of ``question``; caching is by file stat and native operation.
+    """
+    found: list[Attested] = []
+    for q, tid, ans, at in _answers_of(str(path), question_tool):
+        native = bool(question_tool) and tid.startswith(f"{question_tool}:")
+        if q == question and (native_only is None or native == native_only):
+            found.append(
+                Attested(tid, ans, at, str(path), channel="native" if native else "transcript")
+            )
+    return found
 
 
 #: What the person types in their own chat: `approve|deny <request id> <first characters of the digest>`
@@ -600,7 +655,7 @@ def scan_typed(path: Path, ask: dict[str, Any], min_chars: int) -> list[Attested
     for ask_id, word, prefix, at, uuid in _typed_of(str(path)):
         if ask_id != ask["id"] or len(prefix) < min_chars or not ask["digest"].startswith(prefix):
             continue
-        found.append(Attested(f"typed:{uuid}", f"{word} {ask_id}", at, str(path)))
+        found.append(Attested(f"typed:{uuid}", f"{word} {ask_id}", at, str(path), channel="typed"))
     return found
 
 
@@ -670,7 +725,11 @@ def scan_session_store(
         if ans:
             found.append(
                 Attested(
-                    f"{store.harness}:{pid}", ans, clock.iso_at(created / 1000), str(store.path)
+                    f"{store.harness}:{pid}",
+                    ans,
+                    clock.iso_at(created / 1000),
+                    str(store.path),
+                    channel="session",
                 )
             )
     return found
@@ -684,7 +743,9 @@ def find_all(cfg: Config, row: dict[str, Any]) -> list[Attested]:
     hits: list[Attested] = []
     surfaced = _surfaced_question(row)
     for path in _files(cfg, since):
-        hits += scan(path, surfaced, row["id"])
+        hits += scan(path, surfaced, row["id"], question_tool="", native_only=False)
+        for question_tool in sorted(_native_tools(cfg, path)):
+            hits += scan(path, surfaced, row["id"], question_tool, native_only=True)
         hits += scan_typed(path, row, cfg.approvals.min_digest_chars)
     for store in _session_stores(cfg):
         hits += scan_session_store(store, surfaced, row["id"], since)
@@ -696,7 +757,7 @@ def find(cfg: Config, row: dict[str, Any], *, typed_only: bool = False) -> Attes
     """The newest accepted answer to this request's question (``typed_only``: a typed one)."""
     hits = find_all(cfg, row)
     if typed_only:
-        hits = [h for h in hits if h.tool_use_id.startswith(TYPED_PROOF)]
+        hits = [h for h in hits if h.channel == "typed"]
     return hits[-1] if hits else None
 
 
@@ -712,9 +773,7 @@ def _native_proof_owners(
             continue
         if not exact and namespace != harness.id:
             continue
-        roots = list(transcripts.root)
-        if cfg is not None:
-            roots.extend(cfg.approvals.transcript_dirs)
+        roots = _transcript_roots(transcripts, cfg)
         for root in roots:
             try:
                 if hit_path.is_relative_to(Path(root).expanduser().resolve()):
@@ -732,9 +791,9 @@ def _proves(hit: Attested, proof: Any, cfg: Config | None = None) -> bool:
     tool, _, place = hit.tool_use_id.partition(":")
     namespace, _, recorded = str(proof).partition(":")
     exact = hit.tool_use_id == str(proof)
-    if exact and tool != CODEX_WORK_QUESTION:
+    if exact and hit.channel != "native":
         return True
-    if tool != CODEX_WORK_QUESTION or recorded != place:
+    if hit.channel != "native" or recorded != place:
         return False
     source = hit.file.strip()
     if not source:

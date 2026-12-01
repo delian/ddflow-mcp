@@ -120,7 +120,14 @@ def _state_row(log, ask_id):
     return H.E.get(fold(log.read_all(), strict=False), ask_id)
 
 
-def test_codex_work_question_reply_is_bound_to_the_native_call(log, cfg, monkeypatch):
+@pytest.mark.parametrize(
+    "question_tool",
+    [H.CODEX_WORK_QUESTION, "", "project_ask"],
+    ids=["shipped", "unprovided", "overridden"],
+)
+def test_codex_work_question_reply_is_bound_to_the_native_call(
+    log, cfg, monkeypatch, question_tool
+):
     row = _file(log, cfg)
     codex_root = Path(cfg.approvals.transcript_dirs[0]) / "codex-sessions"
     cfg.approvals.transcript_dirs = [str(codex_root)]
@@ -134,14 +141,14 @@ def test_codex_work_question_reply_is_bound_to_the_native_call(log, cfg, monkeyp
                     none=False,
                     root=(str(codex_root),),
                     session_db="",
-                    question_tool="request_user_input_async",
+                    question_tool=question_tool,
                 ),
             )
         ],
     )
     question = H.payload(row, cfg)["questions"][0]["question"]
     yes, no = H.labels(row["id"])
-    tool = "request_user_input_async"
+    tool = question_tool or H.CODEX_WORK_QUESTION
     call_id = "call_test"
     reply = [
         {
@@ -184,6 +191,12 @@ def test_codex_work_question_reply_is_bound_to_the_native_call(log, cfg, monkeyp
     rollout_transcript = codex_transcript.with_name("rollout-codex.jsonl")
     codex_transcript.rename(rollout_transcript)
     hit = H.find(cfg, row)
+    if not question_tool:
+        assert hit is None
+        ok, message = H.attest(log, cfg, row["id"])
+        assert not ok and message.startswith(H.WAITING)
+        assert _state_row(log, row["id"])["state"] == "pending"
+        return
     assert hit is not None and hit.answer == yes
 
     # a proof recorded under the earlier namespace still verifies; another call's does not
