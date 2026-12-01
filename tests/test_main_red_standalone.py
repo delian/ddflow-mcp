@@ -892,3 +892,12 @@ def test_an_ignored_test_file_of_the_change_is_not_verified(repo: Path) -> None:
         {**CALC_OK, "tests/test_skip.py": "def test_never():\n    assert 0\n"},
     )
     _held(repo, code, said, "narrowed", "tests/test_skip.py")
+
+
+def test_one_test_says_whether_a_command_runs_pytest() -> None:
+    assert RP.TS.runs_pytest("uv run pytest tests/ -q")
+    assert RP.TS.runs_pytest("python -m pytest")
+    assert RP.TS.runs_pytest("/venv/bin/py.test -x")
+    assert not RP.TS.runs_pytest("make test")
+    assert not RP.TS.runs_pytest("echo 'unterminated")
+    assert RP.TS.pytest_at(["uv", "run", "pytest", "-q"]) == 2

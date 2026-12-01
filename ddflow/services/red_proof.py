@@ -20,10 +20,9 @@ through the command-gate runner. No network, agent or provider is involved.
 from __future__ import annotations
 
 import re
-import shlex
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field, replace
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
 from ..config import Config
@@ -242,16 +241,6 @@ def _choose(cfg: Config, tree: Path, base: str) -> _Chosen:
     )
 
 
-def _names_pytest(command: str) -> bool:
-    """Whether the configured command itself runs pytest: the proof never swaps in a pytest of
-    its own for another runner (`TS.run_command` would, for a project that merely uses pytest)."""
-    try:
-        words = shlex.split(command)
-    except ValueError:
-        return False
-    return any(PurePosixPath(w).name in ("pytest", "py.test") for w in words)
-
-
 _IGNORES = re.compile(r"--ignore(?:-glob)?\b")
 #: Where pytest reads options a command line does not show.
 _CONFIG_FILES = ("pytest.ini", "tox.ini", "setup.cfg", "pyproject.toml")
@@ -325,7 +314,7 @@ def _run_named(
 ) -> dict[str, Any]:
     """Run ``tests``; the `Proof` fields of what they said. The marker filter is off: a test
     the project's own filter deselects has not run, and would not be verified."""
-    cmd = TS.run_command(gdef.command, list(tests), tree) if _names_pytest(gdef.command) else ""
+    cmd = TS.run_command(gdef.command, list(tests), tree) if TS.runs_pytest(gdef.command) else ""
     if not cmd:
         return {"result": UNAVAILABLE, "why": "the test command does not run pytest"}
     if _ignores_paths(gdef, tree):  # an ignored test file never runs, and nothing counts it
@@ -378,7 +367,7 @@ def _run_suite(
     """Run the whole suite; it passes when every failure is one already red on the target and
     outside ``named_tests``. A run that did not finish, or whose failures cannot all be named,
     is no pass."""
-    if not _names_pytest(gdef.command) or not TS.run_command(gdef.command, ["test_any.py"], tree):
+    if not TS.runs_pytest(gdef.command) or not TS.run_command(gdef.command, ["test_any.py"], tree):
         return {"result": UNAVAILABLE, "why": "the test command does not run pytest"}
     if not SS._runs_whole_suite(replace(gdef, id=GATE_ID)) or _ignores_paths(gdef, tree):
         return {
