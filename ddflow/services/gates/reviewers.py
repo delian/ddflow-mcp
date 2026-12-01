@@ -169,27 +169,36 @@ def _reviewer_fams(
     return fams, anonymous, unapproved
 
 
-def _panel_families(
-    state: State, evidence: dict[str, Any], *, omit_identifying: bool = False
-) -> list[str]:
+def _panel_member_families(state: State, panel: list, exclude: str | None) -> list[str]:
+    if exclude == "":
+        # An invalid identifying model with no reviewer name cannot be separated out.
+        return []
+    return [
+        member.get("family", "")
+        for member in panel
+        if isinstance(member, dict)
+        and str(member.get("reviewer") or "") != exclude
+        and not _unapproved_reviewer(
+            state,
+            {"reviewer": member.get("reviewer"), "reviewer_digest": member.get("reviewer_digest")},
+        )
+    ]
+
+
+def _panel_families(state: State, evidence: dict[str, Any], *, omit_identifying: bool) -> list[str]:
     """The panel's other families a review recorded: from `reviewer_panel`, each member's
     family only when its entry is not an unapproved tool-written one; from the older
     `reviewer_families` list otherwise. 'unknown' is never a family (B28cca10042)."""
     panel = evidence.get("reviewer_panel")
     if isinstance(panel, list):
-        raw = [
-            m.get("family", "")
-            for m in panel
-            if isinstance(m, dict)
-            and not (omit_identifying and m.get("reviewer") == evidence.get("reviewer"))
-            and not _unapproved_reviewer(
-                state, {"reviewer": m.get("reviewer"), "reviewer_digest": m.get("reviewer_digest")}
-            )
-        ]
+        exclude = str(evidence.get("reviewer") or "") if omit_identifying else None
+        raw = _panel_member_families(state, panel, exclude)
     else:
         raw = list(evidence.get("reviewer_families") or [])
         if omit_identifying:
             identifying = str(evidence.get("family") or "").strip().lower()
+            if not identifying:
+                return []
             raw = [fam for fam in raw if str(fam or "").strip().lower() != identifying]
     out = [str(f or "").strip().lower() for f in raw]  # a JSON null is no family
     return [f for f in out if f and f != "unknown"]
@@ -211,8 +220,12 @@ def _author_identity(author_model: str, cfg: Config) -> tuple[list[str] | None, 
     author is no configured family.
     """
     bare_family = family_name_of(author_model, cfg.agent.families)
-    if bare_family or not has_model_name(author_model):
+    if bare_family:
         return None, bare_family
+    if not has_model_name(author_model):
+        literal_router = author_model.strip().lower() in {k.lower() for k in cfg.agent.routers}
+        if not literal_router:
+            return None, ""
     routed = router_set(author_model, cfg.agent.routers)
     author_fam = family_of(author_model, cfg).strip().lower() if routed is None else ""
     return routed, author_fam

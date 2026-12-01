@@ -121,8 +121,9 @@ def _matches(first: _Identity, second: _Identity) -> bool:
 
 
 def has_model_name(model: str) -> bool:
-    """Whether an identifier has a nonempty model leaf after its repository prefix."""
-    return bool(_leaf(model))
+    """Whether the leaf names a model after discarding formats and serving tags."""
+    name, _, _ = _parts(_leaf(model))
+    return bool(name)
 
 
 def same_weights(one: str, other: str, *, is_model: Callable[[str], bool]) -> bool:

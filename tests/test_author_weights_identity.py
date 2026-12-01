@@ -126,6 +126,10 @@ def test_a_sibling_model_still_reaches_tier_model():
         ("qwen3-14b/", "qwen3-32b"),
         ("qwen3-32b", "claude-sonnet-4-5/"),
         ("claude-sonnet-4-5/", "qwen3-32b"),
+        ("qwen3-32b", "qwen3-14b/q4_k_m"),
+        ("qwen3-14b/q4_k_m", "qwen3-32b"),
+        ("qwen3-32b", "claude-sonnet-4-5/latest"),
+        ("claude-sonnet-4-5/latest", "qwen3-32b"),
     ],
 )
 def test_repository_path_without_a_leaf_does_not_establish_independence(author, reviewer):
@@ -134,6 +138,20 @@ def test_repository_path_without_a_leaf_does_not_establish_independence(author, 
 
 def test_declared_family_can_prove_independence_without_a_model_id():
     assert GR.review_tier(Config(), "qwen3-32b", "", "anthropic") == "family"
+
+
+def test_a_tag_may_follow_a_real_model():
+    cfg = Config()
+    assert GR.review_tier(cfg, "qwen3-32b", "qwen3-14b:latest") == "model"
+    assert GR.review_tier(cfg, "qwen3-32b", "claude-sonnet-4-5:latest") == "family"
+
+
+def test_an_explicit_family_or_router_can_share_a_tag_spelling():
+    cfg = Config()
+    cfg.agent.families["org-model"] = "latest"
+    cfg.agent.routers["local"] = ["alibaba"]
+    assert GR.review_tier(cfg, "latest", "qwen3-32b") == "family"
+    assert GR.review_tier(cfg, "local", "claude-sonnet-4-5") == "family"
 
 
 def test_configured_model_prefixes_keep_their_tags():
@@ -165,13 +183,15 @@ def test_complete_refuses_a_quantised_copy_of_the_author(repo, log, cfg):
         {},
         {"reviewer_panel": [{"reviewer": "reviewer", "family": "anthropic"}]},
         {"reviewer_families": ["anthropic"]},
+        {"reviewer": "", "family": "", "reviewer_families": ["anthropic"]},
     ],
 )
-def test_complete_refuses_a_reviewer_with_no_model_leaf(repo, log, cfg, extra_evidence):
+@pytest.mark.parametrize("model", ["claude-sonnet-4-5/", "claude-sonnet-4-5/latest"])
+def test_complete_refuses_a_reviewer_with_no_model_leaf(repo, log, cfg, extra_evidence, model):
     gd = G.load_gates(repo, cfg)
     item(log)
     evidence = {
-        "model": "claude-sonnet-4-5/",
+        "model": model,
         "reviewer": "reviewer",
         "family": "anthropic",
         **extra_evidence,
