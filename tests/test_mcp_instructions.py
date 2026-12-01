@@ -160,6 +160,7 @@ def test_the_charter_requires_one_startup_companion_permission_check(repo):
     assert "explicit register consent" in text
     assert "ask the operator, never guess" in text
     assert "\n6. " in text, "the companion rule swallowed the next rule's line break"
+    assert "Your services stay on this machine" in text  # not only where their settings go
 
     vars_["actionable_companions"] = []
     text = P.render(P.resolve("mcp_instructions", repo), **vars_)
