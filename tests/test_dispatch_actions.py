@@ -464,6 +464,18 @@ def test_launch_allowance_uses_actual_recent_launch_history(repo):
     assert blocked[0]["blocker"]["kind"] == "launch_budget"
 
 
+@pytest.mark.parametrize("ts", ["1970-01-01T00:16:40+00:00", "1970-01-01T00:16:40.5+00:00"])
+def test_launch_allowance_counts_claims_after_the_poll_clock_sample(cfg, ts):
+    from ddflow.core.events import Event
+    from ddflow.services.orchestrator import remaining_launches
+
+    cfg.dispatch.launches_per_h = 1
+    event = Event(kind="lease.acquired", subject="CLAIMED", ts=ts)
+
+    assert remaining_launches([], cfg, now=1000) == 1
+    assert remaining_launches([event], cfg, now=1000) == 0
+
+
 def test_stop_off_omits_action_but_keeps_hard_refusal(repo):
     run_cli(repo, "init")
     code, out, err = run_cli(repo, "config", "dispatch.act.stop", "off")

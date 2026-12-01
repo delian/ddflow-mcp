@@ -77,6 +77,13 @@ def _shard_mark(log) -> list[list[Any]]:
     return [list(shard) for shard in log.mark(clock=True).shards]
 
 
+def _read_shard_mark(log) -> list[list[Any]] | None:
+    try:
+        return _shard_mark(log)
+    except (OSError, ValueError):
+        return None
+
+
 def _audit_locator(path: Path, event: Event, offset: int, record: bytes) -> dict[str, Any]:
     return {
         "id": event.id or event.compute_id(),
@@ -436,7 +443,10 @@ def _verified_pause_checkpoint(log, rebuild) -> dict | None:
                 except (OSError, ValueError, TypeError):
                     return None
             return checkpoint
-        if not _shard_mark(log):
+        marks = _read_shard_mark(log)
+        if marks is None:
+            return None
+        if not marks:
             if rebuild() is None:
                 return None
             return {
@@ -460,7 +470,10 @@ def _record_pause_flag(log, cfg, controller: str, pause: bool, tools) -> str:
         return ""
     with log.transaction():
         current = checkpoint["paused"]
-        if checkpoint.get("current_mark") != _shard_mark(log):
+        marks = _read_shard_mark(log)
+        if marks is None:
+            raise _cold_error(cfg)
+        if checkpoint.get("current_mark") != marks:
             current = _pause_with_transition(log, checkpoint, tools["newer_pause"])
         if type(current) is not bool:
             raise _cold_error(cfg)
@@ -526,7 +539,9 @@ def _pause_state(log, checkpoint: dict | None = None) -> bool | None:
         return None
     if not _append_only_forward(before, log):
         return None
-    current_marks = _shard_mark(log)
+    current_marks = _read_shard_mark(log)
+    if current_marks is None:
+        return None
     local = {
         "paused": marker["paused"],
         "current_mark": before,

@@ -249,7 +249,7 @@ def remaining_launches(events, cfg: Config, now: float) -> int:
 
     A first-ever acquisition with no prior item.started is a fresh launch. An acquisition
     following interrupted/paused work is a recovery/resume and consumes that separate budget.
-    Unreadable timestamps count conservatively at ``now`` rather than bypassing the cap.
+    Unreadable timestamps and timestamps beyond the poll clock count at ``now``.
     """
     started: set[str] = set()
     acquired: set[str] = set()
@@ -259,8 +259,8 @@ def remaining_launches(events, cfg: Config, now: float) -> int:
         if ev.kind == "item.started":
             started.add(item)
         elif ev.kind == "lease.acquired":
-            when = _epoch(ev.ts, default=now)
-            if item not in started and item not in acquired and now - 3600 <= when <= now:
+            when = min(now, _epoch(ev.ts, default=now))
+            if item not in started and item not in acquired and now - 3600 <= when:
                 used += 1
             acquired.add(item)
     return max(0, max(0, cfg.dispatch.launches_per_h) - used)

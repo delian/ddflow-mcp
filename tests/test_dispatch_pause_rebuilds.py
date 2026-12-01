@@ -225,10 +225,10 @@ def test_cold_rebuild_cannot_resume_away_a_concurrent_pause(repo, monkeypatch):
     run_cli(repo, "init")
     assert not (dispatch_api._index_dir(repo) / "ready.json").exists()
     log = EventLog(repo, "controller")
-    real_mark = log.mark
+    real_proof = dispatch_api._make_pause_proof
     done = threading.Event()
     errors = []
-    contended = [False]
+    rebuild_marks = []
 
     def pause():
         try:
@@ -242,21 +242,22 @@ def test_cold_rebuild_cannot_resume_away_a_concurrent_pause(repo, monkeypatch):
 
     writer = threading.Thread(target=pause, daemon=True)
 
-    def contend_after_history(*args, **kwargs):
-        if not contended[0]:
-            contended[0] = True
+    def contend_after_history(reader, marks):
+        proof = real_proof(reader, marks)
+        if reader is log:
+            rebuild_marks.append(marks)
+        if reader is log and len(rebuild_marks) == 1:
             writer.start()
-            # With an atomic rebuild the writer may be blocked here; without it the
-            # pause event can land before this mark although the snapshot was older.
-            done.wait(timeout=1.0)
-        return real_mark(*args, **kwargs)
+            # The reader now holds a snapshot taken before the writer's pause event.
+            assert done.wait(timeout=5), "pause writer did not finish outside the publish lock"
+        return proof
 
-    monkeypatch.setattr(log, "mark", contend_after_history)
-    dispatch_api._rebuild_index(log)
+    monkeypatch.setattr(dispatch_api, "_make_pause_proof", contend_after_history)
+    assert dispatch_api._rebuild_index(log) is True
     writer.join(timeout=5)
     assert not writer.is_alive(), f"pause writer did not finish: {errors}"
     assert errors == [], errors
-    assert contended[0]
+    assert len(rebuild_marks) == 2 and rebuild_marks[0] != rebuild_marks[1]
     assert dispatch_api._pause_state(log) is True
     checkpoint = dispatch(repo, agent="controller", briefs=False)
     assert checkpoint.data["state"] == "paused"

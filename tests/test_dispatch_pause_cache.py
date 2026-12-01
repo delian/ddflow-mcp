@@ -206,7 +206,9 @@ def test_cold_read_oserror_becomes_blocked(repo, monkeypatch, pause):
     from ddflow.api import dispatch as dispatch_api
 
     run_cli(repo, "init")
-    EventLog(repo, "controller").append("session.note", "seed", {"text": "one event"})
+    assert run_cli(repo, "task", "add", "READY", "--title", "ready")[0] == 0
+    before = dispatch(repo, agent="controller", mode="plan", briefs=False)
+    assert any(a["verb"] == "refill" and a["item"] == "READY" for a in before.data["actions"])
 
     def unreadable(_log, _mark):
         raise OSError("shard missing while hashing")
@@ -257,6 +259,42 @@ def test_torn_existing_audit_cannot_publish_ready_or_duplicate(repo):
     index = dispatch_api._index_dir(repo)
     assert not list(index.glob("*/*.json"))
     assert not (index / "ready.json").exists()
+
+
+@pytest.mark.parametrize("pause", [None, False])
+def test_warm_shard_mark_read_failure_blocks_tick_and_resume(repo, monkeypatch, pause):
+    from ddflow.api import dispatch_pause as pause_api
+
+    run_cli(repo, "init")
+    assert dispatch(repo, agent="controller", pause=True, briefs=False).exit == 0
+    # Warm the cache with authoritative evidence that contains the pause event.
+    assert dispatch(repo, agent="controller", mode="tick", briefs=False).exit == 0
+    real_mark = pause_api._shard_mark
+    real_append_only = pause_api._append_only_forward
+    failed = False
+
+    def append_only_then_unreadable(before, log):
+        nonlocal failed
+        forward = real_append_only(before, log)
+        failed = failed or forward
+        return forward
+
+    def mark(log):
+        if failed:
+            raise PermissionError("shard clock became unreadable after prefix validation")
+        return real_mark(log)
+
+    monkeypatch.setattr(pause_api, "_append_only_forward", append_only_then_unreadable)
+    monkeypatch.setattr(pause_api, "_shard_mark", mark)
+    result = dispatch(repo, agent="controller", mode="tick", briefs=False, pause=pause)
+
+    assert failed
+    assert result.exit == 2 and result.data["state"] == "blocked"
+    (wait,) = result.data["actions"]
+    assert wait["blocker"]["kind"] == "cold_dispatch_proof"
+    assert wait["next_call"]["mcp"]["arguments"]["plan"] is True
+    pauses = [e.data["paused"] for e in EventLog(repo).read_all() if e.kind == "dispatch.paused"]
+    assert pauses == [True]
 
 
 def test_done_write_failure_preserves_reservation_and_single_audit(repo, monkeypatch):

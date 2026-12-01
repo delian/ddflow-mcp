@@ -788,13 +788,15 @@ def _dispatch_result(read: _Read, since: str) -> O.Outcome:
             data["starts"] = []
             data["moves"] = []
             data["chains"] = {"chains": []}
-            data["text"] = _render([], [], [], data["actions"])
             blocked_fp = ACT.fingerprint(data["actions"], data["peers"], "blocked", data["caps"])
             data["fingerprint"] = blocked_fp
             data["tick_id"] = f"tick:{blocked_fp}"
-            pending, _done = _tick_paths(read.repo, stream["fingerprint"])
-            # The pending marker still names the original semantic stream. Only the blocked,
-            # actionless outcome's cursor changes; it must not swallow the later recovery.
+            # Recheck the reservation before suppressing a repeated wait. Its marker
+            # keeps the original fingerprint so later recovery still returns the work.
+            if since == blocked_fp:
+                data["unchanged"] = True
+                data["actions"] = []
+            data["text"] = _render([], [], [], data["actions"])
             return O.nothing(
                 "dispatch",
                 f"pending tick reservation cannot be proven finished: {pending}; audit unavailable",

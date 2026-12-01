@@ -373,9 +373,10 @@ def test_markers_reject_larger_history_with_rewound_lamport(repo):
     cached_pause = json.loads(
         (dispatch_api._index_dir(repo) / "paused.json").read_text(encoding="utf-8")
     )
+    assert before["mark"] == [list(shard) for shard in log.mark(clock=True).shards]
+    assert cached_pause["paused"] is False and cached_pause["mark"] == before["mark"]
     real_highs = [shard[2] for shard in before["mark"]]
     assert real_highs and all(0 < high == real_highs[0] for high in real_highs)
-    assert [shard[2] for shard in cached_pause["mark"]] == real_highs
     original_size = log.shard.stat().st_size
     restored = json.loads(log.shard.read_text(encoding="utf-8").splitlines()[-1])
     restored["kind"] = "dispatch.paused"

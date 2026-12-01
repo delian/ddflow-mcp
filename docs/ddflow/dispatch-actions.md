@@ -177,9 +177,10 @@ for the same semantic fingerprint produce **at most one** audit event. The event
 allowed 1-8), independently of the hourly `resume_per_lane_h` budget. An unproved reservation
 consuming those attempts returns `state=blocked` and never `dispatch.acted`.
 
-Cold bootstrap and repair read their event snapshot and write `paused.json`/`ready.json` marks
-through the same append transaction, so another controller cannot pause between that snapshot and
-its cached mark. Warm pause checks for an existing shard read only its appended bytes and the
+Cold bootstrap and repair read a marked event snapshot outside the append lock. They publish
+`paused.json` and `ready.json` in a transaction only if the shard mark still matches the snapshot.
+A concurrent pause changes that mark and triggers a bounded retry. Warm pause checks for an
+existing shard read only its appended bytes and the
 preceding frame newline; a newly appearing shard contributes its new contents from byte zero.
 A torn prefix or a file whose size changed during that read uses authoritative repair instead;
 already-seen bytes are never reparsed just to discover a new pause flag.
@@ -205,11 +206,11 @@ reservation id and host/boot/namespace/pid/start reserver evidence, `retry_after
 budget, and the read-only `ddflow lanes owners` CLI / MCP route. `lane`, `session` and `namespace`
 are reserved for the physical reserver so this is inspectable, never an opaque hang. Unknown/remote
 liveness is unavailable, not a safe duplicate or silent
-wait. That blocked response gets its own fingerprint, derived from its bounded inspection action
-(or empty fallback if wait is off)—not the original actionable stream's fingerprint—so following
-the cursor after the owner finishes returns the recovered full
-stream rather than incorrectly reporting `unchanged=true` and hiding the work forever. The pending
-reservation itself still maps to the original semantic stream for at-most-once audit. Audit is not
+wait. The blocked response has a distinct fingerprint derived from its inspection action. A tick
+with that fingerprint in `--since` reassesses the reservation. If the same blocker persists, the
+result remains at exit 2 with `unchanged=true` and `actions=[]`. After the owner finishes, the tick
+returns the recovered full stream. The pending reservation still maps to the original semantic
+stream for at-most-once audit. Audit is not
 execution: claims, recovery and completion still revalidate their own
 isolation, approval and lease
 preconditions. Ordinary `--plan` is read-only. `--plan` is the explicit alias for the default mode;

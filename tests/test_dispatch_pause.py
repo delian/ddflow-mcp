@@ -170,6 +170,15 @@ def test_foreign_live_pending_tick_is_never_stolen(repo, sleeper, monkeypatch):
     assert blocked_fingerprint != stream["fingerprint"]
     assert blocked_fingerprint != ""
 
+    unchanged = api._dispatch_result(read, blocked_fingerprint)
+    assert unchanged.exit == 2
+    assert unchanged.data["state"] == "blocked"
+    assert unchanged.data["unchanged"] is True
+    assert unchanged.data["fingerprint"] == blocked_fingerprint
+    assert unchanged.data["actions"] == []
+    assert pending.exists() and not done.exists()
+    assert not [e for e in read.log.read_all() if e.kind == "dispatch.acted"]
+
     os.kill(owner.pid, 9)
     time.sleep(0.3)
     finished = api._dispatch_result(read, blocked_fingerprint)
@@ -380,6 +389,7 @@ def _build_large_markers(repo):
     assert pause_api._pause_state(log) is True
 
     log.append("dispatch.paused", "dispatch", {"paused": False, "controller": "controller"})
+    assert pause_api._pause_state(log) is False
     planned = api.dispatch(repo, agent="controller", mode="plan", briefs=False)
     assert planned.exit == 0
     fingerprint = planned.data["fingerprint"]
