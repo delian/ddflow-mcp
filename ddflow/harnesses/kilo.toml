@@ -59,6 +59,26 @@ stop = "question tool / operator approval"
 process_names = ["kilo"]
 client_names = ["kilo"]
 
+[transcripts]
+session_db = "~/.local/share/kilo/kilo.db"
+question_tool = "question"
+
+[facts."transcripts.session_db"]
+s = "verified"
+src = "Rea6bc8e958: read-only SQLite schema and part-row probe; operator-pinned local fact"
+d = "2026-11-01"
+probe = "sqlite read-only: sqlite_master and the part table"
+by = "dx-approvals-kilo-harness"
+note = "Session transcripts are SQLite rows, not JSONL files; only the storage location is declared here"
+
+[facts."transcripts.question_tool"]
+s = "verified"
+src = "Rea6bc8e958: read-only part rows with data.type=tool and data.tool=question"
+d = "2026-11-01"
+probe = "sqlite read-only: SELECT from part filtered by data.type and data.tool"
+by = "dx-approvals-kilo-harness"
+note = "Completed question parts carry the selected option in state.metadata.answers"
+
 [headless]
 argv = ["kilo", "run"]
 model_flag = "--model"

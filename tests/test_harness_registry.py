@@ -148,6 +148,49 @@ def test_unverified_is_not_the_same_as_none():
     assert "everything" in glm.verified.unverified[0]
 
 
+def test_a_sqlite_session_store_is_a_typed_transcript_fact(tmp_path):
+    """The session database belongs with transcript storage, not env/session-process metadata."""
+    text = _GOOD + (
+        '\n[transcripts]\nsession_db = "~/transcripts/session.db"\nquestion_tool = "ask"\n'
+    )
+    (tmp_path / "demo.toml").write_text(text)
+
+    parsed = harnessreg.parse(text, "demo")
+    assert parsed.transcripts is not None
+    assert parsed.transcripts.session_db == "~/transcripts/session.db"
+    assert parsed.transcripts.question_tool == "ask"
+    assert harnessreg.session_stores(directory=tmp_path) == (
+        harnessreg.TranscriptStore("demo", "~/transcripts/session.db", "ask"),
+    )
+
+
+def test_a_missing_or_unprovided_session_store_resolves_to_nothing(tmp_path):
+    """Unverified and verified-absent storage are both unavailable, never a guessed default."""
+    unprovided = tmp_path / "unprovided"
+    unprovided.mkdir()
+    (unprovided / "demo.toml").write_text(_GOOD + "\n[transcripts]\nnone = true\n")
+    assert harnessreg.session_stores(directory=unprovided) == ()
+
+    roots_only = tmp_path / "roots-only"
+    roots_only.mkdir()
+    (roots_only / "demo.toml").write_text(_GOOD + '\n[transcripts]\nroot = ["~/sessions"]\n')
+    assert harnessreg.session_stores(directory=roots_only) == ()
+
+
+def test_a_session_store_without_its_question_operation_is_refused():
+    with pytest.raises(harnessreg.DescriptorError, match=r"session_db.*question_tool"):
+        harnessreg.parse(_GOOD + '\n[transcripts]\nsession_db = "~/session.db"\n', "demo")
+
+
+def test_shipped_sqlite_session_facts_have_verified_provenance():
+    kilo = harnessreg.get("kilo")
+    assert kilo is not None and kilo.transcripts is not None
+    assert kilo.transcripts.session_db == "~/.local/share/kilo/kilo.db"
+    for key in ("transcripts.session_db", "transcripts.question_tool"):
+        assert kilo.facts[key]["s"] == "verified"
+        assert "Rea6bc8e958" in kilo.facts[key]["src"]
+
+
 def test_hook_events_are_canonical_and_injection_is_mapped():
     for h in harnessreg.load():
         if h.hooks is None:

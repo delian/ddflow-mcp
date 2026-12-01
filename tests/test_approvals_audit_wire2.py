@@ -107,7 +107,11 @@ def test_listing_three_harness_approvals_scans_the_store_once_not_once_per_ask(
     kilo_reads: list[str] = []
     monkeypatch.setattr(H, "read_only_rows", lambda p, *a, **k: kilo_reads.append(str(p)) or [])
     monkeypatch.setattr(H, "_files", lambda cfg, since: [t1, t2])
-    monkeypatch.setattr(H, "_kilo_dbs", lambda cfg: [Path("/nonexistent/kilo.db")])
+    monkeypatch.setattr(
+        H,
+        "_session_stores",
+        lambda cfg: [H._SessionStore("fixture", Path("/nonexistent/session.db"), "question")],
+    )
     real_read_text = Path.read_text
     file_reads: list[str] = []
 
@@ -116,7 +120,7 @@ def test_listing_three_harness_approvals_scans_the_store_once_not_once_per_ask(
         return real_read_text(self, *a, **k)
 
     monkeypatch.setattr(Path, "read_text", counting)
-    for fn in H._answers_cached, H._typed_cached, H._lines_cached, H._kilo_question_parts_cached:
+    for fn in H._answers_cached, H._typed_cached, H._lines_cached, H._question_parts_cached:
         fn.cache_clear()
 
     OV.rows(events, fold(events, strict=False), Config())
@@ -130,20 +134,19 @@ def test_listing_three_harness_approvals_scans_the_store_once_not_once_per_ask(
     # file, not per consumed ask: two files parsed once each, the one store queried once.
     assert H._answers_cached.cache_info().misses <= 2, H._answers_cached.cache_info()
     assert H._typed_cached.cache_info().misses <= 2, H._typed_cached.cache_info()
-    assert H._kilo_question_parts_cached.cache_info().misses <= 1, (
-        H._kilo_question_parts_cached.cache_info()
-    )
+    assert H._question_parts_cached.cache_info().misses <= 1, H._question_parts_cached.cache_info()
 
 
-def test_scan_kilo_skips_a_null_timestamp_or_data_row(monkeypatch):
+def test_scan_session_store_skips_a_null_timestamp_or_data_row(monkeypatch):
     monkeypatch.setattr(
         H,
-        "_kilo_question_parts",
-        lambda path: ((1, None, "{}"), (2, 123, None), (3, "not-a-number", "{}")),
+        "_question_parts",
+        lambda store: ((1, None, "{}"), (2, 123, None), (3, "not-a-number", "{}")),
     )
     # A NULL/non-numeric time_created or NULL data row is dropped, not compared
     # (Bdb4ef97bd5: `None < x` and `"str" < x` raise).
-    assert H.scan_kilo(Path("/nonexistent/kilo.db"), "q?", "Q1", 0.0) == []
+    store = H._SessionStore("fixture", Path("/nonexistent/session.db"), "question")
+    assert H.scan_session_store(store, "q?", "Q1", 0.0) == []
 
 
 def test_a_typed_chat_t3_use_and_a_claim_force_are_listed(repo):

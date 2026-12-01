@@ -37,9 +37,10 @@ VERB = "gate.skip.failed_review"
 def _a_person(monkeypatch, tmp_path):
     for var in ("DDFLOW_AGENT", *AP.HARNESS_MARKERS):
         monkeypatch.delenv(var, raising=False)
-    # Never reach the machine's real Kilo store (it is live and huge) from these tests: the
-    # Kilo tests below point transcript_dirs at their own SQLite file instead.
-    monkeypatch.setattr(H, "KILO_DB", tmp_path / "kilo-does-not-exist.db")
+    # Descriptor paths resolve below an isolated HOME; configured stores stay in tmp_path too.
+    # The old constant is patched as well so the regression still fails safely on unfixed code.
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(H, "KILO_DB", tmp_path / "kilo-does-not-exist.db", raising=False)
 
 
 @pytest.fixture
@@ -125,8 +126,18 @@ def test_codex_work_question_reply_is_bound_to_the_native_call(log, cfg, monkeyp
     cfg.approvals.transcript_dirs = [str(codex_root)]
     monkeypatch.setattr(
         H.harnessreg,
-        "load",
-        lambda: [SimpleNamespace(id="codex", transcripts=SimpleNamespace(root=(str(codex_root),)))],
+        "load_in",
+        lambda root=None, directory=None: [
+            SimpleNamespace(
+                id="codex",
+                transcripts=SimpleNamespace(
+                    none=False,
+                    root=(str(codex_root),),
+                    session_db="",
+                    question_tool="request_user_input_async",
+                ),
+            )
+        ],
     )
     question = H.payload(row, cfg)["questions"][0]["question"]
     yes, no = H.labels(row["id"])
@@ -201,8 +212,18 @@ def test_old_codex_reply_proof_is_not_accepted_under_another_registered_harness(
     cfg.approvals.transcript_dirs = [str(codex_root)]
     monkeypatch.setattr(
         H.harnessreg,
-        "load",
-        lambda: [SimpleNamespace(id="codex", transcripts=SimpleNamespace(root=(str(codex_root),)))],
+        "load_in",
+        lambda root=None, directory=None: [
+            SimpleNamespace(
+                id="codex",
+                transcripts=SimpleNamespace(
+                    none=False,
+                    root=(str(codex_root),),
+                    session_db="",
+                    question_tool="request_user_input_async",
+                ),
+            )
+        ],
     )
 
     reply = [
@@ -312,6 +333,12 @@ def test_the_payload_is_the_rendered_text_with_three_labelled_options_for_a_gene
     assert all(o["description"] for o in q["options"])
 
 
+def _kilo_tool():
+    descriptor = H.harnessreg.get("kilo")
+    assert descriptor is not None and descriptor.transcripts is not None
+    return descriptor.transcripts.question_tool
+
+
 def _kilo_question(question, answer, *, status="completed", pid="prt_1"):
     """One Kilo `question` tool part (a `part` row's `data`): the harness-written record. An
     unanswered question has `status` ``in_progress`` and no `metadata.answers`."""
@@ -323,7 +350,7 @@ def _kilo_question(question, answer, *, status="completed", pid="prt_1"):
         state["metadata"] = {"answers": [[answer]], "truncated": False}
     return {
         "id": pid,
-        "data": {"type": "tool", "tool": H.KILO_TOOL, "callID": "call_1", "state": state},
+        "data": {"type": "tool", "tool": _kilo_tool(), "callID": "call_1", "state": state},
     }
 
 
@@ -333,11 +360,12 @@ def _kilo_text(text, pid="prt_txt"):
     return {"id": pid, "data": {"type": "text", "text": text}}
 
 
-def _kilo_db(cfg, parts):
-    """A minimal `part` table shaped like Kilo's store, at the path `transcript_dirs` names."""
+def _kilo_db(cfg, parts, path=None):
+    """A minimal `part` table at a configured or descriptor-declared isolated path."""
     import time as _time
 
-    path = Path(cfg.approvals.transcript_dirs[0])
+    path = path or Path(cfg.approvals.transcript_dirs[0])
+    path.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(path)
     con.execute(
         "CREATE TABLE part (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, "
@@ -550,6 +578,51 @@ def test_a_kilo_question_answer_attests_and_the_agent_spends_it(log, cfg):
     assert spent.ok and spent.stamp["via"] == "harness" and spent.stamp["level"] == 2
 
 
+def test_project_session_store_override_replaces_the_shipped_default(
+    log, cfg, repo, tmp_path, monkeypatch
+):
+    """The factory resolves descriptor context, never the stale shipped path or a literal."""
+    store = tmp_path / "isolated-session-store.db"
+    cfg.root = repo
+    cfg.approvals.transcript_dirs = []
+    row = _file(log, cfg)
+    yes, _ = H.labels(row["id"])
+    _kilo_db(cfg, [_kilo_question(row["text"], yes)], store)
+
+    override = H.harnessreg.project_dir(repo) / "kilo.toml"
+    override.parent.mkdir(parents=True, exist_ok=True)
+    shipped = (H.harnessreg.HARNESS_DIR / "kilo.toml").read_text()
+    override.write_text(
+        shipped.replace('session_db = "~/.local/share/kilo/kilo.db"', f'session_db = "{store}"')
+    )
+
+    stale = tmp_path / "home" / ".local" / "share" / "kilo" / "kilo.db"
+    _kilo_db(cfg, [_kilo_question("an unrelated question", yes)], stale)
+    reads = []
+    real_rows = H.read_only_rows
+
+    def recording_rows(path, *args, **kwargs):
+        reads.append(Path(path))
+        return real_rows(path, *args, **kwargs)
+
+    monkeypatch.setattr(H, "read_only_rows", recording_rows)
+    ok, message = H.attest(log, cfg, row["id"])
+    assert ok, message
+    assert reads == [store]
+
+
+def test_configured_sqlite_fallback_requires_a_declared_store_filename(log, cfg, tmp_path):
+    """An arbitrary SQLite file is not assigned another harness's storage semantics."""
+    unproved_store = tmp_path / "unproved-name.db"
+    cfg.approvals.transcript_dirs = [str(unproved_store)]
+    row = _file(log, cfg)
+    yes, _ = H.labels(row["id"])
+    _kilo_db(cfg, [_kilo_question(row["text"], yes)])
+
+    ok, message = H.attest(log, cfg, row["id"])
+    assert not ok and message.startswith(H.WAITING)
+
+
 def test_a_kilo_deny_label_denies(log, cfg):
     row = _file(log, _kilo_cfg(cfg))
     _, no = H.labels(row["id"])
@@ -582,7 +655,7 @@ def test_a_malformed_kilo_part_does_not_crash(log, cfg):
         "id": "prt_bad",
         "data": {
             "type": "tool",
-            "tool": H.KILO_TOOL,
+            "tool": _kilo_tool(),
             "callID": "call_bad",
             "state": {
                 "status": "completed",

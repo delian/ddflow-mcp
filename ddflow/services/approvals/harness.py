@@ -54,13 +54,6 @@ GRADE_T3_CHAT = "L2-typed"
 KNOB_T3 = "approvals.accept_chat_for_t3"
 _TRUE = ("1", "true", "yes", "on")
 
-#: Kilo holds its session transcripts in SQLite, not JSONL, at this standard path (a pinned
-#: fact from the operator's machine; sessions/memory also live under `~/.local/share/kilo/`).
-#: A surfaced AskUserQuestion is a `part` row whose `data.tool` is `question` and whose answer
-#: is the person's selected option in `state.metadata.answers` -- the harness-written record.
-KILO_DB = Path("~/.local/share/kilo/kilo.db").expanduser()
-KILO_TOOL = "question"
-
 
 def _forbidden(cfg: Config) -> bool:
     """`forbid_chat_for_t3` true in ANY layer (the merged value, each file layer read raw, the
@@ -116,6 +109,15 @@ class Attested:
     answer: str
     at: str
     file: str
+
+
+@dataclass(frozen=True)
+class _SessionStore:
+    """A resolved SQLite store and the descriptor context needed to read and attest it."""
+
+    harness: str
+    path: Path
+    question_tool: str
 
 
 def labels(ask_id: str) -> tuple[str, str]:
@@ -231,22 +233,26 @@ def payload(row: dict[str, Any], cfg: Config, *, state: Any = None) -> dict[str,
     }
 
 
+def _resolved(raw: str | Path) -> Path:
+    path = Path(raw).expanduser()
+    try:
+        return path.resolve()  # collapse a symlink alias: the same store is read once
+    except (OSError, RuntimeError):
+        return path.absolute()  # an untraversable component or symlink loop: keep the spelling
+
+
 def _dirs(cfg: Config) -> list[Path]:
     roots = list(cfg.approvals.transcript_dirs)
-    for h in harnessreg.load():
-        if h.transcripts:
+    for h in harnessreg.load_in(cfg.root):
+        if h.transcripts and not h.transcripts.none:
             roots.extend(h.transcripts.root)
     out: list[Path] = []
     seen: set[Path] = set()
-    for d in roots:
-        p = Path(d).expanduser()
-        try:
-            p = p.resolve()  # collapse a symlink alias: the same dir scanned once
-        except (OSError, RuntimeError):
-            p = p.absolute()  # an untraversable component or symlink loop: keep the spelling
-        if p not in seen:
-            seen.add(p)
-            out.append(p)
+    for root in roots:
+        path = _resolved(root)
+        if path not in seen:
+            seen.add(path)
+            out.append(path)
     return out
 
 
@@ -259,8 +265,8 @@ def _files(cfg: Config, since: float) -> list[Path]:
 
 
 def _is_sqlite(path: Path) -> bool:
-    """Is this file a SQLite database (Kilo's transcript store)? Told by the magic header,
-    never by its name: a `.jsonl` the store happens to be must not be opened as one."""
+    """Is this file a SQLite session store? Told by the magic header, never by its name:
+    a `.jsonl` the store happens to be must not be opened as one."""
     try:
         with path.open("rb") as fh:
             return fh.read(16) == b"SQLite format 3\x00"
@@ -268,18 +274,34 @@ def _is_sqlite(path: Path) -> bool:
         return False
 
 
-def _kilo_dbs(cfg: Config) -> list[Path]:
-    """The Kilo transcript stores to read: every `[approvals].transcript_dirs` entry that is a
-    SQLite database file (the configurable path) plus Kilo's default store when it exists."""
-    dbs: list[Path] = []
-    seen: set[Path] = set()
-    for base in [*_dirs(cfg), KILO_DB]:
-        if base in seen:
-            continue
-        seen.add(base)
-        if base.is_file() and _is_sqlite(base):
-            dbs.append(base)
-    return dbs
+def _session_stores(cfg: Config) -> list[_SessionStore]:
+    """Resolve declared stores plus the one configured, filename-checked fallback.
+
+    A configured SQLite file inherits storage semantics only when its checked filename belongs
+    to exactly one declared store. Declared paths remain per-harness (including project
+    overrides); no absolute override is globalized and an ambiguous path is never read.
+    """
+    declared = harnessreg.session_stores(cfg.root)
+    candidates = [
+        _SessionStore(store.harness, _resolved(store.path), store.question_tool)
+        for store in declared
+    ]
+    for raw in cfg.approvals.transcript_dirs:
+        path = _resolved(raw)
+        matching = [store for store in declared if Path(store.path).name == Path(raw).name]
+        if len(matching) == 1:
+            store = matching[0]
+            candidates.append(_SessionStore(store.harness, path, store.question_tool))
+
+    unique: dict[Path, _SessionStore | None] = {}
+    for store in candidates:
+        previous = unique.get(store.path, store)
+        unique[store.path] = store if previous == store else None
+    return [
+        store
+        for store in unique.values()
+        if store is not None and store.path.is_file() and _is_sqlite(store.path)
+    ]
 
 
 def _text(answer: Any) -> str:
@@ -540,14 +562,14 @@ def scan_typed(path: Path, ask: dict[str, Any], min_chars: int) -> list[Attested
     return found
 
 
-def _kilo_answer(state: Any, question: str) -> str:
-    """The answer text a completed Kilo `question` part holds for exactly ``question``, or ""."""
+def _session_answer(state: Any, question: str) -> str:
+    """The answer a completed question-tool part holds for exactly ``question``, or ""."""
     if not isinstance(state, dict) or state.get("status") != "completed":
         return ""
     _input = state.get("input")
     _meta = state.get("metadata")
     if not isinstance(_input, dict) or not isinstance(_meta, dict):
-        return ""  # a ``question`` part whose input/metadata is not a dict holds no answer
+        return ""  # a part whose input/metadata is not a dict holds no answer
     questions = _input.get("questions")
     answers = _meta.get("answers")
     if not isinstance(questions, list) or not isinstance(answers, list):
@@ -559,35 +581,41 @@ def _kilo_answer(state: Any, question: str) -> str:
     return ""
 
 
-def _kilo_question_parts(path: str) -> tuple[tuple[Any, ...], ...]:
-    """Every `question` tool part in one Kilo transcript store, cached by the file's stat (bug
-    Bdb4ef97bd5): the query used to run once per consumed ask, so listing N overrides
-    re-scanned the whole store N times. The per-ask ``since`` and ``marker`` filters move to
-    `scan_kilo`, so one read serves every ask. No rows when this is not a readable Kilo store
-    (wrong schema, locked, missing)."""
-    return _kilo_question_parts_cached(path, *_stat_key(path))
+def _question_parts(store: _SessionStore) -> tuple[tuple[Any, ...], ...]:
+    """Read one store once per stat and operation, not once per consumed ask (Bdb4ef97bd5).
+
+    Per-ask ``since`` and ``marker`` filters run after this shared read. Wrong, locked or missing
+    schemas yield no rows through the read-only adapter.
+    """
+    path = str(store.path)
+    return _question_parts_cached(path, store.question_tool, *_stat_key(path))
 
 
 @cache
-def _kilo_question_parts_cached(path: str, mtime_ns: int, size: int) -> tuple[tuple[Any, ...], ...]:
+def _question_parts_cached(
+    path: str, question_tool: str, mtime_ns: int, size: int
+) -> tuple[tuple[Any, ...], ...]:
     rows = read_only_rows(
         Path(path),
         "SELECT id, time_created, data FROM part "
         "WHERE json_extract(data, '$.type') = 'tool' AND json_extract(data, '$.tool') = ? "
         "ORDER BY time_created ASC",
-        (KILO_TOOL,),
+        (question_tool,),
     )
     return tuple(tuple(r) for r in rows)
 
 
-def scan_kilo(path: Path, question: str, marker: str, since: float) -> list[Attested]:
-    """The accepted answer to exactly ``question`` in one Kilo transcript store (``marker`` is
-    the ask id: every question part about it contains it). Only the harness-written `question`
-    tool part counts -- its `state.metadata.answers` holds the option the person picked; text
-    the agent wrote is not such a part, and a T3 act never counts (its filter wants a typed
-    answer, which this is not)."""
+def scan_session_store(
+    store: _SessionStore, question: str, marker: str, since: float
+) -> list[Attested]:
+    """Answers to exactly ``question`` in a descriptor-contextual SQLite store.
+
+    Only the declared question-tool part counts; its ``state.metadata.answers`` holds the person's
+    selected option. The proof retains that descriptor's harness namespace rather than a service-
+    level alias. Typed-only T3 answers never come from this scanner.
+    """
     found: list[Attested] = []
-    for pid, created, raw in _kilo_question_parts(str(path)):
+    for pid, created, raw in _question_parts(store):
         if raw is None or not isinstance(created, (int, float)) or isinstance(created, bool):
             continue  # a NULL/malformed time_created/data the SQL filter once dropped: skip, never compare
         if created < since * 1000 or marker not in raw:
@@ -596,9 +624,13 @@ def scan_kilo(path: Path, question: str, marker: str, since: float) -> list[Atte
             data = json.loads(raw)
         except ValueError:
             continue
-        ans = _kilo_answer(data.get("state"), question)
+        ans = _session_answer(data.get("state"), question)
         if ans:
-            found.append(Attested(f"kilo:{pid}", ans, clock.iso_at(created / 1000), str(path)))
+            found.append(
+                Attested(
+                    f"{store.harness}:{pid}", ans, clock.iso_at(created / 1000), str(store.path)
+                )
+            )
     return found
 
 
@@ -612,8 +644,8 @@ def find_all(cfg: Config, row: dict[str, Any]) -> list[Attested]:
     for path in _files(cfg, since):
         hits += scan(path, surfaced, row["id"])
         hits += scan_typed(path, row, cfg.approvals.min_digest_chars)
-    for db in _kilo_dbs(cfg):
-        hits += scan_kilo(db, surfaced, row["id"], since)
+    for store in _session_stores(cfg):
+        hits += scan_session_store(store, surfaced, row["id"], since)
     hits.sort(key=lambda h: clock.epoch(h.at, default=0.0))
     return hits
 
@@ -632,13 +664,9 @@ def _proves(hit: Attested, proof: Any, cfg: Config | None = None) -> bool:
     Only a harness that writes transcripts counts, so never ``typed:``, which grants more."""
     tool, _, place = hit.tool_use_id.partition(":")
     namespace, _, recorded = str(proof).partition(":")
-    if hit.tool_use_id == str(proof) and tool != CODEX_WORK_QUESTION:
+    exact = hit.tool_use_id == str(proof)
+    if exact and tool != CODEX_WORK_QUESTION:
         return True
-    if hit.tool_use_id == str(proof):
-        namespace = "codex"
-        recorded = place
-    if namespace != "codex":
-        return False
     if tool != CODEX_WORK_QUESTION or recorded != place:
         return False
     source = hit.file.strip()
@@ -647,26 +675,33 @@ def _proves(hit: Attested, proof: Any, cfg: Config | None = None) -> bool:
     source_name = Path(source).name.lower()
     if not (source_name.startswith("rollout-") and source_name.endswith(".jsonl")):
         return False
-    roots: list[str] = []
-    codex = next((h for h in harnessreg.load() if h.id == "codex"), None)
-    if codex is not None and codex.transcripts:
-        roots.extend(codex.transcripts.root)
-    if cfg is not None:
-        roots.extend(cfg.approvals.transcript_dirs)
-    if not roots:
-        return False
+
+    # Native-operation proofs and their legacy <harness>:<call>:<index> form both resolve
+    # through the descriptor that declares this operation and owns the source transcript root.
+    # A different or ambiguous owner never borrows the proof namespace.
+    owners: set[str] = set()
     try:
-        hit_path = Path(source).expanduser()
-        hit_path = hit_path.resolve()
+        hit_path = Path(source).expanduser().resolve()
+    except (OSError, ValueError):
+        return False
+    descriptors = harnessreg.load_in(cfg.root if cfg is not None else None)
+    for harness in descriptors:
+        transcripts = harness.transcripts
+        if transcripts is None or transcripts.none or transcripts.question_tool != tool:
+            continue
+        if not exact and namespace != harness.id:
+            continue
+        roots = list(transcripts.root)
+        if cfg is not None:
+            roots.extend(cfg.approvals.transcript_dirs)
         for root in roots:
             try:
                 if hit_path.is_relative_to(Path(root).expanduser().resolve()):
-                    return True
+                    owners.add(harness.id)
+                    break
             except (OSError, ValueError):
                 continue
-        return False
-    except (OSError, ValueError):
-        return False
+    return len(owners) == 1
 
 
 def verify(row: dict[str, Any], cfg: Config) -> bool:
