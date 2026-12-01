@@ -143,7 +143,7 @@ def dispose_finished(
             f"shell in a deleted directory. cd {W.repo_root(repo)} -- the next `ddflow brief` "
             f"or `ddflow cleanup --apply` removes it."
         )
-    base = cfg.worktree.base_ref or W.default_branch(repo)
+    base = it.base or cfg.worktree.base_ref or W.default_branch(repo)
     wt = W.Worktree(item=it.id, path=path, branch=it.branch, base=base)
     # late-bound: honours monkeypatch of the package attr
     _dispose_tree = sys.modules[__package__].dispose_tree

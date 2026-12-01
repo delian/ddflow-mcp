@@ -104,6 +104,41 @@ def test_finished_lane_cleanup_reports_merged_branch_only_removal_over_mcp(repo)
     assert not branch_exists(repo, "ddflow/T1")
 
 
+def test_finished_lane_cleanup_uses_the_items_recorded_base_for_branch_only_removal(repo):
+    tree = _released_tree(repo)
+    assert run_cli(repo, "claim", "T1", agent="worker")[0] == OK
+    assert run_cli(repo, "abandon", "T1", "--reason", "fixture", agent="worker")[0] == OK
+    assert not tree.exists()
+
+    original_base = fold(EventLog(repo).read_all(), strict=False).items["T1"].base
+    assert original_base == git(repo, "branch", "--show-current")
+    git(repo, "branch", "integration")
+    git(repo, "commit", "--allow-empty", "-m", "Only on the original base")
+    git(repo, "branch", "ddflow/T1")
+    assert run_cli(repo, "config", "--set", "worktree.base_ref", "integration")[0] == OK
+
+    code, out, err = run_cli(repo, "cleanup", "--item", "T1", "--apply", agent="sweeper")
+    assert code == OK, out + err
+    assert not branch_exists(repo, "ddflow/T1")
+
+
+def test_finished_lane_cleanup_keeps_a_tree_with_work_unmerged_into_its_recorded_base(repo):
+    tree = _released_tree(repo)
+    assert run_cli(repo, "claim", "T1", agent="worker")[0] == OK
+    (tree / "a.py").write_text("answer = 42\n")
+    git(tree, "add", "--", "a.py")
+    git(tree, "commit", "-m", "Only on the worker's branch")
+    assert run_cli(tree, "abandon", "T1", "--reason", "fixture", agent="worker")[0] == OK
+    assert tree.exists()
+
+    git(repo, "branch", "integration", "ddflow/T1")
+    assert run_cli(repo, "config", "--set", "worktree.base_ref", "integration")[0] == OK
+
+    code, out, err = run_cli(repo, "cleanup", "--item", "T1", "--apply", agent="sweeper")
+    assert code == 2, out + err
+    assert tree.exists() and branch_exists(repo, "ddflow/T1")
+
+
 def test_onboard_apply_records_the_tree_it_removed(repo):
     tree = _released_tree(repo)
     ON.apply(repo, [str(tree)])

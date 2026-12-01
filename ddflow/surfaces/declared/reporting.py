@@ -239,7 +239,8 @@ COMMANDS: tuple[Command, ...] = (
         tool="ddflow_cleanup",
         summary="classify ddflow worktrees/branches; --apply lands the safe ones",
         description=(
-            "Classify every ddflow worktree and branch: merged (safe to remove), unmerged (carries commits nobody landed), dirty (uncommitted edits: a human looks), orphan, or stale branch. Reports by default; apply=true removes merged worktrees and branches and lands commits for items the queue considers done. A dirty tree is NEVER touched automatically: it exists nowhere else."
+            "Report worktrees and branches. With apply, remove merged trees and branches and land "
+            "commits for done items, keeping dirty trees. With item and apply, clean only that finished item."
         ),
         params=(
             Param(
