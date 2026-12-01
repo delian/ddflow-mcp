@@ -117,7 +117,9 @@ def test_codex_work_question_reply_is_bound_to_the_native_call(
         assert not H.verify({**answered, "proof": f"{namespace}:{call_id}:0"}, cfg), namespace
 
 
-def test_an_operation_prefix_does_not_turn_an_ordinary_result_into_native_evidence(log, cfg):
+def test_an_operation_prefix_does_not_turn_an_ordinary_result_into_native_evidence(
+    log, cfg, monkeypatch
+):
     row = _file(log, cfg)
     question = row["text"]
     operation = "project_ask"
@@ -130,10 +132,28 @@ def test_an_operation_prefix_does_not_turn_an_ordinary_result_into_native_eviden
             _answered(question, H.labels(row["id"])[0], tool_id=native_shaped_id),
         ],
     )
+    monkeypatch.setattr(
+        H.harnessreg,
+        "load_in",
+        lambda project_root=None, directory=None: [
+            SimpleNamespace(
+                id="custom",
+                transcripts=SimpleNamespace(
+                    none=False,
+                    root=(str(path.parent),),
+                    session_db="",
+                    question_tool=operation,
+                ),
+            )
+        ],
+    )
 
     hit = H.scan(path, question, row["id"], operation)
     assert len(hit) == 1 and hit[0].channel == "transcript"
-    assert not H._proves(hit[0], f"{operation}:call:0")
+    assert not H._proves(hit[0], native_shaped_id, cfg)
+    assert H.find(cfg, row) is None
+    assert not H.attest(log, cfg, row["id"])[0]
+    assert _state_row(log, row["id"])["state"] == "pending"
 
 
 def test_a_session_proof_cannot_impersonate_a_declared_native_operation(cfg, tmp_path, monkeypatch):

@@ -195,21 +195,20 @@ def find_all(cfg: Config, row: dict[str, Any]) -> list[Attested]:
         page: list[Attested] = []
         question_tools = tuple(sorted(_transcript._native_tools(cfg, path)))
         for hit in scan(path, surfaced, row["id"], question_tools):
-            if hit.channel == "native":
-                tool = hit.tool_use_id.partition(":")[0]
-                try:
-                    owners = _native_proof_owners(
-                        Path(hit.file).expanduser().resolve(), tool, True, "", cfg
-                    )
-                except (OSError, ValueError):
-                    continue
-                if len(owners) != 1:
-                    continue  # never record what verification must reject under the same config
-            page.append(hit)
-        page += scan_typed(path, row, cfg.approvals.min_digest_chars)
+            if _proves(hit, hit.tool_use_id, cfg):
+                page.append(hit)  # attest only what verification can reproduce under this config
+        page += [
+            hit
+            for hit in scan_typed(path, row, cfg.approvals.min_digest_chars)
+            if _proves(hit, hit.tool_use_id, cfg)
+        ]
         hits += sorted(page, key=lambda h: h.order)  # physical row order across parser channels
     for store in _session._session_stores(cfg):
-        hits += _session.scan_session_store(store, surfaced, row["id"], since)
+        hits += [
+            hit
+            for hit in _session.scan_session_store(store, surfaced, row["id"], since)
+            if _proves(hit, hit.tool_use_id, cfg)
+        ]
     if hits and all(h.at for h in hits):
         hits.sort(key=lambda h: clock.epoch(h.at, default=0.0))
     # An unknown-time answer must not jump behind an earlier dated answer. With any
