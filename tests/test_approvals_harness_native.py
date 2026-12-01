@@ -446,6 +446,35 @@ def test_transcript_caches_are_bounded_and_broken_files_are_skipped(cfg):
     assert root.is_dir()  # the fabricated root, never a host transcript directory
 
 
+def test_typed_only_orders_its_own_dated_answers_not_irrelevant_extracted_rows(monkeypatch, cfg):
+    undated_ordinary = H.Attested("ordinary", "Approve Q1", "", "ordinary.jsonl")
+    newer_typed = H.Attested(
+        "typed:new", "Deny Q1", "2026-03-01T00:00:00Z", "deny.jsonl", channel="typed"
+    )
+    older_typed = H.Attested(
+        "typed:old", "Approve Q1", "2026-02-01T00:00:00Z", "approve.jsonl", channel="typed"
+    )
+    monkeypatch.setattr(
+        H._core, "find_all", lambda config, row: [undated_ordinary, newer_typed, older_typed]
+    )
+
+    assert H.find(cfg, {}, typed_only=True) is newer_typed
+
+
+def test_malformed_tool_use_input_does_not_hide_the_next_valid_answer(log, cfg):
+    row = _file(log, cfg)
+    malformed = {"type": "assistant", "uuid": "bad"}
+    malformed["message"] = {
+        "content": [{"type": "tool_use", "id": "Ubad", "name": H.TOOL, "input": []}]
+    }
+    yes, _no = H.labels(row["id"])
+    _transcript(
+        cfg, "malformed-input", [malformed, _asked(row["text"]), _answered(row["text"], yes)]
+    )
+
+    assert H.find(cfg, row).answer == yes
+
+
 def test_a_missing_timestamp_does_not_make_an_older_dated_answer_newest(monkeypatch, cfg):
     older_approval = H.Attested(
         "older", "Approve Q1", "2026-02-01T00:00:00Z", "store.db", channel="session"

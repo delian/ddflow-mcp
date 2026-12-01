@@ -230,7 +230,9 @@ def find(cfg: Config, row: dict[str, Any], *, typed_only: bool = False) -> Attes
     if not hits:
         return None
     if all(h.at for h in hits):
-        return hits[-1]
+        return max(
+            enumerate(hits), key=lambda item: (clock.epoch(item[1].at, default=0.0), item[0])
+        )[1]
     dated = [h for h in hits if h.at]
     if not dated:
         return hits[-1]

@@ -193,7 +193,8 @@ def _note_uses(
     """Each AskUserQuestion tool_use of an assistant row -> the row's uuid and its questions."""
     for b in content:
         if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == TOOL:
-            asked = (b.get("input") or {}).get("questions")
+            tool_input = b.get("input") or {}
+            asked = tool_input.get("questions") if isinstance(tool_input, dict) else None
             if isinstance(asked, list):
                 questions = list(
                     dict.fromkeys(
