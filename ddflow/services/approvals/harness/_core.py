@@ -277,10 +277,10 @@ def _native_proof_owners(
         roots = _transcript._transcript_roots(transcripts, cfg)
         for root in roots:
             try:
-                if hit_path.is_relative_to(Path(root).expanduser().resolve()):
+                if hit_path.is_relative_to(_transcript._resolved(root)):
                     owners.add(harness.id)
                     break
-            except (OSError, ValueError):
+            except (OSError, RuntimeError, ValueError):
                 continue
     return owners
 

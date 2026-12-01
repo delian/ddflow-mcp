@@ -410,6 +410,26 @@ def test_session_cache_tracks_database_and_wal_generations(tmp_path):
     H._kilo_question_parts_cached.cache_clear()
 
 
+def test_a_transient_session_read_failure_is_retried_not_cached_empty(cfg, tmp_path, monkeypatch):
+    question = "Q99 continue?"
+    path = _kilo_db(cfg, [_kilo_question(question, "yes")])
+    store = H._SessionStore("fixture", path, "question")
+    original = H._session.read_only_rows
+    calls = []
+
+    def flaky(*args, **kwargs):
+        calls.append(args)
+        if len(calls) == 1:
+            return None
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(H._session, "read_only_rows", flaky)
+    assert H.scan_session_store(store, question, "99", 0.0) == []
+    hits = H.scan_session_store(store, question, "99", 0.0)
+    assert [hit.tool_use_id for hit in hits] == ["fixture:prt_1"]
+    assert len(calls) == 2
+
+
 def test_session_cache_is_bounded():
     """Stale generations cannot accumulate without limit in a long-lived process."""
     assert H._question_parts_cached.cache_info().maxsize == 32

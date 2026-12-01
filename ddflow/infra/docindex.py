@@ -79,17 +79,23 @@ class IndexMissing(DocIndexError):
 
 
 def read_only_rows(
-    path: Path, sql: str, params: tuple[Any, ...] = (), timeout_s: float = 2
-) -> list[tuple[Any, ...]]:
+    path: Path,
+    sql: str,
+    params: tuple[Any, ...] = (),
+    timeout_s: float = 2,
+    *,
+    none_on_error: bool = False,
+) -> list[tuple[Any, ...]] | None:
     """The rows of one query on a SQLite file ddflow does not own, opened read-only: the file
     is never created or changed. A file that cannot be read for any reason (missing, locked,
-    not a database, another schema) is no rows."""
+    not a database, another schema) is no rows by default. ``none_on_error`` lets a long-lived
+    caller distinguish an unavailable read from a successful empty result and retry later."""
     try:
         uri = f"{path.absolute().as_uri()}?mode=ro"
         with closing(sqlite3.connect(uri, uri=True, timeout=timeout_s)) as con:
             return con.execute(sql, params).fetchall()
     except (sqlite3.Error, OSError):
-        return []
+        return None if none_on_error else []
 
 
 def capabilities() -> tuple[bool, bool]:

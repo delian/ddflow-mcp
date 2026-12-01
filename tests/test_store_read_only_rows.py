@@ -45,6 +45,13 @@ def test_a_file_that_is_not_a_database_is_no_rows(tmp_path: Path) -> None:
     assert read_only_rows(db, "SELECT * FROM part") == []
 
 
+def test_error_signaling_distinguishes_unavailable_from_a_successful_empty_result(tmp_path):
+    db = _db(tmp_path / "store.db")
+    assert read_only_rows(db, "SELECT id FROM part WHERE n > 2", none_on_error=True) == []
+    assert read_only_rows(db, "SELECT * FROM absent_table", none_on_error=True) is None
+    assert read_only_rows(db, "SELECT * FROM absent_table") == []  # old callers unchanged
+
+
 def test_a_wrong_schema_is_no_rows(tmp_path: Path) -> None:
     db = _db(tmp_path / "store.db")
     assert read_only_rows(db, "SELECT * FROM absent_table") == []

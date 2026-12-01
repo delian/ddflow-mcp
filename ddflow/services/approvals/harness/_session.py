@@ -195,6 +195,10 @@ def _session_answer(state: Any, question: str) -> str:
     return ""
 
 
+class _SessionReadUnavailable(RuntimeError):
+    """The adapter could not read this generation; do not cache the failed lookup as empty."""
+
+
 def _question_parts(store: _SessionStore) -> tuple[tuple[Any, ...], ...]:
     """Read one store once per stat and operation, not once per consumed ask (Bdb4ef97bd5).
 
@@ -228,7 +232,10 @@ def _question_parts_cached(
         "WHERE json_extract(data, '$.type') = 'tool' AND json_extract(data, '$.tool') = ? "
         "ORDER BY time_created ASC",
         (question_tool,),
+        none_on_error=True,
     )
+    if rows is None:
+        raise _SessionReadUnavailable(path)
     return tuple(tuple(r) for r in rows)
 
 
@@ -242,7 +249,11 @@ def scan_session_store(
     level alias. Typed-only T3 answers never come from this scanner.
     """
     found: list[Attested] = []
-    for pid, created, raw in _question_parts(store):
+    try:
+        parts = _question_parts(store)
+    except _SessionReadUnavailable:
+        return found  # WAITING for this attempt, but the next lookup really reads SQLite again
+    for pid, created, raw in parts:
         if (
             not isinstance(raw, str)
             or not isinstance(created, (int, float))

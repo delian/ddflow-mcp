@@ -724,7 +724,7 @@ def test_a_custom_native_answer_verifies_without_a_codex_filename(log, cfg, tmp_
     """Exact descriptor proof identity and root ownership, not Codex's rollout naming."""
     row = _file(log, cfg)
     native_root = tmp_path / "custom-native"
-    cfg.approvals.transcript_dirs = [str(native_root)]
+    cfg.approvals.transcript_dirs = ["~ddflow-no-such-user/transcripts", str(native_root)]
     monkeypatch.setattr(
         H.harnessreg,
         "load_in",
