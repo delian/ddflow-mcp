@@ -93,17 +93,15 @@ def test_no_line_is_said_after_the_run_ended():
     lines: list[str] = []
     entered, release = threading.Event(), threading.Event()
 
-    def slow_say(text: str) -> None:
+    def slow_text(_elapsed: float) -> str:
         entered.set()
         release.wait(5)
-        lines.append(text)
+        return "late"
 
     cfg = _cfg()
     cfg.ci.progress_s = 0.02
-    with GR._progress_watch(cfg, "agent-a", slow_say, text=lambda s: "late"):
-        assert entered.wait(3)  # a line is being said as the run ends
+    with GR._progress_watch(cfg, "agent-a", lines.append, text=slow_text):
+        assert entered.wait(3)  # a line is being made as the run ends
         threading.Timer(0.3, release.set).start()
-    # the exit waited for that line (bounded); nothing may follow it
-    n = len(lines)
     time.sleep(0.2)
-    assert len(lines) == n and n <= 1, lines
+    assert lines == []  # the line made after the run ended is dropped
