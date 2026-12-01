@@ -269,6 +269,14 @@ def capture(
     )
 
 
+def _popen_shell(command: str, **kwargs: Any) -> subprocess.Popen:
+    return subprocess.Popen(
+        command,
+        shell=True,  # nosec B602 B604 -- the operator's authorized shell line
+        **kwargs,
+    )
+
+
 def spawn_shell(
     command: str,
     *,
@@ -281,9 +289,8 @@ def spawn_shell(
     """Start an operator's shell line without waiting: text mode, a session of its own (so
     `kill_group` reaches everything it started), stdin detached unless ``stdin`` says
     otherwise. The streaming counterpart of `run_shell`; may raise OSError/ValueError."""
-    return subprocess.Popen(
+    return _popen_shell(
         command,
-        shell=True,  # nosec B602 B604 -- the operator's configured shell line
         **inherit_unblocked(
             {
                 "cwd": cwd,
@@ -307,9 +314,8 @@ def stop_group(p: subprocess.Popen, *, reap_s: float = 10) -> None:
 
 def run_shell_in_group(command: str, drain: Callable[[BinaryIO], None]) -> int:
     """Run an authorized line inside its current group and drain its merged output."""
-    with subprocess.Popen(  # nosec B602 -- the operator's line was authorized before this adapter
+    with _popen_shell(
         command,
-        shell=True,
         stdin=DEVNULL,
         stdout=PIPE,
         stderr=subprocess.STDOUT,
