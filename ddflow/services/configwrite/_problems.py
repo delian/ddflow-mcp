@@ -63,7 +63,7 @@ def _effective(repo: Path, text: str, local: bool):
 
 
 #: The sections `approvals.config_guard` compares.
-_GUARDED_SECTIONS = ("gates", "enforce", "approvals", "agent", "hooks")
+_GUARDED_SECTIONS = ("gates", "enforce", "approvals", "agent", "hooks", "merge")
 
 
 def _guarded_values(repo: Path, prev: str, text: str, local: bool) -> tuple[dict, dict] | None:

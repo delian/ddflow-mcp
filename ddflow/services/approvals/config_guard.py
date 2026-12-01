@@ -2,7 +2,8 @@
 
 The typed-chat opt-in is written by no tool. The same result comparison protects settings
 whose loosening needs the operator: weakening gate/workflow coverage, lease enforcement,
-harness approval acceptance, operator-token enforcement or hook-command exemptions
+harness approval acceptance, operator-token enforcement, hook-command exemptions or what a merge
+does on a red working branch (hold, then promiscuous, then warn, then allow)
 (D-config-guard-answers-2026-11-30). Tightening stays free; an unknown direction counts as
 loosening. The direction is judged on the values in force, so a key the file did not hold is
 not unknown. The writer says whether this write is the operator's -- their own shell, or an
@@ -17,6 +18,8 @@ ON = "accept_chat_for_t3"
 FORBID = "forbid_chat_for_t3"
 UNIT_TESTS = "unit_tests"
 _MISSING = object()
+#: `merge.when_main_red`, loosest first.
+_RED_RANK = {"allow": 0, "warn": 1, "promiscuous": 2, "hold": 3}
 
 
 def _held(data: dict[str, Any], knob: str) -> bool:
@@ -134,6 +137,17 @@ def _mode_refusal(prev: dict[str, Any], now: dict[str, Any]) -> str:
     return _refusal("enforce.commit_without_lease") if rank[after] < rank[before] else ""
 
 
+def _red_refusal(prev: dict[str, Any], now: dict[str, Any]) -> str:
+    before = _value(prev, "merge", "when_main_red")
+    after = _value(now, "merge", "when_main_red")
+    if after in (before, "hold"):
+        return ""
+    known = all(isinstance(v, str) and v in _RED_RANK for v in (before, after))
+    if known and _RED_RANK[after] > _RED_RANK[before]:
+        return ""
+    return _refusal("merge.when_main_red")
+
+
 def _boolean_refusal(
     prev: dict[str, Any],
     now: dict[str, Any],
@@ -196,6 +210,7 @@ def _loosening(prev: dict[str, Any], now: dict[str, Any]) -> str:
             empty_is_tightening=True,
         )
         or _mode_refusal(prev, now)
+        or _red_refusal(prev, now)
         or _boolean_refusal(
             prev,
             now,

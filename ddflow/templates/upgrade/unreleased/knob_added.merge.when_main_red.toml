@@ -3,7 +3,7 @@
 [[change]]
 kind = "knob_added"
 key = "merge.when_main_red"
-new = '"hold"'
-why = "Main is a first-class state (`ddflow main`: green, red or unknown); what a merge does while it is red."
-effect = "hold: a merge of an item that does not fix a red main is refused, naming the red, its owner and the fix task. warn: the branch lands and a line names the red."
+new = '"promiscuous"'
+why = "The working merge target is a first-class red state (`ddflow main`: green, red or unknown); what a merge does while it is red."
+effect = "promiscuous (default): a merge lands while the target is red only when the change's own tests pass standalone on the source merged with the target. hold: only the red's fix merges. warn: lands with a line naming the red. allow: lands without a warning. An explicit hold or warn you already set is kept."
 impact = "additive"

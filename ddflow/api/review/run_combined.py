@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from ...config import Config
 from ...core import outcome as O
 from ...services import gates as GD
 from ...services import review as RV
@@ -20,6 +21,7 @@ from ...services.gates.rounds import delta_rounds as _delta_rounds
 from ...services.gates.rounds import full_rounds as _full_rounds
 from ...services.gates.rounds import rounds_used as _rounds_used
 from .._base import _load
+from .failover import reviewer_order
 from .findings import _link_refuted
 from .scope import _budget_on_grants, _justification
 
@@ -94,7 +96,7 @@ def _review_gates(asked: list[str], args: dict[str, Any]) -> O.Outcome:
     log, cfg, st = _load(repo, args["agent"])
     under = int(cfg.review.combined_under_lines or 0)
     plain = not (args["chunks"] or args["delta"] or args["commit"] or args["base"])
-    alike = all(g in _LENSES for g in asked) and _run()._same_reviewers(repo, asked)
+    alike = all(g in _LENSES for g in asked) and _run()._same_reviewers(repo, asked, cfg=cfg)
     lines, eligible = _run()._combined_change_lines(cfg, st, args, plain, alike)
     unjustified = any(
         not _justification(repo, cfg, st, st.items.get(item), {**args, "gate": g})[0] for g in asked
@@ -161,13 +163,19 @@ def _unapproved_forced_preflight(log, cfg, st, args, asked) -> O.Outcome | None:
     return None
 
 
-def _same_reviewers(repo: Path, gates: list[str]) -> bool:
-    """Is every gate served by the same reviewers? A combined review runs the FIRST gate's,
-    so a gate with a reviewer of its own must not be recorded from another gate's (or as
-    unavailable because the first gate has none)."""
+def _same_reviewers(repo: Path, gates: list[str], *, cfg: Config | None = None) -> bool:
+    """Can the first gate's reviewer pool and execution order serve every requested gate?"""
+    cfg = cfg if cfg is not None else Config.load(repo)
+    definitions = GD.load_gates(repo, cfg)
     revs, dispatch = RV.load_reviewers(repo), RV.ReviewerDispatch()
-    names = [sorted(r.name for r in dispatch.select(revs, g).reviewers) for g in gates]
-    return all(n == names[0] for n in names)
+    routes = []
+    for gate in gates:
+        pool = dispatch.select(revs, gate, definitions.get(gate)).reviewers
+        chain, rest, requested = reviewer_order(pool, gate, cfg)
+        if requested is not None and not chain:
+            return False  # Each gate needs its own unavailable reason.
+        routes.append((pool, chain, rest))
+    return all(route == routes[0] for route in routes)
 
 
 def _changed_lines(cfg, st, args: dict[str, Any]) -> int:
