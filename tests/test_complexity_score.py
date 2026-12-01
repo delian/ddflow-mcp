@@ -87,6 +87,50 @@ def test_nonpositive_filer_estimate_is_refused(repo):
     assert not [e for e in EventLog(repo).read_all() if e.kind == "task.added"]
 
 
+def test_claim_records_the_estimate_on_the_lease(repo):
+    assert run_cli(repo, "init")[0] == 0
+    code, out, err = run_cli(
+        repo, "task", "add", "PLAN", "--title", "Plan a delivery", "--estimate-lines", "67"
+    )
+    assert code == 0, out + err
+    code, out, err = run_cli(repo, "claim", "PLAN")
+    assert code == 0, out + err
+    code, out, err = run_cli(repo, "heartbeat", "PLAN")
+    assert code == 0, out + err
+
+    expected = {"lines": 67, "size": "S", "source": "filer", "calibration": ""}
+    events = [event for event in EventLog(repo).read_all() if event.subject == "PLAN"]
+    acquired = [event for event in events if event.kind == "lease.acquired"]
+    assert len(acquired) == 1
+    assert acquired[0].data["complexity_estimate"] == expected
+    assert any(event.kind == "lease.renewed" for event in events)
+    code, out, err = run_cli(repo, "--json", "show", "PLAN")
+    assert code == 0, out + err
+    assert json.loads(out)["lease"]["complexity_estimate"] == expected
+
+
+def test_claim_calibrates_its_scope_and_keeps_that_snapshot(repo):
+    assert run_cli(repo, "init")[0] == 0
+    code, out, err = run_cli(repo, "task", "add", "PLAN", "--title", "Plan a delivery")
+    assert code == 0, out + err
+    code, out, err = run_cli(repo, "claim", "PLAN", "--globs", "docs/delivery.md")
+    assert code == 0, out + err
+    code, out, err = run_cli(repo, "--json", "show", "PLAN")
+    assert code == 0, out + err
+    shown = json.loads(out)
+    planned = shown["complexity_estimate"]
+    assert planned["source"] == "calibrated"
+    assert shown["lease"]["complexity_estimate"] == planned
+
+    code, out, err = run_cli(repo, "claim", "PLAN", "--globs", "ddflow/services/*.py")
+    assert code == 0, out + err
+    code, out, err = run_cli(repo, "--json", "show", "PLAN")
+    assert code == 0, out + err
+    renewed = json.loads(out)
+    assert renewed["complexity_estimate"] != planned
+    assert renewed["lease"]["complexity_estimate"] == planned
+
+
 def test_backtest_uses_average_ranks_for_ties_and_preserves_unknowns():
     assert backtest([]) == Backtest(0)
     assert backtest([(800, 1_200)]) == Backtest(1, within_one=1.0)
