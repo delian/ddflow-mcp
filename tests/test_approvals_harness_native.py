@@ -238,6 +238,35 @@ def test_native_and_ordinary_answers_keep_transcript_order_without_timestamps(
     assert hit is not None and hit.answer == no and hit.tool_use_id == "U1"
 
 
+def test_an_ambiguous_native_root_never_attests_an_unverifiable_answer(log, cfg, monkeypatch):
+    """Shared operation+root ownership fails closed before the approval is recorded."""
+    row = _file(log, cfg)
+    root = Path(cfg.approvals.transcript_dirs[0]) / "shared"
+    cfg.approvals.transcript_dirs = [str(root)]
+
+    def owner(name):
+        return SimpleNamespace(
+            id=name,
+            transcripts=SimpleNamespace(
+                none=False, root=(str(root),), session_db="", question_tool="project_ask"
+            ),
+        )
+
+    monkeypatch.setattr(
+        H.harnessreg,
+        "load_in",
+        lambda project_root=None, directory=None: [owner("alpha"), owner("beta")],
+    )
+    question = H.payload(row, cfg)["questions"][0]["question"]
+    yes, no = H.labels(row["id"])
+    _transcript(cfg, "session", _native_answer_rows(question, yes, no, "project_ask", "call_1"))
+
+    assert H.find(cfg, row) is None
+    ok, message = H.attest(log, cfg, row["id"])
+    assert not ok and message.startswith(H.WAITING)
+    assert _state_row(log, row["id"])["state"] == "pending"
+
+
 def test_multiple_native_owners_keep_their_transcript_order(log, cfg, monkeypatch):
     row = _file(log, cfg)
     root = Path(cfg.approvals.transcript_dirs[0]) / "shared-native"

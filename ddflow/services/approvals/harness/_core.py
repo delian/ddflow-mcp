@@ -193,7 +193,18 @@ def find_all(cfg: Config, row: dict[str, Any]) -> list[Attested]:
     surfaced = _surfaced_question(row)
     for path in _transcript._files(cfg, since):
         question_tools = tuple(sorted(_transcript._native_tools(cfg, path)))
-        hits += scan(path, surfaced, row["id"], question_tools)
+        for hit in scan(path, surfaced, row["id"], question_tools):
+            if hit.channel == "native":
+                tool = hit.tool_use_id.partition(":")[0]
+                try:
+                    owners = _native_proof_owners(
+                        Path(hit.file).expanduser().resolve(), tool, True, "", cfg
+                    )
+                except (OSError, ValueError):
+                    continue
+                if len(owners) != 1:
+                    continue  # never record what verification must reject under the same config
+            hits.append(hit)
         hits += scan_typed(path, row, cfg.approvals.min_digest_chars)
     for store in _session._session_stores(cfg):
         hits += _session.scan_session_store(store, surfaced, row["id"], since)

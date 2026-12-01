@@ -62,13 +62,16 @@ def _of_event(ev) -> dict[str, Any] | None:
 
 def _of_asks(state, cfg) -> list[dict[str, Any]]:
     out = []
-    for ask in asks_of(state).values():
-        for c in ask["consumed"]:
-            stamp = {"approved_by": ask["answered_by"], "via": ask["via"], "ask": ask["id"],
-                     "level": E.verified_level(ask, cfg), "grade": c["grade"]}  # fmt: skip
-            kinds = [CLAIM_FORCE] * (c["verb"] == "claim.force")
-            kinds += [TYPED] * (c["grade"] == H.GRADE_T3_CHAT)
-            out += [_row(k, ask["subject"], "", c["by"], c["at"], stamp, c["verb"]) for k in kinds]
+    with H._transcript._listing_cache():
+        for ask in asks_of(state).values():
+            for c in ask["consumed"]:
+                stamp = {"approved_by": ask["answered_by"], "via": ask["via"], "ask": ask["id"],
+                         "level": E.verified_level(ask, cfg), "grade": c["grade"]}  # fmt: skip
+                kinds = [CLAIM_FORCE] * (c["verb"] == "claim.force")
+                kinds += [TYPED] * (c["grade"] == H.GRADE_T3_CHAT)
+                out += [
+                    _row(k, ask["subject"], "", c["by"], c["at"], stamp, c["verb"]) for k in kinds
+                ]
     return out
 
 
