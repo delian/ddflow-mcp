@@ -55,6 +55,10 @@ CLAUDE_SETTINGS = ".claude/settings.json"
 #: ``Bash`` matcher keeps refusing the forbidden commands (LK-write-hook-wire).
 WRITE_MATCHER = "Edit|Write|MultiEdit|NotebookEdit"
 PRETOOL_MATCHER = f"Bash|{WRITE_MATCHER}"
+#: Gemini CLI's built-in shell and file-writing tools (docs: reference/tools.md). Its BeforeTool
+#: matcher is a regex on the tool name (docs: hooks/reference.md). Not observed against a live
+#: Gemini: the install is documented, not verified to block.
+GEMINI_PRETOOL_MATCHER = "run_shell_command|write_file|replace"
 
 
 @dataclass(frozen=True)
@@ -185,6 +189,16 @@ HOOKS: tuple[HookSpec, ...] = (
         None,
         "the session's state is recorded before every compaction",
         run="run pre_compact --harness gemini",
+    ),
+    _gemini(
+        "pre-tool",
+        "BeforeTool",
+        GEMINI_SETTINGS,
+        GEMINI_PRETOOL_MATCHER,
+        "commands an agent is told never to run (pkill, git stash, git push, force flags) are "
+        "refused before they run, and a file write outside its lease ([hooks].forbidden_commands "
+        "and [locks].mode)",
+        run="run pre_tool --harness gemini",
     ),
     _gemini(
         "session-end",

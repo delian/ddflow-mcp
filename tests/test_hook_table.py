@@ -71,6 +71,10 @@ def _old_lines() -> dict[str, str]:
             "hooks run session_end --harness gemini", refresh="ddflow hooks install --gemini"
         )
         + " || true",
+        "pre-tool-gemini": E.command_line(
+            "hooks run pre_tool --harness gemini", refresh="ddflow hooks install --gemini"
+        )
+        + " || true",
         "prompt-gemini": E.command_line(
             "hooks run prompt --harness gemini", refresh="ddflow hooks install --gemini"
         )
@@ -105,6 +109,9 @@ def _expected_files() -> dict[str, dict]:
             "hooks": {
                 "BeforeAgent": [{"hooks": [cmd(old["prompt-gemini"])]}],
                 "PreCompress": [{"hooks": [cmd(old["pre-compact-gemini"])]}],
+                "BeforeTool": [
+                    {"matcher": CH.GEMINI_PRETOOL_MATCHER, "hooks": [cmd(old["pre-tool-gemini"])]}
+                ],
                 "SessionEnd": [{"hooks": [{**cmd(old["session-end-gemini"]), "timeout": 30}]}],
             }
         },
@@ -152,6 +159,7 @@ def test_install_and_uninstall_messages_are_pinned(repo: Path) -> None:
         f"added a PreToolUse hook to {c}: {GUARD}",
         f"added a BeforeAgent hook to {g}: every operator prompt is recorded",
         f"added a PreCompress hook to {g}: the session's state is recorded before every compaction",
+        f"added a BeforeTool hook to {g}: {GUARD}",
         f"added a SessionEnd hook to {g}: the session's end is recorded with what it was doing",
     ]
     assert API.hooks(repo, action="install", claude=True, gemini=True).data["message"] == "\n".join(
@@ -167,6 +175,7 @@ def test_install_and_uninstall_messages_are_pinned(repo: Path) -> None:
         f"the ddflow PreToolUse hook is already in {c}",
         f"the ddflow BeforeAgent hook is already in {g}",
         f"the ddflow PreCompress hook is already in {g}",
+        f"the ddflow BeforeTool hook is already in {g}",
         f"the ddflow SessionEnd hook is already in {g}",
     ]
     assert API.hooks(repo, action="install", claude=True, gemini=True).data["message"] == "\n".join(
@@ -181,6 +190,7 @@ def test_install_and_uninstall_messages_are_pinned(repo: Path) -> None:
         f"removed the ddflow PreToolUse hook from {c}",
         f"removed the ddflow BeforeAgent hook from {g}",
         f"removed the ddflow PreCompress hook from {g}",
+        f"removed the ddflow BeforeTool hook from {g}",
         f"removed the ddflow SessionEnd hook from {g}",
     ]
     assert API.hooks(repo, action="uninstall", claude=True, gemini=True).data[
@@ -196,6 +206,7 @@ def test_install_and_uninstall_messages_are_pinned(repo: Path) -> None:
         f"no ddflow PreToolUse hook in {c}",
         f"no ddflow BeforeAgent hook in {g}",
         f"no ddflow PreCompress hook in {g}",
+        f"no ddflow BeforeTool hook in {g}",
         f"no ddflow SessionEnd hook in {g}",
     ]
     assert API.hooks(repo, action="uninstall", claude=True, gemini=True).data[
@@ -295,6 +306,7 @@ def test_the_table_names_every_harness_hook_once() -> None:
         ("claude", "pre-tool"),
         ("gemini", "prompt"),
         ("gemini", "pre-compact"),
+        ("gemini", "pre-tool"),
         ("gemini", "session-end"),
     ]
     assert len({(h.file, h.event) for h in CH.HOOKS}) == len(CH.HOOKS)
@@ -318,3 +330,4 @@ def test_launchers_recognise_every_table_hook_with_a_dead_launcher(repo: Path, h
     found = LA.check_settings(repo)
     assert len(found) == 1, found
     assert h.file in found[0].where
+
