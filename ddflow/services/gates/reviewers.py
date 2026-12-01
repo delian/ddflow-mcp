@@ -8,7 +8,13 @@ from pathlib import Path
 from typing import Any
 
 from ...config import Config, family_for, router_set
-from ...config_sections.agent import AgentConfig, family_name_of, match_family
+from ...config_sections.agent import (
+    ROUTER_HINTS,
+    AgentConfig,
+    family_name_of,
+    match_family,
+    router_keys,
+)
 from ...core.bookkeeping import STATE_EXCLUDE
 from ...core.digest import MARKER, content_digest, hasher
 from ...core.model import State
@@ -214,7 +220,7 @@ def _author_identity(author_model: str, cfg: Config) -> tuple[list[str] | None, 
     unrecognised model, and it is judged BEFORE the router map: a router key spelling
     the family would otherwise hijack that identity, and an empty entry would
     misdiagnose the family as a router. A family is EXACT and case-blind
-    (`family_name_of`); a router is matched by substring and consulted only when the
+    (`family_name_of`); the router map is consulted only when the
     author is no configured family.
     """
     bare_family = family_name_of(author_model, cfg.agent.families)
@@ -228,16 +234,18 @@ def _author_identity(author_model: str, cfg: Config) -> tuple[list[str] | None, 
     return None, family_of(author_model, cfg).strip().lower()
 
 
-def _author_no_identity_refusal(author_model: str, routed, author_fam: str) -> str:
+def _author_no_identity_refusal(author_model: str, routed, author_fam: str, cfg: Config) -> str:
     """The refusal when the author resolved to no identity a reviewer can stand against,
     "" for anything else. Each branch was a `reviewer_independence` early return; moved
     out so that function keeps its branch count under the architecture guard."""
     if routed == []:
+        keys = router_keys(author_model, cfg.agent.routers) or router_keys(author_model, ROUTER_HINTS)
+        entries = ", ".join(repr(key) for key in keys)
         return (
             f"the author's model {author_model!r} is a router in [agent].routers with "
             f"no families listed, so no reviewer can be shown to sit outside the models "
-            f"it drew on. List every family your plan routes it to, e.g. "
-            f'routers = {{ hydrafusion = ["anthropic", "openai", "google"] }}.'
+            f"it drew on. List every family your plan routes it to under "
+            f"[agent.routers] ({entries})."
         )
     if not author_model.strip():
         # Quoting `''` back at the agent named nothing it could act on (B7a5c63e3d2).
@@ -411,13 +419,13 @@ def independence_tier(
     it = state.items.get(item_id)
     if not it:
         return "none", f"no such item {item_id}"
-    # A router author (Copilot's HydraFusion) is a SET of families: any of them may
+    # A router author (such as Copilot Fusion) is a SET of families: any of them may
     # have written the diff, so a reviewer must sit outside all of them.
     routed, author_fam = _author_identity(author_model, cfg)
     fams, anonymous, unapproved = _reviewer_fams(
         state, it, gates, cfg, named_families=named_families
     )
-    if why := _author_no_identity_refusal(author_model, routed, author_fam):
+    if why := _author_no_identity_refusal(author_model, routed, author_fam, cfg):
         # An author with no resolvable family -- an empty model, or a name no map
         # recognises -- still has exactly ONE family. Reviewers from TWO OR MORE distinct
         # families therefore include one outside the author's family whatever it is, so a
