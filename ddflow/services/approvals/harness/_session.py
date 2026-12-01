@@ -12,7 +12,7 @@ from ....config import Config
 from ....core import clock
 from ....infra.docindex import read_only_rows
 from ... import harnessreg
-from ._transcript import Attested, _is_sqlite, _resolved, _stat_key
+from ._transcript import Attested, _batch_get, _is_sqlite, _resolved, _stat_key
 
 
 @dataclass(frozen=True)
@@ -22,6 +22,21 @@ class _SessionStore:
     harness: str
     path: Path
     question_tool: str
+
+
+# The old Kilo-specific public names remain import-compatible, but their VALUES come from
+# descriptor data just like every other store. The ambiguous/unprovided case is unavailable.
+_KILO_DESCRIPTOR = stores[0] if len(stores := harnessreg.session_stores()) == 1 else None
+KILO_DB = _KILO_DESCRIPTOR.path if _KILO_DESCRIPTOR is not None else ""
+KILO_TOOL = _KILO_DESCRIPTOR.question_tool if _KILO_DESCRIPTOR is not None else ""
+
+
+def scan_kilo(path: str | Path, question: str, marker: str, since: float) -> list[Attested]:
+    """Legacy wrapper over the descriptor-owned session scanner, never a guessed second store."""
+    if _KILO_DESCRIPTOR is None:
+        return []
+    store = _SessionStore(_KILO_DESCRIPTOR.harness, _resolved(path), _KILO_DESCRIPTOR.question_tool)
+    return scan_session_store(store, question, marker, since)
 
 
 def _fallback_stores(
@@ -124,11 +139,10 @@ def _question_parts(store: _SessionStore) -> tuple[tuple[Any, ...], ...]:
     path = str(store.path)
     # A WAL commit may leave the main DB's size/mtime unchanged. Include the writer's
     # generation too, and bound retained generations in a long-lived server process.
-    return _question_parts_cached(
-        path,
-        store.question_tool,
-        *_stat_key(path),
-        *_stat_key(f"{path}-wal"),
+    stat_key = (*_stat_key(path), *_stat_key(f"{path}-wal"))
+    return _batch_get(
+        ("session", path, store.question_tool, *stat_key),
+        lambda: _question_parts_cached(path, store.question_tool, *stat_key),
     )
 
 

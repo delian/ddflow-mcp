@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -17,6 +20,32 @@ CODEX_WORK_QUESTION = "request_user_input_async"
 CODEX_REPLY_START = "<send_user_message_question_reply>\n"
 CODEX_REPLY_END = "\n</send_user_message_question_reply>"
 CODEX_QUESTION_KEY_FIELDS = 3
+
+#: One pending-approval listing shares per-file reads even when its corpus exceeds the
+#: process-level LRU capacity. The per-listing dict is discarded; long-lived entries stay LRU-bounded.
+_SCANS: ContextVar[dict[tuple, Any] | None] = ContextVar("approval_scans", default=None)
+
+
+@contextmanager
+def _listing_cache() -> Iterator[None]:
+    if _SCANS.get() is not None:
+        yield
+        return
+    token = _SCANS.set({})
+    try:
+        yield
+    finally:
+        _SCANS.reset(token)
+
+
+def _batch_get(key: tuple, read: Callable[[], Any]) -> Any:
+    memo = _SCANS.get()
+    if memo is not None and key in memo:
+        return memo[key]
+    result = read()
+    if memo is not None:
+        memo[key] = result
+    return result
 
 
 @dataclass(frozen=True)
@@ -147,7 +176,11 @@ def _answers_of(
         if question_tool
         else ()
     )
-    return _answers_cached(path, tools, *_stat_key(path))
+    stat_key = _stat_key(path)
+    return _batch_get(
+        ("answers", path, tools, *stat_key),
+        lambda: _answers_cached(path, tools, *stat_key),
+    )
 
 
 def _note_uses(
@@ -364,7 +397,8 @@ def _typed_of(path: str) -> tuple[tuple[str, str, str, str, str], ...]:
     harness marked ``origin.kind == human`` whose whole text is `approve|deny <request id>
     <digest prefix>`; an agent's text, a tool result, a notification and a quotation in a
     longer message are not such rows."""
-    return _typed_cached(path, *_stat_key(path))
+    stat_key = _stat_key(path)
+    return _batch_get(("typed", path, *stat_key), lambda: _typed_cached(path, *stat_key))
 
 
 @lru_cache(maxsize=64)

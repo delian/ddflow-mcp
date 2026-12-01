@@ -478,7 +478,9 @@ def _validate_transcripts(t: Transcripts | None, where: str) -> None:
     if t is None:
         return
     if t.none and (t.root or t.session_db or t.question_tool):
-        raise DescriptorError(f"{where}: transcripts.none contradicts its content")
+        raise DescriptorError(
+            f"{where}: transcripts.none contradicts content (none = true and also gives values)"
+        )
     if t.session_db and not t.question_tool:
         raise DescriptorError(f"{where}: transcripts.session_db needs transcripts.question_tool")
 
@@ -611,8 +613,7 @@ def load_in(root: Path | None, directory: Path | None = None) -> tuple[Harness, 
 def session_stores(
     root: Path | None = None, directory: Path | None = None
 ) -> tuple[TranscriptStore, ...]:
-    """Declared SQLite stores only; the consumer expands paths, resolves fallback and keeps
-    each store's harness namespace. Absent or unprovided declarations yield no store."""
+    """Declared stores only; the consumer resolves paths/fallback and owner; absence yields none."""
     out = []
     for h in load_in(root, directory):
         t = h.transcripts

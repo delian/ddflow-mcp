@@ -219,7 +219,10 @@ def find_all(cfg: Config, row: dict[str, Any]) -> list[Attested]:
         hits += scan_typed(path, row, cfg.approvals.min_digest_chars)
     for store in _session._session_stores(cfg):
         hits += _session.scan_session_store(store, surfaced, row["id"], since)
-    hits.sort(key=lambda h: clock.epoch(h.at, default=0.0))
+    if hits and all(h.at for h in hits):
+        hits.sort(key=lambda h: clock.epoch(h.at, default=0.0))
+    # An unknown-time answer must not jump behind an earlier dated answer. With any
+    # missing timestamp, preserve absolute extraction/file order; complete dates sort normally.
     return hits
 
 
@@ -411,9 +414,10 @@ def attest_pending(
     ``ok: False`` with `attest`'s waiting message)."""
     state = fold(log.read_all(), strict=False)
     done: list[dict[str, Any]] = []
-    for row in E.pending(state, now):
-        ok, message = attest(log, cfg, row["id"], repo=repo, now=now)
-        done.append({"id": row["id"], "ok": ok, "message": message})
+    with _transcript._listing_cache():
+        for row in E.pending(state, now):
+            ok, message = attest(log, cfg, row["id"], repo=repo, now=now)
+            done.append({"id": row["id"], "ok": ok, "message": message})
     return done
 
 

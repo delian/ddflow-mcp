@@ -11,6 +11,7 @@ import pytest
 from approvals_harness_support import (
     _answered,
     _asked,
+    _canon,
     _file,
     _native_answer_rows,
     _state_row,
@@ -412,6 +413,54 @@ def test_transcript_caches_are_bounded_and_broken_files_are_skipped(cfg):
     assert H._answers_cached.cache_info().maxsize == 64
     assert H._typed_cached.cache_info().maxsize == 64
     assert root.is_dir()  # the fabricated root, never a host transcript directory
+
+
+def test_a_timestamped_older_answer_does_not_outrank_a_newer_unknown_time_answer(
+    log, cfg, monkeypatch
+):
+    row = _file(log, cfg)
+    root = Path(cfg.approvals.transcript_dirs[0]) / "mixed-times"
+    cfg.approvals.transcript_dirs = [str(root)]
+    monkeypatch.setattr(
+        H.harnessreg,
+        "load_in",
+        lambda project_root=None, directory=None: [
+            SimpleNamespace(
+                id="custom",
+                transcripts=SimpleNamespace(
+                    none=False, root=(str(root),), session_db="", question_tool="project_ask"
+                ),
+            )
+        ],
+    )
+    question = H.payload(row, cfg)["questions"][0]["question"]
+    yes, no = H.labels(row["id"])
+    native = _native_answer_rows(question, yes, no, "project_ask", "call_old")
+    for entry in native:
+        entry["timestamp"] = "2020-01-01T00:00:00Z"
+    ordinary = [_asked(row["text"]), _answered(row["text"], no)]
+    for entry in ordinary:
+        entry.pop("timestamp", None)
+    _transcript(cfg, "mixed-times", [*native, *ordinary])
+
+    assert H.find(cfg, row).answer == no
+    assert H.attest(log, cfg, row["id"])[0]
+    assert _state_row(log, row["id"])["outcome"] == "denied"
+
+
+def test_one_pending_listing_memoizes_more_than_the_lru_capacity(log, cfg):
+    _file(log, cfg)
+    _file(log, cfg, _canon(item="T2"))
+    for i in range(65):
+        _transcript(cfg, f"empty-{i}", [])
+    H._answers_cached.cache_clear()
+    H._typed_cached.cache_clear()
+
+    results = H.attest_pending(log, cfg)
+
+    assert len(results) == 2 and all(not result["ok"] for result in results)
+    assert H._answers_cached.cache_info().misses == 65
+    assert H._typed_cached.cache_info().misses == 65
 
 
 def test_a_custom_native_answer_verifies_without_a_codex_filename(log, cfg, tmp_path, monkeypatch):
