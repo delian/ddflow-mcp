@@ -10,7 +10,7 @@ from typing import Any
 from ...config import Config, family_for, router_set
 from ...config_sections.agent import AgentConfig, family_name_of, match_family
 from ...core.bookkeeping import STATE_EXCLUDE
-from ...core.digest import content_digest, hasher
+from ...core.digest import MARKER, content_digest, hasher
 from ...core.model import State
 from ...core.weights import has_model_name, same_weights
 from ...infra import git as GIT
@@ -140,17 +140,22 @@ def _reviewer_fams(
         if who := _unapproved_reviewer(state, rec.evidence):
             unapproved.append((gname, who))
             continue
-        m = str(rec.evidence.get("model", rec.by) or "").strip()
-        bare_family = family_name_of(m, cfg.agent.families)
-        malformed = bool(m) and not bare_family and not has_model_name(m, cfg.agent.families)
+        model = str(rec.evidence.get("model", rec.by) or "").strip()
+        if MARKER.fullmatch(model):
+            # A redacted name retains the independent family evidence of an approved reviewer.
+            model = ""
+        bare_family = family_name_of(model, cfg.agent.families)
+        malformed = (
+            bool(model) and not bare_family and not has_model_name(model, cfg.agent.families)
+        )
         fam = ""
         if not malformed:
             fam = (
                 (
                     _declared_family(rec.evidence)
                     or bare_family
-                    or family_of(m, cfg)
-                    or _configured_reviewer_family(m, named_families or {})
+                    or family_of(model, cfg)
+                    or _configured_reviewer_family(model, named_families or {})
                 )
                 .strip()
                 .lower()
@@ -158,7 +163,7 @@ def _reviewer_fams(
         # An UNIDENTIFIED identifying reviewer stays anonymous, but does not erase the
         # actual panel families the review recorded (bug B2110668745).
         if not fam:
-            anonymous.append(f"{gname}={m or 'no model'}")
+            anonymous.append(f"{gname}={model or 'no model'}")
         else:
             fams.append((gname, fam))
         # A gate dispatched to several reviewers records only its identifying pass above;
