@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 from conftest import run_cli
+from helpers import git
 
 from ddflow.core import clock
 from ddflow.core.complexity import (
@@ -23,6 +24,7 @@ from ddflow.core.model import State
 from ddflow.core.records.items import Item
 from ddflow.infra.log import EventLog
 from ddflow.services.metrics import estimate as estimate_view
+from ddflow.services.metrics.lockgit import GitProbes
 
 
 def test_filer_estimate_uses_the_common_size_bands():
@@ -141,7 +143,8 @@ def test_backtest_uses_average_ranks_for_ties_and_preserves_unknowns():
     assert risky.within_one == 0.5 and risky.small_over_400 == 1.0
 
 
-def test_estimate_metrics_compare_completed_landings_outside_calibration():
+@pytest.mark.parametrize("landed", [0, 450])
+def test_estimate_metrics_compare_completed_landings_outside_calibration(landed):
     events = [
         Event(kind="task.added", subject="EARLY", ts="2026-11-05T00:00:00Z"),
         Event(
@@ -165,7 +168,7 @@ def test_estimate_metrics_compare_completed_landings_outside_calibration():
 
     def landed_lines(before, after):
         calls.append((before, after))
-        return 450
+        return landed
 
     data = estimate_view.build(
         events,
@@ -181,8 +184,83 @@ def test_estimate_metrics_compare_completed_landings_outside_calibration():
     assert data["unmeasured"] == 1
     assert data["calibrated"]["samples"] == 0
     assert data["filer"]["samples"] == 1
-    assert data["filer"]["small_over_400"] == 1.0
-    assert data["filer"]["within_one"] == 0.0
+    assert data["filer"]["small_over_400"] == (1.0 if landed else 0.0)
+    assert data["filer"]["within_one"] == (0.0 if landed else 1.0)
+
+
+def test_landed_lines_leaves_binary_changes_unmeasured(repo):
+    before = git(repo, "rev-parse", "HEAD")
+    (repo / "fixture.bin").write_bytes(b"\x00\xff\x01")
+    git(repo, "add", "fixture.bin")
+    git(repo, "commit", "-m", "Add a binary file")
+    binary = git(repo, "rev-parse", "HEAD")
+    (repo / "fixture.txt").write_text("One line\n", encoding="utf-8")
+    git(repo, "add", "fixture.txt")
+    git(repo, "commit", "-m", "Add a text file")
+    mixed = git(repo, "rev-parse", "HEAD")
+
+    probe = GitProbes(repo, 10, "2.0")
+    assert probe.landed_lines(binary, mixed) == 1
+    assert probe.landed_lines(before, binary) is None
+    assert probe.landed_lines(before, mixed) is None
+
+
+def test_landed_lines_counts_no_text_for_a_pure_move(repo):
+    before = git(repo, "rev-parse", "HEAD")
+    git(repo, "mv", "README.md", "about\ttext.md")
+    git(repo, "commit", "-m", "Move an unchanged text file")
+    after = git(repo, "rev-parse", "HEAD")
+
+    assert GitProbes(repo, 10, "2.0").landed_lines(before, after) == 0
+
+
+@pytest.mark.parametrize(
+    ("relative", "exclude"),
+    [("docs/ddflow/LESSONS-SUMMARY.md", ()), ("custom/summary.md", ("custom/*.md",))],
+)
+def test_landed_lines_leaves_generated_views_out(repo, relative, exclude):
+    before = git(repo, "rev-parse", "HEAD")
+    path = repo / relative
+    path.parent.mkdir(parents=True)
+    path.write_text("One generated line\n", encoding="utf-8")
+    git(repo, "add", relative)
+    git(repo, "commit", "-m", "Add a generated view")
+    after = git(repo, "rev-parse", "HEAD")
+
+    assert GitProbes(repo, 10, "2.0", churn_exclude=exclude).landed_lines(before, after) == 0
+
+
+def _planning_estimate_references(source: str) -> list[int]:
+    modules = (".core.complexity.", ".metrics.estimate.")
+    fields = {"estimate_lines", "complexity_estimate"}
+    dynamic_imports = {"ddflow.core.complexity", "ddflow.services.metrics.estimate"}
+    references = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            package = node.module if isinstance(node, ast.ImportFrom) else ""
+            imported = [".".join(filter(None, (package, alias.name))) for alias in node.names]
+            if any(module in f".{name}." for name in imported for module in modules):
+                references.append(node.lineno)
+        elif isinstance(node, ast.Attribute) and node.attr in fields | {"complexity"}:
+            references.append(node.lineno)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if node.value in fields | dynamic_imports:
+                references.append(node.lineno)
+    return references
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import ddflow.core.complexity as model",
+        "from ddflow.core.complexity import Estimate",
+        "from ...core import complexity as model",
+        "from ddflow.services.metrics import estimate as model",
+        "import ddflow.core; model = ddflow.core.complexity.estimate(item)",
+    ],
+)
+def test_planning_estimate_guard_detects_import_and_attribute_forms(source):
+    assert _planning_estimate_references(source)
 
 
 def test_gates_and_fasttrack_never_consume_the_planning_estimate():
@@ -194,16 +272,6 @@ def test_gates_and_fasttrack_never_consume_the_planning_estimate():
         root / "services" / "metrics" / "tiny.py",
     ]
     assert len(paths) > 10
-    fields = {"estimate_lines", "complexity_estimate"}
     for path in paths:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom):
-                module = node.module or ""
-                assert not module.endswith("core.complexity"), path
-                if module.endswith("core"):
-                    assert all(name.name != "complexity" for name in node.names), path
-            if isinstance(node, ast.Attribute):
-                assert node.attr not in fields, path
-            if isinstance(node, ast.Constant) and isinstance(node.value, str):
-                assert node.value not in fields, path
+        references = _planning_estimate_references(path.read_text(encoding="utf-8"))
+        assert not references, (path, references)

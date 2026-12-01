@@ -87,7 +87,7 @@ def build(
         lines = probes.landed_lines(
             str(data.get("landed_before") or ""), str(data.get("landed_after") or "")
         )
-        if not lines:
+        if lines is None:
             unmeasured += 1
             continue
         planned = complexity.estimate(_filed(draft))

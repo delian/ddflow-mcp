@@ -16,10 +16,12 @@ from pathlib import Path
 from typing import Protocol
 
 from ...core import bookkeeping
+from ...core.defaults import DEFAULT_RENDER_DIR
 from ...infra import git as G
 from ..perf.suitewaste import tree_key
 from ..probe import CLEAN, CONFLICT
 from ..probe import run as probe_run
+from ..shared_files import VIEW_NAMES
 
 
 class Probes(Protocol):
@@ -36,24 +38,41 @@ class Probes(Protocol):
         """Added and deleted lines across an actual landing, excluding generated output."""
 
 
-# These views are rendered from the ledger, as are *.ambr snapshot outputs.
-_GENERATED_VIEWS = {"docs/ddflow/QUEUE.md", "docs/ddflow/RESEARCH.md", "docs/ddflow/LESSONS.md"}
+_DEFAULT_LINE_EXCLUSIONS = (
+    *(f"{directory}**" for directory in bookkeeping.LOG_LAYER),
+    *(f"{DEFAULT_RENDER_DIR}/{name}" for name in VIEW_NAMES),
+    "**/*.ambr",
+)
 _COMMIT = re.compile(r"[0-9a-f]{7,64}")
 
 
-def _changed_lines(rows: list[str]) -> int:
+def _changed_lines(rows: list[str]) -> int | None:
     lines = 0
-    for row in rows:
-        added, removed, path = row.split("\t", 2)
-        if bookkeeping.is_log_layer(path) or path in _GENERATED_VIEWS or path.endswith(".ambr"):
-            continue
-        lines += sum(int(value) for value in (added, removed) if value.isdecimal())
+    entries = iter(rows)
+    for row in entries:
+        try:
+            added, removed, path = row.split("\t", 2)
+        except ValueError:
+            return None
+        if not (added.isdecimal() and removed.isdecimal()):
+            return None  # git reports '-' in both count fields for a binary change
+        if not path:
+            # In NUL-delimited numstat, an empty path announces the old and new names.
+            if not (next(entries, "") and next(entries, "")):
+                return None
+        lines += int(added) + int(removed)
     return lines
 
 
 class GitProbes:
     def __init__(
-        self, repo: Path, timeout_s: float, min_git: str, doc_globs: Sequence[str] = ()
+        self,
+        repo: Path,
+        timeout_s: float,
+        min_git: str,
+        doc_globs: Sequence[str] = (),
+        *,
+        churn_exclude: Sequence[str] = (),
     ) -> None:
         # Both knobs are REQUIRED so GitProbes has no private copy of a config default that could
         # drift from [locks].probe_timeout_s / probe_merge_tree_min_git (the caller passes them).
@@ -62,6 +81,9 @@ class GitProbes:
         self.min_git = min_git
         #: [gates].doc_globs: documents `code_tree` leaves out (the caller passes the knob).
         self.doc_globs = tuple(doc_globs)
+        self.line_pathspec = tuple(
+            f":(glob,exclude){path}" for path in (*_DEFAULT_LINE_EXCLUSIONS, *churn_exclude) if path
+        )
 
     def files(self, before: str, after: str) -> list[str] | None:
         if not (before and after):
@@ -76,10 +98,11 @@ class GitProbes:
             self.repo,
             "diff",
             "--numstat",
-            "--no-renames",
+            "--find-renames",
             before,
             after,
             "--",
+            *self.line_pathspec,
             timeout=self.timeout_s,
         )
         return None if rows is None else _changed_lines(rows)
