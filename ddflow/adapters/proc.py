@@ -30,8 +30,9 @@ import functools
 import os
 import signal
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, NoReturn, Protocol, runtime_checkable
+from typing import Any, BinaryIO, NoReturn, Protocol, runtime_checkable
 
 from . import resources as R
 from .ports import port
@@ -302,6 +303,20 @@ def stop_group(p: subprocess.Popen, *, reap_s: float = 10) -> None:
     kill_group(p)
     with contextlib.suppress(subprocess.TimeoutExpired):
         p.wait(timeout=reap_s)
+
+
+def run_shell_in_group(command: str, drain: Callable[[BinaryIO], None]) -> int:
+    """Run an authorized line inside its current group and drain its merged output."""
+    with subprocess.Popen(  # nosec B602 -- the operator's line was authorized before this adapter
+        command,
+        shell=True,
+        stdin=DEVNULL,
+        stdout=PIPE,
+        stderr=subprocess.STDOUT,
+    ) as child:
+        assert child.stdout is not None
+        drain(child.stdout)
+        return child.wait()
 
 
 def kill_group(p: subprocess.Popen, sig: int | None = None) -> None:
