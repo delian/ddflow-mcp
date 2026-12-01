@@ -349,10 +349,23 @@ def _gemini_pre_tool(repo: Path, tool: str, tool_input: dict) -> tuple[int, dict
 
     root = str(Path(__file__).resolve().parents[1])
     p = subprocess.run(
-        [sys.executable, "-m", "ddflow", "--repo", str(repo), "hooks", "run", "pre_tool",
-         "--harness", "gemini"],
+        [
+            sys.executable,
+            "-m",
+            "ddflow",
+            "--repo",
+            str(repo),
+            "hooks",
+            "run",
+            "pre_tool",
+            "--harness",
+            "gemini",
+        ],
         input=json.dumps({"session_id": "s", "tool_name": tool, "tool_input": tool_input}),
-        capture_output=True, text=True, cwd=repo, timeout=120,
+        capture_output=True,
+        text=True,
+        cwd=repo,
+        timeout=120,
         env={**os.environ, "PYTHONPATH": root, "DDFLOW_HOOKS_ALLOW": ""},
     )
     return p.returncode, json.loads(p.stdout.strip().splitlines()[-1])
