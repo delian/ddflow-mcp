@@ -184,7 +184,7 @@ def test_old_codex_reply_proof_is_not_accepted_under_another_registered_harness(
         tool_use_id="request_user_input_async:call_cross_harness:0",
         answer="Approve",
         at="2026-10-23T10:00:01Z",
-        file="codex.jsonl",
+        file=str(Path.home() / ".codex/sessions/2026/10/23/rollout.jsonl"),
     )
     assert H._proves(codex_hit, "codex:call_cross_harness:0")
 
@@ -192,7 +192,7 @@ def test_old_codex_reply_proof_is_not_accepted_under_another_registered_harness(
         tool_use_id="request_user_input_async:call_cross_harness:0",
         answer="Approve",
         at="2026-10-23T10:00:01Z",
-        file="kilo.db",
+        file=str(Path.home() / ".local/share/kilo/kilo.db"),
     )
     for namespace in ("kilo", "x", "typed", ""):
         assert not H._proves(other_hit, f"{namespace}:call_cross_harness:0")

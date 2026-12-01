@@ -635,8 +635,28 @@ def _proves(hit: Attested, proof: Any) -> bool:
     namespace, _, recorded = str(proof).partition(":")
     if namespace != "codex":
         return False
-    source = Path(hit.file).name.lower()
-    return tool == CODEX_WORK_QUESTION and recorded == place and ("codex" in source)
+    if tool != CODEX_WORK_QUESTION or recorded != place:
+        return False
+    source = hit.file.strip()
+    if not source:
+        return False
+    codex = next((h for h in harnessreg.load() if h.id == "codex"), None)
+    if codex is None or not codex.transcripts:
+        return False
+    try:
+        hit_path = Path(source).expanduser()
+        if hit_path.is_absolute():
+            hit_path = hit_path.resolve()
+            for root in codex.transcripts.root:
+                try:
+                    if hit_path.is_relative_to(Path(root).expanduser().resolve()):
+                        return True
+                except (OSError, ValueError):
+                    continue
+            return False
+    except (OSError, ValueError):
+        return False
+    return source.lower().startswith("codex.")
 
 
 def verify(row: dict[str, Any], cfg: Config) -> bool:
