@@ -73,6 +73,31 @@ def test_gate_run_retries_a_held_events_lock_and_stops_cleanly(repo, tmp_path, m
     assert "waiting to record the run start" in capsys.readouterr().err
 
 
+# A loaded host can take far longer than a quiet one to start `python -m ddflow` and reach
+# the gate command, so the readiness wait is bounded generously; it ends at once on the
+# real signals (the marker, or the child's exit), never on a short fixed guess.
+_STARTUP_LIMIT_S = 180.0
+
+
+def _wait_for_marker(marker: Path, child: subprocess.Popen, limit_s: float = _STARTUP_LIMIT_S) -> float:
+    """Wait for `marker` (the gate command's readiness signal); return the seconds taken.
+    An early child exit fails at once with its code and output instead of waiting out the
+    limit; a timeout names the elapsed time."""
+    t0 = time.monotonic()
+    while not marker.exists():
+        code = child.poll()
+        if code is not None:
+            out = ""
+            for stream in (child.stdout, child.stderr):
+                if stream is not None:
+                    out += stream.read() or ""
+            raise AssertionError(f"the gate child exited with code {code} before its command started: {out.strip()[-2000:]}")
+        if time.monotonic() - t0 > limit_s:
+            raise AssertionError(f"the gate command never started within {limit_s:g}s (child still running)")
+        time.sleep(0.1)
+    return time.monotonic() - t0
+
+
 def test_a_running_gate_does_not_hold_the_events_lock(repo, tmp_path):
     # The second half of B-gate-run-dies-on-events-lock: a long gate run must record its
     # start (briefly) and then NOT hold events.lock while its command runs, or every other
@@ -85,7 +110,7 @@ def test_a_running_gate_does_not_hold_the_events_lock(repo, tmp_path):
         "config",
         "--set",
         "gate.ci.command",
-        f"touch {shlex.quote(str(began))}; sleep 30",
+        f"touch {shlex.quote(str(began))}; sleep 300",
     )
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "ddflow")
@@ -102,10 +127,7 @@ def test_a_running_gate_does_not_hold_the_events_lock(repo, tmp_path):
         start_new_session=True,
     )
     try:
-        deadline = time.monotonic() + 30
-        while not began.exists() and time.monotonic() < deadline:
-            time.sleep(0.1)
-        assert began.exists(), "the gate command never started"
+        _wait_for_marker(began, p)
         assert p.poll() is None  # the gate is still running while we take the lock
         # Taken while the command runs: a held lock would wait past 5s and raise TimeoutError.
         with _flock(repo / ".ddflow" / "events.lock", 5):
@@ -116,3 +138,54 @@ def test_a_running_gate_does_not_hold_the_events_lock(repo, tmp_path):
         except ProcessLookupError:
             pass
         p.wait(timeout=30)
+
+
+# --- the startup/readiness wait of the test above, tested on its own -------------------
+
+def test_wait_for_marker_rides_out_a_slow_start(tmp_path):
+    # A child that is slow to start (a loaded host) must not fail the wait: the marker is
+    # the readiness signal, the limit is only a generous bound.
+    marker = tmp_path / "m"
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import sys,time,pathlib; time.sleep(2); pathlib.Path(sys.argv[1]).touch(); time.sleep(30)", str(marker)],
+    )
+    try:
+        t0 = time.monotonic()
+        _wait_for_marker(marker, child, limit_s=60)
+        assert marker.exists()
+        assert 1.5 < time.monotonic() - t0 < 30
+    finally:
+        child.kill()
+        child.wait()
+
+
+def test_wait_for_marker_reports_an_early_child_exit_at_once(tmp_path):
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import sys; sys.stderr.write('boom'); sys.exit(7)"],
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    t0 = time.monotonic()
+    try:
+        _wait_for_marker(tmp_path / "never", child, limit_s=60)
+    except AssertionError as e:
+        msg = str(e)
+    else:
+        raise AssertionError("an exited child must fail the wait")
+    assert time.monotonic() - t0 < 20  # no waiting out the limit for a dead child
+    assert "exited" in msg and "7" in msg and "boom" in msg
+
+
+def test_wait_for_marker_names_the_elapsed_time_when_the_limit_passes(tmp_path):
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        try:
+            _wait_for_marker(tmp_path / "never", child, limit_s=1)
+        except AssertionError as e:
+            msg = str(e)
+        else:
+            raise AssertionError("must time out")
+        assert "never started" in msg and "1" in msg
+    finally:
+        child.kill()
+        child.wait()
