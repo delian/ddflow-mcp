@@ -274,19 +274,10 @@ def _is_sqlite(path: Path) -> bool:
         return False
 
 
-def _session_stores(cfg: Config) -> list[_SessionStore]:
-    """Resolve declared stores plus the one configured, filename-checked fallback.
-
-    A configured SQLite file inherits storage semantics only when its checked filename belongs
-    to exactly one declared store. A project override of a declared location replaces that
-    harness's fallback instead of globalizing the previous absolute path. A superseded shipped
-    path cannot be reassigned to another declaration, and an ambiguous path is never read.
-
-    Ports and adapters: ``harnessreg`` is the descriptor/data layer, this frozen record and
-    resolver are service-layer values, and SQLite reads stay on the existing
-    ``infra.docindex.read_only_rows`` port. Path resolution adds no new external dependency.
-    """
-    declared = harnessreg.session_stores(cfg.root)
+def _store_candidates(
+    cfg: Config, declared: tuple[harnessreg.TranscriptStore, ...]
+) -> list[_SessionStore]:
+    """Declare per-harness candidates and apply configured/overridden path precedence."""
     shipped_paths = {store.harness: _resolved(store.path) for store in harnessreg.session_stores()}
     overridden = {
         store.harness
@@ -310,7 +301,22 @@ def _session_stores(cfg: Config) -> list[_SessionStore]:
         if len(matching) == 1:
             store = matching[0]
             candidates.append(_SessionStore(store.harness, path, store.question_tool))
+    return candidates
 
+
+def _session_stores(cfg: Config) -> list[_SessionStore]:
+    """Resolve declared stores plus the one configured, filename-checked fallback.
+
+    A configured SQLite file inherits storage semantics only when its checked filename belongs
+    to exactly one declared store. A project override of a declared location replaces that
+    harness's fallback instead of globalizing the previous absolute path. A superseded shipped
+    path cannot be reassigned to another declaration, and an ambiguous path is never read.
+
+    Ports and adapters: ``harnessreg`` is the descriptor/data layer, this frozen record and
+    resolver are service-layer values, and SQLite reads stay on the existing
+    ``infra.docindex.read_only_rows`` port. Path resolution adds no new external dependency.
+    """
+    candidates = _store_candidates(cfg, harnessreg.session_stores(cfg.root))
     unique: dict[Path, _SessionStore | None] = {}
     for store in candidates:
         previous = unique.get(store.path, store)
@@ -676,6 +682,31 @@ def find(cfg: Config, row: dict[str, Any], *, typed_only: bool = False) -> Attes
     return hits[-1] if hits else None
 
 
+def _native_proof_owners(
+    hit_path: Path, tool: str, exact: bool, namespace: str, cfg: Config | None
+) -> set[str]:
+    """Harnesses whose declared operation and transcript roots own this native proof."""
+    owners: set[str] = set()
+    descriptors = harnessreg.load_in(cfg.root if cfg is not None else None)
+    for harness in descriptors:
+        transcripts = harness.transcripts
+        if transcripts is None or transcripts.none or transcripts.question_tool != tool:
+            continue
+        if not exact and namespace != harness.id:
+            continue
+        roots = list(transcripts.root)
+        if cfg is not None:
+            roots.extend(cfg.approvals.transcript_dirs)
+        for root in roots:
+            try:
+                if hit_path.is_relative_to(Path(root).expanduser().resolve()):
+                    owners.add(harness.id)
+                    break
+            except (OSError, ValueError):
+                continue
+    return owners
+
+
 def _proves(hit: Attested, proof: Any, cfg: Config | None = None) -> bool:
     """Whether ``hit`` is the answer the recorded ``proof`` names. A reply-tool proof recorded
     before the tool named it holds its harness's id there, with the same ``<call>:<index>``.
@@ -697,29 +728,11 @@ def _proves(hit: Attested, proof: Any, cfg: Config | None = None) -> bool:
     # Native-operation proofs and their legacy <harness>:<call>:<index> form both resolve
     # through the descriptor that declares this operation and owns the source transcript root.
     # A different or ambiguous owner never borrows the proof namespace.
-    owners: set[str] = set()
     try:
         hit_path = Path(source).expanduser().resolve()
     except (OSError, ValueError):
         return False
-    descriptors = harnessreg.load_in(cfg.root if cfg is not None else None)
-    for harness in descriptors:
-        transcripts = harness.transcripts
-        if transcripts is None or transcripts.none or transcripts.question_tool != tool:
-            continue
-        if not exact and namespace != harness.id:
-            continue
-        roots = list(transcripts.root)
-        if cfg is not None:
-            roots.extend(cfg.approvals.transcript_dirs)
-        for root in roots:
-            try:
-                if hit_path.is_relative_to(Path(root).expanduser().resolve()):
-                    owners.add(harness.id)
-                    break
-            except (OSError, ValueError):
-                continue
-    return len(owners) == 1
+    return len(_native_proof_owners(hit_path, tool, exact, namespace, cfg)) == 1
 
 
 def verify(row: dict[str, Any], cfg: Config) -> bool:
