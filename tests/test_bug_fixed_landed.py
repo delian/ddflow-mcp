@@ -289,3 +289,4 @@ def test_the_fix_task_body_does_not_advise_closing_the_bug_before_the_fix_lands(
     assert "only after the fix has landed" in body
     assert "could-not-run" in body
     assert "fails on the unfixed code and passes on the fix" in body
+    assert "--landed <sha>" in body
