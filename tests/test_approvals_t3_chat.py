@@ -16,6 +16,7 @@ from ddflow.infra.log import EventLog
 from ddflow.services import approval as AP
 from ddflow.services import configwrite as CW
 from ddflow.services.approvals import audit as AU
+from ddflow.services.approvals import config_guard as AG
 from ddflow.services.approvals import consume as C
 from ddflow.services.approvals import harness as H
 from ddflow.services.approvals import request as R
@@ -211,6 +212,119 @@ def test_no_tool_lifts_the_forbid(repo):
     assert not on.error
     off = CW.apply_edit(repo, CW.SetPairs([("approvals.forbid_chat_for_t3", CW.Spelled("false"))]))
     assert off.error and "only tightens" in off.error
+
+
+@pytest.mark.parametrize(
+    "prev,now",
+    [
+        (
+            {"gates": {"required": ["implement", "unit_tests"]}},
+            {"gates": {"required": ["implement"]}},
+        ),
+        (
+            {"gates": {"task_pipeline": ["research", "unit_tests", "merge"]}},
+            {"gates": {"task_pipeline": ["research", "merge"]}},
+        ),
+        (
+            {"enforce": {"commit_without_lease": "block"}},
+            {"enforce": {"commit_without_lease": "warn"}},
+        ),
+        (
+            {"approvals": {"accept_harness": False}},
+            {"approvals": {"accept_harness": True}},
+        ),
+        (
+            {"agent": {"require_operator_token": True}},
+            {"agent": {"require_operator_token": False}},
+        ),
+        (
+            {"hooks": {"allowed_commands": []}},
+            {"hooks": {"allowed_commands": ["ddflow review --force --reason"]}},
+        ),
+        (
+            {"gates": {"doc_globs": ["docs/**"]}},
+            {"gates": {"doc_globs": ["docs/**", "ddflow/**"]}},
+        ),
+    ],
+)
+def test_security_setting_loosening_needs_the_operator(prev, now):
+    assert AG.problem(prev, now)
+
+
+@pytest.mark.parametrize(
+    "prev,now",
+    [
+        (
+            {"gates": {"required": ["implement"]}},
+            {"gates": {"required": ["implement", "unit_tests"]}},
+        ),
+        (
+            {"gates": {"task_pipeline": ["research", "merge"]}},
+            {"gates": {"task_pipeline": ["research", "unit_tests", "merge"]}},
+        ),
+        (
+            {"enforce": {"commit_without_lease": "warn"}},
+            {"enforce": {"commit_without_lease": "block"}},
+        ),
+        (
+            {"approvals": {"accept_harness": True}},
+            {"approvals": {"accept_harness": False}},
+        ),
+        (
+            {"agent": {"require_operator_token": False}},
+            {"agent": {"require_operator_token": True}},
+        ),
+        (
+            {"hooks": {"allowed_commands": ["ddflow review --force --reason"]}},
+            {"hooks": {"allowed_commands": []}},
+        ),
+        (
+            {"gates": {"doc_globs": ["docs/**", "ddflow/**"]}},
+            {"gates": {"doc_globs": ["docs/**"]}},
+        ),
+        ({}, {"enforce": {"commit_without_lease": "block"}}),
+        ({}, {"approvals": {"accept_harness": False}}),
+        ({}, {"agent": {"require_operator_token": True}}),
+        ({}, {"hooks": {"allowed_commands": []}}),
+        ({}, {"gates": {"doc_globs": []}}),
+    ],
+)
+def test_security_setting_tightening_is_free(prev, now):
+    assert AG.problem(prev, now) == ""
+
+
+def test_an_unknown_security_setting_direction_is_not_allowed():
+    assert AG.problem({}, {"hooks": {"allowed_commands": ["git"]}})
+    assert AG.problem({}, {"gates": {"doc_globs": ["ddflow/**"]}})
+    assert AG.problem(
+        {"enforce": {"commit_without_lease": ["block"]}},
+        {"enforce": {"commit_without_lease": "off"}},
+    )
+    assert AG.problem(
+        {"gates": {"kind_pipelines": []}},
+        {"gates": {}},
+    )
+
+
+def test_dropping_unit_tests_from_any_pipeline_needs_the_operator():
+    assert AG.problem(
+        {"gates": {"kind_pipelines": {"bug": ["unit_tests", "merge"]}}},
+        {"gates": {"kind_pipelines": {"bug": ["merge"]}}},
+    )
+
+
+def test_config_write_judges_the_result_instead_of_the_spelled_key(repo):
+    path = repo / ".ddflow" / "config.toml"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text('[enforce]\ncommit_without_lease = "block"\n')
+
+    out = CW.apply_edit(
+        repo,
+        CW.SetPairs([("enforce.commit_without_lease", CW.Spelled("warn"))]),
+        agent="bot",
+    )
+    assert out.error and "operator" in out.error
+    assert path.read_text() == '[enforce]\ncommit_without_lease = "block"\n'
 
 
 def test_the_refusal_names_the_route_that_works_here(log, cfg, tmp_path):

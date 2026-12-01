@@ -12,6 +12,7 @@ import dataclasses
 import sys
 import time
 from collections.abc import Callable
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
@@ -50,7 +51,9 @@ from .runner_race import (  # noqa: F401  (the names this module's callers and t
 )
 
 
-def _preflight(rev: Reviewer, diff: str, res: ReviewResult) -> ReviewResult | None:
+def _preflight(
+    rev: Reviewer, diff: str, res: ReviewResult, repo: Path | None, lifetime: ExitStack
+) -> ReviewResult | None:
     """Everything that makes a review impossible before a single request is sent.
 
     Returns the finished (UNAVAILABLE) result, or None to proceed. Separated out
@@ -74,13 +77,9 @@ def _preflight(rev: Reviewer, diff: str, res: ReviewResult) -> ReviewResult | No
         res.status, res.reason = UNAVAILABLE, "the diff is empty — nothing was reviewed"
         return res
 
-    # Opt-in: start a local server if one is configured and not already answering.
-    # Starting a multi-gigabyte model server as a side effect of asking for a code
-    # review is a surprise nobody wants by default, so this runs only when the reviewer
-    # carries a `launch` block.
     if rev.launch:
-        ok, note = ensure_running(rev)
-        if not ok:
+        ready, note = ensure_running(rev, repo=repo, lifetime=lifetime)
+        if not ready:
             res.status, res.reason = UNAVAILABLE, note
             return res
         if note:
@@ -356,102 +355,103 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
     res = ReviewResult(reviewer=rev.name, model=rev.model, family=rev.resolved_family())
     started = time.time()
 
-    problem = _preflight(rev, diff, res)
-    if problem is not None:
-        return problem
+    with ExitStack() as lifetime:
+        problem = _preflight(rev, diff, res, repo, lifetime)
+        if problem is not None:
+            return problem
 
-    stripped = strip_hunk_context(diff)
-    chunk_budget = _chunk_budget(rev)
-    _split_diff = sys.modules[__package__].split_diff
+        stripped = strip_hunk_context(diff)
+        chunk_budget = _chunk_budget(rev)
+        _split_diff = sys.modules[__package__].split_diff
 
-    chunks = _split_diff(stripped, chunk_budget)
-    res.chunks_total = len(chunks)
-    res.diff_sha, res.max_chunk_chars = diff_digest(stripped), chunk_budget
-    wanted = sorted(set(only or ())) or list(range(1, len(chunks) + 1))
-    outside = [n for n in wanted if not 1 <= n <= len(chunks)]
-    if outside:
-        res.status = ERROR
-        res.reason = f"no chunk {outside} -- this diff has chunks 1..{len(chunks)}"
-        return res
-    # Checkpoint the cut identity BEFORE `chunk_files` (which opens files): a kill must not lose
-    # the resume plan, and neither `wanted` nor the plan line depends on the chunk-file objects.
-    if on_plan:
-        on_plan(res.diff_sha, res.chunks_total, res.max_chunk_chars, wanted)
-    files = [chunk_files(c) for c in chunks]
-    res.requested = sorted(set(only or ()))
+        chunks = _split_diff(stripped, chunk_budget)
+        res.chunks_total = len(chunks)
+        res.diff_sha, res.max_chunk_chars = diff_digest(stripped), chunk_budget
+        wanted = sorted(set(only or ())) or list(range(1, len(chunks) + 1))
+        outside = [n for n in wanted if not 1 <= n <= len(chunks)]
+        if outside:
+            res.status = ERROR
+            res.reason = f"no chunk {outside} -- this diff has chunks 1..{len(chunks)}"
+            return res
+        # Checkpoint the cut identity BEFORE `chunk_files` (which opens files): a kill must not lose
+        # the resume plan, and neither `wanted` nor the plan line depends on the chunk-file objects.
+        if on_plan:
+            on_plan(res.diff_sha, res.chunks_total, res.max_chunk_chars, wanted)
+        files = [chunk_files(c) for c in chunks]
+        res.requested = sorted(set(only or ()))
 
-    overrides = dict(prompt_overrides or {})
-    if rev.system_prompt_path:
-        # A per-reviewer override still wins: two reviewers may want different
-        # instructions, which a single project-wide template cannot express.
-        overrides["review_system"] = rev.system_prompt_path
-    try:
-        system = CK.system_prompt(repo, overrides, extra_rules=rev.extra_rules)
-        user_tmpl = PR.resolve("review_user", repo, overrides)
-    except PR.TemplateError as exc:
-        res.status, res.reason = ERROR, str(exc)
-        return res
+        overrides = dict(prompt_overrides or {})
+        if rev.system_prompt_path:
+            # A per-reviewer override still wins: two reviewers may want different
+            # instructions, which a single project-wide template cannot express.
+            overrides["review_system"] = rev.system_prompt_path
+        try:
+            system = CK.system_prompt(repo, overrides, extra_rules=rev.extra_rules)
+            user_tmpl = PR.resolve("review_user", repo, overrides)
+        except PR.TemplateError as exc:
+            res.status, res.reason = ERROR, str(exc)
+            return res
 
-    def render(chunk: str, i: int) -> str:
-        # ONE renderer for the first pass and the truncation retry, so they cannot drift.
-        return PR.render(
-            user_tmpl,
-            intent=intent,
-            context=context,
-            diff=chunk,
-            fence=diff_fence(chunk),
-            chunk_index=i,
-            chunk_total=len(chunks),
-            manifest=manifest,
-            manifest_fence=diff_fence(manifest),
-            chunk_files=", ".join(chunk_files(chunk)),
+        def render(chunk: str, i: int) -> str:
+            # ONE renderer for the first pass and the truncation retry, so they cannot drift.
+            return PR.render(
+                user_tmpl,
+                intent=intent,
+                context=context,
+                diff=chunk,
+                fence=diff_fence(chunk),
+                chunk_index=i,
+                chunk_total=len(chunks),
+                manifest=manifest,
+                manifest_fence=diff_fence(manifest),
+                chunk_files=", ".join(chunk_files(chunk)),
+            )
+
+        try:
+            users = [render(chunks[n - 1], n) for n in wanted]
+        except PR.TemplateError as exc:
+            res.status, res.reason = ERROR, f"review_user template: {exc}"
+            return res
+
+        progress = _Progress(files, started, rev.timeout_s, on_progress, on_tick)
+
+        def _keep(n: int, got: tuple[str, str]) -> None:
+            if on_chunk and got[0]:
+                on_chunk(n, got[0])
+
+        # `_race` and the retry index the SENT chunks (positions in `wanted`); progress and
+        # absorption speak chunk numbers.
+        res.waves = _waves(rev, len(users))
+        _race_ = sys.modules[__package__]._race
+
+        first = _race_(
+            rev,
+            system,
+            users,
+            started,
+            on_settled=lambda k, got: (_keep(wanted[k], got), progress.settled(wanted[k] - 1, got)),
+            on_tick=lambda waiting: progress.tick([wanted[k] - 1 for k in waiting]),
+            tick_s=tick_s,
+            tree=tree,
         )
-
-    try:
-        users = [render(chunks[n - 1], n) for n in wanted]
-    except PR.TemplateError as exc:
-        res.status, res.reason = ERROR, f"review_user template: {exc}"
-        return res
-
-    progress = _Progress(files, started, rev.timeout_s, on_progress, on_tick)
-
-    def _keep(n: int, got: tuple[str, str]) -> None:
-        if on_chunk and got[0]:
-            on_chunk(n, got[0])
-
-    # `_race` and the retry index the SENT chunks (positions in `wanted`); progress and
-    # absorption speak chunk numbers.
-    res.waves = _waves(rev, len(users))
-    _race_ = sys.modules[__package__]._race
-
-    first = _race_(
-        rev,
-        system,
-        users,
-        started,
-        on_settled=lambda k, got: (_keep(wanted[k], got), progress.settled(wanted[k] - 1, got)),
-        on_tick=lambda waiting: progress.tick([wanted[k] - 1 for k in waiting]),
-        tick_s=tick_s,
-        tree=tree,
-    )
-    # The retry races PARTS of the lost chunks, so its indices are not chunk numbers:
-    # its ticks name the chunks being retried instead (critic).
-    retried = [wanted[k] - 1 for k, (_c, err) in enumerate(first) if _retryable(err)]
-    progress.round_started = time.time()
-    partial: dict[int, list[str]] = {}
-    results = _retry_truncated(
-        rev,
-        system,
-        [chunks[n - 1] for n in wanted],
-        first,
-        lambda chunk, k: render(chunk, wanted[k - 1]),
-        started,
-        on_tick=lambda _parts: progress.tick(retried, " on retry"),
-        tree=tree,
-        tick_s=tick_s,
-        rounds=split_rounds,
-        partial=partial,
-    )
+        # The retry races PARTS of the lost chunks, so its indices are not chunk numbers:
+        # its ticks name the chunks being retried instead (critic).
+        retried = [wanted[k] - 1 for k, (_c, err) in enumerate(first) if _retryable(err)]
+        progress.round_started = time.time()
+        partial: dict[int, list[str]] = {}
+        results = _retry_truncated(
+            rev,
+            system,
+            [chunks[n - 1] for n in wanted],
+            first,
+            lambda chunk, k: render(chunk, wanted[k - 1]),
+            started,
+            on_tick=lambda _parts: progress.tick(retried, " on retry"),
+            tree=tree,
+            tick_s=tick_s,
+            rounds=split_rounds,
+            partial=partial,
+        )
     for k, (before, after) in enumerate(zip(first, results, strict=True)):
         if before != after:
             _keep(wanted[k], after)

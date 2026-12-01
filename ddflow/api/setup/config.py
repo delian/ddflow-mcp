@@ -13,6 +13,7 @@ from typing import Any
 
 from ...config import RENAMED, SECTION_CLASSES, ReviewConfig, is_source_tree
 from ...core import outcome as O
+from ...core.handlers.asks import asks_of
 from ...infra import tomlcfg as TC
 from ...infra import worktree as W
 from ...services import approval as AP
@@ -199,6 +200,142 @@ def refuse_local_from_worktree(
     )
 
 
+def _config_refused(why: str, **data: Any) -> O.Outcome:
+    return O.refused("config", why, rows=[], text="", **data)
+
+
+def _approval_stamp(
+    log, cfg, state, edit: ConfigEdit, layer: str, approval: str, marked: bool
+) -> tuple[O.Outcome | None, dict[str, Any]]:
+    """``(refusal, {})``, or ``(None, stamp)`` for the operator's approval of this write."""
+    if not marked:
+        return _config_refused(
+            "--approval is an agent's route; a person configures it directly",
+            key=edit.set or "append-toml",
+            value=edit.value,
+        ), {}
+    # A config approval may loosen a check, so only the agent that asked spends it: stricter
+    # than the general rule that an approval binds the command. Refused before it is used.
+    # Callers that never named themselves share the tree's derived identity and are one here.
+    asker = (asks_of(state).get(approval) or {}).get("requested_by", "")
+    if asker and asker != log.agent_id:
+        return _config_refused(
+            f"refusing: {approval} was requested by {asker}, not {log.agent_id}: request your "
+            "own with `--approval request`",
+            key=edit.set,
+            value=edit.value,
+        ), {}
+    approval_target = edit.set or edit.append_toml
+    canon = Canon(
+        verb="config.set",
+        agent=log.agent_id,
+        item=edit.set or "append-toml",
+        target=edit.value if edit.set else approval_target,
+        state=APCS.config_set_state(edit.set or "append-toml", approval_target, layer),
+    )
+    decision = CN.operator_gate(log, cfg, canon, approval_id=approval)
+    if not decision.ok:
+        # `approval` is truthy and `auto` defaults True, so `operator_gate` never returns
+        # the unprefixed "to ask the operator" steering message: every refusal is already
+        # prefixed here -- adding "refusing: " stacked it
+        # (B-config-phase-doubled-refusing-prefix).
+        return _config_refused(decision.message, key=edit.set, value=edit.value), {}
+    return None, decision.stamp
+
+
+def _set_knob(
+    repo: Path,
+    edit: ConfigEdit,
+    *,
+    defaulted: bool,
+    layer: str,
+    person: bool,
+    stamp: dict[str, Any],
+    agent: str,
+) -> O.Outcome:
+    # What a person typed: `5` and `true` are literals unless the knob declares text.
+    value = _set_value(edit.set, edit.value)
+    res = CW.apply_edit(
+        repo,
+        CW.SetPairs([(edit.set, value)]),
+        layer=layer,
+        person=person,
+        approved=bool(stamp),
+        agent=agent,
+    )
+    if res.error:
+        # A key that is not plain (D-plain-keys) is refused, not failed: exit 3.
+        done = O.refused if isinstance(res.error, CW.KeyRefused) else O.failed
+        return done("config", res.error, key=edit.set, value=edit.value, rows=[], text="")
+    literal = CW._literal(value)
+    shadow = shadow_report(repo, edit.set, layer)
+    target = str(CW.config_file(repo, local=layer == "local"))
+    return O.ok(
+        "config",
+        key=edit.set,
+        value=edit.value,
+        literal=literal,
+        path=target,
+        local=layer == "local",
+        rows=[],
+        gitattributes_added=res.attributes_added,
+        text=f"{edit.set} = {literal}  ({target})"
+        + (
+            f"\n  machine-local key {edit.set}: this machine's own answer, defaulted "
+            f"to the local layer; [enforce].machine_local_keys extends which keys do"
+            if defaulted
+            else ""
+        )
+        + shadow["shadow_note"]
+        + _said(res.attributes_added),
+        **shadow,
+        **({"approval": stamp} if stamp else {}),
+    )
+
+
+def _append_blocks(
+    repo: Path,
+    edit: ConfigEdit,
+    *,
+    defaulted: bool,
+    layer: str,
+    person: bool,
+    stamp: dict[str, Any],
+    agent: str,
+) -> O.Outcome:
+    # Validated BEFORE writing: an agent composing TOML gets a parse error back as a
+    # readable message instead of leaving the project with a config no later command
+    # can load.
+    res = CW.apply_edit(
+        repo,
+        CW.AppendText(edit.append_toml),
+        layer=layer,
+        person=person,
+        approved=bool(stamp),
+        agent=agent,
+    )
+    if res.error:
+        done = O.refused if isinstance(res.error, CW.KeyRefused) else O.failed
+        return done("config", res.error, path="", rows=[], text="")
+    return O.ok(
+        "config",
+        path=str(res.path),
+        appended=True,
+        local=layer == "local",
+        rows=[],
+        gitattributes_added=res.attributes_added,
+        text=f"appended to {res.path}"
+        + (
+            "\n  machine-local document (reviewer/companion blocks): this machine's own "
+            "reviewers and endpoints, defaulted to the local layer; [enforce]."
+            "machine_local_keys extends which keys do"
+            if defaulted
+            else ""
+        )
+        + _said(res.attributes_added),
+    )
+
+
 def configure(
     repo: Path, edit: ConfigEdit | None = None, *, agent: str = "", approval: str = ""
 ) -> O.Outcome:
@@ -214,103 +351,29 @@ def configure(
     edit = edit or ConfigEdit()
     if edit.defaults:
         return _packaged_defaults(repo, edit.write)
-    log, cfg, _st = _load(repo, agent)
+    log, cfg, state = _load(repo, agent)
     layer = _default_layer(cfg, edit)
     # Machine-local keys (parallelism, reviewers, companions) default to the local layer:
     # this machine's own answer must not reach the committed file silently (DX-machine-local-keys).
     defaulted = not edit.local and layer == "local"
-    target = str(CW.config_file(repo, local=layer == "local"))
 
-    stamp: dict[str, Any] = {}
-    if edit.set and approval:
-        if not AP.agent_marker(agent):
-            return O.refused(
-                "config",
-                "--approval is an agent's route; a person configures it directly",
-                key=edit.set,
-                value=edit.value,
-                rows=[],
-                text="",
-            )
-        canon = Canon(
-            verb="config.set",
-            agent=log.agent_id,
-            item=edit.set,
-            target=edit.value,
-            state=APCS.config_set_state(edit.set, edit.value, layer),
-        )
-        decision = CN.operator_gate(log, cfg, canon, approval_id=approval)
-        if not decision.ok:
-            # `approval` is truthy and `auto` defaults True, so `operator_gate` never returns
-            # the unprefixed "to ask the operator" steering message: every refusal is already
-            # prefixed here -- adding "refusing: " stacked it
-            # (B-config-phase-doubled-refusing-prefix).
-            return O.refused(
-                "config",
-                decision.message,
-                key=edit.set,
-                value=edit.value,
-                rows=[],
-                text="",
-            )
-        stamp = decision.stamp
-
-    if edit.set:
-        # What a person typed: `5` and `true` are literals unless the knob declares text.
-        value = _set_value(edit.set, edit.value)
-        res = CW.apply_edit(repo, CW.SetPairs([(edit.set, value)]), layer=layer, agent=agent)
-        if res.error:
-            # A key that is not plain (D-plain-keys) is refused, not failed: exit 3.
-            done = O.refused if isinstance(res.error, CW.KeyRefused) else O.failed
-            return done("config", res.error, key=edit.set, value=edit.value, rows=[], text="")
-        literal = CW._literal(value)
-        shadow = shadow_report(repo, edit.set, layer)
-        return O.ok(
-            "config",
-            key=edit.set,
-            value=edit.value,
-            literal=literal,
-            path=target,
-            local=layer == "local",
-            rows=[],
-            gitattributes_added=res.attributes_added,
-            text=f"{edit.set} = {literal}  ({target})"
-            + (
-                f"\n  machine-local key {edit.set}: this machine's own answer, defaulted "
-                f"to the local layer; [enforce].machine_local_keys extends which keys do"
-                if defaulted
-                else ""
-            )
-            + shadow["shadow_note"]
-            + _said(res.attributes_added),
-            **shadow,
-            **({"approval": stamp} if stamp else {}),
-        )
-
-    if edit.append_toml:
-        # Validated BEFORE writing: an agent composing TOML gets a parse error back as a
-        # readable message instead of leaving the project with a config no later command
-        # can load.
-        res = CW.apply_edit(repo, CW.AppendText(edit.append_toml), layer=layer, agent=agent)
-        if res.error:
-            done = O.refused if isinstance(res.error, CW.KeyRefused) else O.failed
-            return done("config", res.error, path="", rows=[], text="")
-        return O.ok(
-            "config",
-            path=str(res.path),
-            appended=True,
-            local=layer == "local",
-            rows=[],
-            gitattributes_added=res.attributes_added,
-            text=f"appended to {res.path}"
-            + (
-                "\n  machine-local document (reviewer/companion blocks): this machine's own "
-                "reviewers and endpoints, defaulted to the local layer; [enforce]."
-                "machine_local_keys extends which keys do"
-                if defaulted
-                else ""
-            )
-            + _said(res.attributes_added),
+    if edit.set or edit.append_toml:
+        # Asked once, and only for a write: it decides both the approval route and the guards.
+        marked = bool(AP.agent_marker(agent))
+        stamp: dict[str, Any] = {}
+        if approval:
+            refused, stamp = _approval_stamp(log, cfg, state, edit, layer, approval, marked)
+            if refused is not None:  # an Outcome that refused is falsy
+                return refused
+        write = _set_knob if edit.set else _append_blocks
+        return write(
+            repo,
+            edit,
+            defaulted=defaulted,
+            layer=layer,
+            person=not marked,
+            stamp=stamp,
+            agent=agent,
         )
 
     explained = cfg.explain()

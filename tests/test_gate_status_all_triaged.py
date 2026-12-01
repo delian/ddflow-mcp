@@ -17,6 +17,7 @@ from conftest import run_cli
 from helpers import git as _git
 
 import ddflow.api.review as api
+import ddflow.services.gates.outcomes as gate_outcomes
 
 
 def _setup(repo: Path, tmp_path: Path) -> None:
@@ -77,3 +78,46 @@ def test_an_untriaged_failed_review_still_holds_the_gate(repo, tmp_path):
     assert code == 0, text + err
     assert "next = critic" in text, text
     assert "all findings triaged: not blocking" not in text, text
+
+
+def test_a_confirmed_finding_does_not_get_the_all_refuted_note(repo, tmp_path):
+    """Fully triaged is not enough: confirmed findings must not be described as nonblocking."""
+    _setup(repo, tmp_path)
+    out = api.review(repo, gate="critic", item="T1", branch="feat")
+    assert out.data["outcome"] == "failed", out.data
+    t = api.triage(
+        repo,
+        "T1",
+        gate="critic",
+        finding=1,
+        verdict="confirmed",
+        probe="`pytest -k fix` demonstrates the corrected finding",
+    )
+    assert t.exit == 0, t.reason
+    code, text, err = run_cli(repo, "gate", "status", "T1")
+    assert code == 0, text + err
+    assert "1 finding(s): 0 refuted, 1 confirmed, 0 untriaged" in text, text
+    assert "all findings triaged: not blocking" not in text, text
+
+
+def test_cleared_confirmed_failed_review_keeps_its_answered_status(monkeypatch):
+    """The formatter's added refuted-pass probe must not change existing FAILED adjudication."""
+
+    class FailedItem:
+        @staticmethod
+        def gate_outcome(gate: str) -> str:
+            assert gate == "critic"
+            return "failed"
+
+    monkeypatch.setattr(
+        gate_outcomes,
+        "triage_counts",
+        lambda *_: {"findings": 1, "refuted": 0, "confirmed": 1, "untriaged": 0},
+    )
+    notes = gate_outcomes._answered_failed_reviews(
+        FailedItem(),
+        ["critic"],
+        {},
+        lambda *_: "",  # a later delta cleared the confirmation
+    )
+    assert notes == {"critic": "all findings triaged: not blocking"}

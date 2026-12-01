@@ -30,8 +30,9 @@ import functools
 import os
 import signal
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, NoReturn, Protocol, runtime_checkable
+from typing import Any, BinaryIO, NoReturn, Protocol, runtime_checkable
 
 from . import resources as R
 from .ports import port
@@ -268,6 +269,14 @@ def capture(
     )
 
 
+def _popen_shell(command: str, **kwargs: Any) -> subprocess.Popen:
+    return subprocess.Popen(
+        command,
+        shell=True,  # nosec B602 B604 -- the operator's authorized shell line
+        **kwargs,
+    )
+
+
 def spawn_shell(
     command: str,
     *,
@@ -280,9 +289,8 @@ def spawn_shell(
     """Start an operator's shell line without waiting: text mode, a session of its own (so
     `kill_group` reaches everything it started), stdin detached unless ``stdin`` says
     otherwise. The streaming counterpart of `run_shell`; may raise OSError/ValueError."""
-    return subprocess.Popen(
+    return _popen_shell(
         command,
-        shell=True,  # nosec B602 B604 -- the operator's configured shell line
         **inherit_unblocked(
             {
                 "cwd": cwd,
@@ -302,6 +310,19 @@ def stop_group(p: subprocess.Popen, *, reap_s: float = 10) -> None:
     kill_group(p)
     with contextlib.suppress(subprocess.TimeoutExpired):
         p.wait(timeout=reap_s)
+
+
+def run_shell_in_group(command: str, drain: Callable[[BinaryIO], None]) -> int:
+    """Run an authorized line inside its current group and drain its merged output."""
+    with _popen_shell(
+        command,
+        stdin=DEVNULL,
+        stdout=PIPE,
+        stderr=subprocess.STDOUT,
+    ) as child:
+        assert child.stdout is not None
+        drain(child.stdout)
+        return child.wait()
 
 
 def kill_group(p: subprocess.Popen, sig: int | None = None) -> None:

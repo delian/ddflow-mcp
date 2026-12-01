@@ -16,6 +16,57 @@ These are independent — run them in parallel worktrees.
   (blocked) P1.T3: deps — P1.T1 is open; P1.T2 is open
 ```
 
+### Implementation intake defaults to managed background delegation
+
+A **control session** separates conversation from implementation. Unless the operator explicitly
+asks for inline work, each genuine implementation request goes through pre-file triage and creates
+or selects one item with its phase, dependencies, write globs, model, identity and caps. The
+control session then follows the adopted `ddflow-delegate` skill (also the `delegate` workflow
+command) to request a spawn plan. For Codex-to-Codex work, a controller whose current tool list
+exposes `collaboration.spawn_agent` with `message` and `task_name` uses
+`--master codex --native-tool collaboration.spawn_agent` (`master=codex` and
+`native_tool=collaboration.spawn_agent` over MCP). Greetings, status-only questions, coordination
+and read-only explanations create no item, lease or worker. Model, permission, template and
+launch approvals continue to apply.
+
+The controller shows the item, route, brief, permissions, caps and unverified facts before starting,
+as the delegate workflow requires. It then returns to operator interaction rather than implementing
+inline or occupying the turn with an unbounded wait. Worker results are checked with the existing
+status/report/recovery surfaces between other steps. The worker has one isolated item and implements
+it through the ordinary claim/worktree/gate/merge path itself. It never delegates that item onward
+or starts a child; `[spawn].max_depth` and `[spawn].max_children` are safety backstops, not recursive
+delegation permission.
+
+The planner uses the harness facts and the controller's current tool contract.
+
+| Plan route | Scope | Background and approval rule |
+|---|---|---|
+| `run` | The full managed lane: private home, worktree, claim, watchdog, telemetry, recovery and stop controls | Only configured, supervised, operator-approved lane templates with `[spawn].enabled` on; returns a lane id at once |
+| `native` | The control harness's own subagent call | Verified nonblocking behavior, either intrinsic to the call or enabled by its recorded background argument |
+| `process` | The descriptor's headless argv, launched by the controller after the item claim | Detached with `agent_action.background = true`; use the returned `run_with`, preserve the claim and record the exit/result as `agent_reported` |
+| `manual` | No usable automatic route, or a person-only approval/remedy is outstanding | Return the printed brief/refusal honestly; never replace this with guessed flags or foreground implementation |
+
+The scoped Codex call returns a handle while the worker runs and needs no background argument.
+When the verified native call is unavailable, report the blocked Codex-to-Codex launch. Host logins
+and API routes require a different worker harness and explicit operator approval for the launch.
+[Spawn plan reference](../ddflow/spawn-plan.md)
+
+**Capability honesty is part of the default.** A compaction hook is not a worker launcher, and a
+native subagent call is not proof of worktree isolation. Model, turn/token, effort, budget, autonomy,
+resume and compaction controls are passed only when that harness and selected route record support;
+an absent field is unsupported, not permission to invent an argument. A requested cost cap makes an
+unenforced native route ineligible. A harness without a turn cap needs the managed watchdog (or an
+explicitly reported weaker fallback), and missing token/cost measurements remain unknown rather than
+zero. Inspect `plan.unverified`, `plan.refused` and the descriptor notes for unsupported launcher,
+compaction or token behavior before describing the lane to the operator.
+
+Projects retain control through the same configuration and prompt surfaces: `[spawn].route_order`,
+`spawn.enabled`, approved lane templates, permission profiles and depth/child/budget caps govern
+starts; a project override of `.ddflow/prompts/commands/delegate.md` changes both the workflow command
+and every regenerated skill; an operator can request inline work for one request or revoke automatic
+launch approval. Adoption renders this one workflow for each harness with a skills directory, so
+Codex and the other agents share intake policy without sharing unsupported launcher assumptions.
+
 `ddflow claim <ID>` leases the item and binds it to a worktree.
 
 **What a claim holds is what you said it holds.** `claim --globs` is recorded on the item,
