@@ -160,7 +160,7 @@ def _start(
     try:
         started = runner.start(
             Declared(
-                proc_log.shell_line(command, spec.log_max_bytes),
+                proc_log.shell_line(command, spec.log_max_bytes, log_path),
                 f"reviewer {reviewer.name!r} launch command",
             ),
             stdout=log_fd,
