@@ -25,6 +25,7 @@ from urllib.request import url2pathname
 
 from ..adapters.env import DEFAULT as ENV
 from ..adapters.env import Env
+from ..config import Config
 from ..config_sections import _compat as CV
 from ..core import version as V
 from ..infra import fsio
@@ -32,6 +33,7 @@ from ..infra import git as G
 from ..infra import paths as _paths
 from ..infra import proc as P
 from ..infra.container import in_container
+from . import tmproot
 
 #: The distribution name on the index, and what `uvx` resolves.
 DIST_NAME = "ddflow-mcp"
@@ -396,11 +398,8 @@ def _in_configured_tmp(real: Path) -> bool:
     if primary is None:
         return False
     try:
-        from ..config import Config
-        from . import tmproot
-
         shared = tmproot.shared_root(primary, Config.load(primary)).resolve()
-    except Exception:  # nosec B110 - any config fault must leave the tree foreign
+    except (OSError, ValueError, tomllib.TOMLDecodeError):  # a bad config leaves the tree foreign
         return False
     return shared in (real.parent, real.parent.parent)
 
