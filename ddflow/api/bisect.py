@@ -73,11 +73,12 @@ def _members(repo: Path, victim: str, cmd: str, spec: str, timeout_s: float, cap
     head_sha = W.rev(repo, head or "HEAD") if sep else ""
     if not base_sha or not head_sha:
         return O.failed("bisect", f"--members takes BASE..HEAD, two commits; got {spec!r}")
-    if B.PLACEHOLDER not in cmd:
+    words = cmd.split()
+    if B.PLACEHOLDER not in words:
         return O.failed(
             "bisect", f"the command must contain {B.PLACEHOLDER} where the test list goes"
         )
-    command = " ".join(t for t in cmd.split(" ") if t != B.PLACEHOLDER)
+    command = " ".join(w for w in words if w != B.PLACEHOLDER)
     members = MP.commit_members(repo, base_sha, head_sha, _member_names(repo))
     got = MP.probe_members(
         repo,

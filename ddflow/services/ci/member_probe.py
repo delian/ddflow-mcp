@@ -235,7 +235,7 @@ def _is_wanted(failed: str, wanted: str) -> bool:
         return True  # the whole file did not load
     if "::" not in wanted:
         return failed.partition("::")[0] == path
-    return failed == wanted or failed.startswith(f"{wanted}[")
+    return failed == wanted or failed.startswith((f"{wanted}[", f"{wanted}::"))
 
 
 def _verdict(

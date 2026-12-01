@@ -278,6 +278,10 @@ def test_a_test_moved_by_a_later_change_does_not_clear_the_one_that_broke_it(rep
         # the file did not load
         ({"exit": 2, "failed_tests": ["tests/test_b.py"]},
          ["tests/test_b.py::test_y"], ["tests/test_b.py::test_y"], False),
+        # a class asked by its id: a failing method beneath it is the failure asked about
+        ({"exit": 1, "failed_tests": ["tests/test_a.py::TestA::test_a"]},
+         ["tests/test_a.py::TestA", "tests/test_b.py::test_new"],
+         ["tests/test_a.py::TestA", "tests/test_b.py"], False),
         # nothing about what was asked: unknown
         ({"exit": 3, "failed_tests": []},
          ["tests/test_b.py::test_y"], ["tests/test_b.py::test_y"], None),
@@ -291,5 +295,13 @@ def test_ddflow_bisect_members_needs_the_placeholder_too(repo):
     from ddflow.api import bisect as API
 
     out = API.bisect(repo, FAILING[0], "pytest -q", members="HEAD..HEAD")
+    assert out.exit == 1
+    assert "{tests}" in out.reason
+
+
+def test_a_placeholder_glued_to_a_word_is_not_a_placeholder(repo):
+    from ddflow.api import bisect as API
+
+    out = API.bisect(repo, FAILING[0], "pytest -q{tests}", members="HEAD..HEAD")
     assert out.exit == 1
     assert "{tests}" in out.reason
