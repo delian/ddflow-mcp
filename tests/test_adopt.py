@@ -20,6 +20,7 @@ from ddflow.services.adopt import (
     SHAPE_TOML,
     get_server,
 )
+from ddflow.services.adopt._skills import skill_path
 from ddflow.services.mcpconfig import SHAPE_CORDIS_PATCH, cordis_rows, cordis_servers
 
 
@@ -175,21 +176,26 @@ def test_the_project_instruction_block_stays_short(repo):
         assert must in block, f"the block lost {must!r}"
 
 
-def test_delegate_adoption(repo):
-    from ddflow.services.adopt._skills import skill_path
-
-    names = "codex,claude,copilot,kilo,opencode"
-    assert run_cli(repo, "adopt", "--agents", names)[0] == 0
-    docs = [(repo / skill_path(a)).read_text() for a in names.split(",")]
-    for s in (
+@pytest.mark.parametrize(
+    "agent",
+    [agent for agent in sorted(AGENT_TARGETS) if agent not in SUSPENDED and skill_path(agent)],
+)
+def test_delegate_adoption(repo, agent):
+    rc, out, err = run_cli(repo, "adopt", "--agents", agent)
+    assert rc == 0, (out, err)
+    guidance = (repo / skill_path(agent, repo)).read_text()
+    for clause in (
         "genuine implementation request",
         "create no item, claim or worker",
         "known nonblocking",
+        "--master codex --native-tool collaboration.spawn_agent",
+        "native_tool=collaboration.spawn_agent",
+        "only for a cross-harness launch the operator has explicitly approved",
         "detached `process` fallback",
         "`manual` fallback",
         "never delegates onward",
     ):
-        assert all(s in t for t in docs), s
+        assert clause in guidance
 
 
 def test_every_supported_agent_is_named_where_a_user_would_look(repo):

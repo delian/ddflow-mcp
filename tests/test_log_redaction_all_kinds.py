@@ -123,6 +123,50 @@ def test_claim_lookup_fields_survive_without_making_unknown_text_safe(
     assert all(leak not in json.dumps(event) for leak in LEAKS)
 
 
+def _provenance_redactor() -> R.Redactor:
+    return R.Redactor(
+        "log",
+        secret_patterns=[
+            r"local-reviewer-model",
+            r"(?<![0-9a-f])a{40}(?![0-9a-f])",
+            r"sk-[A-Za-z0-9]{16,}",
+        ],
+        home="/home/nobody",
+    )
+
+
+def test_nested_completion_writer_identities_survive_redaction() -> None:
+    """B5038c9eb46: redaction preserves the actual nested author records byte-for-byte."""
+    authors = [
+        {"lane": "lane-a", "model": "local-reviewer-model/lane-a", "commits": 1},
+        {"lane": "lane-b", "model": "local-reviewer-model/lane-b", "commits": 2},
+    ]
+    unknown = {
+        "model_private": {"model": "local-reviewer-model/private", "api_key": SECRET},
+        "secret_fields": [{"token": SECRET}],
+    }
+    out = R.redact_event_data(
+        "item.completed", {"authors": authors, **unknown}, _provenance_redactor()
+    )
+    assert out["authors"] == authors
+    private = json.dumps({name: out[name] for name in unknown})
+    assert "local-reviewer-model/private" not in private
+    assert SECRET not in private
+
+
+def test_merge_fork_identity_survives_redaction() -> None:
+    """B5038c9eb46: the emitted fork SHA survives, unlike undeclared private metadata."""
+    fork_before = "a" * 40
+    unknown = {"fork_private": {"fork_before": fork_before, "api_key": SECRET}}
+    out = R.redact_event_data(
+        "worktree.merged", {"fork_before": fork_before, **unknown}, _provenance_redactor()
+    )
+    assert out["fork_before"] == fork_before
+    private = json.dumps(out["fork_private"])
+    assert fork_before not in private
+    assert SECRET not in private
+
+
 @pytest.mark.parametrize("kind", sorted(KINDS))
 def test_every_text_looking_field_is_accounted_for(kind: str) -> None:
     declared = set(R.LOG_TEXT_FIELDS.get(kind, ()))

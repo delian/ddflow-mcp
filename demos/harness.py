@@ -111,6 +111,22 @@ class Scenario:
             )
         return p.returncode, p.stdout, p.stderr
 
+    def operator_gate_command(self, gate: str, command: str) -> None:
+        """Set a gate's command as the OPERATOR, from a shell with no agent marker: it is code
+        ddflow runs, so an agent's write of it is refused."""
+        from ddflow.services.identity import HARNESS_MARKERS
+
+        env = {k: v for k, v in os.environ.items() if k not in (*HARNESS_MARKERS, "DDFLOW_AGENT")}
+        key = f"gate.{gate}.command"
+        p = subprocess.run(
+            [PY, "-m", "ddflow", "--repo", str(self.repo), "config", "--set", key, command],
+            capture_output=True,
+            text=True,
+            env={**env, "PYTHONPATH": str(ROOT)},
+            timeout=600,
+        )
+        self.check(f"the operator set {key}", p.returncode == 0, p.stdout + p.stderr)
+
     def jddflow(self, *argv: str, **kw) -> object:
         _, out, _ = self.ddflow("--json", *argv, **kw)
         return json.loads(out)

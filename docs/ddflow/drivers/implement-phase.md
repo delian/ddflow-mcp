@@ -92,13 +92,13 @@ only the dry run.
 A **control session** does not take a genuine implementation request through this loop
 itself unless the operator explicitly asked for inline work. After pre-file triage, it
 creates or selects one item with its phase, needs, write globs, model and other caps, then
-follows the adopted `ddflow-delegate` skill (the `delegate` workflow command). The item's
-`ddflow spawn --plan --master auto` result chooses the worker route; the controller never
-improvises a launch. Start full ddflow-managed `run` lanes only through configured,
-supervised, operator-approved templates and permissions. A native call is eligible only
-when its nonblocking/background behavior and argument are known. Otherwise use the plan's
-detached `process` fallback, or its `manual`/unavailable outcome — never foreground
-implementation, a guessed launcher, or a silent loss of budget, isolation or recovery.
+follows the adopted `ddflow-delegate` skill (the `delegate` workflow command). Ask for
+the item's spawn plan using the skill's caller-tool hint when applicable. Start full
+ddflow-managed `run` lanes through configured, supervised, operator-approved templates
+and permissions. A native route needs verified nonblocking behavior, either intrinsic
+to the call or enabled by its recorded background argument. Use detached fallbacks
+only where the skill's launch and credential rules allow them. Report a blocked or
+manual outcome and keep the item available for coordination.
 
 Greetings, status-only requests, coordination and read-only explanations are answered in
 the control session: they create no item, claim or worker. The controller remains available
