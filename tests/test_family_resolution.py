@@ -14,7 +14,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from conftest import run_cli
 
 from ddflow.api import review as AR
+from ddflow.config import Config
 from ddflow.services import review as R
+from ddflow.services.gates import reviewers as reviewer_gates
 
 MODEL = "Qwen/Qwen3-Coder-30B"
 FAMILIES = '\n[agent.families]\nqwen = "house-qwen"\n'
@@ -62,3 +64,20 @@ def test_detect_shows_the_family_the_loaded_reviewer_resolves(repo, monkeypatch)
     out = AR.reviewers_detect(repo, write=True)
     [row] = out.data["found"]
     assert row["family"] == _families(repo)[claude] == R.family_of(claude) != ""
+
+
+def test_ambiguous_project_family_does_not_fall_back_to_a_shipped_guess(repo, monkeypatch):
+    _project(repo)
+    cfg = repo / ".ddflow" / "config.toml"
+    cfg.write_text(cfg.read_text() + 'coder = "other-family"\n')
+    monkeypatch.setattr(R, "detect", lambda *a, **k: [("http://127.0.0.1:9/v1", "x", [MODEL])])
+
+    out = AR.reviewers_detect(repo, write=True)
+
+    assert out.ok, out.reason
+    [row] = out.data["found"]
+    assert row["family"] == _families(repo)["qwen3-coder-30b"] == "unknown"
+    assert R.family_of(MODEL) == "alibaba"
+    assert reviewer_gates.review_tier(Config.load(repo), "other-family", MODEL, row["family"]) == (
+        "none"
+    )
