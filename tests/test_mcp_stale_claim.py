@@ -213,3 +213,31 @@ def test_an_argument_error_on_a_stale_server_says_it_may_have_taken_effect(
     monkeypatch.setattr(Server, "_invoke", boom)
     res = _call(Server(project), {"id": "T1", "as_agent": "me"}, name="ddflow_heartbeat")
     assert "may already have taken effect" in _text(res)
+
+
+def test_stale_server_claim_preserves_here_broke_and_claim_notes(
+    project: Path, stale: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B9db1e4d066: fresh-process claim JSON must keep `here`, `broke`, and `claim_notes`."""
+    _break_in_process(monkeypatch)
+    res = _call(Server(project), {"id": "T1", "as_agent": "me"})
+    assert res["_meta"]["exit"] == 0, _text(res)
+    body = json.loads(res["content"][0]["text"])
+    for field in ("here", "broke", "claim_notes"):
+        assert field in body, f"missing {field!r} in fresh claim body: {sorted(body)}"
+
+
+def test_stale_server_forwards_allow_older_version(
+    project: Path, stale: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B9db1e4d066: fresh-process route forwards `allow_older_version` as CLI flags."""
+    calls = _fake_fresh(monkeypatch, (0, '{"result": "ok"}', ""))
+    res = _call(
+        Server(project),
+        {"id": "T1", "as_agent": "me", "allow_older_version": "operator insisted"},
+    )
+    assert res["isError"] is False
+    (argv,) = calls
+    assert "--allow-older-version" in argv
+    assert "--reason=operator insisted" in argv
+
