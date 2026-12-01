@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from functools import cache
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -77,12 +77,23 @@ def _native_tools(cfg: Config, path: Path) -> set[str]:
     return tools
 
 
+def _mtime(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return -1.0  # a rotated/broken/unreadable candidate is not an answer source
+
+
 def _files(cfg: Config, since: float) -> list[Path]:
     found: list[Path] = []
     for base in _dirs(cfg):
-        if base.is_dir():
-            found += [p for p in base.rglob("*.jsonl") if p.stat().st_mtime >= since]
-    return sorted(found, key=lambda p: p.stat().st_mtime)
+        try:
+            if not base.is_dir():
+                continue
+            found += [p for p in base.rglob("*.jsonl") if _mtime(p) >= since]
+        except OSError:
+            continue  # a concurrently changed or unreadable root must not hide other stores
+    return sorted(found, key=_mtime)
 
 
 def _is_sqlite(path: Path) -> bool:
@@ -101,12 +112,12 @@ def _text(answer: Any) -> str:
     return answer[0] if isinstance(answer, list) and len(answer) == 1 else ""
 
 
-def _stat_key(path: str) -> tuple[int, int]:
+def _stat_key(path: str) -> tuple[int, int, int]:
     try:
         st = Path(path).stat()
     except OSError:
-        return (-1, -1)  # missing/unreadable: one stable key, so a failed read is not re-fired
-    return (st.st_mtime_ns, st.st_size)
+        return (-1, -1, -1)  # missing/unreadable: a stable failed-read key, never re-fired
+    return (st.st_mtime_ns, st.st_size, st.st_ctime_ns)
 
 
 def _lines(path: str) -> tuple[str, ...]:
@@ -116,8 +127,8 @@ def _lines(path: str) -> tuple[str, ...]:
     return _lines_cached(path, *_stat_key(path))
 
 
-@cache
-def _lines_cached(path: str, mtime_ns: int, size: int) -> tuple[str, ...]:
+@lru_cache(maxsize=64)
+def _lines_cached(path: str, mtime_ns: int, size: int, ctime_ns: int = -1) -> tuple[str, ...]:
     return tuple(Path(path).read_text(errors="replace").splitlines())
 
 
@@ -182,21 +193,21 @@ def _note_results(
         answers = tool.get("answers")
         if not isinstance(answers, dict):
             continue
-        at = str(row.get("timestamp", ""))
+        at = str(row.get("timestamp") or "")
         for question in questions:
             if question and (ans := _text(answers.get(question))):
                 out.append((question, tid, ans, at, "transcript"))
 
 
-@cache
+@lru_cache(maxsize=64)
 def _answers_cached(
-    path: str, question_tool: tuple[str, ...], mtime_ns: int, size: int
+    path: str, question_tool: tuple[str, ...], mtime_ns: int, size: int, ctime_ns: int = -1
 ) -> tuple[tuple[str, str, str, str, str], ...]:
     uses: dict[str, tuple[str | None, list[str]]] = {}  # tool_use id -> (uuid, questions)
     codex_calls: dict[str, tuple[str, list]] = {}
     codex_accepted: set[str] = set()
     out: list[tuple[str, str, str, str]] = []
-    for line in _lines_cached(path, mtime_ns, size):
+    for line in _lines_cached(path, mtime_ns, size, ctime_ns):
         try:
             row = json.loads(line)
         except ValueError:
@@ -309,7 +320,7 @@ def _note_codex(
     elif kind == "message":
         for reply in _codex_replies(payload):
             if found := _codex_answer(reply, calls, accepted):
-                out.append((*found, str(row.get("timestamp", "")), "native"))
+                out.append((*found, str(row.get("timestamp") or ""), "native"))
 
 
 def scan(
@@ -356,25 +367,30 @@ def _typed_of(path: str) -> tuple[tuple[str, str, str, str, str], ...]:
     return _typed_cached(path, *_stat_key(path))
 
 
-@cache
+@lru_cache(maxsize=64)
 def _typed_cached(
-    path: str, mtime_ns: int, size: int
+    path: str, mtime_ns: int, size: int, ctime_ns: int = -1
 ) -> tuple[tuple[str, str, str, str, str], ...]:
     out: list[tuple[str, str, str, str, str]] = []
-    for line in _lines_cached(path, mtime_ns, size):
+    for line in _lines_cached(path, mtime_ns, size, ctime_ns):
         try:
             row = json.loads(line)
         except ValueError:
             continue
         if not isinstance(row, dict):
             continue
-        if row.get("type") != "user" or (row.get("origin") or {}).get("kind") != "human":
+        origin = row.get("origin") or {}
+        if (
+            row.get("type") != "user"
+            or not isinstance(origin, dict)
+            or origin.get("kind") != "human"
+        ):
             continue
         m = TYPED.match(_human_text(row))
         if not m or row.get("toolUseResult"):
             continue
         word = "Approve" if m.group(1).lower() == "approve" else "Deny"
-        out.append((m.group(2), word, m.group(3).lower(), str(row.get("timestamp", "")),
+        out.append((m.group(2), word, m.group(3).lower(), str(row.get("timestamp") or ""),
                     str(row.get("uuid", ""))))  # fmt: skip
     return tuple(out)
 

@@ -138,8 +138,10 @@ def _question_parts_cached(
     question_tool: str,
     mtime_ns: int,
     size: int,
+    ctime_ns: int,
     wal_mtime_ns: int,
     wal_size: int,
+    wal_ctime_ns: int,
 ) -> tuple[tuple[Any, ...], ...]:
     rows = read_only_rows(
         Path(path),
@@ -169,6 +171,8 @@ def scan_session_store(
         try:
             data = json.loads(raw)
         except ValueError:
+            continue
+        if not isinstance(data, dict):
             continue
         ans = _session_answer(data.get("state"), question)
         if ans:

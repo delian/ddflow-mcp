@@ -94,8 +94,7 @@ def test_every_original_test_function_survives_exactly_once():
         names.extend(
             n.name
             for n in tree.body
-            if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)
-            and n.name.startswith("test_")
+            if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef) and n.name.startswith("test_")
         )
     assert [name for name in ORIGINAL_TESTS if names.count(name) != 1] == []
     assert len(names) == len(set(names))

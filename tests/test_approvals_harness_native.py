@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from approvals_harness_support import (
     _answered,
     _asked,
@@ -16,6 +16,7 @@ from approvals_harness_support import (
     _state_row,
     _transcript,
 )
+
 from ddflow.services.approvals import harness as H
 
 pytest_plugins = ("approvals_harness_support",)
@@ -192,7 +193,9 @@ def test_native_and_ordinary_answers_keep_transcript_order_without_timestamps(
             }
         ]
     )
-    answer_text = f"<send_user_message_question_reply>\n{reply}\n</send_user_message_question_reply>"
+    answer_text = (
+        f"<send_user_message_question_reply>\n{reply}\n</send_user_message_question_reply>"
+    )
     native = [
         {
             "type": "response_item",
@@ -388,6 +391,29 @@ def test_old_codex_reply_proof_is_not_accepted_under_another_registered_harness(
     )
 
 
+def test_a_same_size_transcript_rewrite_invalidates_cache(cfg):
+    path = _transcript(cfg, "same-size", [{"value": 1}])
+    assert H._lines(str(path)) == ('{"value": 1}',)
+    before = path.stat()
+    path.write_text(json.dumps({"value": 2}) + "\n")
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    after = path.stat()
+    assert (after.st_mtime_ns, after.st_size) == (before.st_mtime_ns, before.st_size)
+    assert after.st_ctime_ns != before.st_ctime_ns
+    assert H._lines(str(path)) == ('{"value": 2}',)
+
+
+def test_transcript_caches_are_bounded_and_broken_files_are_skipped(cfg):
+    root = Path(cfg.approvals.transcript_dirs[0])
+    good = _transcript(cfg, "good", [{"value": 1}])
+    (good.parent / "rotated.jsonl").symlink_to(good.parent / "missing.jsonl")
+    assert H._files(cfg, 0) == [good]
+    assert H._lines_cached.cache_info().maxsize == 64
+    assert H._answers_cached.cache_info().maxsize == 64
+    assert H._typed_cached.cache_info().maxsize == 64
+    assert root.is_dir()  # the fabricated root, never a host transcript directory
+
+
 def test_a_custom_native_answer_verifies_without_a_codex_filename(log, cfg, tmp_path, monkeypatch):
     """Exact descriptor proof identity and root ownership, not Codex's rollout naming."""
     row = _file(log, cfg)
@@ -420,7 +446,9 @@ def test_a_custom_native_answer_verifies_without_a_codex_filename(log, cfg, tmp_
     assert H.attest(log, cfg, row["id"])[0]
     answered = _state_row(log, row["id"])
     assert H.verify(answered, cfg)
-    outside = H.Attested(hit.tool_use_id, yes, hit.at, str(tmp_path / "outside.jsonl"), channel="native")
+    outside = H.Attested(
+        hit.tool_use_id, yes, hit.at, str(tmp_path / "outside.jsonl"), channel="native"
+    )
     assert not H._proves(outside, hit.tool_use_id, cfg)
 
 

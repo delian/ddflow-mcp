@@ -144,7 +144,13 @@ def test_scan_session_store_skips_a_null_timestamp_or_data_row(monkeypatch):
 
     def malformed_rows(store):
         calls.append(store)
-        return ((1, None, "{}"), (2, 123, None), (3, "not-a-number", "{}"))
+        return (
+            (1, None, "{}"),
+            (2, 123, None),
+            (3, "not-a-number", "{}"),
+            (4, 123, "null"),
+            (5, 123, "[]"),
+        )
 
     monkeypatch.setattr(H._session, "_question_parts", malformed_rows)
     # A NULL/non-numeric time_created or NULL data row is dropped, not compared
