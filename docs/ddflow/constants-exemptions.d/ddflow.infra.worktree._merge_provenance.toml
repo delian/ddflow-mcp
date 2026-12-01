@@ -1,0 +1,5 @@
+[exempt]
+"ddflow/infra/worktree/_merge_provenance.py:_MERGE_MSG_MAX_BYTES" = "defensive protocol-parser bound: a larger MERGE_MSG is treated as ambiguous/unreadable and rollback fails closed; it bounds one Git metadata read, never a user workload or merge size"
+"ddflow/infra/worktree/_merge_provenance.py:_TOKEN_BYTES" = "protocol schema invariant: secrets.token_hex(16) emits exactly 32 hexadecimal characters (128 bits) per merge attempt; the RID parser validates this wire format, not a user preference"
+"ddflow/infra/worktree/_merge_provenance.py:_INDEX_LOCK_WAIT_S" = "bounded lock-acquisition protocol: one second covers a momentary Git index transaction but prevents user work from hanging behind a stale lock, which is preserved as an explicit retryable refusal"
+"ddflow/infra/worktree/_merge_provenance.py:_INDEX_LOCK_POLL_S" = "bounded lock-acquisition protocol: ten millisecond O_EXCL retry cadence inside _INDEX_LOCK_WAIT_S; this is resumption bookkeeping, not a workload or throughput setting"
