@@ -268,6 +268,7 @@ def test_priority_default_chain_keeps_chain_order_end_to_end(repo, log, monkeypa
     git(repo, "add", "change.py")
     git(repo, "commit", "-qm", "Change")
     monkeypatch.setenv("DDFLOW_REVIEW_PRIORITY_DEFAULT", '["slow"]')
+    monkeypatch.setenv("DDFLOW_AGENT_FAMILY", "google")
     monkeypatch.setattr(
         RV,
         "load_reviewers",
@@ -297,10 +298,10 @@ def test_priority_default_chain_keeps_chain_order_end_to_end(repo, log, monkeypa
     result = api.review(repo, item="T1", gate="critic", branch="review-me")
 
     assert result.exit == 0
-    assert calls == ["fast", "other", "slow"]
+    assert calls == ["other", "fast", "slow"]
     order_lines = [
         line for line in result.data["text"].splitlines() if line.startswith("→ order ")
     ]
-    assert order_lines == ["→ order (cross-family first, then priority): fast, other, slow"]
+    assert order_lines == ["→ order (cross-family first, then priority): other, fast, slow"]
 
 
