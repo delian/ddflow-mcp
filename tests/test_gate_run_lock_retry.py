@@ -198,7 +198,7 @@ def test_wait_for_marker_reports_an_early_child_exit_with_its_code_and_output(tm
 
 def test_wait_for_marker_notices_a_dead_child_within_one_poll_step(tmp_path, monkeypatch):
     # On a fake clock (no real waiting): the child is already dead, so the helper must
-    # report it before it has paused longer than one poll step, however large limit_s is.
+    # report it within one poll step (0.1s), however large limit_s is.
     now = [0.0]
     monkeypatch.setattr(time, "monotonic", lambda: now[0])
     monkeypatch.setattr(time, "sleep", lambda s: now.__setitem__(0, now[0] + s))
@@ -216,7 +216,7 @@ def test_wait_for_marker_notices_a_dead_child_within_one_poll_step(tmp_path, mon
         assert "exited with code 7" in str(e)
     else:
         raise AssertionError("an exited child must fail the wait")
-    assert now[0] <= 1.0  # at most one short pause passed, not a coarse fixed wait
+    assert now[0] <= 0.1  # at most one poll step (0.1s) passed, not a coarse fixed wait
 
 
 def test_wait_for_marker_names_the_elapsed_time_when_the_limit_passes(tmp_path):
