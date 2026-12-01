@@ -258,13 +258,9 @@ def _on_pre_tool(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _
             _HookResult(result="logged", note=logged) if logged else _HookResult(result="allowed")
         )
     if not dry_run:
-        try:
-            holds = (
-                HI.emit_deny(plan, "pre_tool", "") is not None
-            )  # only a refusal that holds is recorded
-        except Exception:
-            holds = True
-        if holds:
+        # Only a refusal that holds is recorded: a reply merely documented (`DENY_REPLIES`
+        # beyond `DENY_EMITTERS`) was never shown to block.
+        if plan.emitter in HI.DENY_EMITTERS:
             try:
                 log, _who = ID.open_log(
                     repo, cfg, agent, lock_timeout_s=min(cfg.lease.acquire_timeout_s, 3.0)

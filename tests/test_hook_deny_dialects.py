@@ -61,6 +61,8 @@ REPLIES = {
     "grok": _decision_deny,
     "openhands": _decision_deny,
     "goose": _decision_block,
+    # NOT what Devin documents ({"decision": "block"}): pinned as what is sent today, see
+    # B-hook-deny-unanswered-agents.
     "devin": _hook_specific,
     "hermes": _decision_block,
     "copilot": _permission,
@@ -179,3 +181,15 @@ def test_each_added_reply_is_recorded_as_not_shown_to_block(harness):
     fact = HR.get(harness).facts["hooks.emitter"]
     assert fact["s"] in ("documented", "unverified")
     assert "not observed" in fact["note"]
+
+
+@pytest.mark.parametrize(("harness", "recorded"), [("claude", True), ("copilot", False)])
+def test_only_a_reported_native_door_is_recorded_as_a_refusal(repo, monkeypatch, harness, recorded):
+    """The session note says "Refused": not for a reply that was never shown to block."""
+    from ddflow.services import forbidden as FB
+
+    seen = []
+    monkeypatch.setattr(FB, "record", lambda *a: seen.append(a))
+    payload = PUSH.get(harness, {"tool_name": "Bash", "tool_input": {"command": "git push"}})
+    assert _run(repo, harness, payload)["result"] == "denied"
+    assert bool(seen) is recorded
