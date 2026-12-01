@@ -13,6 +13,7 @@ from pathlib import Path
 from ...config import Config
 from .. import git as G
 from .. import worktree as _W
+from ._merge_provenance import _merge_git_env
 
 #: What `merge` and `remove` return to mean "refused on a precondition" as opposed to
 #: "git failed". It maps to the surfaces' REFUSED (3), and naming it here — beside the
@@ -129,11 +130,11 @@ def _merge_attempt(tree: Path, args: list[str], cfg: Config) -> G.GitResult:
     """`git <args>`, retried only while git reports a transient pre-merge failure that
     merged nothing (`stash failed` or a lost `MERGE_MSG` read). When it never clears, the
     error names the cause and says nothing was merged."""
-    r = _W.git(tree, *args)
+    r = _W.git(tree, *args, env=_merge_git_env())
     tries = 1
     while not r.ok and _transient(r, tree) and tries < cfg.worktree.stash_retries:
         _W.time.sleep(cfg.worktree.stash_retry_pause_s * 2 ** (tries - 1))
-        r = _W.git(tree, *args)
+        r = _W.git(tree, *args, env=_merge_git_env())
         tries += 1
     if not r.ok and _stash_failed(r, tree):
         return G.GitResult(

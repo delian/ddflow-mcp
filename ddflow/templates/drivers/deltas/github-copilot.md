@@ -25,14 +25,14 @@ Only the items below differ.
      the turn because edits from a discarded draft remain on disk. Continue with the
      remaining gates from `ddflow gate status`.
    - **Run the review gates.** Fusion's internal critique provides no reviewer identity
-     or verdict in the ddflow log. Run `rubber_duck` and `critic` through `ddflow review`.
+     or verdict in the event log. Run `rubber_duck` and `critic` through `ddflow review`.
    - **Record the author as Fusion.** Use `ddflow complete <item> --model fusion`. Add
      the provider families your plan uses to the `fusion` entry in `[agent].routers`.
      Use the `auto` entry for a bare `auto` author. A legacy `hydrafusion` author
      matches both `fusion` and `hydrafusion` if both entries are present, so fill both
      sets. Every matching entry needs a populated set. A reviewer counts as independent
      only when its family is outside the combined set. `ddflow doctor` identifies
-     shipped router names your project map does not cover. ddflow treats those names
+     shipped router names your project map does not cover. These names are treated
      as routers with an unknown provider pool. If a project uses one of these names
      for a single-family model, remove matching entries from `[agent.routers]` and map
      that exact model name in `[agent.families]`.
