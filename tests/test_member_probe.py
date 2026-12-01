@@ -398,3 +398,20 @@ def test_the_json_form_keeps_cleared_and_suspects_and_a_git_failure_renders(repo
     assert out.exit == 2
     assert "unknown" in EX._bisect_text(out, {})
     assert "git could not list" in EX._bisect_text(out, {})
+
+
+def test_a_lucky_pass_in_the_search_never_names_an_innocent_change(repo):
+    base, members = range_of(repo, 4)
+    lone = {"n": 0}
+
+    def run(tree: Path, ids: list[str]) -> bool | None:
+        has = [(tree / f"m{i}.txt").is_file() for i in (1, 2, 3, 4)]
+        if has == [False, False, False, True]:  # item4 alone: passes once, by luck
+            lone["n"] += 1
+            return lone["n"] == 1
+        return not has[3]
+
+    got = find(repo, base, members, run)
+    assert "item3" not in got.culprits
+    assert got.state == MP.NOT_REPRODUCIBLE
+    assert got.cleared == ()

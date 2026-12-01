@@ -94,6 +94,7 @@ class _Probes:
         self.spent = 0
         self.unknown = False
         self._seen: dict[tuple[int, ...], bool | None] = {}
+        self._confirmed: set[tuple[int, ...]] = set()
 
     def _once(self, chosen: tuple[int, ...]) -> bool | None:
         # A prefix of the range is a commit that exists: check it out as it landed.
@@ -125,20 +126,40 @@ class _Probes:
         return self._seen[key]
 
     def confirmed_pass(self, chosen: Sequence[int]) -> bool | None:
-        """`passes`, run once more when it passed: a pass that clears somebody (the commit
-        before the range, the changes left without the culprit) must not be a lucky one."""
-        got = self.passes(chosen)
-        if got is not True:
+        """`passes`, run once more when it passed: a pass that clears somebody must not be a
+        lucky one. A subset whose pass was confirmed is not run again."""
+        key = tuple(chosen)
+        got = self.passes(key)
+        if got is not True or key in self._confirmed:
             return got
-        again = self._once(tuple(chosen))
+        again = self._once(key)
         if again is False:
             raise _Stop(NOT_REPRODUCIBLE, "a pass did not repeat: the test is flaky")
+        if again is True:
+            self._confirmed.add(key)
         return again
 
     def fails(self, chosen: Sequence[int]) -> bool:
         got = self.passes(chosen)
         self.unknown = self.unknown or got is None
         return got is False
+
+
+def _minimal(probes: _Probes, hit: list[int]) -> list[int]:
+    """``hit`` with every member shown necessary: leaving any one out passes, and that pass is
+    confirmed. A single lucky pass during the search must not leave an innocent change in."""
+    again = True
+    while again and len(hit) > 1:
+        again = False
+        for member in hit:
+            smaller = [i for i in hit if i != member]
+            got = probes.confirmed_pass(smaller)
+            if got is None:
+                raise _Stop(UNDECIDED, "a culprit could not be confirmed as necessary")
+            if got is False:  # the rest still fails alone: this one was no culprit
+                hit, again = smaller, True
+                break
+    return hit
 
 
 def _search(probes: _Probes, everything: list[int]) -> list[int]:
@@ -166,7 +187,7 @@ def _search(probes: _Probes, everything: list[int]) -> list[int]:
         hit = ddmin(rest, probes.fails)
         if probes.unknown:
             raise _Stop(UNDECIDED, "some subsets could not be built or run")
-        found += hit
+        found += _minimal(probes, hit)
 
 
 def probe_members(
