@@ -3460,6 +3460,9 @@
       lease.inbox_max_pending = 50   [default]
           Most undelivered messages a lane's inbox holds; a further send is refused
           rather than dropping an older one.
+      lease.inbox_max_receipts = 1000   [default]
+          Max instance-addressed messages and retained receipts per checkout. A full
+          receipt store refuses new requests until existing records expire.
       lease.inbox_ttl_s = 86400   [default]
           Seconds an undelivered inbox message stays before it is dropped, so a lane
           that never reads cannot keep an inbox forever. 0 keeps them until read.

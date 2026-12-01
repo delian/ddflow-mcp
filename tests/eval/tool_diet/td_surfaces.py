@@ -7,7 +7,6 @@ from typing import Any
 
 from ddflow.surfaces.registry import properties_schema
 from ddflow.surfaces.tools import TOOLS, families, family_schema
-from ddflow.surfaces.tools.rare import RARE_TOOLS
 
 SURFACES = ("flat", "families", "families_hint")
 
@@ -64,11 +63,11 @@ def hinted_family_tools() -> list[dict[str, Any]]:
             needs.append(f"{act}: {', '.join(req) if req else 'nothing'}")
         for arg, acts in used.items():
             if arg not in params["properties"]:
-                # Only a rare tool's optional argument may be left out of the union
-                # (`[mcp].rare_tools`); any other missing argument is a malformed family.
-                assert arg != "op" and owners[arg] <= RARE_TOOLS, (
-                    f"{name}: {arg} is missing from the union"
-                )
+                # Only arguments declared optional and unlisted may be absent.
+                assert arg != "op" and all(
+                    family_schema.unlisted_arg(tool, arg, family_schema.member_props(tool)[arg][2])
+                    for tool in owners[arg]
+                ), f"{name}: {arg} is missing from the union"
                 continue
             prop = params["properties"][arg]
             if len(acts) < len(fam.members):

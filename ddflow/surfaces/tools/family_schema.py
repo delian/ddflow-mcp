@@ -77,11 +77,17 @@ def member_props(tool: str) -> dict[str, tuple[str, str, bool]]:
 
 
 def unlisted_arg(tool: str, arg: str, required: bool, rare: frozenset[str] = RARE_TOOLS) -> bool:
-    """The rarity condition: ``arg`` of a rarely used tool (`rare.RARE_TOOLS`) that is OPTIONAL and
-    not its ``action``. ``_union`` drops it only when it is also NOT a joined per-action parameter
-    (a joined one keeps its per-action clause); the tool, its `--help` and `ddflow_help` have it,
-    and a call that passes it still works. A required argument and `action` are always listed."""
-    return tool in rare and not required and arg != ACTION
+    """Omit optional arguments of rare tools and advanced declaration options.
+
+    A joined per-action argument stays listed by `_union`. The direct tool and its help
+    retain every option, and the family router accepts them. Required arguments stay listed.
+    """
+    if required or arg == ACTION:
+        return False
+    if tool in rare:
+        return True
+    declared = DECLARED.get(tool)
+    return bool(declared and any(p.name == arg and not p.listed_in_family for p in declared.params))
 
 
 def _union(family: Family, rare: frozenset[str] = RARE_TOOLS) -> dict[str, tuple[set[str], str]]:
