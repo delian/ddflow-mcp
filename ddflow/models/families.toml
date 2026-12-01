@@ -14,6 +14,7 @@ schema = 1
 family-hints = { path = "ddflow/config_sections/agent.py", note = "FAMILY_HINTS, carried 2026-10-30; the needle-to-vendor map review independence already used" }
 mistral-models = { url = "https://docs.mistral.ai/models", note = "Devstral and Magistral model families" }
 smollm2-card = { url = "https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct", note = "Hugging Face SmolLM2 model card" }
+eleutherai-models = { url = "https://huggingface.co/EleutherAI", note = "EleutherAI's published GPT-J, GPT-Neo, GPT-NeoX and Pythia models" }
 
 [family.qwen]
 identity = { v = { vendor = "alibaba", needles = ["qwen"] }, s = "documented", src = "family-hints", d = "2026-10-30" }
@@ -68,6 +69,10 @@ identity = { v = { vendor = "baidu", needles = ["ernie"] }, s = "documented", sr
 
 [family.smollm2]
 identity = { v = { vendor = "huggingface", needles = ["smollm2"] }, s = "documented", src = "smollm2-card", d = "2026-12-01" }
+
+[family.eleutherai]
+# These GPT aliases collide with the generic OpenAI hint and resolve as unknown.
+identity = { v = { vendor = "eleutherai", needles = ["gpt-j", "gpt-neo", "gpt-neox", "pythia"] }, s = "documented", src = "eleutherai-models", d = "2026-12-01" }
 
 [family.local]
 note = "Self-hosted servers: the model behind one is of any family. Resolved by route class, never by name."

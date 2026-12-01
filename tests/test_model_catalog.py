@@ -182,6 +182,8 @@ def test_resolution_agrees_with_family_for():
         "deepseek-r1-distill-llama",
         "magistral-medium-latest",
         "SmolLM2-135M",
+        "EleutherAI/gpt-j-6b",
+        "pythia-6.9b",
     ):
         assert M.resolve(cat, name).vendor == family_for(name)
 

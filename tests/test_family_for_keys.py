@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import pytest
 
-from ddflow.config import FAMILY_HINTS, family_for, router_set
+from ddflow.config import FAMILY_HINTS, Config, family_for, router_set
+from ddflow.services.gates.reviewers import review_tier
 
 
 def test_a_capitalised_key_matches_case_blind():
@@ -24,9 +25,9 @@ def test_an_empty_key_matches_nothing():
     assert family_for("qwen2.5", {"": "openai", "qwen": "alibaba"}) == "alibaba"
 
 
-def test_the_shipped_hints_are_unchanged():
+def test_the_shipped_hints_each_match_a_delimited_token():
     for needle, fam in FAMILY_HINTS.items():
-        assert family_for(f"x-{needle}-y") == fam
+        assert family_for(f"x-{needle}-y", {needle: fam}) == fam
 
 
 def test_families_and_routers_agree_on_the_match():
@@ -60,3 +61,12 @@ def test_ambiguous_configured_hints_are_order_invariant():
     hints = {"custom": "lineage-one", "version": "lineage-two"}
     assert family_for("Custom-Version2", hints) == ""
     assert family_for("Custom-Version2", dict(reversed(hints.items()))) == ""
+
+
+@pytest.mark.parametrize("reviewer", ["EleutherAI/gpt-j-6b", "gpt-neo-2.7b", "gpt-neox-20b"])
+def test_eleutherai_gpt_names_do_not_establish_openai_independence(reviewer):
+    cfg = Config()
+    assert family_for(reviewer, cfg.agent.families) == ""
+    assert family_for("pythia-6.9b", cfg.agent.families) == "eleutherai"
+    assert review_tier(cfg, "pythia-6.9b", reviewer) == "none"
+    assert family_for("gpt-4o") == "openai"

@@ -47,6 +47,10 @@ FAMILY_HINTS: dict[str, str] = {
     "minimax": "minimax",
     "ernie": "baidu",
     "smollm2": "huggingface",
+    "gpt-j": "eleutherai",
+    "gpt-neo": "eleutherai",
+    "gpt-neox": "eleutherai",
+    "pythia": "eleutherai",
 }
 
 
