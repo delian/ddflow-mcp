@@ -48,10 +48,11 @@ def _is_trivial(command: str) -> bool:
 
 
 def _runs_whole_suite(gdef: GateDef) -> bool:
-    """Does this gate start a full test suite on this host? The `unit_tests` gate, unless its
+    """Does this gate start a full test suite on this host? The `unit_tests` gate (and the
+    whole-suite run of a red-branch standalone proof, `red_proof`), unless its
     command names test files (a narrowed run), is a known no-op (`true`), or is a `ddflow ci
     run`, which takes the lock itself (taking it here too would wait on ourselves)."""
-    if gdef.id != "unit_tests" or _runs_ddflow_ci(gdef.command):
+    if gdef.id not in ("unit_tests", "merge_standalone") or _runs_ddflow_ci(gdef.command):
         return False
     if WK.count_test_files(gdef.command) is not None:
         return False
