@@ -203,6 +203,32 @@ def running(
     return sorted(rows, key=lambda n: n.get("at", 0)), queued
 
 
+def progress_text(
+    cfg: Any, agent: str, elapsed_s: float, directory: Path | str | None = None
+) -> str:
+    """One line saying what a foreground ``ci`` gate is doing, read-only from the suite lock:
+    ``testing`` when ``agent`` holds a slot, ``queued`` when suites run or wait ahead of it,
+    else that no suite entry exists yet (starting, or running a selected set that takes no
+    slot). A caller blocked in the gate otherwise cannot tell a live queue from a stall
+    (B-ci-gate-silent-progress)."""
+    held, waiting = running(cfg, directory)
+    secs = f"{int(elapsed_s)}s"
+    mine = next((r for r in held if agent and agent in str(r.get("holder", ""))), None)
+    others = len(held) - (1 if mine else 0)
+    plural = "suite" if others == 1 else "suites"
+    if mine is not None:
+        return (
+            f"ci gate: testing, holding a suite slot ({others} other {plural} running, "
+            f"{waiting} waiting), {secs} elapsed"
+        )
+    if held or waiting:
+        return (
+            f"ci gate: queued ({len(held)} {'suite' if len(held) == 1 else 'suites'} running, "
+            f"{waiting} waiting), {secs} elapsed"
+        )
+    return f"ci gate: running, no suite queue entry (starting or selected), {secs} elapsed"
+
+
 # -- the queue --------------------------------------------------------------------------
 
 

@@ -5,6 +5,11 @@
 
 from __future__ import annotations
 
+import contextlib
+import sys
+import threading
+import time
+from collections.abc import Callable, Iterator
 from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
@@ -19,6 +24,7 @@ from ...core.model import GateOutcome
 from ...infra import worktree as W
 from ...services import flakes as FK
 from ...services import gates as G
+from ...services import suitelock as SL
 from ...services import testscope as TSC
 from ...services.gates import handrecord as HR
 from ...services.gates import kill_facts as KF
@@ -396,6 +402,45 @@ def _record_unavailable_reliably(log, cfg, repo, it, gate, reason, evidence, gat
     return False
 
 
+def _say_progress(text: str) -> None:
+    print(text, file=sys.stderr, flush=True)
+
+
+@contextlib.contextmanager
+def _progress_watch(
+    cfg,
+    agent: str,
+    say: Callable[[str], None] = _say_progress,
+    *,
+    text: Callable[[float], str] | None = None,
+) -> Iterator[None]:
+    """Say what a running ``ci`` gate is doing every ``[ci].progress_s`` seconds, until the
+    block ends. The gate captures its command's output, so without this a foreground caller
+    cannot tell a queued or testing run from a stalled one (B-ci-gate-silent-progress). A
+    daemon thread only READS the suite lock's state and writes a line, so it touches none of
+    the run's bookkeeping; 0 keeps it silent; it never outlives the block."""
+    every = float(getattr(cfg.ci, "progress_s", 0) or 0)
+    if every <= 0:
+        yield
+        return
+    stop = threading.Event()
+    began = time.monotonic()
+    describe = text or (lambda elapsed: SL.progress_text(cfg, agent, elapsed))
+
+    def loop() -> None:
+        while not stop.wait(every):
+            with contextlib.suppress(Exception):  # a progress line never breaks the run
+                say(describe(time.monotonic() - began))
+
+    thread = threading.Thread(target=loop, daemon=True, name="ci-gate-progress")
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join(2)
+
+
 def _guarded(log, cfg, repo, agent, it, item, gate, **run):
     """`_execute` with the started-marker held and a SIGTERM/SIGHUP turned into a recorded
     `unavailable` (B58842554a7). ``run`` is `_execute`'s keywords."""
@@ -407,7 +452,10 @@ def _guarded(log, cfg, repo, agent, it, item, gate, **run):
     )
     marker = run.pop("marker")
     try:
-        with RUN.terminating(KF.enabled(cfg)):
+        with (
+            RUN.terminating(KF.enabled(cfg)),
+            _progress_watch(cfg, agent) if gate == "ci" else nullcontext(),
+        ):
             return _execute(log, cfg, repo, agent, it, item, gate, **run)
     except RUN.RunTerminated as stop:
         reason = f"the run was terminated by {stop.signame} before its command finished"

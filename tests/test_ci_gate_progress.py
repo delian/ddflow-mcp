@@ -1,0 +1,81 @@
+"""B-ci-gate-silent-progress: `ddflow gate run ci` captured its child's output, so a foreground
+caller saw nothing while the run queued for the suite lock or tested. The gate now says, on a
+bounded interval, which stage it is in, read from the suite lock's own state."""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+from ddflow.api.gates import _run as GR
+from ddflow.config import Config
+from ddflow.services import suitelock as SL
+
+
+def _cfg() -> Config:
+    c = Config()
+    c.ci.max_concurrent_suites = 1
+    c.suites.max_concurrent = 1
+    return c
+
+
+def test_progress_text_with_no_suite_entry_says_so(tmp_path: Path):
+    text = SL.progress_text(_cfg(), "agent-a", 12.0, tmp_path)
+    assert "12s" in text and "no suite" in text
+
+
+def test_progress_text_says_testing_when_the_agent_holds_a_slot(tmp_path: Path):
+    with SL.hold(_cfg(), "agent-a", tmp_path, say=lambda _t: None):
+        text = SL.progress_text(_cfg(), "agent-a", 40.0, tmp_path)
+    assert "testing" in text and "40s" in text
+
+
+def test_progress_text_says_queued_when_another_holds_the_slot(tmp_path: Path):
+    with SL.hold(_cfg(), "agent-b", tmp_path, say=lambda _t: None):
+        text = SL.progress_text(_cfg(), "agent-a", 5.0, tmp_path)
+    assert "queued" in text and "1 suite running" in text
+
+
+def test_the_watcher_speaks_on_an_interval_and_stops_with_the_run():
+    lines: list[str] = []
+    cfg = _cfg()
+    cfg.ci.progress_s = 0.05
+    with GR._progress_watch(cfg, "agent-a", lines.append, text=lambda s: f"t={s >= 0}"):
+        time.sleep(0.4)
+    n = len(lines)
+    assert n >= 2, lines
+    time.sleep(0.2)
+    assert len(lines) == n  # nothing after the run ended
+
+
+def test_a_zero_interval_keeps_the_gate_silent():
+    lines: list[str] = []
+    cfg = _cfg()
+    cfg.ci.progress_s = 0
+    with GR._progress_watch(cfg, "agent-a", lines.append, text=lambda s: "x"):
+        time.sleep(0.2)
+    assert lines == []
+
+
+def _guarded_with(monkeypatch, gate: str) -> list[str]:
+    from contextlib import contextmanager
+
+    seen: list[str] = []
+
+    @contextmanager
+    def fake_watch(cfg, agent):
+        seen.append(agent)
+        yield
+
+    monkeypatch.setattr(GR, "_progress_watch", fake_watch)
+    monkeypatch.setattr(GR, "_execute", lambda *a, **k: "done")
+    monkeypatch.setattr(GR.RUN, "terminating", lambda _e: __import__("contextlib").nullcontext())
+    monkeypatch.setattr(GR.RUN, "clear_started", lambda _m: None)
+    run = {"started_on": "", "started_at": "", "gates": {}, "forced": False, "marker": None}
+    assert GR._guarded(None, _cfg(), None, "lane-x", None, "it", gate, **run) == "done"
+    return seen
+
+
+def test_the_ci_gate_run_is_watched_and_other_gates_are_not(monkeypatch):
+    assert _guarded_with(monkeypatch, "ci") == ["lane-x"]
+    assert _guarded_with(monkeypatch, "critic") == []
