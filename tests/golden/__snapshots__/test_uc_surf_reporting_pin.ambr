@@ -2231,6 +2231,7 @@
         "recoverable": [],
         "main": {
           "state": "unknown",
+          "branch": "main",
           "evidence": "none",
           "new_count": 0,
           "owner": "",

@@ -12,7 +12,7 @@ without a "call" for the test to read.
 
 from __future__ import annotations
 
-from ..forge import CheckRow, Forge, PRInfo, ReviewRow, Thread, tail
+from ..forge import CheckRow, Forge, ForgeUnavailable, PRInfo, ReviewRow, Thread, tail
 from . import fake
 
 
@@ -35,6 +35,8 @@ class FakeForge(Forge):
         #: number -> list[ReviewRow]; log_ref -> the whole log text.
         self.reviews_by: dict[int, list[ReviewRow]] = {}
         self.logs: dict[str, str] = {}
+        #: the bases a merge only enqueues on (`base_queued`)
+        self.queued_bases: set[str] = set()
 
     def script_checks(self, number: int, *polls: list[CheckRow]) -> None:
         """The checks `checks(number)` returns, one list per poll, in order."""
@@ -72,6 +74,13 @@ class FakeForge(Forge):
     def merge(self, number: int, *, strategy: str, head_sha: str, auto: bool) -> str:
         self._answer("merge", number, strategy, head_sha, auto)
         return self.merge_answer
+
+    def base_queued(self, base: str) -> bool | None:
+        try:
+            self._answer("base_queued", base)
+        except ForgeUnavailable:
+            return None
+        return base in self.queued_bases
 
     def set_base(self, number: int, base: str) -> None:
         self._answer("set_base", number, base)
