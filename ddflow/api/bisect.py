@@ -7,6 +7,7 @@ candidates, what the command is) and the exit-code contract.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path, PurePath
 from typing import Any
 
@@ -73,12 +74,12 @@ def _members(repo: Path, victim: str, cmd: str, spec: str, timeout_s: float, cap
     head_sha = W.rev(repo, head or "HEAD") if sep else ""
     if not base_sha or not head_sha:
         return O.failed("bisect", f"--members takes BASE..HEAD, two commits; got {spec!r}")
-    words = cmd.split()
-    if B.PLACEHOLDER not in words:
+    standalone = re.compile(rf"(?<!\S){re.escape(B.PLACEHOLDER)}(?!\S)")
+    if not standalone.search(cmd):
         return O.failed(
             "bisect", f"the command must contain {B.PLACEHOLDER} where the test list goes"
         )
-    command = " ".join(w for w in words if w != B.PLACEHOLDER)
+    command = standalone.sub("", cmd)  # nothing else of the command is touched
     members = MP.commit_members(repo, base_sha, head_sha, _member_names(repo))
     got = MP.probe_members(
         repo,

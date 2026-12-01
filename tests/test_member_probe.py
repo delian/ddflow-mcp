@@ -305,3 +305,18 @@ def test_a_placeholder_glued_to_a_word_is_not_a_placeholder(repo):
     out = API.bisect(repo, FAILING[0], "pytest -q{tests}", members="HEAD..HEAD")
     assert out.exit == 1
     assert "{tests}" in out.reason
+
+
+def test_only_the_placeholder_is_taken_out_of_the_command(monkeypatch, repo):
+    from ddflow.api import bisect as API
+
+    seen: list[str] = []
+    monkeypatch.setattr(
+        API.MP,
+        "pytest_runner",
+        lambda command, cfg, **kw: seen.append(command) or (lambda t, i: True),
+    )
+    API.bisect(
+        repo, FAILING[0], 'pytest -q --deselect "t.py::t[a  b]" {tests}', members="HEAD..HEAD"
+    )
+    assert seen == ['pytest -q --deselect "t.py::t[a  b]" ']
