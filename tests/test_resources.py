@@ -12,8 +12,6 @@ import json
 import sys
 from pathlib import Path
 
-import pytest
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 
@@ -90,8 +88,7 @@ def test_next_withholds_work_whose_resources_are_in_use_and_says_why(repo):
     assert "EVAL" in {r["id"] for r in json.loads(out)["ready"]}
 
 
-@pytest.mark.parametrize(("item", "legacy_spec"), [("TRAIN", "gpu=6"), ("EVAL", "gpu=4")])
-def test_stored_legacy_count_reserves_the_same_resource(repo, item, legacy_spec):
+def _assert_stored_legacy_count_reserves_capacity(repo, item, legacy_spec):
     _setup(repo)
     EventLog(repo).append("task.updated", item, {"resources": [legacy_spec]})
     code, _out, err = run_cli(repo, "claim", "TRAIN", "--no-worktree", agent="alice")
@@ -107,6 +104,14 @@ def test_stored_legacy_count_reserves_the_same_resource(repo, item, legacy_spec)
     code, _out, err = run_cli(repo, "claim", "EVAL", "--no-worktree", agent="bob")
     assert code == REFUSED
     assert "6 of 8 in use by TRAIN" in err
+
+
+def test_stored_legacy_count_from_holder_reserves_the_same_resource(repo):
+    _assert_stored_legacy_count_reserves_capacity(repo, "TRAIN", "gpu=6")
+
+
+def test_stored_legacy_count_in_request_uses_the_same_capacity(repo):
+    _assert_stored_legacy_count_reserves_capacity(repo, "EVAL", "gpu=4")
 
 
 def test_a_claim_can_declare_less_than_the_item_and_a_new_claim_fits(repo):
