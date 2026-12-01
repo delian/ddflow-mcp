@@ -25,8 +25,8 @@ from ddflow.services.metrics.slo import assess
 H = 3600.0
 
 
-def _ctx(log: Log, now: float) -> Context:
-    cfg = Config()
+def _ctx(log: Log, now: float, cfg: Config | None = None) -> Context:
+    cfg = cfg or Config()
     events = list(log.events)
     state = fold(events, strict=False)
     return Context(collect(events, state, now, cfg), cfg, now, None, "")
@@ -91,9 +91,10 @@ def _bad_week() -> Log:
     for tid in ("B00", "B01", "B02"):
         # a red-main bug within a day of the merge: CI false-red
         log.add("bug.found", tid, "a1", T0 + 3021, item=tid)
-    for n in range(3):  # three never-released leases: stuck lanes over the 2 target
-        log.claim("stuck", f"ST{n}", T0 + 30 * H, f"st{n}.py")
-        log.add("task.added", f"ST{n}", "lead", T0 + 30 * H - 5, title="s", body="x", globs=[])
+    began = T0 + 40 * H - Config().lanes.idle_s
+    for n in range(3):  # three live, quiet holders exceed the stuck-lane target
+        log.add("task.added", f"ST{n}", "lead", began - 5, title="s", body="x", globs=[])
+        log.claim(f"stuck{n}", f"ST{n}", began, f"st{n}.py")
     return log
 
 
@@ -112,6 +113,7 @@ def test_the_slis_discriminate_a_good_week_from_a_bad_week():
     bad_queue = next(r for r in bad["sli"] if r["name"] == "queue_age")
     assert bad_queue["breached"] is True  # ~2000s in queue over the 600s target
     assert "gate_p90" in bad["breached"]
+    assert "stuck_lanes" in bad["breached"]
 
 
 def test_only_queue_age_and_ci_false_red_get_a_burn_rate_view():
@@ -162,3 +164,32 @@ def test_the_targets_read_the_slo_knobs():
     assert by_name["gate_p90"] == cfg.slo.target_gate_p90_s
     assert by_name["queue_age"] == cfg.slo.target_queue_age_s
     assert by_name["ci_false_red_rate"] == cfg.slo.target_ci_false_red_rate
+
+
+def test_stuck_lanes_counts_only_quiet_holders_of_live_leases():
+    cfg = Config()
+    cfg.lanes.idle_s = 300
+    now = T0 + 2400
+    log = Log()
+    for item, holder, age in (
+        ("idle", "quiet", 300),
+        ("also-idle", "quiet", 400),
+        ("fresh", "new", 299),
+        ("renewed", "heartbeat", 500),
+        ("writing", "active", 500),
+        ("expired", "expired", 2400),
+        ("released", "released", 500),
+    ):
+        log.task(item)
+        log.claim(holder, item, now - age)
+    log.beat("heartbeat", "renewed", now - 1)
+    log.add("gate.started", "writing", "active", now - 1, gate="ci")
+    log.release("released", "released", now - 480)
+    ctx = _ctx(log, now, cfg)
+
+    row = next(row for row in assess(ctx)["sli"] if row["name"] == "stuck_lanes")
+    assert row["value"] == 1
+
+    cfg.lanes.idle_s = 0
+    row = next(row for row in assess(ctx)["sli"] if row["name"] == "stuck_lanes")
+    assert row["value"] == 0
