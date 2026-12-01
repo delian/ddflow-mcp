@@ -201,11 +201,16 @@ def _answers_cached(
             row = json.loads(line)
         except ValueError:
             continue
+        if not isinstance(row, dict):
+            continue
         if row.get("type") == "response_item":
             if question_tool:
                 _note_codex(out, codex_calls, codex_accepted, row, question_tool)
             continue
-        content = (row.get("message") or {}).get("content")
+        message = row.get("message") or {}
+        if not isinstance(message, dict):
+            continue
+        content = message.get("content")
         if not isinstance(content, list):
             continue
         if row.get("type") == "assistant":
@@ -360,6 +365,8 @@ def _typed_cached(
         try:
             row = json.loads(line)
         except ValueError:
+            continue
+        if not isinstance(row, dict):
             continue
         if row.get("type") != "user" or (row.get("origin") or {}).get("kind") != "human":
             continue

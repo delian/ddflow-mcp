@@ -82,10 +82,16 @@ def test_configured_sqlite_fallback_requires_a_declared_store_filename(log, cfg,
     cfg.approvals.transcript_dirs = [str(unproved_store)]
     row = _file(log, cfg)
     yes, _ = H.labels(row["id"])
-    _kilo_db(cfg, [_kilo_question(row["text"], yes)])
+    _kilo_db(cfg, [_kilo_question(row["text"], yes)], unproved_store)
 
     ok, message = H.attest(log, cfg, row["id"])
     assert not ok and message.startswith(H.WAITING)
+
+    # Positive control: the SAME answer at the single declared checked filename is accepted.
+    proved_store = tmp_path / "kilo.db"
+    _kilo_db(cfg, [_kilo_question(row["text"], yes)], proved_store)
+    cfg.approvals.transcript_dirs = [str(proved_store)]
+    assert H.attest(log, cfg, row["id"])[0]
 
 
 def test_configured_alias_reads_only_the_declared_store(log, cfg, tmp_path, monkeypatch):
@@ -324,3 +330,34 @@ def test_a_multiple_choice_question_answered_in_kilo_is_auto_attested(log, cfg):
     got = asks_of(_state(log))[row["id"]]
     assert got["outcome"] == "red" and got["answer"] == ""
     assert H.verify(got, cfg)
+
+
+def test_session_cache_tracks_database_and_wal_generations(tmp_path):
+    """A WAL commit is visible without changing the main database file's stat."""
+    from ddflow.infra.docindex import read_only_rows
+
+    path = tmp_path / "wal.db"
+    con = sqlite3.connect(path)
+    con.execute("PRAGMA journal_mode=WAL")
+    con.execute("CREATE TABLE part (id TEXT, time_created INTEGER, data TEXT)")
+    con.commit()
+    store = H._SessionStore("fixture", path, "question")
+    H._question_parts_cached.cache_clear()
+    assert H._question_parts(store) == ()
+    before = H._session._stat_key(path)
+    con.execute(
+        "INSERT INTO part VALUES (?, ?, ?)",
+        ("p1", 1, json.dumps(_kilo_question("q?", "yes")["data"])),
+    )
+    con.commit()
+    assert H._session._stat_key(path) == before
+    assert Path(f"{path}-wal").exists()
+    assert len(read_only_rows(path, "SELECT id, time_created, data FROM part")) == 1
+    assert len(H._question_parts(store)) == 1  # RED while the key names only the main DB stat
+    con.close()
+    H._question_parts_cached.cache_clear()
+
+
+def test_session_cache_is_bounded():
+    """Stale generations cannot accumulate without limit in a long-lived process."""
+    assert H._question_parts_cached.cache_info().maxsize == 32

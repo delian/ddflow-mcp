@@ -97,5 +97,6 @@ def test_every_original_test_function_survives_exactly_once():
             if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)
             and n.name.startswith("test_")
         )
-    assert sorted(names) == sorted(ORIGINAL_TESTS)
-    assert len(names) == len(set(names)) == 45
+    assert [name for name in ORIGINAL_TESTS if names.count(name) != 1] == []
+    assert len(names) == len(set(names))
+    assert len(ORIGINAL_TESTS) == 45

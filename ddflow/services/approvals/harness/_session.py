@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from functools import cache
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -122,12 +122,24 @@ def _question_parts(store: _SessionStore) -> tuple[tuple[Any, ...], ...]:
     schemas yield no rows through the read-only adapter.
     """
     path = str(store.path)
-    return _question_parts_cached(path, store.question_tool, *_stat_key(path))
+    # A WAL commit may leave the main DB's size/mtime unchanged. Include the writer's
+    # generation too, and bound retained generations in a long-lived server process.
+    return _question_parts_cached(
+        path,
+        store.question_tool,
+        *_stat_key(path),
+        *_stat_key(f"{path}-wal"),
+    )
 
 
-@cache
+@lru_cache(maxsize=32)
 def _question_parts_cached(
-    path: str, question_tool: str, mtime_ns: int, size: int
+    path: str,
+    question_tool: str,
+    mtime_ns: int,
+    size: int,
+    wal_mtime_ns: int,
+    wal_size: int,
 ) -> tuple[tuple[Any, ...], ...]:
     rows = read_only_rows(
         Path(path),

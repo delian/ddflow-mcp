@@ -475,7 +475,11 @@ def _validate_route_names(h: Harness, where: str) -> None:
 
 
 def _validate_transcripts(t: Transcripts | None, where: str) -> None:
-    if t is not None and t.session_db and not t.question_tool:
+    if t is None:
+        return
+    if t.none and (t.root or t.session_db or t.question_tool):
+        raise DescriptorError(f"{where}: transcripts.none contradicts its content")
+    if t.session_db and not t.question_tool:
         raise DescriptorError(f"{where}: transcripts.session_db needs transcripts.question_tool")
 
 
@@ -607,12 +611,8 @@ def load_in(root: Path | None, directory: Path | None = None) -> tuple[Harness, 
 def session_stores(
     root: Path | None = None, directory: Path | None = None
 ) -> tuple[TranscriptStore, ...]:
-    """The SQLite question stores declared by the project's harness descriptors.
-
-    A missing section, a verified-absent section, or a section without ``session_db`` yields no
-    store. The registry never invents a per-harness default; path expansion and configurable
-    fallback resolution belong to the consumer, which also keeps the declared harness namespace.
-    """
+    """Declared SQLite stores only; the consumer expands paths, resolves fallback and keeps
+    each store's harness namespace. Absent or unprovided declarations yield no store."""
     out = []
     for h in load_in(root, directory):
         t = h.transcripts

@@ -35,7 +35,7 @@ def test_codex_work_question_reply_is_bound_to_the_native_call(
     monkeypatch.setattr(
         H.harnessreg,
         "load_in",
-        lambda root=None, directory=None: [
+        lambda project_root=None, directory=None: [
             SimpleNamespace(
                 id="codex",
                 transcripts=SimpleNamespace(
@@ -168,7 +168,7 @@ def test_native_and_ordinary_answers_keep_transcript_order_without_timestamps(
     monkeypatch.setattr(
         H.harnessreg,
         "load_in",
-        lambda root=None, directory=None: [
+        lambda project_root=None, directory=None: [
             SimpleNamespace(
                 id="codex",
                 transcripts=SimpleNamespace(
@@ -280,7 +280,7 @@ def test_old_codex_reply_proof_is_not_accepted_under_another_registered_harness(
     monkeypatch.setattr(
         H.harnessreg,
         "load_in",
-        lambda root=None, directory=None: [
+        lambda project_root=None, directory=None: [
             SimpleNamespace(
                 id="codex",
                 transcripts=SimpleNamespace(
@@ -386,6 +386,55 @@ def test_old_codex_reply_proof_is_not_accepted_under_another_registered_harness(
         {**row, "proof": f"kilo:{call_id}:0", "outcome": "approved"},
         cfg,
     )
+
+
+def test_a_custom_native_answer_verifies_without_a_codex_filename(log, cfg, tmp_path, monkeypatch):
+    """Exact descriptor proof identity and root ownership, not Codex's rollout naming."""
+    row = _file(log, cfg)
+    native_root = tmp_path / "custom-native"
+    cfg.approvals.transcript_dirs = [str(native_root)]
+    monkeypatch.setattr(
+        H.harnessreg,
+        "load_in",
+        lambda project_root=None, directory=None: [
+            SimpleNamespace(
+                id="custom",
+                transcripts=SimpleNamespace(
+                    none=False,
+                    root=(str(native_root),),
+                    session_db="",
+                    question_tool="project_ask",
+                ),
+            )
+        ],
+    )
+    question = H.payload(row, cfg)["questions"][0]["question"]
+    yes, no = H.labels(row["id"])
+    call_id = "call_custom"
+    path = _transcript(
+        cfg, "session", _native_answer_rows(question, yes, no, "project_ask", call_id)
+    )
+    assert path.name == "session.jsonl"
+    hit = H.find(cfg, row)
+    assert hit is not None and hit.tool_use_id == f"project_ask:{call_id}:0"
+    assert H.attest(log, cfg, row["id"])[0]
+    answered = _state_row(log, row["id"])
+    assert H.verify(answered, cfg)
+    outside = H.Attested(hit.tool_use_id, yes, hit.at, str(tmp_path / "outside.jsonl"), channel="native")
+    assert not H._proves(outside, hit.tool_use_id, cfg)
+
+
+def test_malformed_json_object_rows_are_ignored(log, cfg):
+    """A valid JSON scalar or malformed message is not a transcript answer or a crash."""
+    row = _file(log, cfg)
+    path = _transcript(
+        cfg,
+        "malformed",
+        [None, [], {"type": "user", "message": 5}, {"type": "assistant", "message": 5}],
+    )
+    assert H._answers_of(str(path), "") == ()
+    assert H._typed_of(str(path)) == ()
+    assert H.find(cfg, row) is None
 
 
 def test_a_legacy_proof_does_not_invent_a_missing_operation_namespace(cfg, tmp_path, monkeypatch):

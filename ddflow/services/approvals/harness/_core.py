@@ -21,6 +21,8 @@ import stat
 from pathlib import Path
 from typing import Any
 
+from ddflow.services.approvals import harness as _facade  # old callers patch H.find at runtime
+
 from ....config import Config
 from ....config_sections._layers import LAYERS, layer_path, read_toml
 from ....core import clock
@@ -275,8 +277,8 @@ def _proves(hit: Attested, proof: Any, cfg: Config | None = None) -> bool:
     if not source:
         return False
     source_name = Path(source).name.lower()
-    if not (source_name.startswith("rollout-") and source_name.endswith(".jsonl")):
-        return False
+    if not exact and not (source_name.startswith("rollout-") and source_name.endswith(".jsonl")):
+        return False  # only the LEGACY <harness>:<call>:<index> proof assumed rollout naming
 
     # Native-operation proofs and their legacy <harness>:<call>:<index> form both resolve
     # through the descriptor that declares this operation and owns the source transcript root.
@@ -337,7 +339,9 @@ def attest(
         return False, t3_refusal(row)
     if E.status(row, now) != E.PENDING:
         return False, f"{ask_id} is {E.status(row, now)}"
-    hit = find(cfg, row, typed_only=t3)
+    # Resolve through the old package facade so an existing caller that replaces H.find
+    # still controls attestation after the modular split.
+    hit = _facade.find(cfg, row, typed_only=t3)
     if hit is None:
         return False, WAITING + (
             f"no answer to {ask_id} in the transcripts under {', '.join(cfg.approvals.transcript_dirs)}"

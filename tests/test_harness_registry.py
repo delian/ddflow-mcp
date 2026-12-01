@@ -177,6 +177,20 @@ def test_a_missing_or_unprovided_session_store_resolves_to_nothing(tmp_path):
     assert harnessreg.session_stores(directory=roots_only) == ()
 
 
+@pytest.mark.parametrize(
+    "content",
+    [
+        'root = ["~/sessions"]\n',
+        'session_db = "~/session.db"\nquestion_tool = "ask"\n',
+        'question_tool = "ask"\n',
+    ],
+    ids=["roots", "session", "operation"],
+)
+def test_a_mixed_none_and_content_declaration_is_refused(content):
+    with pytest.raises(harnessreg.DescriptorError, match=r"transcripts.none.*content"):
+        harnessreg.parse(_GOOD + "\n[transcripts]\nnone = true\n" + content, "demo")
+
+
 def test_a_session_store_without_its_question_operation_is_refused():
     with pytest.raises(harnessreg.DescriptorError, match=r"session_db.*question_tool"):
         harnessreg.parse(_GOOD + '\n[transcripts]\nsession_db = "~/session.db"\n', "demo")
