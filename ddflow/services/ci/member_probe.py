@@ -17,13 +17,13 @@ from __future__ import annotations
 
 import math
 import re
+import shlex
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ...config import Config
-from ...core.bookkeeping import is_state
 from ...infra import worktree as W
 from .. import testselect as TS
 from ..bisect import ddmin
@@ -43,6 +43,9 @@ UNAVAILABLE = "unavailable"
 
 #: The id the probe run goes by: not `unit_tests`, whose results are cached by content.
 GATE_ID = "member_probe"
+#: What a commit may change and still be no change of behaviour: ddflow's own records. The rest
+#: of `.ddflow/` (its config, its rules) can change what the tests do.
+_RECORDS = (".ddflow/events/", ".ddflow/blobs/")
 #: pytest's own exit code for "tests ran and some failed".
 _TESTS_FAILED = 1
 
@@ -246,7 +249,7 @@ def commit_members(repo: Path, base_sha: str, head: str, names: Mapping[str, str
     out: list[Member] = []
     for sha in listed.out.split():
         changed = W.git(repo, "diff", "--name-only", f"{sha}^1", sha)
-        if changed.ok and all(is_state(p) for p in changed.out.splitlines() if p):
+        if changed.ok and all(p.startswith(_RECORDS) for p in changed.out.splitlines() if p):
             continue
         out.append(Member(names.get(sha) or sha[:12], sha))
     return out
@@ -301,6 +304,14 @@ def _verdict(
     return None
 
 
+def _names_pytest(command: str) -> bool:
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return False
+    return any(PurePosixPath(w).name in ("pytest", "py.test") for w in words)
+
+
 def pytest_runner(
     command: str,
     cfg: Config | None,
@@ -315,6 +326,8 @@ def pytest_runner(
         asked = list(dict.fromkeys(a for i in ids if (a := _asked(tree, i))))
         if not asked:
             return True
+        if not _names_pytest(command):
+            return None  # `TS.run_command` would put plain pytest in place of a wrapper
         narrowed = TS.run_command(command, asked, tree)
         if not narrowed:
             return None

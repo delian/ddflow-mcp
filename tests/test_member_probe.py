@@ -415,3 +415,17 @@ def test_a_lucky_pass_in_the_search_never_names_an_innocent_change(repo):
     assert "item3" not in got.culprits
     assert got.state == MP.NOT_REPRODUCIBLE
     assert got.cleared == ()
+
+
+def test_a_config_only_commit_is_a_member_but_a_log_only_commit_is_not(repo):
+    base = git(repo, "rev-parse", "HEAD")
+    cfg = merge(repo, "cfg", {".ddflow/config.toml": "[ci]\n"})
+    merge(repo, "records", {".ddflow/events/a.jsonl": "{}\n", ".ddflow/blobs/00/x.json": "{}\n"})
+    got = MP.commit_members(repo, base, "main", {})
+    assert [m.sha for m in got] == [cfg]
+
+
+def test_a_wrapper_is_never_swapped_for_plain_pytest(repo):
+    (repo / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    for wrapper in ("make test", "tox -e py311 --"):
+        assert MP.pytest_runner(wrapper, None)(repo, FAILING) is None
