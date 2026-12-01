@@ -274,6 +274,30 @@ def _is_sqlite(path: Path) -> bool:
         return False
 
 
+def _fallback_stores(
+    cfg: Config,
+    declared: tuple[harnessreg.TranscriptStore, ...],
+    overridden: set[str],
+    superseded_paths: set[Path],
+) -> list[_SessionStore]:
+    """One configured fallback for a non-superseded, non-declared checked filename."""
+    declared_paths = {_resolved(store.path) for store in declared}
+    fallback = []
+    for raw in cfg.approvals.transcript_dirs:
+        path = _resolved(raw)
+        if path in superseded_paths or path in declared_paths:
+            continue  # superseded paths are unavailable; declared paths keep their own identity
+        matching = [
+            store
+            for store in declared
+            if store.harness not in overridden and Path(store.path).name == Path(raw).name
+        ]
+        if len(matching) == 1:
+            store = matching[0]
+            fallback.append(_SessionStore(store.harness, path, store.question_tool))
+    return fallback
+
+
 def _store_candidates(
     cfg: Config, declared: tuple[harnessreg.TranscriptStore, ...]
 ) -> list[_SessionStore]:
@@ -294,20 +318,7 @@ def _store_candidates(
         _SessionStore(store.harness, _resolved(store.path), store.question_tool)
         for store in declared
     ]
-    declared_paths = {candidate.path for candidate in candidates}
-    for raw in cfg.approvals.transcript_dirs:
-        path = _resolved(raw)
-        if path in superseded_paths or path in declared_paths:
-            continue  # superseded paths are unavailable; declared paths keep their own identity
-        matching = [
-            store
-            for store in declared
-            if store.harness not in overridden and Path(store.path).name == Path(raw).name
-        ]
-        if len(matching) == 1:
-            store = matching[0]
-            candidates.append(_SessionStore(store.harness, path, store.question_tool))
-    return candidates
+    return candidates + _fallback_stores(cfg, declared, overridden, superseded_paths)
 
 
 def _session_stores(cfg: Config) -> list[_SessionStore]:
