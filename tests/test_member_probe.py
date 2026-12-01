@@ -373,3 +373,25 @@ def test_a_range_git_cannot_list_is_unavailable_not_empty(repo):
     base = git(repo, "rev-parse", "HEAD")
     with pytest.raises(ValueError, match="could not list"):
         MP.commit_members(repo, base, "0" * 40, {})
+
+
+def test_the_json_form_keeps_cleared_and_suspects_and_a_git_failure_renders(repo, monkeypatch):
+    from ddflow.api import bisect as API
+    from ddflow.surfaces.declared import export as EX
+
+    base = git(repo, "rev-parse", "HEAD")
+    merge(repo, "one", {"a.txt": "x\n"})
+    cmd = f"{sys.executable} -m pytest -q -p no:cacheprovider {{tests}}"
+    out = API.bisect(repo, FAILING[0], cmd, members=f"{base}..main")
+    for key in ("mode", "cleared", "suspects", "probes"):
+        assert key in out.data
+    assert "unknown" not in EX._bisect_text(out, {})
+
+    def broken(*a, **k):
+        raise ValueError("git could not list")
+
+    monkeypatch.setattr(API.MP, "commit_members", broken)
+    out = API.bisect(repo, FAILING[0], cmd, members=f"{base}..main")
+    assert out.exit == 2
+    assert "unknown" in EX._bisect_text(out, {})
+    assert "git could not list" in EX._bisect_text(out, {})

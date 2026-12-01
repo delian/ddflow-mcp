@@ -67,6 +67,22 @@ def _member_names(repo: Path) -> dict[str, str]:
     return {it.merged_sha: it.id for it in st.items.values() if it.merged_sha}
 
 
+def _member_data(got: MP.Culprit, victim: str, candidates: int) -> dict[str, Any]:
+    """The wire form of a member search; ``candidates`` -1 is unknown (git could not list)."""
+    return {
+        "mode": "members",
+        "state": got.state,
+        "victim": victim,
+        "polluters": list(got.culprits),
+        "cleared": list(got.cleared),
+        "suspects": list(got.suspects),
+        "candidates": candidates,
+        "summary": got.why,
+        "runs": [],
+        "probes": got.probes,
+    }
+
+
 def _members(repo: Path, victim: str, cmd: str, spec: str, timeout_s: float, cap: int) -> O.Outcome:
     """`--members BASE..HEAD`: which change of that range makes the failing test(s) fail."""
     base, sep, head = spec.partition("..")
@@ -83,7 +99,9 @@ def _members(repo: Path, victim: str, cmd: str, spec: str, timeout_s: float, cap
     try:
         members = MP.commit_members(repo, base_sha, head_sha, _member_names(repo))
     except ValueError as exc:
-        return O.nothing("bisect", str(exc), mode="members", state=MP.UNAVAILABLE, victim=victim)
+        return O.nothing(
+            "bisect", str(exc), **_member_data(MP.Culprit(MP.UNAVAILABLE, str(exc)), victim, -1)
+        )
     got = MP.probe_members(
         repo,
         base_sha,
@@ -92,18 +110,7 @@ def _members(repo: Path, victim: str, cmd: str, spec: str, timeout_s: float, cap
         MP.pytest_runner(command, Config.load(repo), timeout_s=timeout_s),
         max_probes=cap,
     )
-    data: dict[str, Any] = {
-        "mode": "members",
-        "state": got.state,
-        "victim": victim,
-        "polluters": list(got.culprits),
-        "cleared": list(got.cleared),
-        "suspects": list(got.suspects),
-        "candidates": len(members),
-        "summary": got.why,
-        "runs": [],
-        "probes": got.probes,
-    }
+    data = _member_data(got, victim, len(members))
     return O.ok("bisect", **data) if got.state == MP.FOUND else O.nothing("bisect", got.why, **data)
 
 
@@ -144,6 +151,10 @@ def bisect(
     data: dict[str, Any] = {
         "state": result.state,
         "victim": result.victim,
+        "mode": "polluters",
+        "cleared": [],
+        "suspects": [],
+        "probes": len(result.runs),
         "polluters": result.polluters,
         "candidates": result.candidates,
         "summary": result.reason,

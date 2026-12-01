@@ -27,7 +27,7 @@ def _bisect_text(out, a) -> str:
         return "\n".join(
             [
                 f"victim: {d['victim']}",
-                f"changes in the range: {d['candidates']} ({d['probes']} probe run(s))",
+                f"changes in the range: {d['candidates'] if d['candidates'] >= 0 else 'unknown'} ({d['probes']} probe run(s))",
                 f"{d['state']}: {d['summary']}",
                 *(f"  culprit: {n}" for n in d["polluters"]),
                 *(f"  cleared: {n}" for n in d["cleared"]),
@@ -377,7 +377,18 @@ COMMANDS: tuple[Command, ...] = (
             "--members": "the member search runs tests per subset for minutes and is started by ddflow itself or at a terminal (tools/list byte budget)",
         },
         call=lambda repo, a, agent: _bisect(repo, a),
-        payload=("state", "victim", "polluters", "candidates", "summary", "runs"),
+        payload=(
+            "state",
+            "victim",
+            "polluters",
+            "candidates",
+            "summary",
+            "runs",
+            "mode",
+            "cleared",
+            "suspects",
+            "probes",
+        ),
         render=_bisect_text,
     ),
     Command(
