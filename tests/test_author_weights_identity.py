@@ -201,6 +201,25 @@ def test_complete_refuses_a_quantised_copy_of_the_author(repo, log, cfg):
     assert GR.independence_tier(state, cfg, "T1", "Qwen/Qwen3-32B")[0] == "none"
 
 
+def test_redacted_model_uses_family_evidence_only_after_reviewer_approval(repo, log, cfg):
+    gd = G.load_gates(repo, cfg)
+    item(log)
+    log.append("reviewer.configured", "reviewer", {"digest": "d-tool", "kind": "openai"})
+    evidence = {
+        "model": "[REDACTED:name]",
+        "reviewer": "reviewer",
+        "family": "google",
+        "reviewer_digest": "d-tool",
+    }
+    G.record(log, cfg, "T1", "critic", "passed", evidence=evidence, gates=gd)
+    assert GR.independence_tier(fold(log.read_all()), cfg, "T1", "qwen3-32b")[0] == "none"
+
+    log.append("reviewer.approved", "reviewer", {"digest": "d-tool", "user": "operator"})
+    state = fold(log.read_all())
+    assert GR.independence_tier(state, cfg, "T1", "qwen3-32b")[0] == "family"
+    assert GR.independence_tier(state, cfg, "T1", "gemini-2.5-pro")[0] == "none"
+
+
 @pytest.mark.parametrize(
     "extra_evidence",
     [

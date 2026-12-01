@@ -150,16 +150,9 @@ def _reviewer_fams(
         )
         fam = ""
         if not malformed:
-            fam = (
-                (
-                    _declared_family(rec.evidence)
-                    or bare_family
-                    or family_of(model, cfg)
-                    or _configured_reviewer_family(model, named_families or {})
-                )
-                .strip()
-                .lower()
-            )
+            fam = _declared_family(rec.evidence) or bare_family or family_of(model, cfg)
+            fam = fam or _configured_reviewer_family(model, named_families or {})
+            fam = fam.strip().lower()
         # An UNIDENTIFIED identifying reviewer stays anonymous, but does not erase the
         # actual panel families the review recorded (bug B2110668745).
         if not fam:
