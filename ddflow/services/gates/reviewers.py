@@ -142,7 +142,7 @@ def _reviewer_fams(
             continue
         m = str(rec.evidence.get("model", rec.by) or "").strip()
         bare_family = family_name_of(m, cfg.agent.families)
-        malformed = bool(m) and not bare_family and not has_model_name(m)
+        malformed = bool(m) and not bare_family and not has_model_name(m, cfg.agent.families)
         fam = ""
         if not malformed:
             fam = (
@@ -222,13 +222,12 @@ def _author_identity(author_model: str, cfg: Config) -> tuple[list[str] | None, 
     bare_family = family_name_of(author_model, cfg.agent.families)
     if bare_family:
         return None, bare_family
-    if not has_model_name(author_model):
-        literal_router = author_model.strip().lower() in {k.lower() for k in cfg.agent.routers}
-        if not literal_router:
-            return None, ""
     routed = router_set(author_model, cfg.agent.routers)
-    author_fam = family_of(author_model, cfg).strip().lower() if routed is None else ""
-    return routed, author_fam
+    if routed is not None:
+        return routed, ""
+    if not has_model_name(author_model, cfg.agent.families):
+        return None, ""
+    return None, family_of(author_model, cfg).strip().lower()
 
 
 def _author_no_identity_refusal(author_model: str, routed, author_fam: str) -> str:
@@ -304,7 +303,7 @@ def review_tier(cfg: Config, author_model: str, rev_model: str, rev_family: str 
     routed, author_fam = _author_identity(author_model, cfg)
     named = bool(rev_model.strip())
     named_family = bool(family_name_of(rev_model, cfg.agent.families))
-    if named and not named_family and not has_model_name(rev_model):
+    if named and not named_family and not has_model_name(rev_model, cfg.agent.families):
         return "none"
     fam = (
         (_declared_family({"reviewer": "x", "family": rev_family}) or family_of(rev_model, cfg))

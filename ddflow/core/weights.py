@@ -13,7 +13,7 @@ author's own work. A deployment's private suffix cannot be recognised from the t
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import NamedTuple
 
 #: Known server prefixes also accept a bare, unversioned model after the colon.
@@ -120,10 +120,14 @@ def _matches(first: _Identity, second: _Identity) -> bool:
     )
 
 
-def has_model_name(model: str) -> bool:
-    """Whether the leaf names a model after discarding formats and serving tags."""
-    name, _, _ = _parts(_leaf(model))
-    return bool(name)
+def has_model_name(model: str, configured: Iterable[str] = ()) -> bool:
+    """Whether the leaf contains a model name or an explicitly configured id."""
+    leaf = _leaf(model)
+    if not leaf:
+        return False
+    name, _, _ = _parts(leaf)
+    candidates = {model.strip().lower(), leaf, _SERVER.sub("", leaf)}
+    return bool(name) or any(hint and hint.lower() in candidates for hint in configured)
 
 
 def same_weights(one: str, other: str, *, is_model: Callable[[str], bool]) -> bool:

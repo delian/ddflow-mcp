@@ -149,9 +149,33 @@ def test_a_tag_may_follow_a_real_model():
 def test_an_explicit_family_or_router_can_share_a_tag_spelling():
     cfg = Config()
     cfg.agent.families["org-model"] = "latest"
-    cfg.agent.routers["local"] = ["alibaba"]
+    cfg.agent.routers["local"] = ["alibaba", "anthropic"]
     assert GR.review_tier(cfg, "latest", "qwen3-32b") == "family"
-    assert GR.review_tier(cfg, "local", "claude-sonnet-4-5") == "family"
+    for author in ("local", "acme/local", "local:latest"):
+        assert GR.review_tier(cfg, author, "claude-sonnet-4-5") == "none"
+        assert GR.review_tier(cfg, author, "gemini-2.5-pro") == "family"
+
+
+def test_completion_keeps_a_qualified_router_out_of_unknown_author_fallback(repo, log, cfg):
+    cfg.agent.routers["local"] = ["alibaba", "anthropic"]
+    gd = G.load_gates(repo, cfg)
+    item(log)
+    G.record(log, cfg, "T1", "rubber_duck", "passed", evidence={"model": "qwen3-32b"}, gates=gd)
+    G.record(log, cfg, "T1", "critic", "passed", evidence={"model": "claude-sonnet-4-5"}, gates=gd)
+    state = fold(log.read_all())
+    assert GR.independence_tier(state, cfg, "T1", "acme/local")[0] == "none"
+    assert GR.independence_tier(state, cfg, "T1", "local:latest")[0] == "none"
+
+
+@pytest.mark.parametrize("model", ["local", "ORG/LOCAL", "latest", "q4_k_m"])
+def test_configured_tag_spelling_is_a_model_name(repo, log, cfg, model):
+    cfg.agent.families[model.rsplit("/", 1)[-1].lower()] = "anthropic"
+    assert GR.review_tier(cfg, "qwen3-32b", model) == "family"
+    assert GR.review_tier(cfg, model, "qwen3-32b") == "family"
+    gd = G.load_gates(repo, cfg)
+    item(log)
+    G.record(log, cfg, "T1", "critic", "passed", evidence={"model": model}, gates=gd)
+    assert GR.independence_tier(fold(log.read_all()), cfg, "T1", "qwen3-32b")[0] == "family"
 
 
 def test_configured_model_prefixes_keep_their_tags():
