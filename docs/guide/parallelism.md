@@ -22,10 +22,12 @@ A **control session** separates conversation from implementation. Unless the ope
 asks for inline work, each genuine implementation request goes through pre-file triage and creates
 or selects one item with its phase, dependencies, write globs, model, identity and caps. The
 control session then follows the adopted `ddflow-delegate` skill (also the `delegate` workflow
-command), whose first action is `ddflow spawn --plan --master auto`. Greetings, status-only
-questions, coordination and read-only explanations are answered directly: they create no item,
-lease or worker. This default changes neither dependency nor admission scheduling, and it never
-auto-approves a model, permission profile, template or launch.
+command) to request a spawn plan. For Codex-to-Codex work, a controller whose current tool list
+exposes `collaboration.spawn_agent` with `message` and `task_name` uses
+`--master codex --native-tool collaboration.spawn_agent` (`master=codex` and
+`native_tool=collaboration.spawn_agent` over MCP). Greetings, status-only questions, coordination
+and read-only explanations create no item, lease or worker. Model, permission, template and
+launch approvals continue to apply.
 
 The controller shows the item, route, brief, permissions, caps and unverified facts before starting,
 as the delegate workflow requires. It then returns to operator interaction rather than implementing
@@ -35,23 +37,19 @@ it through the ordinary claim/worktree/gate/merge path itself. It never delegate
 or starts a child; `[spawn].max_depth` and `[spawn].max_children` are safety backstops, not recursive
 delegation permission.
 
-The route is computed from the two harness descriptors, not inferred from a tool name:
+The planner uses the harness facts and the controller's current tool contract.
 
 | Plan route | Scope | Background and approval rule |
 |---|---|---|
 | `run` | The full managed lane: private home, worktree, claim, watchdog, telemetry, recovery and stop controls | Only configured, supervised, operator-approved lane templates with `[spawn].enabled` on; returns a lane id at once |
-| `native` | The control harness's own subagent call | Only a verified, known-nonblocking call with an effective background argument; unknown blocking/background is not support |
+| `native` | The control harness's own subagent call | Verified nonblocking behavior, either intrinsic to the call or enabled by its recorded background argument |
 | `process` | The descriptor's headless argv, launched by the controller after the item claim | Detached with `agent_action.background = true`; use the returned `run_with`, preserve the claim and record the exit/result as `agent_reported` |
 | `manual` | No usable automatic route, or a person-only approval/remedy is outstanding | Return the printed brief/refusal honestly; never replace this with guessed flags or foreground implementation |
 
-For example, Claude can offer a descriptor-backed nonblocking native route; Codex's native
-`spawn_agent` has unknown background/blocking facts, and Kilo's and opencode's `task` calls block,
-so the planner chooses their detached process routes instead. Copilot has no native subagent call
-on record and likewise uses `run`/`process` when those facts and approvals allow. This is illustrative,
-not a second capability table: the README's generated delegate table and the worker's descriptor are
-the complete per-harness source. Repeated planner regressions in `tests/test_spawn_plan.py`, including
-`B-control-session-foreground`, bind Codex, Kilo, opencode, Claude, unknown native behavior and the
-missing-background-argument fallback.
+The scoped Codex call returns a handle while the worker runs and needs no background argument.
+When the verified native call is unavailable, report the blocked Codex-to-Codex launch. Host logins
+and API routes require a different worker harness and explicit operator approval for the launch.
+[Spawn plan reference](../ddflow/spawn-plan.md)
 
 **Capability honesty is part of the default.** A compaction hook is not a worker launcher, and a
 native subagent call is not proof of worktree isolation. Model, turn/token, effort, budget, autonomy,
