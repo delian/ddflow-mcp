@@ -674,8 +674,9 @@ def test_configured_alias_reads_only_the_declared_store(log, cfg, tmp_path, monk
     assert reads == [store]
 
 
+@pytest.mark.parametrize("removed", [False, True], ids=["moved", "removed"])
 def test_a_superseded_store_cannot_be_reassigned_to_another_harness(
-    cfg, repo, tmp_path, monkeypatch
+    cfg, repo, tmp_path, monkeypatch, removed
 ):
     """A stale shipped path disappears with its overridden owner, not under a new namespace."""
     stale = Path("~/.local/share/kilo/kilo.db").expanduser()
@@ -691,10 +692,10 @@ def test_a_superseded_store_cannot_be_reassigned_to_another_harness(
                 H.harnessreg.TranscriptStore("kilo", "~/.local/share/kilo/kilo.db", "question"),
                 H.harnessreg.TranscriptStore("other", "~/other/kilo.db", "question"),
             )
-        return (
-            H.harnessreg.TranscriptStore("kilo", str(override), "question"),
-            H.harnessreg.TranscriptStore("other", str(other), "question"),
+        moved = (
+            () if removed else (H.harnessreg.TranscriptStore("kilo", str(override), "question"),)
         )
+        return (*moved, H.harnessreg.TranscriptStore("other", str(other), "question"))
 
     monkeypatch.setattr(H.harnessreg, "session_stores", stores)
     assert H._session_stores(cfg) == []
