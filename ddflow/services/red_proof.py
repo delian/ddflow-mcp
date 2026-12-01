@@ -19,6 +19,7 @@ through the command-gate runner. No network, agent or provider is involved.
 
 from __future__ import annotations
 
+import re
 import shlex
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field, replace
@@ -251,6 +252,28 @@ def _names_pytest(command: str) -> bool:
     return any(PurePosixPath(w).name in ("pytest", "py.test") for w in words)
 
 
+_IGNORES = re.compile(r"--ignore(?:-glob)?\b")
+#: Where pytest reads options a command line does not show.
+_CONFIG_FILES = ("pytest.ini", "tox.ini", "setup.cfg", "pyproject.toml")
+
+
+def _ignores_paths(command: str, tree: Path) -> bool:
+    """Whether the command or the project's pytest config leaves paths out of the run: such a
+    suite is narrowed, and pytest does not count what it ignored."""
+    texts = [command]
+    for name in _CONFIG_FILES:
+        try:
+            texts.append((tree / name).read_text(encoding="utf-8"))
+        except (OSError, UnicodeError):
+            continue
+    return any(_IGNORES.search(t) for t in texts)
+
+
+def _masked(outcome: str, counts: dict[str, int]) -> bool:
+    """A run said to pass whose own summary reports failures: the exit status was masked."""
+    return outcome == PASSED and bool(counts.get(FAILED) or counts.get("error"))
+
+
 def _execute(
     tree: Path, gdef: GateDef, command: str, run: dict[str, Any]
 ) -> tuple[str, dict[str, Any], str]:
@@ -313,7 +336,12 @@ def _run_named(
         "already_red": tuple(i for i in failing if i in red),
     }
     counts = TC.counts_of(said["counts"])
-    if outcome == PASSED and counts.get("deselected"):
+    if _masked(outcome, counts):
+        said.update(
+            result=UNAVAILABLE,
+            why="the exit status disagrees with the failures the summary reports",
+        )
+    elif outcome == PASSED and counts.get("deselected"):
         said.update(result=PARTIAL, why=f"{counts['deselected']} test(s) were deselected")
     elif outcome == PASSED and not counts.get(PASSED):
         said.update(result=UNAVAILABLE, why=f"no test passed in {_some(tests)}")
@@ -349,7 +377,7 @@ def _run_suite(
     is no pass."""
     if not _names_pytest(gdef.command) or not TS.run_command(gdef.command, ["test_any.py"], tree):
         return {"result": UNAVAILABLE, "why": "the test command does not run pytest"}
-    if not SS._runs_whole_suite(replace(gdef, id=GATE_ID)):
+    if not SS._runs_whole_suite(replace(gdef, id=GATE_ID)) or _ignores_paths(gdef.command, tree):
         return {
             "result": UNAVAILABLE,
             "why": "the test command is narrowed to test files, not a whole suite",
@@ -357,6 +385,12 @@ def _run_suite(
     outcome, ev, output = _execute(tree, gdef, gdef.command, run)
     said = _said(gdef.command, outcome, ev)
     counts = TC.counts_of(said["counts"])
+    if _masked(outcome, counts):
+        return {
+            **said,
+            "result": UNAVAILABLE,
+            "why": "the exit status disagrees with the failures the summary reports",
+        }
     if outcome in (PASSED, FAILED) and counts.get("deselected"):
         return {**said, "result": PARTIAL, "why": f"{counts['deselected']} test(s) were deselected"}
     if outcome == FAILED and TS.fail_fast(gdef.command):

@@ -848,3 +848,22 @@ def test_a_suite_that_never_started_is_not_said_to_have_run(repo: Path) -> None:
         patch.setattr(RP, "load_gates", lambda *a, **k: gates)
         proof = RP.prove(repo, cfg, source_sha=source, target_sha=target)
     assert proof.result == "unavailable" and "whole suite run" not in proof.text()
+
+
+def test_a_masked_exit_status_cannot_hide_failures(repo: Path) -> None:
+    """`|| true` makes pytest's failures exit 0: the summary still says failed."""
+    _project(
+        repo, {"tests/test_far.py": "def test_far():\n    assert 0\n"}, command=f"{PYTEST} || true"
+    )
+    code, said = _merge(repo, "T1", {"pyproject.toml": "[project]\nname = 'x'\n"})
+    _held(repo, code, said, "unavailable", "exit status")
+
+
+def test_a_command_that_ignores_paths_is_not_a_whole_suite(repo: Path) -> None:
+    _hub_project(
+        repo,
+        {"tests/test_far.py": "def test_far():\n    assert 0\n"},
+        command=f"{PYTEST} --ignore=tests/test_far.py",
+    )
+    code, said = _merge(repo, "T1", CALC_OK)
+    _held(repo, code, said, "whole suite", "narrowed")
