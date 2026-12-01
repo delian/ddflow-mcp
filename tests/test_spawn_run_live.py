@@ -434,3 +434,27 @@ def test_unreadable_identity_storage_fails_without_emitting_a_plan(tmp_path, mon
     assert out.exit == O.FAIL
     assert out.data["plan"] == {}
     assert "lane registry could not be read" in out.reason
+
+
+def test_one_call_reports_the_identity_of_the_lane_it_started(tmp_path, monkeypatch):
+    from ddflow.api import spawn_run
+
+    name = "lane-kilo-bbbb"
+    monkeypatch.setattr(
+        spawn_run, "run", lambda *a, **kw: O.ok("spawn", lane={"id": name, "holder": name})
+    )
+    preview = P.Plan(worker="kilo", master="claude", ready=True, route="run").to_dict()
+    preview["identity"] = {"agent": "preview-kilo-cccc"}
+    preview["run"]["call"] = {"mcp": {"arguments": {"template": "kl", "item": "X1"}}}
+
+    out = API._engine(tmp_path, preview, "", _inputs("kilo"), False, None, 0, "lead")
+
+    assert out.ok
+    identity = out.data["plan"]["identity"]
+    assert identity == {
+        "agent": name,
+        "env": {"DDFLOW_AGENT": name},
+        "flag": f"--agent {name}",
+        "mcp": {"as_agent": name},
+    }
+    assert preview["identity"]["agent"] == "preview-kilo-cccc"

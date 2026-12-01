@@ -405,6 +405,8 @@ def _engine(
     call = data["run"]["call"]
     args = call["mcp"]["arguments"]
     run = SR.run(repo, template=args["template"], item=args["item"], depth=depth, agent=agent)
+    if run.ok:
+        data = {**data, "identity": P.identity_for(run.data["lane"]["holder"])}
     started = replace(
         run, data={**run.data, "plan": data, "engine": engine}
     )  # never mutate a reply

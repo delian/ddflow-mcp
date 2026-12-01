@@ -494,6 +494,15 @@ def _unverified(spec: Spec, inp: Inputs, p: Plan, model: str) -> None:
         )
 
 
+def identity_for(name: str) -> dict[str, Any]:
+    return {
+        "agent": name,
+        "env": {"DDFLOW_AGENT": name},
+        "flag": f"--agent {name}",
+        "mcp": {"as_agent": name},
+    }
+
+
 def _describe(spec: Spec, inp: Inputs, p: Plan, profile: str, name: str) -> None:
     """The caps in force, the worker's identity and the permissions profile, refused or not."""
     f = inp.facts
@@ -504,12 +513,7 @@ def _describe(spec: Spec, inp: Inputs, p: Plan, profile: str, name: str) -> None
         "budget_usd": spec.budget_usd,
         "budget_ceiling_usd": inp.budget_ceiling,
     }
-    p.identity = {
-        "agent": name,
-        "env": {"DDFLOW_AGENT": name},
-        "flag": f"--agent {name}",
-        "mcp": {"as_agent": name},
-    }
+    p.identity = identity_for(name)
     p.permissions = {
         "profile": profile,
         "flags": list(f.permissions.get(profile, ())) if f and profile else [],
