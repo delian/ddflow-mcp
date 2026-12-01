@@ -512,7 +512,7 @@ command parser (`python -m ddflow.surfaces.command_table README.md` rewrites it,
 `ddflow pins regenerate` does so after a merge), so a command added on another branch never
 needs a line written by hand here.
 
-<!-- ddflow:begin README/commands sha=cada22a9e4d0 -->
+<!-- ddflow:begin README/commands sha=484d798af454 -->
 <details><summary>All 124 commands</summary>
 
 | Command | What it does |
@@ -611,12 +611,12 @@ needs a line written by hand here.
 | `ddflow mcp` | run the MCP stdio server over this repository |
 | `ddflow search` | search tasks, phases, bugs, research, decisions, lessons, sessions, prompts, rules, skills, agents, jobs… |
 | `ddflow identify` | who this shell is and which layer named it (declaring is `--agent` / DDFLOW_AGENT) |
-| `ddflow list` | list tasks, phases, bugs, research notes, lessons or sessions (what `<kind> list` shows); `search --query… |
+| `ddflow list` | list tasks, phases, bugs, research notes, decisions, lessons or sessions (what `<kind> list` shows); `search… |
 | `ddflow archdeps` | the external-dependency census: families, importing modules, home, violations |
 | `ddflow changes` | what changed in the log since you last looked: rules, decisions, lessons; binding first |
 | `ddflow checkpoint` | commit the event shards alone, mid-task, so a clone or pull sees the log |
 | `ddflow constellation` | the manifest of sibling projects: list, add, edit, remove, history, sync |
-| `ddflow dispatch` | bounded dispatch@2 actions with exact calls, stable cursors and peer-safe refill |
+| `ddflow dispatch` | bounded dispatch@2 actions with exact calls, stable fingerprints and peer-safe refill |
 | `ddflow suggest` | send a bounded change to the lease holder of an item, as a suggestion |
 | `ddflow handoff` | print the handoff pack: queue, fleet, what to resume with its command, pending asks, schedules, directives… |
 | `ddflow lease` | the lease holders and how long each has been quiet (idle ones flagged); the holders of `lanes --coordinator` |
@@ -760,7 +760,7 @@ ddflow.surfaces.tool_table README.md` rewrites it, and refuses a table edited by
 given `--force`) and a test fails when it differs, so its count, groups and tiers cannot
 drift. The groups are the ones `ddflow help` prints.
 
-<!-- ddflow:begin README/tools sha=2c13dac29746 -->
+<!-- ddflow:begin README/tools sha=27ac7c7a85f6 -->
 **Profiles** (`[mcp].tools`; nothing a profile hides is removed: every tool and every old name stays callable):
 
 - `lean` (17 tools): the default (`[mcp].tools = auto`): the 10 hot singles and 7 families
@@ -865,7 +865,7 @@ drift. The groups are the ones `ddflow help` prints.
 | Gates and review | `ddflow_gate_verify` | core | Break what a gate guards and require it to NOTICE: applies each mutation registered on the gate, runs it… |
 | Gates and review | `ddflow_pins` | all | BEFORE rewording an instruction file (rulebook, driver, AGENTS.md, CLAUDE.md, prompt template): which of its… |
 | Gates and review | `ddflow_review` | core | Run the configured cross-family reviewer over an item's diff and record the result: the critic gate… |
-| Gates and review | `ddflow_review_triage` | standard | Record your triage of ONE finding of an item's recorded `ddflow review`: it is refuted (probe = the run that… |
+| Gates and review | `ddflow_review_triage` | standard | Triage ONE recorded finding: refuted (probe proves false) or confirmed (probe names fix/test). |
 | Gates and review | `ddflow_reviewers_detect` | all | Probe well-known local ports for an OpenAI-compatible model server (ollama, vLLM, LM Studio, llama.cpp… |
 | Gates and review | `ddflow_reviewers_list` | standard | Show the configured reviewers, their families and which gates they serve. |
 | Gates and review | `ddflow_tests` | standard | AFTER EACH CHANGE: the tests your change reaches (changed tests, tests importing a changed module directly… |
@@ -907,12 +907,12 @@ drift. The groups are the ones `ddflow help` prints.
 | What the project remembers | `ddflow_research_add` | standard | Record a research finding. |
 | What the project remembers | `ddflow_session_ask` | all | File an approval request for a gated command (complete --force, gate skip, claim --force ...); returns its… |
 | What the project remembers | `ddflow_session_asks` | all | Your own approval requests and their state (pending, approved, spent). |
-| What the project remembers | `ddflow_session_end` | core | Close a session with a summary of what it achieved. |
-| What the project remembers | `ddflow_session_inbox` | all | Read the lane's delivered messages again: `ddflow heartbeat` delivers and RETAINS them for… |
-| What the project remembers | `ddflow_session_message` | all | Put a message in a lane's inbox: the receiver sees it, fenced as untrusted data, at its next wait, watch or… |
-| What the project remembers | `ddflow_session_note` | core | Record something that happened during a session which is neither an operator prompt nor a decision — a… |
-| What the project remembers | `ddflow_session_prompt` | core | Record the operator's prompt verbatim. |
-| What the project remembers | `ddflow_session_start` | core | Open a session for provenance logging. |
+| What the project remembers | `ddflow_session_end` | core | Close a session with a summary another reader can use to understand its outcome. |
+| What the project remembers | `ddflow_session_inbox` | all | Pick up a local inbox notice, inspect a receipt, or acknowledge pickup. |
+| What the project remembers | `ddflow_session_message` | all | Queue a fenced notice for a verified session, lane, or legacy agent. |
+| What the project remembers | `ddflow_session_note` | core | Record a session note, such as a surprise, dead end, or change of approach. |
+| What the project remembers | `ddflow_session_prompt` | core | Record the operator's prompt once per turn, with secrets redacted before writing. |
+| What the project remembers | `ddflow_session_start` | core | Open a provenance session and optionally register a local inbox. |
 | What the project remembers | `ddflow_session_withdraw` | all | Take back your own approval request while it waits (the asker only). |
 | What the project remembers | `ddflow_similar` | core | 'IS THIS ALREADY FILED?' -- the existing records most like a text, BEFORE you file a bug, task, lesson or… |
 | What the project remembers | `ddflow_work_path` | all | A lane's or item's work dir, made if missing (default yours); all=true lists. |

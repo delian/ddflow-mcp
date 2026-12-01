@@ -4969,8 +4969,8 @@
                           binding first
       checkpoint          commit the event shards alone, mid-task, so a clone or pull sees the log
       constellation       the manifest of sibling projects: list, add, edit, remove, history, sync
-      dispatch            bounded dispatch@2 actions with exact calls, stable cursors and peer-safe
-                          refill
+      dispatch            bounded dispatch@2 actions with exact calls, stable fingerprints and peer-
+                          safe refill
       suggest             send a bounded change to the lease holder of an item, as a suggestion
       handoff             print the handoff pack: queue, fleet, what to resume with its command,
                           pending asks, schedules, directives, reports, preferences, machine, risks
