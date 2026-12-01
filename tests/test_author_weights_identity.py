@@ -19,6 +19,8 @@ SAME = [
     ("qwen3-32b", "Qwen3-32B-AWQ"),
     ("qwen3-32b", "qwen3-32b-GPTQ-4bit"),
     ("qwen3-32b", "qwen3-32b.IQ4_XS.gguf"),
+    ("qwen3-32b", "qwen3-32b-IQ1_S.gguf"),
+    ("qwen3-32b", "qwen3-32b-IQ1_M.gguf"),
     ("qwen3-32b", "qwen3-32b@q4_k_m"),
     ("Qwen3.8-Flash-Next", "Qwen/Qwen3.8-Flash-Next-FP8"),
     ("qwen3:32b", "hf.co/bartowski/Qwen_Qwen3-32B-GGUF:Q4_K_M"),
@@ -26,6 +28,7 @@ SAME = [
     ("deepseek-ai/DeepSeek-V4.1-Flash", "deepseek-v4.1-flash:latest"),
     ("gpt-oss:120b", "gpt-oss:120b-cloud"),
     ("qwen3:32b", "ollama:qwen3:32b"),
+    ("qwen3:32b", "acme:qwen3:32b"),
     ("qwen3:latest", "qwen3:8b"),  # the tag hides the size: not shown to differ
     # naming style
     ("llama3.1:8b", "meta-llama/Meta-Llama-3.1-8B-Instruct"),

@@ -32,7 +32,7 @@ _END = r"(?!\.\d|[a-z0-9])"
 
 #: Quantisation, precision and file format: the same weights, stored differently.
 _FORMAT = re.compile(
-    r"(?<![a-z0-9])(?:i?q[2-8](?:-(?:k|0|1|s|m|l|xs|xxs|xl|nl))*|(?:bf|fp|f)(?:4|8|16|32)|nf4"
+    r"(?<![a-z0-9])(?:i?q[1-8](?:-(?:k|0|1|s|m|l|xs|xxs|xl|nl))*|(?:bf|fp|f)(?:4|8|16|32)|nf4"
     r"|int[48]|[2-8]-?bit|\d+(?:\.\d+)?-?bpw|w\d+a\d+|awq|gptq|exl[23]|gguf|ggml|mlx|bnb|dwq"
     r"|qat|ud|i1|imat(?:rix)?|safetensors|onnx|unsloth|quant(?:ized)?)(?![a-z0-9])"
 )
@@ -46,6 +46,7 @@ _SIZE = re.compile(_START + r"(?:\d+x)?\d+(?:\.\d+)?[bm]" + _END)
 _ACTIVE = re.compile(_START + r"a\d+b" + _END)
 #: An organisation repeated in front of the model's own name (`Meta-Llama`, `google gemma`).
 _ORGS = ("meta", "google", "mistralai")
+_DEPLOYMENT_TAG_COLONS = 2
 
 
 def _leaf(model: str) -> str:
@@ -55,7 +56,14 @@ def _leaf(model: str) -> str:
 
 def _parts(model: str) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
     """(name, sizes, stamps) of an id; an empty name when it names no model."""
-    s = _SERVER.sub("", _leaf(model))
+    s = _leaf(model)
+    # A provider deployment can add an unnamed prefix before another server tag:
+    # `acme:qwen3:32b`. It has two colons, unlike a model tag such as `qwen3:32b`.
+    if s.count(":") >= _DEPLOYMENT_TAG_COLONS:
+        head, rest = s.split(":", 1)
+        if head and not re.search(r"\d", head):
+            s = rest
+    s = _SERVER.sub("", s)
     s = _BEDROCK_REV.sub("", _BEDROCK.sub("", s))
     s = re.sub(r"[\s_:@-]+", "-", s)
     s = _SERVING.sub("", _FORMAT.sub("", s))
