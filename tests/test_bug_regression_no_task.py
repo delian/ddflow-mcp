@@ -91,6 +91,28 @@ def test_branch_only_fix_verifies_the_named_repair_and_current_head(repo):
     assert proof["prefix_outcome"] == "failed" and proof["fix_outcome"] == "passed"
 
 
+def test_branch_only_proof_refuses_when_current_head_regresses_after_the_repair(repo):
+    wt = _found_in_task(repo, branch_only=True)
+    repair = subprocess.check_output(["git", "-C", str(wt), "rev-parse", "HEAD"], text=True).strip()
+    (wt / "src.py").write_text("def f():\n    return 1\n")
+    _commit(wt, "reintroduce the defect after the named repair")
+
+    code, out, err = run_cli(
+        repo,
+        "bug",
+        "fixed",
+        "B1",
+        "--regression-test",
+        "tests/test_f.py::test_f",
+        "--fix-commit",
+        repair,
+    )
+
+    assert code == REFUSED, out + err
+    assert "does not pass on the fixed tree (failed" in out + err
+    assert not [event for event in EventLog(repo).read_all() if event.kind == "bug.fixed"]
+
+
 @pytest.mark.parametrize(
     ("source", "reason"),
     [
