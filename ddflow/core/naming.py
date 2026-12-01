@@ -83,6 +83,10 @@ class NameRefused(ValueError):
     """A name could not be made or used; the message says why and what to do."""
 
 
+class NameCollision(NameRefused):
+    """The naming policy exhausted its available candidates."""
+
+
 @dataclass(frozen=True)
 class Resolved:
     """A name and where it came from."""
@@ -237,12 +241,12 @@ def generate(
             return Resolved(name, GENERATED)
         used.add(fold(name))
         if n.on_collision == "refuse":
-            raise NameRefused(
+            raise NameCollision(
                 f"the name {name!r} is already taken by another agent "
                 "([naming].on_collision = refuse): launch again for a new suffix, or set "
                 "on_collision = suffix"
             )
-    raise NameRefused(
+    raise NameCollision(
         f"no free name after {n.max_tries} tries for {name or n.template!r}: widen the template with "
         "{rand} or a longer [naming].rand_length"
     )

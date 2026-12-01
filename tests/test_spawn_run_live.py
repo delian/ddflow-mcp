@@ -458,3 +458,43 @@ def test_one_call_reports_the_identity_of_the_lane_it_started(tmp_path, monkeypa
         "mcp": {"as_agent": name},
     }
     assert preview["identity"]["agent"] == "preview-kilo-cccc"
+
+
+def test_impossible_naming_policy_uses_configuration_refusal_on_all_routes(tmp_path, monkeypatch):
+    SR, template, cfg = _fake_launch(monkeypatch, tmp_path, lambda *a, **kw: O.ok("claim"))
+    cfg.naming.template = "excessively-long-prefix-{role}-{rand}"
+    cfg.naming.max_length = 16
+    log = NS(agent_id="lead", shards=lambda: [])
+    st = NS(items={})
+    monkeypatch.setattr(API, "_load", lambda *a: (log, cfg, st))
+    api = API.spawn(tmp_path, plan=True, worker="hermes", model="m", master="claude")
+    pure = P.plan(_spec("kilo"), _inputs("kilo", naming=cfg.naming))
+    supervised = SR._start(tmp_path, template, "X1", "lead", 0)
+
+    assert api.exit == supervised.exit == O.REFUSED
+    for row in (api.data["refused"][0], pure.refused[0], supervised.data["refused"][0]):
+        assert row["code"] == "identity_configuration"
+        assert "max_length" in row["reason"]
+        assert row["next"] == "ddflow config --explain --filter naming"
+
+
+def test_wrong_reservation_directory_type_is_a_storage_failure(tmp_path, monkeypatch):
+    cfg = Config()
+    log = NS(agent_id="lead", shards=lambda: [])
+    st = NS(items={})
+    monkeypatch.setattr(API, "_load", lambda *a: (log, cfg, st))
+    plans = REG.directory(tmp_path) / "plans"
+    plans.parent.mkdir(parents=True)
+    plans.write_text("not a directory")
+    attempts = []
+
+    def draw(_alphabet):
+        attempts.append("b")
+        return "b"
+
+    monkeypatch.setattr(naming.secrets, "choice", draw)
+    out = API.spawn(tmp_path, plan=True, worker="hermes", model="m", master="claude")
+
+    assert out.exit == O.FAIL
+    assert "could not be reserved" in out.reason
+    assert len(attempts) == cfg.naming.rand_length

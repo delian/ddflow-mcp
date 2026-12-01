@@ -139,6 +139,17 @@ def _refuse(p: Plan, code: str, reason: str, nxt: str) -> None:
     p.refused.append({"code": code, "reason": reason, "next": nxt})
 
 
+def identity_refusal(exc: naming.NameRefused, retry: str) -> dict[str, str]:
+    """One configuration or collision refusal for all launch routes."""
+    if isinstance(exc, naming.NameCollision):
+        return {"code": "identity_collision", "reason": str(exc), "next": retry}
+    return {
+        "code": "identity_configuration",
+        "reason": str(exc),
+        "next": "ddflow config --explain --filter naming",
+    }
+
+
 def agent_name(
     spec: Spec,
     *,
@@ -622,7 +633,7 @@ def plan(spec: Spec, inp: Inputs) -> Plan:
             hostname=inp.hostname,
         )
     except naming.NameRefused as exc:
-        _refuse(p, "identity_collision", str(exc), _again(spec))
+        p.refused.append(identity_refusal(exc, _again(spec)))
         return p
     profile = _checks(spec, inp, p, model, name)
     _describe(spec, inp, p, profile, name)

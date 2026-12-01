@@ -214,6 +214,8 @@ def reserve_name(
     plans = directory(repo) / "plans"
     marker = plans / lane
     with fsio.file_lock(directory(repo) / ".identity.lock", timeout_s):
+        if plans.exists() and not plans.is_dir():
+            raise NotADirectoryError(f"the launch reservation path is not a directory: {plans}")
         _prune_plan_names(plans, now, max_age_s)
         if marker.exists() or path(repo, lane).exists():
             raise FileExistsError(lane)

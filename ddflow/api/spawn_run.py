@@ -29,6 +29,7 @@ from ..services.lanes import endpoint as E
 from ..services.lanes import launch as LN
 from ..services.lanes import launch_template as T
 from ..services.lanes import registry as REG
+from ..services.spawn import plan as P
 from ..services.spawn import run as R
 from ..services.spawn import stop as ST
 from ..services.swarm import lanehooks as LH
@@ -237,8 +238,8 @@ def _start(repo: Path, t: T.Template, item: str, caller: str, depth: int) -> O.O
     try:
         entry = _reserve(repo, cfg, t, item, caller, depth, log, st)
     except naming.NameRefused as exc:
-        reason = f"the lane identity could not be allocated: {exc}"
-        return O.refused("spawn", reason, refused=[], text=reason)
+        retry = f"ddflow spawn --run --template {shlex.quote(t.name)} --item {shlex.quote(item)}"
+        return _refused([R.Refusal(**P.identity_refusal(exc, retry))])
     except OSError as exc:
         return O.failed("spawn", f"the lane registry could not allocate an identity: {exc}")
     lane = entry.lane

@@ -3,9 +3,10 @@
 XA-spawn-plan. Resolves what the planner needs (the caller's harness, whether ddflow runs
 remotely, the worker's facts and binary, the item and its brief, a model route and the NAME of its
 key, whether `spawn --run` could start the worker: the knob, the kill file, the approved
-templates, AA-spawn-plan-fixes) and hands it to the pure planner (`services.spawn.plan`). It starts
-nothing and claims nothing; the one thing it writes is the brief file a `{prompt_file}` argv reads,
-git-ignored under `.ddflow/local/spawn/briefs/` (only when ddflow runs on the caller's machine).
+templates, AA-spawn-plan-fixes) and hands it to the pure planner (`services.spawn.plan`). Planning
+writes git-ignored identity locks and expiring plan reservations in the project. It also writes the
+brief file a `{prompt_file}` argv reads under `.ddflow/local/spawn/briefs/` when ddflow runs on the
+caller's machine. The caller receives launch instructions and owns any subsequent claim or start.
 A refused plan is exit 3 with the exact next call in each entry (r-no-shell: a caller that cannot
 run it itself is told what to run). That no-start guarantee is `--plan`'s: the one-call ENGINE
 (`--worker W --item I` with neither `--plan` nor `--run`, P-spawn.engine) claims and starts the
@@ -343,12 +344,12 @@ def _dispatch(  # noqa: PLR0913 -- one parameter per field of the worker spec
     try:
         inp = _inputs(Path(repo), spec, master, remote, agent)
     except N.NameRefused as exc:
-        row = {"code": "identity_collision", "reason": str(exc), "next": P._again(spec)}
+        row = P.identity_refusal(exc, P._again(spec))
         who, _ = _master(master, _env.DEFAULT.snapshot())
         data = P.Plan(worker=spec.worker, master=who, brief=spec.task, refused=[row]).to_dict()
         return O.refused(
             "spawn",
-            f"identity_collision: {exc} -- next: {row['next']}",
+            f"{row['code']}: {exc} -- next: {row['next']}",
             plan=data,
             text=R.refusals(data),
             engine={} if plan else CH.choose(data).to_dict(),
