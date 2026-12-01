@@ -522,7 +522,7 @@ def merge_verdict(cfg: Any, state: MainState, item: str, *, proof: Any = None) -
     if mode == "promiscuous":
         if proof is not None and proof.ok:
             return "", (
-                f"{text}: landing {item}, its tests passed standalone "
+                f"{text}: landing {item} after its standalone check "
                 f"([merge].when_main_red = promiscuous); {proof.text()}"
             )
         said = proof.text() if proof is not None else "no standalone run was made"

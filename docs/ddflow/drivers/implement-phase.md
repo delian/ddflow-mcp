@@ -286,8 +286,8 @@ ddflow release <ID>
 unknown, the last verified sha, the failing tests split into known-red and new, the owner item
 and the fix task; `ddflow status` and the brief show it. While it is red, the default
 `[merge].when_main_red = promiscuous` lands a merge only when the change's own tests pass
-standalone (the source merged with the target); a failure, a code file no test covers or a run
-that could not happen holds it. `hold` refuses every merge but the fix, `warn` lands with a
+standalone (the source merged with the target; the whole suite too when they cannot be narrowed);
+a new failure, a code file no test covers or a run that could not happen holds it. `hold` refuses every merge but the fix, `warn` lands with a
 warning, `allow` lands without one. Fix what the refusal names or land the red's fix task first;
 loosening the knob is the operator's (`docs/guide/main-state.md`). Known-red ids never make the
 branch red.

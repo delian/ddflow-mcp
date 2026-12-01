@@ -164,10 +164,38 @@ def test_a_code_file_no_test_covers_holds(repo: Path) -> None:
     _held(repo, code, said, "no test", "pkg/lonely.py")
 
 
-def test_a_docs_only_change_with_no_covering_test_holds(repo: Path) -> None:
+def test_a_docs_only_change_with_no_covering_test_lands_as_documents_only(repo: Path) -> None:
+    """Operator 2026-12-01: merge it, recorded as documents only, nothing to run."""
     _project(repo)
-    code, said = _merge(repo, "T1", {"notes.md": "words\n"})
-    _held(repo, code, said, "no test")
+    _change(repo, "T1", {"notes.md": "words\n", "docs/picture.png": "not really\n"})
+    holder = _state(repo).items["T1"].lease.holder
+    said: list[str] = []
+    result = api.merge_item(repo, "T1", agent=holder, on_progress=said.append)
+    assert result.exit == 0, getattr(result, "reason", "")
+    proof = result.data["red_proof"]
+    assert proof["result"] == "documents-only" and proof["tests"] == []
+    assert "documents only, nothing to run" in "\n".join(said)
+
+
+def test_a_document_a_failing_test_reads_is_not_documents_only(repo: Path) -> None:
+    _project(
+        repo,
+        {
+            "notes.md": "words\n",
+            "tests/test_notes.py": (
+                "from pathlib import Path\n\n\ndef test_notes():\n"
+                "    assert Path('notes.md').read_text() == 'words\\n'\n"
+            ),
+        },
+    )
+    code, said = _merge(repo, "T1", {"notes.md": "other words\n"})
+    _held(repo, code, said, "tests/test_notes.py::test_notes")
+
+
+def test_a_program_file_under_docs_is_not_a_document(repo: Path) -> None:
+    _project(repo)
+    code, said = _merge(repo, "T1", {"docs/conf.py": "X = 1\n"})
+    _held(repo, code, said, "no test", "docs/conf.py")
 
 
 def test_documents_beside_covered_code_need_no_test_of_their_own(repo: Path) -> None:
@@ -176,17 +204,77 @@ def test_documents_beside_covered_code_need_no_test_of_their_own(repo: Path) -> 
     assert code == 0, said
 
 
-def test_a_change_to_test_infrastructure_cannot_be_bounded(repo: Path) -> None:
+# ---- covering tests that cannot be narrowed: the whole suite (operator 2026-12-01) -----------
+
+#: test_red really fails here, and covers only `pkg/shared.py`.
+REALLY_RED = {"tests/test_red.py": "from pkg import shared\n\n\ndef test_red():\n    assert 0\n"}
+HUB_USER = {"pkg/uses_a.py": "from pkg import calc\n"}
+
+
+def _hub_project(repo: Path, extra: dict[str, str] | None = None, command: str = PYTEST) -> None:
+    """`pkg/calc.py` is a hub: the selector cannot name its covering tests."""
+    _project(repo, {**HUB_USER, **REALLY_RED, **(extra or {})}, command=command)
+    run_cli(repo, "config", "gates.unit_tests_hub_importers", "1")
+
+
+def test_a_hub_change_runs_the_whole_suite_and_tolerates_a_known_red(repo: Path) -> None:
+    _hub_project(repo)
+    _change(repo, "T1", CALC_OK)
+    holder = _state(repo).items["T1"].lease.holder
+    said: list[str] = []
+    result = api.merge_item(repo, "T1", agent=holder, on_progress=said.append)
+    assert result.exit == 0, getattr(result, "reason", "")
+    proof = result.data["red_proof"]
+    assert proof["result"] == "passed" and "hub" in proof["whole_suite"]
+    assert proof["tolerated"] == [RED_ID]
+    text = "\n".join(said)
+    assert "whole suite" in text and RED_ID in text
+
+
+def test_a_new_failure_in_the_whole_suite_holds(repo: Path) -> None:
+    _hub_project(repo, {"tests/test_far.py": "def test_far():\n    assert 0\n"})
+    code, said = _merge(repo, "T1", CALC_OK)
+    _held(repo, code, said, "whole suite", "tests/test_far.py::test_far")
+
+
+def test_a_failing_test_of_the_change_holds_before_the_whole_suite(repo: Path) -> None:
+    _hub_project(repo)
+    code, said = _merge(repo, "T1", {"pkg/calc.py": "def double(x):\n    return 3 * x\n"})
+    _held(repo, code, said, "tests/test_calc.py::test_double")
+
+
+def test_a_known_red_test_that_covers_the_change_is_ambiguous_and_holds(repo: Path) -> None:
+    _project(repo, REALLY_RED)
+    code, said = _merge(repo, "T1", {**CALC_OK, "tests/conftest.py": "X = 1\n"})
+    _held(repo, code, said, "already red", RED_ID, "cannot be told")
+
+
+def test_a_conftest_change_runs_the_whole_suite(repo: Path) -> None:
     _project(repo)
     code, said = _merge(repo, "T1", {**CALC_OK, "tests/conftest.py": "X = 1\n"})
-    _held(repo, code, said, "tests/conftest.py")
+    assert code == 0, said
+    assert "whole suite" in said and "tests/conftest.py" in said
 
 
-def test_a_hub_change_the_selector_cannot_bound_holds(repo: Path) -> None:
-    _project(repo, {"pkg/uses_a.py": "from pkg import calc\n"})
-    run_cli(repo, "config", "gates.unit_tests_hub_importers", "1")
+def test_a_suite_that_stops_at_the_first_failure_is_partial(repo: Path) -> None:
+    _hub_project(repo, command=f"{PYTEST} -x")
     code, said = _merge(repo, "T1", CALC_OK)
-    _held(repo, code, said, "hub")
+    _held(repo, code, said, "partial")
+
+
+def test_a_whole_suite_that_times_out_holds(repo: Path) -> None:
+    slow = "import time\n\n\ndef test_far():\n    time.sleep(60)\n"
+    _hub_project(repo, {"tests/test_far.py": slow})
+    run_cli(repo, "config", "--set", "gate.unit_tests.timeout_s", "5")
+    code, said = _merge(repo, "T1", CALC_OK)
+    _held(repo, code, said, "unavailable")
+
+
+def test_the_whole_suite_queues_for_the_suite_slot_like_unit_tests() -> None:
+    from ddflow.services.gates.suite_shape import _runs_whole_suite
+
+    gate = RP.GateDef(id=RP.GATE_ID, title="t", command="uv run pytest tests/ -n {workers}")
+    assert _runs_whole_suite(gate)
 
 
 @pytest.mark.parametrize(

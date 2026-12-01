@@ -48,13 +48,23 @@ refused if the target gained anything but ddflow's own log while the tests ran. 
 - the always-run guards (`[ci].always_tests` and files declaring `ALWAYS = True`).
 
 They run with `[gate.unit_tests].command` and that gate's timeout, with the marker filter off
-(`-m ''`): a test the project's own filter would deselect has not been verified. Using a file the red test also
-uses is not by itself a reason to hold. The merge is held when a test fails (one already red on the
-branch included, and the refusal says so), when a changed code file has no covering test, when only
-the whole suite could answer (a hub module, test infrastructure, an unknown file type), when the
-command is unset or does not run pytest, and when the run is unavailable, times out, is partial or
-no test passed. A change of documents only (`[gates].doc_globs`) with no covering test is held too.
-A project whose tests are not pytest is therefore held on a red branch, as under `hold`.
+(`-m ''`): a test the project's own filter would deselect has not been verified. Using a file the
+red test also uses is not by itself a reason to hold.
+
+**When the covering tests cannot be narrowed** (a hub or core module, `conftest.py` or other test
+infrastructure, an unknown file type, an unreadable import graph) the named tests run first and then
+the whole suite, the command as written, on the same merged tree, queued for the host's suite slot
+and under its worker limit. It passes when every failure is one already red on the target. A known
+red test that is among the named tests covers the change: whether the change causes it cannot be
+told, so the merge is held and says so. A new failure, a failure that cannot be named, a suite that
+stops at its first failure, times out, is partial or could not run holds too.
+
+The merge is also held when a test of the change fails, when a changed code file has no covering
+test, when the command is unset or does not run pytest, and when a run is unavailable, times out, is
+partial or no test passed. A change of documents only (`[gates].doc_globs`; a `.py` file is never a
+document) with no covering test lands, recorded as `documents-only`: "documents only, nothing to
+run". A document a test reads is run like any other change. A project whose tests are not pytest is
+therefore held on a red branch, as under `hold`.
 
 The run's source, target and merged tree, its tests, command, counts and result are printed as
 merge progress and returned as `red_proof`; the full output is kept under `.ddflow/runs/`.
@@ -65,8 +75,8 @@ current head against the base's tip on the remote, so a newer head is run again;
 be read holds, and a base that moved during the run is run again at the next sync. The forge takes
 no expected base, so a commit reaching the base between that check and the forge's merge is not
 seen; nor is one reaching a local target between the same check and `git merge`. `pr_merge = "auto"` is not requested while the base is red: the forge would merge later,
-past any run. One requested while the base was green stays with the forge even if the base turns
-red before it merges. A merge a person makes on the forge is theirs.
+past any run. One requested while the base was green is allowed to stay with the forge even if the
+base turns red before it merges (an operator decision). A merge a person makes on the forge is theirs.
 
 `UNKNOWN` at a resolved head means no red was established (no suite record, or a post-merge check
 that did not run tests), so no policy applies. A target that cannot be resolved is different: every

@@ -6,9 +6,12 @@ with the fixed target commit, in a throwaway detached worktree (`ci.scratch.merg
 
 The tests are the test files the change adds or modifies, the tests the project's selector
 (`testselect`, with the `[gates]` bounds but no file budget) finds for each changed code file,
-and the always-run guards. Anything that cannot be determined or run holds: a code file no test
-covers, a selection only the whole suite could answer, a command that is not pytest, a timeout, a
-partial result, a run in which no test passed. Could-not-run is never passed.
+and the always-run guards. Where the covering tests cannot be narrowed (a hub module, test
+infrastructure, an unreadable graph) the whole suite runs as well, and only failures already red
+on the target are tolerated -- none of them among the named tests, for which nobody can tell
+whether the change causes the failure. Anything else holds: a code file no test covers, a command
+that is not pytest, a timeout, a partial result, a run in which no test passed. Could-not-run is
+never passed. One change has nothing to run: documents only, with no covering test.
 
 Ports: git and worktrees through `infra.worktree`, selection through `testselect`, the run
 through the command-gate runner. No network, agent or provider is involved.
@@ -17,7 +20,7 @@ through the command-gate runner. No network, agent or provider is involved.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -28,9 +31,11 @@ from ..infra import proc as P
 from ..infra import worktree as W
 from . import changes as CH
 from . import ci_scope as CS
+from . import flakes as FK
 from . import mainwatch as MW
 from . import testscope as TSC
 from . import testselect as TS
+from .ci.runner_stages import TESTS_FAILED
 from .ci.scratch import merge_tree
 from .ci.types import CONFLICT
 from .gates import runner as G
@@ -43,6 +48,8 @@ UNAVAILABLE = "unavailable"
 PARTIAL = "partial"
 #: No bounded set of tests could be named for the change, so nothing was run.
 UNDETERMINED = "undetermined"
+#: Every changed file is a document and no test covers any: nothing to run (operator 2026-12-01).
+DOCUMENTS_ONLY = "documents-only"
 
 #: The id the run goes by. Not `unit_tests`: that id is result-cached by a key that leaves
 #: documents out, and a proof must run on the content it is about.
@@ -70,6 +77,10 @@ class Proof:
     failing: tuple[str, ...] = ()
     #: The failing ids that were already failing on the working branch.
     already_red: tuple[str, ...] = ()
+    #: Why the whole suite ran too ("" when the covering tests could be named).
+    whole_suite: str = ""
+    #: Failures of the whole suite that were already red on the target and cover no named test.
+    tolerated: tuple[str, ...] = ()
     #: Hub modules the import walk did not pass (`[gates].unit_tests_hub_importers`).
     cut_at: tuple[str, ...] = ()
     counts: str = ""
@@ -77,7 +88,7 @@ class Proof:
 
     @property
     def ok(self) -> bool:
-        return self.result == PASSED
+        return self.result in (PASSED, DOCUMENTS_ONLY)
 
     def text(self) -> str:
         out = (
@@ -89,14 +100,19 @@ class Proof:
             out += f"; {self.why}"
         if self.tests:
             out += f"; tests: {_some(self.tests)}"
+        if self.whole_suite:
+            out += f"; whole suite run because {self.whole_suite}"
         if self.counts:
             out += f"; {self.counts}"
         if self.failing:
             out += f"; failing: {_some(self.failing)}"
         if self.already_red:
-            out += "; already red on the working branch and covering this change: " + _some(
-                self.already_red
+            out += (
+                "; already red on the working branch and covering this change, so whether the "
+                f"change causes it cannot be told: {_some(self.already_red)}"
             )
+        if self.tolerated:
+            out += f"; known red, not covering this change, tolerated: {_some(self.tolerated)}"
         return out
 
     def evidence(self) -> dict[str, Any]:
@@ -112,6 +128,7 @@ class _Chosen:
     cut_at: tuple[str, ...] = ()
     result: str = ""
     why: str = ""
+    unnarrowed: str = ""  #: why the named tests are not enough: run the whole suite too
 
 
 def _undetermined(why: str) -> _Chosen:
@@ -119,77 +136,134 @@ def _undetermined(why: str) -> _Chosen:
 
 
 def _covering(
-    cfg: Config, tree: Path, base: str, listed: list[str], group: list[str], required: bool
-) -> tuple[set[str], set[str], _Chosen | None]:
-    """``(tests, hubs not passed, why not)`` the selector gives for ``group``."""
-    bounds = {**TSC.limits(cfg), "max_files": 0}  # a budget cut would make the run partial
-    sel = TS.select(tree, base, changed=group, listed=listed, **bounds)
+    cfg: Config, tree: Path, base: str, listed: list[str], group: list[str]
+) -> TS.Selection | None:
+    """What the selector gives for ``group``; a file budget would make the run partial."""
+    bounds = {**TSC.limits(cfg), "max_files": 0}
+    return TS.select(tree, base, changed=group, listed=listed, **bounds)
+
+
+def _not_narrowed(group: list[str], sel: TS.Selection) -> str:
+    """Why ``sel`` does not name every test of ``group``, or ""."""
+    if why := CS._infrastructure(group):
+        return why
     named = _some(group)
-    why = None
-    tests: set[str] = set()
-    cut_at: set[str] = set()
-    if sel is None:
-        why = _Chosen(result=UNAVAILABLE, why=f"the selector could not read {named}")
-    elif sel.full:
-        why = _undetermined(f"no bounded set of tests covers {named}: {sel.full}")
-    elif sel.unparsed:
-        why = _undetermined(f"coverage of {named} is unknown: unread {_some(sel.unparsed)}")
-    elif sel.cut:
-        why = _Chosen(result=PARTIAL, why=f"the selection for {named} was cut")
-    else:
-        tests = {t.path for t in sel.tests if (tree / t.path).is_file()}
-        cut_at = set(sel.cut_at)
-        if required and not tests:
-            why = _undetermined(f"no test covers {named}")
-    return tests, cut_at, why
+    if sel.full:
+        return f"{named}: {sel.full}"
+    if sel.unparsed:
+        return f"{named}: the import graph cannot read {_some(sel.unparsed)}"
+    return f"{named}: the selection was cut" if sel.cut else ""
 
 
-def _unbounded(changed: list[str] | None, listed: list[str] | None) -> _Chosen | None:
-    """Why the change as a whole cannot be selected for, or None."""
+def _is_document(cfg: Config, path: str) -> bool:
+    """A `[gates].doc_globs` file that is no program and configures no suite: a `.py` file under
+    a docs directory is code."""
+    if path.endswith(".py") or path.rsplit("/", 1)[-1] in CS.INFRASTRUCTURE:
+        return False
+    return any(globs_match(path, g) for g in cfg.gates.doc_globs)
+
+
+def _unknown(changed: list[str] | None, listed: list[str] | None) -> _Chosen | None:
+    """Why there is nothing to select for, or None."""
     if changed is None or listed is None:
         return _Chosen(result=UNAVAILABLE, why="git could not say what the merge would change")
     if not changed:
         return _undetermined("no test can be determined: only ddflow records change")
-    if why := CS._infrastructure(changed):
-        return _undetermined(f"no test can be determined: {why}")
     return None
 
 
+@dataclass
+class _Picked:
+    """What the selector named over every group of changed files."""
+
+    tests: set[str] = field(default_factory=set)
+    cut_at: set[str] = field(default_factory=set)
+    unnarrowed: list[str] = field(default_factory=list)
+
+
+def _select_all(
+    cfg: Config, tree: Path, base: str, listed: list[str], code: list[str], docs: list[str]
+) -> _Picked | _Chosen:
+    """One selection per changed code file, so that one covered file never vouches for an
+    uncovered one, and one for the documents; a `_Chosen` when the change must be held."""
+    picked = _Picked()
+    for group, required in [([c], True) for c in code] + ([(docs, False)] if docs else []):
+        sel = _covering(cfg, tree, base, listed, group)
+        if sel is None:
+            return _Chosen(result=UNAVAILABLE, why=f"the selector could not read {_some(group)}")
+        tests = {t.path for t in sel.tests if (tree / t.path).is_file()}
+        # a document needs no covering test, nor a suffix the selector knows (a picture)
+        why = _not_narrowed(group, sel) if required or sel.full else ""
+        if why:
+            picked.unnarrowed.append(why)
+        elif required and not tests:
+            return _undetermined(f"no test covers {_some(group)}")
+        picked.tests |= tests
+        picked.cut_at |= set(sel.cut_at)
+    return picked
+
+
 def _choose(cfg: Config, tree: Path, base: str) -> _Chosen:
-    """The tests of the change ``base``..HEAD of ``tree``, one selection per changed code file
-    so that one covered file never vouches for an uncovered one."""
-    found_paths = CH.changed_paths(tree, base, include=("committed",))
-    changed = None if found_paths is None else [c for c in found_paths if not is_state(c)]
+    """The tests of the change ``base``..HEAD of ``tree``."""
+    found = CH.changed_paths(tree, base, include=("committed",))
+    changed = None if found is None else [c for c in found if not is_state(c)]
     listed = TS._listed(tree)
-    if why := _unbounded(changed, listed):
+    if why := _unknown(changed, listed):
         return why
     own = {c for c in changed if TS.is_test_file(c) and (tree / c).is_file()}
     rest = [c for c in changed if not TS.is_test_file(c)]
-    docs = [c for c in rest if any(globs_match(c, g) for g in cfg.gates.doc_globs)]
-    groups = [([c], True) for c in rest if c not in docs] + ([(docs, False)] if docs else [])
-    found: set[str] = set()
-    cut_at: set[str] = set()
-    for group, required in groups:
-        tests, hubs, refused = _covering(cfg, tree, base, listed, group, required)
-        if refused is not None:
-            return refused
-        found |= tests
-        cut_at |= hubs
-    if not own and not found:
+    docs = [c for c in rest if _is_document(cfg, c)]
+    code = [c for c in rest if c not in docs]
+    picked = _select_all(cfg, tree, base, listed, code, docs)
+    if isinstance(picked, _Chosen):
+        return picked
+    if not own and not picked.tests and not picked.unnarrowed:
+        if len(docs) == len(changed):
+            return _Chosen(result=DOCUMENTS_ONLY, why="documents only, nothing to run")
         return _undetermined(f"no test covers the change ({_some(changed)})")
-    covering = (found | set(CS.always_tests(cfg, tree))) - own
-    return _Chosen(tuple(sorted(own)), tuple(sorted(covering)), tuple(sorted(cut_at)))
+    covering = (picked.tests | set(CS.always_tests(cfg, tree))) - own
+    return _Chosen(
+        tuple(sorted(own)),
+        tuple(sorted(covering)),
+        tuple(sorted(picked.cut_at)),
+        unnarrowed="; ".join(dict.fromkeys(picked.unnarrowed)),
+    )
 
 
-def _run(
-    cfg: Config,
-    tree: Path,
-    gdef: GateDef,
-    tests: Sequence[str],
-    *,
-    keep_output: Callable[[str], str] | None,
-    tick: Callable[[], None] | None,
-    tick_s: float,
+def _execute(
+    tree: Path, gdef: GateDef, command: str, run: dict[str, Any]
+) -> tuple[str, dict[str, Any], str]:
+    """``(outcome, evidence, whole output)`` of ``command`` run as the proof's gate."""
+    seen: list[str] = []
+    keep = run.get("keep_output")
+
+    def capture(out: str) -> str:
+        seen.append(out)
+        return keep(out) if keep else ""
+
+    outcome, ev = G.run_command_gate(
+        replace(gdef, id=GATE_ID, command=command),
+        tree,
+        cfg=run["cfg"],
+        keep_output=capture,
+        on_tick=run.get("tick"),
+        tick_s=run.get("tick_s", 0),
+    )
+    return outcome, ev, "".join(seen)
+
+
+def _said(command: str, outcome: str, ev: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "result": outcome,
+        "why": str(ev.get("reason", "")),
+        "command": command,
+        "counts": TC.last_count_line(str(ev.get("tail", ""))),
+        "log": str(ev.get("output_log", "")),
+    }
+
+
+def _run_named(
+    tree: Path, gdef: GateDef, tests: Sequence[str], red: set[str], run: dict[str, Any]
 ) -> dict[str, Any]:
     """Run ``tests``; the `Proof` fields of what they said. The marker filter is off: a test
     the project's own filter deselects has not run, and would not be verified."""
@@ -197,25 +271,55 @@ def _run(
     if not cmd:
         return {"result": UNAVAILABLE, "why": "the test command does not run pytest"}
     cmd += " -m ''"
-    outcome, ev = G.run_command_gate(
-        replace(gdef, id=GATE_ID, command=cmd),
-        tree,
-        cfg=cfg,
-        keep_output=keep_output,
-        on_tick=tick,
-        tick_s=tick_s,
-    )
-    line = TC.last_count_line(str(ev.get("tail", "")))
+    outcome, ev, _ = _execute(tree, gdef, cmd, run)
+    failing = tuple(ev.get("failed_tests") or ())
     said = {
-        "result": outcome,
-        "why": str(ev.get("reason", "")),
-        "command": cmd,
-        "counts": line,
-        "log": str(ev.get("output_log", "")),
-        "failing": tuple(ev.get("failed_tests") or ()),
+        **_said(cmd, outcome, ev),
+        "failing": failing,
+        "already_red": tuple(i for i in failing if i in red),
     }
-    if outcome == PASSED and not TC.counts_of(line).get(PASSED):
+    if outcome == PASSED and not TC.counts_of(said["counts"]).get(PASSED):
         said.update(result=UNAVAILABLE, why=f"no test passed in {_some(tests)}")
+    return said
+
+
+def _run_suite(tree: Path, gdef: GateDef, red: set[str], run: dict[str, Any]) -> dict[str, Any]:
+    """Run the whole suite; it passes when every failure is one already red on the target. A
+    run that did not finish, or whose failures cannot all be named, is no pass."""
+    outcome, ev, output = _execute(tree, gdef, gdef.command, run)
+    said = _said(gdef.command, outcome, ev)
+    counts = TC.counts_of(said["counts"])
+    if outcome == FAILED:
+        if TS.fail_fast(gdef.command):
+            return {**said, "result": PARTIAL, "why": "the suite stops at its first failure"}
+        rows = {(f["id"], f["kind"]) for f in FK.failed_tests(output)}
+        ids = tuple(sorted({i for i, _ in rows}))
+        new = tuple(i for i in ids if i not in red)
+        named = counts.get(FAILED, 0) + counts.get("error", 0)
+        if ev.get("exit") != TESTS_FAILED or not ids or len(rows) < named:
+            return {**said, "why": "not every failure of the suite can be named", "failing": ids}
+        if new:
+            return {**said, "failing": new}
+        said.update(result=PASSED, why="", tolerated=ids)
+    if said["result"] == PASSED and not counts.get(PASSED):
+        said.update(result=UNAVAILABLE, why="no test passed in the suite")
+    return said
+
+
+def _run(
+    tree: Path, gdef: GateDef, chosen: _Chosen, red: set[str], run: dict[str, Any]
+) -> dict[str, Any]:
+    """The named tests, then -- where they cannot be narrowed -- the whole suite."""
+    tests = tuple(sorted({*chosen.own, *chosen.covering}))
+    said: dict[str, Any] = {"tests": tests, "whole_suite": chosen.unnarrowed}
+    if tests:
+        said.update(_run_named(tree, gdef, tests, red, run))
+        if said["result"] != PASSED:
+            return said
+    if chosen.unnarrowed:
+        suite = _run_suite(tree, gdef, red, run)
+        suite["command"] = " && ".join(c for c in (said.get("command"), suite["command"]) if c)
+        said.update(suite)
     return said
 
 
@@ -245,18 +349,12 @@ def prove(
             base = replace(base, tree=found.out if found.ok else "", cut_at=chosen.cut_at)
             if chosen.result:
                 return replace(base, result=chosen.result, why=chosen.why)
-            tests = tuple(sorted({*chosen.own, *chosen.covering}))
-            said = _run(cfg, tree, gdef, tests, keep_output=keep_output, tick=tick, tick_s=tick_s)
+            run = {"cfg": cfg, "keep_output": keep_output, "tick": tick, "tick_s": tick_s}
+            said = _run(tree, gdef, chosen, set(red_ids), run)
     # A run that broke is a run that did not happen: hold, and say why.
     except (OSError, ValueError, RuntimeError, P.TimeoutExpired) as exc:
         return replace(base, why=f"the standalone run broke ({type(exc).__name__}: {exc})"[:600])
-    red = set(red_ids)
-    return replace(
-        base,
-        tests=tests,
-        already_red=tuple(i for i in said.get("failing", ()) if i in red),
-        **said,
-    )
+    return replace(base, **said)
 
 
 @dataclass(frozen=True)
