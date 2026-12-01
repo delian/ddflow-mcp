@@ -14,8 +14,7 @@ from __future__ import annotations
 
 import re
 
-#: A server or provider written before the id with a colon (`ollama:qwen3:32b`). A list, not a
-#: pattern: `qwen:32b` is a model and its tag.
+#: Known server prefixes also accept a bare, unversioned model after the colon.
 _SERVER = re.compile(
     r"^(?:ollama|openai|anthropic|google|vertex|bedrock|openrouter|lmstudio|vllm|hosted_vllm"
     r"|llamacpp|local):"
@@ -26,13 +25,16 @@ _BEDROCK = re.compile(
     r"(?=claude|llama|mistral|mixtral|command|titan|nova|jamba|j2)"
 )
 _BEDROCK_REV = re.compile(r"-v\d+:\d+$")
+_PROVIDER_PREFIX = re.compile(r"^[a-z][a-z0-9_.-]*:(?=[a-z])")
+_BEDROCK_PROVIDER = re.compile(r"^(?:(?:us|eu|apac|global)\.)?[a-z][a-z0-9-]*\.")
 
 _START = r"(?<![a-z0-9])(?<!\d\.)"
 _END = r"(?!\.\d|[a-z0-9])"
 
 #: Quantisation, precision and file format: the same weights, stored differently.
 _FORMAT = re.compile(
-    r"(?<![a-z0-9])(?:i?q[1-8](?:-(?:k|0|1|s|m|l|xs|xxs|xl|nl))*|(?:bf|fp|f)(?:4|8|16|32)|nf4"
+    r"(?<![a-z0-9])(?:i?q[1-8](?:-(?:k|0|1|s|m|l|xs|xxs|xl|nl))*|tq[12]-0"
+    r"|(?:bf|fp|f)(?:4|8|16|32)|nf4"
     r"|int[48]|[2-8]-?bit|\d+(?:\.\d+)?-?bpw|w\d+a\d+|awq|gptq|exl[23]|gguf|ggml|mlx|bnb|dwq"
     r"|qat|ud|i1|imat(?:rix)?|safetensors|onnx|unsloth|quant(?:ized)?)(?![a-z0-9])"
 )
@@ -46,7 +48,7 @@ _SIZE = re.compile(_START + r"(?:\d+x)?\d+(?:\.\d+)?[bm]" + _END)
 _ACTIVE = re.compile(_START + r"a\d+b" + _END)
 #: An organisation repeated in front of the model's own name (`Meta-Llama`, `google gemma`).
 _ORGS = ("meta", "google", "mistralai")
-_DEPLOYMENT_TAG_COLONS = 2
+_Parts = tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]
 
 
 def _leaf(model: str) -> str:
@@ -54,17 +56,10 @@ def _leaf(model: str) -> str:
     return re.sub(r"\[[^\]]*\]", "", model.strip().lower()).rsplit("/", 1)[-1].strip()
 
 
-def _parts(model: str) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+def _parts(s: str) -> _Parts:
     """(name, sizes, stamps) of an id; an empty name when it names no model."""
-    s = _leaf(model)
     if re.match(r"^(?:bedrock:)?(?:(?:us|eu|apac|global)\.)?ai21\.j2-", s):
         s = re.sub(r"-v\d+$", "", s)
-    # A provider deployment can add an unnamed prefix before another server tag:
-    # `acme:qwen3:32b`. It has two colons, unlike a model tag such as `qwen3:32b`.
-    if s.count(":") >= _DEPLOYMENT_TAG_COLONS:
-        head, rest = s.split(":", 1)
-        if head and re.search(r":(?:latest|cloud|free|local|q\d|[a-z]*\d+(?:\.\d+)?[bm])", rest):
-            s = rest
     s = _SERVER.sub("", s)
     s = _BEDROCK_REV.sub("", _BEDROCK.sub("", s))
     s = re.sub(r"[\s_:@-]+", "-", s)
@@ -79,12 +74,31 @@ def _parts(model: str) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...
     return tuple(name), sizes, stamps
 
 
+def _identities(model: str) -> list[_Parts]:
+    identities = [_parts(model)]
+    target = _PROVIDER_PREFIX.sub("", model)
+    if target == model and _BEDROCK_REV.search(model):
+        target = _BEDROCK_PROVIDER.sub("", model)
+    if target != model:
+        candidate = _parts(target)
+        name, sizes, stamps = candidate
+        # A colon can also separate a model from its tag. Require a full model
+        # spelling after a custom prefix before comparing it as a second identity.
+        if name and (len(name) > 1 or sizes or stamps):
+            identities.append(candidate)
+    return identities
+
+
 def same_weights(one: str, other: str) -> bool:
     """Do the two ids name the same weights, as far as their text can show?"""
-    if _leaf(one) and _leaf(one) == _leaf(other):
+    one, other = _leaf(one), _leaf(other)
+    if one and one == other:
         return True
-    a, asize, astamp = _parts(one)
-    b, bsize, bstamp = _parts(other)
-    if not a or a != b:
-        return False
-    return all(not x or not y or x == y for x, y in ((asize, bsize), (astamp, bstamp)))
+    others = _identities(other)
+    return any(
+        a
+        and a == b
+        and all(not x or not y or x == y for x, y in ((asize, bsize), (astamp, bstamp)))
+        for a, asize, astamp in _identities(one)
+        for b, bsize, bstamp in others
+    )
