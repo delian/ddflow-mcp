@@ -12,6 +12,7 @@ import dataclasses
 import sys
 import time
 from collections.abc import Callable
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
@@ -50,9 +51,7 @@ from .runner_race import (  # noqa: F401  (the names this module's callers and t
 )
 
 
-def _preflight(
-    rev: Reviewer, diff: str, res: ReviewResult, repo: Path | None
-) -> ReviewResult | None:
+def _preflight(rev: Reviewer, diff: str, res: ReviewResult) -> ReviewResult | None:
     """Everything that makes a review impossible before a single request is sent.
 
     Returns the finished (UNAVAILABLE) result, or None to proceed. Separated out
@@ -76,19 +75,18 @@ def _preflight(
         res.status, res.reason = UNAVAILABLE, "the diff is empty — nothing was reviewed"
         return res
 
-    # Opt-in: start a local server if one is configured and not already answering.
-    # Starting a multi-gigabyte model server as a side effect of asking for a code
-    # review is a surprise nobody wants by default, so this runs only when the reviewer
-    # carries a `launch` block.
-    if rev.launch:
-        ok, note = ensure_running(rev, repo=repo)
-        if not ok:
-            res.status, res.reason = UNAVAILABLE, note
-            return res
-        if note:
-            res.reason = note
-
     return None
+
+
+def _ready_server(rev: Reviewer, res: ReviewResult, repo: Path | None, lifetime: ExitStack) -> bool:
+    if not rev.launch:
+        return True
+    ready, note = ensure_running(rev, repo=repo, lifetime=lifetime)
+    if not ready:
+        res.status = UNAVAILABLE
+    if note:
+        res.reason = note
+    return ready
 
 
 #: The reasons `_absorb_chunk` gives a reply that is not a review.
@@ -358,7 +356,7 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
     res = ReviewResult(reviewer=rev.name, model=rev.model, family=rev.resolved_family())
     started = time.time()
 
-    problem = _preflight(rev, diff, res, repo)
+    problem = _preflight(rev, diff, res)
     if problem is not None:
         return problem
 
@@ -426,34 +424,37 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
     res.waves = _waves(rev, len(users))
     _race_ = sys.modules[__package__]._race
 
-    first = _race_(
-        rev,
-        system,
-        users,
-        started,
-        on_settled=lambda k, got: (_keep(wanted[k], got), progress.settled(wanted[k] - 1, got)),
-        on_tick=lambda waiting: progress.tick([wanted[k] - 1 for k in waiting]),
-        tick_s=tick_s,
-        tree=tree,
-    )
-    # The retry races PARTS of the lost chunks, so its indices are not chunk numbers:
-    # its ticks name the chunks being retried instead (critic).
-    retried = [wanted[k] - 1 for k, (_c, err) in enumerate(first) if _retryable(err)]
-    progress.round_started = time.time()
-    partial: dict[int, list[str]] = {}
-    results = _retry_truncated(
-        rev,
-        system,
-        [chunks[n - 1] for n in wanted],
-        first,
-        lambda chunk, k: render(chunk, wanted[k - 1]),
-        started,
-        on_tick=lambda _parts: progress.tick(retried, " on retry"),
-        tree=tree,
-        tick_s=tick_s,
-        rounds=split_rounds,
-        partial=partial,
-    )
+    with ExitStack() as lifetime:
+        if not _ready_server(rev, res, repo, lifetime):
+            return res
+        first = _race_(
+            rev,
+            system,
+            users,
+            started,
+            on_settled=lambda k, got: (_keep(wanted[k], got), progress.settled(wanted[k] - 1, got)),
+            on_tick=lambda waiting: progress.tick([wanted[k] - 1 for k in waiting]),
+            tick_s=tick_s,
+            tree=tree,
+        )
+        # The retry races PARTS of the lost chunks, so its indices are not chunk numbers:
+        # its ticks name the chunks being retried instead (critic).
+        retried = [wanted[k] - 1 for k, (_c, err) in enumerate(first) if _retryable(err)]
+        progress.round_started = time.time()
+        partial: dict[int, list[str]] = {}
+        results = _retry_truncated(
+            rev,
+            system,
+            [chunks[n - 1] for n in wanted],
+            first,
+            lambda chunk, k: render(chunk, wanted[k - 1]),
+            started,
+            on_tick=lambda _parts: progress.tick(retried, " on retry"),
+            tree=tree,
+            tick_s=tick_s,
+            rounds=split_rounds,
+            partial=partial,
+        )
     for k, (before, after) in enumerate(zip(first, results, strict=True)):
         if before != after:
             _keep(wanted[k], after)
