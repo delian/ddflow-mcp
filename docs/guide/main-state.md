@@ -35,7 +35,13 @@ default branch, not necessarily a branch literally named `main`.
 The fix task of the red's bug and the item that broke the branch merge in every mode. Known-red
 ids never make the working branch red. The bug filed for a red is named by its check or failing
 test ids, not by branch, so two branches failing the same ids share it: closing it for one clears
-the other (`B-redstate-bug-identity-per-branch`). An explicit `hold` or `warn` you already set is kept; only
+the other (`B-redstate-bug-identity-per-branch`).
+
+Known limits of the standalone run, each filed: a skipped covering test beside a passing one is
+accepted (`B-redproof-skipped-covering-test`; the change's own tests may not be skipped); a purely
+numeric branch name makes the GitHub queue question unanswerable, so it holds
+(`B-redproof-github-numeric-branch`); GitLab's answer reads only the merge-train setting and may
+hold a merge that could land (`B-redproof-gitlab-train-prereqs`). An explicit `hold` or `warn` you already set is kept; only
 the default of an unset knob is `promiscuous`.
 
 ### The standalone run (`promiscuous`)
