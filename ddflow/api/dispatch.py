@@ -93,14 +93,15 @@ from .dispatch_projection import (
 )
 from .dispatch_projection import _launches as _projection_launches
 from .dispatch_projection import _stream as _projection_stream
-from .dispatch_reservation import _delete_done_if_same as _reservation_delete_done
 from .dispatch_reservation import (
+    _apply_blocked_cursor,
     _done_tick,
     _observable_reservation,
     _pending_document,
     _proof_wait_stream,
     _reservation_for_completion,
 )
+from .dispatch_reservation import _delete_done_if_same as _reservation_delete_done
 from .dispatch_reservation import _pending_process as _classify_pending
 from .dispatch_reservation import _pending_wait_action as _reservation_wait_action
 from .lane_chains import lane_chains
@@ -515,7 +516,7 @@ def dispatch(
     try:
         checkpoint_error = _set_pause(log, cfg, st, me, pause)
     except _ColdProofUnavailable as exc:
-        stream = _proof_wait_stream(cfg, me, repo)
+        stream = _proof_wait_stream(cfg, me, repo, since=since)
         return O.nothing("dispatch", str(exc), **_with_legacy_view(stream, mode=mode))
     except ValueError as exc:
         stream = ACT.contract(cfg, [], controller=me, repo=repo)
@@ -526,7 +527,9 @@ def dispatch(
             f"Dispatch {transition} in the event log. The pause checkpoint could not be "
             f"updated ({checkpoint_error})."
         )
-        stream = _proof_wait_stream(cfg, me, repo, reason=reason, kind="pause_checkpoint")
+        stream = _proof_wait_stream(
+            cfg, me, repo, reason=reason, kind="pause_checkpoint", since=since
+        )
         data = _with_legacy_view(stream, mode=mode)
         data["text"] = f"{reason}\n{data['text']}"
         return O.ok("dispatch", **data)
@@ -778,7 +781,8 @@ def _dispatch_result(read: _Read, since: str) -> O.Outcome:
                     "dispatch",
                     str(_cold_error(read.cfg)),
                     **_with_legacy_view(
-                        _proof_wait_stream(read.cfg, read.me, read.repo), mode=read.mode
+                        _proof_wait_stream(read.cfg, read.me, read.repo, since=since),
+                        mode=read.mode,
                     ),
                 )
             data: dict[str, Any] = _bounded_result_view(read, stream)
@@ -795,9 +799,7 @@ def _dispatch_result(read: _Read, since: str) -> O.Outcome:
             data["tick_id"] = f"tick:{blocked_fp}"
             # Recheck the reservation before suppressing a repeated wait. Its marker
             # keeps the original fingerprint so later recovery still returns the work.
-            if since == blocked_fp:
-                data["unchanged"] = True
-                data["actions"] = []
+            _apply_blocked_cursor(data, since)
             data["text"] = _render([], [], [], data["actions"])
             return O.nothing(
                 "dispatch",

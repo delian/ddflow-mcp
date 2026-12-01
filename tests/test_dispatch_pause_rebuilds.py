@@ -41,6 +41,28 @@ def test_pause_failure_does_not_invent_pending_reservation(repo):
     assert "pending tick reservation" not in f"{out}\n{err}"
 
 
+def test_warm_done_marker_proves_its_durable_audit_once(repo):
+    from ddflow.api import dispatch as api
+    from ddflow.api.dispatch_reservation import _done_tick
+
+    assert run_cli(repo, "init")[0] == 0
+    assert run_cli(repo, "task", "add", "READY", "--title", "ready")[0] == 0
+    result = dispatch(repo, agent="controller", mode="tick", briefs=False)
+    assert result.exit == 0, result.reason
+    fingerprint = result.data["fingerprint"]
+    _pending, done = api._tick_paths(repo, fingerprint)
+    log = EventLog(repo, "controller")
+    (durable,) = [event for event in log.read_all() if event.kind == "dispatch.acted"]
+    checked = []
+
+    def check_audit(log, named_fingerprint, locator):
+        checked.append((named_fingerprint, locator["id"]))
+        return api._audit_is_proven(log, named_fingerprint, locator)
+
+    assert _done_tick(log, done, fingerprint, check_audit) == "done"
+    assert checked == [(fingerprint, durable.id)]
+
+
 def test_rejected_pause_change_leaves_checkpoint_consistent(repo):
     import ddflow.api.dispatch_pause as pause_api
     from ddflow.api import dispatch as api

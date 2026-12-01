@@ -59,7 +59,7 @@ def _done_tick(log, done: Path, fingerprint: str, audit_is_proven) -> str | None
     if not audit_is_proven(log, fingerprint, audit):
         # The outer recovery loop can repair this snapshot outside the append lock.
         return None
-    return "done" if audit_is_proven(log, fingerprint, audit) else None
+    return "done"
 
 
 def _reservation_for_completion(
@@ -185,8 +185,20 @@ def _pending_wait_action(read, stream: dict[str, Any], tools) -> dict[str, Any]:
     )
 
 
+def _apply_blocked_cursor(stream: dict[str, Any], since: str) -> None:
+    """Suppress a wait only after the current blocker has been reassessed."""
+    if since == stream["fingerprint"]:
+        stream.update(unchanged=True, actions=[])
+
+
 def _proof_wait_stream(
-    cfg, controller: str, repo: Path, *, reason: str = "", kind: str = "cold_dispatch_proof"
+    cfg,
+    controller: str,
+    repo: Path,
+    *,
+    reason: str = "",
+    kind: str = "cold_dispatch_proof",
+    since: str = "",
 ) -> dict[str, Any]:
     """Expose a proof or checkpoint blocker with a bounded read-only next call."""
     result = ACT.contract(cfg, [], controller=controller, repo=repo)
@@ -219,4 +231,5 @@ def _proof_wait_stream(
         result["actions"], result["peers"], "blocked", result["caps"]
     )
     result["tick_id"] = f"tick:{result['fingerprint']}"
+    _apply_blocked_cursor(result, since)
     return result

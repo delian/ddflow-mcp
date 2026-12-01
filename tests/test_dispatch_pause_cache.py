@@ -202,7 +202,7 @@ def test_cold_public_entry_computes_outside_append_lock(repo, monkeypatch, entry
     assert (_idx / "ready.json").exists() and (_idx / "paused.json").exists()
 
 
-@pytest.mark.parametrize("pause", [True, False])
+@pytest.mark.parametrize("pause", [True, False, None])
 def test_cold_read_oserror_becomes_blocked(repo, monkeypatch, pause):
     from ddflow.api import dispatch as dispatch_api
 
@@ -214,6 +214,7 @@ def test_cold_read_oserror_becomes_blocked(repo, monkeypatch, pause):
     def unreadable(_log, _mark):
         raise OSError("shard missing while hashing")
 
+    original = dispatch_api._make_pause_proof
     monkeypatch.setattr(dispatch_api, "_make_pause_proof", unreadable)
     result = dispatch(repo, agent="controller", mode="tick", briefs=False, pause=pause)
 
@@ -228,6 +229,22 @@ def test_cold_read_oserror_becomes_blocked(repo, monkeypatch, pause):
     assert not (dispatch_api._index_dir(repo) / "ready.json").exists()
     assert not [ev for ev in EventLog(repo).read_all() if ev.kind == "dispatch.paused"]
     assert not [a for a in result.data["actions"] if a["verb"] in {"recover", "resume", "refill"}]
+
+    cursor = result.data["fingerprint"]
+    again = dispatch(repo, agent="controller", mode="tick", briefs=False, pause=pause, since=cursor)
+    assert again.exit == 2 and again.data["state"] == "blocked"
+    assert again.data["fingerprint"] == cursor
+    assert again.data["unchanged"] is True and again.data["actions"] == []
+    assert not [ev for ev in EventLog(repo).read_all() if ev.kind == "dispatch.acted"]
+
+    if pause is None:
+        monkeypatch.setattr(dispatch_api, "_make_pause_proof", original)
+        recovered = dispatch(repo, agent="controller", mode="tick", briefs=False, since=cursor)
+        assert recovered.exit == 0 and recovered.data["unchanged"] is False
+        assert recovered.data["fingerprint"] != cursor
+        assert any(
+            a["verb"] == "refill" and a["item"] == "READY" for a in recovered.data["actions"]
+        )
 
 
 def test_torn_existing_audit_cannot_publish_ready_or_duplicate(repo):
