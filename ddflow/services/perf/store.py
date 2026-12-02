@@ -365,7 +365,6 @@ def maintain(
 
 from . import retention  # noqa: E402 -- retention imports store's helpers at module load
 
-
 __all__ = [
     "PerfMetricsConfig",
     "Rollup",

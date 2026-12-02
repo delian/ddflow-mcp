@@ -256,7 +256,11 @@ def analyze(
 ) -> dict[str, Any]:
     """Run all wired perf analyzers and return findings, blocked refusals, path_effect, and flaky_rate."""
     test_file_durations = (
-        [float(v) for v in (test_rollup.get("per_file") or {}).values() if isinstance(v, (int, float))]
+        [
+            float(v)
+            for v in (test_rollup.get("per_file") or {}).values()
+            if isinstance(v, (int, float))
+        ]
         if test_rollup
         else None
     )

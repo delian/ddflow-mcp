@@ -202,4 +202,3 @@ def test_quiet_log_produces_no_findings():
     rep = report.build(_ctx(log), minimum=1)
     assert rep.findings == []
     assert rep.blocked == []
-
