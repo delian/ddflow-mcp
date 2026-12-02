@@ -167,6 +167,6 @@ def test_the_targets_read_the_slo_knobs():
 def test_command_latency_note_does_not_name_done_pm_sampler():
     data = assess(_ctx(_good_week(), T0 + 13 * H))
     row = next(r for r in data["sli"] if r["name"] == "command_latency_p95")
-    assert row["note"] == "per-command wall samples not in event fold"
+    assert row["note"] == "per-command wall samples not in event fold (PM-report-wire)"
     assert "PM-sampler" not in row["note"]
     assert "not collected yet" not in row["note"]

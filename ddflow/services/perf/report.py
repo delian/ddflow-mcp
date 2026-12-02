@@ -26,15 +26,15 @@ from ...core import gateyield
 #: ``Context``, without a repo/store or package path). A renderer renders "not collected" for
 #: each, never an empty table (r-unavailable).
 NOT_COLLECTED = {
-    "test_suite_size": "not wired into report.build (reads local perf store, not event log)",
-    "slowest_files": "not wired into report.build (reads local perf store, not event log)",
-    "resource_use": "not wired into report.build (reads local perf store, not event log)",
-    "llm_wait_tokens_cost": "not wired into report.build (reads local perf store, not event log)",
-    "flaky_rate": "not wired into report.build (reads local flake log, not event log)",
-    "complexity": "not wired into report.build (requires package path for import graph)",
+    "test_suite_size": "not wired into report.build (reads local perf store; PM-report-wire)",
+    "slowest_files": "not wired into report.build (reads local perf store; PM-report-wire)",
+    "resource_use": "not wired into report.build (reads local perf store; PM-report-wire)",
+    "llm_wait_tokens_cost": "not wired into report.build (reads local perf store; PM-report-wire)",
+    "flaky_rate": "not wired into report.build (reads local flake log; PM-report-wire)",
+    "complexity": "not wired into report.build (requires package path; PM-report-wire)",
     "network": "not collected by decision (D-perf-metrics-answers .8)",
-    "deltas": "not in single-window report (computed over two windows)",
-    "findings": "not wired into report.build (drift/proposals live in perfdetect and prop_*)",
+    "deltas": "not in single-window report (computed over two windows; PM-report-wire)",
+    "findings": "not wired into report.build (drift/proposals live in perfdetect/prop_*; PM-report-wire)",
 }
 
 
