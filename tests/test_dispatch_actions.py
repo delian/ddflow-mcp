@@ -528,6 +528,95 @@ def test_launch_allowance_uses_actual_recent_launch_history(repo):
     assert blocked[0]["attempt_budget"] == 0
 
 
+@pytest.mark.parametrize(
+    "paused, release, verb, remaining",
+    [
+        (False, {"holder": "worker"}, "fill", 0),
+        (True, {"holder": "worker"}, "resume", 1),
+        (False, {"holder": "worker", "transfer": True}, "recover", 1),
+        (False, {"holder": "other", "event": "another-claim"}, "recover", 1),
+    ],
+    ids=["refill", "resume", "transfer", "stale-release"],
+)
+def test_launch_allowance_recounts_fresh_refill_after_release(
+    cfg, paused, release, verb, remaining
+):
+    from datetime import UTC, datetime
+
+    from ddflow.core.events import Event
+    from ddflow.core.model import fold
+    from ddflow.services.orchestrator import monitor, remaining_launches
+
+    now = 10_000
+    earlier = now - 7200
+    cfg.dispatch.launches_per_h = 1
+
+    def event(kind, at, data=None):
+        return Event(
+            kind=kind,
+            subject="WORK",
+            agent="worker",
+            ts=datetime.fromtimestamp(at, UTC).isoformat(),
+            data=data or {},
+        )
+
+    events = [
+        event("task.added", earlier, {"title": "Work"}),
+        event("lease.acquired", earlier, {"holder": "worker", "at": earlier, "ttl_s": 1800}),
+        event("item.started", earlier + 1),
+    ]
+    if paused:
+        events.append(
+            event(
+                "item.paused",
+                earlier + 80,
+                {"worktree": ".ddflow/worktrees/WORK", "uncommitted": 0, "note": "resume later"},
+            )
+        )
+    events.append(event("lease.released", earlier + 90, release))
+    assert [(action.verb, action.item) for action in monitor(cfg, fold(events), now=now)] == [
+        (verb, "WORK")
+    ]
+    assert remaining_launches(events, cfg, now) == 1
+
+    events.append(
+        event("lease.acquired", now - 1, {"holder": "next", "at": now - 1, "ttl_s": 1800})
+    )
+    assert remaining_launches(events, cfg, now) == remaining
+
+
+def test_incomplete_approval_keeps_independent_dispatch_refill(repo):
+    from datetime import UTC, datetime, timedelta
+
+    assert run_cli(repo, "init")[0] == 0
+    for item in ("WAITING", "READY"):
+        assert run_cli(repo, "task", "add", item, "--title", item)[0] == 0
+    EventLog(repo, "importer").append(
+        "ask.requested",
+        "Q-incomplete",
+        {
+            "subject": "WAITING",
+            "type": "approval",
+            "expires_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+            "text": "Imported without a digest",
+        },
+    )
+
+    view = dispatch(repo, agent="controller", briefs=False)
+
+    assert view.exit == 0
+    assert [
+        (row["item"], row["mode"]) for row in view.data["actions"] if row["verb"] == "refill"
+    ] == [("READY", "auto")]
+    (blocked,) = [row for row in view.data["actions"] if row["item"] == "WAITING"]
+    assert blocked["state"] == "operator_unavailable" and blocked["owner"] == "operator"
+    assert blocked["blocker"]["kind"] == "approval_identity"
+    assert blocked["attempt_budget"] == 0
+    assert "approval" not in blocked and "agent_action" not in blocked
+    assert blocked["next_call"]["cli"].startswith("ddflow digest ")
+    assert blocked["next_call"]["mcp"]["tool"] == "ddflow_digest"
+
+
 @pytest.mark.parametrize("ts", ["1970-01-01T00:16:40+00:00", "1970-01-01T00:16:40.5+00:00"])
 def test_launch_allowance_counts_claims_after_the_poll_clock_sample(cfg, ts):
     from ddflow.core.events import Event

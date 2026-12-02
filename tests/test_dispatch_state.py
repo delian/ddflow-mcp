@@ -460,20 +460,21 @@ def test_forged_done_marker_needs_authoritative_audit(repo, audit):
 @pytest.mark.parametrize("bad_value", [[], {}, {"nested": 1}])
 def test_nonscalar_done_fingerprint_fails_closed(repo, bad_value):
     from ddflow.api import dispatch as dispatch_api
-    from ddflow.config import Config
 
-    fingerprint = "f" * 24
+    result = dispatch_api.dispatch(repo, agent="controller", mode="tick", briefs=False)
+    assert result.exit == 0
+    fingerprint = result.data["fingerprint"]
+    log = EventLog(repo, "controller")
     _pending, done = dispatch_api._tick_paths(repo, fingerprint)
-    done.parent.mkdir(parents=True, exist_ok=True)
-    done.write_text(json.dumps({"fingerprint": bad_value, "mark": 8}))
-    stream = {"fingerprint": fingerprint, "tick_id": f"tick:{fingerprint}", "state": "work"}
-    read = SimpleNamespace(
-        repo=repo, log=EventLog(repo, "controller"), me="controller", cfg=Config.load(repo)
-    )
+    material = json.loads(done.read_text(encoding="utf-8"))
+    prove_audit = dispatch_api._audit_is_proven
+    assert dispatch_api._done_tick(log, done, fingerprint, prove_audit) == "done"
 
-    assert dispatch_api._audit_tick(read, stream) is False
-    assert done.exists()
-    assert not [ev for ev in read.log.read_all() if ev.kind == "dispatch.acted"]
+    material["fingerprint"] = bad_value
+    done.write_text(json.dumps(material), encoding="utf-8")
+
+    assert prove_audit(log, fingerprint, material["audit"])
+    assert dispatch_api._done_tick(log, done, fingerprint, prove_audit) is None
 
 
 @pytest.mark.parametrize("keep_pending", [True, False])

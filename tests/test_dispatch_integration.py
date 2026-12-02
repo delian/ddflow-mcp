@@ -228,7 +228,11 @@ def test_umbrella_scope_verifies_children_and_repo_is_pinned(repo, tmp_path):
     action = next(a for a in result.data["actions"] if a["verb"] == "verify")
 
     assert action["item"] == "CHILD"
-    args = [sys.executable, "-m", "ddflow", *shlex.split(action["next_call"]["cli"])[1:]]
+    cli = shlex.split(action["next_call"]["cli"])
+    assert cli[:3] == ["ddflow", "verify", "CHILD"]
+    assert action["next_call"]["mcp"]["tool"] == "ddflow_verify"
+    assert action["next_call"]["mcp"]["arguments"]["id"] == "CHILD"
+    args = [sys.executable, "-m", "ddflow", *cli[1:]]
     assert "--repo" in args and str(repo) in args
     env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
     proc = subprocess.run(
