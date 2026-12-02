@@ -170,7 +170,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "lane",
-                help="Lane name (or a unique part); with view=brief, resume or approve.",
+                help="Lane or template name.",
                 cli_help="with brief, resume or approve: the lane name (for approve, the template name), or a unique part of it",
                 positional=True,
                 nargs="?",
@@ -185,7 +185,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "coordinator",
                 type="boolean",
-                help="Coordinator screen: suites, lease holders, pending approvals, ready work; with item, its blocked-by chain.",
+                help="Show coordinator status.",
                 cli_help="the coordinator's screen: suites, lease holders, pending approvals, ready work per phase",
             ),
             Param(
@@ -197,13 +197,13 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "item",
-                help="With coordinator: an item whose blocked-by chain to show.",
+                help="Item for dependency trace.",
                 cli_help="with --coordinator: an item whose blocked-by chain to show; with directive: the lane's item",
                 default="",
             ),
             Param(
                 "text",
-                help="Directive prompt, log filter, or assign's ordered item ids.",
+                help="Directive, log filter or ordered item IDs.",
                 cli_help="directive prompt, log filter, or ordered item ids for assign",
                 additional_flags=("--items",),
                 default="",
@@ -217,21 +217,21 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "agent_id",
-                help="Harness handle for directive or assign.",
+                help="Native harness handle.",
                 cli_help="harness handle for directive or assign",
                 additional_flags=("--handle",),
                 default="",
             ),
             Param(
                 "brief_path",
-                help="With directive: brief file path.",
+                help="Directive brief file.",
                 cli_help="with directive: where the lane's brief file is kept",
                 default="",
             ),
             Param(
                 "epoch",
                 type="integer",
-                help="With adopt: epoch seen in owners (fails if moved).",
+                help="Ownership epoch from lanes owners.",
                 cli_help="with adopt: the lane's epoch you saw in `lanes owners` (the swap fails if it moved; 0 = no owner yet)",
                 default=None,
             ),

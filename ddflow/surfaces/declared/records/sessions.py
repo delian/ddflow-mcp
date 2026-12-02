@@ -103,7 +103,7 @@ COMMANDS: tuple[Command, ...] = (
         payload=("session", "address", "mailbox_token"),
         params=(
             Param("model", help="Your model id.", cli_help="", default=""),
-            Param("tool", help="Your harness, e.g. 'claude-code'.", cli_help="", default=""),
+            Param("tool", help="Harness name.", cli_help="", default=""),
             Param("mailbox", type="boolean", help="Register a local inbox.", default=False),
         ),
     ),
@@ -123,7 +123,7 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             Param(
                 "session",
-                help="Session id; omit for the latest open.",
+                help="Session ID (default: latest open).",
                 cli_help="the SESSION id (from `session start`), not the text; omitted: the latest open session, else an implicit new one",
                 positional=True,
                 nargs="?",
@@ -138,8 +138,7 @@ COMMANDS: tuple[Command, ...] = (
             Param("item", help="Item it concerns.", cli_help="", default=""),
             Param(
                 "relayed_by",
-                help="The coordinator (agent) that relayed the words, when the operator's "
-                "answer reached this agent through a coordinator rather than directly.",
+                help="Coordinator who relayed the prompt.",
                 cli_help="the coordinator that relayed the words (so the log tells a relay from the operator's own)",
                 default="",
             ),
@@ -243,7 +242,7 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             Param(
                 "session",
-                help="Session id; omit for the latest open.",
+                help="Session ID (default: latest open).",
                 cli_help="the SESSION id (from `session start`), not the text; omitted: the latest open session, else an implicit new one",
                 positional=True,
                 nargs="?",
@@ -251,12 +250,18 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "text",
-                help="Note, or ordered item ids for assign.",
+                help="Note or ordered item IDs.",
                 cli_help="the note text; without it, read from piped stdin",
                 tool_required=True,
             ),
             Param("item", help="Item it concerns.", cli_help="", default=""),
-            Param("assign", type="boolean", help="Assign a lane.", mcp_only=True),
+            Param(
+                "assign",
+                type="boolean",
+                help="Assign a lane.",
+                mcp_only=True,
+                listed_in_family=False,
+            ),
             Param("lane", help="Lane to assign.", mcp_only=True),
             Param("handle", help="Native handle, if known.", mcp_only=True),
         ),
