@@ -29,7 +29,7 @@ class LoopsConfig:
     )
     max_reopens: int = knob(
         2,
-        doc="How many times an item may be COMPLETED before that is reported as work that will not stay done — usually a sign the acceptance criteria are not written in the item, so each pass finishes something different.",
+        doc="How many times a completed item may be REOPENED (DONE -> OPEN via `item.reopened`, excluding abandoned-item rollbacks and repeated `complete` calls) before it is reported as work that will not stay done — usually a sign the acceptance criteria are not written in the item, so each pass finishes something different.",
     )
     max_repeated_failures: int = knob(
         3,

@@ -261,6 +261,19 @@ def test_reopened_just_under_threshold_is_not_reported():
     assert "reopened" not in kinds(detect(evs))
 
 
+def test_abandoned_then_reopened_is_not_counted_as_completion_reopen():
+    """ABANDONED -> OPEN via `item.reopened` (e.g. roadmap rollback) is not a
+    completion that failed verification and must not trigger `reopened`."""
+    evs = [
+        ev(1, "task.added", "T", {"parent": "P"}),
+        ev(2, "item.abandoned", "T", {"reason": "dup"}),
+        ev(3, "item.reopened", "T", {"reason": "undo rollback 1"}),
+        ev(4, "item.abandoned", "T", {"reason": "dup"}),
+        ev(5, "item.reopened", "T", {"reason": "undo rollback 2"}),
+    ]
+    assert "reopened" not in kinds(detect(evs))
+
+
 def test_completing_once_is_not_reopening():
     evs = [ev(1, "task.added", "T", {"parent": "P"}), ev(2, "item.completed", "T", {"sha": "x"})]
     assert "reopened" not in kinds(detect(evs))

@@ -8,7 +8,7 @@ from collections import Counter, defaultdict
 from ...config import Config
 from ..events import Event
 from ..graph import closure, find_cycles
-from ..model import ABANDONED, DONE, State
+from ..model import ABANDONED, DONE, OPEN, State
 from ..schedule import inherited_deps
 from .models import BOOKKEEPING_KINDS, PROGRESS_KINDS, REVIEW_GATES, ItemWork, LoopFinding
 from .tracking import work
@@ -199,13 +199,22 @@ def _repeated_failures(tracked: dict[str, ItemWork], lc, sev: str) -> list[LoopF
     return out
 
 
-def _reopened(
-    tracked: dict[str, ItemWork], events: list[Event], lc, sev: str
-) -> list[LoopFinding]:
+def _reopened(tracked: dict[str, ItemWork], events: list[Event], lc, sev: str) -> list[LoopFinding]:
     """Completed, then reopened, more than once. Work that will not stay done."""
     if lc.max_reopens <= 0:
         return []
-    reopens = Counter(ev.subject for ev in events if ev.kind == "item.reopened")
+    reopens: Counter[str] = Counter()
+    item_state: dict[str, str] = {}
+    for ev in events:
+        if ev.kind in ("item.completed", "phase.completed"):
+            item_state[ev.subject] = DONE
+        elif ev.kind == "item.abandoned":
+            item_state[ev.subject] = ABANDONED
+        elif ev.kind == "item.reopened":
+            if item_state.get(ev.subject) == DONE:
+                reopens[ev.subject] += 1
+            if item_state.get(ev.subject) in (DONE, ABANDONED):
+                item_state[ev.subject] = OPEN
     out = []
     for r in tracked.values():
         count = reopens.get(r.item, 0)
