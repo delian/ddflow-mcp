@@ -115,7 +115,7 @@ def test_session_redact_rewrites_uncommitted_record_and_keeps_log_valid(tmp_path
     ev = log.append("session.prompt", "s1", {"text": f"hello {secret_phrase}", "item": "", "redactions": 0})
 
     out = session_redact(tmp_path, ev.id, reason="remove pasted link", agent="agent-1")
-    assert out.exit == O.OK, out.message
+    assert out.exit == O.OK, repr(out)
 
     raw = "".join(p.read_text(encoding="utf-8") for p in log.shards())
     assert secret_phrase not in raw
@@ -135,6 +135,17 @@ def test_session_redact_refuses_already_committed_record(tmp_path: Path) -> None
     assert out.exit == O.REFUSED
     raw = "".join(p.read_text(encoding="utf-8") for p in log.shards())
     assert secret_phrase in raw
+
+
+def test_session_redact_refuses_staged_in_index_record(tmp_path: Path) -> None:
+    _init_repo(tmp_path)
+    log = EventLog(tmp_path, agent_id="agent-1")
+    secret_phrase = "staged-meeting-slug-xyz"
+    ev = log.append("session.prompt", "s1", {"text": f"hello {secret_phrase}", "item": "", "redactions": 0})
+    _git(tmp_path, "add", ".ddflow")
+
+    out = session_redact(tmp_path, ev.id, reason="staged before commit", agent="agent-1")
+    assert out.exit == O.REFUSED
 
 
 def test_session_redact_fails_on_missing_event_or_field(tmp_path: Path) -> None:
