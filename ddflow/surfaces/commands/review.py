@@ -196,14 +196,16 @@ def _one_item_and_gate(a, ids: list[str]) -> tuple[list[str], str] | None:
         bad = next(tok for tok in ids if tok.startswith("-"))
         print(
             f"{bad!r} looks like a flag, not an item or gate name; "
-            "pass options like `--agent NAME` as separate tokens (or before `review`)",
+            "pass options like `--agent NAME` before `review` (e.g. `ddflow --agent NAME review ...`) "
+            "or as separate option tokens",
             file=sys.stderr,
         )
         return None
     if gate.startswith("-"):
         print(
             f"{gate!r} looks like a flag, not a gate name; "
-            "pass options like `--agent NAME` as separate tokens (or before `review`)",
+            "pass options like `--agent NAME` before `review` (e.g. `ddflow --agent NAME review ...`) "
+            "or as separate option tokens",
             file=sys.stderr,
         )
         return None
