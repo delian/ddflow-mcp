@@ -104,6 +104,26 @@ def test_b6416ba95fb_session_teardown_does_not_invalidate_a_run_end():
     assert lane.state == S.STOPPED_DONE and lane.end_class == EN.OK
 
 
+@pytest.mark.parametrize("kind", ["lane.assigned", "lane.chain.advanced", "lane.chain.ended"])
+def test_chain_bookkeeping_keeps_a_proven_run_end(kind):
+    g = _ended_run(ready=True)
+    lane_name = "rec-a"
+    if kind == "lane.assigned":
+        g.add(kind, lane_name, lane_name, T0 + 10, controller="supervisor", chain=["R"])
+    else:
+        chain = ["R", "X"] if kind == "lane.chain.advanced" else ["R"]
+        g.add(
+            "lane.assigned", lane_name, "supervisor", T0 + 2, controller="supervisor", chain=chain
+        )
+        g.add(kind, lane_name, lane_name, T0 + 10, assignment=g.events[-1].id, item="R", cursor=1)
+
+    lane = next(ln for ln in _lanes(g) if ln.name == lane_name)
+    assert lane.state == S.STOPPED_DONE and lane.end_class == EN.OK
+    assert lane.ready == () and lane.stalls == ()
+    assert lane.assignment is not None
+    assert lane.assignment.cursor == (0 if kind == "lane.assigned" else 1)
+
+
 def test_b6416ba95fb_later_lane_activity_invalidates_an_older_run_end():
     g = _ended_run()
     g.add("lane.blocked", "G", "rec-a", T0 + 10, detail="waiting for a live holder")
