@@ -217,7 +217,7 @@ def _any_out_of_rounds(cfg, it, gates: list[str], _args: dict[str, Any]) -> bool
     return _any_gate_over_cap(it, gates, cfg.review.max_rounds)
 
 
-def _review_force_approved(cfg, st, item: str, gate: str, args) -> bool:
+def _review_force_approved(cfg, st, item: str, gate: str, args, agent_id: str) -> bool:
     """True when ``args['approval']`` is a valid, unspent approval for ``item.gate``."""
     approval = str(args["approval"])
     if approval in ("", "request"):
@@ -226,7 +226,7 @@ def _review_force_approved(cfg, st, item: str, gate: str, args) -> bool:
     done = _rounds_used(it, gate) if it is not None else 0
     canon = Canon(
         verb="review.force",
-        agent=args["agent"],
+        agent=agent_id,
         item=item,
         target=gate,
         args={"round": str(done + 1)},
@@ -237,11 +237,13 @@ def _review_force_approved(cfg, st, item: str, gate: str, args) -> bool:
     return not CN._problem(row, canon, clock.now_utc().timestamp(), level, cfg)
 
 
-def _combined_why(cfg, st, item: str, asked: list[str], args, lines: int, under: int) -> str:
+def _combined_why(
+    cfg, st, item: str, asked: list[str], args, lines: int, under: int, agent_id: str
+) -> str:
     """Why a combined review is running (or pending approval) before any reviewer starts."""
     over_cap = _any_gate_over_cap(st.items.get(item), asked, cfg.review.max_rounds)
     if args["force"] and args["approval"] and over_cap and cfg.review.on_exceed != "warn":
-        if not _review_force_approved(cfg, st, item, asked[0], args):
+        if not _review_force_approved(cfg, st, item, asked[0], args, agent_id):
             return f"{lines} changed line(s), pending approval for a forced round"
     if lines < under:
         return f"{lines} changed line(s), under [review].combined_under_lines = {under}"
@@ -269,7 +271,7 @@ def _review_combined(asked, args, lines: int, under: int, log, cfg) -> O.Outcome
         + "; ".join(f"{g}: {_LENSES[g]}" for g in asked)
         + "."
     )
-    why = _combined_why(cfg, st, item, asked, args, lines, under)
+    why = _combined_why(cfg, st, item, asked, args, lines, under, log.agent_id)
     say(f"combined review {rid}: {why}, so one review stands for {names}")
     # A FULL round whatever `delta_default` or an approved forced `--delta` says: every gate
     # copies one record, whose coverage must therefore span all of their earlier findings.
