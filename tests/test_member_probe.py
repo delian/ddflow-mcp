@@ -946,3 +946,18 @@ def test_the_second_base_run_happens_in_the_same_tree(repo):
     MP.probe_members(repo, base, members, ["id_old", "id_new"], run)
     assert len(trees) >= 4  # both ids, twice each
     assert trees[0] == trees[1] and trees[2] == trees[3]
+
+
+def test_a_deselect_option_of_the_command_cannot_hide_a_victim(monkeypatch, repo):
+    seen: list[str] = []
+
+    def fake(gdef, tree, **kw):
+        seen.append(gdef.command)
+        return "passed", {}
+
+    monkeypatch.setattr(MP.G, "run_command_gate", fake)
+    run = MP.pytest_runner(
+        f"{sys.executable} -m pytest -q --deselect tests/test_x.py::test_x --deselect=other", None
+    )
+    assert run(repo, FAILING) is True
+    assert seen and "--deselect" not in seen[0]

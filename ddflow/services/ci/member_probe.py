@@ -453,11 +453,28 @@ def _names_pytest(command: str) -> bool:
     return TS.runs_pytest(command)
 
 
+def _without_deselect(command: str) -> str:
+    """``command`` minus `--deselect` options: a test named as a victim must run, and a
+    deselected one would pass vacuously and clear the change that broke it."""
+    words = shlex.split(command)
+    kept: list[str] = []
+    skip = False
+    for word in words:
+        if skip:
+            skip = False
+        elif word == "--deselect":
+            skip = True
+        elif not word.startswith("--deselect="):
+            kept.append(word)
+    return shlex.join(kept)
+
+
 def _gate(command, asked, tree, cfg, timeout_s, tick, tick_s):
     """``(outcome, evidence)`` of the narrowed command over ``asked``, None when there is none."""
     narrowed = TS.run_command(command, asked, tree)
     if not narrowed:
         return None
+    narrowed = _without_deselect(narrowed)
     limit = {"timeout_s": max(1, math.ceil(timeout_s))} if timeout_s else {}
     return G.run_command_gate(
         GateDef(id=GATE_ID, command=f"{narrowed} -m '' -k ''", **limit),
