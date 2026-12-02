@@ -74,8 +74,14 @@ SHAPES: tuple[tuple[str, str], ...] = (
         r"https?://[A-Za-z0-9.-]{1,128}\.(?:sharepoint|sharepoint-df)\.(?:com|us|cn|de)/[^\s'\"`<>)\]}]*",
     ),
     ("onedrive-link", r"https?://(?:onedrive\.live\.com|1drv\.ms)/[^\s'\"`<>)\]}]*"),
-    ("dropbox-link", r"https?://(?:www\.)?dropbox\.com/scl/[^\s'\"`<>)\]}]*"),
-    ("zoom-link", r"https?://(?:[A-Za-z0-9.-]{1,128}\.)?zoom\.us/(?:j|w|s|my)/[^\s'\"`<>)\]}]*"),
+    (
+        "dropbox-link",
+        r"https?://(?:(?:www\.)?dropbox\.com/(?:s|sh|scl)/|dl\.dropboxusercontent\.com/)[^\s'\"`<>)\]}]*",
+    ),
+    (
+        "zoom-link",
+        r"https?://(?:[A-Za-z0-9.-]{1,128}\.)?zoom\.us/(?:j|w|s|my|rec|clips)/[^\s'\"`<>)\]}]*",
+    ),
     ("google-meet-link", r"https?://meet\.google\.com/[a-z]{3}-[a-z]{4}-[a-z]{3}[^\s'\"`<>)\]}]*"),
     (
         "google-docs-link",

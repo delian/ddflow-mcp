@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
 import pytest
 
+from ddflow.adapters import git as GIT
 from ddflow.api.knowledge.sessions import session_redact
 from ddflow.config import Config
 from ddflow.core import outcome as O
@@ -31,12 +31,14 @@ SENSITIVE_LINKS = {
     ),
     "sharepoint-us": "https://contoso.sharepoint.us/:w:/r/sites/Finance/Shared%20Documents/Q3.docx",
     "dropbox-scl": "https://www.dropbox.com/scl/fi/abc123def456/Deck.pptx?rlkey=secretkey123&dl=0",
+    "dropbox-s": "https://www.dropbox.com/s/ab12cd34/report.pdf?dl=0",
     "onedrive": (
         "https://onedrive.live.com/edit.aspx?cid=1234567890abcdef&resid=1234567890abcdef!101"
         "&authkey=!AbCdEfGhIjK"
     ),
     "onedrive-short": "https://1drv.ms/u/s!Aq1234567890abcdef",
     "zoom": "https://acme.zoom.us/j/1234567890?pwd=SuperSecretPassword123",
+    "zoom-rec": "https://us02web.zoom.us/rec/share/AbCdEf123?startTime=1700000000",
     "google-meet": "https://meet.google.com/abc-defg-hij?authuser=1",
     "google-docs": "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/edit?usp=sharing",
     "google-drive-open": "https://drive.google.com/open?id=1AbCdEfGhIjKlMnOpQrStUv",
@@ -96,13 +98,15 @@ def test_event_writer_redacts_identifier_bearing_link_on_append(tmp_path: Path) 
 
 
 def _git(repo: Path, *args: str) -> None:
-    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True)
+    res = GIT.run(repo, *args)
+    assert res.ok, res.text()
 
 
 def _init_repo(repo: Path) -> None:
     _git(repo, "init")
     _git(repo, "config", "user.email", "test@example.com")
     _git(repo, "config", "user.name", "Test")
+    _git(repo, "config", "commit.gpgsign", "false")
     (repo / "README.md").write_text("init\n", encoding="utf-8")
     _git(repo, "add", "README.md")
     _git(repo, "commit", "-m", "init")
