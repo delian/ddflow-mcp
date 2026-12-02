@@ -537,19 +537,50 @@ def _short_cluster_exits_first(token: str) -> bool:
     return False
 
 
-def _segments(command: str) -> list[list[str]]:
-    """``command``'s words cut at shell control operators (`&&`, `||`, `;`, `|`) and at newlines:
-    one list per invocation. A ValueError for a command shlex cannot read."""
-    segments: list[list[str]] = [[]]
-    for line in command.splitlines() or [""]:
-        lex = shlex.shlex(line, posix=True, punctuation_chars=True)
-        lex.whitespace_split = True
-        for word in lex:
-            if word and all(ch in "();<>|&" for ch in word):
-                segments.append([])
+def _newlines_as_separators(command: str) -> str:
+    """``command`` with each newline the shell would take as the end of a command made a `;`.
+    A newline inside quotes, or escaped by a backslash (a line continuation), is part of the
+    command and stays."""
+    out: list[str] = []
+    quote = ""
+    escaped = False
+    for ch in command:
+        if escaped:
+            escaped = False
+            if ch == "\n":  # a continuation joins the lines: drop the backslash, keep a space
+                out.pop()
+                out.append(" ")
             else:
-                segments[-1].append(word)
-        segments.append([])  # the end of the line ends the command
+                out.append(ch)
+            continue
+        if ch == "\\" and quote != "'":
+            escaped = True
+            out.append(ch)
+        elif quote:
+            quote = "" if ch == quote else quote
+            out.append(ch)
+        elif ch in "'\"":
+            quote = ch
+            out.append(ch)
+        elif ch == "\n":
+            out.append(" ; ")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _segments(command: str) -> list[list[str]]:
+    """``command``'s words cut at shell control operators (`&&`, `||`, `;`, `|`) and at the
+    newlines that end a command: one list per invocation. A ValueError for a command shlex
+    cannot read."""
+    lex = shlex.shlex(_newlines_as_separators(command), posix=True, punctuation_chars=True)
+    lex.whitespace_split = True
+    segments: list[list[str]] = [[]]
+    for word in lex:
+        if word and all(ch in "();<>|&" for ch in word):
+            segments.append([])
+        else:
+            segments[-1].append(word)
     return segments
 
 
