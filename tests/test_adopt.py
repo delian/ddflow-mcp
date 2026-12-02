@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+import shlex
 import sys
 import tomllib
 from pathlib import Path
@@ -11,6 +13,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
+from helpers import git
 
 from ddflow.config import Config
 from ddflow.services.adopt import (
@@ -46,7 +49,7 @@ def test_adopt_writes_nothing_for_a_suspended_agent(repo, agent):
     assert f"ddflow harness resume {agent}" in out, out
 
 
-def _assert_adopted_drift_guidance(repo: Path, agent: str) -> None:
+def _assert_adopted_drift_rule_parity(repo: Path, agent: str) -> None:
     rules_paths = [repo / "AGENTS.md"]
     claude_rules = repo / "CLAUDE.md"
     if claude_rules.is_file():
@@ -63,7 +66,7 @@ def _assert_adopted_drift_guidance(repo: Path, agent: str) -> None:
         assert "Sync the item's recorded base" in rules, path
     driver = (repo / "docs/ddflow/drivers/implement-phase.md").read_text(encoding="utf-8")
     for clause in (
-        "ddflow --json wait --lease <ID> --timeout <seconds>",
+        "ddflow --json wait --lease <HELD-ID> --timeout <seconds>",
         "ddflow recover --item <ID>",
         "ddflow sync --check <ID>",
         "ddflow sync <ID>",
@@ -74,6 +77,85 @@ def _assert_adopted_drift_guidance(repo: Path, agent: str) -> None:
         assert clause in driver
 
 
+def test_an_adopted_driver_routes_a_drifted_paused_item_around_a_live_peer(repo):
+    worker, peer, controller = "agent-worker", "agent-peer", "agent-controller"
+
+    def cli(path, *args, agent="", exit_code=0):
+        code, result, error = run_cli(path, "--json", *args, agent=agent)
+        assert code == exit_code, (result, error)
+        return json.loads(result)
+
+    assert run_cli(repo, "adopt", "--agents", "codex")[0] == 0
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "adopt")
+    driver = (repo / "docs/ddflow/drivers/implement-phase.md").read_text(encoding="utf-8")
+    reconciliation = driver.split("#### Reconcile drift before work\n", 1)[1].split("\n### ", 1)[0]
+    commands = re.findall(r"`ddflow ([^\n`]+)`", reconciliation)
+
+    def documented(prefix, **replacements):
+        command = next(part for part in commands if part.startswith(prefix))
+        for token, value in replacements.items():
+            command = command.replace(f"<{token.replace('_', '-')}>", value)
+        return shlex.split(command.removeprefix("--json "))
+
+    cli(repo, "task", "add", "DRIFT", "--title", "DRIFT", "--globs", "draft.txt,support.txt")
+    cli(repo, "task", "add", "PEER", "--title", "PEER", "--globs", "draft.txt")
+
+    def land_support(text):
+        (repo / "support.txt").write_text(text, encoding="utf-8")
+        git(repo, "add", "support.txt")
+        git(repo, "commit", "-qm", "update support file on main")
+
+    branch = Path(cli(repo, "claim", "DRIFT", agent=worker)["worktree"])
+    (branch / "draft.txt").write_text("preserved task draft\n", encoding="utf-8")
+    parked = cli(
+        branch, *documented("pause <ID>", ID="DRIFT", NOTE="sync-after-release"), agent=worker
+    )
+    assert parked["sha"] == git(branch, "rev-parse", "HEAD")
+    continuation = parked["continuation"]
+    assert continuation["owner"] == worker
+    assert continuation["blocker"]["kind"] == "clean_pause"
+    assert continuation["deadline_at"] > 0 and continuation["attempt_budget"] > 0
+    assert "claim DRIFT" in continuation["next_call"]["cli"]
+    peer_branch = Path(cli(repo, "claim", "PEER", agent=peer)["worktree"])
+    (peer_branch / "draft.txt").write_text("peer draft\n", encoding="utf-8")
+    peer_head = git(peer_branch, "rev-parse", "HEAD")
+    land_support("base moves while the item is parked\n")
+
+    waiting = cli(
+        repo,
+        *documented("--json wait --lease", HELD_ID="PEER", seconds="1"),
+        agent=controller,
+        exit_code=2,
+    )
+    assert not waiting["woke"] and waiting["waited_s"] >= 1
+    assert waiting["waiting_on"] == ["PEER"]
+    assert [(row["item"], row["holder"]) for row in waiting["holders"]] == [("PEER", peer)]
+    assert git(branch, "rev-parse", "HEAD") == parked["sha"]
+    assert git(peer_branch, "rev-parse", "HEAD") == peer_head
+    assert (peer_branch / "draft.txt").read_text(encoding="utf-8") == "peer draft\n"
+
+    cli(peer_branch, "pause", "PEER", "--note", "peer finished", agent=peer)
+    woke = cli(
+        repo, "wait", "--token", waiting["wake"]["token"], "--timeout", "1", agent=controller
+    )
+    assert woke["woke"] and woke["ready"] == ["PEER"]
+    resumed = cli(repo, "claim", "DRIFT", agent=worker)
+    assert resumed["worktree"] == str(branch)
+    assert "sync-after-release" in resumed["paused"]["note"]
+    land_support("base moves before the worker checks\n")
+    drift = cli(branch, *documented("sync --check", ID="DRIFT"), agent=worker)
+    assert drift["status"] == "behind"
+    refreshed = cli(branch, *documented("sync <ID>", ID="DRIFT"), agent=worker)
+    assert refreshed["status"] == "merged"
+    git(branch, "merge-base", "--is-ancestor", parked["sha"], "HEAD")
+    git(branch, "merge-base", "--is-ancestor", "main", "HEAD")
+    assert (branch / "draft.txt").read_text(encoding="utf-8") == "preserved task draft\n"
+    assert (branch / "support.txt").read_text(
+        encoding="utf-8"
+    ) == "base moves before the worker checks\n"
+
+
 @pytest.mark.parametrize("agent", sorted(AGENT_TARGETS))
 def test_adopt_writes_a_usable_mcp_config(repo, agent):
     if agent in SUSPENDED:  # the same checks after the one-line resume
@@ -82,7 +164,7 @@ def test_adopt_writes_a_usable_mcp_config(repo, agent):
     rc, out, _err = run_cli(repo, "adopt", "--agents", agent)
     assert rc == 0
     target = AGENT_TARGETS[agent]
-    _assert_adopted_drift_guidance(repo, agent)
+    _assert_adopted_drift_rule_parity(repo, agent)
 
     if target.shape == SHAPE_NONE:
         # An agent with no project-level MCP file is still SUPPORTED — the delta doc and

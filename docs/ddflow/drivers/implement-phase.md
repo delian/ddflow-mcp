@@ -1,4 +1,4 @@
-<!-- ddflow:begin drivers/implement-phase ddflow=0.2.15 fmt=1 sha=51485a237bc1 -->
+<!-- ddflow:begin drivers/implement-phase ddflow=0.2.15 fmt=1 sha=9f94cea80eed -->
 # Driver: `implement phase <NAME>`
 
 **This file is the canonical, agent-agnostic driver.** Every agent — Claude Code, Gemini
@@ -188,8 +188,9 @@ and local changes. A controller can have the designated worker reconcile its own
 claim before editing.
 
 When a live peer holds the lease, send the item and the next sync action to that owner.
-Use `ddflow --json wait --lease <ID> --timeout <seconds>` to observe the release and keep
-the structured blocker and wake data with the recorded lease owner and next action.
+Use `ddflow --json wait --lease <HELD-ID> --timeout <seconds>`, with the blocking
+item's ID, to observe the release. Keep the structured blocker and wake data with
+the recorded lease owner and next action.
 The controller owns the follow-up until the holder acknowledges the handoff. The designated
 worker takes the next claim. Resume through the wait's token when
 available, or recheck at the recorded deadline within the stated retry budget. If the
