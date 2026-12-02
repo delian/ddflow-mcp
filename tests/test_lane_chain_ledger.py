@@ -9,8 +9,11 @@ import pytest
 from conftest import run_cli
 
 from ddflow.api import batch
+from ddflow.api.knowledge import bug_invalid
+from ddflow.api.rename import rename
 from ddflow.core.events import Event
 from ddflow.infra.log import EventLog
+from ddflow.infra.log._lock import _HELD, _held_key
 from ddflow.services.lanes.chain_records import ChainLedger
 from ddflow.surfaces.mcp import Server
 
@@ -222,3 +225,56 @@ def test_terminal_writers_record_the_same_chain_end(repo, verb):
     assert len(ended) == 1
     assert ended[0].lamport == terminal.lamport + 1
     assert ended[0].data["cause"] == "item.abandoned"
+
+
+@pytest.mark.parametrize("route", ["batch", "rename", "bug_invalid"])
+def test_nested_terminal_routes_replay_before_taking_append_lock(repo, monkeypatch, route):
+    _run(repo, "init")
+    log = EventLog(repo, "controller")
+    if route == "bug_invalid":
+        _run(repo, "bug", "found", "--id", "B1", "--summary", "Fixture finding")
+        subject = next(e.data["fix_task"] for e in log.read_all() if e.kind == "bug.found")
+    else:
+        _run(repo, "task", "add", "First", "--title", "Fixture task", "--globs", "first.py")
+        subject = "First"
+    _run(repo, "lanes", "assign", "delivery", "--items", subject)
+    before = ChainLedger.from_events
+    depths = []
+
+    def measure(events):
+        depths.append(_HELD.get(_held_key(log.lock_path), 0))
+        return before(events)
+
+    monkeypatch.setattr(ChainLedger, "from_events", measure)
+    if route == "batch":
+        result = batch.apply(repo, [], abandon={subject: "withdraw"}, agent="controller")
+    elif route == "rename":
+        result = rename(repo, subject, "Moved", agent="controller")
+    else:
+        result = bug_invalid(repo, "B1", reason="fixture finding disproved", agent="controller")
+
+    assert result.ok, result.reason
+    assert depths == [0]
+    assert any(e.kind == "lane.chain.ended" and e.subject == "delivery" for e in log.read_all())
+
+
+def test_batch_audit_respects_an_earlier_alongside_reopen(repo):
+    _run(repo, "init")
+    _run(repo, "task", "add", "First", "--title", "First test task", "--globs", "first.py")
+    _run(repo, "task", "add", "Second", "--title", "Second test task", "--globs", "second.py")
+    _run(repo, "lanes", "assign", "delivery", "--items", "First,Second")
+    log = EventLog(repo, "controller")
+    log.append("item.completed", "First", {"kind": "task"})
+
+    result = batch.apply(
+        repo,
+        [],
+        abandon={"Second": "withdraw"},
+        agent="controller",
+        alongside=lambda _st, _result: [("item.reopened", "First", {"reason": "rework"})],
+        alongside_first=True,
+    )
+
+    assert result.ok, result.reason
+    assert _assigned_lane(repo)["next_item"] == "First"
+    assert not any(e.kind == "lane.chain.ended" for e in log.read_all())
