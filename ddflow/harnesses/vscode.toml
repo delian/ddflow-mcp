@@ -15,6 +15,7 @@ agents_md = "yes"
 claude_md = "yes"
 
 [hooks]
+# Shared with copilot.toml: hookwriters refuses installing both into the same file (B2e332f8357).
 style = "claude"
 file = ".github/hooks/ddflow.json"
 emitter = "json_context"
