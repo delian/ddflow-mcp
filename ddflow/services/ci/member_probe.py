@@ -309,12 +309,13 @@ def _verdict(
         return True
     if outcome != "failed":
         return None
-    tests = str(ev.get("exit")) == str(_TESTS_FAILED)
-    if tests and set(asked) <= set(wanted):
-        return False  # nothing but wanted tests ran
-    if any(_is_wanted(str(f), w) for f in ev.get("failed_tests") or () for w in wanted):
+    named = [str(f) for f in ev.get("failed_tests") or ()]
+    if any(_is_wanted(f, w) for f in named for w in wanted):
         return False
-    return None
+    tests = str(ev.get("exit")) == str(_TESTS_FAILED)
+    # Nothing but wanted tests ran and no failure is named: the failure is theirs. A named
+    # failure that is none of them (a test pytest's own config adds) says nothing about them.
+    return False if tests and not named and set(asked) <= set(wanted) else None
 
 
 #: What may stand before `pytest` in a command and still be one: pytest itself or a runner of it.

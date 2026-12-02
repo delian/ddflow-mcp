@@ -282,6 +282,12 @@ def test_a_test_moved_by_a_later_change_does_not_clear_the_one_that_broke_it(rep
         ({"exit": 1, "failed_tests": ["tests/test_a.py::TestA::test_a"]},
          ["tests/test_a.py::TestA", "tests/test_b.py::test_new"],
          ["tests/test_a.py::TestA", "tests/test_b.py"], False),
+        # a test pytest's own configuration added failed, none that was asked: unknown
+        ({"exit": 1, "failed_tests": ["tests/test_other.py::test_z"]},
+         ["tests/test_b.py::test_y"], ["tests/test_b.py::test_y"], None),
+        # exit 1, nothing parsed, only the wanted ran: theirs
+        ({"exit": 1, "failed_tests": []},
+         ["tests/test_b.py::test_y"], ["tests/test_b.py::test_y"], False),
         # nothing about what was asked: unknown
         ({"exit": 3, "failed_tests": []},
          ["tests/test_b.py::test_y"], ["tests/test_b.py::test_y"], None),
