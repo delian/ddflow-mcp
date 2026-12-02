@@ -214,6 +214,13 @@ action, assign the blocker or surface the exact operator decision.
    existing scope with evidence and the `fresh:<base-sha>` tag named by `claim`.
    Then resume the normal gates and completion.
 
+**Ports and adapters.** The managed rules live in the adoption service. The driver and
+delegation prompt are templates. Their commands use the existing CLI and MCP lifecycle
+API. Lease and item state use `LogStore`. Worktrees and sync use `Fs` and `Git`. Pause
+continuations use `Clock`, and lease waits reuse the existing bounded wait loop. The
+executable example lives in the adoption tests. This guidance adds no runtime ports or
+adapters.
+
 ### 2c. Run the task pipeline
 
 ```sh

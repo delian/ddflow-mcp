@@ -1,4 +1,4 @@
-<!-- ddflow:begin drivers/implement-phase ddflow=0.2.15 fmt=1 sha=9f94cea80eed -->
+<!-- ddflow:begin drivers/implement-phase ddflow=0.2.15 fmt=1 sha=131ac5a799d2 -->
 # Driver: `implement phase <NAME>`
 
 **This file is the canonical, agent-agnostic driver.** Every agent — Claude Code, Gemini
@@ -214,6 +214,13 @@ action, assign the blocker or surface the exact operator decision.
 3. For work that remains, revise the task to match the current scope, or confirm its
    existing scope with evidence and the `fresh:<base-sha>` tag named by `claim`.
    Then resume the normal gates and completion.
+
+**Ports and adapters.** The managed rules live in the adoption service. The driver and
+delegation prompt are templates. Their commands use the existing CLI and MCP lifecycle
+API. Lease and item state use `LogStore`. Worktrees and sync use `Fs` and `Git`. Pause
+continuations use `Clock`, and lease waits reuse the existing bounded wait loop. The
+executable example lives in the adoption tests. This guidance adds no runtime ports or
+adapters.
 
 ### 2c. Run the task pipeline
 
