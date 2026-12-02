@@ -183,16 +183,25 @@ anything it dropped.
 
 When `brief`, `claim` or `sync --check` reports drift on selected or paused work,
 inspect the recorded lease, worktree and integration base. Preserve existing commits
-and local changes. When a live peer holds the lease, ask them to reconcile the item or
-record the wait. A controller can have the designated worker reconcile its own claim
-before editing.
+and local changes. A controller can have the designated worker reconcile its own
+claim before editing.
+
+When a live peer holds the lease, send the item and the next sync action to that owner.
+Use `ddflow --json wait --item <ID> --timeout <seconds>` for the bounded check and keep
+its structured blocker, owner and wake data with the task. The controller owns the
+follow-up until the holder acknowledges the handoff. Resume through the wait's token when
+available, or recheck at the recorded deadline within the stated retry budget. If the
+lease lapses, use `ddflow recover --item <ID>`. If the budget expires without a safe next
+action, assign the blocker or surface the exact operator decision.
 
 1. From the item's worktree and under its recorded identity, run `ddflow sync --check <ID>`
    [`ddflow_sync`], then `ddflow sync <ID>` to bring in changes from its recorded base.
    When it reports current, proceed to the evidence check. Preserve local edits in a
    clean checkpoint before syncing, or use `--keep-local` in your worktree to set
    them aside and restore them.
-   If sync reports a conflict, keep the tree and record what must be resolved before work continues.
+   If a conflict prevents progress, preserve the tree with `ddflow pause <ID> --note <NOTE>`.
+   Include the blocker and exact next command in the note and follow the returned
+   continuation's owner, deadline and attempt budget.
 2. Read the integration base's history and compare its current behavior with the full
    acceptance criteria. When they are all satisfied, record the actual landing and
    verify it against the existing evidence. For a bug, use
