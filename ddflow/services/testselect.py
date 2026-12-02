@@ -562,7 +562,7 @@ class _Scan:
         if ch == "\\":
             self.escaped = True
             self._before_escape = self.boundary
-        self.boundary = ch.isspace() or ch in ";&|("
+        self.boundary = ch.isspace() or ch in ";&|()"
 
     def _after_escape(self, ch: str) -> None:
         self.escaped = False
