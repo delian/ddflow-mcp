@@ -172,63 +172,52 @@ def test_gitleaks_hook_is_pinned_and_matches_ci() -> None:
     assert hook_match.group(1) == ci_match.group(1)
 
 
+_IDENTITY_LEAKS = [
+    "{acct}={u}",
+    "{org}={u}",
+    "account: {u}",
+    '{{"organization": {{"uuid": "{u}"}}}}',
+    '{{"env":"{{\\"{org}\\":\\"{u}\\"}}"}}',
+    '{{"organization": {{\n  "uuid": "{u}"\n}}}}',
+    '{{"organization": {{\r\n  "uuid": "{u}"\r\n}}}}',
+    '{{"organization":{{"name":"acme","uuid":"{u}"}}}}',
+    '"organization":\n{{\n  "name": "acme",\n  "uuid": "{u}"\n}}',
+    'account_uuids: [\n  "{u}"\n]',
+    "{{'{acct}': '{u}'}}",
+    "account_uuids:\n  - {u}",
+    'account_uuids: ["00000000-0000-0000-0000-000000000000", "{u}"]',
+    "account_uuids:\n  - 00000000-0000-0000-0000-000000000000\n  - {u}",
+]
+
+_IDENTITY_SAFE = [
+    "{acct}=00000000-0000-0000-0000-000000000000",
+    'account_uuids: ["00000000-0000-0000-0000-000000000000", "11111111-2222-3333-4444-555555555555"]',
+    "tenant: acme\nresource_uuid: {u}",
+]
+
+
 def test_gitleaks_config_defines_cloud_account_identity_uuid_rule() -> None:
     rule = _identity_rule()
     assert rule.get("keywords"), "cloud-account-identity-uuid should declare keywords"
-    rx, excused = _compile_rule(rule)
-    assert _has_non_placeholder_identity_uuid(f"{_ACCT_KEY}={uuid.uuid4()}", rx, excused)
-    assert _has_non_placeholder_identity_uuid(f"{_ORG_KEY}={uuid.uuid4()}", rx, excused)
-    assert _has_non_placeholder_identity_uuid(f"account: {uuid.uuid4()}", rx, excused)
-    assert _has_non_placeholder_identity_uuid(
-        f'{{"organization": {{"uuid": "{uuid.uuid4()}"}}}}', rx, excused
-    )
-    assert _has_non_placeholder_identity_uuid(
-        f'{{"env":"{{\\"{_ORG_KEY}\\":\\"{uuid.uuid4()}\\"}}"}}', rx, excused
-    )
-    assert _has_non_placeholder_identity_uuid(
-        f'{{"organization": {{\n  "uuid": "{uuid.uuid4()}"\n}}}}', rx, excused
-    )
-    assert _has_non_placeholder_identity_uuid(
-        f'{{"organization": {{\r\n  "uuid": "{uuid.uuid4()}"\r\n}}}}', rx, excused
-    )
-    assert _has_non_placeholder_identity_uuid(
-        f'{{"organization":{{"name":"acme","uuid":"{uuid.uuid4()}"}}}}', rx, excused
-    )
-    assert _has_non_placeholder_identity_uuid(
-        f'"organization":\n{{\n  "name": "acme",\n  "uuid": "{uuid.uuid4()}"\n}}', rx, excused
-    )
-    assert _has_non_placeholder_identity_uuid(
-        f'account_uuids: [\n  "{uuid.uuid4()}"\n]', rx, excused
-    )
-    assert _has_non_placeholder_identity_uuid(f"{{'{_ACCT_KEY}': '{uuid.uuid4()}'}}", rx, excused)
-    assert _has_non_placeholder_identity_uuid(f"account_uuids:\n  - {uuid.uuid4()}", rx, excused)
-    assert _has_non_placeholder_identity_uuid(
-        f'account_uuids: ["00000000-0000-0000-0000-000000000000", "{uuid.uuid4()}"]',
-        rx,
-        excused,
-    )
-    assert _has_non_placeholder_identity_uuid(
-        f"account_uuids:\n  - 00000000-0000-0000-0000-000000000000\n  - {uuid.uuid4()}",
-        rx,
-        excused,
-    )
-    assert not _has_non_placeholder_identity_uuid(
-        f"{_ACCT_KEY}=00000000-0000-0000-0000-000000000000", rx, excused
-    )
-    assert not _has_non_placeholder_identity_uuid(
-        'account_uuids: ["00000000-0000-0000-0000-000000000000", "11111111-2222-3333-4444-555555555555"]',
-        rx,
-        excused,
-    )
-    assert not _has_non_placeholder_identity_uuid(
-        f"tenant: acme\nresource_uuid: {uuid.uuid4()}", rx, excused
-    )
-
     rules = _cloud_rules()
     assert _has_any_cloud_uuid_violation(f"https://example.test/accounts/{uuid.uuid4()}", rules)
     assert not _has_any_cloud_uuid_violation(
         "https://example.test/accounts/00000000-0000-0000-0000-000000000000", rules
     )
+
+
+@pytest.mark.parametrize("template", _IDENTITY_LEAKS)
+def test_cloud_account_identity_rule_matches_leak_shapes(template: str) -> None:
+    rx, excused = _compile_rule(_identity_rule())
+    sample = template.format(acct=_ACCT_KEY, org=_ORG_KEY, u=uuid.uuid4())
+    assert _has_non_placeholder_identity_uuid(sample, rx, excused)
+
+
+@pytest.mark.parametrize("template", _IDENTITY_SAFE)
+def test_cloud_account_identity_rule_ignores_placeholders_and_unrelated_keys(template: str) -> None:
+    rx, excused = _compile_rule(_identity_rule())
+    sample = template.format(acct=_ACCT_KEY, org=_ORG_KEY, u=uuid.uuid4())
+    assert not _has_non_placeholder_identity_uuid(sample, rx, excused)
 
 
 def test_baseline_contains_only_existing_ddflow_blobs_and_never_grows() -> None:
