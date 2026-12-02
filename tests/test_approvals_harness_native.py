@@ -13,11 +13,13 @@ from approvals_harness_support import (
     _canon,
     _file,
     _native_answer_rows,
+    _state,
     _state_row,
     _test_cfg,
     _transcript,
 )
 
+from ddflow.core.handlers.asks import asks_of
 from ddflow.services.approvals import consume as C
 from ddflow.services.approvals import harness as H
 
@@ -537,6 +539,28 @@ def test_later_unknown_time_row_wins_even_after_another_store_is_appended(monkey
     )
 
     assert H.find(cfg, {}) is later_denial
+
+
+@pytest.mark.parametrize("reverse_input", [False, True])
+def test_equal_timestamps_from_independent_files_are_ambiguous(
+    log, cfg, tmp_path, monkeypatch, reverse_input
+):
+    """Discovery order cannot break a cross-file tie, nor turn a denial into an approval."""
+    row = _file(log, cfg)
+    yes, no = H.labels(row["id"])
+    at = "2026-12-01T00:00:00Z"
+    answers = [
+        H.Attested("first", yes, at, str(tmp_path / "first.jsonl")),
+        H.Attested("second", no, at, str(tmp_path / "second.jsonl")),
+    ]
+    if reverse_input:
+        answers.reverse()
+    monkeypatch.setattr(H._core, "find_all", lambda config, request: answers)
+
+    assert H.find(cfg, row) is None
+    ok, message = H.attest(log, cfg, row["id"])
+    assert not ok and message.startswith(H.WAITING)
+    assert asks_of(_state(log))[row["id"]]["state"] == "pending"
 
 
 def test_missing_timestamp_in_another_file_fails_closed(monkeypatch, cfg):

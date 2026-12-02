@@ -120,6 +120,8 @@ def h_answered(st: State, ev: Event) -> None:
         opened_window=d.get("opened_window") is True,
         answered_at=ev.ts,
     )
+    if d.get("window_eligible") is True:
+        row["window_eligible"] = True
 
 
 def h_consumed(st: State, ev: Event) -> None:

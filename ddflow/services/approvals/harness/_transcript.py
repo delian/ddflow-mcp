@@ -372,14 +372,14 @@ def _latest_comparable(hits: list[Attested]) -> Attested | None:
     if not hits:
         return None
     epochs = [_epoch_if_known(hit.at) for hit in hits]
-    winning_index = max(
-        (i for i, epoch in enumerate(epochs) if epoch is not None),
-        key=lambda i: (epochs[i], i),
-        default=None,
-    )
-    if winning_index is None:
+    dated = [i for i, epoch in enumerate(epochs) if epoch is not None]
+    if not dated:
         return hits[-1] if len({hit.file for hit in hits}) == 1 else None
-    winning_time = epochs[winning_index]
+    winning_time = max(epochs[i] for i in dated)
+    winning_indices = [i for i in dated if epochs[i] == winning_time]
+    if len({hits[i].file for i in winning_indices}) > 1:
+        return None  # discovery order cannot order identical timestamps across independent files
+    winning_index = winning_indices[-1]
     latest = hits[winning_index]
     latest_index = winning_index
     for i, physical in enumerate(hits):

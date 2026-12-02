@@ -130,6 +130,51 @@ def test_unreadable_transcript_entry_does_not_hide_other_transcript_files(log, c
     assert E.verified_level(got, cfg) == 2
 
 
+def test_auto_accepted_partial_window_re_verifies_at_harness_level(log, cfg, repo):
+    """A real auto-accepted partial keeps its eligibility with the channel proof."""
+    from ddflow.infra.log import EventLog
+    from ddflow.services import gate_accept as GA
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "T1", "--globs", "t.py")
+    baseline = {
+        "red": True,
+        "base": "main",
+        "ids": ["tests/baseline.py::test_x"],
+        "auto": {"accepted": True, "ids": ["tests/baseline.py::test_x"]},
+    }
+    EventLog(repo, "ddflow-gate-run").append(
+        "gate.partial", "T1",
+        {
+            "gate": "unit_tests", "by": "ddflow", "reason": "unrelated baseline failure",
+            "evidence": {"baseline": baseline},
+        },
+    )  # fmt: skip
+    item = _state(log).items["T1"]
+    assert not GA.person_only(item, "unit_tests")
+    cfg.approvals.standing_verbs = ["approve.partial"]
+    canon = _canon(
+        verb="approve.partial", target="unit_tests", state=GA.digest(item, "unit_tests")
+    )
+    row = _file(log, cfg, canon)
+    _transcript(
+        cfg, "partial-window-eligible",
+        [_asked(row["text"]), _answered(row["text"], H.window_label(row["id"]))],
+    )
+
+    ok, message = H.attest(log, cfg, row["id"], repo=repo)
+    assert ok, message
+    got = asks_of(_state(log))[row["id"]]
+    assert got["outcome"] == "approved" and got["window_eligible"] is True
+    assert E.verified_level(got, cfg) == 2
+    spent = C.operator_gate(log, cfg, canon, approval_id=row["id"])
+    assert spent.ok and spent.stamp["level"] == 2
+
+    without_witness = dict(got)
+    without_witness.pop("window_eligible")
+    assert E.verified_level(without_witness, cfg) == 1
+
+
 def test_ineligible_partial_window_is_not_attested_spent_or_written(log, cfg, repo):
     import tomllib
 

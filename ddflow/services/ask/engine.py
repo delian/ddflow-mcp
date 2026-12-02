@@ -206,11 +206,13 @@ def answer(  # noqa: PLR0913 -- one keyword per facet of an answer; all keyword-
     proof: str = "",
     now: float | None = None,
     window: bool = False,
+    window_eligible: bool = False,
 ) -> dict[str, Any]:
     """Record a person's answer. Raises `AskRefused` unless every invariant holds. Returns the
     folded row. ``outcome`` is approved/denied for an approval, one of the options for a
     question that has them, else 'answered' with the free text in ``text``; ``digest`` is what
-    the person saw."""
+    the person saw. ``window_eligible`` preserves an already-computed harness eligibility witness
+    for later verification; it is not an approval by itself and does not open the window."""
     if actor.source not in ANSWER_SOURCES:
         raise AskRefused(
             f"refusing: answering is a person's act, and {actor.id} acts as an agent "
@@ -241,6 +243,7 @@ def answer(  # noqa: PLR0913 -- one keyword per facet of an answer; all keyword-
                 "code_presented": code,  # spent now: kept so `verdict` can re-hash it
                 "proof": proof,  # a channel's own evidence (a harness tool_use id), see its verifier
                 "opened_window": window,  # the standing-window choice re-opens the standing window
+                **({"window_eligible": True} if window_eligible else {}),
             },
         )
         return dict(get(_state(log), ask_id) or {})

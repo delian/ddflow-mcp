@@ -115,7 +115,8 @@ def _generic(cfg: Config, row: dict[str, Any], it: Any = None) -> bool:
     if row["verb"] == PO.PINS_VERB:  # the window choice switches on the generic rules: not here
         return False
     if PO.person_only_target(it, row["verb"], str(_canon_of(row).get("target", ""))):
-        return False
+        # Attestation records the actual auto-accepted context; absent state alone grants none.
+        return it is None and row.get("window_eligible") is True
     return True
 
 
@@ -375,8 +376,9 @@ def attest(
     opened_window = window_eligible and repo is not None
     try:
         E.answer(
-            log, cfg, ask_id, outcome, actor=actor, digest=row["digest"], text=text,
-            via=VIA, level=LEVEL, proof=hit.tool_use_id, now=now, window=opened_window,
+            log, cfg, ask_id, outcome, actor=actor,
+            digest=row["digest"], text=text, via=VIA, level=LEVEL, proof=hit.tool_use_id, now=now,
+            window=opened_window, window_eligible=window_eligible,
         )  # fmt: skip
     except E.AskRefused as exc:
         return False, str(exc)
