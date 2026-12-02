@@ -539,43 +539,55 @@ def _short_cluster_exits_first(token: str) -> bool:
 
 class _Scan:
     """The shell-aware rewrite of a command: quote, escape and comment state, one character at a
-    time (`_newlines_as_separators`)."""
+    time (`_newlines_as_separators`). ``boundary``: the next character starts a word."""
 
     def __init__(self) -> None:
         self.out: list[str] = []
         self.quote = ""
         self.escaped = False
         self.comment = False
+        self.boundary = True
+        self._before_escape = True
 
     def _plain(self, ch: str) -> None:
-        if ch == "#" and (not self.out or self.out[-1].isspace() or self.out[-1] in ";&|("):
+        if ch == "#" and self.boundary:
             self.comment = True  # a word that starts with # is a comment to the end of the line
-        elif ch == "\n":
+            return
+        if ch == "\n":
             self.out.append(" ; ")
-        else:
-            self.out.append(ch)
-            self.quote = ch if ch in "'\"" else ""
-            self.escaped = ch == "\\"
+            self.boundary = True
+            return
+        self.out.append(ch)
+        self.quote = ch if ch in "'\"" else ""
+        if ch == "\\":
+            self.escaped = True
+            self._before_escape = self.boundary
+        self.boundary = ch.isspace() or ch in ";&|("
 
     def _after_escape(self, ch: str) -> None:
         self.escaped = False
         if ch == "\n":  # a continuation joins the lines: the backslash goes, nothing replaces it
             self.out.pop()
+            self.boundary = self._before_escape
         else:
             self.out.append(ch)
+            self.boundary = False
 
     def _in_quote(self, ch: str) -> None:
         self.out.append(ch)
+        self.boundary = False
         if ch == self.quote:
             self.quote = ""
         elif ch == "\\" and self.quote == '"':
             self.escaped = True
+            self._before_escape = False
 
     def feed(self, ch: str) -> None:
         if self.comment:
             if ch == "\n":
                 self.comment = False
                 self.out.append(" ; ")
+                self.boundary = True
         elif self.escaped:
             self._after_escape(ch)
         elif self.quote:

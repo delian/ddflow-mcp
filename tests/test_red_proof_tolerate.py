@@ -322,6 +322,8 @@ def test_fail_fast_is_read_from_clusters_and_a_zero_maxfail() -> None:
     assert not TS.fail_fast("pytest -k 'a#b' --maxfail=0")  # a # inside a word is no comment
     assert TS.fail_fast("pytest --maxfai\\\nl=1")  # a continuation inside a word joins it
     assert TS.fail_fast("pytest -\\\nx")
+    assert not TS.fail_fast("pytest -q\n# don't stop\npytest --maxfail=0")  # a comment's quote
+    assert TS.fail_fast("pytest tests/a\\ #b.py -x")  # an escaped space is no word boundary
     assert not TS.fail_fast("pytest -q && pytest --maxfail=0")
     assert TS.fail_fast("pytest --maxfail=abc") and TS.fail_fast("pytest --maxfail=")
     for runs_on in (
