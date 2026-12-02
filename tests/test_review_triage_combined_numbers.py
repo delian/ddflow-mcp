@@ -265,6 +265,7 @@ def test_different_directory_prefix_does_not_match_location(repo):
         "`pytest -k probe`: checked, harmless; see sub/d1.py",
         "`pytest -k probe`: checked, harmless; see sub\\d1.py",
         "`pytest -k probe`: checked, harmless; see (sub)/d1.py",
+        "`pytest -k probe`: checked, harmless; see (sub)./d1.py",
     ):
         out = api.triage(
             repo,

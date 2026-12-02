@@ -254,11 +254,12 @@ def _probe_mentions_location(probe: str, finding_dict: dict[str, Any]) -> bool:
     path = loc.split(":", 1)[0].strip()
     if not path:
         return True
-    if re.search(rf"(?<![\w./\\-])(?:\./)?{re.escape(path)}(?![\w-]|\.\w)", probe) is not None:
+    lead = r"(?<![^\s`'\x22(\[,;:])"
+    if re.search(rf"{lead}(?:\./)?{re.escape(path)}(?![\w-]|\.\w)", probe) is not None:
         return True
     basename = path.rsplit("/", 1)[-1]
     if basename != path:
-        return re.search(rf"(?<![\w./\\-]){re.escape(basename)}(?![\w-]|\.\w)", probe) is not None
+        return re.search(rf"{lead}{re.escape(basename)}(?![\w-]|\.\w)", probe) is not None
     return False
 
 
