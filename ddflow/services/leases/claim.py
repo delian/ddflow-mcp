@@ -65,12 +65,13 @@ def _session_data(session: str | None) -> dict[str, str]:
     return {} if session is None else {"session": session}
 
 
-def _planning_snapshot(item: Item, globs: list[str]) -> dict[str, Any]:
+def _planning_snapshot(cfg: Config, item: Item, globs: list[str]) -> dict[str, Any]:
     """Measure the task's effective write scope once for this lease window."""
     if not item.is_work:
         return {}
     scoped = replace(item, globs=globs) if item.globs != globs else item
-    return {"complexity_estimate": plain(estimate(scoped))}
+    measurement = estimate(scoped, model=cfg.metrics.planning_model())
+    return {} if measurement is None else {"complexity_estimate": plain(measurement)}
 
 
 def _renew_in_place(  # noqa: PLR0913, PLR0917 -- lease attachments plus the claimant
@@ -414,7 +415,7 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
         # The answer is built BEFORE anything is written: whatever stops it being built (a
         # long-lived server holding an older `Lease` than this module) must leave no lease
         # behind a call that then reports failure (Bstale-claim-half-write).
-        planning = _planning_snapshot(it, mine)
+        planning = _planning_snapshot(cfg, it, mine)
         lease = Lease(
             holder=holder,
             acquired_at=now,
