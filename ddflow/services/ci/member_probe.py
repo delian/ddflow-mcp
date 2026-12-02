@@ -400,7 +400,19 @@ _LAUNCHERS = frozenset(
 )
 #: Launcher options that take a value, which is not a program.
 _VALUE_OPTIONS = frozenset(
-    {"--with", "--python", "-p", "--extra", "--group", "--directory", "--project", "-C", "-m"}
+    {
+        "--with",
+        "--python",
+        "-p",
+        "--extra",
+        "--group",
+        "--directory",
+        "--project",
+        "-C",
+        "-m",
+        "-W",
+        "-X",
+    }
 )
 
 
@@ -420,6 +432,8 @@ def _names_pytest(command: str) -> bool:
             skip = False
         elif name in ("pytest", "py.test"):
             return True
+        elif word == "-c":
+            return False  # `python -c pytest` runs an expression, not pytest
         elif word in _VALUE_OPTIONS:
             skip = word != "-m"  # `python -m pytest`: the value IS the program
         elif not (
@@ -481,18 +495,34 @@ def pytest_runner(
     return run
 
 
-def tests_present(tree: Path, ids: list[str]) -> bool:
-    """Whether ``tree`` holds EVERY test id: its file, and the test's name in it. A change that
-    supplies any one of them is what `provides_test` looks for."""
-    return all(_asked(tree, i) == i and _param_present(tree, i) for i in ids)
+def pytest_present(command: str, cfg: Config | None, *, timeout_s: float = 0) -> Present:
+    """A `Present` over the project's test command: a test id is in the tree when its file and
+    name are, and a parametrised case when pytest's own collection lists it (a text search of
+    the file cannot tell `[1]` from a `1` elsewhere). Where collection cannot be run the case
+    reads as present, which only means fewer changes are called context."""
 
+    def present(tree: Path, ids: list[str]) -> bool:
+        if any(_asked(tree, i) != i for i in ids):
+            return False
+        cases = [i for i in ids if "[" in i]
+        if not cases or not _names_pytest(command):
+            return True
+        files = sorted({i.partition("::")[0] for i in cases})
+        narrowed = TS.run_command(command, files, tree)
+        if not narrowed:
+            return True
+        # one -q lists the ids; a second turns the list into per-file counts
+        words = [w for w in shlex.split(narrowed) if w not in ("-q", "-qq", "--quiet", "-v")]
+        narrowed = shlex.join(words)
+        seen: list[str] = []
+        limit = {"timeout_s": max(1, math.ceil(timeout_s))} if timeout_s else {}
+        G.run_command_gate(
+            GateDef(id=GATE_ID, command=f"{narrowed} --collect-only -q -m ''", **limit),
+            tree,
+            cfg=cfg if cfg is not None else Config.load(tree),
+            keep_output=lambda out: seen.append(out) or "",
+        )
+        listed = {ln.strip() for ln in "".join(seen).splitlines()}
+        return all(c in listed for c in cases) if listed else True
 
-def _param_present(tree: Path, test_id: str) -> bool:
-    """A parametrised id's parameter text appears in its file: a case a change adds is not
-    there before it (generated ids are not in the text: they read as absent, which only ever
-    makes a change context, never a culprit or a cleared one)."""
-    param = test_id.partition("[")[2].rstrip("]")
-    if not param:
-        return True
-    file = tree / test_id.partition("::")[0]
-    return param in file.read_text(encoding="utf-8", errors="replace")
+    return present

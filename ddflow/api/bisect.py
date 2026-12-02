@@ -124,7 +124,7 @@ def _members(repo: Path, victim: str, cmd: str, spec: str, timeout_s: float, cap
         ids,
         MP.pytest_runner(command, None, timeout_s=timeout_s),  # each tree has its own config
         max_probes=cap,
-        present=MP.tests_present,
+        present=MP.pytest_present(command, None, timeout_s=timeout_s),
     )
     data = _member_data(got, victim, len(members))
     return O.ok("bisect", **data) if got.state == MP.FOUND else O.nothing("bisect", got.why, **data)

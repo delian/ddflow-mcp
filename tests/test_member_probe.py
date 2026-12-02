@@ -731,3 +731,23 @@ def test_a_new_failure_is_found_beside_one_that_failed_before_the_range(repo):
     )
     assert out.data["state"] == "found", out.data
     assert out.data["polluters"] == [breaks[:12]]
+
+
+def test_a_parameter_text_elsewhere_in_the_file_is_not_the_case(repo):
+    run = MP.pytest_present(f"{sys.executable} -m pytest -q -p no:cacheprovider", None)
+    body = (
+        "import pytest\n\n@pytest.mark.parametrize('n', [0])\ndef test_x(n):\n    assert n != 1\n"
+    )
+    (repo / "tests/test_x.py").write_text(body, encoding="utf-8")
+    assert run(repo, ["tests/test_x.py::test_x[0]"]) is True
+    assert run(repo, ["tests/test_x.py::test_x[1]"]) is False
+    assert run(repo, ["tests/test_x.py::test_x"]) is True
+
+
+@pytest.mark.parametrize("cmd", ["python -W error -m pytest -q", "python -X dev -m pytest"])
+def test_python_options_with_values_before_pytest_are_still_pytest(cmd):
+    assert MP._names_pytest(cmd) is True
+
+
+def test_python_dash_c_is_not_pytest():
+    assert MP._names_pytest("python -c pytest") is False
