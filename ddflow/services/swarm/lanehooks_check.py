@@ -99,10 +99,12 @@ def paths_of(payload: Any) -> list[str]:
         if isinstance(payload, dict)
         else ""
     )
-    if tool_name.lower() in READ_TOOLS or inp.get("command") == "view":
+    if tool_name.lower() in READ_TOOLS:
         return []
     if isinstance(payload, dict) and "toolArgs" in payload:
-        if tool_name not in COPILOT_WRITE_TOOLS:
+        if tool_name not in COPILOT_WRITE_TOOLS or (
+            tool_name == "str_replace_editor" and inp.get("command") == "view"
+        ):
             return []
         if tool_name == "apply_patch":
             texts = inp.values() if inp else (payload["toolArgs"],)

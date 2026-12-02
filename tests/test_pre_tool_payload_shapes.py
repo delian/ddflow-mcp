@@ -193,3 +193,12 @@ def test_grok_lane_check_refuses_tool_input_write(repo, monkeypatch, capsys):
     monkeypatch.setattr("sys.stdin", io.StringIO(stdin))
     assert CK.main(["--repo", str(repo), "--agent", "lane-1"]) == CK.REFUSE
     assert "outside the item's lease globs" in capsys.readouterr().err
+
+
+def test_write_tool_cannot_bypass_with_command_view():
+    assert CK.paths_of(_grok_payload("Write", {"file_path": "src/b.py", "command": "view"})) == [
+        "src/b.py"
+    ]
+    assert CK.paths_of(
+        {"tool_name": "Write", "tool_input": {"file_path": "src/b.py", "command": "view"}}
+    ) == ["src/b.py"]
