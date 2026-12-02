@@ -111,14 +111,17 @@ def _generic(cfg: Config, row: dict[str, Any], it: Any = None) -> bool:
         return False
     if row["verb"] == PO.PINS_VERB:
         return False
-    if row["verb"] == "complete.force" and not str(_canon_of(row).get("item") or ""):
+    canon = _canon_of(row)
+    item_id = str(canon.get("item") or "")
+    target = str(canon.get("target") or "")
+    if row["verb"] == "complete.force" and not item_id and not target:
         return True
-    if it is None and row["verb"] in ("approve.partial", "complete.force") and str(_canon_of(row).get("item") or ""):
+    if it is None and row["verb"] in ("approve.partial", "complete.force") and (item_id or target):
         return False
     if row["verb"] == "approve.partial":
-        if not _eligible_auto_red_partial(it, str(_canon_of(row).get("target", "")), cfg):
+        if not _eligible_auto_red_partial(it, target, cfg):
             return False
-    elif PO.person_only_target(it, row["verb"], str(_canon_of(row).get("target", ""))):
+    elif PO.person_only_target(it, row["verb"], target):
         return False
     return it is None or row["verb"] != PO.PINS_VERB
 

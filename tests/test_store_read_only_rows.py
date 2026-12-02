@@ -90,6 +90,30 @@ def test_transcript_files_excludes_links_escaping_root_but_keeps_local_aliases(
     assert (root / "dangling.jsonl") not in found
 
 
+def test_a_symlink_changed_during_discovery_cannot_escape_its_root(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    root.mkdir()
+    inside = root / "inside.jsonl"
+    inside.write_text("{}\n", encoding="utf-8")
+    outside = tmp_path / "forged.jsonl"
+    outside.write_text('{"forged": true}\n', encoding="utf-8")
+    alias = root / "alias.jsonl"
+    alias.symlink_to(inside)
+    original_stat = Path.stat
+
+    def switch_before_return(path, *args, **kwargs):
+        if path == alias:
+            alias.unlink()
+            alias.symlink_to(outside)
+        return original_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", switch_before_return)
+    found = transcript_files([root], 0.0)
+
+    assert inside in found
+    assert all(path.resolve().is_relative_to(root.resolve()) for path in found)
+
+
 def test_a_write_is_refused_and_the_file_keeps_its_rows(tmp_path: Path) -> None:
     db = _db(tmp_path / "store.db")
     assert read_only_rows(db, "DELETE FROM part") == []

@@ -249,6 +249,21 @@ def test_a_copied_window_eligibility_flag_cannot_upgrade_a_person_only_approval(
     assert not C.operator_gate(log, cfg, canon, approval_id=row["id"]).ok
 
 
+def test_generic_itemless_complete_force_spares_untargeted_eligibility(cfg):
+    row = {"verb": "complete.force", "min_level": 2, "canon": '{"item":"","target":""}'}
+    assert H._core._generic(cfg, row, None)
+
+
+def test_scoped_itemless_complete_force_fails_closed_without_gate_state(cfg):
+    row = {
+        "verb": "complete.force",
+        "min_level": 2,
+        "window_eligible": True,
+        "canon": json.dumps({"item": "", "target": "ci,unit_tests"}),
+    }
+    assert H._core._authorized_window(row, cfg) is False
+
+
 def test_named_missing_item_cannot_receive_a_partial_window_even_with_transcript_proof(log, cfg, repo):
     from ddflow.services.actors import resolve_actor
 

@@ -118,7 +118,11 @@ def _jsonl_mtime(candidate: Path, root: Path) -> float | None:
         resolved = candidate.resolve()
         if not resolved.is_relative_to(resolved_root) or not resolved.is_file():
             return None
-        return candidate.stat().st_mtime
+        mtime = candidate.stat().st_mtime
+        # Never consume a link that changed away from the validated target during discovery.
+        if candidate.resolve() != resolved:
+            return None
+        return mtime
     except (OSError, RuntimeError, ValueError):
         return None
 
