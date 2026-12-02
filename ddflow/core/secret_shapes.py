@@ -86,7 +86,10 @@ SHAPES: tuple[tuple[str, str], ...] = (
         "webex-link",
         r"(?i)https?://[A-Za-z0-9.-]{1,128}\.webex\.com/(?:meet|join|[^\s'\"`<>)\]}]*j\.php)[^\s'\"`<>)\]}]*",
     ),
-    ("google-meet-link", r"(?i)https?://meet\.google\.com/[a-z]{3}-[a-z]{4}-[a-z]{3}[^\s'\"`<>)\]}]*"),
+    (
+        "google-meet-link",
+        r"(?i)https?://meet\.google\.com/[a-z]{3}-[a-z]{4}-[a-z]{3}[^\s'\"`<>)\]}]*",
+    ),
     (
         "google-docs-link",
         r"(?i)https?://(?:docs|drive)\.google\.com/(?:document|spreadsheets|presentation|forms|file|drive|open|uc)(?:/|\?)[^\s'\"`<>)\]}]*",

@@ -291,7 +291,11 @@ def _head_commit_state(toplevel: Path, rel: str, event_id: str) -> str:
     head = GIT.run(toplevel, "rev-parse", "--verify", "HEAD")
     if not head.ok:
         err = (head.err or "").lower()
-        return "uncommitted" if ("needed a single revision" in err or "unknown revision" in err) else "unknown"
+        return (
+            "uncommitted"
+            if ("needed a single revision" in err or "unknown revision" in err)
+            else "unknown"
+        )
     res = GIT.run(toplevel, "show", f"HEAD:{rel}")
     if res.ok:
         return "committed" if _has_event_id(res.text(), event_id) else "uncommitted"
@@ -341,7 +345,9 @@ def _commit_state(root: Path, shard: Path, event_id: str, *, with_history: bool 
     return _index_commit_state(toplevel, rel, event_id)
 
 
-def _check_uncommitted_shards(root: Path, shards: list[Path], event_id: str, *, with_history: bool) -> O.Outcome | None:
+def _check_uncommitted_shards(
+    root: Path, shards: list[Path], event_id: str, *, with_history: bool
+) -> O.Outcome | None:
     for shard in shards:
         state = _commit_state(root, shard, event_id, with_history=with_history)
         if state == "committed":
@@ -402,10 +408,14 @@ def session_redact(
             shards = _event_shards(log, event_id)
         except OSError as exc:
             return O.failed(
-                "session.redacted", f"cannot verify shard history for {event_id!r}: {exc}", id=event_id
+                "session.redacted",
+                f"cannot verify shard history for {event_id!r}: {exc}",
+                id=event_id,
             )
         if not shards:
-            return O.failed("session.redacted", f"no shard found for event {event_id!r}", id=event_id)
+            return O.failed(
+                "session.redacted", f"no shard found for event {event_id!r}", id=event_id
+            )
         refusal = _check_uncommitted_shards(log.root, shards, event_id, with_history=False)
         if refusal is not None:
             return refusal
