@@ -1,0 +1,1 @@
+{"ids":["tests/test_architecture_guards.py::test_ratchet[duplicate_code_clusters]","tests/test_no_agent_literals.py::test_no_new_agent_literal","tests/test_uc_surf_loop_transcript.py::test_the_loop_cli_transcript_is_unchanged"],"sha":"b56c12a7b2ff6ed7fe6c1df04079cb9c4eade5ca"}
