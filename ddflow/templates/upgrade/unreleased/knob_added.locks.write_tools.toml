@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "locks.write_tools"
+new = "[]"
+why = "Add exact project-provided file-writer names to the pre-tool lease check."
+impact = "additive"
