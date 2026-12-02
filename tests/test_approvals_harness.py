@@ -267,6 +267,32 @@ def test_named_missing_item_cannot_receive_a_partial_window_even_with_transcript
     assert not C.operator_gate(log, cfg, canon, approval_id=row["id"]).ok
 
 
+def test_an_ordinary_harness_partial_approval_idempotent_needs_no_standing_window(log, cfg, repo):
+    from ddflow.infra.log import EventLog
+    from ddflow.services import gate_accept as GA
+
+    cfg.root = repo
+    cfg.approvals.standing_verbs = ["approve.partial"]
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "T1", "--globs", "t.py")
+    EventLog(repo, "ddflow-gate-run").append(
+        "gate.partial", "T1", {"gate": "unit_tests", "by": "ddflow",
+        "reason": "person-only partial", "evidence": {"baseline": {"red": True, "base": "main"}}},
+    )
+    item = _state(log).items["T1"]
+    assert GA.person_only(item, "unit_tests")
+    canon = _canon(verb="approve.partial", target="unit_tests", state=GA.digest(item, "unit_tests"))
+    row = _file(log, cfg, canon)
+    yes, _ = H.labels(row["id"])
+    _transcript(cfg, "ordinary-harness-approval", [_asked(row["text"]), _answered(row["text"], yes)])
+    ok, message = H.attest(log, cfg, row["id"], repo=repo)
+    assert ok, message
+    row = asks_of(_state(log))[row["id"]]
+    assert not row["opened_window"] and E.verified_level(row, cfg) == 2
+    assert H._core._authorized_window(row, cfg)
+    assert C.operator_gate(log, cfg, canon, approval_id=row["id"]).ok
+
+
 def test_ineligible_partial_window_is_not_attested_spent_or_written(log, cfg, repo):
     import tomllib
 

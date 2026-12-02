@@ -56,7 +56,9 @@ approves nothing beyond what the Limits section says.
 For a partial-window approval, the spender derives eligibility from the named item and its
 current baseline-red acceptance record. Auto-red acceptance must still be allowed by current
 configuration; ordinary approvals and `complete.force` keep their existing rules. `window_eligible`
-is retained as diagnostic context, not as authorization. Forged flags, a copied approval row, or
+is retained as diagnostic context, not as authorization. It does not mean a window was chosen or opened.
+Ordinary explicit-person approvals keep their normal path when no window was opened or claimed.
+Forged flags, a copied approval row, or
 a cleared witness bit cannot override person-only or unavailable gate state. Terminal approvals
 still follow their normal explicit-person path.
 

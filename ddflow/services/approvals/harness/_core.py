@@ -297,7 +297,7 @@ def _authorized_window(row: dict[str, Any], cfg: Config) -> bool:
     """Whether this item's live gate accepts a standing-window choice, never the row's claim."""
     if row.get("verb") not in ("approve.partial", "complete.force"):
         return True
-    if row.get("via") != VIA and not row.get("window_eligible") and not row.get("opened_window"):
+    if not (row.get("opened_window") or row.get("window_eligible")):
         return True
     item_id = str(_canon_of(row).get("item") or "")
     return _generic(cfg, row, _item_for_verification(item_id, cfg))
