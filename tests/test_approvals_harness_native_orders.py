@@ -6,12 +6,23 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from approvals_harness_support import _file, _native_answer_rows, _transcript
+from approvals_harness_support import (
+    _a_person,  # noqa: F401 -- autouse isolation fixture
+    _file,
+    _native_answer_rows,
+    _test_cfg,
+    _transcript,
+)
 
 from ddflow.services.approvals import harness as H
 
-pytest_plugins = ("approvals_harness_support",)
+
+@pytest.fixture
+def cfg(tmp_path):
+    return _test_cfg(tmp_path)
 
 
 def test_multiple_native_owners_keep_their_transcript_order(log, cfg, monkeypatch):

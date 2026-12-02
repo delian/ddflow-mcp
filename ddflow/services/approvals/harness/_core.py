@@ -16,7 +16,6 @@ file. Accepted for tier T2 only -- except a TYPED answer to a T3 act when the op
 from __future__ import annotations
 
 import json
-from math import isfinite
 from pathlib import Path
 from typing import Any
 
@@ -210,39 +209,19 @@ def find_all(cfg: Config, row: dict[str, Any]) -> list[Attested]:
     return hits
 
 
-def _epoch_if_known(at: str) -> float | None:
-    """Only a genuinely parseable timestamp has an order; missing/bad times are both unknown."""
-    value = clock.epoch(at, default=float("nan"))
-    return value if isfinite(value) else None
+_epoch_if_known = _transcript._epoch_if_known
 
 
 def find(cfg: Config, row: dict[str, Any], *, typed_only: bool = False) -> Attested | None:
-    """The newest comparable answer, or no evidence when ordering is ambiguous.
+    """Return the newest comparable answer; refuse a genuinely ambiguous cross-store order.
 
-    Fully dated candidates use time order. A missing/bad time can decide order only
-    among rows of one transcript file; it cannot outrank a dated answer in another store.
+    Transcript-local physical order and strict cross-file timestamp dominance are resolved
+    by ``_transcript._latest_comparable``.
     """
     hits = find_all(cfg, row)
     if typed_only:
         hits = [h for h in hits if h.channel == "typed"]
-    if not hits:
-        return None
-    epochs = [_epoch_if_known(hit.at) for hit in hits]
-    latest_index = max(
-        (i for i, epoch in enumerate(epochs) if epoch is not None),
-        key=lambda i: (epochs[i], i),
-        default=None,
-    )
-    if latest_index is None:
-        return hits[-1] if len({hit.file for hit in hits}) == 1 else None
-    latest = hits[latest_index]
-    for i, physical in enumerate(hits):
-        if epochs[i] is None:
-            if physical.file != latest.file:
-                return None  # no time or absolute cross-store order exists: fail closed
-            if i > latest_index:
-                latest = physical  # actual later row in the latest dated answer's file
-    return latest
+    return _transcript._latest_comparable(hits)
 
 
 def _declares_native_operation(tool: str, cfg: Config | None) -> bool:

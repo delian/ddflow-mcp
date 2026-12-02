@@ -106,6 +106,11 @@ What each section is for:
 | `[env]` | the environment variables that carry the agent's session id (`session_id = [...]`) and, when it has them, its process id (`pid = [...]`) and the directory of one file per live session (`sessions_dir`, files `<pid>.json` with `sessionId` and `procStart`) | session identity, attribution, lane owners |
 | `[verified]` | sources, date, probe, record | `harness show`, review |
 
+For native approval proof ownership, a nonempty `[transcripts].root` is authoritative: shared
+configured transcript paths are a fallback only when that descriptor has no roots. A configured
+shared path must not make a differently named harness own another harness's explicitly rooted file.
+
+
 A hook style with no writer yet (`plugin`, `cascade`, `cline`, `antigravity` today) is
 loaded and reported: `onboard harness` says `unknown` for its hooks step, never `n/a` and
 never `done`. A new style is a small writer in `ddflow/services/hookwriters/`, not a new

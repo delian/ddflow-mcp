@@ -7,19 +7,24 @@ from types import SimpleNamespace
 
 import pytest
 from approvals_harness_support import (
+    _a_person,  # noqa: F401 -- autouse isolation fixture
     _answered,
     _asked,
     _canon,
     _file,
     _native_answer_rows,
     _state_row,
+    _test_cfg,
     _transcript,
 )
 
 from ddflow.services.approvals import consume as C
 from ddflow.services.approvals import harness as H
 
-pytest_plugins = ("approvals_harness_support",)
+
+@pytest.fixture
+def cfg(tmp_path):
+    return _test_cfg(tmp_path)
 
 
 @pytest.mark.parametrize(

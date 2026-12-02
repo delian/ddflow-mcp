@@ -100,7 +100,7 @@ def test_legacy_kilo_names_resolve_from_the_single_descriptor_store(monkeypatch)
     assert H._kilo_answer({"status": "completed", "questions": []}, "q?") == ""
     assert callable(H._kilo_question_parts)
     cached = H._kilo_question_parts_cached
-    assert cached.cache_info().maxsize == 64
+    assert cached.cache_info().maxsize == 32 == H._question_parts_cached.cache_info().maxsize
     cached.cache_clear()
 
 

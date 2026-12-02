@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from approvals_harness_support import (
+    _a_person,  # noqa: F401 -- autouse isolation fixture
     _answered,
     _asked,
     _canon,
@@ -19,6 +20,7 @@ from approvals_harness_support import (
     _kilo_tool,
     _question,
     _state,
+    _test_cfg,
 )
 
 from ddflow.core.handlers.asks import asks_of
@@ -26,7 +28,10 @@ from ddflow.services.approvals import consume as C
 from ddflow.services.approvals import harness as H
 from ddflow.services.ask import engine as E
 
-pytest_plugins = ("approvals_harness_support",)
+
+@pytest.fixture
+def cfg(tmp_path):
+    return _test_cfg(tmp_path)
 
 
 def test_a_kilo_question_answer_attests_and_the_agent_spends_it(log, cfg):
@@ -251,13 +256,14 @@ def test_legacy_session_lookup_resolves_the_store_matching_each_called_path(
 
     def rows(path, question_tool, *generation):
         tools.append(question_tool)
-        return ((1, 1000, raw),)
+        return (("prt_1", 1000, raw),)
+
 
     monkeypatch.setattr(H._session, "_question_parts_cached", rows)
     hits = H.scan_kilo(second, question, "42", 0.0)
     assert [hit.tool_use_id for hit in hits] == ["second:prt_1"]
     assert tools == ["tool_b"]
-    assert H._kilo_question_parts(str(second)) == ((1, 1000, raw),)
+    assert H._kilo_question_parts(str(second)) == (("prt_1", 1000, raw),)
     assert tools == ["tool_b", "tool_b"]
     assert H._session.KILO_TOOL == ""
 
@@ -505,6 +511,27 @@ def test_a_transient_session_read_failure_is_retried_not_cached_empty(cfg, tmp_p
     hits = H.scan_session_store(store, question, "99", 0.0)
     assert [hit.tool_use_id for hit in hits] == ["fixture:prt_1"]
     assert len(calls) == 2
+
+
+def test_legacy_question_parts_retry_a_transient_read_error(cfg, monkeypatch):
+    """The legacy tuple adapter records no negative result for a failed SQLite read."""
+    path = _kilo_db(cfg, [_kilo_question("legacy retry Q?", "yes")])
+    original = H._session.read_only_rows
+    calls = []
+
+    def retry_after_unlock(*args, **kwargs):
+        calls.append(args)
+        if len(calls) == 1:
+            return None
+        return original(*args, **kwargs)
+
+    H._kilo_question_parts_cached.cache_clear()
+    monkeypatch.setattr(H._session, "read_only_rows", retry_after_unlock)
+    assert H._kilo_question_parts(str(path)) == ()
+    rows = H._kilo_question_parts(str(path))
+    assert len(rows) == 1 and rows[0][0] == "prt_1"
+    assert len(calls) == 2
+    H._kilo_question_parts_cached.cache_clear()
 
 
 def test_session_cache_is_bounded():

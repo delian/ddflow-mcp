@@ -16,6 +16,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from approvals_harness_support import (
+    _a_person,  # noqa: F401 -- autouse isolation fixture
     _answered,
     _approved_row,
     _asked,
@@ -23,6 +24,7 @@ from approvals_harness_support import (
     _file,
     _question,
     _state,
+    _test_cfg,
     _transcript,
 )
 from conftest import run_cli
@@ -32,7 +34,10 @@ from ddflow.services.approvals import consume as C
 from ddflow.services.approvals import harness as H
 from ddflow.services.ask import engine as E
 
-pytest_plugins = ("approvals_harness_support",)
+
+@pytest.fixture
+def cfg(tmp_path):
+    return _test_cfg(tmp_path)
 
 
 def test_the_payload_is_the_rendered_text_with_three_labelled_options_for_a_generic_request(

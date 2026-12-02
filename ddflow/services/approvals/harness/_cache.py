@@ -73,15 +73,29 @@ def _read_content_source(
     )
 
 
+def _listed_content_source(
+    path: str,
+) -> tuple[int, int, int, bytes, tuple[str, ...] | None]:
+    """Read once per listing, retaining only stat/digest metadata after the first page."""
+    memo = _SCANS.get()
+    if memo is None:
+        return _read_content_source(path)
+    key = ("content-source", path)
+    source = _batch_get(key, lambda: _read_content_source(path))
+    # Parsed answer rows are useful across the listing, but its decoded corpus is not.
+    memo[key] = (*source[:4], None)
+    return source
+
+
 def _content_source(
     path: str,
-) -> tuple[int, int, int, bytes, tuple[str, ...]]:
-    """Share one content generation within just this file's page, not the whole listing."""
+) -> tuple[int, int, int, bytes, tuple[str, ...] | None]:
+    """Share one content generation per listing; decoded lines live only for this file's page."""
     page = _PAGE_CONTENT.get()
     if page is None:
-        return _read_content_source(path)
+        return _listed_content_source(path)
     if path not in page:
-        page[path] = _read_content_source(path)
+        page[path] = _listed_content_source(path)
     return page[path]
 
 

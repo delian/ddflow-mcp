@@ -6,25 +6,30 @@ import json
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from conftest import run_cli
+import pytest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from approvals_harness_support import (
+    _a_person,  # noqa: F401 -- autouse isolation fixture
     _answered,
     _approved_row,
     _asked,
     _canon,
     _file,
-    _transcript,
+    _test_cfg,
 )
+from conftest import run_cli
+
 from ddflow.config import Config
 from ddflow.core.handlers.asks import asks_of
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 from ddflow.services.approvals import consume as C
-from ddflow.services.approvals import harness as H
 
-pytest_plugins = ("approvals_harness_support",)
+
+@pytest.fixture
+def cfg(tmp_path):
+    return _test_cfg(tmp_path)
 
 
 def test_ask_and_attest_over_the_cli(repo, tmp_path):

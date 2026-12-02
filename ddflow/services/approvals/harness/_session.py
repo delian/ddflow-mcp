@@ -77,7 +77,6 @@ def _kilo_question_parts(path: str) -> tuple[tuple[Any, ...], ...]:
     return _kilo_question_parts_cached(path, *generation)
 
 
-@lru_cache(maxsize=64)
 def _kilo_parts_for_operation(
     path: str,
     question_tool: str,
@@ -106,13 +105,14 @@ def _kilo_question_parts_cached(
 ) -> tuple[tuple[Any, ...], ...]:
     """Compatibility signature; resolve the current tool BEFORE choosing the cached operation."""
     question_tool = _legacy_question_tool(path)
-    return _kilo_parts_for_operation(
-        path, question_tool, mtime_ns, size, ctime_ns, wal_mtime_ns, wal_size, wal_ctime_ns
-    )
+    try:
+        return _kilo_parts_for_operation(
+            path, question_tool, mtime_ns, size, ctime_ns, wal_mtime_ns, wal_size, wal_ctime_ns
+        )
+    except _SessionReadUnavailable:
+        # The shared cache retains no failure; an unlocked retry must re-query SQLite.
+        return ()
 
-
-_kilo_question_parts_cached.cache_info = _kilo_parts_for_operation.cache_info  # type: ignore[attr-defined]
-_kilo_question_parts_cached.cache_clear = _kilo_parts_for_operation.cache_clear  # type: ignore[attr-defined]
 
 
 def scan_kilo(path: str | Path, question: str, marker: str, since: float) -> list[Attested]:
@@ -261,6 +261,10 @@ def _question_parts_cached(
     if rows is None:
         raise _SessionReadUnavailable(path)
     return tuple(tuple(r) for r in rows)
+
+
+_kilo_question_parts_cached.cache_info = _question_parts_cached.cache_info  # type: ignore[attr-defined]
+_kilo_question_parts_cached.cache_clear = _question_parts_cached.cache_clear  # type: ignore[attr-defined]
 
 
 def _session_time(created) -> str | None:

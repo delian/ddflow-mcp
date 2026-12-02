@@ -12,10 +12,12 @@ import json
 import re
 from dataclasses import dataclass, field
 from functools import lru_cache
+from math import isfinite
 from pathlib import Path
 from typing import Any
 
 from ....config import Config
+from ....core import clock
 from ....infra.docindex import is_sqlite_file, transcript_files
 from ... import harnessreg
 from . import _cache
@@ -68,9 +70,9 @@ def _dirs(cfg: Config) -> list[Path]:
 
 
 def _transcript_roots(transcripts: harnessreg.Transcripts, cfg: Config | None) -> list[str]:
-    """Declared transcript roots plus the shared configured fallback, when roots are declared."""
+    """Declared transcript roots, or the configured fallback when a descriptor has no roots."""
     roots = list(transcripts.root)
-    if cfg is not None and roots:
+    if cfg is not None and not roots:
         roots.extend(cfg.approvals.transcript_dirs)
     return roots
 
@@ -345,13 +347,60 @@ def _scan_page(cfg: Config, path: Path, ask: dict[str, Any], surfaced: str) -> l
     THIS FILE unavailable: never attest a partial approval from it or cache a negative answer.
     Other, independently readable roots still provide their answers.
     """
-    with _cache._page_snapshot(), _listing_cache():
+    with _cache._page_snapshot():
         try:
             found = scan(path, surfaced, ask["id"], tuple(sorted(_native_tools(cfg, path))))
             found += scan_typed(path, ask, cfg.approvals.min_digest_chars)
         except OSError:
             return []
         return sorted(found, key=lambda h: h.order)
+
+
+def _epoch_if_known(at: str) -> float | None:
+    """Only a genuinely parseable timestamp has an order; missing/bad times are both unknown."""
+    value = clock.epoch(at, default=float("nan"))
+    return value if isfinite(value) else None
+
+
+def _latest_comparable(hits: list[Attested]) -> Attested | None:
+    """Choose the latest hit, or refuse an ordering ambiguous across independent stores.
+
+    Fully dated candidates use time order. A missing/bad time inside the winning dated file
+    can decide order by its actual rows. A strictly older dated file's untimed row cannot
+    obscure a newer answer elsewhere; a wholly undated separate store can, so fails closed.
+    """
+    if not hits:
+        return None
+    epochs = [_epoch_if_known(hit.at) for hit in hits]
+    winning_index = max(
+        (i for i, epoch in enumerate(epochs) if epoch is not None),
+        key=lambda i: (epochs[i], i),
+        default=None,
+    )
+    if winning_index is None:
+        return hits[-1] if len({hit.file for hit in hits}) == 1 else None
+    winning_time = epochs[winning_index]
+    latest = hits[winning_index]
+    latest_index = winning_index
+    for i, physical in enumerate(hits):
+        if epochs[i] is not None:
+            continue
+        dated_in_file = [
+            index
+            for index, candidate in enumerate(hits)
+            if candidate.file == physical.file and epochs[index] is not None
+        ]
+        if not dated_in_file:
+            return None  # a wholly undated separate store has no cross-file order
+        latest_in_file = max(dated_in_file, key=lambda index: (epochs[index], index))
+        if epochs[latest_in_file] < winning_time:
+            continue  # this file's dated rows cannot beat the dated winner
+        if latest_in_file != winning_index:
+            return None  # tied dates across files do not order an unknown-time candidate
+        if i > latest_index:
+            latest = physical  # actual later row in the same winning transcript
+            latest_index = i
+    return latest
 
 
 #: What the person types in their own chat: `approve|deny <request id> <first characters of the digest>`

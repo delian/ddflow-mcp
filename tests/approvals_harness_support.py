@@ -26,9 +26,9 @@ def _a_person(monkeypatch, tmp_path):
     for var in ("DDFLOW_AGENT", "DDFLOW_APPROVALS_FORBID_CHAT_FOR_T3", *AP.HARNESS_MARKERS):
         monkeypatch.delenv(var, raising=False)
     # Descriptor paths resolve below an isolated HOME; configured stores stay in tmp_path too.
-    # The old constant is patched as well so the regression still fails safely on unfixed code.
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    monkeypatch.setattr(H, "KILO_DB", tmp_path / "kilo-does-not-exist.db", raising=False)
+    # Never shadow the lazy descriptor lookup with the module's removed legacy constant.
+    H.__dict__.pop("KILO_DB", None)
+
 
 
 @pytest.fixture
@@ -36,12 +36,17 @@ def log(repo):
     return EventLog(repo, "bot")
 
 
-@pytest.fixture
-def cfg(tmp_path):
+def _test_cfg(tmp_path):
+    """An explicit pytest root shared by the SQLite and transcript fixtures."""
     c = Config()
     c._test_root = tmp_path
     c.approvals.transcript_dirs = [str(tmp_path / "projects")]
     return c
+
+
+@pytest.fixture
+def cfg(tmp_path):
+    return _test_cfg(tmp_path)
 
 
 def _state(log):
