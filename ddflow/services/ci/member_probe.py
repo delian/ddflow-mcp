@@ -474,7 +474,7 @@ def _gate(command, asked, tree, cfg, timeout_s, tick, tick_s):
     narrowed = TS.run_command(command, asked, tree)
     if not narrowed:
         return None
-    narrowed = _without_deselect(narrowed)
+    narrowed = f"{_without_deselect(narrowed)} --rootdir={shlex.quote(str(tree))}"
     limit = {"timeout_s": max(1, math.ceil(timeout_s))} if timeout_s else {}
     return G.run_command_gate(
         GateDef(id=GATE_ID, command=f"{narrowed} -m '' -k ''", **limit),
@@ -548,7 +548,7 @@ def pytest_present(
             w for w in shlex.split(_without_deselect(narrowed))
             if not re.fullmatch(r"-[qv]+|--quiet|--verbose", w)
         ]  # fmt: skip
-        narrowed = shlex.join(words)
+        narrowed = shlex.join([*words, f"--rootdir={tree}"])
         if budget is not None:
             budget.take()  # a collection is a run of its own
         seen: list[str] = []
