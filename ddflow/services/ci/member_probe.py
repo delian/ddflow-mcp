@@ -545,8 +545,9 @@ def pytest_present(
             return None
         # one -q lists the ids; a second turns the list into per-file counts
         words = [
-            w for w in shlex.split(narrowed) if not re.fullmatch(r"-[qv]+|--quiet|--verbose", w)
-        ]
+            w for w in shlex.split(_without_deselect(narrowed))
+            if not re.fullmatch(r"-[qv]+|--quiet|--verbose", w)
+        ]  # fmt: skip
         narrowed = shlex.join(words)
         if budget is not None:
             budget.take()  # a collection is a run of its own

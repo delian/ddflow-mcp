@@ -961,3 +961,18 @@ def test_a_deselect_option_of_the_command_cannot_hide_a_victim(monkeypatch, repo
     )
     assert run(repo, FAILING) is True
     assert seen and "--deselect" not in seen[0]
+
+
+def test_a_deselect_option_cannot_hide_a_case_from_collection(repo):
+    body = "import pytest\n\n@pytest.mark.parametrize('n', [0, 1])\ndef test_x(n):\n    pass\n"
+    (repo / "tests/test_x.py").write_text(body, encoding="utf-8")
+    cmd = f"{sys.executable} -m pytest -q -p no:cacheprovider --deselect tests/test_x.py::test_x[1]"
+    present = MP.pytest_present(cmd, None)
+    assert present(repo, ["tests/test_x.py::test_x[1]"]) is True
+
+
+def test_a_parameter_the_tree_lacks_is_unknown_not_preexisting_when_a_sibling_fails(repo):
+    body = "import pytest\n\n@pytest.mark.parametrize('n', ['old'])\ndef test_x(n):\n    assert False\n"
+    (repo / "tests/test_x.py").write_text(body, encoding="utf-8")
+    run = MP.pytest_runner(f"{sys.executable} -m pytest -q -p no:cacheprovider", None)
+    assert run(repo, ["tests/test_x.py::test_x[new]"]) is None  # the sibling's failure is not its
