@@ -644,17 +644,9 @@ def _auto_select(
     return selected
 
 
-def _passive_groups(manual: list[dict[str, Any]], explicit: list[dict[str, Any]]):
-    unsafe = next(
-        (
-            a
-            for a in manual
-            if a["verb"] in {"recover", "resume"} and a.get("state") == "operator_unavailable"
-        ),
-        None,
-    )
-    deferred = [a for a in manual if a not in explicit and a is not unsafe]
-    return unsafe, deferred
+def _passive_groups(manual: list[dict[str, Any]]):
+    unsafe = next((a for a in manual if a.get("state") == "operator_unavailable"), None)
+    return unsafe, [a for a in manual if a is not unsafe]
 
 
 def _positive_rows(relays, selected, unsafe, deferred, explicit, waits, budget):
@@ -677,20 +669,29 @@ def _bounded(
     relays = [a for a in actions if a["verb"] == "approve-relay"]
     waits = [a for a in actions if a["verb"] == "wait"]
     work = [a for a in actions if a["verb"] not in {"approve-relay", "wait"}]
-    available = [a for a in work if a.get("state") == "actionable"]
-    manual = [
+    available = [a for a in work if a.get("state") == "actionable" and a.get("mode") == "auto"]
+    explicit = [
         a
         for a in work
         if a.get("state") == "waiting_operator"
-        or (a["verb"] in {"recover", "resume"} and a.get("state") != "actionable")
+        or (
+            _mode(cfg, a["verb"]) == "ask"
+            and a.get("state") in {"actionable", "operator_unavailable"}
+        )
+    ]
+    manual = [
+        a
+        for a in work
+        if a["verb"] in {"recover", "resume"}
+        and a.get("state") != "actionable"
+        and a not in explicit
     ]
     cap = max(0, int(cfg.dispatch.actions_max))
     selected = _auto_select(cfg, available, cap, launches_remaining)
-    explicit = [a for a in manual if a.get("state") == "waiting_operator"]
     passive_budget = max(0, cap - len(selected))
     # One unsafe manual recovery preserves the old independent-work guarantee. Other
     # deferred rows still share the remaining cap with waits, never exceed it silently.
-    unsafe, deferred = _passive_groups(manual, explicit)
+    unsafe, deferred = _passive_groups(manual)
     if cap:
         kept = _positive_rows(relays, selected, unsafe, deferred, explicit, waits, passive_budget)
     else:
