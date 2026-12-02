@@ -421,7 +421,9 @@ def test_config_takes_key_and_value_without_set(repo, tmp_path):
     assert Config.load(repo, env={}).review.max_rounds == 4, "local still wins"
 
 
-def _assert_neutral_combined_refusal(out, progress: list[str], seen: Path, calls_before: int, repo: Path):
+def _assert_neutral_combined_refusal(
+    out, progress: list[str], seen: Path, calls_before: int, repo: Path
+):
     assert out.exit == REFUSED, out.reason
     assert _calls(seen) == calls_before
     assert "explicitly approved" not in "\n".join(progress).lower(), progress

@@ -223,7 +223,13 @@ def _combined_why(cfg, st, item: str, asked: list[str], args, lines: int, under:
     if capped_force:
         approval = str(args["approval"])
         row = None if approval == "request" else asks_of(st).get(approval)
-        if row is None or row.get("state") != ANSWERED or row.get("outcome") != "approved":
+        if (
+            row is None
+            or row.get("state") != ANSWERED
+            or row.get("outcome") != "approved"
+            or (row.get("uses", 1) > 0 and row.get("used", 0) >= row.get("uses", 1))
+            or (row.get("item") and row.get("item") != item)
+        ):
             return f"{lines} changed line(s), pending approval for a forced round"
     if lines < under:
         return f"{lines} changed line(s), under [review].combined_under_lines = {under}"
