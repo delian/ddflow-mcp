@@ -23,12 +23,13 @@ def _gitlab(monkeypatch, payload: dict) -> forge_gitlab.GitLab:
 
 
 def test_gitlab_base_queued_false_when_merged_results_pipelines_disabled(monkeypatch):
-    """Merge trains require merged-results pipelines; if disabled, merges are not queued."""
-    gl = _gitlab(
-        monkeypatch,
-        {"merge_trains_enabled": True, "merge_pipelines_enabled": False},
-    )
-    assert gl.base_queued("main") is False
+    """Non-FF merge trains require merged-results pipelines; if disabled, merges are not queued."""
+    for method in ("merge", "rebase_merge"):
+        gl = _gitlab(
+            monkeypatch,
+            {"merge_trains_enabled": True, "merge_pipelines_enabled": False, "merge_method": method},
+        )
+        assert gl.base_queued("main") is False
 
 
 def test_gitlab_base_queued_true_when_trains_and_merged_results_enabled(monkeypatch):
@@ -39,13 +40,14 @@ def test_gitlab_base_queued_true_when_trains_and_merged_results_enabled(monkeypa
     assert gl.base_queued("main") is True
 
 
-def test_gitlab_base_queued_true_when_ff_train_without_merged_results(monkeypatch):
-    """Fast-forward merge trains (merge_method='ff') can queue without merged-results pipelines."""
-    gl = _gitlab(
-        monkeypatch,
+def test_gitlab_base_queued_true_when_ff_or_unknown_method_without_merged_results(monkeypatch):
+    """FF trains (and unknown merge_method) stay conservative and report queued."""
+    for payload in (
         {"merge_trains_enabled": True, "merge_pipelines_enabled": False, "merge_method": "ff"},
-    )
-    assert gl.base_queued("main") is True
+        {"merge_trains_enabled": True, "merge_pipelines_enabled": False},
+    ):
+        gl = _gitlab(monkeypatch, payload)
+        assert gl.base_queued("main") is True
 
 
 def test_gitlab_base_queued_true_when_merge_pipelines_omitted(monkeypatch):

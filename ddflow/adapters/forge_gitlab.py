@@ -109,7 +109,10 @@ class GitLab:
             return None
         if not d.get("merge_trains_enabled"):
             return False
-        if d.get("merge_pipelines_enabled") is False and d.get("merge_method") != "ff":
+        if d.get("merge_pipelines_enabled") is False and d.get("merge_method") in (
+            "merge",
+            "rebase_merge",
+        ):
             return False
         return True
 
