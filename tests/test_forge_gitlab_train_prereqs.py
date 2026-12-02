@@ -27,7 +27,11 @@ def test_gitlab_base_queued_false_when_merged_results_pipelines_disabled(monkeyp
     for method in ("merge", "rebase_merge"):
         gl = _gitlab(
             monkeypatch,
-            {"merge_trains_enabled": True, "merge_pipelines_enabled": False, "merge_method": method},
+            {
+                "merge_trains_enabled": True,
+                "merge_pipelines_enabled": False,
+                "merge_method": method,
+            },
         )
         assert gl.base_queued("main") is False
 
