@@ -53,11 +53,11 @@ COMMANDS: tuple[Command, ...] = (
         summary="the lane ledger: each agent's state; `lanes brief <lane>`, `lanes advise`, `lanes lead`",
         tool="ddflow_lanes",
         description=(
-            "Lane ledger: harness, item, heartbeat, and state; all=true includes silent lanes. "
-            "Views: brief (lane prompt), advise (moves), lead (ETA, asks), fleet, resume, "
-            "coordinator, ended, owners (mine, peers, orphans), adopt (lane + epoch). "
-            "directive records a launch prompt; log reads lane I/O; pty shows, sends or stops. "
-            "parked lists work; park/discard use lane=item and optional restore condition in text. "
+            "Show each lane's harness, item, heartbeat and state. all=true includes silent lanes. "
+            "Use brief (prompt), advise (moves), lead (ETA, asks), fleet, resume, coordinator, "
+            "ended, owners (mine, peers, orphans), or adopt (lane + epoch). "
+            "directive records a launch prompt. log reads lane I/O. pty shows, sends or stops. "
+            "parked lists work. park/discard use lane=item and optional restore conditions in text. "
             "assign records the lane's ordered item IDs in text and optional handle in agent_id. "
             "approve records template, login, or plugin consent. Starts no agent."
         ),

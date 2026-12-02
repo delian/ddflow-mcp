@@ -22,7 +22,7 @@ def _result(lane: str, assignment: Assignment) -> O.Outcome:
     return O.ok(
         KIND,
         lane=lane,
-        text=f"Assigned {lane}: {' > '.join(assignment.chain)}",
+        text=f"Assigned {' > '.join(assignment.chain)} to lane {lane}.",
         **assignment.display(),
     )
 
@@ -34,7 +34,7 @@ def _chain_problem(st: State, ledger: ChainLedger, lane: str, chain: tuple[str, 
             return f"{item} is not an unfinished work item"
     requested = set(chain)
     for name, other in ledger.by_lane.items():
-        if name != lane and requested.intersection(other.chain[other.cursor :]):
+        if name != lane and other.next_item and requested.intersection(other.chain[other.cursor :]):
             return f"an item already belongs to the unfinished chain for {safe(name)}"
     return ""
 
@@ -63,6 +63,7 @@ def lane_assign(
 
     here = OW.current_instance(cfg)
     controller = (here.session if here else "") or log.agent_id
+    payload = {"chain": list(chain), "controller": controller, "handle": handle}
 
     def decide() -> tuple[State, ChainLedger, OW.Owned | None]:
         events = log.read_all()
@@ -75,20 +76,17 @@ def lane_assign(
             return O.refused(KIND, f"{lane} has a live lease and no verified controller", lane=lane)
         previous = ledger.by_lane.get(lane)
         if previous and previous.next_item:
+            committed = log.redact_data(ASSIGNED, payload)
             if (previous.controller, previous.chain, previous.handle) == (
-                controller,
-                chain,
-                handle,
+                committed["controller"],
+                tuple(committed["chain"]),
+                committed["handle"],
             ):
                 return _result(lane, previous)
             return O.refused(KIND, f"{lane} already has an unfinished chain", lane=lane)
         if problem := _chain_problem(st, ledger, lane, chain):
             return O.refused(KIND, problem, lane=lane)
-        event = log.append(
-            ASSIGNED,
-            lane,
-            {"chain": list(chain), "controller": controller, "handle": handle},
-        )
+        event = log.append(ASSIGNED, lane, payload)
     assignment = Assignment.from_event(event)
     assert assignment is not None  # This API supplied the assignment's typed fields.
     return _result(lane, assignment)

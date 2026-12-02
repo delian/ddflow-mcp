@@ -650,6 +650,7 @@
   "lane.chain.ended": {
    "fields": {
     "assignment": ["str"],
+    "cause": ["str"],
     "cursor": ["int"],
     "item": ["str"]
    },

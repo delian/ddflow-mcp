@@ -15,6 +15,7 @@ from ....infra.log._lock import _HELD, _held_key
 from ....services import identity as ID
 from ....services import leases as L
 from ....services.gates import skip_followup as SF
+from ....services.lanes.chain_writes import record_terminal
 from ....services.leases.common import _ProvenLog
 from ... import items as _items
 from ..._base import _load_fresh
@@ -155,7 +156,13 @@ def abandon(
         if failed is not None:
             return failed
         stranded = []
-    log.append("item.abandoned", item, {"reason": reason, "kind": it.kind})
+    record_terminal(
+        log,
+        "item.abandoned",
+        item,
+        {"reason": reason, "kind": it.kind},
+        chain_ledger=cfg.lanes.chain_ledger,
+    )
     SF.settle(log, st, cfg, item)
     if it.lease:
         _abandon_release(log, item, reason, verified_state)

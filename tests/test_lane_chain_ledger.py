@@ -137,6 +137,7 @@ def test_terminal_chain_head_ends_assignment_without_completing_it(repo, verb, c
     _run(repo, "init")
     _run(repo, "task", "add", "First", "--title", "First test task", "--globs", "first.py")
     _run(repo, "task", "add", "Second", "--title", "Second test task", "--globs", "second.py")
+    _run(repo, "task", "add", "Third", "--title", "Third test task", "--globs", "third.py")
     _run(repo, "lanes", "assign", "delivery", "--items", "First,Second")
 
     _run(repo, verb, "First", "--reason", "work is no longer planned")
@@ -149,5 +150,6 @@ def test_terminal_chain_head_ends_assignment_without_completing_it(repo, verb, c
         if event.kind == "lane.chain.ended" and event.subject == "delivery"
     ]
     assert len(records) == 1 and records[0].data["cause"] == cause
-    _run(repo, "lanes", "assign", "delivery", "--items", "Second")
-    assert _assigned_lane(repo)["next_item"] == "Second"
+    _run(repo, "lanes", "assign", "replacement", "--items", "Second")
+    _run(repo, "lanes", "assign", "delivery", "--items", "Third")
+    assert _assigned_lane(repo)["next_item"] == "Third"

@@ -69,7 +69,7 @@ exempt = "a deterministic cursor move recorded alongside item completion"
 
 [[kind]]
 name = "lane.chain.ended"
-doc = "A completed item moved an assignment's cursor beyond its final item."
-fields = { assignment = ["str"], cursor = ["int"], item = ["str"] }
-lookup = { assignment = "the lane.assigned event id", item = "the item whose completion ended the chain" }
-exempt = "a deterministic cursor move recorded alongside item completion"
+doc = "A lane's chain ended when it completed all items or reached a removed or abandoned item."
+fields = { assignment = ["str"], cause = ["str"], cursor = ["int"], item = ["str"] }
+lookup = { assignment = "the lane.assigned event id", cause = "the event kind that canceled the remaining plan", item = "the queue item whose terminal event ended the chain" }
+exempt = "a deterministic chain end recorded alongside the terminal item event"

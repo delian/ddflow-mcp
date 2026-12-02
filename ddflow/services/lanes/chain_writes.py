@@ -1,4 +1,4 @@
-"""Keep task completion and any resulting lane-chain audit in one event write."""
+"""Keep queue terminal events and any resulting lane-chain audit in one event write."""
 
 from __future__ import annotations
 
@@ -8,16 +8,16 @@ from ...infra.log import EventLog
 from .chain_records import ChainLedger
 
 
-def record_completion(
-    log: EventLog, item: str, payload: dict[str, Any], *, chain_ledger: bool
+def record_terminal(
+    log: EventLog, kind: str, item: str, payload: dict[str, Any], *, chain_ledger: bool
 ) -> None:
-    completion = ("item.completed", item, payload)
+    terminal = (kind, item, payload)
     if not chain_ledger:
-        log.append(*completion)
+        log.append(*terminal)
         return
 
     def progress() -> list[tuple[str, str, dict[str, Any]]]:
-        return ChainLedger.from_events(log.read_all()).complete(item)
+        return ChainLedger.from_events(log.read_all()).terminal(kind, item)
 
     with log.decide_then_append(progress) as followups:
-        log.append_many([completion, *followups])
+        log.append_many([terminal, *followups])

@@ -20,7 +20,7 @@ from ....services import session_note_report as FNR
 from ....services import umbrella as UM
 from ....services.export import refresh as RF
 from ....services.gates import skip_followup as SF
-from ....services.lanes.chain_writes import record_completion
+from ....services.lanes.chain_writes import record_terminal
 from ..._base import _load_fresh
 from ...bug_reopen import refile_reported
 from ...report import item_report
@@ -280,8 +280,9 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
     refiled = refile_reported(log, cfg, item, CM.reported_against(st, item, cfg))
     waiting = _waiters(repo, item)  # before the release: see `release`
 
-    record_completion(
+    record_terminal(
         log,
+        "item.completed",
         item,
         {
             "ledger": LG.git_facts(repo, sha, it),
