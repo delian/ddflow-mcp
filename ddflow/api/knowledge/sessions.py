@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
+from ...adapters import git as GIT
 from ...config import csv_list
 from ...core import outcome as O
+from ...core.redact_errors import FAILED_MARKER
 from ...services import eventcommit as EC
 from ...services import handoff_pack as HP
 from ...services import inbox as IB
@@ -258,6 +261,77 @@ def session_adopt_orphans(repo: Path, *, agent: str = "") -> O.Outcome:
 
     log, _cfg, _st = _load(repo, agent)
     return O.ok("session.adopted", adopted=S.adopt_orphans(log))
+
+
+def _event_shard(log, event_id: str) -> Path | None:
+    for shard in log.shards():
+        try:
+            lines = shard.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            continue
+        for raw in lines:
+            try:
+                if json.loads(raw).get("id") == event_id:
+                    return shard
+            except (ValueError, TypeError, AttributeError):
+                continue
+    return None
+
+
+def _is_committed_event(root: Path, shard: Path, event_id: str) -> bool:
+    try:
+        rel = shard.relative_to(root).as_posix()
+    except ValueError:
+        return False
+    res = GIT.run(root, "show", f"HEAD:{rel}")
+    if not res.ok:
+        return False
+    for raw in res.text().splitlines():
+        try:
+            if json.loads(raw).get("id") == event_id:
+                return True
+        except (ValueError, TypeError, AttributeError):
+            continue
+    return False
+
+
+def session_redact(
+    repo: Path,
+    event_id: str,
+    *,
+    field: str = "text",
+    reason: str = "",
+    agent: str = "",
+) -> O.Outcome:
+    """Redact one free-text field of an uncommitted event in place, keeping log validity."""
+
+    log, _cfg, _st = _load(repo, agent)
+    with log.transaction():
+        ev = log._find_event(event_id)
+        if ev is None:
+            return O.failed("session.redacted", f"no event {event_id!r}", id=event_id)
+        if field not in ev.data:
+            return O.failed(
+                "session.redacted", f"no field {field!r} in event {event_id!r}", id=event_id
+            )
+        shard = _event_shard(log, event_id)
+        if shard is not None and _is_committed_event(log.root, shard, event_id):
+            return O.refused(
+                "session.redacted",
+                f"event {event_id!r} is already committed to git history; redacting the working "
+                "copy will not remove it from git history (a person must scrub history and "
+                "rotate any secret)",
+                id=event_id,
+            )
+        _original, redacted = log.redact_event_text(event_id, field, FAILED_MARKER)
+        note_subject = ev.subject if ev.kind.startswith("session.") else ""
+        why = reason.strip() or "manual redaction"
+        log.append(
+            "session.note",
+            note_subject,
+            {"text": f"redacted event {redacted.id} ({field}): {why}", "item": ""},
+        )
+    return O.ok("session.redacted", id=redacted.id, original_id=event_id, field=field)
 
 
 def session_end(repo: Path, session: str, *, summary: str = "", agent: str = "") -> O.Outcome:

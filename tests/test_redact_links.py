@@ -1,0 +1,142 @@
+"""Regression tests for B977b78d969: identifier-bearing meeting/sharing links and uncommitted record redaction."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from ddflow.api.knowledge.sessions import session_redact
+from ddflow.config import Config
+from ddflow.core import outcome as O
+from ddflow.infra.log import EventLog
+from ddflow.services import sessions as S
+
+TENANT_UUID = "11111111-2222-3333-4444-555555555555"
+OBJECT_UUID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+
+SENSITIVE_LINKS = {
+    "teams-meetup": (
+        "https://teams.microsoft.com/l/meetup-join/19%3ameeting_Zm9vYmFy%40thread.v2/0"
+        f"?context=%7b%22Tid%22%3a%22{TENANT_UUID}%22%2c%22Oid%22%3a%22{OBJECT_UUID}%22%7d"
+    ),
+    "teams-channel": (
+        f"https://teams.microsoft.com/l/channel/19%3aabc%40thread.tacv2/General"
+        f"?groupId={OBJECT_UUID}&tenantId={TENANT_UUID}"
+    ),
+    "sharepoint": (
+        "https://contoso.sharepoint.com/:w:/r/sites/secretproj/_layouts/15/Doc.aspx"
+        f"?sourcedoc=%7B{TENANT_UUID}%7D&file=doc.docx&action=default"
+    ),
+    "onedrive": (
+        "https://onedrive.live.com/edit.aspx?cid=1234567890abcdef&resid=1234567890abcdef!101"
+        "&authkey=!AbCdEfGhIjK"
+    ),
+    "zoom": "https://acme.zoom.us/j/1234567890?pwd=SuperSecretPassword123",
+    "google-meet": "https://meet.google.com/abc-defg-hij?authuser=1",
+    "google-docs": "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/edit?usp=sharing",
+    "generic-tenant-query": f"https://app.example.com/invite?tenantId={TENANT_UUID}&role=member",
+    "generic-org-path": f"https://app.example.com/organizations/{TENANT_UUID}/settings",
+}
+
+BENIGN_LINKS = [
+    "https://github.com/delian/ddflow/issues/123",
+    "https://docs.python.org/3/library/re.html",
+    "https://example.com/plain/page?tab=1",
+]
+
+
+@pytest.mark.parametrize("name", sorted(SENSITIVE_LINKS))
+def test_capture_prompt_redacts_identifier_bearing_links(tmp_path: Path, name: str) -> None:
+    cfg = Config()
+    log = EventLog(tmp_path)
+    link = SENSITIVE_LINKS[name]
+    out = S.capture_prompt(log, cfg, "harness-1", f"join here {link} please")
+    assert out == "recorded"
+
+    raw = "".join(p.read_text(encoding="utf-8") for p in log.shards())
+    assert link not in raw, f"{name} link leaked into shard"
+    assert TENANT_UUID not in raw, f"{name} tenant uuid leaked into shard"
+    assert OBJECT_UUID not in raw, f"{name} object uuid leaked into shard"
+
+    prompts = [e for e in log.read_all() if e.kind == "session.prompt"]
+    assert prompts and prompts[-1].data["redactions"] >= 1
+    assert "join here" in prompts[-1].data["text"]
+
+    # Idempotent: redacting the already-redacted text changes nothing and adds 0 redactions.
+    again, n_again = S.redact(prompts[-1].data["text"], cfg)
+    assert again == prompts[-1].data["text"]
+    assert n_again == 0
+
+
+@pytest.mark.parametrize("link", BENIGN_LINKS)
+def test_benign_links_are_preserved(link: str) -> None:
+    cfg = Config()
+    clean, n = S.redact(f"see {link} for details", cfg)
+    assert link in clean
+    assert n == 0
+
+
+def test_event_writer_redacts_identifier_bearing_link_on_append(tmp_path: Path) -> None:
+    log = EventLog(tmp_path)
+    link = SENSITIVE_LINKS["teams-meetup"]
+    log.append("session.note", "s1", {"text": f"pasted {link}", "item": ""})
+    raw = "".join(p.read_text(encoding="utf-8") for p in log.shards())
+    assert TENANT_UUID not in raw
+    assert OBJECT_UUID not in raw
+    assert "teams.microsoft.com" not in raw
+
+
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True)
+
+
+def _init_repo(repo: Path) -> None:
+    _git(repo, "init")
+    _git(repo, "config", "user.email", "test@example.com")
+    _git(repo, "config", "user.name", "Test")
+    (repo / "README.md").write_text("init\n", encoding="utf-8")
+    _git(repo, "add", "README.md")
+    _git(repo, "commit", "-m", "init")
+
+
+def test_session_redact_rewrites_uncommitted_record_and_keeps_log_valid(tmp_path: Path) -> None:
+    _init_repo(tmp_path)
+    log = EventLog(tmp_path, agent_id="agent-1")
+    secret_phrase = "unredacted-internal-meeting-slug-xyz"
+    ev = log.append("session.prompt", "s1", {"text": f"hello {secret_phrase}", "item": "", "redactions": 0})
+
+    out = session_redact(tmp_path, ev.id, reason="remove pasted link", agent="agent-1")
+    assert out.exit == O.OK, out.message
+
+    raw = "".join(p.read_text(encoding="utf-8") for p in log.shards())
+    assert secret_phrase not in raw
+    assert "[REDACTED]" in raw
+    assert log.verify() == []
+
+
+def test_session_redact_refuses_already_committed_record(tmp_path: Path) -> None:
+    _init_repo(tmp_path)
+    log = EventLog(tmp_path, agent_id="agent-1")
+    secret_phrase = "committed-meeting-slug-xyz"
+    ev = log.append("session.prompt", "s1", {"text": f"hello {secret_phrase}", "item": "", "redactions": 0})
+    _git(tmp_path, "add", ".ddflow")
+    _git(tmp_path, "commit", "-m", "commit event")
+
+    out = session_redact(tmp_path, ev.id, reason="too late", agent="agent-1")
+    assert out.exit == O.REFUSED
+    raw = "".join(p.read_text(encoding="utf-8") for p in log.shards())
+    assert secret_phrase in raw
+
+
+def test_session_redact_fails_on_missing_event_or_field(tmp_path: Path) -> None:
+    _init_repo(tmp_path)
+    log = EventLog(tmp_path, agent_id="agent-1")
+    ev = log.append("session.prompt", "s1", {"text": "hello", "item": "", "redactions": 0})
+
+    missing_ev = session_redact(tmp_path, "nonexistent-id", agent="agent-1")
+    assert missing_ev.exit == O.FAIL
+
+    missing_field = session_redact(tmp_path, ev.id, field="nosuchfield", agent="agent-1")
+    assert missing_field.exit == O.FAIL
