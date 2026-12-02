@@ -29,6 +29,41 @@ useDefault = true
   description = "Inert. See the header: configuration lives in [[allowlists]]."
   regex = '''\$\^ddflow-inert-never-matches\$'''
 
+# Account / organisation / tenant / owner identifiers: UUID-valued keys (`..._uuid`, `..._id`,
+# camelCase), env dumps, headers, JSON (including JSON escaped inside JSON), YAML and arrays.
+# Decision D-keep-published-cloud-ids (2026-12-01): already-published .ddflow/blobs/ files stay
+# in history (ratcheted in tests/test_cloud_account_uuid_ratchet.py), while gitleaks blocks NEW
+# commits carrying cloud account/org UUIDs.
+[[rules]]
+  id = "cloud-account-identity-uuid"
+  description = "Cloud account / organisation / tenant UUID"
+  regex = '''(?i)(?:account|org|organi[sz]ation|tenant|owner)[\w.\- \t\\":'{\[\]]{0,24}?(?:[:=]\s*\{[^{}]{0,120}?\\*["']?(?:uuid|id)\\*["']?[ \t]*[:=]|[:=])\s*(?:\[(?:\s*\\*["']?(?:0{8}-0{4}-0{4}-0{4}-0{12}|11111111-2222-3333-4444-555555555555|12345678-1234-1234-1234-123456789012)\\*["']?\s*,\s*)*|(?:-[ \t]+(?:0{8}-0{4}-0{4}-0{4}-0{12}|11111111-2222-3333-4444-555555555555|12345678-1234-1234-1234-123456789012)\s+)*-[ \t]+)?\s*\\*["']?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'''
+  secretGroup = 1
+  keywords = ["account", "org", "tenant", "owner"]
+
+  [[rules.allowlists]]
+    description = "obvious placeholders in docs and tests"
+    regexes = [
+      '''(?i)0{8}-0{4}-0{4}-0{4}-0{12}''',
+      '''(?i)11111111-2222-3333-4444-555555555555''',
+      '''(?i)12345678-1234-1234-1234-123456789012''',
+    ]
+
+[[rules]]
+  id = "cloud-organization-url-uuid"
+  description = "Organisation / account UUID in a URL path"
+  regex = '''(?i)/(?:organi[sz]ations?|orgs?|accounts?|tenants?)/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'''
+  secretGroup = 1
+  keywords = ["/org", "/account", "/tenant"]
+
+  [[rules.allowlists]]
+    description = "obvious placeholders in docs and tests"
+    regexes = [
+      '''(?i)0{8}-0{4}-0{4}-0{4}-0{12}''',
+      '''(?i)11111111-2222-3333-4444-555555555555''',
+      '''(?i)12345678-1234-1234-1234-123456789012''',
+    ]
+
 [[allowlists]]
   description = "Fixture credentials for ddflow's own redaction tests"
   # Named values, not paths. Each is either a documented vendor example or plainly filler.
