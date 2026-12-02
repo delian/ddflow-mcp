@@ -35,15 +35,16 @@ def main_command(repo: Path, cfg: Config) -> tuple[str, str]:
     return f"SKIP={FAST_SKIP} {cmd}", ""
 
 
-def bug_id(check: str, cfg: Config | None = None) -> str:
-    """A stable bug id per failing check, so the same failure is one bug while it is open:
+def bug_id(check: str, cfg: Config | None = None, *, branch: str = "") -> str:
+    """A stable bug id per failing check and branch, so the same failure is deduped while open:
     `[ids].ci_bug` (`Bci-{slug}-{digest}`, a stable template) through the id service.
 
-    The slug is for people; the digest of the whole check id is what keeps two long ids
-    that share a prefix (pytest node ids) from being one bug."""
+    The digest keeps long check IDs and different branches distinct. An empty branch keeps
+    the historical ID for the repository's default branch."""
 
-    slug = ascii_slug(check, 30)
-    digest = content_digest(check, "sha1", length=10)
+    slug = ascii_slug(f"{branch} {check}" if branch else check, 30)
+    identity = f"{branch}\0{check}" if branch else check
+    digest = content_digest(identity, "sha1", length=10)
     return IDS.render(cfg if cfg is not None else Config(), "ci_bug", slug=slug, digest=digest)
 
 

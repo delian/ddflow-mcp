@@ -2,9 +2,10 @@
 
 For a window and the events the log already holds, this produces the sections that are
 computable today -- per-gate time and failure rate, the cycle-time split, the lease and merge
-wait, the rework loops and the drift findings -- each number carrying its ``n`` and an env
-class, with ``None`` where there is not enough data. Sections whose SOURCE is not yet merged
-(test times, resource use, LLM wait/tokens/cost, flaky rate, complexity) are named under
+wait, and the rework loops -- each number carrying its ``n`` and an env
+class, with ``None`` where there is not enough data. Sections that require local stores or
+inputs outside the folded event-log ``Context`` (test times, resource use, LLM
+wait/tokens/cost, flaky rate, complexity, deltas, findings) are named under
 ``not_collected``, never rendered as empty or zero (D-perf-metrics-answers: the per-agent and
 per-model comparison is always present, and below the minimum it says not enough data).
 """
@@ -21,18 +22,19 @@ from ddflow.services.metrics.summary import completed_spans, gate_durations
 
 from ...core import gateyield
 
-#: The report sections whose SOURCE module is not merged yet. Each names the task that ships
-#: the data; a renderer renders "not collected" for it, never an empty table (r-unavailable).
+#: The report sections not computed by ``build(ctx)`` (which folds only the event-log
+#: ``Context``, without a repo/store or package path). A renderer renders "not collected" for
+#: each, never an empty table (r-unavailable).
 NOT_COLLECTED = {
-    "test_suite_size": "PM-test-durations",
-    "slowest_files": "PM-test-durations",
-    "resource_use": "PM-sampler",
-    "llm_wait_tokens_cost": "PM-agent-calls",
-    "flaky_rate": "PM-flaky",
-    "complexity": "PM-complexity",
+    "test_suite_size": "not wired into report.build (reads local perf store; PM-report-wire)",
+    "slowest_files": "not wired into report.build (reads local perf store; PM-report-wire)",
+    "resource_use": "not wired into report.build (reads local perf store; PM-report-wire)",
+    "llm_wait_tokens_cost": "not wired into report.build (reads local perf store; PM-report-wire)",
+    "flaky_rate": "not wired into report.build (reads local flake log; PM-report-wire)",
+    "complexity": "not wired into report.build (requires package path; PM-report-wire)",
     "network": "not collected by decision (D-perf-metrics-answers .8)",
-    "deltas": "PM-report-data (period-over-period deltas) - computed by the renderer over two windows",
-    "findings": "PM-detect (merged) for drift findings; PM-auto for the proposals",
+    "deltas": "not in single-window report (computed over two windows; PM-report-wire)",
+    "findings": "not wired into report.build (drift/proposals live in perfdetect/prop_*; PM-report-wire)",
 }
 
 
@@ -190,7 +192,7 @@ def _waits(ctx: Context, minimum: int) -> dict[str, dict]:
 @dataclass
 class Report:
     """The whole window's report data. ``sections`` are the computed tables/series; the
-    ``not_collected`` sections are named with the task that will provide them."""
+    ``not_collected`` sections record why each uncomputed section is omitted."""
 
     gates: list[dict] = field(default_factory=list)
     cycle: dict = field(default_factory=dict)
