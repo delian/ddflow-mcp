@@ -192,7 +192,7 @@ def _waits(ctx: Context, minimum: int) -> dict[str, dict]:
 @dataclass
 class Report:
     """The whole window's report data. ``sections`` are the computed tables/series; the
-    ``not_collected`` sections are named with the task that will provide them."""
+    ``not_collected`` sections record why each uncomputed section is omitted."""
 
     gates: list[dict] = field(default_factory=list)
     cycle: dict = field(default_factory=dict)
