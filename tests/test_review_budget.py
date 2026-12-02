@@ -421,6 +421,71 @@ def test_config_takes_key_and_value_without_set(repo, tmp_path):
     assert Config.load(repo, env={}).review.max_rounds == 4, "local still wins"
 
 
+def test_combined_review_approval_request_progress_is_neutral_until_approved(repo, tmp_path):
+    """B-combined-review-approval-progress: --full --force --approval request must not
+    claim explicit approval before the operator answers."""
+    seen = _setup(repo, tmp_path, "[review]\nmax_rounds = 1\ncombined_under_lines = 1\n")
+    first = api.review(repo, gate="rubber_duck,critic", item="T1")
+    assert first.exit == OK, first.reason
+    assert _rounds(repo, "critic") == 1 and _rounds(repo, "rubber_duck") == 1
+
+    (repo / "x.py").write_text("x = 2  # FINDME\n")
+    calls_before = _calls(seen)
+    progress: list[str] = []
+
+    req = api.review(
+        repo,
+        gate="rubber_duck,critic",
+        item="T1",
+        full=True,
+        force=True,
+        reason="re-review after cap",
+        approval="request",
+        agent="bot",
+        on_progress=progress.append,
+    )
+
+    assert req.exit == REFUSED, req.reason
+    assert _calls(seen) == calls_before
+    combined_progress = "\n".join(progress)
+    assert "explicitly approved" not in combined_progress.lower(), progress
+    assert "explicitly approved" not in req.data["text"].lower(), req.data["text"]
+    assert "pending" in progress[0].lower(), progress
+    assert "pending" in req.data["text"].lower(), req.data["text"]
+    assert "combined review charged no round to any gate" in req.data["text"], req.data["text"]
+    assert _rounds(repo, "critic") == 1 and _rounds(repo, "rubber_duck") == 1
+
+    code, pending_json, err = run_cli(repo, "--json", "approvals", "pending")
+    assert code == OK, err
+    rows = json.loads(pending_json)["approvals_pending"]
+    assert len(rows) == 1, rows
+    row = rows[0]
+    code, _out, err = run_cli(
+        repo, "approvals", "approve", row["id"], "--digest", row["digest"][:12]
+    )
+    assert code == OK, err
+
+    approved_progress: list[str] = []
+    approved = api.review(
+        repo,
+        gate="rubber_duck,critic",
+        item="T1",
+        full=True,
+        force=True,
+        reason="re-review after cap",
+        approval=row["id"],
+        agent="bot",
+        on_progress=approved_progress.append,
+    )
+
+    assert approved.exit == OK, approved.reason
+    assert _calls(seen) > calls_before
+    assert "in an explicitly approved forced round" in approved_progress[0], approved_progress
+    assert "in an explicitly approved forced round" in approved.data["text"], approved.data["text"]
+    assert "combined review charged one full round to each gate" in approved.data["text"]
+    assert _rounds(repo, "critic") == 2 and _rounds(repo, "rubber_duck") == 2
+
+
 def test_set_beside_append_applies_only_the_set_so_only_it_is_reported(repo, tmp_path):
     """Probe for a review finding: `configure` returns after `set`, the append is never
     written, so reporting it would be a false alarm and ignoring it is correct."""
