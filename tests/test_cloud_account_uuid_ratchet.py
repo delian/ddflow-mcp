@@ -87,22 +87,43 @@ def _find_ratchet_violations(
     excused: list[re.Pattern[str]],
     allowlist: set[str],
 ) -> list[str]:
-    raw = subprocess.check_output(
-        ["git", "-C", str(repo), "ls-files", "-z"], env=_isolated_git_env()
-    )
-    unexpected: list[str] = []
+    env = _isolated_git_env()
+    raw = subprocess.check_output(["git", "-C", str(repo), "ls-files", "-s", "-z"], env=env)
+    to_scan: list[tuple[str, str]] = []
     for entry in raw.split(b"\0"):
         if not entry:
             continue
-        rel = entry.decode("utf-8", errors="replace")
+        meta, _, path_bytes = entry.partition(b"\t")
+        rel = path_bytes.decode("utf-8", errors="replace")
         if rel in allowlist:
             continue
-        target = repo / rel
-        if not target.is_file():
+        parts = meta.decode("ascii", errors="replace").split()
+        if len(parts) < 2 or parts[0] == "160000":  # skip gitlinks/submodules
             continue
-        text = target.read_text("utf-8", errors="ignore")
-        if _has_non_placeholder_identity_uuid(text, rx, excused):
-            unexpected.append(rel)
+        to_scan.append((parts[1], rel))
+    if not to_scan:
+        return []
+    proc = subprocess.run(
+        ["git", "-C", str(repo), "cat-file", "--batch"],
+        input="".join(f"{sha}\n" for sha, _ in to_scan).encode("ascii"),
+        capture_output=True,
+        check=True,
+        env=env,
+    )
+    buf = proc.stdout
+    pos = 0
+    unexpected: list[str] = []
+    for _, rel in to_scan:
+        nl = buf.index(b"\n", pos)
+        header = buf[pos:nl].decode("ascii", errors="replace").split()
+        pos = nl + 1
+        if len(header) >= 3 and header[1] == "blob":
+            size = int(header[2])
+            blob = buf[pos : pos + size]
+            pos += size + 1  # trailing LF
+            text = blob.decode("utf-8", errors="ignore")
+            if _has_non_placeholder_identity_uuid(text, rx, excused):
+                unexpected.append(rel)
     return sorted(unexpected)
 
 
@@ -134,6 +155,9 @@ def test_gitleaks_config_defines_cloud_account_identity_uuid_rule() -> None:
     assert _has_non_placeholder_identity_uuid(f"account_uuids:\n  - {uuid.uuid4()}", rx, excused)
     assert not _has_non_placeholder_identity_uuid(
         f"{_ACCT_KEY}=00000000-0000-0000-0000-000000000000", rx, excused
+    )
+    assert not _has_non_placeholder_identity_uuid(
+        f"tenant: acme\nresource_uuid: {uuid.uuid4()}", rx, excused
     )
 
 
