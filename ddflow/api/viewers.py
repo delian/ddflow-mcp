@@ -8,7 +8,7 @@ from typing import Any
 from ..core import limits as LIM
 from ..core import outcome as O
 from ..core import progress as PR
-from ..core.complexity import estimate
+from ..core.complexity import configured_model, estimate
 from ..core.plain import plain
 from ..services import search as S
 from ..services import session_view as SV
@@ -72,9 +72,11 @@ def view_list(  # noqa: PLR0913 -- one reader carries every viewer filter
         return O.refused("view.list", str(exc), **empty_list(kind, limit))
     rows = view.rows
     if kind == "task":
-        model = cfg.metrics.planning_model()
+        model = configured_model(cfg.metrics.estimate_model)
         rows = [
-            {**row, "complexity_estimate": plain(estimate(st.items[row["id"]], model=model))}
+            {**row, "complexity_estimate": plain(estimate(task, model=model))}
+            if (task := st.items.get(row["id"])) is not None
+            else row
             for row in rows
         ]
     data: dict[str, Any] = {

@@ -7,7 +7,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from ..core.complexity import Model, configured_model, model_problem
+from ..core.complexity import model_problem
 from ._docs import declare, int_at_least, knob
 
 
@@ -29,9 +29,6 @@ class MetricsConfig:
         check=model_problem,
         doc="Planning estimate overrides. An empty table uses the shipped calibration. Set enabled = false for filer estimates only. The optional keys are cutoff (ISO date), intercept, margin (0.01 to 100), size_limits (four ascending positive line counts), weights for the structural features, and title_terms or body_terms for word weights. An explicitly supplied weight table replaces that shipped table. Set the same table via ddflow config --set metrics.estimate_model or the ddflow_configure MCP action.",
     )
-
-    def planning_model(self) -> Model:
-        return configured_model(self.estimate_model)
 
     min_samples: int = knob(
         10,

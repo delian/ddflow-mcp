@@ -15,7 +15,6 @@ from ...core import outcome as O
 from ...core import progress as PR
 from ...core import provenance as PV
 from ...core.budget import Budget, approx_tokens
-from ...core.complexity import estimate
 from ...core.measuring import is_measuring
 from ...infra import fsio
 from ...infra import worktree as W
@@ -47,7 +46,7 @@ from ...services.guidance.kinds import unreconciled_with
 from ...views import markdown as render_md
 from .. import resume_lanes as RL
 from .._base import _load, events_of
-from ..reporting import new_reports
+from ..reporting.records import _planning_estimate_block, new_reports
 from ..reporting.waitcycles import wait_findings, wait_report
 from ..schedule_tick import lazy as _schedule_tick
 from .heartbeat import _waiters
@@ -359,16 +358,6 @@ def _sweep_stamp(repo: Path) -> None:
         pass  # a stamp that cannot be written only means the next brief sweeps too
 
 
-def _planning_estimate(state, item: str, cfg) -> str:
-    current = state.items.get(item)
-    if current is None or not current.is_work:
-        return ""
-    plan = estimate(current, model=cfg.metrics.planning_model())
-    if plan is None:
-        return ""
-    return f"Planning estimate {plan.lines} changed lines ({plan.size}, {plan.source}).\n\n"
-
-
 def _under_resume(text: str, reports_block: str, contest_text: str, undecided: str) -> str:
     """``text`` with the leading blocks under the RESUME slice: the new-reports, contest and
     Open-workflow-choices blocks go right before the one `# ddflow brief` heading the view
@@ -530,7 +519,7 @@ def brief(
     contest_text = _contest_block(repo, cfg, log, st)
     paused_text = _paused_block(st, cfg, item, log.agent_id)
     lanes_text = RL.brief_block(repo, log, cfg, st, p, recovery, (item_arg, held_ids), dry_run)
-    reports_block += _planning_estimate(st, item, cfg)
+    reports_block += _planning_estimate_block(st.items.get(item), cfg)
     prepended = (
         inbox_text
         + paused_text

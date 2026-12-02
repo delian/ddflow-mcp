@@ -13,7 +13,7 @@ from typing import Any
 from ...config import Config
 from ...core import clock, schedule
 from ...core import globspec as GS
-from ...core.complexity import estimate
+from ...core.complexity import configured_model, estimate
 from ...core.model import DONE, Item, Lease, State
 from ...core.plain import plain
 from ...core.schedule import capacities, plan_blocker, resource_shortfall
@@ -70,7 +70,7 @@ def _planning_snapshot(cfg: Config, item: Item, globs: list[str]) -> dict[str, A
     if not item.is_work:
         return {}
     scoped = replace(item, globs=globs) if item.globs != globs else item
-    measurement = estimate(scoped, model=cfg.metrics.planning_model())
+    measurement = estimate(scoped, model=configured_model(cfg.metrics.estimate_model))
     return {} if measurement is None else {"complexity_estimate": plain(measurement)}
 
 

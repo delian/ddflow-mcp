@@ -11,6 +11,7 @@ from ...adapters.registry import Registry
 from ...config import Config
 from ...core import clock
 from ...core import progress as PR
+from ...core.complexity import configured_model
 from ...core.events import Event
 from ...core.metrics import VIEWS
 from ...core.model import State
@@ -160,7 +161,7 @@ def _own_fold(
             floor,
             probes,
             cfg.metrics.min_samples,
-            model=cfg.metrics.planning_model(),
+            model=configured_model(cfg.metrics.estimate_model),
         )
         ok = estimate_ok(data)
         return Answer(
