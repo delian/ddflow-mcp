@@ -162,6 +162,54 @@ def test_terminal_chain_head_ends_assignment_without_completing_it(repo, verb, c
     assert _assigned_lane(repo)["next_item"] == "Third"
 
 
+@pytest.mark.parametrize("removed", ["First", "Second"])
+def test_readded_task_can_run_in_a_lane_chain(repo, removed):
+    _run(repo, "init")
+    with (repo / ".ddflow" / "config.toml").open("a") as config:
+        config.write("\n[gates]\nrequire_outcome = false\nrequired = []\n")
+        config.write("\n[agent]\nreviewer_family_must_differ = false\n")
+    _run(repo, "task", "add", "First", "--title", "First test task", "--globs", "first.py")
+    _run(repo, "task", "add", "Second", "--title", "Second test task", "--globs", "second.py")
+    _run(repo, "lanes", "assign", "delivery", "--items", "First,Second")
+    _run(repo, "remove", removed, "--reason", "old definition withdrawn")
+    _run(repo, "task", "add", removed, "--title", "Replacement task", "--readd")
+    if removed == "First":
+        assert _assigned_lane(repo)["next_item"] == ""
+        _run(repo, "lanes", "assign", "delivery", "--items", "First,Second")
+
+    first = _assigned_lane(repo)
+    assert (first["cursor"], first["next_item"]) == (0, "First")
+    _run(repo, "claim", "First", "--no-worktree", agent="delivery")
+    _run(repo, "complete", "First", agent="delivery")
+    second = _assigned_lane(repo)
+    assert (second["cursor"], second["next_item"]) == (1, "Second")
+    advance = [e for e in EventLog(repo).read_all() if e.kind == "lane.chain.advanced"]
+    assert len(advance) == 1 and advance[0].data["item"] == "First"
+
+
+@pytest.mark.parametrize(
+    ("kind", "cursor", "cause"),
+    [("item.completed", 2, ""), ("item.abandoned", 1, "item.abandoned")],
+)
+def test_readding_a_terminal_task_preserves_its_state_in_a_pending_chain(kind, cursor, cause):
+    events = [
+        Event(kind="task.added", subject="First"),
+        Event(kind="task.added", subject="Second"),
+        Event(
+            id="assignment",
+            kind="lane.assigned",
+            subject="delivery",
+            data={"controller": "controller", "chain": ["First", "Second"]},
+        ),
+        Event(kind=kind, subject="Second"),
+        Event(kind="task.removed", subject="Second"),
+        Event(kind="task.added", subject="Second"),
+        Event(kind="item.completed", subject="First"),
+    ]
+    chain = ChainLedger.from_events(events).by_lane["delivery"]
+    assert (chain.cursor, chain.cause, chain.next_item) == (cursor, cause, "")
+
+
 def test_assignment_accepts_historical_event_kinds(repo):
     _run(repo, "init")
     _run(repo, "task", "add", "First", "--title", "First test task", "--globs", "first.py")
