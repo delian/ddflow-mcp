@@ -508,13 +508,40 @@ def runs_pytest(command: str) -> bool:
         return False
 
 
+#: Short pytest options that take the rest of their token (or the next word) as a value:
+#: `-rx` is a summary selector, not `-x`.
+_VALUE_SHORT = frozenset("rkmnpcoW")
+
+
+def _short_cluster_exits_first(token: str) -> bool:
+    """Whether the short-option cluster ``token`` (`-qx`) holds `x` before a value option."""
+    if not token.startswith("-") or token.startswith("--"):
+        return False
+    for ch in token[1:]:
+        if ch == "x":
+            return True
+        if ch in _VALUE_SHORT:
+            return False
+    return False
+
+
 def fail_fast(command: str) -> bool:
-    """Whether a test command stops at its first failure (`-x`, `--exitfirst`, `--maxfail`)."""
+    """Whether a test command stops at its first failure (`-x`, a cluster holding it such as
+    `-qx`, `--exitfirst`, `--maxfail N` for N above zero). ``--maxfail=0`` is unlimited."""
     try:
         tokens = shlex.split(command)
     except ValueError:
         return True  # cannot tell: do not read a missing failure line as a pass
-    return any(t in ("-x", "--exitfirst") or t.startswith("--maxfail") for t in tokens)
+    for i, t in enumerate(tokens):
+        if t == "--exitfirst" or _short_cluster_exits_first(t):
+            return True
+        if t.startswith("--maxfail"):
+            value = (
+                t.partition("=")[2] if "=" in t else (tokens[i + 1] if i + 1 < len(tokens) else "")
+            )
+            if not value.strip() == "0":
+                return True  # a positive or an unreadable limit
+    return False
 
 
 def run_command(configured: str, tests: list[str], root: Path) -> str:

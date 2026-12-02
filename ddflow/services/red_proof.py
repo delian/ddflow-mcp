@@ -424,7 +424,8 @@ def _forgive(
         return {**said, "result": PARTIAL, "why": "the command stops at its first failure"}
     tolerated, held = _tolerated(failing, ev, red, digests, held_files)
     if held:
-        return {**said, "failing": held, "already_red": tuple(i for i in held if i in red)}
+        reaches = tuple(i for i in held if i in red and i.split("::", 1)[0] in held_files)
+        return {**said, "failing": held, "already_red": reaches}
     return {
         **said,
         "result": PASSED,
@@ -455,8 +456,9 @@ def _judge_failures(
     if new := tuple(i for i in ids if i not in red):
         return {**said, "failing": new}
     tolerated, held = _tolerated(ids, ev, red, digests or {}, set(named_tests))
-    if held:
-        return {**said, "failing": held, "already_red": held}  # it covers the change
+    if held:  # only a known red the change owns or reaches is said to cover it
+        reaches = tuple(i for i in held if i.split("::", 1)[0] in named_tests)
+        return {**said, "failing": held, "already_red": reaches}
     return {**said, "result": PASSED, "why": "", "tolerated": tolerated}
 
 

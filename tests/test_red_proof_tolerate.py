@@ -22,6 +22,7 @@ from ddflow.services import red_proof as RP
 
 GUARD_ID = "tests/test_guard.py::test_guard"
 NOTES_ID = "tests/test_lonely_notes.py::test_notes"
+CLUSTERED = PYTEST.replace(" -q ", " -qx ")
 GUARD = "ALWAYS = True\n\n\ndef test_guard():\n    assert 0, 'the repo-wide scan is red'\n"
 OTHER = "ALWAYS = True\n\n\ndef test_guard():\n    assert 0, 'a different red'\n"
 
@@ -288,3 +289,43 @@ def test_a_known_red_that_fails_and_errors_at_teardown_is_still_tolerated(repo: 
     code, said = _merge(repo, "T1", CALC_OK)
     assert code == 0, said
     assert "tolerated" in said and rid in said
+
+
+def test_fail_fast_is_read_from_clusters_and_a_zero_maxfail() -> None:
+    from ddflow.services import testselect as TS
+
+    for stops in (
+        "pytest -qx",
+        "pytest -xq",
+        "pytest -x",
+        "pytest --exitfirst",
+        "pytest --maxfail=1",
+        "pytest --maxfail 2",
+        "pytest --maxfail",
+    ):
+        assert TS.fail_fast(stops), stops
+    for runs_on in (
+        "pytest -q",
+        "pytest -rx",
+        "pytest -rA",
+        "pytest --maxfail=0",
+        "pytest --maxfail 0",
+        "pytest -k expr -n 4",
+    ):
+        assert not TS.fail_fast(runs_on), runs_on
+
+
+def test_a_clustered_fail_fast_does_not_forgive(repo: Path) -> None:
+    _project(repo, {"tests/test_guard.py": GUARD}, command=CLUSTERED)
+    head = _commit_files(repo, {"base2.md": "more\n"}, "the red moves")
+    _record(repo, head, {GUARD_ID: _text_of(repo, "test_guard.py", GUARD_ID, CLUSTERED)})
+    code, said = _merge(repo, "T1", CALC_OK)
+    assert code == 3, said
+    assert "stops at its first failure" in said
+
+
+def test_a_guard_held_for_a_different_failure_is_not_said_to_cover_the_change(repo: Path) -> None:
+    _red_guard(repo, GUARD, failure="not what the guard says now")
+    code, said = _merge(repo, "T1", CALC_OK)
+    assert code == 3, said
+    assert GUARD_ID in said and "covering this change" not in said
