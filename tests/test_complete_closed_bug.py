@@ -16,7 +16,7 @@ from ddflow.api import knowledge as K
 from ddflow.api import lifecycle as LC
 
 
-def _seed_closed_bug(repo: Path, *, invalid: bool = False) -> str:
+def _seed_closed_bug(repo: Path) -> str:
     run_cli(repo, "init")
     code, _o, err = run_cli(
         repo,
@@ -34,10 +34,7 @@ def _seed_closed_bug(repo: Path, *, invalid: bool = False) -> str:
     t.parent.mkdir(exist_ok=True)
     t.write_text("def test_regress():\n    assert True\n")
     node = "tests/test_regress.py::test_regress"
-    if invalid:
-        out = K.bug_invalid(repo, "Bclosed", reason="false positive", agent="a")
-    else:
-        out = K.bug_fixed(repo, "Bclosed", regression_test=[node], agent="a")
+    out = K.bug_fixed(repo, "Bclosed", regression_test=[node], agent="a")
     assert out.exit == 0, out.reason
     pass_pipeline(repo, "fix-Bclosed")
     return node
@@ -73,4 +70,4 @@ def test_complete_cli_with_lint_exempt_after_bug_fixed_says_already_closed(repo:
     assert code == 3, (code, out, err)
     text = (out + err).lower()
     assert "bclosed" in text and "already closed" in text, out + err
-    assert "needs no --regression-test" in text, out + err
+    assert "needs no --lint-exempt" in text, out + err

@@ -67,11 +67,16 @@ def _close_arg_refusal(
             else []
         )
         if already_closed:
+            flag = (
+                "--lint-exempt"
+                if lint_exempt.strip() and not any(t.strip() for t in tests)
+                else "--regression-test"
+            )
             closed_desc = ", ".join(already_closed)
             return O.refused(
                 "item.completed",
-                f"--regression-test/--lint-exempt: {item}'s bug(s) {closed_desc} are already "
-                f"closed, so `ddflow complete` needs no --regression-test/--lint-exempt -- "
+                f"{flag}: {item}'s bug(s) {closed_desc} are already "
+                f"closed, so `ddflow complete` needs no {flag} -- "
                 f"drop the flag to complete {item}.",
                 id=item,
                 bugs_closed=[],
