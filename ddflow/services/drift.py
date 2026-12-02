@@ -240,7 +240,7 @@ def _commits(tree: Path, *rng: str) -> tuple[Commit, ...] | None:
     for sha, (subj, ps) in seen.items():
         paths = tuple(ps)
         parents = parents_of[sha]
-        if len(parents) >= 2 and neg_refs and paths:
+        if len(parents) > 1 and neg_refs and paths:
             filtered = _merge_paths(tree, sha, parents, paths, neg_refs)
             if filtered is None:
                 return None
