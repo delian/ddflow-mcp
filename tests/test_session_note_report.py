@@ -86,4 +86,3 @@ def test_legacy_final_report_without_structured_field_still_dedupes_exact_report
     dup = FNR.record(repo, "T1", session="S", report_body="did it")
     assert dup.exit == 2, dup
     assert len(_notes(repo, "S", "T1")) == 1
-
