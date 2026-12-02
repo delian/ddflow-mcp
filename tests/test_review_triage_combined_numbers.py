@@ -236,6 +236,16 @@ def test_prose_period_and_relative_dot_slash_location_are_accepted(repo):
         probe="fixed in ./pkg/d2.py.",
     )
     assert out2.exit == OK, out2.reason
+    out3 = api.triage(
+        repo,
+        "T1",
+        gate="rubber_duck",
+        finding=2,
+        verdict="confirmed",
+        probe="fixed /pkg/d2.py in abc1234",
+        replace=True,
+    )
+    assert out3.exit == OK, out3.reason
 
 
 def test_reordered_findings_at_same_location_still_require_location(repo):

@@ -244,7 +244,7 @@ def _is_numbered_ref(ref, count: int) -> bool:
 
 def _probe_mentions_location(probe: str, finding_dict: dict[str, Any]) -> bool:
     """True when ``finding_dict`` has no checkable file location, or ``probe`` names its
-    path (allowing leading ``./``) or bare basename, including before sentence
+    path (allowing leading ``./`` or ``/``) or bare basename, including before sentence
     punctuation."""
     if finding_dict.get("malformed"):
         return True
@@ -255,7 +255,7 @@ def _probe_mentions_location(probe: str, finding_dict: dict[str, Any]) -> bool:
     if not path:
         return True
     lead = r"(?<![^\s`'\x22(\[,;:])"
-    if re.search(rf"{lead}(?:\./)?{re.escape(path)}(?![\w-]|\.\w)", probe) is not None:
+    if re.search(rf"{lead}(?:\./|/)?{re.escape(path)}(?![\w-]|\.\w)", probe) is not None:
         return True
     basename = path.rsplit("/", 1)[-1]
     if basename != path:
