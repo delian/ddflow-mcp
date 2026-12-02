@@ -180,8 +180,9 @@ def count_at_last_run(st: State, name: str, current: int | None = None) -> int:
 def record_count_cadence(
     log: Any, st: State, name: str, *, evidence: Mapping[str, Any] | None = None
 ) -> int:
-    """Append `cadence.ran` for a count-based (or calendar) pass with `result` and
-    `evidence["baseline"]` set from `done_counts(st)`, returning the recorded baseline."""
+    """Append `cadence.ran` for `name`: when `count_unit(name)` is non-empty, records the
+    done-task or done-phase count in both `result` and `evidence["baseline"]`; calendar or
+    non-count names omit `evidence["baseline"]` and keep the legacy phase-count `result`."""
     tasks, phases = done_counts(st)
     unit = count_unit(name)
     count = tasks if unit == "tasks" else phases
