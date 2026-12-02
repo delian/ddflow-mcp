@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..adapters.clock import DEFAULT as CLOCK
+from ..config import Config
 from ..core import outcome as O
 from ..core.model import fold
 from ..core.records import State
@@ -31,9 +32,22 @@ def _chain_problem(st: State, ledger: ChainLedger, lane: str, chain: tuple[str, 
         found = st.items.get(item)
         if found is None or not found.is_work or found.removed or found.terminal:
             return f"{item} is not an unfinished work item"
+    requested = set(chain)
     for name, other in ledger.by_lane.items():
-        if name != lane and set(chain).intersection(other.chain[other.cursor :]):
+        if name != lane and requested.intersection(other.chain[other.cursor :]):
             return f"an item already belongs to the unfinished chain for {safe(name)}"
+    return ""
+
+
+def _request_problem(cfg: Config, lane: str, chain: tuple[str, ...], handle: str) -> str:
+    if not cfg.lanes.chain_ledger:
+        return "[lanes].chain_ledger is off"
+    if not lane or safe(lane) != lane or any(c.isspace() for c in lane):
+        return "give a plain nonempty lane id"
+    if not chain or len(chain) != len(set(chain)) or len(chain) > cfg.lanes.chain_max_items:
+        return f"give 1 to {cfg.lanes.chain_max_items} distinct ordered item ids"
+    if len(handle) > VALUE_CAP or any(c.isspace() for c in handle):
+        return "give an opaque one-line harness handle"
     return ""
 
 
@@ -44,14 +58,8 @@ def lane_assign(
     lane = lane.strip()
     chain = tuple(items.replace(",", " ").split())
     log, cfg, _st = _load(repo, agent)
-    if not cfg.lanes.chain_ledger:
-        return O.refused(KIND, "[lanes].chain_ledger is off")
-    if not lane or safe(lane) != lane or any(c.isspace() for c in lane):
-        return O.refused(KIND, "give a plain nonempty lane id")
-    if not chain or len(chain) != len(set(chain)) or len(chain) > cfg.lanes.chain_max_items:
-        return O.refused(KIND, f"give 1 to {cfg.lanes.chain_max_items} distinct ordered item ids")
-    if len(handle) > VALUE_CAP or any(c.isspace() for c in handle):
-        return O.refused(KIND, "give an opaque one-line harness handle")
+    if problem := _request_problem(cfg, lane, chain, handle):
+        return O.refused(KIND, problem)
 
     here = OW.current_instance(cfg)
     controller = (here.session if here else "") or log.agent_id

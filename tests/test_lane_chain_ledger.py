@@ -7,6 +7,7 @@ import json
 from conftest import run_cli
 
 from ddflow.infra.log import EventLog
+from ddflow.surfaces.mcp import Server
 
 
 def _run(repo, *args, agent="controller"):
@@ -68,3 +69,58 @@ def test_completing_chain_items_records_and_projects_progress(repo):
         and event.kind in ("lane.assigned", "lane.chain.advanced", "lane.chain.ended")
     ]
     assert events == ["lane.assigned", "lane.chain.advanced", "lane.chain.ended"]
+
+
+def test_session_assignment_is_shared_and_refuses_a_peer(repo):
+    _run(repo, "init")
+    _run(repo, "task", "add", "First", "--title", "First test task", "--globs", "first.py")
+
+    reply = Server(repo, agent="controller").handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "ddflow_session",
+                "arguments": {"action": "assign", "lane": "delivery", "text": "First"},
+            },
+        }
+    )["result"]
+    assert not reply.get("isError"), reply
+    assigned = json.loads(reply["content"][0]["text"])
+    assert (assigned["lane"], assigned["chain"], assigned["next_item"]) == (
+        "delivery",
+        ["First"],
+        "First",
+    )
+
+    _run(repo, "session", "assign", "delivery", "--items", "First")
+    code, out, err = run_cli(
+        repo, "session", "assign", "delivery", "--items", "First", agent="peer"
+    )
+    assert code == 3 and "already has an unfinished chain" in out + err
+
+    records = [event for event in EventLog(repo).read_all() if event.kind == "lane.assigned"]
+    assert len(records) == 1
+    assert records[0].data["controller"] == "controller"
+
+
+def test_opaque_handle_is_redacted_before_append_and_can_be_hidden_by_the_knob(repo):
+    _run(repo, "init")
+    _run(repo, "task", "add", "First", "--title", "First test task", "--globs", "first.py")
+    _run(repo, "config", "session.redact_extra", '["fixture-handle-mask"]')
+
+    _run(repo, "lanes", "assign", "delivery", "--items", "First", "--handle", "fixture-handle-mask")
+
+    record = next(event for event in EventLog(repo).read_all() if event.kind == "lane.assigned")
+    assert record.data["handle"] != "fixture-handle-mask"
+    assert "REDACTED" in _assigned_lane(repo)["handle"]
+
+    _run(repo, "config", "lanes.chain_ledger", "false")
+    code, text, _ = run_cli(repo, "--json", "lanes", "--all", agent="controller")
+    assert code in (0, 2), text
+    assert all("chain" not in row for row in json.loads(text)["lanes"])
+    code, out, err = run_cli(
+        repo, "lanes", "assign", "delivery", "--items", "First", agent="controller"
+    )
+    assert code == 3 and "chain_ledger is off" in out + err

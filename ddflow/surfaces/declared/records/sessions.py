@@ -239,7 +239,7 @@ COMMANDS: tuple[Command, ...] = (
         tool="ddflow_session_note",
         description="Record a session note. Assign mode records a lane chain.",
         call=_note,
-        payload=lambda data: _ASSIGN_KEYS if "lane" in data else ("session", "how", "item"),
+        payload=("session", "how", "item", *_ASSIGN_KEYS),
         params=(
             Param(
                 "session",
@@ -267,6 +267,7 @@ COMMANDS: tuple[Command, ...] = (
         summary="record the lane's ordered item chain",
         call=_assign,
         payload=_ASSIGN_KEYS,
+        render=lambda out, _args: out.data["text"],
         params=(
             Param("lane", positional=True),
             Param(

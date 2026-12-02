@@ -1,9 +1,8 @@
 """The `lanes` command, declared once: the lane ledger, a lane's brief and the advisor.
 
 `surfaces/parsers/lanes.py` registers the command-line half and `surfaces/tools/__init__.py`
-takes the MCP entry (D-unify 4). Read-only by construction except `view=approve`, a person's
-act that records a lane-template or plugin approval and spawns no process, kills nothing and starts no
-daemon (D-sched-no-daemon). Acting on a lane (starting, resuming) is a different command
+takes the MCP entry (D-unify 4). The assign view records an ordered assignment. The approve view records a person's lane-template
+or plugin consent. Assigning a chain starts no process (D-sched-no-daemon). Acting on a lane (starting, resuming) is a different command
 (P-agent-parity.launcher).
 """
 
@@ -54,17 +53,13 @@ COMMANDS: tuple[Command, ...] = (
         summary="the lane ledger: each agent's state; `lanes brief <lane>`, `lanes advise`, `lanes lead`",
         tool="ddflow_lanes",
         description=(
-            "Lane ledger: harness, model, item, heartbeat and state "
-            "(working, stale, waiting-on-glob naming the holder, idle-with-ready-work, "
-            "stopped, gone). A free lane silent past [lanes].ghost_after_s is only "
-            "counted (all=true lists it). view=brief + lane: that lane's "
-            "first prompt. view=advise: moves. view=lead: each lane's ETA and your pending "
-            "asks. view=directive: record a lane's launch prompt for `ddflow handoff` RESUME. "
-            "view=log + lane: what a launched lane was told and said. "
-            "view=pty + lane: a pty lane's state; text sends to it, kind=stop|redraw. "
-            "view=owners: mine, peers, orphans by control session. view=adopt + lane + epoch: take an orphan (fenced). "
-            "view=parked: parked work; view=park|discard + lane=item (+ text: [restore=item:ID|glob:G|time:T|free] why). "
-            "Starts no agent. Exit 2: nothing to show."
+            "Lane ledger: harness, item, heartbeat, and state; all=true includes silent lanes. "
+            "Views: brief (lane prompt), advise (moves), lead (ETA, asks), fleet, resume, "
+            "coordinator, ended, owners (mine, peers, orphans), adopt (lane + epoch). "
+            "directive records a launch prompt; log reads lane I/O; pty shows, sends or stops. "
+            "parked lists work; park/discard use lane=item and optional restore condition in text. "
+            "assign records the lane's ordered item IDs in text and optional handle in agent_id. "
+            "approve records template, login, or plugin consent. Starts no agent."
         ),
         call=lambda repo, a, agent: (
             _owner(repo, a, agent)
@@ -137,6 +132,11 @@ COMMANDS: tuple[Command, ...] = (
             "owner",
             "log",
             "parked",
+            "controller",
+            "handle",
+            "chain",
+            "cursor",
+            "next_item",
         ),
         render=_text,
         params=(
