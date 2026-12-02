@@ -443,6 +443,20 @@ def test_old_codex_reply_proof_is_not_accepted_under_another_registered_harness(
     )
 
 
+@pytest.mark.parametrize("error_type", [PermissionError, IsADirectoryError])
+def test_low_level_read_error_does_not_fabricate_a_generation(monkeypatch, cfg, error_type):
+    path = _transcript(cfg, "read-error", [{"anything": "not-an-answer"}])
+
+    def unreadable(path):
+        raise error_type(str(path))
+
+    monkeypatch.setattr(Path, "read_bytes", unreadable)
+    with pytest.raises(error_type):
+        H._cache._read_content_source(str(path))
+    with pytest.raises(error_type):
+        H._lines(str(path))
+
+
 def test_a_same_size_transcript_rewrite_invalidates_cache(cfg, monkeypatch):
     path = _transcript(cfg, "same-size", [{"value": 1}])
     monkeypatch.setattr(H._cache, "_stat_key", lambda path: (1, 1, 1))
@@ -607,7 +621,7 @@ def test_missing_timestamp_in_another_file_fails_closed(monkeypatch, cfg):
 
 def test_timestampless_channels_follow_actual_transcript_row_order(log, cfg):
     row = _file(log, cfg)
-    _yes, no = H.labels(row["id"])
+    yes, no = H.labels(row["id"])
     typed = {
         "type": "user",
         "uuid": "person-1",
@@ -618,7 +632,10 @@ def test_timestampless_channels_follow_actual_transcript_row_order(log, cfg):
     for answer in ordinary:
         answer.pop("timestamp", None)
     _transcript(cfg, "ordered", [typed, *ordinary])
-    assert {hit.channel for hit in H.find_all(cfg, row)} == {"typed", "transcript"}
+    assert [(hit.channel, hit.answer) for hit in H.find_all(cfg, row)] == [
+        ("typed", yes),
+        ("transcript", no),
+    ]
     assert H.attest(log, cfg, row["id"])[0]
     assert _state_row(log, row["id"])["outcome"] == "denied"
 

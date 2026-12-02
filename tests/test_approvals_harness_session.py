@@ -208,7 +208,9 @@ def test_session_fixture_cannot_escape_the_temporary_test_root(cfg):
 def test_session_fixture_respects_an_explicit_pytest_basetemp(cfg, tmp_path):
     cfg.approvals.transcript_dirs = [str(tmp_path / "different-config-root")]
     cfg.root = None
-    store = _kilo_db(cfg, [], tmp_path / "chosen" / "kilo.db", basetemp=tmp_path)
+    cfg._test_root = tmp_path / "not-the-basetemp"
+    basetemp = tmp_path / "local-basetemp"
+    store = _kilo_db(cfg, [], basetemp / "chosen" / "kilo.db", basetemp=basetemp)
     assert store.is_file()
 
 
