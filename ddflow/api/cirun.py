@@ -19,6 +19,7 @@ from ..services.ci import outlog as OL
 from ..services.flakes import failed_tests
 from ..services.gates import baseline as BL
 from ..services.gates.handrecord import CI_RUN
+from ..services.schedule import record_count_cadence
 from ._base import _load
 from .ci import lease_tick, status
 from .gates import Evidence, record
@@ -238,6 +239,16 @@ def _measured(log, cfg, full: bool, command: str) -> list[float]:
     return [] if full or command else AD.measured_rates(log.read_all(), cfg)
 
 
+def _should_record_item_gate(
+    item: str, command: str, in_ci_gate: bool, full: bool, record_full: bool
+) -> bool:
+    """Record an item ci run, including an explicitly requested full item run.
+
+    An implicit full integration cadence run is kept out of the item's gate.
+    """
+    return bool(item and not command and not in_ci_gate and (not full or record_full))
+
+
 def _suite_class(st, item: str) -> str | None:
     """The priority class a ci run of ``item`` names explicitly, or None for the default: the
     holder label by `[suites].class_patterns`, or a surrounding `suite_class("integrator")`
@@ -285,6 +296,7 @@ def run(
     timeout_s: int | None = None,
     log_to: Path | None = None,
     full: bool = False,
+    record_full: bool = True,
 ) -> O.Outcome:
     """Run the CI command on `ref` merged with `base`. 0 passed, 1 failed, 2 could not run.
 
@@ -326,7 +338,7 @@ def run(
     if res.run:
         data["run_line"] = CM.run_line(res.run)
     _auto_fix_ruff(repo, cfg, st, item, res, data)
-    if item and not command and not in_ci_gate:
+    if _should_record_item_gate(item, command, in_ci_gate, full, record_full):
         why = _record_gate(repo, item, res, agent, called_from, data)
         data["recorded"] = {
             "item": item,
@@ -336,8 +348,12 @@ def run(
         }
     if res.ok:
         if full:  # the periodic full-suite pass a phase close reads (schedule.phase_full_suite)
-            log.append("cadence.ran", "integration_tests",
-                       {"result": "0", "evidence": {"note": f"ci run --full on {ref}", "sha": res.sha}})  # fmt: skip
+            record_count_cadence(
+                log,
+                st,
+                "integration_tests",
+                evidence={"note": f"ci run --full on {ref}", "sha": res.sha},
+            )
         return O.ok("ci.run", **data)
     if res.status == "failed":
         return O.Outcome(kind="ci.run", data=data, exit=O.FAIL, reason=res.reason)
@@ -401,6 +417,7 @@ def ci_tool(
     """The `ddflow_ci` tool: action run | status | failed-first | log. ``ref`` empty is no ref (the held item's
     branch, Be81c39acb8); a ref named, `HEAD` included, is taken at its word (B8f41346d9f)."""
     if action == "run":
+        explicit_ref = bool(ref)
         if not ref:
             ref = held_item(repo, agent, called_from)
         return run(
@@ -412,6 +429,7 @@ def ci_tool(
             called_from=called_from,
             full=full,
             timeout_s=timeout_s,
+            record_full=explicit_ref,
         )
     if action == "failed-first":
         if base or command or full or timeout_s is not None:

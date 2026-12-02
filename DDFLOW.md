@@ -25,7 +25,7 @@ This file is auto-generated from `.ddflow/rules/` — do not hand-edit it.
 ### Approvals
 
 - **r-approval-chat-channel**: Approvals surface only through the operator's chat, never over SSH
-  - Globs: ddflow/services/approvals/harness.py
+  - Globs: ddflow/services/approvals/harness/**
 
 ### Architecture
 
@@ -77,6 +77,11 @@ This file is auto-generated from `.ddflow/rules/` — do not hand-edit it.
 - **r-precedence-configurable**: The order of authority between rules, decisions, goals, policies, agents and user prompts is configurable, tighten-only, and defaults to today's order
   - Globs: ddflow/**
   - Priority: 90
+
+### General
+
+- **r-independent-guidance-budgets**: Independent guidance budgets
+  - Globs: ddflow/services/guidance/**, tests/test_memory_retrieval.py, tests/test_guidance_*.py
 
 ### Locking
 

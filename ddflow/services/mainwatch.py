@@ -39,7 +39,7 @@ UNKNOWN = "unknown"
 #: The `ci.result` stages that speak for main itself (a gate's or a pre-push run does not).
 MAIN_STAGES = ("merge", "schedule")
 #: What `[merge].when_main_red` may say.
-WHEN_MAIN_RED = ("hold", "warn")
+WHEN_MAIN_RED = ("hold", "warn", "allow", "promiscuous")
 #: The suspects named for a red main: a short blame list wins (CL-failure-packet).
 SUSPECTS_SHOWN = 3
 UNIT_TESTS = "unit_tests"
@@ -51,6 +51,7 @@ Loader = Callable[[str], "BS.Baseline | None"]
 class MainState:
     state: str
     head: str = ""
+    branch: str = ""
     #: The newest sha known to have been green ("" when none is known).
     verified: str = ""
     #: What speaks for the state: "suite" (a whole-suite record), "check" or "none".
@@ -79,19 +80,20 @@ class MainState:
 
     def line(self) -> str:
         """One line for status, the brief and a refusal."""
+        branch = self.branch or "working branch"
         if self.state != RED:
             tail = f", last verified {self.verified[:12]}" if self.verified else ""
             return (
-                f"main is {self.state}{tail}: {self.why}"
+                f"{branch} is {self.state}{tail}: {self.why}"
                 if self.why
-                else f"main is {self.state}{tail}"
+                else f"{branch} is {self.state}{tail}"
             )
         what = []
         if self.new:
             what.append(f"{len(self.new)} new failing test(s)")
         if self.checks:
             what.append("failed post-merge check " + ", ".join(self.checks))
-        text = f"main is RED at {self.head[:12]}: {'; '.join(what) or self.why}"
+        text = f"{branch} is RED at {self.head[:12]}: {'; '.join(what) or self.why}"
         if self.owner:
             text += f"; owner {self.owner}"
         elif self.suspects:
@@ -108,6 +110,7 @@ class MainState:
         out: dict[str, Any] = {
             "state": self.state,
             "head": self.head,
+            "branch": self.branch or "unknown",
             "verified": self.verified,
             "evidence": self.evidence,
             "record": self.record,
@@ -136,6 +139,7 @@ class MainState:
         The shas stay out: a sha in status would change with every commit of a pinned fixture."""
         out: dict[str, Any] = {
             "state": self.state,
+            "branch": self.branch or "unknown",
             "evidence": self.evidence,
             "new_count": len(self.new),
             "owner": self.owner,
@@ -197,17 +201,53 @@ def _failed_ids(result: dict[str, Any]) -> list[str]:
     return [i for i in out if i]
 
 
-def _streak(st: Any) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
-    """``(failed streak newest first, the newest passed main result)``: the streak is the
-    failures since the last pass (empty when the latest main result passed). A result that
-    says ``unavailable`` is neither: the check could not run."""
+def _older_attributed_failure(records: list[dict], index: int, scope) -> bool:
+    return any(r.get("sha") and not r.get("ok") and scope(r) is not False for r in records[:index])
+
+
+def _streak(
+    st: Any, history: Sequence[str] | Callable[[str], bool | None] | None = None
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """The failed streak and newest pass on THIS branch, newest evidence first.
+
+    ``history`` is a sequence for pure evaluation or an exact per-sha ancestry predicate with no
+    suite-window truncation. False means another branch; None from the predicate means indeterminate
+    and keeps failures visible. A legacy pass cannot hide an OLDER attributed MAIN_STAGES failure.
+    """
+    branch_shas = set(history) if history is not None and not callable(history) else None
+    cached: dict[str, bool | None] = {}
+    records = [
+        r
+        for r in st.ci_results
+        if r.get("stage") in MAIN_STAGES and r.get("status") != "unavailable"
+    ]
+
+    def scope(record: dict) -> bool | None:
+        sha = str(record.get("sha") or "")
+        if not sha:
+            return True
+        if sha not in cached:
+            cached[sha] = (
+                history(sha)
+                if callable(history)
+                else sha in branch_shas
+                if branch_shas is not None
+                else True
+            )
+        return cached[sha]
+
     streak: list[dict[str, Any]] = []
-    for r in reversed(st.ci_results):
-        if r.get("stage") not in MAIN_STAGES:
+    for index in range(len(records) - 1, -1, -1):
+        r = records[index]
+        belongs = scope(r)
+        if belongs is False:
             continue
-        if r.get("status") == "unavailable":
-            continue  # the check could not run: not a failure, and no pass either (B3227b88c1a)
+        sha = str(r.get("sha") or "")
         if r.get("ok"):
+            uncertain = bool(sha) and belongs is None
+            hides = not sha and _older_attributed_failure(records, index, scope)
+            if history is not None and (uncertain or hides):
+                continue
             return streak, r
         streak.append(r)
     return streak, None
@@ -218,14 +258,51 @@ def suite_check_id(new: Sequence[str]) -> str:
     return "main-red " + content_digest(",".join(sorted(new)), "sha1", length=10)
 
 
-def _bugs_of(st: Any, cfg: Any, check_ids: Sequence[str]) -> tuple[list[str], bool]:
+@dataclass(frozen=True)
+class BugScope:
+    """The current branch and the repository default for interpreting old red-state bug IDs."""
+
+    branch: str = ""
+    default: str = ""
+
+    def _owns_legacy(self, st: Any, bug: Any) -> bool:
+        if not self.branch:  # a pure caller without repository context
+            return True
+        owner = st.items.get(bug.item)
+        branch = bug.test_base or getattr(owner, "base", "") or self.default
+        return branch.removeprefix("refs/heads/") == self.branch
+
+    def filings(self, st: Any, cfg: Any, check: str) -> list[str]:
+        legacy = CI.bug_id(check, cfg)
+        scoped = CI.bug_id(check, cfg, branch=self.branch)
+        found = []
+        for bid, bug in st.bugs.items():
+            if CI.is_filing_of(bid, legacy, cfg):
+                if self._owns_legacy(st, bug):
+                    found.append(bid)
+            elif CI.is_filing_of(bid, scoped, cfg):
+                found.append(bid)
+        return found
+
+    def filing_id(self, st: Any, cfg: Any, check: str, sha: str) -> str:
+        legacy = CI.bug_id(check, cfg)
+        stored = st.bugs.get(legacy)
+        use_legacy = self.branch == self.default and (
+            stored is None or self._owns_legacy(st, stored)
+        )
+        base = legacy if use_legacy else CI.bug_id(check, cfg, branch=self.branch)
+        return CI.refile_id(base, sha) if base in st.bugs else base
+
+
+def _bugs_of(
+    st: Any, cfg: Any, check_ids: Sequence[str], bug_scope: BugScope
+) -> tuple[list[str], bool]:
     """``(open bugs, cleared)`` for the checks: ``cleared`` when every check has a filing and
     none is open (the fix closed them)."""
     open_ids: list[str] = []
     cleared = bool(check_ids)
     for check in check_ids:
-        base = CI.bug_id(check, cfg)
-        filings = [k for k in st.bugs if CI.is_filing_of(k, base, cfg)]
+        filings = bug_scope.filings(st, cfg, check)
         live = [k for k in filings if st.bugs[k].open]
         open_ids += live
         cleared = cleared and bool(filings) and not live
@@ -293,10 +370,16 @@ class _Checks:
     last_ok: dict[str, Any] | None = None
 
 
-def _check_evidence(st: Any, cfg: Any) -> _Checks:
-    streak, last_ok = _streak(st)
+def _check_evidence(
+    st: Any,
+    cfg: Any,
+    history: Sequence[str] | Callable[[str], bool | None] | None = None,
+    *,
+    bug_scope: BugScope = BugScope(),
+) -> _Checks:
+    streak, last_ok = _streak(st, history)
     ids = sorted({c for r in streak for c in _failed_ids(r)})
-    bugs, cleared = _bugs_of(st, cfg, ids)
+    bugs, cleared = _bugs_of(st, cfg, ids, bug_scope)
     first = streak[-1] if streak else {}
     who = str(first.get("subject", ""))
     return _Checks(
@@ -321,7 +404,7 @@ class _Suite:
 
 
 def _suite_evidence(
-    st: Any, cfg: Any, history: Sequence[str], load: Loader, max_behind: int
+    st: Any, cfg: Any, history: Sequence[str], load: Loader, max_behind: int, bug_scope: BugScope
 ) -> _Suite:
     i, rec, j, ref = _classify(history, load, max_behind)
     if rec is None:
@@ -329,7 +412,7 @@ def _suite_evidence(
     known, new = _split(rec, ref)
     if not new:
         return _Suite(rec, ref, i, j, known)
-    bugs, cleared = _bugs_of(st, cfg, [suite_check_id(new)])
+    bugs, cleared = _bugs_of(st, cfg, [suite_check_id(new)], bug_scope)
     span = set(history[i : j if j > i else len(history)])
     merged = {it.merged_sha: it.id for it in st.items.values() if it.merged_sha in span}
     suspects = tuple(merged[s] for s in history[i:] if s in merged)[:SUSPECTS_SHOWN]
@@ -381,13 +464,25 @@ def _quiet_state(
     return MainState(UNKNOWN, why=why, **common)
 
 
-def evaluate(st: Any, cfg: Any, *, head: str, history: Sequence[str], load: Loader) -> MainState:
+def evaluate(
+    st: Any,
+    cfg: Any,
+    *,
+    head: str,
+    history: Sequence[str],
+    load: Loader,
+    branch: str = "",
+    check_scope: Callable[[str], bool | None] | None = None,
+    bug_scope: BugScope = BugScope(),
+) -> MainState:
     """The state of main from the folded ``st``, ``history`` (shas, head first) and ``load``
     (a sha's baseline record or None). Pure: no git, no file."""
     max_behind = max(0, int(getattr(getattr(cfg, "baseline", None), "max_behind", 0) or 0))
-    chk = _check_evidence(st, cfg)
-    suite = _suite_evidence(st, cfg, history, load, max_behind)
+    scope = check_scope if check_scope is not None else history if branch else None
+    chk = _check_evidence(st, cfg, scope, bug_scope=bug_scope)
+    suite = _suite_evidence(st, cfg, history, load, max_behind, bug_scope)
     common = _common(st, head, chk, suite)
+    common["branch"] = branch
     if chk.red or suite.red:
         return _red_state(chk, suite, common, history, load, max_behind)
     return _quiet_state(cfg, head, chk, suite, common, max_behind)
@@ -406,16 +501,23 @@ def suite_command(repo: Path, cfg: Any) -> str:
     return gate.command if gate is not None else ""
 
 
-def base_branch(repo: Path, cfg: Any) -> str:
-    return cfg.worktree.base_ref or W.default_branch(W.repo_root(repo))
+def base_branch(repo: Path, cfg: Any, target: str = "") -> str:
+    return target or cfg.worktree.base_ref or W.default_branch(W.repo_root(repo))
 
 
-def current(repo: Path, cfg: Any, st: Any) -> MainState:
-    """The state of the primary branch of ``repo``. Never raises: git or the store missing
+def bug_scope(repo: Path, branch: str) -> BugScope:
+    """Keep unowned historical filings on the default and recognize known owners' branches."""
+    default = W.default_branch(W.repo_root(repo)).removeprefix("refs/heads/")
+    return BugScope(branch.removeprefix("refs/heads/"), default)
+
+
+def current(repo: Path, cfg: Any, st: Any, branch: str = "") -> MainState:
+    """The state of the working branch of ``repo``. Never raises: git or the store missing
     reads as ``unknown``."""
-    head = W.rev(repo, base_branch(repo, cfg))
+    branch = base_branch(repo, cfg, branch)
+    head = W.rev(repo, branch)
     if not head:
-        return MainState(UNKNOWN, why="the primary branch does not resolve")
+        return MainState(UNKNOWN, branch=branch, why="the working branch does not resolve")
     max_behind = max(0, int(cfg.baseline.max_behind))
     found = W.git(repo, "rev-list", f"--max-count={2 * max_behind + 2}", head)
     history = found.out.split() if found.ok and found.out else [head]
@@ -426,7 +528,20 @@ def current(repo: Path, cfg: Any, st: Any) -> MainState:
     def load(sha: str) -> BS.Baseline | None:
         return BS.load(repo, sha, command, keep_days=keep) if sha in stored else None
 
-    return evaluate(st, cfg, head=head, history=history, load=load)
+    def check_scope(sha: str) -> bool | None:
+        result = W.git(repo, "merge-base", "--is-ancestor", sha, head)
+        return result.ok if result.code in (0, 1) else None
+
+    return evaluate(
+        st,
+        cfg,
+        head=head,
+        history=history,
+        load=load,
+        branch=branch,
+        check_scope=check_scope,
+        bug_scope=bug_scope(repo, branch),
+    )
 
 
 # ---- what `merge` does with it -------------------------------------------------------------
@@ -438,14 +553,39 @@ def fixes_main(state: MainState, item: str) -> bool:
     return item in state.fix_tasks or (bool(state.owner) and item == state.owner)
 
 
-def merge_verdict(cfg: Any, state: MainState, item: str) -> tuple[str, str]:
-    """``(refusal, warning)`` for landing ``item`` under ``[merge].when_main_red``."""
+def merge_verdict(cfg: Any, state: MainState, item: str, *, proof: Any = None) -> tuple[str, str]:
+    """``(refusal, warning)`` for landing ``item`` under ``[merge].when_main_red``. ``proof``
+    is the standalone run (`red_proof.Proof`) promiscuous decides by; without one it holds."""
     mode = getattr(getattr(cfg, "merge", None), "when_main_red", "")
+    if mode in WHEN_MAIN_RED and state.state == UNKNOWN and not state.head:
+        text = f"{state.line()} (`ddflow main`)"
+        return (
+            f"cannot merge {item}: {text}. The target branch does not resolve, so whether it is "
+            f"red is unknown; [merge].when_main_red = {mode} never treats that as green.",
+            "",
+        )
     if mode not in WHEN_MAIN_RED or not state.red or fixes_main(state, item):
         return "", ""
     text = f"{state.line()} (`ddflow main`)"
     if mode == "warn":
         return "", f"{text}: landing {item} anyway ([merge].when_main_red = warn)"
+    if mode == "allow":
+        return "", (
+            f"{text}: landing {item} under the explicit operator policy "
+            "([merge].when_main_red = allow)"
+        )
+    if mode == "promiscuous":
+        if proof is not None and proof.ok:
+            return "", (
+                f"{text}: landing {item} after its standalone check "
+                f"([merge].when_main_red = promiscuous); {proof.text()}"
+            )
+        said = proof.text() if proof is not None else "no standalone run was made"
+        return (
+            f"cannot merge {item}: {text}. The change's tests did not pass standalone "
+            f"([merge].when_main_red = promiscuous): {said}",
+            "",
+        )
     fix = f" Land {', '.join(state.fix_tasks)} first." if state.fix_tasks else ""
     return (
         f"cannot merge {item}: {text}.{fix} Merges that do not fix main are held "
@@ -461,9 +601,10 @@ def brief_block(repo: Path, cfg: Any, st: Any) -> str:
     if not state.red:
         return ""
     mode = cfg.merge.when_main_red
-    held = (
-        " Merges that do not fix it are held ([merge].when_main_red = hold)."
-        if mode == "hold"
-        else f" Merges still land, with a warning ([merge].when_main_red = {mode})."
-    )
-    return f"## Main is red\n\n{state.line()}.{held} `ddflow main` has the failing tests.\n\n"
+    held = {
+        "hold": " Merges that do not fix it are held ([merge].when_main_red = hold).",
+        "warn": " Merges still land, with a warning ([merge].when_main_red = warn).",
+        "allow": " Merges still land under the explicit allow policy ([merge].when_main_red = allow).",
+        "promiscuous": " A merge lands when its own tests pass standalone ([merge].when_main_red = promiscuous).",
+    }.get(mode, "")
+    return f"## Working branch is red\n\n{state.line()}.{held} `ddflow main` has the failing tests.\n\n"

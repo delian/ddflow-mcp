@@ -8,6 +8,7 @@ from typing import Any
 
 from ...core import blobref as B
 from ...core import outcome as O
+from ...core.digest import content_digest
 from ...infra import worktree as W
 from ...services import gates as GD
 from ...services import logblobs as LB
@@ -16,7 +17,6 @@ from ...services import review_exclude as REX
 from ...services.completion import changed_paths
 from ...services.gates import evidence as GE
 from ...services.gates import reviewed_paths as RP
-from ...services.gates.failed_review import _complete_full_review, _findings_payload
 from ...services.gates.outcomes import _review_evidence
 from ...services.gates.rounds import rounds_used as _rounds_used
 from .._base import _load
@@ -24,7 +24,7 @@ from ..gates import item_tree
 from ..knowledge.regression import _unresolved_tests
 from ..review_finding_ref import resolve as resolve_finding
 from .findings import _chunk_numbers, _finding_listing, _mirror_sibling_gates, _review_gate_ids
-from .records import _prior_evidence, _unrechecked_confirmed
+from .records import _item_intent, _prior_evidence
 from .triage_probe import (  # noqa: F401  (read here by callers and tests)
     _BARE_TEST,
     _NODE,
@@ -37,11 +37,17 @@ from .triage_probe import (  # noqa: F401  (read here by callers and tests)
 )
 from .triaging_settle import (  # noqa: F401  (the names this module's callers and tests still read here)
     _confirmed_files,
+    _delta_waits_for_unchanged,
+    _dropped_unrechecked,
+    _held_and_settled,
+    _hold_shape,
     _movement_is_confirmed_fix,
     _release_settled,
     _revoke_refutation_pass,
     _settle_after_cap,
     _settle_mark,
+    _unchanged_delta,
+    _why_outcome,
 )
 
 
@@ -141,21 +147,28 @@ def _replaced_note(prior: dict[str, Any] | None, verdict: str, probe: str) -> st
     )
 
 
-def _settled_answer(it, item, gate, finding, digest, verdict, probe, bad) -> O.Outcome | None:
-    """A refusal when this triage would flip a finding settled as REFUTED to confirmed on a
-    probe that cannot be checked, else None (B9ce0128a19: a probe ``x`` rewrote four refuted
-    findings as confirmed and the gate counters went from 4/4 to 0/8). A re-triage with
-    evidence stays allowed -- `review.triaged` keeps both, and the text names what it replaced."""
+def _settled_answer(
+    it, item, gate, finding, digest, verdict, probe, bad, replace: bool
+) -> O.Outcome | None:
+    """Enforce evidence and explicit replacement for a changed settled verdict."""
     prior = it.triage.get(gate, {}).get(digest)
-    if not prior or prior.get("verdict") != "refuted" or verdict != "confirmed":
+    previous = (prior or {}).get("verdict")
+    if not prior:
         return None
-    if _checkable(probe):
+    if previous == "refuted" and verdict == "confirmed" and not _checkable(probe):
+        return bad(
+            f"{item}.{gate} finding #{finding} is already refuted (by {prior.get('by', '?')}, "
+            f"probe: {prior.get('probe', '')}); flipping it to confirmed needs a probe that names a "
+            f"test, a file path, a commit sha or a described run, not {probe!r}."
+        )
+    if replace:
         return None
-    return bad(
-        f"{item}.{gate} finding #{finding} is already refuted (by {prior.get('by', '?')}, "
-        f"probe: {prior.get('probe', '')}); flipping it to confirmed needs a probe that names a "
-        f"test, a file path, a commit sha or a described run, not {probe!r}."
+    why = (
+        f"{item}.{gate} finding #{finding} is already {previous} "
+        f"(by {prior.get('by', '?')}, probe: {prior.get('probe', '')}); pass --replace to "
+        f"record a new {verdict} triage over that earlier verdict."
     )
+    return O.refused("review.triage", why, id=item, gate=gate, text=why)
 
 
 def triage(
@@ -166,6 +179,7 @@ def triage(
     finding: int | str = 0,
     verdict: str = "",
     probe: str = "",
+    replace: bool = False,
     agent: str = "",
 ) -> O.Outcome:
     """Record the author's triage of ONE finding of a gate's recorded `ddflow review`.
@@ -173,11 +187,12 @@ def triage(
     ``finding`` is the number `ddflow review` printed (#N) -- the finding's place in the
     recorded review's per-chunk findings -- or a unique digest prefix (6+ hex characters). ``verdict`` is ``refuted`` -- ``probe`` is the
     run that shows the finding false -- or ``confirmed`` -- ``probe`` is the fix or test
-    that answers it. Appends a `review.triaged` event; the gate's outcome is untouched
-    (decision D-review-triage: a review that reported findings stays `failed`, and that
-    does not block completion -- the log now shows what became of each finding) --
-    except once the review budget is spent: the triage that settles the gate's LAST
-    finding records it passed on refutation, flagged (`_settle_after_cap`).
+    that answers it. Any re-triage of a settled finding needs ``replace=True``.
+    Appends a `review.triaged` event;
+    the gate's outcome is untouched
+    (decision D-review-triage), except for the immediate all-refuted and after-cap
+    settlements in `triaging_settle`, subject to their confirmed-finding and stale-tree
+    restrictions.
 
     Finding numbers are per gate, so an omitted ``gate`` is never defaulted (bug
     Bca71987363): it resolves only when exactly one gate has numbered findings, else it
@@ -227,7 +242,9 @@ def triage(
             f"a refutation needs a probe that can be checked later -- {REFUTATION_FORM} -- "
             f"not {probe.strip()!r}"
         )
-    settled = _settled_answer(it, item, gate, finding, f["digest"], verdict, probe.strip(), bad)
+    settled = _settled_answer(
+        it, item, gate, finding, f["digest"], verdict, probe.strip(), bad, replace
+    )
     if settled is not None:
         return settled
     replaced = it.triage.get(gate, {}).get(f["digest"])
@@ -268,6 +285,7 @@ def triage(
     text += _replaced_note(replaced, verdict, probe)
     revoke = _revoke_refutation_pass(log, cfg, st, item, gate, mirrored, verdict)
     text = f"{text}\n{revoke}" if revoke else text
+    text, this_refuted = _pass_on_refutation(repo, item, gate, mirrored, agent, text, this_refuted)
     return O.ok(
         "review.triage",
         id=item,
@@ -358,15 +376,18 @@ def _redo_hint(cfg, it, item: str, gate: str) -> str:
 
 
 def _reviewed_snapshot(repo: Path, cfg, st, it, called_from) -> dict[str, Any]:
-    """The `reviewed_paths` evidence of a round: the content of the item's changed set, so a
-    later triage compares those files and not the whole tree. {} when it cannot be read, or
-    for a review of no item."""
+    """The item intent and changed-set content a round starts with, for later change checks.
+
+    The intent digest covers review context that lives in the event log rather than the tree.
+    ``reviewed_paths`` is omitted when it cannot be read; a review of no item records neither.
+    """
     if it is None:
         return {}
+    evidence = {"reviewed_intent": content_digest(_item_intent(it))}
     wt, _held = item_tree(repo, cfg, st, it, called_from)
     paths = changed_paths(repo, it) if wt is not None and wt.exists() else None
     snap = RP.path_snapshot(wt, paths) if paths is not None and wt is not None else None
-    return {} if snap is None else {RP.REVIEWED_PATHS_FIELD: snap}
+    return evidence if snap is None else {**evidence, RP.REVIEWED_PATHS_FIELD: snap}
 
 
 def _moved_paths(repo: Path, it, wt, recorded: dict) -> list[str] | None:
@@ -423,6 +444,66 @@ def _moved_for(repo: Path, cfg, st, item: str, gate: str) -> list[str] | None:
     return _filtered_moved(repo, it, wt, ev, cfg)
 
 
+def _pass_on_refutation(
+    repo, item: str, gate: str, mirrored: list[str], agent: str, text: str, passed: bool
+) -> tuple[str, bool]:
+    """Apply the former review_settle wrapper exactly once after the core triage."""
+    for g in (gate, *(mirrored or [])):
+        log, cfg, st = _load(repo, agent)
+        it = st.items.get(item)
+        rec = it.gates.get(g) if it else None
+        if rec is None or rec.outcome != "failed" or not cfg.review.settle_all_refuted:
+            continue
+        counts = GD.triage_counts(it, g) or {}
+        if counts.get("untriaged", 1) or not counts.get("refuted"):
+            continue
+        # An all-refuted delta keeps its recorded outcome: `_unchanged_delta` releases a
+        # clean delta's held pass, while a delta failed by its own findings stays failed.
+        # A mixed delta still settles here when its earlier confirmed findings were fixed.
+        if _delta_waits_for_unchanged(rec, counts):
+            continue
+        if GD.unresolved_review_failure(it, g, confirmed_only=True):
+            continue
+        if stale := reviewed_other_tree(repo, cfg, st, item, g):
+            if stale not in text:
+                text = f"{text}\n{g} stays {rec.outcome}: {stale}"
+            continue
+        mine = it.triage.get(g, {})
+        found = LB.full(rec.evidence or {}).get("chunk_findings") or []
+        refutations = [
+            {"finding": n, "digest": f["digest"], "probe": mine[f["digest"]].get("probe", "")}
+            for n, f in enumerate(found, 1)
+            if mine.get(f["digest"], {}).get("verdict") == "refuted"
+        ]
+        mark = {
+            "passed_on_refutation": {
+                "refuted": counts["refuted"],
+                "confirmed": counts["confirmed"],
+                "rounds": _rounds_used(it, g),
+                "max_rounds": cfg.review.max_rounds,
+                "refutations": refutations,
+            }
+        }
+        GD.record(
+            log,
+            cfg,
+            item,
+            g,
+            "passed",
+            reason="",
+            evidence={**(rec.evidence or {}), **mark},
+            by=rec.by,
+        )
+        text = (
+            f"{text}\nrecorded {item}.{g} = passed ON REFUTATION (flagged): "
+            f"{counts['refuted']} refuted, {counts['confirmed']} confirmed (fixed); "
+            f"no hand-recording needed"
+        )
+        if g == gate:
+            passed = True
+    return text, passed
+
+
 def _name_paths(paths: list[str], cap: int = 5) -> str:
     return ", ".join(paths[:cap]) + (f" and {len(paths) - cap} more" if len(paths) > cap else "")
 
@@ -461,151 +542,6 @@ def _settle_chain(log, cfg, st, repo, item, gate, counts, mirrored) -> tuple[str
         if settled2:
             parts.append(settled2)
     return "\n".join(parts), "ON REFUTATION" in settled
-
-
-def _hold_shape(ev: dict[str, Any]) -> bool:
-    """Is ``ev`` the record of a clean delta an untriaged earlier finding held (``_hold``)?
-    New records carry the `held_pass` marker; one written before it existed has the same
-    shape without it: a delta REVIEWED with no finding of its own can end `failed` only
-    through `_hold`, so `_held_and_settled` releases both (flag first, since the marker
-    says the review was clean; with neither, the shape is false)."""
-    if ev.get("held_pass") is True:
-        return True
-    return (
-        ev.get("review_kind") == "delta"
-        and ev.get("status") == "REVIEWED"
-        and not ev.get("delta_findings")
-    )
-
-
-def _held_and_settled(it, gate: str) -> dict[str, int] | None:
-    """The gate's triage counts when its `failed` is ONLY the hold of a clean delta over
-    untriaged earlier findings (`_hold`), with every finding settled since; None otherwise.
-    The hold's promise -- "the next clean delta then passes" -- is kept without new commits
-    only for that shape: nothing changed since the reviewed head means the reviewer already
-    saw everything a pass would ride on (B10ad449deb)."""
-    if it is None:
-        return None
-    rec = it.gates.get(gate)
-    if rec is None or rec.outcome != "failed" or not _hold_shape(dict(rec.evidence or {})):
-        return None
-    counts = GD.triage_counts(it, gate) or {}
-    if not counts.get("findings") or counts.get("untriaged"):
-        return None
-    return counts
-
-
-def _why_outcome(log, cfg, it, gate: str, how: str, why: str, sargs: dict[str, Any]) -> O.Outcome:
-    """The refusal `why` of a review that will not run, as its outcome: an unchanged delta
-    re-evaluates the gate (`_unchanged_delta`); every other why is refused, which is exit 3
-    unless `_scope` named it exit 2 (nothing to review)."""
-    if sargs.get("unchanged_delta"):
-        return _unchanged_delta(log, cfg, it, gate, how, why)
-    return O.Outcome(
-        kind="review",
-        data={
-            "id": sargs.get("item", ""),
-            "gate": gate,
-            "outcome": "",
-            "findings": [],
-            "how": how,
-            "text": why,
-        },
-        exit=sargs.get("refusal_exit", O.REFUSED),
-        reason=why,
-    )
-
-
-def _dropped_unrechecked(it, gate: str) -> list[tuple[str, str]]:
-    """Unchecked confirmed findings (`_unrechecked_confirmed`) the gate's LATEST record no
-    longer carries -- a later round reviewed the tree and did not raise them again. Only a
-    delta asked for over a tree unchanged since the reviewed head gets here (their fix IS that
-    head). A finding the latest record still carries raises no fix at all, so it is left out:
-    releasing it would merge an unfixed defect. Returns the list only when EVERY unchecked
-    confirmed finding was dropped; a mix (one dropped, another still carried) releases nothing."""
-    unrechecked, unreadable = _unrechecked_confirmed(it, gate)
-    if unreadable or not unrechecked:
-        return []
-    rec = it.gates.get(gate)
-    evidence = (rec.evidence or {}) if rec is not None else {}
-    if (
-        rec is None
-        or rec.outcome not in ("failed", "passed")
-        or not _complete_full_review(evidence)
-    ):
-        return []
-    found = _findings_payload(evidence)
-    if found is None:
-        return []  # no readable verdict payload is not an explicit clean review
-    carried = {f["digest"] for f in found}
-    dropped = [(d, fam) for d, fam in unrechecked if d not in carried]
-    return dropped if len(dropped) == len(unrechecked) else []
-
-
-def _unchanged_delta(log, cfg, it, gate: str, how: str, why: str) -> O.Outcome:
-    """A delta over a tree unchanged since the reviewed head (B10ad449deb): no reviewer
-    has anything new to see, so no round runs and none counts. The gate re-evaluates
-    instead: a held pass over now-settled findings is released as passed; a failed gate
-    over a CONFIRMED finding whose fix is at that reviewed head is released too, because
-    the delta that would re-check the fix is empty (B-tk-delta-round-empty); anything else
-    stays as recorded, and the answer says which."""
-    counts = _held_and_settled(it, gate)
-    if counts is not None:
-        return _release_settled(log, cfg, it, gate, how, why, counts)
-    rec = it.gates.get(gate) if it is not None else None
-    stays = rec.outcome if rec is not None else "unreviewed"
-    counts = GD.triage_counts(it, gate) or {} if it is not None else {}
-    dropped = _dropped_unrechecked(it, gate) if it is not None else []
-    # B-tk-delta-round-empty: a FAILED gate -- or a clean PASS whose historical confirmed
-    # finding still blocks merge -- over a CONFIRMED finding whose fix is now AT the reviewed
-    # head. `_delta_scope` already said nothing changed since that head, so its complete full
-    # review answers exactly the dropped digests; a delta round that re-checks the fix is
-    # impossible because the fix IS that head. Untriaged findings still need triage, and no
-    # unavailable/partial/no-response record can produce this resolution.
-    if (
-        rec is not None
-        and rec.outcome in ("failed", "passed")
-        and dropped
-        and not counts.get("untriaged")
-    ):
-        fix_counts = dict(counts)
-        # name the released CONFIRMED findings (the dropped list), not triage_counts' latest-
-        # record count: the pass is emitted because those findings were fixed, and reading 0
-        # would be a vacuous "0 confirmed" record (roborev job 4647).
-        fix_counts["confirmed"] = len(dropped)
-        if not fix_counts.get("findings"):
-            fix_counts["findings"] = len(dropped)
-        return _release_settled(
-            log,
-            cfg,
-            it,
-            gate,
-            how,
-            why,
-            fix_counts,
-            resolved=[digest for digest, _family in dropped],
-        )
-    tag = f"{it.id}.{gate}" if it is not None else gate
-    reason = f"{why} No round was counted; {tag} stays {stays}."
-    untriaged = counts.get("untriaged", 0)
-    if untriaged:
-        reason += (
-            f" {untriaged} earlier finding(s) still have no triage verdict: `ddflow review "
-            "triage` settles each."
-        )
-    return O.Outcome(
-        kind="review",
-        data={
-            "id": getattr(it, "id", ""),
-            "gate": gate,
-            "outcome": "",
-            "findings": [],
-            "how": how,
-            "text": reason,
-        },
-        exit=O.REFUSED,
-        reason=reason,
-    )
 
 
 def _rerun_scope(it, gate: str, revs: list, diff: str, value, chunk_max_tokens: int = 0):

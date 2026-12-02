@@ -135,7 +135,7 @@ def _comparison(report: Report, width: int, max_rows: int) -> list[str]:
 
 def render(report: Report, *, width: int = 76, max_rows: int = 20) -> str:
     """The markdown rendering: headline, cycle, waits, rework, gates, comparisons, then the
-    not-collected sections named with the task that will provide them, bounded to
+    not-collected sections with the reason each is omitted, bounded to
     ``max_rows`` rows per section. The cut line names how many rows were omitted and says
     the json (``to_json``) holds every row; it is absent when nothing was cut."""
     width = max(width, 1)

@@ -6,19 +6,21 @@ import stat
 from itertools import islice
 from pathlib import Path
 
-from ddflow.adapters.fs import link_file_exclusive, scan_capture_entries
+from ddflow.adapters.fs import (
+    link_file_exclusive,
+    scan_capture_entries,
+)
 
 from .. import fsio as RFS
 
+#: Crash recovery is deliberately bounded; reaching either limit leaves named recovery state.
+_RECOVERY_DIRS = 32
+_RECOVERY_ENTRIES = 64
 _CAPTURE_MARKER = "CAPTURE"
 _CAPTURE_PAYLOAD = "payload"
 _CAPTURE_FORMAT = b"ddflow merge put-back capture v1\n"
 _CAPTURE_PENDING_FORMAT = b"ddflow merge put-back capture pending\n"
 _CAPTURE_DIR_MODE = 0o700
-
-#: Crash recovery is deliberately bounded; reaching either limit leaves named recovery state.
-_RECOVERY_DIRS = 32
-_RECOVERY_ENTRIES = 64
 
 
 def _return_capture(tree: Path, path: str, capture: tuple[Path, Path] | None, reason: str) -> str:

@@ -141,7 +141,7 @@ def _h_updated(st: State, ev: Event, kind: str) -> None:
     for f in ("title", "parent", "body", "blocked_reason", "line", "author_model"):
         if f in d:
             setattr(it, f, _safe_parent(st, it.id, d[f]) if f == "parent" else d[f])
-    for f in ("needs", "globs", "tags", "resources", "landed_paths"):
+    for f in ("needs", "globs", "tags", "resources", "landed_paths", "fixes"):
         if f in d:
             setattr(it, f, list(d[f]))
     if "needs_apply" in d:

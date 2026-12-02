@@ -107,6 +107,12 @@ _GH_QUEUE_QUERY = (
     "{pullRequest(number:$number){isInMergeQueue mergeQueueEntry{position state}}}}"
 )
 
+#: Whether a base branch has a merge queue: `Repository.mergeQueue(branch:)` is null without one.
+_GH_BASE_QUEUE_QUERY = (
+    "query($owner:String!,$name:String!,$branch:String!){repository(owner:$owner,name:$name)"
+    "{mergeQueue(branch:$branch){id}}}"
+)
+
 #: Who approved, as GraphQL actors: ``__typename`` is "Bot" for an app (Claude Approvals,
 #: Copilot), whose GraphQL login carries no ``[bot]`` suffix -- so the type, not the login,
 #: is what tells. ``viewer`` is the login gh acts as: ddflow's own identity on the forge.
@@ -246,6 +252,29 @@ class GitHub:
         if not (pr.get("isInMergeQueue") or entry):
             return "", 0, ""
         return "queued", int(entry.get("position") or 0), str(entry.get("state") or "")
+
+    def base_queued(self, base: str) -> bool | None:
+        argv = ["gh", "api", "graphql", "-F", "owner={owner}", "-F", "name={repo}"]
+        # The GraphQL variable is a string, including branch names made of digits.
+        argv += ["-f", f"branch={base}", "-f", f"query={_GH_BASE_QUEUE_QUERY}"]
+        try:
+            p = _run(self.repo, argv)
+        except ForgeUnavailable:
+            return None
+        text = (p.stdout or "") + (p.stderr or "")
+        if "mergeQueue" in text and "doesn't exist" in text:
+            return False  # a schema with no merge queues
+        if p.returncode != 0:
+            return None
+        try:
+            body = json.loads(p.stdout or "{}")
+            repo = body["data"]["repository"]
+        except (json.JSONDecodeError, KeyError, TypeError):
+            return None
+        # only a repository that names its mergeQueue (null: none) is an answer
+        if body.get("errors") or not isinstance(repo, dict) or "mergeQueue" not in repo:
+            return None
+        return bool(repo["mergeQueue"])
 
     def _info(self, d: dict[str, Any]) -> PRInfo:
         reviews = d.get("latestReviews") or []

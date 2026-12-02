@@ -9,6 +9,7 @@ from it. The system temp is used only when the operator opts in.
 from __future__ import annotations
 
 import ast
+import errno
 import os
 import shutil
 import stat
@@ -160,8 +161,56 @@ def test_a_lane_gets_its_own_tmpdir_not_the_launchers(tmp_path, monkeypatch):
     env = TR.env_for(repo, _cfg(cache_in_project=False), "lane-7", create=True)
     lane = repo / ".ddflow" / "local" / "tmp" / "lane-7"
     assert env["TMPDIR"] == str(lane) and env["PYTEST_DEBUG_TEMPROOT"] == str(lane)
+    assert env["TMP"] == str(lane) and env["TEMP"] == str(lane)
     assert lane.is_dir()
     assert "UV_CACHE_DIR" not in env and "XDG_CACHE_HOME" not in env
+
+
+def test_child_tool_output_temp_contract_uses_the_lane_root(tmp_path):
+    repo = tmp_path / "proj"
+    env = TR.env_for(repo, _cfg(cache_in_project=False), "lane-tool", create=True)
+    lane = repo / ".ddflow" / "local" / "tmp" / "lane-tool"
+    child = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import os, tempfile; "
+            "assert os.environ['TMPDIR'] == os.environ['TMP'] == os.environ['TEMP']; "
+            "print(tempfile.mkdtemp(prefix='copilot-tool-output-'))",
+        ],
+        env={**os.environ, **env},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    spill = Path(child.stdout.strip())
+    assert spill.is_dir()
+    assert spill.parent == lane
+
+
+def test_env_for_makes_its_exported_root_before_a_child_uses_it(tmp_path):
+    """B7c2eee108b: pytest creates ``pytest-of-<user>`` without making its exported parent."""
+    repo = tmp_path / "proj"
+    env = TR.env_for(repo, _cfg(cache_in_project=False), "lane-7")
+    lane = repo / ".ddflow" / "local" / "tmp" / "lane-7"
+    assert env["TMPDIR"] == str(lane)
+    assert env["PYTEST_DEBUG_TEMPROOT"] == str(lane)
+
+    child = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import os; from pathlib import Path; "
+            "root = Path(os.environ['PYTEST_DEBUG_TEMPROOT']); "
+            "(root / 'pytest-of-unknown').mkdir()",
+        ],
+        env={**os.environ, **env},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert child.returncode == 0, child.stderr
+    assert lane.is_dir() and stat.S_IMODE(lane.stat().st_mode) == 0o700
 
 
 def test_the_caches_move_into_the_project_unless_turned_off(tmp_path):
@@ -182,14 +231,19 @@ def test_a_gate_or_ci_test_command_is_in_the_project_unless_the_knob_says_otherw
 
     repo = tmp_path / "proj"
     monkeypatch.setenv("TMPDIR", "/callers/tmp")
+    monkeypatch.setenv("TMP", "/callers/tmp")
+    monkeypatch.setenv("TEMP", "/callers/tmp")
     monkeypatch.delenv("PYTEST_DEBUG_TEMPROOT", raising=False)
     lane = repo / ".ddflow" / "local" / "tmp" / "me"
     with TR.active(repo, _cfg(), "me"):
         assert os.environ["TMPDIR"] == str(lane)  # ddflow itself and its other children
+        assert os.environ["TMP"] == str(lane)
+        assert os.environ["TEMP"] == str(lane)
         off = Config()
         off.tmp.tests_in_project = False
         env = gateenv.child_env(off, ci=True)
         assert env["TMPDIR"] == "/callers/tmp" and "PYTEST_DEBUG_TEMPROOT" not in env
+        assert env["TMP"] == "/callers/tmp" and env["TEMP"] == "/callers/tmp"
         env = gateenv.child_env(Config(), ci=True)  # the default: the project's folder
         assert env["TMPDIR"] == str(lane) and env["PYTEST_DEBUG_TEMPROOT"] == str(lane)
         assert lane.is_dir()  # made for the child that inherits it
@@ -199,11 +253,15 @@ def test_an_unset_callers_temp_is_unset_again_for_the_test_command(tmp_path, mon
     from ddflow.services import gateenv
 
     monkeypatch.delenv("TMPDIR", raising=False)
+    monkeypatch.delenv("TMP", raising=False)
+    monkeypatch.delenv("TEMP", raising=False)
     with TR.active(tmp_path / "proj", _cfg(), "me"):
         assert "TMPDIR" in os.environ
         off = Config()
         off.tmp.tests_in_project = False
         assert "TMPDIR" not in gateenv.child_env(off, ci=True)
+        assert "TMP" not in gateenv.child_env(off, ci=True)
+        assert "TEMP" not in gateenv.child_env(off, ci=True)
 
 
 def test_a_child_python_makes_its_temp_files_in_the_lane_dir(tmp_path):
@@ -255,264 +313,6 @@ def test_a_deep_project_fails_closed_naming_the_length_not_a_broken_socket(tmp_p
     # and a short explicit root is the way out
     ok = TR.socket_dir(deep, _cfg(root="/tmp/ddt"), "lane-1")
     assert len(str(ok / "x.sock").encode()) <= TR.SOCKET_PATH_MAX
-
-
-# -- bounded ------------------------------------------------------------------------------
-
-
-def test_a_lane_past_max_bytes_is_refused_naming_its_largest_subdirectories(tmp_path):
-    repo = tmp_path / "proj"
-    cfg = _cfg(max_bytes=1000)
-    lane = TR.lane_dir(repo, cfg, "me", create=True)
-    for name, size in (("big", 900), ("mid", 300), ("small", 10)):
-        (lane / name).mkdir()
-        (lane / name / "f").write_bytes(b"x" * size)
-    with pytest.raises(TR.TmpError) as e:
-        TR.ensure_room(repo, cfg, "me")
-    msg = str(e.value)
-    assert "1000" in msg and msg.index("big") < msg.index("mid") and "[tmp].max_bytes" in msg
-    TR.ensure_room(repo, _cfg(max_bytes=5000), "me")  # under the cap: fine
-
-
-def test_a_scan_that_hit_its_file_cap_is_refused_not_trusted(tmp_path, monkeypatch):
-    """A folder with more files than the scan counts is over any cap it can prove: a partial sum
-    under the cap must not wave a launch through."""
-    repo = tmp_path / "proj"
-    cfg = _cfg(max_bytes=10**9)
-    lane = TR.lane_dir(repo, cfg, "me", create=True)
-    for i in range(5):
-        (lane / f"f{i}").write_bytes(b"x")
-    monkeypatch.setattr(TR, "SCAN_MAX_FILES", 3)
-    monkeypatch.setattr(TR, "usage", lambda p, **k: TR.Usage(3, 3, True, ()))
-    with pytest.raises(TR.TmpError) as e:
-        TR.ensure_room(repo, cfg, "me")
-    assert "more than 3 files" in str(e.value)
-    assert TR.report(repo, cfg, "me")["over"] is True
-
-
-def test_the_report_names_root_lane_bytes_cap_and_whether_it_is_over(tmp_path):
-    repo = tmp_path / "proj"
-    lane = TR.lane_dir(repo, _cfg(), "me", create=True)
-    (lane / "f").write_bytes(b"x" * 10)
-    rep = TR.report(repo, _cfg(max_bytes=5), "me")
-    assert rep["lane_dir"] == str(lane) and rep["bytes"] == 10 and rep["over"] is True
-    assert rep["cap"] == 5 and rep["system"] is False
-
-
-def _small_scan(monkeypatch, limit: int) -> None:
-    measure = TR.usage
-
-    def bounded(path, **kwargs):
-        kwargs.pop("max_files", None)
-        return measure(path, max_files=limit, **kwargs)
-
-    monkeypatch.setattr(TR, "usage", bounded)
-
-
-def _invocation(run: Path, worker: str, name: str) -> Path:
-    return run / worker / name if worker else run / name
-
-
-def test_report_uses_the_existing_truncated_projection_for_measurement_errors(
-    tmp_path, monkeypatch
-):
-    repo = tmp_path / "proj"
-    monkeypatch.setattr(TR, "usage", lambda *_a, **_kw: TR.Usage(files=2, error="unreadable"))
-    result = TR.report(repo, _cfg(max_bytes=1000), "me")
-    assert result["truncated"] is True and result["over"] is True
-    assert "error" not in result, "declared CLI/MCP payload tuples keep their existing schema"
-
-
-def test_retained_pytest_invocations_share_the_byte_cap_not_one_flat_file_budget(
-    tmp_path, monkeypatch
-):
-    """B4350881246: a retained suite has many independent TempPathFactory invocation roots;
-    their files all count, but they do not add up to one fictitious overloaded invocation."""
-    repo = tmp_path / "proj"
-    cfg = _cfg(max_bytes=16)
-    lane = TR.lane_dir(repo, cfg, "me", create=True)
-    run = lane / "pytest-of-user" / "pytest-7"
-    for worker, name, nested in (
-        ("popen-gw0", "test_first0", ".ddflow/local/tmp/lane/repository/fixture"),
-        ("", "test_second0", "another/application/repository"),
-    ):
-        root = _invocation(run, worker, name) / nested
-        root.mkdir(parents=True)
-        for i in range(2):
-            (root / f"f{i}").write_bytes(b"xy" * 2)
-
-    seen: list[Path] = []
-    real_iterdir = Path.iterdir
-
-    def tracking(path):
-        seen.append(Path(path))
-        return real_iterdir(path)
-
-    monkeypatch.setattr(Path, "iterdir", tracking)
-    _small_scan(monkeypatch, 3)
-    first = TR.report(repo, cfg, "me")
-    assert first["files"] == 4 and first["bytes"] == 16
-    assert first["truncated"] is False and first["over"] is False
-    assert len(seen) == len(set(seen)), "one explicit measurement never re-walks a directory"
-
-    seen.clear()
-    assert TR.report(repo, cfg, "me")["files"] == 4  # repeated, fixed-point measurement
-    assert len(seen) == len(set(seen))
-    extra = run / "popen-gw0" / "test_first0" / "new-after-first-scan"
-    extra.write_bytes(b"z")
-    changed = TR.report(repo, _cfg(max_bytes=17), "me")
-    assert changed["files"] == 5 and changed["bytes"] == 17  # no stale global cache
-    with pytest.raises(TR.TmpError, match="past"):
-        TR.ensure_room(repo, cfg, "me")
-
-
-def test_one_invocation_or_an_unrelated_tree_over_the_file_guard_still_refuses(
-    tmp_path, monkeypatch
-):
-    _small_scan(monkeypatch, 3)
-    repo = tmp_path / "proj"
-    cfg = _cfg(max_bytes=10**6)
-    relative_roots = (
-        Path("pytest-of-user/pytest-1/popen-gw2/test_overload0"),
-        Path("ordinary/test_just_a_name"),
-    )
-    for index, relative in enumerate(relative_roots):
-        lane = TR.lane_dir(repo, cfg, f"me{index}", create=True)
-        root = lane / relative
-        root.mkdir(parents=True)
-        for i in range(4):
-            (root / f"f{i}").write_bytes(b"x")
-        got = TR.usage(lane, max_files=3)
-        assert got.truncated is True and got.files < 4
-        with pytest.raises(TR.TmpError, match="could not be measured"):
-            TR._check(lane, "me", int(cfg.tmp.max_bytes))
-
-
-def test_pytest_current_link_is_a_typed_alias_not_another_test_invocation(tmp_path):
-    """TempPathFactory publishes this link itself; only its numbered real directory owns files."""
-    lane = TR.lane_dir(tmp_path / "proj", _cfg(), "me", create=True)
-    worker = lane / "pytest-of-user" / "pytest-3" / "popen-gw0"
-    numbered = worker / "test_example0" / "nested"
-    numbered.mkdir(parents=True)
-    (numbered / "fixture").write_bytes(b"x" * 8)
-    # pytest links to the absolute numbered path, not a path outside its private tree.
-    (worker / "test_examplecurrent").symlink_to(worker / "test_example0", target_is_directory=True)
-    truncated = worker / "test_initialize_with_2025_11_20"
-    truncated.mkdir()
-    (truncated / "fixture").write_bytes(b"y" * 4)
-    # Long names lose a different number of characters when pytest adds their numeric index.
-    (worker / "test_initialize_with_2025_11_2current").symlink_to(
-        truncated, target_is_directory=True
-    )
-    copied = worker / "test_copiedcurrent"
-    copied.mkdir()
-    (copied / "plain-directory-not-a-link").write_bytes(b"zz")
-
-    got = TR.usage(lane)
-    assert got.bytes == 14 and got.files == 3
-    assert got.error == "" and got.truncated is False
-
-
-def test_a_scoped_test_directory_alias_fails_closed_and_no_symlink_is_followed(tmp_path):
-    repo = tmp_path / "proj"
-    cfg = _cfg(max_bytes=10**6)
-    lane = TR.lane_dir(repo, cfg, "me", create=True)
-    run = lane / "pytest-of-user" / "pytest-3" / "popen-gw0"
-    run.mkdir(parents=True)
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (outside / "private").write_bytes(b"x" * 100)
-    (run / "test_alias0").symlink_to(outside, target_is_directory=True)
-    escaped = outside / "test_escape0"
-    escaped.mkdir()
-    (escaped / "private-too").write_bytes(b"y" * 100)
-    (run / "test_escapecurrent").symlink_to(escaped, target_is_directory=True)
-    (lane / "ordinary-link").symlink_to(outside / "private")
-
-    got = TR.usage(lane)
-    assert got.error and "alias" in got.error
-    assert got.bytes == 0 and got.files == 0, "no ordinary or scoped link is followed"
-    assert (outside / "private").read_bytes() == b"x" * 100
-    with pytest.raises(TR.TmpError, match="could not be measured"):
-        TR.ensure_room(repo, cfg, "me")
-
-
-def test_a_malformed_unreadable_or_racy_root_is_unavailable_not_empty(tmp_path, monkeypatch):
-    malformed = tmp_path / "not-a-directory"
-    malformed.write_bytes(b"content")
-    got = TR.usage(malformed)
-    assert got.error and got.files == 0
-    with pytest.raises(TR.TmpError, match="could not be measured"):
-        TR._check(malformed, "me", 1000)
-
-    real_iterdir = Path.iterdir
-    for error in (PermissionError(13, "denied"), FileNotFoundError(2, "raced away")):
-        lane = tmp_path / f"lane-{type(error).__name__}"
-        nested = lane / "pytest-of-user" / "pytest-1"
-        nested.mkdir(parents=True)
-
-        def failed(path, *, error=error, nested=nested):
-            if Path(path) == nested:
-                raise error
-            return real_iterdir(path)
-
-        monkeypatch.setattr(Path, "iterdir", failed)
-        got = TR.usage(lane)
-        assert got.error and "read" in got.error
-        assert str(lane) not in got.error and str(nested) not in got.error
-        with pytest.raises(TR.TmpError, match="could not be measured"):
-            TR._check(lane, "me", 1000)
-        monkeypatch.undo()
-
-
-def test_a_directory_that_changes_mid_walk_is_not_a_passing_snapshot(tmp_path, monkeypatch):
-    root = tmp_path / "lane"
-    root.mkdir()
-    (root / "existing").write_bytes(b"data")
-    real_iterdir = Path.iterdir
-    measurements = 0
-
-    def mutate_after_first_entry(path):
-        def entries():
-            nonlocal measurements
-            armed = True  # _check measures again: arm independently for that second scan too.
-            for entry in real_iterdir(path):
-                yield entry
-                if path == root and armed:
-                    armed = False
-                    measurements += 1
-                    # A new directory changes st_nlink even on coarse-timestamp filesystems.
-                    (root / f"created-during-measurement-{measurements}").mkdir()
-
-        return entries()
-
-    monkeypatch.setattr(Path, "iterdir", mutate_after_first_entry)
-    got = TR.usage(root)
-    assert measurements == 1 and got.error and "changed" in got.error
-    with pytest.raises(TR.TmpError, match="could not be measured"):
-        TR._check(root, "me", 1000)
-    assert measurements == 2
-
-
-def test_measurement_failures_never_authorize_cache_or_run_removal(tmp_path, monkeypatch):
-    repo = tmp_path / "proj"
-    cfg = _cfg()
-    lane = TR.lane_dir(repo, cfg, "me", create=True)
-    cache = TR.shared_root(repo, cfg) / "cache" / "uv"
-    cache.mkdir(parents=True)
-    cached = cache / "wheel"
-    cached.write_bytes(b"keep")
-    current = lane / "pytest-of-user" / "pytest-9"
-    current.mkdir(parents=True)
-    retained = current / "failure-evidence"
-    retained.write_bytes(b"keep")
-    monkeypatch.setattr(TR, "usage", lambda *_a, **_kw: TR.Usage(error="unreadable"))
-
-    with pytest.raises(TR.TmpError, match="could not be measured"):
-        TR.trim_cache(repo, cfg)
-    end = TR.finish_pytest_run(repo, cfg, current, green=True, now=1e9)
-    assert "could not be measured" in end.skipped
-    assert cached.read_bytes() == b"keep" and retained.read_bytes() == b"keep"
 
 
 # -- the wiring ---------------------------------------------------------------------------
@@ -600,3 +400,216 @@ def test_a_work_note_still_calls_the_system_temp_the_place_a_restart_wipes(tmp_p
         assert WD.tmp_notes(Config(), [("a", inside)], repo) == []
         sys_brief = str(fsio.system_temp_root() / "brief.md")
         assert len(WD.tmp_notes(Config(), [("a", sys_brief)], repo)) == 1
+
+
+# -- the shared package cache is measured best effort (Bed25e1690b, Bd8eb4b78f9) ----------------
+
+
+def _cache(tmp_path, **knobs):
+    repo = tmp_path / "proj"
+    cfg = _cfg(**knobs)
+    cache = TR.shared_root(repo, cfg) / "cache"
+    (cache / "uv").mkdir(parents=True)
+    (cache / "uv" / "wheel").write_bytes(b"x" * 100)
+    return repo, cfg, cache
+
+
+def test_a_cache_that_changes_while_listed_is_measured_best_effort_not_refused(
+    tmp_path, monkeypatch
+):
+    repo, cfg, cache = _cache(tmp_path, cache_max_bytes=10_000)
+    real_iterdir = Path.iterdir
+
+    def writer_after_first_entry(path):
+        def entries():
+            armed = path == cache / "uv"
+            for entry in real_iterdir(path):
+                yield entry
+                if armed:
+                    armed = False  # one writer step: a created entry changes the directory version
+                    (cache / "uv" / "created-while-listed").mkdir()
+
+        return entries()
+
+    monkeypatch.setattr(Path, "iterdir", writer_after_first_entry)
+    warnings: list[str] = []
+    assert TR.trim_cache(repo, cfg, warnings=warnings) == 0  # no TmpError, under the cap
+    assert warnings and "cache" in warnings[0] and "changed" in warnings[0]
+    assert (cache / "uv" / "wheel").is_file()  # under the cap: nothing was emptied
+
+
+def test_a_cache_file_that_vanishes_during_the_walk_is_skipped_with_a_warning(
+    tmp_path, monkeypatch
+):
+    repo, cfg, cache = _cache(tmp_path, cache_max_bytes=10_000)
+    (cache / "uv" / "gone").write_bytes(b"y")
+    real_stat = Path.stat
+
+    def stat_then_vanish(path, *args, **kwargs):
+        if path.name == "gone":
+            raise FileNotFoundError(2, "raced away")
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat_then_vanish)
+    got = TR.usage(cache, tolerant=True)
+    assert not got.error and got.skipped >= 1 and got.bytes == 100
+    strict = TR.usage(cache)
+    assert strict.error  # the lane tree keeps its strict reading
+    warnings: list[str] = []
+    TR.trim_cache(repo, cfg, warnings=warnings)
+    assert warnings and "vanished" in warnings[0]
+
+
+def test_a_cache_past_its_cap_is_still_emptied_despite_a_race_warning(tmp_path, monkeypatch):
+    repo, cfg, cache = _cache(tmp_path, cache_max_bytes=10)
+    (cache / "uv" / "gone").write_bytes(b"y")
+    real_stat = Path.stat
+
+    def stat_then_vanish(path, *args, **kwargs):
+        if path.name == "gone":
+            raise FileNotFoundError(2, "raced away")
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat_then_vanish)
+    warnings: list[str] = []
+    assert TR.trim_cache(repo, cfg, warnings=warnings) == 100
+    monkeypatch.undo()
+    assert not list(cache.iterdir())
+
+
+def test_a_cache_that_cannot_be_read_at_all_is_still_refused_visibly(tmp_path, monkeypatch):
+    repo, cfg, cache = _cache(tmp_path)
+    real_iterdir = Path.iterdir
+
+    def denied(path):
+        if path == cache / "uv":
+            raise PermissionError(13, "denied")
+        return real_iterdir(path)
+
+    monkeypatch.setattr(Path, "iterdir", denied)
+    with pytest.raises(TR.TmpError, match="could not be measured"):
+        TR.trim_cache(repo, cfg)
+
+
+def test_a_concurrent_writer_and_deleter_never_fail_the_cache_measurement(tmp_path):
+    import threading
+
+    repo, cfg, cache = _cache(tmp_path, cache_max_bytes=10**9)
+    stop = threading.Event()
+
+    def churn(n):
+        i = 0
+        while not stop.is_set():
+            d = cache / "xdg" / f"w{n}-{i % 20}"
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "f").write_bytes(b"z" * 10)
+            shutil.rmtree(d, ignore_errors=True)
+            i += 1
+
+    threads = [threading.Thread(target=churn, args=(n,)) for n in range(3)]
+    for t in threads:
+        t.start()
+    try:
+        for _ in range(200):
+            TR.trim_cache(repo, cfg, warnings=[])
+    finally:
+        stop.set()
+        for t in threads:
+            t.join()
+
+
+def test_admission_survives_a_baseline_writer_churning_the_lane_folder(tmp_path):
+    import threading
+
+    repo = tmp_path / "proj"
+    cfg = _cfg(max_bytes=10**9)
+    lane = TR.lane_dir(repo, cfg, "me", create=True)
+    stop = threading.Event()
+
+    def churn(n):
+        i = 0
+        while not stop.is_set():
+            d = lane / f"pytest-of-u-{n}-{i % 20}"
+            d.mkdir(exist_ok=True)
+            (d / "f").write_bytes(b"z" * 10)
+            shutil.rmtree(d, ignore_errors=True)
+            i += 1
+
+    writers = [threading.Thread(target=churn, args=(n,)) for n in range(3)]
+    for t in writers:
+        t.start()
+    try:
+        for _ in range(200):
+            TR._check(lane, "me", 10**9, [])  # never a TmpError while below the cap
+    finally:
+        stop.set()
+        for t in writers:
+            t.join()
+
+
+def test_a_cache_directory_that_vanishes_while_walked_and_one_refilled_while_emptied(
+    tmp_path, monkeypatch
+):
+    repo, cfg, cache = _cache(tmp_path, cache_max_bytes=10)
+    (cache / "xdg" / "sub").mkdir(parents=True)
+    (cache / "xdg" / "sub" / "f").write_bytes(b"q" * 50)
+    real_iterdir = Path.iterdir
+
+    def vanish_on_list(path):
+        if path == cache / "xdg" / "sub":
+            raise FileNotFoundError(2, "removed by another lane")
+        return real_iterdir(path)
+
+    monkeypatch.setattr(Path, "iterdir", vanish_on_list)
+    got = TR.usage(cache, tolerant=True)
+    assert not got.error and got.skipped >= 1
+    monkeypatch.undo()
+
+    seen: list[str] = []
+
+    def refilled(child):
+        seen.append(child.name)
+        raise OSError(errno.ENOTEMPTY, "Directory not empty")
+
+    monkeypatch.setattr(TR.IFS, "rmtree_owned", refilled)
+    warnings: list[str] = []
+    TR.trim_cache(repo, cfg, warnings=warnings)  # no exception; said as a warning
+    assert sorted(seen) == ["uv", "xdg"]  # every child was tried: one refill never stops the rest
+    assert sum("could not be fully emptied" in w for w in warnings) == 2
+
+    tried: list[str] = []
+
+    def read_only(child):
+        tried.append(child.name)
+        raise OSError(errno.EROFS, "Read-only file system")
+
+    monkeypatch.setattr(TR.IFS, "rmtree_owned", read_only)
+    with pytest.raises(TR.TmpError, match="could not be emptied"):  # not a race: visible
+        TR.trim_cache(repo, cfg)
+    assert sorted(tried) == ["uv", "xdg"]  # ...but only after every child was tried
+
+
+def test_ensure_room_says_a_race_on_stderr_and_does_not_refuse(tmp_path, monkeypatch, capsys):
+    repo = tmp_path / "proj"
+    cfg = _cfg(max_bytes=10**9)
+    lane = TR.lane_dir(repo, cfg, "me", create=True)
+    (lane / "sub").mkdir()
+    real_iterdir = Path.iterdir
+
+    def vanish(path):
+        if path == lane / "sub":
+            raise FileNotFoundError(2, "gone")
+        return real_iterdir(path)
+
+    monkeypatch.setattr(Path, "iterdir", vanish)
+    TR.ensure_room(repo, cfg, "me")
+    assert "changed while it was measured" in capsys.readouterr().err
+
+
+def test_a_tolerant_walk_that_stops_at_the_file_cap_is_still_truncated(tmp_path):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    for i in range(5):
+        (cache / f"f{i}").write_bytes(b"x")
+    got = TR.usage(cache, max_files=2, tolerant=True)
+    assert got.truncated and not got.error  # the cap is a refusal of its own, race or not

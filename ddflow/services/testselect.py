@@ -488,6 +488,22 @@ def _dirs_below_tests(path: str, homes: set[str]) -> list[str] | None:
     return None
 
 
+def pytest_at(tokens: list[str]) -> int:
+    """The index of the token that runs pytest (`pytest`, `py.test`, by file name), else -1."""
+    return next(
+        (i for i, t in enumerate(tokens) if PurePosixPath(t).name in ("pytest", "py.test")), -1
+    )
+
+
+def runs_pytest(command: str) -> bool:
+    """Whether the command ITSELF names pytest (`run_command` would otherwise synthesize
+    ``pytest -q`` for a pytest project whose command is ``make test``)."""
+    try:
+        return pytest_at(shlex.split(command)) >= 0
+    except ValueError:
+        return False
+
+
 def fail_fast(command: str) -> bool:
     """Whether a test command stops at its first failure (`-x`, `--exitfirst`, `--maxfail`)."""
     try:
@@ -517,10 +533,7 @@ def run_command(configured: str, tests: list[str], root: Path) -> str:
         tokens = shlex.split(configured) if configured.strip() else []
     except ValueError:
         tokens = []
-    at = next(
-        (i for i, t in enumerate(tokens) if PurePosixPath(t).name in ("pytest", "py.test")),
-        -1,
-    )
+    at = pytest_at(tokens)
     if at >= 0:
         cmd = [*tokens[: at + 1], *_without_test_locations(tokens[at + 1 :], root)]
     elif G.uses_pytest(root):

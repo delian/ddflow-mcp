@@ -14,6 +14,8 @@ import stat
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 from helpers import git as _git
@@ -92,7 +94,7 @@ def test_each_gate_of_a_combined_review_can_be_triaged(repo, tmp_path):
     for gate in ("rubber_duck", "critic"):
         code, out, err = run_cli(
             repo, "review", "triage", "T1", "--gate", gate, "--finding", "1",
-            "--refuted", "--probe", "`pytest -k probe`: x = 1 is intended",
+            "--refuted", "--probe", "`pytest -k probe`: x = 1 is intended", "--replace",
         )  # fmt: skip
         assert code == 0, (gate, out, err)
 
@@ -161,6 +163,54 @@ def test_gates_with_different_reviewers_are_not_combined(repo, tmp_path):
     gates = _gates(repo)
     assert gates["critic"].outcome == "failed" and len(list(prompts.iterdir())) == 1
     assert gates["rubber_duck"].outcome == "unavailable"
+
+
+@pytest.mark.parametrize(
+    ("duck_order", "critic_order", "critic_reviewer", "expected_calls"),
+    [
+        ("fake", "other", "other", 2),
+        ("fake,other", "other,fake", "other", 2),
+        ("fake,other", "fake,other", "fake", 1),
+        ("fake", None, "fake", 3),
+    ],
+)
+def test_combined_review_respects_each_gates_configured_order(
+    repo, tmp_path, duck_order, critic_order, critic_reviewer, expected_calls
+):
+    order = f'"rubber_duck={duck_order}"'
+    if critic_order is not None:
+        order += f', "critic={critic_order}"'
+    reviewer_command = tmp_path / "fake-reviewer"
+    prompts = _setup(
+        repo,
+        tmp_path,
+        f'[review]\npriority_default = ["fake"]\ngate_order = [{order}]\n'
+        f'[[reviewer]]\nname = "other"\nkind = "command"\ncommand = "{reviewer_command}"\n'
+        'model = "gemini-2.5-flash"\nhedge = 1\ngates = ["critic", "rubber_duck"]\n',
+    )
+
+    out = api.review(repo, gate=GATES, item="T1", branch="feat")
+
+    assert len(list(prompts.iterdir())) == expected_calls, out.data["text"]
+    gates = _gates(repo)
+    assert gates["rubber_duck"].evidence["failover"]["answered_by"] == "fake"
+    assert gates["critic"].evidence["failover"]["answered_by"] == critic_reviewer
+    assert ("review_id" in gates["critic"].evidence) == (expected_calls == 1)
+
+
+def test_explicit_orders_without_an_eligible_reviewer_report_each_gate(repo, tmp_path):
+    prompts = _setup(
+        repo, tmp_path, '[review]\ngate_order = ["rubber_duck=other", "critic=other"]\n'
+    )
+
+    out = api.review(repo, gate=GATES, item="T1", branch="feat")
+
+    assert out.exit == 2
+    assert not list(prompts.iterdir())
+    gates = _gates(repo)
+    for gate in GATES.split(","):
+        assert gates[gate].outcome == "unavailable"
+        assert f"for gate {gate!r}" in gates[gate].reason
 
 
 def test_a_gate_with_no_known_lens_is_never_combined(repo, tmp_path):

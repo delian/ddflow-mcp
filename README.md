@@ -512,7 +512,7 @@ command parser (`python -m ddflow.surfaces.command_table README.md` rewrites it,
 `ddflow pins regenerate` does so after a merge), so a command added on another branch never
 needs a line written by hand here.
 
-<!-- ddflow:begin README/commands sha=c0e182e0fe4a -->
+<!-- ddflow:begin README/commands sha=7f227c885d8a -->
 <details><summary>All 124 commands</summary>
 
 | Command | What it does |
@@ -611,7 +611,7 @@ needs a line written by hand here.
 | `ddflow mcp` | run the MCP stdio server over this repository |
 | `ddflow search` | search tasks, phases, bugs, research, decisions, lessons, sessions, prompts, rules, skills, agents, jobs… |
 | `ddflow identify` | who this shell is and which layer named it (declaring is `--agent` / DDFLOW_AGENT) |
-| `ddflow list` | list tasks, phases, bugs, research notes, lessons or sessions (what `<kind> list` shows); `search --query… |
+| `ddflow list` | list tasks, phases, bugs, research notes, decisions, lessons or sessions (what `<kind> list` shows); `search… |
 | `ddflow archdeps` | the external-dependency census: families, importing modules, home, violations |
 | `ddflow changes` | what changed in the log since you last looked: rules, decisions, lessons; binding first |
 | `ddflow checkpoint` | commit the event shards alone, mid-task, so a clone or pull sees the log |
@@ -645,6 +645,12 @@ needs a line written by hand here.
 </details>
 <!-- ddflow:end README/commands -->
 
+`ddflow paths --match TEXT` keeps only items whose id contains `TEXT` (case-insensitive).
+Its tables honour `[output].max_rows` and `[output].max_chars`; `--limit N` overrides the
+row limit for one call, a truncated answer names the next `--cursor`, and `--full` lifts
+both caps when `[output].allow_full` permits it. MCP `ddflow_view action=paths` and
+`ddflow_paths` accept the equivalent `match`, `limit`, `cursor` and `full` arguments.
+
 ### Agent portability
 
 One canonical driver, [`templates/drivers/implement-phase.md`](ddflow/templates/drivers/implement-phase.md),
@@ -667,7 +673,7 @@ adoption installs no separate Kilo orchestrator agent or command. On upgrade fro
 earlier adoption, delete the obsolete `.kilo/agent/ddflow-orchestrator.md` and
 `.kilo/command/ddflow-wave.md`; `adopt` deliberately never deletes operator files.
 
-<!-- ddflow:begin README/agents sha=aa8a45aad081 -->
+<!-- ddflow:begin README/agents sha=a545dab8a040 -->
 | Agent | Id | MCP config written by `adopt` | Hook style | Best level |
 |---|---|---|---|---|
 | Claude Code | `claude` | `.mcp.json` | claude | native hook |
@@ -693,7 +699,7 @@ earlier adoption, delete the obsolete `.kilo/agent/ddflow-orchestrator.md` and
 | Goose | `goose` | none | claude | wired, not injected |
 | Sourcegraph Cody | `cody` | none | not verified | nv |
 | dsh (DeepSeek Harness) | `dsh` | `.ddflow/harness/dsh.cordis.yml` | claude | native hook |
-| Grok Build | `grok` | `.grok/config.toml` | claude | native hook |
+| Grok Build | `grok` | `.grok/config.toml` | claude | wired, not injected |
 | Mistral Vibe | `vibe` | `.vibe/config.toml` | toml_hooks | wired, not injected |
 | Hermes Agent (Nous Research) | `hermes` | none | claude | wired, not injected |
 
@@ -735,6 +741,12 @@ Delegating between agents: what each agent is as a worker ddflow starts, and as 
 Any agent is the master the same way: the `delegate` prompt (MCP prompt, `ddflow prompts get delegate`, and the `ddflow-delegate` skill `adopt` writes into each agent's skills directory) starts with `ddflow spawn --plan --master auto`, which picks the route for this pair.
 <!-- ddflow:end README/delegate -->
 
+When the caller's session exposes `collaboration.spawn_agent`, a Codex-to-Codex plan can use
+`--native-tool collaboration.spawn_agent` (`native_tool` over MCP). The default route order
+prefers the verified background native call over an approved supervised template. The worker
+claims its ddflow item under its own identity and uses the worktree returned by the claim.
+See [the spawn plan guide](docs/ddflow/spawn-plan.md).
+
 `ddflow harness record <id>` turns one live session into the payload fixtures the conformance suite replays; a tier-2 agent has a checklist a person walks under `docs/ddflow/agents/checklist/`.
 
 CI, Make or a human need no row: the CLI is complete on its own.
@@ -748,19 +760,19 @@ ddflow.surfaces.tool_table README.md` rewrites it, and refuses a table edited by
 given `--force`) and a test fails when it differs, so its count, groups and tiers cannot
 drift. The groups are the ones `ddflow help` prints.
 
-<!-- ddflow:begin README/tools sha=7f4658884f63 -->
+<!-- ddflow:begin README/tools sha=c63c4c79f4d8 -->
 **Profiles** (`[mcp].tools`; nothing a profile hides is removed: every tool and every old name stays callable):
 
-- `lean` (17 tools): the default (`[mcp].tools = auto`): the 10 hot singles and 7 families
-- `families` (25 tools): every family beside the hot singles
-- `hot+families` (37 tools): the 12 most called direct tools as well
+- `lean` (17 tools): the default (`[mcp].tools = auto`): the 9 hot singles and 7 families, plus `ddflow_companions`
+- `families` (24 tools): every family beside the hot singles
+- `hot+families` (36 tools): the 12 most called direct tools as well
 - `core`, `standard` and `all`: the flat tiers, every tool by its own name
 
 **Families**: one tool with an `action`; the old tool name keeps working as a hidden alias, said once per session:
 
 - `ddflow_gate` (8 actions): `status` (was `ddflow_gate_status`), `list` (was `ddflow_gate_list`), `run` (was `ddflow_gate_run`), `record` (was `ddflow_gate_record`), `verify` (was `ddflow_gate_verify`), `skip` (was `ddflow_gate_skip`), `ci` (was `ddflow_ci`), `tests` (was `ddflow_tests`)
 - `ddflow_view` (29 actions): `queue` (was `ddflow_queue`), `board` (was `ddflow_board`), `progress` (was `ddflow_progress`), `loops` (was `ddflow_loops`), `status` (was `ddflow_status`), `render` (was `ddflow_render`), `list` (was `ddflow_list`), `history` (was `ddflow_history`), `cadence` (was `ddflow_cadence`), `pins` (was `ddflow_pins`), `lanes` (was `ddflow_lanes`), `metrics` (was `ddflow_metrics`), `health` (was `ddflow_health`), `docs` (was `ddflow_docs`), `archdeps` (was `ddflow_archdeps`), `changes` (was `ddflow_changes`), `dispatch` (was `ddflow_dispatch`), `handoff` (was `ddflow_handoff`), `vigil` (was `ddflow_vigil`), `paths` (was `ddflow_paths`), `perf` (was `ddflow_perf`), `digest` (was `ddflow_digest`), `roadmap` (was `ddflow_roadmap_review`), `rules_inventory` (was `ddflow_rule_inventory`), `scan` (was `ddflow_scan`), `stacks` (was `ddflow_stacks`), `submodules` (was `ddflow_submodules`), `tree` (was `ddflow_tree`), `waves` (was `ddflow_waves`)
-- `ddflow_reviewers` (9 actions): `pr_sync` (was `ddflow_pr_sync`), `pr_status` (was `ddflow_pr_status`), `pr_threads` (was `ddflow_pr_threads`), `companions_verify` (was `ddflow_companions_verify`), `companions_add` (was `ddflow_companions_add`), `detect` (was `ddflow_reviewers_detect`), `list` (was `ddflow_reviewers_list`), `review` (was `ddflow_review`), `review_triage` (was `ddflow_review_triage`)
+- `ddflow_reviewers` (10 actions): `pr_sync` (was `ddflow_pr_sync`), `pr_status` (was `ddflow_pr_status`), `pr_threads` (was `ddflow_pr_threads`), `companions` (was `ddflow_companions`), `companions_verify` (was `ddflow_companions_verify`), `companions_add` (was `ddflow_companions_add`), `detect` (was `ddflow_reviewers_detect`), `list` (was `ddflow_reviewers_list`), `review` (was `ddflow_review`), `review_triage` (was `ddflow_review_triage`)
 - `ddflow_ship` (5 actions): `version_show` (was `ddflow_version_show`), `version_cut` (was `ddflow_version_cut`), `promote_add` (was `ddflow_promote_add`), `promote_deployed` (was `ddflow_promote_deployed`), `promote_status` (was `ddflow_promote_status`)
 - `ddflow_workflow` (7 actions): `flow_show` (was `ddflow_flow_show`), `flow_choose` (was `ddflow_flow_choose`), `show`, `pipeline` (was `ddflow_workflow_pipeline`), `gate` (was `ddflow_workflow_gate`), `drop` (was `ddflow_workflow_drop`), `state` (was `ddflow_workflow_state`)
 - `ddflow_task` (15 actions): `phase_add` (was `ddflow_phase_add`), `split` (was `ddflow_split`), `add` (was `ddflow_task_add`), `research_add` (was `ddflow_research_add`), `update` (was `ddflow_update`), `remove` (was `ddflow_remove`), `resolve` (was `ddflow_resolve`), `phase_close` (was `ddflow_phase_close`), `batch` (was `ddflow_batch`), `fold` (was `ddflow_task_fold`), `rename` (was `ddflow_rename`), `phase_complete` (was `ddflow_phase_complete`), `phase_lift` (was `ddflow_phase_lift`), `correct` (was `ddflow_correct`), `schedule` (was `ddflow_schedule`)
@@ -853,7 +865,7 @@ drift. The groups are the ones `ddflow help` prints.
 | Gates and review | `ddflow_gate_verify` | core | Break what a gate guards and require it to NOTICE: applies each mutation registered on the gate, runs it… |
 | Gates and review | `ddflow_pins` | all | BEFORE rewording an instruction file (rulebook, driver, AGENTS.md, CLAUDE.md, prompt template): which of its… |
 | Gates and review | `ddflow_review` | core | Run the configured cross-family reviewer over an item's diff and record the result: the critic gate… |
-| Gates and review | `ddflow_review_triage` | standard | Record your triage of ONE finding of an item's recorded `ddflow review`: it is refuted (probe = the run that… |
+| Gates and review | `ddflow_review_triage` | standard | Triage ONE recorded finding: refuted (probe proves false) or confirmed (probe names fix/test). |
 | Gates and review | `ddflow_reviewers_detect` | all | Probe well-known local ports for an OpenAI-compatible model server (ollama, vLLM, LM Studio, llama.cpp… |
 | Gates and review | `ddflow_reviewers_list` | standard | Show the configured reviewers, their families and which gates they serve. |
 | Gates and review | `ddflow_tests` | standard | AFTER EACH CHANGE: the tests your change reaches (changed tests, tests importing a changed module directly… |
@@ -895,12 +907,12 @@ drift. The groups are the ones `ddflow help` prints.
 | What the project remembers | `ddflow_research_add` | standard | Record a research finding. |
 | What the project remembers | `ddflow_session_ask` | all | File an approval request for a gated command (complete --force, gate skip, claim --force ...); returns its… |
 | What the project remembers | `ddflow_session_asks` | all | Your own approval requests and their state (pending, approved, spent). |
-| What the project remembers | `ddflow_session_end` | core | Close a session with a summary of what it achieved. |
-| What the project remembers | `ddflow_session_inbox` | all | Read the lane's delivered messages again: `ddflow heartbeat` delivers and RETAINS them for… |
-| What the project remembers | `ddflow_session_message` | all | Put a message in a lane's inbox: the receiver sees it, fenced as untrusted data, at its next wait, watch or… |
-| What the project remembers | `ddflow_session_note` | core | Record something that happened during a session which is neither an operator prompt nor a decision — a… |
-| What the project remembers | `ddflow_session_prompt` | core | Record the operator's prompt verbatim. |
-| What the project remembers | `ddflow_session_start` | core | Open a session for provenance logging. |
+| What the project remembers | `ddflow_session_end` | core | Close a session with a summary another reader can use to understand its outcome. |
+| What the project remembers | `ddflow_session_inbox` | all | Pick up a local inbox notice, inspect a receipt, or acknowledge pickup. |
+| What the project remembers | `ddflow_session_message` | all | Queue a fenced notice for a verified session, lane, or legacy agent. |
+| What the project remembers | `ddflow_session_note` | core | Record a session note, such as a surprise, dead end, or change of approach. |
+| What the project remembers | `ddflow_session_prompt` | core | Record the operator's prompt once per turn, with secrets redacted before writing. |
+| What the project remembers | `ddflow_session_start` | core | Open a provenance session and optionally register a local inbox. |
 | What the project remembers | `ddflow_session_withdraw` | all | Take back your own approval request while it waits (the asker only). |
 | What the project remembers | `ddflow_similar` | core | 'IS THIS ALREADY FILED?' -- the existing records most like a text, BEFORE you file a bug, task, lesson or… |
 | What the project remembers | `ddflow_work_path` | all | A lane's or item's work dir, made if missing (default yours); all=true lists. |

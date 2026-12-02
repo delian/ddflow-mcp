@@ -20,6 +20,7 @@ from ddflow.services.adopt import (
     SHAPE_TOML,
     get_server,
 )
+from ddflow.services.adopt._skills import skill_path
 from ddflow.services.mcpconfig import SHAPE_CORDIS_PATCH, cordis_rows, cordis_servers
 
 
@@ -164,8 +165,37 @@ def test_the_project_instruction_block_stays_short(repo):
     block = text.split("ddflow:begin rules/work-queue")[1].split("ddflow:end rules/work-queue")[0]
     words = len(block.split())
     assert words < 400, f"the managed block has grown to {words} words"
-    for must in ("ddflow_brief", "Claim before you edit", "unavailable", "Exit codes"):
+    for must in (
+        "ddflow_brief",
+        "Claim before you edit",
+        "Delegate implementation by default",
+        "never delegate again",
+        "unavailable",
+        "Exit codes",
+    ):
         assert must in block, f"the block lost {must!r}"
+
+
+@pytest.mark.parametrize(
+    "agent",
+    [agent for agent in sorted(AGENT_TARGETS) if agent not in SUSPENDED and skill_path(agent)],
+)
+def test_delegate_adoption(repo, agent):
+    rc, out, err = run_cli(repo, "adopt", "--agents", agent)
+    assert rc == 0, (out, err)
+    guidance = (repo / skill_path(agent, repo)).read_text()
+    for clause in (
+        "genuine implementation request",
+        "create no item, claim or worker",
+        "known nonblocking",
+        "--master codex --native-tool collaboration.spawn_agent",
+        "native_tool=collaboration.spawn_agent",
+        "only for a cross-harness launch the operator has explicitly approved",
+        "detached `process` fallback",
+        "`manual` fallback",
+        "never delegates onward",
+    ):
+        assert clause in guidance
 
 
 def test_every_supported_agent_is_named_where_a_user_would_look(repo):

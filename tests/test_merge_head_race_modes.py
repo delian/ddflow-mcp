@@ -6,12 +6,13 @@ import os
 from pathlib import Path
 
 import pytest
-from test_merge_head_race import G, W, _repo, _run, _slow_git
+from test_merge_head_race import G, W, _join, _put_back, _repo, _run, _slow_git
+
+from ddflow.infra.worktree import _mergeroll as RB
 
 
 def test_unavailable_symlink_config_never_changes_a_regular_file_into_a_link(tmp_path, monkeypatch):
     """A failed capability query is unknown, never permission to select another path type."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     (repo / "setup.ps1").symlink_to("./base.ps1")
@@ -29,7 +30,7 @@ def test_unavailable_symlink_config_never_changes_a_regular_file_into_a_link(tmp
     assert (repo / "setup.ps1").is_file() and not (repo / "setup.ps1").is_symlink()
     _run(repo, "checkout", "-q", "main")
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
     real = W.git
@@ -54,7 +55,6 @@ def test_unavailable_symlink_config_never_changes_a_regular_file_into_a_link(tmp
 
 def test_core_symlinks_false_rejects_a_same_target_peer_symlink(tmp_path, monkeypatch):
     """Git's regular-file representation is not interchangeable with a peer's real symlink."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     (repo / "setup.ps1").symlink_to("./base.ps1")
@@ -71,7 +71,7 @@ def test_core_symlinks_false_rejects_a_same_target_peer_symlink(tmp_path, monkey
     _run(repo, "checkout", "-q", "item")
     _run(repo, "checkout", "-q", "main")
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
     original = RB._is_merge_output
@@ -93,7 +93,6 @@ def test_core_symlinks_false_rejects_a_same_target_peer_symlink(tmp_path, monkey
 
 
 def test_a_symlink_merge_output_is_captured_without_losing_its_path_type(tmp_path):
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     (repo / ".gitattributes").write_text("*.ps1 working-tree-encoding=UTF-16LE\n")
@@ -105,9 +104,9 @@ def test_a_symlink_merge_output_is_captured_without_losing_its_path_type(tmp_pat
     _run(repo, "add", "setup.ps1")
     _run(repo, "commit", "-qm", "add filtered-path symlink")
     _run(repo, "checkout", "-q", "main")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
 
-    paths, problems = RB._put_back(repo, "item", start)
+    paths, problems = _put_back(repo, "item", start)
 
     assert "setup.ps1" in paths
     assert not (repo / "setup.ps1").exists() and not (repo / "setup.ps1").is_symlink()
@@ -118,22 +117,21 @@ def test_a_symlink_merge_output_is_captured_without_losing_its_path_type(tmp_pat
     _run(repo, "checkout", "-q", "item")  # Git itself materializes the regular-file form
     assert (repo / "setup.ps1").is_file() and not (repo / "setup.ps1").is_symlink()
     _run(repo, "checkout", "-q", "main")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     assert (repo / "setup.ps1").is_file() and not (repo / "setup.ps1").is_symlink()
     start = _run(repo, "rev-parse", "HEAD")
 
-    _paths, problems = RB._put_back(repo, "item", start)
+    _paths, problems = _put_back(repo, "item", start)
 
     assert problems == []
     assert not (repo / "setup.ps1").exists()
 
 
 def test_a_peer_symlink_created_after_validation_returns_to_its_own_path(tmp_path, monkeypatch):
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     original = RB._is_merge_output
     alias = tmp_path / "peer-symlink-alias"
     expected = {}
@@ -149,7 +147,7 @@ def test_a_peer_symlink_created_after_validation_returns_to_its_own_path(tmp_pat
 
     monkeypatch.setattr(RB, "_is_merge_output", checked)
 
-    _paths, problems = RB._put_back(repo, "item", start)
+    _paths, problems = _put_back(repo, "item", start)
 
     assert (repo / "code.py").is_symlink()
     assert os.readlink(repo / "code.py") == "./peer-target"
@@ -160,12 +158,11 @@ def test_a_peer_symlink_created_after_validation_returns_to_its_own_path(tmp_pat
 
 def test_unavailable_core_file_mode_is_not_silently_treated_as_enabled(tmp_path, monkeypatch):
     """A timed-out capability query refuses with the exact unknown configuration name."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     assert G.run(repo, "config", "--bool", "core.fileMode", "false").ok
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
     (repo / "code.py").chmod(0o755)  # Git ignores this when fileMode is confirmed false
@@ -190,14 +187,13 @@ def test_unavailable_core_file_mode_is_not_silently_treated_as_enabled(tmp_path,
 
 
 def test_put_back_uses_git_owner_execute_and_core_file_mode_semantics(tmp_path):
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     (repo / "code.py").chmod(0o654)  # group/other x is not Git's executable bit
 
-    paths, problems = RB._put_back(repo, "item", start)
+    paths, problems = _put_back(repo, "item", start)
 
     assert "code.py" in paths
     assert problems == []
@@ -212,10 +208,10 @@ def test_put_back_uses_git_owner_execute_and_core_file_mode_semantics(tmp_path):
     assert G.run(repo, "config", "--bool", "core.fileMode", "false").ok
     _run(repo, "checkout", "-q", "main")
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     (repo / "tool.sh").chmod(0o644)
 
-    _paths, problems = RB._put_back(repo, "item", start)
+    _paths, problems = _put_back(repo, "item", start)
 
     assert problems == []
     assert not (repo / "tool.sh").exists()
@@ -223,7 +219,6 @@ def test_put_back_uses_git_owner_execute_and_core_file_mode_semantics(tmp_path):
 
 def test_file_mode_probe_stays_in_the_destination_directory(tmp_path, monkeypatch):
     """A destination's ACL/mount defaults cannot be inferred from unrelated temp storage."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     (repo / "nested").mkdir()
@@ -237,7 +232,7 @@ def test_file_mode_probe_stays_in_the_destination_directory(tmp_path, monkeypatc
     _run(repo, "commit", "-qm", "item changes nested tool")
     _run(repo, "checkout", "-q", "main")
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
 
@@ -253,9 +248,6 @@ def test_file_mode_probe_stays_in_the_destination_directory(tmp_path, monkeypatc
 
 def test_restoring_a_long_git_leaf_does_not_enlarge_its_name(tmp_path):
     """The temporary basename is independent of a valid NAME_MAX-boundary destination."""
-    if os.name == "nt":
-        pytest.skip("a NAME_MAX-boundary leaf exceeds default Windows path limits")
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     name = "n" * 240
@@ -269,7 +261,7 @@ def test_restoring_a_long_git_leaf_does_not_enlarge_its_name(tmp_path):
     _run(repo, "commit", "-qm", "item changes long leaf")
     _run(repo, "checkout", "-q", "main")
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
 
@@ -282,9 +274,6 @@ def test_restoring_a_long_git_leaf_does_not_enlarge_its_name(tmp_path):
 
 def test_restoring_the_only_file_recreates_a_git_mode_directory(tmp_path):
     """A HEAD directory pruned by the merge returns as 0777 filtered by umask."""
-    if os.name == "nt":
-        pytest.skip("POSIX directory mode and umask semantics are required")
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     (repo / "nested").mkdir()
@@ -297,7 +286,7 @@ def test_restoring_the_only_file_recreates_a_git_mode_directory(tmp_path):
     _run(repo, "commit", "-qm", "item deletes sole nested file")
     _run(repo, "checkout", "-q", "main")
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
     assert not (repo / "nested").exists()
@@ -315,9 +304,6 @@ def test_restoring_the_only_file_recreates_a_git_mode_directory(tmp_path):
 @pytest.mark.parametrize(("mask", "expected"), [(0o077, 0o700), (0o400, 0o377)])
 def test_head_executable_restore_honours_umask(tmp_path, mask, expected):
     """Executable creation applies 0777 through the process umask before publication."""
-    if os.name == "nt":
-        pytest.skip("POSIX executable mode and umask semantics are required")
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     (repo / "tool.sh").write_text("base executable\n")
@@ -331,7 +317,7 @@ def test_head_executable_restore_honours_umask(tmp_path, mask, expected):
     _run(repo, "commit", "-qm", "item changes executable")
     _run(repo, "checkout", "-q", "main")
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
     before = os.umask(mask)
@@ -357,7 +343,6 @@ def test_executable_restore_never_chmods_a_peer_replacement_after_publication(
     tmp_path, monkeypatch
 ):
     """Permissions are finished privately; no pathname stat/chmod follows publication."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     (repo / "tool.sh").write_text("base executable\n")
@@ -371,7 +356,7 @@ def test_executable_restore_never_chmods_a_peer_replacement_after_publication(
     _run(repo, "commit", "-qm", "item changes executable")
     _run(repo, "checkout", "-q", "main")
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
     real_write = RB.write_file_exclusive

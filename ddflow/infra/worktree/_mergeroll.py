@@ -17,8 +17,8 @@ outside that set is never read or touched. For each own path that is staged or u
 * anything else (someone edited it, or edited and re-staged it): left exactly as found and
   reported as a PROBLEM, never as put back.
 
-MERGE_HEAD is dropped with ``git merge --quit`` (which touches no file) only when every path
-was put back; otherwise it stays, so the half-merge stays visible to a person and `doctor`.
+Lineage and marker removal belong to the owning transaction; these per-path
+capture/index helpers accept its lineage callbacks and never decide ownership themselves.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ from __future__ import annotations
 import os
 import stat
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 from ddflow.adapters import proc as P
@@ -43,22 +44,20 @@ from .. import fsio as RFS
 from .. import git as G
 from .. import worktree as _W
 from ._mergeroll_git import (
+    _OID,  # noqa: F401 -- re-exported
     _blob,
     _core_symlinks_disabled,
     _literal,
-    _merge_result,
-    _own_paths,
+    _merge_result,  # noqa: F401 -- re-exported
+    _own_paths,  # noqa: F401 -- re-exported
     _owner_executable,
     _result_entry,
     _staged_entry,
     _unmerged_entries,
 )
 from ._mergeroll_inspect import (
-    _disk_blob,  # noqa: F401 -- recovered inspection export
-    _drop_own_merge_head,
-    _left_on_disk,
-    _merge_head_identity,
-    _merge_head_is_current,
+    _disk_blob,  # noqa: F401 -- re-exported
+    _left_on_disk,  # noqa: F401 -- re-exported
 )
 from ._mergeroll_recovery import (
     _CAPTURE_DIR_MODE,
@@ -66,16 +65,15 @@ from ._mergeroll_recovery import (
     _CAPTURE_MARKER,
     _CAPTURE_PAYLOAD,
     _CAPTURE_PENDING_FORMAT,
-    _recover_captures,
-    _recover_one_capture,  # noqa: F401 -- recovery export
+    _RECOVERY_DIRS,  # noqa: F401 -- re-exported
+    _RECOVERY_ENTRIES,  # noqa: F401 -- re-exported
+    _recover_captures,  # noqa: F401 -- re-exported
+    _recover_one_capture,  # noqa: F401 -- re-exported
     _return_capture,
 )
 
 #: git's words for a merge commit that lost the race for HEAD to another commit.
 _RACE = ("cannot lock ref 'HEAD'", "update_ref failed for ref 'HEAD'")
-#: Direct private-helper calls retain their established at-entry measurement; production
-#: callers pass the identity observed after their attempt through every rollback route.
-_ENTRY_MERGE_HEAD = object()
 
 
 def _lost_race(err: str) -> bool:
@@ -307,13 +305,21 @@ def _new_capture_dir(path: Path) -> None:
 
 
 def _capture_for_put_back(
-    tree: Path, path: str, result: str, conflicted: bool, start: str
+    tree: Path,
+    path: str,
+    result: str,
+    conflicted: bool,
+    start: str,
+    *,
+    before_mutate: Callable[[], bool] | None = None,
 ) -> tuple[tuple[Path, Path] | None, str]:
     """Atomically capture a working-path candidate, then independently validate that capture.
 
     Returns ``((scratch, captured), error)``. A peer replacement in the old validation window
     fails the second validation and is returned or kept as recovery, never restored/deleted.
     """
+    if before_mutate is not None and not before_mutate():
+        return None, f"{path}: merge lineage changed before capture setup; left as found"
     on_disk = tree / path
     if not on_disk.exists() and not on_disk.is_symlink():
         result_entry = _result_entry(tree, result, path)
@@ -353,6 +359,8 @@ def _capture_for_put_back(
             f"original entry left as found{retained}"
         )
     try:
+        if before_mutate is not None and not before_mutate():
+            return None, f"{path}: merge lineage changed before capture; left as found"
         move_path_nofollow(on_disk, captured)  # same filesystem; atomic capture of this entry
     except OSError as exc:
         return None, f"{path}: could not capture for protected put-back ({exc}); left as found"
@@ -408,6 +416,8 @@ def _restore_owned_index(
     unmerged: tuple[tuple[str, str, str], ...],
     source: str,
     head_present: bool,
+    *,
+    before_mutate: Callable[[], bool] | None = None,
 ) -> str:
     """Validate and restore one index entry inside Git's own ``index.lock`` transaction.
 
@@ -432,7 +442,10 @@ def _restore_owned_index(
     problem = ""
     candidate_copied = False
     try:
-        owned, problem = _index_ownership(tree, path, result, conflicted, unmerged)
+        if before_mutate is not None and not before_mutate():
+            owned, problem = False, "merge lineage changed at the index lock; no index was restored"
+        else:
+            owned, problem = _index_ownership(tree, path, result, conflicted, unmerged)
         if not owned:
             pass  # the ownership helper's explicit reason is already in ``problem``
         else:
@@ -533,9 +546,20 @@ def _finish_put_back(
     source: str,
     head: G.GitResult,
     capture: tuple[Path, Path] | None,
+    *,
+    before_mutate: Callable[[], bool] | None = None,
 ) -> str:
     """Commit the owned index transaction, then create HEAD's path without clobbering."""
-    problem = _restore_owned_index(tree, path, result, conflicted, unmerged, source, bool(head.out))
+    problem = _restore_owned_index(
+        tree,
+        path,
+        result,
+        conflicted,
+        unmerged,
+        source,
+        bool(head.out),
+        before_mutate=before_mutate,
+    )
     if problem:
         reason = f"{path}: {problem}"
         return _return_capture(tree, path, capture, reason) if capture else reason
@@ -558,15 +582,27 @@ def _finish_put_back(
     return ""
 
 
-def _put_back_one(tree: Path, path: str, result: str, conflicted: bool, start: str) -> str:
+def _put_back_one(
+    tree: Path,
+    path: str,
+    result: str,
+    conflicted: bool,
+    start: str,
+    *,
+    before_mutate: Callable[[], bool] | None = None,
+) -> str:
     """Put back one of the merge's paths; the reason it could not, or ""."""
+    if before_mutate is not None and not before_mutate():
+        return f"{path}: merge lineage changed before path validation; left as found"
     if not _is_merge_output(tree, path, result, conflicted, start):
         return f"{path}: not exactly what the merge wrote; left as found for a person"
     unmerged = _unmerged_entries(tree, path) if conflicted else ()
     if conflicted and not unmerged:
         detail = "could not be read" if unmerged is None else "are absent"
         return f"{path}: its conflict stage entries {detail}; left for a person"
-    capture, problem = _capture_for_put_back(tree, path, result, conflicted, start)
+    capture, problem = _capture_for_put_back(
+        tree, path, result, conflicted, start, before_mutate=before_mutate
+    )
     if problem:
         return _return_capture(tree, path, capture, problem)
     source = _blob(tree, "HEAD^{commit}")
@@ -583,70 +619,6 @@ def _put_back_one(tree: Path, path: str, result: str, conflicted: bool, start: s
             "index and path left for a person"
         )
         return _return_capture(tree, path, capture, reason)
-    return _finish_put_back(tree, path, result, conflicted, unmerged, source, head, capture)
-
-
-def _put_back(
-    tree: Path, source: str, start: str, *, merge_head: object = _ENTRY_MERGE_HEAD
-) -> tuple[list[str], list[str]]:
-    """Serialize live captures and restart recovery with a process-released repository lock."""
-    if merge_head is _ENTRY_MERGE_HEAD:
-        merge_head = _merge_head_identity(tree)
-    location = _W.git(tree, "rev-parse", "--path-format=absolute", "--git-path", "index")
-    if not location.ok or not location.out:
-        return [], [f"git could not locate its put-back lock ({location.err}); nothing put back"]
-    lock = Path(location.out).parent / "ddflow-put-back.lock"
-    try:
-        manager = RFS.file_lock(lock, timeout_s=0)
-        manager.__enter__()
-    except RFS.LockTimeout:
-        return [], ["another merge put-back is active; its live captures were left untouched"]
-    except OSError as exc:
-        return [], [f"could not hold the merge put-back lock ({exc}); nothing put back"]
-    try:
-        return _put_back_locked(tree, source, start, merge_head)
-    finally:
-        manager.__exit__(None, None, None)
-
-
-def _put_back_locked(
-    tree: Path, source: str, start: str, merge_head: object
-) -> tuple[list[str], list[str]]:
-    """``(the merge's paths put back, problems)`` after a merge of ``source``, begun on the
-    commit ``start``, that git could not commit or abort. ``start`` is the head the caller
-    read just before that attempt (after a lost race HEAD is the WINNER's commit, and
-    ORIG_HEAD is a shared slot any agent's git command rewrites); "" puts nothing back."""
-    if not _merge_head_is_current(tree, merge_head):
-        return [], [
-            "MERGE_HEAD identity is unknown or changed before put-back: "
-            "another merge or an unreadable marker was left with its paths untouched"
-        ]
-    recovery = _recover_captures(tree)
-    result = _merge_result(tree, start, source) if start else None
-    own = _own_paths(tree, start, result) if result else None
-    staged = _W.git(
-        tree, "diff", "--cached", "--name-only", "--no-renames", z=True, timeout=G.LISTING_TIMEOUT
-    ).paths()
-    unmerged = _W.git(
-        tree, "diff", "--name-only", "--diff-filter=U", z=True, timeout=G.LISTING_TIMEOUT
-    ).paths()
-    if own is None or staged is None or unmerged is None or result is None:
-        return [], [
-            *recovery,
-            "git could not list or recompute the merge's own paths; nothing put back",
-        ]
-    if not _merge_head_is_current(tree, merge_head):
-        return [], [
-            *recovery,
-            "MERGE_HEAD changed identity after the merge's path-list preflight: "
-            "another merge is open; no path was put back",
-        ]
-    touched = set(staged) | set(unmerged)
-    paths = [p for p in own if p in touched]
-    problems = recovery + [
-        m for m in (_put_back_one(tree, p, result, p in unmerged, start) for p in paths) if m
-    ]
-    problems += [m for m in (_left_on_disk(tree, p, start) for p in own if p not in touched) if m]
-    if not problems:
-        problems += _drop_own_merge_head(tree, source, merge_head)
-    return paths, problems
+    return _finish_put_back(
+        tree, path, result, conflicted, unmerged, source, head, capture, before_mutate=before_mutate
+    )

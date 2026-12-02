@@ -503,11 +503,11 @@
           unknown level asks for a reviewer of another family); `config --set`,
           `ddflow_configure` and the environment refuse it, and so does loading
           ddflow's own source tree, where the file and the code are one commit.
-      agent.families = {'qwen': 'alibaba', 'claude': 'anthropic', 'gpt': 'openai', 'o1': 'openai', 'o3': 'openai', 'codex': 'openai', 'gemini': 'google', 'gemma': 'google', 'llama': 'meta', 'mistral': 'mistral', 'mixtral': 'mistral', 'deepseek': 'deepseek', 'grok': 'xai', 'phi': 'microsoft', 'command': 'cohere', 'yi-': '01ai', 'glm': 'zhipu', 'nemotron': 'nvidia', 'granite': 'ibm', 'kimi': 'moonshot', 'minimax': 'minimax', 'ernie': 'baidu'}   [default]
-          Model-name substring (matched case-blind; an empty key matches nothing) to
-          pretraining-family map, used to enforce the rule above. Extend it as new
-          families appear; an unknown model establishes nothing -- an unrecognised
-          author is refused, an unrecognised reviewer is not counted as different.
+      agent.families = {'qwen': 'alibaba', 'claude': 'anthropic', 'gpt': 'openai', 'o1': 'openai', 'o3': 'openai', 'codex': 'openai', 'gemini': 'google', 'gemma': 'google', 'llama': 'meta', 'mistral': 'mistral', 'mixtral': 'mistral', 'devstral': 'mistral', 'magistral': 'mistral', 'deepseek': 'deepseek', 'grok': 'xai', 'phi': 'microsoft', 'command': 'cohere', 'yi-': '01ai', 'glm': 'zhipu', 'nemotron': 'nvidia', 'granite': 'ibm', 'kimi': 'moonshot', 'minimax': 'minimax', 'ernie': 'baidu', 'smollm2': 'huggingface', 'gpt-j': 'eleutherai', 'gpt-neo': 'eleutherai', 'gpt-neox': 'eleutherai', 'pythia': 'eleutherai'}   [default]
+          Case-insensitive model-name token to pretraining-family map. An unversioned
+          hint can end before version digits. Empty keys match nothing. A name with no
+          match or matches from multiple families has unknown lineage and cannot
+          establish independence.
       agent.family = ''   [default]
           The author model's pretraining family, so `complete` never needs a model id
           written into this repository's log: `[agent].family` (or
@@ -520,16 +520,16 @@
           let onboarding fill it in per harness. Change it for the project (`ddflow
           config --set agent.family deepseek`), for this machine (add --local), per
           run (DDFLOW_AGENT_FAMILY), or over MCP with `ddflow_configure`.
-      agent.routers = {'hydrafusion': []}   [default]
-          Model-name substring to the SET of families a router author draws on -- a
-          model that routes each task across providers, such as Copilot's HydraFusion.
-          A reviewer is independent of a router only when its family is outside the
-          whole set; every entry whose name matches adds its families, and one left
-          empty makes the set unknown. Checked before `families`. Default {hydrafusion
-          = []}: GitHub publishes no fixed roster, so the set is empty and `complete
-          --model hydrafusion` refuses until you list the families your plan routes
-          to, e.g. routers = { hydrafusion = ["anthropic", "openai", "google"] }. From
-          the env, JSON only.
+      agent.routers = {'fusion': [], 'hydrafusion': [], 'auto': []}   [default]
+          Model-name substring to the set of families a router author draws on, such
+          as Copilot Fusion. Keys match case-insensitively. The key `auto` matches
+          only the bare model name. A reviewer must be outside the union of all
+          matching entries. Any empty matching entry makes the router's family set
+          unknown. The shipped keys `fusion`, `hydrafusion`, and `auto` have empty
+          sets. A project map replaces these defaults. Doctor reports uncovered
+          shipped names. A known single-family model using a shipped router name must
+          have no matching router entry and an exact model name entry in `families`.
+          From the env, JSON only.
       agent.roles = {'operator': ['*'], 'bot': ['read', 'claim', 'note', 'start_lane', 'approve_marked'], 'agent': ['read', 'claim', 'note'], 'observer': ['read']}   [default]
           Role name to the capabilities it holds: the one table every auth and
           approval path is to ask (serve auth, hub and scoped tokens, the approvals
@@ -1159,6 +1159,10 @@
       ci.suite_queue_grace_s = 120   [default]
           Seconds a run that gave up waiting for the full-suite lock keeps its place
           in the queue, so a retry within it is not sent to the back.
+      ci.progress_s = 30.0   [default]
+          Seconds between the progress lines `ddflow gate run ci` prints to stderr
+          while it queues for the full-suite lock or tests (queued or testing, suites
+          running, time elapsed). 0 keeps the gate silent.
       ci.keep_env = []   [default]
           Variables the CI command keeps although `[gates].scrub_env` removes them
           from a gate's or the CI command's environment (the caller's identity
@@ -3460,6 +3464,9 @@
       lease.inbox_max_pending = 50   [default]
           Most undelivered messages a lane's inbox holds; a further send is refused
           rather than dropping an older one.
+      lease.inbox_max_receipts = 1000   [default]
+          Max instance-addressed messages and retained receipts per checkout. A full
+          receipt store refuses new requests until existing records expire.
       lease.inbox_ttl_s = 86400   [default]
           Seconds an undelivered inbox message stays before it is dropped, so a lane
           that never reads cannot keep an inbox forever. 0 keeps them until read.
@@ -4194,24 +4201,37 @@
           unsettled required gates needs --force and an approval); `config --set`,
           `ddflow_configure` and the environment refuse it, and so does loading
           ddflow's own source tree, where the file and the code are one commit.
-      merge.when_main_red = 'hold'   [default]
-          What `ddflow merge` does while main is RED (DX-main-red-state; `ddflow main`
-          says why): a NEW failing test in the newest whole-suite record of main, or a
-          failed post-merge check that no closed bug has answered. 'hold' (default): a
-          merge of an item that does not fix main is refused before any git action,
-          naming the red, its owner and the fix task; the fix task of the red's bug,
-          and the item that broke main, still merge. 'warn': the branch lands and a
-          progress line names the red. Known-red ids (failing in the earlier record
-          too) never make main red. Nobody forces past a hold: the way through is the
-          fix task, or this knob set to 'warn'. An agent's edit of this knob is a
-          `config.set`, which needs a person's approval. Change it for the project
-          (`ddflow config merge.when_main_red warn`), for this machine (add --local),
+      merge.when_main_red = 'promiscuous'   [default]
+          What `ddflow merge` does while its target branch is RED (DX-main-red-state;
+          `ddflow main` says why): a NEW failing test in the newest whole-suite record
+          of that branch, or a failed post-merge check that no closed bug has
+          answered. The target is [worktree].base_ref, the repository default branch
+          or the item's release or environment branch, not necessarily a branch named
+          main. 'promiscuous' (default): the merge lands only when the change's own
+          tests pass standalone, on the source commit merged with the target in a
+          clean detached worktree: the test files it adds or modifies, the tests the
+          selector finds for each changed code file (`[gates]` selection bounds, no
+          file budget) and the always-run guards, run with `[gate.unit_tests].command`
+          (pytest) and its timeout. Where the covering tests cannot be narrowed (a hub
+          module, test infrastructure) the whole suite runs too and only already red
+          failures not covering the change are tolerated. A failing test, a code file
+          no test covers, a timeout, a partial result or a run that could not happen
+          holds the merge. Documents only (`[gates].doc_globs`) with no covering test
+          lands, recorded as nothing to run (even where an always-run guard is
+          declared). 'hold': every merge that does not fix the red is refused before
+          any git action; the fix task of the red's bug and the item that broke the
+          branch still merge. 'warn': the branch lands and a progress line names the
+          red. 'allow': the branch lands with no warning; progress still records the
+          red and the policy. Known-red ids never make a branch red. Strictest first:
+          hold, promiscuous, warn, allow. Loosening it needs the operator or an
+          approval they answered; tightening is free. Change it for the project
+          (`ddflow config merge.when_main_red hold`), for this machine (add --local),
           per run (DDFLOW_MERGE_WHEN_MAIN_RED), or over MCP with `ddflow_configure`.
           An unrecognised value in a config file is warned about, reported by `doctor`
           and falls back to 'hold', the strictest (a merge that does not fix a red
-          main is refused); `config --set`, `ddflow_configure` and the environment
-          refuse it, and so does loading ddflow's own source tree, where the file and
-          the code are one commit.
+          working branch is refused); `config --set`, `ddflow_configure` and the
+          environment refuse it, and so does loading ddflow's own source tree, where
+          the file and the code are one commit.
       merge_queue.max_batch = 5   [default]
           How many queue entries one `ddflow queue run` integrates before it returns
           (each merges main into its branch, regenerates the pins, runs the ci gate
@@ -6700,9 +6720,10 @@
           `<project>/.ddflow/local/tmp`, git-ignored, mode 0700, one `<lane>/`
           subfolder per lane). ddflow's scratch trees and venvs for ci, gate scratch
           space and the lane launch homes live in the lane folder, and every process
-          ddflow starts for a lane, a gate or a ci run gets `TMPDIR` and pytest's
-          `PYTEST_DEBUG_TEMPROOT` set to it, so the system temp directory stays
-          untouched. A relative value is relative to the project; an absolute one
+          ddflow starts for a lane, a gate or a ci run gets `TMPDIR`, `TMP`, `TEMP`,
+          and pytest's `PYTEST_DEBUG_TEMPROOT` set to it, so harness tool-output spill
+          and child temp files stay under the lane root instead of the system temp
+          directory. A relative value is relative to the project; an absolute one
           outside the project is the explicit opt-in to keep temporary data there.
           Keep it SHORT: a Unix socket path is at most 107 bytes and a deep project
           path makes `ddflow work tmp` and socket users refuse. Change it for the
@@ -6795,14 +6816,16 @@
           the user and, only if the user insists, reruns with `--allow-older-version
           --reason "..."` (CLI) or the `allow_older_version` argument (MCP), which
           records a `skew.overridden` event for THAT session and marks its events as
-          written by an older version. A skew of PATCH releases only (the same minor,
-          the same data format level, no recorded capability this ddflow lacks) is not
-          refused: the write goes through with a one-time warning and the event is
-          marked as written by an older version. The commands that rewrite tracked
-          files without appending an event (`adopt`, `adopt --refresh-docs`) are still
-          refused by any older stamp, a patch included. `warn`: write anyway and say
-          so on stderr. `off`: no check. The older version still stamps itself, so the
-          log records that it wrote. Only a ddflow that ships this guard can refuse:
+          written by an older version. For PATCH-only skew at the same data format
+          level, ddflow checks recorded capabilities for the event kind being written.
+          If this ddflow supports the capabilities recorded for that kind, the write
+          goes through with a one-time warning and the event is marked as written by
+          an older version. If a recorded capability governing that kind is missing,
+          ddflow refuses the write. The commands that rewrite tracked files without
+          appending an event (`adopt`, `adopt --refresh-docs`) are still refused by
+          any older stamp, a patch included. `warn`: write anyway and say so on
+          stderr. `off`: no check. The older version still stamps itself, so the log
+          records that it wrote. Only a ddflow that ships this guard can refuse:
           releases before it cannot. An unrecognised value in a config file is warned
           about, reported by `doctor` and falls back to 'refuse', the strictest (an
           older ddflow's write is refused); `config --set`, `ddflow_configure` and the

@@ -5,17 +5,18 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from test_merge_head_race import G, W, _repo, _run, _slow_git
+from test_merge_head_race import G, W, _join, _put_back, _repo, _run, _slow_git
+
+from ddflow.infra.worktree import _mergeroll as RB
 
 
 @pytest.mark.parametrize("path", ["code.py", "new.py"])
 def test_a_peer_stage_after_index_ownership_check_is_never_overwritten(tmp_path, monkeypatch, path):
     """The index ownership check and its mutation must be one Git-lock transaction."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
     original = RB._staged_entry
@@ -50,7 +51,6 @@ def test_a_peer_stage_after_index_ownership_check_is_never_overwritten(tmp_path,
 
 def test_an_unavailable_ownership_listing_never_overwrites_a_peer_stage(tmp_path, monkeypatch):
     """An unreadable index is unknown, not a stage-0 absence owned by this put-back."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     _run(repo, "checkout", "-q", "item")
@@ -58,7 +58,7 @@ def test_an_unavailable_ownership_listing_never_overwrites_a_peer_stage(tmp_path
     _run(repo, "commit", "-qm", "item deletes shard")
     _run(repo, "checkout", "-q", "main")
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
     real = W.git
@@ -98,11 +98,10 @@ def test_an_unavailable_ownership_listing_never_overwrites_a_peer_stage(tmp_path
 
 def test_disappeared_path_with_unreadable_result_is_not_a_merge_deletion(tmp_path, monkeypatch):
     """Only a successfully-read absent result permits restoring a peer-deleted work path."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
     original = RB._is_merge_output
@@ -140,11 +139,10 @@ def test_disappeared_path_with_unreadable_result_is_not_a_merge_deletion(tmp_pat
 
 def test_an_unreadable_merge_result_never_owns_a_peer_index_change(tmp_path, monkeypatch):
     """A failed result-tree listing is unknown, not a legitimate empty result entry."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
     real = W.git
@@ -184,11 +182,10 @@ def test_an_unreadable_merge_result_never_owns_a_peer_index_change(tmp_path, mon
 
 def test_put_back_uses_one_immutable_head_for_index_kind_and_worktree_bytes(tmp_path, monkeypatch):
     """A HEAD transition cannot combine an old file kind with a new symlink blob."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
     real = W.git
@@ -221,13 +218,12 @@ def test_put_back_uses_one_immutable_head_for_index_kind_and_worktree_bytes(tmp_
 
 def test_a_peer_deleting_conflict_stages_is_not_rewritten_as_head(tmp_path, monkeypatch):
     """Stage-0 absence is not ownership when the peer removed all conflict stages."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     (repo / "code.py").write_text("main\n")
     _run(repo, "commit", "-qam", "main edit")
     start = _run(repo, "rev-parse", "HEAD")
-    assert not G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert not _join(repo).ok
     conflict = (repo / "code.py").read_bytes()
     assert b"<<<<<<<" in conflict
     real = W.git
@@ -243,7 +239,7 @@ def test_a_peer_deleting_conflict_stages_is_not_rewritten_as_head(tmp_path, monk
 
     monkeypatch.setattr(RB.RFS, "atomic_write", delete_conflict_before_lock)
 
-    _paths, problems = RB._put_back(repo, "item", start)
+    _paths, problems = _put_back(repo, "item", start)
 
     assert any("code.py" in message for message in problems)
     assert _run(repo, "ls-files", "-s", "--", "code.py") == ""
@@ -253,11 +249,10 @@ def test_a_peer_deleting_conflict_stages_is_not_rewritten_as_head(tmp_path, monk
 
 def test_preplanted_private_index_symlink_is_never_followed_or_removed(tmp_path, monkeypatch):
     """A private-index collision must preserve both the planted path and its target."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
     index = Path(_run(repo, "rev-parse", "--path-format=absolute", "--git-path", "index"))
@@ -324,31 +319,3 @@ def test_unusual_unmerged_names_round_trip_as_nul_delimited_bytes(tmp_path, monk
     monkeypatch.setattr(W, "git", listed)
 
     assert RB._unmerged_entries(tmp_path, path) == (("100644", blob, "2"),)
-
-
-def test_a_restarted_same_commit_merge_head_is_not_mistaken_for_our_own(tmp_path, monkeypatch):
-    """The same source commit does not prove ownership across an atomic marker replacement."""
-    from ddflow.infra.worktree import _mergeroll as RB
-
-    repo = _repo(tmp_path)
-    start = _run(repo, "rev-parse", "HEAD")
-    original = RB._own_paths
-    restarted = []
-
-    def peer_restarts_same_merge(tree, old_head, result):
-        own = original(tree, old_head, result)
-        if not restarted:
-            _run(repo, "merge", "--quit")
-            assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
-            restarted.append(_run(repo, "rev-parse", "MERGE_HEAD"))
-        return own
-
-    monkeypatch.setattr(RB, "_own_paths", peer_restarts_same_merge)
-
-    _paths, problems = RB._put_back(repo, "item", start)
-
-    assert restarted
-    assert G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
-    assert any("another merge" in problem for problem in problems)
-    assert _run(repo, "show", ":code.py") == "item"
-    assert (repo / "code.py").read_text() == "item\n"

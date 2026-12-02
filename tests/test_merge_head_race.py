@@ -1,8 +1,15 @@
-"""Shared fixtures and core merge-race put-back integration regressions.
+"""Bb7272fbc5d: a merge that loses the HEAD race, and whose abort fails, leaves nothing staged.
 
-The focused ``test_merge_head_race_*.py`` modules import these fixtures. A merge that loses
-HEAD and cannot abort must restore only its own paths, preserve every peer path, and bound
-retries; focused modules cover the same contract at each native filesystem boundary.
+Seen on shared main 2026-11-26: while `ddflow merge` ran, another agent committed its event
+log, so git's merge commit failed (``cannot lock ref 'HEAD': is at X but expected Y``); the
+abort then failed too (``Entry '.ddflow/events/aa-C.jsonl' not uptodate``), and the item's
+files were left staged AND written into the primary checkout. The merge must put back ONLY
+its own paths (never another agent's dirty file), clear its MERGE_HEAD, and retry the race
+once.
+
+The git port is faked around the real runner (`W.git`, the documented patch point): the
+merge stages the branch for real and then fails as git did; the abort and reset fail as they
+did; a concurrent agent leaves an unrelated tracked file dirty.
 """
 
 from __future__ import annotations
@@ -16,6 +23,8 @@ from ddflow.config import Config
 from ddflow.infra import git as G
 from ddflow.infra import worktree as W
 from ddflow.infra.worktree import _merge as M
+from ddflow.infra.worktree import _merge_provenance as MP
+from ddflow.infra.worktree import _mergeroll as RB
 
 RACE = "fatal: update_ref failed for ref 'HEAD': cannot lock ref 'HEAD': is at a but expected b"
 
@@ -45,6 +54,31 @@ def _repo(tmp_path: Path) -> Path:
     return repo
 
 
+_JOINED = {}
+
+
+def _join(repo: Path):
+    """Join an ordinary private-test merge before Git writes its index or merge marker."""
+    token = MP._new_merge_attempt()
+    args = MP._merge_attempt_args(
+        ["merge", "--no-ff", "--no-commit", "-m", "joined private test merge", "item"],
+        token,
+    )
+    result = G.run(repo, *args)
+    _JOINED[repo] = MP._observe_merge_attempt(repo, token, "item")
+    return result
+
+
+def _put_back(repo: Path, source: str, start: str):
+    return MP._put_back(repo, source, start, provenance=_JOINED[repo])
+
+
+def _stage_attempt(real, where, args):
+    """A fake Git failure preserves the real caller's token-bearing merge input."""
+    message = args[args.index("-m") + 1] if "-m" in args else "merge item"
+    return real(where, "merge", "--no-ff", "--no-commit", "-m", message, "item")
+
+
 def _slow_git(monkeypatch, tmp_path: Path) -> None:
     """A real Git launcher slow enough to exercise subprocess timeouts on bounded test calls."""
     if os.name == "nt":
@@ -72,7 +106,7 @@ def _racing_git(repo: Path, races: int):
         if args[:1] == ("merge",) and args[1:2] not in (("--abort",), ("--quit",)):
             if left["races"] > 0:
                 left["races"] -= 1
-                staged = real(where, "merge", "--no-ff", "--no-commit", "item")
+                staged = _stage_attempt(real, where, args)
                 assert staged.ok, staged.err
                 (repo / "shard.jsonl").write_text("1\n2 another agent\n")  # concurrent append
                 return G.GitResult(128, "", RACE)
@@ -81,13 +115,6 @@ def _racing_git(repo: Path, races: int):
         return real(where, *args, **kw)
 
     return git
-
-
-def _merge_staged_then_put_back(repo: Path):
-    from ddflow.infra.worktree import _mergeroll as RB
-
-    G.run(repo, "merge", "--no-ff", "--no-commit", "item")
-    return RB._put_back(repo, "item", _run(repo, "rev-parse", "HEAD"))
 
 
 def test_write_beneath_keeps_a_real_directory_fsync(tmp_path, monkeypatch):
@@ -223,11 +250,10 @@ def test_a_merge_path_changed_since_it_was_written_is_reported_not_claimed_clean
 
 def test_baebe9d55e9_peer_writes_between_validation_and_put_back_survive(tmp_path, monkeypatch):
     """The check and the restore/delete are separate: preserve both staged and untracked peers."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     original = RB._is_merge_output
 
     def checked(tree, path, result, conflicted, start="HEAD"):
@@ -241,7 +267,7 @@ def test_baebe9d55e9_peer_writes_between_validation_and_put_back_survive(tmp_pat
 
     monkeypatch.setattr(RB, "_is_merge_output", checked)
 
-    _paths, problems = RB._put_back(repo, "item", start)
+    _paths, problems = _put_back(repo, "item", start)
 
     assert (repo / "new.py").read_text() == "peer replacement after validation\n"
     assert (repo / "code.py").read_text() == "peer staged after validation\n"
@@ -253,11 +279,10 @@ def test_baebe9d55e9_peer_writes_between_validation_and_put_back_survive(tmp_pat
 
 def test_scratch_setup_oserror_is_a_problem_not_an_exception(tmp_path, monkeypatch):
     """No scratch exists at setup failure, so the merge entry must remain exactly in place."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
 
@@ -275,35 +300,33 @@ def test_scratch_setup_oserror_is_a_problem_not_an_exception(tmp_path, monkeypat
 
 def test_an_error_after_lock_entry_is_not_misreported_as_acquisition_failure(tmp_path, monkeypatch):
     """Only an actual lock-entry OSError may claim that nothing was put back."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
 
     def fail_after_entry(*_args, **_kwargs):
         raise PermissionError("fault after the lock was acquired")
 
-    monkeypatch.setattr(RB, "_put_back_locked", fail_after_entry)
+    monkeypatch.setattr(MP, "_put_back_locked", fail_after_entry)
 
     with pytest.raises(PermissionError, match="after the lock was acquired"):
-        RB._put_back(repo, "item", start)
+        _put_back(repo, "item", start)
 
 
 def test_put_back_lock_oserror_is_a_problem_not_an_exception(tmp_path, monkeypatch):
     """An unavailable repository lock is a bounded refusal, not a traceback."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
 
     def denied(*_args, **_kwargs):
         raise PermissionError("lock file unavailable")
 
     monkeypatch.setattr(RB.RFS, "file_lock", denied)
 
-    paths, problems = RB._put_back(repo, "item", start)
+    paths, problems = _put_back(repo, "item", start)
 
     assert paths == [] and problems
     assert (repo / "code.py").read_text() == "item\n"
@@ -312,11 +335,10 @@ def test_put_back_lock_oserror_is_a_problem_not_an_exception(tmp_path, monkeypat
 
 def test_ba347_put_back_lists_paths_through_the_worktree_port(tmp_path, monkeypatch):
     """Ba347d7cd28: exact path listings use W.git, never the generic G helpers."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
     real = W.git
@@ -334,7 +356,7 @@ def test_ba347_put_back_lists_paths_through_the_worktree_port(tmp_path, monkeypa
     monkeypatch.setattr(G, "unmerged", bypass)
     monkeypatch.setattr(W, "git", port)
 
-    paths, problems = RB._put_back(repo, "item", start)
+    paths, problems = _put_back(repo, "item", start)
 
     assert problems == [] and set(paths) == {"code.py", "new.py"}
     timeout = {"z": True, "timeout": G.LISTING_TIMEOUT}
@@ -349,11 +371,10 @@ def test_ba347_put_back_lists_paths_through_the_worktree_port(tmp_path, monkeypa
 
 def test_ba347_failed_worktree_path_listing_fails_closed(tmp_path, monkeypatch):
     """Ba347d7cd28: an unavailable listing is unknown, never an empty stage audit."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     real = W.git
 
     def port(where, *args, **kw):
@@ -368,7 +389,7 @@ def test_ba347_failed_worktree_path_listing_fails_closed(tmp_path, monkeypatch):
     monkeypatch.setattr(G, "unmerged", bypass)
     monkeypatch.setattr(W, "git", port)
 
-    paths, problems = RB._put_back(repo, "item", start)
+    paths, problems = _put_back(repo, "item", start)
 
     assert paths == []
     assert problems == ["git could not list or recompute the merge's own paths; nothing put back"]
@@ -403,7 +424,6 @@ def test_a_path_another_agent_restaged_after_the_merge_is_left_for_a_person(tmp_
 
 
 def test_a_path_main_renamed_is_still_known_as_the_merges(tmp_path):
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     _run(repo, "mv", "code.py", "renamed.py")
@@ -412,6 +432,12 @@ def test_a_path_main_renamed_is_still_known_as_the_merges(tmp_path):
     result = RB._merge_result(repo, "HEAD", "item")
     assert result
     assert "renamed.py" in (RB._own_paths(repo, "HEAD", result) or [])
+
+
+def _merge_staged_then_put_back(repo: Path):
+
+    _join(repo)
+    return _put_back(repo, "item", _run(repo, "rev-parse", "HEAD"))
 
 
 def test_a_path_both_sides_edited_is_put_back(tmp_path):
@@ -471,7 +497,7 @@ def test_the_merge_is_judged_against_the_head_it_started_from(tmp_path, monkeypa
         if args[:1] == ("merge",) and args[1:2] not in (("--abort",), ("--quit",)):
             if left["races"]:
                 left["races"] -= 1
-                assert real(where, "merge", "--no-ff", "--no-commit", "item").ok
+                assert _stage_attempt(real, where, args).ok
                 # the winner: another agent commits a change to shared.md on main
                 tmp = tmp_path / "other"
                 if not tmp.exists():
@@ -497,7 +523,7 @@ def test_the_merge_is_judged_against_the_head_it_started_from(tmp_path, monkeypa
     assert (repo / "shared.md").read_text() == "winner\none\n"
 
 
-def test_a_failed_squash_commit_with_a_failed_reset_puts_back_its_paths(tmp_path, monkeypatch):
+def test_a_failed_squash_commit_puts_back_its_paths_without_a_reset(tmp_path, monkeypatch):
     repo = _repo(tmp_path)
     real = W.git
 
@@ -505,7 +531,7 @@ def test_a_failed_squash_commit_with_a_failed_reset_puts_back_its_paths(tmp_path
         if args[:1] == ("commit",):
             return G.GitResult(128, "", RACE)
         if args[:2] == ("reset", "--merge"):
-            return G.GitResult(128, "", "error: Entry 'x' not uptodate. Cannot merge.")
+            raise AssertionError("shared reset is forbidden")
         return real(where, *args, **kw)
 
     monkeypatch.setattr(W, "git", git)
@@ -517,39 +543,3 @@ def test_a_failed_squash_commit_with_a_failed_reset_puts_back_its_paths(tmp_path
     assert not r.ok and "put back" in r.err
     assert _run(repo, "diff", "--cached", "--name-only") == ""
     assert (repo / "code.py").read_text() == "base\n" and not (repo / "new.py").exists()
-
-
-def test_a_same_commit_replacement_before_put_back_is_not_adopted_as_origin(tmp_path, monkeypatch):
-    """Origin is the marker observed as this attempt finishes, not peer state at rollback."""
-    repo = _repo(tmp_path)
-    real = W.git
-    real_after = M._after_lost_race
-    replaced = []
-
-    def losing_attempt(where, *args, **kw):
-        if args[:3] == ("merge", "--no-ff", "-m"):
-            staged = real(where, "merge", "--no-ff", "--no-commit", "item")
-            assert staged.ok, staged.err
-            return G.GitResult(128, "", RACE)
-        return real(where, *args, **kw)
-
-    def replace_before_put_back(*args, **kw):
-        assert real(repo, "merge", "--quit").ok
-        assert real(repo, "reset", "--merge").ok
-        restarted = real(repo, "merge", "--no-ff", "--no-commit", "item")
-        assert restarted.ok, restarted.err
-        replaced.append(restarted)
-        return real_after(*args, **kw)
-
-    monkeypatch.setattr(W, "git", losing_attempt)
-    monkeypatch.setattr(M, "_after_lost_race", replace_before_put_back)
-
-    r = M._merge_here(repo, Config(), "item", "merge item")
-
-    assert replaced
-    assert not r.ok
-    assert G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
-    assert _run(repo, "show", ":code.py") == "item"
-    assert _run(repo, "show", ":new.py") == "added by the item"
-    assert (repo / "code.py").read_text() == "item\n"
-    assert (repo / "new.py").read_text() == "added by the item\n"

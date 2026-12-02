@@ -220,3 +220,27 @@ def test_two_processes_each_keep_their_own_entry_in_the_shared_state(tree, tmp_p
         t.join()
     saved = N._load(tree)
     assert saved == {k: f"tip{i}" for i, k in enumerate(keys)}
+
+
+def test_side_branch_sync_merge_does_not_trigger_relevant_drift_notice(tree):
+    """B-drift-side-sync-echo: a side-branch sync merge merged into main must not trigger a
+    misleading 'touches your files' drift notice when HEAD already has that base change."""
+    git(tree, "switch", "-q", "main")
+    git(tree, "switch", "-q", "-c", "side")
+    commit(tree, "other.py")
+    git(tree, "switch", "-q", "main")
+    commit(tree, "a.py", "from-main\n")
+    git(tree, "switch", "-q", "-c", "feat-after-main")
+    commit(tree, "feat2.py")
+
+    git(tree, "switch", "-q", "side")
+    git(tree, "merge", "-q", "--no-ff", "-m", "sync main", "main")
+    git(tree, "switch", "-q", "main")
+    git(tree, "merge", "-q", "--no-ff", "-m", "merge side", "side")
+    git(tree, "switch", "-q", "feat-after-main")
+
+    assert N.line(tree, tree, "heartbeat", cfg=cfg_of(tree), item_globs=["a.py"]) == ""
+    said = N.line(
+        tree, tree, "hook", cfg=cfg_of(tree, notify="all"), item_globs=["a.py"], once=False
+    )
+    assert "none of your files" in said

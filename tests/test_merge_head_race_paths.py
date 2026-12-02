@@ -5,9 +5,10 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from test_merge_head_race import RACE, G, M, W, _repo, _run
+from test_merge_head_race import RACE, G, M, W, _join, _put_back, _repo, _run, _stage_attempt
 
 from ddflow.config import Config
+from ddflow.infra.worktree import _mergeroll as RB
 
 
 def test_b2f629796fa_a_kept_peer_path_is_never_lost_to_a_whole_tree_abort(tmp_path, monkeypatch):
@@ -25,7 +26,7 @@ def test_b2f629796fa_a_kept_peer_path_is_never_lost_to_a_whole_tree_abort(tmp_pa
 
     def git(where, *args, **kw):
         if args[:1] == ("merge",) and args[1:2] not in (("--abort",), ("--quit",)):
-            staged = real(where, "merge", "--no-ff", "--no-commit", "item")
+            staged = _stage_attempt(real, where, args)
             assert staged.ok, staged.err
             (repo / "code.py").write_text("the peer's replacement\n")
             assert G.run(repo, "add", "code.py").ok
@@ -57,7 +58,6 @@ def test_b2f629796fa_a_kept_peer_path_is_never_lost_to_a_whole_tree_abort(tmp_pa
 
 def test_restore_refuses_a_symlinked_parent_instead_of_writing_outside(tmp_path, monkeypatch):
     """Exclusive leaf creation must also protect every destination parent component."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     (repo / "nested").mkdir()
@@ -71,15 +71,15 @@ def test_restore_refuses_a_symlinked_parent_instead_of_writing_outside(tmp_path,
     _run(repo, "commit", "-qm", "item changes nested tool")
     _run(repo, "checkout", "-q", "main")
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
     original = RB._capture_for_put_back
     external = tmp_path / "external"
     external.mkdir()
 
-    def replace_parent_after_capture(tree, path, result, conflicted, start):
-        capture, problem = original(tree, path, result, conflicted, start)
+    def replace_parent_after_capture(tree, path, result, conflicted, start, **kwargs):
+        capture, problem = original(tree, path, result, conflicted, start, **kwargs)
         if path == "nested/tool.py" and not problem:
             (repo / "nested").rmdir()
             (repo / "nested").symlink_to(external, target_is_directory=True)
@@ -95,7 +95,6 @@ def test_restore_refuses_a_symlinked_parent_instead_of_writing_outside(tmp_path,
 
 def test_capture_return_creates_no_directory_beneath_a_peer_parent_symlink(tmp_path):
     """Parent creation itself must stay beneath a verified no-follow descriptor."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     _run(repo, "checkout", "-q", "item")
@@ -106,7 +105,7 @@ def test_capture_return_creates_no_directory_beneath_a_peer_parent_symlink(tmp_p
     _run(repo, "commit", "-qm", "item adds deeply nested tool")
     _run(repo, "checkout", "-q", "main")
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
     target.write_text("unique captured peer\n")
@@ -129,7 +128,6 @@ def test_capture_refuses_source_parent_symlink_instead_of_moving_external_file(
     tmp_path, monkeypatch
 ):
     """The capture source parent needs the same no-follow guarantee as publication."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     (repo / "nested").mkdir()
@@ -143,7 +141,7 @@ def test_capture_refuses_source_parent_symlink_instead_of_moving_external_file(
     _run(repo, "commit", "-qm", "item changes nested tool")
     _run(repo, "checkout", "-q", "main")
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
     original = RB._is_merge_output
@@ -170,7 +168,6 @@ def test_capture_refuses_source_parent_symlink_instead_of_moving_external_file(
 
 def test_unsupported_hardlink_fallback_cannot_chmod_a_peer_replacement(tmp_path, monkeypatch):
     """No-hardlink restoration retains capture and never chmods a pathname owned by a peer."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     (repo / "tool.sh").write_text("base executable\n")
@@ -184,7 +181,7 @@ def test_unsupported_hardlink_fallback_cannot_chmod_a_peer_replacement(tmp_path,
     _run(repo, "commit", "-qm", "item changes executable")
     _run(repo, "checkout", "-q", "main")
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
     real_chmod = os.chmod
@@ -214,22 +211,21 @@ def test_unsupported_hardlink_fallback_cannot_chmod_a_peer_replacement(tmp_path,
 
 def test_a_peer_path_created_during_restore_is_not_replaced_or_removed(tmp_path, monkeypatch):
     """The still-later capture-to-restore boundary is protected by the final operations too."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     original = RB._capture_for_put_back
 
-    def capture(tree, path, result, conflicted, start):
-        saved, problem = original(tree, path, result, conflicted, start)
+    def capture(tree, path, result, conflicted, start, **kwargs):
+        saved, problem = original(tree, path, result, conflicted, start, **kwargs)
         if not problem and path in {"code.py", "new.py"}:
             (repo / path).write_text(f"late peer replacement of {path}\n")
         return saved, problem
 
     monkeypatch.setattr(RB, "_capture_for_put_back", capture)
 
-    _paths, problems = RB._put_back(repo, "item", start)
+    _paths, problems = _put_back(repo, "item", start)
 
     assert (repo / "code.py").read_text() == "late peer replacement of code.py\n"
     assert (repo / "new.py").read_text() == "late peer replacement of new.py\n"

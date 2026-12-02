@@ -2211,7 +2211,9 @@
   "schema": "session_start@1",
   "shape": "object",
   "payload": [
-   "session"
+   "session",
+   "address",
+   "mailbox_token"
   ],
   "output_schema": {
    "type": "object",
@@ -2220,6 +2222,8 @@
      "const": "session_start@1"
     },
     "session": {},
+    "address": {},
+    "mailbox_token": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
@@ -3309,8 +3313,11 @@
   "shape": "object",
   "payload": [
    "now",
+   "match",
    "metrics",
-   "text"
+   "text",
+   "truncated",
+   "next"
   ],
   "output_schema": {
    "type": "object",
@@ -3319,8 +3326,11 @@
      "const": "paths@1"
     },
     "now": {},
+    "match": {},
     "metrics": {},
     "text": {},
+    "truncated": {},
+    "next": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
@@ -3582,8 +3592,13 @@
   "payload": [
    "to",
    "sent",
+   "pending",
+   "route",
    "wake",
-   "id"
+   "id",
+   "receipt",
+   "live",
+   "status"
   ],
   "output_schema": {
    "type": "object",
@@ -3593,8 +3608,13 @@
     },
     "to": {},
     "sent": {},
+    "pending": {},
+    "route": {},
     "wake": {},
     "id": {},
+    "receipt": {},
+    "live": {},
+    "status": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
@@ -3612,7 +3632,10 @@
   "shape": "object",
   "payload": [
    "messages",
-   "count"
+   "count",
+   "addresses",
+   "id",
+   "receipt"
   ],
   "output_schema": {
    "type": "object",
@@ -3622,6 +3645,9 @@
     },
     "messages": {},
     "count": {},
+    "addresses": {},
+    "id": {},
+    "receipt": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},

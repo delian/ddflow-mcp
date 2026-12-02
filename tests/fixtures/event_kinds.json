@@ -518,6 +518,7 @@
   },
   "item.completed": {
    "fields": {
+    "authors": ["list"],
     "changelog": ["dict", "str"],
     "chore": ["dict", "str"],
     "evidence": ["str"],
@@ -732,6 +733,7 @@
     "note": ["str"],
     "optimistic": ["list"],
     "resources": ["list"],
+    "session": ["str"],
     "ttl_s": ["int"],
     "worktree": ["str"]
    },
@@ -767,9 +769,11 @@
    "fields": {
     "at": ["float"],
     "branch": ["str"],
+    "event": ["str"],
     "globs": ["list"],
     "holder": ["str"],
     "resources": ["list"],
+    "session": ["str"],
     "worktree": ["str"]
    },
    "v": 1
@@ -1459,6 +1463,7 @@
     "borrowed": ["bool"],
     "branch": ["str"],
     "branch_head": ["str"],
+    "fork_before": ["str"],
     "gates": ["dict"],
     "landed_after": ["str"],
     "landed_before": ["str"],

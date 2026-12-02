@@ -6,16 +6,17 @@ import os
 from pathlib import Path
 
 import pytest
-from test_merge_head_race import G, _repo, _run
+from test_merge_head_race import _join, _put_back, _repo, _run
+
+from ddflow.infra.worktree import _mergeroll as RB
 
 
 def test_returning_a_peer_capture_preserves_its_inode_and_metadata(tmp_path, monkeypatch):
     """Protected non-merge output is returned, not copied into a different inode."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     original = RB._is_merge_output
     alias = tmp_path / "peer-hard-link"
     expected = {}
@@ -32,7 +33,7 @@ def test_returning_a_peer_capture_preserves_its_inode_and_metadata(tmp_path, mon
 
     monkeypatch.setattr(RB, "_is_merge_output", checked)
 
-    _paths, problems = RB._put_back(repo, "item", start)
+    _paths, problems = _put_back(repo, "item", start)
     after = (repo / "code.py").stat()
     before = expected["stat"]
 
@@ -44,11 +45,10 @@ def test_returning_a_peer_capture_preserves_its_inode_and_metadata(tmp_path, mon
 
 
 def test_an_interrupt_after_capture_returns_the_entry_before_propagating(tmp_path, monkeypatch):
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
 
@@ -66,18 +66,17 @@ def test_an_interrupt_after_capture_returns_the_entry_before_propagating(tmp_pat
 
 def test_put_back_recovers_an_entry_left_by_an_uncatchable_termination(tmp_path):
     """The original relative path is recoverable even without an in-process exception."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     (repo / "code.py").write_text("unique peer bytes captured before a crash\n")
     result = RB._merge_result(repo, start, "item")
     assert result
     capture, problem = RB._capture_for_put_back(repo, "code.py", result, False, start)
     assert capture and problem  # capture returned to the caller, then the process "died"
 
-    _paths, problems = RB._put_back(repo, "item", start)
+    _paths, problems = _put_back(repo, "item", start)
 
     assert any("code.py" in problem for problem in problems)
     assert (repo / "code.py").read_text() == "unique peer bytes captured before a crash\n"
@@ -87,7 +86,6 @@ def test_put_back_recovers_an_entry_left_by_an_uncatchable_termination(tmp_path)
 @pytest.mark.parametrize("path", [".gitignore", "nested/.gitignore"])
 def test_crash_recovery_restores_root_and_nested_gitignore_captures(tmp_path, path):
     """Scratch ignore metadata cannot collide with, or hide, a captured repository path."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     _run(repo, "checkout", "-q", "item")
@@ -98,7 +96,7 @@ def test_crash_recovery_restores_root_and_nested_gitignore_captures(tmp_path, pa
     _run(repo, "commit", "-qm", f"item adds {path}")
     _run(repo, "checkout", "-q", "main")
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
     target.write_text("unique peer ignore rules\n")
@@ -107,7 +105,7 @@ def test_crash_recovery_restores_root_and_nested_gitignore_captures(tmp_path, pa
     assert capture and problem  # a changed peer entry, stranded as if the process now died
     assert not target.exists()
 
-    _paths, problems = RB._put_back(repo, "item", start)
+    _paths, problems = _put_back(repo, "item", start)
 
     assert target.read_text() == "unique peer ignore rules\n"
     assert any(path in message for message in problems)
@@ -116,16 +114,15 @@ def test_crash_recovery_restores_root_and_nested_gitignore_captures(tmp_path, pa
 
 def test_recovery_ignores_an_unowned_matching_directory(tmp_path):
     """A name prefix is not ownership evidence, and unknown directories are never deleted."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     unknown = repo / ".ddflow-put-back-notes"
     unknown.mkdir()
     (unknown / "design.md").write_text("not a ddflow capture\n")
 
-    RB._put_back(repo, "item", start)
+    _put_back(repo, "item", start)
 
     assert (unknown / "design.md").read_text() == "not a ddflow capture\n"
     assert not (repo / "design.md").exists()
@@ -133,18 +130,17 @@ def test_recovery_ignores_an_unowned_matching_directory(tmp_path):
 
 def test_recovery_ignores_an_unowned_binary_marker_without_reading_it_as_text(tmp_path):
     """Unknown marker bytes/types are not ownership evidence and cannot abort the put-back."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     unknown = repo / ".ddflow-put-back-binary"
     payload = unknown / "payload"
     payload.mkdir(parents=True)
     (unknown / "CAPTURE").write_bytes(b"\xff" * 100_000)
     (payload / "design.md").write_text("unknown large binary marker\n")
 
-    _paths, problems = RB._put_back(repo, "item", start)
+    _paths, problems = _put_back(repo, "item", start)
 
     assert problems == []
     assert (payload / "design.md").read_text() == "unknown large binary marker\n"
@@ -153,11 +149,10 @@ def test_recovery_ignores_an_unowned_binary_marker_without_reading_it_as_text(tm
 
 def test_a_suppressed_capture_type_probe_is_not_confirmed_empty_recovery(tmp_path, monkeypatch):
     """A false-looking captured entry is unknown, not permission to delete an empty scratch."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
     (repo / "code.py").write_text("only known peer bytes\n")
@@ -179,7 +174,7 @@ def test_a_suppressed_capture_type_probe_is_not_confirmed_empty_recovery(tmp_pat
     monkeypatch.setattr(Path, "rglob", include_capture)
     monkeypatch.setattr(Path, "is_file", suppressed_type_probe)
 
-    _paths, problems = RB._put_back(repo, "item", start)
+    _paths, problems = _put_back(repo, "item", start)
 
     assert problems
     if capture[0].exists():
@@ -190,11 +185,10 @@ def test_a_suppressed_capture_type_probe_is_not_confirmed_empty_recovery(tmp_pat
 
 def test_an_unreadable_abandoned_payload_is_retained_not_raised(tmp_path):
     """A denied capture scan is an actionable retained recovery, never an empty cleanup."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
     (repo / "code.py").write_text("peer capture whose payload becomes unreadable\n")
@@ -211,7 +205,7 @@ def test_an_unreadable_abandoned_payload_is_retained_not_raised(tmp_path):
             pass
         else:
             pytest.skip("this filesystem or privilege level cannot manufacture directory denial")
-        _paths, problems = RB._put_back(repo, "item", start)
+        _paths, problems = _put_back(repo, "item", start)
     finally:
         payload.chmod(previous_mode)
 
@@ -223,18 +217,16 @@ def test_restart_recovery_does_not_steal_a_live_capture(tmp_path, monkeypatch):
     """A concurrent put-back's in-flight capture is not mistaken for a crashed one."""
     import threading
 
-    from ddflow.infra.worktree import _mergeroll as RB
-
     repo = _repo(tmp_path)
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     original = RB._capture_for_put_back
     entered = threading.Event()
     release = threading.Event()
     captured = {}
 
-    def pause_live_capture(tree, path, result, conflicted, start):
-        capture, problem = original(tree, path, result, conflicted, start)
+    def pause_live_capture(tree, path, result, conflicted, start, **kwargs):
+        capture, problem = original(tree, path, result, conflicted, start, **kwargs)
         if path == "code.py" and not problem and not entered.is_set():
             captured["scratch"] = capture[0]
             entered.set()
@@ -242,11 +234,11 @@ def test_restart_recovery_does_not_steal_a_live_capture(tmp_path, monkeypatch):
         return capture, problem
 
     monkeypatch.setattr(RB, "_capture_for_put_back", pause_live_capture)
-    first = threading.Thread(target=lambda: RB._put_back(repo, "item", start))
+    first = threading.Thread(target=lambda: _put_back(repo, "item", start))
     first.start()
     assert entered.wait(5)
     try:
-        RB._put_back(repo, "item", start)
+        _put_back(repo, "item", start)
         live_scratch_survived = captured["scratch"].exists()
     finally:
         release.set()
@@ -258,11 +250,10 @@ def test_restart_recovery_does_not_steal_a_live_capture(tmp_path, monkeypatch):
 
 def test_an_unreadable_capture_marker_is_unknown_not_anonymous(tmp_path):
     """Denied ownership evidence names retained recovery instead of silently skipping it."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
     (repo / "code.py").write_text("peer bytes behind an unreadable marker\n")
@@ -278,7 +269,7 @@ def test_an_unreadable_capture_marker_is_unknown_not_anonymous(tmp_path):
             pass
         else:
             pytest.skip("this filesystem or privilege level cannot manufacture marker denial")
-        _paths, problems = RB._put_back(repo, "item", start)
+        _paths, problems = _put_back(repo, "item", start)
     finally:
         marker.chmod(previous_mode)
 
@@ -288,7 +279,6 @@ def test_an_unreadable_capture_marker_is_unknown_not_anonymous(tmp_path):
 
 def test_crash_recovery_recreates_a_nested_symlink_parent(tmp_path):
     """The exact link entry can return even after its original parent disappeared."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     _run(repo, "checkout", "-q", "item")
@@ -298,7 +288,7 @@ def test_crash_recovery_recreates_a_nested_symlink_parent(tmp_path):
     _run(repo, "commit", "-qm", "item adds nested link")
     _run(repo, "checkout", "-q", "main")
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
     link = repo / "nested" / "link"
@@ -309,7 +299,7 @@ def test_crash_recovery_recreates_a_nested_symlink_parent(tmp_path):
     assert capture and problem
     (repo / "nested").rmdir()
 
-    _paths, problems = RB._put_back(repo, "item", start)
+    _paths, problems = _put_back(repo, "item", start)
 
     assert any("nested/link" in message for message in problems)
     assert link.is_symlink() and os.readlink(link) == "./peer-target"
@@ -319,12 +309,11 @@ def test_crash_recovery_recreates_a_nested_symlink_parent(tmp_path):
 def test_successful_put_back_reports_capture_cleanup_permission_error(tmp_path, monkeypatch):
     """A real cleanup denial remains an explicit problem after HEAD was restored."""
     if os.name == "nt" or os.geteuid() == 0:
-        pytest.skip("directory mode denial requires an unprivileged POSIX process")
-    from ddflow.infra.worktree import _mergeroll as RB
+        pytest.skip("directory mode denial is POSIX-specific and does not bind uid 0")
 
     repo = _repo(tmp_path)
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
     real_restore = RB._restore_head_exclusive
@@ -360,7 +349,6 @@ def test_successful_put_back_reports_capture_cleanup_permission_error(tmp_path, 
 @pytest.mark.parametrize("payload_kind", ["missing", "regular-file"])
 def test_marked_capture_with_a_damaged_payload_is_named_and_retained(tmp_path, payload_kind):
     """Once the marker proves ownership, missing payload evidence is never silently skipped."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     scratch = tmp_path / ".ddflow-put-back-damaged"
     scratch.mkdir()
@@ -376,8 +364,6 @@ def test_marked_capture_with_a_damaged_payload_is_named_and_retained(tmp_path, p
 
 def test_capture_cleanup_denial_probe_is_skipped_under_uid_zero(tmp_path, monkeypatch):
     """A privileged process cannot manufacture a mode-bit denial, so the probe must skip."""
-    if os.name == "nt":
-        pytest.skip("uid-zero mode denial probes are POSIX-specific")
     monkeypatch.setattr(os, "geteuid", lambda: 0)
     with pytest.raises(pytest.skip.Exception):
         test_successful_put_back_reports_capture_cleanup_permission_error(tmp_path, monkeypatch)
@@ -385,9 +371,6 @@ def test_capture_cleanup_denial_probe_is_skipped_under_uid_zero(tmp_path, monkey
 
 def test_capture_cleanup_denial_probe_detects_capability_bypass(tmp_path, monkeypatch):
     """A successful directory-create probe must skip even without uid 0."""
-    if os.name == "nt":
-        pytest.skip("directory mode denial capability probes are POSIX-specific")
-    monkeypatch.setattr(os, "geteuid", lambda: 1001)
     probe_name = ".ddflow-capture-cleanup-mode-probe"
     real_mkdir = Path.mkdir
 

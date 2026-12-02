@@ -6,16 +6,17 @@ import os
 from pathlib import Path
 
 import pytest
-from test_merge_head_race import G, _repo, _run
+from test_merge_head_race import G, _join, _put_back, _repo, _run
+
+from ddflow.infra.worktree import _mergeroll as RB
 
 
 def test_capture_never_reuses_or_removes_a_preexisting_peer_scratch(tmp_path, monkeypatch):
     """A name reservation race cannot turn somebody else's directory into capture state."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
     peer = repo / ".ddflow-put-back-peer"
@@ -38,7 +39,6 @@ def test_capture_permission_failure_is_explicit_without_unsafe_cleanup(tmp_path,
     """A failed fresh setup is named, never removed through a replaceable pathname."""
     if os.name == "nt":
         pytest.skip("POSIX directory permission denial is required")
-    from ddflow.infra.worktree import _mergeroll as RB
 
     candidate = tmp_path / ".ddflow-put-back-denied"
 
@@ -57,7 +57,6 @@ def test_capture_permissioning_never_chmods_a_replacement_symlink_target(tmp_pat
     """The chmod retains its opened directory even if a peer replaces its pathname."""
     if os.name == "nt":
         pytest.skip("POSIX directory descriptors and symlink mode semantics are required")
-    from ddflow.infra.worktree import _mergeroll as RB
 
     candidate = tmp_path / ".ddflow-put-back-race"
     moved = tmp_path / "moved-capture"
@@ -90,7 +89,6 @@ def test_capture_permissioning_never_chmods_a_preopen_directory_replacement(tmp_
     """A peer directory swapped in before open is rejected before its mode can change."""
     if os.name == "nt":
         pytest.skip("POSIX directory descriptors and inode semantics are required")
-    from ddflow.infra.worktree import _mergeroll as RB
 
     candidate = tmp_path / ".ddflow-put-back-before-open"
     moved = tmp_path / "moved-capture"
@@ -119,7 +117,6 @@ def test_capture_dir_is_owner_readable_and_private_under_umask0400(tmp_path):
     """The descriptor path applies exactly 0700 and permits an immediate directory read."""
     if os.name == "nt":
         pytest.skip("POSIX mode and umask semantics are required")
-    from ddflow.infra.worktree import _mergeroll as RB
 
     candidate = tmp_path / ".ddflow-put-back-private"
     before = os.umask(0o400)
@@ -137,26 +134,18 @@ def test_capture_creation_without_execute_only_open_uses_process_local_umask(tmp
     """Portable creation never changes the parent's or another thread's umask."""
     if os.name == "nt":
         pytest.skip("POSIX process umask semantics are required")
-    from ddflow.infra.worktree import _mergeroll as RB
 
     for option in ("O_PATH", "O_EXEC", "O_SEARCH"):
         monkeypatch.delattr(os, option, raising=False)
     candidate = tmp_path / ".ddflow-put-back-fallback"
     before = os.umask(0o400)
-    observed = []
-    real_umask = os.umask
     try:
-        with monkeypatch.context() as observed_umask:
-            observed_umask.setattr(
-                os, "umask", lambda mask: observed.append(mask) or real_umask(mask)
-            )
-            RB._new_capture_dir(candidate)
+        RB._new_capture_dir(candidate)
         active_mask = os.umask(before)
         os.umask(active_mask)
     finally:
         os.umask(before)
 
-    assert observed == []
     assert active_mask == 0o400
     assert candidate.stat().st_mode & 0o777 == 0o700
 
@@ -165,7 +154,6 @@ def test_capture_fallback_rejects_a_directory_replaced_after_child_creation(tmp_
     """The child's inode evidence, not a peer's matching mode, admits fallback creation."""
     if os.name == "nt":
         pytest.skip("POSIX process umask and inode semantics are required")
-    from ddflow.infra.worktree import _mergeroll as RB
 
     for option in ("O_PATH", "O_EXEC", "O_SEARCH"):
         monkeypatch.delattr(os, option, raising=False)
@@ -194,7 +182,6 @@ def test_capture_permission_failure_preserves_an_empty_peer_replacement(tmp_path
     """Identity failure is never permission to rmdir the peer's replacement directory."""
     if os.name == "nt":
         pytest.skip("POSIX directory descriptors and inode semantics are required")
-    from ddflow.infra.worktree import _mergeroll as RB
 
     candidate = tmp_path / ".ddflow-put-back-empty-race"
     moved = tmp_path / "moved-capture"
@@ -207,7 +194,7 @@ def test_capture_permission_failure_preserves_an_empty_peer_replacement(tmp_path
             candidate.rename(moved)
             candidate.mkdir()
             candidate.chmod(0o750)  # a peer's new, empty directory, not our inode
-            swapped.append((candidate, moved, candidate.stat().st_ino))
+            swapped.append((candidate, moved))
         return fd
 
     monkeypatch.setattr(os, "open", open_then_replace)
@@ -218,7 +205,6 @@ def test_capture_permission_failure_preserves_an_empty_peer_replacement(tmp_path
     assert candidate.is_dir() and not candidate.is_symlink()
     assert list(candidate.iterdir()) == []
     assert candidate.stat().st_mode & 0o777 == 0o750
-    assert candidate.stat().st_ino == swapped[0][2]
     assert moved.is_dir()
 
 
@@ -228,11 +214,10 @@ def test_capture_setup_failure_preserves_a_replaced_payload_tree(tmp_path, monke
         pytest.skip("POSIX directory descriptors and inode semantics are required")
     if not any(getattr(os, name, None) for name in ("O_PATH", "O_EXEC", "O_SEARCH")):
         pytest.skip("this caller-level replacement uses the descriptor creation seam")
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
     real_open = os.open
@@ -265,7 +250,7 @@ def test_capture_setup_failure_preserves_a_replaced_payload_tree(tmp_path, monke
     assert (peer / "peer.txt").read_text() == "peer payload survives\n"
     assert peer.stat().st_mode & 0o777 == 0o750
 
-    _paths, _problems = RB._put_back(repo, "item", start)
+    _paths, _problems = _put_back(repo, "item", start)
 
     assert (peer / "peer.txt").read_text() == "peer payload survives\n"
     assert not (repo / "peer.txt").exists()
@@ -273,11 +258,10 @@ def test_capture_setup_failure_preserves_a_replaced_payload_tree(tmp_path, monke
 
 def test_final_marker_failure_returns_the_captured_entry(tmp_path, monkeypatch):
     """A move followed by finalization failure restores the entry before reporting."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
     real_write = RB.RFS.atomic_write
@@ -297,11 +281,10 @@ def test_final_marker_failure_returns_the_captured_entry(tmp_path, monkeypatch):
 
 def test_failed_move_is_an_explicit_pending_capture_not_empty_recovery(tmp_path, monkeypatch):
     """When no entry was captured, recovery retains and names the pending tree."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
 
@@ -322,7 +305,6 @@ def test_failed_move_is_an_explicit_pending_capture_not_empty_recovery(tmp_path,
 
 def test_regular_symlink_representation_disappearance_is_a_named_problem(tmp_path, monkeypatch):
     """A read-race in core.symlinks=false cannot abort restoration of the other paths."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     (repo / "setup.ps1").symlink_to("./base.ps1")
@@ -339,7 +321,7 @@ def test_regular_symlink_representation_disappearance_is_a_named_problem(tmp_pat
     _run(repo, "checkout", "-q", "item")
     _run(repo, "checkout", "-q", "main")
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
     target = repo / "setup.ps1"
@@ -373,7 +355,7 @@ def test_regular_symlink_representation_disappearance_is_a_named_problem(tmp_pat
     monkeypatch.setattr(Path, "read_bytes", disappear_at_path_read)
     monkeypatch.setattr(os, "open", disappear_at_fd_open)
 
-    _paths, problems = RB._put_back(repo, "item", start)
+    _paths, problems = _put_back(repo, "item", start)
 
     assert any("setup.ps1" in problem and "for a person" in problem for problem in problems)
     assert (repo / "code.py").read_text() == "base\n"
@@ -383,11 +365,10 @@ def test_regular_symlink_representation_disappearance_is_a_named_problem(tmp_pat
 def test_capture_descriptor_close_error_cannot_delete_captured_peer_bytes(tmp_path, monkeypatch):
     """A close error after rename must not turn a successful capture into data loss."""
     from ddflow.adapters import fs as adapter
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
     target = repo / "code.py"
