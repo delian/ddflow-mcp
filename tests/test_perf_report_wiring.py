@@ -15,7 +15,7 @@ from metrics_fixture import finished, frozen
 from ddflow.config import Config
 from ddflow.services.metrics.facts import collect
 from ddflow.services.metrics.providers import Context
-from ddflow.services.perf import render_text, report, store
+from ddflow.services.perf import render_text, report, store, wiring
 
 
 def _ctx(log: Log, cfg: Config | None = None) -> Context:
@@ -144,14 +144,14 @@ def test_flaky_rate_and_quarantine_proposal_wired_when_repo_given(tmp_path):
 
 
 def test_store_maintain_wires_retention_redaction(tmp_path):
-    """retention must be wired through store so non-allowlist fields are redacted."""
+    """retention must be wired through wiring.maintain_rings so non-allowlist fields are redacted."""
     ring = store.ring_path(tmp_path, "gate_ci")
     ring.parent.mkdir(parents=True, exist_ok=True)
     ring.write_text(
         json.dumps({"t": 100.0, "env": "e", "value": 1.0, "secret": "leak"}) + "\n",
         encoding="utf-8",
     )
-    _kept, notes = store.maintain(tmp_path, "gate_ci", now=200.0)
+    notes = wiring.maintain_rings(tmp_path, now=200.0)
     assert any("secret" in n for n in notes)
     data = json.loads(ring.read_text(encoding="utf-8").strip())
     assert "secret" not in data
@@ -173,10 +173,19 @@ def test_prop_flow_prop_tests_and_path_effect_are_wired():
         "workers": 4,
         "per_file": {"tests/test_slow.py": 95.0, "tests/test_fast.py": 5.0},
     }
-    rep = report.build(_ctx(log, cfg), minimum=1, test_rollup=rollup)
-    proposal_kinds = {f.get("proposal_kind") for f in rep.findings if f.get("kind") == "proposal"}
+    rep = report.build(
+        _ctx(log, cfg),
+        minimum=1,
+        test_rollup=rollup,
+        lease_globs={"ddflow/big.py": 200.0},
+    )
+    proposals = [f for f in rep.findings if f.get("kind") == "proposal"]
+    proposal_kinds = {f.get("proposal_kind") for f in proposals}
     assert "narrow_globs" in proposal_kinds
     assert "shard" in proposal_kinds
+    shard = next(f for f in proposals if f.get("proposal_kind") == "shard")
+    assert shard["expected_saving_s_run"] is not None
+    assert shard["risk"]
     assert rep.path_effect and "metrics" in rep.path_effect
 
 

@@ -164,27 +164,7 @@ def _cycle_split(ctx: Context, minimum: int) -> dict:
 
 def _waits(ctx: Context, minimum: int) -> dict[str, dict]:
     """Lease (a refused claim) and merge (branch landed) wait, as p50/p90/max seconds."""
-    lease_wait: list[float] = []
-    for item, waits in ctx.facts.waits.items():
-        span = ctx.facts.spans.get(item)
-        if (
-            span is not None
-            and span.first_claim is not None
-            and ctx.in_scope(item, span.first_claim)
-        ):
-            before = [w for w in waits if w <= span.first_claim]
-            if before:
-                lease_wait.append(span.first_claim - min(before))
-    merge_wait: list[float] = []
-    for item, merged in ctx.facts.merges.items():
-        span = ctx.facts.spans.get(item)
-        if (
-            span is not None
-            and span.completed_at is not None
-            and span.completed_at <= merged[0]
-            and ctx.in_scope(item, span.completed_at)
-        ):
-            merge_wait.append(merged[0] - span.completed_at)
+    lease_wait, merge_wait = wiring.stage_waits(ctx)
     return {
         "lease": stat(lease_wait, minimum),
         "merge": stat(merge_wait, minimum),
@@ -224,6 +204,7 @@ def build(
     test_rollup: dict | None = None,
     file_sizes: dict[str, int] | None = None,
     selection_runs: list[dict] | None = None,
+    lease_globs: dict[str, float] | None = None,
 ) -> Report:
     """The report data as one structure. Deterministic for the same log and config."""
     cfg = ctx.cfg or Config()
@@ -234,6 +215,7 @@ def build(
         test_rollup=test_rollup,
         file_sizes=file_sizes,
         selection_runs=selection_runs,
+        lease_globs=lease_globs,
     )
     not_collected = dict(NOT_COLLECTED)
     not_collected.pop("findings", None)

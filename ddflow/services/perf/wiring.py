@@ -15,7 +15,7 @@ from ddflow.core import perfdetect
 from ddflow.services.metrics.providers import Context
 from ddflow.services.metrics.summary import gate_durations
 
-from . import budgets, flakyrate, path_effect, prop_flow, prop_tests
+from . import budgets, flakyrate, path_effect, prop_flow, prop_tests, retention
 
 
 def _detect_knobs(pm: PerfMetricsConfig) -> perfdetect.DetectKnobs:
@@ -30,9 +30,8 @@ def _detect_knobs(pm: PerfMetricsConfig) -> perfdetect.DetectKnobs:
     )
 
 
-def _stage_waits(ctx: Context) -> tuple[dict[str, float], list[float], list[float]]:
-    """Collect per-item lease waits, all lease waits, and all merge waits in scope."""
-    per_item_lease: dict[str, float] = {}
+def stage_waits(ctx: Context) -> tuple[list[float], list[float]]:
+    """Collect all lease waits and merge waits (seconds) for items in scope."""
     lease_waits: list[float] = []
     for item, waits in ctx.facts.waits.items():
         span = ctx.facts.spans.get(item)
@@ -43,9 +42,7 @@ def _stage_waits(ctx: Context) -> tuple[dict[str, float], list[float], list[floa
         ):
             before = [w for w in waits if w <= span.first_claim]
             if before:
-                wait_s = span.first_claim - min(before)
-                per_item_lease[item] = wait_s
-                lease_waits.append(wait_s)
+                lease_waits.append(span.first_claim - min(before))
     merge_waits: list[float] = []
     for item, merged in ctx.facts.merges.items():
         span = ctx.facts.spans.get(item)
@@ -56,7 +53,7 @@ def _stage_waits(ctx: Context) -> tuple[dict[str, float], list[float], list[floa
             and ctx.in_scope(item, span.completed_at)
         ):
             merge_waits.append(merged[0] - span.completed_at)
-    return per_item_lease, lease_waits, merge_waits
+    return lease_waits, merge_waits
 
 
 def budget_findings(
@@ -66,7 +63,7 @@ def budget_findings(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Run ``budgets.checks`` on gate durations, stage waits, and optional test-file times."""
     pm = ctx.cfg.perf_metrics
-    _per_item_lease, lease_waits, merge_waits = _stage_waits(ctx)
+    lease_waits, merge_waits = stage_waits(ctx)
     gate_vals = [secs for _o, secs in gate_durations(ctx)]
     measured: dict[str, list[float]] = {}
     if gate_vals:
@@ -148,24 +145,44 @@ def drift_findings(ctx: Context, *, env_key: str = "") -> list[dict[str, Any]]:
     return out
 
 
-def flow_findings(ctx: Context) -> list[dict[str, Any]]:
-    """Run ``prop_flow`` proposals over the window's stage waits."""
+def flow_findings(
+    ctx: Context,
+    *,
+    lease_globs: dict[str, float] | None = None,
+) -> list[dict[str, Any]]:
+    """Run ``prop_flow`` proposals over project-relative glob lease waits."""
     pm = ctx.cfg.perf_metrics
-    per_item_lease, _lease_waits, _merge_waits = _stage_waits(ctx)
     out: list[dict[str, Any]] = []
-    p = prop_flow.propose_narrow_globs(per_item_lease, pm)
-    if p is not None:
-        out.append(
-            {
-                "kind": "proposal",
-                "proposal_kind": p.kind,
-                "advice": p.advice,
-                "evidence": p.evidence,
-                "because": p.because,
-                "next_call": p.next_call(),
-            }
-        )
+    if lease_globs:
+        p = prop_flow.propose_narrow_globs(lease_globs, pm)
+        if p is not None:
+            out.append(
+                {
+                    "kind": "proposal",
+                    "proposal_kind": p.kind,
+                    "advice": p.advice,
+                    "evidence": p.evidence,
+                    "because": p.because,
+                    "next_call": p.next_call(),
+                }
+            )
     return out
+
+
+def _test_proposal_entry(p: prop_tests.Proposal) -> dict[str, Any]:
+    return {
+        "kind": "proposal",
+        "proposal_kind": p.kind,
+        "advice": p.advice,
+        "evidence": p.evidence,
+        "sample_size": p.sample_size,
+        "effect_size": p.effect_size,
+        "expected_saving_s_run": p.expected_saving_s_run,
+        "expected_saving_s_day": p.expected_saving_s_day,
+        "risk": p.risk,
+        "because": p.because,
+        "next_call": p.next_call(),
+    }
 
 
 def test_findings(
@@ -183,47 +200,14 @@ def test_findings(
         for p in prop_tests.propose_split_files(
             test_rollup, sizes=file_sizes, max_file_bytes=max_bytes, cfg=pm
         ):
-            out.append(
-                {
-                    "kind": "proposal",
-                    "proposal_kind": p.kind,
-                    "advice": p.advice,
-                    "evidence": p.evidence,
-                    "sample_size": p.sample_size,
-                    "effect_size": p.effect_size,
-                    "because": p.because,
-                    "next_call": p.next_call(),
-                }
-            )
+            out.append(_test_proposal_entry(p))
         shard_or_workers = prop_tests.propose_shard_or_workers(test_rollup, cfg=pm)
         if shard_or_workers is not None:
-            out.append(
-                {
-                    "kind": "proposal",
-                    "proposal_kind": shard_or_workers.kind,
-                    "advice": shard_or_workers.advice,
-                    "evidence": shard_or_workers.evidence,
-                    "sample_size": shard_or_workers.sample_size,
-                    "effect_size": shard_or_workers.effect_size,
-                    "because": shard_or_workers.because,
-                    "next_call": shard_or_workers.next_call(),
-                }
-            )
+            out.append(_test_proposal_entry(shard_or_workers))
     if selection_runs is not None:
         sel = prop_tests.propose_selection(selection_runs, cfg=pm)
         if sel is not None:
-            out.append(
-                {
-                    "kind": "proposal",
-                    "proposal_kind": sel.kind,
-                    "advice": sel.advice,
-                    "evidence": sel.evidence,
-                    "sample_size": sel.sample_size,
-                    "effect_size": sel.effect_size,
-                    "because": sel.because,
-                    "next_call": sel.next_call(),
-                }
-            )
+            out.append(_test_proposal_entry(sel))
     return out
 
 
@@ -245,6 +229,22 @@ def flaky_section(ctx: Context, repo: Path | None) -> tuple[dict[str, Any], list
     return view, findings
 
 
+def maintain_rings(
+    repo: Path,
+    now: float,
+    cfg: PerfMetricsConfig | None = None,
+) -> list[str]:
+    """Run ``retention.compact`` across all local perf rings under ``repo``."""
+    perf_dir = repo / ".ddflow" / "local" / "perf"
+    if not perf_dir.exists():
+        return []
+    notes: list[str] = []
+    for path in sorted(perf_dir.glob("*.jsonl")):
+        _kept, ring_notes = retention.compact(repo, path.stem, now, cfg)
+        notes.extend(ring_notes)
+    return notes
+
+
 def analyze(
     ctx: Context,
     *,
@@ -252,6 +252,7 @@ def analyze(
     test_rollup: dict | None = None,
     file_sizes: dict[str, int] | None = None,
     selection_runs: list[dict[str, Any]] | None = None,
+    lease_globs: dict[str, float] | None = None,
     env_key: str = "",
 ) -> dict[str, Any]:
     """Run all wired perf analyzers and return findings, blocked refusals, path_effect, and flaky_rate."""
@@ -266,11 +267,13 @@ def analyze(
     )
     b_findings, blocked = budget_findings(ctx, test_file_durations=test_file_durations)
     d_findings = drift_findings(ctx, env_key=env_key)
-    f_findings = flow_findings(ctx)
+    f_findings = flow_findings(ctx, lease_globs=lease_globs)
     t_findings = test_findings(
         ctx, test_rollup=test_rollup, file_sizes=file_sizes, selection_runs=selection_runs
     )
     flaky_rate, q_findings = flaky_section(ctx, repo)
+    if repo is not None:
+        maintain_rings(repo, ctx.now, ctx.cfg.perf_metrics)
     effect = path_effect.effect(ctx, env_key=env_key)
     return {
         "findings": b_findings + d_findings + f_findings + t_findings + q_findings,
@@ -286,5 +289,7 @@ __all__ = [
     "drift_findings",
     "flaky_section",
     "flow_findings",
+    "maintain_rings",
+    "stage_waits",
     "test_findings",
 ]
