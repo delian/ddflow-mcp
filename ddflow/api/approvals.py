@@ -166,9 +166,7 @@ def approvals_request(
                       state=provider(st, item, target, {}))  # fmt: skip
     except (UnknownVerb, ValueError) as exc:
         return O.failed("approvals.request", str(exc))
-    filed = R.file(
-        log, cfg, st, canon, reason=reason, dedupe=not PO.retry_armed(cfg, canon)
-    )
+    filed = R.file(log, cfg, st, canon, reason=reason, dedupe=not PO.retry_armed(cfg, canon))
     word = "requested" if filed.new else "is still waiting"
     return O.ok(
         "approvals.request", id=filed.id, new=filed.new, digest=filed.digest,
