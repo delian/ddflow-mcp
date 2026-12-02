@@ -171,6 +171,7 @@ def test_auto_accepted_partial_window_re_verifies_at_harness_level(log, cfg, rep
     from ddflow.infra.log import EventLog
     from ddflow.services import gate_accept as GA
 
+    cfg.root = repo
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "T1", "--title", "T1", "--globs", "t.py")
     baseline = {
@@ -206,9 +207,45 @@ def test_auto_accepted_partial_window_re_verifies_at_harness_level(log, cfg, rep
     spent = C.operator_gate(log, cfg, canon, approval_id=row["id"])
     assert spent.ok and spent.stamp["level"] == 2
 
-    without_witness = dict(got)
-    without_witness.pop("window_eligible")
-    assert E.verified_level(without_witness, cfg) == 1
+    # Legacy witness metadata is diagnostic only: the real accepted state itself proves L2.
+    legacy_metadata = dict(got)
+    legacy_metadata.pop("window_eligible")
+    assert E.verified_level(legacy_metadata, cfg) == 2
+
+
+def test_a_copied_window_eligibility_flag_cannot_upgrade_a_person_only_approval(log, cfg, repo):
+    from ddflow.infra.log import EventLog
+    from ddflow.services import gate_accept as GA
+    from ddflow.services.actors import resolve_actor
+
+    cfg.root = repo
+    cfg.approvals.standing_verbs = ["approve.partial"]
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "T1", "--globs", "t.py")
+    baseline = {"red": True, "base": "main", "ids": ["tests/baseline.py::test_x"],
+                "auto": {"accepted": False, "ids": ["tests/baseline.py::test_x"]}}
+    EventLog(repo, "ddflow-gate-run").append(
+        "gate.partial", "T1",
+        {"gate": "unit_tests", "by": "ddflow", "reason": "person-only baseline failure",
+         "evidence": {"baseline": baseline}},
+    )
+    item = _state(log).items["T1"]
+    assert GA.person_only(item, "unit_tests")
+    canon = _canon(verb="approve.partial", target="unit_tests", state=GA.digest(item, "unit_tests"))
+    row = _file(log, cfg, canon)
+    _transcript(
+        cfg, "copying-eligibility-is-not-authority",
+        [_asked(row["text"]), _answered(row["text"], H.window_label(row["id"]))],
+    )
+    actor = resolve_actor(cfg, "harness:partial-window-malicious",
+                          credential_role=cfg.agent.operator_role, authenticated=True)
+    forged = E.answer(
+        log, cfg, row["id"], E.APPROVED, actor=actor, digest=row["digest"], via=H.VIA,
+        level=2, proof="U1", window_eligible=True,
+    )
+    assert forged["outcome"] == "approved"
+    assert E.verified_level(forged, cfg) == 1
+    assert not C.operator_gate(log, cfg, canon, approval_id=row["id"]).ok
 
 
 def test_ineligible_partial_window_is_not_attested_spent_or_written(log, cfg, repo):

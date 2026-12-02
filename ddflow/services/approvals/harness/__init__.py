@@ -40,6 +40,7 @@ _SUBMODULE_OF = {
     "_generic": "_core",
     "_outcome": "_core",
     "_surfaced_question": "_core",
+    "_authorized_window": "_core",
     "payload": "_core",
     "find_all": "_core",
     "find": "_core",

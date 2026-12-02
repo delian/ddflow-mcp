@@ -53,7 +53,14 @@ approves nothing beyond what the Limits section says.
 | L3 | a one-time code over a sink, or a named GitHub login's review | the person got a message only they could read |
 | L4 | an SSH signature over the canonical payload (`RA-channel-signed`, deferred until you provide a key) | a key ddflow never holds |
 
-Each verb has a tier. **T1**: standing rules you switched on. **T2**: a person approves each instance
+For a partial or force approval using the standing-window choice, the spender re-derives eligibility
+from the named item and its current gate record in the event store. `window_eligible` is retained as
+diagnostic context, not as authorization. Forged flags, a copied approval row, or a cleared witness
+bit cannot override person-only or unavailable gate state. Terminal approvals still follow their
+normal explicit-person path.
+
+Each verb has a tier.
+ **T1**: standing rules you switched on. **T2**: a person approves each instance
 (L1, L2 or L3; the default for the generic acts above). **T3**: the approval system's own
 configuration, command reviewers and credentials, which need L4. With no signer, T3 acts are
 terminal-only, and over chat only if you opt in on this machine (`accept_chat_for_t3`, rated no

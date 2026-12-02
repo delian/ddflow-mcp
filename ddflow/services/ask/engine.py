@@ -211,8 +211,9 @@ def answer(  # noqa: PLR0913 -- one keyword per facet of an answer; all keyword-
     """Record a person's answer. Raises `AskRefused` unless every invariant holds. Returns the
     folded row. ``outcome`` is approved/denied for an approval, one of the options for a
     question that has them, else 'answered' with the free text in ``text``; ``digest`` is what
-    the person saw. ``window_eligible`` preserves an already-computed harness eligibility witness
-    for later verification; it is not an approval by itself and does not open the window."""
+        the person saw. ``window_eligible`` is diagnostic context only: the spending path derives
+    eligibility from actual item and gate state and never treats this flag as authorization proof.
+"""
     if actor.source not in ANSWER_SOURCES:
         raise AskRefused(
             f"refusing: answering is a person's act, and {actor.id} acts as an agent "

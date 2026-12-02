@@ -114,6 +114,8 @@ def _problem(
     verdict = E.judge(row, stored)
     if not verdict.ok:
         return verdict.reason
+    if not H._authorized_window(row, cfg or Config()):
+        return f"{ask_id}: the standing-window option is not eligible in the item's live gate state"
     if level < row["min_level"] and not H.typed_t3(row, cfg or Config(), level):
         return (
             f"{ask_id} was answered at a level that holds up as L{level} but '{canon.verb}' "

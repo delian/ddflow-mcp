@@ -26,6 +26,7 @@ from ....config import Config
 from ....config_sections._layers import LAYERS, layer_path, read_toml
 from ....core import clock
 from ....core.model import fold
+from ....infra.log import EventLog
 from ... import configwrite as CW
 from ... import harnessreg
 from ...actors import resolve_actor
@@ -114,12 +115,11 @@ def _generic(cfg: Config, row: dict[str, Any], it: Any = None) -> bool:
         return False
     if row["verb"] == PO.PINS_VERB:  # the window choice switches on the generic rules: not here
         return False
+    if row["verb"] == "complete.force" and not str(_canon_of(row).get("item") or ""):
+        return True
     if PO.person_only_target(it, row["verb"], str(_canon_of(row).get("target", ""))):
-        if row["verb"] == "complete.force" and not str(_canon_of(row).get("item") or ""):
-            return True  # a generic no-item force has no measured partial to reject
-        # Attestation records the actual auto-accepted context; named unavailable state grants none
-        # without that witness.
-        return it is None and row.get("window_eligible") is True
+        return False
+    return it is None or row["verb"] != PO.PINS_VERB
     return True
 
 
@@ -289,6 +289,25 @@ def _proves(hit: Attested, proof: Any, cfg: Config | None = None) -> bool:
     return len(_native_proof_owners(hit_path, tool, exact, namespace, cfg)) == 1
 
 
+def _item_for_verification(row: dict[str, Any], cfg: Config):
+    """The named item behind a privileged approval request, read from the actual event store."""
+    if cfg.root is None or row.get("verb") not in ("approve.partial", "complete.force"):
+        return None
+    item_id = str(_canon_of(row).get("item") or "")
+    if not item_id:
+        return None
+    return fold(EventLog(cfg.root, "harness-verifier").read_all(), strict=False).items.get(item_id)
+
+
+def _authorized_window(row: dict[str, Any], cfg: Config) -> bool:
+    """Whether this item's live gate accepts a standing-window choice, never the row's claim."""
+    if row.get("verb") not in ("approve.partial", "complete.force"):
+        return True
+    if row.get("via") != VIA and not row.get("window_eligible") and not row.get("opened_window"):
+        return True
+    return _generic(cfg, row, _item_for_verification(row, cfg))
+
+
 def verify(row: dict[str, Any], cfg: Config) -> bool:
     """Re-check a recorded harness answer from the transcript (the level verifier): the proof
     tool_use id must still be there, answered the way the row records (approve, +window,
@@ -309,7 +328,7 @@ def verify(row: dict[str, Any], cfg: Config) -> bool:
         )
     return any(
         _proves(h, row.get("proof"), cfg)
-        and _outcome(h.answer, row["id"], window_allowed=_generic(cfg, row, None))
+        and _outcome(h.answer, row["id"], window_allowed=_authorized_window(row, cfg))
         == row.get("outcome")
         for h in hits
     )
