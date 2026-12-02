@@ -565,3 +565,25 @@ def test_a_diverged_range_is_a_request_error_and_the_json_keeps_context(repo):
     assert out.exit == 1
     bisect = next(c for c in EX.COMMANDS if c.path == ("bisect",))
     assert "context" in bisect.payload
+
+
+def test_two_independent_add_then_break_pairs_blame_only_the_breakers(repo):
+    from ddflow.api import bisect as API
+
+    def body(name: str) -> str:
+        return (
+            f"def test_{name}():\n    assert not __import__('os').path.exists('bug_{name}.txt')\n"
+        )
+
+    base = git(repo, "rev-parse", "HEAD")
+    a = merge(repo, "add_a", {"tests/test_a.py": body("a")})
+    b = merge(repo, "break_a", {"bug_a.txt": "x\n"})
+    c = merge(repo, "add_c", {"tests/test_c.py": body("c")})
+    d = merge(repo, "break_c", {"bug_c.txt": "x\n"})
+    cmd = f"{sys.executable} -m pytest -q -p no:cacheprovider {{tests}}"
+    out = API.bisect(
+        repo, "tests/test_a.py::test_a,tests/test_c.py::test_c", cmd, members=f"{base}..main"
+    )
+    assert out.data["state"] == "found", out.data
+    assert sorted(out.data["polluters"]) == sorted([b[:12], d[:12]])
+    assert sorted(out.data["context"]) == sorted([a[:12], c[:12]])

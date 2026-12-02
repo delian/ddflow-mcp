@@ -134,8 +134,9 @@ class _Probes:
             return self.run(tree, self.failing)
 
     def provides_test(self, found: list[int], member: int) -> bool:
-        """Whether leaving ``member`` out of ``found`` leaves the failing test absent from the
-        tree: it only adds (or moves) the test, and breaks nothing itself."""
+        """Whether leaving ``member`` out of ``found`` leaves a failing test absent from the
+        tree: it adds (or moves) a test. It is context, not a culprit, even when it also breaks
+        another of the ids: it stays named, and is never cleared."""
         if self.present is None:
             return False
         with self._tree(tuple(i for i in found if i != member)) as tree:
@@ -424,5 +425,6 @@ def pytest_runner(
 
 
 def tests_present(tree: Path, ids: list[str]) -> bool:
-    """Whether ``tree`` holds any of the test ids: its file, and the test's name in it."""
-    return any(_asked(tree, i) == i for i in ids)
+    """Whether ``tree`` holds EVERY test id: its file, and the test's name in it. A change that
+    supplies any one of them is what `provides_test` looks for."""
+    return all(_asked(tree, i) == i for i in ids)
