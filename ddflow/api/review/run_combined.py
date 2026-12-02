@@ -19,6 +19,7 @@ from ...core import outcome as O
 from ...core.digest import content_digest
 from ...core.handlers.asks import asks_of
 from ...services import gates as GD
+from ...services import identity as ID
 from ...services import review as RV
 from ...services.approvals import consume as CN
 from ...services.approvals.canon import Canon
@@ -242,7 +243,13 @@ def _combined_why(
 ) -> str:
     """Why a combined review is running (or pending approval) before any reviewer starts."""
     over_cap = _any_gate_over_cap(st.items.get(item), asked, cfg.review.max_rounds)
-    if args["force"] and args["approval"] and over_cap and cfg.review.on_exceed != "warn":
+    if (
+        args["force"]
+        and args["approval"]
+        and over_cap
+        and cfg.review.on_exceed != "warn"
+        and ID.agent_marker(args["agent"])
+    ):
         if not _review_force_approved(cfg, st, item, asked[0], args, agent_id):
             return f"{lines} changed line(s), pending approval for a forced round"
     if lines < under:
