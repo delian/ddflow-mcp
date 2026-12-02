@@ -8,8 +8,10 @@ from dataclasses import replace
 import pytest
 from conftest import run_cli
 
+from ddflow.api import batch
 from ddflow.core.events import Event
 from ddflow.infra.log import EventLog
+from ddflow.services.lanes.chain_records import ChainLedger
 from ddflow.surfaces.mcp import Server
 
 
@@ -173,3 +175,43 @@ def test_assignment_accepts_historical_event_kinds(repo):
 
     _run(repo, "lanes", "assign", "delivery", "--items", "First")
     assert _assigned_lane(repo)["next_item"] == "First"
+
+
+@pytest.mark.parametrize("kind", ["item.reopened", "item.reworked"])
+def test_reopened_predecessor_rewinds_only_the_active_chain(kind):
+    assigned = Event(
+        id="assignment",
+        kind="lane.assigned",
+        subject="delivery",
+        data={"controller": "controller", "chain": ["First", "Second"]},
+    )
+    first = Event(kind="item.completed", subject="First")
+    second = Event(kind="item.completed", subject="Second")
+    reopened = Event(kind=kind, subject="First")
+
+    active = ChainLedger.from_events([assigned, first, reopened, second]).by_lane["delivery"]
+    assert (active.cursor, active.next_item) == (0, "First")
+
+    ended = ChainLedger.from_events([assigned, first, second, reopened]).by_lane["delivery"]
+    assert (ended.cursor, ended.next_item) == (2, "")
+
+
+@pytest.mark.parametrize("verb", ["batch", "rename"])
+def test_terminal_writers_record_the_same_chain_end(repo, verb):
+    _run(repo, "init")
+    _run(repo, "task", "add", "First", "--title", "First test task", "--globs", "first.py")
+    _run(repo, "task", "add", "Second", "--title", "Second test task", "--globs", "second.py")
+    _run(repo, "lanes", "assign", "delivery", "--items", "First,Second")
+
+    if verb == "batch":
+        result = batch.apply(repo, [], abandon={"First": "withdraw work"}, agent="controller")
+        assert result.ok, result.reason
+    else:
+        _run(repo, "rename", "First", "Moved")
+
+    events = EventLog(repo).read_all()
+    terminal = next(e for e in events if e.kind == "item.abandoned" and e.subject == "First")
+    ended = [e for e in events if e.kind == "lane.chain.ended" and e.subject == "delivery"]
+    assert len(ended) == 1
+    assert ended[0].lamport == terminal.lamport + 1
+    assert ended[0].data["cause"] == "item.abandoned"
