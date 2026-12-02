@@ -35,10 +35,10 @@ _CI_RANGE = "3e6fc8137c..811e5e6a2c60"
 
 def _entries() -> set[str]:
     out = set()
-    for line in (ROOT / ".gitleaksignore").read_text("utf-8").splitlines():
-        line = line.strip()
-        if line and not line.startswith("#"):
-            out.add(line)
+    for raw in (ROOT / ".gitleaksignore").read_text("utf-8").splitlines():
+        entry = raw.strip()
+        if entry and not entry.startswith("#"):
+            out.add(entry)
     return out
 
 
