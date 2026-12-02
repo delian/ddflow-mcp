@@ -375,13 +375,23 @@ def test_nested_terminal_routes_replay_before_taking_append_lock(repo, monkeypat
     assert any(e.kind == "lane.chain.ended" and e.subject == "delivery" for e in log.read_all())
 
 
-def test_stale_backlog_recovery_prepares_chain_replay_before_append_lock(repo, monkeypatch):
+@pytest.mark.parametrize("with_followup", [False, True], ids=["plain", "skip-followup"])
+def test_stale_backlog_recovery_prepares_chain_replay_before_append_lock(
+    repo, monkeypatch, with_followup
+):
     from test_recovery_safe_pass import _stale_backlog_plan
 
     from ddflow.services import recovery
 
     log, _tree, action = _stale_backlog_plan(repo)
     log.append("lane.assigned", "delivery", {"controller": "seed", "chain": ["T1"]})
+    if with_followup:
+        log.append(
+            "task.added",
+            "Followup",
+            {"title": "Re-run CI", "followup_of": "T1", "followup_gate": "ci"},
+        )
+        log.append("lane.assigned", "checks", {"controller": "seed", "chain": ["Followup"]})
     original = ChainLedger.from_events
     depths = []
 
@@ -393,12 +403,17 @@ def test_stale_backlog_recovery_prepares_chain_replay_before_append_lock(repo, m
     [settlement] = recovery.apply(repo, log, "recovery-test", [action])
 
     assert settlement["applied"], settlement
-    audit = [e for e in log.read_all() if e.kind in ("item.abandoned", "lane.chain.ended")]
-    assert [(e.kind, e.subject) for e in audit] == [
+    kinds = {"item.abandoned", "task.removed", "lane.chain.ended"}
+    audit = [e for e in log.read_all() if e.kind in kinds]
+    expected = [
         ("item.abandoned", "T1"),
         ("lane.chain.ended", "delivery"),
     ]
-    assert audit[1].lamport == audit[0].lamport + 1
+    if with_followup:
+        expected += [("task.removed", "Followup"), ("lane.chain.ended", "checks")]
+    assert [(e.kind, e.subject) for e in audit] == expected
+    for index in range(1, len(audit), 2):
+        assert audit[index].lamport == audit[index - 1].lamport + 1
     assert depths == [0]
 
 
