@@ -9,6 +9,7 @@ from it. The system temp is used only when the operator opts in.
 from __future__ import annotations
 
 import ast
+import errno
 import os
 import shutil
 import stat
@@ -399,3 +400,216 @@ def test_a_work_note_still_calls_the_system_temp_the_place_a_restart_wipes(tmp_p
         assert WD.tmp_notes(Config(), [("a", inside)], repo) == []
         sys_brief = str(fsio.system_temp_root() / "brief.md")
         assert len(WD.tmp_notes(Config(), [("a", sys_brief)], repo)) == 1
+
+
+# -- the shared package cache is measured best effort (Bed25e1690b, Bd8eb4b78f9) ----------------
+
+
+def _cache(tmp_path, **knobs):
+    repo = tmp_path / "proj"
+    cfg = _cfg(**knobs)
+    cache = TR.shared_root(repo, cfg) / "cache"
+    (cache / "uv").mkdir(parents=True)
+    (cache / "uv" / "wheel").write_bytes(b"x" * 100)
+    return repo, cfg, cache
+
+
+def test_a_cache_that_changes_while_listed_is_measured_best_effort_not_refused(
+    tmp_path, monkeypatch
+):
+    repo, cfg, cache = _cache(tmp_path, cache_max_bytes=10_000)
+    real_iterdir = Path.iterdir
+
+    def writer_after_first_entry(path):
+        def entries():
+            armed = path == cache / "uv"
+            for entry in real_iterdir(path):
+                yield entry
+                if armed:
+                    armed = False  # one writer step: a created entry changes the directory version
+                    (cache / "uv" / "created-while-listed").mkdir()
+
+        return entries()
+
+    monkeypatch.setattr(Path, "iterdir", writer_after_first_entry)
+    warnings: list[str] = []
+    assert TR.trim_cache(repo, cfg, warnings=warnings) == 0  # no TmpError, under the cap
+    assert warnings and "cache" in warnings[0] and "changed" in warnings[0]
+    assert (cache / "uv" / "wheel").is_file()  # under the cap: nothing was emptied
+
+
+def test_a_cache_file_that_vanishes_during_the_walk_is_skipped_with_a_warning(
+    tmp_path, monkeypatch
+):
+    repo, cfg, cache = _cache(tmp_path, cache_max_bytes=10_000)
+    (cache / "uv" / "gone").write_bytes(b"y")
+    real_stat = Path.stat
+
+    def stat_then_vanish(path, *args, **kwargs):
+        if path.name == "gone":
+            raise FileNotFoundError(2, "raced away")
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat_then_vanish)
+    got = TR.usage(cache, tolerant=True)
+    assert not got.error and got.skipped >= 1 and got.bytes == 100
+    strict = TR.usage(cache)
+    assert strict.error  # the lane tree keeps its strict reading
+    warnings: list[str] = []
+    TR.trim_cache(repo, cfg, warnings=warnings)
+    assert warnings and "vanished" in warnings[0]
+
+
+def test_a_cache_past_its_cap_is_still_emptied_despite_a_race_warning(tmp_path, monkeypatch):
+    repo, cfg, cache = _cache(tmp_path, cache_max_bytes=10)
+    (cache / "uv" / "gone").write_bytes(b"y")
+    real_stat = Path.stat
+
+    def stat_then_vanish(path, *args, **kwargs):
+        if path.name == "gone":
+            raise FileNotFoundError(2, "raced away")
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat_then_vanish)
+    warnings: list[str] = []
+    assert TR.trim_cache(repo, cfg, warnings=warnings) == 100
+    monkeypatch.undo()
+    assert not list(cache.iterdir())
+
+
+def test_a_cache_that_cannot_be_read_at_all_is_still_refused_visibly(tmp_path, monkeypatch):
+    repo, cfg, cache = _cache(tmp_path)
+    real_iterdir = Path.iterdir
+
+    def denied(path):
+        if path == cache / "uv":
+            raise PermissionError(13, "denied")
+        return real_iterdir(path)
+
+    monkeypatch.setattr(Path, "iterdir", denied)
+    with pytest.raises(TR.TmpError, match="could not be measured"):
+        TR.trim_cache(repo, cfg)
+
+
+def test_a_concurrent_writer_and_deleter_never_fail_the_cache_measurement(tmp_path):
+    import threading
+
+    repo, cfg, cache = _cache(tmp_path, cache_max_bytes=10**9)
+    stop = threading.Event()
+
+    def churn(n):
+        i = 0
+        while not stop.is_set():
+            d = cache / "xdg" / f"w{n}-{i % 20}"
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "f").write_bytes(b"z" * 10)
+            shutil.rmtree(d, ignore_errors=True)
+            i += 1
+
+    threads = [threading.Thread(target=churn, args=(n,)) for n in range(3)]
+    for t in threads:
+        t.start()
+    try:
+        for _ in range(200):
+            TR.trim_cache(repo, cfg, warnings=[])
+    finally:
+        stop.set()
+        for t in threads:
+            t.join()
+
+
+def test_admission_survives_a_baseline_writer_churning_the_lane_folder(tmp_path):
+    import threading
+
+    repo = tmp_path / "proj"
+    cfg = _cfg(max_bytes=10**9)
+    lane = TR.lane_dir(repo, cfg, "me", create=True)
+    stop = threading.Event()
+
+    def churn(n):
+        i = 0
+        while not stop.is_set():
+            d = lane / f"pytest-of-u-{n}-{i % 20}"
+            d.mkdir(exist_ok=True)
+            (d / "f").write_bytes(b"z" * 10)
+            shutil.rmtree(d, ignore_errors=True)
+            i += 1
+
+    writers = [threading.Thread(target=churn, args=(n,)) for n in range(3)]
+    for t in writers:
+        t.start()
+    try:
+        for _ in range(200):
+            TR._check(lane, "me", 10**9, [])  # never a TmpError while below the cap
+    finally:
+        stop.set()
+        for t in writers:
+            t.join()
+
+
+def test_a_cache_directory_that_vanishes_while_walked_and_one_refilled_while_emptied(
+    tmp_path, monkeypatch
+):
+    repo, cfg, cache = _cache(tmp_path, cache_max_bytes=10)
+    (cache / "xdg" / "sub").mkdir(parents=True)
+    (cache / "xdg" / "sub" / "f").write_bytes(b"q" * 50)
+    real_iterdir = Path.iterdir
+
+    def vanish_on_list(path):
+        if path == cache / "xdg" / "sub":
+            raise FileNotFoundError(2, "removed by another lane")
+        return real_iterdir(path)
+
+    monkeypatch.setattr(Path, "iterdir", vanish_on_list)
+    got = TR.usage(cache, tolerant=True)
+    assert not got.error and got.skipped >= 1
+    monkeypatch.undo()
+
+    seen: list[str] = []
+
+    def refilled(child):
+        seen.append(child.name)
+        raise OSError(errno.ENOTEMPTY, "Directory not empty")
+
+    monkeypatch.setattr(TR.IFS, "rmtree_owned", refilled)
+    warnings: list[str] = []
+    TR.trim_cache(repo, cfg, warnings=warnings)  # no exception; said as a warning
+    assert sorted(seen) == ["uv", "xdg"]  # every child was tried: one refill never stops the rest
+    assert sum("could not be fully emptied" in w for w in warnings) == 2
+
+    tried: list[str] = []
+
+    def read_only(child):
+        tried.append(child.name)
+        raise OSError(errno.EROFS, "Read-only file system")
+
+    monkeypatch.setattr(TR.IFS, "rmtree_owned", read_only)
+    with pytest.raises(TR.TmpError, match="could not be emptied"):  # not a race: visible
+        TR.trim_cache(repo, cfg)
+    assert sorted(tried) == ["uv", "xdg"]  # ...but only after every child was tried
+
+
+def test_ensure_room_says_a_race_on_stderr_and_does_not_refuse(tmp_path, monkeypatch, capsys):
+    repo = tmp_path / "proj"
+    cfg = _cfg(max_bytes=10**9)
+    lane = TR.lane_dir(repo, cfg, "me", create=True)
+    (lane / "sub").mkdir()
+    real_iterdir = Path.iterdir
+
+    def vanish(path):
+        if path == lane / "sub":
+            raise FileNotFoundError(2, "gone")
+        return real_iterdir(path)
+
+    monkeypatch.setattr(Path, "iterdir", vanish)
+    TR.ensure_room(repo, cfg, "me")
+    assert "changed while it was measured" in capsys.readouterr().err
+
+
+def test_a_tolerant_walk_that_stops_at_the_file_cap_is_still_truncated(tmp_path):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    for i in range(5):
+        (cache / f"f{i}").write_bytes(b"x")
+    got = TR.usage(cache, max_files=2, tolerant=True)
+    assert got.truncated and not got.error  # the cap is a refusal of its own, race or not
