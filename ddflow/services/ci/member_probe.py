@@ -294,17 +294,10 @@ def _is_wanted(failed: str, wanted: str) -> bool:
     return failed == wanted or failed.startswith((f"{wanted}[", f"{wanted}::"))
 
 
-def _verdict(
-    outcome: str,
-    ev: Mapping[str, Any],
-    wanted: list[str],
-    asked: list[str],
-) -> bool | None:
-    """True passed, False one of the ``wanted`` tests failed, None could not tell. ``asked`` is
-    what pytest was given: a whole file stands in for a test it lacks (`_asked`), and another
-    test of that file failing cannot clear anything: whether the run went to its end and named
-    every failure is not knowable from here (`-x` in a config file, an unparsed summary), so a
-    failure that is none of the wanted ones is unknown, never a pass."""
+def _verdict(outcome: str, ev: Mapping[str, Any], wanted: list[str]) -> bool | None:
+    """True passed, False a ``wanted`` test is named among the failures, None could not tell:
+    a failure that is none of the wanted ones, or that names nothing, is unknown, never a pass
+    (pytest's own configuration can add tests, `-x` can stop the run, a summary can be off)."""
     if outcome == "passed":
         return True
     if outcome != "failed":
@@ -312,10 +305,9 @@ def _verdict(
     named = [str(f) for f in ev.get("failed_tests") or ()]
     if any(_is_wanted(f, w) for f in named for w in wanted):
         return False
-    tests = str(ev.get("exit")) == str(_TESTS_FAILED)
-    # Nothing but wanted tests ran and no failure is named: the failure is theirs. A named
-    # failure that is none of them (a test pytest's own config adds) says nothing about them.
-    return False if tests and not named and set(asked) <= set(wanted) else None
+    # Only a failure that names a wanted test is theirs. An exit 1 that names nothing could be
+    # a test pytest's own configuration added (`addopts`), or a summary that was switched off.
+    return None
 
 
 #: What may stand before `pytest` in a command and still be one: pytest itself or a runner of it.
@@ -396,6 +388,6 @@ def pytest_runner(
             if got is None:
                 return None
             outcome, ev = got
-        return _verdict(outcome, ev, ids, asked)
+        return _verdict(outcome, ev, ids)
 
     return run

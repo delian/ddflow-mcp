@@ -262,39 +262,34 @@ def test_a_test_moved_by_a_later_change_does_not_clear_the_one_that_broke_it(rep
 
 
 @pytest.mark.parametrize(
-    ("ev", "wanted", "asked", "expected"),
+    ("ev", "wanted", "expected"),
     [
         # a file asked by the caller: any failing node in it is the failure asked about
         ({"exit": 1, "failed_tests": ["tests/test_b.py::test_b"]},
-         ["tests/test_a.py::test_a", "tests/test_b.py"],
          ["tests/test_a.py::test_a", "tests/test_b.py"], False),
-        # a file run in place of a missing test: another test failing is unknown, never a pass
+        # another test failing, none that was asked: unknown, never a pass
         ({"exit": 1, "failed_tests": ["tests/test_b.py::test_other"]},
-         ["tests/test_b.py::test_new"], ["tests/test_b.py"], None),
+         ["tests/test_b.py::test_new"], None),
         # a parametrised id asked without its parameter
         ({"exit": 1, "failed_tests": ["tests/test_b.py::test_y[1]"]},
-         ["tests/test_a.py::test_new", "tests/test_b.py::test_y"],
-         ["tests/test_a.py", "tests/test_b.py::test_y"], False),
+         ["tests/test_a.py::test_new", "tests/test_b.py::test_y"], False),
         # the file did not load
         ({"exit": 2, "failed_tests": ["tests/test_b.py"]},
-         ["tests/test_b.py::test_y"], ["tests/test_b.py::test_y"], False),
+         ["tests/test_b.py::test_y"], False),
         # a class asked by its id: a failing method beneath it is the failure asked about
         ({"exit": 1, "failed_tests": ["tests/test_a.py::TestA::test_a"]},
-         ["tests/test_a.py::TestA", "tests/test_b.py::test_new"],
-         ["tests/test_a.py::TestA", "tests/test_b.py"], False),
+         ["tests/test_a.py::TestA", "tests/test_b.py::test_new"], False),
         # a test pytest's own configuration added failed, none that was asked: unknown
         ({"exit": 1, "failed_tests": ["tests/test_other.py::test_z"]},
-         ["tests/test_b.py::test_y"], ["tests/test_b.py::test_y"], None),
-        # exit 1, nothing parsed, only the wanted ran: theirs
-        ({"exit": 1, "failed_tests": []},
-         ["tests/test_b.py::test_y"], ["tests/test_b.py::test_y"], False),
+         ["tests/test_b.py::test_y"], None),
+        # exit 1 and nothing named: pytest's configuration may have added tests, so unknown
+        ({"exit": 1, "failed_tests": []}, ["tests/test_b.py::test_y"], None),
         # nothing about what was asked: unknown
-        ({"exit": 3, "failed_tests": []},
-         ["tests/test_b.py::test_y"], ["tests/test_b.py::test_y"], None),
+        ({"exit": 3, "failed_tests": []}, ["tests/test_b.py::test_y"], None),
     ],
 )  # fmt: skip
-def test_the_verdict_matches_failures_to_what_was_asked(ev, wanted, asked, expected):
-    assert MP._verdict("failed", ev, wanted, asked) is expected
+def test_the_verdict_matches_failures_to_what_was_asked(ev, wanted, expected):
+    assert MP._verdict("failed", ev, wanted) is expected
 
 
 def test_ddflow_bisect_members_needs_the_placeholder_too(repo):
@@ -329,17 +324,14 @@ def test_only_the_placeholder_is_taken_out_of_the_command(monkeypatch, repo):
 
 
 def test_an_unrelated_failure_beside_a_widened_ask_is_never_a_pass():
-    wanted, asked = (
-        ["tests/a.py::test_new", "tests/b.py::test_b"],
-        ["tests/a.py", "tests/b.py::test_b"],
-    )
+    wanted = ["tests/a.py::test_new", "tests/b.py::test_b"]
     for ev in (
         {"exit": 1, "failed_tests": ["tests/a.py::other"]},
         {"exit": 1, "failed_tests": []},  # a summary that could not be parsed
         {"exit": 1, "failed_tests": ["tests/a.py::other"], "failed_tests_more": 3},
     ):
-        assert MP._verdict("failed", ev, wanted, asked) is None
-    assert MP._verdict("passed", {}, wanted, asked) is True
+        assert MP._verdict("failed", ev, wanted) is None
+    assert MP._verdict("passed", {}, wanted) is True
 
 
 def test_a_fractional_timeout_is_kept_not_dropped(monkeypatch, repo):
