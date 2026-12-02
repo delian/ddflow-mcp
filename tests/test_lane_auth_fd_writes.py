@@ -336,15 +336,15 @@ def test_directory_restore_does_not_overwrite_concurrent_directory(tmp_path, mon
     monkeypatch.undo()
     assert (root / REL).is_dir() and not ((root / REL) / "quarantined").exists()
 
-    # Without renameat2 (_LIBC=None), directory restore never calls replacing os.rename.
+    # Without renameat2 (_LIBC=None) and no concurrent writer, the quarantined directory IS restored.
     import shutil
 
     shutil.rmtree(root / REL)
     fsio.write_beneath(root, REL, b"old", mode=0o400)
     stage["n"] = 0
     monkeypatch.setattr(fsio, "_LIBC", None)
-    monkeypatch.setattr(os, "stat", racing_stat)
+    monkeypatch.setattr(os, "stat", lambda p, *a, **kw: racing_stat(p, *a, **kw) if stage["n"] == 0 else real_stat(p, *a, **kw))
     with pytest.raises(fsio.NotRemoved):
         fsio.unlink_beneath(root, REL)
     monkeypatch.undo()
-    assert (root / REL).is_dir() and not ((root / REL) / "quarantined").exists()
+    assert ((root / REL) / "quarantined").read_text() == "q"

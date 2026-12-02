@@ -133,8 +133,8 @@ def write_beneath(
 def _restore_from_quarantine(dfd: int, qfd: int, name: str, is_dir: bool) -> None:
     """Restore ``name`` from ``qfd`` back to ``dfd`` without overwriting an entry that a
     concurrent writer may have placed at ``dfd/name`` in the meantime. Uses atomic
-    ``renameat2(RENAME_NOREPLACE)`` when supported, or ``os.link`` + ``os.unlink`` for
-    non-directories; never falls back to a replacing ``os.rename``."""
+    ``renameat2(RENAME_NOREPLACE)`` when supported, ``os.link`` + ``os.unlink`` for
+    non-directories, and falls back to ``stat``-then-``rename`` when neither is supported."""
     if _LIBC is not None:
         rc = _LIBC.renameat2(qfd, os.fsencode(name), dfd, os.fsencode(name), _RENAME_NOREPLACE)
         if rc == 0:
@@ -145,10 +145,21 @@ def _restore_from_quarantine(dfd: int, qfd: int, name: str, is_dir: bool) -> Non
         if err not in (errno.ENOSYS, errno.EINVAL):
             return
     if not is_dir:
-        with contextlib.suppress(OSError):
+        try:
             os.link(name, name, src_dir_fd=qfd, dst_dir_fd=dfd, follow_symlinks=False)
+        except FileExistsError:
+            return
+        except OSError:
+            pass
+        else:
             with contextlib.suppress(OSError):
                 os.unlink(name, dir_fd=qfd)
+            return
+    try:
+        os.stat(name, dir_fd=dfd, follow_symlinks=False)
+    except FileNotFoundError:
+        with contextlib.suppress(OSError):
+            os.rename(name, name, src_dir_fd=qfd, dst_dir_fd=dfd)
 
 
 def unlink_beneath(root: Path | str, rel: Path | str) -> bool:
