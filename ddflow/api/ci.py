@@ -132,12 +132,12 @@ def check_after_merge(
     owner = OW.owner_of(repo, log.read_all(), sha) if res.status == "failed" else ("", "")
     if not owner[0] and item in st.items:  # the caller says whose merge this is
         owner = (item, sha)
-    target = st.items.get(item) or st.items.get(owner[0])
+    target = st.items.get(item, st.items.get(owner[0]))
     filed, fixes = (
         ([], {})
         if res.status != "failed"
         else file_failures(
-            repo, res, stage="merge", agent=agent, owner=owner, branch=target.base if target else ""
+            repo, res, stage="merge", agent=agent, owner=owner, branch=getattr(target, "base", "")
         )
     )
     return {
