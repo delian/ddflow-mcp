@@ -421,6 +421,17 @@ def test_config_takes_key_and_value_without_set(repo, tmp_path):
     assert Config.load(repo, env={}).review.max_rounds == 4, "local still wins"
 
 
+def _assert_neutral_combined_refusal(out, progress: list[str], seen: Path, calls_before: int, repo: Path):
+    assert out.exit == REFUSED, out.reason
+    assert _calls(seen) == calls_before
+    assert "explicitly approved" not in "\n".join(progress).lower(), progress
+    assert "explicitly approved" not in out.data["text"].lower(), out.data["text"]
+    assert "pending" in progress[0].lower(), progress
+    assert "pending" in out.data["text"].lower(), out.data["text"]
+    assert "combined review charged no round to any gate" in out.data["text"], out.data["text"]
+    assert _rounds(repo, "critic") == 1 and _rounds(repo, "rubber_duck") == 1
+
+
 def test_combined_review_approval_request_progress_is_neutral_until_approved(repo, tmp_path):
     """B-combined-review-approval-progress: --full --force --approval request must not
     claim explicit approval before the operator answers."""
@@ -444,16 +455,7 @@ def test_combined_review_approval_request_progress_is_neutral_until_approved(rep
         agent="bot",
         on_progress=progress.append,
     )
-
-    assert req.exit == REFUSED, req.reason
-    assert _calls(seen) == calls_before
-    combined_progress = "\n".join(progress)
-    assert "explicitly approved" not in combined_progress.lower(), progress
-    assert "explicitly approved" not in req.data["text"].lower(), req.data["text"]
-    assert "pending" in progress[0].lower(), progress
-    assert "pending" in req.data["text"].lower(), req.data["text"]
-    assert "combined review charged no round to any gate" in req.data["text"], req.data["text"]
-    assert _rounds(repo, "critic") == 1 and _rounds(repo, "rubber_duck") == 1
+    _assert_neutral_combined_refusal(req, progress, seen, calls_before, repo)
 
     code, pending_json, err = run_cli(repo, "--json", "approvals", "pending")
     assert code == OK, err
@@ -473,10 +475,7 @@ def test_combined_review_approval_request_progress_is_neutral_until_approved(rep
         agent="bot",
         on_progress=pending_progress.append,
     )
-    assert still_pending.exit == REFUSED and _calls(seen) == calls_before
-    assert "explicitly approved" not in "\n".join(pending_progress).lower()
-    assert "pending" in pending_progress[0].lower()
-    assert "combined review charged no round to any gate" in still_pending.data["text"]
+    _assert_neutral_combined_refusal(still_pending, pending_progress, seen, calls_before, repo)
 
     code, _out, err = run_cli(
         repo, "approvals", "approve", row["id"], "--digest", row["digest"][:12]
