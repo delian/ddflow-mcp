@@ -10,7 +10,7 @@ from ddflow.surfaces.registry import Command
 from ddflow.surfaces.tools import TOOLS
 from ddflow.surfaces.tools import families as F
 
-HOT = "identify brief next claim heartbeat complete merge show help companions".split()
+HOT = "identify brief next claim heartbeat complete merge show help".split()
 
 
 def test_every_tool_has_a_family_and_action():
@@ -24,7 +24,7 @@ def test_every_tool_has_a_family_and_action():
         assert F.FAMILIES[fam].members[action] == tool
 
 
-def test_ten_hot_singles_and_fifteen_families_make_25_tools():
+def test_nine_hot_singles_and_fifteen_families_make_24_tools():
     assert F.HOT_SINGLES == tuple("ddflow_" + n for n in HOT)
     singles = [f.name for f in F.FAMILIES.values() if f.single]
     assert singles == [t for t in TOOLS if t in F.HOT_SINGLES]
@@ -32,7 +32,7 @@ def test_ten_hot_singles_and_fifteen_families_make_25_tools():
     assert all(F.FAMILIES[t].members == {"": t} for t in F.HOT_SINGLES)
     fams = [f for f in F.FAMILIES.values() if not f.single]
     assert len(fams) == 15
-    assert len(F.FAMILIES) == 25
+    assert len(F.FAMILIES) == 24
     assert sorted(f.name for f in fams) == sorted(
         "ddflow_" + n
         for n in "gate bug decision memory rule session job ship workflow reviewers task lease "
