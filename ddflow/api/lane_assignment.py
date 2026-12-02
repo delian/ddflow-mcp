@@ -12,6 +12,7 @@ from ..core.records import State
 from ..services.lanes import owner as OW
 from ..services.lanes.chain_records import ASSIGNED, Assignment, ChainLedger
 from ..services.lanes.safe import VALUE_CAP, safe
+from ..services.leaseclock import localize
 from ._base import _load
 from .lanes_owner import _live_lease
 
@@ -67,7 +68,8 @@ def lane_assign(
 
     def decide() -> tuple[State, ChainLedger, OW.Owned | None]:
         events = log.read_all()
-        return fold(events), ChainLedger.from_events(events), OW.latest(events).get(lane)
+        current = localize(fold(events, strict=False), log, CLOCK.wall())
+        return current, ChainLedger.from_events(events), OW.latest(events).get(lane)
 
     with log.decide_then_append(decide) as (st, ledger, owner):
         if owner and (here is None or owner.session != here.session):
