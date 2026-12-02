@@ -551,3 +551,17 @@ def test_a_gate_setting_a_config_only_change_makes_is_read_from_that_tree(repo):
         mp.G.run_command_gate = original
     assert seen and seen[0] is not None
     assert base
+
+
+def test_a_diverged_range_is_a_request_error_and_the_json_keeps_context(repo):
+    from ddflow.api import bisect as API
+    from ddflow.surfaces.declared import export as EX
+
+    git(repo, "checkout", "-q", "-b", "side")
+    side = commit(repo, {"side.txt": "x\n"}, "side")
+    git(repo, "checkout", "-q", "main")
+    commit(repo, {"main.txt": "x\n"}, "main")
+    out = API.bisect(repo, FAILING[0], "pytest {tests}", members=f"main..{side}")
+    assert out.exit == 1
+    bisect = next(c for c in EX.COMMANDS if c.path == ("bisect",))
+    assert "context" in bisect.payload

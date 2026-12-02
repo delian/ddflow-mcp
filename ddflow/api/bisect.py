@@ -111,6 +111,8 @@ def _members(repo: Path, victim: str, cmd: str, spec: str, timeout_s: float, cap
         return O.failed("bisect", "a test id names a file outside the repository")
     try:
         members = MP.commit_members(repo, base_sha, head_sha, _member_names(repo))
+    except MP.RangeError as exc:
+        return O.failed("bisect", str(exc))
     except ValueError as exc:
         return O.nothing(
             "bisect", str(exc), **_member_data(MP.Culprit(MP.UNAVAILABLE, str(exc)), victim, -1)

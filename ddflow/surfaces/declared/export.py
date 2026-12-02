@@ -388,6 +388,7 @@ COMMANDS: tuple[Command, ...] = (
             "mode",
             "cleared",
             "suspects",
+            "context",
             "probes",
         ),
         render=_bisect_text,

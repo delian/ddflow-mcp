@@ -81,6 +81,10 @@ class Culprit:
     context: tuple[str, ...] = ()
 
 
+class RangeError(ValueError):
+    """The range itself is wrong (not one line of history): a request error, not a failed run."""
+
+
 class _Stop(Exception):
     def __init__(self, state: str, why: str) -> None:
         super().__init__(why)
@@ -270,7 +274,7 @@ def commit_members(repo: Path, base_sha: str, head: str, names: Mapping[str, str
     """The first-parent commits of ``base_sha..head`` that change more than ddflow's own
     records, oldest first, each named by ``names`` (sha -> item) or its short sha."""
     if W.git(repo, "merge-base", "--is-ancestor", base_sha, head).code != 0:
-        raise ValueError(
+        raise RangeError(
             f"{base_sha[:12]} is not an ancestor of {head[:12]}: the range must be one line of "
             "history, or subsets would be built on a different base than the tested commit"
         )
@@ -281,7 +285,7 @@ def commit_members(repo: Path, base_sha: str, head: str, names: Mapping[str, str
         )
     oldest = listed.out.split()[:1]
     if oldest and W.rev(repo, f"{oldest[0]}^1") != base_sha:
-        raise ValueError(
+        raise RangeError(
             f"{base_sha[:12]} is not on the first-parent line of {head[:12]}: subsets would not "
             "be the changes that landed after it"
         )
