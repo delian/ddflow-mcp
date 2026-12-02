@@ -117,14 +117,18 @@ def _members(repo: Path, victim: str, cmd: str, spec: str, timeout_s: float, cap
         return O.nothing(
             "bisect", str(exc), **_member_data(MP.Culprit(MP.UNAVAILABLE, str(exc)), victim, -1)
         )
+    budget = MP.Budget(cap)
     got = MP.probe_members(
         repo,
         base_sha,
         members,
         ids,
-        MP.pytest_runner(command, None, timeout_s=timeout_s),  # each tree has its own config
+        MP.pytest_runner(
+            command, None, timeout_s=timeout_s, budget=budget
+        ),  # each tree has its own config
         max_probes=cap,
-        present=MP.pytest_present(command, None, timeout_s=timeout_s),
+        present=MP.pytest_present(command, None, timeout_s=timeout_s, budget=budget),
+        budget=budget,
     )
     data = _member_data(got, victim, len(members))
     return O.ok("bisect", **data) if got.state == MP.FOUND else O.nothing("bisect", got.why, **data)

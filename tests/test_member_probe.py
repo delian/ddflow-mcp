@@ -808,3 +808,26 @@ def test_a_collection_that_did_not_finish_proves_nothing_absent(monkeypatch, rep
     monkeypatch.setattr(MP.G, "run_command_gate", broken)
     present = MP.pytest_present(f"{sys.executable} -m pytest", None)
     assert present(repo, ["tests/test_x.py::test_x[1]"]) is True
+
+
+def test_the_exit_four_fallback_and_the_collection_take_from_the_same_cap(monkeypatch, repo):
+    body = "import pytest\n\n@pytest.mark.parametrize('n', [0])\ndef test_x(n):\n    pass\n"
+    (repo / "tests/test_x.py").write_text(body, encoding="utf-8")
+    calls: list[str] = []
+
+    def usage_error(gdef, tree, **kw):
+        calls.append(gdef.command)
+        return "failed", {"exit": 4}
+
+    monkeypatch.setattr(MP.G, "run_command_gate", usage_error)
+    budget = MP.Budget(1)
+    run = MP.pytest_runner(f"{sys.executable} -m pytest", None, budget=budget)
+    budget.take()  # the probe's own run is the one unit there is
+    with pytest.raises(MP._Stop) as stop:
+        run(repo, ["tests/test_x.py::test_x[1]"])
+    assert stop.value.state == MP.CAP
+    assert len(calls) == 1  # the fallback was never launched
+    present = MP.pytest_present(f"{sys.executable} -m pytest", None, budget=budget)
+    with pytest.raises(MP._Stop):
+        present(repo, ["tests/test_x.py::test_x[1]"])
+    assert len(calls) == 1

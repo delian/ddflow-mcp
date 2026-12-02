@@ -21,7 +21,7 @@ import shlex
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
 from ...config import Config
@@ -99,14 +99,27 @@ def _pick(tree: Path, sha: str) -> bool:
     ).ok
 
 
+class Budget:
+    """The probe runs of one search, counted wherever a test command is launched: the runs
+    `_Probes` makes, the fallback of the default runner and the collections of `pytest_present`
+    all take from it, so ``--max-runs`` bounds the real work."""
+
+    def __init__(self, cap: int) -> None:
+        self.cap, self.spent = cap, 0
+
+    def take(self) -> None:
+        if self.spent >= self.cap:
+            raise _Stop(CAP, f"the cap of {self.cap} probe runs is spent")
+        self.spent += 1
+
+
 class _Probes:
     """The bounded, remembered runs of one search."""
 
-    def __init__(self, repo, base, members, failing, run, max_probes, present=None) -> None:
+    def __init__(self, repo, base, members, failing, run, budget, present=None) -> None:
         self.repo, self.base, self.members = repo, base, members
-        self.failing, self.run, self.max = list(failing), run, max_probes
+        self.failing, self.run, self.budget = list(failing), run, budget
         self.present = present
-        self.spent = 0
         self.unknown = False
         self._seen: dict[tuple[int, ...], bool | None] = {}
         self._confirmed: set[tuple[int, ...]] = set()
@@ -126,9 +139,7 @@ class _Probes:
 
     def _ran(self, tree: Path, ids: list[str]) -> bool | None:
         """One bounded run of ``ids`` in ``tree``: every run of the search counts against the cap."""
-        if self.spent >= self.max:
-            raise _Stop(CAP, f"the cap of {self.max} probe runs is spent")
-        self.spent += 1
+        self.budget.take()
         return self.run(tree, ids)
 
     def _once(self, chosen: tuple[int, ...]) -> bool | None:
@@ -293,13 +304,15 @@ def probe_members(
     *,
     max_probes: int = 200,
     present: Present | None = None,
+    budget: Budget | None = None,
 ) -> Culprit:
     """Which of ``members`` (oldest first, all after ``base_sha``) make ``failing`` fail."""
     names = tuple(m.name for m in members)
     ids = tuple(failing)
     if not members or not ids:
         return Culprit(UNAVAILABLE, "no change or no failing test to probe", suspects=names)
-    probes = _Probes(repo, base_sha, list(members), ids, run, max_probes, present)
+    budget = budget if budget is not None else Budget(max_probes)
+    probes = _Probes(repo, base_sha, list(members), ids, run, budget, present)
     try:
         found = _search(probes, list(range(len(members))))
         # A change without which the test is not even there only provides it: it is context,
@@ -308,7 +321,7 @@ def probe_members(
         context = [i for i in found if len(found) > 1 and probes.provides_test(found, i)]
     except _Stop as stop:
         suspects = () if stop.state == PREEXISTING else names
-        return Culprit(stop.state, stop.why, suspects=suspects, probes=probes.spent, failing=ids)
+        return Culprit(stop.state, stop.why, suspects=suspects, probes=budget.spent, failing=ids)
     if len(context) == len(found):
         context = []
     bad = tuple(names[i] for i in found if i not in context)
@@ -318,7 +331,7 @@ def probe_members(
         culprits=bad,
         context=tuple(names[i] for i in context),
         cleared=tuple(n for i, n in enumerate(names) if i not in found),
-        probes=probes.spent,
+        probes=budget.spent,
         failing=ids,
     )
 
@@ -411,16 +424,9 @@ def _verdict(outcome: str, ev: Mapping[str, Any], wanted: list[str]) -> bool | N
 
 
 def _names_pytest(command: str) -> bool:
-    """Whether ``command`` names pytest at all (`uv run pytest`, `python -m pytest`, `tox -e
-    pytest --`). Without it `TS.run_command` would put plain pytest in the command's place; with
-    it the command keeps its own launcher and only the test locations are replaced. Which
-    launcher runs it is the command's business: a command that cannot take test paths ends in
-    an exit code that is not a verdict, which is unknown."""
-    try:
-        words = shlex.split(command)
-    except ValueError:
-        return False
-    return any(PurePosixPath(w).name in ("pytest", "py.test") for w in words)
+    """Whether ``command`` names pytest at all: `TS.run_command` would otherwise put plain pytest
+    in the command's place. The launcher is the command's own business."""
+    return TS.runs_pytest(command)
 
 
 def _gate(command, asked, tree, cfg, timeout_s, tick, tick_s):
@@ -445,6 +451,7 @@ def pytest_runner(
     timeout_s: float = 0,
     tick: Callable[[], None] | None = None,
     tick_s: float = 0,
+    budget: Budget | None = None,
 ) -> Runner:
     """A `Runner` over the project's test command ``command``, narrowed to the ids asked."""
 
@@ -462,6 +469,8 @@ def pytest_runner(
         # test itself instead, and keep matching failures against the parameter that was asked.
         loose = list(dict.fromkeys(a.split("[", 1)[0] for a in asked))
         if outcome == "failed" and str(ev.get("exit")) == _USAGE_ERROR and loose != asked:
+            if budget is not None:
+                budget.take()  # the fallback is a run of its own
             asked = loose
             got = _gate(command, asked, tree, cfg, timeout_s, tick, tick_s)
             if got is None:
@@ -472,7 +481,9 @@ def pytest_runner(
     return run
 
 
-def pytest_present(command: str, cfg: Config | None, *, timeout_s: float = 0) -> Present:
+def pytest_present(
+    command: str, cfg: Config | None, *, timeout_s: float = 0, budget: Budget | None = None
+) -> Present:
     """A `Present` over the project's test command: a test id is in the tree when its file and
     name are, and a parametrised case when pytest's own collection lists it (a text search of
     the file cannot tell `[1]` from a `1` elsewhere). Where collection cannot be run the case
@@ -491,6 +502,8 @@ def pytest_present(command: str, cfg: Config | None, *, timeout_s: float = 0) ->
         # one -q lists the ids; a second turns the list into per-file counts
         words = [w for w in shlex.split(narrowed) if w not in ("-q", "-qq", "--quiet", "-v")]
         narrowed = shlex.join(words)
+        if budget is not None:
+            budget.take()  # a collection is a run of its own
         seen: list[str] = []
         limit = {"timeout_s": max(1, math.ceil(timeout_s))} if timeout_s else {}
         outcome, _ev = G.run_command_gate(
