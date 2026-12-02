@@ -13,8 +13,9 @@ its job, not down.
 
 from __future__ import annotations
 
+from dataclasses import fields
+
 from ...core import progress as PR
-from ..gates.defs import pipelined
 from .providers import Context
 from .stats import rate, stat
 from .summary import gate_durations, outcome_table, queue_waits
@@ -44,15 +45,28 @@ def _review_signal(ctx: Context, minimum: int) -> float | None:
     return rate(len(failed), len(ran), minimum)
 
 
+def _known_gates(ctx: Context) -> set[str]:
+    """Every gate id any configured pipeline (or merge/required check) names."""
+    g = ctx.cfg.gates
+    known = {
+        gid
+        for f in fields(g)
+        if f.name.endswith("_pipeline")
+        and not (f.name == "promotion_pipeline" and not ctx.cfg.flow.environments)
+        for gid in (getattr(g, f.name) or ())
+    }
+    for ids in g.kind_pipelines.values():
+        known.update(ids)
+    known.update(g.merge_blocked_by_failed)
+    known.update(g.required)
+    return known
+
+
 def _worst_unavailable(ctx: Context) -> float | None:
     """The highest per-gate unavailable rate in the window (ci ~11% < target); a skip is
     excluded from the rate, non-pipeline gate ids are ignored, and a gate under the floor
     is None, never zero."""
-    known = (
-        pipelined(ctx.cfg, running=True)
-        | set(ctx.cfg.gates.merge_blocked_by_failed)
-        | set(ctx.cfg.gates.required)
-    )
+    known = _known_gates(ctx)
     rows = [r["unavailable_rate"] for r in outcome_table(ctx, "gate") if r["group"] in known]
     present = [r for r in rows if r is not None]
     return max(present) if present else None
