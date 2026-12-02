@@ -102,6 +102,17 @@ class ChainLedger:
             progress.append((ADVANCED if after.next_item else ENDED, lane, payload))
         return progress
 
+    def reopen(self, item: str) -> None:
+        """Make an earlier outstanding item current again in active assignments."""
+        completed = item in self.completed
+        self.completed.discard(item)
+        self.terminated.pop(item, None)
+        if not completed:
+            return
+        for lane, assignment in self.by_lane.items():
+            if assignment.next_item and item in assignment.chain[: assignment.cursor]:
+                self._set(lane, replace(assignment, cursor=assignment.chain.index(item)))
+
     def _progress(self, event: Event) -> None:
         current = self.by_lane.get(event.subject)
         cursor = event.data.get("cursor")
@@ -128,8 +139,7 @@ class ChainLedger:
             elif event.kind in (ADVANCED, ENDED):
                 ledger._progress(event)
             elif event.kind in REOPENED:
-                ledger.completed.discard(event.subject)
-                ledger.terminated.pop(event.subject, None)
+                ledger.reopen(event.subject)
         return ledger
 
 

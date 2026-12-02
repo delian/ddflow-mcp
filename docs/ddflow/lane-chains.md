@@ -97,9 +97,11 @@ The lane row carries `controller`, `handle`, `chain`, a zero-based `cursor`, and
 `next_item`. Completion moves the cursor and records `lane.chain.advanced` or
 `lane.chain.ended` in the same write. Once all items are complete, the cursor equals the
 chain length and `next_item` is empty. If the next item is removed or abandoned, the
-assignment ends with the cursor unchanged and no successor. The controller can assign a new
-chain. Repeating the same active assignment is idempotent, including when the log masks
-its handle.
+assignment ends with the cursor unchanged and no successor. This includes batch changes,
+renames, and automatic removal of a settled follow-up. Reopening an earlier item returns
+an active chain's cursor to that item. An ended assignment retains its historical cursor,
+and the controller can assign a new chain. Repeating the same active assignment is
+idempotent, including when the log masks its handle.
 The assignment limit is `lanes.chain_max_items`. The ordinary lease and dependency checks
 continue to govern each claim.
 

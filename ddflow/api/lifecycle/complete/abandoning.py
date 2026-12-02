@@ -15,11 +15,11 @@ from ....infra.log._lock import _HELD, _held_key
 from ....services import identity as ID
 from ....services import leases as L
 from ....services.gates import skip_followup as SF
+from ....services.lanes.chain_writes import record_terminal
 from ....services.leases.common import _ProvenLog
 from ... import items as _items
 from ..._base import _load_fresh
 from .._common import _require
-from .chain_writes import record_terminal
 from .dispose import _dispose
 
 

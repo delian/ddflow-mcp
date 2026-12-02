@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -156,7 +157,7 @@ def bug_fixed(  # noqa: PLR0913 -- one keyword per close facet, all keyword-only
         **({"regression_verify": verify_ev} if verify_ev else {}),
         **({"changelog": entry} if entry else {}),
     }
-    dropped = _record_fixed(log, item, payload, landing)
+    dropped = _record_fixed(log, item, payload, landing, chain_ledger=cfg.lanes.chain_ledger)
     capture: dict[str, Any] = {}
     if cfg.lessons.auto_capture_on_bug and lesson_title:
         capture = _capture_lesson(repo, log, cfg, st, item, lesson_title, lesson_rule)
@@ -337,12 +338,21 @@ def _needs_fix_task_refusal(item: str, verify_ev: dict[str, Any]) -> str:
 
 
 def _record_fixed(
-    log, item: str, payload: dict[str, Any], landing: tuple[str, str] | None
+    log,
+    item: str,
+    payload: dict[str, Any],
+    landing: tuple[str, str] | None,
+    *,
+    chain_ledger: bool,
 ) -> dict[str, Any]:
     """Append ``bug.fixed`` and, for a landed fix, end its fix task in the same transaction."""
     with log.transaction():
         log.append("bug.fixed", item, {**payload, **({"landed": landing[0]} if landing else {})})
-        return _end_fix_task_landed(log, item, landing[0]) if landing else {}
+        return (
+            _end_fix_task_landed(log, item, landing[0], chain_ledger=chain_ledger)
+            if landing
+            else {}
+        )
 
 
 def _lint_exempt_close(  # noqa: PLR0913 -- one keyword per close facet, all keyword-only
@@ -379,7 +389,7 @@ def _lint_exempt_close(  # noqa: PLR0913 -- one keyword per close facet, all key
         entry,
         takes_no=[n for n, v in takes_no.items() if v],
         landing=landing,
-        record=_record_fixed,
+        record=partial(_record_fixed, chain_ledger=cfg.lanes.chain_ledger),
     )
 
 
@@ -399,7 +409,7 @@ def _landing(repo: Path, cfg, ref: str) -> tuple[tuple[str, str] | None, str]:
     return (sha, parent), ""
 
 
-def _end_fix_task_landed(log, bug: str, sha: str) -> dict[str, Any]:
+def _end_fix_task_landed(log, bug: str, sha: str, *, chain_ledger: bool) -> dict[str, Any]:
     """End the bug's fix task, which has nothing left to do, naming the landing. Decided
     from the log as it is NOW, under the lock, as `bug invalid` does."""
     fresh = fold(log.read_all(), strict=False)
@@ -407,7 +417,12 @@ def _end_fix_task_landed(log, bug: str, sha: str) -> dict[str, Any]:
     if rec is None:
         return {}
     removed, kept = _drop_fix_task(
-        log, fresh, rec, reason=f"the fix already landed in {sha[:12]}", closed="as fixed"
+        log,
+        fresh,
+        rec,
+        chain_ledger=chain_ledger,
+        reason=f"the fix already landed in {sha[:12]}",
+        closed="as fixed",
     )
     abandoned = removed if removed and _ended_by_abandon(log, removed) else ""
     task = fresh.items.get(rec.fix_task) if rec.fix_task else None

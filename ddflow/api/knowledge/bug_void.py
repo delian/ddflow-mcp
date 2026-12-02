@@ -28,7 +28,7 @@ def bug_invalid(
     test node id, which is resolved statically as `--regression-test` is (exit 1 when it
     names nothing).
     """
-    log, _cfg, st = _load(repo, agent)
+    log, cfg, st = _load(repo, agent)
     if not reason.strip():
         return O.refused(
             "bug.invalid",
@@ -68,7 +68,9 @@ def bug_invalid(
         # since `_load` must be seen, or the task is removed under its holder.
         fresh = fold(log.read_all(), strict=False)
         rec = fresh.bugs.get(bug, rec)  # the record the removal is decided from, and reported
-        removed, kept = _drop_fix_task(log, fresh, rec, reason=reason)
+        removed, kept = _drop_fix_task(
+            log, fresh, rec, chain_ledger=cfg.lanes.chain_ledger, reason=reason
+        )
         task = fresh.items.get(rec.fix_task) if rec.fix_task else None
         holder = task.lease.holder if kept == "held" and task and task.lease else ""
     # A task ended from the caller's own lease was ABANDONED, not removed (B8f9668d27d). Its

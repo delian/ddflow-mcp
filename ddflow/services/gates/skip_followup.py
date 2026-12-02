@@ -25,6 +25,7 @@ from ...core.model import Item, State, fold
 from ...core.records.gates import GateOutcome
 from ...infra.log import EventLog
 from ...services.items import TaskDraft, add_task
+from ..lanes.chain_writes import record_terminals
 from .defs import required_gates
 
 
@@ -136,8 +137,7 @@ def settle(log: EventLog, st: State, cfg: Config, item: str, gate: str = "") -> 
         if not gate
         else f"settled: {gate} re-recorded non-skipped on {item}"
     )
-    for tid in ids:
-        log.append("task.removed", tid, {"reason": why})
+    _record_settled(log, cfg, ids, why)
     return ids
 
 
@@ -156,9 +156,16 @@ def settle_completed(log: EventLog, st: State, cfg: Config, item: str) -> list[s
     if it is None or cfg.gates.skip_followup == "off":
         return []
     ids = [f.id for f in _open(st, item) if not _owed_after_completion(cfg, it, f)]
-    for tid in ids:
-        log.append("task.removed", tid, {"reason": f"settled: its item {item} settled"})
+    _record_settled(log, cfg, ids, f"settled: its item {item} settled")
     return ids
+
+
+def _record_settled(log: EventLog, cfg: Config, ids: list[str], reason: str) -> None:
+    record_terminals(
+        log,
+        (("task.removed", item, {"reason": reason}) for item in ids),
+        chain_ledger=cfg.lanes.chain_ledger,
+    )
 
 
 def owed_for(st: State, cfg: Config, item: str) -> list[Item]:

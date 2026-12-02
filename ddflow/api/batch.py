@@ -19,6 +19,7 @@ from ..core import outcome as O
 from ..core.graph import find_cycles
 from ..core.stuck import gone
 from ..services import leases as L
+from ..services.lanes.chain_writes import record_terminals
 from ._base import _load, _load_fresh
 from .items import ItemEdit, plan_edit
 
@@ -173,8 +174,14 @@ def _record(
         log.append(f"{it.family}.updated", it.id, fields)
     for it, lease, globs, res in retargets:
         L.retarget(log, it.id, lease, globs, res)
-    for iid, why in abandon.items():
-        log.append("item.abandoned", iid, {"reason": why, "kind": st.items[iid].kind})
+    record_terminals(
+        log,
+        (
+            ("item.abandoned", iid, {"reason": why, "kind": st.items[iid].kind})
+            for iid, why in abandon.items()
+        ),
+        chain_ledger=cfg.lanes.chain_ledger,
+    )
     for ev_kind, subject, data in alongside:
         log.append(ev_kind, subject, data)
     return O.ok(kind, **result)

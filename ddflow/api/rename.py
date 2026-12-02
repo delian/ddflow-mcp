@@ -14,6 +14,7 @@ from typing import Any
 
 from ..core import outcome as O
 from ..services import items as IT
+from ..services.lanes.chain_writes import record_terminal
 from . import batch
 from ._base import _load
 
@@ -110,7 +111,13 @@ def rename(
         for d in deps:
             log.append(f"{d.family}.updated", d.id, {"needs": _moved(d.needs, old, new, d.id)})
         why = f"renamed to {new}" + (f": {reason}" if reason else "")
-        log.append("item.abandoned", old, {"reason": why, "kind": it.kind, "renamed_to": new})
+        record_terminal(
+            log,
+            "item.abandoned",
+            old,
+            {"reason": why, "kind": it.kind, "renamed_to": new},
+            chain_ledger=cfg.lanes.chain_ledger,
+        )
     return O.ok(kind, **data)
 
 

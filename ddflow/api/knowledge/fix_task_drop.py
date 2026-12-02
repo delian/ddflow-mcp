@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from ...core.model import ABANDONED, OPEN, fold
 from ...services import leases as L
+from ...services.lanes.chain_writes import record_terminal
 
 
 def _ended_by_abandon(log, item: str) -> bool:
@@ -29,9 +30,11 @@ NOTHING_TO_REMOVE: dict[str, str] = {
 
 
 def _drop_fix_task(
-    log, st, rec, *, reason: str = "", closed: str = "as invalid"
+    log, st, rec, *, chain_ledger: bool, reason: str = "", closed: str = "as invalid"
 ) -> tuple[str, str]:
-    removed, why = _drop_fix_task_unchecked(log, st, rec, reason=reason, closed=closed)
+    removed, why = _drop_fix_task_unchecked(
+        log, st, rec, chain_ledger=chain_ledger, reason=reason, closed=closed
+    )
     assert not why or why in STILL_QUEUED or why in NOTHING_TO_REMOVE, why
     return removed, why
 
@@ -50,7 +53,7 @@ def _finished(t, mine: bool) -> bool:
 
 
 def _drop_fix_task_unchecked(
-    log, st, rec, *, reason: str = "", closed: str = "as invalid"
+    log, st, rec, *, chain_ledger: bool, reason: str = "", closed: str = "as invalid"
 ) -> tuple[str, str]:
     """Take a false finding's fix task out of the queue, when nothing else wants it: it is
     still OPEN -- or, under the CALLER's own lease, in any non-terminal state (RUNNING,
@@ -83,8 +86,10 @@ def _drop_fix_task_unchecked(
         return "", "needed"
     why = f"bug {rec.id} closed {closed}" + (f": {reason}" if reason else "")
     if mine:  # the caller's own lease: end the task and release it, as `abandon` does
-        log.append("item.abandoned", t.id, {"reason": why, "kind": t.kind})
+        record_terminal(
+            log, "item.abandoned", t.id, {"reason": why, "kind": t.kind}, chain_ledger=chain_ledger
+        )
         L.release(log, t.id, note=f"abandoned: {why}")
         return t.id, ""
-    log.append("task.removed", t.id, {"reason": why})
+    record_terminal(log, "task.removed", t.id, {"reason": why}, chain_ledger=chain_ledger)
     return t.id, ""
