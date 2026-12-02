@@ -15,6 +15,7 @@ from typing import Any
 
 from ...config import Config
 from ...core import outcome as O
+from ...core.handlers.asks import ANSWERED, asks_of
 from ...services import gates as GD
 from ...services import review as RV
 from ...services.gates.rounds import delta_rounds as _delta_rounds
@@ -211,6 +212,24 @@ def _any_out_of_rounds(cfg, it, gates: list[str], _args: dict[str, Any]) -> bool
     return _any_gate_over_cap(it, gates, cfg.review.max_rounds)
 
 
+def _combined_why(cfg, st, item: str, asked: list[str], args, lines: int, under: int) -> str:
+    """Why a combined review is running (or pending approval) before any reviewer starts."""
+    capped_force = (
+        args["force"]
+        and args["approval"]
+        and cfg.review.on_exceed != "warn"
+        and _any_gate_over_cap(st.items.get(item), asked, cfg.review.max_rounds)
+    )
+    if capped_force:
+        approval = str(args["approval"])
+        row = None if approval == "request" else asks_of(st).get(approval)
+        if row is None or row.get("state") != ANSWERED:
+            return f"{lines} changed line(s), pending approval for a forced round"
+    if lines < under:
+        return f"{lines} changed line(s), under [review].combined_under_lines = {under}"
+    return f"{lines} changed line(s) in an explicitly approved forced round"
+
+
 def _review_combined(asked, args, lines: int, under: int, log, cfg) -> O.Outcome:
     say_out: list[str] = []
 
@@ -230,18 +249,7 @@ def _review_combined(asked, args, lines: int, under: int, log, cfg) -> O.Outcome
         + "; ".join(f"{g}: {_LENSES[g]}" for g in asked)
         + "."
     )
-    pending_approval = (
-        args["force"]
-        and args["approval"] == "request"
-        and cfg.review.on_exceed != "warn"
-        and _any_gate_over_cap(st.items.get(item), asked, cfg.review.max_rounds)
-    )
-    if pending_approval:
-        why = f"{lines} changed line(s), pending approval for a forced round"
-    elif lines < under:
-        why = f"{lines} changed line(s), under [review].combined_under_lines = {under}"
-    else:
-        why = f"{lines} changed line(s) in an explicitly approved forced round"
+    why = _combined_why(cfg, st, item, asked, args, lines, under)
     say(f"combined review {rid}: {why}, so one review stands for {names}")
     # A FULL round whatever `delta_default` or an approved forced `--delta` says: every gate
     # copies one record, whose coverage must therefore span all of their earlier findings.

@@ -460,6 +460,24 @@ def test_combined_review_approval_request_progress_is_neutral_until_approved(rep
     rows = json.loads(pending_json)["approvals_pending"]
     assert len(rows) == 1, rows
     row = rows[0]
+
+    pending_progress: list[str] = []
+    still_pending = api.review(
+        repo,
+        gate="rubber_duck,critic",
+        item="T1",
+        full=True,
+        force=True,
+        reason="re-review after cap",
+        approval=row["id"],
+        agent="bot",
+        on_progress=pending_progress.append,
+    )
+    assert still_pending.exit == REFUSED and _calls(seen) == calls_before
+    assert "explicitly approved" not in "\n".join(pending_progress).lower()
+    assert "pending" in pending_progress[0].lower()
+    assert "combined review charged no round to any gate" in still_pending.data["text"]
+
     code, _out, err = run_cli(
         repo, "approvals", "approve", row["id"], "--digest", row["digest"][:12]
     )
