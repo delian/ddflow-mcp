@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import subprocess
 import sys
 from pathlib import Path
 
@@ -11,6 +10,7 @@ from test_flow import AUTHOR
 from test_merge_queue import _git, proj  # noqa: F401
 
 from ddflow import api
+from ddflow.adapters import proc
 from ddflow.adapters.clock import DEFAULT
 from ddflow.adapters.fakes.clock import FakeClock
 from ddflow.api import dispatch as dispatch_api
@@ -136,7 +136,7 @@ class FakeMaster:
     def prepare(self, item):
         _, tree = self.trees[item]
         (tree / "knobs" / f"{item.lower()}.txt").write_text(f"{item.lower()}\n", encoding="utf-8")
-        subprocess.run([sys.executable, "gen.py"], cwd=tree, check=True)
+        proc.run([sys.executable, "gen.py"], cwd=tree, check=True)
         _git(tree, "add", "-A")
         _git(tree, "commit", "-qm", f"Fake worker completed {item}")
         pass_pipeline(self.repo, item, omit=("ci", "merge"))
@@ -276,7 +276,7 @@ def _assert_completed(master, expected, holder, waiter):
     assert master.started.count("STOPPED") == master.started.count(holder) == 2
     assert set(master.started) == set(expected)
     assert len(master.started) == len(expected) + 2
-    subprocess.run([sys.executable, "gen.py", "--check"], cwd=master.repo, check=True)
+    proc.run([sys.executable, "gen.py", "--check"], cwd=master.repo, check=True)
     assert "13 knobs" in (master.repo / "pin.txt").read_text(encoding="utf-8")
 
 
