@@ -445,10 +445,10 @@ def test_old_codex_reply_proof_is_not_accepted_under_another_registered_harness(
 
 def test_a_same_size_transcript_rewrite_invalidates_cache(cfg, monkeypatch):
     path = _transcript(cfg, "same-size", [{"value": 1}])
+    monkeypatch.setattr(H._cache, "_stat_key", lambda path: (1, 1, 1))
     assert H._lines(str(path)) == ('{"value": 1}',)
     before_digest = H._content_key(str(path))[3]
     before = path.stat()
-    monkeypatch.setattr(H._cache, "_stat_key", lambda path: (1, 1, 1))
     path.write_text(json.dumps({"value": 2}) + "\n")
     os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
     after = path.stat()

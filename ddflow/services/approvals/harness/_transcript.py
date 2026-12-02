@@ -379,7 +379,9 @@ def _latest_with_untimed_rows(
             return None  # a wholly undated separate store has no cross-file order
         latest_in_file = max(dated_in_file, key=lambda index: (epochs[index], index))
         if epochs[latest_in_file] < winning_time:
-            continue  # this file's dated rows cannot beat the dated winner
+            if i > latest_in_file:
+                return None  # after the local dated bound: it could be newest, or older
+            continue  # local physical order bounds this row before the dated winner
         if latest_in_file != winning_index:
             return None  # tied dates across files do not order an unknown-time candidate
         latest_index = max(latest_index, i)  # latest physical row in the winning transcript
@@ -389,9 +391,9 @@ def _latest_with_untimed_rows(
 def _latest_comparable(hits: list[Attested]) -> Attested | None:
     """Choose the latest hit, or refuse an ordering ambiguous across independent stores.
 
-    Fully dated candidates use time order. A missing/bad time inside the winning dated file
-    can decide order by its actual rows. A strictly older dated file's untimed row cannot
-    obscure a newer answer elsewhere; a wholly undated separate store can, so fails closed.
+    Fully dated candidates use time order. Untimed rows can decide only within
+    the winning dated file by actual row order. In another file, an untimed row
+    after that file's latest dated row is ambiguous and fails closed.
     """
     if not hits:
         return None

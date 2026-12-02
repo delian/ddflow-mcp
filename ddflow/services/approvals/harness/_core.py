@@ -115,7 +115,10 @@ def _generic(cfg: Config, row: dict[str, Any], it: Any = None) -> bool:
     if row["verb"] == PO.PINS_VERB:  # the window choice switches on the generic rules: not here
         return False
     if PO.person_only_target(it, row["verb"], str(_canon_of(row).get("target", ""))):
-        # Attestation records the actual auto-accepted context; absent state alone grants none.
+        if row["verb"] == "complete.force" and not str(_canon_of(row).get("item") or ""):
+            return True  # a generic no-item force has no measured partial to reject
+        # Attestation records the actual auto-accepted context; named unavailable state grants none
+        # without that witness.
         return it is None and row.get("window_eligible") is True
     return True
 

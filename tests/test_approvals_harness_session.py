@@ -414,7 +414,17 @@ def test_the_newest_answer_across_both_channels_wins(log, cfg):
     con.execute("UPDATE part SET time_created = ? WHERE id = ?", (9999999999999, part["id"]))
     con.commit()
     con.close()
-    assert H.find(cfg, row).tool_use_id == "kilo:prt_1"  # reverse: the newer SQLite answer
+    # The later undated row may be newer than the dated session answer: do not guess.
+    assert H.find(cfg, row) is None
+
+    with (cdir / "s1.jsonl").open("a", encoding="utf-8") as fh:
+        for entry in [
+            _asked(row["text"], uid="A3", tool_id="U3"),
+            _answered(row["text"], "Deny " + row["id"], uid="A3", tool_id="U3"),
+        ]:
+            entry["timestamp"] = "2300-01-01T00:00:00Z"
+            fh.write(json.dumps(entry) + "\n")
+    assert H.find(cfg, row).tool_use_id == "U3"  # fully dated later answer > session answer
 
 
 def test_an_answer_in_kilo_to_the_canonical_ask_is_auto_attested_to_approved(log, cfg):

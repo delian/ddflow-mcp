@@ -151,6 +151,21 @@ def test_unreadable_transcript_entry_does_not_hide_other_transcript_files(log, c
     assert E.verified_level(got, cfg) == 2
 
 
+def test_generic_force_without_an_item_does_not_permit_unknown_named_state(cfg):
+    cfg.approvals.standing_verbs = ["complete.force", "approve.partial"]
+    assert H._generic(cfg, {"verb": "complete.force", "min_level": 1})
+    assert not H._generic(
+        cfg,
+        {
+            "verb": "complete.force",
+            "item": "T1",
+            "min_level": 1,
+            "canon": json.dumps({"item": "T1"}),
+        },
+    )
+    assert not H._generic(cfg, {"verb": "approve.partial", "item": "", "min_level": 1})
+
+
 def test_auto_accepted_partial_window_re_verifies_at_harness_level(log, cfg, repo):
     """A real auto-accepted partial keeps its eligibility with the channel proof."""
     from ddflow.infra.log import EventLog
