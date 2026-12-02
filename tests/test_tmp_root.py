@@ -399,3 +399,117 @@ def test_a_work_note_still_calls_the_system_temp_the_place_a_restart_wipes(tmp_p
         assert WD.tmp_notes(Config(), [("a", inside)], repo) == []
         sys_brief = str(fsio.system_temp_root() / "brief.md")
         assert len(WD.tmp_notes(Config(), [("a", sys_brief)], repo)) == 1
+
+
+# -- the shared package cache is measured best effort (Bed25e1690b, Bd8eb4b78f9) ----------------
+
+
+def _cache(tmp_path, **knobs):
+    repo = tmp_path / "proj"
+    cfg = _cfg(**knobs)
+    cache = TR.shared_root(repo, cfg) / "cache"
+    (cache / "uv").mkdir(parents=True)
+    (cache / "uv" / "wheel").write_bytes(b"x" * 100)
+    return repo, cfg, cache
+
+
+def test_a_cache_that_changes_while_listed_is_measured_best_effort_not_refused(
+    tmp_path, monkeypatch
+):
+    repo, cfg, cache = _cache(tmp_path, cache_max_bytes=10_000)
+    real_iterdir = Path.iterdir
+
+    def writer_after_first_entry(path):
+        def entries():
+            for entry in real_iterdir(path):
+                yield entry
+                if path == cache / "uv":
+                    (cache / "uv" / f"new-{len(list(real_iterdir(path)))}").mkdir()
+
+        return entries()
+
+    monkeypatch.setattr(Path, "iterdir", writer_after_first_entry)
+    warnings: list[str] = []
+    assert TR.trim_cache(repo, cfg, warnings=warnings) == 0  # no TmpError, under the cap
+    assert warnings and "cache" in warnings[0] and "changed" in warnings[0]
+    assert (cache / "uv" / "wheel").is_file()  # under the cap: nothing was emptied
+
+
+def test_a_cache_file_that_vanishes_during_the_walk_is_skipped_with_a_warning(
+    tmp_path, monkeypatch
+):
+    repo, cfg, cache = _cache(tmp_path, cache_max_bytes=10_000)
+    (cache / "uv" / "gone").write_bytes(b"y")
+    real_stat = Path.stat
+
+    def stat_then_vanish(path, *args, **kwargs):
+        if path.name == "gone":
+            raise FileNotFoundError(2, "raced away")
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat_then_vanish)
+    got = TR.usage(cache, tolerant=True)
+    assert not got.error and got.skipped >= 1 and got.bytes == 100
+    strict = TR.usage(cache)
+    assert strict.error  # the lane tree keeps its strict reading
+    warnings: list[str] = []
+    TR.trim_cache(repo, cfg, warnings=warnings)
+    assert warnings and "vanished" in warnings[0]
+
+
+def test_a_cache_past_its_cap_is_still_emptied_despite_a_race_warning(tmp_path, monkeypatch):
+    repo, cfg, cache = _cache(tmp_path, cache_max_bytes=10)
+    (cache / "uv" / "gone").write_bytes(b"y")
+    real_stat = Path.stat
+
+    def stat_then_vanish(path, *args, **kwargs):
+        if path.name == "gone":
+            raise FileNotFoundError(2, "raced away")
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat_then_vanish)
+    warnings: list[str] = []
+    assert TR.trim_cache(repo, cfg, warnings=warnings) == 100
+    monkeypatch.undo()
+    assert not list(cache.iterdir())
+
+
+def test_a_cache_that_cannot_be_read_at_all_is_still_refused_visibly(tmp_path, monkeypatch):
+    repo, cfg, cache = _cache(tmp_path)
+    real_iterdir = Path.iterdir
+
+    def denied(path):
+        if path == cache / "uv":
+            raise PermissionError(13, "denied")
+        return real_iterdir(path)
+
+    monkeypatch.setattr(Path, "iterdir", denied)
+    with pytest.raises(TR.TmpError, match="could not be measured"):
+        TR.trim_cache(repo, cfg)
+
+
+def test_a_concurrent_writer_and_deleter_never_fail_the_cache_measurement(tmp_path):
+    import threading
+
+    repo, cfg, cache = _cache(tmp_path, cache_max_bytes=10**9)
+    stop = threading.Event()
+
+    def churn(n):
+        i = 0
+        while not stop.is_set():
+            d = cache / "xdg" / f"w{n}-{i % 20}"
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "f").write_bytes(b"z" * 10)
+            shutil.rmtree(d, ignore_errors=True)
+            i += 1
+
+    threads = [threading.Thread(target=churn, args=(n,)) for n in range(3)]
+    for t in threads:
+        t.start()
+    try:
+        for _ in range(200):
+            TR.trim_cache(repo, cfg, warnings=[])
+    finally:
+        stop.set()
+        for t in threads:
+            t.join()
