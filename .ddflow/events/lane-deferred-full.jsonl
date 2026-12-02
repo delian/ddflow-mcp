@@ -118,3 +118,4 @@
 {"agent":"lane-deferred-full","data":{"gate":"unit_tests"},"id":"e1049b6478b29b5922d1ccdd9","kind":"gate.started","lamport":270042,"schema":1,"subject":"CL-member-probe","ts":"2026-12-02T02:38:45.411977Z"}
 {"agent":"lane-deferred-full","data":{"at":1796180316.42731,"holder":"lane-deferred-full"},"id":"e2c264e7dd98b6c5b6b7d492a","kind":"lease.renewed","lamport":270080,"schema":1,"subject":"CL-member-probe","ts":"2026-12-02T02:58:36.617151Z"}
 {"agent":"lane-deferred-full","data":{"at":1796181224.0664916,"holder":"lane-deferred-full"},"id":"eb163a4b8a12a70fe7fdf2c17","kind":"lease.renewed","lamport":270101,"schema":1,"subject":"CL-member-probe","ts":"2026-12-02T03:13:44.250413Z"}
+{"agent":"lane-deferred-full","data":{"at":1796182134.1099954,"holder":"lane-deferred-full"},"id":"e90f304f6c13c6beb7b760fce","kind":"lease.renewed","lamport":270122,"schema":1,"subject":"CL-member-probe","ts":"2026-12-02T03:28:54.288802Z"}
