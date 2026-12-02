@@ -147,3 +147,49 @@ def test_a_log_from_an_earlier_stamp_format_is_pruned_too(tmp_path):
     for i in range(G.KEEP_RUN_LOGS):
         keep(f"unit {i}")
     assert not older.exists()
+
+
+def test_gate_run_keeps_partial_output_when_command_times_out(repo):
+    run_cli(repo, "init")
+    script = (
+        "import sys, time; "
+        "print('stdout before timeout', flush=True); "
+        "print('stderr before timeout', file=sys.stderr, flush=True); "
+        "time.sleep(30)"
+    )
+    cmd = f'{sys.executable} -c "{script}"'
+    (repo / ".ddflow" / "gates.toml").write_text(
+        f'[gate.unit_tests]\ncommand = {json.dumps(cmd)}\ncwd = "repo"\ntimeout_s = 1\n'
+    )
+    run_cli(repo, "task", "add", "T1", "--title", "T1 fixture", "--globs", "a.py")
+    code, out, err = run_cli(repo, "gate", "run", "T1", "unit_tests")
+    assert code == 2, out + err
+    st = fold(EventLog(repo).read_all(), strict=False)
+    gate = st.items["T1"].gates["unit_tests"]
+    assert gate.outcome == "unavailable"
+    ev = gate.evidence
+    assert ev["timed_out"] is True
+    log = repo / ev["output_log"]
+    assert log.is_file(), ev
+    text = log.read_text("utf-8")
+    assert "stdout before timeout" in text
+    assert "stderr before timeout" in text
+    assert G.digest(text) == ev["output_digest"]
+    assert len(text) == ev["output_bytes"]
+    assert "stdout before timeout" in ev["tail"]
+
+
+def test_gate_run_missing_executable_stays_unavailable_without_output_log(repo):
+    run_cli(repo, "init")
+    (repo / ".ddflow" / "gates.toml").write_text(
+        '[gate.unit_tests]\ncommand = "definitely_missing_ddflow_test_bin_xyz --check"\ncwd = "repo"\n'
+    )
+    run_cli(repo, "task", "add", "T1", "--title", "T1 fixture", "--globs", "a.py")
+    code, out, err = run_cli(repo, "gate", "run", "T1", "unit_tests")
+    assert code == 2, out + err
+    st = fold(EventLog(repo).read_all(), strict=False)
+    gate = st.items["T1"].gates["unit_tests"]
+    assert gate.outcome == "unavailable"
+    assert gate.evidence["missing_executable"] == "definitely_missing_ddflow_test_bin_xyz"
+    assert "output_log" not in gate.evidence
+    assert "output_digest" not in gate.evidence
