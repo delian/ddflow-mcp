@@ -388,6 +388,17 @@ def test_landed_lines_leaves_generated_views_out(repo, relative, exclude):
     assert GitProbes(repo, 10, "2.0", churn_exclude=exclude).landed_lines(before, after) == 0
 
 
+def _constant_text(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = _constant_text(node.left)
+        right = _constant_text(node.right)
+        if left is not None and right is not None:
+            return left + right
+    return None
+
+
 def _planning_estimate_references(source: str, *, package: str = "") -> list[int]:
     modules = (".core.complexity.", ".metrics.estimate.")
     fields = {"estimate_lines", "complexity_estimate"}
@@ -403,8 +414,8 @@ def _planning_estimate_references(source: str, *, package: str = "") -> list[int
                 references.append(node.lineno)
         elif isinstance(node, ast.Attribute) and node.attr in fields | {"complexity"}:
             references.append(node.lineno)
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-            if node.value in fields | dynamic_imports:
+        elif isinstance(node, ast.Constant | ast.BinOp):
+            if _constant_text(node) in fields | dynamic_imports:
                 references.append(node.lineno)
     return references
 
