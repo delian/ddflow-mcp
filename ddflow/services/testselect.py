@@ -582,26 +582,6 @@ def fail_fast(command: str) -> bool:
         return True  # cannot tell: do not read a missing failure line as a pass
 
 
-#: Where pytest reads options a command line does not show.
-_PYTEST_CONFIG_FILES = ("pytest.ini", "tox.ini", "setup.cfg", "pyproject.toml")
-_ADDOPTS = re.compile(r"^[ \t]*addopts[ \t]*[=:][ \t]*((?:.*)(?:\n[ \t]+.*)*)", re.M)
-
-
-def configured_fail_fast(tree: Path, environ_addopts: str = "") -> bool:
-    """Whether the project's pytest configuration (the `addopts` of its config files in ``tree``)
-    or ``environ_addopts`` (a `PYTEST_ADDOPTS` value) makes pytest stop at its first failure.
-    The command alone does not say: `pytest` with `addopts = -x` stops, and a gate that reads
-    only the command takes the first failure for the whole failure set."""
-    texts = [environ_addopts]
-    for name in _PYTEST_CONFIG_FILES:
-        try:
-            body = (Path(tree) / name).read_text(encoding="utf-8")
-        except (OSError, UnicodeError):
-            continue
-        texts += [m[1] for m in _ADDOPTS.finditer(body)]
-    return any(fail_fast(re.sub(r"[\[\]\"',]", " ", text)) for text in texts if text.strip())
-
-
 def run_command(configured: str, tests: list[str], root: Path) -> str:
     """A command that runs ``tests`` the way the project runs its suite, in parallel.
 

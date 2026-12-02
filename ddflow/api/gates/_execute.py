@@ -83,9 +83,7 @@ def _rerun_failed_tests(repo, cfg, it, gate, gdef, cwd, ev, rerun) -> None:
     outcome, rev = rerun(replace(gdef, command=cmd))
     still = rev.get("failed_tests") or []
     flaked = ids if outcome == "passed" else [t for t in ids if t not in still] if still else []
-    if outcome not in ("passed", "failed") or (
-        outcome == "failed" and (_fail_fast(gdef.command) or TS.configured_fail_fast(cwd))
-    ):
+    if outcome not in ("passed", "failed") or (outcome == "failed" and _fail_fast(gdef.command)):
         flaked = []  # only a rerun that RAN to a verdict (and was not fail-fast) proves a pass
     verdict = "all passed" if outcome == "passed" else outcome
     ev["rerun"] = {
@@ -285,17 +283,7 @@ def _execute(  # noqa: PLR0913 -- everything `run` resolved, handed on whole
 
     _account_flakes(repo, cfg, it, gate, gdef, cwd, result, ev, run_resolved, rerun_failed)
     result, red = baseline_apply(
-        repo,
-        cfg,
-        agent,
-        it,
-        gate,
-        gdef,
-        result,
-        ev,
-        run_resolved,
-        _fail_fast(gdef.command) or TS.configured_fail_fast(cwd),
-        cwd,
+        repo, cfg, agent, it, gate, gdef, result, ev, run_resolved, _fail_fast(gdef.command), cwd
     )
     reason = red or _failure_reason(gdef, result, ev)
     # Unmeasured here: `run_command_gate` measured the tree the command ran on.
