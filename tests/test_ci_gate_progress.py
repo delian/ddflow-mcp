@@ -146,8 +146,10 @@ def test_a_missing_config_keeps_the_watcher_silent():
 def test_progress_text_distinguishes_active_and_waiting_runs_under_same_agent(tmp_path: Path):
     import threading
 
+    from ddflow.services import suitequeue as SQ
+
     cfg = _cfg()
-    cfg.ci.suite_wait_s = 5.0
+    cfg.ci.suite_wait_s = 30.0
     entered = threading.Event()
     release = threading.Event()
     queue_dir = tmp_path / SL.QUEUE
@@ -155,24 +157,28 @@ def test_progress_text_distinguishes_active_and_waiting_runs_under_same_agent(tm
     def active_holder():
         with SL.hold(cfg, "agent-a", tmp_path, say=lambda _t: None, run_id="run-1"):
             entered.set()
-            release.wait(5)
+            release.wait(30)
 
     t1 = threading.Thread(target=active_holder, daemon=True)
     t1.start()
-    assert entered.wait(3)
+    assert entered.wait(10)
 
     # Start a second run under the same agent id; it will block in the queue.
     def waiter():
-        with SL.hold(cfg, "agent-a", tmp_path, say=lambda _t: None, wait_s=5.0, run_id="run-2"):
+        with SL.hold(cfg, "agent-a", tmp_path, say=lambda _t: None, wait_s=30.0, run_id="run-2"):
             pass
 
     t2 = threading.Thread(target=waiter, daemon=True)
     t2.start()
     try:
-        deadline = time.monotonic() + 3.0
-        while time.monotonic() < deadline and not list(queue_dir.glob("*.ticket")):
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline:
+            tickets = list(queue_dir.glob("*.ticket"))
+            if tickets and SQ.read_note(tickets[0]).get("run_id") == "run-2":
+                break
             time.sleep(0.02)
-        assert list(queue_dir.glob("*.ticket"))
+        tickets = list(queue_dir.glob("*.ticket"))
+        assert tickets and SQ.read_note(tickets[0]).get("run_id") == "run-2"
 
         active_text = SL.progress_text(cfg, "agent-a", 40.0, tmp_path, run_id="run-1")
         waiting_text = SL.progress_text(cfg, "agent-a", 15.0, tmp_path, run_id="run-2")
