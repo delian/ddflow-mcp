@@ -309,8 +309,6 @@ def _run_named(
     tests: Sequence[str],
     red: set[str],
     run: dict[str, Any],
-    *,
-    own: bool = False,
 ) -> dict[str, Any]:
     """Run ``tests``; the `Proof` fields of what they said. The marker filter is off: a test
     the project's own filter deselects has not run, and would not be verified."""
@@ -337,9 +335,9 @@ def _run_named(
         said.update(result=PARTIAL, why=f"{counts['deselected']} test(s) were deselected")
     elif outcome == PASSED and not counts.get(PASSED):
         said.update(result=UNAVAILABLE, why=f"no test passed in {_some(tests)}")
-    elif outcome == PASSED and own and counts.get("skipped"):
-        # a test of the change that was skipped has not been verified
-        said.update(result=PARTIAL, why=f"{counts['skipped']} test(s) of the change were skipped")
+    elif outcome == PASSED and counts.get("skipped"):
+        # a skipped test has not been verified, whether own or covering
+        said.update(result=PARTIAL, why=f"{counts['skipped']} test(s) were skipped")
     return said
 
 
@@ -402,7 +400,7 @@ def _run(
     said: dict[str, Any] = {"tests": tuple(sorted({*chosen.own, *chosen.covering}))}
     commands: list[str] = []
     steps = [
-        lambda: _run_named(tree, gdef, chosen.own, red, run, own=True) if chosen.own else None,
+        lambda: _run_named(tree, gdef, chosen.own, red, run) if chosen.own else None,
         lambda: _run_named(tree, gdef, chosen.covering, red, run) if chosen.covering else None,
         lambda: _run_suite(tree, gdef, said["tests"], red, run) if chosen.unnarrowed else None,
     ]
