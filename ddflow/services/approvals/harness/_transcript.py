@@ -406,12 +406,16 @@ def scan_typed(path: Path, ask: dict[str, Any], min_chars: int) -> list[Attested
     once per process, then filtered, instead of re-walking the file per ask)."""
     found: list[Attested] = []
     for ask_id, word, prefix, at, uuid, ordinal in _typed_of(str(path)):
-        if ask_id != ask["id"] or len(prefix) < min_chars or not ask["digest"].startswith(prefix):
+        if (
+            ask_id.lower() != ask["id"].lower()
+            or len(prefix) < min_chars
+            or not ask["digest"].startswith(prefix)
+        ):
             continue
         found.append(
             Attested(
                 f"typed:{uuid}",
-                f"{word} {ask_id}",
+                f"{word} {ask['id']}",
                 at,
                 str(path),
                 channel="typed",
