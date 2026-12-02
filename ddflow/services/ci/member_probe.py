@@ -48,6 +48,8 @@ GATE_ID = "member_probe"
 _RECORDS = (".ddflow/events/", ".ddflow/blobs/")
 #: pytest's own exit code for "tests ran and some failed".
 _TESTS_FAILED = 1
+#: and for "the command line is wrong": a node id the tree does not have.
+_USAGE_ERROR = "4"
 
 #: ``run(tree, ids)``: True passed, False failed, None could not tell.
 Runner = Callable[[Path, list[str]], "bool | None"]
@@ -349,6 +351,21 @@ def _names_pytest(command: str) -> bool:
     return first in _RUNNERS or first.startswith("python3.")
 
 
+def _gate(command, asked, tree, cfg, timeout_s, tick, tick_s):
+    """``(outcome, evidence)`` of the narrowed command over ``asked``, None when there is none."""
+    narrowed = TS.run_command(command, asked, tree)
+    if not narrowed:
+        return None
+    limit = {"timeout_s": max(1, math.ceil(timeout_s))} if timeout_s else {}
+    return G.run_command_gate(
+        GateDef(id=GATE_ID, command=f"{narrowed} -m ''", **limit),
+        tree,
+        cfg=cfg if cfg is not None else Config.load(tree),
+        on_tick=tick,
+        tick_s=tick_s,
+    )
+
+
 def pytest_runner(
     command: str,
     cfg: Config | None,
@@ -365,17 +382,19 @@ def pytest_runner(
             return True
         if not _names_pytest(command):
             return None  # `TS.run_command` would put plain pytest in place of a wrapper
-        narrowed = TS.run_command(command, asked, tree)
-        if not narrowed:
+        got = _gate(command, asked, tree, cfg, timeout_s, tick, tick_s)
+        if got is None:
             return None
-        limit = {"timeout_s": max(1, math.ceil(timeout_s))} if timeout_s else {}
-        outcome, ev = G.run_command_gate(
-            GateDef(id=GATE_ID, command=f"{narrowed} -m ''", **limit),
-            tree,
-            cfg=cfg if cfg is not None else Config.load(tree),
-            on_tick=tick,
-            tick_s=tick_s,
-        )
+        outcome, ev = got
+        # pytest's "not found" (exit 4): a parameter the tree does not have yet. Ask for the
+        # test itself instead, and keep matching failures against the parameter that was asked.
+        loose = list(dict.fromkeys(a.split("[", 1)[0] for a in asked))
+        if outcome == "failed" and str(ev.get("exit")) == _USAGE_ERROR and loose != asked:
+            asked = loose
+            got = _gate(command, asked, tree, cfg, timeout_s, tick, tick_s)
+            if got is None:
+                return None
+            outcome, ev = got
         return _verdict(outcome, ev, ids, asked)
 
     return run

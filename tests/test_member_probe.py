@@ -496,3 +496,18 @@ def test_a_directory_that_starts_with_dots_is_inside_the_repository(repo):
 
     assert API._relative(repo, f"{repo}/..fixtures/test_x.py::t") == "..fixtures/test_x.py::t"
     assert API._relative(repo, "../x.py::t") == ""
+
+
+def test_a_parameter_added_inside_the_range_is_found(repo):
+    from ddflow.api import bisect as API
+
+    one = "import pytest\n\n@pytest.mark.parametrize('n', [1])\ndef test_p(n):\n    assert n\n"
+    commit(repo, {"tests/test_p.py": one}, "one case")
+    base = git(repo, "rev-parse", "HEAD")
+    merge(repo, "harmless", {"a.txt": "x\n"})
+    two = one.replace("[1]", "[1, 0]")
+    bad = merge(repo, "bad", {"tests/test_p.py": two})
+    cmd = f"{sys.executable} -m pytest -q -p no:cacheprovider {{tests}}"
+    out = API.bisect(repo, "tests/test_p.py::test_p[0]", cmd, members=f"{base}..main")
+    assert out.data["state"] == "found", out.data
+    assert out.data["polluters"] == [bad[:12]]
