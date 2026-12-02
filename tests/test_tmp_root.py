@@ -588,3 +588,12 @@ def test_ensure_room_says_a_race_on_stderr_and_does_not_refuse(tmp_path, monkeyp
     monkeypatch.setattr(Path, "iterdir", vanish)
     TR.ensure_room(repo, cfg, "me")
     assert "changed while it was measured" in capsys.readouterr().err
+
+
+def test_a_tolerant_walk_that_stops_at_the_file_cap_is_still_truncated(tmp_path):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    for i in range(5):
+        (cache / f"f{i}").write_bytes(b"x")
+    got = TR.usage(cache, max_files=2, tolerant=True)
+    assert got.truncated and not got.error  # the cap is a refusal of its own, race or not
