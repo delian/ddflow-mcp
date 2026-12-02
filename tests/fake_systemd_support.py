@@ -6,6 +6,7 @@ $FAKE_SD_TAKEN with systemd's own message and a unit name systemd would not acce
 parenthesis, a slash...), and otherwise execs the command after `--`, like the real
 `systemd-run --scope` (same pid, command runs in the caller's environment). The fake `systemctl`
 answers `show -p LoadState ... <unit>.scope` with `loaded` for a taken name, else `not-found`.
+The scope listing exposes the same taken names as loaded units for doctor fixtures.
 Like systemd >= 256 it expands `${VAR}` in the command's words (to nothing, with systemd's own
 message on stderr) unless `--expand-environment=no` was passed: a caller that hands a shell line
 over without the flag sees the line mangled here as on a current host (bug B76bbce9703).
@@ -64,6 +65,12 @@ exec "$@"
 
 FAKE_CTL = """#!/bin/sh
 echo "systemctl $*" >> "$FAKE_SD_LOG"
+if [ "$*" = "--user list-units --type=scope --all --no-legend" ]; then
+  while IFS= read -r unit; do
+    [ -n "$unit" ] && printf '%s.scope loaded active running fixture\\n' "$unit"
+  done < "$FAKE_SD_TAKEN"
+  exit 0
+fi
 last=
 for a in "$@"; do last=$a; done
 unit=${last%.scope}
