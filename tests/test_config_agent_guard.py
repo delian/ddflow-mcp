@@ -108,7 +108,9 @@ def test_a_person_and_an_approved_agent_still_write_them(repo):
     assert held["merge"]["require_gates"] == "warn"
 
 
-@pytest.mark.parametrize("key", AG.APPROVAL_SENSITIVE_KEYS)
+# getattr: the module still imports on a tree without the guard, so the spelling tests above
+# fail on their assertions there instead of erroring at collection.
+@pytest.mark.parametrize("key", getattr(AG, "APPROVAL_SENSITIVE_KEYS", ()))
 def test_every_protected_key_is_refused_when_it_appears_or_goes(key):
     section, _, knob = key.partition(".")
     held = {section: {knob: "x"}}
