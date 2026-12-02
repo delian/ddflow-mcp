@@ -393,9 +393,8 @@ def attest(
     # `policy.window_start`, so the operator re-arming a lapsed window re-opens it. When no
     # repo names where to write the config the window is not enabled, so it must not anchor.
     item = ask_state.items.get(str(_canon_of(row).get("item", "")))
-    opened_window = (
-        hit.answer == window_label(ask_id) and repo is not None and _generic(cfg, row, item)
-    )
+    window_eligible = hit.answer == window_label(ask_id) and _generic(cfg, row, item)
+    opened_window = window_eligible and repo is not None
     try:
         E.answer(
             log, cfg, ask_id, outcome, actor=actor, digest=row["digest"], text=text,
@@ -404,7 +403,7 @@ def attest(
     except E.AskRefused as exc:
         return False, str(exc)
     tail = ""
-    if hit.answer == window_label(ask_id):
+    if window_eligible:
         if repo is None:
             tail = " (the standing window was not written: no repository path)"
         else:

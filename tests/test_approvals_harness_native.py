@@ -499,15 +499,15 @@ def test_transcript_caches_are_bounded_and_broken_files_are_skipped(cfg, monkeyp
     cfg.approvals.transcript_dirs = ["~ddflow-no-such-user/transcripts", str(root)]
     assert H._files(cfg, 0) == [good]
     H._lines_cached.cache_clear()
-    real_read = Path.read_text
+    real_read = Path.read_bytes
 
     def denied(self, *args, **kwargs):
         raise OSError("EMFILE")
 
-    monkeypatch.setattr(Path, "read_text", denied)
+    monkeypatch.setattr(Path, "read_bytes", denied)
     with pytest.raises(OSError, match="EMFILE"):
         H._lines(str(good))
-    monkeypatch.setattr(Path, "read_text", real_read)
+    monkeypatch.setattr(Path, "read_bytes", real_read)
     assert H._lines(str(good)) == ('{"value": 1}',)
     assert root.is_dir()  # the fabricated root, never a host transcript directory
 
@@ -571,7 +571,7 @@ def test_later_unknown_time_row_wins_even_after_another_store_is_appended(monkey
     assert H.find(cfg, {}) is later_denial
 
 
-def test_a_missing_timestamp_does_not_make_an_older_dated_answer_newest(monkeypatch, cfg):
+def test_missing_timestamp_in_another_file_fails_closed(monkeypatch, cfg):
     older_approval = H.Attested(
         "older", "Approve Q1", "2026-02-01T00:00:00Z", "store.db", channel="session"
     )
@@ -602,7 +602,9 @@ def test_timestampless_channels_follow_actual_transcript_row_order(log, cfg):
     assert _state_row(log, row["id"])["outcome"] == "denied"
 
 
-def test_an_uncomparable_undated_answer_fails_closed(log, cfg, monkeypatch):
+def test_a_timestamped_older_answer_does_not_outrank_a_newer_unknown_time_answer(
+    log, cfg, monkeypatch
+):
     row = _file(log, cfg)
     root = Path(cfg.approvals.transcript_dirs[0]) / "mixed-times"
     cfg.approvals.transcript_dirs = [str(root)]
@@ -769,8 +771,14 @@ def test_a_custom_native_answer_verifies_without_a_codex_filename(log, cfg, tmp_
     question = H.payload(row, cfg)["questions"][0]["question"]
     yes, no = H.labels(row["id"])
     call_id = "call_custom"
-    path = _transcript(
-        cfg, "session", _native_answer_rows(question, yes, no, "project_ask", call_id)
+    native_root.mkdir(parents=True)
+    path = native_root / "session.jsonl"
+    path.write_text(
+        "\n".join(
+            json.dumps(entry)
+            for entry in _native_answer_rows(question, yes, no, "project_ask", call_id)
+        )
+        + "\n"
     )
     assert path.name == "session.jsonl"
     hit = H.find(cfg, row)
