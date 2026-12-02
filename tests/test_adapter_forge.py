@@ -163,9 +163,11 @@ class _Fail(_Proc):
         self.returncode, self.stderr = code, stderr
 
 
-def _github_answering(monkeypatch, answer) -> GitHub:
+def _github_answering(monkeypatch, answer, *, base: str = "main") -> GitHub:
     def run(repo, argv, *, timeout: int = 120):
-        assert "branch=main" in argv and "owner={owner}" in argv
+        branch = f"branch={base}"
+        assert branch in argv and "owner={owner}" in argv
+        assert argv[argv.index(branch) - 1] in {"-f", "--raw-field"}
         if isinstance(answer, Exception):
             raise answer
         return answer
@@ -183,6 +185,12 @@ def test_github_says_whether_a_base_has_a_merge_queue(monkeypatch):
         _github_answering(monkeypatch, _Proc(_queue_of({"id": "MQ_1"}))).base_queued("main") is True
     )
     assert _github_answering(monkeypatch, _Proc(_queue_of(None))).base_queued("main") is False
+
+
+def test_github_passes_numeric_base_as_a_graphql_string(monkeypatch):
+    base = "00123"
+    forge = _github_answering(monkeypatch, _Proc(_queue_of({"id": "MQ_1"})), base=base)
+    assert forge.base_queued(base) is True
 
 
 def test_github_without_merge_queues_is_not_queued(monkeypatch):
