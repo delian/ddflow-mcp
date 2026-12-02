@@ -310,7 +310,17 @@ def _index_commit_state(toplevel: Path, rel: str, event_id: str) -> str:
     return "staged" if _has_event_id(idx.text(), event_id) else "uncommitted"
 
 
-def _commit_state(root: Path, shard: Path, event_id: str) -> str:
+def _history_commit_state(toplevel: Path, rel: str, event_id: str) -> str:
+    hist = GIT.run(toplevel, "log", "-n", "1", "--all", "-S", event_id, "--format=%H", "--", rel)
+    if hist.ok:
+        return "committed" if hist.text().strip() else "uncommitted"
+    err = (hist.err or "").lower()
+    if "does not have any commits yet" in err or "bad default revision" in err:
+        return "uncommitted"
+    return "unknown"
+
+
+def _commit_state(root: Path, shard: Path, event_id: str, *, with_history: bool = True) -> str:
     """Return 'committed', 'staged', 'uncommitted', or 'unknown' (fail-closed)."""
     top = GIT.run(root, "rev-parse", "--show-toplevel")
     if not top.ok:
@@ -321,13 +331,41 @@ def _commit_state(root: Path, shard: Path, event_id: str) -> str:
         rel = shard.resolve().relative_to(toplevel.resolve()).as_posix()
     except ValueError:
         return "unknown"
-    hist = GIT.run(toplevel, "log", "-n", "1", "--all", "-S", event_id, "--format=%H", "--", rel)
-    if hist.ok and hist.text().strip():
-        return "committed"
+    if with_history:
+        hist_state = _history_commit_state(toplevel, rel, event_id)
+        if hist_state != "uncommitted":
+            return hist_state
     head_state = _head_commit_state(toplevel, rel, event_id)
     if head_state != "uncommitted":
         return head_state
     return _index_commit_state(toplevel, rel, event_id)
+
+
+def _check_uncommitted_shards(root: Path, shards: list[Path], event_id: str, *, with_history: bool) -> O.Outcome | None:
+    for shard in shards:
+        state = _commit_state(root, shard, event_id, with_history=with_history)
+        if state == "committed":
+            return O.refused(
+                "session.redacted",
+                f"event {event_id!r} is already committed to git history; redacting the "
+                "working copy will not remove it from git history (a person must scrub "
+                "history and rotate any secret)",
+                id=event_id,
+            )
+        if state == "staged":
+            return O.refused(
+                "session.redacted",
+                f"event {event_id!r} is staged in the git index; unstage the shard before "
+                "redacting so git commit cannot record the unredacted copy",
+                id=event_id,
+            )
+        if state != "uncommitted":
+            return O.failed(
+                "session.redacted",
+                f"cannot determine whether event {event_id!r} is committed to git history",
+                id=event_id,
+            )
+    return None
 
 
 def session_redact(
@@ -341,6 +379,17 @@ def session_redact(
     """Redact one free-text field of an uncommitted event in place, keeping log validity."""
 
     log, _cfg, _st = _load(repo, agent)
+    # Run the expensive git history probe outside the append lock, then re-verify index/HEAD under it.
+    try:
+        pre_shards = _event_shards(log, event_id)
+    except OSError as exc:
+        return O.failed(
+            "session.redacted", f"cannot verify shard history for {event_id!r}: {exc}", id=event_id
+        )
+    if pre_shards:
+        refusal = _check_uncommitted_shards(log.root, pre_shards, event_id, with_history=True)
+        if refusal is not None:
+            return refusal
     with log.transaction():
         ev = log._find_event(event_id)
         if ev is None:
@@ -353,36 +402,17 @@ def session_redact(
             shards = _event_shards(log, event_id)
         except OSError as exc:
             return O.failed(
-                "session.redacted",
-                f"cannot verify shard history for {event_id!r}: {exc}",
-                id=event_id,
+                "session.redacted", f"cannot verify shard history for {event_id!r}: {exc}", id=event_id
             )
         if not shards:
             return O.failed("session.redacted", f"no shard found for event {event_id!r}", id=event_id)
-        for shard in shards:
-            state = _commit_state(log.root, shard, event_id)
-            if state == "committed":
-                return O.refused(
-                    "session.redacted",
-                    f"event {event_id!r} is already committed to git history; redacting the "
-                    "working copy will not remove it from git history (a person must scrub "
-                    "history and rotate any secret)",
-                    id=event_id,
-                )
-            if state == "staged":
-                return O.refused(
-                    "session.redacted",
-                    f"event {event_id!r} is staged in the git index; unstage the shard before "
-                    "redacting so git commit cannot record the unredacted copy",
-                    id=event_id,
-                )
-            if state != "uncommitted":
-                return O.failed(
-                    "session.redacted",
-                    f"cannot determine whether event {event_id!r} is committed to git history",
-                    id=event_id,
-                )
+        refusal = _check_uncommitted_shards(log.root, shards, event_id, with_history=False)
+        if refusal is not None:
+            return refusal
         _original, redacted = log.redact_event_text(event_id, field, FAILED_MARKER)
+        refusal = _check_uncommitted_shards(log.root, shards, event_id, with_history=False)
+        if refusal is not None:
+            return refusal
         note_subject = ev.subject if ev.kind.startswith("session.") else ""
         why = reason.strip() or "manual redaction"
         log.append(

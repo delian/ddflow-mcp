@@ -41,6 +41,7 @@ SENSITIVE_LINKS = {
         "&authkey=!AbCdEfGhIjK"
     ),
     "onedrive-short": "https://1drv.ms/u/s!Aq1234567890abcdef",
+    "onedrive-short-upper": "HTTPS://1DRV.MS/u/s!Aq1234567890abcdef",
     "zoom": "https://acme.zoom.us/j/1234567890?pwd=SuperSecretPassword123",
     "zoom-rec": "https://us02web.zoom.us/rec/share/AbCdEf123?startTime=1700000000",
     "google-meet": "https://meet.google.com/abc-defg-hij?authuser=1",
@@ -154,6 +155,27 @@ def test_session_redact_refuses_staged_in_index_record(tmp_path: Path) -> None:
 
     out = session_redact(tmp_path, ev.id, reason="staged before commit", agent="agent-1")
     assert out.exit == O.REFUSED
+
+
+def test_session_redact_fails_closed_when_git_history_probe_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _init_repo(tmp_path)
+    log = EventLog(tmp_path, agent_id="agent-1")
+    secret_phrase = "probe-failure-slug-xyz"
+    ev = log.append("session.prompt", "s1", {"text": f"hello {secret_phrase}", "item": "", "redactions": 0})
+    real_run = GIT.run
+
+    def fake_run(repo, *args, **kwargs):
+        if args and args[0] == "log":
+            return GIT.GitResult(code=1, out="", err="fatal: simulated timeout", timed_out=True)
+        return real_run(repo, *args, **kwargs)
+
+    monkeypatch.setattr(GIT, "run", fake_run)
+    out = session_redact(tmp_path, ev.id, reason="probe failed", agent="agent-1")
+    assert out.exit == O.FAIL
+    raw = "".join(p.read_text(encoding="utf-8") for p in log.shards())
+    assert secret_phrase in raw
 
 
 def test_session_redact_fails_on_missing_event_or_field(tmp_path: Path) -> None:
