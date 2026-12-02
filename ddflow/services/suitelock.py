@@ -231,7 +231,10 @@ def progress_text(
     When ``run_id`` is provided, it distinguishes THIS invocation's active slot or queued ticket
     from another invocation under the same ``agent`` (B-ci-gate-progress-run-identity). Without
     ``run_id``, it falls back to matching ``holder == agent`` on held slots
-    (B-ci-gate-silent-progress)."""
+    (B-ci-gate-silent-progress).
+
+    Ports and adapters: reads wall time via ``CLOCK`` (`ddflow.adapters.clock`), environment
+    via ``ENV`` (`ddflow.adapters.env`), and ticket/holder state via `running` / `SQ.read_note`."""
     base = Path(directory) if directory else state_dir()
     held, waiting = running(cfg, base)
     secs = f"{int(elapsed_s)}s"
@@ -384,7 +387,7 @@ class _Ticket:
                 if self.note is not None:
                     SQ.write_note(pending, *self.note)
                 if self.run_id:
-                    note = SQ.read_note(pending)
+                    note = SQ.read_note(pending) if self.note is not None else {}
                     note["run_id"] = self.run_id
                     fsio.write_in_place(pending, json.dumps(note))
                 pending.rename(self.path)

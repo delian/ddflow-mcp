@@ -200,7 +200,9 @@ def test_progress_text_distinguishes_active_and_waiting_runs_under_same_agent(tm
 def test_guarded_binds_distinct_run_identity_for_ci_and_restores_env(monkeypatch):
     seen_ids: list[str | None] = []
     monkeypatch.setenv(SL.RUN_ID_ENV, "outer-id")
-    monkeypatch.setattr(GR, "_progress_watch", lambda cfg, agent: __import__("contextlib").nullcontext())
+    monkeypatch.setattr(
+        GR, "_progress_watch", lambda *a, **k: __import__("contextlib").nullcontext()
+    )
     monkeypatch.setattr(
         GR, "_execute", lambda *a, **k: seen_ids.append(GR.ENV.get(SL.RUN_ID_ENV)) or "done"
     )

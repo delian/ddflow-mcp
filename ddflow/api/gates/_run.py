@@ -8,7 +8,6 @@ from __future__ import annotations
 import contextlib
 import sys
 import threading
-import uuid
 from collections.abc import Callable, Iterator
 from contextlib import nullcontext
 from dataclasses import replace
@@ -17,6 +16,7 @@ from typing import Any
 
 from ...adapters import notify as N
 from ...adapters.clock import DEFAULT as CLOCK
+from ...adapters.entropy import DEFAULT as ENTROPY
 from ...adapters.env import DEFAULT as ENV
 from ...core import clock
 from ...core import outcome as O
@@ -412,20 +412,24 @@ def _say_progress(text: str) -> None:
 def _run_identity(enabled: bool) -> Iterator[str]:
     """Bind a unique per-invocation run id in ``DDFLOW_CI_RUN_ID`` for ``ci`` gate runs so
     ``_progress_watch`` and ``suitelock`` distinguish this invocation from another run under
-    the same agent identity (B-ci-gate-progress-run-identity)."""
+    the same agent identity (B-ci-gate-progress-run-identity).
+
+    Ports and adapters: generates ids via ``ENTROPY`` (`ddflow.adapters.entropy`) and binds the
+    process environment via ``ENV`` (`ddflow.adapters.env`), restoring only if unchanged."""
     if not enabled:
         yield ""
         return
-    run_id = uuid.uuid4().hex
+    run_id = ENTROPY.token_hex(16)
     prev = ENV.get(SL.RUN_ID_ENV)
     ENV.set(SL.RUN_ID_ENV, run_id)
     try:
         yield run_id
     finally:
-        if prev is None:
-            ENV.unset(SL.RUN_ID_ENV)
-        else:
-            ENV.set(SL.RUN_ID_ENV, prev)
+        if ENV.get(SL.RUN_ID_ENV) == run_id:
+            if prev is None:
+                ENV.unset(SL.RUN_ID_ENV)
+            else:
+                ENV.set(SL.RUN_ID_ENV, prev)
 
 
 @contextlib.contextmanager
