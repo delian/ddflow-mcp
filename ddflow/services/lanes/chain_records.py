@@ -13,7 +13,9 @@ ASSIGNED = "lane.assigned"
 ADVANCED = "lane.chain.advanced"
 ENDED = "lane.chain.ended"
 COMPLETED = "item.completed"
-TERMINATED = frozenset(("task.removed", "item.abandoned"))
+REMOVED = "task.removed"
+ABANDONED = "item.abandoned"
+TERMINATED = frozenset((REMOVED, ABANDONED))
 REOPENED = frozenset(("item.reopened", "item.reworked"))
 
 
@@ -47,13 +49,6 @@ class Assignment:
     def next_item(self) -> str:
         return self.chain[self.cursor] if not self.cause and self.cursor < len(self.chain) else ""
 
-    def past(self, completed: set[str], terminated: dict[str, str]) -> Assignment:
-        cursor = self.cursor
-        while cursor < len(self.chain) and self.chain[cursor] in completed:
-            cursor += 1
-        cause = terminated.get(self.chain[cursor], "") if cursor < len(self.chain) else ""
-        return replace(self, cursor=cursor, cause=cause)
-
     def display(self) -> dict[str, Any]:
         return {
             "controller": safe(self.controller),
@@ -68,7 +63,8 @@ class Assignment:
 class ChainLedger:
     by_lane: dict[str, Assignment] = field(default_factory=dict)
     completed: set[str] = field(default_factory=set)
-    terminated: dict[str, str] = field(default_factory=dict)
+    removed: set[str] = field(default_factory=set)
+    abandoned: set[str] = field(default_factory=set)
     _by_next: dict[str, set[str]] = field(default_factory=dict)
 
     def _set(self, lane: str, assignment: Assignment) -> None:
@@ -82,19 +78,35 @@ class ChainLedger:
         if assignment.next_item:
             self._by_next.setdefault(assignment.next_item, set()).add(lane)
 
+    def _past(self, assignment: Assignment) -> Assignment:
+        cursor = assignment.cursor
+        chain = assignment.chain
+        while cursor < len(chain) and chain[cursor] in self.completed:
+            cursor += 1
+        cause = ""
+        if cursor < len(chain):
+            item = chain[cursor]
+            if item in self.removed:
+                cause = REMOVED
+            elif item in self.abandoned:
+                cause = ABANDONED
+        return replace(assignment, cursor=cursor, cause=cause)
+
     def terminal(self, kind: str, item: str) -> list[tuple[str, str, dict[str, Any]]]:
         """Apply a queue end and return any cursor audit records in lane order."""
         if kind == COMPLETED:
             self.completed.add(item)
-            self.terminated.pop(item, None)
-        elif kind in TERMINATED and item not in self.completed:
-            self.terminated[item] = kind
+            self.abandoned.discard(item)
+        elif kind == REMOVED:
+            self.removed.add(item)
+        elif kind == ABANDONED and item not in self.completed:
+            self.abandoned.add(item)
         else:
             return []
         progress = []
         for lane in sorted(self._by_next.get(item, ())):
             before = self.by_lane[lane]
-            after = before.past(self.completed, self.terminated)
+            after = self._past(before)
             self._set(lane, after)
             payload = {"assignment": before.id, "item": item, "cursor": after.cursor}
             if after.cause:
@@ -106,12 +118,13 @@ class ChainLedger:
         """Make an earlier outstanding item current again in active assignments."""
         completed = item in self.completed
         self.completed.discard(item)
-        self.terminated.pop(item, None)
+        self.abandoned.discard(item)
         if not completed:
             return
         for lane, assignment in self.by_lane.items():
             if assignment.next_item and item in assignment.chain[: assignment.cursor]:
-                self._set(lane, replace(assignment, cursor=assignment.chain.index(item)))
+                cursor = assignment.chain.index(item)
+                self._set(lane, self._past(replace(assignment, cursor=cursor)))
 
     def _progress(self, event: Event) -> None:
         current = self.by_lane.get(event.subject)
@@ -138,7 +151,10 @@ class ChainLedger:
     def observe(self, event: Event) -> None:
         if event.kind == ASSIGNED:
             if assignment := Assignment.from_event(event):
-                self._set(event.subject, assignment.past(self.completed, self.terminated))
+                self._set(event.subject, self._past(assignment))
+        elif event.kind == "task.added":
+            # A new definition clears removal while keeping the existing terminal state.
+            self.removed.discard(event.subject)
         elif event.kind == COMPLETED or event.kind in TERMINATED:
             self.terminal(event.kind, event.subject)
         elif event.kind in (ADVANCED, ENDED):
