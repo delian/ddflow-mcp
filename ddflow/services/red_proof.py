@@ -86,7 +86,8 @@ class Proof:
     already_red: tuple[str, ...] = ()
     #: Why the whole suite ran too ("" when the covering tests could be named).
     whole_suite: str = ""
-    #: Failures of the whole suite that were already red on the target and cover no named test.
+    #: Failures, of a named covering run or of the whole suite, already red on the target with the
+    #: same failure text, in no test file the change owns or reaches.
     tolerated: tuple[str, ...] = ()
     #: Hub modules the import walk did not pass (`[gates].unit_tests_hub_importers`).
     cut_at: tuple[str, ...] = ()
