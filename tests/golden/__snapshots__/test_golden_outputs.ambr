@@ -1496,11 +1496,9 @@
           oversized checkpoint.
       dispatch.launches_per_h = 4   [default]
           Most fresh refill claims per rolling hour (default 4, D-autodrive-answers),
-          counted from first-ever lease.acquired records with no earlier item.started;
-          pause/interruption recovery uses resume_per_lane_h instead. Configurable by
-          file, CLI or MCP; no daemon schedule, harness or provider is assumed. This
-          is a mechanical-advice allowance, not permission for a person to stop
-          necessary work.
+          including a new refill after deliberate release. A paused or interrupted
+          item's recovery uses resume_per_lane_h. Configurable by file, CLI or MCP.
+          The allowance governs mechanical advice.
       dispatch.next_check_s = 240   [default]
           Seconds after which the control session should re-read an idle dispatch
           stream (default 240, allowed 1-269 or 3600-86400). A short delay reuses the
