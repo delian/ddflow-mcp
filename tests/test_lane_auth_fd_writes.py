@@ -336,15 +336,62 @@ def test_directory_restore_does_not_overwrite_concurrent_directory(tmp_path, mon
     monkeypatch.undo()
     assert (root / REL).is_dir() and not ((root / REL) / "quarantined").exists()
 
-    # Without renameat2 (_LIBC=None) and no concurrent writer, the quarantined directory IS restored.
+    # Without renameat2 (_LIBC=None), directory restore leaves the entry in quarantine rather than
+    # risking a replacing os.rename over a concurrent entry.
     import shutil
 
     shutil.rmtree(root / REL)
     fsio.write_beneath(root, REL, b"old", mode=0o400)
     stage["n"] = 0
     monkeypatch.setattr(fsio, "_LIBC", None)
-    monkeypatch.setattr(os, "stat", lambda p, *a, **kw: racing_stat(p, *a, **kw) if stage["n"] == 0 else real_stat(p, *a, **kw))
-    with pytest.raises(fsio.NotRemoved):
+    monkeypatch.setattr(os, "stat", racing_stat)
+    with pytest.raises(fsio.NotRemoved) as exc_info:
         fsio.unlink_beneath(root, REL)
     monkeypatch.undo()
-    assert ((root / REL) / "quarantined").read_text() == "q"
+    assert exc_info.value.quarantined_in is not None
+    assert (root / REL).is_dir() and not ((root / REL) / "quarantined").exists()
+    assert ((root / REL.parent / exc_info.value.quarantined_in / REL.name) / "quarantined").read_text() == "q"
+
+
+def test_unlink_beneath_succeeds_under_restrictive_umask(tmp_path):
+    root = tmp_path / "lane"
+    (root / REL.parent).mkdir(parents=True)
+    fsio.write_beneath(root, REL, b"x", mode=0o400)
+    old = os.umask(0o777)
+    try:
+        assert fsio.unlink_beneath(root, REL) is True
+    finally:
+        os.umask(old)
+    assert not (root / REL).exists()
+
+
+def test_remove_records_quarantined_entry_when_restore_blocked_by_replacement(
+    tmp_path, real_home, monkeypatch
+):
+    lane = tmp_path / "lane"
+    private = lane / "p"
+    AU.place(lane, private, ("~/" + str(REL),), real_home)
+    real_stat = os.stat
+    stage = {"n": 0}
+
+    def racing_stat(path, *a, **kw):
+        res = real_stat(path, *a, **kw)
+        if Path(str(path)).name == REL.name and kw.get("dir_fd") is not None:
+            stage["n"] += 1
+            if stage["n"] == 1:
+                (lane / REL).chmod(0o600)
+                (lane / REL).unlink()
+                os.mkfifo(lane / REL)
+            elif stage["n"] == 2:
+                (lane / REL).write_bytes(b"fresh")
+        return res
+
+    monkeypatch.setattr(os, "stat", racing_stat)
+    with pytest.raises(AU.AuthError, match=r"\.rm\."):
+        AU.remove(lane, private)
+    monkeypatch.undo()
+    assert (lane / REL).read_bytes() == b"fresh"
+    # Retry still sees the quarantined FIFO on the manifest and refuses to drop the manifest.
+    with pytest.raises(AU.AuthError, match=r"\.rm\."):
+        AU.remove(lane, private)
+    assert (private / AU.MANIFEST).exists()
