@@ -518,7 +518,8 @@ def test_one_family_map_serves_both_the_reviewer_and_the_gate(repo):
     "microsoft" to the reviewer layer and "phi-4" to the gate that decides whether the
     review counted. Same drift class as the two that preceded it here.
     """
-    from ddflow.config import FAMILY_HINTS, Config
+    from ddflow.config import Config
+    from ddflow.config_sections.agent import FAMILY_HINTS
     from ddflow.services.gates import family_of as gate_family
     from ddflow.services.review import family_of as reviewer_family
 
