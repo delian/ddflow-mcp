@@ -37,7 +37,7 @@ useDefault = true
 [[rules]]
   id = "cloud-account-identity-uuid"
   description = "Cloud account / organisation / tenant UUID"
-  regex = '''(?i)(?:account|org|organi[sz]ation|tenant|owner)[\w.\-\s\\":{\[\]]{0,24}?[:=]\s*\[?\s*\\*["']?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'''
+  regex = '''(?i)(?:account|org|organi[sz]ation|tenant|owner)[\w.\-\s\\":'{\[\]]{0,24}?[:=]\s*(?:\[|-\s+)?\s*\\*["']?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'''
   keywords = ["account", "org", "tenant", "owner"]
 
   [[rules.allowlists]]
