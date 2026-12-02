@@ -214,13 +214,8 @@ def _any_out_of_rounds(cfg, it, gates: list[str], _args: dict[str, Any]) -> bool
 
 def _combined_why(cfg, st, item: str, asked: list[str], args, lines: int, under: int) -> str:
     """Why a combined review is running (or pending approval) before any reviewer starts."""
-    capped_force = (
-        args["force"]
-        and args["approval"]
-        and cfg.review.on_exceed != "warn"
-        and _any_gate_over_cap(st.items.get(item), asked, cfg.review.max_rounds)
-    )
-    if capped_force:
+    over_cap = _any_gate_over_cap(st.items.get(item), asked, cfg.review.max_rounds)
+    if args["force"] and args["approval"] and over_cap and cfg.review.on_exceed != "warn":
         approval = str(args["approval"])
         row = None if approval == "request" else asks_of(st).get(approval)
         if (
@@ -228,11 +223,15 @@ def _combined_why(cfg, st, item: str, asked: list[str], args, lines: int, under:
             or row.get("state") != ANSWERED
             or row.get("outcome") != "approved"
             or (row.get("uses", 1) > 0 and row.get("used", 0) >= row.get("uses", 1))
-            or (row.get("item") and row.get("item") != item)
+            or (row.get("subject") and row.get("subject") != item)
+            or (row.get("verb") and row.get("verb") != "review.force")
+            or (row.get("target") and row.get("target") != asked[0])
         ):
             return f"{lines} changed line(s), pending approval for a forced round"
     if lines < under:
         return f"{lines} changed line(s), under [review].combined_under_lines = {under}"
+    if over_cap and cfg.review.on_exceed == "warn":
+        return f"{lines} changed line(s), past max_rounds ([review].on_exceed = warn)"
     return f"{lines} changed line(s) in an explicitly approved forced round"
 
 
