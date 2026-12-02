@@ -161,3 +161,16 @@ def test_a_doc_a_test_reads_owes_the_tests_that_read_it(repo):
     sc = _scope(repo, cfg)
     assert sc.scope == "selected", (sc.scope, sc.why)
     assert [t.path for t in sc.tests] == ["tests/test_guide.py"]
+
+
+def test_dropping_a_lint_suppression_comment_is_not_trivial(repo):
+    """A `# noqa` or `# type: ignore` is read by lint and the type checker: ci must run."""
+    cfg = _with_ci(Config.load(repo))
+    it = _worktree_change(repo, "src/mod.py", "import os  # noqa: F401\n", "import os\n")
+    assert not diff_is_trivial(it, cfg, repo, _paths(repo, it))
+
+
+def test_adding_a_docstring_to_an_empty_module_is_trivial(repo):
+    cfg = _with_ci(Config.load(repo))
+    it = _worktree_change(repo, "src/pkg/__init__.py", "", '"""Package docs."""\n')
+    assert diff_is_trivial(it, cfg, repo, _paths(repo, it))

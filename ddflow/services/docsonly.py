@@ -6,6 +6,9 @@ package re-exports every public definition it makes."""
 from __future__ import annotations
 
 import ast
+import io
+import re
+import tokenize
 from collections.abc import Callable
 from pathlib import Path
 
@@ -145,7 +148,7 @@ def _without_docstrings(mod: ast.AST) -> ast.AST:
         if body and isinstance(body[0], ast.Expr):
             val = body[0].value
             if isinstance(val, ast.Constant) and isinstance(val.value, str):
-                node.body = body[1:] or [ast.Pass()]
+                node.body = body[1:] or ([] if isinstance(node, ast.Module) else [ast.Pass()])
     return mod
 
 
@@ -167,7 +170,30 @@ def _py_ast_equal(before: bytes, after: bytes, docstrings: bool = False) -> bool
             return False
     except (SyntaxError, ValueError, TypeError, MemoryError):
         return False
-    return _shebang(before) == _shebang(after)
+    if _shebang(before) != _shebang(after):
+        return False
+    seen = _directives(before)
+    return seen is not None and seen == _directives(after)
+
+
+#: A comment a tool READS: a lint or type suppression, a formatter switch, an encoding cookie.
+#: Removing or adding one changes what lint, the type checker or Python itself reports, so a
+#: comment edit that touches one is no "comment-only" change.
+_DIRECTIVE = re.compile(
+    r"noqa|type:|pragma|pylint|nosec|fmt:|isort:|ruff:|mypy:|pyright:|coding[:=]|flake8|bandit",
+    re.IGNORECASE,
+)
+
+
+def _directives(src: bytes) -> list[str] | None:
+    """The comments of ``src`` that a tool reads, in order; None when it cannot be tokenized."""
+    try:
+        toks = tokenize.tokenize(io.BytesIO(src).readline)
+        return [
+            t.string for t in toks if t.type == tokenize.COMMENT and _DIRECTIVE.search(t.string)
+        ]
+    except (tokenize.TokenError, SyntaxError, IndentationError, ValueError):
+        return None
 
 
 def _shebang(src: bytes) -> bytes:
