@@ -92,7 +92,9 @@ def _rerun_failed_tests(repo, cfg, it, gate, gdef, cwd, ev, rerun) -> None:
     outcome, rev = rerun(replace(gdef, command=cmd))
     still = rev.get("failed_tests") or []
     flaked = ids if outcome == "passed" else [t for t in ids if t not in still] if still else []
-    if outcome not in ("passed", "failed") or (outcome == "failed" and _stops_early(gdef, cwd)):
+    if outcome not in ("passed", "failed") or (
+        outcome == "failed" and (_fail_fast(gdef.command) or TS.configured_fail_fast(cwd))
+    ):
         flaked = []  # only a rerun that RAN to a verdict (and was not fail-fast) proves a pass
     verdict = "all passed" if outcome == "passed" else outcome
     ev["rerun"] = {
@@ -301,7 +303,7 @@ def _execute(  # noqa: PLR0913 -- everything `run` resolved, handed on whole
         result,
         ev,
         run_resolved,
-        _stops_early(gdef, cwd),
+        _fail_fast(gdef.command) or TS.configured_fail_fast(cwd),
         cwd,
     )
     reason = red or _failure_reason(gdef, result, ev)
