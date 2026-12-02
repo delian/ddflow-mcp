@@ -372,7 +372,7 @@ def test_a_range_git_cannot_list_is_unavailable_not_empty(repo):
     out = API.bisect(repo, FAILING[0], "pytest {tests}", members="HEAD..HEAD")
     assert out.exit == 2 and out.data["state"] == MP.UNAVAILABLE  # an empty range
     base = git(repo, "rev-parse", "HEAD")
-    with pytest.raises(ValueError, match=r"ancestor|could not list"):
+    with pytest.raises(ValueError, match=r"could not tell|could not list"):
         MP.commit_members(repo, base, "0" * 40, {})
 
 
@@ -663,3 +663,10 @@ def test_the_cap_reached_while_telling_context_is_a_structured_answer(repo):
     assert short.state == MP.CAP
     assert (short.culprits, short.cleared) == ((), ())
     assert short.suspects == tuple(m.name for m in members)
+
+
+def test_a_git_error_is_not_reported_as_a_diverged_range(repo):
+    base = git(repo, "rev-parse", "HEAD")
+    with pytest.raises(ValueError, match="could not tell") as seen:
+        MP.commit_members(repo, base, "0" * 40, {})
+    assert not isinstance(seen.value, MP.RangeError)
