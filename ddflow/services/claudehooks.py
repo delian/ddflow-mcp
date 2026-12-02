@@ -233,7 +233,9 @@ def install_spec(repo: Path, h: HookSpec, *, timeout_unit: str | None = None) ->
         from . import harnessreg as HR
 
         desc = HR.get(h.agent)
-        timeout_unit = "ms" if desc and desc.hooks and desc.hooks.style in MS_TIMEOUT_STYLES else "s"
+        timeout_unit = (
+            "ms" if desc and desc.hooks and desc.hooks.style in MS_TIMEOUT_STYLES else "s"
+        )
     return install(
         repo,
         command(h),

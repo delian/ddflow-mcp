@@ -151,7 +151,9 @@ def test_gemini_style_session_end_timeout_is_written_in_milliseconds(repo):
     assert tab["SessionEnd"][0]["hooks"][0]["timeout"] == 30_000
 
     assert run_cli(repo, "hooks", "install", "--claude", "--harness", "codex")[0] == 0
-    assert _doc(repo, ".claude/settings.json")["hooks"]["SessionEnd"][0]["hooks"][0]["timeout"] == 30
+    assert (
+        _doc(repo, ".claude/settings.json")["hooks"]["SessionEnd"][0]["hooks"][0]["timeout"] == 30
+    )
     assert _doc(repo, ".codex/hooks.json")["hooks"]["SessionEnd"][0]["hooks"][0]["timeout"] == 30
 
     # Refreshing an older 30-second entry updates it to 30000 ms in place.
@@ -160,7 +162,10 @@ def test_gemini_style_session_end_timeout_is_written_in_milliseconds(repo):
     gem_data["hooks"]["SessionEnd"][0]["hooks"][0]["timeout"] = 30
     gem_path.write_text(json.dumps(gem_data))
     assert run_cli(repo, "hooks", "install", "--harness", "gemini")[0] == 0
-    assert _doc(repo, ".gemini/settings.json")["hooks"]["SessionEnd"][0]["hooks"][0]["timeout"] == 30_000
+    assert (
+        _doc(repo, ".gemini/settings.json")["hooks"]["SessionEnd"][0]["hooks"][0]["timeout"]
+        == 30_000
+    )
 
 
 def test_a_null_hooks_key_is_filled_not_a_crash(repo):
