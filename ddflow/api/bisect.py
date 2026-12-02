@@ -11,7 +11,7 @@ import re
 from pathlib import Path, PurePath
 from typing import Any
 
-from ..config import Config, csv_list
+from ..config import csv_list
 from ..core import outcome as O
 from ..infra import worktree as W
 from ..services import bisect as B
@@ -76,6 +76,7 @@ def _member_data(got: MP.Culprit, victim: str, candidates: int) -> dict[str, Any
         "polluters": list(got.culprits),
         "cleared": list(got.cleared),
         "suspects": list(got.suspects),
+        "context": list(got.context),
         "candidates": candidates,
         "summary": got.why,
         "runs": [],
@@ -119,8 +120,9 @@ def _members(repo: Path, victim: str, cmd: str, spec: str, timeout_s: float, cap
         base_sha,
         members,
         ids,
-        MP.pytest_runner(command, Config.load(repo), timeout_s=timeout_s),
+        MP.pytest_runner(command, None, timeout_s=timeout_s),  # each tree has its own config
         max_probes=cap,
+        present=MP.tests_present,
     )
     data = _member_data(got, victim, len(members))
     return O.ok("bisect", **data) if got.state == MP.FOUND else O.nothing("bisect", got.why, **data)
@@ -164,6 +166,7 @@ def bisect(
         "state": result.state,
         "victim": result.victim,
         "mode": "polluters",
+        "context": [],
         "cleared": [],
         "suspects": [],
         "probes": len(result.runs),

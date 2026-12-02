@@ -509,3 +509,45 @@ def test_a_parameter_added_inside_the_range_is_found(repo):
     out = API.bisect(repo, "tests/test_p.py::test_p[0]", cmd, members=f"{base}..main")
     assert out.data["state"] == "found", out.data
     assert out.data["polluters"] == [bad[:12]]
+
+
+def test_a_change_that_only_adds_the_passing_test_is_context_not_a_culprit(repo):
+    from ddflow.api import bisect as API
+
+    base = git(repo, "rev-parse", "HEAD")
+    adds = merge(
+        repo,
+        "adds",
+        {
+            "tests/test_n.py": "def test_n():\n    assert not __import__('os').path.exists('bug.txt')\n"
+        },
+    )
+    breaks = merge(repo, "breaks", {"bug.txt": "x\n"})
+    cmd = f"{sys.executable} -m pytest -q -p no:cacheprovider {{tests}}"
+    out = API.bisect(repo, "tests/test_n.py::test_n", cmd, members=f"{base}..main")
+    assert out.data["state"] == "found", out.data
+    assert out.data["polluters"] == [breaks[:12]]
+    assert out.data["context"] == [adds[:12]]
+    assert out.data["cleared"] == []
+
+
+def test_a_gate_setting_a_config_only_change_makes_is_read_from_that_tree(repo):
+    base = git(repo, "rev-parse", "HEAD")
+    commit(repo, {".ddflow/config.toml": "[gates]\nscrub_env = []\n"}, "cfg")
+    seen: list[object] = []
+
+    def fake(gdef, tree, **kw):
+        seen.append(kw.get("cfg"))
+        return "passed", {}
+
+    import ddflow.services.ci.member_probe as mp
+
+    original = mp.G.run_command_gate
+    mp.G.run_command_gate = fake
+    try:
+        run = MP.pytest_runner(f"{sys.executable} -m pytest -q", None)
+        assert run(repo, FAILING) is True
+    finally:
+        mp.G.run_command_gate = original
+    assert seen and seen[0] is not None
+    assert base

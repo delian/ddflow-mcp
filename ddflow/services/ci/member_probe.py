@@ -18,7 +18,8 @@ from __future__ import annotations
 import math
 import re
 import shlex
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -53,6 +54,8 @@ _USAGE_ERROR = "4"
 
 #: ``run(tree, ids)``: True passed, False failed, None could not tell.
 Runner = Callable[[Path, list[str]], "bool | None"]
+#: ``present(tree, ids)``: whether the tree has the failing tests at all.
+Present = Callable[[Path, list[str]], bool]
 
 
 @dataclass(frozen=True)
@@ -74,6 +77,8 @@ class Culprit:
     suspects: tuple[str, ...] = ()
     probes: int = 0
     failing: tuple[str, ...] = ()
+    #: Changes the culprits need only because they add the failing test (``found`` only).
+    context: tuple[str, ...] = ()
 
 
 class _Stop(Exception):
@@ -93,30 +98,44 @@ def _pick(tree: Path, sha: str) -> bool:
 class _Probes:
     """The bounded, remembered runs of one search."""
 
-    def __init__(self, repo, base, members, failing, run, max_probes) -> None:
+    def __init__(self, repo, base, members, failing, run, max_probes, present=None) -> None:
         self.repo, self.base, self.members = repo, base, members
         self.failing, self.run, self.max = list(failing), run, max_probes
+        self.present = present
         self.spent = 0
         self.unknown = False
         self._seen: dict[tuple[int, ...], bool | None] = {}
         self._confirmed: set[tuple[int, ...]] = set()
 
-    def _once(self, chosen: tuple[int, ...]) -> bool | None:
+    @contextmanager
+    def _tree(self, chosen: tuple[int, ...]) -> Iterator[Path | None]:
+        """A worktree of the base plus the ``chosen`` changes, None when it cannot be built (a
+        change that needs one left out is unknown, never bad)."""
         # A prefix of the range is a commit that exists: check it out as it landed.
         prefix = chosen == tuple(range(len(chosen)))
-        if prefix:
-            start = self.members[chosen[-1]].sha if chosen else self.base
-        else:
-            start = self.base
+        start = (self.members[chosen[-1]].sha if chosen else self.base) if prefix else self.base
         with merge_tree(self.repo, start, "") as (tree, _why):
+            built = tree is not None and (
+                prefix or all(_pick(tree, self.members[i].sha) for i in chosen)
+            )
+            yield tree if built else None
+
+    def _once(self, chosen: tuple[int, ...]) -> bool | None:
+        with self._tree(chosen) as tree:
             if tree is None:
                 return None
-            if not prefix and not all(_pick(tree, self.members[i].sha) for i in chosen):
-                return None  # it needs a change that was left out: unknown, never bad
             if self.spent >= self.max:
                 raise _Stop(CAP, f"the cap of {self.max} probe runs is spent")
             self.spent += 1
             return self.run(tree, self.failing)
+
+    def provides_test(self, found: list[int], member: int) -> bool:
+        """Whether leaving ``member`` out of ``found`` leaves the failing test absent from the
+        tree: it only adds (or moves) the test, and breaks nothing itself."""
+        if self.present is None:
+            return False
+        with self._tree(tuple(i for i in found if i != member)) as tree:
+            return tree is not None and not self.present(tree, self.failing)
 
     def passes(self, chosen: Sequence[int]) -> bool | None:
         key = tuple(chosen)
@@ -203,23 +222,30 @@ def probe_members(
     run: Runner,
     *,
     max_probes: int = 200,
+    present: Present | None = None,
 ) -> Culprit:
     """Which of ``members`` (oldest first, all after ``base_sha``) make ``failing`` fail."""
     names = tuple(m.name for m in members)
     ids = tuple(failing)
     if not members or not ids:
         return Culprit(UNAVAILABLE, "no change or no failing test to probe", suspects=names)
-    probes = _Probes(repo, base_sha, list(members), ids, run, max_probes)
+    probes = _Probes(repo, base_sha, list(members), ids, run, max_probes, present)
     try:
         found = _search(probes, list(range(len(members))))
     except _Stop as stop:
         suspects = () if stop.state == PREEXISTING else names
         return Culprit(stop.state, stop.why, suspects=suspects, probes=probes.spent, failing=ids)
-    bad = tuple(names[i] for i in found)
+    # A change without which the test is not even there only provides it: it is context, and
+    # blaming it would send the developer to a passing test addition.
+    context = [i for i in found if len(found) > 1 and probes.provides_test(found, i)]
+    if len(context) == len(found):
+        context = []
+    bad = tuple(names[i] for i in found if i not in context)
     return Culprit(
         FOUND,
         f"{len(bad)} of {len(names)} change(s) make the failing tests fail",
         culprits=bad,
+        context=tuple(names[i] for i in context),
         cleared=tuple(n for i, n in enumerate(names) if i not in found),
         probes=probes.spent,
         failing=ids,
@@ -391,3 +417,8 @@ def pytest_runner(
         return _verdict(outcome, ev, ids)
 
     return run
+
+
+def tests_present(tree: Path, ids: list[str]) -> bool:
+    """Whether ``tree`` holds any of the test ids: its file, and the test's name in it."""
+    return any(_asked(tree, i) == i for i in ids)

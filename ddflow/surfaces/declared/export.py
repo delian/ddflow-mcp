@@ -30,6 +30,7 @@ def _bisect_text(out, a) -> str:
                 f"changes in the range: {d['candidates'] if d['candidates'] >= 0 else 'unknown'} ({d['probes']} probe run(s))",
                 f"{d['state']}: {d['summary']}",
                 *(f"  culprit: {n}" for n in d["polluters"]),
+                *(f"  context (adds the failing test): {n}" for n in d["context"]),
                 *(f"  cleared: {n}" for n in d["cleared"]),
                 *(f"  suspect: {n}" for n in d["suspects"]),
             ]
