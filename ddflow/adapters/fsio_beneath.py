@@ -183,8 +183,15 @@ def unlink_beneath(root: Path | str, rel: Path | str) -> bool:
             raise NotRemoved(errno.EEXIST, "not a file or symlink in the file's place", name)
         os.mkdir(qdir, 0o700, dir_fd=dfd)
         try:
-            os.chmod(qdir, 0o700, dir_fd=dfd)
-            qfd = os.open(qdir, _DIR_FLAGS, dir_fd=dfd)
+            try:
+                qfd = os.open(qdir, _DIR_FLAGS, dir_fd=dfd)
+            except PermissionError:
+                pfd = os.open(qdir, _EXEC_DIR_FLAGS, dir_fd=dfd)
+                try:
+                    os.chmod(f"/proc/self/fd/{pfd}", 0o700)
+                finally:
+                    os.close(pfd)
+                qfd = os.open(qdir, _DIR_FLAGS, dir_fd=dfd)
         except BaseException:
             with contextlib.suppress(OSError):
                 os.rmdir(qdir, dir_fd=dfd)
