@@ -258,13 +258,13 @@ def suite_check_id(new: Sequence[str]) -> str:
     return "main-red " + content_digest(",".join(sorted(new)), "sha1", length=10)
 
 
-def _bugs_of(st: Any, cfg: Any, check_ids: Sequence[str]) -> tuple[list[str], bool]:
+def _bugs_of(st: Any, cfg: Any, check_ids: Sequence[str], branch: str) -> tuple[list[str], bool]:
     """``(open bugs, cleared)`` for the checks: ``cleared`` when every check has a filing and
     none is open (the fix closed them)."""
     open_ids: list[str] = []
     cleared = bool(check_ids)
     for check in check_ids:
-        base = CI.bug_id(check, cfg)
+        base = CI.bug_id(check, cfg, branch=branch)
         filings = [k for k in st.bugs if CI.is_filing_of(k, base, cfg)]
         live = [k for k in filings if st.bugs[k].open]
         open_ids += live
@@ -334,11 +334,14 @@ class _Checks:
 
 
 def _check_evidence(
-    st: Any, cfg: Any, history: Sequence[str] | Callable[[str], bool | None] | None = None
+    st: Any,
+    cfg: Any,
+    history: Sequence[str] | Callable[[str], bool | None] | None,
+    bug_branch: str,
 ) -> _Checks:
     streak, last_ok = _streak(st, history)
     ids = sorted({c for r in streak for c in _failed_ids(r)})
-    bugs, cleared = _bugs_of(st, cfg, ids)
+    bugs, cleared = _bugs_of(st, cfg, ids, bug_branch)
     first = streak[-1] if streak else {}
     who = str(first.get("subject", ""))
     return _Checks(
@@ -363,7 +366,7 @@ class _Suite:
 
 
 def _suite_evidence(
-    st: Any, cfg: Any, history: Sequence[str], load: Loader, max_behind: int
+    st: Any, cfg: Any, history: Sequence[str], load: Loader, max_behind: int, bug_branch: str
 ) -> _Suite:
     i, rec, j, ref = _classify(history, load, max_behind)
     if rec is None:
@@ -371,7 +374,7 @@ def _suite_evidence(
     known, new = _split(rec, ref)
     if not new:
         return _Suite(rec, ref, i, j, known)
-    bugs, cleared = _bugs_of(st, cfg, [suite_check_id(new)])
+    bugs, cleared = _bugs_of(st, cfg, [suite_check_id(new)], bug_branch)
     span = set(history[i : j if j > i else len(history)])
     merged = {it.merged_sha: it.id for it in st.items.values() if it.merged_sha in span}
     suspects = tuple(merged[s] for s in history[i:] if s in merged)[:SUSPECTS_SHOWN]
@@ -432,13 +435,14 @@ def evaluate(
     load: Loader,
     branch: str = "",
     check_scope: Callable[[str], bool | None] | None = None,
+    bug_branch: str = "",
 ) -> MainState:
     """The state of main from the folded ``st``, ``history`` (shas, head first) and ``load``
     (a sha's baseline record or None). Pure: no git, no file."""
     max_behind = max(0, int(getattr(getattr(cfg, "baseline", None), "max_behind", 0) or 0))
     scope = check_scope if check_scope is not None else history if branch else None
-    chk = _check_evidence(st, cfg, scope)
-    suite = _suite_evidence(st, cfg, history, load, max_behind)
+    chk = _check_evidence(st, cfg, scope, bug_branch)
+    suite = _suite_evidence(st, cfg, history, load, max_behind, bug_branch)
     common = _common(st, head, chk, suite)
     common["branch"] = branch
     if chk.red or suite.red:
@@ -463,6 +467,13 @@ def base_branch(repo: Path, cfg: Any, target: str = "") -> str:
     return target or cfg.worktree.base_ref or W.default_branch(W.repo_root(repo))
 
 
+def bug_branch(repo: Path, branch: str) -> str:
+    """Scope red-state bug IDs to the branch, retaining default-branch legacy IDs."""
+    name = branch.removeprefix("refs/heads/")
+    default = W.default_branch(W.repo_root(repo)).removeprefix("refs/heads/")
+    return "" if name == default else name
+
+
 def current(repo: Path, cfg: Any, st: Any, branch: str = "") -> MainState:
     """The state of the working branch of ``repo``. Never raises: git or the store missing
     reads as ``unknown``."""
@@ -485,7 +496,14 @@ def current(repo: Path, cfg: Any, st: Any, branch: str = "") -> MainState:
         return result.ok if result.code in (0, 1) else None
 
     return evaluate(
-        st, cfg, head=head, history=history, load=load, branch=branch, check_scope=check_scope
+        st,
+        cfg,
+        head=head,
+        history=history,
+        load=load,
+        branch=branch,
+        check_scope=check_scope,
+        bug_branch=bug_branch(repo, branch),
     )
 
 

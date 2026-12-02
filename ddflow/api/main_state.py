@@ -21,7 +21,7 @@ KIND = "main"
 
 
 def file_red(repo: Path, *, agent: str = "") -> dict[str, Any]:
-    """File the bug of a red whole-suite record that has none open: one per set of new ids,
+    """File the bug of a red whole-suite record: one per branch and set of new ids,
     once while it is open. ``{"bugs": [...], "fix_tasks": {...}}``; empty when main is not red
     from new ids, or the bug is already open (post-merge checks file their own `Bci-*` bugs)."""
     _log, cfg, st = _load(repo, agent)
@@ -29,7 +29,7 @@ def file_red(repo: Path, *, agent: str = "") -> dict[str, Any]:
     if not (state.red and state.new and state.evidence == "suite"):
         return {"bugs": [], "fix_tasks": {}}
     check = MW.suite_check_id(state.new)
-    base = CI.bug_id(check, cfg)
+    base = CI.bug_id(check, cfg, branch=MW.bug_branch(repo, state.branch))
     if any(b.open and CI.is_filing_of(k, base, cfg) for k, b in st.bugs.items()):
         return {"bugs": [], "fix_tasks": {}}
     bid = CI.refile_id(base, state.record) if base in st.bugs else base
@@ -41,7 +41,7 @@ def file_red(repo: Path, *, agent: str = "") -> dict[str, Any]:
         repo,
         id=bid,
         item=state.owner,
-        title=f"main is red: {len(state.new)} new failing test(s) at {state.record[:12]}",
+        title=f"{state.branch} is red: {len(state.new)} new failing test(s) at {state.record[:12]}",
         summary=(
             f"The whole-suite record of {state.record[:12]} fails {shown}, which passed in the "
             f"record of {state.reference[:12] or 'the base'} ({state.behind} commit(s) behind "
