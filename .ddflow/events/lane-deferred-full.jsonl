@@ -102,3 +102,4 @@
 {"agent":"lane-deferred-full","data":{"at":1796171246.007043,"holder":"lane-deferred-full"},"id":"e3c90abc655e4b6f0da2e4a1d","kind":"lease.renewed","lamport":269594,"schema":1,"subject":"CL-member-probe","ts":"2026-12-02T00:27:27.760945Z"}
 {"agent":"lane-deferred-full","data":{"at":1796172153.9291549,"holder":"lane-deferred-full"},"id":"e2e782a28282998f2ad92dcfe","kind":"lease.renewed","lamport":269668,"schema":1,"subject":"CL-member-probe","ts":"2026-12-02T00:42:34.226498Z"}
 {"agent":"lane-deferred-full","data":{"at":1796173062.647736,"holder":"lane-deferred-full"},"id":"ec1d62cf9caa954744fa56934","kind":"lease.renewed","lamport":269734,"schema":1,"subject":"CL-member-probe","ts":"2026-12-02T00:57:43.093154Z"}
+{"agent":"lane-deferred-full","data":{"at":1796173970.1385615,"holder":"lane-deferred-full"},"id":"e6240eeab08e09e8264ef4d18","kind":"lease.renewed","lamport":269787,"schema":1,"subject":"CL-member-probe","ts":"2026-12-02T01:12:50.400521Z"}
