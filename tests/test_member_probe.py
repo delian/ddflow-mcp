@@ -886,3 +886,36 @@ def test_a_selection_option_of_the_command_does_not_hide_a_case_from_collection(
     present = MP.pytest_present(f"{sys.executable} -m pytest -q -k keep -p no:cacheprovider", None)
     assert present(repo, ["tests/test_x.py::test_x[1]"]) is True
     assert present(repo, ["tests/test_x.py::test_x[7]"]) is False
+
+
+def test_a_failure_that_needs_both_members_keeps_both_as_culprits(repo):
+    base, members = range_of(repo, 2)
+
+    def run(tree: Path, ids: list[str]) -> bool | None:
+        both = (tree / "m1.txt").is_file() and (tree / "m2.txt").is_file()
+        return not (both and len(ids) > 1)  # fails only when the two ids run together
+
+    def present(tree: Path, ids: list[str]) -> bool:
+        return ids != ["id_new"] or (tree / "m1.txt").is_file()
+
+    got = MP.probe_members(repo, base, members, ["id_old", "id_new"], run, present=present)
+    assert got.state == MP.FOUND, got
+    assert got.culprits == ("item1", "item2")  # joint: named, never cleared, never "passed"
+    assert got.context == ()
+
+
+def test_a_pass_before_the_range_that_does_not_repeat_is_not_reproducible(repo):
+    base, members = range_of(repo, 2)
+    seen = {"n": 0}
+
+    def run(tree: Path, ids: list[str]) -> bool | None:
+        if ids == ["id_new"] and not (tree / "m1.txt").is_file():
+            seen["n"] += 1
+            return seen["n"] == 1  # passes once, then fails: unstable before the range
+        if ids == ["id_old"] and not (tree / "m1.txt").is_file():
+            return False  # the old failure
+        return not ((tree / "m1.txt").is_file() and "id_new" in ids) and "id_old" not in ids
+
+    got = MP.probe_members(repo, base, members, ["id_old", "id_new"], run)
+    assert got.state == MP.NOT_REPRODUCIBLE
+    assert (got.culprits, got.cleared) == ((), ())

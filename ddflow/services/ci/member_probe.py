@@ -167,10 +167,13 @@ class _Probes:
                 got = self._ran(tree, [one])
             if got is None:
                 raise _Stop(UNDECIDED, f"{one} could not be run before the range")
-            if got:
+            if got:  # a pass keeps the id in the search: it is confirmed like a failure
+                again = self._ran(tree, [one]) if attempt == 0 else got
+                if again is False:
+                    raise _Stop(NOT_REPRODUCIBLE, f"{one} did not repeat before the range")
                 if attempt:
                     raise _Stop(NOT_REPRODUCIBLE, f"{one} failed before the range once only")
-                return True
+                return again is True
         return False
 
     def narrow_to_new_failures(self) -> None:
@@ -528,7 +531,9 @@ def pytest_present(
         if not narrowed:
             return None
         # one -q lists the ids; a second turns the list into per-file counts
-        words = [w for w in shlex.split(narrowed) if w not in ("-q", "-qq", "--quiet", "-v")]
+        words = [
+            w for w in shlex.split(narrowed) if not re.fullmatch(r"-[qv]+|--quiet|--verbose", w)
+        ]
         narrowed = shlex.join(words)
         if budget is not None:
             budget.take()  # a collection is a run of its own
