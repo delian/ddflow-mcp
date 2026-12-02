@@ -381,69 +381,17 @@ def _verdict(outcome: str, ev: Mapping[str, Any], wanted: list[str]) -> bool | N
     return None
 
 
-#: What may stand before `pytest` in a command and still be it: pytest itself or a launcher.
-_LAUNCHERS = frozenset(
-    {
-        "python",
-        "python3",
-        "uv",
-        "uvx",
-        "poetry",
-        "pipenv",
-        "pdm",
-        "hatch",
-        "rye",
-        "env",
-        "run",
-        "exec",
-    }
-)
-#: Launcher options that take a value, which is not a program.
-_VALUE_OPTIONS = frozenset(
-    {
-        "--with",
-        "--python",
-        "-p",
-        "--extra",
-        "--group",
-        "--directory",
-        "--project",
-        "-C",
-        "-m",
-        "-W",
-        "-X",
-    }
-)
-
-
 def _names_pytest(command: str) -> bool:
-    """Whether ``command`` is pytest, run directly or through launchers (`uv run pytest`,
-    `python -m pytest`, `env A=b pytest`): the first program word that is not a launcher,
-    option or assignment must be pytest. A wrapper (`make`, `tox`, `uv run tox`) is not, and
-    `TS.run_command` would put plain pytest in its place."""
+    """Whether ``command`` names pytest at all (`uv run pytest`, `python -m pytest`, `tox -e
+    pytest --`). Without it `TS.run_command` would put plain pytest in the command's place; with
+    it the command keeps its own launcher and only the test locations are replaced. Which
+    launcher runs it is the command's business: a command that cannot take test paths ends in
+    an exit code that is not a verdict, which is unknown."""
     try:
         words = shlex.split(command)
     except ValueError:
         return False
-    skip = False
-    for word in words:
-        name = PurePosixPath(word).name
-        if skip:
-            skip = False
-        elif name in ("pytest", "py.test"):
-            return True
-        elif word == "-c":
-            return False  # `python -c pytest` runs an expression, not pytest
-        elif word in _VALUE_OPTIONS:
-            skip = word != "-m"  # `python -m pytest`: the value IS the program
-        elif not (
-            word.startswith("-")
-            or re.fullmatch(r"[A-Za-z_]\w*=.*", word)
-            or name in _LAUNCHERS
-            or name.startswith("python3.")
-        ):
-            return False
-    return False
+    return any(PurePosixPath(w).name in ("pytest", "py.test") for w in words)
 
 
 def _gate(command, asked, tree, cfg, timeout_s, tick, tick_s):
