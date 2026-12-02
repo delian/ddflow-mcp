@@ -192,6 +192,21 @@ def _one_item_and_gate(a, ids: list[str]) -> tuple[list[str], str] | None:
     """One item and the gate, or None with the refusal printed. `review <id> <gate>` spells
     the gate positionally; giving it twice names it twice."""
     gate = a.gate or ""
+    if any(tok.startswith("-") for tok in ids):
+        bad = next(tok for tok in ids if tok.startswith("-"))
+        print(
+            f"{bad!r} looks like a flag, not an item or gate name; "
+            "pass options like `--agent NAME` as separate tokens (or before `review`)",
+            file=sys.stderr,
+        )
+        return None
+    if gate.startswith("-"):
+        print(
+            f"{gate!r} looks like a flag, not a gate name; "
+            "pass options like `--agent NAME` as separate tokens (or before `review`)",
+            file=sys.stderr,
+        )
+        return None
     if len(ids) == _ITEM_AND_GATE:
         if gate and gate != ids[1]:
             print(f"the gate is given twice: {ids[1]!r} and --gate {gate!r}", file=sys.stderr)

@@ -53,3 +53,34 @@ def test_two_different_gates_are_refused(repo, capsys):
     )
     assert R.cmd_review(a, NS(repo=repo, json=False)) == 1
     assert "twice" in capsys.readouterr().err
+
+
+def test_flag_like_agent_token_after_review_is_refused_and_never_recorded(repo):
+    """B98798c8b54: a flag-like token (such as '--agent <name>' passed as one argument or
+    after --gate) must be refused with a clear message and never recorded as a gate."""
+    assert run_cli(repo, "init")[0] == 0
+    assert run_cli(repo, "phase", "add", "P1", "--title", "p")[0] == 0
+    assert run_cli(repo, "task", "add", "T1", "--phase", "P1", "--title", "t", "--new")[0] == 0
+
+    for argv in (
+        ("review", "T1", "--agent myagent"),
+        ("review", "T1", "--gate", "--agent myagent"),
+        ("review", "--agent myagent"),
+    ):
+        code, out, err = run_cli(repo, *argv)
+        assert code != 0, (argv, out, err)
+        combined = out + err
+        assert "--agent myagent" in combined and "gate" in combined.lower(), (argv, combined)
+        assert "Recording UNAVAILABLE" not in combined, (argv, combined)
+
+    import json
+
+    raw_events = [
+        json.loads(line)
+        for p in (repo / ".ddflow" / "events").glob("*.jsonl")
+        for line in p.read_text().splitlines()
+        if line.strip()
+    ]
+    assert not any(ev.get("kind") == "gate.unavailable" for ev in raw_events), raw_events
+    assert not any("--agent myagent" in json.dumps(ev) for ev in raw_events), raw_events
+
