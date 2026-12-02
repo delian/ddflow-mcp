@@ -212,6 +212,7 @@ def test_add_notice_warns_on_untouched_and_undeclared_globs():
     v2 = Verdict(item="T")
     OG.add_notice(v2, st, Config(), "T", REPO, read=_reader({"T": ["ddflow/src.py"]}))
     assert any("ddflow/src.py" in w for w in v2.warnings)
-    assert any("tests/a.py" in w and "tests/b.py" in w and "never written" in w for w in v2.warnings)
+    assert any(
+        "tests/a.py" in w and "tests/b.py" in w and "never written" in w for w in v2.warnings
+    )
     assert not v2.blockers
-
