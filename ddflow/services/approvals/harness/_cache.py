@@ -44,7 +44,7 @@ def _stat_key(path: str) -> tuple[int, int, int]:
     return (st.st_mtime_ns, st.st_size, st.st_ctime_ns)
 
 
-def _content_source(
+def _read_content_source(
     path: str,
 ) -> tuple[int, int, int, bytes, tuple[str, ...]]:
     """One read yields stat, digest and decoded lines -- bytes are never re-read on a miss."""
@@ -58,6 +58,13 @@ def _content_source(
         digest,
         tuple(content.decode(errors="replace").splitlines()),
     )
+
+
+def _content_source(
+    path: str,
+) -> tuple[int, int, int, bytes, tuple[str, ...]]:
+    """Share one whole content generation per listing; standalone calls stay generation-aware."""
+    return _batch_get(("content", path), lambda: _read_content_source(path))
 
 
 def _content_key(path: str) -> tuple[int, int, int, bytes]:

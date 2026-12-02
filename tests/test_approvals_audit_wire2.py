@@ -113,14 +113,14 @@ def test_listing_three_harness_approvals_scans_the_store_once_not_once_per_ask(
         "_session_stores",
         lambda cfg: [H._SessionStore("fixture", Path("/nonexistent/session.db"), "question")],
     )
-    real_read_text = Path.read_text
+    real_read_bytes = Path.read_bytes
     file_reads: list[str] = []
 
     def counting(self, *a, **k):
         file_reads.append(str(self))
-        return real_read_text(self, *a, **k)
+        return real_read_bytes(self, *a, **k)
 
-    monkeypatch.setattr(Path, "read_text", counting)
+    monkeypatch.setattr(Path, "read_bytes", counting)
     for fn in H._answers_cached, H._typed_cached, H._lines_cached, H._question_parts_cached:
         fn.cache_clear()
 
