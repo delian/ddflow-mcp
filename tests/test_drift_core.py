@@ -167,3 +167,137 @@ def test_a_merge_is_not_relevant_to_globs_only_the_mainline_touched(repo):
     r = D.measure(repo, wt, globs=["docs/"])
     merge = next(c for c in r.commits if c.subject == "merge side")
     assert merge.paths == ("src/s.py",) and merge not in r.relevant
+
+
+def test_a_side_branch_sync_merge_does_not_echo_already_present_base_paths(repo):
+    """B-drift-side-sync-echo: another item's sync merge merged into main must not count
+    imported shared-base paths that HEAD already carries."""
+    _git(repo, "checkout", "-q", "-b", "side")
+    _commit(repo, "src/other.py")
+    _git(repo, "checkout", "-q", "main")
+    _commit(repo, "src/leased.py", "m1\n", "main leased")
+    wt = _tree(repo, "feat", "main", "T9")
+
+    _git(repo, "checkout", "-q", "side")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "sync main", "main")
+    _commit(repo, "src/other2.py")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "merge side", "side")
+
+    r = D.measure(repo, wt, globs=["src/leased.py"])
+    assert r.relevant == ()
+    assert any("src/other2.py" in c.paths for c in r.commits)
+
+
+def test_a_side_branch_sync_merge_preserves_conflict_resolution_paths(repo):
+    """B-drift-side-sync-echo: if a side-branch sync merge actually resolved a conflict on
+    a leased path (differing from both parents), that path remains relevant."""
+    _commit(repo, "src/leased.py", "base\n", "base leased")
+    _git(repo, "checkout", "-q", "-b", "side")
+    _commit(repo, "src/leased.py", "side\n", "side leased")
+    _git(repo, "checkout", "-q", "main")
+    _commit(repo, "src/leased.py", "main\n", "main leased")
+    wt = _tree(repo, "feat", "main", "T10")
+
+    _git(repo, "checkout", "-q", "side")
+    r_merge = subprocess.run(
+        ["git", "-C", str(repo), "merge", "--no-commit", "main"],
+        capture_output=True,
+        text=True,
+    )
+    assert r_merge.returncode != 0
+    (repo / "src/leased.py").write_text("merged\n")
+    _git(repo, "add", "src/leased.py")
+    _git(repo, "commit", "-q", "-m", "sync main with conflict resolution")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "merge side", "side")
+
+    r = D.measure(repo, wt, globs=["src/leased.py"])
+    sync_commit = next(c for c in r.commits if c.subject == "sync main with conflict resolution")
+    assert "src/leased.py" in sync_commit.paths
+    assert sync_commit in r.relevant
+
+
+def test_a_side_branch_sync_merge_of_newer_main_does_not_echo_older_shared_base_paths(repo):
+    """B-drift-side-sync-echo: when side synced a newer main (M2) than HEAD (M1), the
+    sync merge must not echo M1's path while still reporting M2's genuinely new path."""
+    _git(repo, "checkout", "-q", "-b", "side")
+    _commit(repo, "src/other.py")
+    _git(repo, "checkout", "-q", "main")
+    _commit(repo, "src/leased.py", "m1\n", "M1 leased")
+    wt = _tree(repo, "feat", "main", "T11")
+    _commit(repo, "docs/d.md", "m2\n", "M2 docs")
+
+    _git(repo, "checkout", "-q", "side")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "sync M2", "main")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "merge side", "side")
+
+    r = D.measure(repo, wt, globs=["src/leased.py"])
+    assert r.relevant == ()
+    sync_commit = next(c for c in r.commits if c.subject == "sync M2")
+    assert "src/leased.py" not in sync_commit.paths
+    assert "docs/d.md" in sync_commit.paths
+
+
+def test_a_competing_merge_resolving_to_second_parent_preserves_paths(repo):
+    """Rubber-duck #2: if HEAD and main both merge the same P and Q, and main resolves a
+    conflict by taking Q's version, main's merge still reports the conflicted path."""
+    _commit(repo, "src/leased.py", "base\n", "base")
+    _git(repo, "checkout", "-q", "-b", "q")
+    _commit(repo, "src/leased.py", "from-q\n", "Q")
+    _git(repo, "checkout", "-q", "main")
+    _commit(repo, "src/leased.py", "from-p\n", "P")
+    wt = _tree(repo, "feat", "main", "T12")
+
+    r_wt = subprocess.run(
+        ["git", "-C", str(wt), "merge", "--no-commit", "q"],
+        capture_output=True,
+        text=True,
+    )
+    assert r_wt.returncode != 0
+    (wt / "src/leased.py").write_text("from-head\n")
+    _git(wt, "add", "src/leased.py")
+    _git(wt, "commit", "-q", "-m", "head merge")
+
+    _git(repo, "merge", "-q", "-X", "theirs", "-m", "main merge taking Q", "q")
+
+    r = D.measure(repo, wt, globs=["src/leased.py"])
+    assert len(r.commits) == 1
+    assert "src/leased.py" in r.commits[0].paths
+    assert r.relevant == r.commits
+
+
+def test_a_clean_duplicate_merge_of_same_parents_is_filtered(repo):
+    """Delta review #3: if HEAD and main both cleanly merge the same P and Q, main's
+    duplicate merge must not echo Q's paths that HEAD already carries."""
+    _git(repo, "checkout", "-q", "-b", "q")
+    _commit(repo, "src/leased.py", "from-q\n", "Q")
+    _git(repo, "checkout", "-q", "main")
+    _commit(repo, "docs/d.md", "from-p\n", "P")
+    wt = _tree(repo, "feat", "main", "T13")
+
+    _git(wt, "merge", "-q", "--no-ff", "-m", "head merge Q", "q")
+    _commit(wt, "src/leased.py", "from-item\n", "item edits after merge")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "main merge Q", "q")
+
+    r = D.measure(repo, wt, globs=["src/leased.py"])
+    assert r.relevant == ()
+
+
+def test_a_clean_duplicate_merge_with_both_parents_editing_same_file_is_filtered(repo):
+    """Rubber-duck #5: if p1 and p2 both edit different lines of src/leased.py cleanly,
+    and both HEAD and main merge p2 producing identical trees, main's duplicate merge
+    must not echo src/leased.py."""
+    _commit(repo, "src/leased.py", "line1\nline2\nline3\nline4\n", "base")
+    _git(repo, "checkout", "-q", "-b", "q")
+    _commit(repo, "src/leased.py", "line1\nline2\nline3\nline4-q\n", "Q edits line 4")
+    _git(repo, "checkout", "-q", "main")
+    _commit(repo, "src/leased.py", "line1-p\nline2\nline3\nline4\n", "P edits line 1")
+    wt = _tree(repo, "feat", "main", "T14")
+
+    _git(wt, "merge", "-q", "--no-ff", "-m", "head merge Q", "q")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "main merge Q", "q")
+
+    r = D.measure(repo, wt, globs=["src/leased.py"])
+    assert r.relevant == ()
