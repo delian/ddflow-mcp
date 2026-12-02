@@ -304,7 +304,10 @@ def test_fail_fast_is_read_from_clusters_and_a_zero_maxfail() -> None:
         "pytest --maxfail",
     ):
         assert TS.fail_fast(stops), stops
+    assert TS.fail_fast("pytest --maxfail=0 -x") and TS.fail_fast("pytest --maxfail=1")
     for runs_on in (
+        "pytest -x --maxfail=0",
+        "pytest --maxfail=1 --maxfail=0",
         "pytest -q",
         "pytest -rx",
         "pytest -rA",
@@ -357,3 +360,20 @@ def test_a_failed_run_without_a_readable_count_summary_is_not_forgiven(
         (),
     )
     assert got["result"] == RP.FAILED  # nothing accounts for the failures: not forgiven
+
+
+def test_a_test_that_only_spells_a_changed_identifier_does_not_reach_it(repo: Path) -> None:
+    """The spelling route is a text match: a known red of such a test does not hold."""
+    spells = "def test_spells():\n    assert 0, 'a red naming lonely_marker only in text'\n"
+    only = {"pkg/lonely.py": "lonely_marker = 2\n"}
+    _project(repo, {"tests/test_unrelated_text.py": spells, "pkg/lonely.py": "lonely_marker = 1\n"})
+    head = _commit_files(repo, {"base2.md": "more\n"}, "the red moves")
+    sid = "tests/test_unrelated_text.py::test_spells"
+    _record(
+        repo,
+        head,
+        {"tests/test_red.py::test_red": "", sid: _text_of(repo, "test_unrelated_text.py", sid)},
+    )
+    ok = "from pkg import lonely\n\n\ndef test_ok():\n    assert lonely.lonely_marker == 2\n"
+    code, said = _merge(repo, "T1", {**only, "tests/test_ok.py": ok})
+    assert code == 0, said

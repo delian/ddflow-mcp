@@ -176,8 +176,9 @@ class Selection:
     tests: list[Selected] = field(default_factory=list)
     unparsed: list[str] = field(default_factory=list)  #: .py files the graph could not read
     cut: list[Selected] = field(default_factory=list)  #: over the budget, not selected
-    #: Tests some route other than a text guess picked (an import, a changed or declared test): a
-    #: test only a name or a shared phrase picked is not here.
+    #: Tests a route that reaches the change picked (changed, under a changed conftest, an
+    #: importer, a data reader, declared, a reader of the path): a test only a name, a spelled
+    #: identifier, a listing or a shared phrase picked is not here.
     backed: set[str] = field(default_factory=set)
     cut_at: list[str] = field(default_factory=list)  #: hubs the import walk did not pass
     full: str = ""  #: why only the whole suite is safe (a hub or test infrastructure changed)
@@ -216,6 +217,10 @@ class _Picks:
     def __init__(self) -> None:
         self.by: dict[str, tuple[str, int]] = {}
         self.backed: set[str] = set()
+        #: Tests a route that reaches the change picked: a changed test, one under a changed
+        #: conftest, an importer, a data reader or a declared one, a reader of the changed path.
+        #: Not a spelled identifier, a listed name, a shared phrase or a name guess.
+        self.routed: set[str] = set()
         self.led: set[str] = set()
         self.reach: Counter[str] = (
             Counter()
@@ -237,9 +242,16 @@ class _Picks:
         elif rank < self.by[test][1]:
             self.by[test] = (self.by[test][0], rank)
 
-    def many(self, found: dict[str, str], rank: int) -> None:
+    def many(self, found: dict[str, str], rank: int, routed: bool = False) -> None:
         for t, why in found.items():
             self(t, why, rank)
+            if routed:
+                self.routed.add(t)
+
+    def route(self, test: str, why: str, rank: int) -> None:
+        """`__call__` for a route that reaches the change."""
+        self(test, why, rank)
+        self.routed.add(test)
 
 
 def _by_name(changed: list[str], tests: list[str], pick: _Picks) -> None:
@@ -269,7 +281,7 @@ def _by_conftest(changed: list[str], tests: list[str], pick: _Picks, budget: int
         scope = str(PurePosixPath(c).parent)
         under = [t for t in tests if scope in (".", "") or t.startswith(scope + "/")]
         for t in under:
-            pick(t, f"under changed {c}", RANK_CHANGED)
+            pick.route(t, f"under changed {c}", RANK_CHANGED)
         if 0 < budget < len(under):
             full = f"{c} is test infrastructure for {len(under)} tests (budget {budget})"
     return full
@@ -285,7 +297,7 @@ def _bounded(sel: Selection, picks: _Picks, max_files: int) -> None:
         keep = ordered[: max(max_files, floor)]
         sel.cut = [Selected(t, *picks.by[t]) for t in ordered[len(keep) :]]
     sel.tests = [Selected(t, *picks.by[t]) for t in sorted(keep)]
-    sel.backed = set(picks.backed)
+    sel.backed = set(picks.routed)
 
 
 def select(  # noqa: PLR0913 -- the knobs and the stand-ins for git's answers
@@ -327,7 +339,7 @@ def select(  # noqa: PLR0913 -- the knobs and the stand-ins for git's answers
     pick = _Picks()
     for c in changed:
         if is_test_file(c) and (tree / c).exists():
-            pick(c, "changed", RANK_CHANGED)
+            pick.route(c, "changed", RANK_CHANGED)
     sel.full = _by_conftest(changed, tests, pick, max_files)
 
     graph = TR.build(tree, py, changed)
@@ -338,11 +350,11 @@ def select(  # noqa: PLR0913 -- the knobs and the stand-ins for git's answers
     sel.neutral, sel.full = _hub_answer(tree, base, changed, hubs, sel.full)
     for t, (why, hops) in walked.files.items():
         if t in tests:
-            pick(t, why, RANK_DIRECT if hops == 1 else RANK_TWO_HOP)
+            pick.route(t, why, RANK_DIRECT if hops == 1 else RANK_TWO_HOP)
 
     _by_name(changed, tests, pick)
-    pick.many(_data_readers(tree, changed, tests, pick.reach), RANK_DECLARED)
-    pick.many(governed(tree, changed, tests), RANK_DECLARED)
+    pick.many(_data_readers(tree, changed, tests, pick.reach), RANK_DECLARED, routed=True)
+    pick.many(governed(tree, changed, tests), RANK_DECLARED, routed=True)
     if idents is None:
         idents = TI.changed_identifiers(tree, base, [c for c in changed if c in py])
     if membership is None:
@@ -377,7 +389,7 @@ def _read_paths(
     index = READS.build(tree, tests, cache=Path(tree) / READS_CACHE if local.is_dir() else None)
     picked, cut = READS.readers(index, [c for c in changed if not is_test_file(c)], cap=cap)
     for test, why in picked.items():
-        pick(test, why, RANK_READS)
+        pick.route(test, why, RANK_READS)
     return [Selected(t, why, RANK_READS) for t, why in sorted(cut.items()) if t not in pick.by]
 
 
@@ -526,22 +538,23 @@ def _short_cluster_exits_first(token: str) -> bool:
 
 
 def fail_fast(command: str) -> bool:
-    """Whether a test command stops at its first failure (`-x`, a cluster holding it such as
-    `-qx`, `--exitfirst`, `--maxfail N` for N above zero). ``--maxfail=0`` is unlimited."""
+    """Whether a test command stops at its first failure: `-x`, a cluster holding it (`-qx`) or
+    `--exitfirst` turn it on, `--maxfail N` sets the limit (zero is unlimited); as in pytest the
+    LAST of these wins, so `-x --maxfail=0` runs on and `--maxfail=0 -x` stops."""
     try:
         tokens = shlex.split(command)
     except ValueError:
         return True  # cannot tell: do not read a missing failure line as a pass
+    stops = False
     for i, t in enumerate(tokens):
         if t == "--exitfirst" or _short_cluster_exits_first(t):
-            return True
-        if t.startswith("--maxfail"):
+            stops = True
+        elif t.startswith("--maxfail"):
             value = (
                 t.partition("=")[2] if "=" in t else (tokens[i + 1] if i + 1 < len(tokens) else "")
             )
-            if not value.strip() == "0":
-                return True  # a positive or an unreadable limit
-    return False
+            stops = value.strip() != "0"  # a positive or an unreadable limit
+    return stops
 
 
 def run_command(configured: str, tests: list[str], root: Path) -> str:
