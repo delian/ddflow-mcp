@@ -124,6 +124,24 @@ def test_unreadable_transcript_entry_does_not_hide_other_transcript_files(log, c
     assert E.verified_level(got, cfg) == 2
 
 
+def test_transient_typed_read_failure_discards_all_that_files_hits(log, cfg, monkeypatch):
+    row = _file(log, cfg)
+    snippet = _transcript(
+        cfg,
+        "typed-transient",
+        [_asked(row["text"]), _answered(row["text"], H.labels(row["id"])[0])],
+    )
+
+    def unavailable(*args, **kwargs):
+        raise OSError("transcript replaced between ordinary and typed reads")
+
+    monkeypatch.setattr(H._transcript, "scan_typed", unavailable)
+    assert H._transcript._scan_page(cfg, snippet, row, row["text"]) == []
+    ok, message = H.attest(log, cfg, row["id"])
+    assert not ok and message.startswith(H.WAITING)
+    assert asks_of(_state(log))[row["id"]]["state"] == "pending"
+
+
 def test_an_answer_in_the_transcript_approves_and_the_agent_spends_it(log, cfg):
     row = _file(log, cfg)
     _transcript(cfg, "s1", _approved_row(row))
@@ -146,7 +164,16 @@ def test_a_deny_label_denies(log, cfg):
 
 
 @pytest.mark.parametrize(
-    "answer", ["Other: sure, go ahead", "Approve Qsomeoneelse", "approve", ["Approve", "Deny"], [1], [None], "",]
+    "answer",
+    [
+        "Other: sure, go ahead",
+        "Approve Qsomeoneelse",
+        "approve",
+        ["Approve", "Deny"],
+        [1],
+        [None],
+        "",
+    ],
 )
 def test_only_the_two_labels_count(log, cfg, answer):
     row = _file(log, cfg)
