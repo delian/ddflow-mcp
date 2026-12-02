@@ -130,36 +130,36 @@ def write_beneath(
     os.close(dfd)
 
 
-def _restore_from_quarantine(dfd: int, qfd: int, name: str, is_dir: bool) -> None:
+def _restore_from_quarantine(dfd: int, qfd: int, qdir: str, name: str, is_dir: bool) -> str | None:
     """Restore ``name`` from ``qfd`` back to ``dfd`` without overwriting an entry that a
-    concurrent writer may have placed at ``dfd/name`` in the meantime. Uses atomic
-    ``renameat2(RENAME_NOREPLACE)`` when supported, ``os.link`` + ``os.unlink`` for
+    concurrent writer may have placed at ``dfd/name`` in the meantime. Returns ``None`` if
+    restored (or gone), or ``qdir`` if ``dfd/name`` now exists and the entry stays in ``qdir``.
+    Uses atomic ``renameat2(RENAME_NOREPLACE)`` when supported, ``os.link`` + ``os.unlink`` for
     non-directories, and falls back to ``stat``-then-``rename`` when neither is supported."""
     if _LIBC is not None:
         rc = _LIBC.renameat2(qfd, os.fsencode(name), dfd, os.fsencode(name), _RENAME_NOREPLACE)
         if rc == 0:
-            return
-        err = ctypes.get_errno()
-        if err == errno.EEXIST:
-            return
-        if err not in (errno.ENOSYS, errno.EINVAL):
-            return
+            return None
+        if ctypes.get_errno() == errno.EEXIST:
+            return qdir
     if not is_dir:
         try:
             os.link(name, name, src_dir_fd=qfd, dst_dir_fd=dfd, follow_symlinks=False)
         except FileExistsError:
-            return
+            return qdir
         except OSError:
             pass
         else:
             with contextlib.suppress(OSError):
                 os.unlink(name, dir_fd=qfd)
-            return
+            return None
     try:
         os.stat(name, dir_fd=dfd, follow_symlinks=False)
     except FileNotFoundError:
         with contextlib.suppress(OSError):
             os.rename(name, name, src_dir_fd=qfd, dst_dir_fd=dfd)
+        return None
+    return qdir
 
 
 def unlink_beneath(root: Path | str, rel: Path | str) -> bool:
@@ -193,20 +193,28 @@ def unlink_beneath(root: Path | str, rel: Path | str) -> bool:
             raise
         moved = False
         is_dir = False
+        quarantined_in: str | None = None
         try:
             os.rename(name, name, src_dir_fd=dfd, dst_dir_fd=qfd)
             moved = True
             qst = os.stat(name, dir_fd=qfd, follow_symlinks=False)
             is_dir = stat.S_ISDIR(qst.st_mode)
             if not (stat.S_ISREG(qst.st_mode) or stat.S_ISLNK(qst.st_mode)):
-                raise NotRemoved(errno.EEXIST, "not a file or symlink in the file's place", name)
+                quarantined_in = _restore_from_quarantine(dfd, qfd, qdir, name, is_dir)
+                moved = False
+                msg = (
+                    f"not a file or symlink in the file's place (quarantined in {quarantined_in})"
+                    if quarantined_in
+                    else "not a file or symlink in the file's place"
+                )
+                raise NotRemoved(errno.EEXIST, msg, name)
             os.unlink(name, dir_fd=qfd)
             moved = False
         except (IsADirectoryError, PermissionError) as e:
             raise NotRemoved(e.errno, "not a file or symlink in the file's place", name) from e
         finally:
             if moved:
-                _restore_from_quarantine(dfd, qfd, name, is_dir)
+                _restore_from_quarantine(dfd, qfd, qdir, name, is_dir)
             os.close(qfd)
             with contextlib.suppress(OSError):
                 os.rmdir(qdir, dir_fd=dfd)
