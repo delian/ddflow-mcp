@@ -2,9 +2,10 @@
 
 `ddflow lanes approve <template>` refused the operator with "this command runs under an agent
 identity (--agent <host>-<repo>-<hash>)": the name is the TREE-DERIVED default, which nobody
-typed. A declared command with no CLI policy is called with the RESOLVED identity as its
-``agent`` (`cliexec._call`), and `identity.agent_marker` read any name there as an explicit
-``--agent``. No untagged harness declaration was involved: none was on record.
+typed. Previously, a declared command with no CLI policy was called with the RESOLVED identity
+as its ``agent`` (`cliexec._call`), and `identity.agent_marker` read any name there as an
+explicit ``--agent``. No untagged harness declaration was involved: none was on record.
+Now `cliexec._call` passes `ctx.requested_agent` for every declared command.
 
 The other half is the security side: every real marker of an agent (``--agent``,
 ``DDFLOW_AGENT``, a harness's shell variable, the MCP surface, a non-operator token, an
@@ -249,7 +250,7 @@ def test_every_declared_command_receives_requested_agent_not_resolved_id(monkeyp
             probe = SimpleNamespace(
                 cli=cmd.cli,
                 wants_called_from=cmd.wants_called_from,
-                call=lambda _repo, _args, agent, **_kw: seen.append(agent),
+                call=lambda _repo, _args, agent, _seen=seen, **_kw: _seen.append(agent),
             )
             ctx = SimpleNamespace(
                 repo="R",
@@ -260,4 +261,3 @@ def test_every_declared_command_receives_requested_agent_not_resolved_id(monkeyp
             )
             cliexec._call(probe, {}, ctx)
             assert seen == [requested], (cmd.path, cmd.cli, seen)
-
