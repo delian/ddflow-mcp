@@ -7,9 +7,13 @@ with the fixed target commit, in a throwaway detached worktree (`ci.scratch.merg
 The tests are the test files the change adds or modifies, the tests the project's selector
 (`testselect`, with the `[gates]` bounds but no file budget) finds for each changed code file,
 and the always-run guards. Where the covering tests cannot be narrowed (a hub module, test
-infrastructure, an unreadable graph) the whole suite runs as well, and only failures already red
-on the target are tolerated -- none of them among the named tests, for which nobody can tell
-whether the change causes the failure. Anything else holds: a code file no test covers, a command
+infrastructure, an unreadable graph) the whole suite runs as well. A failure is tolerated only when
+it is already red on the target with the same failure text (the digest of the target's suite
+record) and its file is neither a test the change adds or modifies nor one that reaches it by a
+changed, declared or import route (D-promiscuous-tolerate-main-red-2026-12-02): for those nobody
+can tell whether the change causes the failure. An always-run guard and a pick by a shared name or
+phrase are named tests that do not reach the change, so a known red of theirs does not hold.
+Anything else holds: a code file no test covers, a command
 that is not pytest, a timeout, a partial result, a run in which no test passed. Could-not-run is
 never passed. One change has nothing to run: documents only, with no covering test.
 
@@ -209,7 +213,12 @@ def _select_all(
         elif required and not tests:
             return _undetermined(f"no test covers {_some(group)}")
         picked.tests |= tests
-        picked.reach |= {t.path for t in sel.tests if t.path in tests and t.rank <= TS.RANK_TWO_HOP}
+        # a route other than a text guess: an import, a changed or a declared test
+        picked.reach |= {
+            t.path
+            for t in sel.tests
+            if t.path in tests and t.path in sel.backed and t.rank <= TS.RANK_TWO_HOP
+        }
         picked.cut_at |= set(sel.cut_at)
     return picked
 
@@ -370,11 +379,12 @@ def _run_named(
         )
     elif outcome == PASSED and counts.get("deselected"):
         said.update(result=PARTIAL, why=f"{counts['deselected']} test(s) were deselected")
-    elif outcome == PASSED and not counts.get(PASSED):
+    elif outcome == PASSED and not counts.get(PASSED) and not said.get("tolerated"):
         said.update(result=UNAVAILABLE, why=f"no test passed in {_some(tests)}")
     elif outcome == PASSED and counts.get("skipped"):
         # a skipped test has not been verified, whether own or covering
         said.update(result=PARTIAL, why=f"{counts['skipped']} test(s) were skipped")
+    said["passes"] = counts.get(PASSED, 0)  # `_run` asks that some step verified something
     return said
 
 
@@ -398,10 +408,20 @@ def _forgive(
     )
     if not complete:
         return said
+    if TS.fail_fast(str(said.get("command", ""))):
+        # tests after the first failure may never have run: the covering ones included
+        return {**said, "result": PARTIAL, "why": "the command stops at its first failure"}
     tolerated, held = _tolerated(failing, ev, red, digests, held_files)
     if held:
-        return {**said, "failing": held}
-    return {**said, "result": PASSED, "why": "", "failing": (), "tolerated": tolerated}
+        return {**said, "failing": held, "already_red": tuple(i for i in held if i in red)}
+    return {
+        **said,
+        "result": PASSED,
+        "why": "",
+        "failing": (),
+        "already_red": (),
+        "tolerated": tolerated,
+    }
 
 
 def _judge_failures(
@@ -482,10 +502,13 @@ def _run(
             else None
         ),
     ]
+    passes = ran = 0
     for step in steps:
         got = step()
         if got is None:
             continue
+        ran += 1
+        passes += got.pop("passes", 0)
         if got.get("command"):
             commands.append(got["command"])
             if step is steps[2]:
@@ -493,6 +516,9 @@ def _run(
         said.update(got, command=" && ".join(commands))
         if said["result"] != PASSED:
             break
+    if said.get("result") == PASSED and ran and not passes:
+        # a tolerated red verifies nothing of the change: some test of it must have passed
+        said.update(result=UNAVAILABLE, why=f"no test passed in {_some(said['tests'])}")
     return said
 
 

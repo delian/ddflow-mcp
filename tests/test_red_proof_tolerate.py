@@ -10,7 +10,6 @@ from pathlib import Path
 from conftest import run_cli
 from test_main_red_standalone import (
     CALC_OK,
-    FILES,
     PYTEST,
     _commit_files,
     _merge,
@@ -22,8 +21,21 @@ from ddflow.services import baseline_store as BS
 from ddflow.services import red_proof as RP
 
 GUARD_ID = "tests/test_guard.py::test_guard"
+NOTES_ID = "tests/test_lonely_notes.py::test_notes"
 GUARD = "ALWAYS = True\n\n\ndef test_guard():\n    assert 0, 'the repo-wide scan is red'\n"
 OTHER = "ALWAYS = True\n\n\ndef test_guard():\n    assert 0, 'a different red'\n"
+
+
+def _text_of(repo: Path, name: str, test_id: str, command: str = PYTEST) -> str:
+    """The failure text of ``test_id`` from a real run of its file, as the record is made."""
+    from ddflow.config import Config
+    from ddflow.services.gates import runner as G
+    from ddflow.services.gates.defs import GateDef
+
+    _out, ev = G.run_command_gate(
+        GateDef(id="measure", command=f"{command} tests/{name}"), repo, cfg=Config.load(repo)
+    )
+    return str((ev.get("failed_reasons") or {})[test_id])
 
 
 def _text_of_the_guard(repo: Path) -> str:
@@ -144,28 +156,70 @@ def test_an_id_that_is_not_red_on_the_target_is_held() -> None:
     assert (tolerated, held) == ((), ("a::new",))
 
 
-def test_the_pytest_command_constant_is_the_one_the_project_tests_use() -> None:
-    assert "pytest" in PYTEST and FILES["pytest.ini"]
+def test_a_test_picked_only_by_its_name_red_on_the_target_does_not_hold(repo: Path) -> None:
+    """`test_lonely_notes.py` shares a word with `pkg/lonely.py` and imports nothing."""
+    notes = "def test_notes():\n    assert 0, 'a red that has nothing to do with it'\n"
+    _project(repo, {"tests/test_lonely_notes.py": notes})
+    head = _commit_files(repo, {"base2.md": "more\n"}, "the red moves")
+    _record(
+        repo,
+        head,
+        {
+            "tests/test_red.py::test_red": "",
+            NOTES_ID: _text_of(repo, "test_lonely_notes.py", NOTES_ID),
+        },
+    )
+    ok = "from pkg import lonely\n\n\ndef test_ok():\n    assert lonely.VALUE == 2\n"
+    code, said = _merge(repo, "T1", {"pkg/lonely.py": "VALUE = 2\n", "tests/test_ok.py": ok})
+    assert code == 0, said
+    assert "tolerated" in said and NOTES_ID in said
 
 
-def test_a_covering_run_with_nothing_that_reaches_the_change_still_forgives(
-    tmp_path: Path, monkeypatch
-) -> None:
-    """An empty set of reach files is not the omitted argument: nothing reaches the change."""
-    from ddflow.services.gates.defs import GateDef
+def test_an_importer_red_on_the_target_with_the_same_text_still_holds(repo: Path) -> None:
+    importer = "from pkg import lonely\n\n\ndef test_uses():\n    assert 0, 'red'\n"
+    _project(repo, {"tests/test_zzz_uses.py": importer})
+    head = _commit_files(repo, {"base2.md": "more\n"}, "the red moves")
+    uses = "tests/test_zzz_uses.py::test_uses"
+    _record(
+        repo,
+        head,
+        {"tests/test_red.py::test_red": "", uses: _text_of(repo, "test_zzz_uses.py", uses)},
+    )
+    code, said = _merge(repo, "T1", {"pkg/lonely.py": "VALUE = 2\n"})
+    assert code == 3, said
+    assert "already red" in said and uses in said
 
-    (tmp_path / "pytest.ini").write_text("[pytest]\n")
-    boom = "the repo-wide scan is red"
-    ev = {
-        "exit": RP.TESTS_FAILED,
-        "failed_tests": [GUARD_ID],
-        "failed_reasons": {GUARD_ID: boom},
-        "tail": "1 failed, 1 passed in 0.1s",
-    }
-    monkeypatch.setattr(RP, "_execute", lambda *a, **k: ("failed", ev, ""))
-    gdef = GateDef(id="unit_tests", command=PYTEST)
-    run = {"cfg": None, "red_digests": {GUARD_ID: BS.digest_of(boom)}}
-    kept = RP._run_named(tmp_path, gdef, ["tests/test_guard.py"], {GUARD_ID}, run, ())
-    assert kept["result"] == RP.PASSED and kept["tolerated"] == (GUARD_ID,)
-    own = RP._run_named(tmp_path, gdef, ["tests/test_guard.py"], {GUARD_ID}, run)
-    assert own["result"] == RP.FAILED  # the change's own tests: every failure holds
+
+def test_the_tolerated_proof_does_not_also_call_the_guard_covering(repo: Path) -> None:
+    _red_guard(repo)
+    from helpers import state as _state
+
+    from ddflow import api
+
+    run_cli(repo, "task", "add", "T3", "--title", "t", "--globs", "pkg/calc.py")
+    run_cli(repo, "claim", "T3")
+    _commit_files(repo / ".ddflow" / "worktrees" / "T3", CALC_OK, "T3: change")
+    holder = _state(repo).items["T3"].lease.holder
+    result = api.merge_item(repo, "T3", agent=holder)
+    assert result.exit == 0
+    assert result.data["red_proof"]["already_red"] == []
+
+
+def test_a_command_that_stops_at_the_first_failure_does_not_forgive(repo: Path) -> None:
+    _project(repo, {"tests/test_guard.py": GUARD}, command=f"{PYTEST} -x")
+    head = _commit_files(repo, {"base2.md": "more\n"}, "the red moves")
+    _record(repo, head, {GUARD_ID: _text_of(repo, "test_guard.py", GUARD_ID, f"{PYTEST} -x")})
+    code, said = _merge(repo, "T1", CALC_OK)
+    assert code == 3, said
+    assert "stops at its first failure" in said
+
+
+def test_a_tolerated_red_that_is_all_there_is_to_run_verifies_nothing_and_holds(repo: Path) -> None:
+    notes = "def test_notes():\n    assert 0, 'a red that has nothing to do with it'\n"
+    _project(repo, {"tests/test_lonely_notes.py": notes})
+    head = _commit_files(repo, {"base2.md": "more\n"}, "the red moves")
+    text = _text_of(repo, "test_lonely_notes.py", NOTES_ID)
+    _record(repo, head, {"tests/test_red.py::test_red": "", NOTES_ID: text})
+    code, said = _merge(repo, "T1", {"pkg/lonely.py": "VALUE = 2\n"})
+    assert code == 3, said
+    assert "no test passed" in said

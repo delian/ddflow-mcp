@@ -176,6 +176,9 @@ class Selection:
     tests: list[Selected] = field(default_factory=list)
     unparsed: list[str] = field(default_factory=list)  #: .py files the graph could not read
     cut: list[Selected] = field(default_factory=list)  #: over the budget, not selected
+    #: Tests some route other than a text guess picked (an import, a changed or declared test): a
+    #: test only a name or a shared phrase picked is not here.
+    backed: set[str] = field(default_factory=set)
     cut_at: list[str] = field(default_factory=list)  #: hubs the import walk did not pass
     full: str = ""  #: why only the whole suite is safe (a hub or test infrastructure changed)
     #: Every changed ``.py`` file differs from its base only by import ordering, whitespace
@@ -282,6 +285,7 @@ def _bounded(sel: Selection, picks: _Picks, max_files: int) -> None:
         keep = ordered[: max(max_files, floor)]
         sel.cut = [Selected(t, *picks.by[t]) for t in ordered[len(keep) :]]
     sel.tests = [Selected(t, *picks.by[t]) for t in sorted(keep)]
+    sel.backed = set(picks.backed)
 
 
 def select(  # noqa: PLR0913 -- the knobs and the stand-ins for git's answers
