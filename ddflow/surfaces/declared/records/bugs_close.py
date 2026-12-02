@@ -80,18 +80,20 @@ COMMANDS: tuple[Command, ...] = (
             *MUTATION_PARAMS,
             Param(
                 "landed",
-                help="A commit already on the base that holds the fix (the fix task was claimed after it landed): the test must fail on its first parent and pass on it; the fix task is ended naming it.",
+                help="Repair on the base. Test must fail on its first parent and pass on the repair. Ends the fix task.",
                 cli_help="a commit already on the base that holds the fix: the test must fail on its first parent and pass on it; the bug's fix task is ended naming it",
                 default="",
             ),
             Param(
                 "fix_commit",
-                help="Repair commit on the reporting item's unmerged branch. The test must fail on its first parent and pass on the current branch head.",
+                help="Unmerged repair commit. Test must fail on its first parent and pass on the branch head.",
+                cli_help="Repair commit on the reporting item's unmerged branch. The test must fail on its "
+                "first parent and pass on the current branch head.",
                 default="",
             ),
             Param(
                 "lint_exempt",
-                help="For a CI-filed LINT bug (a check that is not a test, e.g. ruff format --check): why it needs no regression test (what made the check green). Recorded as regression_verified=exempt-lint; instead of regression_test.",
+                help="For CI lint failures, record what made the check green. Replaces regression_test.",
                 cli_help="close a CI-filed lint bug (no test to write) with this reason, recorded, instead of --regression-test",
                 default="",
             ),
