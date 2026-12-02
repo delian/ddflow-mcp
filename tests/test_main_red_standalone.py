@@ -837,6 +837,18 @@ def test_a_skipped_test_of_the_change_is_not_verified(repo: Path) -> None:
     _held(repo, code, said, "partial", "skipped", "tests/test_skip.py")
 
 
+def test_a_skipped_covering_test_is_not_verified(repo: Path) -> None:
+    """A covering test file has one passing test and one skipped test: the skipped one has not run."""
+    covering = (
+        "import pytest\nfrom pkg.calc import double\n\n\n"
+        "def test_double():\n    assert double(2) == 4\n\n\n"
+        "@pytest.mark.skip(reason='later')\ndef test_edge():\n    assert 0\n"
+    )
+    _project(repo, {"tests/test_calc.py": covering})
+    code, said = _merge(repo, "T1", CALC_OK)
+    _held(repo, code, said, "partial", "skipped", "tests/test_calc.py")
+
+
 def test_a_suite_that_never_started_is_not_said_to_have_run(repo: Path) -> None:
     _project(repo)
     target = _git(repo, "rev-parse", "main")
