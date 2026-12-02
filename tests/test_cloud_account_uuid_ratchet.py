@@ -219,6 +219,7 @@ def test_gitleaks_config_defines_cloud_account_identity_uuid_rule() -> None:
 def test_baseline_contains_only_existing_ddflow_blobs_and_never_grows() -> None:
     allowlist = _read_baseline()
     assert allowlist, "expected existing .ddflow/blobs entries in baseline"
+    assert len(allowlist) <= 791, f"baseline grew past initial 791 entries: {len(allowlist)}"
     non_blobs = [p for p in allowlist if not p.startswith(".ddflow/blobs/")]
     assert not non_blobs, f"only .ddflow/blobs/ files may be allowlisted: {non_blobs[:5]}"
 
@@ -226,30 +227,32 @@ def test_baseline_contains_only_existing_ddflow_blobs_and_never_grows() -> None:
     assert _baseline_growth_violations({"a", "b"}, {"a"}) == []
     assert _baseline_growth_violations({"a", "b"}, {"a", "c"}) == ["c"]
     env = _isolated_git_env()
-    base_sha = subprocess.run(
-        ["git", "-C", str(ROOT), "merge-base", "main", "HEAD"],
-        capture_output=True,
-        text=True,
-        check=False,
-        env=env,
-    )
-    if base_sha.returncode == 0 and base_sha.stdout.strip():
-        rel = BASELINE.relative_to(ROOT).as_posix()
-        prev = subprocess.run(
-            ["git", "-C", str(ROOT), "show", f"{base_sha.stdout.strip()}:{rel}"],
+    for ref in ("origin/main", "main"):
+        base_sha = subprocess.run(
+            ["git", "-C", str(ROOT), "merge-base", ref, "HEAD"],
             capture_output=True,
             text=True,
             check=False,
             env=env,
         )
-        if prev.returncode == 0:
-            prev_set = {
-                line.strip()
-                for line in prev.stdout.splitlines()
-                if line.strip() and not line.lstrip().startswith("#")
-            }
-            added = _baseline_growth_violations(prev_set, allowlist)
-            assert not added, f"baseline must only shrink, never grow: {added[:5]}"
+        if base_sha.returncode == 0 and base_sha.stdout.strip():
+            rel = BASELINE.relative_to(ROOT).as_posix()
+            prev = subprocess.run(
+                ["git", "-C", str(ROOT), "show", f"{base_sha.stdout.strip()}:{rel}"],
+                capture_output=True,
+                text=True,
+                check=False,
+                env=env,
+            )
+            if prev.returncode == 0:
+                prev_set = {
+                    line.strip()
+                    for line in prev.stdout.splitlines()
+                    if line.strip() and not line.lstrip().startswith("#")
+                }
+                added = _baseline_growth_violations(prev_set, allowlist)
+                assert not added, f"baseline must only shrink, never grow: {added[:5]}"
+            break
 
 
 def test_no_new_tracked_file_holds_a_cloud_account_or_org_uuid() -> None:
@@ -320,8 +323,28 @@ def test_gitleaks_binary_blocks_new_account_and_org_uuids_but_allows_placeholder
     safe_dir.mkdir()
     (safe_dir / "fixture.py").write_text(
         f'{_ACCT_KEY} = "00000000-0000-0000-0000-000000000000"\n'
-        '"accountUuid": "11111111-2222-3333-4444-555555555555"\n',
+        '"accountUuid": "11111111-2222-3333-4444-555555555555"\n'
+        'account_uuids: ["00000000-0000-0000-0000-000000000000", "11111111-2222-3333-4444-555555555555"]\n',
         "utf-8",
     )
     ok = subprocess.run([*cmd, str(safe_dir)], capture_output=True, text=True, check=False)
     assert ok.returncode == 0, ok.stdout + ok.stderr
+
+    # Mixed collection with real UUID first and placeholder last must still fire in gitleaks.
+    mixed_array = tmp_path / "mixed_array"
+    mixed_array.mkdir()
+    (mixed_array / "a.json").write_text(
+        f'{{"account_uuids": ["{uuid.uuid4()}", "00000000-0000-0000-0000-000000000000"]}}\n',
+        "utf-8",
+    )
+    assert (
+        subprocess.run([*cmd, str(mixed_array)], capture_output=True, check=False).returncode == 1
+    )
+
+    mixed_yaml = tmp_path / "mixed_yaml"
+    mixed_yaml.mkdir()
+    (mixed_yaml / "a.yaml").write_text(
+        f"account_uuids:\n  - {uuid.uuid4()}\n  - 00000000-0000-0000-0000-000000000000\n",
+        "utf-8",
+    )
+    assert subprocess.run([*cmd, str(mixed_yaml)], capture_output=True, check=False).returncode == 1
