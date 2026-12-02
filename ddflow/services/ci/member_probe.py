@@ -54,8 +54,9 @@ _USAGE_ERROR = "4"
 
 #: ``run(tree, ids)``: True passed, False failed, None could not tell.
 Runner = Callable[[Path, list[str]], "bool | None"]
-#: ``present(tree, ids)``: whether the tree has the failing tests at all.
-Present = Callable[[Path, list[str]], bool]
+#: ``present(tree, ids)``: True when the tree has every one of the failing tests, False when it
+#: lacks one, None when that could not be told (a collection that did not finish).
+Present = Callable[[Path, list[str]], "bool | None"]
 
 
 @dataclass(frozen=True)
@@ -183,14 +184,24 @@ class _Probes:
         self._confirmed.clear()
 
     def failing_at(self, found: list[int]) -> list[str]:
-        """The ids that fail with all of ``found`` in: the ones a context change may only supply."""
+        """The ids that fail with all of ``found`` in: the ones a context change may only supply.
+        An id the tree does not have fails nowhere."""
         with self._tree(tuple(found)) as tree:
             if tree is None:
                 raise _Stop(UNDECIDED, "the culprits cannot be built together")
-            runs = [(one, self._stable(tree, [one])) for one in self.failing]
-        if any(got is None for _, got in runs):
-            raise _Stop(UNDECIDED, "a failing test could not be run alone")
-        return [one for one, got in runs if got is False]
+            failing = []
+            for one in self.failing:
+                here = self.present(tree, [one]) if self.present is not None else True
+                if here is None:
+                    raise _Stop(UNDECIDED, f"whether {one} exists could not be told")
+                if not here:
+                    continue
+                got = self._stable(tree, [one])
+                if got is None:
+                    raise _Stop(UNDECIDED, "a failing test could not be run alone")
+                if got is False:
+                    failing.append(one)
+        return failing
 
     def provides_test(self, found: list[int], member: int) -> bool:
         """Whether ``member`` only supplies failing tests: alone it passes, a test that fails with
@@ -210,7 +221,10 @@ class _Probes:
                 raise _Stop(UNDECIDED, "the other culprits cannot be built without it")
             absent = False
             for one in failing:
-                if not self.present(tree, [one]):
+                here = self.present(tree, [one])
+                if here is None:
+                    raise _Stop(UNDECIDED, f"whether {one} exists could not be told")
+                if not here:
                     absent = True  # it supplies this one
                     continue
                 got = self._stable(tree, [one])
@@ -498,18 +512,21 @@ def pytest_present(
     """A `Present` over the project's test command: a test id is in the tree when its file and
     name are, and a parametrised case when pytest's own collection lists it (a text search of
     the file cannot tell `[1]` from a `1` elsewhere). Where collection cannot be run the case
-    reads as present, which only means fewer changes are called context."""
+    reads as unknown (None): the search then stops undecided rather than blame or excuse a
+    change on a guess."""
 
-    def present(tree: Path, ids: list[str]) -> bool:
+    def present(tree: Path, ids: list[str]) -> bool | None:
         if any(_asked(tree, i) != i for i in ids):
             return False
         cases = [i for i in ids if "[" in i]
-        if not cases or not _names_pytest(command):
+        if not cases:
             return True
+        if not _names_pytest(command):
+            return None
         files = sorted({i.partition("::")[0] for i in cases})
         narrowed = TS.run_command(command, files, tree)
         if not narrowed:
-            return True
+            return None
         # one -q lists the ids; a second turns the list into per-file counts
         words = [w for w in shlex.split(narrowed) if w not in ("-q", "-qq", "--quiet", "-v")]
         narrowed = shlex.join(words)
@@ -518,14 +535,14 @@ def pytest_present(
         seen: list[str] = []
         limit = {"timeout_s": max(1, math.ceil(timeout_s))} if timeout_s else {}
         outcome, _ev = G.run_command_gate(
-            GateDef(id=GATE_ID, command=f"{narrowed} --collect-only -q -m ''", **limit),
+            GateDef(id=GATE_ID, command=f"{narrowed} --collect-only -q -m '' -k ''", **limit),
             tree,
             cfg=cfg if cfg is not None else Config.load(tree),
             keep_output=lambda out: seen.append(out) or "",
         )
         if outcome != "passed":
-            return True  # a collection that did not finish proves nothing is absent
+            return None  # a collection that did not finish proves nothing either way
         listed = {ln.strip() for ln in "".join(seen).splitlines()}
-        return all(c in listed for c in cases) if listed else True
+        return all(c in listed for c in cases) if listed else None
 
     return present

@@ -807,7 +807,7 @@ def test_a_collection_that_did_not_finish_proves_nothing_absent(monkeypatch, rep
 
     monkeypatch.setattr(MP.G, "run_command_gate", broken)
     present = MP.pytest_present(f"{sys.executable} -m pytest", None)
-    assert present(repo, ["tests/test_x.py::test_x[1]"]) is True
+    assert present(repo, ["tests/test_x.py::test_x[1]"]) is None
 
 
 def test_the_exit_four_fallback_and_the_collection_take_from_the_same_cap(monkeypatch, repo):
@@ -850,3 +850,39 @@ def test_a_flake_during_the_context_check_is_not_reproducible_not_a_context(repo
     got = MP.probe_members(repo, base, members, ["id_old", "id_new"], run, present=present)
     assert got.state == MP.NOT_REPRODUCIBLE
     assert (got.culprits, got.context, got.cleared) == ((), (), ())
+
+
+def test_an_id_a_tree_does_not_have_is_not_a_failure_there(repo):
+    base, members = range_of(repo, 2)  # item1 adds a failing id_b; item2 breaks id_a
+
+    def run(tree: Path, ids: list[str]) -> bool | None:
+        b = (tree / "m1.txt").is_file()
+        broken = (tree / "m2.txt").is_file()
+        return not (("id_b" in ids and b) or ("id_a" in ids and broken))
+
+    def present(tree: Path, ids: list[str]) -> bool:
+        return ids != ["id_b"] or (tree / "m1.txt").is_file()
+
+    got = MP.probe_members(repo, base, members, ["id_a", "id_b"], run, present=present)
+    assert got.state == MP.FOUND, got
+    assert got.culprits == ("item1", "item2")  # each breaks an id of its own
+    assert got.context == ()
+
+
+def test_a_presence_that_cannot_be_told_is_undecided_not_a_culprit(repo):
+    base, members = range_of(repo, 2)
+    run = broken_when("m1.txt", "m2.txt")
+    got = find(repo, base, members, run, present=lambda tree, ids: None)
+    assert got.state == MP.UNDECIDED
+    assert (got.culprits, got.cleared) == ((), ())
+
+
+def test_a_selection_option_of_the_command_does_not_hide_a_case_from_collection(repo):
+    body = (
+        "import pytest\n\ndef test_keep():\n    pass\n\n"
+        "@pytest.mark.parametrize('n', [0, 1])\ndef test_x(n):\n    pass\n"
+    )
+    (repo / "tests/test_x.py").write_text(body, encoding="utf-8")
+    present = MP.pytest_present(f"{sys.executable} -m pytest -q -k keep -p no:cacheprovider", None)
+    assert present(repo, ["tests/test_x.py::test_x[1]"]) is True
+    assert present(repo, ["tests/test_x.py::test_x[7]"]) is False
