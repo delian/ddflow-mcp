@@ -116,7 +116,11 @@ def unlink_beneath(root: Path | str, rel: Path | str) -> bool:
     """Remove the entry ``root``/``rel`` without following any symlink below ``root`` (the
     directories are opened relative to their parents' fds with O_NOFOLLOW; unlink removes a
     symlink itself). False when there is nothing there. Only a regular file or a symlink is
-    removed; anything else in its place (a directory, socket, FIFO, device) is ``NotRemoved``."""
+    removed; anything else in its place (a directory, socket, FIFO, device) is ``NotRemoved``.
+
+    The leaf is renamed to a quarantine name in the same directory fd, validated there, and
+    either unlinked or restored before raising ``NotRemoved`` so a swap between check and
+    unlink cannot delete a non-file."""
     parts = Path(rel).parts
     if not parts or Path(rel).is_absolute():
         raise OSError(errno.EINVAL, f"not a relative path: {rel}")
@@ -124,14 +128,37 @@ def unlink_beneath(root: Path | str, rel: Path | str) -> bool:
         dfd = _walk_beneath(root, parts[:-1], make=False)
     except FileNotFoundError:
         return False
+    name = parts[-1]
+    qdir = f".{name}.{secrets.token_hex(6)}.rm"
     try:
-        st = os.stat(parts[-1], dir_fd=dfd, follow_symlinks=False)
+        st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
         if not (stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode)):
-            raise NotRemoved(errno.EEXIST, "not a file or symlink in the file's place", parts[-1])
+            raise NotRemoved(errno.EEXIST, "not a file or symlink in the file's place", name)
+        os.mkdir(qdir, 0o700, dir_fd=dfd)
         try:
-            os.unlink(parts[-1], dir_fd=dfd)
-        except (IsADirectoryError, PermissionError) as e:  # became a directory after the stat
-            raise NotRemoved(e.errno, "not a file or symlink in the file's place", parts[-1]) from e
+            qfd = os.open(qdir, _DIR_FLAGS, dir_fd=dfd)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.rmdir(qdir, dir_fd=dfd)
+            raise
+        moved = False
+        try:
+            os.rename(name, name, src_dir_fd=dfd, dst_dir_fd=qfd)
+            moved = True
+            qst = os.stat(name, dir_fd=qfd, follow_symlinks=False)
+            if not (stat.S_ISREG(qst.st_mode) or stat.S_ISLNK(qst.st_mode)):
+                raise NotRemoved(errno.EEXIST, "not a file or symlink in the file's place", name)
+            os.unlink(name, dir_fd=qfd)
+            moved = False
+        except (IsADirectoryError, PermissionError) as e:
+            raise NotRemoved(e.errno, "not a file or symlink in the file's place", name) from e
+        finally:
+            if moved:
+                with contextlib.suppress(OSError):
+                    os.rename(name, name, src_dir_fd=qfd, dst_dir_fd=dfd)
+            os.close(qfd)
+            with contextlib.suppress(OSError):
+                os.rmdir(qdir, dir_fd=dfd)
         return True
     except FileNotFoundError:
         return False
