@@ -14,10 +14,15 @@ from pathlib import Path
 from typing import Any
 
 from ...config import Config
+from ...core import clock
 from ...core import outcome as O
-from ...core.handlers.asks import ANSWERED, asks_of
+from ...core.digest import content_digest
+from ...core.handlers.asks import asks_of
 from ...services import gates as GD
 from ...services import review as RV
+from ...services.approvals import consume as CN
+from ...services.approvals.canon import Canon
+from ...services.ask import engine as E
 from ...services.gates.rounds import delta_rounds as _delta_rounds
 from ...services.gates.rounds import full_rounds as _full_rounds
 from ...services.gates.rounds import rounds_used as _rounds_used
@@ -212,19 +217,31 @@ def _any_out_of_rounds(cfg, it, gates: list[str], _args: dict[str, Any]) -> bool
     return _any_gate_over_cap(it, gates, cfg.review.max_rounds)
 
 
+def _review_force_approved(cfg, st, item: str, gate: str, args) -> bool:
+    """True when ``args['approval']`` is a valid, unspent approval for ``item.gate``."""
+    approval = str(args["approval"])
+    if approval in ("", "request"):
+        return False
+    it = st.items.get(item)
+    done = _rounds_used(it, gate) if it is not None else 0
+    canon = Canon(
+        verb="review.force",
+        agent=args["agent"],
+        item=item,
+        target=gate,
+        args={"round": str(done + 1)},
+        state=content_digest(f"{item}.{gate}:rounds={done}"),
+    )
+    row = asks_of(st).get(approval)
+    level = E.verified_level(row, cfg) if row is not None else 0
+    return not CN._problem(row, canon, clock.now_utc().timestamp(), level, cfg)
+
+
 def _combined_why(cfg, st, item: str, asked: list[str], args, lines: int, under: int) -> str:
     """Why a combined review is running (or pending approval) before any reviewer starts."""
     over_cap = _any_gate_over_cap(st.items.get(item), asked, cfg.review.max_rounds)
     if args["force"] and args["approval"] and over_cap and cfg.review.on_exceed != "warn":
-        approval = str(args["approval"])
-        row = None if approval == "request" else asks_of(st).get(approval)
-        if (
-            row is None
-            or row.get("state") != ANSWERED
-            or row.get("outcome") != "approved"
-            or (row.get("uses", 1) > 0 and row.get("used", 0) >= row.get("uses", 1))
-            or (row.get("subject") and row.get("subject") != f"cmd:review.force:{item}:{asked[0]}")
-        ):
+        if not _review_force_approved(cfg, st, item, asked[0], args):
             return f"{lines} changed line(s), pending approval for a forced round"
     if lines < under:
         return f"{lines} changed line(s), under [review].combined_under_lines = {under}"
