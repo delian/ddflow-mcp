@@ -16,7 +16,8 @@ COMPLETED = "item.completed"
 REMOVED = "task.removed"
 ABANDONED = "item.abandoned"
 TERMINATED = frozenset((REMOVED, ABANDONED))
-REOPENED = frozenset(("item.reopened", "item.reworked"))
+# `block --reopen` and re-claiming abandoned work also write non-terminal state directly.
+REOPENED = frozenset(("item.reopened", "item.reworked", "item.blocked", "item.started"))
 
 
 @dataclass(frozen=True)
@@ -92,20 +93,33 @@ class ChainLedger:
                 cause = ABANDONED
         return replace(assignment, cursor=cursor, cause=cause)
 
+    def _rewound(self, item: str) -> dict[str, Assignment]:
+        rewound = {}
+        for lane, assignment in self.by_lane.items():
+            if assignment.next_item and item in assignment.chain[: assignment.cursor]:
+                rewound[lane] = replace(assignment, cursor=assignment.chain.index(item))
+        return rewound
+
     def terminal(self, kind: str, item: str) -> list[tuple[str, str, dict[str, Any]]]:
         """Apply a queue end and return any cursor audit records in lane order."""
+        rewound = {}
         if kind == COMPLETED:
             self.completed.add(item)
             self.abandoned.discard(item)
         elif kind == REMOVED:
             self.removed.add(item)
-        elif kind == ABANDONED and item not in self.completed:
+        elif kind == ABANDONED:
+            if item in self.completed:
+                self.completed.remove(item)
+                rewound = self._rewound(item)
             self.abandoned.add(item)
         else:
             return []
+        waiting = set(self._by_next.get(item, ()))
+        waiting.update(rewound)
         progress = []
-        for lane in sorted(self._by_next.get(item, ())):
-            before = self.by_lane[lane]
+        for lane in sorted(waiting):
+            before = rewound.get(lane, self.by_lane[lane])
             after = self._past(before)
             self._set(lane, after)
             payload = {"assignment": before.id, "item": item, "cursor": after.cursor}
@@ -121,10 +135,8 @@ class ChainLedger:
         self.abandoned.discard(item)
         if not completed:
             return
-        for lane, assignment in self.by_lane.items():
-            if assignment.next_item and item in assignment.chain[: assignment.cursor]:
-                cursor = assignment.chain.index(item)
-                self._set(lane, self._past(replace(assignment, cursor=cursor)))
+        for lane, assignment in self._rewound(item).items():
+            self._set(lane, self._past(assignment))
 
     def _progress(self, event: Event) -> None:
         current = self.by_lane.get(event.subject)
