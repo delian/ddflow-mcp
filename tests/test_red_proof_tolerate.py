@@ -223,3 +223,23 @@ def test_a_tolerated_red_that_is_all_there_is_to_run_verifies_nothing_and_holds(
     code, said = _merge(repo, "T1", {"pkg/lonely.py": "VALUE = 2\n"})
     assert code == 3, said
     assert "no test passed" in said
+
+
+def test_a_fail_fast_in_the_pytest_config_cannot_hide_a_covering_test(repo: Path) -> None:
+    """`addopts = -x` stops pytest at the tolerated guard, before `test_calc` could fail: the
+    proof lifts it (`--maxfail=0` after the config's options), so the change's test runs."""
+    first = "ALWAYS = True\n\n\ndef test_first():\n    assert 0, 'the repo-wide scan is red'\n"
+    first_id = "tests/test_aaa_guard.py::test_first"
+    _project(repo, {"pytest.ini": "[pytest]\naddopts = -x\n", "tests/test_aaa_guard.py": first})
+    head = _commit_files(repo, {"base2.md": "more\n"}, "the red moves")
+    _record(
+        repo,
+        head,
+        {
+            "tests/test_red.py::test_red": "",
+            first_id: _text_of(repo, "test_aaa_guard.py", first_id),
+        },
+    )
+    code, said = _merge(repo, "T1", {"pkg/calc.py": "def double(x):\n    return 3 * x\n"})
+    assert code == 3, said
+    assert "tests/test_calc.py::test_double" in said  # it ran, and it failed
