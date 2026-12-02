@@ -551,6 +551,23 @@ def _ticker(on_tick: Callable[[], None] | None, tick_s: float) -> Callable[[], N
     return tick
 
 
+def _write_holder_note(
+    note: Path, holder: str, now: float, mine: tuple[str, float, str, float] | None, run_id: str
+) -> None:
+    """Record the active slot's holder metadata without adding branches to `hold`."""
+    body: dict[str, Any] = {
+        "holder": holder,
+        "pid": os.getpid(),
+        "at": now,
+        "at_iso": datetime.fromtimestamp(now).astimezone().strftime("%H:%M:%S"),
+    }
+    if run_id:
+        body["run_id"] = run_id
+    if mine is not None:  # without a predicted cost the note says none (unknown, not zero)
+        body["cost_s"] = mine[1]
+    fsio.replace_text(note, json.dumps(body), fsync=False)
+
+
 @contextlib.contextmanager
 def hold(  # noqa: PLR0913  -- an entry point with many documented keyword-only tuning knobs
     cfg: Any,
@@ -657,15 +674,9 @@ def hold(  # noqa: PLR0913  -- an entry point with many documented keyword-only 
         # Placed: hand the place on (the ticket goes with this block), then hold.
         note = _note(directory, slot.index)
         now = CLOCK.wall()
-        body = {"holder": holder, "pid": os.getpid(), "at": now,
-                "at_iso": datetime.fromtimestamp(now).astimezone().strftime("%H:%M:%S")}  # fmt: skip
-        if effective_run_id:
-            body["run_id"] = effective_run_id
-        if mine is not None:  # without a predicted cost the note says none (unknown, not zero)
-            body["cost_s"] = mine[1]
         with contextlib.suppress(OSError):
             ticket.path.unlink()  # the next in line may try the slots now
-        fsio.replace_text(note, json.dumps(body), fsync=False)
+        _write_holder_note(note, holder, now, mine, effective_run_id)
         ran_from = CLOCK.monotonic()
         try:
             yield
