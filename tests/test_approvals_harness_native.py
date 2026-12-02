@@ -563,6 +563,21 @@ def test_equal_timestamps_from_independent_files_are_ambiguous(
     assert asks_of(_state(log))[row["id"]]["state"] == "pending"
 
 
+def test_relative_and_symlinked_roots_still_discover_real_transcripts(tmp_path, monkeypatch):
+    from ddflow.infra.docindex import transcript_files
+
+    monkeypatch.chdir(tmp_path)
+    root = Path("relative-root")
+    root.mkdir()
+    answer = root / "answer.jsonl"
+    answer.write_text("{}\n", encoding="utf-8")
+    alias = Path("alias-root")
+    alias.symlink_to(root.resolve(), target_is_directory=True)
+
+    assert transcript_files([root], 0) == [answer]
+    assert transcript_files([alias], 0) == [alias / "answer.jsonl"]
+
+
 def test_missing_timestamp_in_another_file_fails_closed(monkeypatch, cfg):
     older_approval = H.Attested(
         "older", "Approve Q1", "2026-02-01T00:00:00Z", "store.db", channel="session"

@@ -118,6 +118,27 @@ def test_a_free_text_question_answer_equal_to_window_label_does_not_open_a_windo
     ).get("approvals", {})
 
 
+def test_read_permission_error_in_one_transcript_does_not_hide_another_answer(
+    log, cfg, monkeypatch
+):
+    row = _file(log, cfg)
+    yes, _ = H.labels(row["id"])
+    _transcript(cfg, "bad-reader-error", [_asked(row["text"]), _answered(row["text"], yes)])
+    _transcript(cfg, "good-reader", [_asked(row["text"]), _answered(row["text"], yes)])
+    original = Path.read_bytes
+
+    def guarded_read(path):
+        if path.name == "bad-reader-error.jsonl":
+            raise PermissionError(str(path))
+        return original(path)
+
+    monkeypatch.setattr(Path, "read_bytes", guarded_read)
+    ok, message = H.attest(log, cfg, row["id"])
+    assert ok, message
+    got = asks_of(_state(log))[row["id"]]
+    assert got["outcome"] == "approved" and E.verified_level(got, cfg) == 2
+
+
 def test_unreadable_transcript_entry_does_not_hide_other_transcript_files(log, cfg):
     row = _file(log, cfg)
     yes, _ = H.labels(row["id"])

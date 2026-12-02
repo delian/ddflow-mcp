@@ -114,8 +114,9 @@ def _jsonl_mtime(candidate: Path, root: Path) -> float | None:
     directories, unreadable paths and links outside the root are not evidence.
     """
     try:
+        resolved_root = root.resolve()
         resolved = candidate.resolve()
-        if not resolved.is_relative_to(root) or not resolved.is_file():
+        if not resolved.is_relative_to(resolved_root) or not resolved.is_file():
             return None
         return candidate.stat().st_mtime
     except (OSError, RuntimeError, ValueError):
