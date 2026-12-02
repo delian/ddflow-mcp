@@ -238,3 +238,31 @@ def test_a_side_branch_sync_merge_of_newer_main_does_not_echo_older_shared_base_
     sync_commit = next(c for c in r.commits if c.subject == "sync M2")
     assert "src/leased.py" not in sync_commit.paths
     assert "docs/d.md" in sync_commit.paths
+
+
+def test_a_competing_merge_resolving_to_second_parent_preserves_paths(repo):
+    """Rubber-duck #2: if HEAD and main both merge the same P and Q, and main resolves a
+    conflict by taking Q's version, main's merge still reports the conflicted path."""
+    _commit(repo, "src/leased.py", "base\n", "base")
+    _git(repo, "checkout", "-q", "-b", "q")
+    _commit(repo, "src/leased.py", "from-q\n", "Q")
+    _git(repo, "checkout", "-q", "main")
+    _commit(repo, "src/leased.py", "from-p\n", "P")
+    wt = _tree(repo, "feat", "main", "T12")
+
+    r_wt = subprocess.run(
+        ["git", "-C", str(wt), "merge", "--no-commit", "q"],
+        capture_output=True,
+        text=True,
+    )
+    assert r_wt.returncode != 0
+    (wt / "src/leased.py").write_text("from-head\n")
+    _git(wt, "add", "src/leased.py")
+    _git(wt, "commit", "-q", "-m", "head merge")
+
+    _git(repo, "merge", "-q", "-X", "theirs", "-m", "main merge taking Q", "q")
+
+    r = D.measure(repo, wt, globs=["src/leased.py"])
+    assert len(r.commits) == 1
+    assert "src/leased.py" in r.commits[0].paths
+    assert r.relevant == r.commits
