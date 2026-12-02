@@ -367,6 +367,10 @@ def _latest_with_untimed_rows(
 ) -> int | None:
     """Include later untimed rows only when the same file's physical order makes them comparable."""
     latest_index = winning_index
+    external_dated_tie = any(
+        epochs[i] == winning_time and candidate.file != hits[winning_index].file
+        for i, candidate in enumerate(hits)
+    )
     for i, physical in enumerate(hits):
         if epochs[i] is not None:
             continue
@@ -384,6 +388,10 @@ def _latest_with_untimed_rows(
             continue  # bounded earlier row, or an identical answer that agrees
         if latest_in_file != winning_index:
             return None  # tied dates across files do not order an unknown-time candidate
+        if physical.answer != hits[winning_index].answer:
+            # Even in the last-sorted file, this may be older than the tied dated denial.
+            if external_dated_tie:
+                return None
         latest_index = max(latest_index, i)  # latest physical row in the winning transcript
     return latest_index
 

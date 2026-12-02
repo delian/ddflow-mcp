@@ -26,6 +26,7 @@ def _a_person(monkeypatch, tmp_path):
     for var in ("DDFLOW_AGENT", "DDFLOW_APPROVALS_FORBID_CHAT_FOR_T3", *AP.HARNESS_MARKERS):
         monkeypatch.delenv(var, raising=False)
     # Descriptor paths resolve below an isolated HOME; configured stores stay in tmp_path too.
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     # Never shadow the lazy descriptor lookup with the module's removed legacy constant.
     H.__dict__.pop("KILO_DB", None)
 

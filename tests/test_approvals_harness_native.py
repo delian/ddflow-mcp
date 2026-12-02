@@ -641,6 +641,21 @@ def test_missing_timestamp_in_another_file_fails_closed(monkeypatch, cfg):
     assert H.find(cfg, {}) is None  # undated other-file hit makes cross-channel order incomparable
 
 
+@pytest.mark.parametrize("reverse_input", [False, True])
+def test_untimed_answer_after_equally_recent_files_is_ambiguous(monkeypatch, cfg, reverse_input):
+    at = "2026-12-01T00:00:00Z"
+    answers = [
+        H.Attested("first", "deny", at, "first.jsonl"),
+        H.Attested("second", "deny", at, "second.jsonl"),
+        H.Attested("untimed", "approve", "", "second.jsonl"),
+    ]
+    if reverse_input:
+        answers.reverse()
+    monkeypatch.setattr(H._core, "find_all", lambda config, row: answers)
+
+    assert H.find(cfg, {}) is None
+
+
 def test_timestampless_channels_follow_actual_transcript_row_order(log, cfg):
     row = _file(log, cfg)
     yes, no = H.labels(row["id"])

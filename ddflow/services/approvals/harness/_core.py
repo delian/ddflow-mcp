@@ -363,6 +363,7 @@ def attest(
             f"no answer to {ask_id} in the transcripts under {', '.join(cfg.approvals.transcript_dirs)}"
             f": put `ddflow approvals ask {ask_id}` to the person with AskUserQuestion first"
         )
+    item = ask_state.items.get(str(_canon_of(row).get("item", "")))
     if row["type"] == E.QUESTION:
         if row.get("options"):
             outcome = hit.answer  # a multiple-choice question: the selected option IS the outcome
@@ -371,7 +372,6 @@ def attest(
             outcome = E.ANSWERED_WORD  # a free-text question: the text is the answer, not a label
             text = hit.answer
     else:
-        item = ask_state.items.get(str(_canon_of(row).get("item", "")))
         outcome = _outcome(hit.answer, ask_id, window_allowed=_generic(cfg, row, item))
         if outcome is None:
             return False, f"the answer {hit.answer!r} is none of the labels for {ask_id}"

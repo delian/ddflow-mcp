@@ -214,6 +214,11 @@ def test_session_fixture_respects_an_explicit_pytest_basetemp(cfg, tmp_path):
     assert store.is_file()
 
 
+def test_session_fixture_redirects_home_relative_paths(tmp_path):
+    expected = tmp_path / "home" / ".approval-transcripts" / "store.jsonl"
+    assert Path("~/.approval-transcripts/store.jsonl").expanduser() == expected
+
+
 def test_session_fixture_does_not_accept_project_root_as_a_sandbox(cfg, tmp_path):
     cfg.root = tmp_path
     cfg._test_root = None
