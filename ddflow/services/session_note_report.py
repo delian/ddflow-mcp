@@ -70,9 +70,15 @@ def record(
         e.kind == "session.note"
         and e.subject == sid
         and (e.data or {}).get("item") == item
-        and str((e.data or {}).get("text", "")).startswith(f"{_MARK} (run {run})")
+        and type((e.data or {}).get("final_report_run")) is int
+        and (e.data or {}).get("final_report_run") == run
         for e in evs
     ):
         return O.nothing("final.report", "already noted this run", id=item)
-    S.note(log, cfg, sid, note_text, item=item)
+    clean_note, _ = S.redact(note_text, cfg)
+    log.append(
+        "session.note",
+        sid,
+        {"text": clean_note, "item": item, "final_report_run": run},
+    )
     return O.ok("final.report", id=item, session=sid, chars=min(len(text), cap))
