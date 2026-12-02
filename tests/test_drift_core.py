@@ -266,3 +266,19 @@ def test_a_competing_merge_resolving_to_second_parent_preserves_paths(repo):
     assert len(r.commits) == 1
     assert "src/leased.py" in r.commits[0].paths
     assert r.relevant == r.commits
+
+
+def test_a_clean_duplicate_merge_of_same_parents_is_filtered(repo):
+    """Delta review #3: if HEAD and main both cleanly merge the same P and Q, main's
+    duplicate merge must not echo Q's paths that HEAD already carries."""
+    _git(repo, "checkout", "-q", "-b", "q")
+    _commit(repo, "src/leased.py", "from-q\n", "Q")
+    _git(repo, "checkout", "-q", "main")
+    _commit(repo, "docs/d.md", "from-p\n", "P")
+    wt = _tree(repo, "feat", "main", "T13")
+
+    _git(wt, "merge", "-q", "--no-ff", "-m", "head merge Q", "q")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "main merge Q", "q")
+
+    r = D.measure(repo, wt, globs=["src/leased.py"])
+    assert r.relevant == ()

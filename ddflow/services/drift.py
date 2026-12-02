@@ -168,13 +168,28 @@ def _merge_paths(
     p1 = parents[0]
     keep = set(paths)
     for neg in neg_refs:
-        # If first-parent is already in neg, diff(p1, sha) is already measured from a known commit
-        # (including competing merges of the same parents that resolve a conflict to p2).
         anc = git(tree, "merge-base", "--is-ancestor", p1, neg)
-        if anc.ok:
-            continue
-        if anc.code != 1:
+        if not anc.ok and anc.code != 1:
             return None
+        if anc.ok:
+            # First-parent is already in neg: only filter paths where sha matches neg identically
+            # (e.g. a clean duplicate merge of the same parents), preserving competing resolutions.
+            d = git(
+                tree,
+                "-c",
+                "core.quotepath=off",
+                "diff",
+                "--no-renames",
+                "--name-only",
+                neg,
+                sha,
+            )
+            if not d.ok:
+                return None
+            keep &= set(d.out.splitlines())
+            if not keep:
+                return ()
+            continue
         for p2 in parents[1:]:
             mb = git(tree, "merge-base", neg, p2)
             if not mb.ok:
