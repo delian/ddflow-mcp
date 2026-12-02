@@ -29,6 +29,8 @@ SENSITIVE_LINKS = {
         "https://contoso.sharepoint.com/:w:/r/sites/secretproj/_layouts/15/Doc.aspx"
         f"?sourcedoc=%7B{TENANT_UUID}%7D&file=doc.docx&action=default"
     ),
+    "sharepoint-us": "https://contoso.sharepoint.us/:w:/r/sites/Finance/Shared%20Documents/Q3.docx",
+    "dropbox-scl": "https://www.dropbox.com/scl/fi/abc123def456/Deck.pptx?rlkey=secretkey123&dl=0",
     "onedrive": (
         "https://onedrive.live.com/edit.aspx?cid=1234567890abcdef&resid=1234567890abcdef!101"
         "&authkey=!AbCdEfGhIjK"
@@ -47,6 +49,8 @@ BENIGN_LINKS = [
     "https://github.com/delian/ddflow/issues/123",
     "https://docs.python.org/3/library/re.html",
     "https://example.com/plain/page?tab=1",
+    "https://example.com/assets?assetid=42",
+    "https://example.com/?void=1",
 ]
 
 

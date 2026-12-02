@@ -71,9 +71,10 @@ SHAPES: tuple[tuple[str, str], ...] = (
     ("teams-link", r"https?://(?:teams\.microsoft\.com|teams\.live\.com)/[^\s'\"`<>)\]}]*"),
     (
         "sharepoint-link",
-        r"https?://[A-Za-z0-9.-]{1,128}\.(?:sharepoint|sharepoint-df)\.com/[^\s'\"`<>)\]}]*",
+        r"https?://[A-Za-z0-9.-]{1,128}\.(?:sharepoint|sharepoint-df)\.(?:com|us|cn|de)/[^\s'\"`<>)\]}]*",
     ),
     ("onedrive-link", r"https?://(?:onedrive\.live\.com|1drv\.ms)/[^\s'\"`<>)\]}]*"),
+    ("dropbox-link", r"https?://(?:www\.)?dropbox\.com/scl/[^\s'\"`<>)\]}]*"),
     ("zoom-link", r"https?://(?:[A-Za-z0-9.-]{1,128}\.)?zoom\.us/(?:j|w|s|my)/[^\s'\"`<>)\]}]*"),
     ("google-meet-link", r"https?://meet\.google\.com/[a-z]{3}-[a-z]{4}-[a-z]{3}[^\s'\"`<>)\]}]*"),
     (
@@ -82,7 +83,7 @@ SHAPES: tuple[tuple[str, str], ...] = (
     ),
     (
         "url-identifier-query",
-        r"(?i)https?://[^\s'\"`<>)\]}?]+\?[^\s'\"`<>)\]}]*(?:%22(?:tid|oid|tenantid|orgid|userid)%22|(?:tid|oid|tenant|tenantid|orgid|organizationid|userid|ownerid|accountid|groupid|sourcedoc|authkey|resid|cid|pwd|passcode)=)[^\s'\"`<>)\]}]*",
+        r"(?i)https?://[^\s'\"`<>)\]}?]+\?[^\s'\"`<>)\]}]*(?:%22(?:tid|oid|tenantid|orgid|userid)%22|(?<![A-Za-z0-9_])(?:tid|oid|tenant|tenantid|orgid|organizationid|userid|ownerid|accountid|groupid|sourcedoc|authkey|rlkey|resid|cid|pwd|passcode)=)[^\s'\"`<>)\]}]*",
     ),
     (
         "url-org-uuid",
