@@ -9,6 +9,7 @@ from it. The system temp is used only when the operator opts in.
 from __future__ import annotations
 
 import ast
+import errno
 import os
 import shutil
 import stat
@@ -568,7 +569,7 @@ def test_a_cache_directory_that_vanishes_while_walked_and_one_refilled_while_emp
 
     def refilled(child):
         seen.append(child.name)
-        raise OSError(39, "Directory not empty")
+        raise OSError(errno.ENOTEMPTY, "Directory not empty")
 
     monkeypatch.setattr(TR.IFS, "rmtree_owned", refilled)
     warnings: list[str] = []
@@ -580,7 +581,7 @@ def test_a_cache_directory_that_vanishes_while_walked_and_one_refilled_while_emp
 
     def read_only(child):
         tried.append(child.name)
-        raise OSError(30, "Read-only file system")
+        raise OSError(errno.EROFS, "Read-only file system")
 
     monkeypatch.setattr(TR.IFS, "rmtree_owned", read_only)
     with pytest.raises(TR.TmpError, match="could not be emptied"):  # not a race: visible
