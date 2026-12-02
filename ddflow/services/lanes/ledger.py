@@ -19,6 +19,7 @@ from ...core.records import Item, State
 from ...core.schedule import Plan
 from .. import waiting as WG
 from ..gates import pipeline_for, required_gates
+from .chain_records import ASSIGNED, Assignment, ChainLedger
 from .ended import CLASSES, UNCHECKED, ends_by_lane_item, move_for
 from .safe import safe
 
@@ -82,9 +83,13 @@ class Lane:
     #: "no claim made: ..." for a stopped lane whose last words say work is still running
     #: and for which no live pid is recorded (rule r-never-trust-reports); "" otherwise.
     claim: str = ""
+    assignment: Assignment | None = None
 
     def as_dict(self, now: float) -> dict[str, Any]:
         d = asdict(self)
+        d.pop("assignment")
+        if self.assignment is not None:
+            d.update(self.assignment.display())
         d["stalls"] = [s.as_dict() for s in self.stalls]
         d["ready"] = list(self.ready)
         d["waits"] = list(self.waits)
@@ -508,7 +513,14 @@ def build(
     ends = ends_by_lane_item(events)
     lanes = []
     wait_rows: list[dict[str, Any]] | None = None
-    for name, f in _scan(events).items():
+    facts = _scan(events)
+    assignments = ChainLedger.from_events(events).by_lane if cfg.lanes.chain_ledger else {}
+    for name, assignment in assignments.items():
+        fact = facts.setdefault(name, _Facts())
+        fact.lane = True
+        if assignment.assigned_at > fact.last_ts:
+            fact.last_ts, fact.last_kind = assignment.assigned_at, ASSIGNED
+    for name, f in facts.items():
         if not f.lane:
             continue
         held = _held(st, name)
@@ -520,6 +532,7 @@ def build(
             end = ends.get(name, {}).get(displayed_item)
             lane = _lane(name, f, st, cfg, now, plan, mid_gates, end)
             matches = _proven_run_end(f, end, lane.item, include_unchecked=True)
+            lane = replace(lane, assignment=assignments.get(name))
             lanes.append(_with_waits(_with_end(lane, end, matches), wait_rows))
     return with_no_claim(sorted(lanes, key=lambda ln: ln.name), st, cfg, probe)
 

@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "lanes.chain_ledger"
+new = "true"
+why = "Record and show durable lane assignments and completion cursors."
+impact = "additive"

@@ -54,7 +54,7 @@ COMMANDS: tuple[Command, ...] = (
         summary="the lane ledger: each agent's state; `lanes brief <lane>`, `lanes advise`, `lanes lead`",
         tool="ddflow_lanes",
         description=(
-            "Agent lanes from the log, read-only: harness, model, item, heartbeat and state "
+            "Lane ledger: harness, model, item, heartbeat and state "
             "(working, stale, waiting-on-glob naming the holder, idle-with-ready-work, "
             "stopped, gone). A free lane silent past [lanes].ghost_after_s is only "
             "counted (all=true lists it). view=brief + lane: that lane's "
@@ -69,6 +69,14 @@ COMMANDS: tuple[Command, ...] = (
         call=lambda repo, a, agent: (
             _owner(repo, a, agent)
             if a.get("view") in ("owners", "adopt")
+            else _api().lane_assign(
+                repo,
+                a.get("lane") or "",
+                a.get("text") or "",
+                handle=a.get("agent_id") or "",
+                agent=agent,
+            )
+            if a.get("view") == "assign"
             else _api().lanes(
                 repo,
                 view="coordinator" if a.get("coordinator") else (a.get("view") or "state"),
@@ -151,6 +159,7 @@ COMMANDS: tuple[Command, ...] = (
                     "directive",
                     "owners",
                     "adopt",
+                    "assign",
                     "log",
                     "pty",
                     "parked",
@@ -194,8 +203,9 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "text",
-                help="With directive: the prompt; log: filter.",
-                cli_help="with directive: the prompt the lane was given; with log: only frames holding this text",
+                help="Directive prompt, log filter, or assign's ordered item ids.",
+                cli_help="directive prompt, log filter, or ordered item ids for assign",
+                additional_flags=("--items",),
                 default="",
             ),
             Param(
@@ -207,8 +217,9 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "agent_id",
-                help="With directive: harness agent id.",
-                cli_help="with directive: the harness agent id of the launched lane",
+                help="Harness handle for directive or assign.",
+                cli_help="harness handle for directive or assign",
+                additional_flags=("--handle",),
                 default="",
             ),
             Param(

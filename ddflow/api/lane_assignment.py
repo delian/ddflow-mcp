@@ -1,0 +1,86 @@
+"""The common write path for assigning a controller's ordered lane chain."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from ..adapters.clock import DEFAULT as CLOCK
+from ..core import outcome as O
+from ..core.model import fold
+from ..core.records import State
+from ..services.lanes import owner as OW
+from ..services.lanes.chain_records import ASSIGNED, Assignment, ChainLedger
+from ..services.lanes.safe import VALUE_CAP, safe
+from ._base import _load
+from .lanes_owner import _live_lease
+
+KIND = "lane.assign"
+
+
+def _result(lane: str, assignment: Assignment) -> O.Outcome:
+    return O.ok(
+        KIND,
+        lane=lane,
+        text=f"Assigned {lane}: {' > '.join(assignment.chain)}",
+        **assignment.display(),
+    )
+
+
+def _chain_problem(st: State, ledger: ChainLedger, lane: str, chain: tuple[str, ...]) -> str:
+    for item in chain:
+        found = st.items.get(item)
+        if found is None or not found.is_work or found.removed or found.terminal:
+            return f"{item} is not an unfinished work item"
+    for name, other in ledger.by_lane.items():
+        if name != lane and set(chain).intersection(other.chain[other.cursor :]):
+            return f"an item already belongs to the unfinished chain for {safe(name)}"
+    return ""
+
+
+def lane_assign(
+    repo: Path, lane: str, items: str, *, handle: str = "", agent: str = ""
+) -> O.Outcome:
+    """Assign once under the append lock, with no change to leases or processes."""
+    lane = lane.strip()
+    chain = tuple(items.replace(",", " ").split())
+    log, cfg, _st = _load(repo, agent)
+    if not cfg.lanes.chain_ledger:
+        return O.refused(KIND, "[lanes].chain_ledger is off")
+    if not lane or safe(lane) != lane or any(c.isspace() for c in lane):
+        return O.refused(KIND, "give a plain nonempty lane id")
+    if not chain or len(chain) != len(set(chain)) or len(chain) > cfg.lanes.chain_max_items:
+        return O.refused(KIND, f"give 1 to {cfg.lanes.chain_max_items} distinct ordered item ids")
+    if len(handle) > VALUE_CAP or any(c.isspace() for c in handle):
+        return O.refused(KIND, "give an opaque one-line harness handle")
+
+    here = OW.current_instance(cfg)
+    controller = (here.session if here else "") or log.agent_id
+
+    def decide() -> tuple[State, ChainLedger, OW.Owned | None]:
+        events = log.read_all()
+        return fold(events), ChainLedger.from_events(events), OW.latest(events).get(lane)
+
+    with log.decide_then_append(decide) as (st, ledger, owner):
+        if owner and (here is None or owner.session != here.session):
+            return O.refused(KIND, f"{lane} belongs to another controller", lane=lane)
+        if owner is None and log.agent_id != lane and _live_lease(st, cfg, lane, CLOCK.wall()):
+            return O.refused(KIND, f"{lane} has a live lease and no verified controller", lane=lane)
+        previous = ledger.by_lane.get(lane)
+        if previous and previous.next_item:
+            if (previous.controller, previous.chain, previous.handle) == (
+                controller,
+                chain,
+                handle,
+            ):
+                return _result(lane, previous)
+            return O.refused(KIND, f"{lane} already has an unfinished chain", lane=lane)
+        if problem := _chain_problem(st, ledger, lane, chain):
+            return O.refused(KIND, problem, lane=lane)
+        event = log.append(
+            ASSIGNED,
+            lane,
+            {"chain": list(chain), "controller": controller, "handle": handle},
+        )
+    assignment = Assignment.from_event(event)
+    assert assignment is not None  # This API supplied the assignment's typed fields.
+    return _result(lane, assignment)

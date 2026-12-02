@@ -152,3 +152,9 @@ them. The packs are `[roles]` config (`phase_closer_rules` and the like, one lin
 `rule:<id>` is rendered from that rule record), overridable in any config layer and cut at
 `[roles].budget_tokens`. An unknown role refuses and lists the roles. `brief --for-agent NAME
 ITEM --role R` appends the pack to the launch brief; over MCP it is `ddflow_brief` with `role`.
+
+For an ordered assignment, run `ddflow lanes assign <lane> --items T1,T2 --handle <native-id>`
+or `ddflow session assign` with the same arguments. Over MCP, call `ddflow_session` with
+`action=assign`, `lane`, ordered item IDs in `text`, and optional `handle`.
+`ddflow lanes --json` shows the chain and its cursor. Ask to turn off the lane chain ledger,
+or set `lanes.chain_ledger` to false through the normal configuration surfaces.

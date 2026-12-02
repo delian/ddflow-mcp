@@ -1,0 +1,5 @@
+[[change]]
+kind = "event_kind_added"
+key = "lane.chain.advanced"
+why = "Records the cursor move when a chain item completes."
+impact = "additive"

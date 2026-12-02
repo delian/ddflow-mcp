@@ -138,6 +138,7 @@ from .knowledge import (
     session_start,
     similar,
 )
+from .lane_assignment import lane_assign
 from .lane_views import lanes, lanes_watch
 from .lanes_owner import lanes_adopt, lanes_owners
 from .lanes_parking import split_text as split_park_text
@@ -341,6 +342,7 @@ __all__ = [
     "job_end",
     "job_list",
     "job_run",
+    "lane_assign",
     "lanes",
     "lanes_adopt",
     "lanes_owners",
