@@ -26,7 +26,6 @@ from ..review_finding_ref import resolve as resolve_finding
 from .findings import (
     _chunk_numbers,
     _design_point,
-    _finding_listing,
     _mirror_sibling_gates,
     _review_gate_ids,
 )
@@ -216,16 +215,25 @@ def _numbered_listing(it, gate: str) -> str:
 
 def _per_gate_numbering_differs(it, gate: str, found: list[dict]) -> bool:
     """True when another gate on ``it`` has a different numbered finding list (different
-    count or different locations at the same positions), so #N differs per gate."""
+    count, different locations at the same positions, or reordered digests across multiple
+    findings), so #N differs per gate."""
     mine_locs = [_design_point(f.get("location", "")) for f in found]
+    mine_ids = [(loc, f.get("digest", "")) for loc, f in zip(mine_locs, found, strict=True)]
     for g2 in _review_gate_ids(it):
         if g2 == gate:
             continue
         other = _review_evidence(it, g2).get("chunk_findings")
         if not GD.is_triageable(other):
             continue
-        if [_design_point(f.get("location", "")) for f in other] != mine_locs:
+        other_locs = [_design_point(f.get("location", "")) for f in other]
+        if other_locs != mine_locs:
             return True
+        if len(found) > 1:
+            other_ids = [
+                (loc, f.get("digest", "")) for loc, f in zip(other_locs, other, strict=True)
+            ]
+            if other_ids != mine_ids:
+                return True
     return False
 
 
@@ -236,7 +244,8 @@ def _is_numbered_ref(ref, count: int) -> bool:
 
 def _probe_mentions_location(probe: str, finding_dict: dict[str, Any]) -> bool:
     """True when ``finding_dict`` has no checkable file location, or ``probe`` names its
-    path or basename as a whole token (never as a substring of another filename)."""
+    path (allowing leading ``./`` or ``/``) or bare basename, including before sentence
+    punctuation."""
     if finding_dict.get("malformed"):
         return True
     loc = str(finding_dict.get("location") or "").strip()
@@ -245,12 +254,12 @@ def _probe_mentions_location(probe: str, finding_dict: dict[str, Any]) -> bool:
     path = loc.split(":", 1)[0].strip()
     if not path:
         return True
-    candidates = {path, path.rsplit("/", 1)[-1]}
-    return any(
-        re.search(rf"(?<![\w./-]){re.escape(c)}(?![\w.-])", probe) is not None
-        for c in candidates
-        if c
-    )
+    if re.search(rf"(?<![\w-]){re.escape(path)}(?![\w-]|\.\w)", probe) is not None:
+        return True
+    basename = path.rsplit("/", 1)[-1]
+    if basename != path:
+        return re.search(rf"(?<![\w./-]){re.escape(basename)}(?![\w-]|\.\w)", probe) is not None
+    return False
 
 
 def triage(

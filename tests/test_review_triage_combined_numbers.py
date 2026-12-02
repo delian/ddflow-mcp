@@ -214,3 +214,46 @@ def test_digest_triage_succeeds_without_location_when_gates_differ(repo):
     )
     assert out.exit == OK, out.reason
     assert [e.data["digest"] for e in _triaged(repo)] == ["eeee5555eeee5555"]
+
+
+def test_prose_period_and_relative_dot_slash_location_are_accepted(repo):
+    _setup_two_gates(repo)
+    out1 = api.triage(
+        repo,
+        "T1",
+        gate="rubber_duck",
+        finding=1,
+        verdict="refuted",
+        probe="`pytest -k probe`: checked, harmless; see d1.py.",
+    )
+    assert out1.exit == OK, out1.reason
+    out2 = api.triage(
+        repo,
+        "T1",
+        gate="rubber_duck",
+        finding=2,
+        verdict="confirmed",
+        probe="fixed in ./pkg/d2.py.",
+    )
+    assert out2.exit == OK, out2.reason
+
+
+def test_reordered_findings_at_same_location_still_require_location(repo):
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "*.py")
+    log = EventLog(repo)
+    cfg = Config.load(repo)
+    fa = {"severity": "HIGH", "location": "x.py:1", "title": "A", "detail": "A", "digest": "aaaa1111aaaa1111"}
+    fb = {"severity": "HIGH", "location": "x.py:1", "title": "B", "detail": "B", "digest": "bbbb2222bbbb2222"}
+    GD.record(log, cfg, "T1", "critic", "failed", reason="findings", evidence={"chunk_findings": [fa, fb]})
+    GD.record(log, cfg, "T1", "rubber_duck", "failed", reason="findings", evidence={"chunk_findings": [fb, fa]})
+    out = api.triage(
+        repo,
+        "T1",
+        gate="rubber_duck",
+        finding=1,
+        verdict="refuted",
+        probe="`pytest -k probe`: checked, harmless",
+    )
+    assert out.exit != OK, out
+    assert _triaged(repo) == []
