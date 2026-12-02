@@ -481,7 +481,8 @@ def test_post_merge_files_checks_for_the_landed_branch(repo: Path, monkeypatch) 
     )
 
     main_filed = CA.check_after_merge(repo, sha=main, item="main-item")["bugs"]
-    release_filed = CA.check_after_merge(repo, sha=release, item="release-item")["bugs"]
+    log.append("worktree.merged", "release-item", {"sha": release})
+    release_filed = CA.check_after_merge(repo, sha=release, item="main-item")["bugs"]
 
     assert main_filed == [CI.bug_id("ruff check", cfg)]
     assert len(release_filed) == 1 and release_filed != main_filed

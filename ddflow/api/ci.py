@@ -53,14 +53,13 @@ def file_failures(
     stage: str,
     agent: str = "",
     owner: tuple[str, str] = ("", ""),
-    branch: str = "",
 ) -> tuple[list[str], dict[str, str]]:
     """A bug and its fix task per failing check and branch, once while the bug is open.
     Returns the bug ids this call filed, and the fix task of each that got one.
     ``owner`` is ``(item, landed sha)``: the item whose landing broke the base, carried by each bug
     with a bounded tail of the failing check (CL-run-events)."""
     _log, cfg, st = _load(repo, agent)
-    branch = MW.base_branch(repo, cfg, branch)
+    branch = MW.base_branch(repo, cfg, getattr(st.items.get(owner[0]), "base", ""))
     scope = MW.bug_branch(repo, branch)
     filed: list[str] = []
     fixes: dict[str, str] = {}
@@ -132,13 +131,10 @@ def check_after_merge(
     owner = OW.owner_of(repo, log.read_all(), sha) if res.status == "failed" else ("", "")
     if not owner[0] and item in st.items:  # the caller says whose merge this is
         owner = (item, sha)
-    target = st.items.get(item, st.items.get(owner[0]))
     filed, fixes = (
         ([], {})
         if res.status != "failed"
-        else file_failures(
-            repo, res, stage="merge", agent=agent, owner=owner, branch=getattr(target, "base", "")
-        )
+        else file_failures(repo, res, stage="merge", agent=agent, owner=owner)
     )
     return {
         "status": res.status,
