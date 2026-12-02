@@ -55,11 +55,11 @@ class SystemApprovalSite:
             return True
         for path in layers:
             try:
-                if not stat.S_ISREG(os.stat(path).st_mode):
+                if not stat.S_ISREG(path.stat().st_mode):
                     continue  # the config loader skips non-regular files; opening a FIFO would hang
                 data = load(path)
             except FileNotFoundError:
-                if os.path.islink(path):
+                if path.is_symlink():
                     return True  # a dangling symlink exists but cannot be read: fail closed
                 continue  # a missing parent directory is the same absence
             except (OSError, ValueError):

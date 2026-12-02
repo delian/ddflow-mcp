@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+
+from ....adapters.digest import hasher
 
 #: Pending listings share only parsed results, not every file's decoded text.
 _SCANS: ContextVar[dict[tuple, Any] | None] = ContextVar("approval_scans", default=None)
@@ -65,7 +66,7 @@ def _read_content_source(
         content = Path(path).read_bytes()
     except FileNotFoundError:
         content = b""
-    digest = hashlib.blake2b(content, digest_size=16).digest()
+    digest = hasher(content, "blake2b", size=16).digest()
     return (
         *_stat_key(path),
         digest,
@@ -116,7 +117,7 @@ def _lines_cached(
     if content_lines is not None:
         return content_lines  # the content source already read these bytes once
     try:
-        return tuple(Path(path).read_text(errors="replace").splitlines())
+        return tuple(Path(path).read_text(encoding="utf-8", errors="replace").splitlines())
     except FileNotFoundError:
         return ()  # rotation is no answer; unrelated read errors are NOT cacheable negatives
 
