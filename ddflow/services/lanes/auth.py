@@ -373,7 +373,9 @@ def remove(home: Path, private_dir: Path) -> int:
         try:  # through fds with O_NOFOLLOW: a directory swapped for a symlink is never followed
             if FB.unlink_beneath(home, Path(name)):
                 gone += 1
-        except FB.NotRemoved as e:  # a directory, socket or FIFO in a copy's place: kept on the record
+        except (
+            FB.NotRemoved
+        ) as e:  # a directory, socket or FIFO in a copy's place: kept on the record
             if e.quarantined_in:
                 rel_p = Path(name)
                 skipped.append(str(rel_p.with_name(e.quarantined_in) / rel_p.name))

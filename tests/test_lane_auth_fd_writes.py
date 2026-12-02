@@ -207,7 +207,11 @@ def test_a_leaf_that_becomes_a_directory_before_its_unlink_is_not_removed(tmp_pa
 
     def racing_stat(path, *a, **kw):  # the stat saw a file; before removal it becomes a directory
         res = real_stat(path, *a, **kw)
-        if not swapped["done"] and Path(str(path)).name == REL.name and kw.get("dir_fd") is not None:
+        if (
+            not swapped["done"]
+            and Path(str(path)).name == REL.name
+            and kw.get("dir_fd") is not None
+        ):
             swapped["done"] = True
             (root / REL).chmod(0o600)
             (root / REL).unlink()
@@ -232,7 +236,11 @@ def test_a_leaf_swapped_for_a_fifo_before_unlink_is_not_removed(tmp_path, real_h
 
     def racing_stat(path, *a, **kw):
         res = real_stat(path, *a, **kw)
-        if not swapped["done"] and Path(str(path)).name == REL.name and kw.get("dir_fd") is not None:
+        if (
+            not swapped["done"]
+            and Path(str(path)).name == REL.name
+            and kw.get("dir_fd") is not None
+        ):
             swapped["done"] = True
             (lane / REL).chmod(0o600)
             (lane / REL).unlink()
@@ -260,7 +268,11 @@ def test_a_leaf_swapped_for_a_socket_before_unlink_is_not_removed(tmp_path, monk
 
     def racing_stat(path, *a, **kw):
         res = real_stat(path, *a, **kw)
-        if not swapped["done"] and Path(str(path)).name == REL.name and kw.get("dir_fd") is not None:
+        if (
+            not swapped["done"]
+            and Path(str(path)).name == REL.name
+            and kw.get("dir_fd") is not None
+        ):
             swapped["done"] = True
             (root / REL).chmod(0o600)
             (root / REL).unlink()
@@ -350,7 +362,9 @@ def test_directory_restore_does_not_overwrite_concurrent_directory(tmp_path, mon
     monkeypatch.undo()
     assert exc_info.value.quarantined_in is not None
     assert (root / REL).is_dir() and not ((root / REL) / "quarantined").exists()
-    assert ((root / REL.parent / exc_info.value.quarantined_in / REL.name) / "quarantined").read_text() == "q"
+    assert (
+        (root / REL.parent / exc_info.value.quarantined_in / REL.name) / "quarantined"
+    ).read_text() == "q"
 
 
 def test_unlink_beneath_succeeds_under_restrictive_umask(tmp_path):

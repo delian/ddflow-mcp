@@ -216,7 +216,9 @@ def unlink_beneath(root: Path | str, rel: Path | str) -> bool:
             os.unlink(name, dir_fd=qfd)
             moved = False
         except (IsADirectoryError, PermissionError) as e:
-            quarantined_in = _restore_from_quarantine(dfd, qfd, qdir, name, is_dir) if moved else None
+            quarantined_in = (
+                _restore_from_quarantine(dfd, qfd, qdir, name, is_dir) if moved else None
+            )
             moved = False
             msg = (
                 f"not a file or symlink in the file's place (quarantined in {quarantined_in})"
