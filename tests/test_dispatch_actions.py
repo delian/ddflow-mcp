@@ -132,14 +132,17 @@ def test_configured_person_actions_do_not_use_the_automatic_cap(cfg, cap):
     cfg.dispatch.actions_max = cap
     cfg.dispatch.act = {**cfg.dispatch.act, "recover": "ask", "resume": "ask", "complete": "off"}
 
-    result = contract(cfg, _rows(cfg), controller="controller")
+    rows = _rows(cfg)
+    result = contract(cfg, rows, controller="controller")
     person_actions = [a for a in result["actions"] if a["item"] in {"STALL", "PAUSED"}]
 
     assert [(a["item"], a["mode"], a["owner"]) for a in person_actions] == [
         ("STALL", "ask", "operator"),
         ("PAUSED", "ask", "operator"),
     ]
-    assert all(a["state"] == "actionable" and "agent_action" not in a for a in person_actions)
+    state = "actionable" if cap else "operator_unavailable"
+    assert all(a["state"] == state and "agent_action" not in a for a in person_actions)
+    assert [a["next_call"] for a in person_actions] == [rows[0]["next_call"], rows[2]["next_call"]]
     automatic = [a["item"] for a in result["actions"] if a["mode"] == "auto"]
     assert automatic == (["READY"] if cap else [])
     if not cap:
@@ -163,10 +166,11 @@ def test_cap_off_zero_and_per_lane_circuit_are_explicit(log, cfg):
     zero = contract(cfg, _rows(cfg), controller="controller", repo=log.root)
     assert [a["verb"] for a in zero["actions"]] == ["resume", "recover"]
     resume, recover = zero["actions"]
-    assert resume["mode"] == "ask" and resume["state"] == "actionable"
+    assert resume["mode"] == "ask" and resume["state"] == "operator_unavailable"
+    assert resume["question"].startswith("Resume PAUSED manually")
     assert recover["mode"] == "ask" and recover["state"] == "operator_unavailable"
     assert "ddflow claim STALL" in recover["question"]
-    assert zero["state"] == "work"
+    assert zero["state"] == "blocked"
 
 
 def test_rolling_launch_counter_does_not_change_identity_of_same_actions(cfg):
