@@ -3,8 +3,9 @@
 For a window and the events the log already holds, this produces the sections that are
 computable today -- per-gate time and failure rate, the cycle-time split, the lease and merge
 wait, the rework loops and the drift findings -- each number carrying its ``n`` and an env
-class, with ``None`` where there is not enough data. Sections whose SOURCE is not yet merged
-(test times, resource use, LLM wait/tokens/cost, flaky rate, complexity) are named under
+class, with ``None`` where there is not enough data. Sections that require local stores or
+inputs outside the folded event-log ``Context`` (test times, resource use, LLM
+wait/tokens/cost, flaky rate, complexity, deltas, findings) are named under
 ``not_collected``, never rendered as empty or zero (D-perf-metrics-answers: the per-agent and
 per-model comparison is always present, and below the minimum it says not enough data).
 """
@@ -21,18 +22,19 @@ from ddflow.services.metrics.summary import completed_spans, gate_durations
 
 from ...core import gateyield
 
-#: The report sections whose SOURCE module is not merged yet. Each names the task that ships
-#: the data; a renderer renders "not collected" for it, never an empty table (r-unavailable).
+#: The report sections not computed by ``build(ctx)`` (which folds only the event-log
+#: ``Context``, without a repo/store or package path). A renderer renders "not collected" for
+#: each, never an empty table (r-unavailable).
 NOT_COLLECTED = {
-    "test_suite_size": "PM-test-durations",
-    "slowest_files": "PM-test-durations",
-    "resource_use": "PM-sampler",
-    "llm_wait_tokens_cost": "PM-agent-calls",
-    "flaky_rate": "PM-flaky",
-    "complexity": "PM-complexity",
+    "test_suite_size": "not wired into report.build (reads local perf store, not event log)",
+    "slowest_files": "not wired into report.build (reads local perf store, not event log)",
+    "resource_use": "not wired into report.build (reads local perf store, not event log)",
+    "llm_wait_tokens_cost": "not wired into report.build (reads local perf store, not event log)",
+    "flaky_rate": "not wired into report.build (reads local flake log, not event log)",
+    "complexity": "not wired into report.build (requires package path for import graph)",
     "network": "not collected by decision (D-perf-metrics-answers .8)",
-    "deltas": "PM-report-data (period-over-period deltas) - computed by the renderer over two windows",
-    "findings": "PM-detect (merged) for drift findings; PM-auto for the proposals",
+    "deltas": "not in single-window report (computed over two windows)",
+    "findings": "not wired into report.build (drift/proposals live in perfdetect and prop_*)",
 }
 
 
