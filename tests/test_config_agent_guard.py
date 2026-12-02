@@ -127,6 +127,20 @@ def test_no_tool_write_clears_a_human_gate_by_table_value(repo, person):
         assert _text(repo, "file") == seeded
 
 
+def test_a_number_is_not_the_boolean_true_for_a_human_flag():
+    """`1 == True` in Python; TOML `human = 1` is no checkpoint."""
+    prev = {"gate": {"sign": {"human": True}}}
+    for value in (1, 1.0, "true"):
+        now = {"gate": {"sign": {"human": value}}}
+        assert "gate.sign.human" in AG.problem(prev, now, operator=True), value
+    assert AG.problem(prev, {"gate": {"sign": {"human": True}}}, operator=True) == ""
+
+
+def test_a_gate_command_refusal_names_the_route():
+    prev, now = {}, {"gate": {"x": {"command": "true"}}}
+    assert "--approval request" in AG.agent_problem(prev, now)
+
+
 def test_a_local_table_value_cannot_declare_a_committed_human_gate_false(repo):
     """The committed declaration wins at load anyway; the write is refused as the other
     spellings of `human = false` are, and the gate stays a checkpoint."""

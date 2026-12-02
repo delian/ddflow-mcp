@@ -195,6 +195,11 @@ def _dotted(data: dict[str, Any], key: str) -> object:
     return _MISSING
 
 
+def _differs(a: object, b: object) -> bool:
+    """Not the same value: ``1`` is not ``True`` here, as it is not in TOML."""
+    return type(a) is not type(b) or a != b
+
+
 def _gate_field(data: dict[str, Any], field: str) -> dict[str, object]:
     """``{gate id: value}`` of every `[gate.<id>]` table that sets ``field``."""
     gates = data.get("gate")
@@ -212,7 +217,7 @@ def _human_refusal(prev: dict[str, Any], now: dict[str, Any]) -> str:
     lost = sorted(
         f"gate.{gid}.human"
         for gid in {*was, *human}
-        if human.get(gid, _MISSING) != was.get(gid, _MISSING)
+        if _differs(human.get(gid, _MISSING), was.get(gid, _MISSING))
         and human.get(gid) is not True
         and (gid in human or was[gid])
     )
@@ -227,7 +232,9 @@ def _human_refusal(prev: dict[str, Any], now: dict[str, Any]) -> str:
 def agent_problem(prev: dict[str, Any], now: dict[str, Any]) -> str:
     """Why an AGENT may not turn ``prev`` into ``now`` without a person's approval, or "".
     Judged on the parsed files, so no spelling of an edit walks past it."""
-    if changed := [k for k in APPROVAL_SENSITIVE_KEYS if _dotted(prev, k) != _dotted(now, k)]:
+    if changed := [
+        k for k in APPROVAL_SENSITIVE_KEYS if _differs(_dotted(prev, k), _dotted(now, k))
+    ]:
         return (
             f"refusing agent config edit of {', '.join(changed)}: these settings need a "
             "person's approval; re-run with `--approval request`, then spend the answered ID."
@@ -236,16 +243,18 @@ def agent_problem(prev: dict[str, Any], now: dict[str, Any]) -> str:
     if gates := sorted(
         f"gate.{gid}.command"
         for gid in {*was, *is_now}
-        if was.get(gid, _MISSING) != is_now.get(gid, _MISSING)
+        if _differs(was.get(gid, _MISSING), is_now.get(gid, _MISSING))
     ):
         return (
             f"refusing agent gate command edit of {', '.join(gates)}: "
-            "gate commands need a person's approval."
+            "gate commands need a person's approval; re-run with `--approval request`, then "
+            "spend the answered ID."
         )
-    if _dotted(prev, FORBIDDEN_COMMANDS) != _dotted(now, FORBIDDEN_COMMANDS):
+    if _differs(_dotted(prev, FORBIDDEN_COMMANDS), _dotted(now, FORBIDDEN_COMMANDS)):
         return (
             f"refusing agent edit of {FORBIDDEN_COMMANDS}: weakening the command guard "
-            "needs a person's approval."
+            "needs a person's approval; re-run with `--approval request`, then spend the "
+            "answered ID."
         )
     return ""
 
