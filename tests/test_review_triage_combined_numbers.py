@@ -261,13 +261,18 @@ def test_reordered_findings_at_same_location_still_require_location(repo):
 
 def test_different_directory_prefix_does_not_match_location(repo):
     _setup_two_gates(repo)
-    out = api.triage(
-        repo,
-        "T1",
-        gate="rubber_duck",
-        finding=1,
-        verdict="refuted",
-        probe="`pytest -k probe`: checked, harmless; see sub/d1.py",
-    )
-    assert out.exit != OK, out
+    for bad_probe in (
+        "`pytest -k probe`: checked, harmless; see sub/d1.py",
+        "`pytest -k probe`: checked, harmless; see sub\\d1.py",
+        "`pytest -k probe`: checked, harmless; see (sub)/d1.py",
+    ):
+        out = api.triage(
+            repo,
+            "T1",
+            gate="rubber_duck",
+            finding=1,
+            verdict="refuted",
+            probe=bad_probe,
+        )
+        assert out.exit != OK, bad_probe
     assert _triaged(repo) == []
