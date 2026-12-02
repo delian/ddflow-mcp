@@ -193,4 +193,3 @@ def test_gate_run_missing_executable_stays_unavailable_without_output_log(repo):
     assert gate.evidence["missing_executable"] == "definitely_missing_ddflow_test_bin_xyz"
     assert "output_log" not in gate.evidence
     assert "output_digest" not in gate.evidence
-
