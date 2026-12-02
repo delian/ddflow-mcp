@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from conftest import run_cli
 
 from ddflow.api.dispatch import dispatch
@@ -39,6 +40,91 @@ def test_pause_failure_does_not_invent_pending_reservation(repo):
     assert code == 2
     assert "cold dispatch proof" in f"{out}\n{err}"
     assert "pending tick reservation" not in f"{out}\n{err}"
+
+
+@pytest.mark.parametrize("remove_done", [False, True], ids=["warm", "rebuild"])
+def test_failed_audit_recovers_a_concurrently_finished_tick(repo, monkeypatch, remove_done):
+    from ddflow.api import dispatch as api
+
+    assert run_cli(repo, "init")[0] == 0
+    assert run_cli(repo, "task", "add", "READY", "--title", "ready")[0] == 0
+    original = api._audit_tick
+
+    def finish_before_the_caller_rechecks(read, stream):
+        assert original(read, stream) is True
+        pending, done = api._tick_paths(repo, stream["fingerprint"])
+        assert not pending.exists()
+        if remove_done:
+            done.unlink()
+        return False
+
+    monkeypatch.setattr(api, "_audit_tick", finish_before_the_caller_rechecks)
+    result = dispatch(repo, agent="controller", mode="tick", briefs=False)
+
+    assert result.exit == 0, result.reason
+    assert any(action.get("item") == "READY" for action in result.data["actions"])
+    (audit,) = [e for e in EventLog(repo).read_all() if e.kind == "dispatch.acted"]
+    assert result.data["fingerprint"] == audit.data["fingerprint"]
+    _pending, done = api._tick_paths(repo, result.data["fingerprint"])
+    assert done.exists()
+
+
+@pytest.mark.parametrize("replacement", ["malformed", "other-tick"])
+def test_failed_audit_never_invents_a_wait_for_a_replaced_marker(repo, monkeypatch, replacement):
+    from ddflow.api import dispatch as api
+
+    assert run_cli(repo, "init")[0] == 0
+    assert run_cli(repo, "task", "add", "READY", "--title", "ready")[0] == 0
+    saved = []
+
+    def lose_reservation(_read, stream):
+        pending, _done = api._tick_paths(repo, stream["fingerprint"])
+        pending.parent.mkdir(parents=True, exist_ok=True)
+        marker = "{broken"
+        if replacement == "other-tick":
+            marker = json.dumps(
+                {
+                    "fingerprint": stream["fingerprint"],
+                    "tick_id": "tick:another-tick",
+                    "reservation_id": "unrelated-marker",
+                    "reservation": {"session": "another-controller"},
+                }
+            )
+        pending.write_text(marker, encoding="utf-8")
+        saved.append((pending, marker))
+        return False
+
+    monkeypatch.setattr(api, "_audit_tick", lose_reservation)
+    result = dispatch(repo, agent="controller", mode="tick", briefs=False)
+
+    assert result.exit == 2 and result.data["state"] == "blocked"
+    (wait,) = result.data["actions"]
+    assert wait["blocker"]["kind"] == "cold_dispatch_proof"
+    ((pending, marker),) = saved
+    assert pending.read_text(encoding="utf-8") == marker
+    assert not any(e.kind == "dispatch.acted" for e in EventLog(repo).read_all())
+
+
+def test_unavailable_audit_index_returns_a_cold_wait_without_raising(repo, monkeypatch):
+    from ddflow.api import dispatch as api
+
+    assert run_cli(repo, "init")[0] == 0
+    assert run_cli(repo, "task", "add", "READY", "--title", "ready")[0] == 0
+    ready = api._index_dir(repo) / "ready.json"
+    exists = Path.exists
+
+    def checked(path):
+        if path == ready:
+            raise PermissionError("fixture index access denied")
+        return exists(path)
+
+    monkeypatch.setattr(Path, "exists", checked)
+    result = dispatch(repo, agent="controller", mode="tick", briefs=False)
+
+    assert result.exit == 2 and result.data["state"] == "blocked"
+    (wait,) = result.data["actions"]
+    assert wait["blocker"]["kind"] == "cold_dispatch_proof"
+    assert not any(e.kind == "dispatch.acted" for e in EventLog(repo).read_all())
 
 
 def test_warm_done_marker_proves_its_durable_audit_once(repo):
