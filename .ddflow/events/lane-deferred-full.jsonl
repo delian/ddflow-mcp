@@ -263,3 +263,4 @@
 {"agent":"lane-deferred-full","data":{"at":1796235990.3876445,"holder":"lane-deferred-full"},"id":"e8dc6adaf40dd6306ad2870ed","kind":"lease.renewed","lamport":274235,"schema":1,"subject":"CL-member-probe","ts":"2026-12-02T18:26:30.664410Z"}
 {"agent":"lane-deferred-full","data":{"at":1796236819.3997998,"holder":"lane-deferred-full"},"id":"e5e0d916771ccc6649ead3cb8","kind":"lease.renewed","lamport":274266,"schema":1,"subject":"CL-member-probe","ts":"2026-12-02T18:40:19.691897Z"}
 {"agent":"lane-deferred-full","data":{"at":1796238206.2480721,"holder":"lane-deferred-full"},"id":"e2db633e6fb85872274510a92","kind":"lease.renewed","lamport":274325,"schema":1,"subject":"CL-member-probe","ts":"2026-12-02T19:03:26.459026Z"}
+{"agent":"lane-deferred-full","data":{"globs":["tests/test_git_batch.py","ddflow/services/mainwatch.py"]},"id":"e4eaf5995ef8c70fbae51be44","kind":"task.updated","lamport":274412,"schema":1,"subject":"fix-Bca09a22ac5","ts":"2026-12-02T19:18:42.311124Z"}
