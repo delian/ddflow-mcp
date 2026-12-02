@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from ....core import outcome as O
+from ....services import completion as CM
 from ...knowledge import bug_fixed
 from ...knowledge.regression import regression_arg_refusal
 from ...knowledge.self_assessment import auto_file
@@ -35,7 +36,15 @@ def _phase_end_self_assessment(repo: Path, text: str, agent: str, extra: dict[st
 
 
 def _close_arg_refusal(
-    repo, item, closing, pending, tests, lint_exempt, regression_test
+    repo,
+    item,
+    closing,
+    pending,
+    tests,
+    lint_exempt,
+    regression_test,
+    st=None,
+    cfg=None,
 ) -> O.Outcome | None:
     """The `item.completed` refusal for the close args, or None.
 
@@ -48,6 +57,25 @@ def _close_arg_refusal(
     what the close would accept.
     """
     if closing and not pending:
+        already_closed = (
+            [
+                f"{b} ({st.bugs[b].resolution})"
+                for b in sorted(CM.fixes_of(st, item, cfg))
+                if not st.bugs[b].open
+            ]
+            if st is not None
+            else []
+        )
+        if already_closed:
+            closed_desc = ", ".join(already_closed)
+            return O.refused(
+                "item.completed",
+                f"--regression-test/--lint-exempt: {item}'s bug(s) {closed_desc} are already "
+                f"closed, so `ddflow complete` needs no --regression-test/--lint-exempt -- "
+                f"drop the flag to complete {item}.",
+                id=item,
+                bugs_closed=[],
+            )
         return O.refused(
             "item.completed",
             f"--regression-test/--lint-exempt: {item} is not the fix task of any open bug, so there is "
