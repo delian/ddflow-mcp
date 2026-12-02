@@ -20,6 +20,10 @@ def test_installing_vscode_after_copilot_is_refused_and_leaves_file_untouched(re
     path = repo / ".github" / "hooks" / "ddflow.json"
     before = path.read_text()
 
+    code_again, _out_again, err_again = run_cli(repo, "hooks", "install", "--harness", "copilot")
+    assert code_again == 0, err_again
+    assert path.read_text() == before
+
     code2, out2, err2 = run_cli(repo, "hooks", "install", "--harness", "vscode")
     assert code2 != 0
     assert "copilot" in (out2 + err2)
@@ -63,3 +67,9 @@ def test_state_warns_when_both_dialects_already_coexist_in_shared_file(repo):
     vscode_state = HW.state(repo, vscode)
     assert all(on is None and "vscode" in why for _s, on, why in copilot_state)
     assert all(on is None and "copilot" in why for _s, on, why in vscode_state)
+
+    # Recovery route: uninstalling one harness restores a clean single-harness state.
+    code, _out, err = run_cli(repo, "hooks", "uninstall", "--harness", "copilot")
+    assert code == 0, err
+    assert all(on is True for _s, on, _w in HW.state(repo, vscode))
+    assert all(on is False for _s, on, _w in HW.state(repo, copilot))
