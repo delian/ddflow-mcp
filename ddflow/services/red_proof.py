@@ -309,8 +309,6 @@ def _run_named(
     tests: Sequence[str],
     red: set[str],
     run: dict[str, Any],
-    *,
-    own: bool = False,
 ) -> dict[str, Any]:
     """Run ``tests``; the `Proof` fields of what they said. The marker filter is off: a test
     the project's own filter deselects has not run, and would not be verified."""
@@ -337,9 +335,9 @@ def _run_named(
         said.update(result=PARTIAL, why=f"{counts['deselected']} test(s) were deselected")
     elif outcome == PASSED and not counts.get(PASSED):
         said.update(result=UNAVAILABLE, why=f"no test passed in {_some(tests)}")
-    elif outcome == PASSED and own and counts.get("skipped"):
-        # a test of the change that was skipped has not been verified
-        said.update(result=PARTIAL, why=f"{counts['skipped']} test(s) of the change were skipped")
+    elif outcome == PASSED and counts.get("skipped"):
+        # a skipped test has not been verified, whether own or covering
+        said.update(result=PARTIAL, why=f"{counts['skipped']} test(s) were skipped")
     return said
 
 
@@ -402,7 +400,7 @@ def _run(
     said: dict[str, Any] = {"tests": tuple(sorted({*chosen.own, *chosen.covering}))}
     commands: list[str] = []
     steps = [
-        lambda: _run_named(tree, gdef, chosen.own, red, run, own=True) if chosen.own else None,
+        lambda: _run_named(tree, gdef, chosen.own, red, run) if chosen.own else None,
         lambda: _run_named(tree, gdef, chosen.covering, red, run) if chosen.covering else None,
         lambda: _run_suite(tree, gdef, said["tests"], red, run) if chosen.unnarrowed else None,
     ]
@@ -511,12 +509,12 @@ def forge_merge_hold(
     may. For the merges ddflow starts itself; a person's merge on the forge is theirs. ``tip``
     reads the forge's current tip of ``base``: it is read before and after the run, and one that
     cannot be read holds (nothing says the base is not red). ``deferred``: the forge would
-    merge later (auto-merge), so on a red base no run can stand for what it will land on. Only
-    promiscuous gates here -- hold, warn and allow keep deciding at `ddflow merge`."""
-    if cfg.merge.when_main_red != "promiscuous":
+    merge later (auto-merge), so on a red base no run can stand for what it will land on.
+    ``hold`` and ``promiscuous`` gate here -- warn and allow keep deciding at `ddflow merge`."""
+    if cfg.merge.when_main_red not in ("hold", "promiscuous"):
         return "", None
     before = tip()
-    mode = "([merge].when_main_red = promiscuous)"
+    mode = f"([merge].when_main_red = {cfg.merge.when_main_red})"
     remote = MW.current(repo, cfg, st, branch=before) if before else None
     if remote is None or not remote.head:  # the local base never stands in for it
         return (
@@ -526,6 +524,9 @@ def forge_merge_hold(
     state = remote if remote.red else MW.current(repo, cfg, st, branch=base)
     if not state.red or MW.fixes_main(state, item):
         return "", None
+    state = replace(state, branch=base)
+    if cfg.merge.when_main_red == "hold":
+        return MW.merge_verdict(cfg, state, item)[0], None
     if deferred:
         return (
             f"{base} is red and an auto-merge happens later, onto a base no run has seen; a "
@@ -538,7 +539,6 @@ def forge_merge_hold(
             if asked
             else f"{base} is red and whether it has a merge queue cannot be asked {mode}"
         ), None
-    state = replace(state, branch=base)
     # Only what is red on the tip that would be landed on may fail: the local base's reds are not.
     proof = prove(repo, cfg, source_sha=head_sha, target_sha=before, red_ids=remote.failing, **run)
     refusal = MW.merge_verdict(cfg, state, item, proof=proof)[0]

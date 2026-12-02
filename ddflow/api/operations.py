@@ -43,7 +43,7 @@ from ..services import workers as WK
 from ..services.cadence import DueContext, due_all, first_runs
 from ..services.gates import load_gates, parallel_test_advice
 from ..services.roadmap_review.due import PASS_NAMES as ROADMAP_PASSES
-from ..services.schedule import COUNT_PASSES, count_unit, done_counts
+from ..services.schedule import COUNT_PASSES, done_counts, record_count_cadence
 from ..services.schedule import calendar as schedule_calendar
 from ._base import _load
 from .lifecycle.claim import _tree_of
@@ -124,11 +124,9 @@ def cadence(repo: Path, *, ran: str = "", note: str = "", agent: str = "") -> O.
             result = json.dumps(
                 {"bytes": sum(len(x.text().encode("utf-8")) for x in live), "entries": len(live)}
             )
+            log.append("cadence.ran", ran, {"result": result, "evidence": {"note": note}})
         else:
-            # A calendar cadence is timed by the run event's own timestamp; what it
-            # records here is incidental.
-            result = str(done_tasks if count_unit(ran) == "tasks" else done_phases)
-        log.append("cadence.ran", ran, {"result": result, "evidence": {"note": note}})
+            record_count_cadence(log, st, ran, evidence={"note": note})
         return O.ok("cadence.ran", cadence=ran, due=[])
 
     due = due_cadences(repo, cfg, st, calendar=calendar)

@@ -514,6 +514,11 @@ or fails on the fixed one. The pre-fix run needs the fix task working in a workt
 bug filed `--item X --no-task`, fixed in X itself: X working in its worktree, so close it
 before X merges), the project's `gate.unit_tests` runner and a base ref; when the comparison cannot be made the
 check is recorded `regression_verified = could-not-run`, never `verified`.
+For a defect introduced and repaired on the reporting item's unmerged branch, run
+`ddflow bug fixed <bug> --regression-test <node-id> --fix-commit <sha>` (MCP `fix_commit`).
+The commit must belong to that branch after it forked from the base. ddflow runs the test
+on the repair commit's first parent and on the branch's current committed head, then
+records both revisions with the result. The proof requires a measured failure and pass.
 `--skip-regression-verify --verify-reason "<why>"` (MCP `verify_regression` /
 `verify_reason`) records the override instead, and the reason is required.
 A fix task claimed **after** its fix reached the base through some other commit has no

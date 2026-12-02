@@ -439,7 +439,7 @@ def test_a_forge_merge_is_proved_for_the_head_it_would_land(repo: Path) -> None:
 
 def test_a_forge_merge_is_not_gated_by_the_other_modes(repo: Path) -> None:
     _project(repo)
-    for mode in ("hold", "warn", "allow"):
+    for mode in ("warn", "allow"):
         cfg = Config.load(repo)
         cfg.merge.when_main_red = mode
         held, proof = RP.forge_merge_hold(
@@ -837,6 +837,18 @@ def test_a_skipped_test_of_the_change_is_not_verified(repo: Path) -> None:
     _held(repo, code, said, "partial", "skipped", "tests/test_skip.py")
 
 
+def test_a_skipped_covering_test_is_not_verified(repo: Path) -> None:
+    """A covering test file has one passing test and one skipped test: the skipped one has not run."""
+    covering = (
+        "import pytest\nfrom pkg.calc import double\n\n\n"
+        "def test_double():\n    assert double(2) == 4\n\n\n"
+        "@pytest.mark.skip(reason='later')\ndef test_edge():\n    assert 0\n"
+    )
+    _project(repo, {"tests/test_calc.py": covering})
+    code, said = _merge(repo, "T1", CALC_OK)
+    _held(repo, code, said, "partial", "skipped", "tests/test_calc.py")
+
+
 def test_a_suite_that_never_started_is_not_said_to_have_run(repo: Path) -> None:
     _project(repo)
     target = _git(repo, "rev-parse", "main")
@@ -901,3 +913,133 @@ def test_one_test_says_whether_a_command_runs_pytest() -> None:
     assert not RP.TS.runs_pytest("make test")
     assert not RP.TS.runs_pytest("echo 'unterminated")
     assert RP.TS.pytest_at(["uv", "run", "pytest", "-q"]) == 2
+
+
+def test_hold_stops_pr_sync_after_base_turns_red(repo: Path, tmp_path: Path, monkeypatch) -> None:
+    """B-redhold-pr-sync: a request opened while green must not be merged by pr sync after the
+    base turns red under [merge].when_main_red = hold."""
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True)
+    _git(repo, "remote", "add", "origin", str(remote))
+    run_cli(repo, "init")
+    run_cli(repo, "config", "gate.unit_tests.command", PYTEST)
+    with (repo / ".ddflow" / "config.toml").open("a") as fh:
+        fh.write(
+            '\n[flow]\nintegration = "pr"\nforge = "github"\n[merge]\nwhen_main_red = "hold"\n'
+        )
+    first = _commit_files(repo, FILES, "sources")
+    _record(repo, first, {})
+    _git(repo, "push", "-q", "origin", "main")
+    bindir, state = install(tmp_path, remote)
+    monkeypatch.setenv("PATH", f"{bindir}:{Path('/usr/bin')}:{Path('/bin')}")
+    monkeypatch.setenv(STATE_ENV, str(state))
+    forge = Forge(state)
+    forge.set(viewer="operator")
+
+    # Open the PR while main is green.
+    _change(repo, "T1", CALC_OK)
+    pass_pipeline(repo, "T1", omit=("merge",))
+    code, out, err = run_cli(repo, "merge", "T1", "--model", "claude-opus-5")
+    assert code == 0, out + err
+
+    # Now main turns red and is pushed to origin.
+    second = _commit_files(repo, {"base.md": "red\n"}, "base turns red")
+    _record(repo, second, {RED_ID: "bang"})
+    _git(repo, "push", "-q", "origin", "main")
+
+    # Approve the PR and run pr sync: hold must stop the forge merge.
+    forge.edit(1, checks=[{"status": "COMPLETED", "conclusion": "SUCCESS"}], author="operator")
+    forge.approve(1, login="alice")
+    code, out, err = run_cli(repo, "--json", "pr", "sync")
+    assert code == 0, out + err
+    body = json.loads(out)
+    assert not forge.calls("pr", "merge"), "pr sync merged despite when_main_red = hold"
+    assert "when_main_red = hold" in body["waiting"][0]["note"]
+
+    # Also verify an approved PR on a green base DOES merge under hold.
+    green_head = _commit_files(repo, {"base.md": "green\n"}, "base green again")
+    _record(repo, green_head, {})
+    _git(repo, "push", "-q", "origin", "main")
+    code, out, err = run_cli(repo, "--json", "pr", "sync")
+    assert code == 0, out + err
+    assert forge.calls("pr", "merge"), "pr sync did not merge on green base under hold"
+
+
+def test_hold_stops_auto_merge_on_red_base(pr_red) -> None:
+    """B-redhold-pr-sync: pr_merge = auto must not arm auto-merge when base is red under hold."""
+    from ddflow.infra.log import EventLog
+    from ddflow.services.flow import open_request
+
+    repo, forge = pr_red
+    with (repo / ".ddflow" / "config.toml").open("a") as fh:
+        fh.write('pr_merge = "auto"\n[merge]\nwhen_main_red = "hold"\n')
+    _change(repo, "T1", CALC_OK)
+    pass_pipeline(repo, "T1", omit=("merge",))
+    opened = open_request(repo, Config.load(repo), EventLog(repo), "T1", model="claude-opus-5")
+    assert opened.ok
+    assert not forge.calls("pr", "merge"), (
+        "open_request armed auto-merge despite when_main_red = hold"
+    )
+    assert any(
+        "auto-merge not requested" in w and "when_main_red = hold" in w for w in opened.warnings
+    )
+
+
+def test_hold_gates_forge_merge_hold_unless_green_or_fix(repo: Path, monkeypatch) -> None:
+    """Under hold, forge_merge_hold holds on red or unreadable tip, and allows green or fix."""
+    _project(repo)
+    cfg = Config.load(repo)
+    cfg.merge.when_main_red = "hold"
+    head = _git(repo, "rev-parse", "HEAD")
+
+    held, proof = RP.forge_merge_hold(
+        repo,
+        cfg,
+        _state(repo),
+        "T1",
+        base="main",
+        head_sha="d" * 40,
+        tip=lambda: "",
+        queued=lambda: False,
+    )
+    assert "cannot be read" in held and proof is None
+
+    held, proof = RP.forge_merge_hold(
+        repo,
+        cfg,
+        _state(repo),
+        "T1",
+        base="main",
+        head_sha="d" * 40,
+        tip=lambda: head,
+        queued=lambda: False,
+    )
+    assert "when_main_red = hold" in held and proof is None
+
+    green_state = MW.MainState(MW.GREEN, head=head, branch="main")
+    monkeypatch.setattr(RP.MW, "current", lambda *a, **k: green_state)
+    held, proof = RP.forge_merge_hold(
+        repo,
+        cfg,
+        _state(repo),
+        "T1",
+        base="main",
+        head_sha="d" * 40,
+        tip=lambda: head,
+        queued=lambda: False,
+    )
+    assert not held and proof is None
+
+    fix_state = MW.MainState(MW.RED, head=head, branch="main", new=(RED_ID,), fix_tasks=("T9",))
+    monkeypatch.setattr(RP.MW, "current", lambda *a, **k: fix_state)
+    held, proof = RP.forge_merge_hold(
+        repo,
+        cfg,
+        _state(repo),
+        "T9",
+        base="main",
+        head_sha="d" * 40,
+        tip=lambda: head,
+        queued=lambda: False,
+    )
+    assert not held and proof is None

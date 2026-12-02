@@ -203,6 +203,28 @@ def running(
     return sorted(rows, key=lambda n: n.get("at", 0)), queued
 
 
+def progress_text(
+    cfg: Any, agent: str, elapsed_s: float, directory: Path | str | None = None
+) -> str:
+    """One line saying what a foreground ``ci`` gate is doing, read-only from the suite lock.
+    It states only what the lock shows and never claims ownership it cannot prove: a held slot
+    whose holder label equals ``agent`` (the agent id `ci run` was started under; two runs under
+    one id are indistinguishable here) is reported as such, otherwise the line gives the lock's
+    own counts. A caller blocked in the gate otherwise cannot tell a live queue from a stall
+    (B-ci-gate-silent-progress)."""
+    held, waiting = running(cfg, directory)
+    secs = f"{int(elapsed_s)}s"
+    mine = any(agent and r.get("holder") == agent for r in held)
+    lock = f"{len(held)} {'suite' if len(held) == 1 else 'suites'} running, {waiting} waiting"
+    if mine:
+        return (
+            f"ci gate: running; a suite slot is held under this agent id ({lock}), {secs} elapsed"
+        )
+    if held or waiting:
+        return f"ci gate: running; suite lock: {lock}, {secs} elapsed"
+    return f"ci gate: running; no suite lock entry yet, {secs} elapsed"
+
+
 # -- the queue --------------------------------------------------------------------------
 
 

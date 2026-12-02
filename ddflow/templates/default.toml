@@ -122,6 +122,7 @@ selected_lock_runs = 50
 suite_wait_s = 1800
 suite_queue_stale_s = 120
 suite_queue_grace_s = 120
+progress_s = 30.0
 keep_env = []
 on_merge = "fast"
 tests_scope = "selected"
