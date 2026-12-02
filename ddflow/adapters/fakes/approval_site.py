@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 from . import fake
 
 if TYPE_CHECKING:
-    from ..approval_site import Config
+    from ...config import Config
 
 
 @fake

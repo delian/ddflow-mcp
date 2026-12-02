@@ -107,29 +107,40 @@ def is_sqlite_file(path: Path) -> bool:
         return False
 
 
-def _file_mtime(path: Path) -> float:
+def _jsonl_mtime(candidate: Path, root: Path) -> float | None:
+    """The mtime of a regular transcript file only when its target stays inside ``root``.
+
+    Links to targets inside the configured root are supported aliases. Broken links,
+    directories, unreadable paths and links outside the root are not evidence.
+    """
     try:
-        return path.stat().st_mtime
-    except OSError:
-        return -1.0
+        resolved = candidate.resolve()
+        if not resolved.is_relative_to(root) or not resolved.is_file():
+            return None
+        return candidate.stat().st_mtime
+    except (OSError, RuntimeError, ValueError):
+        return None
 
 
 def transcript_files(roots: list[Path], since: float) -> list[Path]:
-    """The filesystem port's read-only JSONL candidates, oldest mtime first, per resolved root.
+    """The filesystem port's read-only JSONL candidates, oldest mtime first per root.
 
-    A vanished/linked/unreadable candidate or changed root is not an answer source and does
-    not hide otherwise valid roots. Callers may inject the candidate list/list-producing port
-    for a remote/no-filesystem embedding; no host home or agent library is read here itself.
+    A vanished or unreadable candidate never hides otherwise valid roots. Supported
+    link aliases stay inside their root; a link that escapes it is not an answer source.
+    Sorting uses the mtime collected during validation, never a second stat/sort of a symlink.
     """
-    found: list[Path] = []
+    found: list[tuple[Path, float]] = []
     for root in roots:
         try:
             if not root.is_dir():
                 continue
-            found += [p for p in root.rglob("*.jsonl") if _file_mtime(p) >= since]
+            for candidate in root.rglob("*.jsonl"):
+                mtime = _jsonl_mtime(candidate, root)
+                if mtime is not None and mtime >= since:
+                    found.append((candidate, mtime))
         except OSError:
             continue
-    return sorted(found, key=_file_mtime)
+    return [path for path, _ in sorted(found, key=lambda entry: entry[1])]
 
 
 def capabilities() -> tuple[bool, bool]:

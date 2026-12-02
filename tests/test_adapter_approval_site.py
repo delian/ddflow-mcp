@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from ddflow.adapters.approval_site import SystemApprovalSite
+from ddflow.adapters.fakes import approval_site as fake_module
 from ddflow.adapters.fakes.approval_site import FakeApprovalSite
 from ddflow.config import Config
 
@@ -74,6 +75,21 @@ def test_system_site_loads_and_honors_well_formed_layer_values(tmp_path, monkeyp
     load.answer = False
     assert site.forbidden(cfg, [layer], load) is False
     assert calls == [layer, layer]
+
+
+def test_fake_config_type_reference_names_the_root_config():
+    import ast
+    import inspect
+
+    imports = [
+        (node.module, node.level)
+        for node in ast.walk(ast.parse(inspect.getsource(fake_module)))
+        if isinstance(node, ast.ImportFrom) and any(alias.name == "Config" for alias in node.names)
+    ]
+    assert imports == [("config", 3)]
+
+    path = fake_module.__file__
+    assert path.replace("\\", "/").endswith("ddflow/adapters/fakes/approval_site.py")
 
 
 def test_fake_can_override_the_merged_value_without_ambient_monkeypatches():
