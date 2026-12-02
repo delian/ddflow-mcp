@@ -15,6 +15,7 @@ from conftest import run_cli
 from ddflow.config import Config
 from ddflow.services.adopt import (
     AGENT_TARGETS,
+    FORM_AIDER,
     NATIVE_RULES,
     SHAPE_NONE,
     SHAPE_TOML,
@@ -45,6 +46,31 @@ def test_adopt_writes_nothing_for_a_suspended_agent(repo, agent):
     assert f"ddflow harness resume {agent}" in out, out
 
 
+def _assert_adopted_drift_guidance(repo: Path, agent: str) -> None:
+    rules_paths = [repo / "AGENTS.md"]
+    claude_rules = repo / "CLAUDE.md"
+    if claude_rules.is_file():
+        rules_paths.append(claude_rules)
+    if native := NATIVE_RULES.get(agent):
+        native_path = repo / native.path
+        if native.form == FORM_AIDER:
+            assert "\n  - AGENTS.md\n" in native_path.read_text(encoding="utf-8")
+        else:
+            rules_paths.append(native_path)
+    for path in rules_paths:
+        rules = path.read_text(encoding="utf-8")
+        assert "Reconcile drift before work" in rules, path
+        assert "Sync the item's recorded base" in rules, path
+    driver = (repo / "docs/ddflow/drivers/implement-phase.md").read_text(encoding="utf-8")
+    for clause in (
+        "ddflow sync --check <ID>",
+        "ddflow sync <ID>",
+        "--landed <SHA> --regression-test <TEST>",
+        "fresh:<base-sha>",
+    ):
+        assert clause in driver
+
+
 @pytest.mark.parametrize("agent", sorted(AGENT_TARGETS))
 def test_adopt_writes_a_usable_mcp_config(repo, agent):
     if agent in SUSPENDED:  # the same checks after the one-line resume
@@ -53,6 +79,7 @@ def test_adopt_writes_a_usable_mcp_config(repo, agent):
     rc, out, _err = run_cli(repo, "adopt", "--agents", agent)
     assert rc == 0
     target = AGENT_TARGETS[agent]
+    _assert_adopted_drift_guidance(repo, agent)
 
     if target.shape == SHAPE_NONE:
         # An agent with no project-level MCP file is still SUPPORTED — the delta doc and
@@ -187,6 +214,8 @@ def test_delegate_adoption(repo, agent):
     for clause in (
         "genuine implementation request",
         "create no item, claim or worker",
+        "Reconcile drift before work",
+        "Preserve the worktree and coordinate with its live owner",
         "known nonblocking",
         "--master codex --native-tool collaboration.spawn_agent",
         "native_tool=collaboration.spawn_agent",

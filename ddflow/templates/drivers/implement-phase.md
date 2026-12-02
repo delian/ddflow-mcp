@@ -107,6 +107,9 @@ it follows this loop for that item, claims only when its brief/plan says to, run
 gates, merges and completes its own work. It never applies controller intake recursively,
 delegates its item onward or starts a child; depth and child caps remain backstops.
 
+Controllers and workers follow [Reconcile drift before work](#reconcile-drift-before-work)
+when intake or recovery identifies a drifted item.
+
 ### 2a. Pick work
 
 ```sh
@@ -175,6 +178,30 @@ If your task needs to write outside its declared globs, run
 `ddflow update <ID> --globs "<every glob, old and new>"` **first**, so the conflict
 detector can see it. It REPLACES the list (and moves your lease to it), and prints
 anything it dropped.
+
+#### Reconcile drift before work
+
+When `brief`, `claim` or `sync --check` reports drift on selected or paused work,
+inspect the recorded lease, worktree and integration base. Preserve existing commits
+and local changes. When a live peer holds the lease, ask them to reconcile the item or
+record the wait. A controller can have the designated worker reconcile its own claim
+before editing.
+
+1. From the item's worktree and under its recorded identity, run `ddflow sync --check <ID>`
+   [`ddflow_sync`], then `ddflow sync <ID>` to bring in changes from its recorded base.
+   When it reports current, proceed to the evidence check. Preserve local edits in a
+   clean checkpoint before syncing, or use `--keep-local` in your worktree to set
+   them aside and restore them.
+   If sync reports a conflict, keep the tree and record what must be resolved before work continues.
+2. Read the integration base's history and compare its current behavior with the full
+   acceptance criteria. When they are all satisfied, record the actual landing and
+   verify it against the existing evidence. For a bug, use
+   `ddflow bug fixed <BUG> --landed <SHA> --regression-test <TEST>` for an existing fix.
+   Link any other redundant task to the landing and retire only that outstanding task
+   through its normal disposition, preserving branch evidence.
+3. For work that remains, revise the task to match the current scope, or confirm its
+   existing scope with evidence and the `fresh:<base-sha>` tag named by `claim`.
+   Then resume the normal gates and completion.
 
 ### 2c. Run the task pipeline
 
