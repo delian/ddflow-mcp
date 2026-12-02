@@ -195,6 +195,18 @@ RULES: dict[str, Rule] = {
 }
 
 
+def _verified_window_anchor(row, cfg: Config, state, pins: bool) -> bool:
+    """A policy fire or a verified, currently entitled operator choice may anchor a window."""
+    if row.get("policy"):
+        return (row["verb"] == PINS_VERB) == pins  # preserve the established policy scopes
+    if not row.get("opened_window") or not E.judge(row, row["digest"]).ok:
+        return False
+    if E.verified_level(row, cfg, state=state) < row["min_level"]:
+        return False
+    authority = E.WINDOW_AUTHORITY
+    return authority is not None and authority(row, cfg, state=state)
+
+
 #: How a standing rule's answer is recorded: `policy:<id>`.
 def window_start(state, cfg: Config, *, pins: bool = False) -> float:
     """The start of the standing window: 0.0 before any IN-SCOPE standing rule has fired, else
@@ -218,7 +230,7 @@ def window_start(state, cfg: Config, *, pins: bool = False) -> float:
         for r in asks_of(state).values()
         if r["answered_at"]
         and r["verb"] in cfg.approvals.standing_verbs
-        and (r["opened_window"] or (r["policy"] and (r["verb"] == PINS_VERB) == pins))
+        and _verified_window_anchor(r, cfg, state, pins)
         and r["answered_by"] != f"policy:{RETRY_RULE_ID}"  # the retry rule never opens the window
     ]
     return max(starts, default=0.0)

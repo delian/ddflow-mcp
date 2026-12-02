@@ -31,6 +31,7 @@ The invariants, each pinned by `tests/test_ask_engine.py`:
 from __future__ import annotations
 
 import hmac
+import inspect
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -399,20 +400,36 @@ def verdict(state, subject: str, digest: str, now: float | None = None) -> Verdi
     return judge(answered[-1], digest)
 
 
+STATE_UNSET = object()  # the caller did not supply a folded snapshot
+
 #: Channel word (`via`) -> a function that re-verifies, from the answered row alone, that the
 #: channel's proof holds (a transcript row, a signature, a code). A level above 1 is believed only
 #: when its channel registered one and it says yes: an answer line written by hand claims any
 #: level it likes.
-LEVEL_VERIFIERS: dict[str, Callable[[dict[str, Any], Config], bool]] = {}
+LEVEL_VERIFIERS: dict[str, Callable[..., bool]] = {}
+WINDOW_AUTHORITY: Callable[..., bool] | None = None  # registered by the approval channel
 
 
-def verified_level(row: dict[str, Any], cfg: Config | None = None) -> int:
-    """The assurance level of an answered row that can be shown to hold: 1 (a terminal's word)
-    unless the row's channel registered a verifier that confirms the higher level it claims."""
+def _accepts_state(verifier) -> bool:
+    """Opt in to a caller's folded state without changing older verifier signatures."""
+    try:
+        params = inspect.signature(verifier).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(p.name == "state" or p.kind == inspect.Parameter.VAR_KEYWORD for p in params)
+
+
+def verified_level(row: dict[str, Any], cfg: Config | None = None, *, state=STATE_UNSET) -> int:
+    """Prove the claimed level; support a verifier's optional caller-folded project state."""
     claimed = row.get("level", 0)
     check = LEVEL_VERIFIERS.get(row.get("via", ""))
-    believed = claimed > 1 and check is not None and check(row, cfg or Config())
-    return claimed if believed else 1  # an answered row is at least a terminal's word
+    if claimed <= 1 or check is None:
+        return 1
+    if state is not STATE_UNSET and _accepts_state(check):
+        believed = check(row, cfg or Config(), state=state)
+    else:
+        believed = check(row, cfg or Config())
+    return claimed if believed else 1
 
 
 def judge(last: dict[str, Any], digest: str) -> Verdict:

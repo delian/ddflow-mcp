@@ -88,14 +88,17 @@ def _meets_assurance(row: dict[str, Any], level: int, cfg: Config | None = None)
     return level >= row["min_level"] or H.typed_t3(row, cfg or Config(), level)
 
 
-def _window_override_error(row: dict[str, Any], cfg: Config | None = None) -> str:
-    if H._authorized_window(row, cfg or Config()):
+def _window_override_error(
+    row: dict[str, Any], cfg: Config | None = None, *, snapshot=E.STATE_UNSET
+) -> str:
+    if H._authorized_window(row, cfg or Config(), state=snapshot):
         return ""
     return f"{row['id']}: the standing-window option is not eligible in the item's live gate state"
 
 
 def _problem(
-    row: dict[str, Any] | None, canon: Canon, now: float, level: int, cfg: Config | None = None
+    row: dict[str, Any] | None, canon: Canon, now: float, level: int, cfg: Config | None = None,
+    *, snapshot=E.STATE_UNSET,
 ) -> str:
     if row is None or not row["verb"]:
         return "no such approval request"
@@ -124,7 +127,7 @@ def _problem(
     verdict = E.judge(row, stored)
     if not verdict.ok:
         return verdict.reason
-    if window_error := _window_override_error(row, cfg):
+    if window_error := _window_override_error(row, cfg, snapshot=snapshot):
         return window_error
     if not _meets_assurance(row, level, cfg):
         return (
@@ -152,21 +155,20 @@ def _identity_note(row: dict[str, Any] | None, canon: Canon) -> str:
     )
 
 
-def _looked_up(log, ask_id: str) -> dict | None:
-    """The ask's row: the part of a check that READS the log (a fold of every event). Run it
-    outside the lock (`spend`); the log is proved unchanged under it. The level of the answer
-    is NOT read here: it depends on a file outside the log, which the log's mark cannot vouch
-    for, so `_judged` reads it where the verdict is made."""
-    return asks_of(fold(log.read_all(), strict=False)).get(ask_id)
+def _lookup_state(log, ask_id: str):
+    """The ask and the exact fold proven unchanged before the decision can append."""
+    state = fold(log.read_all(), strict=False)
+    return asks_of(state).get(ask_id), state
 
 
 def _judged(
-    row: dict | None, canon: Canon, ask_id: str, *, now: float, cfg: Config | None
+    row: dict | None, canon: Canon, ask_id: str, *, now: float, cfg: Config | None,
+    snapshot=E.STATE_UNSET,
 ) -> Decision:
     """The verdict on a looked-up ask at ``now``. Under the lock in `spend`, so the level of a
     harness answer (a file outside the log) is read once, with the lock held."""
-    level = E.verified_level(row, cfg) if row is not None else 0
-    if why := _problem(row, canon, now, level, cfg):
+    level = E.verified_level(row, cfg, state=snapshot) if row is not None else 0
+    if why := _problem(row, canon, now, level, cfg, snapshot=snapshot):
         return Decision(False, f"refusing: {why}.{_identity_note(row, canon)}", ask_id=ask_id)
     assert row is not None
     grade = H.GRADE_T3_CHAT if H.typed_t3(row, cfg or Config(), level) else ""
@@ -190,7 +192,8 @@ def _checked(log, canon: Canon, ask_id: str, *, now: float, cfg: Config | None) 
     refusal. `spend` records the use (under the lock); `check` returns this WITHOUT recording
     one, so a caller can refuse before a side effect and `spend` only once it landed
     (B527b0a518c)."""
-    return _judged(_looked_up(log, ask_id), canon, ask_id, now=now, cfg=cfg)
+    row, snapshot = _lookup_state(log, ask_id)
+    return _judged(row, canon, ask_id, now=now, cfg=cfg, snapshot=snapshot)
 
 
 def check(
@@ -210,9 +213,9 @@ def spend(
     # The fold that finds the ask runs OUTSIDE the lock (a 190k-event fold held it for 4 s);
     # under it the log is only proved unchanged, and the verdict is judged there, with the
     # clock read INSIDE the lock: waiting for it must not make an expiry look earlier.
-    with log.decide_then_append(lambda: _looked_up(log, ask_id)) as row:
+    with log.decide_then_append(lambda: _lookup_state(log, ask_id)) as (row, snapshot):
         now = clock.now_utc().timestamp() if now is None else now
-        d = _judged(row, canon, ask_id, now=now, cfg=cfg)
+        d = _judged(row, canon, ask_id, now=now, cfg=cfg, snapshot=snapshot)
         if d.ok:
             log.append(
                 "ask.consumed",

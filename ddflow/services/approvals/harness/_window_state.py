@@ -7,10 +7,15 @@ from ....config import Config
 from ....core.model import fold
 from ....infra.log import EventLog
 from ... import gate_accept as GA
+from ...ask import engine as E
 
 
-def _item_for_verification(item_id: str, cfg: Config):
-    """Read the named item from its event store, never from a witness-looking property."""
+def _item_for_verification(item_id: str, cfg: Config, *, state=E.STATE_UNSET):
+    """Get the named item from the caller's verified fold, or resolve it from the live store."""
+    if state is None:
+        return None
+    if state is not E.STATE_UNSET:
+        return state.items.get(item_id)
     if cfg.root is None or not item_id:
         return None
     return fold(EventLog(cfg.root, "harness-verifier").read_all(), strict=False).items.get(item_id)

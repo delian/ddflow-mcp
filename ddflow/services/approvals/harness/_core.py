@@ -296,17 +296,17 @@ _item_for_verification = _window_state._item_for_verification
 _eligible_auto_red_partial = _window_state._eligible_auto_red_partial
 
 
-def _authorized_window(row: dict[str, Any], cfg: Config) -> bool:
+def _authorized_window(row: dict[str, Any], cfg: Config, *, state=E.STATE_UNSET) -> bool:
     """Whether this item's live gate accepts a standing-window choice, never the row's claim."""
     if row.get("verb") not in ("approve.partial", "complete.force"):
         return True
     if not (row.get("opened_window") or row.get("window_eligible")):
         return True
     item_id = str(_canon_of(row).get("item") or "")
-    return _generic(cfg, row, _item_for_verification(item_id, cfg))
+    return _generic(cfg, row, _item_for_verification(item_id, cfg, state=state))
 
 
-def verify(row: dict[str, Any], cfg: Config) -> bool:
+def verify(row: dict[str, Any], cfg: Config, *, state=E.STATE_UNSET) -> bool:
     """Re-check a recorded harness answer from the transcript (the level verifier): the proof
     tool_use id must still be there, answered the way the row records (approve, +window,
     deny, a question's chosen option, or a question's free text). A later duplicate answer to
@@ -326,7 +326,7 @@ def verify(row: dict[str, Any], cfg: Config) -> bool:
         )
     return any(
         _proves(h, row.get("proof"), cfg)
-        and _outcome(h.answer, row["id"], window_allowed=_authorized_window(row, cfg))
+        and _outcome(h.answer, row["id"], window_allowed=_authorized_window(row, cfg, state=state))
         == row.get("outcome")
         for h in hits
     )
@@ -445,3 +445,4 @@ def attest_pending(
 
 
 E.LEVEL_VERIFIERS[VIA] = verify
+E.WINDOW_AUTHORITY = _authorized_window

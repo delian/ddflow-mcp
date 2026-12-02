@@ -113,18 +113,20 @@ def test_listing_three_harness_approvals_scans_the_store_once_not_once_per_ask(
         "_session_stores",
         lambda cfg: [H._SessionStore("fixture", Path("/nonexistent/session.db"), "question")],
     )
-    real_read_bytes = Path.read_bytes
+    real_open = Path.open
     file_reads: list[str] = []
 
     def counting(self, *a, **k):
         file_reads.append(str(self))
-        return real_read_bytes(self, *a, **k)
+        return real_open(self, *a, **k)
 
-    monkeypatch.setattr(Path, "read_bytes", counting)
+    monkeypatch.setattr(Path, "open", counting)
     for fn in H._answers_cached, H._typed_cached, H._lines_cached, H._question_parts_cached:
         fn.cache_clear()
 
-    OV.rows(events, fold(events, strict=False), Config())
+    cfg = Config()
+    cfg.approvals.transcript_dirs = [str(tmp_path)]
+    OV.rows(events, fold(events, strict=False), cfg)
     assert len(kilo_reads) == 1, (
         f"store queried {len(kilo_reads)} times for 3 asks (must be exactly once, not once per ask)"
     )
