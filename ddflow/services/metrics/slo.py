@@ -14,6 +14,7 @@ its job, not down.
 from __future__ import annotations
 
 from ...core import progress as PR
+from ..gates.defs import pipelined
 from .providers import Context
 from .stats import rate, stat
 from .summary import gate_durations, outcome_table, queue_waits
@@ -45,8 +46,14 @@ def _review_signal(ctx: Context, minimum: int) -> float | None:
 
 def _worst_unavailable(ctx: Context) -> float | None:
     """The highest per-gate unavailable rate in the window (ci ~11% < target); a skip is
-    excluded from the rate and a gate under the floor is None, never zero."""
-    rows = [r["unavailable_rate"] for r in outcome_table(ctx, "gate")]
+    excluded from the rate, non-pipeline gate ids are ignored, and a gate under the floor
+    is None, never zero."""
+    known = (
+        pipelined(ctx.cfg, running=True)
+        | set(ctx.cfg.gates.merge_blocked_by_failed)
+        | set(ctx.cfg.gates.required)
+    )
+    rows = [r["unavailable_rate"] for r in outcome_table(ctx, "gate") if r["group"] in known]
     present = [r for r in rows if r is not None]
     return max(present) if present else None
 
