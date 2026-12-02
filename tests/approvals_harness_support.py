@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import sqlite3
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -163,13 +162,18 @@ def _kilo_text(text, pid="prt_txt"):
     return {"id": pid, "data": {"type": "text", "text": text}}
 
 
-def _kilo_db(cfg, parts, path=None):
-    """A minimal part table at a configured or descriptor-declared isolated path."""
+def _kilo_db(cfg, parts, path=None, *, basetemp=None):
+    """A minimal part table inside pytest's tmp_path or the configured projects' parent.
+
+    ``basetemp`` accepts pytest's actual temporary root, including custom --basetemp, never a
+    process-global TEMP guess. Every resolved target must remain below that declared root.
+    """
     import time as _time
 
     path = Path(path or cfg.approvals.transcript_dirs[0])
-    assert path.resolve().is_relative_to(Path(tempfile.gettempdir()).resolve()), (
-        f"fixture store must be an isolated temporary path, never the operator's database: {path}"
+    root = Path(basetemp) if basetemp is not None else Path(cfg.approvals.transcript_dirs[0]).parent
+    assert path.resolve().is_relative_to(root.resolve()), (
+        f"fixture store must be an isolated pytest/test-configured path, never the operator's database: {path}"
     )
     path.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(path)

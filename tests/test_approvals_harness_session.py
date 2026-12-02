@@ -200,6 +200,12 @@ def test_session_fixture_cannot_escape_the_temporary_test_root(cfg):
         _kilo_db(cfg, [], Path("/"))
 
 
+def test_session_fixture_respects_an_explicit_pytest_basetemp(cfg, tmp_path):
+    cfg.approvals.transcript_dirs = [str(tmp_path / "different-config-root")]
+    store = _kilo_db(cfg, [], tmp_path / "chosen" / "kilo.db", basetemp=tmp_path)
+    assert store.is_file()
+
+
 def test_a_kilo_deny_label_denies(log, cfg):
     row = _file(log, _kilo_cfg(cfg))
     _, no = H.labels(row["id"])
