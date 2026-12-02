@@ -62,13 +62,34 @@ def _read_baseline(path: Path = BASELINE) -> set[str]:
     return {line.strip() for line in lines if line.strip() and not line.lstrip().startswith("#")}
 
 
+def _isolated_git_env() -> dict[str, str]:
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"}
+    }
+    env.update(
+        {
+            "GIT_AUTHOR_NAME": "t",
+            "GIT_AUTHOR_EMAIL": "t@example.invalid",
+            "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@example.invalid",
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_CONFIG_NOSYSTEM": "1",
+        }
+    )
+    return env
+
+
 def _find_ratchet_violations(
     repo: Path,
     rx: re.Pattern[str],
     excused: list[re.Pattern[str]],
     allowlist: set[str],
 ) -> list[str]:
-    raw = subprocess.check_output(["git", "-C", str(repo), "ls-files", "-z"])
+    raw = subprocess.check_output(
+        ["git", "-C", str(repo), "ls-files", "-z"], env=_isolated_git_env()
+    )
     unexpected: list[str] = []
     for entry in raw.split(b"\0"):
         if not entry:
@@ -102,6 +123,10 @@ def test_gitleaks_config_defines_cloud_account_identity_uuid_rule() -> None:
     rx, excused = _compile_rule(rule)
     assert _has_non_placeholder_identity_uuid(f"{_ACCT_KEY}={uuid.uuid4()}", rx, excused)
     assert _has_non_placeholder_identity_uuid(f"{_ORG_KEY}={uuid.uuid4()}", rx, excused)
+    assert _has_non_placeholder_identity_uuid(f"account: {uuid.uuid4()}", rx, excused)
+    assert _has_non_placeholder_identity_uuid(
+        f'{{"organization": {{"uuid": "{uuid.uuid4()}"}}}}', rx, excused
+    )
     assert not _has_non_placeholder_identity_uuid(
         f"{_ACCT_KEY}=00000000-0000-0000-0000-000000000000", rx, excused
     )
@@ -129,13 +154,7 @@ def test_ratchet_fails_on_new_tracked_file_and_allows_shrinking(tmp_path: Path) 
     rule = _identity_rule()
     rx, excused = _compile_rule(rule)
 
-    env = {
-        **os.environ,
-        "GIT_AUTHOR_NAME": "t",
-        "GIT_AUTHOR_EMAIL": "t@example.invalid",
-        "GIT_COMMITTER_NAME": "t",
-        "GIT_COMMITTER_EMAIL": "t@example.invalid",
-    }
+    env = _isolated_git_env()
     subprocess.run(["git", "-C", str(tmp_path), "init", "-q"], check=True, env=env)
     (tmp_path / ".ddflow" / "blobs").mkdir(parents=True)
     old_blob = ".ddflow/blobs/old.json"
