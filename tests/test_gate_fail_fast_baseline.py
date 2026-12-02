@@ -57,3 +57,13 @@ def test_the_gate_path_asks_command_config_and_the_gates_own_environment(tmp_pat
     )
     (tmp_path / "pytest.ini").write_text("[pytest]\naddopts = --exitfirst\n")
     assert GE._stops_early(plain, tmp_path) is True
+
+
+def test_the_production_gate_paths_use_the_one_early_stop_reading() -> None:
+    """Both places that decide on a truncated run -- the rerun's flake verdict and the baseline
+    attribution -- call `_stops_early`, not the command alone."""
+    import inspect
+
+    source = inspect.getsource(GE)
+    assert "configured_fail_fast(cwd)" not in source
+    assert source.count("_stops_early(gdef, cwd)") >= 2
