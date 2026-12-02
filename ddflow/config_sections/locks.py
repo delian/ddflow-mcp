@@ -43,7 +43,7 @@ class LocksConfig:
     )
     write_tools: list[str] = knob(
         factory=list,
-        doc="Additional exact tool names whose file-path arguments go through the pre-tool lease check, such as project-provided file writers. Built-in classifications still apply. Claude project hooks pick up new names on `ddflow hooks install --claude`; private lane hooks read the names when the lane starts. Hooks that receive every tool call read the setting on each call. Set by file, `ddflow config locks.write_tools`, DDFLOW_LOCKS_WRITE_TOOLS or MCP.",
+        doc="Additional exact tool names whose file-path arguments go through the pre-tool lease check, such as project-provided file writers. Built-in classifications still apply. For project hooks with a matcher, pick up new names with `ddflow hooks install --harness <name>`. Private lane matchers read the names when the lane starts. Hooks that receive every tool call read the setting on each call. Set by file, `ddflow config locks.write_tools`, DDFLOW_LOCKS_WRITE_TOOLS or MCP.",
     )
     acquire: str = knob(
         "declared",
