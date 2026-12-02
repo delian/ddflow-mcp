@@ -747,3 +747,64 @@ def test_a_parameter_text_elsewhere_in_the_file_is_not_the_case(repo):
 @pytest.mark.parametrize("cmd", ["python -W error -m pytest -q", "python -X dev -m pytest"])
 def test_python_options_with_values_before_pytest_are_still_pytest(cmd):
     assert MP._names_pytest(cmd) is True
+
+
+def test_a_change_that_supplies_one_test_and_is_needed_for_another_failure_stays_a_culprit(repo):
+    base, members = range_of(repo, 2)  # item1 supplies id_new and carries a latent defect
+
+    def run(tree: Path, ids: list[str]) -> bool | None:
+        both = (tree / "m1.txt").is_file() and (tree / "m2.txt").is_file()
+        return not ("id_old" in ids and both)
+
+    def present(tree: Path, ids: list[str]) -> bool:
+        return ids != ["id_new"] or (tree / "m1.txt").is_file()
+
+    got = MP.probe_members(repo, base, members, ["id_old", "id_new"], run, present=present)
+    assert got.state == MP.FOUND
+    assert got.culprits == ("item1", "item2")
+    assert got.context == ()
+
+
+def test_the_narrowing_runs_count_against_the_cap(repo):
+    base, members = range_of(repo, 2)
+    for cap in range(1, 9):
+        calls: list[list[str]] = []
+
+        def run(tree: Path, ids: list[str], calls=calls) -> bool | None:
+            calls.append(list(ids))
+            return not ("id_old" in ids or ((tree / "m1.txt").is_file() and "id_new" in ids))
+
+        got = MP.probe_members(repo, base, members, ["id_old", "id_new"], run, max_probes=cap)
+        assert len(calls) <= cap
+        if len(calls) == cap:
+            assert got.state in (MP.CAP, MP.FOUND)
+
+
+def test_a_new_failure_that_fails_once_at_the_base_is_not_called_preexisting(repo):
+    base, members = range_of(repo, 2)
+    seen = {"new_at_base": 0}
+
+    def run(tree: Path, ids: list[str]) -> bool | None:
+        if ids == ["id_new"] and not (tree / "m1.txt").is_file():
+            seen["new_at_base"] += 1
+            return seen["new_at_base"] > 1  # fails once, then passes
+        if "id_old" in ids and len(ids) == 1:
+            return False  # the old failure: always
+        return not ((tree / "m1.txt").is_file() and "id_new" in ids) and "id_old" not in ids
+
+    got = MP.probe_members(repo, base, members, ["id_old", "id_new"], run)
+    assert got.state == MP.NOT_REPRODUCIBLE
+    assert (got.culprits, got.cleared) == ((), ())
+
+
+def test_a_collection_that_did_not_finish_proves_nothing_absent(monkeypatch, repo):
+    body = "import pytest\n\n@pytest.mark.parametrize('n', [0])\ndef test_x(n):\n    pass\n"
+    (repo / "tests/test_x.py").write_text(body, encoding="utf-8")
+
+    def broken(gdef, tree, **kw):
+        kw["keep_output"]("INTERNALERROR half a listing\n")
+        return "failed", {}
+
+    monkeypatch.setattr(MP.G, "run_command_gate", broken)
+    present = MP.pytest_present(f"{sys.executable} -m pytest", None)
+    assert present(repo, ["tests/test_x.py::test_x[1]"]) is True

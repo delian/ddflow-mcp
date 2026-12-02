@@ -124,39 +124,57 @@ class _Probes:
             )
             yield tree if built else None
 
+    def _ran(self, tree: Path, ids: list[str]) -> bool | None:
+        """One bounded run of ``ids`` in ``tree``: every run of the search counts against the cap."""
+        if self.spent >= self.max:
+            raise _Stop(CAP, f"the cap of {self.max} probe runs is spent")
+        self.spent += 1
+        return self.run(tree, ids)
+
     def _once(self, chosen: tuple[int, ...]) -> bool | None:
         with self._tree(chosen) as tree:
-            if tree is None:
-                return None
-            if self.spent >= self.max:
-                raise _Stop(CAP, f"the cap of {self.max} probe runs is spent")
-            self.spent += 1
-            return self.run(tree, self.failing)
+            return None if tree is None else self._ran(tree, self.failing)
+
+    def _before(self, one: str) -> bool:
+        """Whether ``one`` passes before the range, a failure confirmed by a second run."""
+        for attempt in (0, 1):
+            with self._tree(()) as tree:
+                if tree is None:
+                    raise _Stop(UNAVAILABLE, "the commit before the range cannot be built")
+                got = self._ran(tree, [one])
+            if got is None:
+                raise _Stop(UNDECIDED, f"{one} could not be run before the range")
+            if got:
+                if attempt:
+                    raise _Stop(NOT_REPRODUCIBLE, f"{one} failed before the range once only")
+                return True
+        return False
 
     def narrow_to_new_failures(self) -> None:
         """Keep only the ids that pass before the range; `_Stop` PREEXISTING when none does and
         UNDECIDED when one could not be run alone. The caches belong to the old id list."""
-        new = []
-        for one in self.failing:
-            with self._tree(()) as tree:
-                if tree is None:
-                    raise _Stop(UNAVAILABLE, "the commit before the range cannot be built")
-                got = self.run(tree, [one])
-            self.spent += 1
-            if got is None:
-                raise _Stop(UNDECIDED, f"{one} could not be run before the range")
-            if got:
-                new.append(one)
+        new = [one for one in self.failing if self._before(one)]
         if not new:
             raise _Stop(PREEXISTING, "the failing tests already fail before the range")
         self.failing = new
         self._seen.clear()
         self._confirmed.clear()
 
+    def failing_at(self, found: list[int]) -> list[str]:
+        """The ids that fail with all of ``found`` in: the ones a context change may only supply."""
+        with self._tree(tuple(found)) as tree:
+            if tree is None:
+                raise _Stop(UNDECIDED, "the culprits cannot be built together")
+            runs = [(one, self._ran(tree, [one])) for one in self.failing]
+        if any(got is None for _, got in runs):
+            raise _Stop(UNDECIDED, "a failing test could not be run alone")
+        return [one for one, got in runs if got is False]
+
     def provides_test(self, found: list[int], member: int) -> bool:
-        """Whether leaving ``member`` out of ``found`` leaves a failing test absent from the
-        tree: it adds (or moves) a test. It is context, not a culprit, even when it also breaks
-        another of the ids: it stays named, and is never cleared."""
+        """Whether ``member`` only supplies failing tests: alone it passes, a test that fails with
+        ``found`` is absent without it, and every such test that is still there keeps failing.
+        It is then context, not a culprit. One that leaves a failing test present and passing is
+        needed for that failure."""
         if self.present is None:
             return False
         alone = self.confirmed_pass((member,))
@@ -164,10 +182,21 @@ class _Probes:
             raise _Stop(UNDECIDED, "a change could not be run alone to tell it from the test")
         if alone is False:
             return False  # alone it already fails: it adds a failing test, or breaks one
+        failing = self.failing_at(found)
         with self._tree(tuple(i for i in found if i != member)) as tree:
             if tree is None:
                 raise _Stop(UNDECIDED, "the other culprits cannot be built without it")
-            return not self.present(tree, self.failing)
+            absent = False
+            for one in failing:
+                if not self.present(tree, [one]):
+                    absent = True  # it supplies this one
+                    continue
+                got = self._ran(tree, [one])
+                if got is None:
+                    raise _Stop(UNDECIDED, f"{one} could not be run without the change")
+                if got:
+                    return False  # present and passing without it: needed for this failure
+            return absent
 
     def passes(self, chosen: Sequence[int]) -> bool | None:
         key = tuple(chosen)
@@ -464,12 +493,14 @@ def pytest_present(command: str, cfg: Config | None, *, timeout_s: float = 0) ->
         narrowed = shlex.join(words)
         seen: list[str] = []
         limit = {"timeout_s": max(1, math.ceil(timeout_s))} if timeout_s else {}
-        G.run_command_gate(
+        outcome, _ev = G.run_command_gate(
             GateDef(id=GATE_ID, command=f"{narrowed} --collect-only -q -m ''", **limit),
             tree,
             cfg=cfg if cfg is not None else Config.load(tree),
             keep_output=lambda out: seen.append(out) or "",
         )
+        if outcome != "passed":
+            return True  # a collection that did not finish proves nothing is absent
         listed = {ln.strip() for ln in "".join(seen).splitlines()}
         return all(c in listed for c in cases) if listed else True
 
