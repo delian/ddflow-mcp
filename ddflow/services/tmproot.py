@@ -755,6 +755,7 @@ def trim_cache(repo: Path, cfg: Config, warnings: list[str] | None = None) -> in
         children = sorted(cache.iterdir())
     except FileNotFoundError:
         return got.bytes
+    hard: OSError | None = None
     for child in children:
         try:
             IFS.rmtree_owned(child) if child.is_dir() and not child.is_symlink() else child.unlink(
@@ -763,8 +764,12 @@ def trim_cache(repo: Path, cfg: Config, warnings: list[str] | None = None) -> in
         except FileNotFoundError:
             continue  # another lane removed it first: the aim is reached
         except OSError as exc:
-            if exc.errno not in _REFILLED:  # not a race (permissions, read-only): visible
-                raise TmpError(f"the temporary cache could not be emptied: {exc.strerror}") from exc
-            if warnings is not None:  # a writer refilled it while it was emptied: trimmed next run
+            if exc.errno not in _REFILLED:  # not a race (permissions, read-only): visible, below
+                hard = hard or exc
+            elif (
+                warnings is not None
+            ):  # a writer refilled it while it was emptied: trimmed next run
                 warnings.append(f"the temporary cache could not be fully emptied ({exc.strerror})")
+    if hard is not None:  # after every child was tried, so one bad child never spares the rest
+        raise TmpError(f"the temporary cache could not be emptied: {hard.strerror}") from hard
     return got.bytes

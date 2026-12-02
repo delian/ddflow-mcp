@@ -576,12 +576,16 @@ def test_a_cache_directory_that_vanishes_while_walked_and_one_refilled_while_emp
     assert sorted(seen) == ["uv", "xdg"]  # every child was tried: one refill never stops the rest
     assert sum("could not be fully emptied" in w for w in warnings) == 2
 
+    tried: list[str] = []
+
     def read_only(child):
+        tried.append(child.name)
         raise OSError(30, "Read-only file system")
 
     monkeypatch.setattr(TR.IFS, "rmtree_owned", read_only)
     with pytest.raises(TR.TmpError, match="could not be emptied"):  # not a race: visible
         TR.trim_cache(repo, cfg)
+    assert sorted(tried) == ["uv", "xdg"]  # ...but only after every child was tried
 
 
 def test_ensure_room_says_a_race_on_stderr_and_does_not_refuse(tmp_path, monkeypatch, capsys):
