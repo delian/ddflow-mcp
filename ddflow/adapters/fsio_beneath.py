@@ -163,9 +163,11 @@ def unlink_beneath(root: Path | str, rel: Path | str) -> bool:
     symlink itself). False when there is nothing there. Only a regular file or a symlink is
     removed; anything else in its place (a directory, socket, FIFO, device) is ``NotRemoved``.
 
-    The leaf is renamed into a private quarantine directory in the same directory fd, validated
+    The leaf is renamed into a 0700 quarantine directory in the same directory fd, validated
     there, and either unlinked or restored without overwriting any newly created entry before
-    raising ``NotRemoved`` so a swap between check and unlink cannot delete a non-file."""
+    raising ``NotRemoved``. This closes the check-then-unlink race on the leaf path itself
+    (POSIX ``unlinkat`` has no inode-type precondition against a same-UID watcher that enters
+    the quarantine directory)."""
     parts = Path(rel).parts
     if not parts or Path(rel).is_absolute():
         raise OSError(errno.EINVAL, f"not a relative path: {rel}")
