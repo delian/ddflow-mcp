@@ -172,4 +172,3 @@ def test_bare_repo_helpers_work_under_safe_bare_repository_explicit(clones, monk
     assert len(_refs(bare)) == 1
     _bare_git(bare, "update-ref", "-d", CR.ref_name("T1"))
     assert _refs(bare) == []
-
