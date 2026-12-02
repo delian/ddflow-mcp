@@ -30,16 +30,17 @@ def _undo_or_fail_held(
     reraise: AppendLockTimeout | None = None,
 ) -> O.Outcome | None:
     """Release a fresh lease on failure; return `Outcome.failed` if it stays held."""
-    if not held_before:
-        try:
-            _undo_claim(log, item, held_before, undo_note)
-        except AppendLockTimeout:
-            pass
-        else:
-            if reraise is not None:
-                raise reraise
+    if held_before:
+        if reraise is None:
             return None
-    return O.failed("item.claimed", f"lease is held by {holder}, {fail_reason}", id=item)
+        return O.failed("item.claimed", f"lease is held by {holder}, {fail_reason}", id=item)
+    try:
+        _undo_claim(log, item, held_before, undo_note)
+    except AppendLockTimeout:
+        return O.failed("item.claimed", f"lease is held by {holder}, {fail_reason}", id=item)
+    if reraise is not None:
+        raise reraise
+    return None
 
 
 def _bind_tree_safe(

@@ -105,3 +105,17 @@ def test_claim_does_not_return_ok_or_could_not_run_when_reopen_stale_merge_times
     assert out.exit != O.NOTHING, "must not return could-not-run while holding the lease"
     assert "item.reworked" in (out.reason or "")
     assert "lease" in (out.reason or "").lower()
+
+
+def test_reclaim_submodule_refusal_keeps_submodule_reason_when_held_before(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert claim(project, "T1", agent="me").ok
+    monkeypatch.setattr(
+        __import__("ddflow.api.lifecycle.claim", fromlist=["_tree_check"]),
+        "_tree_check",
+        lambda *_a, **_k: O.refused("item.claimed", "submodule not initialised", id="T1"),
+    )
+    out = claim(project, "T1", agent="me")
+    assert out.exit == O.REFUSED
+    assert "submodule not initialised" in (out.reason or "")
