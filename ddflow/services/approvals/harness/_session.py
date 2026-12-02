@@ -250,11 +250,13 @@ def _question_parts_cached(
     wal_size: int,
     wal_ctime_ns: int,
 ) -> tuple[tuple[Any, ...], ...]:
+    # Physical row order is the only tiebreak for an effective timestamp tie.
+    # WITHOUT ROWID stores cannot claim that order and therefore produce no answers.
     rows = read_only_rows(
         Path(path),
         "SELECT id, time_created, data FROM part "
         "WHERE json_extract(data, '$.type') = 'tool' AND json_extract(data, '$.tool') = ? "
-        "ORDER BY time_created ASC",
+        "ORDER BY time_created ASC, rowid ASC",
         (question_tool,),
         none_on_error=True,
     )
@@ -292,7 +294,7 @@ def scan_session_store(
         parts = _question_parts(store)
     except _SessionReadUnavailable:
         return found  # WAITING for this attempt, but the next lookup really reads SQLite again
-    for pid, created, raw in parts:
+    for ordinal, (pid, created, raw) in enumerate(parts):
         if (
             not isinstance(raw, str)
             or not isinstance(created, (int, float))
@@ -317,6 +319,7 @@ def scan_session_store(
                     created_at,
                     str(store.path),
                     channel="session",
+                    order=ordinal,
                 )
             )
     return found

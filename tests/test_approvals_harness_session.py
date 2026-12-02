@@ -535,6 +535,56 @@ def test_a_transient_session_read_failure_is_retried_not_cached_empty(cfg, tmp_p
     assert len(calls) == 2
 
 
+def test_same_timestamp_session_answers_follow_sqlite_row_order(log, cfg):
+    _kilo_cfg(cfg)
+    row = _file(log, cfg)
+    yes, no = H.labels(row["id"])
+    import time as _time
+
+    stamp = int(_time.time() * 1000) + 60_000
+    question = H._surfaced_question(row)
+    path = Path(cfg.approvals.transcript_dirs[0])
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "CREATE TABLE part (id TEXT PRIMARY KEY, time_created INTEGER, data TEXT NOT NULL)"
+        )
+        for pid, answer in [("z-older-approval", yes), ("a-later-denial", no)]:
+            connection.execute(
+                "INSERT INTO part (id, time_created, data) VALUES (?, ?, ?)",
+                (pid, stamp, json.dumps(_kilo_question(question, answer)["data"])),
+            )
+    answers = H.scan_session_store(H._SessionStore("kilo", path, "question"), question, row["id"], 0)
+    assert [answer.answer for answer in answers] == [yes, no]
+    assert [answer.order for answer in answers] == [0, 1]
+    selected = H.find(cfg, row)
+    assert selected is not None and selected.answer == no
+
+
+def test_conflicting_same_timestamp_session_answers_fail_closed_without_a_sequence(log, cfg, tmp_path):
+    import time as _time
+
+    _kilo_cfg(cfg)
+    path = Path(cfg.approvals.transcript_dirs[0])
+    row = _file(log, cfg)
+    yes, no = H.labels(row["id"])
+    question = H._surfaced_question(row)
+    stamp = int(_time.time() * 1000) + 60_000
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "CREATE TABLE part (id TEXT PRIMARY KEY, time_created INTEGER, data TEXT NOT NULL) WITHOUT ROWID"
+        )
+        for pid, answer in [("z-older-approval", yes), ("a-later-denial", no)]:
+            connection.execute(
+                "INSERT INTO part (id, time_created, data) VALUES (?, ?, ?)",
+                (pid, stamp, json.dumps(_kilo_question(question, answer)["data"])),
+            )
+    selected = H.find(cfg, row)
+    assert selected is None
+    ok, message = H.attest(log, cfg, row["id"])
+    assert not ok and message.startswith(H.WAITING)
+    assert asks_of(_state(log))[row["id"]]["state"] == "pending"
+
+
 def test_legacy_question_parts_retry_a_transient_read_error(cfg, monkeypatch):
     """The legacy tuple adapter records no negative result for a failed SQLite read."""
     path = _kilo_db(cfg, [_kilo_question("legacy retry Q?", "yes")])
