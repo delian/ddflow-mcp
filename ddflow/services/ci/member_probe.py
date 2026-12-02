@@ -345,11 +345,9 @@ def _verdict(outcome: str, ev: Mapping[str, Any], wanted: list[str]) -> bool | N
     return None
 
 
-#: What may stand before `pytest` in a command and still be one: pytest itself or a runner of it.
-_RUNNERS = frozenset(
+#: What may stand before `pytest` in a command and still be it: pytest itself or a launcher.
+_LAUNCHERS = frozenset(
     {
-        "pytest",
-        "py.test",
         "python",
         "python3",
         "uv",
@@ -359,24 +357,43 @@ _RUNNERS = frozenset(
         "pdm",
         "hatch",
         "rye",
+        "env",
+        "run",
+        "exec",
     }
+)
+#: Launcher options that take a value, which is not a program.
+_VALUE_OPTIONS = frozenset(
+    {"--with", "--python", "-p", "--extra", "--group", "--directory", "--project", "-C", "-m"}
 )
 
 
 def _names_pytest(command: str) -> bool:
-    """Whether ``command`` runs pytest itself or through a Python runner (`uv run pytest`,
-    `python -m pytest`): a wrapper (`make`, `tox`) that merely mentions it is not, and
+    """Whether ``command`` is pytest, run directly or through launchers (`uv run pytest`,
+    `python -m pytest`, `env A=b pytest`): the first program word that is not a launcher,
+    option or assignment must be pytest. A wrapper (`make`, `tox`, `uv run tox`) is not, and
     `TS.run_command` would put plain pytest in its place."""
     try:
         words = shlex.split(command)
     except ValueError:
         return False
-    while words and re.fullmatch(r"[A-Za-z_]\w*=.*", words[0]):
-        words.pop(0)  # VAR=value in front
-    if not words or not any(PurePosixPath(w).name in ("pytest", "py.test") for w in words):
-        return False
-    first = PurePosixPath(words[0]).name
-    return first in _RUNNERS or first.startswith("python3.")
+    skip = False
+    for word in words:
+        name = PurePosixPath(word).name
+        if skip:
+            skip = False
+        elif name in ("pytest", "py.test"):
+            return True
+        elif word in _VALUE_OPTIONS:
+            skip = word != "-m"  # `python -m pytest`: the value IS the program
+        elif not (
+            word.startswith("-")
+            or re.fullmatch(r"[A-Za-z_]\w*=.*", word)
+            or name in _LAUNCHERS
+            or name.startswith("python3.")
+        ):
+            return False
+    return False
 
 
 def _gate(command, asked, tree, cfg, timeout_s, tick, tick_s):
@@ -431,4 +448,15 @@ def pytest_runner(
 def tests_present(tree: Path, ids: list[str]) -> bool:
     """Whether ``tree`` holds EVERY test id: its file, and the test's name in it. A change that
     supplies any one of them is what `provides_test` looks for."""
-    return all(_asked(tree, i) == i for i in ids)
+    return all(_asked(tree, i) == i and _param_present(tree, i) for i in ids)
+
+
+def _param_present(tree: Path, test_id: str) -> bool:
+    """A parametrised id's parameter text appears in its file: a case a change adds is not
+    there before it (generated ids are not in the text: they read as absent, which only ever
+    makes a change context, never a culprit or a cleared one)."""
+    param = test_id.partition("[")[2].rstrip("]")
+    if not param:
+        return True
+    file = tree / test_id.partition("::")[0]
+    return param in file.read_text(encoding="utf-8", errors="replace")

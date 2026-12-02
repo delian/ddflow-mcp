@@ -476,7 +476,10 @@ def test_a_rename_into_the_records_is_still_a_change(repo):
     assert len(MP.commit_members(repo, base, "main", {})) == 1
 
 
-@pytest.mark.parametrize("cmd", ["tox -e pytest --", "make pytest", "make test"])
+@pytest.mark.parametrize(
+    "cmd",
+    ["tox -e pytest --", "make pytest", "make test", "uv run tox -e pytest", "uv run make pytest"],
+)
 def test_a_wrapper_that_only_mentions_pytest_is_not_pytest(cmd):
     assert MP._names_pytest(cmd) is False
 
@@ -670,3 +673,19 @@ def test_a_git_error_is_not_reported_as_a_diverged_range(repo):
     with pytest.raises(ValueError, match="could not tell") as seen:
         MP.commit_members(repo, base, "0" * 40, {})
     assert not isinstance(seen.value, MP.RangeError)
+
+
+def test_a_parameter_a_change_adds_makes_that_change_context(repo):
+    from ddflow.api import bisect as API
+
+    one = "import pytest\n\n@pytest.mark.parametrize('n', ['old'])\ndef test_p(n):\n    assert n\n"
+    commit(repo, {"tests/test_p.py": one}, "one case")
+    base = git(repo, "rev-parse", "HEAD")
+    adds = merge(repo, "adds", {"tests/test_p.py": one.replace("['old']", "['old', 'new']")})
+    broken = one.replace("['old']", "['old', 'new']").replace("assert n", "assert n[:2] != 'ne'")
+    breaks = merge(repo, "breaks", {"tests/test_p.py": broken})
+    cmd = f"{sys.executable} -m pytest -q -p no:cacheprovider {{tests}}"
+    out = API.bisect(repo, "tests/test_p.py::test_p[new]", cmd, members=f"{base}..main")
+    assert out.data["state"] == "found", out.data
+    assert out.data["polluters"] == [breaks[:12]]
+    assert out.data["context"] == [adds[:12]]
