@@ -915,7 +915,7 @@
     'ddflow_session': '''
       {
        "name": "ddflow_session",
-       "description": "The session log. Set `action`; required arguments in brackets: note(text), end(session), prompt(text), start, ask(verb), asks, withdraw(id), message(to,text), inbox, work.",
+       "description": "The session log. Set `action`; required arguments in brackets: note(text), end(session), prompt(text), start, ask(verb), asks, withdraw(id), message(to,text), inbox, work, assign(text).",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -925,11 +925,23 @@
          },
          "text": {
           "type": "string",
-          "description": "Untrusted notice text."
+          "description": "Note, or ordered item ids for assign."
          },
          "item": {
           "type": "string",
           "description": "Item it concerns."
+         },
+         "assign": {
+          "type": "boolean",
+          "description": "Assign a lane."
+         },
+         "lane": {
+          "type": "string",
+          "description": "Lane to assign."
+         },
+         "handle": {
+          "type": "string",
+          "description": "Native handle, if known."
          },
          "as_agent": {
           "type": "string",
@@ -1017,7 +1029,8 @@
            "withdraw",
            "message",
            "inbox",
-           "work"
+           "work",
+           "assign"
           ],
           "description": "What to do; see the tool description for each action's arguments."
          }
@@ -1484,6 +1497,7 @@
            "adopt",
            "advise",
            "approve",
+           "assign",
            "batch",
            "brief",
            "contention",
@@ -1526,11 +1540,11 @@
          },
          "text": {
           "type": "string",
-          "description": "With directive: the prompt; log: filter."
+          "description": "Directive prompt, log filter, or assign's ordered item ids."
          },
          "agent_id": {
           "type": "string",
-          "description": "With directive: harness agent id."
+          "description": "Harness handle for directive or assign."
          },
          "brief_path": {
           "type": "string",
