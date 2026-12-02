@@ -210,6 +210,8 @@ def _reopened(tracked: dict[str, ItemWork], events: list[Event], lc, sev: str) -
             item_state[ev.subject] = DONE
         elif ev.kind == "item.abandoned":
             item_state[ev.subject] = ABANDONED
+        elif ev.kind in ("item.started", "item.blocked", "item.unblocked"):
+            item_state[ev.subject] = OPEN
         elif ev.kind == "item.reopened":
             if item_state.get(ev.subject) == DONE:
                 reopens[ev.subject] += 1

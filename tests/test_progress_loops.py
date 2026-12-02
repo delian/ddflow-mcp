@@ -274,6 +274,33 @@ def test_abandoned_then_reopened_is_not_counted_as_completion_reopen():
     assert "reopened" not in kinds(detect(evs))
 
 
+def test_nonterminal_item_reopened_event_is_ignored():
+    """If an item transitioned to non-terminal (e.g. `item.started`) before
+    `item.reopened`, the fold treats `item.reopened` as a no-op and `_reopened`
+    must not count it."""
+    cfg = Config()
+    cfg.loops.max_reopens = 1
+    evs = [
+        ev(1, "task.added", "T", {"parent": "P"}),
+        ev(2, "item.completed", "T", {"sha": "s1"}),
+        ev(3, "item.started", "T", {}),
+        ev(4, "item.reopened", "T", {"reason": "noop"}),
+    ]
+    assert "reopened" not in kinds(detect(evs, cfg))
+
+
+def test_reopened_disabled_when_max_reopens_is_zero():
+    cfg = Config()
+    cfg.loops.max_reopens = 0
+    evs = [ev(1, "task.added", "T", {"parent": "P"})]
+    for i in range(3):
+        evs += [
+            ev(2 + i * 2, "item.completed", "T", {"sha": f"s{i}"}),
+            ev(3 + i * 2, "item.reopened", "T", {"reason": f"r{i}"}),
+        ]
+    assert "reopened" not in kinds(detect(evs, cfg))
+
+
 def test_completing_once_is_not_reopening():
     evs = [ev(1, "task.added", "T", {"parent": "P"}), ev(2, "item.completed", "T", {"sha": "x"})]
     assert "reopened" not in kinds(detect(evs))
