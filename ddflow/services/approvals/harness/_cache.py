@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from ....adapters.digest import hasher
+from ....infra.docindex import read_transcript_bytes
 
 #: Pending listings share only parsed results, not every file's decoded text.
 _SCANS: ContextVar[dict[tuple, Any] | None] = ContextVar("approval_scans", default=None)
@@ -17,14 +18,17 @@ _SCANS: ContextVar[dict[tuple, Any] | None] = ContextVar("approval_scans", defau
 _PAGE_CONTENT: ContextVar[dict[str, Any] | None] = ContextVar(
     "approval_page_content", default=None
 )
+_READ_ROOTS: ContextVar[tuple[Path, ...] | None] = ContextVar("approval_read_roots", default=None)
 
 
 @contextmanager
-def _page_snapshot() -> Iterator[None]:
+def _page_snapshot(roots: list[Path] | tuple[Path, ...] | None = None) -> Iterator[None]:
     token = _PAGE_CONTENT.set({})
+    roots_token = _READ_ROOTS.set(None if roots is None else tuple(roots))
     try:
         yield
     finally:
+        _READ_ROOTS.reset(roots_token)
         _PAGE_CONTENT.reset(token)
 
 
@@ -62,8 +66,12 @@ def _read_content_source(
     path: str,
 ) -> tuple[int, int, int, bytes, tuple[str, ...]]:
     """One read yields stat, digest and decoded lines -- bytes are never re-read on a miss."""
+    roots = _READ_ROOTS.get()
     try:
-        content = Path(path).read_bytes()
+        if roots is None:
+            content = Path(path).read_bytes()
+        else:
+            content = read_transcript_bytes(Path(path), roots)
     except FileNotFoundError:
         content = b""
     digest = hasher(content, "blake2b", size=16).digest()

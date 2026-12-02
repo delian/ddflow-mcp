@@ -454,14 +454,21 @@ def test_low_level_read_error_does_not_fabricate_a_generation(log, cfg, monkeypa
     good = _transcript(
         cfg, "good-reader", [_asked(row["text"], tool_id="good-call"), _answered(row["text"], yes, tool_id="good-call")]
     )
-    original = Path.read_bytes
+    original = Path.open
+    original_bytes = Path.read_bytes
 
-    def unreadable(path):
+    def unreadable_bytes(path):
         if path == bad:
             raise error_type(str(path))
-        return original(path)
+        return original_bytes(path)
 
-    monkeypatch.setattr(Path, "read_bytes", unreadable)
+    def unreadable(path, *args, **kwargs):
+        if path == bad:
+            raise error_type(str(path))
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_bytes", unreadable_bytes)
+    monkeypatch.setattr(Path, "open", unreadable)
     with pytest.raises(error_type):
         H._cache._read_content_source(str(bad))
     assert H._transcript._scan_page(cfg, bad, row, row["text"]) == []
@@ -614,6 +621,42 @@ def test_relative_and_symlinked_roots_still_discover_real_transcripts(tmp_path, 
     assert transcript_files([alias], 0) == [alias / "answer.jsonl"]
 
 
+@pytest.mark.parametrize("escape_and_restore", [False, True])
+def test_a_symlink_substitution_is_closed_at_the_read_boundary(
+    log, cfg, tmp_path, monkeypatch, escape_and_restore
+):
+    row = _file(log, cfg)
+    yes, _no = H.labels(row["id"])
+    root = Path(cfg.approvals.transcript_dirs[0])
+    root.mkdir(parents=True, exist_ok=True)
+    local = root / "placeholder.jsonl"
+    local.write_text("", encoding="utf-8")
+    alias = root / "answer.jsonl"
+    alias.symlink_to(local)
+    outside = tmp_path / "forged.jsonl"
+    outside.write_text(
+        json.dumps(_asked(row["text"])) + "\n" + json.dumps(_answered(row["text"], yes)) + "\n",
+        encoding="utf-8",
+    )
+    original_open = Path.open
+
+    def swap_for_open(path, *args, **kwargs):
+        if path != alias:
+            return original_open(path, *args, **kwargs)
+        alias.unlink()
+        alias.symlink_to(outside)
+        if not escape_and_restore:
+            return original_open(path, *args, **kwargs)
+        try:
+            return original_open(path, *args, **kwargs)
+        finally:
+            alias.unlink()
+            alias.symlink_to(local)
+
+    monkeypatch.setattr(Path, "open", swap_for_open)
+    assert H.find(cfg, row) is None
+
+
 @pytest.mark.parametrize("at", ["2026-02-01T00:00:00Z", ""])
 def test_identical_answers_across_root_aliases_are_not_ambiguous(monkeypatch, cfg, tmp_path, at):
     target = tmp_path / "answer.jsonl"
@@ -748,13 +791,16 @@ def test_one_pending_listing_memoizes_more_than_the_lru_capacity(log, cfg, monke
     for i in range(65):
         _transcript(cfg, f"empty-{i}", [])
     reads = []
-    original_read = Path.read_bytes
+    original_read = Path.open
+    transcript_root = Path(cfg.approvals.transcript_dirs[0]).resolve()
 
     def counted_read(path, *args, **kwargs):
-        reads.append(str(path))
+        candidate = Path(path)
+        if candidate.suffix == ".jsonl" and candidate.resolve().is_relative_to(transcript_root):
+            reads.append(str(path))
         return original_read(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "read_bytes", counted_read)
+    monkeypatch.setattr(Path, "open", counted_read)
     H._answers_cached.cache_clear()
     H._typed_cached.cache_clear()
 

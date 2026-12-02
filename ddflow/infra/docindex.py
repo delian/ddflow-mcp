@@ -21,6 +21,7 @@ it is chunked): the index never holds what a search must not show. Derived data:
 from __future__ import annotations
 
 import contextlib
+import os
 import re
 import sqlite3
 from collections.abc import Iterator, Sequence
@@ -125,6 +126,37 @@ def _jsonl_mtime(candidate: Path, root: Path) -> float | None:
         return mtime
     except (OSError, RuntimeError, ValueError):
         return None
+
+
+def read_transcript_bytes(candidate: Path, roots: Sequence[Path]) -> bytes:
+    """Read bytes only while the opened descriptor is the validated in-root regular file.
+
+    Path validation alone is a check/use race. Matching the opened descriptor to the current
+    in-root metadata also rejects an external open whose alias was restored before reading.
+    """
+    try:
+        boundaries = tuple(root.resolve() for root in roots)
+        resolved = candidate.resolve()
+
+        def contained(path: Path) -> bool:
+            return any(path.is_relative_to(root) for root in boundaries)
+
+        if not contained(resolved):
+            raise PermissionError("transcript is outside the configured roots")
+        if not resolved.is_file():
+            raise FileNotFoundError(candidate)
+        with candidate.open("rb") as opened:
+            opened_stat = os.fstat(opened.fileno())
+            device_inode = (opened_stat.st_dev, opened_stat.st_ino)
+            current = candidate.resolve()
+            stat = candidate.stat()
+            if current != resolved or not contained(current):
+                raise PermissionError("transcript redirected outside its validated source")
+            if device_inode != (stat.st_dev, stat.st_ino):
+                raise OSError("transcript changed between validation and reading")
+            return opened.read()
+    except (RuntimeError, ValueError) as exc:
+        raise PermissionError("transcript has an invalid filesystem boundary") from exc
 
 
 def transcript_files(roots: list[Path], since: float) -> list[Path]:

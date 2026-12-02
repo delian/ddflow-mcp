@@ -347,7 +347,7 @@ def _scan_page(cfg: Config, path: Path, ask: dict[str, Any], surfaced: str) -> l
     THIS FILE unavailable: never attest a partial approval from it or cache a negative answer.
     Other, independently readable roots still provide their answers.
     """
-    with _cache._page_snapshot():
+    with _cache._page_snapshot(_dirs(cfg)):
         try:
             found = scan(path, surfaced, ask["id"], tuple(sorted(_native_tools(cfg, path))))
             found += scan_typed(path, ask, cfg.approvals.min_digest_chars)
