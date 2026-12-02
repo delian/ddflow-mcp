@@ -10,6 +10,10 @@ from test_merge_head_race import _join, _put_back, _repo, _run
 
 from ddflow.infra.worktree import _mergeroll as RB
 
+pytestmark = pytest.mark.skipif(
+    os.name == "nt", reason="merge put-back tests need POSIX symlinks, file modes and umask"
+)
+
 
 def test_returning_a_peer_capture_preserves_its_inode_and_metadata(tmp_path, monkeypatch):
     """Protected non-merge output is returned, not copied into a different inode."""
@@ -364,7 +368,7 @@ def test_marked_capture_with_a_damaged_payload_is_named_and_retained(tmp_path, p
 
 def test_capture_cleanup_denial_probe_is_skipped_under_uid_zero(tmp_path, monkeypatch):
     """A privileged process cannot manufacture a mode-bit denial, so the probe must skip."""
-    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)
     with pytest.raises(pytest.skip.Exception):
         test_successful_put_back_reports_capture_cleanup_permission_error(tmp_path, monkeypatch)
 

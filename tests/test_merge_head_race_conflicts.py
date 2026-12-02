@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
+import os
+
+import pytest
 from test_merge_head_race import G, W, _join, _put_back, _repo, _run
 
 from ddflow.infra.worktree import _mergeroll as RB
+
+pytestmark = pytest.mark.skipif(
+    os.name == "nt", reason="merge put-back tests need POSIX symlinks, file modes and umask"
+)
 
 
 def test_put_back_restores_a_conflicted_path_of_the_merge(tmp_path):

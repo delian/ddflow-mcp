@@ -10,6 +10,10 @@ from test_merge_head_race import G, W, _join, _put_back, _repo, _run, _slow_git
 
 from ddflow.infra.worktree import _mergeroll as RB
 
+pytestmark = pytest.mark.skipif(
+    os.name == "nt", reason="merge put-back tests need POSIX symlinks, file modes and umask"
+)
+
 
 def test_unavailable_symlink_config_never_changes_a_regular_file_into_a_link(tmp_path, monkeypatch):
     """A failed capability query is unknown, never permission to select another path type."""

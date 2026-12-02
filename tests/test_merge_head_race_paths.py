@@ -5,10 +5,15 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import pytest
 from test_merge_head_race import RACE, G, M, W, _join, _put_back, _repo, _run, _stage_attempt
 
 from ddflow.config import Config
 from ddflow.infra.worktree import _mergeroll as RB
+
+pytestmark = pytest.mark.skipif(
+    os.name == "nt", reason="merge put-back tests need POSIX symlinks, file modes and umask"
+)
 
 
 def test_b2f629796fa_a_kept_peer_path_is_never_lost_to_a_whole_tree_abort(tmp_path, monkeypatch):

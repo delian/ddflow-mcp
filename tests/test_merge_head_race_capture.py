@@ -10,6 +10,10 @@ from test_merge_head_race import G, _join, _put_back, _repo, _run
 
 from ddflow.infra.worktree import _mergeroll as RB
 
+pytestmark = pytest.mark.skipif(
+    os.name == "nt", reason="merge put-back tests need POSIX symlinks, file modes and umask"
+)
+
 
 def test_capture_never_reuses_or_removes_a_preexisting_peer_scratch(tmp_path, monkeypatch):
     """A name reservation race cannot turn somebody else's directory into capture state."""
