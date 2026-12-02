@@ -173,7 +173,9 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
     tests = [regression_test] if isinstance(regression_test, str) else list(regression_test)
     closing = [t for t in tests if t.strip()] or [lint_exempt.strip()] * bool(lint_exempt.strip())
     pending = CM.open_bugs_of(st, item, cfg)
-    bad = _close_arg_refusal(repo, item, closing, pending, tests, lint_exempt, regression_test)
+    bad = _close_arg_refusal(
+        repo, item, closing, pending, tests, lint_exempt, regression_test, st=st, cfg=cfg
+    )
     if bad is not None:
         return bad
 

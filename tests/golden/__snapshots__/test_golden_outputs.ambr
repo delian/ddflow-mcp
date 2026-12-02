@@ -1159,6 +1159,10 @@
       ci.suite_queue_grace_s = 120   [default]
           Seconds a run that gave up waiting for the full-suite lock keeps its place
           in the queue, so a retry within it is not sent to the back.
+      ci.progress_s = 30.0   [default]
+          Seconds between the progress lines `ddflow gate run ci` prints to stderr
+          while it queues for the full-suite lock or tests (queued or testing, suites
+          running, time elapsed). 0 keeps the gate silent.
       ci.keep_env = []   [default]
           Variables the CI command keeps although `[gates].scrub_env` removes them
           from a gate's or the CI command's environment (the caller's identity
@@ -3597,6 +3601,14 @@
           another agent's lease covers is refused, not logged); `config --set`,
           `ddflow_configure` and the environment refuse it, and so does loading
           ddflow's own source tree, where the file and the code are one commit.
+      locks.write_tools = []   [default]
+          Additional exact tool names whose file-path arguments go through the pre-
+          tool lease check, such as project-provided file writers. Built-in
+          classifications still apply. For project hooks with a matcher, pick up new
+          names with `ddflow hooks install --harness <name>`. Private lane matchers
+          read the names when the lane starts. Hooks that receive every tool call read
+          the setting on each call. Set by file, `ddflow config locks.write_tools`,
+          DDFLOW_LOCKS_WRITE_TOOLS or MCP.
       locks.acquire = 'declared'   [default]
           How a claim takes its leases (D-lock-lifecycle-answers / DX-lease-lazy-
           acquire): 'declared' (today) acquires the whole declaring globs as exclusive

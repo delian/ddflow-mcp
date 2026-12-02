@@ -21,6 +21,7 @@ import json
 import os
 import re
 import sys
+from collections.abc import Collection
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -37,8 +38,8 @@ from ...services.leases.model import LeaseError
 PROBE_DIR = "ddflow-hook-probe"
 #: Keys a tool call's input may carry a file path under (Claude, opencode/kilo, Gemini).
 PATH_KEYS = ("file_path", "filePath", "path", "notebook_path", "filepath")
-#: Keys a tool call carries its arguments under (``toolArgs`` is Copilot's camelCase form).
-ARG_KEYS = ("tool_input", "toolArgs", "args")
+#: Keys a tool call carries its arguments under (``toolArgs`` is Copilot's, ``toolInput`` is Grok's).
+ARG_KEYS = ("tool_input", "toolArgs", "toolInput", "args")
 #: The Copilot tools that write files. Its hook has no matcher, so reads arrive too: judging
 #: one would refuse it, and under a lazy lease would lock the file it only read.
 COPILOT_WRITE_TOOLS = ("create", "edit", "str_replace_editor", "apply_patch")
@@ -51,6 +52,7 @@ READ_TOOLS = frozenset(
         "read_file",
         "read_many_files",
         "view",
+        "view_file",
         "grep",
         "grep_search",
         "search_files",
@@ -89,17 +91,29 @@ def tool_args(payload: Any) -> dict[str, Any]:
     return inp if isinstance(inp, dict) else {}
 
 
-def paths_of(payload: Any) -> list[str]:
+def write_tool_matcher(built_in: str, write_tools: Collection[str]) -> str:
+    """Extend a harness matcher with the exact names configured by the project."""
+    configured = [f"^{re.escape(name)}$" for name in write_tools if name]
+    return "|".join((built_in, *configured))
+
+
+def paths_of(payload: Any, write_tools: Collection[str] = ()) -> list[str]:
     """File paths a tool call may write, read from its arguments (`tool_args`); for Copilot's
     ``apply_patch`` also from the patch's headers, in a bare patch text or a field of one."""
     inp = tool_args(payload)
-    if isinstance(payload, dict) and str(payload.get("tool_name", "")).lower() in READ_TOOLS:
+    tool_name = (
+        str(payload.get("tool_name") or payload.get("toolName") or "")
+        if isinstance(payload, dict)
+        else ""
+    )
+    if tool_name.lower() in READ_TOOLS:
         return []
     if isinstance(payload, dict) and "toolArgs" in payload:
-        tool = payload.get("toolName")
-        if tool not in COPILOT_WRITE_TOOLS or inp.get("command") == "view":
+        is_writer = tool_name in (*COPILOT_WRITE_TOOLS, *write_tools)
+        is_editor_view = tool_name == "str_replace_editor" and inp.get("command") == "view"
+        if not is_writer or is_editor_view:
             return []
-        if tool == "apply_patch":
+        if tool_name == "apply_patch":
             texts = inp.values() if inp else (payload["toolArgs"],)
             named = [n for t in texts if isinstance(t, str) for n in PATCH_HEADER.findall(t)]
             if named:
@@ -304,9 +318,9 @@ def main(argv: list[str] | None = None) -> int:
         raw = sys.stdin.read()
         payload = json.loads(raw) if raw.strip() else {}
         cwd = Path(payload.get("cwd") or os.getcwd()) if isinstance(payload, dict) else Path.cwd()
-        code, msg = verdict(
-            Path(a.repo), a.agent, paths_of(payload), cwd, Path(a.worktree) if a.worktree else None
-        )
+        repo = Path(a.repo)
+        paths = paths_of(payload, Config.load(repo).locks.write_tools)
+        code, msg = verdict(repo, a.agent, paths, cwd, Path(a.worktree) if a.worktree else None)
     except _FAIL_OPEN:  # fail open, no traceback
         print(NOTE_CRASH, file=sys.stderr)
         return 0

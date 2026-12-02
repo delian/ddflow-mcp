@@ -19,6 +19,7 @@ agents_md = "yes"
 claude_md = "yes"
 
 [hooks]
+# Shared with vscode.toml: hookwriters refuses installing both into the same file (B2e332f8357).
 style = "copilot"
 file = ".github/hooks/ddflow.json"
 emitter = "additional_context"
