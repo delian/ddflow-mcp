@@ -22,6 +22,7 @@ from approvals_harness_support import (
 from ddflow.core.handlers.asks import asks_of
 from ddflow.services.approvals import consume as C
 from ddflow.services.approvals import harness as H
+from ddflow.services.ask import engine as E
 
 
 @pytest.fixture
@@ -444,17 +445,33 @@ def test_old_codex_reply_proof_is_not_accepted_under_another_registered_harness(
 
 
 @pytest.mark.parametrize("error_type", [PermissionError, IsADirectoryError])
-def test_low_level_read_error_does_not_fabricate_a_generation(monkeypatch, cfg, error_type):
-    path = _transcript(cfg, "read-error", [{"anything": "not-an-answer"}])
+def test_low_level_read_error_does_not_fabricate_a_generation(log, cfg, monkeypatch, error_type):
+    row = _file(log, cfg)
+    yes, _ = H.labels(row["id"])
+    bad = _transcript(
+        cfg, "bad-reader-error", [_asked(row["text"], tool_id="bad-call"), _answered(row["text"], yes, tool_id="bad-call")]
+    )
+    good = _transcript(
+        cfg, "good-reader", [_asked(row["text"], tool_id="good-call"), _answered(row["text"], yes, tool_id="good-call")]
+    )
+    original = Path.read_bytes
 
     def unreadable(path):
-        raise error_type(str(path))
+        if path == bad:
+            raise error_type(str(path))
+        return original(path)
 
     monkeypatch.setattr(Path, "read_bytes", unreadable)
     with pytest.raises(error_type):
-        H._cache._read_content_source(str(path))
-    with pytest.raises(error_type):
-        H._lines(str(path))
+        H._cache._read_content_source(str(bad))
+    assert H._transcript._scan_page(cfg, bad, row, row["text"]) == []
+    assert H._transcript._scan_page(cfg, good, row, row["text"])
+    selected = H.find(cfg, row)
+    assert selected is not None and selected.tool_use_id == "good-call"
+    ok, message = H.attest(log, cfg, row["id"])
+    assert ok, message
+    proof = asks_of(_state(log))[row["id"]]
+    assert proof["outcome"] == "approved" and E.verified_level(proof, cfg) == 2
 
 
 def test_a_same_size_transcript_rewrite_invalidates_cache(cfg, monkeypatch):
