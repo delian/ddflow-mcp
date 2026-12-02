@@ -47,18 +47,17 @@ blocked work, and ranked lessons replace the lesson and rule files.
 **Claim before you edit.** `ddflow_claim` leases the item in an isolated
 worktree. An unclaimed edit can be destroyed by a parallel agent.
 
-**Reconcile drift before work.** Preserve the worktree and respect live owners.
-Sync the item's recorded base, then follow the driver's verification and disposition steps.
+**Reconcile drift before work.** Preserve worktrees. Respect live leases.
+Sync the item's recorded base and follow the driver's checks.
 
-**Pre-file triage.** Check for duplicates, closable overlaps, plans and reusable
-core modules or research. Ask the operator only for person-decisions. File in the right
-phase (create one if needed), with `--needs` and `no-deps` for no prerequisite.
-For bugs, set phase and `--needs` on the fix task.
+**Pre-file triage.** For any task or bug, check for duplicates or a closable overlap,
+check what is planned, and reuse core modules and prior research. Ask the operator only
+for person-decisions. File in the right phase (create one if needed), with `--needs`
+and `no-deps` for no prerequisite. For bugs, set phase and `--needs` on the fix task.
 
-**Delegate implementation by default.** Controllers select or file a triaged item for
-each genuine implementation request, then follow the approved, nonblocking `ddflow-delegate` plan.
-Greetings, status and read-only turns create no item or lease. Managed workers implement
-their item and never delegate again.
+**Delegate implementation by default.** Controllers select or file triaged work
+and follow the approved nonblocking `ddflow-delegate` plan. Greetings, status and read-only
+turns create no item or lease. Managed workers implement their item and never delegate again.
 
 Then: `ddflow_next` → `ddflow_claim` → work in the worktree → `ddflow_gate_status`
 and satisfy each gate → `ddflow_merge` → `ddflow_complete`. Before ending: `ddflow stop`.
