@@ -15,10 +15,12 @@ from conftest import run_cli
 from helpers import git as _git
 from helpers import state as _state
 
+from ddflow.api import ci as CA
 from ddflow.api import main_state as MS
 from ddflow.config import Config
 from ddflow.core.model import State
 from ddflow.core.records import Bug, Item
+from ddflow.infra.log import EventLog
 from ddflow.services import baseline_store as BS
 from ddflow.services import ci as CI
 from ddflow.services import mainwatch as MW
@@ -440,6 +442,138 @@ def _red_repo(repo: Path) -> str:
     second = _commit(repo, "x")
     _record(repo, second, {"t::b": "bang"})
     return second
+
+
+def _diverged_branches(repo: Path) -> tuple[str, str, str]:
+    _init(repo)
+    first = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "branch", "release/2.x")
+    main = _commit(repo, "main-red")
+    _git(repo, "checkout", "-q", "release/2.x")
+    release = _commit(repo, "release-red")
+    _git(repo, "checkout", "-q", "main")
+    return first, main, release
+
+
+def test_closing_a_check_bug_keeps_the_same_check_red_on_other_branches(repo: Path) -> None:
+    _, main, release = _diverged_branches(repo)
+    cfg = Config.load(repo)
+    st = State()
+    st.ci_results.extend([_bad(main, "ruff check"), _bad(release, "ruff check")])
+    bid = CI.bug_id("ruff check", cfg)
+    st.bugs[bid] = Bug(id=bid, fixed_at="2026-11-22T11:00:00+00:00")
+
+    assert not MW.current(repo, cfg, st, branch="main").red
+    assert MW.current(repo, cfg, st, branch="release/2.x").red
+
+
+def test_post_merge_files_checks_for_the_landed_branch(repo: Path, monkeypatch) -> None:
+    _, main, release = _diverged_branches(repo)
+    cfg = Config.load(repo)
+    log = EventLog(repo)
+    log.append("worktree.created", "main-item", {"base": "main"})
+    log.append("worktree.created", "release-item", {"base": "release/2.x"})
+    monkeypatch.setattr(CI, "main_command", lambda *_: ("fake check", ""))
+    monkeypatch.setattr(
+        CI,
+        "run",
+        lambda *_, ref, **_options: CI.Result("failed", [CI.Check("ruff check", False)], sha=ref),
+    )
+
+    main_filed = CA.check_after_merge(repo, sha=main, item="main-item")["bugs"]
+    log.append("worktree.merged", "release-item", {"sha": release})
+    release_filed = CA.check_after_merge(repo, sha=release, item="main-item")["bugs"]
+
+    assert main_filed == [CI.bug_id("ruff check", cfg)]
+    assert len(release_filed) == 1 and release_filed != main_filed
+    assert MW.current(repo, cfg, _state(repo), branch="release/2.x").bugs == tuple(release_filed)
+
+
+def test_main_file_tracks_identical_suite_failures_for_each_branch(repo: Path) -> None:
+    first, main, release = _diverged_branches(repo)
+    _record(repo, first, {})
+    for head in (main, release):
+        _record(repo, head, {"t::same": "bang"})
+    main_filed = MS.file_red(repo)["bugs"]
+    assert len(main_filed) == 1
+    code, _out, err = run_cli(repo, "config", "worktree.base_ref", "release/2.x")
+    assert code == 0, err
+
+    release_filed = MS.file_red(repo)["bugs"]
+
+    assert len(release_filed) == 1
+    assert release_filed != main_filed
+    assert MW.current(repo, Config.load(repo), _state(repo)).bugs == tuple(release_filed)
+
+
+def test_historical_release_check_bug_clears_only_its_recorded_branch(repo: Path) -> None:
+    _, main, release = _diverged_branches(repo)
+    cfg = Config.load(repo)
+    log = EventLog(repo)
+    bid = CI.bug_id("ruff check", cfg)
+    log.append("worktree.created", "release-item", {"base": "refs/heads/release/2.x"})
+    log.append("bug.found", bid, {"item": "release-item"})
+    st = _state(repo)
+    st.ci_results.extend([_bad(main, "ruff check"), _bad(release, "ruff check")])
+
+    assert MW.current(repo, cfg, st, branch="release/2.x").bugs == (bid,)
+    assert MW.current(repo, cfg, st, branch="main").bugs == ()
+    st.bugs[bid].fixed_at = "2026-11-22T11:00:00+00:00"
+    assert not MW.current(repo, cfg, st, branch="release/2.x").red
+    assert MW.current(repo, cfg, st, branch="main").red
+
+
+def test_historical_release_suite_bug_dedupes_only_its_recorded_branch(repo: Path) -> None:
+    first, main, release = _diverged_branches(repo)
+    _record(repo, first, {})
+    for head in (main, release):
+        _record(repo, head, {"t::same": "bang"})
+    log = EventLog(repo)
+    legacy = CI.bug_id(MW.suite_check_id(("t::same",)), Config.load(repo))
+    log.append("worktree.created", "release-item", {"base": "release/2.x"})
+    log.append("bug.found", legacy, {"item": "release-item"})
+    assert run_cli(repo, "config", "worktree.base_ref", "release/2.x")[0] == 0
+
+    assert MW.current(repo, Config.load(repo), _state(repo)).bugs == (legacy,)
+    assert MS.file_red(repo)["bugs"] == []
+    assert run_cli(repo, "config", "worktree.base_ref", "main")[0] == 0
+    main_filed = MS.file_red(repo)["bugs"]
+    assert len(main_filed) == 1 and main_filed != [legacy]
+    assert MW.current(repo, Config.load(repo), _state(repo)).bugs == tuple(main_filed)
+
+
+def test_generated_suite_fix_keeps_the_branch_that_failed(repo: Path) -> None:
+    _red_repo(repo)
+    _git(repo, "branch", "release/2.x")
+    filed = MS.file_red(repo)["fix_tasks"]
+    [fix] = filed.values()
+    assert run_cli(repo, "config", "worktree.base_ref", "release/2.x")[0] == 0
+
+    code, _, err = run_cli(repo, "claim", fix)
+
+    assert code == 0, err
+    assert _state(repo).items[fix].base == "main"
+
+
+def test_generated_check_fix_keeps_the_branch_that_failed(repo: Path, monkeypatch) -> None:
+    _, _, release = _diverged_branches(repo)
+    log = EventLog(repo)
+    log.append("worktree.created", "release-item", {"base": "release/2.x"})
+    log.append("worktree.merged", "release-item", {"sha": release})
+    monkeypatch.setattr(CI, "main_command", lambda *_: ("fake check", ""))
+    monkeypatch.setattr(
+        CI,
+        "run",
+        lambda *_, ref, **_options: CI.Result("failed", [CI.Check("ruff check", False)], sha=ref),
+    )
+    assert run_cli(repo, "config", "worktree.base_ref", "release/2.x")[0] == 0
+    [fix] = CA.check_after_merge(repo, sha=release)["fix_tasks"].values()
+    assert run_cli(repo, "config", "worktree.base_ref", "main")[0] == 0
+
+    code, _, err = run_cli(repo, "claim", fix)
+
+    assert code == 0, err
+    assert _state(repo).items[fix].base == "release/2.x"
 
 
 def test_current_reads_head_history_and_the_store_of_a_real_repository(repo: Path) -> None:

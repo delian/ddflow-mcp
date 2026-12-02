@@ -25,7 +25,7 @@ from ..cleanup import dispose_tree
 from ..gates import failed_review as GO
 from ..gates import measured as GR
 from ..gates import runner as GL
-from ._core import _state, target
+from ._core import _state, back_merge_targets, target
 from ._cut import _sync_releases
 from ._report import Change, SyncReport
 
@@ -194,8 +194,7 @@ def _settle_merged(
         },
     )
     rep.changes.append(Change(it.id, "merged", f"into {info.base}", info.url))
-    line = F.effective_line(_state(log), it)
-    for extra in F.back_merge_targets(it, cfg, W.default_branch(repo), line):
+    for extra in back_merge_targets(repo, cfg, it, _state(log), base=info.base):
         _back_merge(repo, cfg, log, forge, it, extra, rep)
     st = _state(log)
     model = it.pr.author_model if it.pr else ""
@@ -592,12 +591,13 @@ def _held_for_red(
     info: FG.PRInfo,
     rep: SyncReport,
 ) -> bool:
-    """True (and the request reported waiting, saying why) while the base is red and the head
-    the forge would merge has not passed standalone (`[merge].when_main_red = promiscuous`).
-    Asked right before ddflow's own `forge.merge`, so a newer head is run again."""
-    if cfg.merge.when_main_red != "promiscuous":
+    """True (and the request reported waiting, saying why) while the base is red under ``hold``
+    or the head the forge would merge has not passed standalone (``promiscuous``).
+    Asked right before ddflow's own `forge.merge`, so a newer head or newly-red base is caught."""
+    if cfg.merge.when_main_red not in ("hold", "promiscuous"):
         return False
-    W.fetch(repo, cfg.flow.remote, it.branch)
+    if cfg.merge.when_main_red == "promiscuous":
+        W.fetch(repo, cfg.flow.remote, it.branch)
     reason, proof = RP.forge_merge_hold(
         repo,
         cfg,
