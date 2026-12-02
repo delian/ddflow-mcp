@@ -63,12 +63,15 @@ def _proof_gate(
     return got.proof, _refused(item, got.refusal, got.proof) if got.refusal else None
 
 
-def _target_moved(repo: Path, item: str, base: str, proof: RP.Proof | None) -> O.Outcome | None:
-    """The refusal when ``base`` gained anything but ddflow's log since the run: what would
-    land is then not what was run."""
-    if proof is None:
-        return None
-    moved = CH.changed_paths(repo, proof.target_sha, tip=base, include=("committed",), fork=False)
+def _target_moved(
+    repo: Path, item: str, base: str, proof: RP.Proof, target_sha: str
+) -> O.Outcome | None:
+    """Validate the captured target commit against the proof, allowing committed log changes."""
+    moved = (
+        CH.changed_paths(repo, proof.target_sha, tip=target_sha, include=("committed",), fork=False)
+        if target_sha
+        else None
+    )
     if moved is not None and all(p.startswith(_LOG_PATHS) for p in moved):
         return None
     return _refused(
