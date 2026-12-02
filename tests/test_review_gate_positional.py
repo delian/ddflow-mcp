@@ -111,5 +111,3 @@ def test_leading_dash_item_after_double_dash_is_still_accepted(repo):
     combined = out + err
     assert "looks like a flag" not in combined, combined
     assert "no such item '--detach'" in combined, combined
-
-

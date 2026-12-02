@@ -195,7 +195,11 @@ def _one_item_and_gate(a, ids: list[str]) -> tuple[list[str], str] | None:
     raw = list(getattr(a, "_argv", []) or [])
     after_dash = set(raw[raw.index("--") + 1 :]) if "--" in raw else set()
     bad = next(
-        (tok for i, tok in enumerate(ids) if tok.startswith("-") and (i > 0 or tok not in after_dash)),
+        (
+            tok
+            for i, tok in enumerate(ids)
+            if tok.startswith("-") and (i > 0 or tok not in after_dash)
+        ),
         None,
     )
     if bad is not None:
