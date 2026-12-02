@@ -102,9 +102,11 @@ def done_counts(st: State) -> tuple[int, int]:
     """(completed tasks, completed phases): the work a count pass measures. Items an import
     closed (finished before ddflow existed) are not counted: they are not work done since
     any pass, and counting them made every phase completion overdue after an import."""
-    done = [
-        i.kind for key, i in st.items.items() if i.state == "done" and key not in st.imported_done
-    ]
+    items = getattr(st, "items", None)
+    if not items:
+        return 0, 0
+    imported = getattr(st, "imported_done", ())
+    done = [i.kind for key, i in items.items() if i.state == "done" and key not in imported]
     return done.count("task"), done.count("phase")
 
 
