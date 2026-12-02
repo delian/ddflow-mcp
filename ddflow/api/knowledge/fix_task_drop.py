@@ -4,13 +4,20 @@ from __future__ import annotations
 
 from ...core.model import ABANDONED, OPEN, fold
 from ...services import leases as L
-from ...services.lanes.chain_writes import record_terminal
+from ...services.lanes.chain_writes import append_prepared_terminals, prepare_terminal_ledger
 
 
 def _ended_by_abandon(log, item: str) -> bool:
     """Whether the item's last ending event was an abandonment (by this very call)."""
     it = fold(log.read_all(), strict=False).items.get(item)
     return it is not None and it.state == ABANDONED
+
+
+def _fix_task_snapshot(log, *, chain_ledger: bool):
+    events = log.read_all()
+    return fold(events, strict=False), prepare_terminal_ledger(
+        log, enabled=chain_ledger, events=events
+    )
 
 
 #: Why `bug invalid` left a fix task alone (`fix_task_kept`), with the words the surfaces
@@ -30,10 +37,10 @@ NOTHING_TO_REMOVE: dict[str, str] = {
 
 
 def _drop_fix_task(
-    log, st, rec, *, chain_ledger: bool, reason: str = "", closed: str = "as invalid"
+    log, st, rec, *, ledger, reason: str = "", closed: str = "as invalid"
 ) -> tuple[str, str]:
     removed, why = _drop_fix_task_unchecked(
-        log, st, rec, chain_ledger=chain_ledger, reason=reason, closed=closed
+        log, st, rec, ledger=ledger, reason=reason, closed=closed
     )
     assert not why or why in STILL_QUEUED or why in NOTHING_TO_REMOVE, why
     return removed, why
@@ -53,7 +60,7 @@ def _finished(t, mine: bool) -> bool:
 
 
 def _drop_fix_task_unchecked(
-    log, st, rec, *, chain_ledger: bool, reason: str = "", closed: str = "as invalid"
+    log, st, rec, *, ledger, reason: str = "", closed: str = "as invalid"
 ) -> tuple[str, str]:
     """Take a false finding's fix task out of the queue, when nothing else wants it: it is
     still OPEN -- or, under the CALLER's own lease, in any non-terminal state (RUNNING,
@@ -86,10 +93,10 @@ def _drop_fix_task_unchecked(
         return "", "needed"
     why = f"bug {rec.id} closed {closed}" + (f": {reason}" if reason else "")
     if mine:  # the caller's own lease: end the task and release it, as `abandon` does
-        record_terminal(
-            log, "item.abandoned", t.id, {"reason": why, "kind": t.kind}, chain_ledger=chain_ledger
+        append_prepared_terminals(
+            log, [("item.abandoned", t.id, {"reason": why, "kind": t.kind})], ledger
         )
         L.release(log, t.id, note=f"abandoned: {why}")
         return t.id, ""
-    record_terminal(log, "task.removed", t.id, {"reason": why}, chain_ledger=chain_ledger)
+    append_prepared_terminals(log, [("task.removed", t.id, {"reason": why})], ledger)
     return t.id, ""

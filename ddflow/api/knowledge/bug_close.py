@@ -23,6 +23,7 @@ from .fix_task_drop import (  # noqa: F401 -- re-exported by the package
     STILL_QUEUED,
     _drop_fix_task,
     _ended_by_abandon,
+    _fix_task_snapshot,
 )
 from .regression import (
     _half_node_id_why,
@@ -346,13 +347,13 @@ def _record_fixed(
     chain_ledger: bool,
 ) -> dict[str, Any]:
     """Append ``bug.fixed`` and, for a landed fix, end its fix task in the same transaction."""
-    with log.transaction():
-        log.append("bug.fixed", item, {**payload, **({"landed": landing[0]} if landing else {})})
-        return (
-            _end_fix_task_landed(log, item, landing[0], chain_ledger=chain_ledger)
-            if landing
-            else {}
-        )
+    if landing is None:
+        log.append("bug.fixed", item, payload)
+        return {}
+    decide = partial(_fix_task_snapshot, log, chain_ledger=chain_ledger)
+    with log.decide_then_append(decide) as (fresh, ledger):
+        log.append("bug.fixed", item, {**payload, "landed": landing[0]})
+        return _end_fix_task_landed(log, fresh, item, landing[0], ledger=ledger)
 
 
 def _lint_exempt_close(  # noqa: PLR0913 -- one keyword per close facet, all keyword-only
@@ -409,10 +410,8 @@ def _landing(repo: Path, cfg, ref: str) -> tuple[tuple[str, str] | None, str]:
     return (sha, parent), ""
 
 
-def _end_fix_task_landed(log, bug: str, sha: str, *, chain_ledger: bool) -> dict[str, Any]:
-    """End the bug's fix task, which has nothing left to do, naming the landing. Decided
-    from the log as it is NOW, under the lock, as `bug invalid` does."""
-    fresh = fold(log.read_all(), strict=False)
+def _end_fix_task_landed(log, fresh, bug: str, sha: str, *, ledger) -> dict[str, Any]:
+    """End the bug's fix task using the snapshot checked under the append lock."""
     rec = fresh.bugs.get(bug)
     if rec is None:
         return {}
@@ -420,7 +419,7 @@ def _end_fix_task_landed(log, bug: str, sha: str, *, chain_ledger: bool) -> dict
         log,
         fresh,
         rec,
-        chain_ledger=chain_ledger,
+        ledger=ledger,
         reason=f"the fix already landed in {sha[:12]}",
         closed="as fixed",
     )

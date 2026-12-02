@@ -26,6 +26,34 @@ class TerminalLog(Protocol):
     ) -> AbstractContextManager[list[EventRow]]: ...
 
 
+def prepare_terminal_ledger(
+    log: TerminalLog, *, enabled: bool, events: Iterable[Event] | None = None
+) -> ChainLedger | None:
+    """Fold from the caller's optimistic snapshot before it takes the append lock."""
+    if not enabled:
+        return None
+    return ChainLedger.from_events(log.read_all() if events is None else events)
+
+
+def _audited_rows(ledger: ChainLedger, rows: Iterable[EventRow]) -> list[EventRow]:
+    records = []
+    for kind, item, data in rows:
+        records.append((kind, item, data))
+        records.extend(ledger.terminal(kind, item))
+    return records
+
+
+def append_prepared_terminals(
+    log: TerminalLog, rows: Iterable[EventRow], ledger: ChainLedger | None
+) -> None:
+    """Append inside the existing lock after its caller verified the prepared snapshot."""
+    if ledger is None:
+        for row in rows:
+            log.append(*row)
+    elif records := _audited_rows(ledger, rows):
+        log.append_many(records)
+
+
 def record_terminal(
     log: TerminalLog, kind: str, item: str, payload: dict[str, Any], *, chain_ledger: bool
 ) -> None:
@@ -39,17 +67,11 @@ def record_terminals(
     if not rows:
         return
     if not chain_ledger:
-        for row in rows:
-            log.append(*row)
+        append_prepared_terminals(log, rows, None)
         return
 
     def progress() -> list[EventRow]:
-        ledger = ChainLedger.from_events(log.read_all())
-        records = []
-        for row in rows:
-            records.append(row)
-            records.extend(ledger.terminal(row[0], row[1]))
-        return records
+        return _audited_rows(ChainLedger.from_events(log.read_all()), rows)
 
     with log.decide_then_append(progress) as records:
         log.append_many(records)

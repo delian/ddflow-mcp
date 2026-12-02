@@ -132,16 +132,19 @@ class ChainLedger:
     def from_events(cls, events: Iterable[Event]) -> ChainLedger:
         ledger = cls()
         for event in events:
-            if event.kind == ASSIGNED:
-                if assignment := Assignment.from_event(event):
-                    ledger._set(event.subject, assignment.past(ledger.completed, ledger.terminated))
-            elif event.kind == COMPLETED or event.kind in TERMINATED:
-                ledger.terminal(event.kind, event.subject)
-            elif event.kind in (ADVANCED, ENDED):
-                ledger._progress(event)
-            elif event.kind in REOPENED:
-                ledger.reopen(event.subject)
+            ledger.observe(event)
         return ledger
+
+    def observe(self, event: Event) -> None:
+        if event.kind == ASSIGNED:
+            if assignment := Assignment.from_event(event):
+                self._set(event.subject, assignment.past(self.completed, self.terminated))
+        elif event.kind == COMPLETED or event.kind in TERMINATED:
+            self.terminal(event.kind, event.subject)
+        elif event.kind in (ADVANCED, ENDED):
+            self._progress(event)
+        elif event.kind in REOPENED:
+            self.reopen(event.subject)
 
 
 def _valid_progress(kind: str, current: Assignment, cursor: int, cause: object) -> bool:
