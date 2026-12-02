@@ -488,7 +488,7 @@ def _check(path: Path, lane: str, cap: int, warnings: list[str] | None = None) -
 def _say(warnings: list[str]) -> None:
     """Best-effort measurement warnings, on stderr (a gate's captured output)."""
     for warning in warnings:
-        print(f"ddflow: warning: {warning}", file=sys.stderr)
+        sys.stderr.write(f"ddflow: warning: {warning}\n")
 
 
 def ensure_room_active() -> None:
