@@ -321,7 +321,7 @@ def _commit_state(root: Path, shard: Path, event_id: str) -> str:
         rel = shard.resolve().relative_to(toplevel.resolve()).as_posix()
     except ValueError:
         return "unknown"
-    hist = GIT.run(toplevel, "log", "-n", "1", "--all", "-S", event_id, "--format=%H")
+    hist = GIT.run(toplevel, "log", "-n", "1", "--all", "-S", event_id, "--format=%H", "--", rel)
     if hist.ok and hist.text().strip():
         return "committed"
     head_state = _head_commit_state(toplevel, rel, event_id)
