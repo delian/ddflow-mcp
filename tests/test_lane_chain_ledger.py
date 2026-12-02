@@ -10,10 +10,14 @@ from conftest import run_cli
 
 from ddflow.api import batch
 from ddflow.api.knowledge import bug_invalid
+from ddflow.api.lane_assignment import lane_assign
 from ddflow.api.rename import rename
+from ddflow.config import Config
 from ddflow.core.events import Event
 from ddflow.infra.log import EventLog
 from ddflow.infra.log._lock import _HELD, _held_key
+from ddflow.infra.procowner import Instance
+from ddflow.services.lanes import owner as OW
 from ddflow.services.lanes.chain_records import ChainLedger
 from ddflow.surfaces.mcp import Server
 
@@ -111,6 +115,27 @@ def test_session_assignment_is_shared_and_refuses_a_peer(repo):
     records = [event for event in EventLog(repo).read_all() if event.kind == "lane.assigned"]
     assert len(records) == 1
     assert records[0].data["controller"] == "controller"
+
+
+def test_assignment_recognizes_the_process_of_a_legacy_owner(repo, monkeypatch):
+    _run(repo, "init")
+    _run(repo, "task", "add", "First", "--title", "First test task", "--globs", "first.py")
+    log = EventLog(repo, "controller")
+    legacy = Instance("", "boot", "namespace", "host", 123, "start")
+    assert OW.record_claim(log, Config.load(repo), "delivery", legacy) is not None
+
+    peer = replace(legacy, session="peer", pid=124)
+    monkeypatch.setattr(OW, "current_instance", lambda _cfg: peer)
+    refused = lane_assign(repo, "delivery", "First", agent="controller")
+    assert refused.exit == 3 and "belongs to another controller" in refused.reason
+    assert not any(e.kind == "lane.assigned" for e in log.read_all())
+
+    discovered = replace(legacy, session="discovered")
+    monkeypatch.setattr(OW, "current_instance", lambda _cfg: discovered)
+    assigned = lane_assign(repo, "delivery", "First", agent="controller")
+    assert assigned.ok, assigned.reason
+    (record,) = [e for e in log.read_all() if e.kind == "lane.assigned"]
+    assert record.data["controller"] == "discovered"
 
 
 def test_opaque_handle_is_redacted_before_append_and_can_be_hidden_by_the_knob(repo):
