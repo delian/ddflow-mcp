@@ -287,6 +287,29 @@ def _has_event_id(text: str, event_id: str) -> bool:
     return False
 
 
+def _head_commit_state(toplevel: Path, rel: str, event_id: str) -> str:
+    head = GIT.run(toplevel, "rev-parse", "--verify", "HEAD")
+    if not head.ok:
+        err = (head.err or "").lower()
+        return "uncommitted" if ("needed a single revision" in err or "unknown revision" in err) else "unknown"
+    res = GIT.run(toplevel, "show", f"HEAD:{rel}")
+    if res.ok:
+        return "committed" if _has_event_id(res.text(), event_id) else "uncommitted"
+    err = (res.err or "").lower()
+    return "uncommitted" if ("does not exist" in err or "not in 'head'" in err) else "unknown"
+
+
+def _index_commit_state(toplevel: Path, rel: str, event_id: str) -> str:
+    ls = GIT.run(toplevel, "ls-files", "--error-unmatch", rel)
+    if not ls.ok:
+        err = (ls.err or "").lower()
+        return "uncommitted" if "did not match any file" in err else "unknown"
+    idx = GIT.run(toplevel, "show", f":{rel}")
+    if not idx.ok:
+        return "unknown"
+    return "staged" if _has_event_id(idx.text(), event_id) else "uncommitted"
+
+
 def _commit_state(root: Path, shard: Path, event_id: str) -> str:
     """Return 'committed', 'staged', 'uncommitted', or 'unknown' (fail-closed)."""
     top = GIT.run(root, "rev-parse", "--show-toplevel")
@@ -298,34 +321,13 @@ def _commit_state(root: Path, shard: Path, event_id: str) -> str:
         rel = shard.resolve().relative_to(toplevel.resolve()).as_posix()
     except ValueError:
         return "unknown"
-    # Check reachable git history across refs first (catches renames / other branches too).
     hist = GIT.run(toplevel, "log", "-n", "1", "--all", "-S", event_id, "--format=%H")
     if hist.ok and hist.text().strip():
         return "committed"
-    head = GIT.run(toplevel, "rev-parse", "--verify", "HEAD")
-    if head.ok:
-        res = GIT.run(toplevel, "show", f"HEAD:{rel}")
-        if res.ok and _has_event_id(res.text(), event_id):
-            return "committed"
-        if not res.ok:
-            err = (res.err or "").lower()
-            if "does not exist" not in err and "not in 'head'" not in err:
-                return "unknown"
-    else:
-        err = (head.err or "").lower()
-        if "needed a single revision" not in err and "unknown revision" not in err:
-            return "unknown"
-    # Check the git index: a staged blob would be committed by `git commit` unredacted.
-    ls = GIT.run(toplevel, "ls-files", "--error-unmatch", rel)
-    if not ls.ok:
-        err = (ls.err or "").lower()
-        return "uncommitted" if "did not match any file" in err else "unknown"
-    idx = GIT.run(toplevel, "show", f":{rel}")
-    if not idx.ok:
-        return "unknown"
-    if _has_event_id(idx.text(), event_id):
-        return "staged"
-    return "uncommitted"
+    head_state = _head_commit_state(toplevel, rel, event_id)
+    if head_state != "uncommitted":
+        return head_state
+    return _index_commit_state(toplevel, rel, event_id)
 
 
 def session_redact(
