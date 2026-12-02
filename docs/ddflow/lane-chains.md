@@ -94,7 +94,7 @@ that launched the lane. The committed log applies its redaction rules before the
 appear in `ddflow lanes --json`.
 
 The lane row carries `controller`, `handle`, `chain`, a zero-based `cursor`, and
-`next_item`. Completion moves the cursor and records `lane.chain.advanced` or
+`next_item`. Local and pull request completion move the cursor and record `lane.chain.advanced` or
 `lane.chain.ended` in the same write. Once all items are complete, the cursor equals the
 chain length and `next_item` is empty. If the next item is removed or abandoned, the
 assignment ends with the cursor unchanged and no successor. This includes batch changes,

@@ -121,6 +121,7 @@ class ChainLedger:
             current is None
             or current.id != event.data.get("assignment")
             or not current.next_item
+            or current.next_item != event.data.get("item")
             or type(cursor) is not int
         ):
             return
