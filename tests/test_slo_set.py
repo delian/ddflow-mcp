@@ -12,6 +12,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from lanes_fixture import T0, Log
@@ -21,6 +23,7 @@ from ddflow.core.model import fold
 from ddflow.services.metrics.facts import collect
 from ddflow.services.metrics.providers import Context
 from ddflow.services.metrics.slo import assess
+from ddflow.services.metrics.summary import outcome_table
 
 H = 3600.0
 
@@ -193,3 +196,67 @@ def test_stuck_lanes_counts_only_quiet_holders_of_live_leases():
     cfg.lanes.idle_s = 0
     row = next(row for row in assess(ctx)["sli"] if row["name"] == "stuck_lanes")
     assert row["value"] == 0
+
+
+def test_command_latency_note_does_not_name_done_pm_sampler():
+    data = assess(_ctx(_good_week(), T0 + 13 * H))
+    row = next(r for r in data["sli"] if r["name"] == "command_latency_p95")
+    assert row["note"] == "per-command wall samples not in event fold (PM-report-wire)"
+    assert "PM-sampler" not in row["note"]
+    assert "not collected yet" not in row["note"]
+
+
+def test_worst_unavailable_ignores_non_pipeline_gate_ids():
+    """Ba5153af4e1: gate ids outside any pipeline (like 'triage') must not drive
+    gate_unavailable_rate."""
+    log = _good_week()
+    for n in range(12):
+        tid = f"TR{n:02d}"
+        log.add("task.added", tid, "lead", T0 + n * H - 5, title="tr", body="x", globs=[])
+        log.add(
+            "gate.unavailable",
+            tid,
+            "a1",
+            T0 + n * H + 10,
+            gate="triage",
+            by="a1",
+            reason="no triage",
+        )
+    data = assess(_ctx(log, T0 + 13 * H))
+    row = next(r for r in data["sli"] if r["name"] == "gate_unavailable_rate")
+    assert row["value"] == pytest.approx(0.0)
+    assert row["breached"] is False
+
+
+def test_unavailable_rate_excludes_skipped_verdicts_from_denominator():
+    """Ba5153af4e1: unavailable_rate is unavailable / RAN (skips excluded from both the
+    denominator and the min_samples floor)."""
+    log = Log()
+    t = T0
+    verdicts = ["passed"] * 7 + ["unavailable"] * 3 + ["skipped"] * 10
+    for n, kind in enumerate(verdicts):
+        tid = f"U{n:02d}"
+        log.add("task.added", tid, "lead", t - 5, title="u", body="x", globs=[])
+        log.claim("a1", tid, t, "")
+        log.add(f"gate.{kind}", tid, "a1", t + 10, gate="ci", by="a1", reason="r")
+        log.complete("a1", tid, t + 20)
+        log.release("a1", tid, t + 21)
+        t += H
+    ctx = _ctx(log, t)
+    ci_row = next(r for r in outcome_table(ctx, "gate") if r["group"] == "ci")
+    assert ci_row["unavailable_rate"] == pytest.approx(3 / 10)
+
+    sli_row = next(r for r in assess(ctx)["sli"] if r["name"] == "gate_unavailable_rate")
+    assert sli_row["value"] == pytest.approx(3 / 10)
+    assert sli_row["breached"] is True
+
+    # Below the RAN floor (5 passed + 10 skipped => 5 RAN < 10 min_samples): None, not 0.0
+    thin = Log()
+    t2 = T0
+    for n, kind in enumerate(["passed"] * 5 + ["skipped"] * 10):
+        tid = f"S{n:02d}"
+        thin.add("task.added", tid, "lead", t2 - 5, title="s", body="x", globs=[])
+        thin.add(f"gate.{kind}", tid, "a1", t2 + 10, gate="ci", by="a1", reason="r")
+        t2 += H
+    thin_ci = next(r for r in outcome_table(_ctx(thin, t2), "gate") if r["group"] == "ci")
+    assert thin_ci["unavailable_rate"] is None

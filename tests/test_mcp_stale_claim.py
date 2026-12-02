@@ -213,3 +213,79 @@ def test_an_argument_error_on_a_stale_server_says_it_may_have_taken_effect(
     monkeypatch.setattr(Server, "_invoke", boom)
     res = _call(Server(project), {"id": "T1", "as_agent": "me"}, name="ddflow_heartbeat")
     assert "may already have taken effect" in _text(res)
+
+
+def test_stale_server_claim_preserves_here_broke_and_claim_notes(
+    project: Path, stale: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B9db1e4d066: fresh-process claim JSON must keep `here`, `broke`, and `claim_notes`."""
+    from ddflow.core.outcome import OK, Outcome
+    from ddflow.surfaces.declared.lifecycle_cli import claim_body
+
+    _break_in_process(monkeypatch)
+    res = _call(Server(project), {"id": "T1", "as_agent": "me"})
+    assert res["_meta"]["exit"] == 0, _text(res)
+    body = json.loads(res["content"][0]["text"])
+    assert body["here"] is False
+    assert body["broke"] == []
+    assert body["claim_notes"] is None
+
+    # Re-claiming from inside T1's worktree through the fresh process sets here=True.
+    wt = project / ".ddflow" / "worktrees" / "T1"
+    res2 = _call(Server(project, "me", called_from=wt), {"id": "T1"})
+    assert res2["_meta"]["exit"] == 0, _text(res2)
+    body2 = json.loads(res2["content"][0]["text"])
+    assert body2["here"] is True
+
+    # Non-empty broke and claim_notes are preserved by claim_body.
+    out = Outcome(
+        OK,
+        data={
+            "item": "T1",
+            "holder": "me",
+            "worktree": str(wt),
+            "branch": "ddflow/T1",
+            "base": "main",
+            "rebound": True,
+            "here": True,
+            "port": None,
+            "port_advice": "",
+            "broke": [{"item": "T0", "holder": "old", "idle_s": 999}],
+            "claim_notes": [{"guard": "drift", "text": "heads up"}],
+            "globs": ["a.txt"],
+            "tree": {"why": "rebound"},
+        },
+    )
+    projected = claim_body(out, {})
+    assert projected["here"] is True
+    assert projected["broke"] == [{"item": "T0", "holder": "old", "idle_s": 999}]
+    assert projected["claim_notes"] == [{"guard": "drift", "text": "heads up"}]
+
+
+def test_stale_server_forwards_allow_older_version(
+    project: Path, stale: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B9db1e4d066: fresh-process route forwards `allow_older_version` end-to-end and rejects non-strings."""
+    from test_upgrade_stamp import stamp_newer
+
+    stamp_newer(project)
+    _break_in_process(monkeypatch)
+
+    # Without allow_older_version, the fresh CLI refuses the skewed write with exit 3.
+    refused = _call(Server(project), {"id": "T1", "as_agent": "me"})
+    assert refused["_meta"]["exit"] == 3, _text(refused)
+
+    # Non-string allow_older_version returns the same bad-arguments error as the in-process path.
+    bad = _call(Server(project), {"id": "T1", "as_agent": "me", "allow_older_version": True})
+    assert bad["isError"] is True
+    assert "bad arguments: allow_older_version must be a string" in _text(bad)
+
+    # Real fresh-process execution with allow_older_version overrides skew and succeeds.
+    res = _call(
+        Server(project),
+        {"id": "T1", "as_agent": "me", "allow_older_version": "operator insisted"},
+    )
+    assert res["isError"] is False and res["_meta"]["exit"] == 0, _text(res)
+    assert _events(project, "skew.overridden") == 1
+    code, shown, _ = run_cli(project, "show", "T1")
+    assert code == 0 and "lease me" in shown

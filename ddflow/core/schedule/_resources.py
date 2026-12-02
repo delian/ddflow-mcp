@@ -11,16 +11,25 @@ from ..records import SIGHTINGS_THAT_CONFIRM
 def parse_resources(specs: list[str]) -> dict[str, int]:
     """`["gpu:4", "vllm-fleet"]` -> `{"gpu": 4, "vllm-fleet": 1}`. Repeats add up.
 
-    A count that is not a positive integer is a ValueError: silently reading `gpu:four`
-    as 1 would let a claim through that the operator meant to be large.
+    Stored `name=count` specs with a positive decimal count reserve the same resource.
+    Other legacy spellings keep their literal names.
+    Colon-delimited counts require a positive integer. Invalid counts raise ValueError
+    so a request such as `gpu:four` cannot reserve just one.
     """
     out: dict[str, int] = {}
     for spec in specs:
-        name, _, count = spec.strip().partition(":")
+        name, separator, count = spec.strip().partition(":")
         name = name.strip()
         if not name:
             continue
         n = int(count) if count.strip() else 1
+        if not separator:
+            legacy_name, _, legacy_count = name.partition("=")
+            legacy_name = legacy_name.strip()
+            if legacy_name and legacy_count.strip().isdecimal():
+                legacy_n = int(legacy_count)
+                if legacy_n > 0:
+                    name, n = legacy_name, legacy_n
         if n < 1:
             raise ValueError(f"resource {spec!r}: the count must be a positive integer")
         out[name] = out.get(name, 0) + n
@@ -29,7 +38,7 @@ def parse_resources(specs: list[str]) -> dict[str, int]:
 
 def problem(specs: list[str]) -> str:
     """Why ``specs`` cannot be an item's resources, or ""."""
-    # Only NEW input: a stored `gpu=1` (from before this check) must still parse, as a name.
+    # Validate new input. The parser also reads counts already stored in older events.
     for spec in specs:
         if "=" in spec:
             name, _, cap = spec.partition("=")

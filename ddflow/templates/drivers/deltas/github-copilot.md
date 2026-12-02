@@ -59,8 +59,10 @@ That is a one-time manual step no adopter can perform for you; paste the same JS
 --model <m> --allow-tool write --allow-tool shell --allow-tool ddflow --deny-tool 'shell(git push)'
 --output-format json` in the lane worktree with the task on stdin, and a lane-private `COPILOT_HOME`
 whose `mcp-config.json` holds only ddflow's MCP server (probed on 1.0.116, 2026-11-26). The home holds
-no GitHub login: a lane needs a token variable or a BYOK provider; a route endpoint is not handed over
-yet (B7921b946e6). ACP is a separate lane transport (COP-acp-lane).
+no GitHub login: a lane needs a token variable or a BYOK provider; a route lane hands over its
+endpoint as `COPILOT_PROVIDER_BASE_URL` with `COPILOT_PROVIDER_TYPE=openai` (and any configured
+route key as `COPILOT_PROVIDER_API_KEY`; keyless routes need no key variable). ACP is a separate
+lane transport (COP-acp-lane).
 
 **Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
 person's stop) run `ddflow stop`; the driver's section 4 says what it does.

@@ -97,11 +97,15 @@
          },
          "landed": {
           "type": "string",
-          "description": "A commit already on the base that holds the fix (the fix task was claimed after it landed): the test must fail on ..."
+          "description": "Repair on the base. Test must fail on its first parent and pass on the repair. Ends the fix task."
+         },
+         "fix_commit": {
+          "type": "string",
+          "description": "Unmerged repair commit. Test must fail on its first parent and pass on the branch head."
          },
          "lint_exempt": {
           "type": "string",
-          "description": "For a CI-filed LINT bug (a check that is not a test, e.g. ..."
+          "description": "For CI lint failures, record what made the check green. Replaces regression_test."
          },
          "mutation": {
           "type": "string",
