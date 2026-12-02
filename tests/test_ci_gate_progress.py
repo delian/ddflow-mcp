@@ -226,4 +226,3 @@ def test_guarded_binds_distinct_run_identity_for_ci_and_restores_env(monkeypatch
 
     assert GR._guarded(None, _cfg(), None, "lane-x", None, "it", "critic", **run) == "done"
     assert seen_ids[2] == "outer-id"
-
