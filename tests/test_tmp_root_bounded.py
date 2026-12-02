@@ -314,8 +314,13 @@ def test_a_malformed_unreadable_or_racy_root_is_unavailable_not_empty(tmp_path, 
         got = TR.usage(lane)
         assert got.error and "read" in got.error
         assert str(lane) not in got.error and str(nested) not in got.error
-        with pytest.raises(TR.TmpError, match="could not be measured"):
-            TR._check(lane, "me", 1000)
+        warnings: list[str] = []
+        if isinstance(error, FileNotFoundError):  # a vanished directory is a race: best effort
+            TR._check(lane, "me", 1000, warnings)
+            assert warnings and "changed while it was measured" in warnings[0]
+        else:  # an unreadable one is not
+            with pytest.raises(TR.TmpError, match="could not be measured"):
+                TR._check(lane, "me", 1000)
         monkeypatch.undo()
 
 
@@ -342,10 +347,12 @@ def test_a_directory_that_changes_mid_walk_is_not_a_passing_snapshot(tmp_path, m
 
     monkeypatch.setattr(Path, "iterdir", mutate_after_first_entry)
     got = TR.usage(root)
-    assert measurements == 1 and got.error and "changed" in got.error
-    with pytest.raises(TR.TmpError, match="could not be measured"):
-        TR._check(root, "me", 1000)
-    assert measurements == 2
+    assert measurements == 1 and got.error and "changed" in got.error  # strict reading
+    warnings: list[str] = []
+    TR._check(root, "me", 1000, warnings)  # admission is best effort: said, not refused
+    assert measurements == 2 and warnings and "lane me" in warnings[0]
+    with pytest.raises(TR.TmpError, match="past"):  # still bounded: the bytes it saw count
+        TR._check(root, "me", 1)
 
 
 def test_measurement_failures_never_authorize_cache_or_run_removal(tmp_path, monkeypatch):

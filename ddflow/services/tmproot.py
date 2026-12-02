@@ -452,8 +452,13 @@ def ensure_room(repo: Path, cfg: Config, lane: str) -> None:
     _check(lane_dir(repo, cfg, lane), lane, int(cfg.tmp.max_bytes))
 
 
-def _check(path: Path, lane: str, cap: int) -> None:
-    got = usage(path)
+def _check(path: Path, lane: str, cap: int, warnings: list[str] | None = None) -> None:
+    """Refuse a lane folder past ``cap`` or one whose size cannot be read at all. A folder that
+    other writers (a baseline suite) change while it is measured is a best-effort figure: the
+    race is said in ``warnings`` and is no refusal; an unreadable folder still is."""
+    got = usage(path, tolerant=True)
+    if got.skipped and not got.error and warnings is not None:
+        warnings.append(_race_warning(got, f"the temp folder of lane {lane}"))
     if got.error or got.truncated or got.bytes > cap:
         named = ", ".join(f"{n} ({b} bytes)" for n, b in got.top)
         if got.error:
@@ -483,9 +488,9 @@ def ensure_room_active() -> None:
         path, cap, repo, cfg = _OPEN[-1]
         warnings: list[str] = []
         trim_cache(repo, cfg, warnings)
+        _check(path, path.name, cap, warnings)
         for warning in warnings:
             print(f"ddflow: warning: {warning}", file=sys.stderr)
-        _check(path, path.name, cap)
 
 
 def report(repo: Path, cfg: Config, lane: str) -> dict[str, Any]:
@@ -705,9 +710,9 @@ def finish_pytest_run(repo: Path, cfg: Config, current: Path, *, green: bool, no
     return RunEnd(current.name, got.bytes, got.files, green, tuple(kept), tuple(removed))
 
 
-def _race_warning(got: Usage) -> str:
+def _race_warning(got: Usage, what: str = "the temporary cache") -> str:
     return (
-        f"the temporary cache changed while it was measured ({got.skipped} entries vanished or "
+        f"{what} changed while it was measured ({got.skipped} entries vanished or "
         f"changed; the {got.files} files counted, {got.bytes} bytes, are a best-effort figure)"
     )
 

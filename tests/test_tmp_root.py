@@ -513,3 +513,32 @@ def test_a_concurrent_writer_and_deleter_never_fail_the_cache_measurement(tmp_pa
         stop.set()
         for t in threads:
             t.join()
+
+
+def test_admission_survives_a_baseline_writer_churning_the_lane_folder(tmp_path):
+    import threading
+
+    repo = tmp_path / "proj"
+    cfg = _cfg(max_bytes=10**9)
+    lane = TR.lane_dir(repo, cfg, "me", create=True)
+    stop = threading.Event()
+
+    def churn():
+        i = 0
+        while not stop.is_set():
+            d = lane / f"pytest-of-u-{i % 20}"
+            d.mkdir(exist_ok=True)
+            (d / "f").write_bytes(b"z" * 10)
+            shutil.rmtree(d, ignore_errors=True)
+            i += 1
+
+    writers = [threading.Thread(target=churn) for _ in range(3)]
+    for t in writers:
+        t.start()
+    try:
+        for _ in range(200):
+            TR._check(lane, "me", 10**9, [])  # never a TmpError while below the cap
+    finally:
+        stop.set()
+        for t in writers:
+            t.join()
