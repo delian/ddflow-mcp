@@ -1,0 +1,163 @@
+"""DX-docs-comment-only-skip-by-default: a change that cannot alter behaviour (documents,
+comments, docstrings, formatting, ddflow's own event log) triggers no whole-suite ci, no cross-
+family review and no test run -- unless a test READS what changed (lesson L0fcf86afa6), and then
+exactly the tests that read it run."""
+
+from __future__ import annotations
+
+import subprocess
+
+from conftest import run_cli
+from test_trivial_tier import _commit, _state, _with_ci, _worktree_change
+
+from ddflow.config import Config
+from ddflow.core.model import Item
+from ddflow.infra import worktree as W
+from ddflow.services import completion as CO
+from ddflow.services import gates as G
+from ddflow.services import testscope as TSC
+from ddflow.services.docsonly import diff_is_docs_only, diff_is_trivial
+
+
+def _paths(repo, it):
+    return CO.changed_paths(repo, it)
+
+
+def _tree(repo):
+    return W.load_path(repo, _state(repo).items["T1"].worktree)
+
+
+def _scope(repo, cfg):
+    st = _state(repo)
+    return TSC.unit_tests_scope(cfg, st, st.items["T1"], "pytest tests/ -q", _tree(repo))
+
+
+def _status(repo, cfg):
+    it = _state(repo).items["T1"]
+    return G.status(_state(repo), cfg, "T1", None, diff=lambda: _paths(repo, it), repo=repo)
+
+
+def _add_commit(tree, path: str, content: str) -> None:
+    f = tree / path
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(content)
+    subprocess.run(["git", "-C", str(tree), "add", path], check=True)
+    subprocess.run(["git", "-C", str(tree), "commit", "-qm", "more"], check=True)
+
+
+DOC_OLD = 'def f():\n    """Old words."""\n    return 1\n'
+DOC_NEW = 'def f():\n    """New words, longer."""\n    return 1\n'
+
+
+def test_a_docstring_only_change_is_trivial(repo):
+    cfg = _with_ci(Config.load(repo))
+    it = _worktree_change(repo, "src/mod.py", DOC_OLD, DOC_NEW)
+    assert diff_is_trivial(it, cfg, repo, _paths(repo, it))
+    s = _status(repo, cfg)
+    assert "ci" not in s.pipeline and "critic" not in s.pipeline, s.pipeline
+
+
+def test_a_docstring_edit_that_changes_code_is_not_trivial(repo):
+    cfg = _with_ci(Config.load(repo))
+    it = _worktree_change(repo, "src/mod.py", DOC_OLD, DOC_NEW.replace("return 1", "return 2"))
+    assert not diff_is_trivial(it, cfg, repo, _paths(repo, it))
+
+
+def test_removing_a_docstring_is_trivial_and_a_new_function_is_not(repo):
+    cfg = _with_ci(Config.load(repo))
+    it = _worktree_change(repo, "src/mod.py", DOC_OLD, "def f():\n    return 1\n")
+    assert diff_is_trivial(it, cfg, repo, _paths(repo, it))
+    tree = _tree(repo)
+    _add_commit(tree, "src/mod.py", "def f():\n    return 1\n\n\ndef g():\n    pass\n")
+    assert not diff_is_trivial(it, cfg, repo, _paths(repo, it))
+
+
+def test_docs_beside_a_comment_only_change_is_trivial(repo):
+    cfg = _with_ci(Config.load(repo))
+    it = _worktree_change(repo, "src/mod.py", "x = 1\n# a\n", "x = 1\n# b\n")
+    _add_commit(_tree(repo), "docs/note.md", "hello\n")
+    assert diff_is_trivial(it, cfg, repo, _paths(repo, it))
+    assert "ci" not in _status(repo, cfg).pipeline
+
+
+def test_docs_beside_a_logic_change_is_not_trivial(repo):
+    cfg = _with_ci(Config.load(repo))
+    it = _worktree_change(repo, "src/mod.py", "x = 1\n", "x = 2\n")
+    _add_commit(_tree(repo), "docs/note.md", "hello\n")
+    assert not diff_is_trivial(it, cfg, repo, _paths(repo, it))
+
+
+def test_an_event_log_only_change_is_docs_only(cfg):
+    it = Item(id="X", kind="task", title="t", globs=["src/**"])
+    assert diff_is_docs_only(it, cfg, [".ddflow/events/a.jsonl"])
+    assert diff_is_docs_only(it, cfg, [".ddflow/events/a.jsonl", "docs/a.md"])
+    assert not diff_is_docs_only(it, cfg, [".ddflow/events/a.jsonl", "src/a.py"])
+
+
+def test_a_comment_only_change_no_test_reads_runs_no_test(repo):
+    """Before: 'no test reaches its change' fell through to the WHOLE suite."""
+    cfg = Config.load(repo)
+    _worktree_change(repo, "src/mod.py", "x = 1\n# a\n", "x = 1\n# b\n")
+    sc = _scope(repo, cfg)
+    assert sc.scope == "covered", (sc.scope, sc.why)
+    assert "no-behavior-change" in sc.covered_by + sc.why
+
+
+def test_a_comment_only_change_runs_only_the_tests_that_read_the_file(repo):
+    cfg = Config.load(repo)
+    _commit(repo, "tests/test_mod.py", "from src import mod\n\n\ndef test_a():\n    assert mod\n")
+    _commit(
+        repo,
+        "tests/test_reads.py",
+        'from pathlib import Path\n\n\ndef test_b():\n    Path("src/mod.py").read_text()\n',
+    )
+    _worktree_change(repo, "src/mod.py", "x = 1\n# a\n", "x = 1\n# b\n")
+    sc = _scope(repo, cfg)
+    assert sc.scope == "selected", (sc.scope, sc.why)
+    assert [t.path for t in sc.tests] == ["tests/test_reads.py"], sc.tests
+
+
+def test_a_docstring_only_change_still_runs_the_tests_it_reaches(repo):
+    cfg = Config.load(repo)
+    _commit(repo, "tests/test_mod.py", "from src import mod\n\n\ndef test_a():\n    assert mod\n")
+    _worktree_change(repo, "src/mod.py", DOC_OLD, DOC_NEW)
+    sc = _scope(repo, cfg)
+    assert sc.scope == "selected", (sc.scope, sc.why)
+    assert "tests/test_mod.py" in [t.path for t in sc.tests]
+
+
+def test_a_logic_change_keeps_the_whole_suite_fallback(repo):
+    cfg = Config.load(repo)
+    _worktree_change(repo, "src/mod.py", "x = 1\n", "x = 2\n")
+    assert _scope(repo, cfg).scope == "full"
+
+
+def test_a_doc_no_test_reads_owes_no_unit_tests(repo):
+    cfg = _with_ci(Config.load(repo))
+    run_cli(repo, "init")
+    _commit(repo, "tests/test_x.py", "def test_x():\n    assert True\n")
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "docs/**")
+    assert run_cli(repo, "claim", "T1", agent="a1")[0] == 0
+    _add_commit(_tree(repo), "docs/guide.md", "words\n")
+    pipe = _status(repo, cfg).pipeline
+    assert "unit_tests" not in pipe and "ci" not in pipe, pipe
+
+
+def test_a_doc_a_test_reads_owes_the_tests_that_read_it(repo):
+    """Lesson L0fcf86afa6: a docs edit can break main when a test reads the file."""
+    cfg = _with_ci(Config.load(repo))
+    run_cli(repo, "init")
+    _commit(
+        repo,
+        "tests/test_guide.py",
+        'from pathlib import Path\n\n\ndef test_g():\n    Path("docs/guide.md").read_text()\n',
+    )
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "docs/**")
+    assert run_cli(repo, "claim", "T1", agent="a1")[0] == 0
+    _add_commit(_tree(repo), "docs/guide.md", "words\n")
+    s = _status(repo, cfg)
+    assert "unit_tests" in s.pipeline and "ci" not in s.pipeline, s.pipeline
+    assert "rubber_duck" not in s.pipeline and "critic" not in s.pipeline
+    sc = _scope(repo, cfg)
+    assert sc.scope == "selected", (sc.scope, sc.why)
+    assert [t.path for t in sc.tests] == ["tests/test_guide.py"]

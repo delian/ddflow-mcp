@@ -15,6 +15,8 @@ from ..core.bookkeeping import is_state
 from ..core.globs import inside
 from ..core.model import Item
 from ..infra import worktree as W
+from .ci import testscope_reads as READS
+from .testselect import is_test_file
 
 #: The gates a TRIVIAL change (format-only / docs / comment, hence behavior-preserving)
 #: skips: the two cross-family review gates and the whole-suite ci gate. Everything else
@@ -60,8 +62,15 @@ def _item_tree(item: Item, repo) -> Path | None:
 
 
 def diff_is_trivial(item: Item, cfg: Config, repo, paths: list[str] | None) -> bool:
-    """Did this TASK change no behavior -- every changed path a document (`diff_is_docs_only`),
-    else a format-only or comment-only edit? Such a change runs the TRIVIAL tier: it skips
+    """Did this TASK change no behavior (`trivial_kind` names which way)? See there."""
+    return bool(trivial_kind(item, cfg, repo, paths))
+
+
+def trivial_kind(item: Item, cfg: Config, repo, paths: list[str] | None) -> str:
+    """How this TASK changed no behavior: "docs" (every path a document or ddflow record),
+    "comment" (format-only or comment-only code, beside any documents), "docstring" (as
+    "comment", but a docstring changed too, and a docstring is data a test can read), or "" (it
+    may change behavior). Such a change runs the TRIVIAL tier: it skips
     the cross-family review (`rubber_duck` + `critic`) and the whole-suite `ci`, and still
     owes a SCOPED `unit_tests` run and a no-behavior-change declaration (`completion.verdict`
     records it). A logic change -- one whose diff changes code -- is never trivial: the
@@ -70,18 +79,18 @@ def diff_is_trivial(item: Item, cfg: Config, repo, paths: list[str] | None) -> b
     qualify, and so does a tree with uncommitted work the committed-diff path list cannot
     name (an untracked file, or a dirty tracked file outside the change)."""
     if item.kind != "task" or item.promote_to:
-        return False
+        return ""
     if not paths:
-        return False
+        return ""
     tree = _item_tree(item, repo)
     if tree is None:
         # No tree to inspect: a pure path-list judgement. Uncommitted work lives in a
         # tree; with none there is none to fail closed on.
-        return diff_is_docs_only(item, cfg, list(paths))
+        return "docs" if diff_is_docs_only(item, cfg, list(paths)) else ""
     if _uncommitted_not_in(tree):
-        return False
+        return ""
     if diff_is_docs_only(item, cfg, paths):
-        return True
+        return "docs"
     base = item.base or W.default_branch(repo)
     # A tree whose HEAD IS the base holds no committed change of this item to judge: the
     # item already landed (the primary checkout after `merge`), so base-vs-HEAD is empty and
@@ -89,11 +98,21 @@ def diff_is_trivial(item: Item, cfg: Config, repo, paths: list[str] | None) -> b
     head = W.git(tree, "rev-parse", "HEAD")
     basecommit = W.git(tree, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")
     if not head.ok or not basecommit.ok or head.out == basecommit.out:
-        return False
-    return _is_format_or_comment(tree, base, paths)
+        return ""
+    return _is_format_or_comment(tree, base, paths, _inert_paths(cfg, paths))
 
 
-def _ast_unchanged(tree, base: str, paths: list[str]) -> bool:
+def _inert_paths(cfg: Config, paths: list[str]) -> set[str]:
+    """The ``paths`` that are no code: ddflow's own records and `[gates].doc_globs` documents
+    other than Python files. Beside format-only code they do not stop the trivial tier."""
+    return {
+        p
+        for p in paths
+        if is_state(p) or (not p.endswith(".py") and any(inside(p, d) for d in cfg.gates.doc_globs))
+    }
+
+
+def _ast_unchanged(tree, base: str, paths: list[str], *, docstrings: bool = False) -> bool:
     """True when every changed path is a Python file whose AST is the same at ``base`` and at
     HEAD -- so the change is format-only or comment-only (a `#` comment is not in the AST, and
     ``ast`` does not record whitespace or indentation). The AST is the one thing a formatter and
@@ -111,22 +130,40 @@ def _ast_unchanged(tree, base: str, paths: list[str]) -> bool:
             return False
         before = _show(tree, base, p)
         after = _show(tree, "HEAD", p)
-        if before is None or after is None or not _py_ast_equal(before, after):
+        if before is None or after is None or not _py_ast_equal(before, after, docstrings):
             return False
     return True
 
 
-def _py_ast_equal(before: bytes, after: bytes) -> bool:
+def _without_docstrings(mod: ast.AST) -> ast.AST:
+    """``mod`` with every module, class and function docstring removed (an emptied body keeps a
+    ``pass``): two sources then match when they differ only in those documents."""
+    for node in ast.walk(mod):
+        body = getattr(node, "body", None)
+        if not isinstance(node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        if body and isinstance(body[0], ast.Expr):
+            val = body[0].value
+            if isinstance(val, ast.Constant) and isinstance(val.value, str):
+                node.body = body[1:] or [ast.Pass()]
+    return mod
+
+
+def _py_ast_equal(before: bytes, after: bytes, docstrings: bool = False) -> bool:
     """Do two Python sources describe the same module AND the same shebang? ``ast.parse`` is
     given the RAW byte content, so PEP 263 encoding-cookie detection applies and distinct
     non-UTF-8 bytes never collapse (the string values a latin-1 file holds are read as the
     bytes they are, not as U+FFFD). Comments and whitespace are still absent from the AST, so
     AST equality is exactly "no behavior change" for a formatter or a `#` comment edit; a
-    docstring IS in the AST, so a docstring edit is behavior. The shebang (line 0 at column 0,
+    docstring IS in the AST, so it is equal only when ``docstrings`` strips them first (a
+    docstring edit is "docstring", not "comment": a test can read it, as help text). The shebang (line 0 at column 0,
     the interpreter that runs the file on exec) is the one semantic comment the AST ignores,
     so it is part of the signature and changed by a leading space."""
     try:
-        if ast.dump(ast.parse(before)) != ast.dump(ast.parse(after)):
+        one, two = ast.parse(before), ast.parse(after)
+        if docstrings:
+            one, two = _without_docstrings(one), _without_docstrings(two)
+        if ast.dump(one) != ast.dump(two):
             return False
     except (SyntaxError, ValueError, TypeError, MemoryError):
         return False
@@ -173,18 +210,24 @@ def _is_regular(tree, ref: str, path: str) -> bool:
     return _mode(tree, ref, path) in ("100644", "100755")
 
 
-def _is_format_or_comment(tree, base: str, paths: list[str]) -> bool:
-    """True when the item's own committed change to ``paths`` is format-only or comment-only.
-    Uncommitted edits fail closed (only the committed change is judged), and so does a new
-    file among ``paths`` (a file absent at ``base`` has no readable base side)."""
+def _is_format_or_comment(tree, base: str, paths: list[str], inert: set[str]) -> str:
+    """ "comment" or "docstring" when the item's own committed change to ``paths`` is format-only,
+    comment-only or (the latter) docstring-only code beside ``inert`` paths, else "". Uncommitted
+    edits fail closed (only the committed change is judged), and so does a new file among the
+    code (a file absent at ``base`` has no readable base side)."""
+    code = [p for p in paths if p not in inert]
+    if not code:
+        return ""
     # `:(literal)` on each path: `git diff` path args are glob patterns too, so a tracked
     # file that does not glob-match its own name (``[a].py`` as a char class) would read as
     # an empty diff and skip the dirty fail-close. Literal-match the dirty check the same
     # way `_mode` matches the mode check.
     tracked = W.git(tree, "diff", "HEAD", "--", *(f":(literal){p}" for p in paths))
     if not tracked.ok or tracked.out.strip():
-        return False
-    return _ast_unchanged(tree, base, paths)
+        return ""
+    if _ast_unchanged(tree, base, code):
+        return "comment"
+    return "docstring" if _ast_unchanged(tree, base, code, docstrings=True) else ""
 
 
 def diff_is_docs_only(item: Item, cfg: Config, paths: list[str] | None) -> bool:
@@ -199,7 +242,48 @@ def diff_is_docs_only(item: Item, cfg: Config, paths: list[str] | None) -> bool:
         return False
     if item.promote_to or not paths or not cfg.gates.doc_globs:
         return False
-    return all(any(inside(p, d) for d in cfg.gates.doc_globs) for p in paths)
+    # ddflow's own records (`.ddflow/`) are no code either: an event-log-only change is docs-only
+    return all(is_state(p) or any(inside(p, d) for d in cfg.gates.doc_globs) for p in paths)
+
+
+def tests_reading(
+    cfg: Config, tree: Path, paths: list[str]
+) -> tuple[dict[str, str], dict[str, str]]:
+    """``(picked, cut)`` test files and why, for a change that alters no behavior: the tests that
+    READ a changed file (`[gates].unit_tests_reads_index`: a doc, a template, a golden, the README,
+    lesson L0fcf86afa6) and the test files the change itself edits. Nothing else can fail on it,
+    so nothing else runs. ``cut`` holds the readers past `[gates].unit_tests_max_files`."""
+    code = [p for p in paths if not is_state(p)]
+    picked = {p: "a test file the change edits" for p in code if is_test_file(p)}
+    if cfg.gates.unit_tests_reads_index != "on":
+        return picked, {}
+    listed = GIT.files(tree, "all") or []
+    tests = [p for p in sorted(set(listed)) if is_test_file(p)]
+    found, cut = READS.readers(
+        READS.build(tree, tests), [p for p in code if not is_test_file(p)],
+        cap=cfg.gates.unit_tests_max_files,
+    )  # fmt: skip
+    for test, why in found.items():
+        picked.setdefault(test, why)
+    return picked, {t: w for t, w in cut.items() if t not in picked}
+
+
+def _with_readers(
+    item: Item, cfg: Config, repo, paths: list[str], doc_pipeline: list[str]
+) -> list[str]:
+    """``doc_pipeline``, plus `unit_tests` (before `merge`) when a test READS a changed document
+    (L0fcf86afa6: a docs edit broke main through a test that reads it). An item already merged
+    keeps the pipeline it ran."""
+    if "unit_tests" in doc_pipeline or item.landed_after:
+        return doc_pipeline
+    tree = _item_tree(item, repo)
+    if tree is None:
+        return doc_pipeline
+    picked, cut = tests_reading(cfg, tree, paths)
+    if not (picked or cut):
+        return doc_pipeline
+    at = doc_pipeline.index("merge") if "merge" in doc_pipeline else len(doc_pipeline)
+    return [*doc_pipeline[:at], "unit_tests", *doc_pipeline[at:]]
 
 
 def pipeline_by_diff(
@@ -225,7 +309,7 @@ def pipeline_by_diff(
         # so it does not fail closed on uncommitted work: `diff_is_trivial` below is the one
         # that checks for an untracked or dirty file beside the change, because only the
         # trivial tier skips review + whole-suite ci (rubber_duck).
-        chosen = doc_pipeline
+        chosen = _with_readers(item, cfg, repo, list(paths or []), doc_pipeline)
     elif diff_is_trivial(item, cfg, repo, paths):
         chosen = _trivial_pipeline(gates)
     return chosen, lambda: paths

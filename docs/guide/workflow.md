@@ -808,6 +808,32 @@ without a hand-recorded pass. What stands in for it is a fact: `complete <phase>
 while a finished task below it still has a branch the base lacks. An ordinary claimed
 task still needs `merge`.
 
+### Changes that cannot alter behaviour run no tests and no ci
+
+On by default, derived from the ACTUAL diff (never the declared globs), no knob to set: a
+task whose change cannot alter behaviour does not start the whole-suite `ci`, the cross-family
+review or a test run.
+
+* **Documents and ddflow's own records** (every path inside `[gates].doc_globs`, or under
+  `.ddflow/`, so an event-log-only change counts) run `doc_pipeline`: no `unit_tests`, no `ci`.
+  Empty `[gates].doc_globs` turns this off.
+* **Comment-only, format-only and docstring-only code**, with or without documents beside it,
+  run the task pipeline without `rubber_duck`, `critic` and `ci`. Its `unit_tests` gate runs
+  nothing, recorded `passed` and covered by the no-behaviour-change check, unless a test
+  needs to run (below). The proof is the Python AST: it must be equal at the base and at HEAD
+  (docstrings stripped for a docstring-only edit, and a docstring edit still runs the tests
+  the change reaches, since a test can read one as help text). A shebang, a file mode, a
+  symlink, a new file, a starred unpacking, an import reorder or any uncommitted work is
+  behaviour: the full pipeline applies.
+* **Unless a test reads what changed.** A document, template, golden or the README a test
+  opens by its path is not irrelevant (lesson L0fcf86afa6: a docs edit broke main through
+  such a test). The tests that read a changed path (`[gates].unit_tests_reads_index`, on by
+  default) and the test files the change edits run; a docs-only item then owes `unit_tests`
+  too, scoped to exactly those tests. Never the whole suite.
+
+`ddflow gate status` shows the pipeline an item runs, and `unit_tests` evidence names the scope
+and why. A landed item keeps the pipeline it ran.
+
 ### A pass that must name its evidence
 
 `[gate.<id>] requires_evidence = ["report", "link"]` and `evidence_fields = ["intent",
