@@ -542,6 +542,40 @@ def test_historical_release_suite_bug_dedupes_only_its_recorded_branch(repo: Pat
     assert MW.current(repo, Config.load(repo), _state(repo)).bugs == tuple(main_filed)
 
 
+def test_generated_suite_fix_keeps_the_branch_that_failed(repo: Path) -> None:
+    _red_repo(repo)
+    _git(repo, "branch", "release/2.x")
+    filed = MS.file_red(repo)["fix_tasks"]
+    [fix] = filed.values()
+    assert run_cli(repo, "config", "worktree.base_ref", "release/2.x")[0] == 0
+
+    code, _, err = run_cli(repo, "claim", fix)
+
+    assert code == 0, err
+    assert _state(repo).items[fix].base == "main"
+
+
+def test_generated_check_fix_keeps_the_branch_that_failed(repo: Path, monkeypatch) -> None:
+    _, _, release = _diverged_branches(repo)
+    log = EventLog(repo)
+    log.append("worktree.created", "release-item", {"base": "release/2.x"})
+    log.append("worktree.merged", "release-item", {"sha": release})
+    monkeypatch.setattr(CI, "main_command", lambda *_: ("fake check", ""))
+    monkeypatch.setattr(
+        CI,
+        "run",
+        lambda *_, ref, **_options: CI.Result("failed", [CI.Check("ruff check", False)], sha=ref),
+    )
+    assert run_cli(repo, "config", "worktree.base_ref", "release/2.x")[0] == 0
+    [fix] = CA.check_after_merge(repo, sha=release)["fix_tasks"].values()
+    assert run_cli(repo, "config", "worktree.base_ref", "main")[0] == 0
+
+    code, _, err = run_cli(repo, "claim", fix)
+
+    assert code == 0, err
+    assert _state(repo).items[fix].base == "release/2.x"
+
+
 def test_current_reads_head_history_and_the_store_of_a_real_repository(repo: Path) -> None:
     _init(repo)
     first = _git(repo, "rev-parse", "HEAD")

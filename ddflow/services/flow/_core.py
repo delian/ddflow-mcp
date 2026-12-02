@@ -21,8 +21,18 @@ def _state(log: EventLog) -> State:
 
 
 def target(repo: Path, cfg: Config, it: Item, st: State) -> str:
-    """Where ``it`` lands: its release line's branch, or what `model` says for the current one."""
-    return F.target_branch(it, cfg, W.default_branch(repo), F.effective_line(st, it))
+    """Resolve the final branch, including a generated fix's recorded test base."""
+    line = F.effective_line(st, it)
+    if (
+        len(it.fixes) == 1
+        and cfg.flow.model != F.GITFLOW
+        and not it.promote_to
+        and not F.is_maintenance(cfg, line)
+    ):
+        bug = st.bugs.get(it.fixes[0])
+        if bug is not None and bug.fix_task == it.id and bug.test_base:
+            return bug.test_base.removeprefix("refs/heads/")
+    return F.target_branch(it, cfg, W.default_branch(repo), line)
 
 
 def stacked_on(st: State, it: Item) -> Item | None:
