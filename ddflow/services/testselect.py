@@ -537,43 +537,61 @@ def _short_cluster_exits_first(token: str) -> bool:
     return False
 
 
+class _Scan:
+    """The shell-aware rewrite of a command: quote, escape and comment state, one character at a
+    time (`_newlines_as_separators`)."""
+
+    def __init__(self) -> None:
+        self.out: list[str] = []
+        self.quote = ""
+        self.escaped = False
+        self.comment = False
+
+    def _plain(self, ch: str) -> None:
+        if ch == "#" and (not self.out or self.out[-1].isspace() or self.out[-1] in ";&|("):
+            self.comment = True  # a word that starts with # is a comment to the end of the line
+        elif ch == "\n":
+            self.out.append(" ; ")
+        else:
+            self.out.append(ch)
+            self.quote = ch if ch in "'\"" else ""
+            self.escaped = ch == "\\"
+
+    def _after_escape(self, ch: str) -> None:
+        self.escaped = False
+        if ch == "\n":  # a continuation joins the lines: the backslash goes, nothing replaces it
+            self.out.pop()
+        else:
+            self.out.append(ch)
+
+    def _in_quote(self, ch: str) -> None:
+        self.out.append(ch)
+        if ch == self.quote:
+            self.quote = ""
+        elif ch == "\\" and self.quote == '"':
+            self.escaped = True
+
+    def feed(self, ch: str) -> None:
+        if self.comment:
+            if ch == "\n":
+                self.comment = False
+                self.out.append(" ; ")
+        elif self.escaped:
+            self._after_escape(ch)
+        elif self.quote:
+            self._in_quote(ch)
+        else:
+            self._plain(ch)
+
+
 def _newlines_as_separators(command: str) -> str:
     """``command`` with each newline the shell would take as the end of a command made a `;`
     and each comment (an unquoted `#` that starts a word, up to its newline) dropped. A newline
     inside quotes, or escaped by a backslash (a line continuation), is part of the command."""
-    out: list[str] = []
-    quote = ""
-    escaped = False
-    comment = False
+    scan = _Scan()
     for ch in command:
-        if comment:
-            if ch == "\n":
-                comment = False
-                out.append(" ; ")
-            continue
-        if escaped:
-            escaped = False
-            if ch == "\n":  # a continuation joins the lines: drop the backslash, keep a space
-                out.pop()
-                out.append(" ")
-            else:
-                out.append(ch)
-        elif ch == "\\" and quote != "'":
-            escaped = True
-            out.append(ch)
-        elif quote:
-            quote = "" if ch == quote else quote
-            out.append(ch)
-        elif ch in "'\"":
-            quote = ch
-            out.append(ch)
-        elif ch == "#" and (not out or out[-1].isspace() or out[-1] in ";&|("):
-            comment = True
-        elif ch == "\n":
-            out.append(" ; ")
-        else:
-            out.append(ch)
-    return "".join(out)
+        scan.feed(ch)
+    return "".join(scan.out)
 
 
 def _segments(command: str) -> list[list[str]]:
