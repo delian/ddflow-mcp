@@ -141,21 +141,90 @@ def base_of(repo: Path, tree: Path, cfg: Config | None = None) -> str:
     return W.default_branch(repo)
 
 
+def _negative_refs(rng: tuple[str, ...]) -> tuple[str, ...]:
+    """The excluded base/tree refs from a git revision range (e.g. ``HEAD`` in ``HEAD..main``)."""
+    refs: list[str] = []
+    for arg in rng:
+        ref = ""
+        if arg.startswith("^"):
+            ref = arg[1:]
+        elif ".." in arg and "..." not in arg:
+            ref = arg.split("..", 1)[0] or "HEAD"
+        if ref and ref not in refs:
+            refs.append(ref)
+    return tuple(refs)
+
+
+def _merge_paths(
+    tree: Path,
+    sha: str,
+    parents: tuple[str, ...],
+    paths: tuple[str, ...],
+    neg_refs: tuple[str, ...],
+) -> tuple[str, ...] | None:
+    """Filter out paths on a merge commit that only echo changes already reachable from
+    ``neg_refs`` (e.g. a side-branch sync merge importing base commits already in HEAD), while
+    preserving genuinely new base changes and merge conflict-resolution edits."""
+    p1 = parents[0]
+    keep = set(paths)
+    for p2 in parents[1:]:
+        for neg in neg_refs:
+            mb = git(tree, "merge-base", neg, p2)
+            if not mb.ok:
+                if mb.code == 1:
+                    continue
+                return None
+            base_sha = mb.out.strip()
+            if not base_sha or base_sha == p1:
+                continue
+            d = git(
+                tree,
+                "-c",
+                "core.quotepath=off",
+                "diff",
+                "--no-renames",
+                "--name-only",
+                base_sha,
+                sha,
+            )
+            if not d.ok:
+                return None
+            keep &= set(d.out.splitlines())
+            if not keep:
+                return ()
+    return tuple(p for p in paths if p in keep)
+
+
 def _commits(tree: Path, *rng: str) -> tuple[Commit, ...] | None:
-    # A merge lists the paths it brought (against its first parent), not nothing.
+    # A merge lists the paths it brought (against its first parent), not nothing,
+    # excluding echoes of changes already reachable from the range's negative refs.
     r = git(tree, "-c", "core.quotepath=off", "log", "--diff-merges=first-parent", "--no-renames", "--name-only",
-            "--format=%x01%H%x1f%s", *rng)  # fmt: skip
+            "--format=%x01%H%x1f%P%x1f%s", *rng)  # fmt: skip
     if not r.ok:
         return None
     seen: dict[str, tuple[str, list[str]]] = {}
+    parents_of: dict[str, tuple[str, ...]] = {}
     for chunk in r.out.split("\x01"):
         if not chunk.strip():
             continue
         head, _, rest = chunk.partition("\n")
-        sha, _, subject = head.partition("\x1f")
+        sha, _, tail = head.partition("\x1f")
+        parents_raw, _, subject = tail.partition("\x1f")
+        parents_of.setdefault(sha, tuple(parents_raw.split()))
         paths = seen.setdefault(sha, (subject, []))[1]
         paths.extend(p for p in rest.splitlines() if p and p not in paths)
-    return tuple(Commit(sha, subj, tuple(ps)) for sha, (subj, ps) in seen.items())
+    neg_refs = _negative_refs(rng)
+    out: list[Commit] = []
+    for sha, (subj, ps) in seen.items():
+        paths = tuple(ps)
+        parents = parents_of[sha]
+        if len(parents) >= 2 and neg_refs and paths:
+            filtered = _merge_paths(tree, sha, parents, paths, neg_refs)
+            if filtered is None:
+                return None
+            paths = filtered
+        out.append(Commit(sha, subj, paths))
+    return tuple(out)
 
 
 def commits_touching(

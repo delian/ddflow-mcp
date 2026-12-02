@@ -167,3 +167,74 @@ def test_a_merge_is_not_relevant_to_globs_only_the_mainline_touched(repo):
     r = D.measure(repo, wt, globs=["docs/"])
     merge = next(c for c in r.commits if c.subject == "merge side")
     assert merge.paths == ("src/s.py",) and merge not in r.relevant
+
+
+def test_a_side_branch_sync_merge_does_not_echo_already_present_base_paths(repo):
+    """B-drift-side-sync-echo: another item's sync merge merged into main must not count
+    imported shared-base paths that HEAD already carries."""
+    _git(repo, "checkout", "-q", "-b", "side")
+    _commit(repo, "src/other.py")
+    _git(repo, "checkout", "-q", "main")
+    _commit(repo, "src/leased.py", "m1\n", "main leased")
+    wt = _tree(repo, "feat", "main", "T9")
+
+    _git(repo, "checkout", "-q", "side")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "sync main", "main")
+    _commit(repo, "src/other2.py")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "merge side", "side")
+
+    r = D.measure(repo, wt, globs=["src/leased.py"])
+    assert r.relevant == ()
+    assert any("src/other2.py" in c.paths for c in r.commits)
+
+
+def test_a_side_branch_sync_merge_preserves_conflict_resolution_paths(repo):
+    """B-drift-side-sync-echo: if a side-branch sync merge actually resolved a conflict on
+    a leased path (differing from both parents), that path remains relevant."""
+    _commit(repo, "src/leased.py", "base\n", "base leased")
+    _git(repo, "checkout", "-q", "-b", "side")
+    _commit(repo, "src/leased.py", "side\n", "side leased")
+    _git(repo, "checkout", "-q", "main")
+    _commit(repo, "src/leased.py", "main\n", "main leased")
+    wt = _tree(repo, "feat", "main", "T10")
+
+    _git(repo, "checkout", "-q", "side")
+    r_merge = subprocess.run(
+        ["git", "-C", str(repo), "merge", "--no-commit", "main"],
+        capture_output=True,
+        text=True,
+    )
+    assert r_merge.returncode != 0
+    (repo / "src/leased.py").write_text("merged\n")
+    _git(repo, "add", "src/leased.py")
+    _git(repo, "commit", "-q", "-m", "sync main with conflict resolution")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "merge side", "side")
+
+    r = D.measure(repo, wt, globs=["src/leased.py"])
+    sync_commit = next(c for c in r.commits if c.subject == "sync main with conflict resolution")
+    assert "src/leased.py" in sync_commit.paths
+    assert sync_commit in r.relevant
+
+
+def test_a_side_branch_sync_merge_of_newer_main_does_not_echo_older_shared_base_paths(repo):
+    """B-drift-side-sync-echo: when side synced a newer main (M2) than HEAD (M1), the
+    sync merge must not echo M1's path while still reporting M2's genuinely new path."""
+    _git(repo, "checkout", "-q", "-b", "side")
+    _commit(repo, "src/other.py")
+    _git(repo, "checkout", "-q", "main")
+    _commit(repo, "src/leased.py", "m1\n", "M1 leased")
+    wt = _tree(repo, "feat", "main", "T11")
+    _commit(repo, "docs/d.md", "m2\n", "M2 docs")
+
+    _git(repo, "checkout", "-q", "side")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "sync M2", "main")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "merge side", "side")
+
+    r = D.measure(repo, wt, globs=["src/leased.py"])
+    assert r.relevant == ()
+    sync_commit = next(c for c in r.commits if c.subject == "sync M2")
+    assert "src/leased.py" not in sync_commit.paths
+    assert "docs/d.md" in sync_commit.paths
