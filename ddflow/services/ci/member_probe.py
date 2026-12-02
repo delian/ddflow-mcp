@@ -133,6 +133,26 @@ class _Probes:
             self.spent += 1
             return self.run(tree, self.failing)
 
+    def narrow_to_new_failures(self) -> None:
+        """Keep only the ids that pass before the range; `_Stop` PREEXISTING when none does and
+        UNDECIDED when one could not be run alone. The caches belong to the old id list."""
+        new = []
+        for one in self.failing:
+            with self._tree(()) as tree:
+                if tree is None:
+                    raise _Stop(UNAVAILABLE, "the commit before the range cannot be built")
+                got = self.run(tree, [one])
+            self.spent += 1
+            if got is None:
+                raise _Stop(UNDECIDED, f"{one} could not be run before the range")
+            if got:
+                new.append(one)
+        if not new:
+            raise _Stop(PREEXISTING, "the failing tests already fail before the range")
+        self.failing = new
+        self._seen.clear()
+        self._confirmed.clear()
+
     def provides_test(self, found: list[int], member: int) -> bool:
         """Whether leaving ``member`` out of ``found`` leaves a failing test absent from the
         tree: it adds (or moves) a test. It is context, not a culprit, even when it also breaks
@@ -209,7 +229,16 @@ def _search(probes: _Probes, everything: list[int]) -> list[int]:
     if before is None:
         raise _Stop(UNAVAILABLE, "the failing tests could not be run before the range")
     if not before:
-        raise _Stop(PREEXISTING, "the failing tests already fail before the range")
+        # Some of the ids may fail before the range and others only after it: look at the
+        # ones that passed before, and say nothing of the rest.
+        probes.narrow_to_new_failures()
+        whole = probes.passes(everything)
+        if whole is None:
+            raise _Stop(UNAVAILABLE, "the new failures could not be run on the tested commit")
+        if whole:
+            raise _Stop(NOT_REPRODUCIBLE, "the new failures pass on the tested commit")
+        if probes.confirmed_pass(()) is not True:
+            raise _Stop(UNDECIDED, "the new failures could not be told from the old ones")
     found: list[int] = []
     # One culprit set at a time, until what is left passes together: two independent
     # breakages must both be named before anyone is cleared.

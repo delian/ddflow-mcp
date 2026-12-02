@@ -706,3 +706,28 @@ def test_a_context_check_that_cannot_run_is_undecided_not_a_culprit(repo):
     assert got.state == MP.UNDECIDED
     assert (got.culprits, got.cleared) == ((), ())
     assert got.suspects == ("item1", "item2", "item3")
+
+
+def test_a_new_failure_is_found_beside_one_that_failed_before_the_range(repo):
+    from ddflow.api import bisect as API
+
+    commit(
+        repo,
+        {
+            "tests/test_old.py": "def test_old():\n    assert False\n",
+            "tests/test_new.py": "def test_new():\n    assert not __import__('os').path.exists('bug.txt')\n",
+        },
+        "tests",
+    )
+    base = git(repo, "rev-parse", "HEAD")
+    merge(repo, "harmless", {"a.txt": "x\n"})
+    breaks = merge(repo, "breaks", {"bug.txt": "x\n"})
+    cmd = f"{sys.executable} -m pytest -q -p no:cacheprovider {{tests}}"
+    out = API.bisect(
+        repo,
+        "tests/test_old.py::test_old,tests/test_new.py::test_new",
+        cmd,
+        members=f"{base}..main",
+    )
+    assert out.data["state"] == "found", out.data
+    assert out.data["polluters"] == [breaks[:12]]
