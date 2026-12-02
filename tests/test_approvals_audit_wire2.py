@@ -138,6 +138,16 @@ def test_listing_three_harness_approvals_scans_the_store_once_not_once_per_ask(
 def test_scan_session_store_skips_a_null_timestamp_or_data_row(monkeypatch):
     calls = []
 
+    part = {
+        "type": "tool",
+        "tool": "question",
+        "state": {
+            "status": "completed",
+            "input": {"questions": [{"question": "q?"}]},
+            "metadata": {"answers": [["yes"]]},
+        },
+    }
+
     def malformed_rows(store):
         calls.append(store)
         return (
@@ -148,6 +158,9 @@ def test_scan_session_store_skips_a_null_timestamp_or_data_row(monkeypatch):
             (5, 123, "[]"),
             (6, 123, b"{}"),
             (7, 123, 5),
+            (8, 1e20, json.dumps(part)),
+            (9, float("nan"), json.dumps(part)),
+            (10, float("inf"), json.dumps(part)),
         )
 
     H._question_parts_cached.cache_clear()  # do not inherit the preceding test's missing-file miss
@@ -156,7 +169,7 @@ def test_scan_session_store_skips_a_null_timestamp_or_data_row(monkeypatch):
     # (Bdb4ef97bd5: `None < x` and `"str" < x` raise). The call assertion proves the
     # guard ran rather than obtaining [] from a cache primed by the preceding test.
     store = H._SessionStore("fixture", Path("/nonexistent/session.db"), "question")
-    assert H.scan_session_store(store, "q?", "Q1", 0.0) == []
+    assert H.scan_session_store(store, "q?", "?", 0.0) == []
     assert calls == [store]
 
 

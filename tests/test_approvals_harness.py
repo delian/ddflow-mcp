@@ -21,6 +21,7 @@ from approvals_harness_support import (
     _asked,
     _canon,
     _file,
+    _question,
     _state,
     _transcript,
 )
@@ -85,6 +86,32 @@ def test_an_unoffered_window_answer_never_opens_standing_authorization(log, cfg,
     assert "policy" not in data
 
 
+def test_a_free_text_question_answer_equal_to_window_label_does_not_open_a_window(
+    log, cfg, repo, monkeypatch
+):
+    import tomllib
+
+    from ddflow.services import configwrite
+
+    run_cli(repo, "init")
+    row = _question(log, cfg)
+    surfaced = H._surfaced_question(row)
+    answer = H.window_label(row["id"])
+    _transcript(cfg, "q-window", [_asked(surfaced), _answered(surfaced, answer)])
+
+    def must_not_write(*args, **kwargs):
+        raise AssertionError(f"a question's answer is not a standing approval: {args}")
+
+    monkeypatch.setattr(configwrite, "apply_edit", must_not_write)
+    ok, message = H.attest(log, cfg, row["id"], repo=repo)
+    assert ok, message
+    got = asks_of(_state(log))[row["id"]]
+    assert got["outcome"] == E.ANSWERED_WORD and got["answer"] == answer
+    assert "standing_window_s" not in tomllib.loads(
+        (repo / ".ddflow" / "config.toml").read_text()
+    ).get("approvals", {})
+
+
 def test_an_answer_in_the_transcript_approves_and_the_agent_spends_it(log, cfg):
     row = _file(log, cfg)
     _transcript(cfg, "s1", _approved_row(row))
@@ -107,11 +134,13 @@ def test_a_deny_label_denies(log, cfg):
 
 
 @pytest.mark.parametrize(
-    "answer", ["Other: sure, go ahead", "Approve Qsomeoneelse", "approve", ["Approve", "Deny"], ""]
+    "answer", ["Other: sure, go ahead", "Approve Qsomeoneelse", "approve", ["Approve", "Deny"], [1], [None], "",]
 )
 def test_only_the_two_labels_count(log, cfg, answer):
     row = _file(log, cfg)
     _transcript(cfg, "s1", [_asked(row["text"]), _answered(row["text"], answer)])
+    if isinstance(answer, list) and len(answer) == 1:
+        assert H._text(answer) == ""  # even a rejection must keep the answer string-typed
     ok, message = H.attest(log, cfg, row["id"])
     assert not ok and asks_of(_state(log))[row["id"]]["state"] == "pending", message
 

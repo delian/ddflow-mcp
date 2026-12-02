@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from functools import lru_cache
+from math import isfinite
 from pathlib import Path
 from typing import Any
 
@@ -262,6 +263,17 @@ def _question_parts_cached(
     return tuple(tuple(r) for r in rows)
 
 
+def _session_time(created) -> str | None:
+    """A finite representable epoch, or None for an uninterpretable timestamp."""
+    if isinstance(created, bool) or not isinstance(created, (int, float)):
+        return None
+    try:
+        seconds = created / 1000
+        return clock.iso_at(seconds) if isfinite(seconds) else None
+    except (OverflowError, ValueError, OSError):
+        return None
+
+
 def scan_session_store(
     store: _SessionStore, question: str, marker: str, since: float
 ) -> list[Attested]:
@@ -283,7 +295,8 @@ def scan_session_store(
             or isinstance(created, bool)
         ):
             continue  # a NULL/malformed time_created/data the SQL filter once dropped: skip, never compare
-        if created < since * 1000 or marker not in raw:
+        created_at = _session_time(created)
+        if created_at is None or created < since * 1000 or marker not in raw:
             continue
         try:
             data = json.loads(raw)
@@ -297,7 +310,7 @@ def scan_session_store(
                 Attested(
                     f"{store.harness}:{pid}",
                     ans,
-                    clock.iso_at(created / 1000),
+                    created_at,
                     str(store.path),
                     channel="session",
                 )

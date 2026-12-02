@@ -106,7 +106,9 @@ def _is_sqlite(path: Path) -> bool:
 def _text(answer: Any) -> str:
     if isinstance(answer, str):
         return answer
-    return answer[0] if isinstance(answer, list) and len(answer) == 1 else ""
+    if isinstance(answer, list) and len(answer) == 1 and isinstance(answer[0], str):
+        return answer[0]
+    return ""
 
 
 def _answers_of(
