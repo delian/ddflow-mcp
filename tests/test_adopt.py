@@ -6,8 +6,11 @@ import json
 import re
 import shlex
 import sys
+import time
 import tomllib
+from importlib import import_module
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -15,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 from helpers import git
 
+from ddflow.adapters.fakes.clock import FakeClock
 from ddflow.config import Config
 from ddflow.services.adopt import (
     AGENT_TARGETS,
@@ -26,6 +30,7 @@ from ddflow.services.adopt import (
 )
 from ddflow.services.adopt._skills import skill_path
 from ddflow.services.mcpconfig import SHAPE_CORDIS_PATCH, cordis_rows, cordis_servers
+from ddflow.surfaces.cli import main
 
 
 def test_every_agent_has_a_delta_document():
@@ -77,12 +82,26 @@ def _assert_adopted_drift_rule_parity(repo: Path, agent: str) -> None:
         assert clause in driver
 
 
-def test_an_adopted_driver_routes_a_drifted_paused_item_around_a_live_peer(repo):
+def _wait_until_deadline(repo, args, controller, monkeypatch, capsys):
+    wait_module = import_module("ddflow.api.lifecycle.wait")
+    clock = FakeClock(wall=time.time())
+    timer = SimpleNamespace(time=clock.wall, monotonic=clock.monotonic, sleep=clock.sleep)
+    with monkeypatch.context() as scoped:
+        scoped.chdir(repo)
+        scoped.setattr(wait_module, "time", timer)
+        assert main(["--repo", str(repo), "--agent", controller, "--json", *args]) == 2
+    assert sum(clock.slept) == pytest.approx(1.0)
+    return json.loads(capsys.readouterr().out)
+
+
+def test_an_adopted_driver_routes_a_drifted_paused_item_around_a_live_peer(
+    repo, monkeypatch, capsys
+):
     worker, peer, controller = "agent-worker", "agent-peer", "agent-controller"
 
-    def cli(path, *args, agent="", exit_code=0):
+    def cli(path, *args, agent=""):
         code, result, error = run_cli(path, "--json", *args, agent=agent)
-        assert code == exit_code, (result, error)
+        assert code == 0, (result, error)
         return json.loads(result)
 
     assert run_cli(repo, "adopt", "--agents", "codex")[0] == 0
@@ -122,13 +141,14 @@ def test_an_adopted_driver_routes_a_drifted_paused_item_around_a_live_peer(repo)
     peer_head = git(peer_branch, "rev-parse", "HEAD")
     land_support("base moves while the item is parked\n")
 
-    waiting = cli(
+    waiting = _wait_until_deadline(
         repo,
-        *documented("--json wait --lease", HELD_ID="PEER", seconds="1"),
-        agent=controller,
-        exit_code=2,
+        documented("--json wait --lease", HELD_ID="PEER", seconds="1"),
+        controller,
+        monkeypatch,
+        capsys,
     )
-    assert not waiting["woke"] and waiting["waited_s"] >= 1
+    assert not waiting["woke"] and waiting["waited_s"] == 1
     assert waiting["waiting_on"] == ["PEER"]
     assert [(row["item"], row["holder"]) for row in waiting["holders"]] == [("PEER", peer)]
     assert git(branch, "rev-parse", "HEAD") == parked["sha"]
