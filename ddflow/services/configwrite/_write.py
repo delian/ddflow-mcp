@@ -21,7 +21,6 @@ from ..approvals import config_guard as AG
 from ..identity import agent_marker
 from ._edits import (
     DEFAULT_GUARDS,
-    AppendText,
     Block,
     Edit,
     EditResult,
@@ -94,67 +93,6 @@ def _human_refusal(verb: str, blocked: list[str]) -> str:
         f"checkpoint is the operator's decision, not a configurable preference. "
         f"Set `human` in .ddflow/gates.toml, which no tool writes."
     )
-
-
-APPROVAL_SENSITIVE_KEYS = frozenset(
-    {
-        "approvals.policy",
-        "approvals.policy_max_uses",
-        "approvals.policy_pin_recipes",
-        "approvals.policy_unavailable_runs",
-        "approvals.auto_approve_after_retries",
-        "approvals.standing_window_s",
-        "approvals.standing_verbs",
-    }
-)
-
-
-def _edited_keys(edit: Edit) -> set[str]:
-    """The dotted `section.key` names a set or an append writes (`[gate.*]` is judged apart)."""
-    if isinstance(edit, SetPairs):
-        return {".".join(_key_parts(key)) for key, _value in edit.pairs}
-    if not isinstance(edit, AppendText):
-        return set()
-    return {
-        f"{section}.{key}"
-        for section, values in tomllib.loads(edit.text).items()
-        if section != "gate" and isinstance(values, dict)
-        for key in values
-    }
-
-
-def _gate_command_keys(edit: Edit, keys: set[str]) -> list[str]:
-    """The `gate.<id>.command` keys this edit writes."""
-    if isinstance(edit, SetPairs):
-        return [key for key in keys if key.startswith("gate.") and key.endswith(".command")]
-    return [
-        f"gate.{gate_id}.command"
-        for gate_id, values in (tomllib.loads(edit.text).get("gate") or {}).items()
-        if isinstance(values, dict) and "command" in values
-    ]
-
-
-def _agent_config_refusal(edit: Edit) -> str:
-    """Why an AGENT's unapproved edit needs a person, or "". The caller has asked
-    `agent_marker` whether this is an agent's write."""
-    keys = _edited_keys(edit)
-    if keys & APPROVAL_SENSITIVE_KEYS:
-        sensitive = ", ".join(sorted(keys & APPROVAL_SENSITIVE_KEYS))
-        return KeyRefused(
-            f"refusing agent config edit of {sensitive}: standing approval settings need a "
-            "person's approval; re-run with `--approval request`, then spend the answered ID."
-        )
-    if gate_keys := _gate_command_keys(edit, keys):
-        return KeyRefused(
-            f"refusing agent gate command edit of {', '.join(sorted(gate_keys))}: "
-            "gate commands need a person's approval."
-        )
-    if "hooks.forbidden_commands" in keys:
-        return KeyRefused(
-            "refusing agent edit of hooks.forbidden_commands: weakening the command guard "
-            "needs a person's approval."
-        )
-    return ""
 
 
 def _text_refusal(text: str) -> str:
@@ -334,10 +272,6 @@ def apply_edit(
         return EditResult(refusal)
     # The operator's write: their own shell, or an agent spending their approval.
     operator = person or approved or not agent_marker(agent)
-    if not operator:
-        refusal = _agent_config_refusal(edit)
-        if refusal:
-            return EditResult(refusal)
     own = edit.own if isinstance(edit, Block) and layer == "local" and edit.own else "config.toml"
     path = TC.layer_path(repo, layer, own)
     if layer == "local":

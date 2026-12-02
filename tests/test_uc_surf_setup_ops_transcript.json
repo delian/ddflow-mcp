@@ -813,7 +813,7 @@
   ],
   3,
   "",
-  "refusing agent gate command edit of gate.g1.command: gate commands need a person's approval.\n"
+  "refusing agent gate command edit of gate.g1.command: gate commands need a person's approval; re-run with `--approval request`, then spend the answered ID.\n"
  ],
  [
   [
@@ -826,7 +826,7 @@
   ],
   3,
   "",
-  "refusing agent gate command edit of gate.g1.command: gate commands need a person's approval.\n"
+  "refusing agent gate command edit of gate.g1.command: gate commands need a person's approval; re-run with `--approval request`, then spend the answered ID.\n"
  ],
  [
   [

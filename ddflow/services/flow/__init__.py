@@ -37,6 +37,7 @@ _SUBMODULE_OF = {
     # core
     "_state": "_core",
     "target": "_core",
+    "back_merge_targets": "_core",
     "stacked_on": "_core",
     "fork_point": "_core",
     # reached

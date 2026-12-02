@@ -388,7 +388,7 @@ def _finish_merge(  # noqa: PLR0913 -- the landing already cost each of these; t
     # A gitflow hotfix lands on production AND develop. A failure here is reported, not
     # rolled back: production has the fix, which was the urgent half.
     back_merged, back_failed = [], []
-    for extra in F.back_merge_targets(it, cfg, W.default_branch(repo), F.effective_line(st, it)):
+    for extra in FS.back_merge_targets(repo, cfg, it, st, base=wt.base):
         landed = proof.source_sha if proof else wt.branch
         br = W.merge_into(repo, cfg, extra, landed, message=f"back-merge {item} into {extra}")
         (back_merged if br.ok else back_failed).append(

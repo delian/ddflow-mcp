@@ -22,11 +22,13 @@ from helpers import flow_config as _cfg
 from helpers import git as _git
 from helpers import state_as_reader as _state
 
+from ddflow.api import ci as CA
 from ddflow.config import Config
 from ddflow.core import flow as F
 from ddflow.core.model import REVIEW, Item, State
 from ddflow.infra import forge as FG
 from ddflow.infra import worktree as W
+from ddflow.services import ci as CI
 
 AUTHOR = "claude-opus-5"
 
@@ -216,6 +218,35 @@ def test_gitflow_hotfix_lands_on_main_AND_develop_without_a_checkout(gitflow):
     for branch in ("main", "develop"):
         assert _git(repo, "show", f"{branch}:fix.py") == "fixed", f"hotfix missing on {branch}"
     assert "back-merged into develop" in err
+
+
+@pytest.mark.parametrize(
+    ("failed_base", "bugfix_tag", "back_merge"),
+    [("main", "bugfix", True), ("develop", "hotfix", False)],
+)
+def test_gitflow_generated_fix_uses_failed_base_and_back_merges_production(
+    gitflow: Path, failed_base: str, bugfix_tag: str, back_merge: bool
+) -> None:
+    repo = gitflow
+    assert run_cli(repo, "config", "worktree.base_ref", failed_base)[0] == 0
+    assert run_cli(repo, "config", "flow.bugfix_tags", json.dumps([bugfix_tag]))[0] == 0
+    failure = CI.Result(
+        "failed", [CI.Check("fixture check", False)], sha=_git(repo, "rev-parse", failed_base)
+    )
+    _, fix_tasks = CA.file_failures(repo, failure, stage="merge")
+    [fix] = fix_tasks.values()
+
+    code, out, err = run_cli(repo, "--json", "claim", fix)
+
+    assert code == 0, err
+    claimed = json.loads(out)
+    assert claimed["base"] == failed_base
+    _commit(Path(claimed["worktree"]), "redfix.py", "fixed\n", "fix: red branch")
+    code, _, err = run_cli(repo, "merge", fix)
+    assert code == 0, err
+    assert _git(repo, "show", "develop:redfix.py") == "fixed"
+    assert W.git(repo, "cat-file", "-e", "main:redfix.py").ok == back_merge
+    assert ("back-merged into develop" in err) == back_merge
 
 
 def test_merge_into_a_branch_checked_out_elsewhere_is_refused(repo):
@@ -517,3 +548,27 @@ def gitflow_pr(pr_repo):
     with (repo / ".ddflow" / "config.toml").open("a") as fh:
         fh.write('model = "gitflow"\n')
     return repo, forge, remote
+
+
+def test_gitflow_generated_production_fix_opens_back_merge_request(gitflow_pr) -> None:
+    repo, forge, _remote = gitflow_pr
+    failure = CI.Result(
+        "failed", [CI.Check("fixture check", False)], sha=_git(repo, "rev-parse", "main")
+    )
+    filed, fix_tasks = CA.file_failures(repo, failure, stage="merge")
+    [bug] = filed
+    [fix] = fix_tasks.values()
+    _work(repo, fix, "redfix.py", "fixed\n")
+    code, _, err = run_cli(repo, "bug", "invalid", bug, "--reason", "fixture-only failure")
+    assert code == 0, err
+
+    code, _, err = run_cli(repo, "merge", fix, "--model", AUTHOR)
+
+    assert code == 0, err
+    assert forge.pr(1)["base"] == "main"
+    forge.approve(1)
+    forge.edit(1, checks=[{"status": "COMPLETED", "conclusion": "SUCCESS"}])
+    code, _, err = run_cli(repo, "pr", "sync")
+    assert code == 0, err
+    back_merge = forge.pr(2)
+    assert (back_merge["head"], back_merge["base"]) == ("main", "develop")
