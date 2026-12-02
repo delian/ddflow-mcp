@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from conftest import run_cli
 
 from ddflow.infra.log import EventLog
@@ -116,6 +117,9 @@ def test_opaque_handle_is_redacted_before_append_and_can_be_hidden_by_the_knob(r
     assert record.data["handle"] != "fixture-handle-mask"
     assert "REDACTED" in _assigned_lane(repo)["handle"]
 
+    _run(repo, "lanes", "assign", "delivery", "--items", "First", "--handle", "fixture-handle-mask")
+    assert sum(event.kind == "lane.assigned" for event in EventLog(repo).read_all()) == 1
+
     _run(repo, "config", "lanes.chain_ledger", "false")
     code, text, _ = run_cli(repo, "--json", "lanes", "--all", agent="controller")
     assert code in (0, 2), text
@@ -124,3 +128,26 @@ def test_opaque_handle_is_redacted_before_append_and_can_be_hidden_by_the_knob(r
         repo, "lanes", "assign", "delivery", "--items", "First", agent="controller"
     )
     assert code == 3 and "chain_ledger is off" in out + err
+
+
+@pytest.mark.parametrize(
+    ("verb", "cause"), [("remove", "task.removed"), ("abandon", "item.abandoned")]
+)
+def test_terminal_chain_head_ends_assignment_without_completing_it(repo, verb, cause):
+    _run(repo, "init")
+    _run(repo, "task", "add", "First", "--title", "First test task", "--globs", "first.py")
+    _run(repo, "task", "add", "Second", "--title", "Second test task", "--globs", "second.py")
+    _run(repo, "lanes", "assign", "delivery", "--items", "First,Second")
+
+    _run(repo, verb, "First", "--reason", "work is no longer planned")
+
+    ended = _assigned_lane(repo)
+    assert (ended["cursor"], ended["next_item"]) == (0, "")
+    records = [
+        event
+        for event in EventLog(repo).read_all()
+        if event.kind == "lane.chain.ended" and event.subject == "delivery"
+    ]
+    assert len(records) == 1 and records[0].data["cause"] == cause
+    _run(repo, "lanes", "assign", "delivery", "--items", "Second")
+    assert _assigned_lane(repo)["next_item"] == "Second"
