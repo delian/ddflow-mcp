@@ -363,7 +363,12 @@ def _run_named(
     said = {
         **_said(cmd, outcome, ev),
         "failing": failing,
-        "already_red": tuple(i for i in failing if i in red),
+        # a known red covers the change only where the change owns or reaches its file
+        "already_red": tuple(
+            i
+            for i in failing
+            if i in red and (held_files is None or i.split("::", 1)[0] in held_files)
+        ),
     }
     counts = TC.counts_of(said["counts"])
     masked = _masked(outcome, counts)  # asked of the run itself, before any failure is forgiven

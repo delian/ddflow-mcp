@@ -213,6 +213,7 @@ def test_a_command_that_stops_at_the_first_failure_does_not_forgive(repo: Path) 
     code, said = _merge(repo, "T1", CALC_OK)
     assert code == 3, said
     assert "stops at its first failure" in said
+    assert "covering this change" not in said  # the guard does not reach it
 
 
 def test_a_tolerated_red_that_is_all_there_is_to_run_verifies_nothing_and_holds(repo: Path) -> None:
