@@ -255,13 +255,22 @@ def gitflow_pr(repo, tmp_path, monkeypatch):
     return repo, Forge(state), remote
 
 
+def _bare_git(remote: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "--git-dir", str(remote), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
 def test_pr_mode_carries_the_changelog_in_the_release_request(gitflow_pr):
     repo, forge, remote = gitflow_pr
     _done(repo, "T1", "Shiny new thing", _commit(repo, "a.py", "feat: shiny"))
     _git(repo, "push", "-q", "origin", "develop")
     code, out, err = _cut(repo, "--changelog")
     assert code == 0, out + err
-    head = _git(remote, "show", "release/1.1.0:CHANGELOG.md")
+    head = _bare_git(remote, "show", "release/1.1.0:CHANGELOG.md")
     assert "## [1.1.0]" in head and "- Shiny new thing" in head
     assert "Shiny new thing" in forge.pr(1)["body"], "the request body is the version's section"
     assert _git(repo, "tag", "-l") == "v1.0.0", "the tag waits for the merged request"
@@ -271,7 +280,7 @@ def test_pr_mode_carries_the_changelog_in_the_release_request(gitflow_pr):
     assert code == 0
     assert (
         subprocess.run(
-            ["git", "-C", str(remote), "cat-file", "-e", "release/1.2.0:CHANGELOG.md"],
+            ["git", "--git-dir", str(remote), "cat-file", "-e", "release/1.2.0:CHANGELOG.md"],
             capture_output=True,
         ).returncode
         != 0
@@ -361,7 +370,7 @@ def test_gitflow_cut_commits_the_changelog_under_a_blocking_generated_views_poli
     _git(repo, "push", "-q", "origin", "develop")
     code, out, err = _cut(repo, "--changelog")
     assert code == 0, out + err
-    assert "## [1.1.0]" in _git(remote, "show", "release/1.1.0:CHANGELOG.md")
+    assert "## [1.1.0]" in _bare_git(remote, "show", "release/1.1.0:CHANGELOG.md")
 
 
 def test_a_tag_already_gone_is_not_an_error_on_the_normal_path(proj):
