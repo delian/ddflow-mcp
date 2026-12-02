@@ -68,6 +68,14 @@ def _abandon_release(log, item: str, reason: str, verified_state) -> None:
         L.release(log, item, note=f"abandoned: {reason}")
 
 
+def _record_abandonment(log, cfg, it, reason: str, verified_state) -> None:
+    terminal = ("item.abandoned", it.id, {"reason": reason, "kind": it.kind})
+    if hasattr(verified_state, "_recovery_chain_ledger"):
+        append_prepared_terminals(log, [terminal], verified_state._recovery_chain_ledger)
+    else:
+        record_terminal(log, *terminal, chain_ledger=cfg.lanes.chain_ledger)
+
+
 def _abandon_outcome(repo, cfg, log, item, location, verified_state, data) -> O.Outcome:
     """Return outcome plus a documented guarded-disposal continuation for prevalidated state.
 
@@ -156,11 +164,7 @@ def abandon(
         if failed is not None:
             return failed
         stranded = []
-    terminal = ("item.abandoned", item, {"reason": reason, "kind": it.kind})
-    if hasattr(verified_state, "_recovery_chain_ledger"):
-        append_prepared_terminals(log, [terminal], verified_state._recovery_chain_ledger)
-    else:
-        record_terminal(log, *terminal, chain_ledger=cfg.lanes.chain_ledger)
+    _record_abandonment(log, cfg, it, reason, verified_state)
     SF.settle(log, st, cfg, item)
     if it.lease:
         _abandon_release(log, item, reason, verified_state)
