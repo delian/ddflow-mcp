@@ -126,10 +126,13 @@ def _say_proof_comes_later(repo, cfg, st, item, target, say) -> None:
 def _land(repo, cfg, wt, item: str, proof, message: str):
     """``(git's merge, None)``, or ``(None, refusal)`` when the target moved since the run.
     After a standalone run the commit that was run lands, not the branch's newer tip."""
-    if (moved := _target_moved(repo, item, wt.base, proof)) is not None:
+    if proof is None:
+        return W.merge(repo, cfg, wt, message=message), None
+    target_sha = W.rev(repo, wt.base)
+    if (moved := _target_moved(repo, item, wt.base, proof, target_sha)) is not None:
         return None, moved
-    landing = replace(wt, branch=proof.source_sha) if proof else wt
-    return W.merge(repo, cfg, landing, message=message), None
+    landing = replace(wt, branch=proof.source_sha)
+    return W.merge(repo, cfg, landing, message=message, base_sha=target_sha), None
 
 
 def _source(repo, cfg, st, it, target: str, branch: str, called_from, say):
