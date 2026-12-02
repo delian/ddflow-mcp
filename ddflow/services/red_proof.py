@@ -20,7 +20,7 @@ through the command-gate runner. No network, agent or provider is involved.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -30,6 +30,7 @@ from ..core.bookkeeping import is_state
 from ..core.globs import match as globs_match
 from ..infra import proc as P
 from ..infra import worktree as W
+from . import baseline_store as BS
 from . import changes as CH
 from . import ci_scope as CS
 from . import flakes as FK
@@ -127,6 +128,10 @@ class _Chosen:
 
     own: tuple[str, ...] = ()
     covering: tuple[str, ...] = ()
+    #: The covering files the change REACHES (changed, declared, one or two imports): a known
+    #: red among them is ambiguous and holds. The rest of ``covering`` (always-run guards, weak
+    #: picks by a shared string) are named but do not reach the change.
+    reach: tuple[str, ...] = ()
     cut_at: tuple[str, ...] = ()
     result: str = ""
     why: str = ""
@@ -179,6 +184,7 @@ class _Picked:
     """What the selector named over every group of changed files."""
 
     tests: set[str] = field(default_factory=set)
+    reach: set[str] = field(default_factory=set)
     cut_at: set[str] = field(default_factory=set)
     unnarrowed: list[str] = field(default_factory=list)
 
@@ -203,6 +209,7 @@ def _select_all(
         elif required and not tests:
             return _undetermined(f"no test covers {_some(group)}")
         picked.tests |= tests
+        picked.reach |= {t.path for t in sel.tests if t.path in tests and t.rank <= TS.RANK_TWO_HOP}
         picked.cut_at |= set(sel.cut_at)
     return picked
 
@@ -236,6 +243,7 @@ def _choose(cfg: Config, tree: Path, base: str) -> _Chosen:
     return _Chosen(
         tuple(sorted(own)),
         tuple(sorted(covering)),
+        tuple(sorted(picked.reach - own)),
         tuple(sorted(picked.cut_at)),
         unnarrowed="; ".join(dict.fromkeys(picked.unnarrowed)),
     )
@@ -303,15 +311,40 @@ def _said(command: str, outcome: str, ev: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _tolerated(
+    failing: Sequence[str],
+    ev: dict[str, Any],
+    red: set[str],
+    digests: Mapping[str, str],
+    held_files: set[str],
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """``(tolerated, held)`` of the failing ids (D-promiscuous-tolerate-main-red-2026-12-02): a
+    failure does not hold when it is red on the target with the same failure text and is in
+    none of ``held_files`` (the change's own tests and the ones that reach it). A record with
+    no text, or a run with none, compares nothing and does not claim a new failure."""
+    reasons = ev.get("failed_reasons") or {}
+    ok: list[str] = []
+    held: list[str] = []
+    for i in failing:
+        want, got = digests.get(i, ""), str(reasons.get(i, ""))
+        same = i in red and not (want and got and BS.digest_of(got) != want)
+        reaches = i.split("::", 1)[0] in held_files
+        (ok if same and not reaches else held).append(i)
+    return tuple(ok), tuple(held)
+
+
 def _run_named(
     tree: Path,
     gdef: GateDef,
     tests: Sequence[str],
     red: set[str],
     run: dict[str, Any],
+    held_files: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Run ``tests``; the `Proof` fields of what they said. The marker filter is off: a test
-    the project's own filter deselects has not run, and would not be verified."""
+    the project's own filter deselects has not run, and would not be verified. A failure
+    that is red on the target and in none of ``held_files`` is tolerated (`_tolerated`); with
+    no ``held_files`` given every file holds."""
     cmd = TS.run_command(gdef.command, list(tests), tree) if TS.runs_pytest(gdef.command) else ""
     if not cmd:
         return {"result": UNAVAILABLE, "why": "the test command does not run pytest"}
@@ -326,7 +359,11 @@ def _run_named(
         "already_red": tuple(i for i in failing if i in red),
     }
     counts = TC.counts_of(said["counts"])
-    if _masked(outcome, counts):
+    masked = _masked(outcome, counts)  # asked of the run itself, before any failure is forgiven
+    if outcome == FAILED and held_files:
+        said = _forgive(said, ev, counts, red, run.get("red_digests") or {}, set(held_files))
+        outcome = said["result"]
+    if masked:
         said.update(
             result=UNAVAILABLE,
             why="the exit status disagrees with the failures the summary reports",
@@ -341,11 +378,43 @@ def _run_named(
     return said
 
 
-def _judge_failures(
-    said: dict[str, Any], ev: dict[str, Any], output: str, named_tests: Sequence[str], red: set[str]
+def _forgive(
+    said: dict[str, Any],
+    ev: dict[str, Any],
+    counts: dict[str, int],
+    red: set[str],
+    digests: Mapping[str, str],
+    held_files: set[str],
 ) -> dict[str, Any]:
-    """The verdict on a whole suite that FAILED: only failures already red on the target, and
-    in no named test file, are tolerated."""
+    """``said`` of a FAILED named run, made a pass when every failure is tolerated and every
+    failure is named (a cut or unparsed list proves nothing)."""
+    failing = tuple(said["failing"])
+    named = counts.get(FAILED, 0) + counts.get("error", 0)
+    complete = (
+        ev.get("exit") == TESTS_FAILED
+        and failing
+        and not ev.get("failed_tests_more")
+        and len(failing) >= named
+    )
+    if not complete:
+        return said
+    tolerated, held = _tolerated(failing, ev, red, digests, held_files)
+    if held:
+        return {**said, "failing": held}
+    return {**said, "result": PASSED, "why": "", "failing": (), "tolerated": tolerated}
+
+
+def _judge_failures(
+    said: dict[str, Any],
+    ev: dict[str, Any],
+    output: str,
+    named_tests: Sequence[str],
+    red: set[str],
+    digests: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """The verdict on a whole suite that FAILED: only failures already red on the target with
+    the same text, and in no test file the change owns or reaches (``named_tests``), are
+    tolerated."""
     counts = TC.counts_of(said["counts"])
     rows = {(f["id"], f["kind"]) for f in FK.failed_tests(output)}
     ids = tuple(sorted({i for i, _ in rows}))
@@ -354,9 +423,10 @@ def _judge_failures(
         return {**said, "why": "not every failure of the suite can be named", "failing": ids}
     if new := tuple(i for i in ids if i not in red):
         return {**said, "failing": new}
-    if covering := tuple(i for i in ids if i.split("::", 1)[0] in named_tests):
-        return {**said, "failing": covering, "already_red": covering}  # it covers the change
-    return {**said, "result": PASSED, "why": "", "tolerated": ids}
+    tolerated, held = _tolerated(ids, ev, red, digests or {}, set(named_tests))
+    if held:
+        return {**said, "failing": held, "already_red": held}  # it covers the change
+    return {**said, "result": PASSED, "why": "", "tolerated": tolerated}
 
 
 def _run_suite(
@@ -386,7 +456,7 @@ def _run_suite(
     if outcome == FAILED and TS.fail_fast(gdef.command):
         return {**said, "result": PARTIAL, "why": "the suite stops at its first failure"}
     if outcome == FAILED:
-        said = _judge_failures(said, ev, output, named_tests, red)
+        said = _judge_failures(said, ev, output, named_tests, red, run.get("red_digests"))
     if said["result"] == PASSED and not counts.get(PASSED):
         said.update(result=UNAVAILABLE, why="no test passed in the suite")
     return said
@@ -401,8 +471,16 @@ def _run(
     commands: list[str] = []
     steps = [
         lambda: _run_named(tree, gdef, chosen.own, red, run) if chosen.own else None,
-        lambda: _run_named(tree, gdef, chosen.covering, red, run) if chosen.covering else None,
-        lambda: _run_suite(tree, gdef, said["tests"], red, run) if chosen.unnarrowed else None,
+        lambda: (
+            _run_named(tree, gdef, chosen.covering, red, run, (*chosen.own, *chosen.reach))
+            if chosen.covering
+            else None
+        ),
+        lambda: (
+            _run_suite(tree, gdef, (*chosen.own, *chosen.reach), red, run)
+            if chosen.unnarrowed
+            else None
+        ),
     ]
     for step in steps:
         got = step()
@@ -425,6 +503,7 @@ def prove(
     source_sha: str,
     target_sha: str,
     red_ids: Sequence[str] = (),
+    red_digests: Mapping[str, str] | None = None,
     keep_output: Callable[[str], str] | None = None,
     tick: Callable[[], None] | None = None,
     tick_s: float = 0,
@@ -446,7 +525,13 @@ def prove(
                 return replace(
                     base, why="[gate.unit_tests].command is not set, so no test can be run"
                 )
-            run = {"cfg": cfg, "keep_output": keep_output, "tick": tick, "tick_s": tick_s}
+            run = {
+                "cfg": cfg,
+                "keep_output": keep_output,
+                "tick": tick,
+                "tick_s": tick_s,
+                "red_digests": dict(red_digests or {}),
+            }
             said = _run(tree, gdef, chosen, set(red_ids), run)
     # A run that broke is a run that did not happen: hold, and say why.
     except (OSError, ValueError, RuntimeError, P.TimeoutExpired) as exc:
@@ -486,6 +571,7 @@ def judge(
             source_sha=source_sha,
             target_sha=state.head,
             red_ids=state.failing,
+            red_digests=MW.red_digests(repo, cfg, state),
             **run,
         )
     refusal, evidence = MW.merge_verdict(cfg, state, item, proof=proof)
@@ -540,7 +626,15 @@ def forge_merge_hold(
             else f"{base} is red and whether it has a merge queue cannot be asked {mode}"
         ), None
     # Only what is red on the tip that would be landed on may fail: the local base's reds are not.
-    proof = prove(repo, cfg, source_sha=head_sha, target_sha=before, red_ids=remote.failing, **run)
+    proof = prove(
+        repo,
+        cfg,
+        source_sha=head_sha,
+        target_sha=before,
+        red_ids=remote.failing,
+        red_digests=MW.red_digests(repo, cfg, remote),
+        **run,
+    )
     refusal = MW.merge_verdict(cfg, state, item, proof=proof)[0]
     if not refusal and tip() != before:
         refusal = (
