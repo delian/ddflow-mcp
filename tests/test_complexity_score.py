@@ -2,6 +2,7 @@
 
 import ast
 import json
+from importlib.util import resolve_name
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -365,6 +366,8 @@ def _planning_estimate_references(source: str, *, package: str = "") -> list[int
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Import | ast.ImportFrom):
             module = node.module if isinstance(node, ast.ImportFrom) else ""
+            if isinstance(node, ast.ImportFrom) and node.level and package:
+                module = resolve_name("." * node.level + (module or ""), package)
             imported = [".".join(filter(None, (module, alias.name))) for alias in node.names]
             if any(module in f".{name}." for name in imported for module in modules):
                 references.append(node.lineno)
@@ -411,5 +414,8 @@ def test_gates_and_fasttrack_never_consume_the_planning_estimate():
     ]
     assert len(paths) > 10
     for path in paths:
-        references = _planning_estimate_references(path.read_text(encoding="utf-8"))
+        package = ".".join(path.parent.relative_to(root.parent).parts)
+        references = _planning_estimate_references(
+            path.read_text(encoding="utf-8"), package=package
+        )
         assert not references, (path, references)

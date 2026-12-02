@@ -49,7 +49,10 @@ def _history(events: Sequence[Event], now: float) -> tuple[dict, dict, dict]:
         if at > now:
             break
         if event.kind == "task.added":
-            filed.setdefault(event.subject, (at, event))
+            # Refiling starts a new definition with its own landing and completion.
+            filed[event.subject] = at, event
+            landed.pop(event.subject, None)
+            completed.pop(event.subject, None)
         elif event.kind == "worktree.merged":
             landed[event.subject] = at, event
         else:
