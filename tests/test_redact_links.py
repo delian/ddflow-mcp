@@ -33,9 +33,12 @@ SENSITIVE_LINKS = {
         "https://onedrive.live.com/edit.aspx?cid=1234567890abcdef&resid=1234567890abcdef!101"
         "&authkey=!AbCdEfGhIjK"
     ),
+    "onedrive-short": "https://1drv.ms/u/s!Aq1234567890abcdef",
     "zoom": "https://acme.zoom.us/j/1234567890?pwd=SuperSecretPassword123",
     "google-meet": "https://meet.google.com/abc-defg-hij?authuser=1",
     "google-docs": "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/edit?usp=sharing",
+    "google-drive-open": "https://drive.google.com/open?id=1AbCdEfGhIjKlMnOpQrStUv",
+    "google-drive-uc": "https://drive.google.com/uc?id=1AbCdEfGhIjKlMnOpQrStUv&export=download",
     "generic-tenant-query": f"https://app.example.com/invite?tenantId={TENANT_UUID}&role=member",
     "generic-org-path": f"https://app.example.com/organizations/{TENANT_UUID}/settings",
 }

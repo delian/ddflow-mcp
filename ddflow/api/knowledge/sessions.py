@@ -263,36 +263,50 @@ def session_adopt_orphans(repo: Path, *, agent: str = "") -> O.Outcome:
     return O.ok("session.adopted", adopted=S.adopt_orphans(log))
 
 
-def _event_shard(log, event_id: str) -> Path | None:
+def _event_shards(log, event_id: str) -> list[Path]:
+    found: list[Path] = []
     for shard in log.shards():
-        try:
-            lines = shard.read_text(encoding="utf-8").splitlines()
-        except OSError:
-            continue
+        lines = shard.read_text(encoding="utf-8").splitlines()
         for raw in lines:
             try:
                 if json.loads(raw).get("id") == event_id:
-                    return shard
+                    found.append(shard)
+                    break
             except (ValueError, TypeError, AttributeError):
                 continue
-    return None
+    return found
 
 
-def _is_committed_event(root: Path, shard: Path, event_id: str) -> bool:
+def _commit_state(root: Path, shard: Path, event_id: str) -> str:
+    """Return 'committed', 'uncommitted', or 'unknown' (fail-closed) for ``event_id``."""
+    top = GIT.run(root, "rev-parse", "--show-toplevel")
+    if not top.ok:
+        err = (top.err or "").lower()
+        return "uncommitted" if "not a git repository" in err else "unknown"
+    toplevel = Path(top.text().strip())
+    head = GIT.run(toplevel, "rev-parse", "--verify", "HEAD")
+    if not head.ok:
+        err = (head.err or "").lower()
+        if "needed a single revision" in err or "unknown revision" in err:
+            return "uncommitted"
+        return "unknown"
     try:
-        rel = shard.relative_to(root).as_posix()
+        rel = shard.resolve().relative_to(toplevel.resolve()).as_posix()
     except ValueError:
-        return False
-    res = GIT.run(root, "show", f"HEAD:{rel}")
+        return "unknown"
+    res = GIT.run(toplevel, "show", f"HEAD:{rel}")
     if not res.ok:
-        return False
+        err = (res.err or "").lower()
+        if "does not exist" in err or "not in 'head'" in err:
+            return "uncommitted"
+        return "unknown"
     for raw in res.text().splitlines():
         try:
             if json.loads(raw).get("id") == event_id:
-                return True
+                return "committed"
         except (ValueError, TypeError, AttributeError):
             continue
-    return False
+    return "uncommitted"
 
 
 def session_redact(
@@ -314,15 +328,32 @@ def session_redact(
             return O.failed(
                 "session.redacted", f"no field {field!r} in event {event_id!r}", id=event_id
             )
-        shard = _event_shard(log, event_id)
-        if shard is not None and _is_committed_event(log.root, shard, event_id):
-            return O.refused(
+        try:
+            shards = _event_shards(log, event_id)
+        except OSError as exc:
+            return O.failed(
                 "session.redacted",
-                f"event {event_id!r} is already committed to git history; redacting the working "
-                "copy will not remove it from git history (a person must scrub history and "
-                "rotate any secret)",
+                f"cannot verify shard history for {event_id!r}: {exc}",
                 id=event_id,
             )
+        if not shards:
+            return O.failed("session.redacted", f"no shard found for event {event_id!r}", id=event_id)
+        for shard in shards:
+            state = _commit_state(log.root, shard, event_id)
+            if state == "committed":
+                return O.refused(
+                    "session.redacted",
+                    f"event {event_id!r} is already committed to git history; redacting the "
+                    "working copy will not remove it from git history (a person must scrub "
+                    "history and rotate any secret)",
+                    id=event_id,
+                )
+            if state != "uncommitted":
+                return O.failed(
+                    "session.redacted",
+                    f"cannot determine whether event {event_id!r} is committed to git history",
+                    id=event_id,
+                )
         _original, redacted = log.redact_event_text(event_id, field, FAILED_MARKER)
         note_subject = ev.subject if ev.kind.startswith("session.") else ""
         why = reason.strip() or "manual redaction"

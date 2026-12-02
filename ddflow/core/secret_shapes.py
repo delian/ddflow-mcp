@@ -73,12 +73,12 @@ SHAPES: tuple[tuple[str, str], ...] = (
         "sharepoint-link",
         r"https?://[A-Za-z0-9.-]{1,128}\.(?:sharepoint|sharepoint-df)\.com/[^\s'\"`<>)\]}]*",
     ),
-    ("onedrive-link", r"https?://onedrive\.live\.com/[^\s'\"`<>)\]}]*"),
+    ("onedrive-link", r"https?://(?:onedrive\.live\.com|1drv\.ms)/[^\s'\"`<>)\]}]*"),
     ("zoom-link", r"https?://(?:[A-Za-z0-9.-]{1,128}\.)?zoom\.us/(?:j|w|s|my)/[^\s'\"`<>)\]}]*"),
     ("google-meet-link", r"https?://meet\.google\.com/[a-z]{3}-[a-z]{4}-[a-z]{3}[^\s'\"`<>)\]}]*"),
     (
         "google-docs-link",
-        r"https?://(?:docs|drive)\.google\.com/(?:document|spreadsheets|presentation|forms|file|drive)/[^\s'\"`<>)\]}]*",
+        r"https?://(?:docs|drive)\.google\.com/(?:document|spreadsheets|presentation|forms|file|drive|open|uc)(?:/|\?)[^\s'\"`<>)\]}]*",
     ),
     (
         "url-identifier-query",
