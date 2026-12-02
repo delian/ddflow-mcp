@@ -587,3 +587,56 @@ def test_two_independent_add_then_break_pairs_blame_only_the_breakers(repo):
     assert out.data["state"] == "found", out.data
     assert sorted(out.data["polluters"]) == sorted([b[:12], d[:12]])
     assert sorted(out.data["context"]) == sorted([a[:12], c[:12]])
+
+
+def test_a_change_that_adds_a_failing_test_stays_a_culprit_beside_a_breaker(repo):
+    from ddflow.api import bisect as API
+
+    base = git(repo, "rev-parse", "HEAD")
+    commit(
+        repo,
+        {
+            "tests/test_old.py": "def test_old():\n    assert not __import__('os').path.exists('bug.txt')\n"
+        },
+        "old",
+    )
+    base = git(repo, "rev-parse", "HEAD")
+    adds_failing = merge(
+        repo, "adds_failing", {"tests/test_new.py": "def test_new():\n    assert False\n"}
+    )
+    breaks = merge(repo, "breaks", {"bug.txt": "x\n"})
+    cmd = f"{sys.executable} -m pytest -q -p no:cacheprovider {{tests}}"
+    out = API.bisect(
+        repo,
+        "tests/test_new.py::test_new,tests/test_old.py::test_old",
+        cmd,
+        members=f"{base}..main",
+    )
+    assert out.data["state"] == "found", out.data
+    assert sorted(out.data["polluters"]) == sorted([adds_failing[:12], breaks[:12]])
+    assert out.data["context"] == []
+
+
+def test_a_change_that_adds_one_test_and_breaks_another_is_a_culprit(repo):
+    from ddflow.api import bisect as API
+
+    commit(
+        repo,
+        {
+            "tests/test_old.py": "def test_old():\n    assert not __import__('os').path.exists('bug.txt')\n"
+        },
+        "old",
+    )
+    base = git(repo, "rev-parse", "HEAD")
+    both = merge(
+        repo, "both", {"tests/test_new.py": "def test_new():\n    pass\n", "bug.txt": "x\n"}
+    )
+    cmd = f"{sys.executable} -m pytest -q -p no:cacheprovider {{tests}}"
+    out = API.bisect(
+        repo,
+        "tests/test_new.py::test_new,tests/test_old.py::test_old",
+        cmd,
+        members=f"{base}..main",
+    )
+    assert out.data["polluters"] == [both[:12]]
+    assert out.data["context"] == []

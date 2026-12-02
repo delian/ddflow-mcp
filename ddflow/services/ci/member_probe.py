@@ -137,8 +137,8 @@ class _Probes:
         """Whether leaving ``member`` out of ``found`` leaves a failing test absent from the
         tree: it adds (or moves) a test. It is context, not a culprit, even when it also breaks
         another of the ids: it stays named, and is never cleared."""
-        if self.present is None:
-            return False
+        if self.present is None or self.confirmed_pass((member,)) is not True:
+            return False  # alone it already fails: it adds a failing test, or breaks one
         with self._tree(tuple(i for i in found if i != member)) as tree:
             return tree is not None and not self.present(tree, self.failing)
 
