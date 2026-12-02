@@ -541,6 +541,7 @@ verify_load_ratio = 1.0
 
 [locks]
 mode = "enforce"
+write_tools = []
 acquire = "declared"
 hot_files = []
 undeclared_write = "warn"
