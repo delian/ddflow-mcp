@@ -162,3 +162,11 @@ def test_the_targets_read_the_slo_knobs():
     assert by_name["gate_p90"] == cfg.slo.target_gate_p90_s
     assert by_name["queue_age"] == cfg.slo.target_queue_age_s
     assert by_name["ci_false_red_rate"] == cfg.slo.target_ci_false_red_rate
+
+
+def test_command_latency_note_does_not_name_done_pm_sampler():
+    data = assess(_ctx(_good_week(), T0 + 13 * H))
+    row = next(r for r in data["sli"] if r["name"] == "command_latency_p95")
+    assert row["note"] == "per-command wall samples not in event fold (PM-report-wire)"
+    assert "PM-sampler" not in row["note"]
+    assert "not collected yet" not in row["note"]
