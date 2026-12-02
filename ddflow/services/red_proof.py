@@ -372,19 +372,30 @@ def _run_named(
     if outcome == FAILED and held_files is not None:
         said = _forgive(said, ev, counts, red, run.get("red_digests") or {}, set(held_files))
         outcome = said["result"]
-    if masked:
-        said.update(
-            result=UNAVAILABLE,
-            why="the exit status disagrees with the failures the summary reports",
-        )
-    elif outcome == PASSED and counts.get("deselected"):
-        said.update(result=PARTIAL, why=f"{counts['deselected']} test(s) were deselected")
-    elif outcome == PASSED and not counts.get(PASSED) and not said.get("tolerated"):
-        said.update(result=UNAVAILABLE, why=f"no test passed in {_some(tests)}")
-    elif outcome == PASSED and counts.get("skipped"):
-        # a skipped test has not been verified, whether own or covering
-        said.update(result=PARTIAL, why=f"{counts['skipped']} test(s) were skipped")
+    said = _ran_what_it_should(said, outcome, masked, counts, tests)
     said["passes"] = counts.get(PASSED, 0)  # `_run` asks that some step verified something
+    return said
+
+
+def _ran_what_it_should(
+    said: dict[str, Any], outcome: str, masked: bool, counts: dict[str, int], tests: Sequence[str]
+) -> dict[str, Any]:
+    """``said`` of a run, with a pass taken back when it did not verify what was asked: a masked
+    exit status, a deselected or skipped test, or no test that passed."""
+    if masked:
+        return {
+            **said,
+            "result": UNAVAILABLE,
+            "why": "the exit status disagrees with the failures the summary reports",
+        }
+    if outcome != PASSED:
+        return said
+    if counts.get("deselected"):
+        return {**said, "result": PARTIAL, "why": f"{counts['deselected']} test(s) were deselected"}
+    if not counts.get(PASSED) and not said.get("tolerated"):
+        return {**said, "result": UNAVAILABLE, "why": f"no test passed in {_some(tests)}"}
+    if counts.get("skipped"):  # a skipped test has not been verified, whether own or covering
+        return {**said, "result": PARTIAL, "why": f"{counts['skipped']} test(s) were skipped"}
     return said
 
 
