@@ -235,6 +235,50 @@ def test_readding_a_terminal_task_preserves_its_state_in_a_pending_chain(kind, c
     assert (chain.cursor, chain.cause, chain.next_item) == (cursor, cause, "")
 
 
+@pytest.mark.parametrize("transition", ["reopen", "restart", "abandon"])
+def test_chain_follows_queue_transitions_after_finish(repo, transition):
+    _run(repo, "init")
+    with (repo / ".ddflow" / "config.toml").open("a") as config:
+        config.write("\n[gates]\nrequire_outcome = false\nrequired = []\n")
+        config.write("\n[agent]\nreviewer_family_must_differ = false\n")
+    _run(repo, "task", "add", "First", "--title", "First test task", "--globs", "first.py")
+    _run(repo, "task", "add", "Second", "--title", "Second test task", "--globs", "second.py")
+    _run(repo, "lanes", "assign", "delivery", "--items", "First,Second")
+
+    if transition == "restart":
+        _run(repo, "abandon", "First", "--reason", "retire first attempt")
+        _run(repo, "claim", "First", "--no-worktree", agent="delivery")
+        assert _assigned_lane(repo)["next_item"] == ""
+        _run(repo, "lanes", "assign", "delivery", "--items", "First,Second", agent="delivery")
+    else:
+        _run(repo, "claim", "First", "--no-worktree", agent="delivery")
+        _run(repo, "complete", "First", agent="delivery")
+        assert _assigned_lane(repo)["next_item"] == "Second"
+        if transition == "reopen":
+            _run(repo, "block", "First", "--reopen", "--reason", "repeat first task")
+        else:
+            _run(repo, "abandon", "First", "--force", "--reason", "withdraw first task")
+
+    lane = _assigned_lane(repo)
+    assert (lane["cursor"], lane["next_item"]) == (0, "" if transition == "abandon" else "First")
+    events = EventLog(repo).read_all()
+    ends = [e for e in events if e.kind == "lane.chain.ended"]
+    if transition == "reopen":
+        assert not ends
+        _run(repo, "unblock", "First")
+        _run(repo, "claim", "First", "--no-worktree", agent="delivery")
+        _run(repo, "complete", "First", agent="delivery")
+        assert _assigned_lane(repo)["next_item"] == "Second"
+    else:
+        (end,) = ends
+        (abandoned,) = [e for e in events if e.kind == "item.abandoned"]
+        assert (end.data["cause"], end.data["item"], end.lamport) == (
+            "item.abandoned",
+            "First",
+            abandoned.lamport + 1,
+        )
+
+
 def test_assignment_accepts_historical_event_kinds(repo):
     _run(repo, "init")
     _run(repo, "task", "add", "First", "--title", "First test task", "--globs", "first.py")
