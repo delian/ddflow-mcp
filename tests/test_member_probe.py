@@ -919,3 +919,30 @@ def test_a_pass_before_the_range_that_does_not_repeat_is_not_reproducible(repo):
     got = MP.probe_members(repo, base, members, ["id_old", "id_new"], run)
     assert got.state == MP.NOT_REPRODUCIBLE
     assert (got.culprits, got.cleared) == ((), ())
+
+
+def test_a_selection_option_of_the_command_cannot_deselect_the_victim(monkeypatch, repo):
+    seen: list[str] = []
+
+    def fake(gdef, tree, **kw):
+        seen.append(gdef.command)
+        return "passed", {}
+
+    monkeypatch.setattr(MP.G, "run_command_gate", fake)
+    run = MP.pytest_runner(f"{sys.executable} -m pytest -q -k other", None)
+    assert run(repo, FAILING) is True
+    assert seen and seen[0].endswith("-m '' -k ''")  # the later -k wins: nothing is deselected
+
+
+def test_the_second_base_run_happens_in_the_same_tree(repo):
+    base, members = range_of(repo, 2)
+    trees: list[Path] = []
+
+    def run(tree: Path, ids: list[str]) -> bool | None:
+        if len(ids) == 1 and not (tree / "m1.txt").is_file():
+            trees.append(tree)
+        return "id_old" not in ids and not ((tree / "m1.txt").is_file() and "id_new" in ids)
+
+    MP.probe_members(repo, base, members, ["id_old", "id_new"], run)
+    assert len(trees) >= 4  # both ids, twice each
+    assert trees[0] == trees[1] and trees[2] == trees[3]

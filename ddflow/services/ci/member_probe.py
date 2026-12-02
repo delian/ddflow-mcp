@@ -159,22 +159,18 @@ class _Probes:
             return None if tree is None else self._ran(tree, self.failing)
 
     def _before(self, one: str) -> bool:
-        """Whether ``one`` passes before the range, a failure confirmed by a second run."""
-        for attempt in (0, 1):
-            with self._tree(()) as tree:
-                if tree is None:
-                    raise _Stop(UNAVAILABLE, "the commit before the range cannot be built")
-                got = self._ran(tree, [one])
-            if got is None:
-                raise _Stop(UNDECIDED, f"{one} could not be run before the range")
-            if got:  # a pass keeps the id in the search: it is confirmed like a failure
-                again = self._ran(tree, [one]) if attempt == 0 else got
-                if again is False:
-                    raise _Stop(NOT_REPRODUCIBLE, f"{one} did not repeat before the range")
-                if attempt:
-                    raise _Stop(NOT_REPRODUCIBLE, f"{one} failed before the range once only")
-                return again is True
-        return False
+        """Whether ``one`` passes before the range: two runs in the same tree, which must
+        agree. A pass keeps the id in the search and a failure drops it, so neither may be luck."""
+        with self._tree(()) as tree:
+            if tree is None:
+                raise _Stop(UNAVAILABLE, "the commit before the range cannot be built")
+            first = self._ran(tree, [one])
+            second = self._ran(tree, [one]) if first is not None else None
+        if first is None or second is None:
+            raise _Stop(UNDECIDED, f"{one} could not be run before the range")
+        if first != second:
+            raise _Stop(NOT_REPRODUCIBLE, f"{one} did not repeat before the range: flaky")
+        return first
 
     def narrow_to_new_failures(self) -> None:
         """Keep only the ids that pass before the range; `_Stop` PREEXISTING when none does and
@@ -464,7 +460,7 @@ def _gate(command, asked, tree, cfg, timeout_s, tick, tick_s):
         return None
     limit = {"timeout_s": max(1, math.ceil(timeout_s))} if timeout_s else {}
     return G.run_command_gate(
-        GateDef(id=GATE_ID, command=f"{narrowed} -m ''", **limit),
+        GateDef(id=GATE_ID, command=f"{narrowed} -m '' -k ''", **limit),
         tree,
         cfg=cfg if cfg is not None else Config.load(tree),
         on_tick=tick,
