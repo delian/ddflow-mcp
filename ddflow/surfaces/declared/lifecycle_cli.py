@@ -310,6 +310,9 @@ CLAIM_BODY = (
     "port_advice",
     "globs",
     "tree",
+    "here",
+    "broke",
+    "claim_notes",
 )
 
 

@@ -380,7 +380,9 @@ class _Handlers:
         if call.name == "ddflow_claim" and not self._someone_else(call.per_call):
             where = self.called_from or self.repo
         who = call.agent or _default_agent(self.repo)[0]
-        return _codeskew.fresh_write(self, call.name, call.args, who, where=where)
+        return _codeskew.fresh_write(
+            self, call.name, call.args, who, where=where, allow_older=call.allow_older
+        )
 
     def _call_api(self, mid: Any, call: _Call) -> dict[str, Any]:
         """Run a tool's typed `api` and shape its reply, footers last."""

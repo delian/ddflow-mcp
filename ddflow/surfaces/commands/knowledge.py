@@ -351,6 +351,7 @@ def _bug_fixed(a, c: Ctx) -> int:
         verify_reason=getattr(a, "verify_reason", "") or "",
         mutation=mutation_of(vars(a)),
         landed=getattr(a, "landed", "") or "",
+        fix_commit=getattr(a, "fix_commit", "") or "",
         lint_exempt=getattr(a, "lint_exempt", "") or "",
         agent=c.requested_agent,
     )

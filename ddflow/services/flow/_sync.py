@@ -592,12 +592,13 @@ def _held_for_red(
     info: FG.PRInfo,
     rep: SyncReport,
 ) -> bool:
-    """True (and the request reported waiting, saying why) while the base is red and the head
-    the forge would merge has not passed standalone (`[merge].when_main_red = promiscuous`).
-    Asked right before ddflow's own `forge.merge`, so a newer head is run again."""
-    if cfg.merge.when_main_red != "promiscuous":
+    """True (and the request reported waiting, saying why) while the base is red under ``hold``
+    or the head the forge would merge has not passed standalone (``promiscuous``).
+    Asked right before ddflow's own `forge.merge`, so a newer head or newly-red base is caught."""
+    if cfg.merge.when_main_red not in ("hold", "promiscuous"):
         return False
-    W.fetch(repo, cfg.flow.remote, it.branch)
+    if cfg.merge.when_main_red == "promiscuous":
+        W.fetch(repo, cfg.flow.remote, it.branch)
     reason, proof = RP.forge_merge_hold(
         repo,
         cfg,

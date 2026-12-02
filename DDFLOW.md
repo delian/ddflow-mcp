@@ -25,7 +25,7 @@ This file is auto-generated from `.ddflow/rules/` — do not hand-edit it.
 ### Approvals
 
 - **r-approval-chat-channel**: Approvals surface only through the operator's chat, never over SSH
-  - Globs: ddflow/services/approvals/harness.py
+  - Globs: ddflow/services/approvals/harness/**
 
 ### Architecture
 

@@ -39,10 +39,29 @@ def test_every_computable_section_is_present_and_numbered():
     assert all("n" in g for g in report.gates)
 
 
-def test_the_not_collected_sections_name_their_source_task():
+def test_the_not_collected_sections_do_not_name_already_done_tasks():
     report = build(ctx_of(seeded()), minimum=1)
-    assert report.not_collected["test_suite_size"] == "PM-test-durations"
-    assert report.not_collected["complexity"] == "PM-complexity"
+    done_tasks = (
+        "PM-test-durations",
+        "PM-sampler",
+        "PM-flaky",
+        "PM-complexity",
+        "PM-agent-calls",
+        "PM-report-data",
+        "PM-detect",
+    )
+    for section, reason in report.not_collected.items():
+        assert reason.strip(), f"{section} has an empty reason"
+        for task in done_tasks:
+            assert task not in reason, f"{section} still names done task {task}: {reason!r}"
+    assert (
+        report.not_collected["test_suite_size"]
+        == "not wired into report.build (reads local perf store; PM-report-wire)"
+    )
+    assert (
+        report.not_collected["complexity"]
+        == "not wired into report.build (requires package path; PM-report-wire)"
+    )
     assert (
         report.not_collected["network"] == "not collected by decision (D-perf-metrics-answers .8)"
     )

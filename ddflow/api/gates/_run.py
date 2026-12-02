@@ -5,6 +5,10 @@
 
 from __future__ import annotations
 
+import contextlib
+import sys
+import threading
+from collections.abc import Callable, Iterator
 from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
@@ -19,6 +23,7 @@ from ...core.model import GateOutcome
 from ...infra import worktree as W
 from ...services import flakes as FK
 from ...services import gates as G
+from ...services import suitelock as SL
 from ...services import testscope as TSC
 from ...services.gates import handrecord as HR
 from ...services.gates import kill_facts as KF
@@ -396,6 +401,70 @@ def _record_unavailable_reliably(log, cfg, repo, it, gate, reason, evidence, gat
     return False
 
 
+def _say_progress(text: str) -> None:
+    sys.stderr.write(text + "\n")
+    sys.stderr.flush()
+
+
+@contextlib.contextmanager
+def _progress_watch(
+    cfg,
+    agent: str,
+    say: Callable[[str], None] = _say_progress,
+    *,
+    text: Callable[[float], str] | None = None,
+) -> Iterator[None]:
+    """Say what a running ``ci`` gate is doing every ``[ci].progress_s`` seconds, until the
+    block ends. The gate captures its command's output, so without this a foreground caller
+    cannot tell a queued or testing run from a stalled one (B-ci-gate-silent-progress). A
+    daemon thread only READS the suite lock's state and writes a line, so it touches none of
+    the run's bookkeeping; 0 keeps it silent; it never outlives the block.
+
+    Ports and adapters: the clock is the `CLOCK` port, the suite-lock read is
+    `suitelock.progress_text` (services layer, read-only), the output is the injectable ``say``
+    (default: stderr), the wait is a `threading.Event`; this api-layer function only composes."""
+    try:
+        every = float(cfg.ci.progress_s or 0)
+    except AttributeError:  # a caller with no config object: no lines
+        every = 0.0
+    if every <= 0:
+        yield
+        return
+    stop = threading.Event()
+    speaking = threading.Lock()
+    began = CLOCK.monotonic()
+    describe = text or (lambda elapsed: SL.progress_text(cfg, agent, elapsed))
+
+    def loop() -> None:
+        while not stop.wait(every):
+            with contextlib.suppress(Exception):  # a progress line never breaks the run
+                line = describe(CLOCK.monotonic() - began)
+                with speaking:  # the check and the line are one step: none after the run
+                    if not stop.is_set():
+                        say(line)
+
+    thread = threading.Thread(target=loop, daemon=True, name="ci-gate-progress")
+    try:
+        thread.start()
+    except RuntimeError:  # no thread to be had: the run goes on without progress lines
+        yield
+        return
+    try:
+        yield
+    finally:
+        got = speaking.acquire(timeout=2)  # waits out a line being said, bounded
+        stop.set()
+        if got:
+            speaking.release()
+        thread.join(2)
+
+
+def _effective_caller(log, it, agent: str) -> str:
+    """The identity the nested `ci run` takes its suite slot under: the same rule `_execute`
+    uses to name its caller (the argument, else the item's lease holder, else the log's agent)."""
+    return agent or (it.lease.holder if it.lease is not None else log.agent_id) or ""
+
+
 def _guarded(log, cfg, repo, agent, it, item, gate, **run):
     """`_execute` with the started-marker held and a SIGTERM/SIGHUP turned into a recorded
     `unavailable` (B58842554a7). ``run`` is `_execute`'s keywords."""
@@ -407,7 +476,12 @@ def _guarded(log, cfg, repo, agent, it, item, gate, **run):
     )
     marker = run.pop("marker")
     try:
-        with RUN.terminating(KF.enabled(cfg)):
+        with (
+            RUN.terminating(KF.enabled(cfg)),
+            _progress_watch(cfg, _effective_caller(log, it, agent))
+            if gate == "ci"
+            else nullcontext(),
+        ):
             return _execute(log, cfg, repo, agent, it, item, gate, **run)
     except RUN.RunTerminated as stop:
         reason = f"the run was terminated by {stop.signame} before its command finished"

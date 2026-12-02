@@ -195,7 +195,14 @@ _CLI: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
 }
 
 
-def _cli_argv(name: str, repo: Path, agent: str, args: dict[str, Any]) -> list[str]:
+def _cli_argv(
+    name: str,
+    repo: Path,
+    agent: str,
+    args: dict[str, Any],
+    *,
+    allow_older: str | None = None,
+) -> list[str]:
     command, valued, switches = _CLI[name]
     default_root = package_root()
     loaded_root = Path(_START.get("root") or default_root)
@@ -206,7 +213,10 @@ def _cli_argv(name: str, repo: Path, agent: str, args: dict[str, Any]) -> list[s
         "sys.argv[0]='ddflow';"
         "runpy.run_module('ddflow',run_name='__main__',alter_sys=True)"
     )
-    argv = [sys.executable, "-c", code, "--repo", str(repo), "--agent", agent, "--json", command]
+    argv = [sys.executable, "-c", code, "--repo", str(repo), "--agent", agent, "--json"]
+    if allow_older is not None:
+        argv.extend(["--allow-older-version", f"--reason={allow_older}"])
+    argv.append(command)
     item = str(args.get("id") or "")
     if item:
         argv.append(item)
@@ -243,6 +253,7 @@ def fresh_write(
     agent: str,
     *,
     where: Path | None = None,
+    allow_older: Any = None,
     timeout_s: float = 300.0,
 ) -> dict[str, Any] | None:
     """On a stale server, run a `FRESH_WRITES` call through a fresh CLI process on the code
@@ -253,7 +264,17 @@ def fresh_write(
     files = changed()
     if not files:
         return None
-    argv = _cli_argv(name, where or srv.repo, agent, args)
+    if allow_older is not None and not isinstance(allow_older, str):
+        return {
+            "content": [
+                {
+                    "type": "text",
+                    "text": "bad arguments: allow_older_version must be a string: the reason",
+                }
+            ],
+            "isError": True,
+        }
+    argv = _cli_argv(name, where or srv.repo, agent, args, allow_older=allow_older)
     code, stdout, stderr = fresh_cli(argv, timeout_s)
     text = stdout.strip() or stderr.strip()
     if not text:

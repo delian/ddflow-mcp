@@ -291,7 +291,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
 
     it = st.items.get(item)
     author_model, _ = _author_model(st, agent, "", cfg)
-    revs = _order_cross_family_first(revs, author_model, cfg, say)
+    revs = _order_cross_family_first(revs, author_model, cfg, say, gate=gate)
     # The head the diff is taken from, captured BEFORE the diff (B4f5be8179f): a commit
     # landing in between is then in the diff AND after this head, so it is reviewed again
     # by the next delta rather than counted as reviewed by none.

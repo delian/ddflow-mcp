@@ -201,9 +201,15 @@ def _file_fix_task(
     where = f" Found on {item}." if item else ""
     body = (
         f"Fixes bug {bug_id}: {summary.strip()}{where}\n\n"
-        f"Write the regression test first and watch it FAIL on the unfixed code; then "
-        f"`ddflow complete {tid} --regression-test <test>` closes the bug with the task "
-        f"(or `ddflow bug fixed {bug_id} --regression-test <test>` first)."
+        f"Write the regression test first and watch it FAIL on the unfixed code. Then "
+        f"`ddflow complete {tid} --regression-test <test>` closes the bug with the task, but "
+        f"only once the test fails on the unfixed code and passes on the fix. Run "
+        f"`ddflow bug fixed {bug_id} --regression-test <test>` only after the fix has "
+        f"landed on the base: a runnable check refuses an unlanded fix, while a check that "
+        f"could not run (a collection error) is recorded could-not-run and still closes the "
+        f"bug, which is not a pass. A fix that reached the base by another commit needs "
+        f"`ddflow bug fixed {bug_id} --regression-test <test> --landed <sha>`, which checks "
+        f"the test before and after that commit."
     )
     kept, dropped = fix_task_globs(
         log.root,
