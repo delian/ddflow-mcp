@@ -223,9 +223,7 @@ def _combined_why(cfg, st, item: str, asked: list[str], args, lines: int, under:
             or row.get("state") != ANSWERED
             or row.get("outcome") != "approved"
             or (row.get("uses", 1) > 0 and row.get("used", 0) >= row.get("uses", 1))
-            or (row.get("subject") and row.get("subject") != item)
-            or (row.get("verb") and row.get("verb") != "review.force")
-            or (row.get("target") and row.get("target") != asked[0])
+            or (row.get("subject") and row.get("subject") != f"cmd:review.force:{item}:{asked[0]}")
         ):
             return f"{lines} changed line(s), pending approval for a forced round"
     if lines < under:
