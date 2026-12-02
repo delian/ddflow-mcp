@@ -112,6 +112,37 @@ def test_the_door_allows_a_write_inside_the_lease(repo, monkeypatch, shape):
     assert data["result"] == "allowed"
 
 
+def test_configured_writer_reaches_project_lease_check(repo, monkeypatch, shape):
+    monkeypatch.setenv("DDFLOW_LOCKS_WRITE_TOOLS", '["FixtureWriter"]')
+    checked = []
+
+    def verdict(repo, agent, paths, cwd, **kwargs):
+        checked.extend(paths)
+        return 0, ""
+
+    monkeypatch.setattr(CK, "verdict", verdict)
+    data = _run(repo, "FixtureWriter", shape({"path": "fixtures/sample.txt"}))
+
+    assert data["result"] == "allowed"
+    assert checked == ["fixtures/sample.txt"]
+
+
+def test_configured_writer_reaches_lane_lease_check(repo, monkeypatch):
+    monkeypatch.setenv("DDFLOW_LOCKS_WRITE_TOOLS", '["FixtureWriter"]')
+    checked = []
+
+    def verdict(root, agent, paths, cwd, worktree):
+        checked.extend(paths)
+        return 0, ""
+
+    monkeypatch.setattr(CK, "verdict", verdict)
+    payload = _payload("FixtureWriter", {"path": "fixtures/sample.txt"}, str(repo))
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+
+    assert CK.main(["--repo", str(repo), "--agent", "lane-1"]) == 0
+    assert checked == ["fixtures/sample.txt"]
+
+
 def test_the_door_judges_a_forbidden_command(repo, shape):
     data = _run(repo, "bash", shape({"command": "git push origin main"}))
     assert data["result"] in ("denied", "not enforceable")
