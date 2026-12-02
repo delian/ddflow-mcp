@@ -212,6 +212,16 @@ def test_session_fixture_respects_an_explicit_pytest_basetemp(cfg, tmp_path):
     assert store.is_file()
 
 
+def test_session_fixture_does_not_accept_project_root_as_a_sandbox(cfg, tmp_path):
+    cfg.root = tmp_path
+    cfg._test_root = None
+    store = tmp_path / "ambient-project.db"
+    cfg.approvals.transcript_dirs = [str(store)]
+    with pytest.raises(AssertionError, match="explicit test root"):
+        _kilo_db(cfg, [])
+    assert not store.exists()
+
+
 def test_fixture_root_is_not_inferred_from_configured_transcript_parent(cfg, tmp_path):
     cfg.approvals.transcript_dirs = [str(tmp_path / "nested" / "transcripts")]
     assert _kilo_db(cfg, [], tmp_path / "sibling.db").is_file()

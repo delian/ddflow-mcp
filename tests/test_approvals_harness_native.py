@@ -578,6 +578,20 @@ def test_relative_and_symlinked_roots_still_discover_real_transcripts(tmp_path, 
     assert transcript_files([alias], 0) == [alias / "answer.jsonl"]
 
 
+@pytest.mark.parametrize("at", ["2026-02-01T00:00:00Z", ""])
+def test_identical_answers_across_root_aliases_are_not_ambiguous(monkeypatch, cfg, tmp_path, at):
+    target = tmp_path / "answer.jsonl"
+    target.write_text("{}\n", encoding="utf-8")
+    alias = tmp_path / "alias.jsonl"
+    alias.symlink_to(target)
+    earlier = H.Attested("first", "Approve Q1", at, str(target))
+    repeated = H.Attested("repeat", "Approve Q1", at, str(alias))
+    monkeypatch.setattr(H._core, "find_all", lambda config, row: [earlier, repeated])
+
+    found = H.find(cfg, {})
+    assert found is not None and found.answer == earlier.answer
+
+
 def test_missing_timestamp_in_another_file_fails_closed(monkeypatch, cfg):
     older_approval = H.Attested(
         "older", "Approve Q1", "2026-02-01T00:00:00Z", "store.db", channel="session"
@@ -792,9 +806,11 @@ def test_a_custom_native_answer_verifies_without_a_codex_filename(log, cfg, tmp_
     assert H.attest(log, cfg, row["id"])[0]
     answered = _state_row(log, row["id"])
     assert H.verify(answered, cfg)
-    outside = H.Attested(
-        hit.tool_use_id, yes, hit.at, str(tmp_path / "outside.jsonl"), channel="native"
-    )
+    outside_root = tmp_path / "outside-sessions"
+    outside_root.mkdir()
+    outside_file = outside_root / "rollout-outside.jsonl"
+    outside_file.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+    outside = H.Attested(hit.tool_use_id, yes, hit.at, str(outside_file), channel="native")
     assert not H._proves(outside, hit.tool_use_id, cfg)
 
 

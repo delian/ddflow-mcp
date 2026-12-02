@@ -379,13 +379,18 @@ def _latest_with_untimed_rows(
             return None  # a wholly undated separate store has no cross-file order
         latest_in_file = max(dated_in_file, key=lambda index: (epochs[index], index))
         if epochs[latest_in_file] < winning_time:
-            if i > latest_in_file:
-                return None  # after the local dated bound: it could be newest, or older
-            continue  # local physical order bounds this row before the dated winner
+            if i > latest_in_file and physical.answer != hits[winning_index].answer:
+                return None  # after the local dated bound: a different answer may be newest
+            continue  # bounded earlier row, or an identical answer that agrees
         if latest_in_file != winning_index:
             return None  # tied dates across files do not order an unknown-time candidate
         latest_index = max(latest_index, i)  # latest physical row in the winning transcript
     return latest_index
+
+
+def _cross_file_answer_conflict(hits: list[Attested]) -> bool:
+    """Different sources matter only when their answer literals actually disagree."""
+    return len({hit.file for hit in hits}) > 1 and len({hit.answer for hit in hits}) > 1
 
 
 def _latest_comparable(hits: list[Attested]) -> Attested | None:
@@ -400,11 +405,11 @@ def _latest_comparable(hits: list[Attested]) -> Attested | None:
     epochs = [_epoch_if_known(hit.at) for hit in hits]
     dated = [i for i, epoch in enumerate(epochs) if epoch is not None]
     if not dated:
-        return hits[-1] if len({hit.file for hit in hits}) == 1 else None
+        return hits[-1] if not _cross_file_answer_conflict(hits) else None
     winning_time = max(epochs[i] for i in dated)
     winning_indices = [i for i in dated if epochs[i] == winning_time]
-    if len({hits[i].file for i in winning_indices}) > 1:
-        return None  # discovery order cannot order identical timestamps across independent files
+    if _cross_file_answer_conflict([hits[i] for i in winning_indices]):
+        return None  # identical answers agree; different tied answers have no common order
     winning_index = winning_indices[-1]
     latest_index = _latest_with_untimed_rows(hits, epochs, winning_time, winning_index)
     return hits[latest_index] if latest_index is not None else None

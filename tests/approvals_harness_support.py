@@ -169,17 +169,15 @@ def _kilo_text(text, pid="prt_txt"):
 
 
 def _kilo_db(cfg, parts, path=None, *, basetemp=None):
-    """A minimal part table inside pytest's tmp_path or the configured projects' parent.
+    """A minimal part table explicitly bounded by a pytest/test root.
 
-    ``basetemp`` accepts pytest's actual temporary root, including custom --basetemp, never a
-    process-global TEMP guess. Every resolved target must remain below that declared root.
+    ``basetemp`` accepts pytest's actual temporary root, including custom --basetemp.
+    ``cfg.root`` alone is not a sandbox declaration. Every target stays below the explicit root.
     """
     import time as _time
 
     path = Path(path or cfg.approvals.transcript_dirs[0])
     explicit_root = Path(basetemp) if basetemp is not None else getattr(cfg, "_test_root", None)
-    if explicit_root is None:
-        explicit_root = getattr(cfg, "root", None)
     if explicit_root is None:
         raise AssertionError(
             "fixture needs an explicit test root (basetemp=tmp_path or cfg._test_root), "
