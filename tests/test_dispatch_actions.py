@@ -270,6 +270,37 @@ def test_legacy_steering_obeys_off_modes_and_action_budget(repo, monkeypatch):
     assert "NUDGE" not in bounded.data["text"]
 
 
+@pytest.mark.parametrize("mode, owner", [("auto", "controller"), ("ask", "operator")])
+def test_dispatch_legacy_nudge_requires_an_automatic_wait(repo, monkeypatch, mode, owner):
+    from ddflow.api import dispatch as api
+    from ddflow.api import dispatch_projection
+
+    assert run_cli(repo, "init")[0] == 0
+    assert run_cli(repo, "config", "dispatch.act.wait", mode)[0] == 0
+    monkeypatch.setattr(
+        api.PLAN, "steer", lambda _moves: [Move("NUDGE", "owned-lane", "lane is stationary")]
+    )
+    monkeypatch.setattr(
+        dispatch_projection,
+        "_owners",
+        lambda _read: ({"owned-lane": "controller"}, {"owned-lane": "ACTIVE"}, {}),
+    )
+
+    result = dispatch(repo, agent="controller", mode="plan", briefs=False)
+
+    assert result.exit == 0, result.reason
+    (action,) = result.data["actions"]
+    assert (action["verb"], action["lane"], action["mode"], action["owner"]) == (
+        "wait",
+        "owned-lane",
+        mode,
+        owner,
+    )
+    assert action["next_call"]["mcp"]["tool"] == "ddflow_dispatch"
+    assert [move["verb"] for move in result.data["moves"]] == (["NUDGE"] if mode == "auto" else [])
+    assert ("steer NUDGE owned-lane" in result.data["text"]) == (mode == "auto")
+
+
 def test_off_before_cap_does_not_starve_ready_work(log):
     from test_orchestrator_monitor import _task
 
