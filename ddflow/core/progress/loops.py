@@ -41,7 +41,7 @@ def detect(events: list[Event], state: State, cfg: Config) -> list[LoopFinding]:
     found += _repeat_claims(tracked, lc, sev)
     found += _gate_flapping(tracked, lc, sev)
     found += _repeated_failures(tracked, lc, sev)
-    found += _reopened(tracked, lc, sev)
+    found += _reopened(tracked, events, lc, sev)
     found += _duplicate_work(state, lc, sev, cfg)
     found += _no_progress(events, lc, sev)
     return found
@@ -199,24 +199,30 @@ def _repeated_failures(tracked: dict[str, ItemWork], lc, sev: str) -> list[LoopF
     return out
 
 
-def _reopened(tracked: dict[str, ItemWork], lc, sev: str) -> list[LoopFinding]:
-    """Completed, then picked up again, more than once. Work that will not stay done."""
+def _reopened(
+    tracked: dict[str, ItemWork], events: list[Event], lc, sev: str
+) -> list[LoopFinding]:
+    """Completed, then reopened, more than once. Work that will not stay done."""
+    if lc.max_reopens <= 0:
+        return []
+    reopens = Counter(ev.subject for ev in events if ev.kind == "item.reopened")
     out = []
     for r in tracked.values():
-        if r.completed_times < lc.max_reopens:
+        count = reopens.get(r.item, 0)
+        if count < lc.max_reopens:
             continue
         out.append(
             LoopFinding(
                 kind="reopened",
                 item=r.item,
-                count=r.completed_times,
+                count=count,
                 threshold=lc.max_reopens,
                 severity=sev,
                 detail=(
-                    f"completed {r.completed_times} times. Work that will not stay done "
-                    f"usually means the acceptance criteria are not in the item, so "
-                    f"each pass 'finishes' something different. Put them in the body "
-                    f"(`ddflow update {r.item} --body ...`) before the next attempt."
+                    f"reopened {count} times (completed {r.completed_times} times). Work "
+                    f"that will not stay done usually means the acceptance criteria are not "
+                    f"in the item, so each pass 'finishes' something different. Put them in "
+                    f"the body (`ddflow update {r.item} --body ...`) before the next attempt."
                 ),
             )
         )

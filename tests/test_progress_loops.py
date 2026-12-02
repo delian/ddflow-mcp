@@ -242,15 +242,41 @@ def test_work_that_will_not_stay_done_is_detected():
     evs = [ev(1, "task.added", "T", {"parent": "P"})]
     for i in range(3):
         evs += [
-            ev(2 + i * 2, "lease.acquired", "T", {"holder": "a", "at": 1.0 + i}),
-            ev(3 + i * 2, "item.completed", "T", {"sha": f"s{i}"}),
+            ev(2 + i * 3, "lease.acquired", "T", {"holder": "a", "at": 1.0 + i}),
+            ev(3 + i * 3, "item.completed", "T", {"sha": f"s{i}"}),
+            ev(4 + i * 3, "item.reopened", "T", {"reason": f"failed check {i}"}),
         ]
     found = [f for f in detect(evs) if f.kind == "reopened"]
     assert found and found[0].count == 3
+    assert "reopened 3 times" in found[0].detail
+
+
+def test_reopened_just_under_threshold_is_not_reported():
+    evs = [
+        ev(1, "task.added", "T", {"parent": "P"}),
+        ev(2, "item.completed", "T", {"sha": "s1"}),
+        ev(3, "item.reopened", "T", {"reason": "failed check"}),
+        ev(4, "item.completed", "T", {"sha": "s2"}),
+    ]
+    assert "reopened" not in kinds(detect(evs))
 
 
 def test_completing_once_is_not_reopening():
     evs = [ev(1, "task.added", "T", {"parent": "P"}), ev(2, "item.completed", "T", {"sha": "x"})]
+    assert "reopened" not in kinds(detect(evs))
+
+
+def test_repeated_complete_without_reopen_is_not_reopened():
+    """Bc47b31c081: repeated `complete` calls on an already-DONE item emit multiple
+    `item.completed` events with zero `item.reopened` events and must not be reported
+    as `reopened`."""
+    evs = [
+        ev(1, "task.added", "T", {"parent": "P"}),
+        ev(2, "lease.acquired", "T", {"holder": "a", "at": 1.0}),
+        ev(3, "item.completed", "T", {"sha": "s1"}),
+        ev(4, "item.completed", "T", {"sha": "s1"}),
+        ev(5, "item.completed", "T", {"sha": "s1"}),
+    ]
     assert "reopened" not in kinds(detect(evs))
 
 
