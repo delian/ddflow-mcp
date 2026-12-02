@@ -159,7 +159,7 @@ def _request_auto_merge(
     out: Opened,
 ) -> None:
     """`[flow].pr_merge = "auto"`: ask the forge to merge once it may. On a red base under
-    promiscuous it is not asked: the forge would merge later, past any run made now."""
+    hold or promiscuous it is not asked."""
     held, _ = RP.forge_merge_hold(
         repo,
         cfg,

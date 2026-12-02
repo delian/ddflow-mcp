@@ -255,7 +255,8 @@ class GitHub:
 
     def base_queued(self, base: str) -> bool | None:
         argv = ["gh", "api", "graphql", "-F", "owner={owner}", "-F", "name={repo}"]
-        argv += ["-F", f"branch={base}", "-f", f"query={_GH_BASE_QUEUE_QUERY}"]
+        # The GraphQL variable is a string, including branch names made of digits.
+        argv += ["-f", f"branch={base}", "-f", f"query={_GH_BASE_QUEUE_QUERY}"]
         try:
             p = _run(self.repo, argv)
         except ForgeUnavailable:
