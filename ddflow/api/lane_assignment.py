@@ -72,7 +72,7 @@ def lane_assign(
         return current, ChainLedger.from_events(events), OW.latest(events).get(lane)
 
     with log.decide_then_append(decide) as (st, ledger, owner):
-        if owner and (here is None or owner.session != here.session):
+        if owner and (here is None or not OW._same(owner, here)):
             return O.refused(KIND, f"{lane} belongs to another controller", lane=lane)
         if owner is None and log.agent_id != lane and _live_lease(st, cfg, lane, CLOCK.wall()):
             return O.refused(KIND, f"{lane} has a live lease and no verified controller", lane=lane)
