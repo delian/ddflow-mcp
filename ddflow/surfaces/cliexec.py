@@ -49,7 +49,7 @@ def _call(cmd: Command, args: dict[str, Any], ctx: Any) -> Any:
     """``cmd.call`` for the parsed ``args``, as the identity and from the place its policy
     says (`registry.CliPolicy`)."""
     policy = cmd.cli
-    if policy is not None and policy.typed_agent:
+    if policy is None or policy.typed_agent:
         agent = ctx.requested_agent
     else:
         agent = ctx.log.agent_id if getattr(ctx, "log", None) else ""
