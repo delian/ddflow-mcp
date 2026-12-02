@@ -104,6 +104,10 @@ def test_project_planning_model_changes_the_shared_read_views(repo):
     code, out, err = run_cli(repo, "brief", "--item", "PLAN")
     assert code == 0, out + err
     assert "Planning estimate 6 changed lines (M, calibrated)" in out
+    code, out, err = run_cli(repo, "claim", "PLAN", "--no-worktree")
+    assert code == 0, out + err
+    acquired = next(event for event in EventLog(repo).read_all() if event.kind == "lease.acquired")
+    assert acquired.data["complexity_estimate"] == expected
 
 
 def test_project_can_turn_off_automatic_estimates_and_keep_filer_values(repo):
@@ -124,6 +128,23 @@ def test_project_can_turn_off_automatic_estimates_and_keep_filer_values(repo):
     code, out, err = run_cli(repo, "brief", "--item", "AUTO")
     assert code == 0, out + err
     assert "Planning estimate" not in out
+    for item in ("AUTO", "FILED"):
+        code, out, err = run_cli(repo, "claim", item, "--no-worktree")
+        assert code == 0, out + err
+        code, out, err = run_cli(repo, "release", item)
+        assert code == 0, out + err
+    acquired = {
+        event.subject: event.data
+        for event in EventLog(repo).read_all()
+        if event.kind == "lease.acquired"
+    }
+    assert "complexity_estimate" not in acquired["AUTO"]
+    assert acquired["FILED"]["complexity_estimate"] == {
+        "lines": 30,
+        "size": "XS",
+        "source": "filer",
+        "calibration": "",
+    }
 
 
 def test_project_rejects_invalid_size_boundaries(repo):
