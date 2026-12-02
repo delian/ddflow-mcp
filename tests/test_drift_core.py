@@ -283,3 +283,21 @@ def test_a_clean_duplicate_merge_of_same_parents_is_filtered(repo):
 
     r = D.measure(repo, wt, globs=["src/leased.py"])
     assert r.relevant == ()
+
+
+def test_a_clean_duplicate_merge_with_both_parents_editing_same_file_is_filtered(repo):
+    """Rubber-duck #5: if p1 and p2 both edit different lines of src/leased.py cleanly,
+    and both HEAD and main merge p2 producing identical trees, main's duplicate merge
+    must not echo src/leased.py."""
+    _commit(repo, "src/leased.py", "line1\nline2\nline3\nline4\n", "base")
+    _git(repo, "checkout", "-q", "-b", "q")
+    _commit(repo, "src/leased.py", "line1\nline2\nline3\nline4-q\n", "Q edits line 4")
+    _git(repo, "checkout", "-q", "main")
+    _commit(repo, "src/leased.py", "line1-p\nline2\nline3\nline4\n", "P edits line 1")
+    wt = _tree(repo, "feat", "main", "T14")
+
+    _git(wt, "merge", "-q", "--no-ff", "-m", "head merge Q", "q")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "main merge Q", "q")
+
+    r = D.measure(repo, wt, globs=["src/leased.py"])
+    assert r.relevant == ()

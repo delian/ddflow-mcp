@@ -168,7 +168,13 @@ def _diff_names(tree: Path, a: str, b: str) -> set[str] | None:
 
 
 def _filter_by_parents(
-    tree: Path, sha: str, p1: str, parents_rest: tuple[str, ...], neg: str, keep: set[str]
+    tree: Path,
+    sha: str,
+    p1: str,
+    parents_rest: tuple[str, ...],
+    neg: str,
+    keep: set[str],
+    neg_diff: set[str] | None = None,
 ) -> set[str] | None:
     out = set(keep)
     for p2 in parents_rest:
@@ -180,6 +186,9 @@ def _filter_by_parents(
         changed = _diff_names(tree, base_sha, sha)
         if changed is None:
             return None
+        if neg_diff is not None and base_sha == p2:
+            # Both p1 and p2 are already in neg: only keep paths that actually differ from neg.
+            changed &= neg_diff
         out &= changed
         if not out:
             return set()
@@ -202,13 +211,16 @@ def _merge_paths(
         anc = git(tree, "merge-base", "--is-ancestor", p1, neg)
         if not anc.ok and anc.code != 1:
             return None
-        base_keep = _filter_by_parents(tree, sha, p1, parents[1:], neg, keep)
-        if base_keep is None:
-            return None
+        neg_diff: set[str] | None = None
         if anc.ok:
             neg_diff = _diff_names(tree, neg, sha)
             if neg_diff is None:
                 return None
+        base_keep = _filter_by_parents(tree, sha, p1, parents[1:], neg, keep, neg_diff)
+        if base_keep is None:
+            return None
+        if anc.ok:
+            assert neg_diff is not None
             competing: set[str] = set()
             for p2 in parents[1:]:
                 mb_12 = _merge_base(tree, p1, p2)
