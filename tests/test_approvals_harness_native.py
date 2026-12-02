@@ -174,7 +174,6 @@ def test_an_operation_prefix_does_not_turn_an_ordinary_result_into_native_eviden
 
 
 def test_a_session_proof_cannot_impersonate_a_declared_native_operation(cfg, tmp_path, monkeypatch):
-    """Native operation names are proof channels too, not aliases for a session harness."""
     monkeypatch.setattr(
         H.harnessreg,
         "load_in",
@@ -276,7 +275,6 @@ def test_native_and_ordinary_answers_keep_transcript_order_without_timestamps(
 
 
 def test_an_ambiguous_native_root_never_attests_an_unverifiable_answer(log, cfg, monkeypatch):
-    """Shared operation+root ownership fails closed before the approval is recorded."""
     row = _file(log, cfg)
     root = Path(cfg.approvals.transcript_dirs[0]) / "shared"
     cfg.approvals.transcript_dirs = [str(root)]
