@@ -2,7 +2,7 @@
 
 For a window and the events the log already holds, this produces the sections that are
 computable today -- per-gate time and failure rate, the cycle-time split, the lease and merge
-wait, the rework loops and the drift findings -- each number carrying its ``n`` and an env
+wait, and the rework loops -- each number carrying its ``n`` and an env
 class, with ``None`` where there is not enough data. Sections that require local stores or
 inputs outside the folded event-log ``Context`` (test times, resource use, LLM
 wait/tokens/cost, flaky rate, complexity, deltas, findings) are named under
