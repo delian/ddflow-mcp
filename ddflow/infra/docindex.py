@@ -98,6 +98,40 @@ def read_only_rows(
         return None if none_on_error else []
 
 
+def is_sqlite_file(path: Path) -> bool:
+    """Read the storage signature at the infrastructure boundary; never infer it from the name."""
+    try:
+        with path.open("rb") as fh:
+            return fh.read(16) == b"SQLite format 3\x00"
+    except OSError:
+        return False
+
+
+def _file_mtime(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return -1.0
+
+
+def transcript_files(roots: list[Path], since: float) -> list[Path]:
+    """The filesystem port's read-only JSONL candidates, oldest mtime first, per resolved root.
+
+    A vanished/linked/unreadable candidate or changed root is not an answer source and does
+    not hide otherwise valid roots. Callers may inject the candidate list/list-producing port
+    for a remote/no-filesystem embedding; no host home or agent library is read here itself.
+    """
+    found: list[Path] = []
+    for root in roots:
+        try:
+            if not root.is_dir():
+                continue
+            found += [p for p in root.rglob("*.jsonl") if _file_mtime(p) >= since]
+        except OSError:
+            continue
+    return sorted(found, key=_file_mtime)
+
+
 def capabilities() -> tuple[bool, bool]:
     """(fts5, trigram) of this SQLite build, probed on a throwaway in-memory database."""
     out = []

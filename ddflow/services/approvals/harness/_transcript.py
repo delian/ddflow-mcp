@@ -10,11 +10,13 @@ from pathlib import Path
 from typing import Any
 
 from ....config import Config
+from ....infra.docindex import is_sqlite_file, transcript_files
 from ... import harnessreg
 from . import _cache
-from ._cache import _batch_get, _content_key, _lines_cached
+from ._cache import _batch_get, _content_source, _lines_cached
 
-_listing_cache = _cache._listing_cache  # preserve the old module's patch point
+_listing_cache = _cache._listing_cache  # preserve the old module's patch points
+_content_key = _cache._content_key
 
 TOOL = "AskUserQuestion"
 CODEX_WORK_QUESTION = "request_user_input_async"
@@ -85,33 +87,14 @@ def _native_tools(cfg: Config, path: Path) -> set[str]:
     return tools
 
 
-def _mtime(path: Path) -> float:
-    try:
-        return path.stat().st_mtime
-    except OSError:
-        return -1.0  # a rotated/broken/unreadable candidate is not an answer source
-
-
 def _files(cfg: Config, since: float) -> list[Path]:
-    found: list[Path] = []
-    for base in _dirs(cfg):
-        try:
-            if not base.is_dir():
-                continue
-            found += [p for p in base.rglob("*.jsonl") if _mtime(p) >= since]
-        except OSError:
-            continue  # a concurrently changed or unreadable root must not hide other stores
-    return sorted(found, key=_mtime)
+    """Legacy discovery API over the read-only infra.docindex filesystem boundary."""
+    return transcript_files(_dirs(cfg), since)
 
 
 def _is_sqlite(path: Path) -> bool:
-    """Is this file a SQLite session store? Told by the magic header, never by its name:
-    a `.jsonl` the store happens to be must not be opened as one."""
-    try:
-        with path.open("rb") as fh:
-            return fh.read(16) == b"SQLite format 3\x00"
-    except OSError:
-        return False
+    """Legacy header check over infra.docindex; never infer storage from a filename."""
+    return is_sqlite_file(path)
 
 
 def _text(answer: Any) -> str:
@@ -135,10 +118,10 @@ def _answers_of(
         if question_tool
         else ()
     )
-    content_key = _content_key(path)
+    source = _content_source(path)
     return _batch_get(
-        ("answers", path, tools, *content_key),
-        lambda: _answers_cached(path, tools, *content_key),
+        ("answers", path, tools, *source[:4]),
+        lambda: _answers_cached(path, tools, *source),
     )
 
 
@@ -204,12 +187,15 @@ def _answers_cached(
     size: int,
     ctime_ns: int = -1,
     content_digest: bytes = b"",
+    content_lines: tuple[str, ...] | None = None,
 ) -> tuple[tuple, ...]:
     uses: dict[str, tuple[str | None, list[str]]] = {}  # tool_use id -> (uuid, questions)
     codex_calls: dict[str, tuple[str, list]] = {}
     codex_accepted: set[str] = set()
     out: list[tuple] = []
-    for ordinal, line in enumerate(_lines_cached(path, mtime_ns, size, ctime_ns, content_digest)):
+    for ordinal, line in enumerate(
+        _lines_cached(path, mtime_ns, size, ctime_ns, content_digest, content_lines)
+    ):
         try:
             row = json.loads(line)
         except ValueError:
@@ -370,16 +356,23 @@ def _typed_of(path: str) -> tuple[tuple, ...]:
     harness marked ``origin.kind == human`` whose whole text is `approve|deny <request id>
     <digest prefix>`; an agent's text, a tool result, a notification and a quotation in a
     longer message are not such rows."""
-    content_key = _content_key(path)
-    return _batch_get(("typed", path, *content_key), lambda: _typed_cached(path, *content_key))
+    source = _content_source(path)
+    return _batch_get(("typed", path, *source[:4]), lambda: _typed_cached(path, *source))
 
 
 @lru_cache(maxsize=64)
 def _typed_cached(
-    path: str, mtime_ns: int, size: int, ctime_ns: int = -1, content_digest: bytes = b""
+    path: str,
+    mtime_ns: int,
+    size: int,
+    ctime_ns: int = -1,
+    content_digest: bytes = b"",
+    content_lines: tuple[str, ...] | None = None,
 ) -> tuple[tuple, ...]:
     out: list[tuple] = []
-    for ordinal, line in enumerate(_lines_cached(path, mtime_ns, size, ctime_ns, content_digest)):
+    for ordinal, line in enumerate(
+        _lines_cached(path, mtime_ns, size, ctime_ns, content_digest, content_lines)
+    ):
         try:
             row = json.loads(line)
         except ValueError:
@@ -397,7 +390,7 @@ def _typed_cached(
         if not m or row.get("toolUseResult"):
             continue
         word = "Approve" if m.group(1).lower() == "approve" else "Deny"
-        out.append((m.group(2), word, m.group(3).lower(), str(row.get("timestamp") or ""),
+        out.append((m.group(2).lower(), word, m.group(3).lower(), str(row.get("timestamp") or ""),
                     str(row.get("uuid", "")), ordinal))  # fmt: skip
     return tuple(out)
 

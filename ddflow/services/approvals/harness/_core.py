@@ -211,7 +211,7 @@ def find_all(cfg: Config, row: dict[str, Any]) -> list[Attested]:
             if _proves(hit, hit.tool_use_id, cfg)
         ]
     if hits and all(_epoch_if_known(h.at) is not None for h in hits):
-        hits.sort(key=lambda h: clock.epoch(h.at, default=0.0))
+        hits.sort(key=lambda h: clock.epoch(h.at, default=0.0))  # fmt: skip
     # An unknown-time answer must not jump behind an earlier dated answer. With any
     # missing timestamp, preserve absolute extraction/file order; complete dates sort normally.
     return hits
@@ -224,11 +224,10 @@ def _epoch_if_known(at: str) -> float | None:
 
 
 def find(cfg: Config, row: dict[str, Any], *, typed_only: bool = False) -> Attested | None:
-    """The newest applicable answer; filter channel before judging ordering metadata.
+    """The newest comparable answer, or no evidence when ordering is ambiguous.
 
-    Dated answers keep chronological order across channels. Within one physical transcript,
-    an unknown-time row after the latest dated candidate carries the actual later row order.
-    Unknown times in one channel never turn an older answer in another channel into the newest.
+    Fully dated candidates use time order. A missing/bad time can decide order only
+    among rows of one transcript file; it cannot outrank a dated answer in another store.
     """
     hits = find_all(cfg, row)
     if typed_only:
@@ -242,15 +241,14 @@ def find(cfg: Config, row: dict[str, Any], *, typed_only: bool = False) -> Attes
         default=None,
     )
     if latest_index is None:
-        return hits[-1]
+        return hits[-1] if len({hit.file for hit in hits}) == 1 else None
     latest = hits[latest_index]
-    if all(epoch is not None for epoch in epochs):
-        return latest
-    # Other files/stores appended later cannot undo a later missing/bad-time row in
-    # the SAME transcript as the globally latest dated answer.
-    for i, physical in enumerate(hits[latest_index + 1 :], start=latest_index + 1):
-        if epochs[i] is None and physical.file == latest.file:
-            latest = physical
+    for i, physical in enumerate(hits):
+        if epochs[i] is None:
+            if physical.file != latest.file:
+                return None  # no time or absolute cross-store order exists: fail closed
+            if i > latest_index:
+                latest = physical  # actual later row in the latest dated answer's file
     return latest
 
 
@@ -309,8 +307,8 @@ def _proves(hit: Attested, proof: Any, cfg: Config | None = None) -> bool:
     # through the descriptor that declares this operation and owns the source transcript root.
     # A different or ambiguous owner never borrows the proof namespace.
     try:
-        hit_path = Path(source).expanduser().resolve()
-    except (OSError, ValueError):
+        hit_path = _transcript._resolved(source)
+    except (OSError, RuntimeError, ValueError):
         return False
     return len(_native_proof_owners(hit_path, tool, exact, namespace, cfg)) == 1
 
@@ -356,7 +354,8 @@ def attest(
     the person's own config, when ``repo`` names the repository."""
     if not cfg.approvals.accept_harness:
         return False, "the harness channel is off ([approvals].accept_harness)"
-    row = E.get(fold(log.read_all(), strict=False), ask_id)
+    ask_state = fold(log.read_all(), strict=False)
+    row = E.get(ask_state, ask_id)
     if row is None:
         return False, f"no ask {ask_id}"
     t3 = row.get("min_level", 0) > LEVEL
@@ -393,7 +392,10 @@ def attest(
     # The standing-window choice re-opens the window (B6e5e17ccda): its answer anchors
     # `policy.window_start`, so the operator re-arming a lapsed window re-opens it. When no
     # repo names where to write the config the window is not enabled, so it must not anchor.
-    opened_window = hit.answer == window_label(ask_id) and repo is not None
+    item = ask_state.items.get(str(_canon_of(row).get("item", "")))
+    opened_window = (
+        hit.answer == window_label(ask_id) and repo is not None and _generic(cfg, row, item)
+    )
     try:
         E.answer(
             log, cfg, ask_id, outcome, actor=actor, digest=row["digest"], text=text,

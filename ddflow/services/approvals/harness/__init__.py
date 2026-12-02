@@ -70,6 +70,7 @@ _SUBMODULE_OF = {
     "_text": "_transcript",
     "_stat_key": "_cache",
     "_content_key": "_cache",
+    "_content_source": "_cache",
     "_lines": "_cache",
     "_lines_cached": "_cache",
     "_answers_of": "_transcript",

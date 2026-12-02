@@ -77,6 +77,23 @@ def _kilo_question_parts(path: str) -> tuple[tuple[Any, ...], ...]:
 
 
 @lru_cache(maxsize=64)
+def _kilo_parts_for_operation(
+    path: str,
+    question_tool: str,
+    mtime_ns: int,
+    size: int,
+    ctime_ns: int,
+    wal_mtime_ns: int,
+    wal_size: int,
+    wal_ctime_ns: int,
+) -> tuple[tuple[Any, ...], ...]:
+    if not question_tool:
+        return ()
+    return _question_parts_cached(
+        path, question_tool, mtime_ns, size, ctime_ns, wal_mtime_ns, wal_size, wal_ctime_ns
+    )
+
+
 def _kilo_question_parts_cached(
     path: str,
     mtime_ns: int,
@@ -86,13 +103,15 @@ def _kilo_question_parts_cached(
     wal_size: int = -1,
     wal_ctime_ns: int = -1,
 ) -> tuple[tuple[Any, ...], ...]:
-    """Compatibility signature and LRU/cache-control surface over descriptor-owned rows."""
+    """Compatibility signature; resolve the current tool BEFORE choosing the cached operation."""
     question_tool = _legacy_question_tool(path)
-    if not question_tool:
-        return ()
-    return _question_parts_cached(
+    return _kilo_parts_for_operation(
         path, question_tool, mtime_ns, size, ctime_ns, wal_mtime_ns, wal_size, wal_ctime_ns
     )
+
+
+_kilo_question_parts_cached.cache_info = _kilo_parts_for_operation.cache_info  # type: ignore[attr-defined]
+_kilo_question_parts_cached.cache_clear = _kilo_parts_for_operation.cache_clear  # type: ignore[attr-defined]
 
 
 def scan_kilo(path: str | Path, question: str, marker: str, since: float) -> list[Attested]:
@@ -191,7 +210,11 @@ def _session_answer(state: Any, question: str) -> str:
     for i, q in enumerate(questions):
         if isinstance(q, dict) and q.get("question") == question:
             ans = answers[i] if i < len(answers) else None
-            return ans[0] if isinstance(ans, list) and len(ans) == 1 else ""
+            return (
+                ans[0]
+                if isinstance(ans, list) and len(ans) == 1 and isinstance(ans[0], str)
+                else ""
+            )
     return ""
 
 

@@ -96,12 +96,21 @@ def test_configured_sqlite_fallback_requires_a_declared_store_filename(log, cfg,
 
 def test_configured_alias_reads_only_the_declared_store(log, cfg, tmp_path, monkeypatch):
     """An alias needs no guessed semantics: the declared store itself supplies identity/path."""
-    descriptor = H.harnessreg.get("kilo")
-    assert descriptor is not None and descriptor.transcripts is not None
-    store = Path(descriptor.transcripts.session_db).expanduser()
-    alias = tmp_path / "session-alias"
+    store = tmp_path / "actual-through-alias" / "kilo.db"
+    alias = tmp_path / "session-alias" / "kilo.db"
+    alias.parent.mkdir()
     alias.symlink_to(store)
     cfg.approvals.transcript_dirs = [str(alias)]
+    # Only the configured alias can find this store; the shipped/declared path is absent.
+    monkeypatch.setattr(
+        H.harnessreg,
+        "session_stores",
+        lambda root=None: (
+            H.harnessreg.TranscriptStore(
+                "kilo", str(tmp_path / "missing-declared" / "kilo.db"), "question"
+            ),
+        ),
+    )
     row = _file(log, cfg)
     yes, _ = H.labels(row["id"])
     _kilo_db(cfg, [_kilo_question(row["text"], yes)], store)
@@ -231,6 +240,39 @@ def test_legacy_session_lookup_resolves_the_store_matching_each_called_path(
     assert H._kilo_question_parts(str(second)) == ((1, 1000, raw),)
     assert tools == ["tool_b", "tool_b"]
     assert H._session.KILO_TOOL == ""
+
+
+def test_a_completed_session_answer_must_be_a_string():
+    for answer in (None, 1, {"label": "yes"}):
+        state = {
+            "status": "completed",
+            "input": {"questions": [{"question": "Q?"}]},
+            "metadata": {"answers": [[answer]]},
+        }
+        assert H._session_answer(state, "Q?") == ""
+    state["metadata"]["answers"] = [["yes"]]
+    assert H._session_answer(state, "Q?") == "yes"
+
+
+def test_a_changed_legacy_question_tool_is_a_new_cache_generation(cfg, tmp_path, monkeypatch):
+    path = _kilo_db(cfg, [], tmp_path / "kilo.db")
+    current = ["question"]
+    tools = []
+
+    def rows(queried_path, question_tool, *generation):
+        tools.append(question_tool)
+        return ((question_tool,),)
+
+    monkeypatch.setattr(H._session, "_question_parts_cached", rows)
+    monkeypatch.setattr(
+        H.harnessreg,
+        "session_stores",
+        lambda root=None: (H.harnessreg.TranscriptStore("custom", str(path), current[0]),),
+    )
+    assert H._kilo_question_parts(str(path)) == (("question",),)
+    current[0] = "other"
+    assert H._kilo_question_parts(str(path)) == (("other",),)
+    assert tools == ["question", "other"]
 
 
 def test_a_kilo_uncompleted_question_is_not_an_answer(log, cfg):

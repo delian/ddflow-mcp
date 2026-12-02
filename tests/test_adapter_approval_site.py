@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from ddflow.adapters.approval_site import SystemApprovalSite
 from ddflow.adapters.fakes.approval_site import FakeApprovalSite
 from ddflow.config import Config
@@ -44,6 +46,15 @@ def test_system_site_fails_closed_on_a_dangling_layer_and_a_read_error(tmp_path,
         SystemApprovalSite().forbidden(cfg, [permission_error], lambda path: {"approvals": "yes"})
         is True
     )
+
+
+@pytest.mark.parametrize("malformed", ["yes", False, 0, "", []])
+def test_system_site_rejects_falsy_malformed_layer_tables(tmp_path, monkeypatch, malformed):
+    monkeypatch.delenv("DDFLOW_APPROVALS_FORBID_CHAT_FOR_T3", raising=False)
+    layer = tmp_path / "layer.toml"
+    layer.touch()
+    site = SystemApprovalSite()
+    assert site.forbidden(Config(), [layer], lambda path: {"approvals": malformed}) is True
 
 
 def test_fake_can_override_the_merged_value_without_ambient_monkeypatches():

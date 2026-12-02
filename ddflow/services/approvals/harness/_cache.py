@@ -44,17 +44,25 @@ def _stat_key(path: str) -> tuple[int, int, int]:
     return (st.st_mtime_ns, st.st_size, st.st_ctime_ns)
 
 
-def _content_digest(path: str) -> bytes:
+def _content_source(
+    path: str,
+) -> tuple[int, int, int, bytes, tuple[str, ...]]:
+    """One read yields stat, digest and decoded lines -- bytes are never re-read on a miss."""
     try:
         content = Path(path).read_bytes()
     except FileNotFoundError:
         content = b""
-    return hashlib.blake2b(content, digest_size=16).digest()
+    digest = hashlib.blake2b(content, digest_size=16).digest()
+    return (
+        *_stat_key(path),
+        digest,
+        tuple(content.decode(errors="replace").splitlines()),
+    )
 
 
 def _content_key(path: str) -> tuple[int, int, int, bytes]:
-    """Stat plus one content digest per listing/Memoired generation; re-read on a rewrite."""
-    return (*_stat_key(path), _batch_get(("content", path), lambda: _content_digest(path)))
+    """Stat plus one content digest per listing/Memoired generation; reread on a rewrite."""
+    return _content_source(path)[:4]
 
 
 @lru_cache(maxsize=64)
@@ -64,7 +72,10 @@ def _lines_cached(
     size: int,
     ctime_ns: int = -1,
     content_digest: bytes = b"",
+    content_lines: tuple[str, ...] | None = None,
 ) -> tuple[str, ...]:
+    if content_lines is not None:
+        return content_lines  # the content source already read these bytes once
     try:
         return tuple(Path(path).read_text(errors="replace").splitlines())
     except FileNotFoundError:
@@ -73,4 +84,5 @@ def _lines_cached(
 
 def _lines(path: str) -> tuple[str, ...]:
     """Parse once for a content generation; every rewrite gets a distinct cache key."""
-    return _lines_cached(path, *_content_key(path))
+    source = _content_source(path)
+    return _lines_cached(path, *source)

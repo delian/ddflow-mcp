@@ -82,7 +82,14 @@ def test_every_old_import_name_still_resolves():
     assert set(DEFINED) <= set(dir(H))
 
 
-def test_legacy_kilo_names_resolve_from_the_single_descriptor_store():
+def test_legacy_kilo_names_resolve_from_the_single_descriptor_store(monkeypatch):
+    monkeypatch.setattr(
+        H.harnessreg,
+        "session_stores",
+        lambda root=None: (
+            H.harnessreg.TranscriptStore("custom", "~/fixture/custom.db", "custom_tool"),
+        ),
+    )
     stores = H.harnessreg.session_stores()
     assert len(stores) == 1
     assert H.KILO_DB == stores[0].path

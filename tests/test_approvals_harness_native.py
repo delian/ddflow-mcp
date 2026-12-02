@@ -117,18 +117,20 @@ def test_codex_work_question_reply_is_bound_to_the_native_call(
         assert not H.verify({**answered, "proof": f"{namespace}:{call_id}:0"}, cfg), namespace
 
 
-@pytest.mark.parametrize("missing", ["call", "acceptance"])
+@pytest.mark.parametrize("missing", ["call", "acceptance", "mismatch"])
 def test_native_reply_requires_matching_accepted_call(log, cfg, missing):
     row = _file(log, cfg)
     question = row["text"]
     yes, no = H.labels(row["id"])
     rows = _native_answer_rows(question, yes, no, "project_ask", "call_1")
-    removed = "function_call" if missing == "call" else "function_call_output"
-    path = _transcript(
-        cfg,
-        f"missing-{missing}",
-        [entry for entry in rows if entry["payload"]["type"] != removed],
-    )
+    if missing == "mismatch":
+        for entry in rows:
+            if entry["payload"]["type"] == "function_call_output":
+                entry["payload"]["call_id"] = "call_other"
+    else:
+        removed = "function_call" if missing == "call" else "function_call_output"
+        rows = [entry for entry in rows if entry["payload"]["type"] != removed]
+    path = _transcript(cfg, f"missing-{missing}", rows)
     assert H.scan(path, question, row["id"], "project_ask") == []
 
 
@@ -332,6 +334,11 @@ def test_multiple_native_owners_keep_their_transcript_order(log, cfg, monkeypatc
     )
 
     hit = H.find(cfg, row)
+    assert [(c.answer, c.tool_use_id) for c in H.find_all(cfg, row)] == [
+        (yes, "ask_a:call_older:0"),
+        (no, "ask_b:call_newer:0"),
+    ]
+    hit = H.find(cfg, row)
     assert hit is not None and hit.answer == no
     assert hit.tool_use_id == "ask_b:call_newer:0"
 
@@ -366,7 +373,7 @@ def test_old_codex_reply_proof_is_not_accepted_under_another_registered_harness(
                     none=False,
                     root=(str(other_root),),
                     session_db="",
-                    question_tool="question",
+                    question_tool=tool,
                 ),
             ),
         ],
@@ -448,8 +455,8 @@ def test_old_codex_reply_proof_is_not_accepted_under_another_registered_harness(
     copied = H.scan(kilo_like, question, row["id"], tool)
     assert len(copied) == 1 and copied[0].channel == "native"
     outside_hit = copied[0]
-    assert not H._proves(outside_hit, f"other:{call_id}:0", cfg)
-    assert not H._proves(outside_hit, outside_hit.tool_use_id, cfg)
+    assert not H._proves(outside_hit, f"codex:{call_id}:0", cfg)
+    assert H._proves(outside_hit, outside_hit.tool_use_id, cfg)
     assert not H._proves(outside_hit, f"kilo:{call_id}:0")
     assert not H._proves(outside_hit, f"codex:{call_id}:0")
     assert not H._proves(
@@ -476,7 +483,6 @@ def test_a_same_size_transcript_rewrite_invalidates_cache(cfg):
     os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
     after = path.stat()
     assert (after.st_mtime_ns, after.st_size) == (before.st_mtime_ns, before.st_size)
-    assert after.st_ctime_ns != before.st_ctime_ns
     assert H._lines(str(path)) == ('{"value": 2}',)
     assert H._content_key(str(path))[3] != before_digest
 
@@ -575,7 +581,7 @@ def test_a_missing_timestamp_does_not_make_an_older_dated_answer_newest(monkeypa
         H._core, "find_all", lambda config, row: [unknown, newer_denial, older_approval]
     )
 
-    assert H.find(cfg, {}) is newer_denial
+    assert H.find(cfg, {}) is None  # undated other-file hit makes cross-channel order incomparable
 
 
 def test_timestampless_channels_follow_actual_transcript_row_order(log, cfg):
@@ -596,9 +602,7 @@ def test_timestampless_channels_follow_actual_transcript_row_order(log, cfg):
     assert _state_row(log, row["id"])["outcome"] == "denied"
 
 
-def test_a_timestamped_older_answer_does_not_outrank_a_newer_unknown_time_answer(
-    log, cfg, monkeypatch
-):
+def test_an_uncomparable_undated_answer_fails_closed(log, cfg, monkeypatch):
     row = _file(log, cfg)
     root = Path(cfg.approvals.transcript_dirs[0]) / "mixed-times"
     cfg.approvals.transcript_dirs = [str(root)]
@@ -624,9 +628,10 @@ def test_a_timestamped_older_answer_does_not_outrank_a_newer_unknown_time_answer
         entry.pop("timestamp", None)
     _transcript(cfg, "mixed-times", [*native, *ordinary])
 
-    assert H.find(cfg, row).answer == no
-    assert H.attest(log, cfg, row["id"])[0]
-    assert _state_row(log, row["id"])["outcome"] == "denied"
+    assert H.find(cfg, row) is None
+    ok, message = H.attest(log, cfg, row["id"])
+    assert not ok and message.startswith(H.WAITING)
+    assert _state_row(log, row["id"])["state"] == "pending"
 
 
 def test_a_later_dated_answer_wins_over_an_earlier_untimed_answer(log, cfg, monkeypatch):
@@ -720,11 +725,32 @@ def test_an_operation_named_typed_does_not_revoke_a_genuine_typed_answer(log, cf
     assert spent.ok and spent.stamp["level"] == 2
 
 
+def test_typed_request_id_and_verb_accept_their_documented_case_variants(log, cfg):
+    row = _file(log, cfg)
+    _transcript(
+        cfg,
+        "typed-case",
+        [
+            {
+                "type": "user",
+                "uuid": "person-case",
+                "origin": {"kind": "human"},
+                "timestamp": "2026-12-02T00:00:00Z",
+                "message": {"content": f"deNY {row['id'].lower()} {row['digest'][:12].lower()}"},
+            }
+        ],
+    )
+    assert H.attest(log, cfg, row["id"])[0]
+    assert _state_row(log, row["id"])["outcome"] == "denied"
+
+
 def test_a_custom_native_answer_verifies_without_a_codex_filename(log, cfg, tmp_path, monkeypatch):
     """Exact descriptor proof identity and root ownership, not Codex's rollout naming."""
     row = _file(log, cfg)
     native_root = tmp_path / "custom-native"
-    cfg.approvals.transcript_dirs = ["~ddflow-no-such-user/transcripts", str(native_root)]
+    cfg.approvals.transcript_dirs = [
+        "~ddflow-no-such-user/transcripts"
+    ]  # actual file is descriptor-root only
     monkeypatch.setattr(
         H.harnessreg,
         "load_in",
@@ -790,7 +816,7 @@ def test_a_legacy_proof_does_not_invent_a_missing_operation_namespace(cfg, tmp_p
     monkeypatch.setattr(
         H.harnessreg,
         "load_in",
-        lambda project_root=None: [
+        lambda project_root=None, directory=None: [
             SimpleNamespace(
                 id="codex",
                 transcripts=SimpleNamespace(

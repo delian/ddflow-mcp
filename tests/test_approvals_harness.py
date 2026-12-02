@@ -68,6 +68,23 @@ def test_the_window_choice_approves_and_enables_the_standing_window(log, cfg, re
     assert data["approvals"]["policy"] == list(H.WINDOW_CHOICE_POLICY)
 
 
+def test_an_unoffered_window_answer_never_opens_standing_authorization(log, cfg, repo):
+    import tomllib
+
+    run_cli(repo, "init")
+    cfg.approvals.standing_verbs = []
+    row = _file(log, cfg)
+    assert H.window_label(row["id"]) not in {
+        option["label"] for option in H.payload(row, cfg)["questions"][0]["options"]
+    }
+    _transcript(cfg, "s1", [_asked(row["text"]), _answered(row["text"], H.window_label(row["id"]))])
+    ok, message = H.attest(log, cfg, row["id"], repo=repo)
+    assert ok, message
+    data = tomllib.loads((repo / ".ddflow" / "config.toml").read_text()).get("approvals", {})
+    assert "standing_window_s" not in data
+    assert "policy" not in data
+
+
 def test_an_answer_in_the_transcript_approves_and_the_agent_spends_it(log, cfg):
     row = _file(log, cfg)
     _transcript(cfg, "s1", _approved_row(row))
