@@ -1,3 +1,11 @@
 # A placeholder in a test fixture (the redaction test of the Hermes probe runner), committed in
 # 0a0b7e1cc before it was made low-entropy; not a credential. HR-probes.
 0a0b7e1cc972f96939cdcd48f2651cb0622f2753:tests/test_hermes_probes.py:generic-api-key:57
+
+# D-gitleaks-testkeys-2026-12-02 (operator: "those are test keys, they are acceptable"): exactly
+# these five published locations, one fingerprint each, no pattern. Bug Bebdfbf0db2.
+ca9b217ca11acd0caa68d5feb18d2417b518f067:.ddflow/events/bl171-b175-b179.jsonl:generic-api-key:86
+01e9ad025870ea5925fc0c34bc71c1a815075df0:.ddflow/events/bf-2.jsonl:generic-api-key:561
+01e9ad025870ea5925fc0c34bc71c1a815075df0:.ddflow/events/bf-2.jsonl:generic-api-key:564
+01e9ad025870ea5925fc0c34bc71c1a815075df0:.ddflow/events/bf-2.jsonl:generic-api-key:565
+01e9ad025870ea5925fc0c34bc71c1a815075df0:.ddflow/events/bf-2.jsonl:generic-api-key:567
