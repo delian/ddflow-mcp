@@ -537,14 +537,22 @@ def _short_cluster_exits_first(token: str) -> bool:
     return False
 
 
-def fail_fast(command: str) -> bool:
-    """Whether a test command stops at its first failure: `-x`, a cluster holding it (`-qx`) or
-    `--exitfirst` turn it on, `--maxfail N` sets the limit (zero is unlimited); as in pytest the
-    LAST of these wins, so `-x --maxfail=0` runs on and `--maxfail=0 -x` stops."""
-    try:
-        tokens = shlex.split(command)
-    except ValueError:
-        return True  # cannot tell: do not read a missing failure line as a pass
+def _segments(command: str) -> list[list[str]]:
+    """``command``'s words cut at shell control operators (`&&`, `||`, `;`, `|`): one list per
+    invocation. A ValueError for a command shlex cannot read."""
+    lex = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lex.whitespace_split = True
+    segments: list[list[str]] = [[]]
+    for word in lex:
+        if word and all(ch in "();<>|&" for ch in word):
+            segments.append([])
+        else:
+            segments[-1].append(word)
+    return segments
+
+
+def _stops_early(tokens: list[str]) -> bool:
+    """One invocation's last word on stopping at the first failure."""
     stops = False
     for i, t in enumerate(tokens):
         if t == "--exitfirst" or _short_cluster_exits_first(t):
@@ -558,6 +566,18 @@ def fail_fast(command: str) -> bool:
             except ValueError:
                 stops = True  # a missing or unreadable limit
     return stops
+
+
+def fail_fast(command: str) -> bool:
+    """Whether a test command stops at its first failure: `-x`, a cluster holding it (`-qx`) or
+    `--exitfirst` turn it on, `--maxfail N` sets the limit (zero is unlimited); as in pytest the
+    LAST of these wins within one invocation (`-x --maxfail=0` runs on, `--maxfail=0 -x` stops).
+    In a command of several invocations (`a && b`) any one that stops early counts: the others
+    may never run."""
+    try:
+        return any(_stops_early(segment) for segment in _segments(command))
+    except ValueError:
+        return True  # cannot tell: do not read a missing failure line as a pass
 
 
 def run_command(configured: str, tests: list[str], root: Path) -> str:

@@ -305,6 +305,13 @@ def test_fail_fast_is_read_from_clusters_and_a_zero_maxfail() -> None:
     ):
         assert TS.fail_fast(stops), stops
     assert TS.fail_fast("pytest --maxfail=0 -x") and TS.fail_fast("pytest --maxfail=1")
+    for compound in (
+        "pytest -x && pytest --maxfail=0",
+        "pytest -x; pytest",
+        "pytest --maxfail=0 || pytest -x",
+    ):
+        assert TS.fail_fast(compound), compound
+    assert not TS.fail_fast("pytest -q && pytest --maxfail=0")
     assert TS.fail_fast("pytest --maxfail=abc") and TS.fail_fast("pytest --maxfail=")
     for runs_on in (
         "pytest -x --maxfail=0",
