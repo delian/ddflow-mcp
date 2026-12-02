@@ -246,3 +246,26 @@ def test_a_tree_named_through_a_symlink_or_a_loop_gets_an_honest_head(repo, tmp_
     assert facts.head(tmp_path / "alias") == _git(repo, "rev-parse", "HEAD")
     assert facts.head(tmp_path / "a") == ""
     assert facts.ahead(tmp_path / "a", "main") == -1
+
+
+def test_main_state_resolves_the_default_branch_once(repo, monkeypatch):
+    """`status` calls `mainwatch.current` once; target and bug scope share one resolution."""
+    from ddflow.config import Config
+    from ddflow.services import mainwatch as MW
+
+    run_cli(repo, "init")
+    cfg = Config.load(repo)
+    cfg.worktree.base_ref = ""
+    calls: list[str] = []
+    real = MW.W.default_branch
+
+    def counted(root):
+        calls.append(str(root))
+        return real(root)
+
+    monkeypatch.setattr(MW.W, "default_branch", counted)
+    state = MW.current(
+        repo, cfg, __import__("ddflow.core.model", fromlist=["fold"]).fold([], strict=False)
+    )
+    assert len(calls) == 1
+    assert state.branch == real(repo)
