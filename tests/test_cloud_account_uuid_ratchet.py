@@ -28,15 +28,34 @@ _ACCT_KEY = "CLAUDE_CODE_BRIDGE_OWNER_" + "ACCOUNT_" + "UUID"
 _ORG_KEY = "CLAUDE_CODE_BRIDGE_OWNER_" + "ORG_" + "UUID"
 
 
+_UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+
+
 def _load_gitleaks_config() -> dict:
     return tomllib.loads((ROOT / ".gitleaks.toml").read_text("utf-8"))
 
 
-def _identity_rule() -> dict:
+def _rule_by_id(rule_id: str) -> dict:
     cfg = _load_gitleaks_config()
-    matches = [r for r in cfg.get("rules", []) if r.get("id") == "cloud-account-identity-uuid"]
-    assert len(matches) == 1, "cloud-account-identity-uuid rule missing from .gitleaks.toml"
+    matches = [r for r in cfg.get("rules", []) if r.get("id") == rule_id]
+    assert len(matches) == 1, f"{rule_id} rule missing from .gitleaks.toml"
     return matches[0]
+
+
+def _identity_rule() -> dict:
+    return _rule_by_id("cloud-account-identity-uuid")
+
+
+def _cloud_rules() -> list[tuple[re.Pattern[str], list[re.Pattern[str]], int]]:
+    out = []
+    for rule_id in ("cloud-account-identity-uuid", "cloud-organization-url-uuid"):
+        rule = _rule_by_id(rule_id)
+        rx = re.compile(rule["regex"])
+        excused = [
+            re.compile(pat) for al in rule.get("allowlists", []) for pat in al.get("regexes", [])
+        ]
+        out.append((rx, excused, int(rule.get("secretGroup", 0))))
+    return out
 
 
 def _compile_rule(rule: dict) -> tuple[re.Pattern[str], list[re.Pattern[str]]]:
@@ -48,13 +67,25 @@ def _compile_rule(rule: dict) -> tuple[re.Pattern[str], list[re.Pattern[str]]]:
 
 
 def _has_non_placeholder_identity_uuid(
-    text: str, rx: re.Pattern[str], excused: list[re.Pattern[str]]
+    text: str, rx: re.Pattern[str], excused: list[re.Pattern[str]], secret_group: int = 1
 ) -> bool:
     for match in rx.finditer(text):
         snippet = match.group(0)
-        if not any(ex.search(snippet) for ex in excused):
-            return True
+        candidates = _UUID_RE.findall(snippet) or [
+            match.group(secret_group) if secret_group and match.lastindex else snippet
+        ]
+        for cand in candidates:
+            if not any(ex.search(cand) for ex in excused):
+                return True
     return False
+
+
+def _has_any_cloud_uuid_violation(
+    text: str, rules: list[tuple[re.Pattern[str], list[re.Pattern[str]], int]]
+) -> bool:
+    return any(
+        _has_non_placeholder_identity_uuid(text, rx, excused, group) for rx, excused, group in rules
+    )
 
 
 def _read_baseline(path: Path = BASELINE) -> set[str]:
@@ -83,8 +114,7 @@ def _isolated_git_env() -> dict[str, str]:
 
 def _find_ratchet_violations(
     repo: Path,
-    rx: re.Pattern[str],
-    excused: list[re.Pattern[str]],
+    rules: list[tuple[re.Pattern[str], list[re.Pattern[str]], int]],
     allowlist: set[str],
 ) -> list[str]:
     env = _isolated_git_env()
@@ -122,9 +152,13 @@ def _find_ratchet_violations(
             blob = buf[pos : pos + size]
             pos += size + 1  # trailing LF
             text = blob.decode("utf-8", errors="ignore")
-            if _has_non_placeholder_identity_uuid(text, rx, excused):
+            if _has_any_cloud_uuid_violation(text, rules):
                 unexpected.append(rel)
     return sorted(unexpected)
+
+
+def _baseline_growth_violations(previous: set[str], current: set[str]) -> list[str]:
+    return sorted(current - previous)
 
 
 def test_gitleaks_hook_is_pinned_and_matches_ci() -> None:
@@ -153,26 +187,75 @@ def test_gitleaks_config_defines_cloud_account_identity_uuid_rule() -> None:
     )
     assert _has_non_placeholder_identity_uuid(f"{{'{_ACCT_KEY}': '{uuid.uuid4()}'}}", rx, excused)
     assert _has_non_placeholder_identity_uuid(f"account_uuids:\n  - {uuid.uuid4()}", rx, excused)
+    assert _has_non_placeholder_identity_uuid(
+        f'account_uuids: ["00000000-0000-0000-0000-000000000000", "{uuid.uuid4()}"]',
+        rx,
+        excused,
+    )
+    assert _has_non_placeholder_identity_uuid(
+        f"account_uuids:\n  - 00000000-0000-0000-0000-000000000000\n  - {uuid.uuid4()}",
+        rx,
+        excused,
+    )
     assert not _has_non_placeholder_identity_uuid(
         f"{_ACCT_KEY}=00000000-0000-0000-0000-000000000000", rx, excused
+    )
+    assert not _has_non_placeholder_identity_uuid(
+        'account_uuids: ["00000000-0000-0000-0000-000000000000", "11111111-2222-3333-4444-555555555555"]',
+        rx,
+        excused,
     )
     assert not _has_non_placeholder_identity_uuid(
         f"tenant: acme\nresource_uuid: {uuid.uuid4()}", rx, excused
     )
 
+    rules = _cloud_rules()
+    assert _has_any_cloud_uuid_violation(f"https://example.test/accounts/{uuid.uuid4()}", rules)
+    assert not _has_any_cloud_uuid_violation(
+        "https://example.test/accounts/00000000-0000-0000-0000-000000000000", rules
+    )
 
-def test_baseline_contains_only_existing_ddflow_blobs() -> None:
+
+def test_baseline_contains_only_existing_ddflow_blobs_and_never_grows() -> None:
     allowlist = _read_baseline()
     assert allowlist, "expected existing .ddflow/blobs entries in baseline"
     non_blobs = [p for p in allowlist if not p.startswith(".ddflow/blobs/")]
     assert not non_blobs, f"only .ddflow/blobs/ files may be allowlisted: {non_blobs[:5]}"
 
+    # Shrink-only ratchet: adding or replacing an entry compared to main must fail.
+    assert _baseline_growth_violations({"a", "b"}, {"a"}) == []
+    assert _baseline_growth_violations({"a", "b"}, {"a", "c"}) == ["c"]
+    env = _isolated_git_env()
+    base_sha = subprocess.run(
+        ["git", "-C", str(ROOT), "merge-base", "main", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+    if base_sha.returncode == 0 and base_sha.stdout.strip():
+        rel = BASELINE.relative_to(ROOT).as_posix()
+        prev = subprocess.run(
+            ["git", "-C", str(ROOT), "show", f"{base_sha.stdout.strip()}:{rel}"],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=env,
+        )
+        if prev.returncode == 0:
+            prev_set = {
+                line.strip()
+                for line in prev.stdout.splitlines()
+                if line.strip() and not line.lstrip().startswith("#")
+            }
+            added = _baseline_growth_violations(prev_set, allowlist)
+            assert not added, f"baseline must only shrink, never grow: {added[:5]}"
+
 
 def test_no_new_tracked_file_holds_a_cloud_account_or_org_uuid() -> None:
-    rule = _identity_rule()
-    rx, excused = _compile_rule(rule)
+    rules = _cloud_rules()
     allowlist = _read_baseline()
-    unexpected = _find_ratchet_violations(ROOT, rx, excused, allowlist)
+    unexpected = _find_ratchet_violations(ROOT, rules, allowlist)
     assert not unexpected, (
         "New tracked file(s) contain a cloud account/org UUID "
         "(do not add new files to the baseline): " + ", ".join(unexpected)
@@ -180,8 +263,7 @@ def test_no_new_tracked_file_holds_a_cloud_account_or_org_uuid() -> None:
 
 
 def test_ratchet_fails_on_new_tracked_file_and_allows_shrinking(tmp_path: Path) -> None:
-    rule = _identity_rule()
-    rx, excused = _compile_rule(rule)
+    rules = _cloud_rules()
 
     env = _isolated_git_env()
     subprocess.run(["git", "-C", str(tmp_path), "init", "-q"], check=True, env=env)
@@ -194,7 +276,7 @@ def test_ratchet_fails_on_new_tracked_file_and_allows_shrinking(tmp_path: Path) 
     )
 
     allowlist = {old_blob, ".ddflow/blobs/retired.json"}
-    assert _find_ratchet_violations(tmp_path, rx, excused, allowlist) == []
+    assert _find_ratchet_violations(tmp_path, rules, allowlist) == []
 
     # Adding a new tracked file with a cloud account UUID fails the ratchet.
     new_file = "notes/leaked.txt"
@@ -204,7 +286,18 @@ def test_ratchet_fails_on_new_tracked_file_and_allows_shrinking(tmp_path: Path) 
     subprocess.run(
         ["git", "-C", str(tmp_path), "commit", "-qm", "leak", "--no-verify"], check=True, env=env
     )
-    assert _find_ratchet_violations(tmp_path, rx, excused, allowlist) == [new_file]
+    assert _find_ratchet_violations(tmp_path, rules, allowlist) == [new_file]
+
+    # URL-only leak in a new tracked file also fails the ratchet.
+    url_file = "notes/url.txt"
+    (tmp_path / url_file).write_text(f"https://example.test/accounts/{uuid.uuid4()}\n", "utf-8")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "-A"], check=True, env=env)
+    subprocess.run(
+        ["git", "-C", str(tmp_path), "commit", "-qm", "url-leak", "--no-verify"],
+        check=True,
+        env=env,
+    )
+    assert _find_ratchet_violations(tmp_path, rules, allowlist) == [new_file, url_file]
 
 
 @pytest.mark.skipif(_gitleaks() is None, reason=skip_reason())

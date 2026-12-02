@@ -37,7 +37,8 @@ useDefault = true
 [[rules]]
   id = "cloud-account-identity-uuid"
   description = "Cloud account / organisation / tenant UUID"
-  regex = '''(?i)(?:account|org|organi[sz]ation|tenant|owner)[\w.\- \t\\":'{\[\]]{0,24}?[:=]\s*(?:\[|-[ \t]+)?[ \t]*\\*["']?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'''
+  regex = '''(?i)(?:account|org|organi[sz]ation|tenant|owner)[\w.\- \t\\":'{\[\]]{0,24}?[:=]\s*(?:\[(?:[ \t]*\\*["']?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\*["']?[ \t]*,[ \t]*)*|(?:-[ \t]+[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\s+)*-[ \t]+)?[ \t]*\\*["']?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'''
+  secretGroup = 1
   keywords = ["account", "org", "tenant", "owner"]
 
   [[rules.allowlists]]
@@ -51,7 +52,8 @@ useDefault = true
 [[rules]]
   id = "cloud-organization-url-uuid"
   description = "Organisation / account UUID in a URL path"
-  regex = '''(?i)/(?:organi[sz]ations?|orgs?|accounts?|tenants?)/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'''
+  regex = '''(?i)/(?:organi[sz]ations?|orgs?|accounts?|tenants?)/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'''
+  secretGroup = 1
   keywords = ["/org", "/account", "/tenant"]
 
   [[rules.allowlists]]
