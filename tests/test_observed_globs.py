@@ -195,3 +195,23 @@ def test_the_json_list_form_round_trips_through_the_globs_parser():
     from ddflow.core import globspec
 
     assert globspec.parse(['["a,b/*","c/**"]']) == ["a,b/*", "c/**"]
+
+
+def test_add_notice_warns_on_untouched_and_undeclared_globs():
+    from ddflow.services.completion.rules import Verdict
+
+    # Partial untouched: declared two test files, only wrote one -> must warn about the untouched one.
+    st = _state(_task("T", ["tests/a.py", "tests/b.py"]))
+    v = Verdict(item="T")
+    OG.add_notice(v, st, Config(), "T", REPO, read=_reader({"T": ["tests/a.py"]}))
+    assert any("tests/b.py" in w and "never written" in w for w in v.warnings)
+    assert not v.blockers
+
+    # Disjoint: declared two test files, wrote source files instead -> must warn about BOTH
+    # the undeclared writes and the untouched declared globs.
+    v2 = Verdict(item="T")
+    OG.add_notice(v2, st, Config(), "T", REPO, read=_reader({"T": ["ddflow/src.py"]}))
+    assert any("ddflow/src.py" in w for w in v2.warnings)
+    assert any("tests/a.py" in w and "tests/b.py" in w and "never written" in w for w in v2.warnings)
+    assert not v2.blockers
+
