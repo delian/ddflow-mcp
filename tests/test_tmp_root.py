@@ -36,6 +36,19 @@ def _cfg(**knobs) -> Config:
     return cfg
 
 
+def _configured_lane(repo: Path, cfg: Config, lane: str) -> Path:
+    """The documented lane path, derived independently of ``tmproot.lane_dir``."""
+    configured = cfg.tmp.root.strip()
+    if configured:
+        root = Path(configured).expanduser()
+        root = root if root.is_absolute() else repo / root
+    elif cfg.tmp.allow_system:
+        root = fsio.system_temp_root()
+    else:
+        root = repo / ".ddflow" / "local" / "tmp"
+    return root / lane
+
+
 # -- the knobs ----------------------------------------------------------------------------
 
 
@@ -322,7 +335,7 @@ def test_a_cli_command_runs_inside_the_scope_and_leaves_it_after(repo):
     run_cli(repo, "init")
     code, out, err = run_cli(repo, "work", "tmp", "--agent", "lane-x")
     assert code == 0, (out, err)
-    expected = TR.lane_dir(repo, Config.load(repo), "lane-x")
+    expected = _configured_lane(repo, Config.load(repo), "lane-x")
     assert str(expected) in out
     assert tempfile.tempdir is None or "lane-x" not in str(tempfile.tempdir)
 
@@ -335,7 +348,7 @@ def test_the_ci_scratch_tree_is_made_in_the_lane_dir(repo):
     with TR.active(repo, cfg, "me"):
         with S.merge_tree(repo, "HEAD", "") as (tree, fail):
             assert tree is not None, fail
-            assert Path(tree).parent == TR.lane_dir(repo, cfg, "me")
+            assert Path(tree).parent == _configured_lane(repo, cfg, "me")
             # ddflow still knows its own scratch tree: the foreign-launch guard excuses it and
             # `cleanup` treats a markerless one there as ci's (not "a name made elsewhere")
             from ddflow.services import install_info as II
@@ -364,7 +377,7 @@ def test_the_lane_launch_env_carries_the_lanes_own_tmpdir(repo):
 
     cfg = Config.load(repo)
     env = P.lane_tmp_env(repo, cfg, "lane-3")
-    assert env["TMPDIR"] == str(TR.lane_dir(repo, cfg, "lane-3"))
+    assert env["TMPDIR"] == str(_configured_lane(repo, cfg, "lane-3"))
 
 
 # -- one home for tempfile ----------------------------------------------------------------
