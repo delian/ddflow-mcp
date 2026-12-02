@@ -25,7 +25,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ...infra.fsio import file_lock
 from .. import claudehooks as CH
+from .. import harnessreg as HR
 from ..harnessreg import Harness
 from . import flatlist
 
@@ -93,25 +95,70 @@ def specs(h: Harness) -> tuple[CH.HookSpec, ...]:
     )
 
 
+def _raw_state(repo: Path, h: Harness) -> list[tuple[CH.HookSpec, bool | None, str]]:
+    style = h.hooks.style if h.hooks else ""
+    if style in FLAT_LIST:
+        return [(s, *flatlist.state(repo, s, style)) for s in specs(h)]
+    return [(s, *CH.state_spec(repo, s)) for s in specs(h)]
+
+
+def _other_installed(repo: Path, h: Harness) -> list[str]:
+    """Other harnesses sharing ``h.hooks.file`` that currently have ddflow hooks in it."""
+    if h.hooks is None or unsupported(h):
+        return []
+    path = CH.settings_path(repo, h.hooks.file)
+    if not path.is_file():
+        return []
+    resolved = path.resolve()
+    others: list[str] = []
+    for other in HR.load():
+        if other.id == h.id or other.hooks is None or unsupported(other):
+            continue
+        if CH.settings_path(repo, other.hooks.file).resolve() != resolved:
+            continue
+        if any(on is True for _s, on, _w in _raw_state(repo, other)):
+            others.append(other.id)
+    return others
+
+
 def apply(repo: Path, h: Harness, action: str) -> list[str]:
     """Install or remove every hook of ``h``. Raises CH.SettingsError / CH.NewerSettings
     for a file that must not be touched; a harness with no writer raises ``Unsupported``."""
     rows = specs(h)
     if not rows:
         raise Unsupported(unsupported(h) or f"{h.id}: no hooks to write")
-    style = h.hooks.style if h.hooks else ""
-    if style in FLAT_LIST:
-        run = flatlist.install if action == "install" else flatlist.uninstall
-        return [run(repo, s, style) for s in rows]
-    return [(CH.install_spec if action == "install" else CH.uninstall_spec)(repo, s) for s in rows]
+    assert h.hooks is not None
+    style = h.hooks.style
+    with file_lock(CH.settings_path(repo, h.hooks.file)):
+        if action == "install":
+            if others := _other_installed(repo, h):
+                names = ", ".join(others)
+                raise CH.SettingsError(
+                    f"{h.hooks.file} already holds ddflow hooks for {names}; "
+                    f"uninstall {names} before installing {h.id}"
+                )
+        if style in FLAT_LIST:
+            run = flatlist.install if action == "install" else flatlist.uninstall
+            return [run(repo, s, style) for s in rows]
+        return [
+            (CH.install_spec if action == "install" else CH.uninstall_spec)(repo, s) for s in rows
+        ]
 
 
 def state(repo: Path, h: Harness) -> list[tuple[CH.HookSpec, bool | None, str]]:
     """Each owned hook of ``h`` with its (installed?, why) from the file on disk."""
-    style = h.hooks.style if h.hooks else ""
-    if style in FLAT_LIST:
-        return [(s, *flatlist.state(repo, s, style)) for s in specs(h)]
-    return [(s, *CH.state_spec(repo, s)) for s in specs(h)]
+    rows = _raw_state(repo, h)
+    if not rows or h.hooks is None:
+        return rows
+    others = _other_installed(repo, h)
+    if not others:
+        return rows
+    names = ", ".join(others)
+    if any(on is True for _s, on, _w in rows):
+        msg = f"{h.hooks.file}: holds ddflow hooks for both {h.id} and {names}; keep only one"
+        return [(s, None if on is True else on, msg if on is True else w) for s, on, w in rows]
+    msg = f"{h.hooks.file}: holds ddflow hooks for {names}"
+    return [(s, on, msg if on is False and not w else w) for s, on, w in rows]
 
 
 class Unsupported(ValueError):
