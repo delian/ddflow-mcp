@@ -84,6 +84,16 @@ def route(
     )
 
 
+def _meets_assurance(row: dict[str, Any], level: int, cfg: Config | None = None) -> bool:
+    return level >= row["min_level"] or H.typed_t3(row, cfg or Config(), level)
+
+
+def _window_override_error(row: dict[str, Any], cfg: Config | None = None) -> str:
+    if H._authorized_window(row, cfg or Config()):
+        return ""
+    return f"{row['id']}: the standing-window option is not eligible in the item's live gate state"
+
+
 def _problem(
     row: dict[str, Any] | None, canon: Canon, now: float, level: int, cfg: Config | None = None
 ) -> str:
@@ -114,9 +124,9 @@ def _problem(
     verdict = E.judge(row, stored)
     if not verdict.ok:
         return verdict.reason
-    if not H._authorized_window(row, cfg or Config()):
-        return f"{ask_id}: the standing-window option is not eligible in the item's live gate state"
-    if level < row["min_level"] and not H.typed_t3(row, cfg or Config(), level):
+    if window_error := _window_override_error(row, cfg):
+        return window_error
+    if not _meets_assurance(row, level, cfg):
         return (
             f"{ask_id} was answered at a level that holds up as L{level} but '{canon.verb}' "
             f"needs L{row['min_level']}"
