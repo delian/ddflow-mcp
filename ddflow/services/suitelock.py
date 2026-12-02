@@ -47,6 +47,7 @@ from . import suitequeue as SQ
 
 NAME = "suites"
 QUEUE = "queue"
+RUN_ID_ENV = "DDFLOW_CI_RUN_ID"
 #: Seconds between two looks of a queued waiter (it also beats its ticket then).
 QUEUE_POLL_S = 0.25
 #: A ticket this young may be one whose owner has not locked it yet.
@@ -203,19 +204,47 @@ def running(
     return sorted(rows, key=lambda n: n.get("at", 0)), queued
 
 
+def _has_queued_run_id(cfg: Any, directory: Path, run_id: str) -> bool:
+    """Whether a live ticket in ``directory / QUEUE`` carries ``run_id`` (read-only)."""
+    if not run_id:
+        return False
+    stale = float(cfg.ci.suite_queue_stale_s)
+    now = CLOCK.wall()
+    for path in (directory / QUEUE).glob("*.ticket"):
+        with contextlib.suppress(OSError):
+            if now - path.stat().st_mtime > stale:
+                continue
+            if SQ.read_note(path).get("run_id") == run_id:
+                return True
+    return False
+
+
 def progress_text(
-    cfg: Any, agent: str, elapsed_s: float, directory: Path | str | None = None
+    cfg: Any,
+    agent: str,
+    elapsed_s: float,
+    directory: Path | str | None = None,
+    *,
+    run_id: str = "",
 ) -> str:
     """One line saying what a foreground ``ci`` gate is doing, read-only from the suite lock.
-    It states only what the lock shows and never claims ownership it cannot prove: a held slot
-    whose holder label equals ``agent`` (the agent id `ci run` was started under; two runs under
-    one id are indistinguishable here) is reported as such, otherwise the line gives the lock's
-    own counts. A caller blocked in the gate otherwise cannot tell a live queue from a stall
+    When ``run_id`` is provided, it distinguishes THIS invocation's active slot or queued ticket
+    from another invocation under the same ``agent`` (B-ci-gate-progress-run-identity). Without
+    ``run_id``, it falls back to matching ``holder == agent`` on held slots
     (B-ci-gate-silent-progress)."""
-    held, waiting = running(cfg, directory)
+    base = Path(directory) if directory else state_dir()
+    held, waiting = running(cfg, base)
     secs = f"{int(elapsed_s)}s"
-    mine = any(agent and r.get("holder") == agent for r in held)
     lock = f"{len(held)} {'suite' if len(held) == 1 else 'suites'} running, {waiting} waiting"
+    if run_id:
+        if any(r.get("run_id") == run_id for r in held):
+            return f"ci gate: running; this run holds a suite slot ({lock}), {secs} elapsed"
+        if waiting and _has_queued_run_id(cfg, base, run_id):
+            return f"ci gate: queued; waiting for a suite slot ({lock}), {secs} elapsed"
+        if held or waiting:
+            return f"ci gate: running; suite lock: {lock}, {secs} elapsed"
+        return f"ci gate: running; no suite lock entry yet, {secs} elapsed"
+    mine = any(agent and r.get("holder") == agent for r in held)
     if mine:
         return (
             f"ci gate: running; a suite slot is held under this agent id ({lock}), {secs} elapsed"
@@ -303,10 +332,16 @@ class _Ticket:
     """A waiter's place in the queue: a file it holds the flock on."""
 
     def __init__(
-        self, queue: Path, holder: str, grace_s: float, note: tuple[str, float, str] | None = None
+        self,
+        queue: Path,
+        holder: str,
+        grace_s: float,
+        note: tuple[str, float, str] | None = None,
+        run_id: str = "",
     ) -> None:
         queue.mkdir(parents=True, exist_ok=True)
         self.note = note
+        self.run_id = run_id
         self._retaken = False
         key = _key(holder)
         self.path = queue / f"{time.time_ns():020d}-{key}.ticket"
@@ -329,8 +364,15 @@ class _Ticket:
     def __enter__(self) -> _Ticket:
         # A scan that finds an unlocked ticket may hold its lock for an instant (hence LOCK_S);
         # one younger than NEW_S is not removed, so a new owner is never lost in between.
-        if self.note is None or self._retaken:
+        if self.note is None and not self.run_id and not self._retaken:
             self._lock.enter_context(fsio.file_lock(self.path, LOCK_S))
+        elif self._retaken:
+            self._lock.enter_context(fsio.file_lock(self.path, LOCK_S))
+            if self.run_id:
+                note = SQ.read_note(self.path)
+                note["run_id"] = self.run_id
+                with contextlib.suppress(OSError):
+                    fsio.write_in_place(self.path, json.dumps(note))
         else:
             # The note is written BEFORE the ticket has its public name: a scan that globs
             # `*.ticket` the instant the file exists would read an empty note and take a waiter
@@ -339,7 +381,12 @@ class _Ticket:
             pending = self.path.with_name(f".{self.path.name}.new")
             try:
                 self._lock.enter_context(fsio.file_lock(pending, LOCK_S))
-                SQ.write_note(pending, *self.note)
+                if self.note is not None:
+                    SQ.write_note(pending, *self.note)
+                if self.run_id:
+                    note = SQ.read_note(pending)
+                    note["run_id"] = self.run_id
+                    fsio.write_in_place(pending, json.dumps(note))
                 pending.rename(self.path)
             except BaseException:
                 with contextlib.suppress(OSError):
@@ -518,6 +565,7 @@ def hold(  # noqa: PLR0913  -- an entry point with many documented keyword-only 
     scope: str = "suite",
     on_tick: Callable[[], None] | None = None,
     tick_s: float = 0,
+    run_id: str = "",
 ) -> Iterator[None]:
     """Hold a full-suite slot for the block, in arrival order; `SuiteBusy` when none frees
     within the wait. ``say`` receives a line whenever the waiter's place in the queue
@@ -553,9 +601,10 @@ def hold(  # noqa: PLR0913  -- an entry point with many documented keyword-only 
     said: tuple[int, str] = (0, "")
     tick = _ticker(on_tick, tick_s)
     watch = _Admission(cfg, directory, slots_n, source, cores)
+    effective_run_id = run_id or ENV.get(RUN_ID_ENV) or ""
     with contextlib.ExitStack() as stack:
         mine = _note_of(cfg, directory, holder, klass or _CLASS.get(), scope, wait)
-        ticket = stack.enter_context(_Ticket(queue, holder, grace_s, mine))
+        ticket = stack.enter_context(_Ticket(queue, holder, grace_s, mine, effective_run_id))
         name = ticket.name
         head_since: float | None = None  # monotonic when this waiter FIRST reached the head
         overridden = wait_s is not None  # an explicit `wait_s` bounds the WHOLE queue wait
@@ -610,6 +659,8 @@ def hold(  # noqa: PLR0913  -- an entry point with many documented keyword-only 
         now = CLOCK.wall()
         body = {"holder": holder, "pid": os.getpid(), "at": now,
                 "at_iso": datetime.fromtimestamp(now).astimezone().strftime("%H:%M:%S")}  # fmt: skip
+        if effective_run_id:
+            body["run_id"] = effective_run_id
         if mine is not None:  # without a predicted cost the note says none (unknown, not zero)
             body["cost_s"] = mine[1]
         with contextlib.suppress(OSError):

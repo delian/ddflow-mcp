@@ -141,3 +141,81 @@ def test_a_thread_that_cannot_start_never_stops_the_run(monkeypatch):
 def test_a_missing_config_keeps_the_watcher_silent():
     with GR._progress_watch(None, "agent-a", lambda _t: None):
         pass
+
+
+def test_progress_text_distinguishes_active_and_waiting_runs_under_same_agent(tmp_path: Path):
+    import threading
+
+    cfg = _cfg()
+    cfg.ci.suite_wait_s = 5.0
+    entered = threading.Event()
+    release = threading.Event()
+    queue_dir = tmp_path / SL.QUEUE
+
+    def active_holder():
+        with SL.hold(cfg, "agent-a", tmp_path, say=lambda _t: None, run_id="run-1"):
+            entered.set()
+            release.wait(5)
+
+    t1 = threading.Thread(target=active_holder, daemon=True)
+    t1.start()
+    assert entered.wait(3)
+
+    # Start a second run under the same agent id; it will block in the queue.
+    def waiter():
+        with SL.hold(cfg, "agent-a", tmp_path, say=lambda _t: None, wait_s=5.0, run_id="run-2"):
+            pass
+
+    t2 = threading.Thread(target=waiter, daemon=True)
+    t2.start()
+    try:
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline and not list(queue_dir.glob("*.ticket")):
+            time.sleep(0.02)
+        assert list(queue_dir.glob("*.ticket"))
+
+        active_text = SL.progress_text(cfg, "agent-a", 40.0, tmp_path, run_id="run-1")
+        waiting_text = SL.progress_text(cfg, "agent-a", 15.0, tmp_path, run_id="run-2")
+        other_text = SL.progress_text(cfg, "agent-a", 5.0, tmp_path, run_id="run-3")
+
+        assert "this run holds a suite slot" in active_text
+        assert "1 suite running, 1 waiting" in active_text
+        assert "40s" in active_text
+
+        assert "queued" in waiting_text
+        assert "holds a suite slot" not in waiting_text
+        assert "held under this agent id" not in waiting_text
+        assert "1 suite running, 1 waiting" in waiting_text
+        assert "15s" in waiting_text
+
+        assert "suite lock: 1 suite running, 1 waiting" in other_text
+        assert "holds a suite slot" not in other_text
+        assert "queued" not in other_text
+    finally:
+        release.set()
+        t1.join(timeout=3)
+        t2.join(timeout=3)
+
+
+def test_guarded_binds_distinct_run_identity_for_ci_and_restores_env(monkeypatch):
+    seen_ids: list[str | None] = []
+    monkeypatch.setenv(SL.RUN_ID_ENV, "outer-id")
+    monkeypatch.setattr(GR, "_progress_watch", lambda cfg, agent: __import__("contextlib").nullcontext())
+    monkeypatch.setattr(
+        GR, "_execute", lambda *a, **k: seen_ids.append(GR.ENV.get(SL.RUN_ID_ENV)) or "done"
+    )
+    monkeypatch.setattr(GR.RUN, "terminating", lambda _e: __import__("contextlib").nullcontext())
+    monkeypatch.setattr(GR.RUN, "clear_started", lambda _m: None)
+
+    run = {"started_on": "", "started_at": "", "gates": {}, "forced": False, "marker": None}
+    assert GR._guarded(None, _cfg(), None, "lane-x", None, "it", "ci", **run) == "done"
+    assert GR._guarded(None, _cfg(), None, "lane-x", None, "it", "ci", **run) == "done"
+    assert GR.ENV.get(SL.RUN_ID_ENV) == "outer-id"
+    assert len(seen_ids) == 2
+    assert seen_ids[0] and seen_ids[1]
+    assert seen_ids[0] != seen_ids[1]
+    assert seen_ids[0] != "outer-id"
+
+    assert GR._guarded(None, _cfg(), None, "lane-x", None, "it", "critic", **run) == "done"
+    assert seen_ids[2] == "outer-id"
+

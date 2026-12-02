@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import sys
 import threading
+import uuid
 from collections.abc import Callable, Iterator
 from contextlib import nullcontext
 from dataclasses import replace
@@ -16,6 +17,7 @@ from typing import Any
 
 from ...adapters import notify as N
 from ...adapters.clock import DEFAULT as CLOCK
+from ...adapters.env import DEFAULT as ENV
 from ...core import clock
 from ...core import outcome as O
 from ...core import progress as PR
@@ -407,12 +409,33 @@ def _say_progress(text: str) -> None:
 
 
 @contextlib.contextmanager
+def _run_identity(enabled: bool) -> Iterator[str]:
+    """Bind a unique per-invocation run id in ``DDFLOW_CI_RUN_ID`` for ``ci`` gate runs so
+    ``_progress_watch`` and ``suitelock`` distinguish this invocation from another run under
+    the same agent identity (B-ci-gate-progress-run-identity)."""
+    if not enabled:
+        yield ""
+        return
+    run_id = uuid.uuid4().hex
+    prev = ENV.get(SL.RUN_ID_ENV)
+    ENV.set(SL.RUN_ID_ENV, run_id)
+    try:
+        yield run_id
+    finally:
+        if prev is None:
+            ENV.unset(SL.RUN_ID_ENV)
+        else:
+            ENV.set(SL.RUN_ID_ENV, prev)
+
+
+@contextlib.contextmanager
 def _progress_watch(
     cfg,
     agent: str,
     say: Callable[[str], None] = _say_progress,
     *,
     text: Callable[[float], str] | None = None,
+    run_id: str = "",
 ) -> Iterator[None]:
     """Say what a running ``ci`` gate is doing every ``[ci].progress_s`` seconds, until the
     block ends. The gate captures its command's output, so without this a foreground caller
@@ -433,7 +456,8 @@ def _progress_watch(
     stop = threading.Event()
     speaking = threading.Lock()
     began = CLOCK.monotonic()
-    describe = text or (lambda elapsed: SL.progress_text(cfg, agent, elapsed))
+    active_run_id = run_id or ENV.get(SL.RUN_ID_ENV) or ""
+    describe = text or (lambda elapsed: SL.progress_text(cfg, agent, elapsed, run_id=active_run_id))
 
     def loop() -> None:
         while not stop.wait(every):
@@ -478,6 +502,7 @@ def _guarded(log, cfg, repo, agent, it, item, gate, **run):
     try:
         with (
             RUN.terminating(KF.enabled(cfg)),
+            _run_identity(gate == "ci"),
             _progress_watch(cfg, _effective_caller(log, it, agent))
             if gate == "ci"
             else nullcontext(),
