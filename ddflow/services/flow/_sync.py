@@ -25,7 +25,7 @@ from ..cleanup import dispose_tree
 from ..gates import failed_review as GO
 from ..gates import measured as GR
 from ..gates import runner as GL
-from ._core import _state, target
+from ._core import _state, back_merge_targets, target
 from ._cut import _sync_releases
 from ._report import Change, SyncReport
 
@@ -194,8 +194,7 @@ def _settle_merged(
         },
     )
     rep.changes.append(Change(it.id, "merged", f"into {info.base}", info.url))
-    line = F.effective_line(_state(log), it)
-    for extra in F.back_merge_targets(it, cfg, W.default_branch(repo), line):
+    for extra in back_merge_targets(repo, cfg, it, _state(log), base=info.base):
         _back_merge(repo, cfg, log, forge, it, extra, rep)
     st = _state(log)
     model = it.pr.author_model if it.pr else ""
