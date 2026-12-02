@@ -21,6 +21,7 @@ import json
 import os
 import re
 import sys
+from collections.abc import Collection
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -90,7 +91,13 @@ def tool_args(payload: Any) -> dict[str, Any]:
     return inp if isinstance(inp, dict) else {}
 
 
-def paths_of(payload: Any) -> list[str]:
+def write_tool_matcher(built_in: str, write_tools: Collection[str]) -> str:
+    """Extend a harness matcher with the exact names configured by the project."""
+    configured = [f"^{re.escape(name)}$" for name in write_tools if name]
+    return "|".join((built_in, *configured))
+
+
+def paths_of(payload: Any, write_tools: Collection[str] = ()) -> list[str]:
     """File paths a tool call may write, read from its arguments (`tool_args`); for Copilot's
     ``apply_patch`` also from the patch's headers, in a bare patch text or a field of one."""
     inp = tool_args(payload)
@@ -102,9 +109,9 @@ def paths_of(payload: Any) -> list[str]:
     if tool_name.lower() in READ_TOOLS:
         return []
     if isinstance(payload, dict) and "toolArgs" in payload:
-        if tool_name not in COPILOT_WRITE_TOOLS or (
-            tool_name == "str_replace_editor" and inp.get("command") == "view"
-        ):
+        is_writer = tool_name in (*COPILOT_WRITE_TOOLS, *write_tools)
+        is_editor_view = tool_name == "str_replace_editor" and inp.get("command") == "view"
+        if not is_writer or is_editor_view:
             return []
         if tool_name == "apply_patch":
             texts = inp.values() if inp else (payload["toolArgs"],)
@@ -311,9 +318,9 @@ def main(argv: list[str] | None = None) -> int:
         raw = sys.stdin.read()
         payload = json.loads(raw) if raw.strip() else {}
         cwd = Path(payload.get("cwd") or os.getcwd()) if isinstance(payload, dict) else Path.cwd()
-        code, msg = verdict(
-            Path(a.repo), a.agent, paths_of(payload), cwd, Path(a.worktree) if a.worktree else None
-        )
+        repo = Path(a.repo)
+        paths = paths_of(payload, Config.load(repo).locks.write_tools)
+        code, msg = verdict(repo, a.agent, paths, cwd, Path(a.worktree) if a.worktree else None)
     except _FAIL_OPEN:  # fail open, no traceback
         print(NOTE_CRASH, file=sys.stderr)
         return 0

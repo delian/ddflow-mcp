@@ -237,8 +237,8 @@ def _on_pre_tool(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _
     # SW-lane-hooks): a write outside the globs is refused before it happens, and an agent
     # holding no live lease is stopped. Paths are judged against the repo root, where `_mine`
     # roots the lease globs.
-    paths = CK.paths_of(p.raw)
     cfg = Config.load(repo)
+    paths = CK.paths_of(p.raw, cfg.locks.write_tools)
     logged = ""  # a `log`-mode refusal: noted and allowed, never a blocker
     if paths and cfg.locks.mode != "off":
         code, denial = CK.verdict(repo, agent, paths, Path(p.cwd or Path.cwd()), root=repo)
@@ -352,7 +352,7 @@ def _with_changes(
         log, who = ID.open_log(
             repo, cfg, agent, lock_timeout_s=min(cfg.lease.acquire_timeout_s, 3.0)
         )
-        paths = CK.paths_of(p.raw)
+        paths = CK.paths_of(p.raw, cfg.locks.write_tools)
         text = HD.push(repo, log, cfg, who.id, path=str(paths[0]) if paths else "")
     except (OSError, ValueError, LookupError, TypeError, AttributeError):
         return res  # the dispatcher still answers any other failure with a skipped hook
