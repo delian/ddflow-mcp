@@ -240,6 +240,7 @@ def _launch_budget_row(action: dict[str, Any], remaining: int | None) -> dict[st
         "mode": "ask",
         "state": "waiting_operator",
         "owner": "operator",
+        "attempt_budget": 0,
         "blocker": {"kind": "launch_budget", "detail": detail},
         "question": f"{detail}. To start it explicitly: {action['next_call']['cli']}",
     }
