@@ -329,3 +329,31 @@ def test_a_guard_held_for_a_different_failure_is_not_said_to_cover_the_change(re
     code, said = _merge(repo, "T1", CALC_OK)
     assert code == 3, said
     assert GUARD_ID in said and "covering this change" not in said
+
+
+def test_a_failed_run_without_a_readable_count_summary_is_not_forgiven(
+    monkeypatch, tmp_path
+) -> None:
+    from ddflow.services.gates.defs import GateDef
+
+    (tmp_path / "pytest.ini").write_text("[pytest]\n")
+    boom = "the repo-wide scan is red"
+    ev = {
+        "exit": RP.TESTS_FAILED,
+        "failed_tests": [GUARD_ID],
+        "failed_reasons": {GUARD_ID: boom},
+        "tail": "done",
+    }
+    monkeypatch.setattr(
+        RP, "_execute", lambda *a, **k: ("failed", ev, f"FAILED {GUARD_ID} - {boom}\n")
+    )
+    run = {"cfg": None, "red_digests": {GUARD_ID: BS.digest_of(boom)}}
+    got = RP._run_named(
+        tmp_path,
+        GateDef(id="unit_tests", command=PYTEST),
+        ["tests/test_guard.py"],
+        {GUARD_ID},
+        run,
+        (),
+    )
+    assert got["result"] == RP.FAILED  # nothing accounts for the failures: not forgiven

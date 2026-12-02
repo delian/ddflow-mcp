@@ -415,6 +415,7 @@ def _forgive(
         ev.get("exit") == TESTS_FAILED
         and failing
         and not ev.get("failed_tests_more")
+        and named > 0  # a run whose count summary cannot be read accounts for nothing
         and len(rows) >= named
     )
     if not complete:
@@ -451,7 +452,7 @@ def _judge_failures(
     rows = {(f["id"], f["kind"]) for f in FK.failed_tests(output)}
     ids = tuple(sorted({i for i, _ in rows}))
     named = counts.get(FAILED, 0) + counts.get("error", 0)
-    if ev.get("exit") != TESTS_FAILED or not ids or len(rows) < named:
+    if ev.get("exit") != TESTS_FAILED or not ids or not named or len(rows) < named:
         return {**said, "why": "not every failure of the suite can be named", "failing": ids}
     if new := tuple(i for i in ids if i not in red):
         return {**said, "failing": new}
