@@ -9,14 +9,13 @@ import pytest
 from conftest import run_cli
 from helpers import git
 
-from ddflow.core import clock
+from ddflow.core import clock, complexity
 from ddflow.core.complexity import (
     CALIBRATION,
     Backtest,
     Estimate,
     backtest,
     bucket,
-    configured_model,
     estimate,
     valid_lines,
 )
@@ -223,7 +222,7 @@ def test_backtest_uses_average_ranks_for_ties_and_preserves_unknowns():
 
 def test_backtest_uses_project_bands_and_keeps_the_published_400_line_benchmark():
     pairs = [(1, 21), (10, 401)]
-    model = configured_model({"size_limits": [1, 5, 20, 100]})
+    model = complexity.configured_model({"size_limits": [1, 5, 20, 100]})
     defaults = backtest(pairs)
     custom = backtest(pairs, model)
     assert defaults.within_one == 0.5
@@ -277,6 +276,45 @@ def test_estimate_metrics_compare_completed_landings_outside_calibration(landed)
     assert data["filer"]["within_one"] == (0.0 if landed else 1.0)
 
 
+def test_estimate_backtest_uses_refiled_task_generation():
+    rows = [
+        ("REFILED", "task.added", "2026-11-01", {"estimate_lines": 900}),
+        ("REFILED", "task.removed", "2026-11-02", {}),
+        ("REFILED", "task.added", "2026-11-07", {"estimate_lines": 42}),
+        (
+            "REFILED",
+            "worktree.merged",
+            "2026-11-08",
+            {"landed_before": "new", "landed_after": "head"},
+        ),
+        ("REFILED", "item.completed", "2026-11-09", {}),
+        ("OPEN", "task.added", "2026-11-06", {"estimate_lines": 100}),
+        ("OPEN", "worktree.merged", "2026-11-07", {"landed_before": "old", "landed_after": "head"}),
+        ("OPEN", "item.completed", "2026-11-08", {}),
+        ("OPEN", "task.removed", "2026-11-09", {}),
+        ("OPEN", "task.added", "2026-11-10", {"estimate_lines": 200}),
+    ]
+    events = [
+        Event(kind=kind, subject=item, ts=f"{day}T00:00:00Z", data=data)
+        for item, kind, day, data in rows
+    ]
+    calls = []
+
+    def landed_lines(before, after):
+        calls.append((before, after))
+        return 42
+
+    probes = SimpleNamespace(landed_lines=landed_lines)
+    data = estimate_view.build(
+        events, State(), clock.epoch("2026-11-11T00:00:00Z"), "", None, probes, 1
+    )
+
+    assert calls == [("new", "head")]
+    assert data["filer"]["samples"] == 1
+    assert data["filer"]["small_samples"] == 1
+    assert data["unmeasured"] == 0
+
+
 def test_landed_lines_leaves_binary_changes_unmeasured(repo):
     before = git(repo, "rev-parse", "HEAD")
     (repo / "fixture.bin").write_bytes(b"\x00\xff\x01")
@@ -319,15 +357,15 @@ def test_landed_lines_leaves_generated_views_out(repo, relative, exclude):
     assert GitProbes(repo, 10, "2.0", churn_exclude=exclude).landed_lines(before, after) == 0
 
 
-def _planning_estimate_references(source: str) -> list[int]:
+def _planning_estimate_references(source: str, *, package: str = "") -> list[int]:
     modules = (".core.complexity.", ".metrics.estimate.")
     fields = {"estimate_lines", "complexity_estimate"}
     dynamic_imports = {"ddflow.core.complexity", "ddflow.services.metrics.estimate"}
     references = []
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Import | ast.ImportFrom):
-            package = node.module if isinstance(node, ast.ImportFrom) else ""
-            imported = [".".join(filter(None, (package, alias.name))) for alias in node.names]
+            module = node.module if isinstance(node, ast.ImportFrom) else ""
+            imported = [".".join(filter(None, (module, alias.name))) for alias in node.names]
             if any(module in f".{name}." for name in imported for module in modules):
                 references.append(node.lineno)
         elif isinstance(node, ast.Attribute) and node.attr in fields | {"complexity"}:
@@ -350,6 +388,17 @@ def _planning_estimate_references(source: str) -> list[int]:
 )
 def test_planning_estimate_guard_detects_import_and_attribute_forms(source):
     assert _planning_estimate_references(source)
+
+
+@pytest.mark.parametrize(
+    ("source", "package"),
+    [
+        ("from . import estimate as model", "ddflow.services.metrics"),
+        ("from .complexity import estimate", "ddflow.core"),
+    ],
+)
+def test_planning_estimate_guard_detects_relative_imports(source, package):
+    assert _planning_estimate_references(source, package=package)
 
 
 def test_gates_and_fasttrack_never_consume_the_planning_estimate():
