@@ -1,0 +1,2 @@
+{"agent":"copilot-fix-Bdb0df4f1cf","data":{"format_level":1,"install":"source-tree","version":"0.2.15"},"id":"e28a42ea9b75ddb96ebd2da6b","kind":"ddflow.seen","lamport":275322,"schema":1,"subject":"ddflow","ts":"2026-12-02T22:16:12.412930Z"}
+{"agent":"copilot-fix-Bdb0df4f1cf","data":{"cwd":"$HOME/src/ddflow","implicit":true,"model":"","tool":""},"id":"e714877437cffab659a77c957","kind":"session.started","lamport":275323,"schema":1,"subject":"s20261202T221608-3250794","ts":"2026-12-02T22:16:12.573542Z"}
