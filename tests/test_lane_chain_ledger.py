@@ -188,8 +188,15 @@ def test_reopened_predecessor_rewinds_only_the_active_chain(kind):
     first = Event(kind="item.completed", subject="First")
     second = Event(kind="item.completed", subject="Second")
     reopened = Event(kind=kind, subject="First")
+    stale_end = Event(
+        kind="lane.chain.ended",
+        subject="delivery",
+        data={"assignment": "assignment", "cursor": 2, "item": "Second"},
+    )
 
-    active = ChainLedger.from_events([assigned, first, reopened, second]).by_lane["delivery"]
+    active = ChainLedger.from_events([assigned, first, reopened, second, stale_end]).by_lane[
+        "delivery"
+    ]
     assert (active.cursor, active.next_item) == (0, "First")
 
     ended = ChainLedger.from_events([assigned, first, second, reopened]).by_lane["delivery"]
