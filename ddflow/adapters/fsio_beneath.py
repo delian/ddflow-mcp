@@ -156,8 +156,10 @@ def _restore_from_quarantine(dfd: int, qfd: int, qdir: str, name: str, is_dir: b
     try:
         os.stat(name, dir_fd=dfd, follow_symlinks=False)
     except FileNotFoundError:
-        with contextlib.suppress(OSError):
+        try:
             os.rename(name, name, src_dir_fd=qfd, dst_dir_fd=dfd)
+        except OSError:
+            return qdir
         return None
     return qdir
 
@@ -211,7 +213,14 @@ def unlink_beneath(root: Path | str, rel: Path | str) -> bool:
             os.unlink(name, dir_fd=qfd)
             moved = False
         except (IsADirectoryError, PermissionError) as e:
-            raise NotRemoved(e.errno, "not a file or symlink in the file's place", name) from e
+            quarantined_in = _restore_from_quarantine(dfd, qfd, qdir, name, is_dir) if moved else None
+            moved = False
+            msg = (
+                f"not a file or symlink in the file's place (quarantined in {quarantined_in})"
+                if quarantined_in
+                else "not a file or symlink in the file's place"
+            )
+            raise NotRemoved(e.errno, msg, name) from e
         finally:
             if moved:
                 _restore_from_quarantine(dfd, qfd, qdir, name, is_dir)
