@@ -125,6 +125,21 @@ def test_unreadable_transcript_entry_does_not_hide_other_transcript_files(log, c
     assert E.verified_level(got, cfg) == 2
 
 
+def test_partial_window_label_cannot_be_verified_or_spent_without_item_state(log, cfg):
+    cfg.approvals.standing_verbs = ["approve.partial"]
+    canon = _canon(verb="approve.partial", target="critic")
+    row = _file(log, cfg, canon)
+    _transcript(cfg, "partial-window", [_asked(row["text"]), _answered(row["text"], H.window_label(row["id"]))])
+    ok, message = H.attest(log, cfg, row["id"])
+    assert ok, message
+
+    got = asks_of(_state(log))[row["id"]]
+    assert got["outcome"] == "approved"
+    assert E.verified_level(got, cfg) == 1
+    spent = C.operator_gate(log, cfg, canon, approval_id=row["id"])
+    assert not spent.ok
+
+
 def test_transient_typed_read_failure_discards_all_that_files_hits(log, cfg, monkeypatch):
     row = _file(log, cfg)
     snippet = _transcript(

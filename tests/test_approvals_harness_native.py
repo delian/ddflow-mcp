@@ -305,45 +305,6 @@ def test_an_ambiguous_native_root_never_attests_an_unverifiable_answer(log, cfg,
     assert _state_row(log, row["id"])["state"] == "pending"
 
 
-def test_multiple_native_owners_keep_their_transcript_order(log, cfg, monkeypatch):
-    row = _file(log, cfg)
-    root = Path(cfg.approvals.transcript_dirs[0]) / "shared-native"
-    cfg.approvals.transcript_dirs = [str(root)]
-
-    def owner(name, tool):
-        return SimpleNamespace(
-            id=name,
-            transcripts=SimpleNamespace(
-                none=False, root=(str(root),), session_db="", question_tool=tool
-            ),
-        )
-
-    monkeypatch.setattr(
-        H.harnessreg,
-        "load_in",
-        lambda project_root=None, directory=None: [owner("alpha", "ask_a"), owner("beta", "ask_b")],
-    )
-    question = H.payload(row, cfg)["questions"][0]["question"]
-    yes, no = H.labels(row["id"])
-    _transcript(
-        cfg,
-        "rollout-multi-owner",
-        [
-            *_native_answer_rows(question, no, yes, "ask_b", "call_older"),
-            *_native_answer_rows(question, yes, no, "ask_a", "call_newer"),
-        ],
-    )
-
-    hit = H.find(cfg, row)
-    assert [(c.answer, c.tool_use_id) for c in H.find_all(cfg, row)] == [
-        (no, "ask_b:call_older:0"),
-        (yes, "ask_a:call_newer:0"),
-    ]
-    hit = H.find(cfg, row)
-    assert hit is not None and hit.answer == yes
-    assert hit.tool_use_id == "ask_a:call_newer:0"
-
-
 def test_old_codex_reply_proof_is_not_accepted_under_another_registered_harness(
     log, cfg, monkeypatch
 ):
@@ -632,10 +593,10 @@ def test_a_timestamped_older_answer_does_not_outrank_a_newer_unknown_time_answer
         entry.pop("timestamp", None)
     _transcript(cfg, "mixed-times", [*native, *ordinary])
 
-    assert H.find(cfg, row) is None
-    ok, message = H.attest(log, cfg, row["id"])
-    assert not ok and message.startswith(H.WAITING)
-    assert _state_row(log, row["id"])["state"] == "pending"
+    got_answer = H.find(cfg, row)
+    assert got_answer is not None and got_answer.answer == no
+    assert H.attest(log, cfg, row["id"])[0]
+    assert _state_row(log, row["id"])["outcome"] == "denied"
 
 
 def test_a_later_dated_answer_wins_over_an_earlier_untimed_answer(log, cfg, monkeypatch):

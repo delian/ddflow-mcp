@@ -10,8 +10,21 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-#: Pending listings share extraction without retaining a second process-lifetime cache.
+#: Pending listings share only parsed results, not every file's decoded text.
 _SCANS: ContextVar[dict[tuple, Any] | None] = ContextVar("approval_scans", default=None)
+#: A content snapshot belongs to one _scan_page, never to the whole corpus listing.
+_PAGE_CONTENT: ContextVar[dict[str, Any] | None] = ContextVar(
+    "approval_page_content", default=None
+)
+
+
+@contextmanager
+def _page_snapshot() -> Iterator[None]:
+    token = _PAGE_CONTENT.set({})
+    try:
+        yield
+    finally:
+        _PAGE_CONTENT.reset(token)
 
 
 @contextmanager
@@ -63,8 +76,13 @@ def _read_content_source(
 def _content_source(
     path: str,
 ) -> tuple[int, int, int, bytes, tuple[str, ...]]:
-    """Share one whole content generation per listing; standalone calls stay generation-aware."""
-    return _batch_get(("content", path), lambda: _read_content_source(path))
+    """Share one content generation within just this file's page, not the whole listing."""
+    page = _PAGE_CONTENT.get()
+    if page is None:
+        return _read_content_source(path)
+    if path not in page:
+        page[path] = _read_content_source(path)
+    return page[path]
 
 
 def _content_key(path: str) -> tuple[int, int, int, bytes]:

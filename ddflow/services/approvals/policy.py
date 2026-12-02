@@ -354,9 +354,14 @@ def person_only_target(it, verb: str, target: str, cfg: Config | None = None) ->
     """Does ``verb`` over ``target`` name a measured baseline-red partial only a person accepts
     (`GA.person_only`)? `approve.partial` targets one gate, `complete.force` the comma-joined
     unmet gates; no other verb accepts a partial. The retry-threshold rule, which answers the
-    generic T2 verbs without a per-rule predicate, steps aside for it (B1bc4733e43)."""
+    generic T2 verbs without a per-rule predicate, steps aside for it (B1bc4733e43).
+
+    Missing canonical item state is not an exception: for these two verbs, an unavailable
+    partial/baseline gate state fails closed and must not activate generic standing authority."""
     if verb not in ("approve.partial", "complete.force"):
         return False
+    if it is None:
+        return True  # unknown partial/work-item state drops the window, never implicitly renames it
     return any(GA.person_only(it, g, cfg) for g in (target or "").split(",") if g and g in it.gates)
 
 
