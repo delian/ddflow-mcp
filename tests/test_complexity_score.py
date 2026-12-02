@@ -79,6 +79,36 @@ def test_filer_estimate_is_recorded_and_visible(repo):
     assert "Planning estimate 67 changed lines (S, filer)" in out
 
 
+def test_rename_preserves_the_filer_estimate(repo):
+    assert run_cli(repo, "init")[0] == 0
+    code, out, err = run_cli(
+        repo, "task", "add", "PLAN", "--title", "Plan a delivery", "--estimate-lines", "67"
+    )
+    assert code == 0, out + err
+    code, out, err = run_cli(
+        repo, "config", "--set", "metrics.estimate_model", "{ enabled = false }"
+    )
+    assert code == 0, out + err
+
+    code, out, err = run_cli(repo, "rename", "PLAN", "MOVED")
+    assert code == 0, out + err
+
+    added = next(
+        event
+        for event in EventLog(repo).read_all()
+        if event.kind == "task.added" and event.subject == "MOVED"
+    )
+    assert added.data.get("estimate_lines") == 67
+    code, out, err = run_cli(repo, "--json", "show", "MOVED")
+    assert code == 0, out + err
+    assert json.loads(out)["complexity_estimate"] == {
+        "lines": 67,
+        "size": "S",
+        "source": "filer",
+        "calibration": "",
+    }
+
+
 def test_project_planning_model_changes_the_shared_read_views(repo):
     assert run_cli(repo, "init")[0] == 0
     config = (
