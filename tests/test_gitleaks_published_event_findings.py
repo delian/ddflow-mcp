@@ -5,6 +5,10 @@ D-gitleaks-testkeys-2026-12-02) accepted exactly five gitleaks findings in two p
 commits. They are excused by one full fingerprint each in `.gitleaksignore` (commit:path:rule:
 line), never by a pattern, rule or path allowlist. The tests pin that the entries are exactly
 those five, that they are what clears the two commits, and that the CI range is clean.
+The bug's "seven" reports are five locations: two lines match twice, and gitleaks gives both
+reports of a line the same fingerprint, so five entries clear all seven. Like `_gitleaks.py` and
+`test_gitleaks_allowlist_fixtures.py`, this test drives the real binaries (tests sit outside the
+ports-and-adapters layers; it skips when gitleaks or the commits are absent).
 No secret value is read, printed or stored: scans run with `--redact`, results are counted.
 """
 
