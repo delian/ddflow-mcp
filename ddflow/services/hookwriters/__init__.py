@@ -95,11 +95,6 @@ def specs(h: Harness) -> tuple[CH.HookSpec, ...]:
     )
 
 
-def timeout_unit(h: Harness) -> str:
-    """The timeout unit the harness descriptor's hook style reads: ``"ms"`` or ``"s"``."""
-    return "ms" if h.hooks and h.hooks.style in CH.MS_TIMEOUT_STYLES else "s"
-
-
 def _raw_state(repo: Path, h: Harness) -> list[tuple[CH.HookSpec, bool | None, str]]:
     style = h.hooks.style if h.hooks else ""
     if style in FLAT_LIST:
@@ -145,14 +140,8 @@ def apply(repo: Path, h: Harness, action: str) -> list[str]:
         if style in FLAT_LIST:
             run = flatlist.install if action == "install" else flatlist.uninstall
             return [run(repo, s, style) for s in rows]
-        unit = timeout_unit(h)
         return [
-            (
-                CH.install_spec(repo, s, timeout_unit=unit)
-                if action == "install"
-                else CH.uninstall_spec(repo, s)
-            )
-            for s in rows
+            (CH.install_spec if action == "install" else CH.uninstall_spec)(repo, s) for s in rows
         ]
 
 

@@ -57,8 +57,6 @@ CLAUDE_SETTINGS = ".claude/settings.json"
 #: ``Bash`` matcher keeps refusing the forbidden commands (LK-write-hook-wire).
 WRITE_MATCHER = "Edit|Write|MultiEdit|NotebookEdit"
 PRETOOL_MATCHER = f"Bash|{WRITE_MATCHER}"
-#: Hook styles whose settings ``timeout`` field is in milliseconds rather than seconds.
-MS_TIMEOUT_STYLES = frozenset({"gemini"})
 
 
 @dataclass(frozen=True)
@@ -217,25 +215,11 @@ def command(h: HookSpec) -> str:
     return line + " || true" if h.fail_open else line
 
 
-def timeout_in_unit(seconds: int, unit: str) -> int:
-    """Convert a hook timeout in seconds to the harness's own unit (``"s"`` or ``"ms"``)."""
-    if seconds <= 0:
-        return 0
-    return seconds * 1000 if unit == "ms" else seconds
-
-
-def install_spec(repo: Path, h: HookSpec, *, timeout_unit: str | None = None) -> str:
+def install_spec(repo: Path, h: HookSpec) -> str:
     """Add (or refresh) `h` in its settings file."""
     matcher = h.matcher
     if h.name == "pre-tool" and matcher:
         matcher = write_tool_matcher(matcher, Config.load(repo).locks.write_tools)
-    if timeout_unit is None:
-        from . import harnessreg as HR
-
-        desc = HR.get(h.agent)
-        timeout_unit = (
-            "ms" if desc and desc.hooks and desc.hooks.style in MS_TIMEOUT_STYLES else "s"
-        )
     return install(
         repo,
         command(h),
@@ -244,7 +228,7 @@ def install_spec(repo: Path, h: HookSpec, *, timeout_unit: str | None = None) ->
         matcher=matcher,
         rel=h.file,
         purpose=h.purpose,
-        timeout=timeout_in_unit(h.timeout, timeout_unit),
+        timeout=h.timeout,
         background=h.background,
         blocking=h.blocking,
     )

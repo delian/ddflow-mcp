@@ -280,12 +280,6 @@ d = "2026-11-16"
 by = "docs read, lane-spawn-facts"
 note = "model defaults to inherit"
 
-[facts."hooks.style"]
-s = "documented"
-src = "https://github.com/google-gemini/gemini-cli/blob/main/docs/hooks/reference.md"
-d = "2026-12-01"
-note = "Gemini CLI hook timeout is in milliseconds (default 60000 ms), unlike Claude Code's seconds"
-
 [facts."hooks.emitter"]
 s = "documented"
 src = "https://github.com/google-gemini/gemini-cli/blob/main/docs/hooks/reference.md"
