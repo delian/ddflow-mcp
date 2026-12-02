@@ -2,11 +2,66 @@
 
 from __future__ import annotations
 
+import shlex
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from ...core import provenance as PV
+
+ACTION_SCHEMA = "dispatch_action@2"
+ACTOR = {
+    "kind": "control_session",
+    "native_session_resume": "not_assumed",
+    "daemon_scheduling": "not_assumed",
+}
+
+
+def _call(cli: str, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    return {"cli": cli, "mcp": {"tool": tool, "arguments": arguments}}
+
+
+def _target(cli: str, arguments: dict[str, Any], controller: str, repo: Path | str | None):
+    if controller:
+        cli += f" --agent {shlex.quote(controller)}"
+        arguments["as_agent"] = controller
+    if repo:
+        cli += f" --repo {shlex.quote(str(repo))}"
+    return cli
+
+
+def _action_id(verb: str, lane: str, item: str) -> str:
+    return f"{verb}:{lane}:{item}" if lane else f"{verb}:{item}"
+
+
+def _has_approval_identity(approval: Any) -> bool:
+    return isinstance(approval, dict) and all(
+        approval.get(key) for key in ("id", "digest", "expires_at")
+    )
+
+
+def _incomplete_approval(ident, item, lane, controller, repo, deadline_at):
+    detail = "The pending approval lacks a complete identity. Inspect the operator queue."
+    args: dict[str, Any] = {}
+    cli = _target("ddflow digest", args, controller, repo)
+    return {
+        "schema": ACTION_SCHEMA,
+        "id": ident,
+        "verb": "approve-relay",
+        "mode": "ask",
+        "state": "operator_unavailable",
+        "item": item,
+        "lane": lane,
+        "owner": "operator",
+        "why": detail,
+        "question": detail,
+        "blocker": {"kind": "approval_identity", "detail": detail},
+        "evidence": [{"kind": "orchestrator.monitor", "detail": detail}],
+        "deadline_at": deadline_at,
+        "attempt_budget": 0,
+        "actor": dict(ACTOR),
+        "next_call": _call(cli, "ddflow_digest", args),
+    }
 
 
 def _adoptable(owner: str) -> bool:

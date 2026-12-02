@@ -16,42 +16,26 @@ from typing import Any
 from ...adapters import digest as DG
 from ...core.dispatch_action import VERBS
 from .actions_common import (
+    ACTION_SCHEMA,
+    ACTOR,
     Rest,
+    _action_id,
+    _call,
+    _has_approval_identity,
+    _incomplete_approval,
     _lane_facts,
     _needs_adoption,
     _resume_policy,
     _self_control,
+    _target,
     bounded_send,
     harness_capabilities,
     stop_path,
 )
 
 SCHEMA = "dispatch@2"
-ACTION_SCHEMA = "dispatch_action@2"
 AUTO = frozenset({"recover", "complete", "resume", "verify", "refill", "wait"})
 ASK = frozenset(VERBS) - AUTO
-ACTOR = {
-    "kind": "control_session",
-    "native_session_resume": "not_assumed",
-    "daemon_scheduling": "not_assumed",
-}
-
-
-def _call(cli: str, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
-    return {"cli": cli, "mcp": {"tool": tool, "arguments": arguments}}
-
-
-def _target(cli: str, arguments: dict[str, Any], controller: str, repo: Path | str | None):
-    if controller:
-        cli += f" --agent {shlex.quote(controller)}"
-        arguments["as_agent"] = controller
-    if repo:
-        cli += f" --repo {shlex.quote(str(repo))}"
-    return cli
-
-
-def _action_id(verb: str, lane: str, item: str) -> str:
-    return f"{verb}:{lane}:{item}" if lane else f"{verb}:{item}"
 
 
 def _approval_identity(value: Any) -> dict[str, str]:
@@ -330,15 +314,25 @@ def _attach_approval(result: dict[str, Any], row: dict[str, Any], why: str) -> d
 
 def _off_visibility(cfg, row, verb, item, lane, controller, repo) -> dict[str, Any]:
     result = _off_action(row, verb, lane, item)
-    identity = row.get("approval")
-    if (
-        verb == "approve-relay"
-        and isinstance(identity, dict)
-        and all(identity.get(key) for key in ("id", "digest", "expires_at"))
-    ):
+    if verb == "approve-relay" and _has_approval_identity(row.get("approval")):
         result = _attach_approval(result, row, str(row.get("verb") or "approve-relay"))
         result["next_call"] = _monitor_call(cfg, row, verb, item, lane, controller, repo)
     return result
+
+
+def _unavailable_monitor_action(cfg, row, verb, item, lane, controller, repo):
+    if row.get("mode") == "off" or _mode(cfg, verb) == "off":
+        return _off_visibility(cfg, row, verb, item, lane, controller, repo)
+    if verb == "approve-relay" and not _has_approval_identity(row.get("approval")):
+        return _incomplete_approval(
+            _contract_action_id(row, verb, lane, item),
+            item,
+            lane,
+            controller,
+            repo,
+            row.get("deadline_at"),
+        )
+    return None
 
 
 def _monitor_action(
@@ -354,8 +348,8 @@ def _monitor_action(
     verb = _contract_verb(source_verb)
     item = str(row.get("item") or "")
     lane = str(launch.get("lane") or row.get("lane") or "")
-    if row.get("mode") == "off" or _mode(cfg, verb) == "off":
-        return _off_visibility(cfg, row, verb, item, lane, controller, repo)
+    if unavailable := _unavailable_monitor_action(cfg, row, verb, item, lane, controller, repo):
+        return unavailable
     if verb == "refill":
         lane = lane or controller
     call = _monitor_call(cfg, row, verb, item, lane, controller, repo)

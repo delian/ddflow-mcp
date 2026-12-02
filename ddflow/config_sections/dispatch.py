@@ -120,7 +120,7 @@ class DispatchConfig:
     )
     launches_per_h: int = knob(
         4,
-        doc="Most fresh refill claims per rolling hour (default 4, D-autodrive-answers), counted from first-ever lease.acquired records with no earlier item.started; pause/interruption recovery uses resume_per_lane_h instead. Configurable by file, CLI or MCP; no daemon schedule, harness or provider is assumed. This is a mechanical-advice allowance, not permission for a person to stop necessary work.",
+        doc="Most fresh refill claims per rolling hour (default 4, D-autodrive-answers), including a new refill after deliberate release. A paused or interrupted item's recovery uses resume_per_lane_h. Configurable by file, CLI or MCP. The allowance governs mechanical advice.",
         check=_whole,
     )
     next_check_s: int = knob(

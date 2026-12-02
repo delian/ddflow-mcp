@@ -31,6 +31,7 @@ from typing import Any
 from ..adapters.clock import DEFAULT as _CLOCK
 from ..config import Config
 from ..core.clock import epoch as _epoch
+from ..core.events import Event
 from ..core.graph import find_cycles
 from ..core.model import Item, State
 from ..core.schedule import Blocked, PlanCtx, bug_items, interrupted, order_key, plan
@@ -244,25 +245,48 @@ def remaining_resume_attempts(events, cfg: Config, now: float) -> dict[str, int]
     return {item: max(0, cap - count) for item, count in used.items()}
 
 
+def _releases_current_claim(release: Event, acquisition: Event | None) -> bool:
+    if acquisition is None or release.data.get("transfer"):
+        return False
+    holder = release.data.get("holder")
+    claim = release.data.get("event")
+    return (holder is None or holder == _holder_text(acquisition.data)) and (
+        not claim or claim == (acquisition.id or acquisition.compute_id())
+    )
+
+
 def remaining_launches(events, cfg: Config, now: float) -> int:
     """Remaining fresh refill claims inside one hour of the durable event log.
 
-    A first-ever acquisition with no prior item.started is a fresh launch. An acquisition
-    following interrupted/paused work is a recovery/resume and consumes that separate budget.
+    A first acquisition and a refill after a deliberate release each use one launch.
+    Interrupted or parked work resumes through its separate budget.
     Unreadable timestamps and timestamps beyond the poll clock count at ``now``.
     """
     started: set[str] = set()
-    acquired: set[str] = set()
+    acquired: dict[str, Event] = {}
+    parked: set[str] = set()
     used = 0
     for ev in events:
         item = ev.subject
         if ev.kind == "item.started":
             started.add(item)
+            parked.discard(item)
+        elif ev.kind in {"item.paused", "lane.parked"}:
+            parked.add(item)
+        elif ev.kind == "lease.released":
+            if item not in parked and _releases_current_claim(ev, acquired.get(item)):
+                started.discard(item)
+                acquired.pop(item, None)
         elif ev.kind == "lease.acquired":
             when = min(now, _epoch(ev.ts, default=now))
-            if item not in started and item not in acquired and now - 3600 <= when:
+            if (
+                item not in started
+                and item not in acquired
+                and item not in parked
+                and now - 3600 <= when
+            ):
                 used += 1
-            acquired.add(item)
+            acquired[item] = ev
     return max(0, max(0, cfg.dispatch.launches_per_h) - used)
 
 

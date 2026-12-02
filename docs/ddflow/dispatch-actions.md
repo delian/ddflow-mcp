@@ -110,7 +110,7 @@ The caps are set by config file, `ddflow config`, or the existing configuration 
 | `dispatch.verify_window_s` | `3600` | Completed items inside this window, in scope and still done, get an executable verify action through `services.verify.check` (at most `actions_max` candidates); 0 disables this producer. Failures, unknown evidence and unavailable git remain honest |
 | `dispatch.actions_max` | `8` | Automatic work *and waits* per pass (automatic work fills the cap first). Pending approvals and explicit person-only recovery/adoption questions stay exact and visible; passive zero-cap fallback preserves the established single manual route |
 | `dispatch.resume_per_lane_h` | `2` | Durable per-item/lane recovery and resume attempt circuit |
-| `dispatch.launches_per_h` | `4` | Global fresh-refill allowance in the last hour, measured from first-ever `lease.acquired` records with no preceding `item.started`. Recovery/resume uses its separate circuit. Legacy `starts` is filtered by the same final allowance, cap and permissions |
+| `dispatch.launches_per_h` | `4` | Global fresh-refill allowance in the last hour, measured from first acquisitions and fresh refills after a deliberate release. Recovery and resume use their own circuit. Legacy `starts` uses the same final allowance, cap and permissions |
 | `dispatch.next_check_s` | `240` | Idle re-read delay in seconds. Use 1–269 for prompt cache reuse or 3600–86400 for infrequent cold reads. No timer is installed |
 | `dispatch.send_max_chars` | `4000` | Maximum fenced send text, including the fence |
 
