@@ -82,6 +82,10 @@ SHAPES: tuple[tuple[str, str], ...] = (
         "zoom-link",
         r"https?://(?:[A-Za-z0-9.-]{1,128}\.)?zoom\.us/(?:j|w|s|my|rec|clips)/[^\s'\"`<>)\]}]*",
     ),
+    (
+        "webex-link",
+        r"https?://[A-Za-z0-9.-]{1,128}\.webex\.com/(?:meet|join|[^\s'\"`<>)\]}]*j\.php)[^\s'\"`<>)\]}]*",
+    ),
     ("google-meet-link", r"https?://meet\.google\.com/[a-z]{3}-[a-z]{4}-[a-z]{3}[^\s'\"`<>)\]}]*"),
     (
         "google-docs-link",
@@ -89,11 +93,15 @@ SHAPES: tuple[tuple[str, str], ...] = (
     ),
     (
         "url-identifier-query",
-        r"(?i)https?://[^\s'\"`<>)\]}?]+\?[^\s'\"`<>)\]}]*(?:%22(?:tid|oid|tenantid|orgid|userid)%22|(?<![A-Za-z0-9_])(?:tid|oid|tenant|tenantid|orgid|organizationid|userid|ownerid|accountid|groupid|sourcedoc|authkey|rlkey|resid|cid|pwd|passcode)=)[^\s'\"`<>)\]}]*",
+        r"(?i)https?://[^\s'\"`<>)\]}?]+\?[^\s'\"`<>)\]}]*(?:%22(?:tid|oid|tenantid|orgid|userid)%22|(?<![A-Za-z0-9_])(?:tid|oid|mtid|tenant|tenantid|orgid|organizationid|userid|ownerid|accountid|groupid|sourcedoc|authkey|rlkey|resid|cid|pwd|passcode)=)[^\s'\"`<>)\]}]*",
     ),
     (
         "url-org-uuid",
         r"(?i)https?://[^\s'\"`<>)\]}]+/(?:tenants?|orgs?|organi[sz]ations?|accounts?)/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[^\s'\"`<>)\]}]*",
+    ),
+    (
+        "tenant-identity-uuid",
+        r"(?i)[\"'](?:tid|oid|gid|tenant(?:id)?|org(?:anization)?(?:id)?|account(?:id)?|owner(?:id)?)[\"']\s*:\s*[\"'][0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[\"']",
     ),
     (
         "assigned-secret",

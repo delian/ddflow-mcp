@@ -21,6 +21,10 @@ SENSITIVE_LINKS = {
         "https://teams.microsoft.com/l/meetup-join/19%3ameeting_Zm9vYmFy%40thread.v2/0"
         f"?context=%7b%22Tid%22%3a%22{TENANT_UUID}%22%2c%22Oid%22%3a%22{OBJECT_UUID}%22%7d"
     ),
+    "teams-meetup-decoded": (
+        "https://teams.microsoft.com/l/meetup-join/19%3ameeting_Zm9vYmFy%40thread.v2/0"
+        f'?context={{"Tid":"{TENANT_UUID}","Oid":"{OBJECT_UUID}"}}'
+    ),
     "teams-channel": (
         f"https://teams.microsoft.com/l/channel/19%3aabc%40thread.tacv2/General"
         f"?groupId={OBJECT_UUID}&tenantId={TENANT_UUID}"
