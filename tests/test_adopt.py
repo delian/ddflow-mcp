@@ -63,7 +63,7 @@ def _assert_adopted_drift_guidance(repo: Path, agent: str) -> None:
         assert "Sync the item's recorded base" in rules, path
     driver = (repo / "docs/ddflow/drivers/implement-phase.md").read_text(encoding="utf-8")
     for clause in (
-        "ddflow --json wait --item <ID> --timeout <seconds>",
+        "ddflow --json wait --lease <ID> --timeout <seconds>",
         "ddflow recover --item <ID>",
         "ddflow sync --check <ID>",
         "ddflow sync <ID>",
