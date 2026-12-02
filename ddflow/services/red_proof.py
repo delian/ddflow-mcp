@@ -357,7 +357,7 @@ def _run_named(
     if _ignores_paths(gdef, tree):  # an ignored test file never runs, and nothing counts it
         return {"result": UNAVAILABLE, "why": "the test command is narrowed: it ignores paths"}
     cmd += " -m ''"
-    outcome, ev, _ = _execute(tree, gdef, cmd, run)
+    outcome, ev, output = _execute(tree, gdef, cmd, run)
     failing = tuple(ev.get("failed_tests") or ())
     said = {
         **_said(cmd, outcome, ev),
@@ -367,7 +367,9 @@ def _run_named(
     counts = TC.counts_of(said["counts"])
     masked = _masked(outcome, counts)  # asked of the run itself, before any failure is forgiven
     if outcome == FAILED and held_files is not None:
-        said = _forgive(said, ev, counts, red, run.get("red_digests") or {}, set(held_files))
+        said = _forgive(
+            said, (ev, output), counts, red, run.get("red_digests") or {}, set(held_files)
+        )
         outcome = said["result"]
     said = _ran_what_it_should(said, outcome, masked, counts, tests)
     return said
@@ -397,7 +399,7 @@ def _ran_what_it_should(
 
 def _forgive(
     said: dict[str, Any],
-    ev: dict[str, Any],
+    run_said: tuple[dict[str, Any], str],
     counts: dict[str, int],
     red: set[str],
     digests: Mapping[str, str],
@@ -405,13 +407,15 @@ def _forgive(
 ) -> dict[str, Any]:
     """``said`` of a FAILED named run, made a pass when every failure is tolerated and every
     failure is named (a cut or unparsed list proves nothing)."""
+    ev, output = run_said
     failing = tuple(said["failing"])
     named = counts.get(FAILED, 0) + counts.get("error", 0)
+    rows = {(f["id"], f["kind"]) for f in FK.failed_tests(output)}  # a test may fail AND error
     complete = (
         ev.get("exit") == TESTS_FAILED
         and failing
         and not ev.get("failed_tests_more")
-        and len(failing) >= named
+        and len(rows) >= named
     )
     if not complete:
         return said
