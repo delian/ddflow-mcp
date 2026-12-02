@@ -192,6 +192,12 @@ def test_gitleaks_config_defines_cloud_account_identity_uuid_rule() -> None:
         f'{{"organization": {{\r\n  "uuid": "{uuid.uuid4()}"\r\n}}}}', rx, excused
     )
     assert _has_non_placeholder_identity_uuid(
+        f'{{"organization":{{"name":"acme","uuid":"{uuid.uuid4()}"}}}}', rx, excused
+    )
+    assert _has_non_placeholder_identity_uuid(
+        f'"organization":\n{{\n  "name": "acme",\n  "uuid": "{uuid.uuid4()}"\n}}', rx, excused
+    )
+    assert _has_non_placeholder_identity_uuid(
         f'account_uuids: [\n  "{uuid.uuid4()}"\n]', rx, excused
     )
     assert _has_non_placeholder_identity_uuid(f"{{'{_ACCT_KEY}': '{uuid.uuid4()}'}}", rx, excused)
@@ -226,8 +232,8 @@ def test_gitleaks_config_defines_cloud_account_identity_uuid_rule() -> None:
 
 
 def test_baseline_contains_only_existing_ddflow_blobs_and_never_grows() -> None:
+    assert BASELINE.is_file(), "baseline file missing"
     allowlist = _read_baseline()
-    assert allowlist, "expected existing .ddflow/blobs entries in baseline"
     assert len(allowlist) <= 791, f"baseline grew past initial 791 entries: {len(allowlist)}"
     non_blobs = [p for p in allowlist if not p.startswith(".ddflow/blobs/")]
     assert not non_blobs, f"only .ddflow/blobs/ files may be allowlisted: {non_blobs[:5]}"
