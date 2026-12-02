@@ -127,6 +127,9 @@ def test_gitleaks_config_defines_cloud_account_identity_uuid_rule() -> None:
     assert _has_non_placeholder_identity_uuid(
         f'{{"organization": {{"uuid": "{uuid.uuid4()}"}}}}', rx, excused
     )
+    assert _has_non_placeholder_identity_uuid(
+        f'{{"env":"{{\\"{_ORG_KEY}\\":\\"{uuid.uuid4()}\\"}}"}}', rx, excused
+    )
     assert not _has_non_placeholder_identity_uuid(
         f"{_ACCT_KEY}=00000000-0000-0000-0000-000000000000", rx, excused
     )
