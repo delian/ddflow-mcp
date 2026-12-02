@@ -146,8 +146,20 @@ def test_probe_with_substring_filename_does_not_satisfy_location(repo):
         reason="findings",
         evidence={
             "chunk_findings": [
-                {"severity": "HIGH", "location": "other.py:1", "title": "o", "detail": "o", "digest": "1111aaaa1111aaaa"},
-                {"severity": "HIGH", "location": "more.py:2", "title": "m", "detail": "m", "digest": "2222bbbb2222bbbb"},
+                {
+                    "severity": "HIGH",
+                    "location": "other.py:1",
+                    "title": "o",
+                    "detail": "o",
+                    "digest": "1111aaaa1111aaaa",
+                },
+                {
+                    "severity": "HIGH",
+                    "location": "more.py:2",
+                    "title": "m",
+                    "detail": "m",
+                    "digest": "2222bbbb2222bbbb",
+                },
             ]
         },
     )
@@ -160,7 +172,13 @@ def test_probe_with_substring_filename_does_not_satisfy_location(repo):
         reason="findings",
         evidence={
             "chunk_findings": [
-                {"severity": "HIGH", "location": "a.py:1", "title": "a", "detail": "a", "digest": "3333cccc3333cccc"},
+                {
+                    "severity": "HIGH",
+                    "location": "a.py:1",
+                    "title": "a",
+                    "detail": "a",
+                    "digest": "3333cccc3333cccc",
+                },
             ]
         },
     )
@@ -253,10 +271,32 @@ def test_reordered_findings_at_same_location_still_require_location(repo):
     run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "*.py")
     log = EventLog(repo)
     cfg = Config.load(repo)
-    fa = {"severity": "HIGH", "location": "x.py:1", "title": "A", "detail": "A", "digest": "aaaa1111aaaa1111"}
-    fb = {"severity": "HIGH", "location": "x.py:1", "title": "B", "detail": "B", "digest": "bbbb2222bbbb2222"}
-    GD.record(log, cfg, "T1", "critic", "failed", reason="findings", evidence={"chunk_findings": [fa, fb]})
-    GD.record(log, cfg, "T1", "rubber_duck", "failed", reason="findings", evidence={"chunk_findings": [fb, fa]})
+    fa = {
+        "severity": "HIGH",
+        "location": "x.py:1",
+        "title": "A",
+        "detail": "A",
+        "digest": "aaaa1111aaaa1111",
+    }
+    fb = {
+        "severity": "HIGH",
+        "location": "x.py:1",
+        "title": "B",
+        "detail": "B",
+        "digest": "bbbb2222bbbb2222",
+    }
+    GD.record(
+        log, cfg, "T1", "critic", "failed", reason="findings", evidence={"chunk_findings": [fa, fb]}
+    )
+    GD.record(
+        log,
+        cfg,
+        "T1",
+        "rubber_duck",
+        "failed",
+        reason="findings",
+        evidence={"chunk_findings": [fb, fa]},
+    )
     out = api.triage(
         repo,
         "T1",
