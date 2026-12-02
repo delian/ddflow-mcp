@@ -95,6 +95,23 @@ def test_window_choice_uses_configured_duration_and_policies(log, cfg, repo):
     assert data["approvals"]["policy"] == ["complete_unavailable"]
 
 
+def test_an_older_window_label_survives_later_configuration(log, cfg, repo):
+    row = _file(log, cfg)
+    yes, no = H.labels(row["id"])
+    old_window = f"Approve {row['id']} + standing window (24h)"
+    _transcript(cfg, "older", [_asked(row["text"]), _answered(row["text"], old_window)])
+    cfg.approvals.window_choice_s = 25200
+    cfg.approvals.window_choice_policy = ["complete_unavailable"]
+
+    ok, message = H.attest(log, cfg, row["id"], repo=repo)
+    assert ok, message
+    assert asks_of(_state(log))[row["id"]]["opened_window"]
+    assert H._core._outcome(yes, row["id"]) == "approved"
+    assert not H._core._window_state.is_window_label(
+        f"Approve {row['id']} + standing window (25h)", row["id"]
+    )
+
+
 def test_an_ineligible_window_answer_is_refused(log, cfg, repo):
     import tomllib
 

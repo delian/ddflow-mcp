@@ -137,7 +137,10 @@ Use `ddflow config --local --set approvals.window_choice_s 25200` and
 `ddflow config --local --set approvals.window_choice_policy '["complete_unavailable"]'`
 (or `ddflow_configure` over MCP). An agent's own `config.set` remains an operator approval.
 The choice writes the configured seconds and rule list only after a verified choice; it never
-makes a raw window flag or a stale policy state authorize a person-only gate.
+makes a raw window flag or a stale policy state authorize a person-only gate. A previously chosen
+bounded window label remains a valid choice if the duration or policy display configuration is
+later changed. The duration in the transcript is parsed as a bounded token, not mistaken for an
+authority to extend the window or to override its live gate eligibility.
 
 ## Limits, stated plainly
 

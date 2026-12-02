@@ -123,10 +123,10 @@ def _generic(cfg: Config, row: dict[str, Any], it: Any = None) -> bool:
     return it is None or row["verb"] != PO.PINS_VERB
 
 
-def _outcome(answer: str, ask_id: str, *, window_allowed: bool = True, cfg: Config | None = None) -> str | None:
+def _outcome(answer: str, ask_id: str, *, window_allowed: bool = True) -> str | None:
     """Approval/denial, or None when a standing-window option was not eligible."""
     yes, no = labels(ask_id)
-    if answer == window_label(ask_id, cfg):
+    if _window_state.is_window_label(answer, ask_id):
         return E.APPROVED if window_allowed else None
     if answer == yes:
         return E.APPROVED
@@ -322,7 +322,7 @@ def verify(row: dict[str, Any], cfg: Config, *, state=E.STATE_UNSET) -> bool:
         )
     return any(
         _proves(h, row.get("proof"), cfg)
-        and _outcome(h.answer, row["id"], window_allowed=_authorized_window(row, cfg, state=state), cfg=cfg)
+        and _outcome(h.answer, row["id"], window_allowed=_authorized_window(row, cfg, state=state))
         == row.get("outcome")
         for h in hits
     )
@@ -371,7 +371,7 @@ def attest(
             outcome = E.ANSWERED_WORD  # a free-text question: the text is the answer, not a label
             text = hit.answer
     else:
-        outcome = _outcome(hit.answer, ask_id, window_allowed=_generic(cfg, row, item), cfg=cfg)
+        outcome = _outcome(hit.answer, ask_id, window_allowed=_generic(cfg, row, item))
         if outcome is None:
             return False, f"the answer {hit.answer!r} is none of the labels for {ask_id}"
         text = ""
@@ -386,7 +386,7 @@ def attest(
     # repo names where to write the config the window is not enabled, so it must not anchor.
     window_eligible = (
         row["type"] != E.QUESTION
-        and hit.answer == window_label(ask_id, cfg)
+        and _window_state.is_window_label(hit.answer, ask_id)
         and _generic(cfg, row, item)
     )
     opened_window = window_eligible and repo is not None

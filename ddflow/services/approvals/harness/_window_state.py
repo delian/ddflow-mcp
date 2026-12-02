@@ -4,6 +4,7 @@ No boolean witness or approval row can replace this source of eligibility.
 from __future__ import annotations
 
 from ....config import Config
+from ....config_sections.approvals import STANDING_WINDOW_MAX_S
 from ....core.model import fold
 from ....infra.log import EventLog
 from ... import gate_accept as GA
@@ -19,6 +20,18 @@ def window_label(ask_id: str, cfg: Config | None = None) -> str:
     """The generic third choice, labelled with the configured opening duration."""
     hours = window_hours(cfg or Config())
     return f"Approve {ask_id} + standing window ({hours:g}h)"
+
+
+def is_window_label(answer: str, ask_id: str) -> bool:
+    """Recognize the bounded window option without tying an old answer to current display settings."""
+    prefix = f"Approve {ask_id} + standing window ("
+    if not answer.startswith(prefix) or not answer.endswith("h)"):
+        return False
+    try:
+        seconds = float(answer[len(prefix):-2]) * 3600
+    except (TypeError, ValueError):
+        return False
+    return 0 < seconds <= STANDING_WINDOW_MAX_S
 
 
 def _item_for_verification(item_id: str, cfg: Config, *, state=E.STATE_UNSET):
