@@ -375,6 +375,33 @@ def test_nested_terminal_routes_replay_before_taking_append_lock(repo, monkeypat
     assert any(e.kind == "lane.chain.ended" and e.subject == "delivery" for e in log.read_all())
 
 
+def test_stale_backlog_recovery_prepares_chain_replay_before_append_lock(repo, monkeypatch):
+    from test_recovery_safe_pass import _stale_backlog_plan
+
+    from ddflow.services import recovery
+
+    log, _tree, action = _stale_backlog_plan(repo)
+    log.append("lane.assigned", "delivery", {"controller": "seed", "chain": ["T1"]})
+    original = ChainLedger.from_events
+    depths = []
+
+    def measure(events):
+        depths.append(_HELD.get(_held_key(log.lock_path), 0))
+        return original(events)
+
+    monkeypatch.setattr(ChainLedger, "from_events", measure)
+    [settlement] = recovery.apply(repo, log, "recovery-test", [action])
+
+    assert settlement["applied"], settlement
+    audit = [e for e in log.read_all() if e.kind in ("item.abandoned", "lane.chain.ended")]
+    assert [(e.kind, e.subject) for e in audit] == [
+        ("item.abandoned", "T1"),
+        ("lane.chain.ended", "delivery"),
+    ]
+    assert audit[1].lamport == audit[0].lamport + 1
+    assert depths == [0]
+
+
 def test_batch_audit_respects_an_earlier_alongside_reopen(repo):
     _run(repo, "init")
     _run(repo, "task", "add", "First", "--title", "First test task", "--globs", "first.py")
