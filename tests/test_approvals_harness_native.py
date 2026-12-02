@@ -590,6 +590,11 @@ def test_relative_and_symlinked_roots_still_discover_real_transcripts(tmp_path, 
 
     assert transcript_files([root], 0) == [answer]
     assert transcript_files([alias], 0) == [alias / "answer.jsonl"]
+    outside = tmp_path / "genuine-scope"
+    outside.mkdir()
+    (outside / "escape.jsonl").write_text("{}\n", encoding="utf-8")
+    (root / "escape.jsonl").symlink_to(outside / "escape.jsonl")
+    assert transcript_files([alias], 0) == [alias / "answer.jsonl"]
 
 
 @pytest.mark.parametrize("at", ["2026-02-01T00:00:00Z", ""])
