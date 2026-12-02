@@ -82,19 +82,20 @@ class GitProbes:
             f":(glob,exclude){path}" for path in (*_DEFAULT_LINE_EXCLUSIONS, *churn_exclude) if path
         )
 
+    def _diff(self, *args: str, timeout: float | None = G.LISTING_TIMEOUT) -> list[str] | None:
+        return G.paths(self.repo, "diff", *args, timeout=timeout)
+
     def files(self, before: str, after: str) -> list[str] | None:
         if not (before and after):
             return None
-        got = G.paths(self.repo, "diff", "--name-only", before, after)
+        got = self._diff("--name-only", before, after)
         return None if got is None else [p for p in got if not bookkeeping.is_state(p)]
 
     def landed_lines(self, before: str, after: str) -> int | None:
         """Added and deleted lines across an actual landing, excluding generated output."""
         if not (_COMMIT.fullmatch(before) and _COMMIT.fullmatch(after)):
             return None
-        rows = G.paths(
-            self.repo,
-            "diff",
+        rows = self._diff(
             "--numstat",
             "--find-renames",
             before,
