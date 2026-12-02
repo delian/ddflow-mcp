@@ -925,19 +925,15 @@
         "properties": {
          "session": {
           "type": "string",
-          "description": "Session id; omit for the latest open."
+          "description": "Session ID (default: latest open)."
          },
          "text": {
           "type": "string",
-          "description": "Note, or ordered item ids for assign."
+          "description": "Note or ordered item IDs."
          },
          "item": {
           "type": "string",
           "description": "Item it concerns."
-         },
-         "assign": {
-          "type": "boolean",
-          "description": "Assign a lane."
          },
          "lane": {
           "type": "string",
@@ -957,7 +953,7 @@
          },
          "relayed_by": {
           "type": "string",
-          "description": "The coordinator (agent) that relayed the words, when the operator's answer reached this agent through a coordinator ..."
+          "description": "Coordinator who relayed the prompt."
          },
          "model": {
           "type": "string",
@@ -965,7 +961,7 @@
          },
          "tool": {
           "type": "string",
-          "description": "Your harness, e.g. 'claude-code'."
+          "description": "Harness name."
          },
          "mailbox": {
           "type": "boolean",
@@ -1536,27 +1532,27 @@
          },
          "lane": {
           "type": "string",
-          "description": "Lane name (or a unique part); with view=brief, resume or approve."
+          "description": "Lane or template name."
          },
          "coordinator": {
           "type": "boolean",
-          "description": "Coordinator screen: suites, lease holders, pending approvals, ready work; with item, its blocked-by chain."
+          "description": "Show coordinator status."
          },
          "text": {
           "type": "string",
-          "description": "Directive prompt, log filter, or assign's ordered item ids."
+          "description": "Directive, log filter or ordered item IDs."
          },
          "agent_id": {
           "type": "string",
-          "description": "Harness handle for directive or assign."
+          "description": "Native harness handle."
          },
          "brief_path": {
           "type": "string",
-          "description": "With directive: brief file path."
+          "description": "Directive brief file."
          },
          "epoch": {
           "type": "integer",
-          "description": "With adopt: epoch seen in owners (fails if moved)."
+          "description": "Ownership epoch from lanes owners."
          },
          "run": {
           "type": "boolean",

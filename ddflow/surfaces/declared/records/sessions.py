@@ -236,9 +236,10 @@ COMMANDS: tuple[Command, ...] = (
     Command(
         path=("session", "note"),
         tool="ddflow_session_note",
-        description="Record a session note. Assign mode records a lane chain.",
+        description="Record a session note. Assign mode records a lane's ordered work items.",
         call=_note,
         payload=("session", "how", "item", *_ASSIGN_KEYS),
+        flag_exempt={"--items": "session assign passes its ordered item IDs as MCP `text`"},
         params=(
             Param(
                 "session",

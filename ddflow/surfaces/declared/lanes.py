@@ -309,6 +309,8 @@ COMMANDS: tuple[Command, ...] = (
             ),
         ),
         flag_exempt={
+            "--items": "the assign view accepts the ordered item IDs in MCP `text`",
+            "--handle": "the assign view accepts the native handle in MCP `agent_id`",
             "--watch": "a blocking redraw loop: an MCP call answers once",
             "--text-file": "an MCP caller passes the prompt itself as `text`",
             "--cmd": "starting a lane process is a person's act at a shell: an MCP caller only reads, sends and stops",

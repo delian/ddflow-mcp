@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1054 knobs across 102 sections, every one documented in place and listed, with its default
+1056 knobs across 102 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -149,8 +149,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=2ba02e499828 -->
-<details><summary>All 1054 knobs across 102 sections</summary>
+<!-- ddflow:begin README/knobs sha=19c6f7cb6789 -->
+<details><summary>All 1056 knobs across 102 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -254,6 +254,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `ci.suite_wait_s` | `1800` |  |
 | `ci.suite_queue_stale_s` | `120` |  |
 | `ci.suite_queue_grace_s` | `120` |  |
+| `ci.progress_s` | `30.0` |  |
 | `ci.keep_env` | `[]` |  |
 | `ci.on_merge` | `"fast"` | `off` \| `fast` \| `full` |
 | `ci.tests_scope` | `"selected"` | `selected` \| `full` |
@@ -607,6 +608,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `lessons.verify_output_lines` | `12` |  |
 | `lessons.verify_load_ratio` | `1.0` |  |
 | `locks.mode` | `"enforce"` | `enforce` \| `log` \| `off` |
+| `locks.write_tools` | `[]` |  |
 | `locks.acquire` | `"declared"` | `declared` \| `lazy` |
 | `locks.hot_files` | `[]` |  |
 | `locks.undeclared_write` | `"warn"` | `block` \| `warn` \| `off` |
