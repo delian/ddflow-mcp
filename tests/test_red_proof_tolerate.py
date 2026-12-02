@@ -243,3 +243,11 @@ def test_a_fail_fast_in_the_pytest_config_cannot_hide_a_covering_test(repo: Path
     code, said = _merge(repo, "T1", {"pkg/calc.py": "def double(x):\n    return 3 * x\n"})
     assert code == 3, said
     assert "tests/test_calc.py::test_double" in said  # it ran, and it failed
+
+
+def test_a_suite_only_proof_with_passing_tests_is_a_pass(repo: Path) -> None:
+    """A conftest change names no own or covering file: the whole suite is the only step."""
+    _project(repo)
+    code, said = _merge(repo, "T1", {"tests/conftest.py": "X = 1\n"})
+    assert code == 0, said
+    assert "whole suite" in said and "no test passed" not in said

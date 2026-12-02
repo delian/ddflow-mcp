@@ -373,7 +373,6 @@ def _run_named(
         said = _forgive(said, ev, counts, red, run.get("red_digests") or {}, set(held_files))
         outcome = said["result"]
     said = _ran_what_it_should(said, outcome, masked, counts, tests)
-    said["passes"] = counts.get(PASSED, 0)  # `_run` asks that some step verified something
     return said
 
 
@@ -519,7 +518,7 @@ def _run(
         if got is None:
             continue
         ran += 1
-        passes += got.pop("passes", 0)
+        passes += TC.counts_of(str(got.get("counts", ""))).get(PASSED, 0)  # any step, suite too
         if got.get("command"):
             commands.append(got["command"])
             if step is steps[2]:
