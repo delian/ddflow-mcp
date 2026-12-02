@@ -272,8 +272,6 @@ def analyze(
         ctx, test_rollup=test_rollup, file_sizes=file_sizes, selection_runs=selection_runs
     )
     flaky_rate, q_findings = flaky_section(ctx, repo)
-    if repo is not None:
-        maintain_rings(repo, ctx.now, ctx.cfg.perf_metrics)
     effect = path_effect.effect(ctx, env_key=env_key)
     return {
         "findings": b_findings + d_findings + f_findings + t_findings + q_findings,

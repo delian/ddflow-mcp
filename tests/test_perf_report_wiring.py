@@ -187,6 +187,7 @@ def test_prop_flow_prop_tests_and_path_effect_are_wired():
     assert shard["expected_saving_s_run"] is not None
     assert shard["risk"]
     assert rep.path_effect and "metrics" in rep.path_effect
+    assert "workflow-path effect" in render_text.render(rep)
 
 
 def test_quiet_log_produces_no_findings():

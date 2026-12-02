@@ -13,6 +13,7 @@ call that returns the uncut report is named by the ``perf`` surface declaration
 from __future__ import annotations
 
 from ..metrics.render import dur, pct
+from . import path_effect
 from .report import Report
 
 #: The eight block characters a sparkline uses, low to high. A bar row reuses them.
@@ -172,6 +173,9 @@ def render(report: Report, *, width: int = 76, max_rows: int = 20) -> str:
         sections.append(findings)
         if len(report.findings) > max_rows:
             total_cut += len(report.findings) - max_rows
+    effect_lines = _path_effect_lines(report, width)
+    if effect_lines:
+        sections.append(effect_lines)
     not_collected = _not_collected_lines(report, width, max_rows)
     if not_collected:
         sections.append(not_collected)
@@ -213,6 +217,12 @@ def _findings_lines(report: Report, width: int, max_rows: int) -> list[str]:
         if f.get("blocks") and f.get("next_call"):
             out.append(_clip(f"    next: {f['next_call']}", width))
     return out
+
+
+def _path_effect_lines(report: Report, width: int) -> list[str]:
+    if not report.path_effect or "metrics" not in report.path_effect:
+        return []
+    return [_clip(line, width) for line in path_effect.text(report.path_effect).splitlines()]
 
 
 def _not_collected_lines(report: Report, width: int, max_rows: int) -> list[str]:
