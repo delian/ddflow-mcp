@@ -140,6 +140,29 @@ def test_the_descriptor_outranks_the_table():
     )
 
 
+def test_gemini_style_session_end_timeout_is_written_in_milliseconds(repo):
+    """Bug Bac45a9a5d9: Gemini reads hook timeouts in ms (default 60000), not seconds (30)."""
+    assert run_cli(repo, "hooks", "install", "--gemini")[0] == 0
+    gem = _doc(repo, ".gemini/settings.json")["hooks"]
+    assert gem["SessionEnd"][0]["hooks"][0]["timeout"] == 30_000
+
+    assert run_cli(repo, "hooks", "install", "--harness", "tabnine")[0] == 0
+    tab = _doc(repo, ".tabnine/agent/settings.json")["hooks"]
+    assert tab["SessionEnd"][0]["hooks"][0]["timeout"] == 30_000
+
+    assert run_cli(repo, "hooks", "install", "--claude", "--harness", "codex")[0] == 0
+    assert _doc(repo, ".claude/settings.json")["hooks"]["SessionEnd"][0]["hooks"][0]["timeout"] == 30
+    assert _doc(repo, ".codex/hooks.json")["hooks"]["SessionEnd"][0]["hooks"][0]["timeout"] == 30
+
+    # Refreshing an older 30-second entry updates it to 30000 ms in place.
+    gem_path = repo / ".gemini/settings.json"
+    gem_data = json.loads(gem_path.read_text())
+    gem_data["hooks"]["SessionEnd"][0]["hooks"][0]["timeout"] = 30
+    gem_path.write_text(json.dumps(gem_data))
+    assert run_cli(repo, "hooks", "install", "--harness", "gemini")[0] == 0
+    assert _doc(repo, ".gemini/settings.json")["hooks"]["SessionEnd"][0]["hooks"][0]["timeout"] == 30_000
+
+
 def test_a_null_hooks_key_is_filled_not_a_crash(repo):
     path = repo / ".cursor" / "hooks.json"
     path.parent.mkdir()

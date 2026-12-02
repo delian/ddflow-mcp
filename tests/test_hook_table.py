@@ -105,7 +105,7 @@ def _expected_files() -> dict[str, dict]:
             "hooks": {
                 "BeforeAgent": [{"hooks": [cmd(old["prompt-gemini"])]}],
                 "PreCompress": [{"hooks": [cmd(old["pre-compact-gemini"])]}],
-                "SessionEnd": [{"hooks": [{**cmd(old["session-end-gemini"]), "timeout": 30}]}],
+                "SessionEnd": [{"hooks": [{**cmd(old["session-end-gemini"]), "timeout": 30_000}]}],
             }
         },
     }
