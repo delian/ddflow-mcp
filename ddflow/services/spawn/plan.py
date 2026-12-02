@@ -29,9 +29,10 @@ from typing import Any
 from ...config_sections.naming import NamingConfig
 from ...config_sections.spawn import SpawnConfig
 from ...core import naming
+from . import identity as ID
 from . import runroute as RR
 from .facts import BINARY, BRIEF, PROMPT_FILE, Facts, native_safety_why, native_task_name
-from .identity import agent_name, identity_for, identity_refusal
+from .identity import identity_for, identity_refusal
 from .runroute import DIR, RunInfo
 
 SCHEMA = "spawn_plan@1"
@@ -137,6 +138,10 @@ class Plan:
 
 def _refuse(p: Plan, code: str, reason: str, nxt: str) -> None:
     p.refused.append({"code": code, "reason": reason, "next": nxt})
+
+
+def agent_name(spec: Spec, **options: Any) -> str:
+    return ID.agent_name(spec.worker, spec.item, **options)
 
 
 def _again(spec: Spec, **change: Any) -> str:

@@ -4,13 +4,10 @@ from __future__ import annotations
 
 import shlex
 from collections.abc import Callable, Iterable
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from ...config_sections.naming import NamingConfig
 from ...core import agentname, naming
-
-if TYPE_CHECKING:
-    from .plan import Spec
 
 
 class ResumeRequiresCLI(naming.NameRefused):
@@ -33,7 +30,8 @@ def identity_refusal(exc: naming.NameRefused, retry: str) -> dict[str, str]:
 
 
 def agent_name(
-    spec: Spec,
+    worker: str,
+    item: str,
     *,
     config: Any | None = None,
     taken: Iterable[str] = (),
@@ -48,11 +46,11 @@ def agent_name(
     and collision retry stays in ``core.naming``.
     """
     if current and not agentname.is_valid(current):
-        raise ResumeRequiresCLI(current, spec.item)
+        raise ResumeRequiresCLI(current, item)
     return naming.generate(
         config or NamingConfig(),
-        role=spec.item or "worker",
-        family=spec.worker,
+        role=item or "worker",
+        family=worker,
         hostname=hostname,
         taken=taken,
         current=current,
