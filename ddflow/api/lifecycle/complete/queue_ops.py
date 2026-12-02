@@ -10,9 +10,9 @@ from ....core import outcome as O
 from ....core.model import ABANDONED, BLOCKED, DONE
 from ....core.stuck import stuck_edges_to
 from ....services import leases as L
-from ....services.lanes.chain_writes import record_terminal
 from ..._base import _load_fresh
 from .._common import _require
+from .chain_writes import record_terminal
 from .dispose import _dispose
 
 

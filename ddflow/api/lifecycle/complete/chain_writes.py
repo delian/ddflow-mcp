@@ -1,11 +1,11 @@
-"""Keep queue terminal events and any resulting lane-chain audit in one event write."""
+"""Lifecycle API orchestration for an atomic terminal event and its lane-chain audit."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from ...infra.log import EventLog
-from .chain_records import ChainLedger
+from ....infra.log import EventLog
+from ....services.lanes.chain_records import ChainLedger
 
 
 def record_terminal(

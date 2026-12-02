@@ -20,7 +20,6 @@ from ....services import session_note_report as FNR
 from ....services import umbrella as UM
 from ....services.export import refresh as RF
 from ....services.gates import skip_followup as SF
-from ....services.lanes.chain_writes import record_terminal
 from ..._base import _load_fresh
 from ...bug_reopen import refile_reported
 from ...report import item_report
@@ -42,6 +41,7 @@ from .approval import (
     _person_force,
     _spend_deferred,
 )
+from .chain_writes import record_terminal
 from .checks import _failed_review, _na_map, _phase_suite, _refuted_extra, _umbrella_children
 from .closing import _close_arg_refusal, _close_bugs, _phase_end_self_assessment
 from .dispose import _dispose
