@@ -213,12 +213,9 @@ def _select_all(
         elif required and not tests:
             return _undetermined(f"no test covers {_some(group)}")
         picked.tests |= tests
-        # a route other than a text guess: an import, a changed or a declared test
-        picked.reach |= {
-            t.path
-            for t in sel.tests
-            if t.path in tests and t.path in sel.backed and t.rank <= TS.RANK_TWO_HOP
-        }
+        # a route other than a text guess: an import, a changed or declared test, or one that
+        # reads the changed file by its path (the reads index)
+        picked.reach |= {t.path for t in sel.tests if t.path in tests and t.path in sel.backed}
         picked.cut_at |= set(sel.cut_at)
     return picked
 

@@ -251,3 +251,24 @@ def test_a_suite_only_proof_with_passing_tests_is_a_pass(repo: Path) -> None:
     code, said = _merge(repo, "T1", {"tests/conftest.py": "X = 1\n"})
     assert code == 0, said
     assert "whole suite" in said and "no test passed" not in said
+
+
+def test_a_reader_of_the_changed_file_red_on_the_target_still_holds(repo: Path) -> None:
+    """A test that reads `pkg/lonely.py` by its path is selected for it by the reads index: a
+    route to the change, unlike a name or a phrase."""
+    reader = (
+        "from pathlib import Path\n\n\ndef test_reads():\n"
+        "    assert Path('pkg/lonely.py').read_text() == 'nope', 'red'\n"
+    )
+    _project(repo, {"tests/test_zzz_reader.py": reader})
+    head = _commit_files(repo, {"base2.md": "more\n"}, "the red moves")
+    rid = "tests/test_zzz_reader.py::test_reads"
+    _record(
+        repo,
+        head,
+        {"tests/test_red.py::test_red": "", rid: _text_of(repo, "test_zzz_reader.py", rid)},
+    )
+    ok = "from pkg import lonely\n\n\ndef test_ok():\n    assert lonely.VALUE == 2\n"
+    code, said = _merge(repo, "T1", {"pkg/lonely.py": "VALUE = 2\n", "tests/test_ok.py": ok})
+    assert code == 3, said
+    assert rid in said and "already red" in said
