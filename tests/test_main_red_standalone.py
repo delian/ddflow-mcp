@@ -942,6 +942,14 @@ def test_hold_stops_pr_sync_after_base_turns_red(repo: Path, tmp_path: Path, mon
     assert not forge.calls("pr", "merge"), "pr sync merged despite when_main_red = hold"
     assert "when_main_red = hold" in body["waiting"][0]["note"]
 
+    # Also verify an approved PR on a green base DOES merge under hold.
+    green_head = _commit_files(repo, {"base.md": "green\n"}, "base green again")
+    _record(repo, green_head, {})
+    _git(repo, "push", "-q", "origin", "main")
+    code, out, err = run_cli(repo, "--json", "pr", "sync")
+    assert code == 0, out + err
+    assert forge.calls("pr", "merge"), "pr sync did not merge on green base under hold"
+
 
 def test_hold_stops_auto_merge_on_red_base(pr_red) -> None:
     """B-redhold-pr-sync: pr_merge = auto must not arm auto-merge when base is red under hold."""
@@ -977,6 +985,14 @@ def test_hold_gates_forge_merge_hold_unless_green_or_fix(repo: Path, monkeypatch
         tip=lambda: head, queued=lambda: False,
     )
     assert "when_main_red = hold" in held and proof is None
+
+    green_state = MW.MainState(MW.GREEN, head=head, branch="main")
+    monkeypatch.setattr(RP.MW, "current", lambda *a, **k: green_state)
+    held, proof = RP.forge_merge_hold(
+        repo, cfg, _state(repo), "T1", base="main", head_sha="d" * 40,
+        tip=lambda: head, queued=lambda: False,
+    )
+    assert not held and proof is None
 
     fix_state = MW.MainState(MW.RED, head=head, branch="main", new=(RED_ID,), fix_tasks=("T9",))
     monkeypatch.setattr(RP.MW, "current", lambda *a, **k: fix_state)
