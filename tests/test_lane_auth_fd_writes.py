@@ -276,7 +276,12 @@ def test_a_leaf_swapped_for_a_socket_before_unlink_is_not_removed(tmp_path, monk
             swapped["done"] = True
             (root / REL).chmod(0o600)
             (root / REL).unlink()
-            sock.bind(str(root / REL))
+            old_cwd = os.getcwd()
+            try:
+                os.chdir(root / REL.parent)
+                sock.bind(REL.name)
+            finally:
+                os.chdir(old_cwd)
         return res
 
     try:

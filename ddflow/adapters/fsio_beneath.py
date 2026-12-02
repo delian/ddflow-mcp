@@ -188,7 +188,7 @@ def unlink_beneath(root: Path | str, rel: Path | str) -> bool:
             except PermissionError:
                 pfd = os.open(qdir, _EXEC_DIR_FLAGS, dir_fd=dfd)
                 try:
-                    os.chmod(f"/proc/self/fd/{pfd}", 0o700)
+                    Path(f"/proc/self/fd/{pfd}").chmod(0o700)
                 finally:
                     os.close(pfd)
                 qfd = os.open(qdir, _DIR_FLAGS, dir_fd=dfd)
