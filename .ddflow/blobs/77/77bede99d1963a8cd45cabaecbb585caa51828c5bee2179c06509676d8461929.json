@@ -1,0 +1,1 @@
+{"ids":["tests/test_spawn_plan_route_remedy.py::test_an_unknown_route_names_a_real_command_that_lists_the_routes","tests/test_spawn_native_background.py::test_distinct_item_names_remain_distinct_in_native_tool","tests/test_no_agent_literals.py::test_no_new_agent_literal","tests/test_ratchet_no_dead_knobs.py::test_no_knob_is_dead"],"sha":"969ae026e1b951a80d1d1da20e33652e4e28c974"}
