@@ -553,7 +553,10 @@ def fail_fast(command: str) -> bool:
             value = (
                 t.partition("=")[2] if "=" in t else (tokens[i + 1] if i + 1 < len(tokens) else "")
             )
-            stops = value.strip() != "0"  # a positive or an unreadable limit
+            try:
+                stops = int(value.strip()) != 0  # zero in any spelling is unlimited
+            except ValueError:
+                stops = True  # a missing or unreadable limit
     return stops
 
 
