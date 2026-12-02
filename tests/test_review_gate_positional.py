@@ -84,8 +84,21 @@ def test_flag_like_agent_token_after_review_is_refused_and_never_recorded(repo):
     ]
     assert not any(ev.get("kind", "").startswith("gate.") for ev in raw_events), raw_events
     assert not any(
-        ev.get("agent", "").startswith("-")
-        or ev.get("data", {}).get("gate", "").startswith("-")
+        str(ev.get("agent") or "").startswith("-")
+        or str((ev.get("data") or {}).get("gate") or "").startswith("-")
         for ev in raw_events
     ), raw_events
+
+    # Separate-token `--agent myagent` after `review` is accepted by
+    # `_accept_global_options_anywhere` as the agent identity, never as a gate name.
+    run_cli(repo, "review", "T1", "--agent", "myagent")
+    myagent_events = [
+        json.loads(line)
+        for line in (repo / ".ddflow" / "events" / "myagent.jsonl").read_text().splitlines()
+        if line.strip()
+    ]
+    gate_events = [ev for ev in myagent_events if str(ev.get("kind") or "").startswith("gate.")]
+    assert gate_events and all(
+        (ev.get("data") or {}).get("gate") == "critic" for ev in gate_events
+    ), gate_events
 
