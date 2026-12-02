@@ -1,0 +1,2 @@
+{"agent":"lane-gitleaks","data":{"format_level":1,"install":"source-tree","version":"0.2.13"},"id":"ea98dd19a69067a3fb5fbf18c","kind":"ddflow.seen","lamport":272268,"schema":1,"subject":"ddflow","ts":"2026-12-02T12:27:21.094940Z"}
+{"agent":"lane-gitleaks","data":{"cwd":"$HOME/src/ddflow","implicit":true,"model":"","older_ddflow":"0.2.13","tool":"claude"},"id":"eb91bb38e1874761d1cdba121","kind":"session.started","lamport":272269,"schema":1,"subject":"s20261202T122719-1000721","ts":"2026-12-02T12:27:21.219190Z"}
