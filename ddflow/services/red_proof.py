@@ -327,7 +327,7 @@ def _tolerated(
     held: list[str] = []
     for i in failing:
         want, got = digests.get(i, ""), str(reasons.get(i, ""))
-        same = i in red and not (want and got and BS.digest_of(got) != want)
+        same = i in red and bool(want) and bool(got) and BS.digest_of(got) == want
         reaches = i.split("::", 1)[0] in held_files
         (ok if same and not reaches else held).append(i)
     return tuple(ok), tuple(held)
@@ -339,12 +339,12 @@ def _run_named(
     tests: Sequence[str],
     red: set[str],
     run: dict[str, Any],
-    held_files: Sequence[str] = (),
+    held_files: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Run ``tests``; the `Proof` fields of what they said. The marker filter is off: a test
     the project's own filter deselects has not run, and would not be verified. A failure
-    that is red on the target and in none of ``held_files`` is tolerated (`_tolerated`); with
-    no ``held_files`` given every file holds."""
+    that is red on the target with the same text and in none of ``held_files`` is tolerated
+    (`_tolerated`); with ``held_files`` None (the change's own tests) every failure holds."""
     cmd = TS.run_command(gdef.command, list(tests), tree) if TS.runs_pytest(gdef.command) else ""
     if not cmd:
         return {"result": UNAVAILABLE, "why": "the test command does not run pytest"}
@@ -360,7 +360,7 @@ def _run_named(
     }
     counts = TC.counts_of(said["counts"])
     masked = _masked(outcome, counts)  # asked of the run itself, before any failure is forgiven
-    if outcome == FAILED and held_files:
+    if outcome == FAILED and held_files is not None:
         said = _forgive(said, ev, counts, red, run.get("red_digests") or {}, set(held_files))
         outcome = said["result"]
     if masked:

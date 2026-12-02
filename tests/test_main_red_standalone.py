@@ -65,6 +65,18 @@ def _record(repo: Path, sha: str, failing: dict[str, str]) -> None:
     BS.baseline_for(repo, sha, command, lambda: BS.Measured(dict(failing)), keep_days=14)
 
 
+def _red_text(repo: Path, command: str) -> str:
+    """The failure text of the red id as a real run gives it ("" when it passes), which is what
+    the target's suite record is made from."""
+    from ddflow.services.gates import runner as G
+    from ddflow.services.gates.defs import GateDef
+
+    ran = G.run_command_gate(
+        GateDef(id="measure", command=f"{command} tests/test_red.py"), repo, cfg=Config.load(repo)
+    )
+    return str((ran[1].get("failed_reasons") or {}).get(RED_ID, ""))
+
+
 def _project(repo: Path, files: dict[str, str] | None = None, command: str = PYTEST) -> None:
     """A project whose working branch is RED (one new failing id at its head)."""
     run_cli(repo, "init")
@@ -72,9 +84,7 @@ def _project(repo: Path, files: dict[str, str] | None = None, command: str = PYT
     first = _commit_files(repo, {**FILES, **(files or {})}, "sources")
     _record(repo, first, {})
     second = _commit_files(repo, {"base.md": "base\n"}, "base")
-    _record(
-        repo, second, {RED_ID: ""}
-    )  # no text: nothing to compare (the digest is judged in test_red_proof_tolerate)
+    _record(repo, second, {RED_ID: _red_text(repo, command)})
     assert MW.current(repo, Config.load(repo), _state(repo)).red
 
 

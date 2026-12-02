@@ -26,11 +26,26 @@ GUARD = "ALWAYS = True\n\n\ndef test_guard():\n    assert 0, 'the repo-wide scan
 OTHER = "ALWAYS = True\n\n\ndef test_guard():\n    assert 0, 'a different red'\n"
 
 
-def _red_guard(repo: Path, text: str = GUARD, digest: str = "") -> None:
-    """A project whose always-run guard is red on the target, the record naming it."""
+def _text_of_the_guard(repo: Path) -> str:
+    """The failure text the target's record is made from: that of a real run of the guard, as
+    `baseline_measure` takes it from the gate evidence (the store keeps its digest)."""
+    from ddflow.config import Config
+    from ddflow.services.gates import runner as G
+    from ddflow.services.gates.defs import GateDef
+
+    _out, ev = G.run_command_gate(
+        GateDef(id="measure", command=f"{PYTEST} tests/test_guard.py"), repo, cfg=Config.load(repo)
+    )
+    return str((ev.get("failed_reasons") or {})[GUARD_ID])
+
+
+def _red_guard(repo: Path, text: str = GUARD, failure: str | None = None) -> None:
+    """A project whose always-run guard is red on the target, the record naming it with the
+    failure text a real run gives (``failure`` overrides it)."""
     _project(repo, {"tests/test_guard.py": text})
+    failure = _text_of_the_guard(repo) if failure is None else failure
     head = _commit_files(repo, {"base2.md": "more\n"}, "the red moves")
-    _record(repo, head, {"tests/test_red.py::test_red": "", GUARD_ID: digest})
+    _record(repo, head, {"tests/test_red.py::test_red": "", GUARD_ID: failure})
 
 
 def test_an_always_run_guard_red_on_the_target_does_not_hold_a_covered_change(repo: Path) -> None:
@@ -66,9 +81,7 @@ def test_a_guard_that_is_not_red_on_the_target_still_holds(repo: Path) -> None:
 
 
 def test_a_guard_red_on_the_target_with_another_failure_holds(repo: Path) -> None:
-    text = BS.digest_of("a different red")
-    _red_guard(repo, GUARD, digest=BS.digest_of("not what the guard says now"))
-    del text
+    _red_guard(repo, GUARD, failure="not what the guard says now")
     code, said = _merge(repo, "T1", CALC_OK)
     assert code == 3, said
     assert GUARD_ID in said
@@ -78,7 +91,7 @@ def test_a_test_of_the_change_red_on_the_target_still_holds(repo: Path) -> None:
     broken = {"tests/test_calc.py": "def test_double():\n    assert 0\n"}
     _project(repo, broken)
     head = _commit_files(repo, {"base2.md": "more\n"}, "the red moves")
-    _record(repo, head, {"tests/test_calc.py::test_double": ""})
+    _record(repo, head, {"tests/test_calc.py::test_double": "boom"})
     code, said = _merge(repo, "T1", {**CALC_OK, **broken})
     assert code == 3, said
     assert "tests/test_calc.py::test_double" in said
@@ -107,14 +120,21 @@ def test_the_same_failure_text_is_judged_by_digest() -> None:
     assert (tolerated, held) == ((), ("a::t",))
 
 
-def test_a_record_with_no_text_compares_nothing_and_does_not_hold() -> None:
-    tolerated, held = RP._tolerated(("a::t",), _ev({"a::t": "boom"}), {"a::t"}, {"a::t": ""}, set())
-    assert (tolerated, held) == (("a::t",), ())
+def test_a_record_or_a_run_with_no_text_cannot_show_the_same_failure() -> None:
+    red = {"a::t"}
+    tolerated, held = RP._tolerated(("a::t",), _ev({"a::t": "boom"}), red, {"a::t": ""}, set())
+    assert (tolerated, held) == ((), ("a::t",))
+    tolerated, held = RP._tolerated(("a::t",), _ev({}), red, {"a::t": BS.digest_of("boom")}, set())
+    assert (tolerated, held) == ((), ("a::t",))
 
 
 def test_a_file_the_change_reaches_is_never_tolerated() -> None:
     tolerated, held = RP._tolerated(
-        ("a.py::t",), _ev({"a.py::t": "boom"}), {"a.py::t"}, {"a.py::t": ""}, {"a.py"}
+        ("a.py::t",),
+        _ev({"a.py::t": "boom"}),
+        {"a.py::t"},
+        {"a.py::t": BS.digest_of("boom")},
+        {"a.py"},
     )
     assert (tolerated, held) == ((), ("a.py::t",))
 
@@ -126,3 +146,26 @@ def test_an_id_that_is_not_red_on_the_target_is_held() -> None:
 
 def test_the_pytest_command_constant_is_the_one_the_project_tests_use() -> None:
     assert "pytest" in PYTEST and FILES["pytest.ini"]
+
+
+def test_a_covering_run_with_nothing_that_reaches_the_change_still_forgives(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """An empty set of reach files is not the omitted argument: nothing reaches the change."""
+    from ddflow.services.gates.defs import GateDef
+
+    (tmp_path / "pytest.ini").write_text("[pytest]\n")
+    boom = "the repo-wide scan is red"
+    ev = {
+        "exit": RP.TESTS_FAILED,
+        "failed_tests": [GUARD_ID],
+        "failed_reasons": {GUARD_ID: boom},
+        "tail": "1 failed, 1 passed in 0.1s",
+    }
+    monkeypatch.setattr(RP, "_execute", lambda *a, **k: ("failed", ev, ""))
+    gdef = GateDef(id="unit_tests", command=PYTEST)
+    run = {"cfg": None, "red_digests": {GUARD_ID: BS.digest_of(boom)}}
+    kept = RP._run_named(tmp_path, gdef, ["tests/test_guard.py"], {GUARD_ID}, run, ())
+    assert kept["result"] == RP.PASSED and kept["tolerated"] == (GUARD_ID,)
+    own = RP._run_named(tmp_path, gdef, ["tests/test_guard.py"], {GUARD_ID}, run)
+    assert own["result"] == RP.FAILED  # the change's own tests: every failure holds
