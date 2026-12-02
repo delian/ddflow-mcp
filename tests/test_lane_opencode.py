@@ -156,7 +156,8 @@ def test_spec_identity_key_by_name_and_no_shell(tmp_path, tree):
     )  # TMP-root: the lane's own temp folder
     cache = _repo / ".ddflow" / "local" / "tmp" / "cache"  # [tmp].cache_in_project, on by default
     assert s.fixed_env == {
-        "DDFLOW_AGENT": "lane-7", "TMPDIR": lane_tmp, "PYTEST_DEBUG_TEMPROOT": lane_tmp,
+        "DDFLOW_AGENT": "lane-7", "TMPDIR": lane_tmp, "TMP": lane_tmp, "TEMP": lane_tmp,
+        "PYTEST_DEBUG_TEMPROOT": lane_tmp,
         "UV_CACHE_DIR": str(cache / "uv"), "XDG_CACHE_HOME": str(cache / "xdg"),
     }  # fmt: skip
     assert (
@@ -193,6 +194,28 @@ def test_opencode_binary_is_a_verified_route_and_takes_auto(tmp_path, tree):
     assert lp.endpoint.config == tree[2] / ".config/opencode/opencode.json"
     assert (tree[2] / ".config/opencode/plugins" / PL.FILE_NAME).exists()
     assert "--auto" in lp.spec.argv and lp.spec.argv[0] == "/x/opencode"
+
+
+def test_opencode_v2_argv_uses_process_cwd_without_a_directory_flag(tmp_path, tree):
+    """B-opencode-v2-dir-flag: V2.3.0 rejects --dir; --worktree is not a cwd alias."""
+    b = OC.Binary("opencode", "/x/opencode", "opencode v2.3.0", True)
+
+    lp = prep(tmp_path, tree, binary=b, state=approved("opencode"))
+
+    assert isinstance(lp, OC.LanePrep)
+    assert lp.spec.cwd == str(tree[1])
+    assert lp.spec.argv == (
+        "/x/opencode",
+        "run",
+        OC.MESSAGE,
+        "--format",
+        "json",
+        "--model",
+        "{model}",
+        "--auto",
+        "--file",
+        "{prompt_file}",
+    )
 
 
 def test_binary_override_by_env_var_beats_path_and_stays_absolute(tmp_path):

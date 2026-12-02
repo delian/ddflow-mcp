@@ -20,6 +20,7 @@ from .. import identity as _ID
 from .. import leasebreak as LB
 from .. import leases as _leases
 from .. import parking as PK
+from ..lanes import owner as OW
 from .common import _clone_field, _fold, clash_report, glob_clash, glob_clashes, optimistic_clashes
 from .model import LeaseError, Offer
 from .remote import _remote_drop, _remote_renew, _remote_take
@@ -48,7 +49,20 @@ def _record_claimed_globs(
         log.append(f"{it.family}.updated", it.id, fields)
 
 
-def _renew_in_place(
+def _claiming_session(cfg: Config) -> str:
+    """The caller's session for EVERY new lease; empty is a sessionless claim.
+
+    record_on_claim controls only the legacy lane.owned name record, not this lease fact.
+    """
+    return getattr(OW.current_instance(cfg), "session", "")
+
+
+def _session_data(session: str | None) -> dict[str, str]:
+    """The optional event field; an explicit empty string survives when it IS the claimant."""
+    return {} if session is None else {"session": session}
+
+
+def _renew_in_place(  # noqa: PLR0913, PLR0917 -- lease attachments plus the claimant
     log: EventLog,
     existing: Lease,
     item_id: str,
@@ -59,6 +73,7 @@ def _renew_in_place(
     globs: list[str] | None,
     note: str,
     resources: list[str] | None = None,
+    session: str | None = None,
 ) -> Lease:
     """Re-acquire by the current holder: a renewal that CARRIES THROUGH attachments.
 
@@ -67,7 +82,14 @@ def _renew_in_place(
     no worktree — and crash recovery then reported "nothing to salvage" over a tree
     full of uncommitted work.
     """
-    upd: dict[str, object] = {"at": now, "holder": holder}
+    # A re-claim moves the lease to THIS caller, empty included. Plain heartbeats use another
+    # writer and omit the field, so they cannot clear the claimant.
+    upd: dict[str, object] = {
+        "at": now,
+        "holder": holder,
+        "event": existing.event,  # target THIS claim window, not whichever one is now displayed
+        **_session_data(session),
+    }
     if worktree:
         upd["worktree"] = worktree
     if branch:
@@ -82,6 +104,7 @@ def _renew_in_place(
         upd["resources"] = list(resources)
     log.append("lease.renewed", item_id, upd)
     existing.renewed_at = now
+    existing.session = session
     existing.worktree = worktree or existing.worktree
     existing.branch = branch or existing.branch
     if globs is not None:
@@ -188,6 +211,7 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
     never without it (the claiming control session, Bd7bb244b65) is appended there, so no
     writer and no decision made under the lock comes between the two. Not called on a refusal.
     """
+    session = _claiming_session(cfg)
     holder = holder or log.agent_id
     now = _leases.time.time()
     pre = _leases._prejudge(log, cfg, item_id, holder, globs, now, break_lease, activity)
@@ -223,7 +247,17 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
             if existing.holder == holder:
                 _record_claimed_globs(log, it, globs, resources)
                 renewed = _renew_in_place(
-                    log, existing, item_id, holder, now, worktree, branch, globs, note, resources
+                    log,
+                    existing,
+                    item_id,
+                    holder,
+                    now,
+                    worktree,
+                    branch,
+                    globs,
+                    note,
+                    resources,
+                    session,
                 )
                 _tell(granted)
                 return renewed
@@ -366,6 +400,23 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
                     alternatives=_alts(offer, state, cfg, item_id, holder, now),
                 )
 
+        # The answer is built BEFORE anything is written: whatever stops it being built (a
+        # long-lived server holding an older `Lease` than this module) must leave no lease
+        # behind a call that then reports failure (Bstale-claim-half-write).
+        lease = Lease(
+            holder=holder,
+            acquired_at=now,
+            renewed_at=now,
+            ttl_s=cfg.lease.ttl_s,
+            session=session,
+            worktree=worktree,
+            branch=branch,
+            globs=mine,
+            note=note,
+            resources=wants,
+            optimistic=optimistic,
+            mode="lazy" if lazy else "declared",
+        )
         _record_claimed_globs(log, it, globs, resources)
         log.append(
             "lease.acquired",
@@ -380,6 +431,7 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
                 "note": note,
                 "kind": it.kind,
                 "resources": wants,
+                **_session_data(session),
                 "optimistic": optimistic,
                 "mode": "lazy" if lazy else "declared",
                 **_clone_field(log, holder),
@@ -387,19 +439,7 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
         )
         PK.note_reclaimed(log, state, item_id, holder)
         _tell(granted)
-        return Lease(
-            holder=holder,
-            acquired_at=now,
-            renewed_at=now,
-            ttl_s=cfg.lease.ttl_s,
-            worktree=worktree,
-            branch=branch,
-            globs=mine,
-            note=note,
-            resources=wants,
-            optimistic=optimistic,
-            mode="lazy" if lazy else "declared",
-        )
+        return lease
 
 
 def _prejudge(

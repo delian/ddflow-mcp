@@ -1,5 +1,5 @@
-"""MTD-profiles: the lean core (17 tools) is the default `tools/list`; the wide families (25),
-hot+families (37) and the flat tiers are opt-in by `[mcp].tools` or the client table. Routing is
+"""MTD-profiles: the lean core (17 tools) is the default `tools/list`; the wide families (24),
+hot+families (36) and the flat tiers are opt-in by `[mcp].tools` or the client table. Routing is
 unchanged: whatever is advertised, every family and every old name stays callable
 (Ddcde0f5b95, D-mcp-tool-families)."""
 
@@ -45,8 +45,17 @@ def _bytes(tools):
 def test_the_profiles_and_their_counts():
     assert P.PROFILES == ("lean", "families", "hot+families")
     assert len(P.advertised_names("lean")) == 17
-    assert len(P.advertised_names("families")) == 25
-    assert len(P.advertised_names("hot+families")) == 37
+    assert len(P.advertised_names("families")) == 24
+    assert len(P.advertised_names("hot+families")) == 36
+
+
+def test_companions_is_listed_by_lean_without_being_a_tenth_hot_single():
+    """D-mcp-tool-families: 9 hot singles, 24 tools on `families`. The startup companion check is
+    still listed to a default client."""
+    assert len(F.HOT_SINGLES) == 9 and "ddflow_companions" not in F.HOT_SINGLES
+    assert "ddflow_companions" in P.advertised_names("lean")
+    assert "ddflow_companions" not in P.advertised_names("families")
+    assert F.placement("ddflow_companions") == ("ddflow_reviewers", "companions")
 
 
 def test_the_default_is_the_lean_core(repo, monkeypatch):
@@ -65,7 +74,7 @@ def test_the_default_is_the_lean_core(repo, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("profile", "count"), [("lean", 17), ("families", 25), ("hot+families", 37)]
+    ("profile", "count"), [("lean", 17), ("families", 24), ("hot+families", 36)]
 )
 def test_each_profile_lists_its_tools_by_env(repo, monkeypatch, profile, count):
     monkeypatch.setenv("DDFLOW_MCP_TOOLS", profile)
@@ -78,7 +87,7 @@ def test_the_knob_in_the_config_file_selects_a_profile(repo, monkeypatch):
     monkeypatch.delenv("DDFLOW_MCP_TOOLS", raising=False)
     assert write_config(repo, [("mcp.tools", "families")])[0] in (None, "")
     _srv, tools = _listed(repo)
-    assert len(tools) == 25
+    assert len(tools) == 24
 
 
 def test_the_flat_tiers_are_unchanged_and_opt_in(repo, monkeypatch):
@@ -104,7 +113,7 @@ def test_a_client_table_entry_picks_the_profile_for_auto_but_an_explicit_knob_wi
     monkeypatch.delenv("DDFLOW_MCP_TOOLS", raising=False)
     monkeypatch.setitem(P.CLIENT_PROFILES, "hosty", "families")
     _srv, tools = _listed(repo, clientInfo={"name": "Hosty", "version": "1"})
-    assert len(tools) == 25
+    assert len(tools) == 24
     _srv, tools = _listed(repo, clientInfo={"name": "other", "version": "1"})
     assert len(tools) == 17
     monkeypatch.setenv("DDFLOW_MCP_TOOLS", "lean")
@@ -161,7 +170,7 @@ def test_a_directly_listed_tool_on_hot_plus_families_is_not_noted(repo, monkeypa
 def test_the_tier_note_names_the_profile_and_how_to_widen_it():
     note = P.profile_note("lean")
     assert "`lean`" in note and "17" in note and "families" in note and "callable" in note
-    assert "`families`" in P.profile_note("families") and "25" in P.profile_note("families")
+    assert "`families`" in P.profile_note("families") and "24" in P.profile_note("families")
 
 
 def test_listchanged_stays_false(repo):
@@ -209,7 +218,7 @@ def test_an_empty_knob_is_auto_and_auto_has_a_note(repo, monkeypatch):
     monkeypatch.setitem(P.CLIENT_PROFILES, "hosty", "families")
     monkeypatch.setenv("DDFLOW_MCP_TOOLS", " AUTO ")
     _srv, tools = _listed(repo, clientInfo={"name": "Hosty"})
-    assert len(tools) == 25  # an upper-case or padded auto still waits for the client's name
+    assert len(tools) == 24  # an upper-case or padded auto still waits for the client's name
 
 
 def test_a_blank_knob_is_the_default_profile_and_a_note_never_raises(repo, monkeypatch):

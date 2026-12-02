@@ -136,10 +136,13 @@ def _fmt(x: float | None) -> str:
 
 
 def _extract(root: Path, sha: str) -> tuple[Path, list[str]]:
+    """Selector inputs only: event history is listed, but never read or selected."""
     raw = Path(tempfile.mkdtemp())
     try:
         data = subprocess.run(
-            ["git", "-C", str(root), "archive", sha], capture_output=True, check=True
+            ["git", "-C", str(root), "archive", sha, "--", ".", ":(exclude).ddflow"],
+            capture_output=True,
+            check=True,
         )
         with tarfile.open(fileobj=io.BytesIO(data.stdout)) as tar:
             tar.extractall(raw, filter="data")
@@ -335,6 +338,34 @@ def make_repo(tmp: Path) -> tuple[Path, dict[str, str]]:
 
 
 LIMITS = {"max_files": 100, "hub_importers": 3, "max_hops": 2, "name_max_tests": 30}
+
+
+def test_replay_archive_exclusion_preserves_selection_identity(tmp_path):
+    """History/config stay listed but unextracted; full/scoped inputs and selections match."""
+    (tmp_path / "repo").mkdir()
+    repo, _ = make_repo(tmp_path / "repo")
+    history = ".ddflow/events/history.jsonl"
+    config = ".ddflow/config.toml"
+    _write(repo, history, '{"event":"large and irrelevant"}\n')
+    _write(repo, config, "max_files = 0\n")  # limits are explicit, never read from raw
+    _write(repo, "pkg/leaf.py", "def leaf():\n    return 3\n")
+    _g(repo, "add", "-A")
+    _g(repo, "commit", "-q", "-m", "history beside selector source")
+    raw, listed = _extract(repo, "HEAD")
+    full = tmp_path / "full"
+    shutil.copytree(repo, full, ignore=shutil.ignore_patterns(".git"))
+    try:
+        assert {name for name in listed if not (raw / name).is_file()} == {history, config}
+        assert {history, config} <= set(listed)
+        src, _ = _changed_sets(repo, "HEAD")
+        stand_full = _stand_ins(repo, full, "HEAD", src, listed)
+        stand_scoped = _stand_ins(repo, raw, "HEAD", src, listed)
+        assert stand_full == stand_scoped
+        assert T.select(full, "x", **stand_full, **LIMITS) == T.select(
+            raw, "x", **stand_scoped, **LIMITS
+        )
+    finally:
+        shutil.rmtree(raw, ignore_errors=True)
 
 
 def test_a_leaf_merge_selects_its_tests_only_and_keeps_recall(tmp_path):

@@ -136,7 +136,7 @@ def assess(ctx: Context) -> dict:
             "unit": "s",
             "breached": None,
             "burn": False,
-            "note": "source: PM-sampler (per-command wall samples), not collected yet",
+            "note": "per-command wall samples not in event fold (PM-report-wire)",
         },
         {
             "name": "gate_p90",

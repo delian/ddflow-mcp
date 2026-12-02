@@ -11,9 +11,9 @@ from ...core import outcome as O
 from ...core.events import parse_changelog
 from ...core.model import fold
 from ...infra import worktree as W
-from ...services import completion as CM
 from ...services import gates as G
 from .._base import _load
+from .bug_fix_source import _branch_fix_sources, _fixing_item, _has_landing_pair
 from .bug_lint import _close_lint_exempt, _is_node_id
 from .bugs import _unknown_bug
 from .dup_closure import open_duplicates
@@ -48,6 +48,7 @@ def bug_fixed(  # noqa: PLR0913 -- one keyword per close facet, all keyword-only
     verify_reason: str = "",
     mutation: dict[str, str] | None = None,
     landed: str = "",
+    fix_commit: str = "",
     lint_exempt: str = "",
 ) -> O.Outcome:
     """Close a bug. Refuses without the test that would catch it again.
@@ -62,6 +63,10 @@ def bug_fixed(  # noqa: PLR0913 -- one keyword per close facet, all keyword-only
     own and no landing, so the pre-fix source is otherwise unknowable. The test must FAIL on
     the commit's first parent and PASS on the commit; the fix task, now pointless, is ended
     naming the commit (unless somebody else holds it or another open bug needs it).
+
+    `fix_commit` names a repair on the reporting item's unmerged branch. Run the test
+    on that commit's first parent and on the current branch head. This proves defects
+    introduced after the item forked, where the common base already passes the test.
 
     `regression_test` is one test or several: a list (a repeated CLI flag, an MCP
     array), each entry itself split on ',' and ';' outside a parametrize id's brackets
@@ -85,6 +90,9 @@ def bug_fixed(  # noqa: PLR0913 -- one keyword per close facet, all keyword-only
     `verified-by-mutation` with the mutation and the run (B Bc262739f62).
     """
     entry: dict[str, Any] = {}
+    fix_commit = fix_commit.strip()
+    if why := _branch_proof_conflict(fix_commit, landed, lint_exempt, mutation, verify_regression):
+        return O.refused("bug.fixed", why, id=item)
     if changelog:
         try:
             entry = parse_changelog(changelog)
@@ -136,6 +144,7 @@ def bug_fixed(  # noqa: PLR0913 -- one keyword per close facet, all keyword-only
         reason=verify_reason,
         mutation=mutation,
         landed=landed,
+        fix_commit=fix_commit,
     )
     if refusal is not None:
         return refusal
@@ -179,9 +188,12 @@ def _verified_close(
     reason: str,
     mutation: dict[str, str] | None,
     landed: str,
+    fix_commit: str = "",
 ) -> tuple[O.Outcome | None, str, dict[str, Any], tuple[str, str] | None]:
     """`(refusal or None, verdict, evidence, landing)`: the landing the close names and the
     check that the regression test fails without the fix (B-bugfix-verified)."""
+    if fix_commit:
+        return _verified_branch_close(repo, cfg, st, item, tests, fix_commit)
     landing, why = _landing_for(repo, cfg, landed, tests, verify_regression)
     if why:
         return O.refused("bug.fixed", why, id=item), "", {}, landing
@@ -229,6 +241,46 @@ def _verified_close(
             landing,
         )
     return None, verified, verify_ev, landing
+
+
+def _verified_branch_close(repo, cfg, st, item: str, tests: list[str], ref: str):
+    """Require measured fail/pass evidence for an explicitly named local repair."""
+    if not tests or not all(_is_node_id(test) for test in tests):
+        return (
+            O.refused("bug.fixed", "--fix-commit requires pytest node IDs.", id=item),
+            "",
+            {},
+            None,
+        )
+    tree, sources, why = _branch_fix_sources(repo, cfg, st, item, ref)
+    if why:
+        return O.refused("bug.fixed", f"--fix-commit: {why}", id=item), "", {}, None
+    fix, before, head = sources
+    status, evidence = G.verify_regression_test(
+        repo, cfg, tree=tree, base=before, tests=tests, after=head
+    )
+    verified, evidence = _regression_status(status, evidence, G)
+    if verified != "verified":
+        why = (
+            evidence.get("reason")
+            or "the test must fail before the repair and pass on the branch head"
+        )
+        return O.refused("bug.fixed", f"cannot close {item}: {why}", id=item), "", {}, None
+    return (
+        None,
+        verified,
+        {**evidence, "fix_commit": fix, "pre_fix_sha": before, "fixed_head": head},
+        None,
+    )
+
+
+def _branch_proof_conflict(fix_commit, landed, lint_exempt, mutation, verify_regression) -> str:
+    if fix_commit and (landed.strip() or lint_exempt or mutation or not verify_regression):
+        return (
+            "--fix-commit requires a regression test run and cannot be combined with "
+            "--landed, --lint-exempt, a mutation or --skip-regression-verify."
+        )
+    return ""
 
 
 def _landing_for(
@@ -399,52 +451,6 @@ def _capture_lesson(repo: Path, log, cfg, st, bug: str, title: str, rule: str) -
     # `chk.data()` carries `related` / `extends` / `duplicate_of`, the candidates shown and
     # `dedupe_unavailable` when the check could not run: never reported as a clean capture.
     return {"captured": rid, **chk.data()}
-
-
-def _has_landing_pair(item: Any) -> bool:
-    """Whether ``item`` landed through ddflow's own merge: it records both the target
-    before the landing and the landing itself, the pair a pre-fix check runs between."""
-    return bool(item is not None and item.landed_before and item.landed_after)
-
-
-def _fixing_item(st, cfg, bug_id: str) -> Any:
-    """The item whose source is the fix: the bug's fix task while it works somewhere --
-    in its worktree, or landed with a before/after pair; else -- for `bug found
-    --item X --no-task`, or a fix made in the item that found the bug while its own
-    fix task stayed unclaimed (B-bug-fixed-other-item-unverified) -- X while it works
-    in a worktree, or X landed through ddflow's own merge (a landed_before/landed_after
-    pair) named as the pre-fix source (Bb49d834e90). Only then: a landed X recorded
-    through a pull request, which keeps only `merged_sha` and no before/after pair,
-    may have been merely where an older bug was seen."""
-    rec = st.bugs.get(bug_id)
-    if rec is None:
-        return None
-    fix_task = CM.fix_task_for(st, bug_id, cfg)
-    # The bug's own fix task names the source only while it actually works somewhere, or
-    # has already landed (by any path -- a PR keeps only `merged_sha`, no before/after
-    # pair, yet still landed: mirroring the found-item guard just below, so it does not
-    # fall through to a stale found item). An unclaimed one is not the source, and the
-    # item the bug was found on (working in its own worktree, or landed) is looked up next.
-    if fix_task is not None and (
-        fix_task.worktree
-        or _has_landing_pair(fix_task)
-        or fix_task.landed_after
-        or fix_task.merged_sha
-    ):
-        return fix_task
-    found_on = st.items.get(rec.item) if rec.item else None
-    if _has_landing_pair(found_on):
-        return found_on
-    if (
-        found_on is not None
-        and found_on.worktree
-        and not (found_on.landed_after or found_on.merged_sha)
-    ):
-        return found_on
-    # No working source: the unclaimed fix task (so `_verify_regression` records the
-    # could-not-run gap with its remedy -- claiming the fix task is the fix), or nothing
-    # (the close is refused demanding one, Bb49d834e90).
-    return fix_task
 
 
 def _verify_regression(

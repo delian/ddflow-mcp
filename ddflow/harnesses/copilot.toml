@@ -199,6 +199,7 @@ sources = ["https://docs.github.com/en/copilot/reference/hooks-reference"]
 record = "R-hx-copilot"
 unverified = [
   "session id env var",
+  "preToolUse payload: toolName/toolArgs are read from the hooks docs (toolArgs object or JSON string), file-tool argument keys and the apply_patch argument shape are undocumented, no payload recorded; probe: a stub model that calls tools",
   "MCP prompts as commands",
   "a failed turn's exit code and the stream of a real tool call; probe: one service call (ask first)",
   "--usage-output-file and --max-ai-credits (help only; credits, not USD)",
@@ -276,3 +277,9 @@ src = "https://docs.github.com/en/copilot/concepts/agents/coding-agent/about-cod
 d = "2026-11-16"
 by = "docs read, lane-spawn-facts"
 note = "Actions sessions are capped at 59 minutes"
+
+[facts."hooks.emitter"]
+s = "documented"
+src = "https://docs.github.com/en/copilot/reference/hooks-reference"
+d = "2026-12-01"
+note = "preToolUse deny reply: top-level permissionDecision and permissionDecisionReason; not observed to block a live client"

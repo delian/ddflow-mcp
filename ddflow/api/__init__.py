@@ -160,7 +160,7 @@ from .lifecycle import remove as remove_item
 from .lifecycle import wait as wait_item
 from .mergequeue_add import queue_add, queue_remove, queue_status
 from .mergequeue_run import queue_run
-from .metrics import run_metrics
+from .metrics import run_metrics, variants_text
 from .model_cmds import model_show
 from .model_view import model_list, model_resolve
 from .onboard import onboard as onboard_run
@@ -196,8 +196,8 @@ from .reporting import (
 )
 from .review import review as run_review
 from .review import reviewers_detect, reviewers_list
+from .review import triage as review_triage
 from .review_findings import show as review_show
-from .review_settle import triage as review_triage
 from .rules import (
     Rule,
     RuleDedupAnswer,
@@ -442,6 +442,7 @@ __all__ = [
     "upgrade",
     "upgrade_notice",
     "upgrade_start",
+    "variants_text",
     "verify_filed_check",
     "verify_item",
     "verify_sweep",

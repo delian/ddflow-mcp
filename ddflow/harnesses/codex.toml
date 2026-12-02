@@ -54,6 +54,9 @@ dir = ".codex/agents"
 process_names = ["codex"]
 client_names = ["codex-mcp-client"]
 
+[transcripts]
+root = ["~/.codex/sessions"]
+
 [headless]
 argv = ["codex", "exec"]
 model_flag = "--model"

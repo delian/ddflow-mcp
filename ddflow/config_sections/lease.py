@@ -8,6 +8,10 @@ from dataclasses import dataclass
 
 from ._docs import declare, int_at_least, knob
 
+#: The one wake-kind enumeration for inbox runtime, CLI and MCP. Display order puts the
+#: ordinary free-text kind first; wake urgency is independent (`services.inbox.wake_reason`).
+REASONS = ("message", "ready", "merge_offer", "yield")
+
 
 @declare("lease")
 @dataclass
@@ -108,6 +112,12 @@ class LeaseConfig:
     inbox_max_pending: int = knob(
         50,
         doc="Most undelivered messages a lane's inbox holds; a further send is refused rather than dropping an older one.",
+        check=int_at_least(1),
+    )
+    inbox_max_receipts: int = knob(
+        1000,
+        doc="Max instance-addressed messages and retained receipts per checkout. A full receipt "
+        "store refuses new requests until existing records expire.",
         check=int_at_least(1),
     )
     inbox_ttl_s: int = knob(

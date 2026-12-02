@@ -4,6 +4,7 @@ Part of `ddflow.api.lifecycle`, which re-exports the public names defined here."
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 from ...adapters.proc import current_pid
@@ -17,6 +18,7 @@ from ...services import gates as G
 from ...services import identity as ID
 from ...services import leasekeep as LK
 from ...services import leases as LS
+from ...services import mainwatch as MW
 from ...services import merge_force as MF
 from ...services import mergequeue as MQ
 from ...services.cleanup import (  # noqa: F401  (re-exported)
@@ -43,7 +45,7 @@ from .merge_landing import (
     _scope_fields,
     _when,
 )
-from .merge_mainred import _main_red_gate, _with_main_bug
+from .merge_mainred import _main_red_gate, _proof_gate, _target_moved, _with_main_bug
 from .merge_records import (
     _record_forced,
     _record_moves,
@@ -107,6 +109,35 @@ def _queued_by_holder(repo: Path, item: str, held) -> bool:
         return False
     running = MQ.holder(repo)
     return running is not None and running["pid"] == current_pid()
+
+
+def _say_proof_comes_later(repo, cfg, st, item, target, say) -> None:
+    """PR flow opens a request, it lands nothing: say when promiscuous will run the tests."""
+    if cfg.merge.when_main_red != "promiscuous" or not say:
+        return
+    state = MW.current(repo, cfg, st, branch=target)
+    if state.red and not MW.fixes_main(state, item):
+        say(
+            f"{state.line()}: a merge ddflow itself asks the forge for waits for a standalone "
+            "run of the request's head; a person's merge on the forge is theirs"
+        )
+
+
+def _land(repo, cfg, wt, item: str, proof, message: str):
+    """``(git's merge, None)``, or ``(None, refusal)`` when the target moved since the run.
+    After a standalone run the commit that was run lands, not the branch's newer tip."""
+    if (moved := _target_moved(repo, item, wt.base, proof)) is not None:
+        return None, moved
+    landing = replace(wt, branch=proof.source_sha) if proof else wt
+    return W.merge(repo, cfg, landing, message=message), None
+
+
+def _source(repo, cfg, st, it, target: str, branch: str, called_from, say):
+    """What to land (`_what_to_land`), or why not -- a red working branch first, before
+    any git action (DX-main-red-state: `hold` and a target that does not resolve)."""
+    if (held_back := _main_red_gate(repo, cfg, st, it.id, target, say)) is not None:
+        return held_back
+    return _what_to_land(repo, cfg, st, it, target, branch, called_from)
 
 
 def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may override, plus where it stands
@@ -195,11 +226,9 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
         return O.refused(
             "worktree.merged", f"cannot merge {item}: {blocked}", id=item, sha="", dirty=[]
         )
-    if (held_back := _main_red_gate(repo, cfg, st, item, on_progress)) is not None:
-        return held_back  # DX-main-red-state: main is red and this item does not fix it
     target = FS.target(repo, cfg, it, st)
     borrowed = not it.worktree  # claimed --no-worktree: land the branch it was worked on
-    source = _what_to_land(repo, cfg, st, it, target, branch, called_from)
+    source = _source(repo, cfg, st, it, target, branch, called_from, on_progress)
     if isinstance(source, O.Outcome):
         return source
     wt, dirty, outside = source
@@ -217,6 +246,7 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     if over is not None:
         return over
     if cfg.flow.integration == "pr":
+        _say_proof_comes_later(repo, cfg, st, item, target, on_progress)
         return _open_request_outcome(
             repo,
             cfg,
@@ -241,6 +271,11 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     renew()
     refreshed = {} if borrowed else _refresh_documents(repo, cfg, wt)
     branch_head = W.rev(repo, wt.branch) if borrowed else W.head_sha(wt.path)
+    # The commit above is the one that lands, so `promiscuous` runs it (and not whatever the
+    # branch holds by the time the run ends) before any git action on the target.
+    proof, unproved = _proof_gate(repo, cfg, log, st, it, item, wt.base, branch_head, on_progress)
+    if unproved is not None:
+        return unproved
     # The primary keeps its event shards uncommitted between doors; a branch that also
     # changes a shard (an older/newer copy of an agent's log) then makes git refuse the
     # merge with 'local changes would be overwritten', leaving the operator to hand-commit
@@ -262,7 +297,9 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     landed_before = W.rev(repo, wt.base)
     (on_progress or (lambda _line: None))(f"merging {wt.branch} into {wt.base} ...")
     renew()
-    r = W.merge(repo, cfg, wt, message=message or f"merge {item}: {it.title}")
+    r, moved = _land(repo, cfg, wt, item, proof, message or f"merge {item}: {it.title}")
+    if moved is not None:
+        return moved
     landed_note = _landed_note(repo, wt, landed_before, branch_head, r)
     if (
         failed := _failed_landing_outcome(
@@ -308,6 +345,7 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
         sha=sha,
         branch_head=branch_head,
         landed_note=landed_note,
+        proof=proof,
         merge_since=merge_since,
         callers=(called_from, shell_cwd),
         on_progress=on_progress,
@@ -338,6 +376,7 @@ def _finish_merge(  # noqa: PLR0913 -- the landing already cost each of these; t
     merge_since: str,
     callers,
     on_progress,
+    proof=None,
 ) -> O.Outcome:
     """Everything after the landing is recorded: spend the approval, back-merge a hotfix,
     record the merge gate, run the post-merge check and commit the events."""
@@ -349,8 +388,9 @@ def _finish_merge(  # noqa: PLR0913 -- the landing already cost each of these; t
     # A gitflow hotfix lands on production AND develop. A failure here is reported, not
     # rolled back: production has the fix, which was the urgent half.
     back_merged, back_failed = [], []
-    for extra in F.back_merge_targets(it, cfg, W.default_branch(repo), F.effective_line(st, it)):
-        br = W.merge_into(repo, cfg, extra, wt.branch, message=f"back-merge {item} into {extra}")
+    for extra in FS.back_merge_targets(repo, cfg, it, st, base=wt.base):
+        landed = proof.source_sha if proof else wt.branch
+        br = W.merge_into(repo, cfg, extra, landed, message=f"back-merge {item} into {extra}")
         (back_merged if br.ok else back_failed).append(
             extra if br.ok else f"{extra}: {br.err or br.out}"
         )
@@ -411,6 +451,7 @@ def _finish_merge(  # noqa: PLR0913 -- the landing already cost each of these; t
         merge_gate_human=human_gate,
         lease_released=freed,
         **_when(refreshed, export_refresh=refreshed),
+        **({"red_proof": proof.evidence()} if proof else {}),
         **committed,
     )
 

@@ -86,6 +86,27 @@ only the dry run.
 
 ## 2. The task loop — repeat until the phase is empty
 
+### Controller intake comes before this loop
+
+A **control session** does not take a genuine implementation request through this loop
+itself unless the operator explicitly asked for inline work. After pre-file triage, it
+creates or selects one item with its phase, needs, write globs, model and other caps, then
+follows the adopted `ddflow-delegate` skill (the `delegate` workflow command). Ask for
+the item's spawn plan using the skill's caller-tool hint when applicable. Start full
+ddflow-managed `run` lanes through configured, supervised, operator-approved templates
+and permissions. A native route needs verified nonblocking behavior, either intrinsic
+to the call or enabled by its recorded background argument. Use detached fallbacks
+only where the skill's launch and credential rules allow them. Report a blocked or
+manual outcome and keep the item available for coordination.
+
+Greetings, status-only requests, coordination and read-only explanations are answered in
+the control session: they create no item, claim or worker. The controller remains available
+for those messages, checks worker status between other steps, and never sits in an
+unbounded wait. A **managed worker** receiving an item is already the implementation lane:
+it follows this loop for that item, claims only when its brief/plan says to, runs its own
+gates, merges and completes its own work. It never applies controller intake recursively,
+delegates its item onward or starts a child; depth and child caps remain backstops.
+
 ### 2a. Pick work
 
 ```sh
@@ -260,11 +281,15 @@ ddflow complete <ID> --model "<your model>" --sha "<sha>"
 ddflow release <ID>
 ```
 
-**Main red.** `ddflow main` (over MCP: the `main` object of `ddflow_status`, i.e. `ddflow_view` with `action=status`) says whether main is green, red or
+**Working branch red.** `ddflow main` (over MCP: the `main` object of `ddflow_status`, i.e. `ddflow_view` with `action=status`) says whether the configured working branch is green, red or
 unknown, the last verified sha, the failing tests split into known-red and new, the owner item
-and the fix task; `ddflow status` and the brief show it. While main is red, `ddflow merge` of an
-item that does not fix it is refused (`[merge].when_main_red = hold`, default; `warn` lands it with
-a line): land the red's fix task first, or ask the operator (`docs/guide/main-state.md`). Known-red ids never make main red.
+and the fix task; `ddflow status` and the brief show it. While it is red, the default
+`[merge].when_main_red = promiscuous` lands a merge only when the change's own tests pass
+standalone (the source merged with the target; the whole suite too when they cannot be narrowed);
+a new failure, a code file no test covers or a run that could not happen holds it. `hold` refuses every merge but the fix, `warn` lands with a
+warning, `allow` lands without one. Fix what the refusal names or land the red's fix task first;
+loosening the knob is the operator's (`docs/guide/main-state.md`). Known-red ids never make the
+branch red.
 
 **Update the README in the same task.** A task that changes what a user or agent sees
 (a command, flag, MCP tool, config knob, event kind, gate behaviour, default, refusal

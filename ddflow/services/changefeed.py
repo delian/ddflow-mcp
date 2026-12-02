@@ -63,6 +63,7 @@ class Entry:
     digest: str = ""
     session: str = ""
     weakening: str = ""
+    event_id: str = ""
 
     def line(self) -> str:
         """``kind id verb by agent: summary (why)``: one line, no newline in it."""
@@ -75,6 +76,12 @@ class Entry:
 def _one_line(text: object, clean: Callable[[str], str]) -> str:
     out = " ".join(clean(str(text or "")).split())
     return out if len(out) <= _CAP else out[: _CAP - 1] + "…"
+
+
+def _event_id(ev: Event) -> str:
+    """The source log identity (empty for deliberately minimal synthetic events)."""
+    synthetic = getattr(ev, "compute_id", None)
+    return getattr(ev, "id", "") or (synthetic() if synthetic is not None else "")
 
 
 def _target(ev: Event) -> tuple[str, str]:
@@ -121,7 +128,7 @@ def _lane_entry(ev: Event, clean: Callable[[str], str]) -> Entry:
         kind=NT.KIND, id=_one_line(lane, clean), verb=NT.verb_of(str(d.get("class") or "")),
         by=_one_line(ev.agent, clean), at=ev.ts, lamport=ev.lamport, binding=True,
         summary=_one_line(NT.summary_of({**d, "lane": lane}), clean),
-        why=_one_line(d.get("detail"), clean),
+        why=_one_line(d.get("detail"), clean), event_id=_event_id(ev),
     )  # fmt: skip
 
 
@@ -156,6 +163,7 @@ def entry_of(
         digest=str(ev.data.get("digest") or ""),
         session=str(ev.data.get("session") or ""),
         weakening=_one_line(ev.data.get("weakening"), clean),
+        event_id=_event_id(ev),
     )
 
 

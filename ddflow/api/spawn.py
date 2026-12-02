@@ -257,6 +257,7 @@ def _dispatch(  # noqa: PLR0913 -- one parameter per field of the worker spec
     template: str = "",
     worker: str = "",
     master: str = AUTO,
+    native_tool: str = "",
     model: str = "",
     route: str = "",
     effort: str = "",
@@ -295,7 +296,19 @@ def _dispatch(  # noqa: PLR0913 -- one parameter per field of the worker spec
         )
     given = "" if master in ("", AUTO) else master
     spec = P.Spec(
-        worker, model, route, effort, permissions, budget_usd, item, worktree, task, depth, given
+        worker,
+        model,
+        route,
+        effort,
+        permissions,
+        budget_usd,
+        item,
+        worktree,
+        task,
+        depth,
+        given,
+        native_tool=native_tool,
+        blocking=blocking,
     )
     inp = _inputs(Path(repo), spec, master, remote, agent)
     plan_ = P.plan(spec, inp)

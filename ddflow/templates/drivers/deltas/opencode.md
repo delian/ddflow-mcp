@@ -3,19 +3,22 @@
 The driver is `templates/drivers/implement-phase.md`. **Read it and follow it in full.**
 Only the items below differ.
 
-1. **Iteration runs in the background; the operator is the exception, not the driver.**
-   A background sub-agent runs the wave loop off the operator's chat: one read of
-   `ddflow next --json`, claim each ready item, then fan the claimed items to sub-agents
-   (opencode v1 config agents in `opencode.json` `$`-agents; zen agents at
-   `~/.config/opencode/agent/*.md`) — one item each, mapping `tier:fast|balanced|deep`
-   to model choice — and after each merge or park re-read `next` for the next wave. Nothing
+1. **Iteration leaves the control session free; the operator is the exception, not the driver.**
+   Read `ddflow next --json`, claim each ready item, then use `ddflow spawn --plan` for every
+   worker and follow the route it returns. Long work uses the supervised `run` route or the
+   detached `process` route with `agent_action.background = true`; `native` is selectable only
+   for a known nonblocking call carrying an effective background argument. After each merge or
+   park, re-read `next` for the next wave. Never require Ctrl+B or any other manual detachment.
+   The official V2 agents documentation says subagents always run in the background, but the
+   operator observed opencode 2.3.0 putting every task in the foreground until Ctrl+B, matching
+   the earlier 1.19.0 observation. Keep that documented contract as a lead, not as permission for
+   a `task`/`subtask` lane: only a plan whose selected route is `native` may emit one. Nothing
    persists between requests, so across requests the handoff is the printed `ddflow next` +
    `ddflow cadence` at the turn's end; the wave position is ddflow's own committed event
-   log. Stop only on an operator answer (an approval, a policy decision) or when the scope
-   is empty. These loop facts are the `[orchestration]` record in
-   `ddflow/harnesses/opencode.toml`.
-2. **Subagents.** opencode supports agents/modes, each its own background item — never a
-   foreground loop in the operator's chat.
+   log. Stop only on an operator answer (an approval, a policy decision) or when the scope is empty.
+2. **Subagents.** Follow the planner, not the subagent feature's label: an opencode
+   `task`/`subtask` loop is not presumed nonblocking, and the generic long-work route remains a
+   detached supervised/headless process while its blocking facts are `yes` or uncertain.
 3. **Asking the operator.** Ask and stop.
 4. **File references.** Plain repository-relative paths.
 5. **Where the rules live.** `AGENTS.md`.
