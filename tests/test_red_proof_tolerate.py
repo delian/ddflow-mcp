@@ -416,3 +416,23 @@ def test_the_tolerated_failures_of_every_step_stay_in_the_evidence(monkeypatch, 
     said = RP._run(tmp_path, GateDef(id="unit_tests", command=PYTEST), chosen, set(), {})
     assert said["result"] == RP.PASSED
     assert said["tolerated"] == ("a::covering", "b::suite")
+
+
+def test_a_cached_or_shared_result_with_no_output_is_not_forgiven(monkeypatch, tmp_path) -> None:
+    """A result-cache hit or a shared in-flight run carries evidence but no output: the failure
+    rows cannot be counted, so nothing is forgiven."""
+    from ddflow.services.gates.defs import GateDef
+
+    (tmp_path / "pytest.ini").write_text("[pytest]\n")
+    boom = "the repo-wide scan is red"
+    ev = {
+        "exit": RP.TESTS_FAILED,
+        "failed_tests": [GUARD_ID],
+        "failed_reasons": {GUARD_ID: boom},
+        "tail": "1 failed, 1 passed in 0.1s",
+    }
+    monkeypatch.setattr(RP, "_execute", lambda *a, **k: ("failed", ev, ""))  # no output
+    run = {"cfg": None, "red_digests": {GUARD_ID: BS.digest_of(boom)}}
+    gdef = GateDef(id="unit_tests", command=PYTEST)
+    got = RP._run_named(tmp_path, gdef, ["tests/test_guard.py"], {GUARD_ID}, run, ())
+    assert got["result"] == RP.FAILED and not got.get("tolerated")
