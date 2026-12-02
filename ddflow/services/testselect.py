@@ -538,13 +538,19 @@ def _short_cluster_exits_first(token: str) -> bool:
 
 
 def _newlines_as_separators(command: str) -> str:
-    """``command`` with each newline the shell would take as the end of a command made a `;`.
-    A newline inside quotes, or escaped by a backslash (a line continuation), is part of the
-    command and stays."""
+    """``command`` with each newline the shell would take as the end of a command made a `;`
+    and each comment (an unquoted `#` that starts a word, up to its newline) dropped. A newline
+    inside quotes, or escaped by a backslash (a line continuation), is part of the command."""
     out: list[str] = []
     quote = ""
     escaped = False
+    comment = False
     for ch in command:
+        if comment:
+            if ch == "\n":
+                comment = False
+                out.append(" ; ")
+            continue
         if escaped:
             escaped = False
             if ch == "\n":  # a continuation joins the lines: drop the backslash, keep a space
@@ -552,8 +558,7 @@ def _newlines_as_separators(command: str) -> str:
                 out.append(" ")
             else:
                 out.append(ch)
-            continue
-        if ch == "\\" and quote != "'":
+        elif ch == "\\" and quote != "'":
             escaped = True
             out.append(ch)
         elif quote:
@@ -562,6 +567,8 @@ def _newlines_as_separators(command: str) -> str:
         elif ch in "'\"":
             quote = ch
             out.append(ch)
+        elif ch == "#" and (not out or out[-1].isspace() or out[-1] in ";&|("):
+            comment = True
         elif ch == "\n":
             out.append(" ; ")
         else:
@@ -575,6 +582,7 @@ def _segments(command: str) -> list[list[str]]:
     cannot read."""
     lex = shlex.shlex(_newlines_as_separators(command), posix=True, punctuation_chars=True)
     lex.whitespace_split = True
+    lex.commenters = ""  # comments are already dropped, by the shell's rule
     segments: list[list[str]] = [[]]
     for word in lex:
         if word and all(ch in "();<>|&" for ch in word):
