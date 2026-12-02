@@ -538,16 +538,18 @@ def _short_cluster_exits_first(token: str) -> bool:
 
 
 def _segments(command: str) -> list[list[str]]:
-    """``command``'s words cut at shell control operators (`&&`, `||`, `;`, `|`): one list per
-    invocation. A ValueError for a command shlex cannot read."""
-    lex = shlex.shlex(command, posix=True, punctuation_chars=True)
-    lex.whitespace_split = True
+    """``command``'s words cut at shell control operators (`&&`, `||`, `;`, `|`) and at newlines:
+    one list per invocation. A ValueError for a command shlex cannot read."""
     segments: list[list[str]] = [[]]
-    for word in lex:
-        if word and all(ch in "();<>|&" for ch in word):
-            segments.append([])
-        else:
-            segments[-1].append(word)
+    for line in command.splitlines() or [""]:
+        lex = shlex.shlex(line, posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        for word in lex:
+            if word and all(ch in "();<>|&" for ch in word):
+                segments.append([])
+            else:
+                segments[-1].append(word)
+        segments.append([])  # the end of the line ends the command
     return segments
 
 
