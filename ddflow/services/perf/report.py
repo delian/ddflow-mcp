@@ -15,12 +15,15 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 
+from pathlib import Path
+
 from ddflow.config import Config
 from ddflow.services.metrics.providers import Context
 from ddflow.services.metrics.stats import stat
 from ddflow.services.metrics.summary import completed_spans, gate_durations
 
 from ...core import gateyield
+from . import wiring
 
 #: The report sections not computed by ``build(ctx)`` (which folds only the event-log
 #: ``Context``, without a repo/store or package path). A renderer renders "not collected" for
@@ -200,6 +203,10 @@ class Report:
     rework: list[dict] = field(default_factory=list)
     comparisons: dict = field(default_factory=dict)
     not_collected: dict = field(default_factory=dict)
+    findings: list[dict] = field(default_factory=list)
+    blocked: list[dict] = field(default_factory=list)
+    path_effect: dict = field(default_factory=dict)
+    flaky_rate: dict = field(default_factory=dict)
 
     def find(self, section: str) -> list[dict] | dict:
         if section in ("models", "reviewers", "agents"):
@@ -210,17 +217,41 @@ class Report:
         return {"not_collected": self.not_collected.get(section, "")}
 
 
-def build(ctx: Context, minimum: int | None = None) -> Report:
+def build(
+    ctx: Context,
+    minimum: int | None = None,
+    *,
+    repo: Path | None = None,
+    test_rollup: dict | None = None,
+    file_sizes: dict[str, int] | None = None,
+    selection_runs: list[dict] | None = None,
+) -> Report:
     """The report data as one structure. Deterministic for the same log and config."""
-    cfg = Config()
+    cfg = ctx.cfg or Config()
     minimum = int(cfg.metrics.min_samples) if minimum is None else minimum
+    wired = wiring.analyze(
+        ctx,
+        repo=repo,
+        test_rollup=test_rollup,
+        file_sizes=file_sizes,
+        selection_runs=selection_runs,
+    )
+    not_collected = dict(NOT_COLLECTED)
+    not_collected.pop("findings", None)
+    flaky_rate = wired["flaky_rate"]
+    if flaky_rate and not flaky_rate.get("unavailable"):
+        not_collected.pop("flaky_rate", None)
     return Report(
         gates=_per_gate(ctx, minimum),
         cycle=_cycle_split(ctx, minimum),
         waits=_waits(ctx, minimum),
         rework=gateyield.rework_loops(_scoped_facts(ctx)),
         comparisons=_comparisons(ctx, minimum),
-        not_collected=dict(NOT_COLLECTED),
+        not_collected=not_collected,
+        findings=wired["findings"],
+        blocked=wired["blocked"],
+        path_effect=wired["path_effect"],
+        flaky_rate=flaky_rate,
     )
 
 

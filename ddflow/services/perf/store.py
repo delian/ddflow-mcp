@@ -353,6 +353,19 @@ class Store:
         return merge_series(rollups, read_aggregates(self.repo, series), series)
 
 
+def maintain(
+    repo: Path,
+    series: str,
+    now: float,
+    perf_metrics: PerfMetricsConfig | None = None,
+) -> tuple[int, list[str]]:
+    """Run retention compaction, redaction, and trimming on ``series``."""
+    return retention.compact(repo, series, now, perf_metrics)
+
+
+from . import retention  # noqa: E402 -- retention imports store's helpers at module load
+
+
 __all__ = [
     "PerfMetricsConfig",
     "Rollup",
@@ -361,6 +374,7 @@ __all__ = [
     "aggregate_path",
     "append",
     "daily_aggregate",
+    "maintain",
     "merge_series",
     "read_aggregates",
     "ring_path",

@@ -76,9 +76,13 @@ def _headline(report: Report, width: int) -> list[str]:
     out = ["perf report"]
     if slow:
         out.append("  slowest: " + ", ".join(f"{r['gate']} p90 {dur(r['p90_s'])}" for r in slow))
-    proposals = report.not_collected.get("findings", "")
-    if proposals:
-        out.append(f"  proposals: not collected yet ({proposals})")
+    if report.findings:
+        blocked = f" (blocked: {len(report.blocked)})" if report.blocked else ""
+        out.append(f"  findings: {len(report.findings)}{blocked}")
+    else:
+        proposals = report.not_collected.get("findings", "")
+        if proposals:
+            out.append(f"  proposals: not collected yet ({proposals})")
     return [_clip(line, width) for line in out]
 
 
@@ -163,6 +167,11 @@ def render(report: Report, *, width: int = 76, max_rows: int = 20) -> str:
     comparison = _comparison(report, width, max_rows)
     if comparison:
         sections.append(comparison)
+    findings = _findings_lines(report, width, max_rows)
+    if findings:
+        sections.append(findings)
+        if len(report.findings) > max_rows:
+            total_cut += len(report.findings) - max_rows
     not_collected = _not_collected_lines(report, width, max_rows)
     if not_collected:
         sections.append(not_collected)
@@ -193,6 +202,19 @@ def _comparison_cut(report: Report, max_rows: int) -> int:
     )
 
 
+def _findings_lines(report: Report, width: int, max_rows: int) -> list[str]:
+    if not report.findings:
+        return []
+    out = [_clip("findings:", width)]
+    for f in report.findings[:max_rows]:
+        prefix = "BLOCKED " if f.get("blocks") else ""
+        because = f.get("because") or f.get("kind", "finding")
+        out.append(_clip(f"  {prefix}{because}", width))
+        if f.get("blocks") and f.get("next_call"):
+            out.append(_clip(f"    next: {f['next_call']}", width))
+    return out
+
+
 def _not_collected_lines(report: Report, width: int, max_rows: int) -> list[str]:
     if not report.not_collected:
         return []
@@ -207,7 +229,7 @@ def _not_collected_lines(report: Report, width: int, max_rows: int) -> list[str]
 def to_json(report: Report) -> dict:
     """The report as plain data for tools: every section, with ``not_collected`` named (an
     uncomputed section is never an empty table)."""
-    return {
+    out = {
         "gates": report.gates,
         "cycle": report.cycle,
         "waits": report.waits,
@@ -215,6 +237,15 @@ def to_json(report: Report) -> dict:
         "comparisons": report.comparisons,
         "not_collected": report.not_collected,
     }
+    if report.findings:
+        out["findings"] = report.findings
+    if report.blocked:
+        out["blocked"] = report.blocked
+    if report.path_effect:
+        out["path_effect"] = report.path_effect
+    if report.flaky_rate:
+        out["flaky_rate"] = report.flaky_rate
+    return out
 
 
 __all__ = ["bar", "render", "sparkline", "to_json"]
