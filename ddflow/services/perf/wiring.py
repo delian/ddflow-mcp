@@ -15,7 +15,7 @@ from ddflow.core import perfdetect
 from ddflow.services.metrics.providers import Context
 from ddflow.services.metrics.summary import gate_durations
 
-from . import budgets, flakyrate, path_effect, prop_flow, prop_tests, retention
+from . import budgets, flakyrate, path_effect, prop_flow, prop_tests, retention, store
 
 
 def _detect_knobs(pm: PerfMetricsConfig) -> perfdetect.DetectKnobs:
@@ -235,7 +235,7 @@ def maintain_rings(
     cfg: PerfMetricsConfig | None = None,
 ) -> list[str]:
     """Run ``retention.compact`` across all local perf rings under ``repo``."""
-    perf_dir = repo / ".ddflow" / "local" / "perf"
+    perf_dir = store.ring_path(repo, "_").parent
     if not perf_dir.exists():
         return []
     notes: list[str] = []
