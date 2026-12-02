@@ -39,6 +39,15 @@ def test_gitlab_base_queued_true_when_trains_and_merged_results_enabled(monkeypa
     assert gl.base_queued("main") is True
 
 
+def test_gitlab_base_queued_true_when_ff_train_without_merged_results(monkeypatch):
+    """Fast-forward merge trains (merge_method='ff') can queue without merged-results pipelines."""
+    gl = _gitlab(
+        monkeypatch,
+        {"merge_trains_enabled": True, "merge_pipelines_enabled": False, "merge_method": "ff"},
+    )
+    assert gl.base_queued("main") is True
+
+
 def test_gitlab_base_queued_true_when_merge_pipelines_omitted(monkeypatch):
     """If merge_pipelines_enabled is absent, stay conservative and treat train as active."""
     gl = _gitlab(monkeypatch, {"merge_trains_enabled": True})
