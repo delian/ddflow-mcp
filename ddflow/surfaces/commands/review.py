@@ -194,8 +194,11 @@ def _one_item_and_gate(a, ids: list[str]) -> tuple[list[str], str] | None:
     gate = a.gate or ""
     raw = list(getattr(a, "_argv", []) or [])
     after_dash = set(raw[raw.index("--") + 1 :]) if "--" in raw else set()
-    if any(tok.startswith("-") and tok not in after_dash for tok in ids):
-        bad = next(tok for tok in ids if tok.startswith("-") and tok not in after_dash)
+    bad = next(
+        (tok for i, tok in enumerate(ids) if tok.startswith("-") and (i > 0 or tok not in after_dash)),
+        None,
+    )
+    if bad is not None:
         print(
             f"{bad!r} looks like a flag, not an item or gate name; "
             "pass options like `--agent NAME` before `review` (e.g. `ddflow --agent NAME review ...`)",

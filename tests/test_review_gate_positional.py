@@ -68,6 +68,7 @@ def test_flag_like_agent_token_after_review_is_refused_and_never_recorded(repo):
         (("review", "T1", "--agent myagent"), "--agent myagent"),
         (("review", "T1", "--gate", "--agent myagent"), "--agent myagent"),
         (("review", "T1", "--gate", "--agent", "myagent"), "expected one argument"),
+        (("review", "T1", "--", "--agent"), "--agent"),
         (("review", "--agent myagent"), "--agent myagent"),
     ):
         code, out, err = run_cli(repo, *argv)
