@@ -22,6 +22,7 @@ system temp directory is used only when the operator opts in (``[tmp].allow_syst
 from __future__ import annotations
 
 import contextlib
+import errno
 import re
 import stat
 import sys
@@ -721,6 +722,10 @@ def finish_pytest_run(repo: Path, cfg: Config, current: Path, *, green: bool, no
     return RunEnd(current.name, got.bytes, got.files, green, tuple(kept), tuple(removed))
 
 
+#: errno of a directory another writer refilled (or replaced) while it was being removed.
+_REFILLED = (errno.ENOTEMPTY, errno.EEXIST, errno.EISDIR, errno.ENOTDIR, errno.EBUSY)
+
+
 def _race_warning(got: Usage, what: str = "the temporary cache") -> str:
     return (
         f"{what} changed while it was measured ({got.skipped} entries vanished or "
@@ -757,7 +762,9 @@ def trim_cache(repo: Path, cfg: Config, warnings: list[str] | None = None) -> in
             )
         except FileNotFoundError:
             continue  # another lane removed it first: the aim is reached
-        except OSError as exc:  # a writer refilled it while it was emptied: the next run trims it
-            if warnings is not None:
+        except OSError as exc:
+            if exc.errno not in _REFILLED:  # not a race (permissions, read-only): visible
+                raise TmpError(f"the temporary cache could not be emptied: {exc.strerror}") from exc
+            if warnings is not None:  # a writer refilled it while it was emptied: trimmed next run
                 warnings.append(f"the temporary cache could not be fully emptied ({exc.strerror})")
     return got.bytes
