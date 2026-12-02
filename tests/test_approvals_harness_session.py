@@ -113,7 +113,7 @@ def test_configured_alias_reads_only_the_declared_store(log, cfg, tmp_path, monk
     )
     row = _file(log, cfg)
     yes, _ = H.labels(row["id"])
-    _kilo_db(cfg, [_kilo_question(row["text"], yes)], store)
+    _kilo_db(cfg, [_kilo_question(row["text"], yes)], store, basetemp=tmp_path)
 
     reads = []
     real_rows = H.read_only_rows
