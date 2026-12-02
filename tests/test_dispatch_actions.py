@@ -428,6 +428,7 @@ def test_launch_budget_downgrade_removes_delegated_launch(cfg):
         "verb": "refill",
         "state": "actionable",
         "mode": "auto",
+        "attempt_budget": 4,
         "agent_action": {"instruction": "launch READY"},
         "next_call": {"cli": "ddflow claim READY"},
     }
@@ -435,8 +436,11 @@ def test_launch_budget_downgrade_removes_delegated_launch(cfg):
     assert result["mode"] == "ask"
     assert result["state"] == "waiting_operator"
     assert result["owner"] == "operator"
+    assert result["attempt_budget"] == 0
+    assert result["next_call"] == original["next_call"]
     assert "agent_action" not in result
     assert "agent_action" in original
+    assert original["attempt_budget"] == 4
 
 
 def test_approve_off_never_validates_or_emits_malformed_approval(cfg, monkeypatch):
@@ -521,6 +525,7 @@ def test_launch_allowance_uses_actual_recent_launch_history(repo):
     assert blocked[0]["state"] == "waiting_operator"
     assert blocked[0]["owner"] == "operator"
     assert blocked[0]["blocker"]["kind"] == "launch_budget"
+    assert blocked[0]["attempt_budget"] == 0
 
 
 @pytest.mark.parametrize("ts", ["1970-01-01T00:16:40+00:00", "1970-01-01T00:16:40.5+00:00"])
