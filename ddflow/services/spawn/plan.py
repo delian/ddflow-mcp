@@ -23,15 +23,15 @@ or that a cap forbids, is a ``refused`` entry that names the exact next call (r-
 from __future__ import annotations
 
 import shlex
-from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
 from ...config_sections.naming import NamingConfig
 from ...config_sections.spawn import SpawnConfig
-from ...core import agentname, naming
+from ...core import naming
 from . import runroute as RR
 from .facts import BINARY, BRIEF, PROMPT_FILE, Facts, native_safety_why, native_task_name
+from .identity import agent_name, identity_for, identity_refusal
 from .runroute import DIR, RunInfo
 
 SCHEMA = "spawn_plan@1"
@@ -137,53 +137,6 @@ class Plan:
 
 def _refuse(p: Plan, code: str, reason: str, nxt: str) -> None:
     p.refused.append({"code": code, "reason": reason, "next": nxt})
-
-
-class ResumeRequiresCLI(naming.NameRefused):
-    def __init__(self, name: str, item: str) -> None:
-        self.next_call = shlex.join(["ddflow", "--agent", name, "brief", item])
-        super().__init__(f"resume the worktree under its recorded CLI identity {name!r}")
-
-
-def identity_refusal(exc: naming.NameRefused, retry: str) -> dict[str, str]:
-    """One configuration or collision refusal for all launch routes."""
-    if isinstance(exc, ResumeRequiresCLI):
-        return {"code": "resume_requires_cli", "reason": str(exc), "next": exc.next_call}
-    if isinstance(exc, naming.NameCollision):
-        return {"code": "identity_collision", "reason": str(exc), "next": retry}
-    return {
-        "code": "identity_configuration",
-        "reason": str(exc),
-        "next": "ddflow config --explain --filter naming",
-    }
-
-
-def agent_name(
-    spec: Spec,
-    *,
-    config: Any | None = None,
-    taken: Iterable[str] = (),
-    current: str = "",
-    hostname: str = "",
-    reserve: Callable[[str], None] | None = None,
-) -> str:
-    """One fresh launch identity under the shared naming policy (or the recorded resume name).
-
-    Randomness, not a worker/item counter, makes independent identical and offline launches
-    distinct. The caller gathers taken shard, lease and registry identities; every comparison
-    and collision retry stays in ``core.naming``.
-    """
-    if current and not agentname.is_valid(current):
-        raise ResumeRequiresCLI(current, spec.item)
-    return naming.generate(
-        config or NamingConfig(),
-        role=spec.item or "worker",
-        family=spec.worker,
-        hostname=hostname,
-        taken=taken,
-        current=current,
-        reserve=reserve,
-    ).name
 
 
 def _again(spec: Spec, **change: Any) -> str:
@@ -516,17 +469,8 @@ def _unverified(spec: Spec, inp: Inputs, p: Plan, model: str) -> None:
         )
 
 
-def identity_for(name: str) -> dict[str, Any]:
-    return {
-        "agent": name,
-        "env": {"DDFLOW_AGENT": name},
-        "flag": f"--agent {name}",
-        "mcp": {"as_agent": name},
-    }
-
-
-def _describe(spec: Spec, inp: Inputs, p: Plan, profile: str, name: str) -> None:
-    """The caps in force, the worker's identity and the permissions profile, refused or not."""
+def _describe(spec: Spec, inp: Inputs, p: Plan, profile: str) -> None:
+    """The caps and permissions in force even when the request is refused."""
     f = inp.facts
     p.caps = {
         "max_children": inp.spawn.max_children,
@@ -535,7 +479,6 @@ def _describe(spec: Spec, inp: Inputs, p: Plan, profile: str, name: str) -> None
         "budget_usd": spec.budget_usd,
         "budget_ceiling_usd": inp.budget_ceiling,
     }
-    p.identity = identity_for(name)
     p.permissions = {
         "profile": profile,
         "flags": list(f.permissions.get(profile, ())) if f and profile else [],
@@ -647,7 +590,7 @@ def plan(spec: Spec, inp: Inputs) -> Plan:
         p.refused.append(identity_refusal(exc, _again(spec)))
         return p
     profile = _checks(spec, inp, p, model, name)
-    _describe(spec, inp, p, profile, name)
+    _describe(spec, inp, p, profile)
     _unverified(spec, inp, p, model)
     p.run = RR.run_info(spec, inp.remote, inp.run)
     p.considered = _consider(spec, inp, p.run)
@@ -665,6 +608,7 @@ def plan(spec: Spec, inp: Inputs) -> Plan:
         return p
     cwd = _cwd(spec, inp)
     p.route, p.ready = chosen, True
+    p.identity = identity_for(name)
     p.local = not inp.remote and (chosen == "run" or (bool(inp.binary) and chosen == "process"))
     if chosen == "run":
         p.mode = "run"
