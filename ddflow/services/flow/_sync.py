@@ -20,9 +20,11 @@ from ...infra import worktree as W
 from ...infra.log import EventLog
 from .. import completion as CM
 from .. import gates as G
+from .. import red_proof as RP
 from ..cleanup import dispose_tree
 from ..gates import failed_review as GO
 from ..gates import measured as GR
+from ..gates import runner as GL
 from ._core import _state, target
 from ._cut import _sync_releases
 from ._report import Change, SyncReport
@@ -493,7 +495,7 @@ def _apply(
     if not ready:
         rep.waiting.append(_waiting(it.id, info))
         return
-    if _held_for_a_person(cfg, it, info, rep):
+    if _held_back(repo, cfg, log, forge, it, info, rep):
         return
     try:
         # The target's tip BEFORE the forge merges: where a rebase's commits will start.
@@ -562,6 +564,58 @@ def _held_for_a_person(cfg: Config, it: Item, info: FG.PRInfo, rep: SyncReport) 
     row["note"] = "; ".join(x for x in (row.get("note", ""), person.reason) if x)
     if cfg.flow.pr_bot_approvals == "signal" and person.bots:
         row["bot_approvals"] = list(person.bots)
+    rep.waiting.append(row)
+    return True
+
+
+def _held_back(
+    repo: Path,
+    cfg: Config,
+    log: EventLog,
+    forge: FG.Forge,
+    it: Item,
+    info: FG.PRInfo,
+    rep: SyncReport,
+) -> bool:
+    """May ddflow not ask the forge to merge now: no person approved, or the base is red."""
+    return _held_for_a_person(cfg, it, info, rep) or _held_for_red(
+        repo, cfg, log, forge, it, info, rep
+    )
+
+
+def _held_for_red(
+    repo: Path,
+    cfg: Config,
+    log: EventLog,
+    forge: FG.Forge,
+    it: Item,
+    info: FG.PRInfo,
+    rep: SyncReport,
+) -> bool:
+    """True (and the request reported waiting, saying why) while the base is red under ``hold``
+    or the head the forge would merge has not passed standalone (``promiscuous``).
+    Asked right before ddflow's own `forge.merge`, so a newer head or newly-red base is caught."""
+    if cfg.merge.when_main_red not in ("hold", "promiscuous"):
+        return False
+    if cfg.merge.when_main_red == "promiscuous":
+        W.fetch(repo, cfg.flow.remote, it.branch)
+    reason, proof = RP.forge_merge_hold(
+        repo,
+        cfg,
+        _state(log),
+        it.id,
+        base=info.base,
+        head_sha=info.head_sha,
+        tip=lambda: _remote_tip(repo, cfg, info.base),
+        keep_output=GL.run_log_writer(repo, it.id, RP.GATE_ID),
+        queued=lambda: forge.base_queued(info.base),
+    )
+    if proof is not None:
+        rep.changes.append(Change(it.id, "red_proof", proof.text(), info.url))
+    if not reason:
+        return False
+    row = _waiting(it.id, info)
+    row["note"] = "; ".join(x for x in (row.get("note", ""), reason) if x)
     rep.waiting.append(row)
     return True
 

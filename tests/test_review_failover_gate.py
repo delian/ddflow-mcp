@@ -97,6 +97,40 @@ def test_gate_order_entry_limits_the_gate_to_the_named_reviewers(tmp_path):
     assert ev["failover"]["chain"] == ["a"]
 
 
+def test_gate_order_with_no_eligible_reviewer_records_unavailable(repo, log, monkeypatch):
+    from helpers import git
+
+    from ddflow.api import review as api
+    from ddflow.core.model import fold
+
+    log.append("task.added", "T1", {"title": "Review the change"})
+    git(repo, "checkout", "-qb", "review-me")
+    (repo / "change.py").write_text("changed = True\n", encoding="utf-8")
+    git(repo, "add", "change.py")
+    git(repo, "commit", "-qm", "Change")
+    monkeypatch.setenv("DDFLOW_REVIEW_GATE_ORDER", '["critic=other-gate"]')
+    monkeypatch.setattr(
+        RV,
+        "load_reviewers",
+        lambda _repo: [
+            rev("eligible"),
+            RV.Reviewer(name="other-gate", gates=["rubber_duck"]),
+        ],
+    )
+    calls = []
+    monkeypatch.setattr(RV, "review", lambda reviewer, *_a, **_kw: calls.append(reviewer))
+
+    result = api.review(repo, item="T1", gate="critic", branch="review-me")
+
+    assert result.exit == 2
+    assert result.data["outcome"] == "unavailable"
+    assert "[review].gate_order" in result.reason and "other-gate" in result.reason
+    assert calls == []
+    recorded = fold(log.read_all()).items["T1"].gates["critic"]
+    assert recorded.outcome == "unavailable"
+    assert recorded.evidence["failover"]["chain"] == []
+
+
 def test_whole_chain_down_gate_gets_unavailable(tmp_path):
     a, b = rev("a"), rev("b")
     calls = []
@@ -169,3 +203,99 @@ def test_chain_reviewer_is_not_also_marked_degraded():
     plain = {}
     RUN._note_degraded(out, rev("z"), "critic", 3600, plain, lambda s: None)
     assert plain["review_degraded"]
+
+
+def test_gate_order_does_not_print_excluded_reviewers_in_order_line(repo, log, monkeypatch):
+    from helpers import git
+
+    from ddflow.api import review as api
+
+    log.append("task.added", "T1", {"title": "Review the change"})
+    git(repo, "checkout", "-qb", "review-me")
+    (repo / "change.py").write_text("changed = True\n", encoding="utf-8")
+    git(repo, "add", "change.py")
+    git(repo, "commit", "-qm", "Change")
+    monkeypatch.setattr(
+        RV,
+        "load_reviewers",
+        lambda _repo: [
+            RV.Reviewer(name="slow", model="grok-4.7", family="xai", gates=["critic"], priority=90),
+            RV.Reviewer(
+                name="fast",
+                model="gemini-3.5-flash-lite",
+                family="google",
+                gates=["critic"],
+                priority=10,
+            ),
+            RV.Reviewer(
+                name="other",
+                model="kimi-k2",
+                family="moonshot",
+                gates=["critic"],
+                priority=1,
+            ),
+        ],
+    )
+    calls = []
+    monkeypatch.setattr(
+        RV,
+        "review",
+        lambda r, *_a, **_kw: calls.append(r.name) or res(r, RV.REVIEWED),
+    )
+
+    for order_spec in ('["critic=slow"]', '["critic=slow,fast"]'):
+        calls.clear()
+        monkeypatch.setenv("DDFLOW_REVIEW_GATE_ORDER", order_spec)
+        result = api.review(
+            repo, item="T1", gate="critic", branch="review-me", force=True, reason="test"
+        )
+        assert result.exit == 0
+        assert calls == ["slow"]
+        order_lines = [
+            line for line in result.data["text"].splitlines() if line.startswith("→ order ")
+        ]
+        assert order_lines == [], f"unexpected order line for {order_spec}: {order_lines}"
+
+
+def test_priority_default_chain_keeps_chain_order_end_to_end(repo, log, monkeypatch):
+    from helpers import git
+
+    from ddflow.api import review as api
+
+    log.append("task.added", "T1", {"title": "Review the change"})
+    git(repo, "checkout", "-qb", "review-me")
+    (repo / "change.py").write_text("changed = True\n", encoding="utf-8")
+    git(repo, "add", "change.py")
+    git(repo, "commit", "-qm", "Change")
+    monkeypatch.setenv("DDFLOW_REVIEW_PRIORITY_DEFAULT", '["slow"]')
+    monkeypatch.setenv("DDFLOW_AGENT_FAMILY", "google")
+    monkeypatch.setattr(
+        RV,
+        "load_reviewers",
+        lambda _repo: [
+            RV.Reviewer(name="slow", model="grok-4.7", family="xai", gates=["critic"], priority=90),
+            RV.Reviewer(
+                name="other", model="kimi-k2", family="moonshot", gates=["critic"], priority=50
+            ),
+            RV.Reviewer(
+                name="fast",
+                model="gemini-3.5-flash-lite",
+                family="google",
+                gates=["critic"],
+                priority=10,
+            ),
+        ],
+    )
+    calls = []
+    monkeypatch.setattr(
+        RV,
+        "review",
+        lambda r, *_a, **_kw: calls.append(r.name) or res(r, RV.REVIEWED),
+    )
+
+    result = api.review(repo, item="T1", gate="critic", branch="review-me")
+
+    assert result.exit == 0
+    assert calls == ["other", "fast", "slow"]
+    order_lines = [line for line in result.data["text"].splitlines() if line.startswith("→ order ")]
+    assert order_lines == ["→ order (cross-family first, then priority): other, fast, slow"]

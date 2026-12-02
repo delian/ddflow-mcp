@@ -164,6 +164,27 @@ def _delta_kept(it, gate: str, kind: str) -> list | None:
     return [] if kept is None else None
 
 
+def _ready_reviewers(selected, st, gate: str, cfg, say) -> tuple[list[RV.Reviewer], str]:
+    """Give the gate its live pool and the remedy if it has no reviewers."""
+    _say_selection(selected, say)
+    if not selected.reviewers:
+        return [], (
+            f"No reviewer is configured for gate {gate!r}. "
+            + "".join(f"{n}. " for n in selected.notes)
+            + "`ddflow reviewers detect --write` finds local models.\n"
+            "Recording UNAVAILABLE — which is NOT a pass."
+        )
+    revs, shed = _shed_degraded(selected.reviewers, st, gate, cfg.review.degraded_cooldown_s, say)
+    if not revs:
+        return [], (
+            f"Every reviewer for gate {gate!r} is degraded ("
+            + ", ".join(shed)
+            + ") and was shed. Recording UNAVAILABLE — which is NOT a pass. "
+            + "`ddflow doctor` names the degraded reviewers."
+        )
+    return revs, ""
+
+
 def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | the item's tree, and called_from says where the caller stands
     repo: Path,
     *,
@@ -264,29 +285,13 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
     )
     dispatch = RV.ReviewerDispatch()
     selected = dispatch.select(RV.load_reviewers(repo), gate, gates.get(gate))
-    revs = selected.reviewers
-    _say_selection(selected, say)
-    if not revs:
-        return unavailable(
-            f"No reviewer is configured for gate {gate!r}. "
-            + "".join(f"{n}. " for n in selected.notes)
-            + "`ddflow reviewers detect --write` finds local models.\n"
-            "Recording UNAVAILABLE — which is NOT a pass.",
-            how="",
-        )
+    revs, no_reviewers = _ready_reviewers(selected, st, gate, cfg, say)
+    if no_reviewers:
+        return unavailable(no_reviewers, how="")
 
     it = st.items.get(item)
     author_model, _ = _author_model(st, agent, "", cfg)
-    revs, shed = _shed_degraded(revs, st, gate, cfg.review.degraded_cooldown_s, say)
-    if not revs:
-        return unavailable(
-            f"Every reviewer for gate {gate!r} is degraded ("
-            + ", ".join(shed)
-            + ") and was shed. Recording UNAVAILABLE — which is NOT a pass. "
-            + "`ddflow doctor` names the degraded reviewers.",
-            how="",
-        )
-    revs = _order_cross_family_first(revs, author_model, cfg, say)
+    revs = _order_cross_family_first(revs, author_model, cfg, say, gate=gate)
     # The head the diff is taken from, captured BEFORE the diff (B4f5be8179f): a commit
     # landing in between is then in the diff AND after this head, so it is reviewed again
     # by the next delta rather than counted as reviewed by none.
@@ -399,6 +404,10 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
         results.append(res)
         _say_result(say, res, delta_kept)
         _note_degraded(res, r, gate, cfg.review.degraded_cooldown_s, extra_evidence, say)
+
+    if not results:
+        why = extra_evidence.get("failover", {}).get("reason") or f"No reviewer ran for {gate!r}."
+        return unavailable(why, how=how, evidence=extra_evidence)
 
     identifying = _identifying_reviewer(results, author_model, cfg)
     outcome, extra_evidence = _gate_outcome(
