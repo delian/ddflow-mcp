@@ -195,21 +195,7 @@ class FakeMaster:
         return landed
 
 
-def test_fake_master_drains_twelve_proposed_items_and_integrates_their_pins(proj, monkeypatch):  # noqa: F811
-    _configure(
-        proj,
-        ("schedule.parallel", "fixed"),
-        ("schedule.max_parallel_tasks", "3"),
-        ("lease.shared_globs", '["pin.txt"]'),
-        ("worktree.auto_sync", "false"),
-        ("gates.unit_tests_scope", "full"),
-    )
-    error, _ = append_config(proj, '[gate.unit_tests]\ncommand = "python check.py"\n')
-    assert not error
-    _fake_fleet(monkeypatch)
-    expected = _workload(proj)
-    master = FakeMaster(proj)
-
+def _fill_initial_slots(master):
     first = master.plan()
     first_ids = [row["item"] for row in first["starts"]]
     assert first_ids[0] == "FIX" and len(first_ids) == 3
@@ -222,12 +208,15 @@ def test_fake_master_drains_twelve_proposed_items_and_integrates_their_pins(proj
     assert nudge.decide(first, cursor, master.clock.wall(), cooldown_s=1)[0] == ""
     master.follow_starts(first)
     assert not master.plan()["starts"]
+    return holder, waiter
 
+
+def _restore_parked_work(master, holder, waiter):
     stopped_lane, _ = master.trees["STOPPED"]
     stalled_lane, _ = master.trees[holder]
     master.park("STOPPED", "Fake worker stopped before it could finish")
 
-    _configure(proj, ("schedule.max_parallel_tasks", "1"))
+    _configure(master.repo, ("schedule.max_parallel_tasks", "1"))
     assert ("YIELD", stalled_lane) in {
         (move["verb"], move["lane"]) for move in master.plan()["moves"]
     }
@@ -239,7 +228,7 @@ def test_fake_master_drains_twelve_proposed_items_and_integrates_their_pins(proj
     first_landing = master.land_head()
     assert first_landing.subject == "FIX"
 
-    _configure(proj, ("schedule.max_parallel_tasks", "3"))
+    _configure(master.repo, ("schedule.max_parallel_tasks", "3"))
     resumes = {
         resume.item: resume
         for resume in master.supervision(
@@ -264,14 +253,8 @@ def test_fake_master_drains_twelve_proposed_items_and_integrates_their_pins(proj
     master.enqueue("STOPPED")
     assert master.supervision().merge_order == (holder, "STOPPED")
 
-    for _ in expected[1:]:
-        master.land_head()
-        plan = master.plan()
-        master.follow_starts(plan)
-        for start in plan["starts"]:
-            master.prepare(start["item"])
-            master.enqueue(start["item"])
 
+def _assert_completed(master, expected, holder, waiter):
     assert not master.plan()["starts"]
     assert not master.supervision().merge_order
     events = master.log.read_all()
@@ -293,5 +276,32 @@ def test_fake_master_drains_twelve_proposed_items_and_integrates_their_pins(proj
     assert master.started.count("STOPPED") == master.started.count(holder) == 2
     assert set(master.started) == set(expected)
     assert len(master.started) == len(expected) + 2
-    subprocess.run([sys.executable, "gen.py", "--check"], cwd=proj, check=True)
-    assert "13 knobs" in (proj / "pin.txt").read_text(encoding="utf-8")
+    subprocess.run([sys.executable, "gen.py", "--check"], cwd=master.repo, check=True)
+    assert "13 knobs" in (master.repo / "pin.txt").read_text(encoding="utf-8")
+
+
+def test_fake_master_drains_twelve_proposed_items_and_integrates_their_pins(proj, monkeypatch):  # noqa: F811
+    _configure(
+        proj,
+        ("schedule.parallel", "fixed"),
+        ("schedule.max_parallel_tasks", "3"),
+        ("lease.shared_globs", '["pin.txt"]'),
+        ("worktree.auto_sync", "false"),
+        ("gates.unit_tests_scope", "full"),
+    )
+    error, _ = append_config(proj, '[gate.unit_tests]\ncommand = "python check.py"\n')
+    assert not error
+    _fake_fleet(monkeypatch)
+    expected = _workload(proj)
+    master = FakeMaster(proj)
+
+    holder, waiter = _fill_initial_slots(master)
+    _restore_parked_work(master, holder, waiter)
+    for _ in expected[1:]:
+        master.land_head()
+        plan = master.plan()
+        master.follow_starts(plan)
+        for start in plan["starts"]:
+            master.prepare(start["item"])
+            master.enqueue(start["item"])
+    _assert_completed(master, expected, holder, waiter)
