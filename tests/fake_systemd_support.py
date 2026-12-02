@@ -66,7 +66,8 @@ exec "$@"
 FAKE_CTL = """#!/bin/sh
 echo "systemctl $*" >> "$FAKE_SD_LOG"
 if [ "$*" = "--user list-units --type=scope --all --no-legend" ]; then
-  while IFS= read -r unit; do
+  [ -r "$FAKE_SD_TAKEN" ] || exit 1
+  while IFS= read -r unit || [ -n "$unit" ]; do
     [ -n "$unit" ] && printf '%s.scope loaded active running fixture\\n' "$unit"
   done < "$FAKE_SD_TAKEN"
   exit 0

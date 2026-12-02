@@ -149,7 +149,7 @@ def test_a_migrated_tool_reproduces_its_CLI_json_exactly(
     if tool == "ddflow_doctor":
         # Both calls must see the same suite scope even while other lanes run CI.
         _, taken = fake_systemd_support.install(tmp_path, monkeypatch)
-        taken.write_text(f"{scope_name}\n", encoding="utf-8")
+        taken.write_text(scope_name, encoding="utf-8")
     # A fixed probe result for every companion, so neither surface shells out to detect
     # one. Each probe runs the real tool (npx, docker, ...) with a timeout, and two live
     # probes need not agree: under load one times out (`unknown`) while the other
