@@ -40,6 +40,15 @@ def _lease_keeper(log, cfg, it) -> Callable[[], None] | None:
 _fail_fast = TS.fail_fast
 
 
+def _stops_early(gdef, cwd: Path) -> bool:
+    """Whether the gate's run stops at its first failure, by its command, by the project's pytest
+    config in ``cwd`` or by the `PYTEST_ADDOPTS` of the gate's own environment: such a run
+    names one failure, not all of them, so neither attribution nor a flake verdict may rest on it."""
+    return _fail_fast(gdef.command) or TS.configured_fail_fast(
+        cwd, str((gdef.env or {}).get("PYTEST_ADDOPTS", ""))
+    )
+
+
 def _note_logged(ev: dict[str, Any], n: int | None) -> None:
     """Say in the evidence how many flakes reached the log, or that it could not be written."""
     if n is None:

@@ -44,3 +44,16 @@ def test_a_config_that_goes_on_and_an_environment_that_stops(tmp_path) -> None:
     assert TS.configured_fail_fast(tmp_path) is False
     assert TS.configured_fail_fast(tmp_path, "-x") is True
     assert TS.configured_fail_fast(tmp_path / "missing") is False
+
+
+def test_the_gate_path_asks_command_config_and_the_gates_own_environment(tmp_path) -> None:
+    from ddflow.services.gates.defs import GateDef
+
+    plain = GateDef(id="unit_tests", command="pytest -q")
+    assert GE._stops_early(plain, tmp_path) is False
+    assert GE._stops_early(GateDef(id="u", command="pytest -qx"), tmp_path) is True
+    assert GE._stops_early(
+        GateDef(id="u", command="pytest", env={"PYTEST_ADDOPTS": "-x"}), tmp_path
+    )
+    (tmp_path / "pytest.ini").write_text("[pytest]\naddopts = --exitfirst\n")
+    assert GE._stops_early(plain, tmp_path) is True
