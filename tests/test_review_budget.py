@@ -504,6 +504,22 @@ def test_combined_review_approval_request_progress_is_neutral_until_approved(rep
     assert "combined review charged one full round to each gate" in approved.data["text"]
     assert _rounds(repo, "critic") == 2 and _rounds(repo, "rubber_duck") == 2
 
+    spent_progress: list[str] = []
+    spent = api.review(
+        repo,
+        gate="rubber_duck,critic",
+        item="T1",
+        full=True,
+        force=True,
+        reason="re-review after spent",
+        approval=row["id"],
+        agent="bot",
+        on_progress=spent_progress.append,
+    )
+    assert spent.exit == REFUSED and "explicitly approved" not in "\n".join(spent_progress).lower()
+    assert "pending" in spent_progress[0].lower()
+    assert "combined review charged no round to any gate" in spent.data["text"]
+
 
 def test_set_beside_append_applies_only_the_set_so_only_it_is_reported(repo, tmp_path):
     """Probe for a review finding: `configure` returns after `set`, the append is never
