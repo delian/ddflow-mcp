@@ -237,12 +237,13 @@ def probe_members(
     probes = _Probes(repo, base_sha, list(members), ids, run, max_probes, present)
     try:
         found = _search(probes, list(range(len(members))))
+        # A change without which the test is not even there only provides it: it is context,
+        # and blaming it would send the developer to a passing test addition. The checks that
+        # tell may hit the cap or a flake like any other probe.
+        context = [i for i in found if len(found) > 1 and probes.provides_test(found, i)]
     except _Stop as stop:
         suspects = () if stop.state == PREEXISTING else names
         return Culprit(stop.state, stop.why, suspects=suspects, probes=probes.spent, failing=ids)
-    # A change without which the test is not even there only provides it: it is context, and
-    # blaming it would send the developer to a passing test addition.
-    context = [i for i in found if len(found) > 1 and probes.provides_test(found, i)]
     if len(context) == len(found):
         context = []
     bad = tuple(names[i] for i in found if i not in context)

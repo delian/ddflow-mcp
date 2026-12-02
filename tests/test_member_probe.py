@@ -640,3 +640,26 @@ def test_a_change_that_adds_one_test_and_breaks_another_is_a_culprit(repo):
     )
     assert out.data["polluters"] == [both[:12]]
     assert out.data["context"] == []
+
+
+def test_the_cap_reached_while_telling_context_is_a_structured_answer(repo):
+    base, members = range_of(repo, 5)
+    run = broken_when("m1.txt", "m3.txt", "m4.txt")
+
+    def smallest(**kw) -> int:
+        low, high = 3, 60  # a larger cap never turns a found answer into a stop
+        while low < high:
+            mid = (low + high) // 2
+            if find(repo, base, members, run, max_probes=mid, **kw).state == MP.FOUND:
+                high = mid
+            else:
+                low = mid + 1
+        return low
+
+    search_only = smallest()
+    with_context = smallest(present=lambda t, i: True)
+    assert with_context > search_only  # the context check costs probes of its own
+    short = find(repo, base, members, run, max_probes=search_only, present=lambda t, i: True)
+    assert short.state == MP.CAP
+    assert (short.culprits, short.cleared) == ((), ())
+    assert short.suspects == tuple(m.name for m in members)
