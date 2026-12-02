@@ -185,6 +185,12 @@ def test_gitleaks_config_defines_cloud_account_identity_uuid_rule() -> None:
     assert _has_non_placeholder_identity_uuid(
         f'{{"env":"{{\\"{_ORG_KEY}\\":\\"{uuid.uuid4()}\\"}}"}}', rx, excused
     )
+    assert _has_non_placeholder_identity_uuid(
+        f'{{"organization": {{\n  "uuid": "{uuid.uuid4()}"\n}}}}', rx, excused
+    )
+    assert _has_non_placeholder_identity_uuid(
+        f'account_uuids: [\n  "{uuid.uuid4()}"\n]', rx, excused
+    )
     assert _has_non_placeholder_identity_uuid(f"{{'{_ACCT_KEY}': '{uuid.uuid4()}'}}", rx, excused)
     assert _has_non_placeholder_identity_uuid(f"account_uuids:\n  - {uuid.uuid4()}", rx, excused)
     assert _has_non_placeholder_identity_uuid(
@@ -227,6 +233,7 @@ def test_baseline_contains_only_existing_ddflow_blobs_and_never_grows() -> None:
     assert _baseline_growth_violations({"a", "b"}, {"a"}) == []
     assert _baseline_growth_violations({"a", "b"}, {"a", "c"}) == ["c"]
     env = _isolated_git_env()
+    checked = False
     for ref in ("origin/main", "main"):
         base_sha = subprocess.run(
             ["git", "-C", str(ROOT), "merge-base", ref, "HEAD"],
@@ -252,7 +259,13 @@ def test_baseline_contains_only_existing_ddflow_blobs_and_never_grows() -> None:
                 }
                 added = _baseline_growth_violations(prev_set, allowlist)
                 assert not added, f"baseline must only shrink, never grow: {added[:5]}"
+                checked = True
+            else:
+                # Baseline does not exist on the base ref yet (initial introduction PR).
+                checked = True
             break
+    if not checked:
+        pytest.skip("base ref origin/main or main unavailable in shallow checkout")
 
 
 def test_no_new_tracked_file_holds_a_cloud_account_or_org_uuid() -> None:
