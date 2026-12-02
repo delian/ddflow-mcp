@@ -6,12 +6,30 @@ A lane's private home is the user: its agent owns that tree between launches."""
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import errno
 import os
 import secrets
 import stat
 from pathlib import Path
 from typing import Any
+
+_RENAME_NOREPLACE = 1
+_LIBC: Any = None
+try:
+    _libc = ctypes.CDLL(None, use_errno=True)
+    if hasattr(_libc, "renameat2"):
+        _libc.renameat2.argtypes = [
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_uint,
+        ]
+        _libc.renameat2.restype = ctypes.c_int
+        _LIBC = _libc
+except OSError:
+    _LIBC = None
 
 
 class NotRemoved(OSError):
@@ -114,23 +132,23 @@ def write_beneath(
 
 def _restore_from_quarantine(dfd: int, qfd: int, name: str, is_dir: bool) -> None:
     """Restore ``name`` from ``qfd`` back to ``dfd`` without overwriting an entry that a
-    concurrent writer may have placed at ``dfd/name`` in the meantime."""
-    if not is_dir:
-        try:
-            os.link(name, name, src_dir_fd=qfd, dst_dir_fd=dfd, follow_symlinks=False)
-        except FileExistsError:
+    concurrent writer may have placed at ``dfd/name`` in the meantime. Uses atomic
+    ``renameat2(RENAME_NOREPLACE)`` when supported, or ``os.link`` + ``os.unlink`` for
+    non-directories; never falls back to a replacing ``os.rename``."""
+    if _LIBC is not None:
+        rc = _LIBC.renameat2(qfd, os.fsencode(name), dfd, os.fsencode(name), _RENAME_NOREPLACE)
+        if rc == 0:
             return
-        except OSError:
-            pass
-        else:
+        err = ctypes.get_errno()
+        if err == errno.EEXIST:
+            return
+        if err not in (errno.ENOSYS, errno.EINVAL):
+            return
+    if not is_dir:
+        with contextlib.suppress(OSError):
+            os.link(name, name, src_dir_fd=qfd, dst_dir_fd=dfd, follow_symlinks=False)
             with contextlib.suppress(OSError):
                 os.unlink(name, dir_fd=qfd)
-            return
-    try:
-        os.stat(name, dir_fd=dfd, follow_symlinks=False)
-    except FileNotFoundError:
-        with contextlib.suppress(OSError):
-            os.rename(name, name, src_dir_fd=qfd, dst_dir_fd=dfd)
 
 
 def unlink_beneath(root: Path | str, rel: Path | str) -> bool:

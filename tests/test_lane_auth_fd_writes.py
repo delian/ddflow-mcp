@@ -308,3 +308,43 @@ def test_unlink_beneath_handles_long_filename_and_non_replacing_restore(tmp_path
         fsio.unlink_beneath(root, REL)
     monkeypatch.undo()
     assert (root / REL).read_bytes() == b"fresh"
+
+
+def test_directory_restore_does_not_overwrite_concurrent_directory(tmp_path, monkeypatch):
+    root = tmp_path / "lane"
+    (root / ".claude").mkdir(parents=True)
+    fsio.write_beneath(root, REL, b"old", mode=0o400)
+    real_stat = os.stat
+    stage = {"n": 0}
+
+    def racing_stat(path, *a, **kw):
+        res = real_stat(path, *a, **kw)
+        if Path(str(path)).name == REL.name and kw.get("dir_fd") is not None:
+            stage["n"] += 1
+            if stage["n"] == 1:
+                (root / REL).chmod(0o600)
+                (root / REL).unlink()
+                (root / REL).mkdir()
+                ((root / REL) / "quarantined").write_text("q")
+            elif stage["n"] == 2:
+                (root / REL).mkdir()
+        return res
+
+    monkeypatch.setattr(os, "stat", racing_stat)
+    with pytest.raises(fsio.NotRemoved):
+        fsio.unlink_beneath(root, REL)
+    monkeypatch.undo()
+    assert (root / REL).is_dir() and not ((root / REL) / "quarantined").exists()
+
+    # Without renameat2 (_LIBC=None), directory restore never calls replacing os.rename.
+    import shutil
+
+    shutil.rmtree(root / REL)
+    fsio.write_beneath(root, REL, b"old", mode=0o400)
+    stage["n"] = 0
+    monkeypatch.setattr(fsio, "_LIBC", None)
+    monkeypatch.setattr(os, "stat", racing_stat)
+    with pytest.raises(fsio.NotRemoved):
+        fsio.unlink_beneath(root, REL)
+    monkeypatch.undo()
+    assert (root / REL).is_dir() and not ((root / REL) / "quarantined").exists()
