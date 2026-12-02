@@ -60,17 +60,14 @@ def file_failures(
     with a bounded tail of the failing check (CL-run-events)."""
     _log, cfg, st = _load(repo, agent)
     branch = MW.base_branch(repo, cfg, getattr(st.items.get(owner[0]), "base", ""))
-    scope = MW.bug_branch(repo, branch)
+    scope = MW.bug_scope(repo, branch)
     filed: list[str] = []
     fixes: dict[str, str] = {}
     failing = [c for c in res.checks if not c.ok]
     for c in failing:
-        bid = CI.bug_id(c.id, cfg, branch=scope)
-        # Open under the base id or under any sha-suffixed re-file of it: one bug while open.
-        if any(b.open and CI.is_filing_of(k, bid, cfg) for k, b in st.bugs.items()):
+        if any(st.bugs[bid].open for bid in scope.filings(st, cfg, c.id)):
             continue
-        if bid in st.bugs:  # fixed before and failing again: a new bug, not a reopening
-            bid = CI.refile_id(bid, res.sha)
+        bid = scope.filing_id(st, cfg, c.id, res.sha)
         out = bug_found(
             repo,
             id=bid,
@@ -83,6 +80,7 @@ def file_failures(
             answer=Answer(relation="new"),
             agent=agent,
             item=owner[0],
+            test_base=scope.branch,
             evidence=_owner_evidence(owner, c),
         )
         if out.ok:

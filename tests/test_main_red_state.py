@@ -506,6 +506,42 @@ def test_main_file_tracks_identical_suite_failures_for_each_branch(repo: Path) -
     assert MW.current(repo, Config.load(repo), _state(repo)).bugs == tuple(release_filed)
 
 
+def test_historical_release_check_bug_clears_only_its_recorded_branch(repo: Path) -> None:
+    _, main, release = _diverged_branches(repo)
+    cfg = Config.load(repo)
+    log = EventLog(repo)
+    bid = CI.bug_id("ruff check", cfg)
+    log.append("worktree.created", "release-item", {"base": "refs/heads/release/2.x"})
+    log.append("bug.found", bid, {"item": "release-item"})
+    st = _state(repo)
+    st.ci_results.extend([_bad(main, "ruff check"), _bad(release, "ruff check")])
+
+    assert MW.current(repo, cfg, st, branch="release/2.x").bugs == (bid,)
+    assert MW.current(repo, cfg, st, branch="main").bugs == ()
+    st.bugs[bid].fixed_at = "2026-11-22T11:00:00+00:00"
+    assert not MW.current(repo, cfg, st, branch="release/2.x").red
+    assert MW.current(repo, cfg, st, branch="main").red
+
+
+def test_historical_release_suite_bug_dedupes_only_its_recorded_branch(repo: Path) -> None:
+    first, main, release = _diverged_branches(repo)
+    _record(repo, first, {})
+    for head in (main, release):
+        _record(repo, head, {"t::same": "bang"})
+    log = EventLog(repo)
+    legacy = CI.bug_id(MW.suite_check_id(("t::same",)), Config.load(repo))
+    log.append("worktree.created", "release-item", {"base": "release/2.x"})
+    log.append("bug.found", legacy, {"item": "release-item"})
+    assert run_cli(repo, "config", "worktree.base_ref", "release/2.x")[0] == 0
+
+    assert MW.current(repo, Config.load(repo), _state(repo)).bugs == (legacy,)
+    assert MS.file_red(repo)["bugs"] == []
+    assert run_cli(repo, "config", "worktree.base_ref", "main")[0] == 0
+    main_filed = MS.file_red(repo)["bugs"]
+    assert len(main_filed) == 1 and main_filed != [legacy]
+    assert MW.current(repo, Config.load(repo), _state(repo)).bugs == tuple(main_filed)
+
+
 def test_current_reads_head_history_and_the_store_of_a_real_repository(repo: Path) -> None:
     _init(repo)
     first = _git(repo, "rev-parse", "HEAD")
