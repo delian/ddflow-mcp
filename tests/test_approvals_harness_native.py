@@ -621,10 +621,7 @@ def test_relative_and_symlinked_roots_still_discover_real_transcripts(tmp_path, 
     assert transcript_files([alias], 0) == [alias / "answer.jsonl"]
 
 
-@pytest.mark.parametrize("escape_and_restore", [False, True])
-def test_a_symlink_substitution_is_closed_at_the_read_boundary(
-    log, cfg, tmp_path, monkeypatch, escape_and_restore
-):
+def _answer_symlink_for_log(log, cfg, tmp_path):
     row = _file(log, cfg)
     yes, _no = H.labels(row["id"])
     root = Path(cfg.approvals.transcript_dirs[0])
@@ -638,6 +635,15 @@ def test_a_symlink_substitution_is_closed_at_the_read_boundary(
         json.dumps(_asked(row["text"])) + "\n" + json.dumps(_answered(row["text"], yes)) + "\n",
         encoding="utf-8",
     )
+    return row, alias, outside
+
+
+@pytest.mark.parametrize("escape_and_restore", [False, True])
+def test_a_symlink_substitution_is_closed_at_the_read_boundary(
+    log, cfg, tmp_path, monkeypatch, escape_and_restore
+):
+    row, alias, outside = _answer_symlink_for_log(log, cfg, tmp_path)
+    local = alias.resolve()
     original_open = Path.open
 
     def swap_for_open(path, *args, **kwargs):
@@ -654,6 +660,40 @@ def test_a_symlink_substitution_is_closed_at_the_read_boundary(
             alias.symlink_to(local)
 
     monkeypatch.setattr(Path, "open", swap_for_open)
+    assert H.find(cfg, row) is None
+
+
+def test_a_restored_alias_cannot_validate_an_external_open_with_changed_stat(
+    log, cfg, tmp_path, monkeypatch
+):
+    # Open out-of-root, restore the alias before resolve(), then swap it back before stat().
+    row, alias, outside = _answer_symlink_for_log(log, cfg, tmp_path)
+    inside = alias.resolve()
+    original_open, original_resolve = Path.open, Path.resolve
+    restored = False
+
+    def open_external(path, *args, **kwargs):
+        nonlocal restored
+        if path != alias:
+            return original_open(path, *args, **kwargs)
+        alias.unlink()
+        alias.symlink_to(outside)
+        opened = original_open(path, *args, **kwargs)
+        alias.unlink()
+        alias.symlink_to(inside)
+        restored = True
+        return opened
+
+    def resolve_then_external(path, *args, **kwargs):
+        if path != alias or not restored:
+            return original_resolve(path, *args, **kwargs)
+        resolved = original_resolve(path, *args, **kwargs)
+        alias.unlink()
+        alias.symlink_to(outside)
+        return resolved
+
+    monkeypatch.setattr(Path, "open", open_external)
+    monkeypatch.setattr(Path, "resolve", resolve_then_external)
     assert H.find(cfg, row) is None
 
 

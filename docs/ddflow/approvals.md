@@ -115,6 +115,30 @@ approval for you): "let agents regenerate the generated pin files without asking
 `approvals.policy_pin_recipes`. Each use is `policy:pins_regenerate` in `ddflow approvals log` and
 `doctor`. The rule has a standing window of its own (`standing_window_s`, opened by its first use and extended by each later one): its uses never open or extend the window of `complete.force` and the other rules, and the window choice in a chat answer is not offered for it.
 
+### Configuring the in-question window choice
+
+A generic in-question window choice is configurable; its displayed duration is not a fixed
+product preference. `[approvals].window_choice_s` is the duration in seconds (default 86400,
+24 hours, bounded by the standing-window cap). `[approvals].window_choice_policy` is the
+standing-rule list placed into `approvals.policy` when a verified, eligible person chooses that
+option. Its default retains `complete_unavailable`, `claim_unavailable`,
+`skip_after_unavailable`, and `accept_baseline_red`. To omit `accept_baseline_red`, choose a
+list without it rather than relying on the primary `policy` list to override the choice.
+
+For example, choose a seven-hour window whose rules cover only unavailable completion:
+
+```toml
+[approvals]
+window_choice_s = 25200
+window_choice_policy = ["complete_unavailable"]
+```
+
+Use `ddflow config --local --set approvals.window_choice_s 25200` and
+`ddflow config --local --set approvals.window_choice_policy '["complete_unavailable"]'`
+(or `ddflow_configure` over MCP). An agent's own `config.set` remains an operator approval.
+The choice writes the configured seconds and rule list only after a verified choice; it never
+makes a raw window flag or a stale policy state authorize a person-only gate.
+
 ## Limits, stated plainly
 
 - **Same user, same host.** The event log is a file the agent's user can write. On one uid an agent

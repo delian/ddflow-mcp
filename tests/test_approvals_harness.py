@@ -74,6 +74,27 @@ def test_the_window_choice_approves_and_enables_the_standing_window(log, cfg, re
     assert data["approvals"]["policy"] == list(H.WINDOW_CHOICE_POLICY)
 
 
+def test_window_choice_uses_configured_duration_and_policies(log, cfg, repo):
+    import tomllib
+
+    cfg.approvals.window_choice_s = 25200
+    cfg.approvals.window_choice_policy = ["complete_unavailable"]
+    row = _file(log, cfg)
+    expected = f"Approve {row['id']} + standing window (7h)"
+    options = H.payload(row, cfg)["questions"][0]["options"]
+    chosen = [option for option in options if "standing window" in option["label"]]
+    assert chosen[0]["label"] == expected
+    assert "7h" in chosen[0]["description"]
+    _transcript(cfg, "chosen", [_asked(row["text"]), _answered(row["text"], expected)])
+
+    ok, message = H.attest(log, cfg, row["id"], repo=repo)
+    assert ok, message
+    assert "7h" in message
+    data = tomllib.loads((repo / ".ddflow" / "config.toml").read_text())
+    assert data["approvals"]["standing_window_s"] == 25200
+    assert data["approvals"]["policy"] == ["complete_unavailable"]
+
+
 def test_an_ineligible_window_answer_is_refused(log, cfg, repo):
     import tomllib
 

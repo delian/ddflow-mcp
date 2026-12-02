@@ -149,7 +149,7 @@ def read_transcript_bytes(candidate: Path, roots: Sequence[Path]) -> bytes:
             opened_stat = os.fstat(opened.fileno())
             device_inode = (opened_stat.st_dev, opened_stat.st_ino)
             current = candidate.resolve()
-            stat = candidate.stat()
+            stat = current.stat(follow_symlinks=False)
             if current != resolved or not contained(current):
                 raise PermissionError("transcript redirected outside its validated source")
             if device_inode != (stat.st_dev, stat.st_ino):

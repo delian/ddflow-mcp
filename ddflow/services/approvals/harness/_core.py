@@ -79,7 +79,7 @@ def labels(ask_id: str) -> tuple[str, str]:
 #: cap) and which generic standing rules it switches on. It is COUNT-independent of the
 #: retry-threshold knob: this is the operator's IN-QUESTION opt-in, the retry rule is the
 #: ask-refused-count fallback.
-WINDOW_CHOICE_HOURS = 24
+WINDOW_CHOICE_HOURS = Config().approvals.window_choice_s // 3600
 WINDOW_CHOICE_POLICY = (
     "complete_unavailable",
     "claim_unavailable",
@@ -87,10 +87,7 @@ WINDOW_CHOICE_POLICY = (
     "accept_baseline_red",
 )
 
-
-def window_label(ask_id: str) -> str:
-    """The third AskUserQuestion option a GENERIC request offers: approve AND open the window."""
-    return f"Approve {ask_id} + standing window ({WINDOW_CHOICE_HOURS}h)"
+window_label = _window_state.window_label
 
 
 def _canon_of(row: dict[str, Any]) -> dict[str, Any]:
@@ -126,10 +123,10 @@ def _generic(cfg: Config, row: dict[str, Any], it: Any = None) -> bool:
     return it is None or row["verb"] != PO.PINS_VERB
 
 
-def _outcome(answer: str, ask_id: str, *, window_allowed: bool = True) -> str | None:
+def _outcome(answer: str, ask_id: str, *, window_allowed: bool = True, cfg: Config | None = None) -> str | None:
     """Approval/denial, or None when a standing-window option was not eligible."""
     yes, no = labels(ask_id)
-    if answer == window_label(ask_id):
+    if answer == window_label(ask_id, cfg):
         return E.APPROVED if window_allowed else None
     if answer == yes:
         return E.APPROVED
@@ -172,11 +169,10 @@ def payload(row: dict[str, Any], cfg: Config, *, state: Any = None) -> dict[str,
     if _generic(cfg, row, it):
         options.append(
             {
-                "label": window_label(row["id"]),
+                "label": window_label(row["id"], cfg),
                 "description": (
                     f"approve this command AND pre-authorise the generic T2 class for "
-                    f"{WINDOW_CHOICE_HOURS}h: sets approvals.standing_window_s and switches on "
-                    f"the generic approvals.policy rules"
+                    f"{_window_state.window_hours(cfg):g}h: set the configured standing window and policy"
                 ),
             }
         )
@@ -326,7 +322,7 @@ def verify(row: dict[str, Any], cfg: Config, *, state=E.STATE_UNSET) -> bool:
         )
     return any(
         _proves(h, row.get("proof"), cfg)
-        and _outcome(h.answer, row["id"], window_allowed=_authorized_window(row, cfg, state=state))
+        and _outcome(h.answer, row["id"], window_allowed=_authorized_window(row, cfg, state=state), cfg=cfg)
         == row.get("outcome")
         for h in hits
     )
@@ -375,7 +371,7 @@ def attest(
             outcome = E.ANSWERED_WORD  # a free-text question: the text is the answer, not a label
             text = hit.answer
     else:
-        outcome = _outcome(hit.answer, ask_id, window_allowed=_generic(cfg, row, item))
+        outcome = _outcome(hit.answer, ask_id, window_allowed=_generic(cfg, row, item), cfg=cfg)
         if outcome is None:
             return False, f"the answer {hit.answer!r} is none of the labels for {ask_id}"
         text = ""
@@ -390,7 +386,7 @@ def attest(
     # repo names where to write the config the window is not enabled, so it must not anchor.
     window_eligible = (
         row["type"] != E.QUESTION
-        and hit.answer == window_label(ask_id)
+        and hit.answer == window_label(ask_id, cfg)
         and _generic(cfg, row, item)
     )
     opened_window = window_eligible and repo is not None
@@ -411,8 +407,8 @@ def attest(
                 repo,
                 CW.SetPairs(
                     (
-                        ("approvals.standing_window_s", WINDOW_CHOICE_HOURS * 3600),
-                        ("approvals.policy", list(WINDOW_CHOICE_POLICY)),
+                        ("approvals.standing_window_s", cfg.approvals.window_choice_s),
+                        ("approvals.policy", list(cfg.approvals.window_choice_policy)),
                     )
                 ),
                 layer="file",
@@ -421,7 +417,7 @@ def attest(
             if res.error:
                 tail = f" (approved, but the standing window could not be enabled: {res.error})"
             else:
-                tail = f"; enabled the standing window for {WINDOW_CHOICE_HOURS}h (generic policy rules on)"
+                tail = f"; enabled the standing window for {_window_state.window_hours(cfg):g}h"
     return True, f"{ask_id} {outcome} by the person who answered in {hit.file} ({hit.at}){tail}"
 
 

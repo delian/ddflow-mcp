@@ -10,6 +10,17 @@ from ... import gate_accept as GA
 from ...ask import engine as E
 
 
+def window_hours(cfg: Config) -> float:
+    """Configured duration of the generic in-question window, in hours."""
+    return cfg.approvals.window_choice_s / 3600
+
+
+def window_label(ask_id: str, cfg: Config | None = None) -> str:
+    """The generic third choice, labelled with the configured opening duration."""
+    hours = window_hours(cfg or Config())
+    return f"Approve {ask_id} + standing window ({hours:g}h)"
+
+
 def _item_for_verification(item_id: str, cfg: Config, *, state=E.STATE_UNSET):
     """Get the named item from the caller's verified fold, or resolve it from the live store."""
     if state is None:
