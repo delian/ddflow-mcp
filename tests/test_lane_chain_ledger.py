@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import pytest
 from conftest import run_cli
 
+from ddflow.core.events import Event
 from ddflow.infra.log import EventLog
 from ddflow.surfaces.mcp import Server
 
@@ -153,3 +155,21 @@ def test_terminal_chain_head_ends_assignment_without_completing_it(repo, verb, c
     _run(repo, "lanes", "assign", "replacement", "--items", "Second")
     _run(repo, "lanes", "assign", "delivery", "--items", "Third")
     assert _assigned_lane(repo)["next_item"] == "Third"
+
+
+def test_assignment_accepts_historical_event_kinds(repo):
+    _run(repo, "init")
+    _run(repo, "task", "add", "First", "--title", "First test task", "--globs", "first.py")
+    old = Event(
+        kind="commit.authored",
+        subject="old-commit",
+        data={},
+        agent="legacy",
+        lamport=1,
+        ts="2020-01-01T00:00:00Z",
+    )
+    old = replace(old, id=old.compute_id())
+    (repo / ".ddflow/events/legacy.jsonl").write_text(old.to_json() + chr(10), encoding="utf-8")
+
+    _run(repo, "lanes", "assign", "delivery", "--items", "First")
+    assert _assigned_lane(repo)["next_item"] == "First"
