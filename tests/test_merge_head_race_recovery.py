@@ -383,5 +383,7 @@ def test_capture_cleanup_denial_probe_detects_capability_bypass(tmp_path, monkey
         path.parent.chmod(mode)
 
     monkeypatch.setattr(Path, "mkdir", permitted_probe_mkdir)
+    if os.name != "nt":
+        monkeypatch.setattr(os, "geteuid", lambda: 1000)  # reach the probe even when run as uid 0
     with pytest.raises(pytest.skip.Exception):
         test_successful_put_back_reports_capture_cleanup_permission_error(tmp_path, monkeypatch)
