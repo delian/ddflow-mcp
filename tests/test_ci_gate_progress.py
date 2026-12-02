@@ -226,3 +226,33 @@ def test_guarded_binds_distinct_run_identity_for_ci_and_restores_env(monkeypatch
 
     assert GR._guarded(None, _cfg(), None, "lane-x", None, "it", "critic", **run) == "done"
     assert seen_ids[2] == "outer-id"
+
+
+def test_progress_text_deterministic_fixture_active_vs_queued_same_agent(tmp_path: Path):
+    import json
+
+    from ddflow.infra import fsio
+    from ddflow.services import suitequeue as SQ
+
+    cfg = _cfg()
+    # Active slot 0 held by agent-a under run-1
+    with fsio.file_lock(tmp_path / f"{SL.NAME}.0.lock", 1.0):
+        SL._write_holder_note(
+            tmp_path / f"{SL.NAME}.0.holder", "agent-a", time.time(), None, "run-1"
+        )
+        # Queued ticket for agent-a under run-2
+        qdir = tmp_path / SL.QUEUE
+        qdir.mkdir(parents=True, exist_ok=True)
+        ticket = qdir / f"{time.time_ns():020d}-agent_a.ticket"
+        SQ.write_note(ticket, "item", 60.0, "agent_a")
+        note = SQ.read_note(ticket)
+        note["run_id"] = "run-2"
+        ticket.write_text(json.dumps(note))
+
+        t1 = SL.progress_text(cfg, "agent-a", 40.0, tmp_path, run_id="run-1")
+        t2 = SL.progress_text(cfg, "agent-a", 15.0, tmp_path, run_id="run-2")
+        t3 = SL.progress_text(cfg, "agent-a", 5.0, tmp_path, run_id="run-3")
+
+    assert "this run holds a suite slot" in t1 and "1 suite running, 1 waiting" in t1
+    assert "queued" in t2 and "holds a suite slot" not in t2 and "1 suite running, 1 waiting" in t2
+    assert "suite lock: 1 suite running, 1 waiting" in t3 and "queued" not in t3
