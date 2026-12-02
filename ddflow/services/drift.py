@@ -155,6 +155,37 @@ def _negative_refs(rng: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(refs)
 
 
+def _merge_base(tree: Path, a: str, b: str) -> str | None:
+    mb = git(tree, "merge-base", a, b)
+    if mb.ok:
+        return mb.out.strip()
+    return "" if mb.code == 1 else None
+
+
+def _diff_names(tree: Path, a: str, b: str) -> set[str] | None:
+    d = git(tree, "-c", "core.quotepath=off", "diff", "--no-renames", "--name-only", a, b)
+    return set(d.out.splitlines()) if d.ok else None
+
+
+def _filter_by_parents(
+    tree: Path, sha: str, p1: str, parents_rest: tuple[str, ...], neg: str, keep: set[str]
+) -> set[str] | None:
+    out = set(keep)
+    for p2 in parents_rest:
+        base_sha = _merge_base(tree, neg, p2)
+        if base_sha is None:
+            return None
+        if not base_sha or base_sha == p1:
+            continue
+        changed = _diff_names(tree, base_sha, sha)
+        if changed is None:
+            return None
+        out &= changed
+        if not out:
+            return set()
+    return out
+
+
 def _merge_paths(
     tree: Path,
     sha: str,
@@ -171,49 +202,28 @@ def _merge_paths(
         anc = git(tree, "merge-base", "--is-ancestor", p1, neg)
         if not anc.ok and anc.code != 1:
             return None
+        base_keep = _filter_by_parents(tree, sha, p1, parents[1:], neg, keep)
+        if base_keep is None:
+            return None
         if anc.ok:
-            # First-parent is already in neg: only filter paths where sha matches neg identically
-            # (e.g. a clean duplicate merge of the same parents), preserving competing resolutions.
-            d = git(
-                tree,
-                "-c",
-                "core.quotepath=off",
-                "diff",
-                "--no-renames",
-                "--name-only",
-                neg,
-                sha,
-            )
-            if not d.ok:
+            neg_diff = _diff_names(tree, neg, sha)
+            if neg_diff is None:
                 return None
-            keep &= set(d.out.splitlines())
-            if not keep:
-                return ()
-            continue
-        for p2 in parents[1:]:
-            mb = git(tree, "merge-base", neg, p2)
-            if not mb.ok:
-                if mb.code == 1:
-                    continue
-                return None
-            base_sha = mb.out.strip()
-            if not base_sha or base_sha == p1:
-                continue
-            d = git(
-                tree,
-                "-c",
-                "core.quotepath=off",
-                "diff",
-                "--no-renames",
-                "--name-only",
-                base_sha,
-                sha,
-            )
-            if not d.ok:
-                return None
-            keep &= set(d.out.splitlines())
-            if not keep:
-                return ()
+            competing: set[str] = set()
+            for p2 in parents[1:]:
+                mb_12 = _merge_base(tree, p1, p2)
+                if mb_12 is None:
+                    return None
+                if mb_12:
+                    p1_changed = _diff_names(tree, mb_12, p1)
+                    if p1_changed is None:
+                        return None
+                    competing |= p1_changed & neg_diff
+            keep &= base_keep | competing
+        else:
+            keep = base_keep
+        if not keep:
+            return ()
     return tuple(p for p in paths if p in keep)
 
 

@@ -278,6 +278,7 @@ def test_a_clean_duplicate_merge_of_same_parents_is_filtered(repo):
     wt = _tree(repo, "feat", "main", "T13")
 
     _git(wt, "merge", "-q", "--no-ff", "-m", "head merge Q", "q")
+    _commit(wt, "src/leased.py", "from-item\n", "item edits after merge")
     _git(repo, "merge", "-q", "--no-ff", "-m", "main merge Q", "q")
 
     r = D.measure(repo, wt, globs=["src/leased.py"])
