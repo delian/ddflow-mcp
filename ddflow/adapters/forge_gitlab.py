@@ -94,12 +94,27 @@ class GitLab:
         return _check(_run(self.repo, ["glab", "api", *args]), what)
 
     def base_queued(self, base: str) -> bool | None:
-        """Whether the project merges through merge trains (a project setting, not per base)."""
+        """Whether the project merges through merge trains (a project setting, not per base).
+
+        Merge-commit trains require merged-results pipelines (``merge_pipelines_enabled``).
+        When that prerequisite is explicitly ``False`` and ``merge_method`` is not ``"ff"``
+        (fast-forward merge trains), an immediate merge is still possible; when
+        ``merge_pipelines_enabled`` is omitted or ``None``, keep the conservative ``True``
+        if trains are on."""
         try:
             d = self._api("-X", "GET", "projects/:id", what="the project's merge settings")
         except (ForgeError, ForgeUnavailable):
             return None
-        return bool((d or {}).get("merge_trains_enabled")) if isinstance(d, dict) else None
+        if not isinstance(d, dict):
+            return None
+        if not d.get("merge_trains_enabled"):
+            return False
+        if d.get("merge_pipelines_enabled") is False and d.get("merge_method") in (
+            "merge",
+            "rebase_merge",
+        ):
+            return False
+        return True
 
     def checks(self, number: int) -> list[CheckRow]:
         """The jobs of the request's head pipeline, one `CheckRow` each (one page)."""
