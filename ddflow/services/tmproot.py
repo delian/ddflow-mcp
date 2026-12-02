@@ -746,4 +746,7 @@ def trim_cache(repo: Path, cfg: Config, warnings: list[str] | None = None) -> in
             )
         except FileNotFoundError:
             continue  # another lane removed it first: the aim is reached
+        except OSError as exc:  # a writer refilled it while it was emptied: the next run trims it
+            if warnings is not None:
+                warnings.append(f"the temporary cache could not be fully emptied ({exc.strerror})")
     return got.bytes

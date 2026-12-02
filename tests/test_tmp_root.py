@@ -421,10 +421,12 @@ def test_a_cache_that_changes_while_listed_is_measured_best_effort_not_refused(
 
     def writer_after_first_entry(path):
         def entries():
+            armed = path == cache / "uv"
             for entry in real_iterdir(path):
                 yield entry
-                if path == cache / "uv":
-                    (cache / "uv" / f"new-{len(list(real_iterdir(path)))}").mkdir()
+                if armed:
+                    armed = False  # one writer step: a created entry changes the directory version
+                    (cache / "uv" / "created-while-listed").mkdir()
 
         return entries()
 
@@ -523,16 +525,16 @@ def test_admission_survives_a_baseline_writer_churning_the_lane_folder(tmp_path)
     lane = TR.lane_dir(repo, cfg, "me", create=True)
     stop = threading.Event()
 
-    def churn():
+    def churn(n):
         i = 0
         while not stop.is_set():
-            d = lane / f"pytest-of-u-{i % 20}"
+            d = lane / f"pytest-of-u-{n}-{i % 20}"
             d.mkdir(exist_ok=True)
             (d / "f").write_bytes(b"z" * 10)
             shutil.rmtree(d, ignore_errors=True)
             i += 1
 
-    writers = [threading.Thread(target=churn) for _ in range(3)]
+    writers = [threading.Thread(target=churn, args=(n,)) for n in range(3)]
     for t in writers:
         t.start()
     try:
@@ -542,3 +544,30 @@ def test_admission_survives_a_baseline_writer_churning_the_lane_folder(tmp_path)
         stop.set()
         for t in writers:
             t.join()
+
+
+def test_a_cache_directory_that_vanishes_while_walked_and_one_refilled_while_emptied(
+    tmp_path, monkeypatch
+):
+    repo, cfg, cache = _cache(tmp_path, cache_max_bytes=10)
+    (cache / "xdg" / "sub").mkdir(parents=True)
+    (cache / "xdg" / "sub" / "f").write_bytes(b"q" * 50)
+    real_iterdir = Path.iterdir
+
+    def vanish_on_list(path):
+        if path == cache / "xdg" / "sub":
+            raise FileNotFoundError(2, "removed by another lane")
+        return real_iterdir(path)
+
+    monkeypatch.setattr(Path, "iterdir", vanish_on_list)
+    got = TR.usage(cache, tolerant=True)
+    assert not got.error and got.skipped >= 1
+    monkeypatch.undo()
+
+    def refilled(child):
+        raise OSError(39, "Directory not empty")
+
+    monkeypatch.setattr(TR.IFS, "rmtree_owned", refilled)
+    warnings: list[str] = []
+    TR.trim_cache(repo, cfg, warnings=warnings)  # no exception; said as a warning
+    assert any("could not be fully emptied" in w for w in warnings)
