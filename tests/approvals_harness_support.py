@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -166,11 +167,14 @@ def _kilo_db(cfg, parts, path=None):
     """A minimal part table at a configured or descriptor-declared isolated path."""
     import time as _time
 
-    path = path or Path(cfg.approvals.transcript_dirs[0])
+    path = Path(path or cfg.approvals.transcript_dirs[0])
+    assert path.resolve().is_relative_to(Path(tempfile.gettempdir()).resolve()), (
+        f"fixture store must be an isolated temporary path, never the operator's database: {path}"
+    )
     path.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(path)
     con.execute(
-        "CREATE TABLE part (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, "
+        "CREATE TABLE IF NOT EXISTS part (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, "
         "time_created INTEGER NOT NULL, data TEXT NOT NULL)"
     )
     for i, part in enumerate(parts):

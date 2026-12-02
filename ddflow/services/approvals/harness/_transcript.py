@@ -1,4 +1,10 @@
-"""JSONL transcript discovery and exact-question answer extraction."""
+"""JSONL transcript discovery and exact-question answer extraction.
+
+Ports and adapters: actual JSONL discovery and SQLite storage signatures live in the existing
+``infra.docindex`` read-only filesystem port. Config/harnessreg supply descriptor data and root
+paths; this service only resolves ownership/parses the presented records. Reading environment
+layers belongs to ``adapters.approval_site``, never to harness-specific aliases.
+"""
 
 from __future__ import annotations
 

@@ -194,6 +194,12 @@ def test_an_ambiguous_declared_store_is_unavailable(cfg, tmp_path, monkeypatch):
     assert H._session_stores(cfg) == []
 
 
+def test_session_fixture_cannot_escape_the_temporary_test_root(cfg):
+    # '/' is an existing non-database; no path or directory is created by the invalid call.
+    with pytest.raises(AssertionError, match="isolated temporary path"):
+        _kilo_db(cfg, [], Path("/"))
+
+
 def test_a_kilo_deny_label_denies(log, cfg):
     row = _file(log, _kilo_cfg(cfg))
     _, no = H.labels(row["id"])
