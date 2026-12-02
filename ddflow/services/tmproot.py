@@ -449,7 +449,11 @@ def ensure_room(repo: Path, cfg: Config, lane: str) -> None:
     the largest subfolders. The system opt-in is not ours to measure."""
     if is_system(repo, cfg):
         return
-    _check(lane_dir(repo, cfg, lane), lane, int(cfg.tmp.max_bytes))
+    warnings: list[str] = []
+    try:
+        _check(lane_dir(repo, cfg, lane), lane, int(cfg.tmp.max_bytes), warnings)
+    finally:
+        _say(warnings)
 
 
 def _check(path: Path, lane: str, cap: int, warnings: list[str] | None = None) -> None:
@@ -480,6 +484,12 @@ def _check(path: Path, lane: str, cap: int, warnings: list[str] | None = None) -
         )
 
 
+def _say(warnings: list[str]) -> None:
+    """Best-effort measurement warnings, on stderr (a gate's captured output)."""
+    for warning in warnings:
+        print(f"ddflow: warning: {warning}", file=sys.stderr)
+
+
 def ensure_room_active() -> None:
     """`ensure_room` for the lane of the open `active` scope (no scope: nothing to bound). What a
     ci scratch tree asks before it makes one, with no config of its own at hand. A best-effort
@@ -488,9 +498,10 @@ def ensure_room_active() -> None:
         path, cap, repo, cfg = _OPEN[-1]
         warnings: list[str] = []
         trim_cache(repo, cfg, warnings)
-        _check(path, path.name, cap, warnings)
-        for warning in warnings:
-            print(f"ddflow: warning: {warning}", file=sys.stderr)
+        try:
+            _check(path, path.name, cap, warnings)
+        finally:
+            _say(warnings)
 
 
 def report(repo: Path, cfg: Config, lane: str) -> dict[str, Any]:

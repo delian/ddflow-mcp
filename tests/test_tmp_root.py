@@ -571,3 +571,20 @@ def test_a_cache_directory_that_vanishes_while_walked_and_one_refilled_while_emp
     warnings: list[str] = []
     TR.trim_cache(repo, cfg, warnings=warnings)  # no exception; said as a warning
     assert any("could not be fully emptied" in w for w in warnings)
+
+
+def test_ensure_room_says_a_race_on_stderr_and_does_not_refuse(tmp_path, monkeypatch, capsys):
+    repo = tmp_path / "proj"
+    cfg = _cfg(max_bytes=10**9)
+    lane = TR.lane_dir(repo, cfg, "me", create=True)
+    (lane / "sub").mkdir()
+    real_iterdir = Path.iterdir
+
+    def vanish(path):
+        if path == lane / "sub":
+            raise FileNotFoundError(2, "gone")
+        return real_iterdir(path)
+
+    monkeypatch.setattr(Path, "iterdir", vanish)
+    TR.ensure_room(repo, cfg, "me")
+    assert "changed while it was measured" in capsys.readouterr().err
