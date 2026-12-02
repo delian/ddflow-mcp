@@ -132,13 +132,21 @@ def _configured_wait(cfg, controller, action, *, kind: str, why: str, instructio
     return bounded
 
 
-def _pending_wait_action(read, stream: dict[str, Any], tools) -> dict[str, Any]:
+def _pending_wait_action(read, stream: dict[str, Any], tools) -> dict[str, Any] | None:
     fingerprint = stream["fingerprint"]
     pending, _done = tools["tick_paths"](read.repo, fingerprint)
     marker = tools["pending_document"](pending)[0]
-    if not isinstance(marker, dict):
-        marker = {}
-    owner = marker.get("reservation") if isinstance(marker.get("reservation"), dict) else {}
+    if (
+        not isinstance(marker, dict)
+        or marker.get("fingerprint") != fingerprint
+        or marker.get("tick_id") != stream["tick_id"]
+        or not isinstance(marker.get("reservation_id"), str)
+        or not marker["reservation_id"]
+        or not isinstance(marker.get("reservation"), dict)
+        or not marker["reservation"]
+    ):
+        return None
+    owner = marker["reservation"]
     who = {
         key: owner.get(key, "") for key in ("session", "boot_id", "pidns", "host", "pid", "start")
     }
@@ -151,7 +159,7 @@ def _pending_wait_action(read, stream: dict[str, Any], tools) -> dict[str, Any]:
         {
             "kind": "pending_reservation",
             "fingerprint": fingerprint,
-            "reservation_id": str(marker.get("reservation_id") or ""),
+            "reservation_id": marker["reservation_id"],
             "path": str(pending),
             "reserver": who,
         }
@@ -189,6 +197,31 @@ def _apply_blocked_cursor(stream: dict[str, Any], since: str) -> None:
     """Suppress a wait only after the current blocker has been reassessed."""
     if since == stream["fingerprint"]:
         stream.update(unchanged=True, actions=[])
+
+
+def _pending_absent(path: Path) -> bool:
+    """Distinguish a missing reservation from one that exists but cannot be read."""
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return True
+    return False
+
+
+def _pending_blocked_view(data: dict[str, Any], action: dict[str, Any], since: str) -> None:
+    total = int(data["actions_total"])
+    data.update(
+        state="blocked",
+        actions=[action],
+        actions_total=total + 1,
+        actions_omitted=total,
+        starts=[],
+        moves=[],
+        chains={"chains": []},
+    )
+    fingerprint = ACT.fingerprint(data["actions"], data["peers"], "blocked", data["caps"])
+    data.update(fingerprint=fingerprint, tick_id=f"tick:{fingerprint}")
+    _apply_blocked_cursor(data, since)
 
 
 def _proof_wait_stream(

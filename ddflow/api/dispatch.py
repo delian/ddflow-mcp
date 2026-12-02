@@ -93,15 +93,16 @@ from .dispatch_projection import (
 )
 from .dispatch_projection import _launches as _projection_launches
 from .dispatch_projection import _stream as _projection_stream
+from .dispatch_reservation import _delete_done_if_same as _reservation_delete_done
 from .dispatch_reservation import (
-    _apply_blocked_cursor,
     _done_tick,
     _observable_reservation,
+    _pending_absent,
+    _pending_blocked_view,
     _pending_document,
     _proof_wait_stream,
     _reservation_for_completion,
 )
-from .dispatch_reservation import _delete_done_if_same as _reservation_delete_done
 from .dispatch_reservation import _pending_process as _classify_pending
 from .dispatch_reservation import _pending_wait_action as _reservation_wait_action
 from .lane_chains import lane_chains
@@ -744,7 +745,7 @@ def _audit_tick_inner(read: _Read, stream: dict[str, Any]) -> bool | None:
     return False
 
 
-def _pending_wait_action(read: _Read, stream: dict[str, Any]) -> dict[str, Any]:
+def _pending_wait_action(read: _Read, stream: dict[str, Any]) -> dict[str, Any] | None:
     return _reservation_wait_action(
         read,
         stream,
@@ -762,6 +763,44 @@ def _apply_drain(read: _Read) -> None:
     read.lane_plan = {"chains": []}
 
 
+def _recover_acted_tick(read: _Read, stream: dict[str, Any]) -> bool:
+    if not _index_dir(read.repo).is_dir() or _refresh_pause_projection(read, stream) is None:
+        return False
+    fingerprint = stream["fingerprint"]
+    if fingerprint not in ACT.acted_fingerprints(read.events):
+        return False
+    _pending, done = _tick_paths(read.repo, fingerprint)
+    if _done_tick(read.log, done, fingerprint, _audit_is_proven):
+        return True
+    if _rebuild_index(read.log, fingerprint=fingerprint) is None:
+        return False
+    return _done_tick(read.log, done, fingerprint, _audit_is_proven) is not None
+
+
+def _tick_blocker(read: _Read, stream: dict[str, Any], since: str) -> O.Outcome | None:
+    try:
+        if _audit_tick(read, stream):
+            return None
+        pending, _done = _tick_paths(read.repo, stream["fingerprint"])
+        if action := _pending_wait_action(read, stream):
+            data = _bounded_result_view(read, stream)
+            _pending_blocked_view(data, action, since)
+            data["text"] = _render([], [], [], data["actions"])
+            return O.nothing(
+                "dispatch",
+                f"pending tick reservation cannot be proven finished: {pending}; audit unavailable",
+                **data,
+            )
+        if _pending_absent(pending) and _recover_acted_tick(read, stream):
+            return None
+    except OSError:
+        pass
+    proof = _proof_wait_stream(read.cfg, read.me, read.repo, since=since)
+    return O.nothing(
+        "dispatch", str(_cold_error(read.cfg)), **_with_legacy_view(proof, mode=read.mode)
+    )
+
+
 def _dispatch_result(read: _Read, since: str) -> O.Outcome:
     stream = _stream(read)
     foreign = {row["lane"] for row in stream.get("peers") or []}
@@ -773,39 +812,11 @@ def _dispatch_result(read: _Read, since: str) -> O.Outcome:
         stream["actions"] = []
         read.rows = []
         read.move_rows = []
-    if _requires_audit(read, stream):
-        if not _audit_tick(read, stream):
-            pending, _done = _tick_paths(read.repo, stream["fingerprint"])
-            if not pending.exists():
-                return O.nothing(
-                    "dispatch",
-                    str(_cold_error(read.cfg)),
-                    **_with_legacy_view(
-                        _proof_wait_stream(read.cfg, read.me, read.repo, since=since),
-                        mode=read.mode,
-                    ),
-                )
-            data: dict[str, Any] = _bounded_result_view(read, stream)
-            data["state"] = "blocked"
-            total = int(data["actions_total"])
-            data["actions"] = [_pending_wait_action(read, stream)]
-            data["actions_total"] = total + len(data["actions"])
-            data["actions_omitted"] = total
-            data["starts"] = []
-            data["moves"] = []
-            data["chains"] = {"chains": []}
-            blocked_fp = ACT.fingerprint(data["actions"], data["peers"], "blocked", data["caps"])
-            data["fingerprint"] = blocked_fp
-            data["tick_id"] = f"tick:{blocked_fp}"
-            # Recheck the reservation before suppressing a repeated wait. Its marker
-            # keeps the original fingerprint so later recovery still returns the work.
-            _apply_blocked_cursor(data, since)
-            data["text"] = _render([], [], [], data["actions"])
-            return O.nothing(
-                "dispatch",
-                f"pending tick reservation cannot be proven finished: {pending}; audit unavailable",
-                **data,
-            )
+    if (
+        _requires_audit(read, stream)
+        and (blocked := _tick_blocker(read, stream, since)) is not None
+    ):
+        return blocked
     data = _bounded_result_view(read, stream)
     if read.monitor_dirty:
         return O.nothing("dispatch", "tick disabled; reconciliation only", **data)
