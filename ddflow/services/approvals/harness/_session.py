@@ -58,7 +58,7 @@ def _legacy_store_for_path(path: str | Path) -> harnessreg.TranscriptStore | Non
 
 def _legacy_question_tool(path: str) -> str:
     store = _legacy_store_for_path(path)
-    return store.question_tool if store is not None else globals().get("KILO_TOOL", "")
+    return store.question_tool if store is not None else __getattr__("KILO_TOOL")
 
 
 def _kilo_dbs(cfg: Config) -> list[Path]:

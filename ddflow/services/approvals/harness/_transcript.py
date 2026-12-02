@@ -338,6 +338,24 @@ def scan(
     ]
 
 
+def _scan_page(cfg: Config, path: Path, ask: dict[str, Any], surfaced: str) -> list[Attested]:
+    """One file's ordinary/native/typed hits in physical row order.
+
+    An unreadable entry is unavailable, not a reason to discard answers from every other root.
+    Lookup errors inside a cached reader are not converted into cached negative answers.
+    """
+    found: list[Attested] = []
+    try:
+        found = scan(path, surfaced, ask["id"], tuple(sorted(_native_tools(cfg, path))))
+    except OSError:
+        pass
+    try:
+        found += scan_typed(path, ask, cfg.approvals.min_digest_chars)
+    except OSError:
+        pass
+    return sorted(found, key=lambda h: h.order)
+
+
 #: What the person types in their own chat: `approve|deny <request id> <first characters of the digest>`
 TYPED = re.compile(r"^\s*(approve|deny)\s+(Q[0-9a-f]+)\s+([0-9a-f]+)\s*$", re.IGNORECASE)
 

@@ -172,9 +172,11 @@ def _kilo_db(cfg, parts, path=None, *, basetemp=None):
 
     path = Path(path or cfg.approvals.transcript_dirs[0])
     root = Path(basetemp) if basetemp is not None else Path(cfg.approvals.transcript_dirs[0]).parent
-    assert path.resolve().is_relative_to(root.resolve()), (
-        f"fixture store must be an isolated pytest/test-configured path, never the operator's database: {path}"
-    )
+    if not path.resolve().is_relative_to(root.resolve()):
+        raise AssertionError(
+            "fixture store must be an isolated temporary path below pytest/test root, "
+            f"never the operator's database: {path}"
+        )
     path.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(path)
     con.execute(

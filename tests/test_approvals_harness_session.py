@@ -287,6 +287,21 @@ def test_a_changed_legacy_question_tool_is_a_new_cache_generation(cfg, tmp_path,
     assert tools == ["question", "other"]
 
 
+def test_legacy_query_uses_lazy_declared_tool_when_checked_filename_does_not_match(
+    cfg, tmp_path, monkeypatch
+):
+    store = tmp_path / "answers.db"
+    _kilo_db(cfg, [_kilo_question("q?", "yes")], store)
+    declared = H.harnessreg.TranscriptStore(
+        "custom", str(tmp_path / "declared" / "kilo.db"), "question"
+    )
+    monkeypatch.setattr(H.harnessreg, "session_stores", lambda root=None: (declared,))
+    rows = H._kilo_question_parts(str(store))
+    assert len(rows) == 1
+    assert rows[0][0] == "prt_1"
+    assert json.loads(rows[0][2])["state"]["status"] == "completed"
+
+
 def test_a_kilo_uncompleted_question_is_not_an_answer(log, cfg):
     row = _file(log, _kilo_cfg(cfg))
     _kilo_db(cfg, [_kilo_question(row["text"], H.labels(row["id"])[0], status="in_progress")])

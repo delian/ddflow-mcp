@@ -33,7 +33,7 @@ from ...actors import resolve_actor
 from ...ask import engine as E
 from .. import policy as PO
 from . import _session, _transcript
-from ._transcript import Attested, scan, scan_typed
+from ._transcript import Attested
 
 WAITING = "nothing to attest yet: "
 VIA = "harness"
@@ -193,17 +193,9 @@ def find_all(cfg: Config, row: dict[str, Any]) -> list[Attested]:
     hits: list[Attested] = []
     surfaced = _surfaced_question(row)
     for path in _transcript._files(cfg, since):
-        page: list[Attested] = []
-        question_tools = tuple(sorted(_transcript._native_tools(cfg, path)))
-        for hit in scan(path, surfaced, row["id"], question_tools):
+        for hit in _transcript._scan_page(cfg, path, row, surfaced):
             if _proves(hit, hit.tool_use_id, cfg):
-                page.append(hit)  # attest only what verification can reproduce under this config
-        page += [
-            hit
-            for hit in scan_typed(path, row, cfg.approvals.min_digest_chars)
-            if _proves(hit, hit.tool_use_id, cfg)
-        ]
-        hits += sorted(page, key=lambda h: h.order)  # physical row order across parser channels
+                hits.append(hit)  # attest only what verification can reproduce under this config
     for store in _session._session_stores(cfg):
         hits += [
             hit

@@ -112,6 +112,18 @@ def test_a_free_text_question_answer_equal_to_window_label_does_not_open_a_windo
     ).get("approvals", {})
 
 
+def test_unreadable_transcript_entry_does_not_hide_other_transcript_files(log, cfg):
+    row = _file(log, cfg)
+    yes, _ = H.labels(row["id"])
+    (Path(cfg.approvals.transcript_dirs[0]) / "projects").mkdir(parents=True, exist_ok=True)
+    (Path(cfg.approvals.transcript_dirs[0]) / "directory.jsonl").mkdir()
+    _transcript(cfg, "answer", [_asked(row["text"]), _answered(row["text"], yes)])
+    assert H.attest(log, cfg, row["id"])[0]
+    got = asks_of(_state(log))[row["id"]]
+    assert got["outcome"] == "approved" and got["proof"] == "U1"
+    assert E.verified_level(got, cfg) == 2
+
+
 def test_an_answer_in_the_transcript_approves_and_the_agent_spends_it(log, cfg):
     row = _file(log, cfg)
     _transcript(cfg, "s1", _approved_row(row))

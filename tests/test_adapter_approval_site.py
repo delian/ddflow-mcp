@@ -57,6 +57,25 @@ def test_system_site_rejects_falsy_malformed_layer_tables(tmp_path, monkeypatch,
     assert site.forbidden(Config(), [layer], lambda path: {"approvals": malformed}) is True
 
 
+def test_system_site_loads_and_honors_well_formed_layer_values(tmp_path, monkeypatch):
+    monkeypatch.delenv("DDFLOW_APPROVALS_FORBID_CHAT_FOR_T3", raising=False)
+    layer = tmp_path / "approval-layer.toml"
+    layer.touch()
+    calls = []
+
+    def load(path):
+        calls.append(path)
+        return {"approvals": {"forbid_chat_for_t3": load.answer}}
+
+    load.answer = True
+    site = SystemApprovalSite()
+    cfg = Config()
+    assert site.forbidden(cfg, [layer], load) is True
+    load.answer = False
+    assert site.forbidden(cfg, [layer], load) is False
+    assert calls == [layer, layer]
+
+
 def test_fake_can_override_the_merged_value_without_ambient_monkeypatches():
     cfg = Config()
     assert FakeApprovalSite(result=True).forbidden(cfg, [], lambda path: {}) is True
