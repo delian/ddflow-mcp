@@ -810,17 +810,21 @@ task still needs `merge`.
 
 ### Changes that cannot alter behaviour run no tests and no ci
 
-On by default, derived from the ACTUAL diff (never the declared globs), no knob to set: a
-task whose change cannot alter behaviour does not start the whole-suite `ci`, the cross-family
-review or a test run.
+On by default and derived from the ACTUAL diff (never the declared globs): a task whose change
+cannot alter behaviour does not start the whole-suite `ci`, the cross-family review (the trivial
+tier of fix-Bbd88c54354, unchanged) or a test run. The switches are `[gates].doc_globs` (what a
+document is; empty turns the documents half off) and `[gates].unit_tests_reads_index` (which
+tests are found by what they read); a dedicated switch for the code half is filed as
+`DX-trivial-tier-knob`.
 
 * **Documents and ddflow's own records** (every path inside `[gates].doc_globs`, or under
   `.ddflow/`, so an event-log-only change counts) run `doc_pipeline`: no `unit_tests`, no `ci`.
   Empty `[gates].doc_globs` turns this off.
 * **Comment-only, format-only and docstring-only code**, with or without documents beside it,
-  run the task pipeline without `rubber_duck`, `critic` and `ci`. Its `unit_tests` gate runs
-  nothing, recorded `passed` and covered by the no-behaviour-change check, unless a test
-  needs to run (below). The proof is the Python AST: it must be equal at the base and at HEAD
+  run the task pipeline without `rubber_duck`, `critic` and `ci`. For format-only and
+  comment-only code its `unit_tests` gate runs nothing, recorded `passed` and covered by the
+  no-behaviour-change check, unless a test needs to run (below); a docstring-only edit keeps
+  the scoped selection. The proof is the Python AST: it must be equal at the base and at HEAD
   (docstrings stripped for a docstring-only edit, and a docstring edit still runs the tests
   the change reaches, since a test can read one as help text). A shebang, a file mode, a
   symlink, a new file, a starred unpacking, an import reorder or any uncommitted work is

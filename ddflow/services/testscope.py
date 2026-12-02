@@ -296,7 +296,14 @@ def _inert(cfg, st, it, command: str, tree: Path, lines: int | None) -> Scope:
             changed_lines=lines,
             covered_by="the no-behavior-change check (the diff alters no code)",
         )
-    cmd = run_command(command, [t.path for t in tests], tree) if tests else ""
+    if not tests:  # readers exist, but every one was cut at the fan-out budget
+        return Scope(
+            "full",
+            f"{kind}, but all {len(cut)} test(s) that read it are over the "
+            f"{cfg.gates.unit_tests_max_files}-file budget",
+            changed_lines=lines,
+        )
+    cmd = run_command(command, [t.path for t in tests], tree)
     if not cmd:
         return Scope(
             "full", f"{kind}, but the unit_tests command does not run pytest", changed_lines=lines

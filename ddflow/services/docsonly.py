@@ -185,12 +185,16 @@ _DIRECTIVE = re.compile(
 )
 
 
-def _directives(src: bytes) -> list[str] | None:
-    """The comments of ``src`` that a tool reads, in order; None when it cannot be tokenized."""
+def _directives(src: bytes) -> list[tuple[str, str]] | None:
+    """The comments of ``src`` that a tool reads, each with the physical line it sits on (a
+    suppression moved to another line suppresses something else), in order; None when it cannot
+    be tokenized."""
     try:
         toks = tokenize.tokenize(io.BytesIO(src).readline)
         return [
-            t.string for t in toks if t.type == tokenize.COMMENT and _DIRECTIVE.search(t.string)
+            (t.string, t.line.strip())
+            for t in toks
+            if t.type == tokenize.COMMENT and _DIRECTIVE.search(t.string)
         ]
     except (tokenize.TokenError, SyntaxError, IndentationError, ValueError):
         return None
@@ -286,7 +290,7 @@ def tests_reading(
     listed = GIT.files(tree, "all") or []
     tests = [p for p in sorted(set(listed)) if is_test_file(p)]
     found, cut = READS.readers(
-        READS.build(tree, tests), [p for p in code if not is_test_file(p)],
+        READS.build(tree, tests), code,
         cap=cfg.gates.unit_tests_max_files,
     )  # fmt: skip
     for test, why in found.items():

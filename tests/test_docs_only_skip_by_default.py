@@ -174,3 +174,29 @@ def test_adding_a_docstring_to_an_empty_module_is_trivial(repo):
     cfg = _with_ci(Config.load(repo))
     it = _worktree_change(repo, "src/pkg/__init__.py", "", '"""Package docs."""\n')
     assert diff_is_trivial(it, cfg, repo, _paths(repo, it))
+
+
+def test_moving_a_suppression_comment_between_lines_is_not_trivial(repo):
+    cfg = _with_ci(Config.load(repo))
+    old = "import os  # noqa: F401\nimport sys\nprint(sys)\n"
+    new = "import os\nimport sys  # noqa: F401\nprint(sys)\n"
+    it = _worktree_change(repo, "src/mod.py", old, new)
+    assert not diff_is_trivial(it, cfg, repo, _paths(repo, it))
+
+
+def test_a_test_that_reads_a_changed_test_file_runs_with_it(repo):
+    cfg = Config.load(repo)
+    _commit(
+        repo,
+        "tests/test_source.py",
+        'from pathlib import Path\n\n\ndef test_s():\n    Path("tests/test_payload.py").read_text()\n',
+    )
+    _worktree_change(
+        repo,
+        "tests/test_payload.py",
+        "def test_p():\n    pass  # a\n",
+        "def test_p():\n    pass  # b\n",
+    )
+    sc = _scope(repo, cfg)
+    assert sc.scope == "selected", (sc.scope, sc.why)
+    assert {t.path for t in sc.tests} == {"tests/test_payload.py", "tests/test_source.py"}
