@@ -51,8 +51,17 @@ def test_the_not_collected_sections_do_not_name_already_done_tasks():
         "PM-detect",
     )
     for section, reason in report.not_collected.items():
+        assert reason.strip(), f"{section} has an empty reason"
         for task in done_tasks:
             assert task not in reason, f"{section} still names done task {task}: {reason!r}"
+    assert (
+        report.not_collected["test_suite_size"]
+        == "not wired into report.build (reads local perf store, not event log)"
+    )
+    assert (
+        report.not_collected["complexity"]
+        == "not wired into report.build (requires package path for import graph)"
+    )
     assert (
         report.not_collected["network"] == "not collected by decision (D-perf-metrics-answers .8)"
     )
