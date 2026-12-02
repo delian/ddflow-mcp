@@ -345,35 +345,22 @@ def run_command_gate(
                 "waited_s": round(ticket.waited_s, 1),
                 "tree_sha": tree_at_request,
             }
+        env = (
+            {**env, "__DDFLOW_REGRESSION_CODE_ROOT": str(code_root)}
+            if env is not None and code_root is not None
+            else (
+                {"__DDFLOW_REGRESSION_CODE_ROOT": str(code_root)} if code_root is not None else env
+            )
+        )
         outcome, ev = _run_command_gate_uncached(
-            gdef,
-            cwd,
-            (
-                {**env, "__DDFLOW_REGRESSION_CODE_ROOT": str(code_root)}
-                if env is not None and code_root is not None
-                else (
-                    {"__DDFLOW_REGRESSION_CODE_ROOT": str(code_root)}
-                    if code_root is not None
-                    else env
-                )
-            ),
-            on_tick,
-            tick_s,
-            keep_output,
-            log_host,
-            nested_caller,
-            conf,
-            rc_key,
+            gdef, cwd, env, on_tick, tick_s, keep_output, log_host, nested_caller, conf, rc_key
         )
         ticket.publish(outcome, ev)  # the waiters take it, a failure included
         return outcome, ev
 
 
 def _keep_output_log(
-    ev: dict[str, Any],
-    out: str,
-    keep_output: Callable[[str], str] | None,
-    log_host: str,
+    ev: dict[str, Any], out: str, keep_output: Callable[[str], str] | None, log_host: str
 ) -> None:
     if keep_output is None:
         return
