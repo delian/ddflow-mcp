@@ -56,6 +56,8 @@ def _inp(**kw) -> C.Inputs:
             C.STOP,
             "loop guard",
         ),
+        ({"declined": "research only"}, C.STOP, "agent declined: research only"),
+        ({"running_subagents": 3}, C.STOP, "3 running background subagent"),
     ],
 )
 def test_the_decision(kw, action, why):
@@ -66,6 +68,7 @@ def test_the_decision(kw, action, why):
 def test_every_prompt_names_the_one_step_off_switches():
     d = C.decide(_inp(off_phrase="stop pushing"))
     assert "say `stop pushing`" in d.prompt and "continuation.mode off" in d.prompt
+    assert "ddflow approvals request" in d.prompt
     assert "ddflow claim X-1" in d.prompt
 
 

@@ -36,6 +36,8 @@ class Inputs:
     loop_guard_active: bool = False  #: the harness says this stop follows a forced continuation
     loop_guard: str = "honor"
     off_phrase: str = "continue off"  #: what the operator says to turn it off for the session
+    declined: str = ""  #: recorded decline reason from the agent, "" when none
+    running_subagents: int = 0  #: running background subagents reported by the harness
 
 
 @dataclass(frozen=True)
@@ -55,7 +57,8 @@ def off_hint(inp: Inputs) -> str:
         f"(ddflow continues the session while the queue has work. The operator can say "
         f"`{inp.off_phrase}` as a whole prompt to stop this for the session, or run `ddflow "
         f"config continuation.mode off --local` for the project. If you must not continue, "
-        f"answer with the reason and stop.)"
+        f"file an ask with `ddflow approvals request` so ddflow waits on the operator, or "
+        f"ask the operator to say `{inp.off_phrase}`, and stop.)"
     )
 
 
@@ -67,6 +70,10 @@ def _limit(inp: Inputs) -> str:
         return f"quota pause: {inp.quota_pause}"
     if inp.waiting:
         return f"waiting on the operator: {', '.join(inp.waiting)}"
+    if inp.declined:
+        return f"agent declined: {inp.declined}"
+    if inp.running_subagents > 0:
+        return f"waiting on {inp.running_subagents} running background subagent(s)"
     if inp.loop_guard_active and (inp.loop_guard == "honor" or inp.max_consecutive <= 0):
         # with no cap of ddflow's own, the harness's guard is the only bound: never counted away
         return "the harness is already in a forced continuation (its loop guard)"
