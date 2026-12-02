@@ -37,8 +37,8 @@ from ...services.leases.model import LeaseError
 PROBE_DIR = "ddflow-hook-probe"
 #: Keys a tool call's input may carry a file path under (Claude, opencode/kilo, Gemini).
 PATH_KEYS = ("file_path", "filePath", "path", "notebook_path", "filepath")
-#: Keys a tool call carries its arguments under (``toolArgs`` is Copilot's camelCase form).
-ARG_KEYS = ("tool_input", "toolArgs", "args")
+#: Keys a tool call carries its arguments under (``toolArgs`` is Copilot's, ``toolInput`` is Grok's).
+ARG_KEYS = ("tool_input", "toolArgs", "toolInput", "args")
 #: The Copilot tools that write files. Its hook has no matcher, so reads arrive too: judging
 #: one would refuse it, and under a lazy lease would lock the file it only read.
 COPILOT_WRITE_TOOLS = ("create", "edit", "str_replace_editor", "apply_patch")
@@ -51,6 +51,7 @@ READ_TOOLS = frozenset(
         "read_file",
         "read_many_files",
         "view",
+        "view_file",
         "grep",
         "grep_search",
         "search_files",
@@ -93,13 +94,19 @@ def paths_of(payload: Any) -> list[str]:
     """File paths a tool call may write, read from its arguments (`tool_args`); for Copilot's
     ``apply_patch`` also from the patch's headers, in a bare patch text or a field of one."""
     inp = tool_args(payload)
-    if isinstance(payload, dict) and str(payload.get("tool_name", "")).lower() in READ_TOOLS:
+    tool_name = (
+        str(payload.get("tool_name") or payload.get("toolName") or "")
+        if isinstance(payload, dict)
+        else ""
+    )
+    if tool_name.lower() in READ_TOOLS:
         return []
     if isinstance(payload, dict) and "toolArgs" in payload:
-        tool = payload.get("toolName")
-        if tool not in COPILOT_WRITE_TOOLS or inp.get("command") == "view":
+        if tool_name not in COPILOT_WRITE_TOOLS or (
+            tool_name == "str_replace_editor" and inp.get("command") == "view"
+        ):
             return []
-        if tool == "apply_patch":
+        if tool_name == "apply_patch":
             texts = inp.values() if inp else (payload["toolArgs"],)
             named = [n for t in texts if isinstance(t, str) for n in PATCH_HEADER.findall(t)]
             if named:

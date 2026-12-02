@@ -20,9 +20,35 @@ def _state(log: EventLog) -> State:
     return fold(log.read_all(), strict=False)
 
 
+def _red_fix_base(st: State, it: Item, cfg: Config, line: str) -> str:
+    """The known test base of a generated fix without an explicit flow target."""
+    if len(it.fixes) != 1 or it.promote_to or F.is_maintenance(cfg, line):
+        return ""
+    bug = st.bugs.get(it.fixes[0])
+    if bug is None or bug.fix_task != it.id:
+        return ""
+    return bug.test_base.removeprefix("refs/heads/")
+
+
 def target(repo: Path, cfg: Config, it: Item, st: State) -> str:
-    """Where ``it`` lands: its release line's branch, or what `model` says for the current one."""
-    return F.target_branch(it, cfg, W.default_branch(repo), F.effective_line(st, it))
+    """Resolve the final branch, including a generated fix's recorded test base."""
+    line = F.effective_line(st, it)
+    return _red_fix_base(st, it, cfg, line) or F.target_branch(
+        it, cfg, W.default_branch(repo), line
+    )
+
+
+def back_merge_targets(repo: Path, cfg: Config, it: Item, st: State, *, base: str) -> list[str]:
+    """Keep GitFlow develop current with fixes that landed on production."""
+    line = F.effective_line(st, it)
+    default = W.default_branch(repo)
+    if cfg.flow.model == F.GITFLOW and _red_fix_base(st, it, cfg, line):
+        production = F.production(cfg, default).removeprefix("refs/heads/")
+        develop = cfg.flow.develop_branch
+        if base.removeprefix("refs/heads/") == production != develop.removeprefix("refs/heads/"):
+            return [develop]
+        return []
+    return F.back_merge_targets(it, cfg, default, line)
 
 
 def stacked_on(st: State, it: Item) -> Item | None:
