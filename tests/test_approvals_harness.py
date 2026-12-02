@@ -243,7 +243,26 @@ def test_a_copied_window_eligibility_flag_cannot_upgrade_a_person_only_approval(
         log, cfg, row["id"], E.APPROVED, actor=actor, digest=row["digest"], via=H.VIA,
         level=2, proof="U1", window_eligible=True,
     )
+    assert H._core._authorized_window(forged, cfg) is False
     assert forged["outcome"] == "approved"
+    assert E.verified_level(forged, cfg) == 1
+    assert not C.operator_gate(log, cfg, canon, approval_id=row["id"]).ok
+
+
+def test_named_missing_item_cannot_receive_a_partial_window_even_with_transcript_proof(log, cfg, repo):
+    from ddflow.services.actors import resolve_actor
+
+    cfg.root = repo
+    cfg.approvals.standing_verbs = ["approve.partial"]
+    run_cli(repo, "init")
+    canon = _canon(verb="approve.partial", item="absent-item", target="unit_tests", state="named-but-missing")
+    row = _file(log, cfg, canon)
+    _transcript(cfg, "missing-named-item", [_asked(row["text"]), _answered(row["text"], H.window_label(row["id"]))])
+    actor = resolve_actor(cfg, "harness:missing-item", credential_role=cfg.agent.operator_role, authenticated=True)
+    forged = E.answer(
+        log, cfg, row["id"], E.APPROVED, actor=actor, digest=row["digest"], via=H.VIA,
+        level=2, proof="U1", window_eligible=True,
+    )
     assert E.verified_level(forged, cfg) == 1
     assert not C.operator_gate(log, cfg, canon, approval_id=row["id"]).ok
 

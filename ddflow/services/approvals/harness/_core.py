@@ -26,13 +26,12 @@ from ....config import Config
 from ....config_sections._layers import LAYERS, layer_path, read_toml
 from ....core import clock
 from ....core.model import fold
-from ....infra.log import EventLog
 from ... import configwrite as CW
 from ... import harnessreg
 from ...actors import resolve_actor
 from ...ask import engine as E
 from .. import policy as PO
-from . import _session, _transcript
+from . import _session, _transcript, _window_state
 from ._transcript import Attested
 
 WAITING = "nothing to attest yet: "
@@ -107,20 +106,21 @@ def _canon_of(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _generic(cfg: Config, row: dict[str, Any], it: Any = None) -> bool:
-    """May a request of this verb be answered with the standing-window choice? The generic
-    T2 class the window pre-authorises (`[approvals].standing_verbs`), nothing else. A
-    measured baseline-red partial only a person accepts (`policy.person_only_target`) is
-    not coverable by the window, so the option is hidden there (Bdeb98fa2d1)."""
+    """Return eligibility for a configured window; partials require accepted auto-red state."""
     if row["verb"] not in cfg.approvals.standing_verbs or row["min_level"] > LEVEL:
         return False
-    if row["verb"] == PO.PINS_VERB:  # the window choice switches on the generic rules: not here
+    if row["verb"] == PO.PINS_VERB:
         return False
     if row["verb"] == "complete.force" and not str(_canon_of(row).get("item") or ""):
         return True
-    if PO.person_only_target(it, row["verb"], str(_canon_of(row).get("target", ""))):
+    if it is None and row["verb"] in ("approve.partial", "complete.force") and str(_canon_of(row).get("item") or ""):
+        return False
+    if row["verb"] == "approve.partial":
+        if not _eligible_auto_red_partial(it, str(_canon_of(row).get("target", "")), cfg):
+            return False
+    elif PO.person_only_target(it, row["verb"], str(_canon_of(row).get("target", ""))):
         return False
     return it is None or row["verb"] != PO.PINS_VERB
-    return True
 
 
 def _outcome(answer: str, ask_id: str, *, window_allowed: bool = True) -> str | None:
@@ -289,14 +289,8 @@ def _proves(hit: Attested, proof: Any, cfg: Config | None = None) -> bool:
     return len(_native_proof_owners(hit_path, tool, exact, namespace, cfg)) == 1
 
 
-def _item_for_verification(row: dict[str, Any], cfg: Config):
-    """The named item behind a privileged approval request, read from the actual event store."""
-    if cfg.root is None or row.get("verb") not in ("approve.partial", "complete.force"):
-        return None
-    item_id = str(_canon_of(row).get("item") or "")
-    if not item_id:
-        return None
-    return fold(EventLog(cfg.root, "harness-verifier").read_all(), strict=False).items.get(item_id)
+_item_for_verification = _window_state._item_for_verification
+_eligible_auto_red_partial = _window_state._eligible_auto_red_partial
 
 
 def _authorized_window(row: dict[str, Any], cfg: Config) -> bool:
@@ -305,7 +299,8 @@ def _authorized_window(row: dict[str, Any], cfg: Config) -> bool:
         return True
     if row.get("via") != VIA and not row.get("window_eligible") and not row.get("opened_window"):
         return True
-    return _generic(cfg, row, _item_for_verification(row, cfg))
+    item_id = str(_canon_of(row).get("item") or "")
+    return _generic(cfg, row, _item_for_verification(item_id, cfg))
 
 
 def verify(row: dict[str, Any], cfg: Config) -> bool:
