@@ -102,3 +102,13 @@ def test_flag_like_agent_token_after_review_is_refused_and_never_recorded(repo):
         (ev.get("data") or {}).get("gate") == "critic" for ev in gate_events
     ), gate_events
 
+
+def test_leading_dash_item_after_double_dash_is_still_accepted(repo):
+    """Explicit `--` marks a leading-dash positional as an item id, not a stray flag."""
+    assert run_cli(repo, "init")[0] == 0
+    _code, out, err = run_cli(repo, "review", "--", "--detach")
+    combined = out + err
+    assert "looks like a flag" not in combined, combined
+    assert "no such item '--detach'" in combined, combined
+
+
