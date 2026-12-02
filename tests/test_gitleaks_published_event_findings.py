@@ -8,7 +8,8 @@ those five, that they are what clears the two commits, and that the CI range is 
 The bug's "seven" reports are five locations: two lines match twice, and gitleaks gives both
 reports of a line the same fingerprint, so five entries clear all seven. Like `_gitleaks.py` and
 `test_gitleaks_allowlist_fixtures.py`, this test drives the real binaries (tests sit outside the
-ports-and-adapters layers; it skips when gitleaks or the commits are absent).
+ports-and-adapters layers; the scans skip when gitleaks or their commits are absent, the
+fingerprint checks always run).
 No secret value is read, printed or stored: scans run with `--redact`, results are counted.
 """
 
