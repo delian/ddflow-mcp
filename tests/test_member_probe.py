@@ -831,3 +831,22 @@ def test_the_exit_four_fallback_and_the_collection_take_from_the_same_cap(monkey
     with pytest.raises(MP._Stop):
         present(repo, ["tests/test_x.py::test_x[1]"])
     assert len(calls) == 1
+
+
+def test_a_flake_during_the_context_check_is_not_reproducible_not_a_context(repo):
+    base, members = range_of(repo, 2)
+    state = {"id_old_alone": 0}
+
+    def run(tree: Path, ids: list[str]) -> bool | None:
+        both = (tree / "m1.txt").is_file() and (tree / "m2.txt").is_file()
+        if ids == ["id_old"] and both:  # only the context check asks for one id alone
+            state["id_old_alone"] += 1
+            return state["id_old_alone"] % 2 == 0  # one-off failure, then pass: flaky
+        return not ("id_old" in ids and both)
+
+    def present(tree: Path, ids: list[str]) -> bool:
+        return ids != ["id_new"] or (tree / "m2.txt").is_file()
+
+    got = MP.probe_members(repo, base, members, ["id_old", "id_new"], run, present=present)
+    assert got.state == MP.NOT_REPRODUCIBLE
+    assert (got.culprits, got.context, got.cleared) == ((), (), ())

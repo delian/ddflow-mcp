@@ -142,6 +142,17 @@ class _Probes:
         self.budget.take()
         return self.run(tree, ids)
 
+    def _stable(self, tree: Path, ids: list[str]) -> bool | None:
+        """`_ran` twice: a verdict that does not repeat is a flake, which blames and clears
+        nobody. Used wherever one observation could decide who is a culprit."""
+        first = self._ran(tree, ids)
+        if first is None:
+            return None
+        second = self._ran(tree, ids)
+        if second is not None and second != first:
+            raise _Stop(NOT_REPRODUCIBLE, "a run of the context check did not repeat: flaky")
+        return first if second is not None else None
+
     def _once(self, chosen: tuple[int, ...]) -> bool | None:
         with self._tree(chosen) as tree:
             return None if tree is None else self._ran(tree, self.failing)
@@ -176,7 +187,7 @@ class _Probes:
         with self._tree(tuple(found)) as tree:
             if tree is None:
                 raise _Stop(UNDECIDED, "the culprits cannot be built together")
-            runs = [(one, self._ran(tree, [one])) for one in self.failing]
+            runs = [(one, self._stable(tree, [one])) for one in self.failing]
         if any(got is None for _, got in runs):
             raise _Stop(UNDECIDED, "a failing test could not be run alone")
         return [one for one, got in runs if got is False]
@@ -202,7 +213,7 @@ class _Probes:
                 if not self.present(tree, [one]):
                     absent = True  # it supplies this one
                     continue
-                got = self._ran(tree, [one])
+                got = self._stable(tree, [one])
                 if got is None:
                     raise _Stop(UNDECIDED, f"{one} could not be run without the change")
                 if got:
