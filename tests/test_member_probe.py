@@ -689,3 +689,20 @@ def test_a_parameter_a_change_adds_makes_that_change_context(repo):
     assert out.data["state"] == "found", out.data
     assert out.data["polluters"] == [breaks[:12]]
     assert out.data["context"] == [adds[:12]]
+
+
+def test_a_context_check_that_cannot_run_is_undecided_not_a_culprit(repo):
+    base, members = range_of(repo, 3)
+    lone = {"n": 0}
+
+    def run(tree: Path, ids: list[str]) -> bool | None:
+        has = [(tree / f"m{i}.txt").is_file() for i in (1, 2, 3)]
+        if has == [True, False, False]:  # item1 alone: passes once, then cannot run
+            lone["n"] += 1
+            return True if lone["n"] == 1 else None
+        return not (has[1] and has[2])
+
+    got = find(repo, base, members, run, present=lambda t, i: (t / "m1.txt").is_file())
+    assert got.state == MP.UNDECIDED
+    assert (got.culprits, got.cleared) == ((), ())
+    assert got.suspects == ("item1", "item2", "item3")

@@ -137,10 +137,17 @@ class _Probes:
         """Whether leaving ``member`` out of ``found`` leaves a failing test absent from the
         tree: it adds (or moves) a test. It is context, not a culprit, even when it also breaks
         another of the ids: it stays named, and is never cleared."""
-        if self.present is None or self.confirmed_pass((member,)) is not True:
+        if self.present is None:
+            return False
+        alone = self.confirmed_pass((member,))
+        if alone is None:
+            raise _Stop(UNDECIDED, "a change could not be run alone to tell it from the test")
+        if alone is False:
             return False  # alone it already fails: it adds a failing test, or breaks one
         with self._tree(tuple(i for i in found if i != member)) as tree:
-            return tree is not None and not self.present(tree, self.failing)
+            if tree is None:
+                raise _Stop(UNDECIDED, "the other culprits cannot be built without it")
+            return not self.present(tree, self.failing)
 
     def passes(self, chosen: Sequence[int]) -> bool | None:
         key = tuple(chosen)
