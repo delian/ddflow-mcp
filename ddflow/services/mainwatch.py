@@ -336,8 +336,9 @@ class _Checks:
 def _check_evidence(
     st: Any,
     cfg: Any,
-    history: Sequence[str] | Callable[[str], bool | None] | None,
-    bug_branch: str,
+    history: Sequence[str] | Callable[[str], bool | None] | None = None,
+    *,
+    bug_branch: str = "",
 ) -> _Checks:
     streak, last_ok = _streak(st, history)
     ids = sorted({c for r in streak for c in _failed_ids(r)})
@@ -441,7 +442,7 @@ def evaluate(
     (a sha's baseline record or None). Pure: no git, no file."""
     max_behind = max(0, int(getattr(getattr(cfg, "baseline", None), "max_behind", 0) or 0))
     scope = check_scope if check_scope is not None else history if branch else None
-    chk = _check_evidence(st, cfg, scope, bug_branch)
+    chk = _check_evidence(st, cfg, scope, bug_branch=bug_branch)
     suite = _suite_evidence(st, cfg, history, load, max_behind, bug_branch)
     common = _common(st, head, chk, suite)
     common["branch"] = branch
