@@ -409,10 +409,27 @@ def session_redact(
         refusal = _check_uncommitted_shards(log.root, shards, event_id, with_history=False)
         if refusal is not None:
             return refusal
-        _original, redacted = log.redact_event_text(event_id, field, FAILED_MARKER)
+        redacted = None
+        for _ in range(len(shards)):
+            if log._find_event(event_id) is None:
+                break
+            _original, redacted = log.redact_event_text(event_id, field, FAILED_MARKER)
+        assert redacted is not None
         refusal = _check_uncommitted_shards(log.root, shards, event_id, with_history=False)
         if refusal is not None:
-            return refusal
+            note_subject = ev.subject if ev.kind.startswith("session.") else ""
+            why = reason.strip() or "manual redaction"
+            log.append(
+                "session.note",
+                note_subject,
+                {"text": f"redacted event {redacted.id} ({field}): {why}", "item": ""},
+            )
+            return O.Outcome(
+                refusal.kind,
+                {**refusal.data, "redacted_id": redacted.id},
+                exit=refusal.exit,
+                reason=f"{refusal.reason} (working copy updated to {redacted.id})",
+            )
         note_subject = ev.subject if ev.kind.startswith("session.") else ""
         why = reason.strip() or "manual redaction"
         log.append(

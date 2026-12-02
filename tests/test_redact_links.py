@@ -178,6 +178,20 @@ def test_session_redact_fails_closed_when_git_history_probe_fails(
     assert secret_phrase in raw
 
 
+def test_session_redact_rewrites_duplicate_event_across_multiple_shards(tmp_path: Path) -> None:
+    _init_repo(tmp_path)
+    log1 = EventLog(tmp_path, agent_id="agent-1")
+    secret_phrase = "dup-shard-meeting-slug-xyz"
+    ev = log1.append("session.prompt", "s1", {"text": f"hello {secret_phrase}", "item": "", "redactions": 0})
+    shard2 = log1.dir / "agent-2.jsonl"
+    shard2.write_text(log1.shard.read_text(encoding="utf-8"), encoding="utf-8")
+
+    out = session_redact(tmp_path, ev.id, reason="dup across shards", agent="agent-1")
+    assert out.exit == O.OK, repr(out)
+    for p in log1.shards():
+        assert secret_phrase not in p.read_text(encoding="utf-8")
+
+
 def test_session_redact_fails_on_missing_event_or_field(tmp_path: Path) -> None:
     _init_repo(tmp_path)
     log = EventLog(tmp_path, agent_id="agent-1")
