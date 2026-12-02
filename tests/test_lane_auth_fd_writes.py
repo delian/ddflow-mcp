@@ -275,3 +275,36 @@ def test_a_leaf_swapped_for_a_socket_before_unlink_is_not_removed(tmp_path, monk
         assert st.S_ISSOCK((root / REL).stat(follow_symlinks=False).st_mode)
     finally:
         sock.close()
+
+
+def test_unlink_beneath_handles_long_filename_and_non_replacing_restore(tmp_path, monkeypatch):
+    root = tmp_path / "lane"
+    root.mkdir()
+    long_name = "x" * 240
+    (root / long_name).write_bytes(b"ok")
+    assert fsio.unlink_beneath(root, long_name) is True
+    assert not (root / long_name).exists()
+
+    # If a writer publishes a fresh file while a swapped FIFO is in quarantine, restore must not overwrite it.
+    (root / ".claude").mkdir(exist_ok=True)
+    fsio.write_beneath(root, REL, b"old", mode=0o400)
+    real_stat = os.stat
+    stage = {"n": 0}
+
+    def racing_stat(path, *a, **kw):
+        res = real_stat(path, *a, **kw)
+        if Path(str(path)).name == REL.name and kw.get("dir_fd") is not None:
+            stage["n"] += 1
+            if stage["n"] == 1:
+                (root / REL).chmod(0o600)
+                (root / REL).unlink()
+                os.mkfifo(root / REL)
+            elif stage["n"] == 2:
+                (root / REL).write_bytes(b"fresh")
+        return res
+
+    monkeypatch.setattr(os, "stat", racing_stat)
+    with pytest.raises(fsio.NotRemoved):
+        fsio.unlink_beneath(root, REL)
+    monkeypatch.undo()
+    assert (root / REL).read_bytes() == b"fresh"
