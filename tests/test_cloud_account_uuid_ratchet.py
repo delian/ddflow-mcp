@@ -189,6 +189,9 @@ def test_gitleaks_config_defines_cloud_account_identity_uuid_rule() -> None:
         f'{{"organization": {{\n  "uuid": "{uuid.uuid4()}"\n}}}}', rx, excused
     )
     assert _has_non_placeholder_identity_uuid(
+        f'{{"organization": {{\r\n  "uuid": "{uuid.uuid4()}"\r\n}}}}', rx, excused
+    )
+    assert _has_non_placeholder_identity_uuid(
         f'account_uuids: [\n  "{uuid.uuid4()}"\n]', rx, excused
     )
     assert _has_non_placeholder_identity_uuid(f"{{'{_ACCT_KEY}': '{uuid.uuid4()}'}}", rx, excused)
@@ -261,8 +264,18 @@ def test_baseline_contains_only_existing_ddflow_blobs_and_never_grows() -> None:
                 assert not added, f"baseline must only shrink, never grow: {added[:5]}"
                 checked = True
             else:
-                # Baseline does not exist on the base ref yet (initial introduction PR).
-                checked = True
+                ls = subprocess.run(
+                    ["git", "-C", str(ROOT), "ls-tree", base_sha.stdout.strip(), "--", rel],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    env=env,
+                )
+                if ls.returncode == 0 and not ls.stdout.strip():
+                    # Baseline is absent on the merge-base (initial introduction PR).
+                    checked = True
+                else:
+                    pytest.skip("baseline blob unavailable at merge-base")
             break
     if not checked:
         pytest.skip("base ref origin/main or main unavailable in shallow checkout")
