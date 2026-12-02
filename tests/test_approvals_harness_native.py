@@ -1,5 +1,3 @@
-"""Native JSONL question operations and descriptor-owned proof identity."""
-
 from __future__ import annotations
 
 import json
@@ -267,11 +265,16 @@ def test_native_and_ordinary_answers_keep_transcript_order_without_timestamps(
     ordinary = [_asked(row["text"]), _answered(row["text"], no)]
     for entry in ordinary:
         entry.pop("timestamp", None)
-    _transcript(cfg, "rollout-ordered", [*native, *ordinary])
+    _transcript(cfg, "rollout-ordered", [*ordinary, *native])
 
     assert {candidate.answer for candidate in H.find_all(cfg, row)} == {yes, no}
+    assert [(candidate.channel, candidate.answer) for candidate in H.find_all(cfg, row)] == [
+        ("transcript", no),
+        ("native", yes),
+    ]
     hit = H.find(cfg, row)
-    assert hit is not None and hit.answer == no and hit.tool_use_id == "U1"
+    assert hit is not None and hit.answer == yes
+    assert hit.tool_use_id == f"{H.CODEX_WORK_QUESTION}:call_ordered:0"
 
 
 def test_an_ambiguous_native_root_never_attests_an_unverifiable_answer(log, cfg, monkeypatch):
@@ -326,19 +329,19 @@ def test_multiple_native_owners_keep_their_transcript_order(log, cfg, monkeypatc
         cfg,
         "rollout-multi-owner",
         [
-            *_native_answer_rows(question, yes, no, "ask_a", "call_older"),
-            *_native_answer_rows(question, no, yes, "ask_b", "call_newer"),
+            *_native_answer_rows(question, no, yes, "ask_b", "call_older"),
+            *_native_answer_rows(question, yes, no, "ask_a", "call_newer"),
         ],
     )
 
     hit = H.find(cfg, row)
     assert [(c.answer, c.tool_use_id) for c in H.find_all(cfg, row)] == [
-        (yes, "ask_a:call_older:0"),
-        (no, "ask_b:call_newer:0"),
+        (no, "ask_b:call_older:0"),
+        (yes, "ask_a:call_newer:0"),
     ]
     hit = H.find(cfg, row)
-    assert hit is not None and hit.answer == no
-    assert hit.tool_use_id == "ask_b:call_newer:0"
+    assert hit is not None and hit.answer == yes
+    assert hit.tool_use_id == "ask_a:call_newer:0"
 
 
 def test_old_codex_reply_proof_is_not_accepted_under_another_registered_harness(
@@ -472,11 +475,12 @@ def test_old_codex_reply_proof_is_not_accepted_under_another_registered_harness(
     )
 
 
-def test_a_same_size_transcript_rewrite_invalidates_cache(cfg):
+def test_a_same_size_transcript_rewrite_invalidates_cache(cfg, monkeypatch):
     path = _transcript(cfg, "same-size", [{"value": 1}])
     assert H._lines(str(path)) == ('{"value": 1}',)
     before_digest = H._content_key(str(path))[3]
     before = path.stat()
+    monkeypatch.setattr(H._cache, "_stat_key", lambda path: (1, 1, 1))
     path.write_text(json.dumps({"value": 2}) + "\n")
     os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
     after = path.stat()
@@ -745,7 +749,6 @@ def test_typed_request_id_and_verb_accept_their_documented_case_variants(log, cf
 
 
 def test_a_custom_native_answer_verifies_without_a_codex_filename(log, cfg, tmp_path, monkeypatch):
-    """Exact descriptor proof identity and root ownership, not Codex's rollout naming."""
     row = _file(log, cfg)
     native_root = tmp_path / "custom-native"
     cfg.approvals.transcript_dirs = [
@@ -791,7 +794,6 @@ def test_a_custom_native_answer_verifies_without_a_codex_filename(log, cfg, tmp_
 
 
 def test_malformed_json_object_rows_are_ignored(log, cfg):
-    """A valid JSON scalar or malformed message is not a transcript answer or a crash."""
     row = _file(log, cfg)
     path = _transcript(
         cfg,
@@ -809,7 +811,6 @@ def test_malformed_json_object_rows_are_ignored(log, cfg):
 
 
 def test_a_legacy_proof_does_not_invent_a_missing_operation_namespace(cfg, tmp_path, monkeypatch):
-    """A roots-only override leaves the operation unverified; config is not an alias for it."""
     root = tmp_path / "sessions"
     hit = H.Attested(
         tool_use_id="request_user_input_async:call_missing:0",

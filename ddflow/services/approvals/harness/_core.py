@@ -121,10 +121,12 @@ def _generic(cfg: Config, row: dict[str, Any], it: Any = None) -> bool:
     return True
 
 
-def _outcome(answer: str, ask_id: str) -> str | None:
-    """The outcome an accepted answer expresses: approved (plain or +window), denied, or None."""
+def _outcome(answer: str, ask_id: str, *, window_allowed: bool = True) -> str | None:
+    """Approval/denial, or None when a standing-window option was not eligible."""
     yes, no = labels(ask_id)
-    if answer in (yes, window_label(ask_id)):
+    if answer == window_label(ask_id):
+        return E.APPROVED if window_allowed else None
+    if answer == yes:
         return E.APPROVED
     return E.DENIED if answer == no else None
 
@@ -324,7 +326,9 @@ def verify(row: dict[str, Any], cfg: Config) -> bool:
             _proves(h, row.get("proof"), cfg) and h.answer == row.get("answer") for h in hits
         )
     return any(
-        _proves(h, row.get("proof"), cfg) and _outcome(h.answer, row["id"]) == row.get("outcome")
+        _proves(h, row.get("proof"), cfg)
+        and _outcome(h.answer, row["id"], window_allowed=_generic(cfg, row, None))
+        == row.get("outcome")
         for h in hits
     )
 
@@ -371,7 +375,8 @@ def attest(
             outcome = E.ANSWERED_WORD  # a free-text question: the text is the answer, not a label
             text = hit.answer
     else:
-        outcome = _outcome(hit.answer, ask_id)
+        item = ask_state.items.get(str(_canon_of(row).get("item", "")))
+        outcome = _outcome(hit.answer, ask_id, window_allowed=_generic(cfg, row, item))
         if outcome is None:
             return False, f"the answer {hit.answer!r} is none of the labels for {ask_id}"
         text = ""
@@ -384,7 +389,6 @@ def attest(
     # The standing-window choice re-opens the window (B6e5e17ccda): its answer anchors
     # `policy.window_start`, so the operator re-arming a lapsed window re-opens it. When no
     # repo names where to write the config the window is not enabled, so it must not anchor.
-    item = ask_state.items.get(str(_canon_of(row).get("item", "")))
     window_eligible = (
         row["type"] != E.QUESTION
         and hit.answer == window_label(ask_id)

@@ -39,6 +39,7 @@ def log(repo):
 @pytest.fixture
 def cfg(tmp_path):
     c = Config()
+    c._test_root = tmp_path
     c.approvals.transcript_dirs = [str(tmp_path / "projects")]
     return c
 
@@ -171,7 +172,15 @@ def _kilo_db(cfg, parts, path=None, *, basetemp=None):
     import time as _time
 
     path = Path(path or cfg.approvals.transcript_dirs[0])
-    root = Path(basetemp) if basetemp is not None else Path(cfg.approvals.transcript_dirs[0]).parent
+    explicit_root = Path(basetemp) if basetemp is not None else getattr(cfg, "_test_root", None)
+    if explicit_root is None:
+        explicit_root = getattr(cfg, "root", None)
+    if explicit_root is None:
+        raise AssertionError(
+            "fixture needs an explicit test root (basetemp=tmp_path or cfg._test_root), "
+            "never an ambient directory from the operator's transcript/database configuration"
+        )
+    root = Path(explicit_root)
     if not path.resolve().is_relative_to(root.resolve()):
         raise AssertionError(
             "fixture store must be an isolated temporary path below pytest/test root, "

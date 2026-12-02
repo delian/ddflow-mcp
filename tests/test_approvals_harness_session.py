@@ -155,7 +155,7 @@ def test_a_superseded_store_cannot_be_reassigned_to_another_harness(
     cfg, repo, tmp_path, monkeypatch, removed
 ):
     """A stale shipped path disappears with its overridden owner, not under a new namespace."""
-    stale = Path("~/.local/share/kilo/kilo.db").expanduser()
+    stale = tmp_path / "shipped-default" / "kilo.db"
     override = tmp_path / "override" / "kilo.db"
     other = "~/other/kilo.db"  # unchanged: fallback can consider only this other declaration
     cfg.root = repo
@@ -165,7 +165,7 @@ def test_a_superseded_store_cannot_be_reassigned_to_another_harness(
     def stores(root=None):
         if root is None:
             return (
-                H.harnessreg.TranscriptStore("kilo", "~/.local/share/kilo/kilo.db", "question"),
+                H.harnessreg.TranscriptStore("kilo", str(stale), "question"),
                 H.harnessreg.TranscriptStore("other", "~/other/kilo.db", "question"),
             )
         moved = (
@@ -202,8 +202,16 @@ def test_session_fixture_cannot_escape_the_temporary_test_root(cfg):
 
 def test_session_fixture_respects_an_explicit_pytest_basetemp(cfg, tmp_path):
     cfg.approvals.transcript_dirs = [str(tmp_path / "different-config-root")]
+    cfg.root = None
     store = _kilo_db(cfg, [], tmp_path / "chosen" / "kilo.db", basetemp=tmp_path)
     assert store.is_file()
+
+
+def test_fixture_root_is_not_inferred_from_configured_transcript_parent(cfg, tmp_path):
+    cfg.approvals.transcript_dirs = [str(tmp_path / "nested" / "transcripts")]
+    assert _kilo_db(cfg, [], tmp_path / "sibling.db").is_file()
+    with pytest.raises(AssertionError, match="isolated temporary path"):
+        _kilo_db(cfg, [], tmp_path.parent / "outside.root.db")
 
 
 def test_a_kilo_deny_label_denies(log, cfg):
