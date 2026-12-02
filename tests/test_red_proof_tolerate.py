@@ -381,3 +381,17 @@ def test_a_test_that_only_spells_a_changed_identifier_does_not_reach_it(repo: Pa
     ok = "from pkg import lonely\n\n\ndef test_ok():\n    assert lonely.lonely_marker == 2\n"
     code, said = _merge(repo, "T1", {**only, "tests/test_ok.py": ok})
     assert code == 0, said
+
+
+def test_the_tolerated_failures_of_every_step_stay_in_the_evidence(monkeypatch, tmp_path) -> None:
+    from ddflow.services.gates.defs import GateDef
+
+    ok = {"result": RP.PASSED, "command": "c", "counts": "1 passed"}
+    monkeypatch.setattr(RP, "_run_named", lambda *a, **k: {**ok, "tolerated": ("a::covering",)})
+    monkeypatch.setattr(
+        RP, "_run_suite", lambda *a, **k: {**ok, "tolerated": ("b::suite", "a::covering")}
+    )
+    chosen = RP._Chosen(own=(), covering=("tests/x.py",), unnarrowed="a hub")
+    said = RP._run(tmp_path, GateDef(id="unit_tests", command=PYTEST), chosen, set(), {})
+    assert said["result"] == RP.PASSED
+    assert said["tolerated"] == ("a::covering", "b::suite")

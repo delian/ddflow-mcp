@@ -528,7 +528,10 @@ def _run(
             commands.append(got["command"])
             if step is steps[2]:
                 said["whole_suite"] = chosen.unnarrowed  # said only once a suite was started
+        forgiven = tuple(dict.fromkeys((*said.get("tolerated", ()), *got.get("tolerated", ()))))
         said.update(got, command=" && ".join(commands))
+        if forgiven:  # every step's forgiven failures stay in the evidence, in order
+            said["tolerated"] = forgiven
         if said["result"] != PASSED:
             break
     if said.get("result") == PASSED and ran and not passes:
