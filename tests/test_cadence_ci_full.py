@@ -107,11 +107,14 @@ def test_phase_suite_run_and_stands_record_done_task_baseline(repo, monkeypatch)
     assert checks._phase_suite(repo, cfg, log, st, st.items["P0"], "agent-test") == ""
     after_phase = {d["cadence"]: d for d in operations.cadence(repo).data.get("due", [])}
     assert "integration_tests" not in after_phase, after_phase
+    st_phase = fold(log.read_all(), strict=False)
+    assert st_phase.cadences["integration_tests"][-1]["evidence"]["baseline"] == 7
 
-    # Revalidation (_stands) also records the current done-task baseline (7).
+    # Revalidation (_stands) also records the updated done-task baseline (8).
+    _complete_tasks(log, 1, start=6)
     head = W.rev(repo, "HEAD")
     monkeypatch.setattr(checks.RV, "assess", lambda *a, **kw: NS(kind=checks.RV.STANDS, note="ok"))
     assert checks._stands(repo, cfg, log)(head) == "ok"
     st2 = fold(log.read_all(), strict=False)
-    assert st2.cadences["integration_tests"][-1]["evidence"]["baseline"] == 7
-    assert count_at_last_run(st2, "integration_tests", 7) == 7
+    assert st2.cadences["integration_tests"][-1]["evidence"]["baseline"] == 8
+    assert count_at_last_run(st2, "integration_tests", 8) == 8
