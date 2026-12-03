@@ -33,7 +33,6 @@ import re
 import sys
 import time
 from collections.abc import Callable, Iterator
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +43,7 @@ from ..infra import fsio
 from ..infra import signals as SIG
 from . import slots as SLOTS
 from . import suitequeue as SQ
+from .suitequeue import write_holder_note as _write_holder_note
 
 NAME = "suites"
 QUEUE = "queue"
@@ -490,23 +490,9 @@ def _eta(
     if not any(w.name == name for w in line):
         return ""
     now = CLOCK.wall()
-    free = [0.0] * slots_n  # an idle slot is free now
-    busy = []
-    for i in _slot_indexes(directory, slots_n):
-        if not _held(directory, i):
-            continue
-        left = float(cfg_default)
-        with contextlib.suppress(OSError, ValueError, TypeError, KeyError, AttributeError):
-            held = json.loads(_note(directory, i).read_text())
-            if held.get("cost_s"):  # with a predicted cost: what is left of it
-                left = max(0.0, float(held["cost_s"]) - (now - float(held["at"])))
-            # no predicted cost: the default, however long it has run -- never "about to finish"
-        busy.append(left)
-    free = (
-        (busy + free)[: max(slots_n, len(busy))]
-        if len(busy) >= slots_n
-        else [*busy, *free[len(busy) :]]
-    )
+    notes = (_note(directory, i) for i in _slot_indexes(directory, slots_n) if _held(directory, i))
+    busy = SQ.slot_remaining(notes, now, cfg_default)
+    free = busy + [0.0] * (slots_n - len(busy))  # an idle slot is free now
     est = SQ.estimate(line, name, free_in_s=free, default_cost_s=cfg_default)
     return SQ.say_estimate(est)
 
@@ -554,23 +540,6 @@ def _ticker(on_tick: Callable[[], None] | None, tick_s: float) -> Callable[[], N
     return tick
 
 
-def _write_holder_note(
-    note: Path, holder: str, now: float, mine: tuple[str, float, str, float] | None, run_id: str
-) -> None:
-    """Record the active slot's holder metadata without adding branches to `hold`."""
-    body: dict[str, Any] = {
-        "holder": holder,
-        "pid": os.getpid(),
-        "at": now,
-        "at_iso": datetime.fromtimestamp(now).astimezone().strftime("%H:%M:%S"),
-    }
-    if run_id:
-        body["run_id"] = run_id
-    if mine is not None:  # without a predicted cost the note says none (unknown, not zero)
-        body["cost_s"] = mine[1]
-    fsio.replace_text(note, json.dumps(body), fsync=False)
-
-
 @contextlib.contextmanager
 def hold(  # noqa: PLR0913  -- an entry point with many documented keyword-only tuning knobs
     cfg: Any,
@@ -586,7 +555,7 @@ def hold(  # noqa: PLR0913  -- an entry point with many documented keyword-only 
     on_tick: Callable[[], None] | None = None,
     tick_s: float = 0,
     run_id: str = "",
-) -> Iterator[None]:
+) -> Iterator[SQ.SuiteSample]:
     """Hold a full-suite slot for the block, in arrival order; `SuiteBusy` when none frees
     within the wait. ``say`` receives a line whenever the waiter's place in the queue
     changes (default: stderr).
@@ -608,7 +577,8 @@ def hold(  # noqa: PLR0913  -- an entry point with many documented keyword-only 
 
     ``on_tick`` / ``tick_s`` (default none) renews the caller's lease while it waits in line: a
     gate run queued for hours otherwise let its item's lease go idle (B55ed1848d1). ``on_tick``
-    is called at most every ``tick_s`` seconds of the wait; an error in it never ends the wait."""
+    is called at most every ``tick_s`` seconds; its errors do not end the wait. Set the yielded
+    sample's ``completed`` to false when handling a cut-off run. Exceptions leave no sample."""
     directory = Path(directory) if directory else state_dir()
     slots_n = limit(cfg, cores)
     wait = max(0.0, float(wait_s) if wait_s is not None else float(cfg.ci.suite_wait_s))
@@ -681,12 +651,13 @@ def hold(  # noqa: PLR0913  -- an entry point with many documented keyword-only 
             ticket.path.unlink()  # the next in line may try the slots now
         _write_holder_note(note, holder, now, mine, effective_run_id)
         ran_from = CLOCK.monotonic()
+        sample = SQ.SuiteSample()
         try:
-            yield
+            yield sample
         finally:
             with contextlib.suppress(OSError):
                 note.unlink()
-            if mine is not None:  # the run's own seconds teach its kind's cost
-                SQ.record_cost(
-                    directory, scope, CLOCK.monotonic() - ran_from, keep=int(cfg.suites.cost_runs)
-                )
+        if mine is not None:
+            sample.record(
+                directory, scope, CLOCK.monotonic() - ran_from, keep=int(cfg.suites.cost_runs)
+            )
