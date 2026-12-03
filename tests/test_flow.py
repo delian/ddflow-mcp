@@ -502,8 +502,16 @@ def test_a_fix_task_with_an_open_bug_opens_its_request_and_leaves_the_bug_open(p
     after landing is the completion's open-bug blocker, untouched here."""
     repo, forge, _ = pr_repo
     code, out, err = run_cli(
-        repo, "--json", "bug", "found", "--id", "BPR1", "--summary", "pr fixture bug",
-        "--globs", "a.py",
+        repo,
+        "--json",
+        "bug",
+        "found",
+        "--id",
+        "BPR1",
+        "--summary",
+        "pr fixture bug",
+        "--globs",
+        "a.py",
     )
     assert code == 0, err
     fix = json.loads(out)["fix_task"]
