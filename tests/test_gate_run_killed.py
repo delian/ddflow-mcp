@@ -229,7 +229,9 @@ def _ci_gate(repo: Path) -> dict:
     return json.loads(out)["gates"].get("ci", {})
 
 
-def _prior_pass_then_queued_cancel(repo, tmp_path, *, first_pass: bool) -> dict:
+def _prior_pass_then_queued_cancel(
+    repo, tmp_path, *, first_pass: bool, change_tree: bool = False
+) -> dict:
     tree, _began = _setup(repo, tmp_path)
     assert (
         run_cli(repo, "config", "--set", "gate.ci.command", f'{sys.executable} -c "pass"')[0] == OK
@@ -238,6 +240,8 @@ def _prior_pass_then_queued_cancel(repo, tmp_path, *, first_pass: bool) -> dict:
         code, out, err = run_cli(tree, "gate", "run", "T1", "ci")
         assert code == OK, out + err
         assert _ci_gate(repo).get("outcome") == "passed"
+    if change_tree:
+        (tree / "a.py").write_text("changed = 1\n")
     assert (
         run_cli(
             repo,
@@ -260,4 +264,10 @@ def test_a_queued_ci_refresh_cancelled_keeps_the_prior_verdict(repo, tmp_path):
 
 def test_a_queued_ci_cancelled_with_no_prior_verdict_records_unavailable(repo, tmp_path):
     gate = _prior_pass_then_queued_cancel(repo, tmp_path, first_pass=False)
+    assert gate.get("outcome") == "unavailable", gate
+
+
+def test_a_queued_ci_cancelled_after_the_tree_changed_records_unavailable(repo, tmp_path):
+    # The earlier verdict is about another tree: it must not be put back.
+    gate = _prior_pass_then_queued_cancel(repo, tmp_path, first_pass=True, change_tree=True)
     assert gate.get("outcome") == "unavailable", gate

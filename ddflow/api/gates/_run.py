@@ -405,6 +405,7 @@ def _restore_prior_after_queued_cancel(log, cfg, repo, it, item, gate, done, gat
         or not _only_queued_cancel(ev)
         or rec is None
         or rec.outcome not in ("passed", "failed", "partial")
+        or not ev.get("started_tree_sha")
         or (rec.evidence or {}).get("tree_sha") != ev.get("started_tree_sha")
     ):
         return done
