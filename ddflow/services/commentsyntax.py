@@ -56,7 +56,7 @@ SYNTAXES: tuple[Syntax, ...] = (
 DIRECTIVE = re.compile(
     r"noqa|type:|pragma|pylint|nosec|fmt:|isort:|ruff:|mypy:|pyright:|coding[:=]|flake8|bandit"
     r"|nolint|eslint|prettier|clang-|cppcheck|rustfmt|clippy|go:|\+build|@ts-|@flow|jshint"
-    r"|istanbul|c8 |webpack|sourceMappingURL|#\s*(?:include|define|if|region)|safety:|lint",
+    r"|istanbul|c8 |webpack|sourceMappingURL|#\s*(?:include|define|if|region|line|undef|error|warning)|safety:|lint|//\s*line\b",
     re.IGNORECASE,
 )
 
@@ -68,6 +68,12 @@ def syntax_for(path: str) -> Syntax | None:
         if low.endswith(syn.suffixes):
             return syn
     return None
+
+
+def _splices(text: str) -> bool:
+    """Whether a line ends in a backslash: C-like languages join it to the next line before they
+    recognise comments, so a comment can swallow the following code line."""
+    return any(line.rstrip().endswith("\\") for line in text.splitlines())
 
 
 def _may_hold_multiline_string(text: str, syn: Syntax) -> bool:
@@ -155,6 +161,8 @@ def text_kind(before: str, after: str, syn: Syntax) -> str:
     if syn.exact or (not syn.line and not syn.block):
         return ""
     if any(v in before or v in after for v in syn.veto):
+        return ""
+    if _splices(before) or _splices(after):
         return ""
     if _may_hold_multiline_string(before, syn) or _may_hold_multiline_string(after, syn):
         return ""

@@ -303,6 +303,13 @@ def _inert(cfg, st, it, command: str, tree: Path, lines: int | None) -> Scope:
             f"{cfg.gates.unit_tests_max_files}-file budget",
             changed_lines=lines,
         )
+    if any(not t.path.endswith(".py") for t in tests):
+        return Scope(
+            "full",
+            f"{kind}, but a test that reads it is not a Python file: the unit_tests command "
+            "cannot be narrowed to it, so the project's own run covers it",
+            changed_lines=lines,
+        )
     cmd = run_command(command, [t.path for t in tests], tree)
     if not cmd:
         return Scope(

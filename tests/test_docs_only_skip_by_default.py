@@ -328,3 +328,28 @@ def test_a_data_or_doc_file_under_a_test_like_name_is_not_a_test_to_run(repo):
         cfg, repo, ["docs/spec/overview.md", "tests/data/g.json", "docs/api.spec.md"]
     )
     assert picked == {}
+
+
+def test_a_backslash_spliced_comment_and_a_go_line_directive_are_never_trivial():
+    assert _kind("a.c", "// hidden \\\nint x;\n", "// hidden\nint x;\n") == ""
+    assert _kind("a.go", '//line foo:10\npanic("x")\n', '//line foo:20\npanic("x")\n') == ""
+
+
+def test_a_byte_string_continued_over_lines_is_never_judged():
+    assert _kind("a.rs", 'let s = b"abc\n// data\n";\n', 'let s = b"abc\n// other\n";\n') == ""
+
+
+def test_a_non_python_reader_runs_the_projects_own_command_not_a_pytest_path(repo):
+    cfg = Config.load(repo)
+    _commit(
+        repo,
+        "pkg/doc_check_test.go",
+        'package pkg\n\nfunc TestDoc(t *testing.T) { os.ReadFile("docs/guide.md") }\n',
+    )
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "docs/**")
+    run_cli(repo, "init")
+    assert run_cli(repo, "claim", "T1", agent="a1")[0] == 0
+    _add_commit(_tree(repo), "docs/guide.md", "words\n")
+    st = _state(repo)
+    sc = TSC.unit_tests_scope(cfg, st, st.items["T1"], "go test ./...", _tree(repo))
+    assert sc.scope == "full" and "not a Python file" in sc.why, (sc.scope, sc.why)
