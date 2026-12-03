@@ -188,11 +188,7 @@ def _session_stores(cfg: Config) -> list[_SessionStore]:
     for store in candidates:
         previous = unique.get(store.path, store)
         unique[store.path] = store if previous == store else None
-    return [
-        store
-        for store in unique.values()
-        if store is not None and store.path.is_file() and _is_sqlite(store.path)
-    ]
+    return [store for store in unique.values() if store is not None and _is_sqlite(store.path)]
 
 
 def _session_answer(state: Any, question: str) -> str:

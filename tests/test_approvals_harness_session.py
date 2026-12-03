@@ -48,6 +48,21 @@ def test_a_kilo_question_answer_attests_and_the_agent_spends_it(log, cfg):
     assert spent.ok and spent.stamp["via"] == "harness" and spent.stamp["level"] == 2
 
 
+def test_candidate_db_probe_uses_the_existing_read_only_adapter(cfg, tmp_path, monkeypatch):
+    from contextlib import closing
+
+    store = H._session._SessionStore("descriptor", tmp_path / "session.db", "question")
+    with closing(sqlite3.connect(store.path)) as db:
+        db.execute("CREATE TABLE part (id TEXT)")
+    monkeypatch.setattr(H._session, "_store_candidates", lambda *_: [store])
+
+    def fail_direct_metadata_probe(path):
+        raise AssertionError("candidate discovery bypassed the existing read-only adapter")
+
+    monkeypatch.setattr(Path, "is_file", fail_direct_metadata_probe)
+    assert H._session._session_stores(cfg) == [store]
+
+
 def test_project_session_store_override_replaces_the_shipped_default(
     log, cfg, repo, tmp_path, monkeypatch
 ):
