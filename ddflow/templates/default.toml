@@ -1163,6 +1163,21 @@ remote_detail_chars = 200
 notify = "relevant"
 relevant_commits = 1
 
+[test_runner]
+kind = "auto"
+match = ""
+narrow_command = ""
+collect_command = ""
+unlimited_failures = ""
+stops_by_default = false
+stop_pattern = ""
+result_format = "auto"
+failure_regex = ""
+ignore_pattern = ""
+pass_regex = ""
+failed_exit = 0
+id_separator = " "
+
 [tmp]
 root = ""
 allow_system = false
