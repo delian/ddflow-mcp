@@ -760,7 +760,7 @@ ddflow.surfaces.tool_table README.md` rewrites it, and refuses a table edited by
 given `--force`) and a test fails when it differs, so its count, groups and tiers cannot
 drift. The groups are the ones `ddflow help` prints.
 
-<!-- ddflow:begin README/tools sha=dad6f450258d -->
+<!-- ddflow:begin README/tools sha=5a051f67d2ba -->
 **Profiles** (`[mcp].tools`; nothing a profile hides is removed: every tool and every old name stays callable):
 
 - `lean` (17 tools): the default (`[mcp].tools = auto`): the 9 hot singles and 7 families, plus `ddflow_companions`
@@ -944,7 +944,7 @@ drift. The groups are the ones `ddflow help` prints.
 | When something is wrong | `ddflow_restart` | all | Reload this ddflow MCP server's code and re-bind its tools WITHOUT an agent restart: over MCP the server… |
 | Reading the queue | `ddflow_digest` | all | The operator queue in one fold: every thing waiting on a person to act — pending approval requests… |
 | Reading the queue | `ddflow_waves` | all | Dependency waves of the open queue: wave 0 = no open prerequisite (task-level or inherited from a phase)… |
-| Reading the queue | `ddflow_changes` | all | Records changed since you last looked. |
+| Reading the queue | `ddflow_changes` | all | Records changed since you last looked, including milestones and exits for lanes you started. |
 | Reading the queue | `ddflow_handoff` | all | One screen a fresh lead session restarts the fleet from, derived from the log when asked (nothing is… |
 | Reading the queue | `ddflow_roadmap_review` | all | Roadmap review: run it, or see the op argument for the verbs. |
 | Reading the queue | `ddflow_stacks` | all | Resolve this repository against the stack table (shipped ddflow/templates/stacks/*.toml plus the project's… |
