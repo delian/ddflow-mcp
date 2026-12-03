@@ -217,3 +217,57 @@ def test_a_configured_ci_command_exiting_130_stays_a_failure(repo, tmp_path, mon
         G.classify_exit(G.DEFAULT_GATES["ci"], p.returncode, p.stdout + p.stderr).outcome
         == "failed"
     ), (p.returncode, p.stdout, p.stderr)
+
+
+_QUEUED_CANCEL = (
+    "import sys; sys.stderr.write('CI was interrupted before a verdict\\\\n'); sys.exit(2)"
+)
+
+
+def _ci_gate(repo: Path) -> dict:
+    _code, out, _err = run_cli(repo, "--json", "show", "T1")
+    return json.loads(out)["gates"].get("ci", {})
+
+
+def _prior_pass_then_queued_cancel(
+    repo, tmp_path, *, first_pass: bool, change_tree: bool = False
+) -> dict:
+    tree, _began = _setup(repo, tmp_path)
+    assert (
+        run_cli(repo, "config", "--set", "gate.ci.command", f'{sys.executable} -c "pass"')[0] == OK
+    )
+    if first_pass:
+        code, out, err = run_cli(tree, "gate", "run", "T1", "ci")
+        assert code == OK, out + err
+        assert _ci_gate(repo).get("outcome") == "passed"
+    if change_tree:
+        (tree / "a.py").write_text("changed = 1\n")
+    assert (
+        run_cli(
+            repo,
+            "config",
+            "--set",
+            "gate.ci.command",
+            f'{sys.executable} -c "{_QUEUED_CANCEL}"',
+        )[0]
+        == OK
+    )
+    run_cli(tree, "gate", "run", "T1", "ci")
+    return _ci_gate(repo)
+
+
+def test_a_queued_ci_refresh_cancelled_keeps_the_prior_verdict(repo, tmp_path):
+    gate = _prior_pass_then_queued_cancel(repo, tmp_path, first_pass=True)
+    assert gate.get("outcome") == "passed", gate
+    assert "interrupted" in json.dumps(gate), gate  # the attempt is still recorded, as a note
+
+
+def test_a_queued_ci_cancelled_with_no_prior_verdict_records_unavailable(repo, tmp_path):
+    gate = _prior_pass_then_queued_cancel(repo, tmp_path, first_pass=False)
+    assert gate.get("outcome") == "unavailable", gate
+
+
+def test_a_queued_ci_cancelled_after_the_tree_changed_records_unavailable(repo, tmp_path):
+    # The earlier verdict is about another tree: it must not be put back.
+    gate = _prior_pass_then_queued_cancel(repo, tmp_path, first_pass=True, change_tree=True)
+    assert gate.get("outcome") == "unavailable", gate
