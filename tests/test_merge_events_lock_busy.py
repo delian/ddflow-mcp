@@ -114,3 +114,31 @@ def test_an_empty_branch_is_not_taken_for_a_landed_one(repo):
     assert out.exit != 0, out
     assert "no commits ahead" in out.reason, out.reason
     assert _merge_gate(repo) is None
+
+
+def test_the_patient_log_forwards_every_append_argument_and_stops_at_its_budget():
+    """Retries keep `observed` and a falsy payload as given, and a spent budget raises."""
+    from types import SimpleNamespace
+
+    from ddflow.api.lifecycle.merge_landing import patient
+
+    calls: list = []
+
+    class Log:
+        def append(self, kind, subject, data=None, *, observed=(), lock_timeout_s=None):
+            calls.append((kind, subject, data, observed, lock_timeout_s))
+            if len(calls) < 2:
+                raise AppendLockTimeout("busy")
+            return "ev"
+
+    cfg = SimpleNamespace(lease=SimpleNamespace(record_lock_wait_s=30))
+    assert patient(Log(), cfg).append("k", "s", None, observed=("e",)) == "ev"
+    assert [c[2:4] for c in calls] == [(None, ("e",))] * 2
+
+    class Busy:
+        def append(self, *a, **kw):
+            raise AppendLockTimeout("busy")
+
+    spent = SimpleNamespace(lease=SimpleNamespace(record_lock_wait_s=0))
+    with pytest.raises(AppendLockTimeout):
+        patient(Busy(), spent).append("k", "s", {})
