@@ -364,18 +364,10 @@ def run(
             started_at=started_at,
             marker=marker,
         )
+    done = _restore_prior_after_queued_cancel(log, cfg, repo, it, item, gate, done, gates, forced)
     if isinstance(done, O.Outcome):
         return done
     result, ev, reason = done
-    if _restore_prior_after_queued_cancel(log, cfg, repo, it, gate, result, ev, gates, forced):
-        return O.nothing(
-            "gate.run",
-            "CI refresh cancelled before a verdict; the earlier verdict stands",
-            gate=gate,
-            outcome=it.gates[gate].outcome,
-            evidence=ev,
-            id=item,
-        )
     data: dict[str, Any] = {"gate": gate, "outcome": result, "evidence": ev, "id": item}
     if failing := FK.failure_text(ev):
         data["failure_text"] = failing  # for the terminal; the evidence carries the same facts
@@ -391,23 +383,24 @@ def run(
 _QUEUED_CANCEL_MARK = "interrupted before a verdict"
 
 
-def _restore_prior_after_queued_cancel(
-    log, cfg, repo, it, gate: str, result: str, ev: dict, gates, forced: bool
-) -> bool:
-    """A ci rerun cancelled while it only queued records ``unavailable`` over a verdict that is
-    still true of the same tree. Put that verdict back, with the cancelled attempt added as a
-    note under `interrupted_refreshes`. ``it`` is the item as it stood BEFORE the run. A first
-    or ineligible record (other tree, no verdict) stays ``unavailable``. True when restored."""
+def _restore_prior_after_queued_cancel(log, cfg, repo, it, item, gate, done, gates, forced):
+    """``done`` (`_guarded`'s result), or -- for a ci rerun cancelled while it only queued, which
+    recorded ``unavailable`` over a verdict still true of the same tree -- that verdict put back
+    with the cancelled attempt added as a note under `interrupted_refreshes`, answered as an
+    Outcome. ``it`` is the item as it stood BEFORE the run. A first or ineligible record (other
+    tree, no verdict) stays ``unavailable``."""
+    if isinstance(done, O.Outcome) or gate != "ci":
+        return done
+    result, ev, _reason = done
     rec = it.gates.get(gate)
     if (
-        gate != "ci"
-        or result != "unavailable"
+        result != "unavailable"
         or _QUEUED_CANCEL_MARK not in str(ev.get("tail", "")).lower()
         or rec is None
         or rec.outcome not in ("passed", "failed", "partial")
         or (rec.evidence or {}).get("tree_sha") != ev.get("started_tree_sha")
     ):
-        return False
+        return done
     prior = dict(rec.evidence or {})
     note = {"at": clock.now_iso(), "reason": "CI refresh was interrupted before a verdict"}
     prior["interrupted_refreshes"] = [*(prior.get("interrupted_refreshes") or []), note]
@@ -415,7 +408,14 @@ def _restore_prior_after_queued_cancel(
         log, cfg, repo, it, gate, rec.outcome, reason=rec.reason, evidence=prior,
         gates=gates, forced=forced,
     )  # fmt: skip
-    return True
+    return O.nothing(
+        "gate.run",
+        "CI refresh cancelled before a verdict; the earlier verdict stands",
+        gate=gate,
+        outcome=rec.outcome,
+        evidence=ev,
+        id=item,
+    )
 
 
 def _record_unavailable_reliably(log, cfg, repo, it, gate, reason, evidence, gates, forced) -> bool:
