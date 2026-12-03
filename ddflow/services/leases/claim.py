@@ -177,6 +177,22 @@ def _tell(granted: Callable[[], None] | None) -> None:
         granted()
 
 
+def _check_reclaim_globs(
+    state: State, cfg: Config, it: Item, existing: Lease, globs: list[str] | None, now: float
+) -> None:
+    """Check the new scope while preserving already-held globs and lazy acquisition."""
+    if globs is None or cfg.locks.acquire == "lazy":
+        return
+    added = [glob for glob in globs if glob not in existing.globs]
+    if added and (clashes := glob_clashes(state, cfg, it, existing.holder, added, now)):
+        named, _ids = clash_report(clashes, now=now)
+        raise LeaseError(
+            f"{it.id} cannot widen its live lease: {named}",
+            holder=clashes[0][1].holder,
+            item=it.id,
+        )
+
+
 def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller's offer
     log: EventLog,
     cfg: Config,
@@ -245,6 +261,7 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
         take_over = _take_over(item_id, agent)
         if existing and existing.live(now, cfg.lease.grace_s):
             if existing.holder == holder:
+                _check_reclaim_globs(state, cfg, it, existing, globs, now)
                 _record_claimed_globs(log, it, globs, resources)
                 renewed = _renew_in_place(
                     log,
