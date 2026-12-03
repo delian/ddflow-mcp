@@ -239,14 +239,14 @@ def _count_matcher(pattern: str) -> re.Pattern[str]:
     decimal = r"[0-9]{1,18}"
     body = re.escape(pattern).replace(r"\{count\}", rf"(?P<count>{decimal})")
     body = body.replace(r"\{total\}", rf"(?P<total>{decimal})")
-    return re.compile(rf"(?<![\w.]){body}(?!\w|\.[0-9])")
+    return re.compile(rf"{body}(?!\w|\.[0-9])")
 
 
 def _count_parts(
     head: str, matcher: re.Pattern[str]
 ) -> tuple[tuple[str | int | None, ...], int] | None:
     """Keep surrounding text exact and compare only the captured numbers numerically."""
-    match = matcher.search(head)
+    match = matcher.match(head)
     if match is None:
         return None
     parts: list[str | int | None] = []

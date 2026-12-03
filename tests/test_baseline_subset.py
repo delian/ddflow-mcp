@@ -90,6 +90,12 @@ def test_a_changed_identifier_is_different_when_the_detail_count_also_shrinks():
     assert _differs("shard 1 failed\na", "shard 4 failed\na\nb\nc\nd")
 
 
+def test_an_error_code_before_a_count_label_is_still_an_identifier():
+    for prefix in ("E-", "status=", "HTTP ", ""):
+        assert _differs(f"{prefix}400 error\na", f"{prefix}403 error\na\nb\nc\nd"), prefix
+    assert _differs("E-400 errors\na", "E-403 errors\na\nb\nc\nd")
+
+
 def test_padding_on_a_count_or_total_does_not_change_the_failure():
     assert not _differs("2 of 9 failed\na\nc", "03 of 09 failed\na\nb\nc")
     assert not _differs("02 of 9 failed\na\nc", "2 of 09 failed\na\nc")

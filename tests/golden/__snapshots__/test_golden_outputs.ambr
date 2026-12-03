@@ -849,8 +849,8 @@
           sha records only and measures every sha. Change it for the project (`ddflow
           config baseline.max_behind 0`), for this machine (add --local), per run
           (DDFLOW_BASELINE_MAX_BEHIND), or over MCP with `ddflow_configure`.
-      baseline.count_patterns = ['{count} offender', '{count} offenders', '{count} violation', '{count} violations', '{count} error', '{count} errors', '{count} of {total} failed']   [default]
-          Literal failure-headline patterns for an offender count, such as '{count}
+      baseline.count_patterns = ['{count} offender', '{count} offenders', '{count} violation', '{count} violations', '{count} errors', '{count} of {total} failed']   [default]
+          Literal patterns from the start of a failure headline, such as '{count}
           offenders' or '{count} of {total} failed'. Put {count} where the changing
           number goes and use {total} for an optional unchanged number. All other
           headline text must match and the count must drop by the number of removed
