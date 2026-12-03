@@ -249,3 +249,36 @@ def test_manual_changes_replays_owned_lane_when_push_is_disabled(tmp_path):
         "ended",
     ]
     assert not report(tmp_path, {}, agent="lead").data["entries"]
+
+
+@pytest.mark.parametrize("existing_cursor", [False, True])
+def test_supervised_route_exists_before_claim_can_publish_a_start(
+    tmp_path: Path, monkeypatch, existing_cursor: bool
+):
+    from types import SimpleNamespace
+
+    from ddflow.api import spawn_run
+    from ddflow.core import outcome as O
+
+    (tmp_path / ".ddflow").mkdir()
+    cfg = Config.load(tmp_path)
+    cfg.changes.min_interval_s = 0
+    lead = EventLog(tmp_path, "lead")
+    if existing_cursor:
+        hookdoors.start_cursor(tmp_path, lead, "lead")
+    notes = []
+
+    def claim(repo, item, *, agent, note):
+        EventLog(repo, agent).append("item.started", item, {})
+        notes.append(hookdoors.mcp_note(repo, lead, cfg, "lead"))
+        return O.ok("claim", holder=agent, worktree="worker-tree")
+
+    monkeypatch.setattr(spawn_run, "claim", claim)
+    monkeypatch.setattr(spawn_run, "launch_brief", lambda *a: "")
+    monkeypatch.setattr(spawn_run, "job_detach", lambda *a, **kw: O.ok("job", pid=1))
+    template = SimpleNamespace(name="test", route="local", budget_usd=0.0, digest=lambda: "test")
+    result = spawn_run._start(tmp_path, template, "ONE", "lead", 0)
+
+    assert result.ok
+    assert f"started by {result.data['lane']['holder']}" in notes[0]
+    assert hookdoors.mcp_note(tmp_path, lead, cfg, "lead") == ""

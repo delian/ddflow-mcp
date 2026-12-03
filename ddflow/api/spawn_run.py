@@ -207,9 +207,10 @@ def _inputs(
 
 
 def _hear_the_end(repo: Path, caller: str) -> None:
-    """The master's change cursor starts before its lane can end (P-spawn.notify), so the lane's
-    end reaches it through the change feed. Best effort: a cursor that cannot be written only
-    means the master reads ``spawn status`` itself."""
+    """Start the owner's change cursor before the claim can emit the first lane milestone.
+
+    If writing the cursor fails, the owner can still read ``spawn status`` directly.
+    """
     try:
         log, _cfg, _st = _load(repo, caller)
         HD.start_cursor(repo, log, caller)
@@ -242,6 +243,7 @@ def _start(repo: Path, t: T.Template, item: str, caller: str, depth: int) -> O.O
         return _refused([R.Refusal(**P.identity_refusal(exc, retry))])
     except OSError as exc:
         return O.failed("spawn", f"the lane registry could not allocate an identity: {exc}")
+    _hear_the_end(repo, caller)
     lane = entry.lane
     got = claim(repo, item, agent=lane, note=f"spawned by {caller}: lane {lane}")
     if got.exit != O.OK:
@@ -267,7 +269,6 @@ def _start(repo: Path, t: T.Template, item: str, caller: str, depth: int) -> O.O
                 f"Inspect the preserved reservation and run ddflow recover --item {item} --plan."
             )
         return O.failed("spawn", why)
-    _hear_the_end(repo, caller)
     brief_file = launch_brief(repo, item, lane, caller)
     command = " ".join(shlex.quote(a) for a in (sys.executable, "-m", SUPERVISOR, str(here), lane))
     job = job_detach(
