@@ -223,12 +223,12 @@ def _differs(test_id: str, before: dict[str, str] | None, onbase: dict[str, str]
     return not (_same_failure(branch, base) or _subset_lines(branch, base))
 
 
-_COUNT = re.compile(r"\d+")
+_COUNT = re.compile(r"[0-9]+")
 
 
 def _shape(head: str) -> str:
     """``head`` with its numbers blanked."""
-    return _COUNT.sub("#", head)
+    return _COUNT.sub("\x00", head)
 
 
 def _num_le(a: str, b: str) -> bool:

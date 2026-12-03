@@ -67,3 +67,9 @@ def test_a_huge_number_in_the_headline_never_raises():
 
 def test_a_literal_hash_in_a_headline_is_not_read_as_a_number_and_never_raises():
     assert _differs("shard # failed\na.cpp", "shard 1 failed\na.cpp\nb.rs")
+
+
+def test_non_ascii_digits_are_not_counts_and_a_hash_never_collides_with_one():
+    base = "٢ offenders\na.cpp\nb.rs"
+    assert _differs("9 offenders\na.cpp", base)
+    assert _differs("2 shard #\na.cpp", "# shard 2\na.cpp\nb.rs")
