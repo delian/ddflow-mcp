@@ -114,6 +114,7 @@ class CiConfig:
     progress_s: float = knob(
         30.0,
         doc="Seconds between the progress lines `ddflow gate run ci` prints to stderr while it queues for the full-suite lock or tests (queued or testing, suites running, time elapsed). 0 keeps the gate silent.",
+        check=float_between(0.0, 86400.0),
     )
     keep_env: list[str] = knob(
         factory=list,
