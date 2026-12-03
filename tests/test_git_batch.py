@@ -106,7 +106,7 @@ def test_spawn_signature_ignores_object_ids_but_not_real_differences():
             a.append(["git", "-C", "/r/x", "symbolic-ref", "HEAD"])
         return a
 
-    one, two = fixture("a" * 40), fixture("b1c2d3e" * 5)
+    one, two = fixture("a" * 40), fixture("b1c2d3e4" * 5)
     assert spawn_signature(one) == spawn_signature(two)
     assert spawn_signature(one) != spawn_signature(fixture("a" * 40, extra=True))
     assert "a" * 40 not in spawn_signature(one)
