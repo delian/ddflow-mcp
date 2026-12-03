@@ -83,12 +83,20 @@ def _landed_unrecorded(repo: Path, it, wt: W.Worktree) -> bool:
 
 
 def _gated_at(it, head: str) -> bool:
-    """Did any gate of ``it`` record its evidence on commit ``head``?"""
+    """Is ``head`` consistent with the commits ``it``'s own gates were recorded on?
+
+    True when a gate recorded its evidence on ``head``, or when no gate recorded a commit at
+    all (gates off, or a landing forced past them: nothing can say otherwise). False only when
+    gates DID name commits and none is ``head``: the branch was moved since, which is how a
+    recycled branch differs from the one that landed."""
+    named = False
     for rec in it.gates.values():
         was = normal_fingerprint(((rec.evidence if rec else None) or {}).get("tree_sha", "") or "")
-        if (at := head_of(was)) and head.startswith(at):  # evidence keeps an abbreviated sha
-            return True
-    return False
+        if at := head_of(was):
+            named = True
+            if head.startswith(at):  # evidence keeps an abbreviated sha
+                return True
+    return not named
 
 
 def _say_pins(repo: Path, cfg: Any, say: Any) -> None:
