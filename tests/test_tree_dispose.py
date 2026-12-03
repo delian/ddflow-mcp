@@ -134,6 +134,28 @@ def test_finished_lane_cleanup_uses_the_items_recorded_base_for_branch_only_remo
     assert not branch_exists(repo, "ddflow/T1")
 
 
+def test_finished_lane_cleanup_can_drop_a_merged_branch_from_another_checkout(repo):
+    tree = _released_tree(repo)
+    assert run_cli(repo, "claim", "T1", agent="worker")[0] == OK
+    assert run_cli(repo, "abandon", "T1", "--reason", "fixture", agent="worker")[0] == OK
+    assert not tree.exists()
+    git(repo, "branch", "coordinator")
+    git(repo, "commit", "--allow-empty", "-m", "Only on the recorded base")
+    git(repo, "branch", "ddflow/T1")
+    git(repo, "switch", "coordinator")
+
+    linked = repo.parent / "still-checked-out"
+    git(repo, "worktree", "add", str(linked), "ddflow/T1")
+    out = api.cleanup(repo, item="T1", apply=True, agent="sweeper")
+    assert out.exit == 2
+    assert linked.exists() and branch_exists(repo, "ddflow/T1")
+    git(repo, "worktree", "remove", str(linked))
+
+    out = api.cleanup(repo, item="T1", apply=True, agent="sweeper")
+    assert out.exit == OK, out.reason
+    assert not branch_exists(repo, "ddflow/T1")
+
+
 def test_finished_lane_cleanup_keeps_a_tree_with_work_unmerged_into_its_recorded_base(repo):
     tree = _released_tree(repo)
     assert run_cli(repo, "claim", "T1", agent="worker")[0] == OK

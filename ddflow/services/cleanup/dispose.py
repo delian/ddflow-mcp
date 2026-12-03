@@ -176,7 +176,20 @@ def _drop_branch(repo: Path, cfg: Config, log: EventLog, it: Item) -> tuple[bool
                 False,
                 f"branch {it.branch} kept: could not verify merged state against {base}: {why}",
             )
-        done = W.git(root, "branch", "-d", it.branch)
+        # Git checks the configured upstream when deleting a branch. Use the item's recorded
+        # base for this invocation while keeping Git's own checked-out-worktree check.
+        upstream = f"refs/heads/{base.removeprefix('refs/heads/')}"
+        done = W.git(
+            root,
+            "-c",
+            f"branch.{it.branch}.remote=.",
+            "-c",
+            f"branch.{it.branch}.merge={upstream}",
+            "branch",
+            "-d",
+            "--",
+            it.branch,
+        )
     if done.ok:
         return False, f"branch {it.branch} removed (its worktree was already gone)"
     return False, f"branch {it.branch} kept: {(done.err or done.out).strip() or 'not merged'}"
