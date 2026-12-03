@@ -323,15 +323,22 @@ def run(
         ref, why = _item_ref(repo, st.items[ref])
         if why:
             return O.nothing("ci.run", why, status="unavailable")
-    res = _checked(repo, cfg, st, log, item, ref, base, command, timeout_s, full,
-                   klass=_suite_class(st, item))  # fmt: skip
+    in_ci_gate = os.environ.get(IN_GATE_ENV) == "ci"
+    try:
+        res = _checked(repo, cfg, st, log, item, ref, base, command, timeout_s, full,
+                       klass=_suite_class(st, item))  # fmt: skip
+    except KeyboardInterrupt:
+        if not in_ci_gate:
+            raise
+        # A nested CI run can report its own interruption. An arbitrary shell exit 130
+        # cannot prove that any signal was delivered.
+        return O.nothing("ci.run", "CI was interrupted before a verdict", status="unavailable")
     if res.output:  # the printed and recorded tail is `[ci].tail_chars` long
         res.output_tail = OL.tail_of(res.output, cfg)
     data = res.as_data()
     if kept := _keep_output(repo, cfg, res, item, log_to):
         data["output_log"] = kept
     data.update(_keep_failing_ids(repo, res))
-    in_ci_gate = os.environ.get(IN_GATE_ENV) == "ci"
     _note_unmeasured_baseline(item, data, res.checks, in_ci_gate=in_ci_gate)
     if res.scope:
         data["scope_line"] = CM.marker_line(res.scope)
