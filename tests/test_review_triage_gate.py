@@ -162,7 +162,8 @@ def test_review_outcome_does_not_depend_on_git_activity_outside_the_repo(
     @contextmanager
     def scratch_tree(*args, **kwargs):
         with real_scratch(*args, **kwargs) as scratch:
-            if scratch.path is not None:
+            # only a snapshot OF the repo under review is the review's tree
+            if scratch.path is not None and Path(args[0]).resolve() == repo.resolve():
                 snapshots.add(Path(scratch.path).resolve())
             yield scratch
 
