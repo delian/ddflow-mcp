@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -13,7 +12,7 @@ from ...infra import worktree as W
 
 
 def _review_patch(
-    tree: Path, head: str, exclude: tuple[str, ...], env: dict[str, str] | None = None
+    tree: Path, head: str, pathspec: tuple[str, ...], env: dict[str, str] | None = None
 ) -> GIT.GitResult:
     return GIT.run(
         tree,
@@ -25,9 +24,7 @@ def _review_patch(
         "--src-prefix=a/",
         "--dst-prefix=b/",
         head,
-        "--",
-        ".",
-        *(f":(exclude){path}" for path in exclude),
+        *pathspec,
         binary=True,
         env=env,
     )
@@ -37,9 +34,14 @@ def _capture_review_edits(
     tree: Path, head: str, *, include_untracked: bool, exclude: tuple[str, ...]
 ) -> GIT.GitResult:
     """Capture one overlay, including non-ignored new files when the diff would show them."""
-    untracked = W.untracked_files(tree, exclude) if include_untracked else []
-    if not untracked:
-        return _review_patch(tree, head, exclude)
+    pathspec = ("--", ".", *(f":(exclude){path}" for path in exclude))
+    if not include_untracked:
+        return _review_patch(tree, head, pathspec)
+    untracked = GIT.run(tree, "ls-files", "--others", "--exclude-standard", *pathspec, z=True)
+    if not untracked.ok:
+        return untracked
+    if not untracked.out_bytes:
+        return _review_patch(tree, head, pathspec)
     # Register additions in a private index so the author's next commit is unaffected.
     with fsio.scratch_dir("ddflow-review-index-") as tmp:
         index = tmp / "index"
@@ -55,9 +57,9 @@ def _capture_review_edits(
                 return initial
         except OSError as exc:
             return GIT.GitResult(1, "", f"could not copy the Git index: {exc}")
-        paths = b"".join(os.fsencode(path) + b"\0" for path in untracked)
         added = GIT.run(
             tree,
+            "--literal-pathspecs",
             "-c",
             "core.splitIndex=false",
             "add",
@@ -65,11 +67,11 @@ def _capture_review_edits(
             "--pathspec-from-file=-",
             "--pathspec-file-nul",
             env=env,
-            input=paths,
+            input=untracked.out_bytes,
         )
         if not added.ok:
             return added
-        return _review_patch(tree, head, exclude, env)
+        return _review_patch(tree, head, pathspec, env)
 
 
 @contextmanager

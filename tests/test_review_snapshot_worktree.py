@@ -112,6 +112,9 @@ def test_explicit_commit_review_uses_that_commit_without_current_draft(repo, tmp
     assert result.ok, result.reason
     assert result.data["outcome"] == "passed"
     assert seen.read_text().splitlines() == [reviewed_sha, "VALUE = 1"]
+    oid = git_raw(repo, "rev-parse", f"{reviewed_sha}:a.py").strip()
+    evidence = item_of(repo).gates["critic"].evidence
+    assert evidence["reviewed_paths"]["a.py"] == f"100644 {oid}"
     assert (tree / "a.py").read_text() == "VALUE = 3\n"
 
 
@@ -133,6 +136,9 @@ def test_missing_item_worktree_reviews_its_recorded_branch(repo, tmp_path):
     assert result.ok, result.reason
     assert result.data["outcome"] == "passed"
     assert seen.read_text().splitlines() == [reviewed_sha, "VALUE = 1"]
+    oid = git_raw(repo, "rev-parse", f"{reviewed_sha}:a.py").strip()
+    evidence = item_of(repo).gates["critic"].evidence
+    assert evidence["reviewed_paths"]["a.py"] == f"100644 {oid}"
     assert (repo / "a.py").read_text() == "VALUE = 9\n"
 
 

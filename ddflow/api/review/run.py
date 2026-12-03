@@ -170,11 +170,11 @@ def _frozen_review_source(
     revs, tree: Path, head: str, source: _ReviewSource | None, edits
 ) -> Iterator[tuple[_ReviewSource | None, str]]:
     """Compute a command review's diff and its path evidence from the captured edits."""
-    if source is None or not any(r.kind == "command" for r in revs):
+    if not any(r.kind == "command" for r in revs):
         yield source, ""
         return
-    source = replace(source, head=head)
-    if edits is None:
+    source = replace(source or _ReviewSource(), head=head)
+    if source.refusal is not None:
         yield source, ""
         return
     untracked = tuple(W.untracked_files(tree)) if source.worktree is not None else None

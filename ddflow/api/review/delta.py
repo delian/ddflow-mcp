@@ -23,6 +23,7 @@ def _pick_diff(repo, cfg, st, it, a: dict[str, Any], delta: bool) -> tuple[str, 
     item, gate = a["item"], a["gate"]
     if prepare_source := a.get("prepare_source"):
         a["source"] = prepare_source(delta)
+    source = a.get("source")
     if delta:
         return _delta_scope(
             repo,
@@ -31,7 +32,7 @@ def _pick_diff(repo, cfg, st, it, a: dict[str, Any], delta: bool) -> tuple[str, 
             a["branch"],
             cfg.worktree.base_ref or "",
             worktrees_enabled=cfg.worktree.enabled,
-            source=a.get("source"),
+            source=source,
         )
     if (
         a["chunks"]
@@ -41,7 +42,8 @@ def _pick_diff(repo, cfg, st, it, a: dict[str, Any], delta: bool) -> tuple[str, 
     ):
         return found
     if a["commit"]:
-        return (*commit_diff(repo, a["commit"]), "")
+        commit = source.head if source is not None and source.head else a["commit"]
+        return (*commit_diff(repo, commit), "")
     diff, how = diff_for(
         repo,
         cfg,
@@ -50,7 +52,7 @@ def _pick_diff(repo, cfg, st, it, a: dict[str, Any], delta: bool) -> tuple[str, 
         a["base"],
         branch=a["branch"],
         called_from=a["called_from"],
-        source=a.get("source"),
+        source=source,
     )
     return diff, how, ""
 
