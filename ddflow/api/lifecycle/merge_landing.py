@@ -86,22 +86,24 @@ def _gated_at(repo: Path, it, head: str) -> bool:
     """Is ``head`` consistent with the commits ``it``'s own gates were recorded on?
 
     True when no gate named a commit at all (gates off, or a landing forced past them: nothing
-    can say otherwise). Otherwise True only when a gate named one of the item's OWN commits --
-    beyond the fork point `it.base_sha`, so a gate run before the first commit says nothing --
-    that is ``head`` or in its history (the landing may add a commit after the gates ran).
-    False when gates named commits and none qualifies: the branch was reset or recycled since,
-    which is how a branch holding nothing of the item's differs from the one that landed."""
-    named = False
+    can say otherwise). Otherwise every commit a gate named beyond the fork point `it.base_sha`
+    (the item's OWN commits; a gate run before the first commit says nothing) must be ``head``
+    or in its history, and at least one such commit must exist. A gate naming an own commit
+    the branch no longer holds, or only pre-commit gates, mean the branch was reset or
+    recycled since, which is how a branch holding nothing of the item's differs from the one
+    that landed. Git that cannot tell (None) never authorises: it counts as not in history."""
+    named = own_found = False
     for rec in it.gates.values():
         was = normal_fingerprint(((rec.evidence if rec else None) or {}).get("tree_sha", "") or "")
-        if at := head_of(was):
-            named = True
-            # Both answers must be a definite one: git that cannot tell never authorises a
-            # recovery (None is neither True nor False here).
-            own = _is_ancestor(repo, at, it.base_sha) is False  # beyond the fork point
-            if own and _is_ancestor(repo, at, head) is True:  # and inside the branch
-                return True
-    return not named
+        if not (at := head_of(was)):
+            continue
+        named = True
+        if _is_ancestor(repo, at, it.base_sha) is not False:  # at or behind the fork point
+            continue
+        if _is_ancestor(repo, at, head) is not True:
+            return False  # an own commit the branch does not hold, or git could not tell
+        own_found = True
+    return own_found or not named
 
 
 def _say_pins(repo: Path, cfg: Any, say: Any) -> None:

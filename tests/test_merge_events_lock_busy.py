@@ -199,4 +199,6 @@ def test_the_gate_footprint_needs_a_commit_only_when_gates_named_one(repo):
         text=True,
     ).stdout.strip()
     assert not _gated_at(repo, item(other), later), "gates named a commit not in the history"
+    assert not _gated_at(repo, item(work, other), later), "one gate names a commit the branch lacks"
+    assert _gated_at(repo, item(base, work), later), "a pre-commit gate beside an own one is fine"
     assert not _gated_at(repo, item("c" * 40), later), "a commit git cannot resolve is no footprint"
