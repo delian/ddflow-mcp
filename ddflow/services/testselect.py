@@ -646,7 +646,7 @@ _LAUNCH_VALUES = frozenset(
     {"--with", "--python", "-p", "--extra", "--group", "--directory", "--project", "-C", "-W", "-X"}
 )
 #: Package-manager launchers whose `run` hands its arguments on, and Python itself.
-_RUNNERS = frozenset({"uv", "uvx", "poetry", "pipenv", "pdm", "hatch", "rye"})
+_RUNNERS = frozenset({"uv", "poetry", "pipenv", "pdm", "hatch", "rye"})  # not uvx: `uvx <tool>`
 
 
 def _skip_options(words: list[str], i: int) -> int:
@@ -675,7 +675,8 @@ def _passes_arguments(words: list[str]) -> bool:
     """Whether ``words`` run pytest only through programs known to hand arguments on, in an order
     that is known to work: `[VAR=x] pytest`, `[VAR=x] python [options] -m pytest`, or
     `[VAR=x] <runner> [options] run [options] (pytest | python [options] -m pytest)` where the
-    runner is uv, poetry, pipenv, pdm, hatch or rye. Anything else may take an appended option."""
+    runner is uv, poetry, pipenv, pdm, hatch or rye (`uvx <tool>` has no `run` and is not accepted).
+    Anything else may take an appended option."""
     i = 0
     while i < len(words) and re.fullmatch(r"[A-Za-z_]\w*=.*", words[i]):
         i += 1
