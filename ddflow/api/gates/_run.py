@@ -367,6 +367,15 @@ def run(
     if isinstance(done, O.Outcome):
         return done
     result, ev, reason = done
+    if _restore_prior_after_queued_cancel(log, cfg, repo, it, gate, result, ev, gates, forced):
+        return O.nothing(
+            "gate.run",
+            "CI refresh cancelled before a verdict; the earlier verdict stands",
+            gate=gate,
+            outcome=it.gates[gate].outcome,
+            evidence=ev,
+            id=item,
+        )
     data: dict[str, Any] = {"gate": gate, "outcome": result, "evidence": ev, "id": item}
     if failing := FK.failure_text(ev):
         data["failure_text"] = failing  # for the terminal; the evidence carries the same facts
@@ -376,6 +385,37 @@ def run(
     if exit_code == O.FAIL:
         return O.failed("gate.run", reason or f"{gate} failed", **data)
     return O.nothing("gate.run", reason or f"{gate} could not report", **data)
+
+
+#: What a nested `ddflow ci run` says when it was cancelled before it got a suite slot.
+_QUEUED_CANCEL_MARK = "interrupted before a verdict"
+
+
+def _restore_prior_after_queued_cancel(
+    log, cfg, repo, it, gate: str, result: str, ev: dict, gates, forced: bool
+) -> bool:
+    """A ci rerun cancelled while it only queued records ``unavailable`` over a verdict that is
+    still true of the same tree. Put that verdict back, with the cancelled attempt added as a
+    note under `interrupted_refreshes`. ``it`` is the item as it stood BEFORE the run. A first
+    or ineligible record (other tree, no verdict) stays ``unavailable``. True when restored."""
+    rec = it.gates.get(gate)
+    if (
+        gate != "ci"
+        or result != "unavailable"
+        or _QUEUED_CANCEL_MARK not in str(ev.get("tail", "")).lower()
+        or rec is None
+        or rec.outcome not in ("passed", "failed", "partial")
+        or (rec.evidence or {}).get("tree_sha") != ev.get("started_tree_sha")
+    ):
+        return False
+    prior = dict(rec.evidence or {})
+    note = {"at": clock.now_iso(), "reason": "CI refresh was interrupted before a verdict"}
+    prior["interrupted_refreshes"] = [*(prior.get("interrupted_refreshes") or []), note]
+    R.record_measured(
+        log, cfg, repo, it, gate, rec.outcome, reason=rec.reason, evidence=prior,
+        gates=gates, forced=forced,
+    )  # fmt: skip
+    return True
 
 
 def _record_unavailable_reliably(log, cfg, repo, it, gate, reason, evidence, gates, forced) -> bool:
