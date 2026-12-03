@@ -336,6 +336,8 @@ def test_other_delimiters_before_location_are_accepted(repo):
         "`pytest -k probe`: checked, harmless; see path=d1.py",
         "`pytest -k probe`: checked, harmless; see **d1.py**",
         "`pytest -k probe`: checked, harmless; see (**d1.py**)",
+        '`pytest -k probe`: checked, harmless; see "**d1.py**"',
+        "`pytest -k probe`: checked, harmless; see '*d1.py*'",
     ):
         out = api.triage(
             repo,
