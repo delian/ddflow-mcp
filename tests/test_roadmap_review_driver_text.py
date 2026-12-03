@@ -43,4 +43,9 @@ def test_both_drivers_explain_roadmap_review_cadences_and_commands():
         if args.cmd == "roadmap" and args.roadmap_cmd == "review"
     }
     assert {"run", "full", "collect", "rollback"} <= operations <= set(OPS)
-    assert "wait for operator approval" in " ".join(packaged.split())
+    sentences = " ".join(packaged.split()).removesuffix(".").split(". ")
+    assert "Proposals wait for operator approval" in sentences
+    assert (
+        "`ddflow roadmap review rollback <run>` undoes a run "
+        "if the affected items have stayed unchanged"
+    ) in sentences
