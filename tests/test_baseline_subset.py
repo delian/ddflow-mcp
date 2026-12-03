@@ -62,3 +62,7 @@ def test_a_blank_failure_text_is_different_and_never_raises():
 
 def test_an_inflected_count_headline_may_shrink_with_the_list():
     assert not _differs("1 offender\na.cpp", "3 offenders\na.cpp\nb.rs\nc.go")
+
+
+def test_a_literal_hash_in_a_headline_is_not_read_as_a_number_and_never_raises():
+    assert _differs("shard # failed\na.cpp", "shard 1 failed\na.cpp\nb.rs")

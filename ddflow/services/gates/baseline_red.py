@@ -238,7 +238,7 @@ def _head_shrinks(branch: str, base: str) -> bool:
     if _shape(branch) != _shape(base):
         return False
     ns = (_COUNT.findall(branch), _COUNT.findall(base))
-    return all(int(a) <= int(b) for a, b in zip(*ns, strict=True))
+    return len(ns[0]) == len(ns[1]) and all(int(a) <= int(b) for a, b in zip(*ns, strict=True))
 
 
 def _subset_lines(branch: str, base: str) -> bool:
