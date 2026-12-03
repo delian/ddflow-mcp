@@ -621,26 +621,6 @@ def _stops_early(tokens: list[str]) -> bool:
     return stops
 
 
-#: The programs a test command may start with and still pass an option appended to its end to
-#: pytest: pytest itself and the Python runners that hand their arguments on. Anything else (a
-#: shell, `env`, `xargs`, `tox`, a script) may take the argument for itself.
-_PASSES_ARGUMENTS = frozenset(
-    {
-        "pytest",
-        "py.test",
-        "python",
-        "python3",
-        "uv",
-        "uvx",
-        "poetry",
-        "pipenv",
-        "pdm",
-        "hatch",
-        "rye",
-    }
-)
-
-
 #: Launcher options that take the next word as their value (`uv run --with pytest-xdist pytest`).
 _LAUNCH_VALUES = frozenset(
     {"--with", "--python", "-p", "--extra", "--group", "--directory", "--project", "-C", "-W", "-X"}
