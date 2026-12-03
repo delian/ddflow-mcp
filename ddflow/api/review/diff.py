@@ -26,6 +26,7 @@ class _ReviewSource:
     snapshot: Path | None = None
     head: str = ""
     exclude: tuple[str, ...] = ()
+    untracked: tuple[str, ...] | None = None
 
 
 def _review_source(
@@ -150,7 +151,9 @@ def diff_for(
     if source.worktree is not None:
         wt_path = source.snapshot or source.worktree
         base, warning = _base_after_rewrite(wt_path, it, base, "HEAD")
-        diff, how = _tree_diff(wt_path, base)
+        diff, how = _tree_diff(
+            source.worktree, base, snapshot=source.snapshot, untracked=source.untracked
+        )
         if warning:
             how += f" (WARNING: {warning})"
         return diff, how
@@ -175,22 +178,31 @@ def diff_for(
     return (out + "\n") if out else "", how
 
 
-def _tree_diff(wt_path: Path, base: str) -> tuple[str, str]:
+def _tree_diff(
+    wt_path: Path,
+    base: str,
+    *,
+    snapshot: Path | None = None,
+    untracked: tuple[str, ...] | None = None,
+) -> tuple[str, str]:
     """(diff, how) of an item's worktree: the branch's commits plus TRACKED edits. An
     untracked file is a draft nobody committed (B2bf4d38cc1): it is named, not reviewed."""
+    tree = snapshot or wt_path
     try:
-        diff = W.capture_diff(wt_path, base, include_untracked=False, exclude=_NOISE_PREFIXES)
-        diff = without_stray_gitlinks(diff, registered_submodules(wt_path, base, "HEAD"))
+        diff = W.capture_diff(tree, base, include_untracked=False, exclude=_NOISE_PREFIXES)
+        diff = without_stray_gitlinks(diff, registered_submodules(tree, base, "HEAD"))
     except RuntimeError as exc:  # git could not say: an empty diff, recorded unavailable
         return "", f"{base}..HEAD in {wt_path} could not be read: {exc}"
     how = f"{base}..HEAD + tracked working-tree changes in {wt_path}"
-    if untracked := W.untracked_files(wt_path):
+    if untracked is None:
+        untracked = tuple(W.untracked_files(wt_path))
+    if untracked:
         shown = ", ".join(untracked[:SHOWN_UNTRACKED]) + (
             f", ... ({len(untracked)} in all)" if len(untracked) > SHOWN_UNTRACKED else ""
         )
         how += f" (untracked, not reviewed: {shown})"
     if diff.strip():
-        ok, missing = W.diff_covers_everything(wt_path, diff, ignore_untracked=True)
+        ok, missing = W.diff_covers_everything(tree, diff, ignore_untracked=True)
         if not ok:
             how += f" (WARNING: {len(missing)} changed path(s) absent from the diff)"
     return diff, how

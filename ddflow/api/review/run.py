@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from ...core import outcome as O
+from ...infra import worktree as W
 from ...services import gates as GD
 from ...services import prompts as P
 from ...services import review as RV
@@ -176,9 +177,10 @@ def _frozen_review_source(
     if edits is None:
         yield source, ""
         return
+    untracked = tuple(W.untracked_files(tree)) if source.worktree is not None else None
     timeout_s = max(r.timeout_s for r in revs if r.kind == "command")
     with _reviewer_snapshot(tree, head, edits, timeout_s) as (snapshot, error):
-        yield replace(source, snapshot=snapshot), error
+        yield replace(source, snapshot=snapshot, untracked=untracked), error
 
 
 def _snapshot_subject(it, source: _ReviewSource | None):

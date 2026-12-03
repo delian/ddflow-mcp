@@ -8,7 +8,7 @@ from pathlib import Path
 from threading import Lock
 
 from conftest import run_cli
-from helpers import git_raw
+from helpers import git_raw, item_of
 
 from ddflow.api.review import review
 from ddflow.api.review import run as review_api
@@ -212,3 +212,19 @@ def test_missing_snapshot_local_dependency_is_unavailable(repo):
 
     assert result.data["outcome"] == "unavailable"
     assert (tree / ".local-tool").is_file()
+
+
+def test_command_snapshot_omits_untracked_linked_draft_and_names_it(repo, tmp_path):
+    request = tmp_path / "request"
+    command = (
+        f"cat > {shlex.quote(str(request))}; test ! -e draft.py && printf 'STATUS: NO FINDINGS\\n'"
+    )
+    tree = _claim_change(repo, command)
+    (tree / "draft.py").write_text("DRAFT = 2\n")
+
+    result = review(repo, item="T1", called_from=repo)
+
+    assert result.ok, result.reason
+    assert "draft.py" not in request.read_text()
+    evidence = item_of(repo).gates["critic"].evidence
+    assert "untracked, not reviewed: draft.py" in evidence["diff_source"]
