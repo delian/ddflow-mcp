@@ -81,10 +81,31 @@ def _digests_of(evidence: Mapping[str, Any]) -> set[str]:
     return set() if found is None else {f["digest"] for f in found}
 
 
-def _complete_full_review(ev: Mapping[str, Any]) -> bool:
-    """A complete reviewed full head with a readable verdict, shared by both adjudicators."""
+def _assembled_full(ev: Mapping[str, Any]) -> bool:
+    """Is ``ev`` a full-diff review finished chunk by chunk? Re-running the missing chunks of a
+    partial full round leaves ``review_kind=chunk`` with every chunk of the ORIGINAL cut reviewed.
+    That is full coverage of one diff at one head by one reviewer, but only when the record proves
+    it: a whole-cut `reviewed` list, no gap left, a recorded diff digest, and nothing narrowed
+    (a `wanted` subset) or delta-cut (`delta_*`, `full_coverage`) about it."""
+    total, reviewed = ev.get("chunks_total"), ev.get("reviewed")
+    if ev.get("review_kind") != "chunk" or not isinstance(total, int) or total < 1:
+        return False
+    if not isinstance(reviewed, list) or sorted(reviewed) != list(range(1, total + 1)):
+        return False
     return (
-        ev.get("review_kind") == "full"
+        not ev.get("unreviewed")
+        and bool(ev.get("diff_sha"))
+        and bool(ev.get("reviewer"))
+        and not any(k.startswith("delta_") or k == "full_coverage" for k in ev)
+        and ("wanted" not in ev or sorted(ev["wanted"] or []) == list(range(1, total + 1)))
+    )
+
+
+def _complete_full_review(ev: Mapping[str, Any]) -> bool:
+    """A complete reviewed full head with a readable verdict, shared by both adjudicators.
+    A verified full assembly of chunk re-runs (`_assembled_full`) counts as one."""
+    return (
+        (ev.get("review_kind") == "full" or _assembled_full(ev))
         and ev.get("status") == "REVIEWED"
         and bool(ev.get("reviewed_head"))
         and _findings_payload(ev) is not None
