@@ -296,8 +296,6 @@ def diff_is_docs_only(item: Item, cfg: Config, paths: list[str] | None) -> bool:
     return all(is_state(p) or any(inside(p, d) for d in cfg.gates.doc_globs) for p in paths)
 
 
-#: A base name this short (`a.h`) is inside too many sources to mean a read.
-_MIN_NAME = 4
 _TEST_DIRS = frozenset({"test", "tests", "__tests__", "spec", "specs", "t"})
 _TEST_NAME = re.compile(r"(?:^test_|_tests?\.|\.tests?\.|_spec\.|\.spec\.|Tests?\.[A-Za-z]+$)")
 
@@ -317,7 +315,8 @@ def _names(text: str, path: str) -> bool:
     """Whether test source ``text`` spells ``path`` (or, for a path in a directory, its base
     name): a language-neutral read of a file by its name."""
     base = path.rsplit("/", 1)[-1]
-    return path in text or (len(base) >= _MIN_NAME and base in text)
+    # a stem under three characters (`a.h`) is inside too many sources to mean a read
+    return path in text or (bool(base.split(".")[0][2:]) and base in text)
 
 
 def tests_reading(

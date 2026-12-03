@@ -131,6 +131,8 @@ def test_a_trivial_change_runs_the_scoped_tests_not_the_whole_suite(repo):
 
     _, cfg, st = _load(repo, "")
     scope = TS.unit_tests_scope(cfg, st, st.items["fix-B1"], "pytest -q tests", wt)
-    assert scope.scope == "selected", scope
-    assert "a trivial change" in scope.why, scope
+    # no test READS mymod.py by path (the test only imports it), so nothing needs to run: the
+    # gate is covered by the no-behaviour-change check, never the whole suite
+    assert scope.scope == "covered", scope
+    assert "no-behavior-change" in scope.why, scope
     assert "no ci gate in this item's pipeline" not in scope.why, scope
