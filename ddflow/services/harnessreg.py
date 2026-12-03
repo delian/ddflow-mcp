@@ -163,6 +163,9 @@ class Hooks:
     emitter: str = ""  #: the stdout emit VARIANT (resolved by the hook core's closed list)
     inject: tuple[str, ...] = ()  #: canonical events at which a hook's output reaches the model
     block: str = "none"  #: how a hook blocks: one of BLOCK_MODES
+    #: the pre-tool DENY dialect (a key of `hookio.DENY_REPLIES`, or "none" for no reply);
+    #: empty means the one the emit variant carries
+    deny: str = ""
     session_id: str = ""  #: stdin field that carries the session id
     events: dict[str, str] = field(default_factory=dict)  #: canonical event -> native name
 

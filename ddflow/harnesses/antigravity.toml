@@ -18,6 +18,7 @@ claude_md = "no"
 style = "antigravity"
 file = ".agents/hooks.json"
 emitter = "empty_json"
+deny = "none"
 block = "json"
 session_id = "conversationId"
 inject = ["prompt"]

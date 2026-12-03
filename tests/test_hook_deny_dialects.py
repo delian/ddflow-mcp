@@ -61,17 +61,27 @@ REPLIES = {
     "grok": _decision_deny,
     "openhands": _decision_deny,
     "goose": _decision_block,
-    # NOT what Devin documents ({"decision": "block"}): pinned as what is sent today, see
-    # B-hook-deny-unanswered-agents.
-    "devin": _hook_specific,
+    # Devin and Vibe name their reply in the descriptor (`[hooks] deny`), not by the emitter.
+    "devin": _decision_block,
+    "vibe": _decision_deny,
     "hermes": _decision_block,
     "copilot": _permission,
     "cursor": _cursor,
 }
-#: A hook ddflow can run but sends no deny reply for: no reply found in the documentation
-#: (windsurf, cline), the payload is not read yet (antigravity), no door reads stdout (kilo,
-#: opencode: a plugin), or the documented reply needs a variant of its own (vibe).
-UNENFORCED = {"antigravity", "cline", "windsurf", "kilo", "opencode", "vibe"}
+#: A hook ddflow can run but sends no deny reply for, and says so (`[hooks] deny = "none"`): no
+#: reply found in the documentation (windsurf, cline), the payload is not read yet
+#: (antigravity), no door reads stdout (kilo, opencode: a plugin).
+UNENFORCED = {"antigravity", "cline", "windsurf", "kilo", "opencode"}
+
+
+def test_every_hooked_agent_with_a_pre_tool_door_states_its_deny_dialect():
+    """No silent gap: a descriptor names the deny reply it takes, or states `none`."""
+    for h in HR.load():
+        if hookio.plan_for(h.id) and "pre_tool" in h.hooks.events:
+            dialect = h.hooks.deny or h.hooks.emitter
+            assert dialect == "none" or dialect in hookio.DENY_REPLIES, h.id
+            if h.id in UNENFORCED:
+                assert h.hooks.deny == "none", h.id
 
 
 def test_every_hooked_agent_is_either_answered_or_listed_as_unenforced():
@@ -184,7 +194,7 @@ def test_each_added_reply_is_recorded_as_not_shown_to_block(harness):
 
 
 @pytest.mark.parametrize(
-    ("harness", "recorded"), [("claude", True), ("copilot", False), ("devin", False)]
+    ("harness", "recorded"), [("claude", True), ("copilot", False), ("devin", False), ("vibe", False)]
 )
 def test_only_a_reported_native_door_is_recorded_as_a_refusal(repo, monkeypatch, harness, recorded):
     """The session note says "Refused": not for a reply that was never shown to block."""
