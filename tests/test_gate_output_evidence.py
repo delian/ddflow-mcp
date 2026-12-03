@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -17,9 +18,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 
+from ddflow.config import Config
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 from ddflow.services import gates as G
+from ddflow.services import suitelock as SL
+from ddflow.services import suitequeue as SQ
 
 OK = 0
 
@@ -193,3 +197,33 @@ def test_gate_run_missing_executable_stays_unavailable_without_output_log(repo):
     assert gate.evidence["missing_executable"] == "definitely_missing_ddflow_test_bin_xyz"
     assert "output_log" not in gate.evidence
     assert "output_digest" not in gate.evidence
+
+
+def test_suite_cost_counts_only_completed_command_gates(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    cfg = Config()
+    cfg.suites.max_concurrent = 1
+    cfg.ci.suite_wait_s = 0
+
+    def run(body: str, timeout_s: int = 10):
+        command = shlex.join([sys.executable, "-c", body])
+        gate = G.GateDef(
+            id="unit_tests",
+            title="suite",
+            command=command,
+            timeout_s=timeout_s,
+            unavailable_exits=[2],
+        )
+        return G.run_command_gate(gate, tmp_path, cfg=cfg)
+
+    outcome, evidence = run("import time; time.sleep(30)", timeout_s=1)
+    assert outcome == "unavailable" and evidence["timed_out"] is True
+    assert SL.running(cfg)[0] == []
+    assert SQ.predicted_cost(SL.state_dir(), "unit_tests", keep=cfg.suites.cost_runs) == 0
+
+    assert run("raise SystemExit(2)")[0] == "unavailable"
+    assert run("pass")[0] == "passed"
+    assert run("raise SystemExit(1)")[0] == "failed"
+    samples = json.loads((SL.state_dir() / SQ.COSTS).read_text(encoding="utf-8"))
+    assert len(samples["unit_tests"]) == 2
+    assert all(seconds > 0 for seconds in samples["unit_tests"])
