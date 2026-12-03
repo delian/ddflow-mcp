@@ -594,6 +594,7 @@ def _inline_addopts(tokens: list[str]) -> list[str]:
 
 def _stops_early(tokens: list[str]) -> bool:
     """One invocation's last word on stopping at the first failure."""
+    inline = any(t.startswith("PYTEST_ADDOPTS=") for t in tokens)
     tokens = _inline_addopts(tokens)
     stops = False
     for i, t in enumerate(tokens):
@@ -607,7 +608,10 @@ def _stops_early(tokens: list[str]) -> bool:
                 stops = int(value.strip()) != 0  # zero in any spelling is unlimited
             except ValueError:
                 stops = True  # a missing or unreadable limit
-    return stops
+    # An inline PYTEST_ADDOPTS replaces the environment a proof protects its run with, so a
+    # `-x` in the project's config may come back: only an explicit unlimited maxfail rules it out.
+    unlimited = any(t == "--maxfail=0" or t.startswith("--maxfail=0") for t in tokens)
+    return stops or (inline and not unlimited)
 
 
 def fail_fast(command: str) -> bool:
