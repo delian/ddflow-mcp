@@ -194,6 +194,14 @@ class _Picked:
     unnarrowed: list[str] = field(default_factory=list)
 
 
+def _reach(sel: TS.Selection, tests: set[str]) -> set[str]:
+    """The selected test files a route that reaches the change picked (an import, a changed or
+    declared test, a reader of the path), and every test file the import graph could not read:
+    it may import the change, and unknown reach is not "no reach"."""
+    routed = {t.path for t in sel.tests if t.path in tests and t.path in sel.backed}
+    return routed | {u for u in sel.unparsed if TS.is_test_file(u)}
+
+
 def _select_all(
     cfg: Config, tree: Path, base: str, listed: list[str], code: list[str], docs: list[str]
 ) -> _Picked | _Chosen:
@@ -216,9 +224,7 @@ def _select_all(
         picked.tests |= tests
         # a route other than a text guess: an import, a changed or declared test, or one that
         # reads the changed file by its path (the reads index)
-        picked.reach |= {t.path for t in sel.tests if t.path in tests and t.path in sel.backed}
-        # a file the graph could not read may import the change: unknown reach is not "no reach"
-        picked.reach |= {u for u in sel.unparsed if u in tests}
+        picked.reach |= _reach(sel, tests)
         picked.cut_at |= set(sel.cut_at)
     return picked
 

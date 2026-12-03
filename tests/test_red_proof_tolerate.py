@@ -580,3 +580,22 @@ def test_a_test_the_import_graph_cannot_read_is_not_taken_for_one_that_does_not_
     code, said = _merge(repo, "T1", {"pkg/lonely.py": "VALUE = 2\n", "tests/test_ok.py": ok})
     assert code == 3, said
     assert uid in said
+
+
+def test_an_unreadable_test_with_no_other_route_is_held_too(repo: Path) -> None:
+    body = (
+        b"# -*- coding: latin-1 -*-\n# caf\xe9\nfrom pkg import lonely\n\n\n"
+        b"def test_unreadable():\n    assert 0, 'red'\n"
+    )
+    _project(repo, {})
+    (repo / "tests" / "test_zzq_unrelated_name.py").write_bytes(body)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "an unreadable test")
+    head = _commit_files(repo, {"base2.md": "more\n"}, "the red moves")
+    uid = "tests/test_zzq_unrelated_name.py::test_unreadable"
+    text = _text_of(repo, "test_zzq_unrelated_name.py", uid)
+    _record(repo, head, {"tests/test_red.py::test_red": "", uid: text})
+    ok = "from pkg import lonely\n\n\ndef test_ok():\n    assert lonely.VALUE == 2\n"
+    code, said = _merge(repo, "T1", {"pkg/lonely.py": "VALUE = 2\n", "tests/test_ok.py": ok})
+    assert code == 3, said
+    assert uid in said
