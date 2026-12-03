@@ -1,4 +1,4 @@
-<!-- ddflow:begin drivers/implement-phase ddflow=0.2.15 fmt=1 sha=131ac5a799d2 -->
+<!-- ddflow:begin drivers/implement-phase ddflow=0.2.15 fmt=1 sha=952469fb57c4 -->
 # Driver: `implement phase <NAME>`
 
 **This file is the canonical, agent-agnostic driver.** Every agent — Claude Code, Gemini
@@ -455,6 +455,15 @@ Exit 2 means none due. `complete <phase>` refuses while a phase-counted pass
 These are the passes a per-task gate structurally cannot do: integration tests,
 architecture review, mutation testing, a duplication sweep across files, lessons
 compression.
+
+`ddflow cadence` also lists the weekly-by-default `roadmap_review` and the
+`phase_review:<phase>` and `roadmap_full_review` passes when due. Run
+`ddflow roadmap review run` for the routine mechanical queue review. For a
+read-only review, use `ddflow roadmap review full` for the whole roadmap or
+`ddflow roadmap review full --phase <phase>` for one phase, then use
+`ddflow roadmap review collect <run>` to gather findings. Proposals wait for
+operator approval. `ddflow roadmap review rollback <run>` undoes a run if the
+affected items have stayed unchanged.
 
 ---
 
