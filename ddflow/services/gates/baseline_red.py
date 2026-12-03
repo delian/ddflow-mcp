@@ -245,7 +245,7 @@ def _head_shrinks(branch: str, base: str, removed: int) -> bool:
     if not moved:
         return True
     try:
-        return len(moved) == 1 and int(moved[0][1]) - int(moved[0][0]) == removed
+        return len(moved) == 1 and removed > 0 and int(moved[0][1]) - int(moved[0][0]) == removed
     except ValueError:
         return False
 

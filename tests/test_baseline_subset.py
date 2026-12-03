@@ -80,3 +80,7 @@ def test_a_changed_code_in_the_headline_is_not_a_count():
     assert _differs("E400 request failed\n/a", "E404 request failed\n/a\n/b")
     assert _differs("2 of 9 failed\na.cpp\nc.go", "3 of 8 failed\na.cpp\nb.rs\nc.go")
     assert not _differs("2 of 9 failed\na.cpp\nc.go", "3 of 9 failed\na.cpp\nb.rs\nc.go")
+
+
+def test_a_headline_count_that_grows_is_different_even_with_repeated_details():
+    assert _differs("3 offenders\na\na\na", "2 offenders\na\nb")
