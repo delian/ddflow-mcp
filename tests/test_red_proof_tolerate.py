@@ -526,6 +526,8 @@ def test_one_invocation_is_not_compound() -> None:
         "uv run ./wrapper pytest",
         "poetry exec pytest",
         "uvx pytest",
+        "uv run --env-file pytest sh -c 'exec pytest -x'",
+        "uv run --some-new-option pytest",
         "uvx run pytest",
         "uv run csh -c 'exec pytest -x'",
         "uv run tcsh -c 'pytest'",

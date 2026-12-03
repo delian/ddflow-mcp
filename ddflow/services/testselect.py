@@ -649,10 +649,24 @@ _LAUNCH_VALUES = frozenset(
 _RUNNERS = frozenset({"uv", "poetry", "pipenv", "pdm", "hatch", "rye"})  # not uvx: `uvx <tool>`
 
 
+#: Launcher options known to take no value. Any other option may take the next word as one, which
+#: would shift what is read as the program: it is not skipped, and the command is not appendable.
+_LAUNCH_FLAGS = frozenset(
+    {"-q", "--quiet", "-v", "--verbose", "--no-project", "--frozen", "--locked", "--offline",
+     "--no-sync", "--isolated", "--no-dev", "-u", "-B", "-O", "-E", "-s", "-S", "-I", "-P", "-b"}
+)  # fmt: skip
+
+
 def _skip_options(words: list[str], i: int) -> int:
-    """The index of the first word from ``i`` that is no option or option value."""
+    """The index of the first word from ``i`` that is no option or option value. A ValueError for
+    an option this reading does not know (it may take a value)."""
     while i < len(words) and words[i].startswith("-") and words[i] != "-m":
-        i += 2 if words[i] in _LAUNCH_VALUES else 1
+        if words[i] in _LAUNCH_VALUES:
+            i += 2
+        elif words[i] in _LAUNCH_FLAGS:
+            i += 1
+        else:
+            raise ValueError(f"unknown launcher option {words[i]!r}")
     return i
 
 
@@ -677,6 +691,13 @@ def _passes_arguments(words: list[str]) -> bool:
     `[VAR=x] <runner> [options] run [options] (pytest | python [options] -m pytest)` where the
     runner is uv, poetry, pipenv, pdm, hatch or rye (`uvx <tool>` has no `run` and is not accepted).
     Anything else may take an appended option."""
+    try:
+        return _walk_launchers(words)
+    except ValueError:
+        return False
+
+
+def _walk_launchers(words: list[str]) -> bool:
     i = 0
     while i < len(words) and re.fullmatch(r"[A-Za-z_]\w*=.*", words[i]):
         i += 1
