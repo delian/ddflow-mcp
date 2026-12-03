@@ -260,9 +260,14 @@ COMMANDS: tuple[Command, ...] = (
                 "item", help="With apply, dispose only this finished item's worktree and branch."
             ),
         ),
-        call=lambda repo, a, agent: _api().cleanup(
-            repo, apply=bool(a.get("apply")), item=a.get("item"), agent=agent
+        call=lambda repo, a, agent, called_from=None: _api().cleanup(
+            repo,
+            apply=bool(a.get("apply")),
+            item=a.get("item"),
+            called_from=called_from,
+            agent=agent,
         ),
+        wants_called_from=True,
         payload=cleanup_payload,
     ),
     Command(

@@ -167,8 +167,15 @@ def _drop_branch(repo: Path, cfg: Config, log: EventLog, it: Item) -> tuple[bool
         if kind:
             return False, ""
         base = it.base or cfg.worktree.base_ref or W.default_branch(root)
-        if not W.is_merged(root, it.branch, base):
+        merged = W.git(root, "merge-base", "--is-ancestor", it.branch, base)
+        if merged.code == 1:
             return False, f"branch {it.branch} kept: its tip is not merged into {base}"
+        if not merged.ok:
+            why = (merged.err or merged.out).strip() or f"git exit {merged.code}"
+            return (
+                False,
+                f"branch {it.branch} kept: could not verify merged state against {base}: {why}",
+            )
         done = W.git(root, "branch", "-d", it.branch)
     if done.ok:
         return False, f"branch {it.branch} removed (its worktree was already gone)"

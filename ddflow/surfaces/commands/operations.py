@@ -11,7 +11,7 @@ from ...api import surf_setup as SS
 from ...core import provenance as PV
 from ..context import FAIL, NOTHING, OK, REFUSED, Ctx
 from ..declared.reporting import cleanup_payload
-from ..render import emit_json
+from ..render import emit_json, refusal_body
 
 
 def _print_orphans(orphans: list[str]) -> None:
@@ -29,7 +29,10 @@ def cmd_cleanup(a, c: Ctx) -> int:
     out = A.cleanup(c.repo, apply=a.apply, item=a.item, agent=c.requested_agent)
     if a.item is not None:
         message = out.reason or "\n".join(out.data["performed"])
-        c.out(message, out.body(cleanup_payload))
+        body = out.body(cleanup_payload)
+        if out.exit == REFUSED:
+            body = {**refusal_body(out.exit, out.reason, "refused"), **body}
+        c.out(message, body)
         return out.exit
     if c.json and not a.apply:
         emit_json(out.body(cleanup_payload))

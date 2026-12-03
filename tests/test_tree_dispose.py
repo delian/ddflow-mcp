@@ -151,6 +151,49 @@ def test_finished_lane_cleanup_keeps_a_tree_with_work_unmerged_into_its_recorded
     assert tree.exists() and branch_exists(repo, "ddflow/T1")
 
 
+def test_finished_lane_cleanup_keeps_the_mcp_callers_worktree(repo):
+    tree = _released_tree(repo)
+    assert run_cli(repo, "claim", "T1", agent="worker")[0] == OK
+    assert run_cli(tree, "abandon", "T1", "--reason", "fixture", agent="worker")[0] == OK
+    assert tree.exists()
+    result = rpc_call(
+        Server(repo, "worker", called_from=tree), "ddflow_cleanup", item="T1", apply=True
+    )
+    assert tree.exists() and branch_exists(repo, "ddflow/T1")
+    assert result["_meta"]["exit"] == 2
+    assert any("you are standing in it" in block["text"] for block in result["content"])
+
+
+def test_finished_lane_cleanup_refusal_matches_cli_and_mcp(repo):
+    assert run_cli(repo, "init")[0] == OK
+    code, out, err = run_cli(repo, "--json", "cleanup", "--item", "MISSING", "--apply")
+    assert code == 3, out + err
+    result = rpc_call(Server(repo, "sweeper"), "ddflow_cleanup", item="MISSING", apply=True)
+    assert json.loads(out) == tool_json(result)
+    assert json.loads(out)["refusal"] == {
+        "reason": "Unknown item MISSING.",
+        "outcome": "refused",
+        "exit": 3,
+    }
+
+
+def test_finished_lane_cleanup_explains_an_unreadable_recorded_base(repo):
+    assert run_cli(repo, "init")[0] == OK
+    git(repo, "branch", "integration")
+    assert run_cli(repo, "config", "--set", "worktree.base_ref", "integration")[0] == OK
+    assert run_cli(repo, "task", "add", "T1", "--title", "T1 fixture", "--globs", "a.py")[0] == OK
+    assert run_cli(repo, "claim", "T1", agent="worker")[0] == OK
+    assert fold(EventLog(repo).read_all(), strict=False).items["T1"].base == "integration"
+    assert run_cli(repo, "abandon", "T1", "--reason", "fixture", agent="worker")[0] == OK
+    git(repo, "branch", "-d", "integration")
+    git(repo, "branch", "ddflow/T1")
+
+    out = api.cleanup(repo, item="T1", apply=True, agent="sweeper")
+    assert out.exit == 2
+    assert branch_exists(repo, "ddflow/T1")
+    assert "could not verify merged state against integration" in out.reason
+
+
 def test_onboard_apply_records_the_tree_it_removed(repo):
     tree = _released_tree(repo)
     ON.apply(repo, [str(tree)])
