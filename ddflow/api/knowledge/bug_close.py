@@ -22,6 +22,7 @@ from .fix_task_drop import (  # noqa: F401 -- re-exported by the package
     NOTHING_TO_REMOVE,
     STILL_QUEUED,
     _drop_fix_task,
+    _end_fix_task_landed,
     _ended_by_abandon,
     _fix_task_snapshot,
 )
@@ -408,31 +409,6 @@ def _landing(repo: Path, cfg, ref: str) -> tuple[tuple[str, str] | None, str]:
     if not parent:
         return None, f"{sha[:12]} has no parent, so there is no source from before the fix"
     return (sha, parent), ""
-
-
-def _end_fix_task_landed(log, fresh, bug: str, sha: str, *, ledger) -> dict[str, Any]:
-    """End the bug's fix task using the snapshot checked under the append lock."""
-    rec = fresh.bugs.get(bug)
-    if rec is None:
-        return {}
-    removed, kept = _drop_fix_task(
-        log,
-        fresh,
-        rec,
-        ledger=ledger,
-        reason=f"the fix already landed in {sha[:12]}",
-        closed="as fixed",
-    )
-    abandoned = removed if removed and _ended_by_abandon(log, removed) else ""
-    task = fresh.items.get(rec.fix_task) if rec.fix_task else None
-    holder = task.lease.holder if kept == "held" and task and task.lease else ""
-    return {
-        "fix_task": rec.fix_task,
-        "fix_task_removed": "" if abandoned else removed,
-        "fix_task_abandoned": abandoned,
-        "fix_task_kept": kept,
-        "fix_task_holder": holder,
-    }
 
 
 def _capture_lesson(repo: Path, log, cfg, st, bug: str, title: str, rule: str) -> dict[str, Any]:

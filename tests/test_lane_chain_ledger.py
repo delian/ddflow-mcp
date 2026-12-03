@@ -436,4 +436,8 @@ def test_batch_audit_respects_an_earlier_alongside_reopen(repo):
 
     assert result.ok, result.reason
     assert _assigned_lane(repo)["next_item"] == "First"
-    assert not any(e.kind == "lane.chain.ended" for e in log.read_all())
+    events = log.read_all()
+    reopened = next(e for e in events if e.kind == "item.reopened" and e.subject == "First")
+    abandoned = next(e for e in events if e.kind == "item.abandoned" and e.subject == "Second")
+    assert reopened.lamport < abandoned.lamport
+    assert not any(e.kind == "lane.chain.ended" for e in events)

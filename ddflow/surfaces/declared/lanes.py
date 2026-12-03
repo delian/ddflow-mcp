@@ -56,7 +56,7 @@ COMMANDS: tuple[Command, ...] = (
             "Show each lane's harness, item, heartbeat and state. all=true includes silent lanes. "
             "Use brief (prompt), advise (moves), lead (ETA, asks), fleet, resume, coordinator, "
             "ended, owners (mine, peers, orphans), or adopt (lane + epoch). "
-            "directive records a launch prompt. log reads lane I/O. pty shows, sends or stops. "
+            "directive records a launch prompt. log reads lane I/O. view=pty shows, sends or stops. "
             "parked lists work. park/discard use lane=item and optional restore conditions in text. "
             "assign records the lane's ordered item IDs in text and optional handle in agent_id. "
             "approve records template, login, or plugin consent. Starts no agent."
@@ -206,6 +206,7 @@ COMMANDS: tuple[Command, ...] = (
                 help="Directive, log filter or ordered item IDs.",
                 cli_help="directive prompt, log filter, or ordered item ids for assign",
                 additional_flags=("--items",),
+                metavar="TEXT_OR_ITEMS",
                 default="",
             ),
             Param(
