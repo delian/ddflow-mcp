@@ -154,13 +154,35 @@ def test_the_patient_log_forwards_every_append_argument_and_stops_at_its_budget(
         patient(Busy(), spent).append("k", "s", {})
 
 
-def test_the_gate_footprint_needs_a_commit_only_when_gates_named_one():
+def test_the_gate_footprint_needs_a_commit_only_when_gates_named_one(repo):
     from types import SimpleNamespace as NS
 
     from ddflow.api.lifecycle.merge_landing import _gated_at
 
+    tip = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+    ).stdout.strip()
     at = lambda sha: NS(gates={"g": NS(evidence={"tree_sha": f"{sha[:12]}+clean"})})  # noqa: E731
-    assert _gated_at(NS(gates={}), "a" * 40), "no gates, nothing to contradict"
-    assert _gated_at(NS(gates={"g": NS(evidence={})}), "a" * 40), "gates named no commit"
-    assert _gated_at(at("a" * 40), "a" * 40), "a gate named this tip"
-    assert not _gated_at(at("b" * 40), "a" * 40), "gates named another commit: the branch moved"
+    assert _gated_at(repo, NS(gates={}), tip), "no gates, nothing to contradict"
+    assert _gated_at(repo, NS(gates={"g": NS(evidence={})}), tip), "gates named no commit"
+    assert _gated_at(repo, at(tip), tip), "a gate named this tip"
+    git(repo, "commit", "-q", "--allow-empty", "-m", "later")
+    later = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+    assert _gated_at(repo, at(tip), later), "a gate named a commit the tip descends from"
+    other = subprocess.run(  # a commit with no relation to the history: the branch was recycled
+        [
+            "git",
+            "-C",
+            str(repo),
+            "commit-tree",
+            "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "-m",
+            "x",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    assert not _gated_at(repo, at(other), later), "gates named a commit not in the history"

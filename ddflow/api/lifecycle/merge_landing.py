@@ -27,6 +27,7 @@ from ...services.gates import failed_gate as OC
 from ...services.gates import failed_review as GO
 from ...services.gates import measured as GM
 from ...services.gates.evidence import head_of, normal_fingerprint
+from ...services.gates.outcomes import lost_branch
 
 
 class _PatientLog:
@@ -77,24 +78,25 @@ def _landed_unrecorded(repo: Path, it, wt: W.Worktree) -> bool:
         return False
     # The item's own footprint: a gate it recorded on exactly this tip. A branch reset or
     # recycled to a commit the target already holds has none, so it is merely empty.
-    if not _gated_at(it, head):
+    if not _gated_at(repo, it, head):
         return False
     return W.is_merged(repo, wt.branch, wt.base)
 
 
-def _gated_at(it, head: str) -> bool:
+def _gated_at(repo: Path, it, head: str) -> bool:
     """Is ``head`` consistent with the commits ``it``'s own gates were recorded on?
 
-    True when a gate recorded its evidence on ``head``, or when no gate recorded a commit at
-    all (gates off, or a landing forced past them: nothing can say otherwise). False only when
-    gates DID name commits and none is ``head``: the branch was moved since, which is how a
-    recycled branch differs from the one that landed."""
+    True when a commit a gate named is ``head`` or one it descends from (the landing may add a
+    commit after the gates ran), or when no gate named a commit at all (gates off, or a landing
+    forced past them: nothing can say otherwise). False only when gates DID name commits and
+    none is in the branch's history: the branch was reset or recycled since, which is how a
+    branch holding nothing of the item's differs from the one that landed."""
     named = False
     for rec in it.gates.values():
         was = normal_fingerprint(((rec.evidence if rec else None) or {}).get("tree_sha", "") or "")
         if at := head_of(was):
             named = True
-            if head.startswith(at):  # evidence keeps an abbreviated sha
+            if not lost_branch(at, repo, head):  # False too when git cannot tell
                 return True
     return not named
 
