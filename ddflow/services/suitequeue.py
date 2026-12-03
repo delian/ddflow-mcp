@@ -24,7 +24,6 @@ from __future__ import annotations
 import contextlib
 import json
 import math
-import os
 import re
 import statistics
 from collections.abc import Iterable
@@ -33,6 +32,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from ..adapters.proc import current_pid
 from ..infra import fsio
 
 #: The classes, highest first. A ticket of any other class ranks as an item.
@@ -214,7 +214,7 @@ def write_holder_note(
     """Record the active slot's holder and available cost prediction."""
     body: dict[str, Any] = {
         "holder": holder,
-        "pid": os.getpid(),
+        "pid": current_pid(),
         "at": now,
         "at_iso": datetime.fromtimestamp(now).astimezone().strftime("%H:%M:%S"),
     }
