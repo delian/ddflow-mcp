@@ -389,3 +389,42 @@ def test_a_raw_string_cgo_import_and_a_plain_go_c_literal_both_fail_closed():
     assert _kind("a.go", src, src.replace("41", "42")) == ""  # backtick: multi-line-string marker
     lit = 'package p\nvar g = "C"\n// old\n'
     assert _kind("a.go", lit, lit.replace("old", "new")) == ""  # over-vetoed: runs tests, safe
+
+
+def test_an_escaped_backslash_before_a_quote_does_not_hide_an_open_string():
+    src = 'fn f() {\n    let _a = "\\\\"; let _s = "first\n// old\nlast"; let _b = "\\\\";\n}\n'
+    assert _kind("a.rs", src, src.replace("old", "new")) == ""
+
+
+def test_checkstyle_and_swift_tools_comments_are_tool_read():
+    assert _kind("A.java", "// CHECKSTYLE:OFF\nint a;\n", "// CHECKSTYLE:ON\nint a;\n") == ""
+    assert (
+        _kind(
+            "a.swift",
+            "// swift-tools-version:5.7\nlet a = 1\n",
+            "// swift-tools-version:5.9\nlet a = 1\n",
+        )
+        == ""
+    )
+
+
+def test_a_python_suppression_keeps_its_statement_whatever_the_token_count(repo):
+    cfg = _with_ci(Config.load(repo))
+    old = "def f():\n    a = (((1)))  # noqa\n    b = 'xyzw'\n    return b\n"
+    new = "def f():\n    a = 1\n    b = 'x' 'y' 'z' 'w'  # noqa\n    return b\n"
+    it = _worktree_change(repo, "src/mod.py", old, new)
+    assert not diff_is_trivial(it, cfg, repo, _paths(repo, it))
+
+
+def test_a_test_that_globs_the_docs_tree_is_found_for_a_changed_doc(repo):
+    cfg = _with_ci(Config.load(repo))
+    run_cli(repo, "init")
+    _commit(
+        repo,
+        "tests/test_all_docs.py",
+        'from pathlib import Path\n\n\ndef test_all():\n    for p in Path("docs").rglob("*.md"):\n        p.read_text()\n',
+    )
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "docs/**")
+    assert run_cli(repo, "claim", "T1", agent="a1")[0] == 0
+    _add_commit(_tree(repo), "docs/x.md", "words\n")
+    assert "unit_tests" in _status(repo, cfg).pipeline

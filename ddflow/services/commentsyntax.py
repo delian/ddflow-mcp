@@ -56,7 +56,7 @@ SYNTAXES: tuple[Syntax, ...] = (
 DIRECTIVE = re.compile(
     r"noqa|type:|pragma|pylint|nosec|fmt:|isort:|ruff:|mypy:|pyright:|coding[:=]|flake8|bandit"
     r"|nolint|eslint|prettier|clang-|cppcheck|rustfmt|clippy|go:|\+build|@ts-|@flow|jshint"
-    r"|istanbul|c8 |webpack|sourceMappingURL|#\s*(?:include|define|if|region|line|undef|error|warning)|safety:|lint|(?://|/\*)\s*line\b",
+    r"|istanbul|c8 |webpack|sourceMappingURL|#\s*(?:include|define|if|region|line|undef|error|warning)|safety:|checkstyle|spotbugs|sonar|codeql|swift-tools|gofmt|staticcheck|lint|(?://|/\*)\s*line\b",
     re.IGNORECASE,
 )
 
@@ -82,7 +82,9 @@ def _may_hold_multiline_string(text: str, syn: Syntax) -> bool:
     quote character literal)."""
     if any(m in text for m in syn.string_markers):
         return True
-    return any(line.replace('\\"', "").count('"') % 2 for line in text.splitlines())
+    return any(
+        line.replace("\\\\", "").replace('\\"', "").count('"') % 2 for line in text.splitlines()
+    )
 
 
 def _line_kind(s: str, syn: Syntax) -> tuple[str, tuple[str, str] | None]:

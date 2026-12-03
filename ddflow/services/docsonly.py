@@ -181,21 +181,40 @@ def _py_ast_equal(before: bytes, after: bytes, docstrings: bool = False) -> bool
 
 
 def _directives(src: bytes) -> list[tuple[str, int, bool]] | None:
-    """The comments of ``src`` that a tool reads, each with the number of code tokens before it
-    and whether it trails code (a suppression moved to another statement suppresses something
-    else), in order; None when it cannot be tokenized."""
-    skip = {tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT}
+    """The comments of ``src`` that a tool reads, each with the ordinal of the statement it
+    attaches to (the one it trails, else the next one) and whether it trails code. Two sources
+    with equal parse trees agree on the ordinal exactly when a suppression still guards the same
+    statement, whatever the formatting. None when ``src`` cannot be parsed or tokenized."""
     try:
-        code = 0
+        tree = ast.parse(src)
+        stmts = sorted(
+            (n for n in ast.walk(tree) if isinstance(n, ast.stmt)),
+            key=lambda n: (n.lineno, n.col_offset),
+        )
         found: list[tuple[str, int, bool]] = []
         for t in tokenize.tokenize(io.BytesIO(src).readline):
-            if t.type == tokenize.COMMENT and CS.DIRECTIVE.search(t.string):
-                found.append((t.string, code, bool(t.line[: t.start[1]].strip())))
-            elif t.type not in skip and t.type != tokenize.ENCODING:
-                code += 1
+            if t.type != tokenize.COMMENT or not CS.DIRECTIVE.search(t.string):
+                continue
+            line = t.start[0]
+            trailing = bool(t.line[: t.start[1]].strip())
+            found.append((t.string, _attached(stmts, line, trailing), trailing))
         return found
-    except (tokenize.TokenError, SyntaxError, IndentationError, ValueError):
+    except (tokenize.TokenError, SyntaxError, IndentationError, ValueError, MemoryError):
         return None
+
+
+def _attached(stmts: list, line: int, trailing: bool) -> int:
+    """Ordinal in ``stmts`` (sorted by position) of the statement a comment on ``line`` attaches
+    to: the innermost one spanning the line when it trails code, else the first one after it;
+    -1 when there is none."""
+    at = -1
+    for i, n in enumerate(stmts):
+        end = getattr(n, "end_lineno", n.lineno)
+        if trailing and n.lineno <= line <= end:
+            at = i  # later in the sorted order = more deeply nested
+        elif not trailing and n.lineno > line:
+            return i
+    return at
 
 
 def _shebang(src: bytes) -> bytes:
@@ -340,6 +359,8 @@ def tests_reading(
     (paths it opens, globs, owned goldens), and any test file by spelling the changed path or its
     base name in its source."""
     code = [p for p in paths if not is_state(p)]
+    if not code:
+        return {}, {}
     picked = {p: "a test file the change edits" for p in code if _is_test_source(p)}
     if cfg.gates.unit_tests_reads_index != "on":
         return picked, {}
@@ -359,6 +380,20 @@ def tests_reading(
     return picked, {t: w for t, w in cut.items() if t not in picked}
 
 
+_WALKS = re.compile(r"glob|walk|listdir|iterdir|scandir|readdir|ReadDir|Glob|find\(|\bls\b", re.I)
+
+
+def _walks(text: str, path: str) -> bool:
+    """Whether test source ``text`` walks a directory above ``path``: it spells that directory
+    as a quoted literal and calls a listing or globbing function (any language), so it reads
+    every file there without naming one."""
+    if not _WALKS.search(text):
+        return False
+    parts = path.split("/")[:-1]
+    dirs = ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
+    return any(q + d + e in text for d in dirs for q in "\"'" for e in (q, "/"))
+
+
 def _spelling_tests(
     tree: Path, tests: list[str], code: list[str], skip: set[str]
 ) -> dict[str, str]:
@@ -368,7 +403,7 @@ def _spelling_tests(
         if test in skip:
             continue
         text = TR.read_text_or_empty(Path(tree) / test)
-        hit = next((c for c in code if c != test and _names(text, c)), None)
+        hit = next((c for c in code if c != test and (_names(text, c) or _walks(text, c))), None)
         if hit is not None:
             out[test] = f"names {hit}"
     return out

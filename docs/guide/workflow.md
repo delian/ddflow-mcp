@@ -818,7 +818,7 @@ tests are found by what they read); a dedicated switch for the code half is file
 `DX-trivial-tier-knob`.
 
 * **Documents and ddflow's own records** (every path inside `[gates].doc_globs`, or under
-  `.ddflow/`, so an event-log-only change counts) run `doc_pipeline`: no `unit_tests`, no `ci`.
+  `.ddflow/`, so an event-log-only change counts) run `doc_pipeline`: no `ci`, and no `unit_tests` unless a test reads one (below).
   Empty `[gates].doc_globs` turns this off.
 * **Comment-only, format-only and docstring-only code**, with or without documents beside it,
   run the task pipeline without `rubber_duck`, `critic` and `ci`. What a comment is comes from a
@@ -840,7 +840,7 @@ tests are found by what they read); a dedicated switch for the code half is file
   name) is not irrelevant (lesson L0fcf86afa6: a docs edit broke main through
   such a test). The tests that read a changed path (`[gates].unit_tests_reads_index`, on by
   default) and the test files the change edits run; a docs-only item then owes `unit_tests`
-  too, scoped to exactly those tests. Never the whole suite.
+  too, scoped to exactly those tests (if every reader is over the fan-out budget, the project's own run covers it).
 
 `ddflow gate status` shows the pipeline an item runs, and `unit_tests` evidence names the scope
 and why. A landed item keeps the pipeline it ran.

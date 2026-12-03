@@ -270,9 +270,12 @@ def _trivial_kind(cfg, it, tree: Path) -> str:
     """`docsonly.trivial_kind` of ``it``'s actual diff ("" when it may change behavior)."""
     try:
         repo = W.repo_root(tree)
+        paths = changed_paths(repo, it)
     except W.GitError:
         return ""
-    return trivial_kind(it, cfg, repo, changed_paths(repo, it))
+    if not diff_is_trivial(it, cfg, repo, paths):  # also fails closed on uncommitted work
+        return ""
+    return trivial_kind(it, cfg, repo, paths)
 
 
 def _inert(cfg, st, it, command: str, tree: Path, lines: int | None) -> Scope:
