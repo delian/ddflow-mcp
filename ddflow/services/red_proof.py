@@ -603,7 +603,11 @@ def prove(
             if TS.runs_pytest(gdef.command) and TS.is_compound(gdef.command):
                 return replace(
                     base,
-                    why="the test command is several commands: no run of it can be shown complete",
+                    why=(
+                        "the test command cannot be shown to hand an appended option to pytest "
+                        "(several commands, a shell wrapper, an open end or a launcher that may "
+                        "keep it): no run of it can be shown complete"
+                    ),
                 )
             run = {
                 "cfg": cfg,
