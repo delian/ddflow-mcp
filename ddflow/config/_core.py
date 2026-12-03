@@ -27,7 +27,7 @@ from ._decls import (
 from ._errors import InvalidValue
 from ._packaged import apply_packaged
 from ._tree import _is_code_tree
-from ._warn import _warn_dropped, _warn_unknown
+from ._warn import _dropped_list_entries, _warn_dropped, _warn_unknown
 
 
 # Judged across sections, so it lives with `Config` rather than in `[schedule]`'s module.
@@ -98,23 +98,6 @@ def _merge_layer(key: str, below: Any, value: Any) -> Any:
     elif key == ORDER_PIN and isinstance(value, list):
         value = merge_pin(list(below), value)
     return _merge_budget_table(key, below, value)
-
-
-def _dropped_list_entries(below: Any, value: Any) -> list[Any] | None:
-    """Entries ``value`` (a later layer's list) dropped that ``below`` (the accumulated,
-    higher layer's list) held: the entries whose set the lower layer replaced out of
-    existence (D-config-layer-order: lists replace). ``None`` when there is no list
-    replacement or nothing was dropped. Duplicates are dropped (``==``-based, so the
-    elements need not be hashable, and they are not always strings: `docs.extract` is
-    `list[dict]`)."""
-    if not isinstance(below, list) or not isinstance(value, list) or not below:
-        return None
-    dropped: list[Any] = []
-    for entry in below:
-        if entry in dropped or entry in value:
-            continue
-        dropped.append(entry)
-    return dropped or None
 
 
 def _operator_only_refusal(sec: str, knob: str, key: str) -> str:
