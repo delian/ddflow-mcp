@@ -297,8 +297,10 @@ def _execute(
         **gdef.env,
         "PYTEST_ADDOPTS": f"{gdef.env.get('PYTEST_ADDOPTS', '')} --maxfail=0".strip(),
     }
+    # The same lifted limit as an argument: a wrapper that clears or replaces the environment
+    # (`env -u PYTEST_ADDOPTS`, an inline assignment) cannot take it away, and the last --maxfail wins.
     outcome, ev = G.run_command_gate(
-        replace(gdef, id=GATE_ID, command=command, env=env),
+        replace(gdef, id=GATE_ID, command=f"{command} --maxfail=0", env=env),
         tree,
         cfg=run["cfg"],
         keep_output=capture,

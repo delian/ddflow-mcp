@@ -450,3 +450,24 @@ def test_a_cached_or_shared_result_with_no_output_is_not_forgiven(monkeypatch, t
     gdef = GateDef(id="unit_tests", command=PYTEST)
     got = RP._run_named(tmp_path, gdef, ["tests/test_guard.py"], {GUARD_ID}, run, ())
     assert got["result"] == RP.FAILED and not got.get("tolerated")
+
+
+def test_a_wrapper_that_clears_the_environment_cannot_bring_a_config_fail_fast_back(
+    repo: Path,
+) -> None:
+    """`env -u PYTEST_ADDOPTS` removes the protective environment, but the limit is also an
+    argument of the run, so `addopts = -x` still cannot stop it before `test_calc`."""
+    first = "ALWAYS = True\n\n\ndef test_first():\n    assert 0, 'the repo-wide scan is red'\n"
+    first_id = "tests/test_aaa_guard.py::test_first"
+    command = f"env -u PYTEST_ADDOPTS {PYTEST}"
+    _project(
+        repo,
+        {"pytest.ini": "[pytest]\naddopts = -x\n", "tests/test_aaa_guard.py": first},
+        command=command,
+    )
+    head = _commit_files(repo, {"base2.md": "more\n"}, "the red moves")
+    text = _text_of(repo, "test_aaa_guard.py", first_id, command)
+    _record(repo, head, {"tests/test_red.py::test_red": "", first_id: text})
+    code, said = _merge(repo, "T1", {"pkg/calc.py": "def double(x):\n    return 3 * x\n"})
+    assert code == 3, said
+    assert "tests/test_calc.py::test_double" in said  # it ran, and it failed
