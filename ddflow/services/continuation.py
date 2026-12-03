@@ -186,7 +186,7 @@ def gather(
     held = () if shared else _held(st, cfg, agent)
     ready = _ready(st, cfg, agent)
     if not shared and not held:
-        step = reuse.next_for(cfg, events, agent, ready)
+        step = reuse.next_for(repo, cfg, events, agent, ready)
         if step and step.item:
             ready = (step.item, *(item for item in ready if item != step.item))
     inp = C.Inputs(

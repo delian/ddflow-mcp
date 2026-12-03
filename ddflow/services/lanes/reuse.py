@@ -12,10 +12,12 @@ from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 from ...config import Config
 from ...core.clock import epoch
 from ...core.events import Event
+from .. import mergequeue as MQ
 from . import states as S
 from .chain_records import Assignment, ChainLedger
 from .ledger import Lane
@@ -66,6 +68,7 @@ class ChainStep:
 
 
 def next_for(
+    repo: Path,
     cfg: Config,
     events: Iterable[Event],
     lane: str,
@@ -75,19 +78,23 @@ def next_for(
 ) -> ChainStep | None:
     """Show the lane's ready chain step, or its recorded end, without changing the cursor.
 
-    At handover the queue still owns the released item. The following item is suggested
-    only if the fresh ready set already includes it. An unmet dependency remains blocked.
+    A live merge-queue entry holds custody of a released item while it waits to land.
+    Only an item in the caller's ready set can be suggested. If a queue entry parks
+    or is removed, its item is considered at its recorded position again.
     """
     if not (cfg.lanes.chain_ledger and cfg.lanes.chain_sticky):
         return None
-    assignment = ChainLedger.from_events(events).by_lane.get(lane)
+    ledger = ChainLedger.from_events(events)
+    assignment = ledger.by_lane.get(lane)
     if assignment is None or (releasing and releasing not in assignment.chain):
         return None
     if not assignment.next_item:
         return ChainStep(assignment, assignment.cursor)
-    position = assignment.cursor + int(releasing == assignment.next_item)
-    if position < len(assignment.chain) and (item := assignment.chain[position]) in ready:
-        return ChainStep(assignment, position, item)
+    handed_over = {entry.item for entry in MQ.live(repo) if entry.released and entry.lane == lane}
+    for position, item in enumerate(assignment.chain[assignment.cursor :], assignment.cursor):
+        if item in handed_over or item in ledger.completed:
+            continue
+        return ChainStep(assignment, position, item) if item in ready else None
     return None
 
 

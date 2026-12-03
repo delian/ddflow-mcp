@@ -169,7 +169,7 @@ def _ask(
     if slots.held() or (missing and not native_hint):
         return D.pull_for(lane, src, (), score.World(), w, slots, bounds)
     events = log.read_all()
-    step = reuse.next_for(cfg, events, lane, ids)
+    step = reuse.next_for(log.root, cfg, events, lane, ids)
     if missing:
         answer = D.pull_for(lane, src, (), score.World(), w, slots, bounds)
         # A controller-assigned native lane can see its recorded step without

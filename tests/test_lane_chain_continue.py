@@ -5,8 +5,8 @@ from __future__ import annotations
 from conftest import run_cli
 
 from ddflow import api
+from ddflow.api import mergequeue_add as merge_queue
 from ddflow.api.lane_assignment import lane_assign
-from ddflow.api.mergequeue_add import _release_text
 from ddflow.config import Config
 from ddflow.core import continuation as decision
 from ddflow.core.model import fold
@@ -15,6 +15,7 @@ from ddflow.infra.procowner import Instance
 from ddflow.services import continuation
 from ddflow.services.lanes import launch_template
 from ddflow.services.lanes import owner as lane_owner
+from ddflow.services.lanes.chain_records import ChainLedger
 
 
 def _run(repo, *args, agent="controller"):
@@ -22,11 +23,14 @@ def _run(repo, *args, agent="controller"):
     assert code == 0, out + err
 
 
-def _ready_chain(repo, *, template=True, owner=None, finish_first=True):
+def _ready_chain(repo, *, template=True, owner=None, finish_first=True, depends_on_first=True):
     _run(repo, "init")
     with (repo / ".ddflow" / "config.toml").open("a", encoding="utf-8") as cfg:
-        cfg.write("\n[gates]\nrequire_outcome = false\nrequired = []\n")
-        cfg.write("\n[agent]\nreviewer_family_must_differ = false\n")
+        cfg.write(
+            '\n[gates]\nrequire_outcome = false\nrequired = []\ntask_pipeline = ["ci", "merge"]\n'
+        )
+        cfg.write('\n[agent]\nfamily = "anthropic"\nreviewer_family_must_differ = false\n')
+        cfg.write("\n[lanes]\nrelease_gates = []\nrelease_machine_gates = []\n")
     if template:
         templates_path = repo / ".ddflow" / "local" / "lane-templates.toml"
         templates_path.parent.mkdir(parents=True, exist_ok=True)
@@ -40,18 +44,8 @@ def _ready_chain(repo, *, template=True, owner=None, finish_first=True):
         launch_template.approve(EventLog(repo, "operator"), templates["delivery"])
     _run(repo, "task", "add", "Alternative", "--title", "Other work", "--globs", "other.py")
     _run(repo, "task", "add", "First", "--title", "First link", "--globs", "first.py")
-    _run(
-        repo,
-        "task",
-        "add",
-        "Second",
-        "--title",
-        "Second link",
-        "--globs",
-        "second.py",
-        "--needs",
-        "First",
-    )
+    needs = ("--needs", "First") if depends_on_first else ()
+    _run(repo, "task", "add", "Second", "--title", "Second link", "--globs", "second.py", *needs)
     if owner is not None:
         lane_owner.record_claim(EventLog(repo, "controller"), Config.load(repo), "delivery", owner)
         assignment = lane_assign(repo, "delivery", "First,Second", agent="controller")
@@ -100,17 +94,16 @@ def test_release_does_not_offer_a_successor_until_its_dependency_is_done(repo):
     _ready_chain(repo, finish_first=False)
     log = EventLog(repo, "delivery")
     cfg = Config.load(repo)
-    assert "Second" not in _release_text(cfg, log, "First", "delivery", released=True)
+    assert "Second" not in merge_queue._release_text(cfg, log, "First", "delivery", released=True)
 
     _run(repo, "claim", "First", "--no-worktree", agent="delivery")
     _run(repo, "complete", "First", agent="delivery")
-    text = _release_text(cfg, log, "First", "delivery", released=True)
+    text = merge_queue._release_text(cfg, log, "First", "delivery", released=True)
     assert "Second is next in chain" in text and "step 2 of 2" in text
     assert "ddflow next --lane delivery" in text
 
 
-def test_existing_continuation_prompt_uses_the_same_ready_successor(repo):
-    _ready_chain(repo)
+def _continuation_answer(repo):
     cfg = Config.load(repo)
     cfg.continuation.mode = "ask"
     events = EventLog(repo).read_all()
@@ -128,6 +121,35 @@ def test_existing_continuation_prompt_uses_the_same_ready_successor(repo):
         events=events,
     )
 
-    answer = decision.decide(inputs)
+    return decision.decide(inputs)
+
+
+def test_existing_continuation_prompt_uses_the_same_ready_successor(repo):
+    _ready_chain(repo)
+
+    answer = _continuation_answer(repo)
     assert answer.action == decision.NOTE
     assert "ddflow claim Second" in answer.prompt
+
+
+def test_active_handover_agrees_with_pull_and_stop_before_merge(repo, monkeypatch):
+    _ready_chain(repo, finish_first=False, depends_on_first=False)
+    _run(repo, "claim", "First", agent="delivery")
+    monkeypatch.setattr(
+        merge_queue,
+        "start_integrator",
+        lambda *_a, **_kw: {"started": False, "reason": "hold the entry in the test queue"},
+    )
+
+    release = merge_queue.queue_add(repo, "First", agent="delivery", release=True)
+
+    assert release.ok and release.data["lease_released"], release.reason
+    assert "Second is next in chain" in release.data["text"]
+    assignment = ChainLedger.from_events(EventLog(repo).read_all()).by_lane["delivery"]
+    assert assignment.next_item == "First"
+    assert api.next_lane(repo, lane="delivery", agent="delivery").data["item"] == "Second"
+    assert "ddflow claim Second" in _continuation_answer(repo).prompt
+
+    assert merge_queue.queue_remove(repo, "First", agent="delivery").ok
+    assert api.next_lane(repo, lane="delivery", agent="delivery").data["item"] == "First"
+    assert "ddflow claim First" in _continuation_answer(repo).prompt

@@ -221,7 +221,7 @@ def _release_text(cfg, log, item: str, lane: str, *, released: bool) -> str:
     events = log.read_all()
     current = localize(fold(events, strict=False), log, now)
     ready = [it.id for it in schedule_plan(current, cfg, now=now, agent=lane).ready]
-    step = reuse.next_for(cfg, events, lane, ready, releasing=item)
+    step = reuse.next_for(log.root, cfg, events, lane, ready, releasing=item)
     return LR.ready_text(item, lane=lane, step=step)
 
 
