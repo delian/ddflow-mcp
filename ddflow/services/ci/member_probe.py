@@ -466,6 +466,8 @@ def command_runner(
             if got is None:
                 return None
             outcome, ev = got
+        if outcome == "passed" and runner.ran_nothing(str(ev.get("tail", ""))):
+            return None  # a pass that ran no test says nothing about the ids asked
         return _verdict(runner, outcome, ev, ids)
 
     return run

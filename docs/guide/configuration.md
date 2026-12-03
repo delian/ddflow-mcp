@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1068 knobs across 103 sections, every one documented in place and listed, with its default
+1071 knobs across 103 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -149,8 +149,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=ccde4ae5f5e4 -->
-<details><summary>All 1068 knobs across 103 sections</summary>
+<!-- ddflow:begin README/knobs sha=b83b2feb3825 -->
+<details><summary>All 1071 knobs across 103 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1141,12 +1141,15 @@ README, so that a new knob never pushes the front door past its line limit.
 | `test_runner.unlimited_failures` | `""` |  |
 | `test_runner.stops_by_default` | `false` |  |
 | `test_runner.stop_pattern` | `""` |  |
-| `test_runner.result_format` | `"auto"` | `auto` \| `go` \| `cargo` \| `jest` \| `ctest` \| `tap` \| `junit-xml` \| `regex` |
+| `test_runner.result_format` | `"auto"` | `auto` \| `go` \| `cargo` \| `jest` \| `ctest` \| `tap` \| `junit-xml` \| `json-lines` \| `regex` |
 | `test_runner.failure_regex` | `""` |  |
 | `test_runner.ignore_pattern` | `""` |  |
 | `test_runner.pass_regex` | `""` |  |
 | `test_runner.failed_exit` | `0` |  |
 | `test_runner.id_separator` | `" "` |  |
+| `test_runner.json_test_field` | `""` |  |
+| `test_runner.json_status_field` | `""` |  |
+| `test_runner.json_fail_value` | `""` |  |
 | `tmp.root` | `""` |  |
 | `tmp.allow_system` | `false` |  |
 | `tmp.max_bytes` | `5368709120` |  |

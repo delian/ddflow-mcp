@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable
+from html import unescape
 
 Row = dict[str, str]
 
@@ -67,7 +68,8 @@ def jest(text: str) -> list[Row]:
     out: list[Row] = []
     for raw in text.splitlines():
         line = raw.strip()
-        if (m := _JEST.match(line)) and "failed to run" not in line and "Console" not in line:
+        noise = line.startswith(("● Console", "● Test suite failed to run"))
+        if (m := _JEST.match(line)) and not noise:
             out.append(_row(m["id"]))
     return out
 
@@ -113,8 +115,10 @@ def junit(text: str) -> list[Row]:
         bad = _BAD.search(case["body"] or "")
         if bad is None:
             continue
-        attrs = {m[1]: m[2] or m[3] for m in _ATTR.finditer(case["attrs"])}
-        why = {m[1]: m[2] or m[3] for m in _ATTR.finditer(bad["attrs"])}.get("message", "")
+        attrs = {m[1]: unescape(m[2] or m[3]) for m in _ATTR.finditer(case["attrs"])}
+        why = {m[1]: unescape(m[2] or m[3]) for m in _ATTR.finditer(bad["attrs"])}.get(
+            "message", ""
+        )
         name, owner = attrs.get("name", ""), attrs.get("classname", "")
         out.append(
             _row(
@@ -124,6 +128,31 @@ def junit(text: str) -> list[Row]:
             )
         )
     return out
+
+
+def json_lines(test_field: str, status_field: str, fail_value: str) -> Callable[[str], list[Row]]:
+    """A reader for one JSON object per line (`go test -json`, many harnesses): a line whose
+    ``status_field`` is ``fail_value`` and that names a test in ``test_field`` is a failure."""
+
+    def read(text: str) -> list[Row]:
+        out: list[Row] = []
+        for raw in text.splitlines():
+            line = raw.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if (
+                isinstance(rec, dict)
+                and rec.get(status_field) == fail_value
+                and rec.get(test_field)
+            ):
+                out.append(_row(str(rec[test_field])))
+        return out
+
+    return read
 
 
 def regex(pattern: str) -> Callable[[str], list[Row]]:

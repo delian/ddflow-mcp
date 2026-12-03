@@ -6768,13 +6768,14 @@
           How failing tests are read from the run's output: 'auto' (default: every
           built-in reading, which each anchor on their own marker lines), a built-in
           ('go', 'cargo', 'jest', 'ctest', 'tap', 'junit-xml' when the command prints
-          the XML) or 'regex' (the `failure_regex` below). An output no reading
-          recognises names no failing test: the proof then cannot tolerate or excuse
-          any, and holds. An unrecognised value in a config file is warned about,
-          reported by `doctor` and falls back to 'auto', the strictest (an unknown
-          format reads like auto); `config --set`, `ddflow_configure` and the
-          environment refuse it, and so does loading ddflow's own source tree, where
-          the file and the code are one commit.
+          the XML, 'json-lines' for one JSON object per line) or 'regex' (the
+          `failure_regex` below). An output no reading recognises names no failing
+          test: the proof then cannot tolerate or excuse any, and holds. An
+          unrecognised value in a config file is warned about, reported by `doctor`
+          and falls back to 'auto', the strictest (an unknown format reads like auto);
+          `config --set`, `ddflow_configure` and the environment refuse it, and so
+          does loading ddflow's own source tree, where the file and the code are one
+          commit.
       test_runner.failure_regex = ''   [default]
           For 'regex': a regular expression matched on each output line, with the
           named group `id` (the failing test's id) and optionally `why` and `kind`
@@ -6797,6 +6798,15 @@
           What joins the ids in `{ids}` of the narrow and collect templates. A space
           (default) quotes each id as its own word; any other separator (`,`) joins
           them into ONE quoted word (`--tests={ids}` becomes `--tests='a,b'`).
+      test_runner.json_test_field = ''   [default]
+          For the 'json-lines' format (one JSON object per output line, such as `go
+          test -json`): the field that names the test. Empty (default): `Test`.
+      test_runner.json_status_field = ''   [default]
+          For 'json-lines': the field that holds the outcome. Empty (default):
+          `Action`.
+      test_runner.json_fail_value = ''   [default]
+          For 'json-lines': the outcome value that means the test failed. Empty
+          (default): `fail`.
       tmp.root = ''   [default]
           The folder every temporary directory of ddflow is made in (default empty:
           `<project>/.ddflow/local/tmp`, git-ignored, mode 0700, one `<lane>/`

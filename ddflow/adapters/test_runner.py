@@ -71,6 +71,10 @@ class TestRunner(Protocol):
     def failures(self, text: str) -> list[dict[str, str]]:
         """``[{"id", "why", "kind"}]`` for each failing test the output names."""
 
+    def ran_nothing(self, text: str) -> bool:
+        """Whether a run that exited 0 and reports per-test counts ran no test at all (a narrowed
+        run whose ids matched nothing is not a pass)."""
+
     def unfiltered(self, command: str) -> str:
         """``command`` with the project's own selection filters (markers, keywords) off, so a test
         named explicitly is not deselected by them."""

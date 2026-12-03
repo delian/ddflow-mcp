@@ -1177,6 +1177,9 @@ ignore_pattern = ""
 pass_regex = ""
 failed_exit = 0
 id_separator = " "
+json_test_field = ""
+json_status_field = ""
+json_fail_value = ""
 
 [tmp]
 root = ""

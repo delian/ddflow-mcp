@@ -164,9 +164,7 @@ def test_narrowing_goes_on_one_invocation_and_quotes_the_ids(tmp_path):
 
 
 def test_reports_per_test_follows_the_reader_that_exists(tmp_path):
-    assert not DeclaredRunner(
-        Spec("c", match="x", result_format="json-lines")
-    ).caps.reports_per_test
+    assert not DeclaredRunner(Spec("c", match="x", result_format="bogus")).caps.reports_per_test
     assert not DeclaredRunner(Spec("c", match="x")).caps.reports_per_test
     spec = Spec("c", match="x", failure_regex=r"^F (?P<id>\S+)")
     runner = DeclaredRunner(spec)
@@ -252,3 +250,47 @@ def test_the_whole_suite_proof_with_no_runner_is_unavailable(tmp_path):
     assert got["result"] == RP.UNAVAILABLE
     got = RP._run_named(tmp_path, GateDef(id="unit_tests", command="make check"), ["a"], set(), run)
     assert got["result"] == RP.UNAVAILABLE
+
+
+def test_round_two_readings(tmp_path):
+    from ddflow.services.testrunner.formats import json_lines
+    from ddflow.services.testrunner.pytest_runner import fail_fast
+
+    assert [
+        r["id"] for r in other_failures("  ● Console\n  ● Dashboard > renders Console panel\n")
+    ] == ["Dashboard > renders Console panel"]
+    xml = '<testcase classname="S" name="reads &amp; writes"><failure message="b"/></testcase>'
+    assert other_failures(xml)[0]["id"] == "S.reads & writes"
+    assert fail_fast("pytest -x > --maxfail=0") and not fail_fast("pytest -x -q > o --maxfail=0")
+    read = json_lines("T", "A", "bad")
+    assert [r["id"] for r in read('{"A":"bad","T":"x"}\n{"A":"ok","T":"y"}\nnot json\n')] == ["x"]
+    spec = Spec("c", match="x", result_format="json-lines")
+    assert DeclaredRunner(spec).caps.reports_per_test
+    nextest = DeclaredRunner(PRESETS["cargo"])
+    assert nextest.tests_failed({"exit": 100}) and nextest.tests_failed({"exit": 101})
+    assert not nextest.tests_failed({"exit": 1})
+    assert PYTEST.appendable("pytest -q --maxfail=1")  # `--maxfail=1` is no bare `--`
+
+
+def test_a_pass_that_ran_no_test_is_no_pass_and_an_unliftable_stop_is_partial(tmp_path):
+    from ddflow.services import red_proof as RP
+    from ddflow.services.ci import member_probe as MP
+    from ddflow.services.gates.defs import GateDef
+
+    spec = Spec("c", match=r"\bsuite\b", stops_by_default=True, failure_regex=r"^F (?P<id>\S+)")
+    runner = DeclaredRunner(spec)
+    assert runner.ran_nothing("") and not runner.ran_nothing("F a\n")
+    assert not PYTEST.ran_nothing("")
+    calls = []
+
+    def fake_gate(gdef, cwd, **kw):
+        calls.append(gdef.command)
+        return "failed", {"exit": 1, "tail": "F a\n", "failed_tests": ["a"]}
+
+    from unittest import mock
+
+    with mock.patch.object(RP.G, "run_command_gate", fake_gate):
+        run = {"cfg": None, "runner": runner}
+        got = RP._execute(tmp_path, GateDef(id="unit_tests", command="suite"), "suite", run)
+    assert got[0] == RP.PARTIAL and calls == ["suite"]  # stops at the first failure, not liftable
+    assert MP.command_runner  # the factory exists; the ran-nothing branch is covered below

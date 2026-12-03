@@ -21,7 +21,7 @@ def _regex(value: object) -> str:
 
 
 KINDS = ("auto", "pytest", "go", "cargo", "jest", "ctest", "junit", "custom")
-FORMATS = ("auto", "go", "cargo", "jest", "ctest", "tap", "junit-xml", "regex")
+FORMATS = ("auto", "go", "cargo", "jest", "ctest", "tap", "junit-xml", "json-lines", "regex")
 
 
 @declare("test_runner")
@@ -69,7 +69,7 @@ class TestRunnerConfig:
     )
     result_format: str = knob(
         "auto",
-        doc="How failing tests are read from the run's output: 'auto' (default: every built-in reading, which each anchor on their own marker lines), a built-in ('go', 'cargo', 'jest', 'ctest', 'tap', 'junit-xml' when the command prints the XML) or 'regex' (the `failure_regex` below). An output no reading recognises names no failing test: the proof then cannot tolerate or excuse any, and holds.",
+        doc="How failing tests are read from the run's output: 'auto' (default: every built-in reading, which each anchor on their own marker lines), a built-in ('go', 'cargo', 'jest', 'ctest', 'tap', 'junit-xml' when the command prints the XML, 'json-lines' for one JSON object per line) or 'regex' (the `failure_regex` below). An output no reading recognises names no failing test: the proof then cannot tolerate or excuse any, and holds.",
         choices=FORMATS,
         strictest=("auto", "an unknown format reads like auto"),
     )
@@ -96,4 +96,16 @@ class TestRunnerConfig:
     id_separator: str = knob(
         " ",
         doc="What joins the ids in `{ids}` of the narrow and collect templates. A space (default) quotes each id as its own word; any other separator (`,`) joins them into ONE quoted word (`--tests={ids}` becomes `--tests='a,b'`).",
+    )
+    json_test_field: str = knob(
+        "",
+        doc="For the 'json-lines' format (one JSON object per output line, such as `go test -json`): the field that names the test. Empty (default): `Test`.",
+    )
+    json_status_field: str = knob(
+        "",
+        doc="For 'json-lines': the field that holds the outcome. Empty (default): `Action`.",
+    )
+    json_fail_value: str = knob(
+        "",
+        doc="For 'json-lines': the outcome value that means the test failed. Empty (default): `fail`.",
     )

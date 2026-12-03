@@ -81,11 +81,27 @@ def _maxfail_stops(tokens: list[str], i: int) -> bool:
         return True  # a missing or unreadable limit
 
 
+def _without_redirections(tokens: list[str]) -> list[str]:
+    """``tokens`` minus the redirections (`> file`, `2>&1`, `< in`): a target is a file name, not an
+    option that could take a `-x` back."""
+    kept: list[str] = []
+    skip = False
+    for t in tokens:
+        if skip:
+            skip = False
+        elif t and set(t) <= set("<>&0123456789") and any(c in t for c in "<>"):
+            skip = not t.endswith("&")  # `>&` takes the file descriptor, `>` the next word
+            skip = skip and not t[-1].isdigit()
+        else:
+            kept.append(t)
+    return kept
+
+
 def _stops_early(tokens: list[str]) -> bool:
     """One invocation's last word on stopping at the first failure; the options of an inline
     `PYTEST_ADDOPTS=...` count as written."""
     stops = False
-    tokens = _inline_addopts(tokens)
+    tokens = _inline_addopts(_without_redirections(tokens))
     for i, t in enumerate(tokens):
         if t == "--exitfirst" or _short_cluster_exits_first(t):
             stops = True
@@ -337,6 +353,9 @@ class PytestRunner:
 
     def failures(self, text: str) -> list[dict[str, str]]:
         return pytest_failures(text)
+
+    def ran_nothing(self, text: str) -> bool:
+        return False  # pytest says so itself: exit 5 when no test was collected
 
     def unfiltered(self, command: str) -> str:
         return f"{command} -m ''"

@@ -17,7 +17,7 @@ from pathlib import Path
 
 from ...adapters.test_runner import Caps
 from .counts import counts_of, last_count_line
-from .formats import READERS, Row
+from .formats import READERS, Row, json_lines
 from .formats import regex as regex_reader
 from .shell import _segments, single_invocation
 
@@ -37,6 +37,10 @@ class Spec:
     pass_regex: str = ""
     failed_exit: int = 1
     id_separator: str = " "
+    also_failed: tuple[int, ...] = ()
+    json_test: str = "Test"
+    json_status: str = "Action"
+    json_fail: str = "fail"
 
 
 #: Built-in kinds. Ids are what the runner prints for a failing test (`TestX`, `crate::mod::t`).
@@ -60,6 +64,7 @@ PRESETS: dict[str, Spec] = {
         result_format="cargo",
         pass_regex=r"^test \S+ \.\.\. ok\b",
         failed_exit=101,
+        also_failed=(100,),  # cargo nextest
     ),
     "jest": Spec(
         "jest",
@@ -108,8 +113,11 @@ class DeclaredRunner:
         regex = spec.result_format == "regex" or (
             spec.result_format == "auto" and bool(spec.failure_regex)
         )
+        reader = READERS.get(spec.result_format)
+        if spec.result_format == "json-lines":
+            reader = json_lines(spec.json_test, spec.json_status, spec.json_fail)
         self._reader: Callable[[str], list[Row]] | None = (
-            regex_reader(spec.failure_regex) if regex else READERS.get(spec.result_format)
+            regex_reader(spec.failure_regex) if regex else reader
         )
         self.caps = Caps(
             can_narrow_by_id=bool(spec.narrow),
@@ -183,10 +191,13 @@ class DeclaredRunner:
         return out
 
     def tests_failed(self, evidence: Mapping[str, object]) -> bool:
-        return evidence.get("exit") == self.spec.failed_exit
+        return evidence.get("exit") in (self.spec.failed_exit, *self.spec.also_failed)
 
     def failures(self, text: str) -> list[dict[str, str]]:
         return self._reader(text) if self._reader else []
+
+    def ran_nothing(self, text: str) -> bool:
+        return self.caps.reports_per_test and not self.counts(text)
 
     def unfiltered(self, command: str) -> str:
         return command
@@ -252,6 +263,13 @@ def from_config(cfg: object) -> Spec | None:
     over = {k: v for k, v in pick.items() if v}
     if section.failed_exit:  # 0: the kind's own (1 for most, 101 for cargo, 8 for ctest)
         over["failed_exit"] = section.failed_exit
+    for key, value in (
+        ("json_test", section.json_test_field),
+        ("json_status", section.json_status_field),
+        ("json_fail", section.json_fail_value),
+    ):
+        if value:
+            over[key] = value
     if section.id_separator != " ":
         over["id_separator"] = section.id_separator
     if section.stops_by_default:

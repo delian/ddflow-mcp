@@ -121,3 +121,9 @@ def test_a_whole_suite_proof_over_a_declared_runner_tolerates_only_a_known_red(t
     (repo / "broken-a").write_text("")
     got = RP._run_suite(repo, gdef, [], {"s.b"}, run)
     assert got["result"] == RP.FAILED and "s.a" in got["failing"], got
+
+
+def test_a_narrowed_run_that_ran_nothing_is_not_a_pass(tmp_path):
+    repo = _repo(tmp_path)
+    run = MP.command_runner("./run-suite", config_for(repo))
+    assert run(repo, ["s.zzz"]) is None  # the script ran no test: could not tell

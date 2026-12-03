@@ -62,6 +62,9 @@ class FakeTestRunner:
             for m in re.finditer(r"^FAILED (?P<id>\S+)", text, re.M)
         ]
 
+    def ran_nothing(self, text: str) -> bool:
+        return "0 passed" in text
+
     def unfiltered(self, command: str) -> str:
         return command
 

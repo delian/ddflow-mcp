@@ -286,10 +286,9 @@ def _execute(
         seen.append(out)
         return keep(out) if keep else ""
 
-    # A fail-fast in a config file or the environment would leave tests unrun: the runner lifts
-    # it where it can. One it cannot lift (written in the command itself, or a runner with no such
-    # switch) is judged partial by the callers.
+    # The runner lifts a fail-fast it can; one it cannot lift makes a failed run partial.
     lifted = run["runner"].lift_fail_fast(command, gdef.env)
+    unlifted = lifted is None and run["runner"].stops_early(command)
     command, env = lifted if lifted is not None else (command, dict(gdef.env))
     outcome, ev = G.run_command_gate(
         replace(gdef, id=GATE_ID, command=command, env=env),
@@ -299,12 +298,13 @@ def _execute(
         on_tick=run.get("tick"),
         tick_s=run.get("tick_s", 0),
     )
+    if unlifted and outcome == FAILED:
+        outcome, ev = PARTIAL, {**ev, "reason": "the command stops at its first failure"}
     return outcome, ev, "".join(seen)
 
 
 def _summary(runner: Any, output: str, ev: dict[str, Any]) -> str:
-    """The runner's own counts of ``output`` as one summary line (`3 passed, 1 failed`), which
-    `TC.counts_of` reads back; the end of the output when the whole of it was not kept."""
+    """The runner's counts of ``output`` as a line `TC.counts_of` reads back (`3 passed`)."""
     found = runner.counts(output or str(ev.get("tail", "")))
     return ", ".join(f"{n} {k}" for k, n in found.items())
 
