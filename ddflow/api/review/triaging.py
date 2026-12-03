@@ -258,7 +258,7 @@ def _probe_mentions_location(probe: str, finding_dict: dict[str, Any]) -> bool:
     def named(name: str) -> bool:
         pat = rf"(?<![\w./\\)\]-])(?:\./|/)?{re.escape(name)}(?![\w-]|\.\w)"
         for m in re.finditer(pat, probe):
-            run = re.search(r"[@+~%#$&^|!*\"'`]*$", probe[: m.start()])[0]
+            run = re.search(r"[@+~%#$&^|!*\"'`]*\Z", probe[: m.start()])[0]
             pre = probe[: m.start() - len(run)][-1:]
             if not pre or pre in " \t\n([{<" or not re.search(r"[@+~%#$&^|!*]", run):
                 return True
