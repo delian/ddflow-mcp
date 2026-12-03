@@ -315,16 +315,18 @@ def test_fail_fast_is_read_from_clusters_and_a_zero_maxfail() -> None:
     assert TS.fail_fast("pytest --maxfail=1\npytest --maxfail=0")
     assert not TS.fail_fast("pytest -q\npytest --maxfail=0")
     assert not TS.fail_fast("pytest -k 'test_a or\ntest_b' --maxfail=0")  # a quoted newline
-    assert TS.fail_fast("pytest \\\n  --maxfail=1")  # a continuation joins the lines
-    assert not TS.fail_fast("pytest -q \\\n  --maxfail=0")
-    assert TS.fail_fast("pytest -q # unit\npytest -x")  # a comment ends at its newline
-    assert not TS.fail_fast("pytest -q # -x is only a comment")
-    assert not TS.fail_fast("pytest -k 'a#b' --maxfail=0")  # a # inside a word is no comment
-    assert TS.fail_fast("pytest --maxfai\\\nl=1")  # a continuation inside a word joins it
-    assert TS.fail_fast("pytest -\\\nx")
-    assert not TS.fail_fast("pytest -q\n# don't stop\npytest --maxfail=0")  # a comment's quote
-    assert TS.fail_fast("pytest tests/a\\ #b.py -x")  # an escaped space is no word boundary
-    assert not TS.fail_fast("(pytest -q)# don't stop\npytest --maxfail=0")
+    assert not TS.fail_fast("pytest -k 'a#b' --maxfail=0")  # a # inside quotes is plain text
+    # syntax this reading does not model is "cannot tell", and so may stop early
+    for unmodelled in (
+        "pytest -q # unit\npytest -x",
+        "pytest tests/a\\ #b.py -x",
+        "pytest \\\n  --maxfail=1",
+        "(pytest -q)# don't stop\npytest --maxfail=0",
+        "pytest $((0))#literal; pytest -x",
+        "pytest --basetemp=$(:)#tmp -x",
+        "pytest `echo -q`",
+    ):
+        assert TS.fail_fast(unmodelled), unmodelled
     assert not TS.fail_fast("pytest -q && pytest --maxfail=0")
     assert TS.fail_fast("pytest --maxfail=abc") and TS.fail_fast("pytest --maxfail=")
     for runs_on in (

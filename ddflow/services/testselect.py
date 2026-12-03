@@ -537,73 +537,29 @@ def _short_cluster_exits_first(token: str) -> bool:
     return False
 
 
-class _Scan:
-    """The shell-aware rewrite of a command: quote, escape and comment state, one character at a
-    time (`_newlines_as_separators`). ``boundary``: the next character starts a word."""
-
-    def __init__(self) -> None:
-        self.out: list[str] = []
-        self.quote = ""
-        self.escaped = False
-        self.comment = False
-        self.boundary = True
-        self._before_escape = True
-
-    def _plain(self, ch: str) -> None:
-        if ch == "#" and self.boundary:
-            self.comment = True  # a word that starts with # is a comment to the end of the line
-            return
-        if ch == "\n":
-            self.out.append(" ; ")
-            self.boundary = True
-            return
-        self.out.append(ch)
-        self.quote = ch if ch in "'\"" else ""
-        if ch == "\\":
-            self.escaped = True
-            self._before_escape = self.boundary
-        self.boundary = ch.isspace() or ch in ";&|()"
-
-    def _after_escape(self, ch: str) -> None:
-        self.escaped = False
-        if ch == "\n":  # a continuation joins the lines: the backslash goes, nothing replaces it
-            self.out.pop()
-            self.boundary = self._before_escape
-        else:
-            self.out.append(ch)
-            self.boundary = False
-
-    def _in_quote(self, ch: str) -> None:
-        self.out.append(ch)
-        self.boundary = False
-        if ch == self.quote:
-            self.quote = ""
-        elif ch == "\\" and self.quote == '"':
-            self.escaped = True
-            self._before_escape = False
-
-    def feed(self, ch: str) -> None:
-        if self.comment:
-            if ch == "\n":
-                self.comment = False
-                self.out.append(" ; ")
-                self.boundary = True
-        elif self.escaped:
-            self._after_escape(ch)
-        elif self.quote:
-            self._in_quote(ch)
-        else:
-            self._plain(ch)
+#: Shell syntax outside quotes that this reading does not model (comments, subshells and command
+#: substitution, backticks, escapes and line continuations): a command with any is "cannot tell".
+_UNMODELLED = frozenset("()`#\\")
 
 
 def _newlines_as_separators(command: str) -> str:
-    """``command`` with each newline the shell would take as the end of a command made a `;`
-    and each comment (an unquoted `#` that starts a word, up to its newline) dropped. A newline
-    inside quotes, or escaped by a backslash (a line continuation), is part of the command."""
-    scan = _Scan()
+    """``command`` with each newline outside quotes made a `;` (the shell ends a command there).
+    A ValueError for syntax this reading does not model (`_UNMODELLED` outside quotes), which
+    `fail_fast` reads as "cannot tell" and so as a command that may stop early."""
+    out: list[str] = []
+    quote = ""
     for ch in command:
-        scan.feed(ch)
-    return "".join(scan.out)
+        if quote:
+            quote = "" if ch == quote else quote
+            out.append(ch)
+        elif ch in _UNMODELLED:
+            raise ValueError(f"unmodelled shell syntax {ch!r}")
+        elif ch in "'\"":
+            quote = ch
+            out.append(ch)
+        else:
+            out.append(" ; " if ch == "\n" else ch)
+    return "".join(out)
 
 
 def _segments(command: str) -> list[list[str]]:
