@@ -327,3 +327,22 @@ def test_different_directory_prefix_does_not_match_location(repo):
         )
         assert out.exit != OK, bad_probe
     assert _triaged(repo) == []
+
+
+def test_other_delimiters_before_location_are_accepted(repo):
+    _setup_two_gates(repo)
+    for good_probe in (
+        "`pytest -k probe`: checked, harmless; see <d1.py>",
+        "`pytest -k probe`: checked, harmless; see path=d1.py",
+        "`pytest -k probe`: checked, harmless; see **d1.py**",
+    ):
+        out = api.triage(
+            repo,
+            "T1",
+            gate="rubber_duck",
+            finding=1,
+            verdict="refuted",
+            probe=good_probe,
+            replace=True,
+        )
+        assert out.exit == OK, (good_probe, out)
