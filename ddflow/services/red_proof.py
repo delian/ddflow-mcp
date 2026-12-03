@@ -600,7 +600,7 @@ def prove(
                 return replace(
                     base, why="[gate.unit_tests].command is not set, so no test can be run"
                 )
-            if TS.is_compound(gdef.command):
+            if TS.runs_pytest(gdef.command) and TS.is_compound(gdef.command):
                 return replace(
                     base,
                     why="the test command is several commands: no run of it can be shown complete",

@@ -470,11 +470,10 @@ def test_a_wrapper_that_clears_the_environment_cannot_bring_a_config_fail_fast_b
         command=command,
     )
     head = _commit_files(repo, {"base2.md": "more\n"}, "the red moves")
-    text = _text_of(repo, "test_aaa_guard.py", first_id, command)
-    _record(repo, head, {"tests/test_red.py::test_red": "", first_id: text})
+    _record(repo, head, {"tests/test_red.py::test_red": "", first_id: "boom"})
     code, said = _merge(repo, "T1", {"pkg/calc.py": "def double(x):\n    return 3 * x\n"})
     assert code == 3, said
-    assert "tests/test_calc.py::test_double" in said  # it ran, and it failed
+    assert "several commands" in said  # `env` may take the limit for itself: not provable
 
 
 def test_a_compound_test_command_cannot_be_proved_complete_and_holds(repo: Path) -> None:
@@ -499,13 +498,36 @@ def test_one_invocation_is_not_compound() -> None:
     assert not TS.is_compound("uv run pytest tests/ -q --timeout=420 -n 4")
     assert TS.is_compound("pytest && pytest") and TS.is_compound("pytest -q\npytest")
     assert TS.is_compound("pytest `x`")  # unreadable: cannot tell
+    for single in (
+        "pytest -q < /dev/null",
+        "pytest -q 2>&1",
+        "pytest -q > out.txt",
+        "pytest -q >> log 2>&1",
+    ):
+        assert not TS.is_compound(single), single  # a redirection is not a second command
     assert (
         TS.is_compound("pytest;") and TS.is_compound("pytest -q &") and TS.is_compound("pytest\n")
     )
-    assert TS.is_compound(
-        "env -u PYTEST_ADDOPTS sh -c 'pytest'"
-    )  # the limit would reach sh, not pytest
-    assert TS.is_compound("bash -c 'pytest -q'") and TS.is_compound("ls | xargs pytest")
+    for unappendable in (
+        "env -u PYTEST_ADDOPTS sh -c 'pytest'",
+        "env -u PYTEST_ADDOPTS /bin/ash -c 'exec pytest'",
+        "env -S 'sh -c pytest'",
+        "bash -c 'pytest -q'",
+        "ls | xargs pytest",
+        "(pytest) >cover.out",
+        "tox -e py311",
+        "./run-tests.sh",
+    ):
+        assert TS.is_compound(unappendable), unappendable
+    for appendable in (
+        "uv run pytest tests/ -q",
+        "python -m pytest",
+        "python3.11 -m pytest",
+        "FOO=1 pytest -q",
+        "poetry run pytest",
+        "/usr/bin/pytest",
+    ):
+        assert not TS.is_compound(appendable), appendable
 
 
 def test_a_known_red_that_also_errors_holds_in_the_whole_suite_too(repo: Path) -> None:

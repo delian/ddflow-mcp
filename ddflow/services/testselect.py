@@ -621,22 +621,45 @@ def _stops_early(tokens: list[str]) -> bool:
     return stops
 
 
-#: Words that run another command line from their argument: an option appended to the end of the
-#: whole command reaches them, not the pytest inside.
-_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish", "eval", "xargs"})
+#: The programs a test command may start with and still pass an option appended to its end to
+#: pytest: pytest itself and the Python runners that hand their arguments on. Anything else (a
+#: shell, `env`, `xargs`, `tox`, a script) may take the argument for itself.
+_PASSES_ARGUMENTS = frozenset(
+    {
+        "pytest",
+        "py.test",
+        "python",
+        "python3",
+        "uv",
+        "uvx",
+        "poetry",
+        "pipenv",
+        "pdm",
+        "hatch",
+        "rye",
+    }
+)
+
+
+def _passes_arguments(word: str) -> bool:
+    name = PurePosixPath(word).name
+    return name in _PASSES_ARGUMENTS or re.fullmatch(r"python3\.\d+", name) is not None
 
 
 def is_compound(command: str) -> bool:
     """Whether an option appended at the end of ``command`` may not reach its pytest: more than
     one invocation (`a && b`, `a; b`, a pipe, two lines), a trailing terminator (`pytest;`), a
-    shell or `xargs` that runs another command line, or a command that cannot be read."""
+    first program that is not known to pass its arguments on (a shell, `env`, `xargs`...), or a
+    command that cannot be read."""
     try:
         segments = [segment for segment in _segments(command) if segment]
     except ValueError:
         return True
     ends_open = command.rstrip(" \t\r").endswith(("\n", ";", "&", "|", "\\"))
-    shell = any(PurePosixPath(word).name in _SHELLS for segment in segments for word in segment)
-    return len(segments) > 1 or ends_open or shell
+    if len(segments) != 1 or ends_open:
+        return True
+    program = next((w for w in segments[0] if not re.fullmatch(r"[A-Za-z_]\w*=.*", w)), "")
+    return not _passes_arguments(program)
 
 
 def fail_fast(command: str) -> bool:

@@ -291,7 +291,7 @@ def test_the_whole_suite_queues_for_the_suite_slot_like_unit_tests() -> None:
 
 @pytest.mark.parametrize(
     ("command", "needle"),
-    [("no-such-test-runner-xyz run pytest -q", "not on path"), ("", "not set")],
+    [("no-such-test-runner-xyz run pytest -q", "unavailable"), ("", "not set")],
     ids=["missing-runner", "unset"],
 )
 def test_a_run_that_cannot_happen_is_unavailable(repo: Path, command: str, needle: str) -> None:
