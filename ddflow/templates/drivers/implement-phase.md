@@ -380,6 +380,14 @@ research outputs there (and the conclusions in ddflow records). `spawn --run` wr
 there at launch; `ddflow handoff` RISKS names a running lane whose recorded brief is only under `/tmp`
 (WORK_ONLY_IN_TMP).
 
+**See what a launched lane said** (RS-lane-io-log). By default, ddflow keeps a redacted, hash-chained,
+size-capped log of the prompt, output and exit for each lane it launches. The log lives at
+`.ddflow/local/work/<lane>/io.jsonl` and uses the `[lane_io]` settings. After a restart or
+`ddflow lanes adopt`, use `ddflow lanes log <lane>` to see the assignment and recent frames within
+a token budget. Use `--kind stderr`, `--text <text>` or `--since <seq>` to filter frames, and `--check`
+to verify the chain. Frames written by a superseded owner are marked `FENCED`. Use the transcript
+reader for harness subagents launched outside ddflow.
+
 **After a restart** (RS-restart-finding). When the machine's boot id changes, `ddflow health` (and the
 brief) shows ONE `restarted` finding in place of ten IDLE/ORPHAN_WAIT alarms: when it was seen, the
 lanes whose lease predates the boot (they died with it) with the time each lease has left, the
