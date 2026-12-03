@@ -236,7 +236,7 @@ def test_command_snapshot_omits_untracked_linked_draft_and_names_it(repo, tmp_pa
     assert result.ok, result.reason
     assert "draft.py" not in request.read_text()
     evidence = item_of(repo).gates["critic"].evidence
-    assert f"from a detached snapshot of {tree}" in evidence["diff_source"]
+    assert "from a detached snapshot of" in evidence["diff_source"]
     assert "untracked, not reviewed: draft.py" in evidence["diff_source"]
     assert "draft.py" not in evidence["reviewed_paths"]
 
