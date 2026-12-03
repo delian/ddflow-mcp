@@ -210,3 +210,27 @@ def test_a_checked_knob_is_not_counted() -> None:
     assert _numeric_kind("bool") == ""
     assert _numeric_kind("str") == ""
     assert _numeric_kind("list[str]") == ""
+
+
+def _load_progress(tmp_path, value):
+    from ddflow.config import Config
+
+    (tmp_path / ".ddflow").mkdir()
+    (tmp_path / ".ddflow" / "config.toml").write_text(f"[ci]\nprogress_s = {value}\n")
+    return Config.load(tmp_path)
+
+
+def test_ci_progress_s_range_is_enforced_on_load(tmp_path_factory) -> None:
+    """`[ci] progress_s`: 0 (silent) and a mid value load; a negative or a day-plus value is
+    refused with a message naming the knob and the allowed range."""
+    import pytest
+
+    from ddflow.config._errors import InvalidValue
+
+    assert _load_progress(tmp_path_factory.mktemp("zero"), 0).ci.progress_s == 0
+    assert _load_progress(tmp_path_factory.mktemp("mid"), 45).ci.progress_s == 45
+    assert _load_progress(tmp_path_factory.mktemp("top"), 86400).ci.progress_s == 86400
+    with pytest.raises(InvalidValue, match=r"ci\.progress_s.*>= 0"):
+        _load_progress(tmp_path_factory.mktemp("neg"), -1)
+    with pytest.raises(InvalidValue, match=r"ci\.progress_s.*from 0 to 86400"):
+        _load_progress(tmp_path_factory.mktemp("big"), 86401)
