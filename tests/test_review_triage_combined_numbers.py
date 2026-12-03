@@ -346,3 +346,26 @@ def test_other_delimiters_before_location_are_accepted(repo):
             replace=True,
         )
         assert out.exit == OK, (good_probe, out)
+
+
+def test_joined_punctuation_before_location_is_refused(repo):
+    _setup_two_gates(repo)
+    for bad_probe in (
+        "`pytest -k probe`: checked, harmless; see name@d1.py",
+        "`pytest -k probe`: checked, harmless; see a+d1.py",
+        "`pytest -k probe`: checked, harmless; see a~d1.py",
+        "`pytest -k probe`: checked, harmless; see a%d1.py",
+        "`pytest -k probe`: checked, harmless; see a#d1.py",
+        "`pytest -k probe`: checked, harmless; see a$d1.py",
+        "`pytest -k probe`: checked, harmless; see a*d1.py",
+    ):
+        out = api.triage(
+            repo,
+            "T1",
+            gate="rubber_duck",
+            finding=1,
+            verdict="refuted",
+            probe=bad_probe,
+        )
+        assert out.exit != OK, bad_probe
+    assert _triaged(repo) == []
