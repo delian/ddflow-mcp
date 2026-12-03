@@ -10,7 +10,7 @@ operator's `gate skip`) holds them back too (`_confirmed_blockers`)."""
 from __future__ import annotations
 
 import re
-from collections.abc import Container, Mapping
+from collections.abc import Container, Mapping, Sequence
 from typing import Any
 
 from ...config import Config
@@ -81,31 +81,45 @@ def _digests_of(evidence: Mapping[str, Any]) -> set[str]:
     return set() if found is None else {f["digest"] for f in found}
 
 
-def _assembled_full(ev: Mapping[str, Any]) -> bool:
-    """Is ``ev`` a full-diff review finished chunk by chunk? Re-running the missing chunks of a
-    partial full round leaves ``review_kind=chunk`` with every chunk of the ORIGINAL cut reviewed.
-    That is full coverage of one diff at one head by one reviewer, but only when the record proves
-    it: a whole-cut `reviewed` list, no gap left, a recorded diff digest, and nothing narrowed
-    (a `wanted` subset) or delta-cut (`delta_*`, `full_coverage`) about it."""
-    total, reviewed = ev.get("chunks_total"), ev.get("reviewed")
-    if ev.get("review_kind") != "chunk" or not isinstance(total, int) or total < 1:
+def _whole_cut(ev: Mapping[str, Any]) -> bool:
+    """Does ``ev`` list every chunk 1..chunks_total of its cut as reviewed, with no gap left, no
+    narrowed `wanted` subset and no delta cut? Fails closed on any malformed field."""
+    total, reviewed, wanted = ev.get("chunks_total"), ev.get("reviewed"), ev.get("wanted")
+    ints = all(isinstance(n, int) and not isinstance(n, bool) for n in (reviewed or ()))
+    if not isinstance(total, int) or isinstance(total, bool) or total < 1:
         return False
-    if not isinstance(reviewed, list) or sorted(reviewed) != list(range(1, total + 1)):
+    if not isinstance(reviewed, list) or not ints or sorted(reviewed) != list(range(1, total + 1)):
         return False
-    return (
-        not ev.get("unreviewed")
-        and bool(ev.get("diff_sha"))
-        and bool(ev.get("reviewer"))
-        and not any(k.startswith("delta_") or k == "full_coverage" for k in ev)
-        and ("wanted" not in ev or sorted(ev["wanted"] or []) == list(range(1, total + 1)))
+    if "wanted" in ev and wanted != list(range(1, total + 1)):
+        return False
+    return not ev.get("unreviewed") and not any(
+        k.startswith("delta_") or k == "full_coverage" for k in ev
     )
 
 
-def _complete_full_review(ev: Mapping[str, Any]) -> bool:
+def _assembled_full(ev: Mapping[str, Any], earlier: Sequence[Any] = ()) -> bool:
+    """Is ``ev`` a full-diff review finished chunk by chunk? Re-running the missing chunks of a
+    partial full round leaves ``review_kind=chunk`` with every chunk of the ORIGINAL cut reviewed.
+    That is full coverage only when the record proves it (`_whole_cut`) AND an ``earlier`` run of
+    the gate is the full round it completes: same reviewer, diff digest and reviewed head."""
+    if ev.get("review_kind") != "chunk" or not _whole_cut(ev):
+        return False
+    key = tuple(ev.get(k) for k in ("reviewer", "diff_sha", "reviewed_head"))
+    if not all(key):
+        return False
+    return any(
+        (e := r.evidence or {}).get("review_kind") == "full"
+        and tuple(e.get(k) for k in ("reviewer", "diff_sha", "reviewed_head")) == key
+        for r in earlier
+    )
+
+
+def _complete_full_review(ev: Mapping[str, Any], earlier: Sequence[Any] = ()) -> bool:
     """A complete reviewed full head with a readable verdict, shared by both adjudicators.
-    A verified full assembly of chunk re-runs (`_assembled_full`) counts as one."""
+    A verified full assembly of chunk re-runs (`_assembled_full`, given the gate's ``earlier``
+    runs) counts as one."""
     return (
-        (ev.get("review_kind") == "full" or _assembled_full(ev))
+        (ev.get("review_kind") == "full" or _assembled_full(ev, earlier))
         and ev.get("status") == "REVIEWED"
         and bool(ev.get("reviewed_head"))
         and _findings_payload(ev) is not None
@@ -119,7 +133,9 @@ def _is_delta_round(ev: Mapping[str, Any]) -> bool:
     )
 
 
-def _cleared_by_unchanged_delta(ev: Mapping[str, Any], digest: str) -> bool:
+def _cleared_by_unchanged_delta(
+    ev: Mapping[str, Any], digest: str, earlier: Sequence[Any] = ()
+) -> bool:
     """Did the review service resolve exactly ``digest`` at this full review's exact head?
 
     This is adjudication evidence, not another reviewer round. The marker is valid only on a
@@ -128,7 +144,7 @@ def _cleared_by_unchanged_delta(ev: Mapping[str, Any], digest: str) -> bool:
     not clear a confirmed finding.
     """
     resolution = ev.get("unchanged_delta_fixed")
-    if not isinstance(resolution, Mapping) or not _complete_full_review(ev):
+    if not isinstance(resolution, Mapping) or not _complete_full_review(ev, earlier):
         return False
     digests = resolution.get("digests")
     return bool(
@@ -151,15 +167,16 @@ def _cleared_after_delta(runs: list, digest: str) -> bool:
     if first is None:
         return False
     cleared = False
-    for run in runs[first + 1 :]:
+    for at, run in enumerate(runs[first + 1 :], first + 1):
         ev = run.evidence or {}
-        if _cleared_by_unchanged_delta(ev, digest):
+        before = runs[:at]
+        if _cleared_by_unchanged_delta(ev, digest, before):
             cleared = True
         elif str(ev.get("status") or "").upper() in ("UNAVAILABLE", "ERROR", "PARTIAL"):
             # Neutral runs neither clear an uncleared finding nor undo a prior clearing.
             if digest in _digests_of(ev):
                 cleared = False
-        elif _complete_full_review(ev) and digest not in _digests_of(ev):
+        elif _complete_full_review(ev, before) and digest not in _digests_of(ev):
             # A complete clean full recheck is an independent recheck of the fixed tree.
             # It clears the old confirmed finding even if it did not re-carry it.
             cleared = True

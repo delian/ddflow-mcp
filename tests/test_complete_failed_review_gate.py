@@ -449,18 +449,23 @@ def _runs(*evs):
     return [SimpleNamespace(evidence=e) for e in evs]
 
 
-_FIRST = {"review_kind": "full", "status": "REVIEWED", "reviewed_head": "h0",
-          "chunk_findings": [_OLD]}  # fmt: skip
+_FIRST = {
+    "review_kind": "full", "status": "PARTIAL", "reviewed_head": "h1", "reviewer": "fake",
+    "diff_sha": "s1", "chunk_findings": [_OLD],
+}  # fmt: skip
+_BEFORE = {"review_kind": "full", "status": "REVIEWED", "reviewed_head": "h0",
+           "chunk_findings": [_OLD]}  # fmt: skip
 
 
 def test_an_assembled_full_coverage_chunk_record_clears_an_older_confirmed_finding():
-    assert FR._complete_full_review(_assembled())
-    assert FR._cleared_after_delta(_runs(_FIRST, _assembled()), "d-old")
+    runs = _runs(_BEFORE, _FIRST, _assembled())
+    assert FR._complete_full_review(runs[-1].evidence, runs[:-1])
+    assert FR._cleared_after_delta(runs, "d-old")
 
 
 def test_an_assembled_record_that_still_carries_the_finding_clears_nothing():
     carried = _assembled(chunk_findings=[_OLD])
-    assert not FR._cleared_after_delta(_runs(_FIRST, carried), "d-old")
+    assert not FR._cleared_after_delta(_runs(_BEFORE, _FIRST, carried), "d-old")
 
 
 @pytest.mark.parametrize(
@@ -469,20 +474,33 @@ def test_an_assembled_record_that_still_carries_the_finding_clears_nothing():
         {"reviewed": [1, 3], "unreviewed": [{"chunk": 2}]},  # a chunk is missing
         {"reviewed": [1, 2, 3], "unreviewed": [{"chunk": 2}]},  # a gap still on record
         {"wanted": [2]},  # an intentionally narrowed retry
+        {"wanted": 2},  # malformed, fails closed
+        {"reviewed": [1, "2", 3]},  # malformed, fails closed
         {"delta_raised": [], "delta_from": "h0"},  # a chunk re-run of a delta cut
         {"status": "PARTIAL"},
         {"chunk_findings": None},  # no readable verdict
         {"diff_sha": ""},
         {"reviewed_head": ""},
         {"chunks_total": 0, "reviewed": []},
+        {"diff_sha": "other"},  # not the patch the full round reviewed
+        {"reviewer": "other"},  # not that round's reviewer
+        {"reviewed_head": "h9"},  # not that round's head
     ],
 )
 def test_a_narrowed_or_incomplete_chunk_record_is_not_full_coverage(narrowed):
-    ev = _assembled(**narrowed)
+    ev = _assembled(**narrowed, unchanged_delta_fixed={"reviewed_head": "h1", "digests": ["d-old"]})
+    runs = _runs(_BEFORE, _FIRST, ev)
+    assert not FR._complete_full_review(ev, runs[:-1])
+    assert not FR._cleared_after_delta(runs, "d-old")
+    assert not FR._cleared_by_unchanged_delta(ev, "d-old", runs[:-1])
+
+
+def test_an_assembled_record_with_no_full_round_to_complete_is_not_full_coverage():
+    ev = _assembled()
     assert not FR._complete_full_review(ev)
-    assert not FR._cleared_after_delta(_runs(_FIRST, ev), "d-old")
+    assert not FR._complete_full_review(ev, _runs(_BEFORE))
 
 
 def test_an_assembled_record_carries_an_unchanged_delta_adjudication():
     ev = _assembled(unchanged_delta_fixed={"reviewed_head": "h1", "digests": ["d-old"]})
-    assert FR._cleared_by_unchanged_delta(ev, "d-old")
+    assert FR._cleared_by_unchanged_delta(ev, "d-old", _runs(_BEFORE, _FIRST))
