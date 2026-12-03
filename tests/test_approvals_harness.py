@@ -822,3 +822,23 @@ def test_a_reply_proof_resolves_its_harness_from_descriptor_transcript_roots(tmp
     assert not H._proves(hit, "other:c1:0")
     foreign = H.Attested(hit.tool_use_id, "y", hit.at, str(tmp_path / "rollout-2.jsonl"))
     assert not H._proves(foreign, hit.tool_use_id)
+
+
+def test_a_reply_proof_naming_a_registered_non_owning_harness_is_refused(tmp_path, monkeypatch):
+    mine, theirs = tmp_path / "mine", tmp_path / "theirs"
+    mine.mkdir()
+    theirs.mkdir()
+    rollout = mine / "rollout-1.jsonl"
+    rollout.write_text("{}\n")
+    monkeypatch.setattr(
+        H.harnessreg,
+        "load",
+        lambda: [
+            SimpleNamespace(id="bad", transcripts=SimpleNamespace(root=("~nosuchuser-zz/x",))),
+            SimpleNamespace(id="b", transcripts=SimpleNamespace(root=(str(theirs),))),
+            SimpleNamespace(id="a", transcripts=SimpleNamespace(root=(str(mine),))),
+        ],
+    )
+    hit = H.Attested(f"{H.CODEX_WORK_QUESTION}:c1:0", "y", "2026-10-23T10:00:02Z", str(rollout))
+    assert H._proves(hit, "a:c1:0")
+    assert not H._proves(hit, "b:c1:0")

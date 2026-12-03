@@ -626,22 +626,33 @@ def find(cfg: Config, row: dict[str, Any], *, typed_only: bool = False) -> Attes
     return hits[-1] if hits else None
 
 
+def _root_depth(source: str, roots: Any) -> int:
+    """How deep the deepest of ``roots`` holding the file ``source`` is (0: none holds it).
+    One unresolvable root is skipped, never the rest."""
+    best = 0
+    for r in roots:
+        try:
+            root = Path(r).expanduser().resolve()
+            if Path(source).expanduser().resolve().is_relative_to(root):
+                best = max(best, len(root.parts) + 1)
+        except (OSError, ValueError, RuntimeError, KeyError):
+            continue
+    return best
+
+
 def _under(source: str, roots: Any) -> bool:
     """Whether the file ``source`` lies below one of ``roots`` (symlinks resolved)."""
-    try:
-        path = Path(source).expanduser().resolve()
-        return any(path.is_relative_to(Path(r).expanduser().resolve()) for r in roots)
-    except (OSError, ValueError):
-        return False
+    return _root_depth(source, roots) > 0
 
 
 def _transcript_owner(source: str) -> Any:
-    """The descriptor whose `[transcripts].root` holds ``source`` (a fact read from the
-    descriptors, never a name written here), or None."""
-    for h in harnessreg.load():
-        if h.transcripts and _under(source, h.transcripts.root):
-            return h
-    return None
+    """The descriptor whose `[transcripts].root` most specifically holds ``source`` (a fact
+    read from the descriptors, never a name written here), or None."""
+    held = [
+        (_root_depth(source, h.transcripts.root), h) for h in harnessreg.load() if h.transcripts
+    ]
+    held = [x for x in held if x[0]]
+    return max(held, key=lambda x: x[0])[1] if held else None
 
 
 def _proves(hit: Attested, proof: Any, cfg: Config | None = None) -> bool:
