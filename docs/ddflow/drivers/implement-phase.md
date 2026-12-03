@@ -1,4 +1,4 @@
-<!-- ddflow:begin drivers/implement-phase ddflow=0.2.15 fmt=1 sha=952469fb57c4 -->
+<!-- ddflow:begin drivers/implement-phase ddflow=0.2.15 fmt=1 sha=64a8ec34a102 -->
 # Driver: `implement phase <NAME>`
 
 **This file is the canonical, agent-agnostic driver.** Every agent — Claude Code, Gemini
@@ -380,6 +380,14 @@ max_bytes`. Put the lane brief, rollback files of bulk record changes, salvage p
 research outputs there (and the conclusions in ddflow records). `spawn --run` writes each lane's brief
 there at launch; `ddflow handoff` RISKS names a running lane whose recorded brief is only under `/tmp`
 (WORK_ONLY_IN_TMP).
+
+**See what a launched lane said** (RS-lane-io-log). By default, ddflow keeps a redacted, hash-chained,
+size-capped log of the prompt, output and exit for each lane it launches. The log lives at
+`.ddflow/local/work/<lane>/io.jsonl` and uses the `[lane_io]` settings. After a restart or
+`ddflow lanes adopt`, use `ddflow lanes log <lane>` to see the assignment and recent frames within
+a token budget. Use `--kind stderr`, `--text <text>` or `--since <seq>` to filter frames, and `--check`
+to verify the chain. Frames written by a superseded owner are marked `FENCED`. Use the transcript
+reader for harness subagents launched outside ddflow.
 
 **After a restart** (RS-restart-finding). When the machine's boot id changes, `ddflow health` (and the
 brief) shows ONE `restarted` finding in place of ten IDLE/ORPHAN_WAIT alarms: when it was seen, the
