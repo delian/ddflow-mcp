@@ -189,3 +189,28 @@ def test_interrupting_a_queued_ci_reports_the_correct_exit(
             G.classify_exit(G.DEFAULT_GATES["ci"], p.returncode, out + err).outcome == "unavailable"
         )
     assert G.classify_exit(G.DEFAULT_GATES["ci"], 130, "").outcome == "failed"
+
+
+def test_a_configured_ci_command_exiting_130_stays_a_failure(repo, tmp_path, monkeypatch):
+    # Negative control: an arbitrary command that returns 130 itself proves no interruption.
+    assert run_cli(repo, "init")[0] == OK
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    env = {
+        **os.environ,
+        "DDFLOW_CI_COMMAND": "sh -c 'exit 130'",
+        "DDFLOW_RUNNING_GATE": "ci",
+        "PYTHONPATH": str(Path(__file__).resolve().parents[1]),
+    }
+    p = subprocess.run(
+        [sys.executable, "-m", "ddflow", "--repo", str(repo), "ci", "run", "--full"],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=120,
+        check=False,
+    )
+    assert "interrupted before a verdict" not in (p.stdout + p.stderr).lower()
+    assert (
+        G.classify_exit(G.DEFAULT_GATES["ci"], p.returncode, p.stdout + p.stderr).outcome
+        == "failed"
+    ), (p.returncode, p.stdout, p.stderr)
