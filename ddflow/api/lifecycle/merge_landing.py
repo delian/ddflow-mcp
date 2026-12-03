@@ -85,19 +85,24 @@ def _landed_unrecorded(repo: Path, it, wt: W.Worktree) -> bool:
 def _gated_at(repo: Path, it, head: str) -> bool:
     """Is ``head`` consistent with the commits ``it``'s own gates were recorded on?
 
-    True when no gate named a commit at all (gates off, or a landing forced past them: nothing
-    can say otherwise). Otherwise every commit a gate named beyond the fork point `it.base_sha`
-    (the item's OWN commits; a gate run before the first commit says nothing) must be ``head``
-    or in its history, and at least one such commit must exist. A gate naming an own commit
-    the branch no longer holds, or only pre-commit gates, mean the branch was reset or
-    recycled since, which is how a branch holding nothing of the item's differs from the one
-    that landed. Git that cannot tell (None) never authorises: it counts as not in history."""
-    named = own_found = False
+    True when a gate recorded its evidence on ``head`` itself (the strongest footprint: the
+    item's own gates saw exactly this tip, whatever else was rewritten before), or when no gate
+    named a commit at all (gates off, or a landing forced past them: nothing can say otherwise).
+    Otherwise every commit a gate named beyond the fork point `it.base_sha` (the item's OWN
+    commits; a gate run before the first commit says nothing) must be in ``head``'s history, and
+    at least one must exist. A gate naming an own commit the branch no longer holds, or only
+    pre-commit gates, mean the branch was reset or recycled since, which is how a branch
+    holding nothing of the item's differs from the one that landed. Git that cannot tell
+    (None) never authorises."""
+    named_at = []
     for rec in it.gates.values():
         was = normal_fingerprint(((rec.evidence if rec else None) or {}).get("tree_sha", "") or "")
-        if not (at := head_of(was)):
-            continue
-        named = True
+        if at := head_of(was):
+            named_at.append(at)
+    if any(head.startswith(at) for at in named_at):
+        return True
+    named, own_found = bool(named_at), False
+    for at in named_at:
         behind = _is_ancestor(repo, at, it.base_sha)
         if behind is None:
             return False  # git could not place the commit: it never authorises
