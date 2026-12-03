@@ -501,6 +501,18 @@ def suite_command(repo: Path, cfg: Any) -> str:
     return gate.command if gate is not None else ""
 
 
+def red_digests(repo: Path, cfg: Any, state: MainState) -> dict[str, str]:
+    """The failure digest of each id the record behind ``state`` names red ({} when none is
+    stored): what a failure of a standalone run is compared with."""
+    command = suite_command(repo, cfg)
+    rec = (
+        BS.load(repo, state.record, command, keep_days=int(cfg.baseline.keep))
+        if state.record and command
+        else None
+    )
+    return dict(rec.failing) if rec is not None else {}
+
+
 def base_branch(repo: Path, cfg: Any, target: str = "") -> str:
     return target or cfg.worktree.base_ref or W.default_branch(W.repo_root(repo))
 
