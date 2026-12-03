@@ -476,6 +476,8 @@ def test_an_assembled_record_that_still_carries_the_finding_clears_nothing():
         {"wanted": [2]},  # an intentionally narrowed retry
         {"wanted": 2},  # malformed, fails closed
         {"reviewed": [1, "2", 3]},  # malformed, fails closed
+        {"reviewed": 2},  # malformed, fails closed
+        {"reviewed": True},
         {"delta_raised": [], "delta_from": "h0"},  # a chunk re-run of a delta cut
         {"status": "PARTIAL"},
         {"chunk_findings": None},  # no readable verdict
@@ -499,6 +501,7 @@ def test_an_assembled_record_with_no_full_round_to_complete_is_not_full_coverage
     ev = _assembled()
     assert not FR._complete_full_review(ev)
     assert not FR._complete_full_review(ev, _runs(_BEFORE))
+    assert FR._complete_full_review(ev, _runs(_BEFORE, _FIRST))  # the verified positive
 
 
 def test_an_assembled_record_carries_an_unchanged_delta_adjudication():

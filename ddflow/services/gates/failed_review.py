@@ -85,10 +85,13 @@ def _whole_cut(ev: Mapping[str, Any]) -> bool:
     """Does ``ev`` list every chunk 1..chunks_total of its cut as reviewed, with no gap left, no
     narrowed `wanted` subset and no delta cut? Fails closed on any malformed field."""
     total, reviewed, wanted = ev.get("chunks_total"), ev.get("reviewed"), ev.get("wanted")
-    ints = all(isinstance(n, int) and not isinstance(n, bool) for n in (reviewed or ()))
     if not isinstance(total, int) or isinstance(total, bool) or total < 1:
         return False
-    if not isinstance(reviewed, list) or not ints or sorted(reviewed) != list(range(1, total + 1)):
+    if not isinstance(reviewed, list):
+        return False
+    if any(not isinstance(n, int) or isinstance(n, bool) for n in reviewed):
+        return False
+    if sorted(reviewed) != list(range(1, total + 1)):
         return False
     if "wanted" in ev and wanted != list(range(1, total + 1)):
         return False
