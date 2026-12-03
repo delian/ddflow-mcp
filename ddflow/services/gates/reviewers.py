@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import shlex
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 from ...config import Config, family_for, router_set  # noqa: F401 (public gate re-export)
 from ...config_sections.agent import AgentConfig, family_name_of, match_family
-from ...core.bookkeeping import STATE_EXCLUDE
+from ...core.bookkeeping import EVENTS_EXCLUDE, STATE_EXCLUDE
 from ...core.digest import MARKER, content_digest, hasher
 from ...core.model import State
 from ...core.weights import has_model_name, same_weights
 from ...infra import git as GIT
+from ...infra import worktree as W
 from ..approvals import hints
 from .defs import DEFAULT_GATES, GateDef
 from .review_author import _author_identity, _author_no_identity_refusal
@@ -513,6 +515,51 @@ def git_state_change(before: dict[str, str] | None, after: dict[str, str] | None
         f"the tree and `git stash list` before going on, and run the reviewer against a "
         f"clean throwaway worktree of the reviewed sha."
     )
+
+
+def capture_review_edits(tree: Path, head: str) -> GIT.GitResult:
+    """Capture tracked edits once, before any reviewer starts or the author moves on."""
+    return GIT.run(
+        tree, "diff", "--binary", "--no-ext-diff", head, "--", ".", *EVENTS_EXCLUDE, binary=True
+    )
+
+
+@contextmanager
+def reviewer_snapshot(
+    tree: Path, head: str, edits: GIT.GitResult | None, timeout_s: float
+) -> Iterator[tuple[Path | None, str]]:
+    """Provide a fresh detached tree with the recorded head and tracked edits under review."""
+    if not head:
+        yield None, "could not resolve the reviewed commit for the command reviewer"
+        return
+    if edits is not None and not edits.ok:
+        yield (
+            None,
+            f"could not capture tracked edits for the command reviewer: {edits.err or edits.out}",
+        )
+        return
+    with W.scratch_tree(
+        tree, head, detach=True, quiet=True, prefix="ddflow-review-", deadline_s=timeout_s
+    ) as scratch:
+        if scratch.path is None:
+            yield None, f"could not create the command reviewer snapshot: {scratch.error}"
+            return
+        if edits is not None and edits.out_bytes:
+            applied = GIT.run(
+                scratch.path,
+                "apply",
+                "--whitespace=nowarn",
+                "-",
+                input=edits.out_bytes,
+                timeout=timeout_s,
+            )
+            if not applied.ok:
+                yield (
+                    None,
+                    f"could not apply tracked edits to the command reviewer snapshot: {applied.err or applied.out}",
+                )
+                return
+        yield scratch.path, ""
 
 
 def run_watching_git(

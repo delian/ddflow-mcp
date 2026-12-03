@@ -1,0 +1,103 @@
+"""Command reviews use a snapshot of the change captured at the start."""
+
+from __future__ import annotations
+
+import json
+import shlex
+from pathlib import Path
+from threading import Lock
+
+from conftest import run_cli
+from helpers import git_raw
+
+from ddflow.api.review import review
+from ddflow.services.review import engine
+
+
+def _claim_change(repo: Path, command: str) -> Path:
+    code, out, err = run_cli(repo, "init")
+    assert code == 0, out + err
+    (repo / ".ddflow" / "config.toml").write_text(
+        '[[reviewer]]\nname = "r"\nkind = "command"\n'
+        f"command = {json.dumps(command)}\n"
+        'model = "cmd-model"\ngates = ["critic"]\n'
+    )
+    git_raw(repo, "add", "-A")
+    git_raw(repo, "commit", "-qm", "ddflow")
+    code, out, err = run_cli(repo, "task", "add", "T1", "--title", "add a", "--globs", "a.py")
+    assert code == 0, out + err
+    code, out, err = run_cli(repo, "claim", "T1")
+    assert code == 0, out + err
+    tree = repo / ".ddflow" / "worktrees" / "T1"
+    (tree / "a.py").write_text("VALUE = 1\n")
+    git_raw(tree, "add", "a.py")
+    git_raw(tree, "commit", "-qm", "add a")
+    return tree
+
+
+def test_author_commit_during_command_review_does_not_invalidate_snapshot(
+    repo, tmp_path, monkeypatch
+):
+    seen = tmp_path / "reviewer-seen.txt"
+    command = (
+        f"(git rev-parse HEAD; pwd; cat a.py) > {shlex.quote(str(seen))}; "
+        "printf 'STATUS: NO FINDINGS\\n'"
+    )
+    tree = _claim_change(repo, command)
+    initial_sha = git_raw(tree, "rev-parse", "HEAD").strip()
+    (tree / "a.py").write_text("VALUE = 2\n")
+    start = engine._RUNNER.start
+    committed = False
+    author_lock = Lock()
+
+    def start_with_author_commit(*args, **kwargs):
+        nonlocal committed
+        with author_lock:
+            if not committed:
+                (tree / "a.py").write_text("VALUE = 3\n")
+                git_raw(tree, "add", "a.py")
+                git_raw(tree, "commit", "-qm", "continue author work")
+                committed = True
+        return start(*args, **kwargs)
+
+    monkeypatch.setattr(engine._RUNNER, "start", start_with_author_commit)
+    result = review(repo, item="T1", called_from=repo)
+
+    assert result.ok, result.reason
+    assert result.data["outcome"] == "passed"
+    reviewed_sha, cwd, value = seen.read_text().splitlines()
+    assert reviewed_sha == initial_sha
+    assert value == "VALUE = 2"
+    assert Path(cwd).resolve() != tree.resolve()
+    assert not Path(cwd).exists()
+    assert (tree / "a.py").read_text() == "VALUE = 3\n"
+
+
+def test_command_writes_are_still_detected_in_the_snapshot(repo):
+    tree = _claim_change(repo, "printf 'VALUE = 9\\n' > a.py; printf 'STATUS: NO FINDINGS\\n'")
+    result = review(repo, item="T1", called_from=repo)
+
+    assert result.data["outcome"] == "unavailable"
+    assert "reviewer tool changed git state" in result.data["text"]
+    assert (tree / "a.py").read_text() == "VALUE = 1\n"
+
+
+def test_explicit_commit_review_uses_that_commit_without_current_draft(repo, tmp_path):
+    seen = tmp_path / "reviewer-seen.txt"
+    command = (
+        f"(git rev-parse HEAD; cat a.py) > {shlex.quote(str(seen))}; "
+        "printf 'STATUS: NO FINDINGS\\n'"
+    )
+    tree = _claim_change(repo, command)
+    reviewed_sha = git_raw(tree, "rev-parse", "HEAD").strip()
+    (tree / "a.py").write_text("VALUE = 2\n")
+    git_raw(tree, "add", "a.py")
+    git_raw(tree, "commit", "-qm", "newer item commit")
+    (tree / "a.py").write_text("VALUE = 3\n")
+
+    result = review(repo, item="T1", commit=reviewed_sha, called_from=repo)
+
+    assert result.ok, result.reason
+    assert result.data["outcome"] == "passed"
+    assert seen.read_text().splitlines() == [reviewed_sha, "VALUE = 1"]
+    assert (tree / "a.py").read_text() == "VALUE = 3\n"

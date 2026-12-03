@@ -13,6 +13,7 @@ from ...services import review as RV
 from ...services import review_exclude as REX
 from ...services import review_manifest as RM
 from ...services.gates import running as RUN
+from ...services.gates.reviewers import capture_review_edits, reviewer_snapshot
 from ...services.gates.rounds import delta_rounds as _delta_rounds
 from .._base import _load
 from ..gates import item_tree
@@ -134,14 +135,26 @@ def review(  # noqa: PLR0913 -- what to diff is one of commit | branch | the ite
 
 
 def _reviewed_tree(repo: Path, cfg, st, it, called_from: Path | None) -> Path:
-    """The tree the reviewer is run in and watched in: the item's own worktree when it has
-    one (B708761957b), or the primary (``repo``) for a review with no item.
-
-    Hoisted out of ``_review_gate`` so threading the tree does not push that long function
-    past the complexity ratchet; the conditional lives here while the call site stays one
-    plain call.
-    """
+    """Use the item worktree as the source when present, otherwise the primary checkout."""
     return (item_tree(repo, cfg, st, it, called_from)[0] if it else None) or repo
+
+
+def _review_edits(revs, tree: Path, head: str, explicit_ref: bool):
+    """Command reviewers of the working tree need the tracked edits visible in its diff."""
+    if head and not explicit_ref and any(r.kind == "command" for r in revs):
+        return capture_review_edits(tree, head)
+    return None
+
+
+def _run_in_review_tree(reviewer, tree: Path, head: str, edits, run):
+    if reviewer.kind != "command":
+        return run(tree)
+    with reviewer_snapshot(tree, head, edits, reviewer.timeout_s) as (snapshot, error):
+        if snapshot is None:
+            return RV.ReviewResult(
+                reviewer.name, reviewer.model, reviewer.resolved_family(), reason=error
+            )
+        return run(snapshot)
 
 
 def _delta_kept(it, gate: str, kind: str) -> list | None:
@@ -296,6 +309,8 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
     # landing in between is then in the diff AND after this head, so it is reviewed again
     # by the next delta rather than counted as reviewed by none.
     taken = _head_of(repo, it, branch, commit)
+    tree = _reviewed_tree(repo, cfg, st, it, called_from)
+    review_edits = _review_edits(revs, tree, taken, bool(branch or commit))
     # ...and the content the reviewer is sent is read now too (B44548e189d): `reviewed_paths`
     # taken when the round is recorded would claim as reviewed what changed meanwhile.
     snapshot = _reviewed_snapshot(repo, cfg, st, it, called_from)
@@ -367,31 +382,33 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
     _log_started(log, it, item, gate)
     results = []
     say(_BACKGROUND_HINT)
-    # The tree the reviewer is run in and watched in is the item's own worktree when it
-    # has one (B708761957b): a command reviewer must leave it as it found it, and only it
-    # is watched -- the primary (repo) is the honest fallback for a review with no item.
-    tree = _reviewed_tree(repo, cfg, st, it, called_from)
 
     def one(r):
         keep = keeps[r.name] = _ReplyFile(repo, item, gate, r.name)
         say(f"→ {r.name} ({r.resolved_family()}) reviewing {len(diff)} chars from {how}")
-        return RV.review(
+        return _run_in_review_tree(
             r,
-            diff,
-            intent,
-            context=context,
-            repo=repo,
-            tree=tree,
-            prompt_overrides=overrides,
-            on_progress=say,
-            on_tick=keep_lease,
-            tick_s=tick_s,
-            only=only,
-            on_chunk=keep.add if item else None,
-            on_plan=keep.plan if item else None,
-            manifest=RM.for_review(diff, skipped, cfg),
-            chunk_max_tokens=cfg.review.chunk_max_tokens,
-            split_rounds=cfg.review.split_rounds,
+            tree,
+            taken,
+            review_edits,
+            lambda review_tree: RV.review(
+                r,
+                diff,
+                intent,
+                context=context,
+                repo=repo,
+                tree=review_tree,
+                prompt_overrides=overrides,
+                on_progress=say,
+                on_tick=keep_lease,
+                tick_s=tick_s,
+                only=only,
+                on_chunk=keep.add if item else None,
+                on_plan=keep.plan if item else None,
+                manifest=RM.for_review(diff, skipped, cfg),
+                chunk_max_tokens=cfg.review.chunk_max_tokens,
+                split_rounds=cfg.review.split_rounds,
+            ),
         )
 
     extra_evidence = extra_evidence if extra_evidence is not None else {}
