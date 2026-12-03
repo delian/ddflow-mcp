@@ -231,19 +231,23 @@ def _shape(head: str) -> str:
     return _COUNT.sub("\x00", head)
 
 
-def _num_le(a: str, b: str) -> bool:
-    """``a <= b`` for digit strings, without ``int`` (its digit limit raises on long runs)."""
-    a, b = a.lstrip("0"), b.lstrip("0")
-    return (len(a), a) <= (len(b), b)
-
-
-def _head_shrinks(branch: str, base: str) -> bool:
-    """Same headline apart from numbers, none of which is larger than the base's: a count
-    (``3 offenders``) shrinks with the list, while a larger number is a different failure."""
+def _head_shrinks(branch: str, base: str, removed: int) -> bool:
+    """Same headline apart from numbers, of which at most one differs: it is a count (``3
+    offenders``) that shrank by exactly the ``removed`` detail lines. Any other numeric change
+    (an error code, a shard, a value) is a different failure, not fewer offenders. A number
+    too long to read as a count is conservative (different)."""
     if _shape(branch) != _shape(base):
         return False
     ns = (_COUNT.findall(branch), _COUNT.findall(base))
-    return len(ns[0]) == len(ns[1]) and all(_num_le(a, b) for a, b in zip(*ns, strict=True))
+    if len(ns[0]) != len(ns[1]):
+        return False
+    moved = [(a, b) for a, b in zip(*ns, strict=True) if a.lstrip("0") != b.lstrip("0")]
+    if not moved:
+        return True
+    try:
+        return len(moved) == 1 and int(moved[0][1]) - int(moved[0][0]) == removed
+    except ValueError:
+        return False
 
 
 def _subset_lines(branch: str, base: str) -> bool:
@@ -255,11 +259,12 @@ def _subset_lines(branch: str, base: str) -> bool:
     offenders, and a bare offender list with no headline stays conservative (different)."""
     mine = [x.strip() for x in _norm(branch).splitlines() if x.strip()]
     theirs = [x.strip() for x in _norm(base).splitlines() if x.strip()]
-    # The headline must match (a number may only shrink) and a detail line must remain.
+    # The headline must match (a count may only shrink with the list) and a detail line must remain.
     if not mine or not theirs:
         return False
     details = set(mine[1:]) - {mine[0]}
-    return bool(details) and _head_shrinks(mine[0], theirs[0]) and details <= set(theirs[1:])
+    removed = len(theirs) - len(mine)
+    return bool(details) and details <= set(theirs[1:]) and _head_shrinks(mine[0], theirs[0], removed)
 
 
 #: pytest cuts a long repr to a fixed length, ``head...tail`` (`_pytest._io.saferepr._ellipsize`).

@@ -62,7 +62,7 @@ def test_a_blank_failure_text_is_different_and_never_raises():
 
 def test_a_huge_number_in_the_headline_never_raises():
     assert _differs("9" * 5000 + " offenders\na.cpp", "2 offenders\na.cpp\nb.rs")
-    assert not _differs("1" + "0" * 4999 + " x\na.cpp", "9" * 5000 + " x\na.cpp\nb.rs")
+    assert _differs("1" + "0" * 4999 + " x\na.cpp", "9" * 5000 + " x\na.cpp\nb.rs")
 
 
 def test_a_literal_hash_in_a_headline_is_not_read_as_a_number_and_never_raises():
@@ -73,3 +73,10 @@ def test_non_ascii_digits_are_not_counts_and_a_hash_never_collides_with_one():
     base = "٢ offenders\na.cpp\nb.rs"
     assert _differs("9 offenders\na.cpp", base)
     assert _differs("2 shard #\na.cpp", "# shard 2\na.cpp\nb.rs")
+
+
+def test_a_changed_code_in_the_headline_is_not_a_count():
+    """B-baseline-subset-code-shrinks: E404 -> E400 is another failure, not one offender fewer."""
+    assert _differs("E400 request failed\n/a", "E404 request failed\n/a\n/b")
+    assert _differs("2 of 9 failed\na.cpp\nc.go", "3 of 8 failed\na.cpp\nb.rs\nc.go")
+    assert not _differs("2 of 9 failed\na.cpp\nc.go", "3 of 9 failed\na.cpp\nb.rs\nc.go")
