@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from threading import Lock
 
+import pytest
 from conftest import run_cli
 from helpers import git_raw, item_of
 
@@ -301,7 +302,8 @@ def test_snapshot_setup_failure_records_unavailable_without_running_tool(repo, m
     assert "could not create the command reviewer snapshot" in result.data["text"]
 
 
-def test_command_snapshot_contains_submodule_at_reviewed_gitlink(repo, tmp_path):
+@pytest.mark.parametrize("ref_kind", ("worktree", "commit", "branch"))
+def test_command_snapshot_contains_submodule_at_reviewed_gitlink(repo, tmp_path, ref_kind):
     module = tmp_path / "local-module"
     nested = tmp_path / "nested-module"
     for fixture in (module, nested):
@@ -332,8 +334,13 @@ def test_command_snapshot_contains_submodule_at_reviewed_gitlink(repo, tmp_path)
     )
     author_module = tree / "vendor" / "sample"
     original = git_raw(author_module, "rev-parse", "HEAD")
+    ref = {}
+    if ref_kind == "commit":
+        ref["commit"] = git_raw(tree, "rev-parse", "HEAD").strip()
+    elif ref_kind == "branch":
+        ref["branch"] = git_raw(tree, "branch", "--show-current").strip()
 
-    result = review(repo, item="T1", called_from=repo)
+    result = review(repo, item="T1", called_from=repo, **ref)
 
     assert result.ok, result.reason
     checkout, module_root, *payloads = seen.read_text().splitlines()

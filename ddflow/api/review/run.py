@@ -215,7 +215,10 @@ def _scope_from_capture(repo, cfg, st, log, it, say, revs, sargs):
     # by the next delta rather than counted as reviewed by none.
     source = None if commit else _review_source(repo, cfg, st, item, branch, called_from)
     taken = _head_of(repo, it, source.branch if source else branch, commit)
-    tree = (source.worktree if source else None) or repo
+    # An explicit ref still uses the item's local submodule repositories when present.
+    # _review_edits separately decides whether the chosen source includes working edits.
+    item_tree = W.load_path(repo, it.worktree) if it is not None and it.worktree else None
+    tree = item_tree if item_tree is not None and item_tree.is_dir() else repo
     review_edits, snapshot_error, snapshot = None, "", {}
     with ExitStack() as review_inputs:
         # The diff selector knows the effective round, including automatic deltas and fixes.
