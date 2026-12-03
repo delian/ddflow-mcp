@@ -142,6 +142,16 @@ bounded window label remains a valid choice if the duration or policy display co
 later changed. The duration in the transcript is parsed as a bounded token, not mistaken for an
 authority to extend the window or to override its live gate eligibility.
 
+## Harness transcript and storage evidence
+
+A harness-declared proof requires both a recognized operation and an owned, usable storage path. A matching tool name, filename, or harness-name prefix alone never proves evidence. Declared transcript roots are resolved normally; explicit operator `transcript_dirs` remain the compatibility fallback. An unresolvable root and its sentinel must not become a native owner. Ordinary transcript paths inside a valid root keep their existing behavior, including supported aliases.
+
+Regular-file reads validate containment and descriptor identity through the bounded `adapters.fs` path, with nonblocking opens. Metadata such as a file generation, or a copied `opened_window` / `window_eligible` flag, is diagnostic rather than an ownership or an authorization claim. A read confined to an empty root set is refused. The legacy caller-selected-file case uses only the resolved file's parent and does not itself confer a harness owner.
+
+Session SQLite rows are matched by decoded JSON semantics, including escaped ask markers. One malformed row does not hide a valid sibling, and malformed timestamps or structures do not become empty proof. SQLite support is probed from the actual 16-byte signature, not a filename suffix. The session store's `part.time_created` format is epoch milliseconds, converted consistently at row-selection boundaries.
+
+A native tool-call ID binds one question set and its accepted reply. Reusing that ID for another call or a new verdict revokes its prior acceptance instead of allowing stale evidence to authorize the new question. Missing call/tool IDs are never coalesced through the string `"None"`. A reserved native-operation proof from an unrelated channel cannot authorize ordinary transcript evidence. Restrictive layers require an actual Boolean `forbid_chat_for_t3`: a malformed value, table, or unreadable/dangling symlink-parent path fails closed, while an ordinary absent or non-regular entry preserves the existing absence behavior.
+
 ## Limits, stated plainly
 
 - **Same user, same host.** The event log is a file the agent's user can write. On one uid an agent
