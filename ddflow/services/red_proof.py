@@ -482,8 +482,8 @@ def _judge_failures(
     output: str,
     named_tests: Sequence[str],
     red: set[str],
-    digests: Mapping[str, str] | None = None,
-    runner: Any = None,
+    digests: Mapping[str, str] | None,
+    runner: Any,
 ) -> dict[str, Any]:
     """The verdict on a whole suite that FAILED: only failures already red on the target with
     the same text, and in no test file the change owns or reaches (``named_tests``), are

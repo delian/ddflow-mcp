@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+import shlex
 from pathlib import Path
 
 import pytest
@@ -20,8 +22,9 @@ def conformance(runner: Port, command: str, ids: list[str], root: Path) -> None:
     assert runner.recognizes(command)
     assert not runner.recognizes("true")
     narrowed = runner.narrow(command, ids, root)
-    assert narrowed == "" or all(i.split("::")[-1] in narrowed or i in narrowed for i in ids)
-    assert bool(narrowed) == runner.caps.can_narrow_by_id or not narrowed
+    assert bool(narrowed) == runner.caps.can_narrow_by_id, "narrow() and can_narrow_by_id disagree"
+    for one in ids if narrowed else ():
+        assert one in narrowed or re.escape(one) in narrowed or shlex.quote(one) in narrowed
     assert isinstance(runner.stops_early(command), bool)
     lifted = runner.lift_fail_fast(command, {})
     assert lifted is None or (isinstance(lifted[0], str) and isinstance(lifted[1], dict))
@@ -118,3 +121,134 @@ def test_a_declared_runner_narrows_lists_and_reads_a_regex(tmp_path):
     assert runner.counts("PASS a\nPASS b\nFAIL x: boom\n") == {"passed": 2, "failed": 1}
     assert not runner.recognizes("make test") and runner.narrow("make test", ["a"], tmp_path) == ""
     assert runner.lift_fail_fast("make check", {}) == ("make check", {})
+
+
+def test_findings_of_the_formats(tmp_path):
+    xml = (
+        '<testsuites><testsuite name="a"><testcase classname="t" name="t1"><failure message="x"/>'
+        '</testcase></testsuite><testsuite name="b"><testcase classname="t" name="t2">'
+        '<failure message="y"/></testcase></testsuite></testsuites>'
+    )
+    assert [r["id"] for r in other_failures(xml)] == ["t.t1", "t.t2"]  # both suites
+    ct = "The following tests FAILED:\n\t  1 - my test (Failed)\n\t  2 - other (Timeout)\n"
+    assert [r["id"] for r in other_failures(ct)] == ["my test", "other"]
+    doc = "test src/lib.rs - add (line 3) ... FAILED\n"
+    assert [r["id"] for r in other_failures(doc)] == ["src/lib.rs - add (line 3)"]
+    js = '{"Action":"run","Test":"TestX"}\n{"Action":"fail","Package":"p","Test":"TestX"}\n'
+    assert [r["id"] for r in other_failures(js)] == ["TestX"]
+    from ddflow.services.testrunner.pytest_failures import pytest_failures
+
+    got = pytest_failures(
+        "FAILED tests/x.py::test_y[a - b] - AssertionError: boom\n"
+        "FAIL: test_even (__main__.N.test_even) [i=1]\n"
+    )
+    assert [r["id"] for r in got] == ["tests/x.py::test_y[a - b]", "__main__.N.test_even"]
+    assert got[0]["why"] == "AssertionError: boom"
+
+
+def test_a_declared_runner_stop_cannot_be_lifted_without_a_switch(tmp_path):
+    spec = Spec("custom", match=r"\brun\b", stops_by_default=True)
+    runner = DeclaredRunner(spec)
+    assert runner.stops_early("run") and runner.lift_fail_fast("run", {}) is None
+
+
+def test_narrowing_goes_on_one_invocation_and_quotes_the_ids(tmp_path):
+    ctest = DeclaredRunner(PRESETS["ctest"])
+    assert ctest.narrow("ctest | tee log", ["a"], tmp_path) == ""
+    got = ctest.narrow("ctest", ["it's"], tmp_path)
+    assert shlex.split(got)[-1] == "^(it's)$"  # the shell hands over the id intact
+    cargo = DeclaredRunner(PRESETS["cargo"])
+    assert cargo.narrow("cargo test", ["a::t", "b::u"], tmp_path) == "cargo test -- a::t b::u"
+    assert cargo.lift_fail_fast("cargo test -- --nocapture", {}) is None  # after `--`
+    assert ctest.collect_command("ctest", [], tmp_path) == ""
+
+
+def test_reports_per_test_follows_the_reader_that_exists(tmp_path):
+    assert not DeclaredRunner(
+        Spec("c", match="x", result_format="json-lines")
+    ).caps.reports_per_test
+    assert not DeclaredRunner(Spec("c", match="x")).caps.reports_per_test
+    spec = Spec("c", match="x", failure_regex=r"^F (?P<id>\S+)")
+    runner = DeclaredRunner(spec)
+    assert runner.caps.reports_per_test and runner.failures("F a\n")[0]["id"] == "a"
+
+
+def test_ids_join_with_the_declared_separator(tmp_path):
+    spec = Spec("c", match="x", narrow="{command} --tests={ids}", id_separator=",")
+    assert DeclaredRunner(spec).narrow("x", ["a", "b"], tmp_path) == "x --tests=a,b"
+
+
+def test_a_listing_names_the_ids_not_the_runners_chatter():
+    runner = DeclaredRunner(PRESETS["ctest"])
+    out = "Test project /tmp/b\n  Test #1: Math.Add\n  Test #2: Math.Sub\n\nTotal Tests: 2\n"
+    assert runner.listed_ids(out) == {"Math.Add", "Math.Sub"}
+
+
+def test_pytest_readings_that_look_wrong_but_are_right(tmp_path):
+    from ddflow.services.testrunner.pyproject import _XDIST_CHOSEN, uses_pytest
+
+    assert not PYTEST.stops_early("pytest -rx -q")  # -rx is a summary selector
+    assert not _XDIST_CHOSEN.search("python -m pytest -q --no-header")
+    assert PYTEST.stops_early("pytest -x -q # unit tests") or not PYTEST.appendable(
+        "pytest -x -q # unit tests"
+    )
+    (tmp_path / "pyproject.toml").write_text('dependencies = ["pytest>=7.0"]\n')
+    assert uses_pytest(tmp_path)
+    assert PYTEST.tests_failed({"exit": 1}) and not PYTEST.tests_failed({"exit": "1"} | {"exit": 4})
+    assert PYTEST.not_found({"exit": 4}) and PYTEST.not_found({"exit": "4"})
+    assert PYTEST.narrow("pytest -q", ["tests::my_test"], tmp_path) == ""  # a Rust id
+    assert PYTEST.narrow("pytest -k 'x", ["a.py"], tmp_path) == ""  # unreadable command
+    assert PYTEST.names("tests/a.py::TestA", "tests/a.py::TestA::test_x")  # class setup error
+    (tmp_path / "t.py").write_text("def test_x():\n    pass\n")
+    assert PYTEST.locate(tmp_path, "t.py::test_x[a::b]") == "t.py::test_x[a::b]"
+    (tmp_path / "ci").mkdir()
+    (tmp_path / "ci/p.ini").write_text("[pytest]\naddopts = --ignore=tests/slow\n")
+    assert PYTEST.hides_paths("pytest -c ci/p.ini", {}, tmp_path)
+    assert PYTEST.collect_command("pytest -q", ["t.py"], tmp_path).endswith("-m '' -k ''")
+    assert PYTEST.listed_ids("t.py::a\n2 tests collected in 0.01s\n") >= {"t.py::a"}
+
+
+def test_an_unreadable_config_gives_no_runner_and_the_cache_is_bounded(tmp_path, monkeypatch):
+    from ddflow.services import testrunner as TRN
+
+    def boom(root):
+        raise ValueError("bad toml")
+
+    monkeypatch.setattr(TRN.Config, "load", boom)
+    assert TRN.resolve("pytest -q", None, tmp_path / "x") is None  # not a guessed pytest
+    monkeypatch.setattr(TRN, "_CACHE_MAX", 2)
+    for i in range(5):
+        TRN.config_for(tmp_path / f"r{i}")
+    assert len(TRN._CFG_CACHE) <= 2
+
+
+def test_the_failure_regex_is_per_context_and_a_bad_pattern_is_refused():
+    import contextvars
+
+    from ddflow.config import Config
+    from ddflow.services import testrunner as TRN
+
+    cfg = Config.load()
+    cfg.test_runner.failure_regex = r"^F (?P<id>\S+)"
+    contextvars.copy_context().run(TRN.activate, cfg)
+    assert [r["id"] for r in other_failures("F a\n")] == []  # another context never saw it
+
+    def here():
+        TRN.activate(cfg)
+        return [r["id"] for r in other_failures("F a\n")]
+
+    assert contextvars.copy_context().run(here) == ["a"]
+    from ddflow.config_sections.test_runner import _regex
+
+    assert _regex("(") != "" and _regex("^ok") == ""
+
+
+def test_the_whole_suite_proof_with_no_runner_is_unavailable(tmp_path):
+    from ddflow.services import red_proof as RP
+    from ddflow.services.gates.defs import GateDef
+
+    run = {"cfg": None, "runner": None, "red_digests": {}}
+    got = RP._run_suite(tmp_path, GateDef(id="unit_tests", command="make check"), [], set(), run)
+    assert got["result"] == RP.UNAVAILABLE
+    got = RP._run_named(tmp_path, GateDef(id="unit_tests", command="make check"), ["a"], set(), run)
+    assert got["result"] == RP.UNAVAILABLE

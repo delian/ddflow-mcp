@@ -512,16 +512,15 @@ def run_command(configured: str, tests: list[str], root: Path, cfg=None) -> str:
     (`ddflow.services.testrunner`; ``cfg`` or the ``root``'s `[test_runner]` may declare one).
     A command no runner recognises is narrowed as pytest's when the project is one, else "":
     the files are the answer then."""
-    runner = TRN.resolve(configured, cfg, root)
-    return (runner or TRN.PYTEST).narrow(configured, tests, root)
+    return TRN.reader_for(configured, cfg, root).narrow(configured, tests, root)
 
 
 def fail_fast(command: str, cfg=None, root: Path | None = None) -> bool:
     """Whether a test command stops at its first failure, as its runner reads it; a command no
     runner recognises is read as pytest's (the conservative reading: unreadable stops)."""
-    return (TRN.resolve(command, cfg, root) or TRN.PYTEST).stops_early(command)
+    return TRN.reader_for(command, cfg, root).stops_early(command)
 
 
 def is_compound(command: str, cfg=None, root: Path | None = None) -> bool:
     """Whether an option appended at the end of ``command`` may not reach its runner."""
-    return not (TRN.resolve(command, cfg, root) or TRN.PYTEST).appendable(command)
+    return not TRN.reader_for(command, cfg, root).appendable(command)

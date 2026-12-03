@@ -66,7 +66,11 @@ def failed_tests(text: str) -> list[dict[str, str]]:
     Jest/Vitest, CTest, TAP, JUnit XML and the `[test_runner]` regex). A row is never repeated."""
     rows = pytest_failures(text)
     seen = {(r["id"], r["kind"]) for r in rows}
-    return rows + [r for r in other_failures(text) if (r["id"], r["kind"]) not in seen]
+    for row in other_failures(text):
+        if (row["id"], row["kind"]) not in seen:
+            seen.add((row["id"], row["kind"]))
+            rows.append(row)
+    return rows
 
 
 def failure_tails(text: str) -> list[dict[str, str]]:

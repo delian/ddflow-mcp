@@ -10,7 +10,25 @@ _PYTEST_LINE = re.compile(
     r"^(?:FAILED|ERROR)\s+(?P<id>\S+\.py(?:::.+?)?|\S+::.+?)(?:\s+-\s+(?P<why>.*))?$"
 )
 # unittest: `FAIL: test_y (pkg.mod.Class.test_y)` / `ERROR: test_y (pkg.mod.Class)`.
-_UNITTEST_LINE = re.compile(r"^(?:FAIL|ERROR):\s+(?P<name>\w+)\s+\((?P<where>[\w.]+)\)\s*$")
+_UNITTEST_LINE = re.compile(
+    r"^(?:FAIL|ERROR):\s+(?P<name>\w+)\s+\((?P<where>[\w.]+)\)(?:\s+\[.*\])?\s*$"
+)
+
+
+def _bracketed(rest: str) -> tuple[str, str] | None:
+    """``(id, why)`` of a summary line whose id holds a `[...]` parameter, split after the
+    balanced closing bracket: an id may itself contain ` - ` (`test_y[a - b]`)."""
+    start = rest.find("[", max(rest.find("::"), 0))
+    if start < 0:
+        return None
+    depth = 0
+    for i in range(start, len(rest)):
+        depth += (rest[i] == "[") - (rest[i] == "]")
+        if depth == 0:
+            tail = rest[i + 1 :]
+            why = tail.split(" - ", 1)[1] if tail.lstrip().startswith("- ") else ""
+            return rest[: i + 1], why
+    return None
 
 
 def pytest_failures(text: str) -> list[dict[str, str]]:
@@ -23,7 +41,10 @@ def pytest_failures(text: str) -> list[dict[str, str]]:
         line = raw.strip()
         if m := _PYTEST_LINE.match(line):
             kind = "ERROR" if line.startswith("ERROR") else "FAILED"
-            seen.setdefault((m["id"], kind), m["why"] or "")
+            tid, why = m["id"], m["why"] or ""
+            if (split := _bracketed(line.split(None, 1)[1])) is not None:
+                tid, why = split
+            seen.setdefault((tid, kind), why)
         elif m := _UNITTEST_LINE.match(line):
             where = m["where"]
             tid = where if where.endswith(m["name"]) else f"{where}.{m['name']}"

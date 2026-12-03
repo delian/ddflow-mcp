@@ -443,9 +443,9 @@ def command_runner(
     """A `Runner` over the project's test command ``command``, narrowed to the ids asked and read
     by the test runner that recognises the command (`[test_runner]`); one nothing recognises is
     never run (the run reads None: could not tell)."""
-    runner = TRN.resolve(command, cfg)
 
     def run(tree: Path, ids: list[str]) -> bool | None:
+        runner = TRN.resolve(command, cfg, tree)  # each candidate tree has its own config
         if runner is None:
             return None
         asked = list(dict.fromkeys(a for i in ids if (a := runner.locate(tree, i))))
@@ -479,17 +479,17 @@ def command_present(
     the file cannot tell `[1]` from a `1` elsewhere). Where listing cannot be run the case reads
     as unknown (None): the search then stops undecided rather than blame or excuse a change on a
     guess."""
-    runner = TRN.resolve(command, cfg)
 
     def present(tree: Path, ids: list[str]) -> bool | None:
+        runner = TRN.resolve(command, cfg, tree)
         if runner is None:
             return None
         if any(runner.locate(tree, i) != i for i in ids):
             return False
-        cases = [i for i in ids if "[" in i]
+        cases = [i for i in ids if runner.needs_listing(i)]
         if not cases:
             return True
-        files = sorted({i.partition("::")[0] for i in cases})
+        files = sorted({runner.file_of(i) for i in cases})
         listing = runner.collect_command(command, files, tree)
         if not listing:
             return None

@@ -51,10 +51,11 @@ def _repo(tmp_path: Path) -> Path:
     script = repo / "run-suite"
     script.write_text(
         "#!/bin/sh\n"
-        'want="$*"\n'
+        'want=" $* "\n'
         'echo "<testsuite>"\n'
         "rc=0\n"
         "for t in a b; do\n"
+        '  case "$want" in *" s.$t "*|"  ") ;; *) continue ;; esac\n'
         '  if [ -f "broken-$t" ]; then\n'
         '    echo "<testcase classname=\\"s\\" name=\\"$t\\"><failure message=\\"x\\"/></testcase>"; rc=1\n'
         "  else\n"
@@ -89,7 +90,9 @@ def test_a_member_run_through_a_declared_runner_reports_the_failing_id(tmp_path,
     cfg = config_for(repo)
     run = MP.command_runner("./run-suite", cfg)
     assert run(repo, ["s.a"]) is False  # the wanted test is among the failures
-    assert run(repo, ["s.zzz"]) is None  # a failure that names nothing wanted: could not tell
+    (repo / "broken-b").write_text("")
+    assert run(repo, ["s.b"]) is False and run(repo, ["s.a", "s.b"]) is False
+    (repo / "broken-b").unlink()
     (repo / "broken-a").unlink()
     assert run(repo, ["s.a"]) is True
 

@@ -36,6 +36,7 @@ class Spec:
     ignore_pattern: str = ""
     pass_regex: str = ""
     failed_exit: int = 1
+    id_separator: str = " "
 
 
 #: Built-in kinds. Ids are what the runner prints for a failing test (`TestX`, `crate::mod::t`).
@@ -53,7 +54,7 @@ PRESETS: dict[str, Spec] = {
     "cargo": Spec(
         "cargo",
         match=r"\bcargo\s+(?:nextest\s+run|test)\b",
-        narrow="{command} {ids}",
+        narrow="{command} -- {ids}",
         unlimited="--no-fail-fast",
         stops_by_default=True,
         result_format="cargo",
@@ -80,9 +81,17 @@ PRESETS: dict[str, Spec] = {
 }
 
 
-def _sub(template: str, command: str, ids: Sequence[str]) -> str:
-    words = " ".join(shlex.quote(i) for i in ids)
-    regexed = "|".join(re.escape(i) for i in ids)
+#: `ctest -N` lists `Test #1: Math.Add`; Go's `-list` ends with `ok  pkg  0.01s`.
+_CTEST_LISTED = re.compile(r"^\s*Test\s+#\d+:\s+(.+)$", re.M)
+_LISTING_NOISE = re.compile(r"(?:ok|FAIL|\?|---|Test project|Total Tests)\b")
+
+
+def _sub(template: str, command: str, ids: Sequence[str], sep: str = " ") -> str:
+    """``template`` with ``{command}``, ``{ids}`` (each quoted, or the ``sep``-joined list as one
+    word) and ``{ids_regex}`` (regex-escaped, and escaped for the single quotes the templates put
+    around it)."""
+    words = " ".join(shlex.quote(i) for i in ids) if sep == " " else shlex.quote(sep.join(ids))
+    regexed = "|".join(re.escape(i) for i in ids).replace("'", "'\\''")
     return (
         template.replace("{command}", command)
         .replace("{ids_regex}", regexed)
@@ -96,16 +105,17 @@ class DeclaredRunner:
     def __init__(self, spec: Spec) -> None:
         self.spec = spec
         self.name = spec.name
+        regex = spec.result_format == "regex" or (
+            spec.result_format == "auto" and bool(spec.failure_regex)
+        )
+        self._reader: Callable[[str], list[Row]] | None = (
+            regex_reader(spec.failure_regex) if regex else READERS.get(spec.result_format)
+        )
         self.caps = Caps(
             can_narrow_by_id=bool(spec.narrow),
             can_list_ids=bool(spec.collect),
             can_lift_fail_fast=bool(spec.unlimited),
-            reports_per_test=spec.result_format != "auto" or bool(spec.failure_regex),
-        )
-        self._reader: Callable[[str], list[Row]] | None = (
-            regex_reader(spec.failure_regex)
-            if spec.result_format == "regex"
-            else READERS.get(spec.result_format)
+            reports_per_test=self._reader is not None,
         )
 
     def _re(self, pattern: str, command: str) -> bool:
@@ -118,9 +128,9 @@ class DeclaredRunner:
         return self._re(self.spec.match, command)
 
     def narrow(self, command: str, ids: Sequence[str], root: Path) -> str:
-        if not self.spec.narrow or not ids or not self.recognizes(command):
-            return ""
-        return _sub(self.spec.narrow, command, ids)
+        if not self.spec.narrow or not ids or not self.appendable(command):
+            return ""  # the narrowing goes at the END of one invocation (not before a pipe)
+        return _sub(self.spec.narrow, command, ids, self.spec.id_separator)
 
     def stops_early(self, command: str) -> bool:
         try:
@@ -132,7 +142,7 @@ class DeclaredRunner:
             text = shlex.join(words)
             if self._re(spec.stop_pattern, text):
                 return True
-            if spec.stops_by_default and spec.unlimited and spec.unlimited not in words:
+            if spec.stops_by_default and not (spec.unlimited and spec.unlimited in words):
                 return True
         return False
 
@@ -142,6 +152,8 @@ class DeclaredRunner:
     def lift_fail_fast(
         self, command: str, env: Mapping[str, str]
     ) -> tuple[str, dict[str, str]] | None:
+        if not self.appendable(command):
+            return None  # the argument would not reach the runner
         if not self.spec.unlimited:
             return None if self.stops_early(command) else (command, dict(env))
         return f"{command} {self.spec.unlimited}", dict(env)
@@ -183,12 +195,25 @@ class DeclaredRunner:
         return self.narrow(command, ids, root)
 
     def collect_command(self, command: str, ids: Sequence[str], root: Path) -> str:
-        if not self.spec.collect or not ids or not self.recognizes(command):
+        if not self.spec.collect or not ids or not self.appendable(command):
             return ""
-        return _sub(self.spec.collect, command, ids)
+        return _sub(self.spec.collect, command, ids, self.spec.id_separator)
 
     def listed_ids(self, output: str) -> set[str]:
-        return {ln.strip() for ln in output.splitlines() if ln.strip()}
+        named = {m[1].strip() for m in _CTEST_LISTED.finditer(output)}
+        if named:
+            return named
+        return {
+            ln.strip()
+            for ln in output.splitlines()
+            if ln.strip() and not _LISTING_NOISE.match(ln.strip())
+        }
+
+    def file_of(self, test_id: str) -> str:
+        return test_id
+
+    def needs_listing(self, test_id: str) -> bool:
+        return False  # no file layout is known: the run itself says whether it exists
 
     def locate(self, root: Path, test_id: str) -> str:
         return test_id  # no file layout is known: the run says whether it exists
@@ -225,8 +250,10 @@ def from_config(cfg: object) -> Spec | None:
         "pass_regex": section.pass_regex,
     }
     over = {k: v for k, v in pick.items() if v}
-    if section.failed_exit != 1:
+    if section.failed_exit:  # 0: the kind's own (1 for most, 101 for cargo, 8 for ctest)
         over["failed_exit"] = section.failed_exit
+    if section.id_separator != " ":
+        over["id_separator"] = section.id_separator
     if section.stops_by_default:
         over["stops_by_default"] = True
     if section.result_format != "auto":

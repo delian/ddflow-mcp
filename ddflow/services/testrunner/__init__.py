@@ -26,6 +26,15 @@ PYTEST = PytestRunner()
 _BUILTIN: tuple[_Port, ...] = (PYTEST, *(DeclaredRunner(p) for p in PRESETS.values()))
 
 _CFG_CACHE: dict[Path, tuple[tuple[int, ...], Any]] = {}
+#: Roots kept; the oldest goes first (a long-lived server walks many temporary worktrees).
+_CACHE_MAX = 64
+
+
+class _Unreadable:
+    """What `config_for` answers for a root whose config cannot be read: no runner is guessed."""
+
+
+UNREADABLE = _Unreadable()
 
 
 def _stamp(root: Path) -> tuple[int, ...]:
@@ -40,7 +49,8 @@ def _stamp(root: Path) -> tuple[int, ...]:
 
 
 def config_for(root: Path | None) -> Any:
-    """The `Config` of ``root`` (None when there is no root or it cannot be read)."""
+    """The `Config` of ``root``; None when there is no root, `UNREADABLE` when it cannot be read
+    (a project that declares a runner must not silently get a guessed one)."""
     if root is None:
         return None
     stamp = _stamp(root)
@@ -50,7 +60,9 @@ def config_for(root: Path | None) -> Any:
     try:
         cfg = Config.load(root)
     except (OSError, ValueError, KeyError, TypeError):  # unreadable: no declared runner
-        cfg = None
+        cfg = UNREADABLE
+    if len(_CFG_CACHE) >= _CACHE_MAX:
+        _CFG_CACHE.pop(next(iter(_CFG_CACHE)))
     _CFG_CACHE[root] = (stamp, cfg)
     return cfg
 
@@ -58,6 +70,8 @@ def config_for(root: Path | None) -> Any:
 def resolve(command: str, cfg: Any = None, root: Path | None = None) -> _Port | None:
     """The runner that recognises ``command``, or None."""
     cfg = cfg if cfg is not None else config_for(root)
+    if cfg is UNREADABLE:
+        return None
     try:
         section = cfg.test_runner
     except AttributeError:
@@ -72,9 +86,16 @@ def resolve(command: str, cfg: Any = None, root: Path | None = None) -> _Port | 
     return next((r for r in _BUILTIN if r.recognizes(command)), None)
 
 
+def reader_for(command: str, cfg: Any = None, root: Path | None = None) -> _Port:
+    """The runner that reads ``command``; one no runner recognises is read as pytest's, the
+    conservative reading (an unreadable command stops early and takes no appended option)."""
+    return resolve(command, cfg, root) or PYTEST
+
+
 def activate(cfg: Any) -> None:
-    """Remember the `[test_runner].failure_regex` of ``cfg`` so a gate's output evidence reads
-    the failures it names (the evidence builder holds no config)."""
+    """Remember, for THIS context (thread or task), the `[test_runner].failure_regex` of ``cfg``
+    so a gate's output evidence reads the failures it names (the evidence builder holds no
+    config)."""
     try:
         section = cfg.test_runner
     except AttributeError:
@@ -84,6 +105,14 @@ def activate(cfg: Any) -> None:
 
 
 __all__ = [
-    "PYTEST", "DeclaredRunner", "PytestRunner", "Spec", "activate", "config_for",
-    "other_failures", "resolve",
+    "PYTEST",
+    "UNREADABLE",
+    "DeclaredRunner",
+    "PytestRunner",
+    "Spec",
+    "activate",
+    "config_for",
+    "other_failures",
+    "reader_for",
+    "resolve",
 ]  # fmt: skip

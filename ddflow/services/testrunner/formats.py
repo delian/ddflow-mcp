@@ -7,6 +7,7 @@ as `ddflow.services.flakes.pytest_failures` makes them. Nothing here starts a pr
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable
 
@@ -21,18 +22,33 @@ _GO = re.compile(r"^--- FAIL: (?P<id>\S+)")
 _GO_PKG = re.compile(r"^FAIL\s+(?P<id>\S+)\s+\[(?P<why>build failed|setup failed)\]")
 
 
+def _go_json(line: str) -> Row | None:
+    """A failing test of `go test -json`: ``{"Action":"fail","Package":"p","Test":"TestX"}``."""
+    if not line.startswith("{"):
+        return None
+    try:
+        rec = json.loads(line)
+    except ValueError:
+        return None
+    if isinstance(rec, dict) and rec.get("Action") == "fail" and rec.get("Test"):
+        return _row(str(rec["Test"]))
+    return None
+
+
 def go(text: str) -> list[Row]:
     out: list[Row] = []
     for raw in text.splitlines():
         line = raw.strip()
-        if m := _GO.match(line):
+        if (found := _go_json(line)) is not None:
+            out.append(found)
+        elif m := _GO.match(line):
             out.append(_row(m["id"]))
         elif m := _GO_PKG.match(line):
             out.append(_row(m["id"], m["why"], "ERROR"))
     return out
 
 
-_CARGO = re.compile(r"^test (?P<id>\S+) \.\.\. FAILED\b")
+_CARGO = re.compile(r"^test (?P<id>.+?) \.\.\. FAILED\b")
 _NEXTEST = re.compile(r"^\s*(?:FAIL|SIGABRT|SIGSEGV|TIMEOUT)\s+\[[^\]]*\]\s+(?P<id>.+?)\s*$")
 
 
@@ -56,7 +72,7 @@ def jest(text: str) -> list[Row]:
     return out
 
 
-_CTEST = re.compile(r"^\s*\d+\s*-\s*(?P<id>\S+)\s+\((?P<why>[^)]+)\)\s*$")
+_CTEST = re.compile(r"^\s*\d+\s*-\s*(?P<id>.+?)\s+\((?P<why>[^)]+)\)\s*$")
 
 
 def ctest(text: str) -> list[Row]:

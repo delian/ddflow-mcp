@@ -11,6 +11,7 @@ and `red_proof`; `testselect` keeps thin facades over it.
 
 from __future__ import annotations
 
+import itertools
 import re
 import shlex
 from collections.abc import Mapping, Sequence
@@ -213,13 +214,13 @@ def run_command(configured: str, tests: list[str], root: Path) -> str:
     that name one test (`bug fixed --regression-test`, B-bugfix-verified) can run it
     through the project's own runner prefix rather than a second command.
     """
-    py_tests = [t for t in tests if t.endswith(".py") or "::" in t]
+    py_tests = [t for t in tests if t.endswith(".py") or ".py::" in t]
     if not py_tests:
         return ""
     try:
         tokens = shlex.split(configured) if configured.strip() else []
     except ValueError:
-        tokens = []
+        return ""  # a command that cannot be read is not rebuilt as a default one
     at = pytest_at(tokens)
     if at >= 0:
         cmd = [*tokens[: at + 1], *_without_test_locations(tokens[at + 1 :], root)]
@@ -241,6 +242,7 @@ def run_command(configured: str, tests: list[str], root: Path) -> str:
 #: when it names a directory (`--rootdir tests`).
 _VALUE_FLAGS = frozenset(
     {"-c", "-p", "-k", "-m", "-o", "-W", "-n", "--rootdir", "--confcutdir", "--basetemp",
+     "--tb", "--capture", "--import-mode", "--override-ini", "--color", "--html", "--config-file",
      "--ignore", "--ignore-glob", "--deselect", "--timeout", "--maxfail", "--numprocesses",
      "--dist", "--durations", "--junitxml", "--cov", "--cov-report", "--log-level"}
 )  # fmt: skip
@@ -317,7 +319,10 @@ class PytestRunner:
 
     def hides_paths(self, command: str, env: Mapping[str, str], root: Path) -> bool:
         texts = [command, env.get("PYTEST_ADDOPTS", "")]
-        for name in _CONFIG_FILES:
+        words = command.split()
+        named = [w.split("=", 1)[1] for w in words if w.startswith("--config-file=")]
+        named += [b for a, b in itertools.pairwise(words) if a in ("-c", "--config-file")]
+        for name in (*named, *_CONFIG_FILES):
             try:
                 texts.append((root / name).read_text(encoding="utf-8"))
             except (OSError, UnicodeError):
@@ -357,6 +362,12 @@ class PytestRunner:
     def listed_ids(self, output: str) -> set[str]:
         return {ln.strip() for ln in output.splitlines()}
 
+    def file_of(self, test_id: str) -> str:
+        return test_id.partition("::")[0]
+
+    def needs_listing(self, test_id: str) -> bool:
+        return "[" in test_id  # a parametrised case: only the runner's own listing names it
+
     def locate(self, root: Path, test_id: str) -> str:
         path, _, rest = test_id.partition("::")
         file = root / path
@@ -364,7 +375,7 @@ class PytestRunner:
             return ""
         if not rest:
             return test_id
-        name = rest.rsplit("::", 1)[-1].split("[", 1)[0]
+        name = rest.split("[", 1)[0].rsplit("::", 1)[-1]
         text = file.read_text(encoding="utf-8", errors="replace")
         # a file that no longer loads still fails; one that merely lacks the test must not read
         # as "not found"
@@ -376,6 +387,8 @@ class PytestRunner:
             return True  # the whole file did not load
         if "::" not in wanted:
             return failed.partition("::")[0] == path
+        if wanted.startswith(f"{failed}::"):
+            return True  # a class-level setup error fails every test below it
         return failed == wanted or failed.startswith((f"{wanted}[", f"{wanted}::"))
 
     def loosen(self, asked: Sequence[str]) -> list[str]:

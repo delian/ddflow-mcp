@@ -84,6 +84,13 @@ class TestRunner(Protocol):
     def listed_ids(self, output: str) -> set[str]:
         """The ids a listing command printed."""
 
+    def file_of(self, test_id: str) -> str:
+        """The file (or other coarse unit) ``test_id`` lives in, to narrow a listing to."""
+
+    def needs_listing(self, test_id: str) -> bool:
+        """Whether only the runner's own listing can say the id exists in a tree (a parametrised
+        case), not a text search of its file."""
+
     def locate(self, root: Path, test_id: str) -> str:
         """What to hand the runner for ``test_id`` in ``root``: "" when the test's file is not
         there, a coarser id when only the test is missing, else the id."""

@@ -4,9 +4,21 @@ Re-exported from `ddflow.config`, which assembles `Config` from every section.""
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from ._docs import declare, int_at_least, knob
+
+
+def _regex(value: object) -> str:
+    """ "" for a pattern `re` can compile (or none), else why not: an unreadable pattern would read
+    as "no failures" or "no match", which is worse than a refused config."""
+    try:
+        re.compile(str(value))
+    except re.error as err:
+        return f"must be a regular expression: {err}"
+    return ""
+
 
 KINDS = ("auto", "pytest", "go", "cargo", "jest", "ctest", "junit", "custom")
 FORMATS = ("auto", "go", "cargo", "jest", "ctest", "tap", "junit-xml", "regex")
@@ -32,6 +44,7 @@ class TestRunnerConfig:
     match: str = knob(
         "",
         doc="Regular expression that a command of the 'junit' or 'custom' kind matches (searched in the whole command text, e.g. `\\bmake\\s+check\\b`). Empty: the kind recognises nothing.",
+        check=_regex,
     )
     narrow_command: str = knob(
         "",
@@ -52,6 +65,7 @@ class TestRunnerConfig:
     stop_pattern: str = knob(
         "",
         doc="Regular expression that, found in the command text, means it stops at its first failure (`-failfast`, `--bail`, `--stop-on-failure`).",
+        check=_regex,
     )
     result_format: str = knob(
         "auto",
@@ -62,17 +76,24 @@ class TestRunnerConfig:
     failure_regex: str = knob(
         "",
         doc="For 'regex': a regular expression matched on each output line, with the named group `id` (the failing test's id) and optionally `why` and `kind` (`ERROR` for an error that is not a failed assertion).",
+        check=_regex,
     )
     ignore_pattern: str = knob(
         "",
         doc="Regular expression that, found in the command text or the environment's options, means the run leaves tests out (a path ignore, a filter): the proof is then unavailable, because nothing counts what was left out.",
+        check=_regex,
     )
     pass_regex: str = knob(
         "",
         doc="Regular expression matched on each output line that counts ONE passed test (`^--- PASS:` for `go test -v`). With no passing test counted and no summary line the run is read as having verified nothing: the proof is unavailable, not a pass.",
+        check=_regex,
     )
     failed_exit: int = knob(
-        1,
-        doc="The exit status of a run in which tests ran and some failed (pytest, go test, jest: 1; cargo test: 101; ctest: 8). Any other failing status is a usage or build error and names no failing test.",
+        0,
+        doc="The exit status of a run in which tests ran and some failed; 0 (default) is the kind's own (pytest, go test, jest and a declared runner: 1; cargo test: 101; ctest: 8). Any other failing status is a usage or build error and names no failing test.",
         check=int_at_least(0),
+    )
+    id_separator: str = knob(
+        " ",
+        doc="What joins the ids in `{ids}` of the narrow and collect templates. A space (default) quotes each id as its own word; any other separator (`,`) joins them into ONE quoted word (`--tests={ids}` becomes `--tests='a,b'`).",
     )

@@ -43,7 +43,8 @@ class FakeTestRunner:
     def lift_fail_fast(
         self, command: str, env: Mapping[str, str]
     ) -> tuple[str, dict[str, str]] | None:
-        return f"{command} --no-fail-fast", dict(env)
+        kept = " ".join(w for w in command.split() if w != "--fail-fast")
+        return f"{kept} --no-fail-fast", dict(env)
 
     def hides_paths(self, command: str, env: Mapping[str, str], root: Path) -> bool:
         return "--ignore" in command
@@ -68,10 +69,18 @@ class FakeTestRunner:
         return self.narrow(command, ids, root)
 
     def collect_command(self, command: str, ids: Sequence[str], root: Path) -> str:
-        return f"{command} --list {' '.join(ids)}" if ids else ""
+        if not ids or not self.recognizes(command):
+            return ""
+        return f"{command} --list {' '.join(ids)}"
 
     def listed_ids(self, output: str) -> set[str]:
         return {ln.strip() for ln in output.splitlines() if ln.strip()}
+
+    def file_of(self, test_id: str) -> str:
+        return test_id
+
+    def needs_listing(self, test_id: str) -> bool:
+        return False
 
     def locate(self, root: Path, test_id: str) -> str:
         return test_id if not self.existing or test_id in self.existing else ""
