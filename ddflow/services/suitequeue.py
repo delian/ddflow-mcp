@@ -24,9 +24,12 @@ from __future__ import annotations
 import contextlib
 import json
 import math
+import os
 import re
 import statistics
+from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -57,6 +60,17 @@ class Waiting:
     #: This ticket's own aging cap, as its note records it (`overdue_cap` of its OWNER's wait
     #: budget and share): every waiter then agrees on who is overdue, whatever its own config.
     cap_s: float = math.inf
+
+
+@dataclass
+class SuiteSample:
+    """Whether a slot hold measured the duration of a completed run."""
+
+    completed: bool = True
+
+    def record(self, directory: Path, scope: str, seconds: float, *, keep: int) -> None:
+        if self.completed:
+            record_cost(directory, scope, seconds, keep=keep)
 
 
 def classify(holder: str, patterns: dict[str, list[str]]) -> str:
@@ -192,3 +206,33 @@ def read_note(path: Path) -> dict[str, Any]:
     except (OSError, ValueError):
         return {}
     return note if isinstance(note, dict) else {}
+
+
+def write_holder_note(
+    note: Path, holder: str, now: float, ticket: tuple[str, float, str, float] | None, run_id: str
+) -> None:
+    """Record the active slot's holder and available cost prediction."""
+    body: dict[str, Any] = {
+        "holder": holder,
+        "pid": os.getpid(),
+        "at": now,
+        "at_iso": datetime.fromtimestamp(now).astimezone().strftime("%H:%M:%S"),
+    }
+    if run_id:
+        body["run_id"] = run_id
+    if ticket is not None:
+        body["cost_s"] = ticket[1]
+    fsio.replace_text(note, json.dumps(body), fsync=False)
+
+
+def slot_remaining(notes: Iterable[Path], now: float, default_cost_s: float) -> list[float]:
+    """Estimate each held slot's remaining time from its note."""
+    busy = []
+    for path in notes:
+        left = float(default_cost_s)
+        held = read_note(path)
+        with contextlib.suppress(ValueError, TypeError, KeyError):
+            if held.get("cost_s"):
+                left = max(0.0, float(held["cost_s"]) - (now - float(held["at"])))
+        busy.append(left)
+    return busy
