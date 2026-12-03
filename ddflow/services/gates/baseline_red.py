@@ -264,7 +264,9 @@ def _subset_lines(branch: str, base: str) -> bool:
         return False
     details = set(mine[1:]) - {mine[0]}
     removed = len(theirs) - len(mine)
-    return bool(details) and details <= set(theirs[1:]) and _head_shrinks(mine[0], theirs[0], removed)
+    return (
+        bool(details) and details <= set(theirs[1:]) and _head_shrinks(mine[0], theirs[0], removed)
+    )
 
 
 #: pytest cuts a long repr to a fixed length, ``head...tail`` (`_pytest._io.saferepr._ellipsize`).
