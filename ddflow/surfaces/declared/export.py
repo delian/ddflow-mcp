@@ -23,6 +23,18 @@ BISECT_DEFAULT_GLOB = "tests/**/test_*.py"
 def _bisect_text(out, a) -> str:
     """`bisect`'s report: the polluters, or why there is nothing to report, then each run."""
     d = out.data
+    if d.get("mode") == "members":
+        return "\n".join(
+            [
+                f"victim: {d['victim']}",
+                f"changes in the range: {d['candidates'] if d['candidates'] >= 0 else 'unknown'} ({d['probes']} probe run(s))",
+                f"{d['state']}: {d['summary']}",
+                *(f"  culprit: {n}" for n in d["polluters"]),
+                *(f"  context (adds the failing test): {n}" for n in d["context"]),
+                *(f"  cleared: {n}" for n in d["cleared"]),
+                *(f"  suspect: {n}" for n in d["suspects"]),
+            ]
+        )
     lines = [f"victim: {d['victim']}", f"candidates before it: {d['candidates']}", ""]
     if d["state"] == "found":
         lines.append("Run before the victim, these make it fail (remove any one and it passes):")
@@ -351,15 +363,34 @@ COMMANDS: tuple[Command, ...] = (
                 default=200,
                 cli_help="stop after this many runs",
             ),
+            Param(
+                "members",
+                cli_only=True,
+                default="",
+                cli_help="BASE..HEAD: which change in that range makes the test(s) fail (comma-separated ids)",
+            ),
         ),
         tool_order=("victim", "cmd", "candidates", "timeout"),
         flag_exempt={
             "--glob": "where candidates come from stays the default tests/**/test_*.py over MCP; an agent names `candidates` when the suite lives elsewhere (tools/list byte budget)",
             "--repeat": "re-running each probe is a terminal-side choice for a flaky pollution (tools/list byte budget)",
             "--max-runs": "the run budget is the operator's, set at a terminal; the default 200 bounds an agent's call (tools/list byte budget)",
+            "--members": "the member search runs tests per subset for minutes and is started by ddflow itself or at a terminal (tools/list byte budget)",
         },
         call=lambda repo, a, agent: _bisect(repo, a),
-        payload=("state", "victim", "polluters", "candidates", "summary", "runs"),
+        payload=(
+            "state",
+            "victim",
+            "polluters",
+            "candidates",
+            "summary",
+            "runs",
+            "mode",
+            "cleared",
+            "suspects",
+            "context",
+            "probes",
+        ),
         render=_bisect_text,
     ),
     Command(
