@@ -115,7 +115,7 @@ def test_a_repr_list_with_another_head_tail_or_an_empty_list_is_still_different(
 
 def test_an_unparseable_or_cut_repr_list_stays_conservative():
     cut = f"assert not ['{_A}', '{_B[:20]}...{_B[-10:]}"
-    assert _differs(f"assert not ['{_A}']", cut)
+    assert _differs(f"assert not ['{_A}']", cut)  # no closing bracket: unread
     assert _differs(cut, _REPR_BASE)
 
 
@@ -139,6 +139,12 @@ def test_a_base_list_past_the_repr_length_limit_still_proves_a_subset():
 
 def test_a_list_cut_in_the_middle_by_pytest_is_never_read_as_a_subset():
     cut = f"assert not ['{_A}', 'tests/test_rec...: split it into a package', '{_C}']"
-    assert _differs(f"assert not ['{_A}']", cut)
+    assert not _differs(f"assert not ['{_A}']", cut)  # proven: it stands in the shown part
+    assert _differs(f"assert not ['{_A}', '{_B}']", cut)  # _B is not shown whole: unproven
     assert _differs(cut, _REPR_BASE)
     assert _differs("assert not ['tests/x.py::te...st']", "assert not ['tests/x.py::te...st', 'b']")
+
+
+def test_a_repeated_item_is_not_a_subset_of_the_base_list():
+    assert _differs("assert not ['a', 'b', 'a']", "assert not ['a', 'b', 'c']")
+    assert _differs("assert not ['a', 'a', 'b']", "assert not ['a', 'b', ...]")
