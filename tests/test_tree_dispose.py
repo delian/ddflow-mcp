@@ -22,6 +22,7 @@ from ddflow.core.model import fold
 from ddflow.infra import worktree as W
 from ddflow.infra.log import EventLog
 from ddflow.infra.worktree import branch_exists
+from ddflow.services import cleanup as C
 from ddflow.services import onboard as ON
 from ddflow.surfaces.mcp import Server
 
@@ -221,15 +222,23 @@ def test_finished_lane_cleanup_requires_confirmed_branch_removal(repo, monkeypat
     tree = _released_tree(repo)
     assert run_cli(repo, "claim", "T1", agent="worker")[0] == OK
     assert run_cli(tree, "abandon", "T1", "--reason", "fixture", agent="worker")[0] == OK
-    assert run_cli(repo, "config", "--set", "worktree.dispose_finished", "false")[0] == OK
     assert tree.exists()
+    attempts = []
+
+    def retain_tree(_repo, _cfg, _log, worktree, **_kwargs):
+        attempts.append(worktree.path)
+        return C.Disposal("failed", "could not remove the fixture worktree")
+
     reads = iter((True, False))
     with monkeypatch.context() as patch:
+        patch.setattr(C, "dispose_tree", retain_tree)
         patch.setattr(W, "branch_exists", lambda *_: next(reads))
         out = api.cleanup(repo, item="T1", apply=True, agent="sweeper")
 
+    assert attempts == [tree]
     assert tree.exists() and branch_exists(repo, "ddflow/T1")
     assert out.exit == 2 and out.data["performed"] == []
+    assert "could not remove the fixture worktree" in out.reason
 
 
 def test_onboard_apply_records_the_tree_it_removed(repo):
@@ -290,7 +299,6 @@ def test_the_removal_is_written_as_the_declared_agent(repo):
 import subprocess  # noqa: E402
 
 from ddflow.config import Config  # noqa: E402
-from ddflow.services import cleanup as C  # noqa: E402
 
 
 def _item(repo: Path):
