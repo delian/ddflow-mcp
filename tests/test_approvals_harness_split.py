@@ -13,6 +13,7 @@ TEST_MODULES = (
     "test_approvals_harness.py",
     "test_approvals_harness_native.py",
     "test_approvals_harness_native_orders.py",
+    "test_approvals_native_storage.py",
     "test_approvals_harness_session.py",
     "test_approvals_harness_cli.py",
 )
