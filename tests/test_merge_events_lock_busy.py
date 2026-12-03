@@ -128,7 +128,7 @@ def test_the_patient_log_forwards_every_append_argument_and_stops_at_its_budget(
     """Retries keep `observed` and a falsy payload as given, and a spent budget raises."""
     from types import SimpleNamespace
 
-    from ddflow.api.lifecycle.merge_landing import patient
+    from ddflow.api.lifecycle.merge_landing import _patient
 
     calls: list = []
 
@@ -140,9 +140,9 @@ def test_the_patient_log_forwards_every_append_argument_and_stops_at_its_budget(
             return "ev"
 
     cfg = SimpleNamespace(lease=SimpleNamespace(record_lock_wait_s=30))
-    assert patient(Log(), cfg).append("k", "s", None, observed=("e",)) == "ev"
+    assert _patient(Log(), cfg).append("k", "s", None, observed=("e",)) == "ev"
     assert [c[:2] + c[2:4] for c in calls] == [("k", "s", None, ("e",))] * 2
-    patient(Log(), cfg).append("k", "s", {}, lock_timeout_s=5.0)  # the caller's bound passes as is
+    _patient(Log(), cfg).append("k", "s", {}, lock_timeout_s=5.0)  # the caller's bound passes as is
     assert calls[-1][4] == 5.0 and len(calls) == 3
 
     class Busy:
@@ -151,7 +151,7 @@ def test_the_patient_log_forwards_every_append_argument_and_stops_at_its_budget(
 
     spent = SimpleNamespace(lease=SimpleNamespace(record_lock_wait_s=0))
     with pytest.raises(AppendLockTimeout):
-        patient(Busy(), spent).append("k", "s", {})
+        _patient(Busy(), spent).append("k", "s", {})
 
 
 def test_the_gate_footprint_needs_a_commit_only_when_gates_named_one(repo):

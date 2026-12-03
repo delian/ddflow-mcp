@@ -37,15 +37,15 @@ from .merge_landing import (
     _failed_landing_outcome,
     _gate_blockers,
     _kept_reason,
-    _landed_unrecorded,
-    _landing_refusal,
+    _patient,
     _record_landing,
+    _refreshed_and_head,
     _release_at_merge,
     _say_awaiting,
     _say_pins,
     _scope_fields,
+    _stranded_or_refusal,
     _when,
-    patient,
 )
 from .merge_mainred import _main_red_gate, _proof_gate, _target_moved, _with_main_bug
 from .merge_records import (
@@ -54,7 +54,6 @@ from .merge_records import (
     _record_reconciled,
     _spend_after_land,
 )
-from .merge_refresh import _refresh_documents
 from .merge_target import (  # noqa: F401  (the names this module's callers and tests still read here)
     _branch_to_land,
     _open_request,
@@ -323,7 +322,7 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     landed_after = W.rev(repo, wt.base)
     sha = landed_after or branch_head
     # Git has landed: from here every record outlasts a busy events lock (B352f5d8f05).
-    log = patient(log, cfg)
+    log = _patient(log, cfg)
     _record_landing(
         log,
         item,
@@ -365,28 +364,6 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     )
 
 
-def _refreshed_and_head(repo: Path, cfg, wt, borrowed: bool):
-    """The refreshed documents and the tip that lands: a borrowed branch's own tip, untouched."""
-    if borrowed:
-        return {}, W.rev(repo, wt.branch)
-    return _refresh_documents(repo, cfg, wt), W.head_sha(wt.path)
-
-
-def _stranded_or_refusal(repo, cfg, st, it, wt, dirty, item, allow_dirty, allow_empty):
-    """``(stranded, refusal)``. B352f5d8f05: a branch already on the target with no merge
-    outcome is a landing whose record died (a busy events lock); it is recorded by
-    `_record_stranded`, not refused as "nothing ahead"."""
-    clean = allow_dirty or not dirty  # a dirty tree is refused as for any landing
-    if (
-        clean
-        and not allow_empty
-        and cfg.flow.integration != "pr"
-        and _landed_unrecorded(repo, it, wt)
-    ):
-        return True, None
-    return False, _landing_refusal(repo, cfg, st, it, wt, dirty, item, allow_dirty, allow_empty)
-
-
 def _record_stranded(
     repo: Path, cfg, log, st, it, wt, item: str, gates, forced_by, pending_approval: str, **kw
 ) -> O.Outcome:
@@ -394,7 +371,7 @@ def _record_stranded(
     written (B352f5d8f05): `worktree.merged` when absent, then the usual tail (merge gate,
     lease release, tree disposal, event commit). The landing is the branch tip as it stands
     on the target now; its pre-merge range is unknown, so no move or reconcile is derived."""
-    log = patient(log, cfg)
+    log = _patient(log, cfg)
     sha = W.rev(repo, wt.base)
     branch_head = W.rev(repo, wt.branch)
     if not it.merged_sha:

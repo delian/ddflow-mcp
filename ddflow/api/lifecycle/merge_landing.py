@@ -27,6 +27,7 @@ from ...services.gates import failed_gate as OC
 from ...services.gates import failed_review as GO
 from ...services.gates import measured as GM
 from ...services.gates.evidence import _is_ancestor, head_of, normal_fingerprint
+from .merge_refresh import _refresh_documents
 
 
 class _PatientLog:
@@ -59,7 +60,7 @@ class _PatientLog:
                     raise
 
 
-def patient(log: Any, cfg: Any) -> Any:
+def _patient(log: Any, cfg: Any) -> Any:
     """``log`` wrapped so its appends outlast a busy events lock (`_PatientLog`)."""
     return _PatientLog(log, cfg.lease.record_lock_wait_s)
 
@@ -352,3 +353,25 @@ def _scope_fields(outside: list[str] | None, *, listed: bool) -> dict[str, Any]:
     if outside is None:
         return {"outside_globs": [], "outside_globs_unknown": True}
     return {"outside_globs": outside, "outside_globs_unknown": False}
+
+
+def _refreshed_and_head(repo: Path, cfg, wt, borrowed: bool):
+    """The refreshed documents and the tip that lands: a borrowed branch's own tip, untouched."""
+    if borrowed:
+        return {}, W.rev(repo, wt.branch)
+    return _refresh_documents(repo, cfg, wt), W.head_sha(wt.path)
+
+
+def _stranded_or_refusal(repo, cfg, st, it, wt, dirty, item, allow_dirty, allow_empty):
+    """``(stranded, refusal)``. B352f5d8f05: a branch already on the target with no merge
+    outcome is a landing whose record died (a busy events lock); it is recorded by
+    `_record_stranded`, not refused as "nothing ahead"."""
+    clean = allow_dirty or not dirty  # a dirty tree is refused as for any landing
+    if (
+        clean
+        and not allow_empty
+        and cfg.flow.integration != "pr"
+        and _landed_unrecorded(repo, it, wt)
+    ):
+        return True, None
+    return False, _landing_refusal(repo, cfg, st, it, wt, dirty, item, allow_dirty, allow_empty)
