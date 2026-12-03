@@ -17,9 +17,18 @@ from ddflow.config import Config
 
 def _cases(site):
     cfg = Config()
+    layer = Path(__file__)
     assert site.forbidden(cfg, [], lambda path: {}) is False
+    assert (
+        site.forbidden(cfg, [layer], lambda path: {"approvals": {"forbid_chat_for_t3": True}})
+        is True
+    )
+    assert site.forbidden(cfg, [layer], lambda path: {"approvals": []}) is True
     cfg.approvals.forbid_chat_for_t3 = True
-    assert site.forbidden(cfg, [], lambda path: {}) is True
+    assert (
+        site.forbidden(cfg, [layer], lambda path: {"approvals": {"forbid_chat_for_t3": False}})
+        is True
+    )
 
 
 def _real(monkeypatch):

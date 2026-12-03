@@ -250,7 +250,9 @@ def _question_parts_cached(
     rows = read_only_rows(
         Path(path),
         "SELECT id, time_created, data FROM part "
-        "WHERE json_extract(data, '$.type') = 'tool' AND json_extract(data, '$.tool') = ? "
+        "WHERE CASE WHEN json_valid(data) THEN "
+        "(json_extract(data, '$.type') = 'tool' AND json_extract(data, '$.tool') = ?) "
+        "ELSE 0 END "
         "ORDER BY time_created ASC, rowid ASC",
         (question_tool,),
         none_on_error=True,
@@ -285,7 +287,8 @@ def scan_session_store(
     level alias. Typed-only T3 answers never come from this scanner.
     """
     found: list[Attested] = []
-    encoded_marker = json.dumps(marker)[1:-1]
+    # marker remains accepted through the legacy API. A raw-JSON substring gate would reject
+    # equivalent escaped encodings; exact decoded question matching below is authoritative.
     try:
         parts = _question_parts(store)
     except _SessionReadUnavailable:
@@ -296,13 +299,9 @@ def scan_session_store(
             or not isinstance(created, (int, float))
             or isinstance(created, bool)
         ):
-            continue  # a NULL/malformed time_created/data the SQL filter once dropped: skip, never compare
+            continue  # invalid rows are local misses, not proof or whole-store failures
         created_at = _session_time(created)
-        if (
-            created_at is None
-            or created < since * 1000
-            or (marker and marker not in raw and encoded_marker not in raw)
-        ):
+        if created_at is None or created < since * 1000:
             continue
         try:
             data = json.loads(raw)
