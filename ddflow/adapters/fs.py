@@ -113,39 +113,66 @@ def _verify_parent(path: Path | str, identity: os.stat_result) -> None:
         raise OSError(f"parent directory changed during exclusive write: {parent}")
 
 
-def read_regular_file_nofollow(path: Path | str) -> bytes | None:
-    """Read one current regular file beneath a verified parent; any race or error means no match.
-
-    The no-follow descriptor and inode observations close the check/read gap without following a
-    substituted symlink. Disappearance, denial and descriptor failures are unavailable evidence,
-    not exceptions that can abort a caller's remaining filesystem work.
-    """
+def file_generation(path: Path | str) -> tuple[int, int, int]:
+    """Read cache-generation metadata; an unreadable file has no usable generation."""
     try:
-        dfd, name, identity = _safe_parent(path, make=False)
-        try:
-            _verify_parent(path, identity)
-            fd = os.open(
-                name,
-                os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0),
-                dir_fd=dfd,
-            )
-            try:
-                opened = os.fstat(fd)
-                if not stat.S_ISREG(opened.st_mode):
-                    return None
-                chunks = []
-                while chunk := os.read(fd, 1 << 20):
-                    chunks.append(chunk)
-                current = os.stat(name, dir_fd=dfd, follow_symlinks=False)
-                if (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino):
-                    return None
-                _verify_parent(path, identity)
-                return b"".join(chunks)
-            finally:
-                os.close(fd)
-        finally:
-            os.close(dfd)
+        info = Path(path).stat()
     except OSError:
+        return (-1, -1, -1)
+    return (info.st_mtime_ns, info.st_size, info.st_ctime_ns)
+
+
+def read_regular_file_nofollow(
+    path: Path | str, *, strict: bool = False, max_bytes: int | None = None
+) -> bytes | None:
+    """Read a regular file through its verified no-follow parent and identity checks.
+
+    By default, a race or read error returns no match. ``strict=True`` propagates errors
+    and rejects non-regular or changing files. ``max_bytes`` limits the prefix read while
+    retaining the current identity checks; it never marks a partial file as a generation.
+    """
+    if max_bytes is not None and max_bytes < 0:
+        raise ValueError("max_bytes must be nonnegative")
+    path = Path(path)
+    parent = path.parent
+    if parent.resolve() != parent.absolute():
+        if strict:
+            raise PermissionError(f"parent directory is not canonical: {parent}")
+        return None
+    try:
+        identity = parent.stat()
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
+        try:
+            opened = os.fstat(fd)
+            if not stat.S_ISREG(opened.st_mode):
+                if strict:
+                    raise PermissionError(f"not a regular file: {path}")
+                return None
+            chunks = []
+            size = 0
+            while max_bytes is None or size < max_bytes:
+                wanted = 1 << 20 if max_bytes is None else min(max_bytes - size, 1 << 20)
+                chunk = os.read(fd, wanted)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                size += len(chunk)
+            current = os.stat(path, follow_symlinks=False)
+            if (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino):
+                if strict:
+                    raise PermissionError(f"file changed while reading: {path}")
+                return None
+            current_parent = parent.stat()
+            if (current_parent.st_dev, current_parent.st_ino) != (identity.st_dev, identity.st_ino):
+                if strict:
+                    raise PermissionError(f"parent directory changed while reading: {path}")
+                return None
+            return b"".join(chunks)
+        finally:
+            os.close(fd)
+    except OSError:
+        if strict:
+            raise
         return None
 
 

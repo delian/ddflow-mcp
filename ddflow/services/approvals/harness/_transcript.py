@@ -20,7 +20,6 @@ from ....infra.docindex import is_sqlite_file, transcript_files
 from ... import harnessreg
 from . import _cache
 from ._cache import _batch_get, _content_source, _lines_cached
-from ._ordering import _latest_comparable as _ordered_latest
 
 _listing_cache = _cache._listing_cache  # preserve the old module's patch points
 _content_key = _cache._content_key
@@ -407,7 +406,9 @@ def _epoch_if_known(at: str) -> float | None:
 
 def _latest_comparable(hits: list[Attested]) -> Attested | None:
     """Bound ordering choices to genuine timestamps and discovery metadata."""
-    return _ordered_latest(hits, _epoch_if_known)
+    from ._ordering import _latest_comparable as ordered_latest
+
+    return ordered_latest(hits, _epoch_if_known)
 
 
 #: What the person types in their own chat: `approve|deny <request id> <first characters of the digest>`

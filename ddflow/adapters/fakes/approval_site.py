@@ -4,13 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from ..approval_site import _layer_forbids
 from . import fake
-
-if TYPE_CHECKING:
-    from ...config import Config
 
 
 @fake
@@ -22,7 +19,7 @@ class FakeApprovalSite:
 
     def forbidden(
         self,
-        cfg: Config,
+        cfg: Any,
         layers: Iterable[Path],
         load: Callable[[Path], dict[str, Any]],
     ) -> bool:

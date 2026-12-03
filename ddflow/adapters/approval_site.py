@@ -11,12 +11,9 @@ import os
 import stat
 from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 from .ports import port
-
-if TYPE_CHECKING:
-    from ..config import Config
 
 _TRUE = ("1", "true", "yes", "on")
 
@@ -32,7 +29,7 @@ class ApprovalSite(Protocol):
 
     def forbidden(
         self,
-        cfg: Config,
+        cfg: Any,
         layers: Iterable[Path],
         load: Callable[[Path], dict[str, Any]],
     ) -> bool:
@@ -68,7 +65,7 @@ class SystemApprovalSite:
 
     def forbidden(
         self,
-        cfg: Config,
+        cfg: Any,
         layers: Iterable[Path],
         load: Callable[[Path], dict[str, Any]],
     ) -> bool:

@@ -91,7 +91,7 @@ def test_system_site_loads_and_honors_well_formed_layer_values(tmp_path, monkeyp
     assert calls == [layer, layer]
 
 
-def test_fake_config_type_reference_names_the_root_config():
+def test_fake_config_dependency_does_not_import_aggregate_configuration():
     import ast
     import inspect
 
@@ -100,7 +100,8 @@ def test_fake_config_type_reference_names_the_root_config():
         for node in ast.walk(ast.parse(inspect.getsource(fake_module)))
         if isinstance(node, ast.ImportFrom) and any(alias.name == "Config" for alias in node.names)
     ]
-    assert imports == [("config", 3)]
+    assert imports == []
+    assert FakeApprovalSite.forbidden.__annotations__["cfg"] == "Any"
 
     path = fake_module.__file__
     assert path.replace("\\", "/").endswith("ddflow/adapters/fakes/approval_site.py")

@@ -21,16 +21,16 @@ it is chunked): the index never holds what a search must not show. Derived data:
 from __future__ import annotations
 
 import contextlib
-import os
 import re
 import sqlite3
-import stat
 from collections.abc import Iterator, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..adapters import fs as _fs
+from ..adapters.fs import read_regular_file_nofollow
 from ..core import clock
 from ..core.docchunk import Chunk
 from .fsio import LockTimeout, file_lock, lock_path_for, replace_path
@@ -72,13 +72,7 @@ CREATE TRIGGER chunks_tri_ad AFTER DELETE ON chunks BEGIN
 """
 
 
-def file_generation(path: str | Path) -> tuple[int, int, int]:
-    """Read one file's cache-generation triple without implying approval authority."""
-    try:
-        info = Path(path).stat()
-    except OSError:
-        return (-1, -1, -1)
-    return (info.st_mtime_ns, info.st_size, info.st_ctime_ns)
+file_generation = _fs.file_generation  # preserve this module's public delegation
 
 
 class DocIndexError(Exception):
@@ -111,12 +105,8 @@ def read_only_rows(
 
 def is_sqlite_file(path: Path) -> bool:
     """Read the storage signature at the infrastructure boundary; never infer it from the name."""
-    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
     try:
-        with os.fdopen(os.open(path, flags), "rb", closefd=True) as fh:
-            if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
-                return False
-            return fh.read(16) == b"SQLite format 3\x00"
+        return read_regular_file_nofollow(path, max_bytes=16) == b"SQLite format 3\x00"
     except (OSError, RuntimeError, ValueError):
         return False
 
@@ -141,13 +131,14 @@ def _jsonl_mtime(candidate: Path, root: Path) -> float | None:
         return None
 
 
-def read_transcript_bytes(candidate: Path, roots: Sequence[Path] | None) -> bytes:
-    """Read an identity-checked regular transcript, within its allowed roots.
+def read_transcript_bytes(
+    candidate: Path, roots: Sequence[Path] | None, max_bytes: int | None = None
+) -> bytes:
+    """Read a validated regular transcript within allowed roots.
 
-    ``None`` deliberately means the legacy caller-selected-file case: only the resolved
-    parent is readable, and no native harness ownership is inferred. An empty sequence
-    grants no read scope. Path validation alone is a check/use race; the descriptor bound
-    to the opened regular file must remain the validated in-root source.
+    ``None`` retains the legacy caller-selected-file parent scope and infers no harness
+    ownership. An empty sequence grants no read scope. ``max_bytes`` returns a validated
+    prefix, never a claim that the whole file was read.
     """
     try:
         resolved = candidate.resolve()
@@ -162,19 +153,10 @@ def read_transcript_bytes(candidate: Path, roots: Sequence[Path] | None) -> byte
             raise PermissionError("transcript is outside the configured roots")
         if not resolved.is_file():
             raise FileNotFoundError(candidate)
-        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
-        with os.fdopen(os.open(candidate, flags), "rb", closefd=True) as opened:
-            opened_stat = os.fstat(opened.fileno())
-            if not stat.S_ISREG(opened_stat.st_mode):
-                raise PermissionError("transcript is not a regular file")
-            device_inode = (opened_stat.st_dev, opened_stat.st_ino)
-            current = candidate.resolve()
-            current_stat = current.stat(follow_symlinks=False)
-            if current != resolved or not contained(current):
-                raise PermissionError("transcript redirected outside its validated source")
-            if device_inode != (current_stat.st_dev, current_stat.st_ino):
-                raise OSError("transcript changed between validation and reading")
-            return opened.read()
+        content = read_regular_file_nofollow(resolved, strict=True, max_bytes=max_bytes)
+        if content is None:
+            raise PermissionError("transcript could not be read")
+        return content
     except (RuntimeError, ValueError) as exc:
         raise PermissionError("transcript has an invalid filesystem boundary") from exc
 
