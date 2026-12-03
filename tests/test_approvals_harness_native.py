@@ -1078,3 +1078,14 @@ def test_a_positional_only_state_parameter_keeps_the_legacy_call_shape(monkeypat
     assert not E._accepts_state(verified)
     assert E.verified_level({"via": "positional-state", "level": 2}, state=object()) == 2
     assert len(calls) == 1
+
+
+def test_a_var_keyword_verifier_receives_the_folded_state(monkeypatch):
+    supplied = object()
+
+    def verified(row, cfg, **kwargs):
+        return kwargs.get("state") is supplied
+
+    monkeypatch.setitem(E.LEVEL_VERIFIERS, "var-keyword-state", verified)
+    assert E._accepts_state(verified)
+    assert E.verified_level({"via": "var-keyword-state", "level": 2}, state=supplied) == 2

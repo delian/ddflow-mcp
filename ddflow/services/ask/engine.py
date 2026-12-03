@@ -417,13 +417,15 @@ def _accepts_state(verifier) -> bool:
     except (TypeError, ValueError):
         return False
     return any(
-        p.name == "state"
-        and p.kind
-        in {
-            inspect.Parameter.POSITIONAL_OR_KEYWORD,
-            inspect.Parameter.KEYWORD_ONLY,
-            inspect.Parameter.VAR_KEYWORD,
-        }
+        p.kind == inspect.Parameter.VAR_KEYWORD
+        or (
+            p.name == "state"
+            and p.kind
+            in {
+                inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                inspect.Parameter.KEYWORD_ONLY,
+            }
+        )
         for p in params
     )
 
