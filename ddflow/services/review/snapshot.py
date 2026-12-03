@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from ...adapters.clock import DEFAULT as CLOCK
 from ...infra import fsio
 from ...infra import git as GIT
 from ...infra import worktree as W
+from .. import submodules as SM
 
 
 def _review_patch(
@@ -74,6 +76,42 @@ def _capture_review_edits(
         return _review_patch(tree, head, pathspec, env)
 
 
+def _populate_local_submodules(source: Path, snapshot: Path, remaining: Callable[[], float]) -> str:
+    """Check out registered gitlinks from the source's initialized local repositories."""
+    modules = SM.detect(snapshot)
+    if modules is None:
+        return "Git could not list the review snapshot's submodules"
+    for module in modules:
+        if not (module.declared and module.gitlink):
+            continue
+        src, dst = source / module.path, snapshot / module.path
+        if src.is_symlink() or not src.resolve().is_relative_to(source.resolve()):
+            return f"{module.path}: the source submodule is not a directory within the original checkout"
+        if problems := SM.problems(source, [module]):
+            return problems[0].text()
+        commands = (
+            (
+                snapshot,
+                ("clone", "--local", "--no-hardlinks", "--no-checkout", "--", str(src), str(dst)),
+            ),
+            (dst, ("checkout", "--quiet", "--detach", module.gitlink)),
+        )
+        for cwd, args in commands:
+            if (timeout := remaining()) <= 0:
+                return f"{module.path}: timed out initializing the review snapshot"
+            result = GIT.run(
+                cwd,
+                *args,
+                timeout=timeout,
+                env={"GIT_ALLOW_PROTOCOL": "file", "GIT_TERMINAL_PROMPT": "0"},
+            )
+            if not result.ok:
+                return f"{module.path}: {result.err or result.out}"
+        if error := _populate_local_submodules(src, dst, remaining):
+            return f"{module.path}/{error}"
+    return ""
+
+
 @contextmanager
 def _reviewer_snapshot(
     tree: Path, head: str, edits: GIT.GitResult | None, timeout_s: float
@@ -110,4 +148,9 @@ def _reviewer_snapshot(
                     f"could not apply tracked edits to the command reviewer snapshot: {applied.err or applied.out}",
                 )
                 return
+        deadline = CLOCK.monotonic() + timeout_s
+        error = _populate_local_submodules(tree, scratch.path, lambda: deadline - CLOCK.monotonic())
+        if error:
+            yield None, f"could not prepare submodules in the command reviewer snapshot: {error}"
+            return
         yield scratch.path, ""

@@ -299,3 +299,45 @@ def test_snapshot_setup_failure_records_unavailable_without_running_tool(repo, m
 
     assert result.data["outcome"] == "unavailable"
     assert "could not create the command reviewer snapshot" in result.data["text"]
+
+
+def test_command_snapshot_contains_submodule_at_reviewed_gitlink(repo, tmp_path):
+    module = tmp_path / "local-module"
+    nested = tmp_path / "nested-module"
+    for fixture in (module, nested):
+        fixture.mkdir()
+        git_raw(fixture, "init", "--quiet", "--initial-branch=main")
+        git_raw(fixture, "config", "user.name", "Fixture")
+        git_raw(fixture, "config", "user.email", "fixture@example.invalid")
+    (nested / "data.txt").write_text("nested module\n")
+    git_raw(nested, "add", "data.txt")
+    git_raw(nested, "commit", "-qm", "nested payload")
+    git_raw(module, "-c", "protocol.file.allow=always", "submodule", "add", str(nested), "inner")
+    (module / "payload.txt").write_text("reviewed module\n")
+    git_raw(module, "add", "payload.txt")
+    git_raw(module, "commit", "-qm", "submodule payload")
+    seen = tmp_path / "module-seen"
+    command = (
+        "(pwd && git -C vendor/sample rev-parse --show-toplevel "
+        f"&& cat vendor/sample/payload.txt vendor/sample/inner/data.txt) > {shlex.quote(str(seen))} && "
+        "printf 'STATUS: NO FINDINGS\\n'"
+    )
+    tree = _claim_change(repo, command)
+    git_raw(
+        tree, "-c", "protocol.file.allow=always", "submodule", "add", str(module), "vendor/sample"
+    )
+    git_raw(tree, "commit", "-qm", "register submodule")
+    git_raw(
+        tree, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "--recursive"
+    )
+    author_module = tree / "vendor" / "sample"
+    original = git_raw(author_module, "rev-parse", "HEAD")
+
+    result = review(repo, item="T1", called_from=repo)
+
+    assert result.ok, result.reason
+    checkout, module_root, *payloads = seen.read_text().splitlines()
+    assert Path(module_root) == Path(checkout) / "vendor" / "sample"
+    assert payloads == ["reviewed module", "nested module"]
+    assert not Path(checkout).exists()
+    assert git_raw(author_module, "rev-parse", "HEAD") == original
