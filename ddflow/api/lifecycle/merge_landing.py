@@ -64,11 +64,12 @@ def patient(log: Any, cfg: Any) -> Any:
 
 
 def _landed_unrecorded(repo: Path, it, wt: W.Worktree) -> bool:
-    """True when this item's branch is already on its target and no passed merge gate says so:
+    """True when this item's branch is already on its target and no merge gate outcome says so:
     a merge that landed and died before it recorded (B352f5d8f05). A branch that never moved
     off its fork point is merely empty, not landed, so it still refuses."""
-    gate = it.gates.get("merge")
-    if gate is not None and gate.outcome == "passed":
+    if (
+        it.gates.get("merge") is not None
+    ):  # any recorded outcome stands; only an absent one is recovered
         return False
     head = W.rev(repo, wt.branch)
     if not head or not it.base_sha or head == it.base_sha:

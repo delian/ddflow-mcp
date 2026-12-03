@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from conftest import pass_pipeline, run_cli
 from test_na_required_gate import _worktree_with_change
 
@@ -17,6 +18,7 @@ from ddflow.core.model import fold
 from ddflow.infra import fsio as fsio_mod
 from ddflow.infra import worktree as W
 from ddflow.infra.log import EventLog
+from ddflow.infra.log._lock import AppendLockTimeout
 
 
 def _setup(repo):
@@ -65,10 +67,8 @@ def test_a_rerun_records_a_merge_that_landed_without_its_outcome(repo, monkeypat
     _setup(repo)
     run_cli(repo, "config", "--set", "lease.record_lock_wait_s", "0")
     seen = _busy_after_landing(monkeypatch, times=-1)  # busy for good: the first run dies
-    try:
+    with pytest.raises(AppendLockTimeout):  # the half-written merge is the setup
         do_merge(repo, "T1", agent="a1")
-    except Exception:  # the half-written merge is the setup
-        pass
     assert seen["hit"], "the lock was never contended after the landing"
     assert _merge_gate(repo) is None or _merge_gate(repo).outcome != "passed"
 
@@ -83,10 +83,8 @@ def test_a_rerun_refuses_a_dirty_tree_even_when_the_branch_already_landed(repo, 
     _setup(repo)
     run_cli(repo, "config", "--set", "lease.record_lock_wait_s", "0")
     seen = _busy_after_landing(monkeypatch, times=-1)
-    try:
+    with pytest.raises(AppendLockTimeout):  # the half-written merge is the setup
         do_merge(repo, "T1", agent="a1")
-    except Exception:  # the half-written merge is the setup
-        pass
     assert seen["hit"]
     seen["left"] = 0
     tree = next(Path(repo, ".ddflow", "worktrees").glob("T1"), None) or next(
