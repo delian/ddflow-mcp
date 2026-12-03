@@ -87,16 +87,15 @@ def _maxfail_stops(tokens: list[str], i: int) -> bool:
 
 
 def _without_redirections(tokens: list[str]) -> list[str]:
-    """``tokens`` minus the redirections (`> file`, `2>&1`, `< in`): a target is a file name, not an
-    option that could take a `-x` back."""
+    """``tokens`` minus the redirections (`> file`, `2>&1`, `< in`): a target is a file name or a
+    descriptor, not an option that could take a `-x` back."""
     kept: list[str] = []
     skip = False
     for t in tokens:
         if skip:
             skip = False
-        elif t and set(t) <= set("<>&0123456789") and any(c in t for c in "<>"):
-            skip = not t.endswith("&")  # `>&` takes the file descriptor, `>` the next word
-            skip = skip and not t[-1].isdigit()
+        elif t and set(t) <= set("<>&") and ("<" in t or ">" in t):
+            skip = True  # the next word is this redirection's target
         else:
             kept.append(t)
     return kept
@@ -290,6 +289,8 @@ _IGNORES = re.compile(r"--ignore(?:-glob)?\b")
 #: Where pytest reads options a command line does not show.
 _CONFIG_FILES = ("pytest.ini", "tox.ini", "setup.cfg", "pyproject.toml")
 #: pytest's exit code for "the command line is wrong": a node id the tree does not have.
+#: What `--collect-only -q` prints besides ids: `2 tests collected in 0.01s`, `no tests collected`.
+_COLLECT_NOISE = re.compile(r"\s*(?:\d+|no) tests? (?:collected|deselected)")
 _USAGE_ERROR = "4"
 #: and for "tests ran and some failed".
 _TESTS_FAILED = 1
@@ -389,7 +390,9 @@ class PytestRunner:
         return f"{shlex.join([*words, f'--rootdir={root}'])} --collect-only -q -m '' -k ''"
 
     def listed_ids(self, output: str) -> set[str]:
-        return {ln.strip() for ln in output.splitlines()}
+        return {
+            ln.strip() for ln in output.splitlines() if ln.strip() and not _COLLECT_NOISE.match(ln)
+        }
 
     def file_of(self, test_id: str) -> str:
         return test_id.partition("::")[0]

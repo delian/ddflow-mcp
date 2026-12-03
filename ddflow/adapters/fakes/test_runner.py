@@ -63,7 +63,7 @@ class FakeTestRunner:
         ]
 
     def ran_nothing(self, text: str) -> bool:
-        return "0 passed" in text
+        return re.search(r"(?<!\d)0 passed", text) is not None
 
     def unfiltered(self, command: str) -> str:
         return command

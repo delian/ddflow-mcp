@@ -320,3 +320,17 @@ def test_round_three_readings(tmp_path):
     assert _regex_with_id("") == "" and _regex_with_id("(") != ""
     assert D(Spec("c", match="x")).lift_fail_fast("x | tee log", {}) == ("x | tee log", {})
     assert D(PRESETS["jest"]).lift_fail_fast("jest -- --bail", {}) is None
+
+
+def test_descriptor_redirections_keep_the_options_after_them(tmp_path):
+    from ddflow.services.testrunner.pytest_runner import fail_fast
+
+    assert fail_fast("pytest -x 2>&1") and fail_fast("pytest -x >&2")
+    assert not fail_fast("pytest -x 2>&1 --maxfail=0")  # the option after `2>&1` still counts
+    assert not fail_fast("pytest -x >&2 --maxfail=0")
+    assert PYTEST.listed_ids("t.py::a\n\n2 tests collected in 0.01s\nno tests collected\n") == {
+        "t.py::a"
+    }
+    assert FakeTestRunner().ran_nothing("0 passed") and not FakeTestRunner().ran_nothing(
+        "10 passed"
+    )
