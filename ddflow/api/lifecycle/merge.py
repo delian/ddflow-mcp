@@ -355,6 +355,48 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     )
 
 
+def _back_merge_target(
+    repo: Path, cfg, log, st, it, item: str, extra: str, source_sha: str, fallback_branch: str, say
+) -> tuple[bool, str]:
+    """Land ``source_sha`` (or ``fallback_branch``) into one hotfix back-merge target ``extra``,
+    applying `[merge].when_main_red` against ``extra``'s own red state."""
+    if cfg.merge.when_main_red != "promiscuous":
+        if (held := _main_red_gate(repo, cfg, st, item, extra, say)) is not None:
+            return False, f"{extra}: {held.reason}"
+        br = W.merge_into(
+            repo,
+            cfg,
+            extra,
+            source_sha or fallback_branch,
+            message=f"back-merge {item} into {extra}",
+        )
+        return br.ok, extra if br.ok else f"{extra}: {br.err or br.out}"
+    extra_proof, unproved = _proof_gate(repo, cfg, log, st, it, item, extra, source_sha, say)
+    if unproved is not None:
+        return False, f"{extra}: {unproved.reason}"
+    if extra_proof is None:
+        br = W.merge_into(
+            repo,
+            cfg,
+            extra,
+            source_sha or fallback_branch,
+            message=f"back-merge {item} into {extra}",
+        )
+        return br.ok, extra if br.ok else f"{extra}: {br.err or br.out}"
+    target_sha = W.rev(repo, extra)
+    if (moved := _target_moved(repo, item, extra, extra_proof, target_sha)) is not None:
+        return False, f"{extra}: {moved.reason}"
+    br = W.merge_into(
+        repo,
+        cfg,
+        extra,
+        extra_proof.source_sha,
+        message=f"back-merge {item} into {extra}",
+        base_sha=target_sha,
+    )
+    return br.ok, extra if br.ok else f"{extra}: {br.err or br.out}"
+
+
 def _finish_merge(  # noqa: PLR0913 -- the landing already cost each of these; the tail spends them
     repo: Path,
     cfg,
@@ -388,15 +430,16 @@ def _finish_merge(  # noqa: PLR0913 -- the landing already cost each of these; t
     # failed landing returned above before reaching here (B527b0a518c).
     forced_by = _spend_after_land(log, cfg, item, gates, forced_by, pending_approval)
     _record_forced(log, item, sha, gates, forced_by, agent)
+    say = on_progress or (lambda _line: None)
     # A gitflow hotfix lands on production AND develop. A failure here is reported, not
     # rolled back: production has the fix, which was the urgent half.
     back_merged, back_failed = [], []
+    landed_sha = proof.source_sha if proof else branch_head
     for extra in FS.back_merge_targets(repo, cfg, it, st, base=wt.base):
-        landed = proof.source_sha if proof else wt.branch
-        br = W.merge_into(repo, cfg, extra, landed, message=f"back-merge {item} into {extra}")
-        (back_merged if br.ok else back_failed).append(
-            extra if br.ok else f"{extra}: {br.err or br.out}"
+        ok, detail = _back_merge_target(
+            repo, cfg, log, st, it, item, extra, landed_sha, wt.branch, say
         )
+        (back_merged if ok else back_failed).append(detail)
     # After the back-merges: a hotfix whose back-merge failed still needs its files to retry.
     freed = _release_at_merge(log, cfg, item, back_failed)
     human_gate = GM.record_merge(
@@ -415,7 +458,6 @@ def _finish_merge(  # noqa: PLR0913 -- the landing already cost each of these; t
     )
     kept_reason = _kept_reason(kept_reason, landed_note, back_failed)
 
-    say = on_progress or (lambda _line: None)
     say(f"merged {item} into {wt.base} ({sha[:12]}); the merge is done and recorded")
     _say_awaiting(say, item, gates)
     say(_ci_notice(repo, cfg))
