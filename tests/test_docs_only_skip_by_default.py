@@ -281,3 +281,50 @@ def test_a_go_test_that_names_a_changed_doc_is_found_without_pytest_names(repo):
     assert run_cli(repo, "claim", "T1", agent="a1")[0] == 0
     _add_commit(_tree(repo), "docs/guide.md", "words\n")
     assert "unit_tests" in _status(repo, cfg).pipeline
+
+
+def test_code_hidden_after_a_block_closer_is_never_comment():
+    one = "/* h\n*/ int x = 1; /* t */\nint main(void) { return x; }\n"
+    assert _kind("x.c", one, one.replace("x = 1", "x = 2")) == ""
+    assert (
+        _kind("a.c", "/* keep */ const L = 10;\nint l;\n", "/* keep */ const L = 20;\nint l;\n")
+        == ""
+    )
+    assert _kind("a.c", "/*\n*/\nx = 1\n", "/*\n*/ x = 2 /* pad */\nx = 1\n") == ""
+
+
+def test_a_go_cgo_preamble_is_code():
+    src = 'package p\n/*\nstatic int answer(void) { return 41; }\n*/\nimport "C"\n'
+    assert _kind("a.go", src, src.replace("41", "42")) == ""
+
+
+def test_a_moved_suppression_is_not_trivial_in_any_language():
+    old = "// eslint-disable-next-line no-unused-vars\nvar a;\nvar b;\n"
+    new = "var a;\n// eslint-disable-next-line no-unused-vars\nvar b;\n"
+    assert _kind("a.js", old, new) == ""
+    gap = "// eslint-disable-next-line x\n// note\nvar a;\n"
+    assert _kind("a.js", "// eslint-disable-next-line x\nvar a;\n", gap) == ""
+
+
+def test_raw_and_verbatim_strings_are_never_judged():
+    assert _kind("a.rs", 'let s = r##"\n// x\n"##;\n', 'let s = r##"\n// y\n"##;\n') == ""
+    assert _kind("a.cs", 's = @"\n// a\n";\n', 's = @"\n// b\n";\n') == ""
+
+
+def test_a_python_suppression_moved_between_statements_is_not_trivial(repo):
+    cfg = _with_ci(Config.load(repo))
+    old = "import os  # noqa: F401\n\n\ndef f():\n    import os\n    return os.name\n"
+    new = "import os\n\n\ndef f():\n    import os  # noqa: F401\n    return os.name\n"
+    it = _worktree_change(repo, "src/mod.py", old, new)
+    assert not diff_is_trivial(it, cfg, repo, _paths(repo, it))
+
+
+def test_a_data_or_doc_file_under_a_test_like_name_is_not_a_test_to_run(repo):
+    from ddflow.services.docsonly import tests_reading
+
+    cfg = Config.load(repo)
+    _commit(repo, "docs/spec/overview.md", "x\n")
+    picked, _ = tests_reading(
+        cfg, repo, ["docs/spec/overview.md", "tests/data/g.json", "docs/api.spec.md"]
+    )
+    assert picked == {}

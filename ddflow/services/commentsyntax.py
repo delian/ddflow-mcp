@@ -32,20 +32,21 @@ class Syntax:
     doc: tuple[str, ...] = ()  #: openers of a doc comment (data to doc tools and doc tests)
     exact: str = ""  #: "python": judged by `docsonly` on the parse tree, not on text
     string_markers: tuple[str, ...] = ()  #: text that may open a multi-line string
+    veto: tuple[str, ...] = ()  #: text that makes a comment code (a cgo preamble): never judged
 
 
 _C_LIKE = {
     "line": ("//",),
     "block": (("/*", "*/"),),
     "doc": ("///", "//!", "/**", "/*!"),
-    "string_markers": ("`", 'R"', 'r#"', 'r"', '"""'),
+    "string_markers": ("`", 'R"', 'r"', "r#", "br#", 'br"', '@"', '$@"', '"""'),
 }
 
 SYNTAXES: tuple[Syntax, ...] = (
     Syntax("python", (".py", ".pyi"), line=("#",), exact="python"),
     Syntax("c-cpp", (".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx"), **_C_LIKE),
     Syntax("rust", (".rs",), **_C_LIKE),
-    Syntax("go", (".go",), **_C_LIKE),
+    Syntax("go", (".go",), veto=('import "C"',), **_C_LIKE),
     Syntax("javascript", (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts"), **_C_LIKE),
     Syntax("jvm-dotnet", (".java", ".kt", ".kts", ".scala", ".cs", ".swift"), **_C_LIKE),
 )
@@ -80,7 +81,9 @@ def _may_hold_multiline_string(text: str, syn: Syntax) -> bool:
 
 def _line_kind(s: str, syn: Syntax) -> tuple[str, tuple[str, str] | None]:
     """How the stripped line ``s`` starts: ("blank" | "plain" | "doc" | "code", the block comment
-    (open, close) it opens that is still open at its end, or None)."""
+    (open, close) it opens that is still open at its end, or None). A line is a comment only when
+    it is nothing but comment: a block opener line holds no other delimiter than, at its very
+    end, one closer; anything else is code."""
     if not s:
         return "blank", None
     for p in syn.line:
@@ -89,15 +92,19 @@ def _line_kind(s: str, syn: Syntax) -> tuple[str, tuple[str, str] | None]:
                 "doc" if any(s.startswith(d) for d in syn.doc if d.startswith(p)) else "plain"
             ), None
     for o, c in syn.block:
-        if s.startswith(o):
-            doc = any(s.startswith(d) for d in syn.doc if d.startswith(o)) and s != o + c
-            closed = s.endswith(c) and len(s) >= len(o) + len(c)
-            return ("doc" if doc else "plain"), (None if closed else (o, c))
+        if not s.startswith(o):
+            continue
+        rest = s[len(o) :]
+        if o in rest or rest.count(c) > 1 or (c in rest and not rest.endswith(c)):
+            return "code", None
+        doc = any(s.startswith(d) for d in syn.doc if d.startswith(o)) and s != o + c
+        return ("doc" if doc else "plain"), (None if c in rest else (o, c))
     return "code", None
 
 
 def _classify(lines: list[str], syn: Syntax) -> list[tuple[str, str]]:
-    """Each line as (kind, text): "blank", "plain" or "doc" (a whole-line comment) or "code"."""
+    """Each line as (kind, text): "blank", "plain" or "doc" (a whole-line comment) or "code". Any
+    line the rule cannot read as pure comment or pure code makes the whole file code."""
     out: list[tuple[str, str]] = []
     open_block: tuple[str, str] | None = None
     block_kind = "plain"
@@ -108,15 +115,12 @@ def _classify(lines: list[str], syn: Syntax) -> list[tuple[str, str]]:
             block_kind = kind
             out.append((kind, raw))
             continue
-        closer = open_block[1]
-        if s.endswith(closer):
-            out.append((block_kind, raw))
+        o, c = open_block
+        if o in s or s.count(c) > 1 or (c in s and not s.endswith(c)):
+            return [("code", ln) for ln in lines]  # delimiters mixed with code: unreadable
+        out.append((block_kind, raw))
+        if c in s:
             open_block = None
-        elif closer in s:  # code follows the close: the whole line is untrusted
-            out.append(("code", raw))
-            open_block = None
-        else:
-            out.append((block_kind, raw))
     if open_block is not None:  # an unclosed block comment: nothing about the file is judged
         return [("code", ln) for ln in lines]
     return out
@@ -126,17 +130,21 @@ def _residue(rows: list[tuple[str, str]], drop: set[str]) -> list[str]:
     return [text for kind, text in rows if kind not in drop and kind != "blank"]
 
 
-def _directives(rows: list[tuple[str, str]]) -> list[tuple[str, str]]:
-    """The directive comments, each with the next code line it sits above."""
-    found: list[tuple[str, str]] = []
-    pending: list[str] = []
-    for kind, text in rows:
+def _directives(rows: list[tuple[str, str]]) -> list[tuple[str, int, int]]:
+    """The directive comments, each with how many code lines precede it and how many lines
+    separate it from the next code line (a suppression that moved, or lost its target line,
+    suppresses something else)."""
+    found: list[tuple[str, int, int]] = []
+    pending: list[tuple[str, int, int]] = []  # (text, code lines before, line index)
+    code = 0
+    for i, (kind, text) in enumerate(rows):
         if kind in ("plain", "doc") and DIRECTIVE.search(text):
-            pending.append(text.strip())
+            pending.append((text.strip(), code, i))
         elif kind == "code":
-            found.extend((c, text.strip()) for c in pending)
+            found.extend((t, c, i - at) for t, c, at in pending)
             pending = []
-    found.extend((c, "") for c in pending)
+            code += 1
+    found.extend((t, c, -1) for t, c, _ in pending)
     return found
 
 
@@ -145,6 +153,8 @@ def text_kind(before: str, after: str, syn: Syntax) -> str:
     comments, "docstring" when doc comments differ too, else "" (anything else, or anything the
     rule cannot read, is behaviour)."""
     if syn.exact or (not syn.line and not syn.block):
+        return ""
+    if any(v in before or v in after for v in syn.veto):
         return ""
     if _may_hold_multiline_string(before, syn) or _may_hold_multiline_string(after, syn):
         return ""

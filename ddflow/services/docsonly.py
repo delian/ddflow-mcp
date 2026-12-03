@@ -180,17 +180,20 @@ def _py_ast_equal(before: bytes, after: bytes, docstrings: bool = False) -> bool
     return seen is not None and seen == _directives(after)
 
 
-def _directives(src: bytes) -> list[tuple[str, str]] | None:
-    """The comments of ``src`` that a tool reads, each with the physical line it sits on (a
-    suppression moved to another line suppresses something else), in order; None when it cannot
-    be tokenized."""
+def _directives(src: bytes) -> list[tuple[str, int, bool]] | None:
+    """The comments of ``src`` that a tool reads, each with the number of code tokens before it
+    and whether it trails code (a suppression moved to another statement suppresses something
+    else), in order; None when it cannot be tokenized."""
+    skip = {tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT}
     try:
-        toks = tokenize.tokenize(io.BytesIO(src).readline)
-        return [
-            (t.string, t.line.strip())
-            for t in toks
-            if t.type == tokenize.COMMENT and CS.DIRECTIVE.search(t.string)
-        ]
+        code = 0
+        found: list[tuple[str, int, bool]] = []
+        for t in tokenize.tokenize(io.BytesIO(src).readline):
+            if t.type == tokenize.COMMENT and CS.DIRECTIVE.search(t.string):
+                found.append((t.string, code, t.line.strip() != t.string))
+            elif t.type not in skip and t.type != tokenize.ENCODING:
+                code += 1
+        return found
     except (tokenize.TokenError, SyntaxError, IndentationError, ValueError):
         return None
 
@@ -311,6 +314,12 @@ def is_test_path(path: str) -> bool:
     )
 
 
+def _is_test_source(path: str) -> bool:
+    """A test file proper: a recognised test name, or source code in a described language under a
+    test directory (data under `tests/` is read by tests, not run as one)."""
+    return is_test_file(path) or (is_test_path(path) and CS.syntax_for(path) is not None)
+
+
 def _names(text: str, path: str) -> bool:
     """Whether test source ``text`` spells ``path`` (or, for a path in a directory, its base
     name): a language-neutral read of a file by its name."""
@@ -331,11 +340,11 @@ def tests_reading(
     (paths it opens, globs, owned goldens), and any test file by spelling the changed path or its
     base name in its source."""
     code = [p for p in paths if not is_state(p)]
-    picked = {p: "a test file the change edits" for p in code if is_test_path(p)}
+    picked = {p: "a test file the change edits" for p in code if _is_test_source(p)}
     if cfg.gates.unit_tests_reads_index != "on":
         return picked, {}
     listed = GIT.files(tree, "all") or []
-    tests = [p for p in sorted(set(listed)) if is_test_path(p)]
+    tests = [p for p in sorted(set(listed)) if _is_test_source(p)]
     found, cut = READS.readers(
         READS.build(tree, [t for t in tests if t.endswith(".py")]), code,
         cap=cfg.gates.unit_tests_max_files,
