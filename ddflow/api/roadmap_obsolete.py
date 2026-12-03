@@ -34,11 +34,10 @@ side effects are injectable for tests and fakes: ``runner(..., gates=, run=)`` a
 from __future__ import annotations
 
 import contextlib
-import shlex
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
 from ..core import defs as D
@@ -325,11 +324,7 @@ def _runs_pytest(command: str) -> bool:
     """Does the CONFIGURED command run pytest itself? (`testselect.run_command` would otherwise
     synthesize ``pytest -q`` for a pytest project whose command is ``make test``: a different
     runner, environment and options than the project's own.)"""
-    try:
-        tokens = shlex.split(command)
-    except ValueError:
-        return False
-    return any(PurePosixPath(t).name in ("pytest", "py.test") for t in tokens)
+    return TS.runs_pytest(command)
 
 
 def _default_run(cfg):

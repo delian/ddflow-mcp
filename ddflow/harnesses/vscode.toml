@@ -15,6 +15,7 @@ agents_md = "yes"
 claude_md = "yes"
 
 [hooks]
+# Shared with copilot.toml: hookwriters refuses installing both into the same file (B2e332f8357).
 style = "claude"
 file = ".github/hooks/ddflow.json"
 emitter = "json_context"
@@ -57,3 +58,8 @@ sources = ["https://code.visualstudio.com/docs/copilot/customization/mcp-servers
 record = "R-hx-copilot"
 unverified = ["headless", "worktree dir"]
 
+[facts."hooks.emitter"]
+s = "unverified"
+src = "https://code.visualstudio.com/docs/agents/reference/hooks-reference"
+d = "2026-12-01"
+note = "the reply carries the nested hookSpecificOutput (this page) and the Gemini decision keys of the shared variant; the newer harness page names a top-level permissionDecision, which is NOT sent; that the extra keys are ignored, and the terminal tool name, are not verified; not observed to block a live client"

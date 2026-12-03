@@ -192,6 +192,30 @@ def _one_item_and_gate(a, ids: list[str]) -> tuple[list[str], str] | None:
     """One item and the gate, or None with the refusal printed. `review <id> <gate>` spells
     the gate positionally; giving it twice names it twice."""
     gate = a.gate or ""
+    raw = list(getattr(a, "_argv", []) or [])
+    after_dash = set(raw[raw.index("--") + 1 :]) if "--" in raw else set()
+    bad = next(
+        (
+            tok
+            for i, tok in enumerate(ids)
+            if tok.startswith("-") and (i > 0 or tok not in after_dash)
+        ),
+        None,
+    )
+    if bad is not None:
+        print(
+            f"{bad!r} looks like a flag, not an item or gate name; "
+            "pass options like `--agent NAME` before `review` (e.g. `ddflow --agent NAME review ...`)",
+            file=sys.stderr,
+        )
+        return None
+    if gate.startswith("-"):
+        print(
+            f"{gate!r} looks like a flag, not a gate name; "
+            "pass options like `--agent NAME` before `review` (e.g. `ddflow --agent NAME review ...`)",
+            file=sys.stderr,
+        )
+        return None
     if len(ids) == _ITEM_AND_GATE:
         if gate and gate != ids[1]:
             print(f"the gate is given twice: {ids[1]!r} and --gate {gate!r}", file=sys.stderr)

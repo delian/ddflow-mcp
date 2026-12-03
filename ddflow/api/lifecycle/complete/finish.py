@@ -20,6 +20,7 @@ from ....services import session_note_report as FNR
 from ....services import umbrella as UM
 from ....services.export import refresh as RF
 from ....services.gates import skip_followup as SF
+from ....services.lanes.chain_writes import record_terminal
 from ..._base import _load_fresh
 from ...bug_reopen import refile_reported
 from ...report import item_report
@@ -172,7 +173,9 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
     tests = [regression_test] if isinstance(regression_test, str) else list(regression_test)
     closing = [t for t in tests if t.strip()] or [lint_exempt.strip()] * bool(lint_exempt.strip())
     pending = CM.open_bugs_of(st, item, cfg)
-    bad = _close_arg_refusal(repo, item, closing, pending, tests, lint_exempt, regression_test)
+    bad = _close_arg_refusal(
+        repo, item, closing, pending, tests, lint_exempt, regression_test, st=st, cfg=cfg
+    )
     if bad is not None:
         return bad
 
@@ -279,7 +282,8 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
     refiled = refile_reported(log, cfg, item, CM.reported_against(st, item, cfg))
     waiting = _waiters(repo, item)  # before the release: see `release`
 
-    log.append(
+    record_terminal(
+        log,
         "item.completed",
         item,
         {
@@ -307,6 +311,7 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
             # durable record (B-na-required-gate). Absent = none excused.
             **({"not_applicable": _na_map(v.na_evidence)} if v.na_evidence else {}),
         },
+        chain_ledger=cfg.lanes.chain_ledger,
     )
     L.release(log, item, note="completed")
     SF.settle_completed(log, st, cfg, item)

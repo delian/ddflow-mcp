@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "ci.progress_s"
+new = "30.0"
+why = "Seconds between the progress lines gate run ci prints to stderr while it queues for the full-suite lock or tests; 0 keeps it silent."
+impact = "additive"
