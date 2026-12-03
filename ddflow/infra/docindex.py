@@ -72,6 +72,15 @@ CREATE TRIGGER chunks_tri_ad AFTER DELETE ON chunks BEGIN
 """
 
 
+def file_generation(path: str | Path) -> tuple[int, int, int]:
+    """Read one file's cache-generation triple without implying approval authority."""
+    try:
+        info = Path(path).stat()
+    except OSError:
+        return (-1, -1, -1)
+    return (info.st_mtime_ns, info.st_size, info.st_ctime_ns)
+
+
 class DocIndexError(Exception):
     """The index could not be read or written; the message says what to do."""
 
@@ -132,15 +141,19 @@ def _jsonl_mtime(candidate: Path, root: Path) -> float | None:
         return None
 
 
-def read_transcript_bytes(candidate: Path, roots: Sequence[Path]) -> bytes:
-    """Read bytes only while the opened descriptor is the validated in-root regular file.
+def read_transcript_bytes(candidate: Path, roots: Sequence[Path] | None) -> bytes:
+    """Read an identity-checked regular transcript, within its allowed roots.
 
-    Path validation alone is a check/use race. Matching the opened descriptor to the current
-    in-root metadata also rejects an external open whose alias was restored before reading.
+    ``None`` deliberately means the legacy caller-selected-file case: only the resolved
+    parent is readable, and no native harness ownership is inferred. An empty sequence
+    grants no read scope. Path validation alone is a check/use race; the descriptor bound
+    to the opened regular file must remain the validated in-root source.
     """
     try:
-        boundaries = tuple(root.resolve() for root in roots)
         resolved = candidate.resolve()
+        boundaries = (
+            (resolved.parent,) if roots is None else tuple(root.resolve() for root in roots)
+        )
 
         def contained(path: Path) -> bool:
             return any(path.is_relative_to(root) for root in boundaries)

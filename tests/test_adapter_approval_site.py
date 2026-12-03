@@ -154,6 +154,31 @@ def test_restrictive_base_config_is_not_weakened_by_a_permissive_layer(tmp_path,
         assert site.forbidden(cfg, [layer], lambda path: data.copy()) is True
 
 
+@pytest.mark.skipif(
+    os.name != "posix", reason="POSIX dangling parent symlink semantics are required"
+)
+def test_a_dangling_layer_parent_link_fails_closed(tmp_path, monkeypatch):
+    monkeypatch.delenv("DDFLOW_APPROVALS_FORBID_CHAT_FOR_T3", raising=False)
+    parent = tmp_path / "dangling-parent"
+    parent.symlink_to(tmp_path / "missing-directory", target_is_directory=True)
+    layer = parent / "layer.toml"
+    assert (
+        SystemApprovalSite().forbidden(
+            Config(), [layer], lambda path: {"approvals": {"forbid_chat_for_t3": True}}
+        )
+        is True
+    )
+
+    parent.unlink()
+    plain_missing = tmp_path / "not-declared.toml"
+    assert (
+        SystemApprovalSite().forbidden(
+            Config(), [plain_missing], lambda path: {"approvals": {"forbid_chat_for_t3": True}}
+        )
+        is False
+    )
+
+
 def _replacement_layer_before_open(filename):
     path = Path(filename)
     real_open = os.open

@@ -558,6 +558,18 @@ def test_a_same_size_transcript_rewrite_invalidates_cache(cfg, monkeypatch):
     assert H._content_key(str(path))[3] != before_digest
 
 
+def test_cache_stat_key_delegates_metadata_to_docindex(monkeypatch):
+    calls = []
+
+    def generation(path):
+        calls.append(path)
+        return (1000, 24, 1001)
+
+    monkeypatch.setattr(H._cache, "file_generation", generation)
+    assert H._stat_key("declared/session.jsonl") == (1000, 24, 1001)
+    assert calls == ["declared/session.jsonl"]
+
+
 def test_transcript_caches_are_bounded_and_broken_files_are_skipped(cfg, monkeypatch):
     root = Path(cfg.approvals.transcript_dirs[0])
     good = _transcript(cfg, "good", [{"value": 1}])
@@ -570,15 +582,15 @@ def test_transcript_caches_are_bounded_and_broken_files_are_skipped(cfg, monkeyp
     cfg.approvals.transcript_dirs = ["~ddflow-no-such-user/transcripts", str(root)]
     assert H._files(cfg, 0) == [good]
     H._lines_cached.cache_clear()
-    real_read = Path.read_bytes
+    real_read = H._cache.read_transcript_bytes
 
-    def denied(self, *args, **kwargs):
+    def denied(path, roots):
         raise OSError("EMFILE")
 
-    monkeypatch.setattr(Path, "read_bytes", denied)
+    monkeypatch.setattr(H._cache, "read_transcript_bytes", denied)
     with pytest.raises(OSError, match="EMFILE"):
         H._lines(str(good))
-    monkeypatch.setattr(Path, "read_bytes", real_read)
+    monkeypatch.setattr(H._cache, "read_transcript_bytes", real_read)
     assert H._lines(str(good)) == ('{"value": 1}',)
     assert root.is_dir()  # the fabricated root, never a host transcript directory
 

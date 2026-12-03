@@ -52,6 +52,17 @@ def _layer_forbids(data: Any) -> bool:
     return value if isinstance(value, bool) else True
 
 
+def _dangling_layer_link(path: Path) -> bool:
+    """Dangling leaf and ancestor links differ from absent optional files."""
+    for candidate in (path, *path.parents):
+        try:
+            if candidate.is_symlink() and not candidate.exists():
+                return True
+        except (OSError, ValueError):
+            return True
+    return False
+
+
 class SystemApprovalSite:
     """The real process environment and configuration files."""
 
@@ -74,9 +85,9 @@ class SystemApprovalSite:
                         continue  # non-regular files are skipped without a blocking read
                 data = load(path)
             except FileNotFoundError:
-                if path.is_symlink():
+                if _dangling_layer_link(path):
                     return True
-                continue
+                continue  # an ordinary absent optional layer
             except (OSError, ValueError):
                 return True  # an unreadable layer may be the one that forbids
             if _layer_forbids(data):

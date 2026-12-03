@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from ....adapters.digest import hasher
-from ....infra.docindex import read_transcript_bytes
+from ....infra.docindex import file_generation, read_transcript_bytes
 
 #: Pending listings share only parsed results, not every file's decoded text.
 _SCANS: ContextVar[dict[tuple, Any] | None] = ContextVar("approval_scans", default=None)
@@ -53,11 +53,7 @@ def _batch_get(key: tuple, read: Callable[[], Any]) -> Any:
 
 
 def _stat_key(path: str) -> tuple[int, int, int]:
-    try:
-        st = Path(path).stat()
-    except OSError:
-        return (-1, -1, -1)  # no answer-bearing failed stat is claimed
-    return (st.st_mtime_ns, st.st_size, st.st_ctime_ns)
+    return file_generation(path)  # a failed stat never claims an answer generation
 
 
 def _read_content_source(
@@ -66,10 +62,7 @@ def _read_content_source(
     """One read yields stat, digest and decoded lines -- bytes are never re-read on a miss."""
     roots = _READ_ROOTS.get()
     try:
-        if roots is None:
-            content = Path(path).read_bytes()
-        else:
-            content = read_transcript_bytes(Path(path), roots)
+        content = read_transcript_bytes(Path(path), roots)
     except FileNotFoundError:
         content = b""
     digest = hasher(content, "blake2b", size=16).digest()
@@ -120,13 +113,11 @@ def _read_lines_cached(
     content_digest: bytes,
     bound: tuple[Path, ...] | None = None,
 ) -> tuple[str, ...]:
-    """Cache only bounded disk reads for this exact allowed-root scope."""
+    """Cache lines for the allowed roots, or a legacy direct caller's resolved file parent."""
     try:
-        if bound is not None:
-            return tuple(
-                read_transcript_bytes(Path(path), bound).decode("utf-8", "replace").splitlines()
-            )
-        return tuple(Path(path).read_text(encoding="utf-8", errors="replace").splitlines())
+        return tuple(
+            read_transcript_bytes(Path(path), bound).decode("utf-8", "replace").splitlines()
+        )
     except FileNotFoundError:
         return ()  # rotation is no answer; unrelated read errors are NOT cacheable negatives
 
