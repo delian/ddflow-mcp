@@ -358,6 +358,12 @@ def test_joined_punctuation_before_location_is_refused(repo):
         "`pytest -k probe`: checked, harmless; see a#d1.py",
         "`pytest -k probe`: checked, harmless; see a$d1.py",
         "`pytest -k probe`: checked, harmless; see a*d1.py",
+        "`pytest -k probe`: checked, harmless; see a**d1.py",
+        "`pytest -k probe`: checked, harmless; see name@@d1.py",
+        "`pytest -k probe`: checked, harmless; see a++d1.py",
+        "`pytest -k probe`: checked, harmless; see user.name+d1.py",
+        "`pytest -k probe`: checked, harmless; see v1.2~d1.py",
+        "`pytest -k probe`: checked, harmless; see foo()@d1.py",
     ):
         out = api.triage(
             repo,
