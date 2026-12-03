@@ -496,10 +496,10 @@ def test_an_incomplete_pipeline_opens_no_request(pr_repo):
     assert _state(repo).items["T1"].state != REVIEW
 
 
-def test_a_fix_task_with_an_open_bug_opens_its_request_and_closes_the_bug_after_landing(pr_repo):
+def test_a_fix_task_with_an_open_bug_opens_its_request_and_leaves_the_bug_open(pr_repo):
     """The bug stays open until the fix lands, and the request is what lands it: an open
-    bug must not stop the request from opening (B-pr-generated-fix-closure-cycle), yet
-    the completion still demands the regression test."""
+    bug must not stop the request from opening (B-pr-generated-fix-closure-cycle). Closure
+    after landing is the completion's open-bug blocker, untouched here."""
     repo, forge, _ = pr_repo
     code, out, err = run_cli(
         repo, "--json", "bug", "found", "--id", "BPR1", "--summary", "pr fixture bug",
