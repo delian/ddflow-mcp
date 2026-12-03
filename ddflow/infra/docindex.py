@@ -166,8 +166,9 @@ def transcript_files(roots: list[Path], since: float) -> list[Path]:
     link aliases stay inside their root; a link that escapes it is not an answer source.
     Sorting uses the mtime collected during validation, never a second stat/sort of a symlink.
     """
-    found: list[tuple[Path, float]] = []
+    ordered: list[tuple[Path, float]] = []
     for root in roots:
+        found: list[tuple[Path, float]] = []
         try:
             if not root.is_dir():
                 continue
@@ -176,8 +177,9 @@ def transcript_files(roots: list[Path], since: float) -> list[Path]:
                 if mtime is not None and mtime >= since:
                     found.append((candidate, mtime))
         except OSError:
-            continue
-    return [path for path, _ in sorted(found, key=lambda entry: entry[1])]
+            pass  # retain candidates already yielded by the interrupted traversal
+        ordered.extend(sorted(found, key=lambda entry: entry[1]))
+    return [path for path, _ in ordered]
 
 
 def capabilities() -> tuple[bool, bool]:

@@ -1101,6 +1101,40 @@ def test_disk_line_cache_keys_include_the_allowed_root_scope(tmp_path):
     assert cache._lines_cached.cache_info().hits == 1
 
 
+def test_per_root_mtime_order_survives_a_reader_error(monkeypatch, tmp_path):
+    import os
+
+    from ddflow.infra import docindex
+
+    first, second = tmp_path / "first", tmp_path / "second"
+    first.mkdir()
+    second.mkdir()
+    files = []
+    for root, count in ((first, 2), (second, 2)):
+        for index in range(1, count + 1):
+            candidate = root / f"{index}.jsonl"
+            candidate.write_text("{}\n", encoding="utf-8")
+            files.append(candidate)
+    for path, stamp in zip(files, (30, 40, 10, 20), strict=True):
+        os.utime(path, (stamp, stamp))
+    original = Path.rglob
+
+    def interrupted(root, pattern):
+        if root == first:
+            yield files[0]
+            yield files[1]
+            raise PermissionError("blocked after valid candidates")
+        yield from original(root, pattern)
+
+    monkeypatch.setattr(Path, "rglob", interrupted)
+    assert docindex.transcript_files([first, second], 0) == [
+        files[0],
+        files[1],
+        files[2],
+        files[3],
+    ]
+
+
 def test_typed_evidence_cannot_claim_an_inflated_harness_level(log, cfg):
     row = _file(log, cfg)
     row["min_level"] = 4
