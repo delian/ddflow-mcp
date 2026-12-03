@@ -1,4 +1,4 @@
-<!-- ddflow:begin drivers/implement-phase ddflow=0.2.15 fmt=1 sha=1e08e70637c3 -->
+<!-- ddflow:begin drivers/implement-phase ddflow=0.2.15 fmt=1 sha=952469fb57c4 -->
 # Driver: `implement phase <NAME>`
 
 **This file is the canonical, agent-agnostic driver.** Every agent — Claude Code, Gemini
@@ -458,11 +458,12 @@ compression.
 
 `ddflow cadence` also lists the weekly-by-default `roadmap_review` and the
 `phase_review:<phase>` and `roadmap_full_review` passes when due. Run
-`ddflow roadmap review run` for the routine mechanical queue review. Use
-`ddflow roadmap review full` for a read-only review, adding `--phase <phase>`
-to review one phase, then `ddflow roadmap review collect <run>` for its findings.
-Proposals wait for operator approval. `ddflow roadmap review rollback <run>`
-undoes a run if the affected items have stayed unchanged.
+`ddflow roadmap review run` for the routine mechanical queue review. For a
+read-only review, use `ddflow roadmap review full` for the whole roadmap or
+`ddflow roadmap review full --phase <phase>` for one phase, then use
+`ddflow roadmap review collect <run>` to gather findings. Proposals wait for
+operator approval. `ddflow roadmap review rollback <run>` undoes a run if the
+affected items have stayed unchanged.
 
 ---
 
