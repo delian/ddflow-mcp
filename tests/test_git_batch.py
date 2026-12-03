@@ -74,7 +74,7 @@ class _Spawns:
         monkeypatch.setattr(subprocess, "Popen", CountingPopen)
 
 
-_OID = re.compile(r"\b[0-9a-f]{7,64}\b")
+_OID = re.compile(r"\b[0-9a-f]{40}(?:[0-9a-f]{24})?\b")
 
 
 def _command_form(argv) -> str:
@@ -110,6 +110,8 @@ def test_spawn_signature_ignores_object_ids_but_not_real_differences():
     assert spawn_signature(one) == spawn_signature(two)
     assert spawn_signature(one) != spawn_signature(fixture("a" * 40, extra=True))
     assert "a" * 40 not in spawn_signature(one)
+    # a short hex-looking argument is a command difference, not an object id
+    assert spawn_signature([["git", "x", "deadbee"]]) != spawn_signature([["git", "x", "cafebab"]])
 
 
 def test_status_with_126_stale_leases_spawns_few_processes(repo, monkeypatch):
