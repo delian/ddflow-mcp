@@ -14,6 +14,7 @@ import shlex
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 from ...adapters.test_runner import Caps
 from .counts import counts_of, last_count_line
@@ -239,6 +240,25 @@ class DeclaredRunner:
         return False
 
 
+def _overrides(section: Any, kind: str, base: Spec, text: dict[str, str]) -> dict[str, Any]:
+    """The fields ``section`` sets over the preset ``base`` (``text``: its text knobs by field)."""
+    over: dict[str, Any] = {k: v for k, v in text.items() if v}
+    if section.failed_exit:  # 0: the kind's own (1 for most, 101 for cargo, 8 for ctest)
+        over["failed_exit"] = section.failed_exit
+    if section.id_separator != " ":
+        over["id_separator"] = section.id_separator
+    if section.stops_by_default:
+        over["stops_by_default"] = True
+    fmt = section.result_format
+    if fmt != "auto":
+        over["result_format"] = fmt
+    elif section.failure_regex and base.result_format == "auto":
+        over["result_format"] = "regex"
+    elif kind == "junit" and base.result_format == "auto":
+        over["result_format"] = "junit-xml"
+    return over
+
+
 def from_config(cfg: object) -> Spec | None:
     """The `Spec` ``[test_runner]`` declares for 'junit' / 'custom', or the preset of a built-in
     kind with its overrides; None for 'auto' and 'pytest'."""
@@ -250,7 +270,7 @@ def from_config(cfg: object) -> Spec | None:
     base = PRESETS.get(kind) or (Spec(kind) if kind in ("junit", "custom") else None)
     if base is None:
         return None
-    pick = {
+    text = {
         "match": section.match,
         "narrow": section.narrow_command,
         "collect": section.collect_command,
@@ -259,25 +279,8 @@ def from_config(cfg: object) -> Spec | None:
         "failure_regex": section.failure_regex,
         "ignore_pattern": section.ignore_pattern,
         "pass_regex": section.pass_regex,
+        "json_test": section.json_test_field,
+        "json_status": section.json_status_field,
+        "json_fail": section.json_fail_value,
     }
-    over = {k: v for k, v in pick.items() if v}
-    if section.failed_exit:  # 0: the kind's own (1 for most, 101 for cargo, 8 for ctest)
-        over["failed_exit"] = section.failed_exit
-    for key, value in (
-        ("json_test", section.json_test_field),
-        ("json_status", section.json_status_field),
-        ("json_fail", section.json_fail_value),
-    ):
-        if value:
-            over[key] = value
-    if section.id_separator != " ":
-        over["id_separator"] = section.id_separator
-    if section.stops_by_default:
-        over["stops_by_default"] = True
-    if section.result_format != "auto":
-        over["result_format"] = section.result_format
-    elif kind == "junit" and base.result_format == "auto":
-        over["result_format"] = "junit-xml"
-    if section.failure_regex and "result_format" not in over and base.result_format == "auto":
-        over["result_format"] = "regex"
-    return replace(base, **over)
+    return replace(base, **_overrides(section, kind, base, text))
