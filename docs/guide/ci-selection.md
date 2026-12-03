@@ -60,3 +60,23 @@ and the whole-suite runs take them).
 
 Prompt example: "how much does the always-run tier cost?" is `ddflow ci run --list-guards`;
 "cap the tier at ten minutes" is `ddflow config ci.guard_budget_s 600`.
+
+## Which change broke a test
+
+When a run over several merged changes fails, `ddflow bisect` says which change did it:
+
+```console
+$ ddflow bisect tests/test_report.py::test_totals --cmd 'pytest -q {tests}' --members v1.4..main
+```
+
+Only the failing tests are run (several ids comma-separated), never the suite, on subsets of
+the first-parent commits of the range: the commit before it plus the chosen changes, in a
+throwaway worktree. A merged item's commit is named by the item. A failure is run twice before
+it blames anyone, and `--max-runs` bounds the runs. Only the answer `found` names culprits and
+clears the others. A change that only adds (or moves) the failing test, without which it is not even there, is named as `context`: it is neither a culprit nor cleared. `undecided` (a subset cannot be built without a change left out),
+`not_reproducible` (flaky), `cap_reached` and `unavailable` leave every change a suspect;
+`preexisting` says the tests already failed before the range. The command must run pytest.
+This is a terminal and ddflow-internal operation: it has no MCP parameter (it runs tests for
+minutes).
+
+Prompt example: "which merge broke test_totals since v1.4?" is the command above.
