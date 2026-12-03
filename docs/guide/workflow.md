@@ -821,16 +821,23 @@ tests are found by what they read); a dedicated switch for the code half is file
   `.ddflow/`, so an event-log-only change counts) run `doc_pipeline`: no `unit_tests`, no `ci`.
   Empty `[gates].doc_globs` turns this off.
 * **Comment-only, format-only and docstring-only code**, with or without documents beside it,
-  run the task pipeline without `rubber_duck`, `critic` and `ci`. For format-only and
-  comment-only code its `unit_tests` gate runs nothing, recorded `passed` and covered by the
-  no-behaviour-change check, unless a test needs to run (below); a docstring-only edit keeps
-  the scoped selection. The proof is the Python AST: it must be equal at the base and at HEAD
-  (docstrings stripped for a docstring-only edit, and a docstring edit still runs the tests
-  the change reaches, since a test can read one as help text). A shebang, a file mode, a
-  symlink, a new file, a starred unpacking, an import reorder or any uncommitted work is
-  behaviour: the full pipeline applies.
+  run the task pipeline without `rubber_duck`, `critic` and `ci`. What a comment is comes from a
+  per-language descriptor (`ddflow/services/commentsyntax.py`: Python, C/C++, Rust, Go,
+  JavaScript/TypeScript, Java/Kotlin/C#/Swift/Scala), never from one language's syntax. Python is
+  proven on its parse tree (equal at the base and at HEAD; a docstring edit is the "docstring"
+  kind). The other languages use a conservative text rule: only blank lines and WHOLE-LINE
+  comments may differ, doc comments (`///`, `/** */`) are the "docstring" kind, and a trailing
+  comment, any reformatting, a file that may hold a multi-line string and any comment a tool
+  reads (`noqa`, `nolint`, `eslint`, `//go:`, `#pragma` and the like, moved or not) is behaviour.
+  A language with no descriptor is code: never trivial. For format-only and comment-only code the
+  `unit_tests` gate runs nothing, recorded `passed` and covered by the no-behaviour-change check,
+  unless a test needs to run (below); a docstring-kind edit keeps the scoped selection. A shebang,
+  a file mode, a symlink, a new file, or any uncommitted work is behaviour too: the full
+  pipeline applies.
 * **Unless a test reads what changed.** A document, template, golden or the README a test
-  opens by its path is not irrelevant (lesson L0fcf86afa6: a docs edit broke main through
+  opens by its path (a test in any language: Python tests by the reads index, every test file,
+  by `test_*`, `*_test.*`, `*.spec.*` or a `tests/` directory, by spelling the path or its base
+  name) is not irrelevant (lesson L0fcf86afa6: a docs edit broke main through
   such a test). The tests that read a changed path (`[gates].unit_tests_reads_index`, on by
   default) and the test files the change edits run; a docs-only item then owes `unit_tests`
   too, scoped to exactly those tests. Never the whole suite.

@@ -200,3 +200,84 @@ def test_a_test_that_reads_a_changed_test_file_runs_with_it(repo):
     sc = _scope(repo, cfg)
     assert sc.scope == "selected", (sc.scope, sc.why)
     assert {t.path for t in sc.tests} == {"tests/test_payload.py", "tests/test_source.py"}
+
+
+# -- generic across languages: no Python syntax in the classification ----------------------------
+from ddflow.services import commentsyntax as CSX  # noqa: E402
+
+RUST_OLD = "// old note\nfn main() {\n    run();\n}\n"
+RUST_NEW = "// new note\n\n\nfn main() {\n    run();\n}\n"
+
+
+def _kind(path: str, old: str, new: str) -> str:
+    syn = CSX.syntax_for(path)
+    return CSX.text_kind(old, new, syn) if syn else ""
+
+
+def test_a_whole_line_comment_edit_is_trivial_in_c_like_languages():
+    for path in ("a.rs", "a.go", "a.cpp", "a.h", "a.js", "a.ts", "A.java"):
+        assert _kind(path, RUST_OLD, RUST_NEW) == "comment", path
+
+
+def test_a_doc_comment_edit_is_docstring_kind_not_comment():
+    old = "/// Adds one.\nfn add() {}\n"
+    new = "/// Adds two.\nfn add() {}\n"
+    assert _kind("a.rs", old, new) == "docstring"  # a doc comment is read by doc tests
+    assert _kind("a.js", "/** a */\nf()\n", "/** b */\nf()\n") == "docstring"
+
+
+def test_code_trailing_comments_and_formatting_are_never_trivial_off_python():
+    assert _kind("a.go", "x := 1\n", "x := 2\n") == ""
+    assert _kind("a.go", "x := 1 // a\n", "x := 1 // b\n") == ""  # trailing: unreadable
+    assert _kind("a.go", "x := 1\n", "x  :=  1\n") == ""  # format-only: not proven
+    assert _kind("a.rs", "fn a() {}\n", "fn a() {}\nfn b() {}\n") == ""
+
+
+def test_a_block_comment_edit_is_trivial_and_code_after_it_is_not():
+    assert _kind("a.c", "/* a\n b */\nint x;\n", "/* c\n d */\nint x;\n") == "comment"
+    assert _kind("a.c", "/* a */ int x;\n", "/* b */ int x;\n") == ""
+    assert _kind("a.c", "/* a\n b */ int x;\n", "/* a\n c */ int x;\n") == ""
+
+
+def test_a_file_that_may_hold_a_multiline_string_is_not_judged():
+    old = "let s = `\n// not a comment\n`;\n"
+    new = "let s = `\n// a changed line\n`;\n"
+    assert _kind("a.js", old, new) == ""
+    assert _kind("a.rs", 'let s = "\n// x\n";\n', 'let s = "\n// y\n";\n') == ""
+
+
+def test_a_tool_read_comment_is_never_trivial_in_any_language():
+    assert _kind("a.go", "//go:generate a\nfunc f() {}\n", "//go:generate b\nfunc f() {}\n") == ""
+    assert _kind("a.js", "// eslint-disable-next-line\nf()\n", "f()\n") == ""
+    assert _kind("a.cpp", "// NOLINT\nf();\n", "f();\n") == ""
+
+
+def test_an_unknown_language_is_code_never_trivial(repo):
+    cfg = _with_ci(Config.load(repo))
+    it = _worktree_change(repo, "src/mod.rb", "x = 1\n# a\n", "x = 1\n# b\n")
+    assert CSX.syntax_for("src/mod.rb") is None
+    assert not diff_is_trivial(it, cfg, repo, _paths(repo, it))
+
+
+def test_a_rust_comment_edit_runs_the_trivial_tier_end_to_end(repo):
+    cfg = _with_ci(Config.load(repo))
+    it = _worktree_change(repo, "src/lib.rs", RUST_OLD, RUST_NEW)
+    assert diff_is_trivial(it, cfg, repo, _paths(repo, it))
+    pipe = _status(repo, cfg).pipeline
+    assert "ci" not in pipe and "critic" not in pipe, pipe
+    sc = _scope(repo, Config.load(repo))
+    assert sc.scope == "covered", (sc.scope, sc.why)
+
+
+def test_a_go_test_that_names_a_changed_doc_is_found_without_pytest_names(repo):
+    cfg = _with_ci(Config.load(repo))
+    run_cli(repo, "init")
+    _commit(
+        repo,
+        "pkg/doc_check_test.go",
+        'package pkg\n\nfunc TestDoc(t *testing.T) { os.ReadFile("docs/guide.md") }\n',
+    )
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "docs/**")
+    assert run_cli(repo, "claim", "T1", agent="a1")[0] == 0
+    _add_commit(_tree(repo), "docs/guide.md", "words\n")
+    assert "unit_tests" in _status(repo, cfg).pipeline

@@ -18,6 +18,8 @@ from ..core.bookkeeping import is_state
 from ..core.globs import inside
 from ..core.model import Item
 from ..infra import worktree as W
+from . import commentsyntax as CS
+from . import testreach as TR
 from .ci import testscope_reads as READS
 from .testselect import is_test_file
 
@@ -107,11 +109,13 @@ def trivial_kind(item: Item, cfg: Config, repo, paths: list[str] | None) -> str:
 
 def _inert_paths(cfg: Config, paths: list[str]) -> set[str]:
     """The ``paths`` that are no code: ddflow's own records and `[gates].doc_globs` documents
-    other than Python files. Beside format-only code they do not stop the trivial tier."""
+    that are not source in a language `commentsyntax` describes. Beside format-only code they do
+    not stop the trivial tier."""
     return {
         p
         for p in paths
-        if is_state(p) or (not p.endswith(".py") and any(inside(p, d) for d in cfg.gates.doc_globs))
+        if is_state(p)
+        or (CS.syntax_for(p) is None and any(inside(p, d) for d in cfg.gates.doc_globs))
     }
 
 
@@ -176,15 +180,6 @@ def _py_ast_equal(before: bytes, after: bytes, docstrings: bool = False) -> bool
     return seen is not None and seen == _directives(after)
 
 
-#: A comment a tool READS: a lint or type suppression, a formatter switch, an encoding cookie.
-#: Removing or adding one changes what lint, the type checker or Python itself reports, so a
-#: comment edit that touches one is no "comment-only" change.
-_DIRECTIVE = re.compile(
-    r"noqa|type:|pragma|pylint|nosec|fmt:|isort:|ruff:|mypy:|pyright:|coding[:=]|flake8|bandit",
-    re.IGNORECASE,
-)
-
-
 def _directives(src: bytes) -> list[tuple[str, str]] | None:
     """The comments of ``src`` that a tool reads, each with the physical line it sits on (a
     suppression moved to another line suppresses something else), in order; None when it cannot
@@ -194,7 +189,7 @@ def _directives(src: bytes) -> list[tuple[str, str]] | None:
         return [
             (t.string, t.line.strip())
             for t in toks
-            if t.type == tokenize.COMMENT and _DIRECTIVE.search(t.string)
+            if t.type == tokenize.COMMENT and CS.DIRECTIVE.search(t.string)
         ]
     except (tokenize.TokenError, SyntaxError, IndentationError, ValueError):
         return None
@@ -255,9 +250,34 @@ def _is_format_or_comment(tree, base: str, paths: list[str], inert: set[str]) ->
     tracked = W.git(tree, "diff", "HEAD", "--", *(f":(literal){p}" for p in paths))
     if not tracked.ok or tracked.out.strip():
         return ""
-    if _ast_unchanged(tree, base, code):
-        return "comment"
-    return "docstring" if _ast_unchanged(tree, base, code, docstrings=True) else ""
+    kinds = [_path_kind(tree, base, p) for p in code]
+    if not all(kinds):
+        return ""
+    return "docstring" if "docstring" in kinds else "comment"
+
+
+def _path_kind(tree, base: str, path: str) -> str:
+    """ "comment", "docstring" or "" for one changed source file: Python by its parse tree, any
+    other language `commentsyntax` describes by its whole-line-comment rule, an unknown language
+    as code. A file that is no regular file, changed mode, is new or unreadable is code."""
+    syn = CS.syntax_for(path)
+    if syn is None:
+        return ""
+    if not _is_regular(tree, base, path) or not _is_regular(tree, "HEAD", path):
+        return ""
+    if _mode(tree, base, path) != _mode(tree, "HEAD", path):
+        return ""
+    if syn.exact == "python":
+        if _ast_unchanged(tree, base, [path]):
+            return "comment"
+        return "docstring" if _ast_unchanged(tree, base, [path], docstrings=True) else ""
+    before, after = _show(tree, base, path), _show(tree, "HEAD", path)
+    if before is None or after is None:
+        return ""
+    try:
+        return CS.text_kind(before.decode("utf-8"), after.decode("utf-8"), syn)
+    except UnicodeDecodeError:
+        return ""
 
 
 def diff_is_docs_only(item: Item, cfg: Config, paths: list[str] | None) -> bool:
@@ -276,26 +296,74 @@ def diff_is_docs_only(item: Item, cfg: Config, paths: list[str] | None) -> bool:
     return all(is_state(p) or any(inside(p, d) for d in cfg.gates.doc_globs) for p in paths)
 
 
+#: A base name this short (`a.h`) is inside too many sources to mean a read.
+_MIN_NAME = 4
+_TEST_DIRS = frozenset({"test", "tests", "__tests__", "spec", "specs", "t"})
+_TEST_NAME = re.compile(r"(?:^test_|_tests?\.|\.tests?\.|_spec\.|\.spec\.|Tests?\.[A-Za-z]+$)")
+
+
+def is_test_path(path: str) -> bool:
+    """Whether ``path`` is a test in any language: a known test file name (pytest, Jest, Go), a
+    `test_*`/`*_test.*`/`*.spec.*` style name, or a file under a `tests`-like directory."""
+    parts = path.split("/")
+    return (
+        is_test_file(path)
+        or bool(_TEST_NAME.search(parts[-1]))
+        or any(d in _TEST_DIRS for d in parts[:-1])
+    )
+
+
+def _names(text: str, path: str) -> bool:
+    """Whether test source ``text`` spells ``path`` (or, for a path in a directory, its base
+    name): a language-neutral read of a file by its name."""
+    base = path.rsplit("/", 1)[-1]
+    return path in text or (len(base) >= _MIN_NAME and base in text)
+
+
 def tests_reading(
     cfg: Config, tree: Path, paths: list[str]
 ) -> tuple[dict[str, str], dict[str, str]]:
     """``(picked, cut)`` test files and why, for a change that alters no behavior: the tests that
     READ a changed file (`[gates].unit_tests_reads_index`: a doc, a template, a golden, the README,
     lesson L0fcf86afa6) and the test files the change itself edits. Nothing else can fail on it,
-    so nothing else runs. ``cut`` holds the readers past `[gates].unit_tests_max_files`."""
+    so nothing else runs. ``cut`` holds the readers past `[gates].unit_tests_max_files`.
+
+    Tests are found in every language, not by pytest file names: a Python test by the reads index
+    (paths it opens, globs, owned goldens), and any test file by spelling the changed path or its
+    base name in its source."""
     code = [p for p in paths if not is_state(p)]
-    picked = {p: "a test file the change edits" for p in code if is_test_file(p)}
+    picked = {p: "a test file the change edits" for p in code if is_test_path(p)}
     if cfg.gates.unit_tests_reads_index != "on":
         return picked, {}
     listed = GIT.files(tree, "all") or []
-    tests = [p for p in sorted(set(listed)) if is_test_file(p)]
+    tests = [p for p in sorted(set(listed)) if is_test_path(p)]
     found, cut = READS.readers(
-        READS.build(tree, tests), code,
+        READS.build(tree, [t for t in tests if t.endswith(".py")]), code,
         cap=cfg.gates.unit_tests_max_files,
     )  # fmt: skip
-    for test, why in found.items():
-        picked.setdefault(test, why)
+    found.update(_spelling_tests(tree, tests, code, skip=set(found) | set(picked)))
+    cap = cfg.gates.unit_tests_max_files
+    for test, why in sorted(found.items()):
+        if cap > 0 and len(picked) >= cap:
+            cut.setdefault(test, f"{why} (over the fan-out cap)")
+        else:
+            picked.setdefault(test, why)
     return picked, {t: w for t, w in cut.items() if t not in picked}
+
+
+def _spelling_tests(
+    tree: Path, tests: list[str], code: list[str], skip: set[str]
+) -> dict[str, str]:
+    """The ``tests`` (not in ``skip``) whose source spells one of the changed paths ``code``."""
+    out: dict[str, str] = {}
+    for test in tests:
+        if test in skip:
+            continue
+        text = TR.read_text_or_empty(Path(tree) / test)
+        hit = next((c for c in code if c != test and _names(text, c)), None)
+        if hit is not None:
+            out[test] = f"names {hit}"
+    return out
 
 
 def _with_readers(
