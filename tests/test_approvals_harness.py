@@ -797,3 +797,28 @@ def test_harness_imports_no_http_roots_and_holds_no_http_home_entry():
         if e.split(" -> ")[0] == "ddflow.services.approvals.harness"
     ]
     assert not stale, f"stale http-home entry for a module that imports none of it: {stale}"
+
+
+def test_a_reply_proof_resolves_its_harness_from_descriptor_transcript_roots(tmp_path, monkeypatch):
+    """The harness a legacy or namespaced reply proof names is read from the descriptors'
+    transcript roots, not a name written in the code: any id works, a foreign root does not."""
+    root = tmp_path / "sessions"
+    root.mkdir()
+    rollout = root / "rollout-1.jsonl"
+    rollout.write_text("{}\n")
+    monkeypatch.setattr(
+        H.harnessreg,
+        "load",
+        lambda: [SimpleNamespace(id="acme", transcripts=SimpleNamespace(root=(str(root),)))],
+    )
+    hit = H.Attested(
+        tool_use_id=f"{H.CODEX_WORK_QUESTION}:c1:0",
+        answer="y",
+        at="2026-10-23T10:00:02Z",
+        file=str(rollout),
+    )
+    assert H._proves(hit, "acme:c1:0")
+    assert H._proves(hit, hit.tool_use_id)  # legacy: the owner of the file's root
+    assert not H._proves(hit, "other:c1:0")
+    foreign = H.Attested(hit.tool_use_id, "y", hit.at, str(tmp_path / "rollout-2.jsonl"))
+    assert not H._proves(foreign, hit.tool_use_id)

@@ -626,6 +626,20 @@ def find(cfg: Config, row: dict[str, Any], *, typed_only: bool = False) -> Attes
     return hits[-1] if hits else None
 
 
+def _transcript_owner(source: str) -> str | None:
+    """The id of the harness whose descriptor `[transcripts].root` holds ``source`` (a fact
+    read from the descriptors, never a name written here), or None."""
+    try:
+        path = Path(source).expanduser().resolve()
+        for h in harnessreg.load():
+            for root in h.transcripts.root if h.transcripts else ():
+                if path.is_relative_to(Path(root).expanduser().resolve()):
+                    return h.id
+    except (OSError, ValueError):
+        return None
+    return None
+
+
 def _proves(hit: Attested, proof: Any, cfg: Config | None = None) -> bool:
     """Whether ``hit`` is the answer the recorded ``proof`` names. A reply-tool proof recorded
     before the tool named it holds its harness's id there, with the same ``<call>:<index>``.
@@ -634,23 +648,21 @@ def _proves(hit: Attested, proof: Any, cfg: Config | None = None) -> bool:
     namespace, _, recorded = str(proof).partition(":")
     if hit.tool_use_id == str(proof) and tool != CODEX_WORK_QUESTION:
         return True
-    if hit.tool_use_id == str(proof):
-        namespace = "codex"
-        recorded = place
-    if namespace != "codex":
-        return False
-    if tool != CODEX_WORK_QUESTION or recorded != place:
-        return False
     source = hit.file.strip()
     if not source:
+        return False
+    if hit.tool_use_id == str(proof):
+        namespace = _transcript_owner(source) or ""
+        recorded = place
+    if tool != CODEX_WORK_QUESTION or recorded != place:
+        return False
+    owner = next((h for h in harnessreg.load() if h.id == namespace and h.transcripts), None)
+    if owner is None:
         return False
     source_name = Path(source).name.lower()
     if not (source_name.startswith("rollout-") and source_name.endswith(".jsonl")):
         return False
-    roots: list[str] = []
-    codex = next((h for h in harnessreg.load() if h.id == "codex"), None)
-    if codex is not None and codex.transcripts:
-        roots.extend(codex.transcripts.root)
+    roots: list[str] = list(owner.transcripts.root) if owner.transcripts else []
     if cfg is not None:
         roots.extend(cfg.approvals.transcript_dirs)
     if not roots:
