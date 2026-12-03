@@ -516,6 +516,12 @@ def test_a_fix_task_with_an_open_bug_opens_its_request_and_leaves_the_bug_open(p
     # the completion still refuses without the regression test: closure stays required
     code, out, err = run_cli(repo, "complete", fix, "--check")
     assert code == 1 and "fixes open bug(s) BPR1" in out + err, out + err
+    # and once the request actually lands, the sync does not complete it past the open bug
+    forge.approve(1)
+    run_cli(repo, "pr", "sync")
+    assert forge.calls("pr", "merge"), "the request lands"
+    assert _state(repo).items[fix].state != "done"
+    assert _state(repo).bugs["BPR1"].open
 
 
 def test_an_unreachable_forge_is_exit_2_and_changes_nothing(pr_repo):
