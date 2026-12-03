@@ -381,3 +381,11 @@ def test_a_directive_moved_from_trailing_to_own_line_is_not_trivial_even_with_tr
 def test_a_go_block_form_line_directive_is_never_trivial():
     old = '/*line foo.go:10*/\npanic("x")\n'
     assert _kind("a.go", old, old.replace(":10", ":20")) == ""
+
+
+def test_a_raw_string_cgo_import_and_a_plain_go_c_literal_both_fail_closed():
+    pre = "/*\nstatic int answer(void) { return 41; }\n*/\n"
+    src = "package p\n" + pre + "import `C`\n"
+    assert _kind("a.go", src, src.replace("41", "42")) == ""  # backtick: multi-line-string marker
+    lit = 'package p\nvar g = "C"\n// old\n'
+    assert _kind("a.go", lit, lit.replace("old", "new")) == ""  # over-vetoed: runs tests, safe
