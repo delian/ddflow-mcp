@@ -86,17 +86,19 @@ def _landed_unrecorded(repo: Path, it, wt: W.Worktree) -> bool:
 def _gated_at(repo: Path, it, head: str) -> bool:
     """Is ``head`` consistent with the commits ``it``'s own gates were recorded on?
 
-    True when a commit a gate named is ``head`` or one it descends from (the landing may add a
-    commit after the gates ran), or when no gate named a commit at all (gates off, or a landing
-    forced past them: nothing can say otherwise). False only when gates DID name commits and
-    none is in the branch's history: the branch was reset or recycled since, which is how a
-    branch holding nothing of the item's differs from the one that landed."""
+    True when no gate named a commit at all (gates off, or a landing forced past them: nothing
+    can say otherwise). Otherwise True only when a gate named one of the item's OWN commits --
+    beyond the fork point `it.base_sha`, so a gate run before the first commit says nothing --
+    that is ``head`` or in its history (the landing may add a commit after the gates ran).
+    False when gates named commits and none qualifies: the branch was reset or recycled since,
+    which is how a branch holding nothing of the item's differs from the one that landed."""
     named = False
     for rec in it.gates.values():
         was = normal_fingerprint(((rec.evidence if rec else None) or {}).get("tree_sha", "") or "")
         if at := head_of(was):
             named = True
-            if not lost_branch(at, repo, head):  # False too when git cannot tell
+            own = lost_branch(at, repo, it.base_sha)  # not behind the fork point: the item's own
+            if own and not lost_branch(at, repo, head):  # False too when git cannot tell
                 return True
     return not named
 

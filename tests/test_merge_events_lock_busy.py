@@ -159,18 +159,31 @@ def test_the_gate_footprint_needs_a_commit_only_when_gates_named_one(repo):
 
     from ddflow.api.lifecycle.merge_landing import _gated_at
 
-    tip = subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "HEAD"], check=True, capture_output=True, text=True
-    ).stdout.strip()
-    at = lambda sha: NS(gates={"g": NS(evidence={"tree_sha": f"{sha[:12]}+clean"})})  # noqa: E731
-    assert _gated_at(repo, NS(gates={}), tip), "no gates, nothing to contradict"
-    assert _gated_at(repo, NS(gates={"g": NS(evidence={})}), tip), "gates named no commit"
-    assert _gated_at(repo, at(tip), tip), "a gate named this tip"
+    def rev():
+        return subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    base = rev()
+    git(repo, "commit", "-q", "--allow-empty", "-m", "item work")
+    work = rev()
     git(repo, "commit", "-q", "--allow-empty", "-m", "later")
-    later = subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "HEAD"], check=True, capture_output=True, text=True
-    ).stdout.strip()
-    assert _gated_at(repo, at(tip), later), "a gate named a commit the tip descends from"
+    later = rev()
+
+    def item(*named):
+        gates = {
+            f"g{n}": NS(evidence={"tree_sha": f"{sha[:12]}+clean"}) for n, sha in enumerate(named)
+        }
+        return NS(base_sha=base, gates=gates)
+
+    assert _gated_at(repo, item(), later), "no gates, nothing to contradict"
+    assert _gated_at(repo, NS(base_sha=base, gates={"g": NS(evidence={})}), later), "none named"
+    assert _gated_at(repo, item(work), later), "a gate named the item's commit, in the history"
+    assert _gated_at(repo, item(later), later), "a gate named this tip"
+    assert not _gated_at(repo, item(base), later), "a gate run before the first commit says nothing"
     other = subprocess.run(  # a commit with no relation to the history: the branch was recycled
         [
             "git",
@@ -185,4 +198,4 @@ def test_the_gate_footprint_needs_a_commit_only_when_gates_named_one(repo):
         capture_output=True,
         text=True,
     ).stdout.strip()
-    assert not _gated_at(repo, at(other), later), "gates named a commit not in the history"
+    assert not _gated_at(repo, item(other), later), "gates named a commit not in the history"
