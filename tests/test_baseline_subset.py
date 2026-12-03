@@ -148,3 +148,9 @@ def test_a_list_cut_in_the_middle_by_pytest_is_never_read_as_a_subset():
 def test_a_repeated_item_is_not_a_subset_of_the_base_list():
     assert _differs("assert not ['a', 'b', 'a']", "assert not ['a', 'b', 'c']")
     assert _differs("assert not ['a', 'a', 'b']", "assert not ['a', 'b', ...]")
+
+
+def test_an_item_that_only_looks_like_an_element_inside_another_item_is_not_proof():
+    assert _differs("assert not ['a']", "assert not [\", 'a', \", ...]")
+    assert not _differs("assert not ['a']", "assert not ['a', 'b', ...]")
+    assert _differs("assert not ['b']", "assert not ['a', 'te...st', 'b']")  # past the cut: unread

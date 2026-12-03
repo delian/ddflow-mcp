@@ -303,8 +303,7 @@ def _list_subset(branch: str, base: str) -> bool:
     non-empty sub-multiset of the base's (an improvement, B139a31c008)? Same text around the
     list. A whole base list also needs a number in that text to shrink only by the items
     removed (`_head_shrinks`). A base list that pytest or reprlib CUT (it holds an ellipsis,
-    anywhere) cannot be counted, but an item of the branch that stands in it verbatim, as an
-    element of its own, is proven; the text before the list must then be equal. A branch list
+    anywhere) cannot be counted, but a branch item among its leading whole elements (`_shown`) is proven; the text before the list must then be equal. A branch list
     that is itself cut proves nothing."""
     a, b = _list_parts(branch), _list_parts(base)
     mine = _tokens(a[1]) if a else None
@@ -317,14 +316,24 @@ def _list_subset(branch: str, base: str) -> bool:
         )
     if _ELLIPSIS not in b[1] or a[0] != b[0]:
         return False
-    return all(_stands_in(t, n, b[1]) for t, n in Counter(mine).items())
+    return not Counter(mine) - Counter(_shown(b[1]))
 
 
-def _stands_in(token: str, times: int, body: str) -> bool:
-    """Does the quoted ``token`` stand ``times`` times in ``body`` as a whole element (after
-    ``[`` or a comma separator, before the next one or the end)?"""
-    seen = re.findall(r"(?:^|, )" + re.escape(token) + r"(?=, |$)", body)
-    return len(seen) >= times
+def _shown(body: str) -> list[str]:
+    """The quoted items at the start of a CUT list body that are surely whole elements: read
+    left to right, each after a ``, `` separator, up to the first item that holds the cut (an
+    ellipsis) or the first text that is not a separator. Past the cut pytest's repr has lost
+    quotes, so nothing there pairs reliably and none of it is read."""
+    out: list[str] = []
+    pos = 0
+    for m in _ITEM.finditer(body):
+        if body[pos : m.start()] not in ("", ", ") or (pos and not body[pos : m.start()]):
+            break
+        if _ELLIPSIS in m.group(0):
+            break
+        out.append(m.group(0))
+        pos = m.end()
+    return out
 
 
 def _in_list_line(line: str, base_lines: list[str]) -> bool:
