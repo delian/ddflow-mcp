@@ -149,14 +149,68 @@ def _vendor_key_nodes(tree: ast.AST) -> set[int]:
     return nodes
 
 
-def sites(source: str, ids: set[str], roots: set[str], skip_vendor_keys: bool = False) -> list[int]:
+_CHAIN_FIELDS = frozenset({"chain", "next_item"})
+_PROGRESS_FIELDS = frozenset({"assignment", "item"})
+_LANE_VIEW = "ddflow/api/lane_views.py"
+_CHAIN_RECORDS = "ddflow/services/lanes/chain_records.py"
+_LANES_DECLARATION = "ddflow/surfaces/declared/lanes.py"
+_SESSION_DECLARATION = "ddflow/surfaces/declared/records/sessions.py"
+_CHAIN_MODULES = {_LANE_VIEW, _CHAIN_RECORDS, _LANES_DECLARATION, _SESSION_DECLARATION}
+
+
+def _cursor_field(fields: list[ast.expr | None], *signatures: frozenset[str]) -> set[int]:
+    literal = {
+        node.value: node
+        for node in fields
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    }
+    cursor = literal.get("cursor")
+    return (
+        {id(cursor)}
+        if cursor is not None and any(s <= literal.keys() for s in signatures)
+        else set()
+    )
+
+
+def _lane_cursor_nodes(rel: str, tree: ast.AST) -> set[int]:
+    """The cursor key in lane progress records and their wire shapes."""
+    if rel not in _CHAIN_MODULES:
+        return set()
+    nodes: set[int] = set()
+    for node in ast.walk(tree):
+        match node:
+            case ast.Dict(keys=fields) if rel == _LANE_VIEW:
+                nodes.update(_cursor_field(fields, _CHAIN_FIELDS))
+            case ast.Dict(keys=fields) if rel == _CHAIN_RECORDS:
+                nodes.update(_cursor_field(fields, _CHAIN_FIELDS, _PROGRESS_FIELDS))
+            case ast.keyword(arg="payload", value=ast.Tuple(elts=fields)) if (
+                rel == _LANES_DECLARATION
+            ):
+                nodes.update(_cursor_field(fields, _CHAIN_FIELDS))
+            case ast.Assign(
+                targets=[ast.Name(id="_ASSIGN_KEYS")], value=ast.Tuple(elts=fields)
+            ) if rel == _SESSION_DECLARATION:
+                nodes.update(_cursor_field(fields, _CHAIN_FIELDS))
+            case ast.Call(
+                func=ast.Attribute(
+                    value=ast.Attribute(value=ast.Name(id="event"), attr="data"), attr="get"
+                ),
+                args=[ast.Constant(value="cursor") as field],
+            ) if rel == _CHAIN_RECORDS:
+                nodes.add(id(field))
+    return nodes
+
+
+def sites(
+    source: str, ids: set[str], roots: set[str], skip_vendor_keys: bool = False, *, rel: str = ""
+) -> list[int]:
     """Line numbers of the string constants that name an agent or sit under an agent's directory.
 
     With ``skip_vendor_keys``, the ``FAMILY_HINTS`` key nodes -- a different domain -- are not
     sites even when their value equals a descriptor id.
     """
     tree = ast.parse(source)
-    skip = _docstrings(tree)
+    skip = _docstrings(tree) | _lane_cursor_nodes(rel, tree)
     if skip_vendor_keys:
         skip |= _vendor_key_nodes(tree)
     found = []
@@ -175,7 +229,9 @@ def _module_sites(rel: str, source: str, ids: set[str], roots: set[str]) -> int:
     exempted -- a domain apart from the harness descriptors (Bd567efa0b3).
     """
     return len(
-        sites(source, ids, roots, skip_vendor_keys=(rel == "ddflow/config_sections/agent.py"))
+        sites(
+            source, ids, roots, skip_vendor_keys=(rel == "ddflow/config_sections/agent.py"), rel=rel
+        )
     )
 
 
@@ -223,6 +279,45 @@ def test_the_detector_can_fail():
     assert sites('D = ".claude"\n', ids, roots) == [1]
     assert sites('D = "x/.claude"\n', ids, roots) == []  # a path component, not a root
     assert sites('"""claude"""\ndef f():\n    """.claude/x"""\n', ids, roots) == []
+
+
+def test_lane_chain_cursor_fields_are_not_agent_sites():
+    cases = {
+        "ddflow/api/lane_views.py": 'row = {"chain": [], "cursor": None, "next_item": None}',
+        "ddflow/services/lanes/chain_records.py": (
+            'row = {"chain": [], "cursor": 0, "next_item": ""}\n'
+            'progress = {"assignment": "A", "item": "T", "cursor": 1}\n'
+            'position = event.data.get("cursor")'
+        ),
+        "ddflow/surfaces/declared/lanes.py": (
+            'Command(payload=("lane", "chain", "cursor", "next_item"))'
+        ),
+        "ddflow/surfaces/declared/records/sessions.py": (
+            '_ASSIGN_KEYS = ("lane", "chain", "cursor", "next_item")'
+        ),
+    }
+    genuine_sites = '\nharness = "cursor"\nsettings = ".cursor/mcp.json"\n'
+    for rel, source in cases.items():
+        assert _module_sites(rel, source + genuine_sites, {"cursor"}, {".cursor/"}) == 2, rel
+    assert (
+        _module_sites("ddflow/unrelated.py", cases["ddflow/api/lane_views.py"], {"cursor"}, set())
+        == 1
+    )
+    assert (
+        _module_sites(
+            "ddflow/services/lanes/chain_records.py", 'harnesses.get("cursor")', {"cursor"}, set()
+        )
+        == 1
+    )
+    assert (
+        _module_sites(
+            "ddflow/api/lane_views.py",
+            'row = {"chain": [], "cursor": "cursor", "next_item": ""}',
+            {"cursor"},
+            set(),
+        )
+        == 1
+    )
 
 
 def test_family_hints_vendor_keys_are_not_agent_sites():
