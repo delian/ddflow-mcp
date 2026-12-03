@@ -42,13 +42,30 @@ def _capture_review_edits(
         return _review_patch(tree, head, exclude)
     # Register additions in a private index so the author's next commit is unaffected.
     with fsio.scratch_dir("ddflow-review-index-") as tmp:
-        env = {"GIT_INDEX_FILE": str(tmp / "index")}
-        initial = GIT.run(tree, "read-tree", head, env=env)
-        if not initial.ok:
-            return initial
+        index = tmp / "index"
+        env = {"GIT_INDEX_FILE": str(index)}
+        original = GIT.run(tree, "rev-parse", "--path-format=absolute", "--git-path", "index")
+        if not original.ok:
+            return original
+        try:
+            fsio.copy_file(original.out, index)
+        except FileNotFoundError:
+            initial = GIT.run(tree, "read-tree", head, env=env)
+            if not initial.ok:
+                return initial
+        except OSError as exc:
+            return GIT.GitResult(1, "", f"could not copy the Git index: {exc}")
         paths = b"".join(os.fsencode(path) + b"\0" for path in untracked)
         added = GIT.run(
-            tree, "add", "-N", "--pathspec-from-file=-", "--pathspec-file-nul", env=env, input=paths
+            tree,
+            "-c",
+            "core.splitIndex=false",
+            "add",
+            "-N",
+            "--pathspec-from-file=-",
+            "--pathspec-file-nul",
+            env=env,
+            input=paths,
         )
         if not added.ok:
             return added

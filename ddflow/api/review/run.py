@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -203,6 +203,38 @@ def _run_in_review_tree(reviewer, tree: Path, head: str, capture, run):
         return run(snapshot)
 
 
+def _scope_from_capture(repo, cfg, st, log, it, say, revs, sargs):
+    """Select the round and produce its diff and evidence from one capture."""
+    item, gate = sargs["item"], sargs["gate"]
+    branch, commit = sargs["branch"], sargs["commit"]
+    called_from = sargs["called_from"]
+    # The head the diff is taken from, captured BEFORE the diff (B4f5be8179f): a commit
+    # landing in between is then in the diff AND after this head, so it is reviewed again
+    # by the next delta rather than counted as reviewed by none.
+    source = None if commit else _review_source(repo, cfg, st, item, branch, called_from)
+    taken = _head_of(repo, it, source.branch if source else branch, commit)
+    tree = (source.worktree if source else None) or repo
+    review_edits, snapshot_error = None, ""
+    with ExitStack() as review_inputs:
+        # The diff selector knows the effective round, including automatic deltas and fixes.
+        def prepare_source(effective_delta: bool) -> _ReviewSource | None:
+            nonlocal review_edits, snapshot_error
+            use_delta = _captures_delta(it, gate, sargs["chunks"], sargs["base"], effective_delta)
+            review_edits = _review_edits(revs, tree, taken, source, use_delta)
+            frozen, snapshot_error = review_inputs.enter_context(
+                _frozen_review_source(revs, tree, taken, source, review_edits)
+            )
+            return frozen
+
+        sargs["prepare_source"] = prepare_source
+        scope = _scope(repo, cfg, st, log, it, say, revs, locals_=sargs)
+        # Take the path evidence from the same captured contents as the review diff.
+        snapshot = _reviewed_snapshot(
+            repo, cfg, st, _snapshot_subject(it, sargs.get("source")), called_from
+        )
+    return scope, tree, taken, (review_edits, snapshot_error), snapshot
+
+
 def _delta_kept(it, gate: str, kind: str) -> list | None:
     """The gate's earlier recorded findings a delta round merges into, so a delta round's
     output numbers its own findings by their place in that record (bug B32ce00713b).
@@ -351,15 +383,6 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
     it = st.items.get(item)
     author_model, _ = _author_model(st, agent, "", cfg)
     revs = _order_cross_family_first(revs, author_model, cfg, say, gate=gate)
-    # The head the diff is taken from, captured BEFORE the diff (B4f5be8179f): a commit
-    # landing in between is then in the diff AND after this head, so it is reviewed again
-    # by the next delta rather than counted as reviewed by none.
-    source = None if commit else _review_source(repo, cfg, st, item, branch, called_from)
-    taken = _head_of(repo, it, source.branch if source else branch, commit)
-    tree = (source.worktree if source else None) or repo
-    review_edits = _review_edits(
-        revs, tree, taken, source, _captures_delta(it, gate, chunks, base, delta)
-    )
     sargs: dict[str, Any] = {
         "item": item,
         "gate": gate,
@@ -375,18 +398,10 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
         "approval": approval,
         "full": full,
     }
-    with _frozen_review_source(revs, tree, taken, source, review_edits) as (
-        source_for_diff,
-        snapshot_error,
-    ):
-        sargs["source"] = source_for_diff
-        # Take the path evidence from the same captured contents as the review diff.
-        snapshot = _reviewed_snapshot(
-            repo, cfg, st, _snapshot_subject(it, source_for_diff), called_from
-        )
-        kind, done, forced, diff, how, why, rerun = _scope(
-            repo, cfg, st, log, it, say, revs, locals_=sargs
-        )
+    scope, tree, taken, capture, snapshot = _scope_from_capture(
+        repo, cfg, st, log, it, say, revs, sargs
+    )
+    kind, done, forced, diff, how, why, rerun = scope
     supers, fix = sargs.get("supers") or set(), bool(sargs.get("fix"))
     extra_evidence = round_evidence(extra_evidence, supers, fix, _delta_rounds(it, gate), say)
     extra_evidence = _cite_grant(extra_evidence, sargs.get("grant", ""))
@@ -445,7 +460,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
             r,
             tree,
             taken,
-            (review_edits, snapshot_error),
+            capture,
             lambda review_tree: RV.review(
                 r,
                 diff,

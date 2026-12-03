@@ -134,3 +134,81 @@ def test_missing_item_worktree_reviews_its_recorded_branch(repo, tmp_path):
     assert result.data["outcome"] == "passed"
     assert seen.read_text().splitlines() == [reviewed_sha, "VALUE = 1"]
     assert (repo / "a.py").read_text() == "VALUE = 9\n"
+
+
+def _primary_review(repo: Path, command: str) -> None:
+    code, out, err = run_cli(repo, "init")
+    assert code == 0, out + err
+    (repo / ".ddflow" / "config.toml").write_text(
+        "[worktree]\nenabled = false\n[review]\ndelta_default = true\n"
+        '[[reviewer]]\nname = "r"\nkind = "command"\n'
+        f"command = {json.dumps(command)}\n"
+        'model = "cmd-model"\ngates = ["critic"]\n'
+    )
+    git_raw(repo, "add", "-A")
+    git_raw(repo, "commit", "-qm", "ddflow")
+    code, out, err = run_cli(repo, "task", "add", "T1", "--title", "add files", "--globs", "*.py")
+    assert code == 0, out + err
+
+
+def test_full_primary_snapshot_keeps_both_staged_and_untracked_additions(repo, tmp_path):
+    seen = tmp_path / "files"
+    request = tmp_path / "request"
+    command = (
+        f"cat staged.py draft.py > {shlex.quote(str(seen))}; "
+        f"cat > {shlex.quote(str(request))}; "
+        "printf 'STATUS: NO FINDINGS\\n'"
+    )
+    _primary_review(repo, command)
+    (repo / "staged.py").write_text("STAGED = 1\n")
+    git_raw(repo, "add", "staged.py")
+    (repo / "draft.py").write_text("DRAFT = 2\n")
+
+    result = review(repo, item="T1", called_from=repo)
+
+    assert result.ok, result.reason
+    assert seen.read_text().splitlines() == ["STAGED = 1", "DRAFT = 2"]
+    assert "+STAGED = 1" in request.read_text()
+    assert "+DRAFT = 2" in request.read_text()
+    assert git_raw(repo, "diff", "--cached", "--name-only").splitlines() == ["staged.py"]
+    assert (
+        git_raw(repo, "ls-files", "--others", "--exclude-standard", "--", "draft.py")
+        == "draft.py\n"
+    )
+
+
+def test_automatic_primary_delta_snapshot_excludes_untracked_draft(repo, tmp_path):
+    seen = tmp_path / "files"
+    request = tmp_path / "request"
+    command = (
+        f"ls *.py > {shlex.quote(str(seen))}; "
+        f"cat > {shlex.quote(str(request))}; "
+        "printf 'STATUS: NO FINDINGS\\n'"
+    )
+    _primary_review(repo, command)
+    (repo / "a.py").write_text("VALUE = 1\n")
+    git_raw(repo, "add", "a.py")
+    first = review(repo, item="T1", called_from=repo)
+    assert first.ok, first.reason
+    git_raw(repo, "commit", "-qm", "first change")
+    (repo / "a.py").write_text("VALUE = 2\n")
+    (repo / "draft.py").write_text("DRAFT = 2\n")
+
+    result = review(repo, item="T1", called_from=repo)
+
+    assert result.ok, result.reason
+    assert "[review].delta_default" in result.data["text"]
+    assert seen.read_text().splitlines() == ["a.py"]
+    assert "+VALUE = 2" in request.read_text()
+    assert "draft.py" not in request.read_text()
+
+
+def test_missing_snapshot_local_dependency_is_unavailable(repo):
+    tree = _claim_change(repo, "test -f .local-tool && printf 'STATUS: NO FINDINGS\\n'")
+    (tree / ".gitignore").write_text(".local-tool\n")
+    (tree / ".local-tool").write_text("local-only fixture\n")
+
+    result = review(repo, item="T1", called_from=repo)
+
+    assert result.data["outcome"] == "unavailable"
+    assert (tree / ".local-tool").is_file()

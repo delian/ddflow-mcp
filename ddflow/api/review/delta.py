@@ -21,6 +21,8 @@ def _pick_diff(repo, cfg, st, it, a: dict[str, Any], delta: bool) -> tuple[str, 
     """(diff, how, why not): what this call reviews -- the delta, a `--chunk` re-run of a
     recorded delta (`_delta_cut`), a commit, or the item's whole change."""
     item, gate = a["item"], a["gate"]
+    if prepare_source := a.get("prepare_source"):
+        a["source"] = prepare_source(delta)
     if delta:
         return _delta_scope(
             repo,
