@@ -152,7 +152,9 @@ def test_review_outcome_does_not_depend_on_git_activity_outside_the_repo(
     real = engine.git_state
 
     def state(where):
-        if Path(where).resolve() == repo.resolve():
+        # The repo and the reviewer's own frozen snapshot of it (a `ddflow-review-*`
+        # scratch tree, where a command reviewer runs and is watched) are the review's tree.
+        if Path(where).resolve() == repo.resolve() or Path(where).name.startswith("ddflow-review-"):
             return real(where)
         return {"head": str(next(ticks))}  # any other checkout: a new state on every look
 
