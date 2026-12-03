@@ -9,7 +9,7 @@ import pytest
 from ddflow.config import Config
 from ddflow.core.clock import epoch
 from ddflow.core.events import Event
-from ddflow.services import mergequeue
+from ddflow.services import lanerelease, mergequeue
 from ddflow.services.lanes.ledger import Lane
 from ddflow.services.lanes.reuse import merged_per_hour, next_for, released
 from ddflow.services.lanes.states import WORKING
@@ -77,6 +77,7 @@ def test_release_only_suggests_a_ready_successor(tmp_path: Path) -> None:
     step = next_for(tmp_path, cfg, events, "t1", ("T2",), releasing="T1")
     assert step is not None and step.item == "T2"
     assert "step 2 of 2" in step.explanation()
+    assert lanerelease.ready_text("T1", step=step).endswith("Claim your next item (`ddflow next`).")
 
     entry.state = mergequeue.PARKED
     mergequeue.save(tmp_path, entry)

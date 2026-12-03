@@ -95,7 +95,7 @@ def ready_text(item: str, *, lane: str = "", step: ChainStep | None = None) -> s
     if not step:
         return f"{freed}; claim your next item (`ddflow next`)."
     text = f"{freed}. {step.explanation()}."
-    if step.item:
+    if step.item and lane:
         return f"{text} Check the next step with `ddflow next --lane {shlex.quote(lane)}`."
     return f"{text} Claim your next item (`ddflow next`)."
 
