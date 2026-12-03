@@ -96,3 +96,21 @@ def test_a_rerun_refuses_a_dirty_tree_even_when_the_branch_already_landed(repo, 
     assert out.exit != 0, out
     assert (tree / "docs" / "note.md").read_text() == "uncommitted\n"
     assert _merge_gate(repo) is None or _merge_gate(repo).outcome != "passed"
+
+
+def test_an_empty_branch_is_not_taken_for_a_landed_one(repo):
+    """The recovery needs a branch that moved off its fork point: an item that never committed,
+    while main advanced, still refuses with 'nothing ahead' and records no merge outcome."""
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "note", "--globs", "docs/**")
+    assert run_cli(repo, "claim", "T1", agent="a1")[0] == 0
+    (repo / "other.txt").write_text("main moves\n")
+    import subprocess
+
+    subprocess.run(["git", "-C", str(repo), "add", "other.txt"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "main moves"], check=True)
+    pass_pipeline(repo, "T1", omit=("merge",))
+    out = do_merge(repo, "T1", agent="a1")
+    assert out.exit != 0, out
+    assert "no commits ahead" in out.reason, out.reason
+    assert _merge_gate(repo) is None

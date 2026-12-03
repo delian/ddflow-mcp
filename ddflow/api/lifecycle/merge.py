@@ -403,8 +403,8 @@ def _record_stranded(
             branch_head=branch_head, landed_before="", landed_after=sha,
         )  # fmt: skip
     note = (
-        f"recorded by a re-run: {wt.branch} was already on {wt.base} when this merge ran "
-        "(an earlier run landed it and died before writing its outcome)"
+        f"recorded by a re-run: {wt.branch} was already on {wt.base} when this merge ran and "
+        "no merge outcome had been recorded (an earlier landing that did not finish recording)"
     )
     return _finish_merge(
         repo, cfg, log, st, it, wt, item, gates, forced_by, pending_approval,
