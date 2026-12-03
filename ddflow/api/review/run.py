@@ -146,7 +146,7 @@ def _review_edits(revs, tree: Path, head: str, source: _ReviewSource | None, del
         and source is not None
         and source.refusal is None
         and not source.branch
-        and any(r.kind == "command" for r in revs)
+        and revs
     ):
         return _capture_review_edits(
             tree,
@@ -169,8 +169,10 @@ def _captures_delta(it, gate: str, chunks, base: str, delta: bool) -> bool:
 def _frozen_review_source(
     revs, tree: Path, head: str, source: _ReviewSource | None, edits
 ) -> Iterator[tuple[_ReviewSource | None, str]]:
-    """Compute a command review's diff and its path evidence from the captured edits."""
-    if not any(r.kind == "command" for r in revs):
+    """Compute a review's diff and its path evidence from the one captured set of edits,
+    whatever kind of reviewer reads it (a save between two live reads would otherwise make
+    the recorded paths describe another file version than the prompt)."""
+    if not revs:
         yield source, ""
         return
     source = replace(source or _ReviewSource(), head=head)
@@ -178,7 +180,7 @@ def _frozen_review_source(
         yield source, ""
         return
     untracked = tuple(W.untracked_files(tree)) if source.worktree is not None else None
-    timeout_s = max(r.timeout_s for r in revs if r.kind == "command")
+    timeout_s = max(r.timeout_s for r in revs)
     with _reviewer_snapshot(tree, head, edits, timeout_s) as (snapshot, error):
         yield replace(source, snapshot=snapshot, untracked=untracked), error
 
@@ -229,8 +231,7 @@ def _scope_from_capture(repo, cfg, st, log, it, say, revs, sargs):
             frozen, snapshot_error = review_inputs.enter_context(
                 _frozen_review_source(revs, tree, taken, source, review_edits)
             )
-            # Command rounds attest the frozen files. Other rounds read evidence before
-            # the diff, so a save after the diff cannot count as reviewed.
+            # Every round attests the frozen files its diff came from.
             snapshot = _reviewed_snapshot(repo, cfg, st, _snapshot_subject(it, frozen), called_from)
             return frozen
 
