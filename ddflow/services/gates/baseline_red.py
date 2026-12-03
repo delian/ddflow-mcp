@@ -223,8 +223,15 @@ def _differs(test_id: str, before: dict[str, str] | None, onbase: dict[str, str]
     return not (_same_failure(branch, base) or _subset_lines(branch, base))
 
 
-#: A count in a headline (``3 offenders``) shrinks with the list, so it is not compared.
 _COUNT = re.compile(r"\d+")
+
+
+def _head_shrinks(branch: str, base: str) -> bool:
+    """Same headline apart from numbers, none of which is larger than the base's: a count
+    (``3 offenders``) shrinks with the list, while a larger number is a different failure."""
+    if _COUNT.sub("#", branch) != _COUNT.sub("#", base):
+        return False
+    return all(int(a) <= int(b) for a, b in zip(_COUNT.findall(branch), _COUNT.findall(base)))
 
 
 def _subset_lines(branch: str, base: str) -> bool:
@@ -238,7 +245,7 @@ def _subset_lines(branch: str, base: str) -> bool:
     # The headline (counts blanked) must match and at least one detail line remain: a text cut down to its
     # headline (an early abort, a capped output) is not an improvement.
     details = set(mine[1:]) - {mine[0]}
-    return bool(details) and bool(theirs) and _COUNT.sub("#", mine[0]) == _COUNT.sub("#", theirs[0]) and details <= set(theirs[1:])
+    return bool(details) and bool(theirs) and _head_shrinks(mine[0], theirs[0]) and details <= set(theirs[1:])
 
 
 #: pytest cuts a long repr to a fixed length, ``head...tail`` (`_pytest._io.saferepr._ellipsize`).

@@ -48,3 +48,8 @@ def test_a_repeated_headline_is_not_a_detail_line():
 def test_a_count_in_the_headline_may_shrink_with_the_list():
     assert not _differs("2 offenders\na.cpp\nc.go", "3 offenders\na.cpp\nb.rs\nc.go")
     assert _differs("2 problems\na.cpp\nc.go", "3 offenders\na.cpp\nb.rs\nc.go")
+
+
+def test_a_larger_number_in_the_headline_is_a_different_failure():
+    assert _differs("shard 2 failed\na.cpp", "shard 1 failed\na.cpp\nb.rs")
+    assert _differs("4 offenders\na.cpp", "3 offenders\na.cpp\nb.rs")
