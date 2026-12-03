@@ -456,11 +456,12 @@ def test_a_cached_or_shared_result_with_no_output_is_not_forgiven(monkeypatch, t
     assert got["result"] == RP.FAILED and not got.get("tolerated")
 
 
-def test_a_wrapper_that_clears_the_environment_cannot_bring_a_config_fail_fast_back(
+def test_an_env_wrapper_cannot_be_shown_to_forward_the_limit_so_the_proof_holds_unrun(
     repo: Path,
 ) -> None:
-    """`env -u PYTEST_ADDOPTS` removes the protective environment, but the limit is also an
-    argument of the run, so `addopts = -x` still cannot stop it before `test_calc`."""
+    """`env -u PYTEST_ADDOPTS` may keep an appended option for itself (and drops the protective
+    environment): the proof holds without running the suite. The run that does lift an
+    `addopts = -x` is `test_a_fail_fast_in_the_pytest_config_cannot_hide_a_covering_test`."""
     first = "ALWAYS = True\n\n\ndef test_first():\n    assert 0, 'the repo-wide scan is red'\n"
     first_id = "tests/test_aaa_guard.py::test_first"
     command = f"env -u PYTEST_ADDOPTS {PYTEST}"
