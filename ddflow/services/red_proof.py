@@ -488,7 +488,7 @@ def _judge_failures(
         return {**said, "why": "not every failure of the suite can be named", "failing": ids}
     if new := tuple(i for i in ids if i not in red):
         return {**said, "failing": new}
-    tolerated, held = _tolerated(ids, ev, red, digests or {}, set(named_tests))
+    tolerated, held = _split_failures(ids, ev, rows, red, digests or {}, set(named_tests))
     if held:  # only a known red the change owns or reaches is said to cover it
         reaches = tuple(i for i in held if i.split("::", 1)[0] in named_tests)
         return {**said, "failing": held, "already_red": reaches}

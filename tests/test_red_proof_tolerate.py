@@ -317,9 +317,9 @@ def test_fail_fast_is_read_from_clusters_and_a_zero_maxfail() -> None:
     assert TS.fail_fast("pytest --maxfail=1\npytest --maxfail=0")
     assert not TS.fail_fast("pytest -q\npytest --maxfail=0")
     assert not TS.fail_fast("pytest -k 'test_a or\ntest_b' --maxfail=0")  # a quoted newline
-    assert TS.fail_fast("PYTEST_ADDOPTS=-q pytest")  # it replaces the protective environment
-    assert TS.fail_fast("PYTEST_ADDOPTS= pytest")
-    assert not TS.fail_fast("PYTEST_ADDOPTS=--maxfail=0 pytest")  # only an unlimited one is sure
+    assert not TS.fail_fast("PYTEST_ADDOPTS=-q pytest")  # an inline option that does not stop
+    assert not TS.fail_fast("PYTEST_ADDOPTS= pytest")
+    assert not TS.fail_fast("PYTEST_ADDOPTS=--maxfail=0 pytest")
     for zero in ("--maxfail 0", "--maxfail=+0", "--maxfail=-0", "--maxfail=00"):
         assert not TS.fail_fast(f"PYTEST_ADDOPTS=-q pytest {zero}"), zero
     assert not TS.fail_fast("pytest -k 'a$b' --maxfail=0")  # single quotes keep a $ literal
@@ -499,3 +499,20 @@ def test_one_invocation_is_not_compound() -> None:
     assert not TS.is_compound("uv run pytest tests/ -q --timeout=420 -n 4")
     assert TS.is_compound("pytest && pytest") and TS.is_compound("pytest -q\npytest")
     assert TS.is_compound("pytest `x`")  # unreadable: cannot tell
+
+
+def test_a_known_red_that_also_errors_holds_in_the_whole_suite_too(repo: Path) -> None:
+    both = (
+        "import pytest\n\n\n@pytest.fixture\ndef boom():\n    yield\n"
+        "    raise RuntimeError('teardown')\n\n\ndef test_both(boom):\n    assert 0, 'red'\n"
+    )
+    _project(repo, {"tests/test_both.py": both, "pkg/uses_a.py": "from pkg import calc\n"})
+    run_cli(repo, "config", "gates.unit_tests_hub_importers", "1")  # pkg/calc.py is a hub
+    head = _commit_files(repo, {"base2.md": "more\n"}, "the red moves")
+    rid = "tests/test_both.py::test_both"
+    _record(
+        repo, head, {"tests/test_red.py::test_red": "", rid: _text_of(repo, "test_both.py", rid)}
+    )
+    code, said = _merge(repo, "T1", CALC_OK)
+    assert code == 3, said
+    assert rid in said and "whole suite" in said

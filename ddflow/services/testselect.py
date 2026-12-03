@@ -605,21 +605,16 @@ def _maxfail_stops(tokens: list[str], i: int) -> bool:
 
 
 def _stops_early(tokens: list[str]) -> bool:
-    """One invocation's last word on stopping at the first failure. An inline PYTEST_ADDOPTS
-    replaces the environment a proof protects its run with, so a `-x` in the project's config may
-    come back: only an explicit unlimited maxfail rules it out."""
-    inline = any(t.startswith("PYTEST_ADDOPTS=") for t in tokens)
-    tokens = _inline_addopts(tokens)
+    """One invocation's last word on stopping at the first failure; the options of an inline
+    `PYTEST_ADDOPTS=...` count as written."""
     stops = False
+    tokens = _inline_addopts(tokens)
     for i, t in enumerate(tokens):
         if t == "--exitfirst" or _short_cluster_exits_first(t):
             stops = True
         elif t.startswith("--maxfail"):
             stops = _maxfail_stops(tokens, i)
-    unlimited = any(
-        not _maxfail_stops(tokens, i) for i, t in enumerate(tokens) if t.startswith("--maxfail")
-    )
-    return stops or (inline and not unlimited)
+    return stops
 
 
 def is_compound(command: str) -> bool:
