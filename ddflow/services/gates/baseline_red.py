@@ -238,29 +238,39 @@ def _count_matcher(pattern: str) -> re.Pattern[str]:
     """Compile the literal pattern with only its decimal placeholders interpreted."""
     decimal = r"[0-9]{1,18}"
     body = re.escape(pattern).replace(r"\{count\}", rf"(?P<count>{decimal})")
-    body = body.replace(r"\{total\}", decimal)
+    body = body.replace(r"\{total\}", rf"(?P<total>{decimal})")
     return re.compile(rf"(?<![\w.]){body}(?!\w|\.[0-9])")
 
 
-def _count_parts(head: str, matcher: re.Pattern[str]) -> tuple[str, str, int] | None:
+def _count_parts(
+    head: str, matcher: re.Pattern[str]
+) -> tuple[tuple[str | int | None, ...], int] | None:
+    """Keep surrounding text exact and compare only the captured numbers numerically."""
     match = matcher.search(head)
     if match is None:
         return None
-    start, end = match.span("count")
-    return head[:start], head[end:], int(match["count"])
+    parts: list[str | int | None] = []
+    previous_end = 0
+    for group in range(1, matcher.groups + 1):
+        start, end = match.span(group)
+        value = None if group == matcher.groupindex["count"] else int(match[group])
+        parts.extend((head[previous_end:start], value))
+        previous_end = end
+    parts.append(head[previous_end:])
+    return tuple(parts), int(match["count"])
 
 
 def _head_shrinks(branch: str, base: str, removed: int, count_patterns: Sequence[str]) -> bool:
-    """An exact headline, or an identified count that dropped with the detail lines."""
+    """Recognize an exact headline or a count that stayed the same or dropped with its details."""
     if branch == base:
         return True
-    if removed <= 0:
-        return False
     for pattern in count_patterns:
         matcher = _count_matcher(pattern)
         mine, theirs = _count_parts(branch, matcher), _count_parts(base, matcher)
-        if mine and theirs and mine[:2] == theirs[:2] and theirs[2] - mine[2] == removed:
-            return True
+        if mine and theirs and mine[0] == theirs[0]:
+            drop = theirs[1] - mine[1]
+            if drop == 0 or drop == removed > 0:
+                return True
     return False
 
 
