@@ -53,3 +53,8 @@ def test_a_count_in_the_headline_may_shrink_with_the_list():
 def test_a_larger_number_in_the_headline_is_a_different_failure():
     assert _differs("shard 2 failed\na.cpp", "shard 1 failed\na.cpp\nb.rs")
     assert _differs("4 offenders\na.cpp", "3 offenders\na.cpp\nb.rs")
+
+
+def test_a_blank_failure_text_is_different_and_never_raises():
+    assert _differs("\n")
+    assert _differs("  \n \n")
