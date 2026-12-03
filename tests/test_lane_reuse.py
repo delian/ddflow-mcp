@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from ddflow.config import Config
 from ddflow.core.clock import epoch
 from ddflow.core.events import Event
 from ddflow.services.lanes.ledger import Lane
@@ -58,9 +59,19 @@ def test_idle_time_is_zero_while_working_and_positive_when_free() -> None:
     assert idle_time_s(_lane("idle", since=100.0), 1000.0) == 900.0
 
 
-def test_a_released_lane_gets_a_next_move_and_does_not_while_working() -> None:
-    assert next_for(_lane(WORKING, item="T1", since=100.0), 1000.0) == ""
-    assert "ddflow next" in next_for(_lane("idle", since=100.0), 1000.0)
+def test_release_only_suggests_a_ready_successor() -> None:
+    cfg = Config()
+    events = [
+        Event(
+            kind="lane.assigned",
+            subject="t1",
+            data={"chain": ["T1", "T2"], "controller": "owner"},
+        )
+    ]
+    assert next_for(cfg, events, "t1", ("Other",), releasing="T1") is None
+    step = next_for(cfg, events, "t1", ("T2",), releasing="T1")
+    assert step is not None and step.item == "T2"
+    assert "step 2 of 2" in step.explanation()
 
 
 def test_released_names_only_free_lanes() -> None:

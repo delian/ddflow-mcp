@@ -3,22 +3,23 @@
 A release at enqueue (`services.lanerelease`) ends the agent's lease and tells its inbox it
 may claim the next item (`lanerelease.ready_text`); the lanes view shows that freed lane as
 idle-with-ready-work once ready work exists (`services.lanes.states`). This module is the one
-place that turns a freed lane into its next move, and the baseline the phase tracks
-(SW-baseline method): merged items per hour and lane idle time. It reads the ledger and the
-log only; no daemon runs, and `ddflow next` plus the coordinator's lanes view are enough for
-the MVP (D-daemons, r-lock-cycle-selfheal). `ddflow next --lane` scoring is a later
-improvement, not part of this module.
+place that names a ready chain successor and reports the baseline the phase tracks
+(SW-baseline method): merged items per hour and lane idle time. The callers supply their
+own ready set, so the recorded chain never admits an ineligible item.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
+from dataclasses import dataclass
 
+from ...config import Config
 from ...core.clock import epoch
 from ...core.events import Event
-from .. import lanerelease
 from . import states as S
+from .chain_records import Assignment, ChainLedger
 from .ledger import Lane
+from .safe import safe
 
 #: The event kind a merged item records: one per item that landed.
 MERGED_KIND = "worktree.merged"
@@ -48,17 +49,46 @@ def idle_time_s(lane: Lane, now: float) -> float:
     return max(0.0, now - lane.since)
 
 
-def next_for(lane: Lane, now: float) -> str:
-    """The message a freed lane's next move reads: its idle time, the release message that
-    freed it, and the exact call to take the next item. ``lane`` is the coordinator's ledger
-    row (``services.lanes.find`` / ``ddflow lanes``), "" while the lane still holds an item."""
-    if lane.state not in S.FREE:
-        return ""  # still working or stopped: no next item to hand it
-    return (
-        f"lane {lane.name} has been idle for {idle_time_s(lane, now):g}s; claim the best "
-        f"ready item with `ddflow next` (or MCP `ddflow_next`); it was freed by: "
-        f"{lanerelease.ready_text(lane.item)}"
-    )
+@dataclass(frozen=True)
+class ChainStep:
+    assignment: Assignment
+    position: int
+    item: str = ""
+
+    def explanation(self) -> str:
+        chain_id = safe(self.assignment.id)
+        if not self.item:
+            return f"chain {chain_id} ended: {self.assignment.cause or 'exhausted'}"
+        return (
+            f"{safe(self.item)} is next in chain {chain_id}, step "
+            f"{self.position + 1} of {len(self.assignment.chain)}"
+        )
+
+
+def next_for(
+    cfg: Config,
+    events: Iterable[Event],
+    lane: str,
+    ready: Collection[str],
+    *,
+    releasing: str = "",
+) -> ChainStep | None:
+    """Show the lane's ready chain step, or its recorded end, without changing the cursor.
+
+    At handover the queue still owns the released item. The following item is suggested
+    only if the fresh ready set already includes it. An unmet dependency remains blocked.
+    """
+    if not (cfg.lanes.chain_ledger and cfg.lanes.chain_sticky):
+        return None
+    assignment = ChainLedger.from_events(events).by_lane.get(lane)
+    if assignment is None or (releasing and releasing not in assignment.chain):
+        return None
+    if not assignment.next_item:
+        return ChainStep(assignment, assignment.cursor)
+    position = assignment.cursor + int(releasing == assignment.next_item)
+    if position < len(assignment.chain) and (item := assignment.chain[position]) in ready:
+        return ChainStep(assignment, position, item)
+    return None
 
 
 def released(lanes: Sequence[Lane]) -> list[Lane]:
