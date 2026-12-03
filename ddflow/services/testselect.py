@@ -565,6 +565,10 @@ def _newlines_as_separators(command: str) -> str:
     return "".join(out)
 
 
+#: The control operators that end one invocation and start another.
+_SEPARATORS = frozenset({";", ";;", "|", "||", "|&", "&", "&&"})
+
+
 def _segments(command: str) -> list[list[str]]:
     """``command``'s words cut at shell control operators (`&&`, `||`, `;`, `|`) and at the
     newlines that end a command: one list per invocation. A ValueError for a command shlex
@@ -574,7 +578,7 @@ def _segments(command: str) -> list[list[str]]:
     lex.commenters = ""  # comments are already dropped, by the shell's rule
     segments: list[list[str]] = [[]]
     for word in lex:
-        if word and all(ch in "();<>|&" for ch in word):
+        if word in _SEPARATORS:  # a redirection (`<`, `>`, `2>&1`) stays in its invocation
             segments.append([])
         else:
             segments[-1].append(word)
