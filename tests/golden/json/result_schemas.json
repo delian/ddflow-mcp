@@ -1557,7 +1557,13 @@
   "payload": [
    "session",
    "how",
-   "item"
+   "item",
+   "lane",
+   "controller",
+   "handle",
+   "chain",
+   "cursor",
+   "next_item"
   ],
   "output_schema": {
    "type": "object",
@@ -1568,6 +1574,12 @@
     "session": {},
     "how": {},
     "item": {},
+    "lane": {},
+    "controller": {},
+    "handle": {},
+    "chain": {},
+    "cursor": {},
+    "next_item": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
@@ -2495,7 +2507,12 @@
    "owners",
    "owner",
    "log",
-   "parked"
+   "parked",
+   "controller",
+   "handle",
+   "chain",
+   "cursor",
+   "next_item"
   ],
   "output_schema": {
    "type": "object",
@@ -2522,6 +2539,11 @@
     "owner": {},
     "log": {},
     "parked": {},
+    "controller": {},
+    "handle": {},
+    "chain": {},
+    "cursor": {},
+    "next_item": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
