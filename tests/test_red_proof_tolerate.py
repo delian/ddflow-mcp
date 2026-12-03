@@ -520,6 +520,9 @@ def test_one_invocation_is_not_compound() -> None:
         "tox -e py311",
         "./run-tests.sh",
         "pytest --",
+        "uv run csh -c 'exec pytest -x'",
+        "uv run tcsh -c 'pytest'",
+        "uv run ./wrapper.sh pytest",
         "uv run sh -c 'exec pytest -x'",
         "uv run bash -c 'pytest -x'",
         "uv run env -u PYTEST_ADDOPTS pytest",
@@ -534,6 +537,8 @@ def test_one_invocation_is_not_compound() -> None:
         "python3.11 -m pytest",
         "FOO=1 pytest -q",
         "poetry run pytest",
+        "uv run --with pytest-xdist pytest -q",
+        "uv run --python 3.12 pytest",
         "/usr/bin/pytest",
     ):
         assert not TS.is_compound(appendable), appendable

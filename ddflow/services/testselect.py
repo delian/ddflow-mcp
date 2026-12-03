@@ -641,33 +641,56 @@ _PASSES_ARGUMENTS = frozenset(
 )
 
 
-#: Programs that run another command line from their argument, wherever they stand.
-_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish", "ash", "eval", "xargs", "env"})
+#: Words that may stand before `pytest` in a command that hands its arguments on to it: the
+#: launchers' own verbs (`uv run`, `python -m`) and options. Every other word there (a shell,
+#: `env`, `xargs`, `csh`, a script) may keep an appended option for itself.
+_LAUNCH_VERBS = frozenset({"run", "exec", "-m"})
+#: Launcher options that take the next word as their value (`uv run --with pytest-xdist pytest`).
+_LAUNCH_VALUES = frozenset(
+    {"--with", "--python", "-p", "--extra", "--group", "--directory", "--project", "-C"}
+)
 
 
-def _passes_arguments(word: str) -> bool:
-    name = PurePosixPath(word).name
-    return name in _PASSES_ARGUMENTS or re.fullmatch(r"python3\.\d+", name) is not None
+def _passes_arguments(words: list[str]) -> bool:
+    """Whether ``words`` reach `pytest` only through programs known to hand arguments on:
+    (assignments,) a pytest or a Python launcher, its verbs and options, then `pytest`."""
+    skip = False
+    for word in words:
+        name = PurePosixPath(word).name
+        if skip:
+            skip = False
+        elif name in ("pytest", "py.test"):
+            return True
+        elif re.fullmatch(r"[A-Za-z_]\w*=.*", word) or word in _LAUNCH_VERBS:
+            continue
+        elif word in _LAUNCH_VALUES:
+            skip = True
+        elif word.startswith("-") or name in _LAUNCHERS or re.fullmatch(r"python3\.\d+", name):
+            continue
+        else:
+            return False  # a program that may take an appended option for itself
+    return False
+
+
+#: Python launchers that hand their arguments on.
+_LAUNCHERS = frozenset(
+    {"python", "python3", "uv", "uvx", "poetry", "pipenv", "pdm", "hatch", "rye"}
+)
 
 
 def is_compound(command: str) -> bool:
     """Whether an option appended at the end of ``command`` may not reach its pytest: more than
     one invocation (`a && b`, `a; b`, a pipe, two lines), a trailing terminator (`pytest;`), a
-    first program that is not known to pass its arguments on (a shell, `env`, `xargs`...), a bare
-    `--` (the rest is positional), or a command that cannot be read."""
+    path to pytest that is not through a known Python launcher (a shell, `env`, `xargs`,
+    `csh`...), a bare `--` (the rest is positional), or a command that cannot be read."""
     try:
         segments = [segment for segment in _segments(command) if segment]
     except ValueError:
         return True
     ends_open = command.rstrip(" \t\r").endswith(("\n", ";", "&", "|", "\\"))
-    if len(segments) != 1 or ends_open:
+    if len(segments) != 1 or ends_open or "--" in segments[0]:
         return True
-    if "--" in segments[0]:  # after a bare `--` everything is a test location, not an option
-        return True
-    if any(PurePosixPath(w).name in _SHELLS for w in segments[0]):  # a launcher can run one
-        return True
-    program = next((w for w in segments[0] if not re.fullmatch(r"[A-Za-z_]\w*=.*", w)), "")
-    return not _passes_arguments(program)
+    return not _passes_arguments(segments[0])
 
 
 def fail_fast(command: str) -> bool:
