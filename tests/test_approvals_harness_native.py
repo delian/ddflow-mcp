@@ -1032,6 +1032,17 @@ def test_an_older_untimed_row_does_not_hide_the_newer_dated_approval(
     assert H.find(cfg, {}).tool_use_id == "b-approve"
 
 
+def test_an_earlier_fully_undated_store_does_not_hide_the_ordered_winner(monkeypatch, cfg):
+    answers = [
+        H.Attested("old-file-deny", "deny", "", "z.jsonl", file_order=0),
+        H.Attested("dated", "approve", "2026-12-01T00:00:00Z", "a.jsonl", file_order=1),
+        H.Attested("latest", "approve", "", "a.jsonl", file_order=1),
+    ]
+    monkeypatch.setattr(H._core, "find_all", lambda config, row: answers)
+    answer = H.find(cfg, {})
+    assert answer is not None and answer.tool_use_id == "latest"
+
+
 def test_find_all_attaches_discovery_indices_not_filename_order(monkeypatch, log, cfg):
     row = _file(log, cfg)
     files = [Path("z.jsonl"), Path("a.jsonl")]

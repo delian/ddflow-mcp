@@ -9,6 +9,19 @@ if TYPE_CHECKING:
     from ._transcript import Attested
 
 
+def _bounded_before(
+    candidate: Attested, winner: Attested, row_index: int, winner_index: int
+) -> bool:
+    source_order = candidate.file_order
+    winning_order = winner.file_order
+    return (
+        row_index < winner_index
+        and source_order is not None
+        and winning_order is not None
+        and source_order < winning_order
+    )
+
+
 def _latest_with_untimed_rows(
     hits: list[Attested], epochs: list[float | None], winning_time: float, winning_index: int
 ) -> int | None:
@@ -27,20 +40,20 @@ def _latest_with_untimed_rows(
             if candidate.file == physical.file and epochs[index] is not None
         ]
         if not dated_in_file:
-            return None  # a wholly undated separate store has no cross-file order
+            if not _bounded_before(physical, hits[winning_index], i, winning_index):
+                return None
+            continue  # this fully undated store is bounded before the dated winner
         latest_in_file = max(dated_in_file, key=lambda index: (epochs[index], index))
-        if epochs[latest_in_file] < winning_time:
-            if i > latest_in_file and physical.answer != hits[winning_index].answer:
-                return None  # after the local dated bound: a different answer may be newest
-            continue  # bounded earlier row, or an identical answer that agrees
+        if epochs[latest_in_file] < winning_time and (
+            i <= latest_in_file or physical.answer == hits[winning_index].answer
+        ):
+            continue  # locally bounded old row, or an answer agreeing with the dated winner
         if i <= latest_in_file:
-            if physical.file == hits[winning_index].file:
-                continue  # physical row order bounded this candidate locally
-            source_order = physical.file_order
-            winning_order = hits[winning_index].file_order
-            if source_order is None or winning_order is None or source_order >= winning_order:
-                return None  # unknown or later discovery position cannot be compared
-            continue  # bounded earlier row in a transcript discovered before the winner
+            if physical.file == hits[winning_index].file or _bounded_before(
+                physical, hits[winning_index], i, winning_index
+            ):
+                continue  # physical row order or actual discovery order bounds this older row
+            return None  # missing or later discovery position cannot be compared
         if latest_in_file != winning_index:
             return None  # tied dates across files do not order an unknown-time candidate
         if physical.answer != hits[winning_index].answer and external_dated_tie:
