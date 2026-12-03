@@ -19,6 +19,7 @@ from helpers import git, rpc_call, tool_json
 
 from ddflow import api
 from ddflow.core.model import fold
+from ddflow.infra import worktree as W
 from ddflow.infra.log import EventLog
 from ddflow.infra.worktree import branch_exists
 from ddflow.services import onboard as ON
@@ -289,7 +290,6 @@ def test_the_removal_is_written_as_the_declared_agent(repo):
 import subprocess  # noqa: E402
 
 from ddflow.config import Config  # noqa: E402
-from ddflow.infra import worktree as W  # noqa: E402
 from ddflow.services import cleanup as C  # noqa: E402
 
 
