@@ -8,6 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from conftest import run_cli
+from helpers import git as _git
 from test_main_red_standalone import (
     CALC_OK,
     PYTEST,
@@ -553,3 +554,29 @@ def test_a_known_red_that_also_errors_holds_in_the_whole_suite_too(repo: Path) -
     code, said = _merge(repo, "T1", CALC_OK)
     assert code == 3, said
     assert rid in said and "whole suite" in said
+
+
+def test_a_test_the_import_graph_cannot_read_is_not_taken_for_one_that_does_not_reach(
+    repo: Path,
+) -> None:
+    """Latin-1 source with a coding line: pytest runs it, the selector cannot read it, and it
+    imports the changed module. Its known red must hold, not be tolerated as unrelated."""
+    body = (
+        b"# -*- coding: latin-1 -*-\n# caf\xe9\nfrom pkg import lonely\n\n\n"
+        b"def test_unreadable():\n    assert 0, 'red'\n"
+    )
+    _project(repo, {})
+    (repo / "tests" / "test_lonely_latin.py").write_bytes(body)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "an unreadable test")
+    head = _commit_files(repo, {"base2.md": "more\n"}, "the red moves")
+    uid = "tests/test_lonely_latin.py::test_unreadable"
+    _record(
+        repo,
+        head,
+        {"tests/test_red.py::test_red": "", uid: _text_of(repo, "test_lonely_latin.py", uid)},
+    )
+    ok = "from pkg import lonely\n\n\ndef test_ok():\n    assert lonely.VALUE == 2\n"
+    code, said = _merge(repo, "T1", {"pkg/lonely.py": "VALUE = 2\n", "tests/test_ok.py": ok})
+    assert code == 3, said
+    assert uid in said

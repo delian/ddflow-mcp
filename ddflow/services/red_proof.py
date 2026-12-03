@@ -217,6 +217,8 @@ def _select_all(
         # a route other than a text guess: an import, a changed or declared test, or one that
         # reads the changed file by its path (the reads index)
         picked.reach |= {t.path for t in sel.tests if t.path in tests and t.path in sel.backed}
+        # a file the graph could not read may import the change: unknown reach is not "no reach"
+        picked.reach |= {u for u in sel.unparsed if u in tests}
         picked.cut_at |= set(sel.cut_at)
     return picked
 
