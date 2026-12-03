@@ -641,41 +641,62 @@ _PASSES_ARGUMENTS = frozenset(
 )
 
 
-#: Words that may stand before `pytest` in a command that hands its arguments on to it: the
-#: launchers' own verbs (`uv run`, `python -m`) and options. Every other word there (a shell,
-#: `env`, `xargs`, `csh`, a script) may keep an appended option for itself.
-_LAUNCH_VERBS = frozenset({"run", "exec", "-m"})
 #: Launcher options that take the next word as their value (`uv run --with pytest-xdist pytest`).
 _LAUNCH_VALUES = frozenset(
-    {"--with", "--python", "-p", "--extra", "--group", "--directory", "--project", "-C"}
+    {"--with", "--python", "-p", "--extra", "--group", "--directory", "--project", "-C", "-W", "-X"}
 )
+#: Package-manager launchers whose `run` hands its arguments on, and Python itself.
+_RUNNERS = frozenset({"uv", "uvx", "poetry", "pipenv", "pdm", "hatch", "rye"})
+
+
+def _skip_options(words: list[str], i: int) -> int:
+    """The index of the first word from ``i`` that is no option or option value."""
+    while i < len(words) and words[i].startswith("-") and words[i] != "-m":
+        i += 2 if words[i] in _LAUNCH_VALUES else 1
+    return i
+
+
+def _is_pytest(word: str) -> bool:
+    return PurePosixPath(word).name in ("pytest", "py.test")
+
+
+def _is_python(word: str) -> bool:
+    name = PurePosixPath(word).name
+    return name in ("python", "python3") or re.fullmatch(r"python3\.\d+", name) is not None
+
+
+def _after_python(words: list[str], i: int) -> bool:
+    """``words[i:]`` is `python [options] -m pytest ...`."""
+    i = _skip_options(words, i)
+    return i + 1 < len(words) and words[i] == "-m" and _is_pytest(words[i + 1])
 
 
 def _passes_arguments(words: list[str]) -> bool:
-    """Whether ``words`` reach `pytest` only through programs known to hand arguments on:
-    (assignments,) a pytest or a Python launcher, its verbs and options, then `pytest`."""
-    skip = False
-    for word in words:
-        name = PurePosixPath(word).name
-        if skip:
-            skip = False
-        elif name in ("pytest", "py.test"):
-            return True
-        elif re.fullmatch(r"[A-Za-z_]\w*=.*", word) or word in _LAUNCH_VERBS:
-            continue
-        elif word in _LAUNCH_VALUES:
-            skip = True
-        elif word.startswith("-") or name in _LAUNCHERS or re.fullmatch(r"python3\.\d+", name):
-            continue
-        else:
-            return False  # a program that may take an appended option for itself
-    return False
-
-
-#: Python launchers that hand their arguments on.
-_LAUNCHERS = frozenset(
-    {"python", "python3", "uv", "uvx", "poetry", "pipenv", "pdm", "hatch", "rye"}
-)
+    """Whether ``words`` run pytest only through programs known to hand arguments on, in an order
+    that is known to work: `[VAR=x] pytest`, `[VAR=x] python [options] -m pytest`, or
+    `[VAR=x] <runner> [options] run [options] (pytest | python [options] -m pytest)` where the
+    runner is uv, poetry, pipenv, pdm, hatch or rye. Anything else may take an appended option."""
+    i = 0
+    while i < len(words) and re.fullmatch(r"[A-Za-z_]\w*=.*", words[i]):
+        i += 1
+    if i >= len(words):
+        return False
+    first = words[i]
+    if _is_pytest(first):
+        return True
+    if _is_python(first):
+        return _after_python(words, i + 1)
+    if PurePosixPath(first).name not in _RUNNERS:
+        return False
+    i = _skip_options(words, i + 1)
+    if i >= len(words) or words[i] != "run":
+        return False
+    i = _skip_options(words, i + 1)
+    if i >= len(words):
+        return False
+    if _is_pytest(words[i]):
+        return True
+    return _is_python(words[i]) and _after_python(words, i + 1)
 
 
 def is_compound(command: str) -> bool:
