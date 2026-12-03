@@ -245,13 +245,8 @@ def _is_numbered_ref(ref, count: int) -> bool:
 def _probe_mentions_location(probe: str, finding_dict: dict[str, Any]) -> bool:
     """True when ``finding_dict`` has no checkable file location, or ``probe`` names its
     path (allowing leading ``./`` or ``/``) or bare basename, including before sentence
-    punctuation.
-
-    Boundary rule (language-neutral): the match must not continue a longer path or
-    identifier. It is refused after a path or word character (``. / \\ ) ] -``) and after
-    a join punctuation (``@ + ~ % # $ & ^ | ! *``) glued to a word character
-    (``name@d1.py``). Delimiters that merely wrap or label a name (``<d1.py>``,
-    ``path=d1.py``, ``**d1.py**``, quotes, backticks, ``:``) stay accepted."""
+    punctuation. Never inside a longer name: refused after path chars or join punctuation
+    glued to a word (``name@d1.py``); ``<d1.py>``, ``path=d1.py``, ``**d1.py**`` pass."""
     if finding_dict.get("malformed"):
         return True
     loc = str(finding_dict.get("location") or "").strip()
