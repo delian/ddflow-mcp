@@ -63,6 +63,31 @@ def _receipt_command(verb: str, description: str) -> Command:
     )
 
 
+def _assign(repo, a, agent):
+    return _api().lane_assign(
+        repo,
+        a.get("lane") or "",
+        a.get("text") or "",
+        handle=a.get("handle") or "",
+        agent=agent,
+    )
+
+
+def _note(repo, a, agent):
+    if a.get("assign"):
+        return _assign(repo, a, agent)
+    return _api().session_note(
+        repo,
+        a.get("session") or "",
+        a.get("text") or "",
+        item=a.get("item") or "",
+        agent=agent,
+    )
+
+
+_ASSIGN_KEYS = ("lane", "controller", "handle", "chain", "cursor", "next_item")
+
+
 COMMANDS: tuple[Command, ...] = (
     Command(
         path=("session", "start"),
@@ -78,7 +103,7 @@ COMMANDS: tuple[Command, ...] = (
         payload=("session", "address", "mailbox_token"),
         params=(
             Param("model", help="Your model id.", cli_help="", default=""),
-            Param("tool", help="Your harness, e.g. 'claude-code'.", cli_help="", default=""),
+            Param("tool", help="Harness name.", cli_help="", default=""),
             Param("mailbox", type="boolean", help="Register a local inbox.", default=False),
         ),
     ),
@@ -98,7 +123,7 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             Param(
                 "session",
-                help="Session id; omit for the latest open.",
+                help="Session ID (default: latest open).",
                 cli_help="the SESSION id (from `session start`), not the text; omitted: the latest open session, else an implicit new one",
                 positional=True,
                 nargs="?",
@@ -113,8 +138,7 @@ COMMANDS: tuple[Command, ...] = (
             Param("item", help="Item it concerns.", cli_help="", default=""),
             Param(
                 "relayed_by",
-                help="The coordinator (agent) that relayed the words, when the operator's "
-                "answer reached this agent through a coordinator rather than directly.",
+                help="Coordinator who relayed the prompt.",
                 cli_help="the coordinator that relayed the words (so the log tells a relay from the operator's own)",
                 default="",
             ),
@@ -212,19 +236,14 @@ COMMANDS: tuple[Command, ...] = (
     Command(
         path=("session", "note"),
         tool="ddflow_session_note",
-        description="Record a session note, such as a surprise, dead end, or change of approach.",
-        call=lambda repo, a, agent: _api().session_note(
-            repo,
-            a.get("session", "") or "",
-            a.get("text", "") or "",
-            item=a.get("item", "") or "",
-            agent=agent,
-        ),
-        payload=("session", "how", "item"),
+        description="Record a session note. Assign mode records a lane's ordered work items.",
+        call=_note,
+        payload=("session", "how", "item", *_ASSIGN_KEYS),
+        flag_exempt={"--items": "session assign passes its ordered item IDs as MCP `text`"},
         params=(
             Param(
                 "session",
-                help="Session id; omit for the latest open.",
+                help="Session ID (default: latest open).",
                 cli_help="the SESSION id (from `session start`), not the text; omitted: the latest open session, else an implicit new one",
                 positional=True,
                 nargs="?",
@@ -232,11 +251,35 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "text",
-                help="The note.",
+                help="Note or ordered item IDs.",
                 cli_help="the note text; without it, read from piped stdin",
                 tool_required=True,
             ),
             Param("item", help="Item it concerns.", cli_help="", default=""),
+            Param(
+                "assign",
+                type="boolean",
+                help="Assign a lane.",
+                mcp_only=True,
+                listed_in_family=False,
+            ),
+            Param("lane", help="Lane to assign.", mcp_only=True),
+            Param("handle", help="Native handle, if known.", mcp_only=True),
+        ),
+    ),
+    Command(
+        path=("session", "assign"),
+        via=("ddflow_session_note", "assign"),
+        summary="record the lane's ordered item chain",
+        call=_assign,
+        payload=_ASSIGN_KEYS,
+        render=lambda out, _args: out.data["text"],
+        params=(
+            Param("lane", positional=True),
+            Param(
+                "text", flag="--items", required=True, cli_help="ordered item ids, comma-separated"
+            ),
+            Param("handle", cli_help="native harness handle, if known"),
         ),
     ),
     Command(
