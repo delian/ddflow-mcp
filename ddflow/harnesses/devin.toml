@@ -46,3 +46,8 @@ sources = ["https://docs.devin.ai/cli/extensibility/hooks/overview"]
 record = "R-hx-windsurf"
 unverified = ["CLI worktree dir"]
 
+[facts."hooks.emitter"]
+s = "unverified"
+src = "https://docs.devin.ai/cli/extensibility/hooks/overview"
+d = "2026-12-01"
+note = "the reply is still the nested hookSpecificOutput; the page names {\"decision\": \"block\", \"reason\"}, which ddflow does not send yet; not observed to block a live client"

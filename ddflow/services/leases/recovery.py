@@ -543,6 +543,11 @@ def _measure(
             f"{tw.err or 'an error'!r:.80}). Treat it as containing work until "
             f"you have looked: `git -C {wt} status` and `git -C {wt} log {base}..HEAD`. "
             f"It will NOT be swept automatically."
+            + (
+                f" `ddflow release {rec.item}` then `ddflow claim {rec.item}` clears and resumes it."
+                if held
+                else ""
+            )
         )
         return
     rec.salvageable = rec.dirty_files > 0 or rec.unmerged_commits > 0

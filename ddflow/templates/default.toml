@@ -122,6 +122,7 @@ selected_lock_runs = 50
 suite_wait_s = 1800
 suite_queue_stale_s = 120
 suite_queue_grace_s = 120
+progress_s = 30.0
 keep_env = []
 on_merge = "fast"
 tests_scope = "selected"
@@ -540,6 +541,7 @@ verify_load_ratio = 1.0
 
 [locks]
 mode = "enforce"
+write_tools = []
 acquire = "declared"
 hot_files = []
 undeclared_write = "warn"
@@ -624,7 +626,7 @@ brief_items = 12
 
 [merge]
 require_gates = "warn"
-when_main_red = "hold"
+when_main_red = "promiscuous"
 
 [merge_queue]
 max_batch = 5

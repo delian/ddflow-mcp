@@ -176,6 +176,10 @@ class Selection:
     tests: list[Selected] = field(default_factory=list)
     unparsed: list[str] = field(default_factory=list)  #: .py files the graph could not read
     cut: list[Selected] = field(default_factory=list)  #: over the budget, not selected
+    #: Tests a route that reaches the change picked (changed, under a changed conftest, an
+    #: importer, a data reader, declared, a reader of the path): a test only a name, a spelled
+    #: identifier, a listing or a shared phrase picked is not here.
+    backed: set[str] = field(default_factory=set)
     cut_at: list[str] = field(default_factory=list)  #: hubs the import walk did not pass
     full: str = ""  #: why only the whole suite is safe (a hub or test infrastructure changed)
     #: Every changed ``.py`` file differs from its base only by import ordering, whitespace
@@ -213,6 +217,10 @@ class _Picks:
     def __init__(self) -> None:
         self.by: dict[str, tuple[str, int]] = {}
         self.backed: set[str] = set()
+        #: Tests a route that reaches the change picked: a changed test, one under a changed
+        #: conftest, an importer, a data reader or a declared one, a reader of the changed path.
+        #: Not a spelled identifier, a listed name, a shared phrase or a name guess.
+        self.routed: set[str] = set()
         self.led: set[str] = set()
         self.reach: Counter[str] = (
             Counter()
@@ -234,9 +242,16 @@ class _Picks:
         elif rank < self.by[test][1]:
             self.by[test] = (self.by[test][0], rank)
 
-    def many(self, found: dict[str, str], rank: int) -> None:
+    def many(self, found: dict[str, str], rank: int, routed: bool = False) -> None:
         for t, why in found.items():
             self(t, why, rank)
+            if routed:
+                self.routed.add(t)
+
+    def route(self, test: str, why: str, rank: int) -> None:
+        """`__call__` for a route that reaches the change."""
+        self(test, why, rank)
+        self.routed.add(test)
 
 
 def _by_name(changed: list[str], tests: list[str], pick: _Picks) -> None:
@@ -266,7 +281,7 @@ def _by_conftest(changed: list[str], tests: list[str], pick: _Picks, budget: int
         scope = str(PurePosixPath(c).parent)
         under = [t for t in tests if scope in (".", "") or t.startswith(scope + "/")]
         for t in under:
-            pick(t, f"under changed {c}", RANK_CHANGED)
+            pick.route(t, f"under changed {c}", RANK_CHANGED)
         if 0 < budget < len(under):
             full = f"{c} is test infrastructure for {len(under)} tests (budget {budget})"
     return full
@@ -282,6 +297,7 @@ def _bounded(sel: Selection, picks: _Picks, max_files: int) -> None:
         keep = ordered[: max(max_files, floor)]
         sel.cut = [Selected(t, *picks.by[t]) for t in ordered[len(keep) :]]
     sel.tests = [Selected(t, *picks.by[t]) for t in sorted(keep)]
+    sel.backed = set(picks.routed)
 
 
 def select(  # noqa: PLR0913 -- the knobs and the stand-ins for git's answers
@@ -323,7 +339,7 @@ def select(  # noqa: PLR0913 -- the knobs and the stand-ins for git's answers
     pick = _Picks()
     for c in changed:
         if is_test_file(c) and (tree / c).exists():
-            pick(c, "changed", RANK_CHANGED)
+            pick.route(c, "changed", RANK_CHANGED)
     sel.full = _by_conftest(changed, tests, pick, max_files)
 
     graph = TR.build(tree, py, changed)
@@ -334,11 +350,11 @@ def select(  # noqa: PLR0913 -- the knobs and the stand-ins for git's answers
     sel.neutral, sel.full = _hub_answer(tree, base, changed, hubs, sel.full)
     for t, (why, hops) in walked.files.items():
         if t in tests:
-            pick(t, why, RANK_DIRECT if hops == 1 else RANK_TWO_HOP)
+            pick.route(t, why, RANK_DIRECT if hops == 1 else RANK_TWO_HOP)
 
     _by_name(changed, tests, pick)
-    pick.many(_data_readers(tree, changed, tests, pick.reach), RANK_DECLARED)
-    pick.many(governed(tree, changed, tests), RANK_DECLARED)
+    pick.many(_data_readers(tree, changed, tests, pick.reach), RANK_DECLARED, routed=True)
+    pick.many(governed(tree, changed, tests), RANK_DECLARED, routed=True)
     if idents is None:
         idents = TI.changed_identifiers(tree, base, [c for c in changed if c in py])
     if membership is None:
@@ -373,7 +389,7 @@ def _read_paths(
     index = READS.build(tree, tests, cache=Path(tree) / READS_CACHE if local.is_dir() else None)
     picked, cut = READS.readers(index, [c for c in changed if not is_test_file(c)], cap=cap)
     for test, why in picked.items():
-        pick(test, why, RANK_READS)
+        pick.route(test, why, RANK_READS)
     return [Selected(t, why, RANK_READS) for t, why in sorted(cut.items()) if t not in pick.by]
 
 
@@ -488,13 +504,228 @@ def _dirs_below_tests(path: str, homes: set[str]) -> list[str] | None:
     return None
 
 
-def fail_fast(command: str) -> bool:
-    """Whether a test command stops at its first failure (`-x`, `--exitfirst`, `--maxfail`)."""
+def pytest_at(tokens: list[str]) -> int:
+    """The index of the token that runs pytest (`pytest`, `py.test`, by file name), else -1."""
+    return next(
+        (i for i, t in enumerate(tokens) if PurePosixPath(t).name in ("pytest", "py.test")), -1
+    )
+
+
+def runs_pytest(command: str) -> bool:
+    """Whether the command ITSELF names pytest (`run_command` would otherwise synthesize
+    ``pytest -q`` for a pytest project whose command is ``make test``)."""
     try:
-        tokens = shlex.split(command)
+        return pytest_at(shlex.split(command)) >= 0
+    except ValueError:
+        return False
+
+
+#: Short pytest options that take the rest of their token (or the next word) as a value:
+#: `-rx` is a summary selector, not `-x`.
+_VALUE_SHORT = frozenset("rkmnpcoW")
+
+
+def _short_cluster_exits_first(token: str) -> bool:
+    """Whether the short-option cluster ``token`` (`-qx`) holds `x` before a value option."""
+    if not token.startswith("-") or token.startswith("--"):
+        return False
+    for ch in token[1:]:
+        if ch == "x":
+            return True
+        if ch in _VALUE_SHORT:
+            return False
+    return False
+
+
+#: Shell syntax this reading does not model (comments, subshells, `$` expansions and command
+#: substitution, backticks, escapes and line continuations): outside quotes, and inside double
+#: quotes where `$`, a backtick and a backslash still act, a command with any is "cannot tell".
+_UNMODELLED = frozenset("()`#$\\")
+
+
+def _newlines_as_separators(command: str) -> str:
+    """``command`` with each newline outside quotes made a `;` (the shell ends a command there).
+    A ValueError for syntax this reading does not model (`_UNMODELLED` outside quotes), which
+    `fail_fast` reads as "cannot tell" and so as a command that may stop early."""
+    out: list[str] = []
+    quote = ""
+    for ch in command:
+        if quote:
+            if quote == '"' and ch in "$`\\":
+                raise ValueError(f"unmodelled shell syntax {ch!r} in double quotes")
+            quote = "" if ch == quote else quote
+            out.append(ch)
+        elif ch in _UNMODELLED:
+            raise ValueError(f"unmodelled shell syntax {ch!r}")
+        elif ch in "'\"":
+            quote = ch
+            out.append(ch)
+        else:
+            out.append(" ; " if ch == "\n" else ch)
+    return "".join(out)
+
+
+#: The control operators that end one invocation and start another.
+_SEPARATORS = frozenset({";", ";;", "|", "||", "|&", "&", "&&"})
+
+
+def _segments(command: str) -> list[list[str]]:
+    """``command``'s words cut at shell control operators (`&&`, `||`, `;`, `|`) and at the
+    newlines that end a command: one list per invocation. A ValueError for a command shlex
+    cannot read."""
+    lex = shlex.shlex(_newlines_as_separators(command), posix=True, punctuation_chars=True)
+    lex.whitespace_split = True
+    lex.commenters = ""  # comments are already dropped, by the shell's rule
+    segments: list[list[str]] = [[]]
+    for word in lex:
+        if word in _SEPARATORS:  # a redirection (`<`, `>`, `2>&1`) stays in its invocation
+            segments.append([])
+        else:
+            segments[-1].append(word)
+    return segments
+
+
+def _inline_addopts(tokens: list[str]) -> list[str]:
+    """``tokens`` with the options of an inline `PYTEST_ADDOPTS=...` (also after `env`) spliced in
+    where it stands: pytest reads them as if written there."""
+    out: list[str] = []
+    for token in tokens:
+        out.append(token)
+        if token.startswith("PYTEST_ADDOPTS="):
+            out.extend(shlex.split(token.partition("=")[2]))
+    return out
+
+
+def _maxfail_stops(tokens: list[str], i: int) -> bool:
+    """Whether the `--maxfail` at ``tokens[i]`` sets a limit: zero in any spelling is none."""
+    token = tokens[i]
+    value = (
+        token.partition("=")[2] if "=" in token else (tokens[i + 1] if i + 1 < len(tokens) else "")
+    )
+    try:
+        return int(value.strip()) != 0
+    except ValueError:
+        return True  # a missing or unreadable limit
+
+
+def _stops_early(tokens: list[str]) -> bool:
+    """One invocation's last word on stopping at the first failure; the options of an inline
+    `PYTEST_ADDOPTS=...` count as written."""
+    stops = False
+    tokens = _inline_addopts(tokens)
+    for i, t in enumerate(tokens):
+        if t == "--exitfirst" or _short_cluster_exits_first(t):
+            stops = True
+        elif t.startswith("--maxfail"):
+            stops = _maxfail_stops(tokens, i)
+    return stops
+
+
+#: Launcher options that take the next word as their value (`uv run --with pytest-xdist pytest`).
+_LAUNCH_VALUES = frozenset(
+    {"--with", "--python", "-p", "--extra", "--group", "--directory", "--project", "-C", "-W", "-X"}
+)
+#: Package-manager launchers whose `run` hands its arguments on, and Python itself.
+_RUNNERS = frozenset({"uv", "poetry", "pipenv", "pdm", "hatch", "rye"})  # not uvx: `uvx <tool>`
+
+
+#: Launcher options known to take no value. Any other option may take the next word as one, which
+#: would shift what is read as the program: it is not skipped, and the command is not appendable.
+_LAUNCH_FLAGS = frozenset(
+    {"-q", "--quiet", "-v", "--verbose", "--no-project", "--frozen", "--locked", "--offline",
+     "--no-sync", "--isolated", "--no-dev", "-u", "-B", "-O", "-E", "-s", "-S", "-I", "-P", "-b"}
+)  # fmt: skip
+
+
+def _skip_options(words: list[str], i: int) -> int:
+    """The index of the first word from ``i`` that is no option or option value. A ValueError for
+    an option this reading does not know (it may take a value)."""
+    while i < len(words) and words[i].startswith("-") and words[i] != "-m":
+        if words[i] in _LAUNCH_VALUES:
+            i += 2
+        elif words[i] in _LAUNCH_FLAGS:
+            i += 1
+        else:
+            raise ValueError(f"unknown launcher option {words[i]!r}")
+    return i
+
+
+def _is_pytest(word: str) -> bool:
+    return PurePosixPath(word).name in ("pytest", "py.test")
+
+
+def _is_python(word: str) -> bool:
+    name = PurePosixPath(word).name
+    return name in ("python", "python3") or re.fullmatch(r"python3\.\d+", name) is not None
+
+
+def _after_python(words: list[str], i: int) -> bool:
+    """``words[i:]`` is `python [options] -m pytest ...`."""
+    i = _skip_options(words, i)
+    return i + 1 < len(words) and words[i] == "-m" and _is_pytest(words[i + 1])
+
+
+def _passes_arguments(words: list[str]) -> bool:
+    """Whether ``words`` run pytest only through programs known to hand arguments on, in an order
+    that is known to work: `[VAR=x] pytest`, `[VAR=x] python [options] -m pytest`, or
+    `[VAR=x] <runner> [options] run [options] (pytest | python [options] -m pytest)` where the
+    runner is uv, poetry, pipenv, pdm, hatch or rye (`uvx <tool>` has no `run` and is not accepted).
+    Anything else may take an appended option."""
+    try:
+        return _walk_launchers(words)
+    except ValueError:
+        return False
+
+
+def _walk_launchers(words: list[str]) -> bool:
+    i = 0
+    while i < len(words) and re.fullmatch(r"[A-Za-z_]\w*=.*", words[i]):
+        i += 1
+    if i >= len(words):
+        return False
+    first = words[i]
+    if _is_pytest(first):
+        return True
+    if _is_python(first):
+        return _after_python(words, i + 1)
+    if PurePosixPath(first).name not in _RUNNERS:
+        return False
+    i = _skip_options(words, i + 1)
+    if i >= len(words) or words[i] != "run":
+        return False
+    i = _skip_options(words, i + 1)
+    if i >= len(words):
+        return False
+    if _is_pytest(words[i]):
+        return True
+    return _is_python(words[i]) and _after_python(words, i + 1)
+
+
+def is_compound(command: str) -> bool:
+    """Whether an option appended at the end of ``command`` may not reach its pytest: more than
+    one invocation (`a && b`, `a; b`, a pipe, two lines), a trailing terminator (`pytest;`), a
+    path to pytest that is not through a known Python launcher (a shell, `env`, `xargs`,
+    `csh`...), a bare `--` (the rest is positional), or a command that cannot be read."""
+    try:
+        segments = [segment for segment in _segments(command) if segment]
+    except ValueError:
+        return True
+    ends_open = command.rstrip(" \t\r").endswith(("\n", ";", "&", "|", "\\"))
+    if len(segments) != 1 or ends_open or "--" in segments[0]:
+        return True
+    return not _passes_arguments(segments[0])
+
+
+def fail_fast(command: str) -> bool:
+    """Whether a test command stops at its first failure: `-x`, a cluster holding it (`-qx`) or
+    `--exitfirst` turn it on, `--maxfail N` sets the limit (zero is unlimited); as in pytest the
+    LAST of these wins within one invocation (`-x --maxfail=0` runs on, `--maxfail=0 -x` stops).
+    In a command of several invocations (`a && b`) any one that stops early counts: the others
+    may never run."""
+    try:
+        return any(_stops_early(segment) for segment in _segments(command))
     except ValueError:
         return True  # cannot tell: do not read a missing failure line as a pass
-    return any(t in ("-x", "--exitfirst") or t.startswith("--maxfail") for t in tokens)
 
 
 def run_command(configured: str, tests: list[str], root: Path) -> str:
@@ -517,10 +748,7 @@ def run_command(configured: str, tests: list[str], root: Path) -> str:
         tokens = shlex.split(configured) if configured.strip() else []
     except ValueError:
         tokens = []
-    at = next(
-        (i for i, t in enumerate(tokens) if PurePosixPath(t).name in ("pytest", "py.test")),
-        -1,
-    )
+    at = pytest_at(tokens)
     if at >= 0:
         cmd = [*tokens[: at + 1], *_without_test_locations(tokens[at + 1 :], root)]
     elif G.uses_pytest(root):

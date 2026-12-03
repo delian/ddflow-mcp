@@ -19,8 +19,7 @@ PREFIX = "ddflow_"
 
 #: The most-called verbs keep their own direct tool (family == the tool, no action).
 HOT_SINGLES = tuple(
-    PREFIX + n
-    for n in "identify brief next claim heartbeat complete merge show help companions".split()
+    PREFIX + n for n in "identify brief next claim heartbeat complete merge show help".split()
 )
 
 #: Legacy placement: family noun -> the tool-name suffixes (after ``ddflow_``) it serves.

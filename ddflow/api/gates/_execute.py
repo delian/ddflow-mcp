@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shlex
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -37,13 +36,8 @@ def _lease_keeper(log, cfg, it) -> Callable[[], None] | None:
     return LK.keeper(log, cfg, it)
 
 
-def _fail_fast(command: str) -> bool:
-    """Whether a test command stops at its first failure (`-x`, `--exitfirst`, `--maxfail`)."""
-    try:
-        tokens = shlex.split(command)
-    except ValueError:
-        return True  # cannot tell: do not read a missing failure line as a pass
-    return any(t in ("-x", "--exitfirst") or t.startswith("--maxfail") for t in tokens)
+#: One reading of "stops at its first failure" for every gate path (`-x`, clusters, `--maxfail`).
+_fail_fast = TS.fail_fast
 
 
 def _note_logged(ev: dict[str, Any], n: int | None) -> None:

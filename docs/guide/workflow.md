@@ -1417,6 +1417,20 @@ part that matters.
   (the gate runner's own command, or a deliberate whole-suite run), any file, `file::node`,
   `--collect-only`, `--help`, `xargs -r pytest`. `DDFLOW_HOOKS_ALLOW=pytest` lifts it for a
   session (`all` lifts every guard). It guards agents' Bash, not the operator's terminal.
+* **What the guard's refusal looks like per agent.** `hooks run pre_tool` exits 0 and prints
+  the agent's own deny reply. Only the shapes are verified against ddflow's tests; each was
+  read from the vendor's documentation and **none was observed to block a live client** by
+  these tests. Claude Code, Codex, Qwen, Kimi, dsh and Devin get the nested
+  `hookSpecificOutput`; Gemini, Tabnine and VS Code the same plus `decision: deny`; Grok and
+  OpenHands `decision: deny`; Goose and Hermes `decision: block`; Copilot a top-level
+  `permissionDecision`; Cursor `permission: deny`. Antigravity, Cline, Windsurf, Kilo,
+  opencode and Vibe get **no reply**: the refusal is only reported on stderr. A reply is not
+  enough on its own: the hook must be installed (ddflow writes no `BeforeTool` hook for
+  Gemini, and no hook file for several agents) and the call must be read (Grok's `toolInput`,
+  and shell tools not named `bash`, `shell` or `run_shell_command`, are not judged).
+  `ddflow harness list` therefore claims a native pre-tool door only for the nested reply.
+  A call by a known read tool (`read_file`, `Read`, `grep` and the like) names a path but is
+  not judged as a write.
 * **One hook entry point for every agent**: `ddflow hooks run <event> --harness <id>`,
   where `<event>` is one of the canonical lifecycle events (`session_start`, `prompt`,
   `pre_tool`, `post_tool`, `pre_compact`, `stop`, `session_end`) and `<id>` is an agent's

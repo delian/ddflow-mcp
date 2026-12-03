@@ -276,3 +276,17 @@ def test_a_fix_task_with_only_landed_after_is_still_removed_not_kept(repo):
     assert res.exit == OK, res.reason
     assert res.data["fix_task_removed"] == "fix-B1", res.data
     assert _item(repo, "fix-B1").removed
+
+
+def test_the_fix_task_body_does_not_advise_closing_the_bug_before_the_fix_lands(repo):
+    """B-spawn-regression-close-guidance: `bug fixed` refuses an unlanded fix, so the
+    generated fix task must not tell a lane to run it first."""
+    run_cli(repo, "init")
+    run_cli(repo, "bug", "found", "--id", "B1", "--summary", "f returns 1")
+    body = json.loads(run_cli(repo, "--json", "show", "fix-B1")[1])["body"]
+    assert "--regression-test" in body
+    assert "first)" not in body
+    assert "only after the fix has landed" in body
+    assert "could-not-run" in body
+    assert "fails on the unfixed code and passes on the fix" in body
+    assert "--landed <sha>" in body
