@@ -592,8 +592,22 @@ def _inline_addopts(tokens: list[str]) -> list[str]:
     return out
 
 
+def _maxfail_stops(tokens: list[str], i: int) -> bool:
+    """Whether the `--maxfail` at ``tokens[i]`` sets a limit: zero in any spelling is none."""
+    token = tokens[i]
+    value = (
+        token.partition("=")[2] if "=" in token else (tokens[i + 1] if i + 1 < len(tokens) else "")
+    )
+    try:
+        return int(value.strip()) != 0
+    except ValueError:
+        return True  # a missing or unreadable limit
+
+
 def _stops_early(tokens: list[str]) -> bool:
-    """One invocation's last word on stopping at the first failure."""
+    """One invocation's last word on stopping at the first failure. An inline PYTEST_ADDOPTS
+    replaces the environment a proof protects its run with, so a `-x` in the project's config may
+    come back: only an explicit unlimited maxfail rules it out."""
     inline = any(t.startswith("PYTEST_ADDOPTS=") for t in tokens)
     tokens = _inline_addopts(tokens)
     stops = False
@@ -601,16 +615,8 @@ def _stops_early(tokens: list[str]) -> bool:
         if t == "--exitfirst" or _short_cluster_exits_first(t):
             stops = True
         elif t.startswith("--maxfail"):
-            value = (
-                t.partition("=")[2] if "=" in t else (tokens[i + 1] if i + 1 < len(tokens) else "")
-            )
-            try:
-                stops = int(value.strip()) != 0  # zero in any spelling is unlimited
-            except ValueError:
-                stops = True  # a missing or unreadable limit
-    # An inline PYTEST_ADDOPTS replaces the environment a proof protects its run with, so a
-    # `-x` in the project's config may come back: only an explicit unlimited maxfail rules it out.
-    unlimited = any(t == "--maxfail=0" or t.startswith("--maxfail=0") for t in tokens)
+            stops = _maxfail_stops(tokens, i)
+    unlimited = any(t.startswith("--maxfail=0") for t in tokens)
     return stops or (inline and not unlimited)
 
 
