@@ -9,6 +9,7 @@ Before: the recovery scan measured every expired lease with its own `git status`
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -73,14 +74,49 @@ class _Spawns:
         monkeypatch.setattr(subprocess, "Popen", CountingPopen)
 
 
+_OID = re.compile(r"\b[0-9a-f]{7,64}\b")
+
+
+def _command_form(argv) -> str:
+    """One subprocess as a command form: the ``-C <repo>`` prefix and any commit object id
+    (random per fixture) are dropped or masked, so the form is stable across fixtures."""
+    a = [str(x) for x in argv]
+    if len(a) > 2 and a[1] == "-C":
+        a = [a[0], *a[3:]]
+    return _OID.sub("<oid>", " ".join(a))
+
+
+def spawn_signature(argv_list) -> str:
+    """The primary diagnostic: the count and the sorted command forms with their counts.
+    It changes when a real extra subprocess appears, not when object ids differ."""
+    forms: dict[str, int] = {}
+    for a in argv_list:
+        f = _command_form(a)
+        forms[f] = forms.get(f, 0) + 1
+    return f"{len(argv_list)} subprocesses: " + "; ".join(f"{n}x {f}" for f, n in sorted(forms.items()))
+
+
+def test_spawn_signature_ignores_object_ids_but_not_real_differences():
+    def fixture(oid: str, extra: bool = False):
+        a = [["git", "-C", "/r/" + oid[:8], "merge-base", oid, "main"] for _ in range(2)]
+        a.append(["git", "-C", "/r/x", "rev-parse", "HEAD"])
+        if extra:
+            a.append(["git", "-C", "/r/x", "symbolic-ref", "HEAD"])
+        return a
+
+    one, two = fixture("a" * 40), fixture("b1c2d3e" * 5)
+    assert spawn_signature(one) == spawn_signature(two)
+    assert spawn_signature(one) != spawn_signature(fixture("a" * 40, extra=True))
+    assert "a" * 40 not in spawn_signature(one)
+
+
 def test_status_with_126_stale_leases_spawns_few_processes(repo, monkeypatch):
     _seed_stale(repo)
     spawns = _Spawns(monkeypatch)
     out = RP.status(repo, agent="reader")
     assert out.exit == 0, out.reason
     assert len(spawns.argv) <= MAX_SPAWNS, (
-        f"{len(spawns.argv)} subprocesses for {STALE} stale leases: {sorted({' '.join(a[3:5]) if a[0] == 'git' else a[0] for a in spawns.argv})} "
-        + str([" ".join(a[3:] if a[1] == "-C" else a) for a in spawns.argv])
+        f"{STALE} stale leases: {spawn_signature(spawns.argv)}"
     )
 
 
