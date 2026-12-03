@@ -375,3 +375,8 @@ def test_a_comment_line_with_trailing_space_is_not_a_trailing_directive(repo):
     new = "x = 1\n# noqa\n"
     it = _worktree_change(repo, "src/mod.py", old, new)
     assert not diff_is_trivial(it, cfg, repo, _paths(repo, it))
+
+
+def test_a_go_block_form_line_directive_is_never_trivial():
+    old = '/*line foo.go:10*/\npanic("x")\n'
+    assert _kind("a.go", old, old.replace(":10", ":20")) == ""
