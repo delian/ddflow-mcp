@@ -39,3 +39,7 @@ def test_a_replaced_offender_under_blanked_tree_roots_is_still_new():
 def test_a_text_cut_down_to_its_headline_is_not_an_improvement():
     assert _differs("size ratchet failed")
     assert _differs("other headline\n  a.cpp 900")
+
+
+def test_a_repeated_headline_is_not_a_detail_line():
+    assert _differs("size ratchet failed\nsize ratchet failed")

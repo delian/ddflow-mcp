@@ -233,7 +233,8 @@ def _subset_lines(branch: str, base: str) -> bool:
     theirs = [x.strip() for x in _norm(base).splitlines() if x.strip()]
     # The headline must match and at least one detail line remain: a text cut down to its
     # headline (an early abort, a capped output) is not an improvement.
-    return len(mine) > 1 and mine[0] == theirs[0] and set(mine) <= set(theirs)
+    details = set(mine[1:]) - {mine[0]}
+    return bool(details) and bool(theirs) and mine[0] == theirs[0] and details <= set(theirs[1:])
 
 
 #: pytest cuts a long repr to a fixed length, ``head...tail`` (`_pytest._io.saferepr._ellipsize`).
