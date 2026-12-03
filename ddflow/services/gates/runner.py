@@ -317,8 +317,7 @@ def run_command_gate(
     log. A command that ran and failed is ``failed``; one that could not run is
     ``unavailable``, never a pass.
     """
-    if cfg is not None:
-        activate(cfg)
+    activate(cfg)  # no config: the previous gate's failure_regex must not linger in this context
     if not gdef.is_command_gate:
         reason = "no command configured for this gate"
         hint = suggested_test_command(cwd) if gdef.id == "unit_tests" else ""

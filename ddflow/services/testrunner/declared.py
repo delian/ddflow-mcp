@@ -92,10 +92,17 @@ _CTEST_LISTED = re.compile(r"^\s*Test\s+#\d+:\s+(.+)$", re.M)
 #: Signs, beyond a summary count, that a test ran: junit cases, go/json statuses, `ok` lines and
 #: ctest / TAP / cargo result lines.
 _ACTIVITY = re.compile(
-    r'<testcase\b|"Action"\s*:\s*"(?:pass|fail|run)"|^\s*(?:ok|PASS)\b|\btests? passed\b'
+    r"<testcase\b|^\s*(?:ok|PASS)\b(?!.*no tests to run)|\btests? passed\b"
     r"|^\s*(?:not )?ok\s+\d+|^test \S+ \.\.\. |#\d+: .*(?:Passed|Failed)",
     re.M,
 )
+
+
+def _test_records(text: str) -> bool:
+    """Whether ``text`` holds a JSON status record of one test (``Test`` and ``Action``)."""
+    return any(r.get("Action") in ("pass", "fail", "run") for r in json_records(text, "Test"))
+
+
 _LISTING_NOISE = re.compile(r"(?:(?:ok|FAIL|---|Test project|Total Tests)\b|\?)")
 
 
@@ -221,6 +228,8 @@ class DeclaredRunner:
             return sum(found.values()) == 0
         if self.spec.result_format == "json-lines":
             return not json_records(text, self.spec.json_test)
+        if _test_records(text):
+            return False  # a go/json status of a TEST: a package-level one says nothing
         return not _ACTIVITY.search(text) and not self.counts(text)
 
     def unfiltered(self, command: str) -> str:

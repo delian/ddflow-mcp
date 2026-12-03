@@ -8,7 +8,7 @@ _VERDICT = r"(passed|failed|errors?|skipped|xfailed|xpassed|deselected)"
 
 #: `2 passed, 1 failed in 3.41s` and friends, in the same vocabulary; group 1 is the number,
 #: group 2 the verdict.
-_COUNT = re.compile(rf"(\d+) {_VERDICT}\b")
+_COUNT = re.compile(rf"(\d[\d,]*) {_VERDICT}\b")
 
 
 def last_count_line(out: str) -> str:
@@ -24,4 +24,6 @@ def last_count_line(out: str) -> str:
 def counts_of(summary: str) -> dict[str, int]:
     """``{"passed": 112, "failed": 3}`` from a summary line (plurals folded: ``errors`` ->
     ``error``)."""
-    return {m.group(2).rstrip("s"): int(m.group(1)) for m in _COUNT.finditer(summary)}
+    return {
+        m.group(2).rstrip("s"): int(m.group(1).replace(",", "")) for m in _COUNT.finditer(summary)
+    }

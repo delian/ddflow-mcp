@@ -372,3 +372,25 @@ def test_round_four_readings():
         "cargo test --no-fail-fast -- --nocapture"
     )
     assert _regex_with_id(["(?P<id>x)"]) != ""
+
+
+def test_round_five_readings():
+    from ddflow.services.testrunner import activate
+    from ddflow.services.testrunner.counts import counts_of
+    from ddflow.services.testrunner.readers import other_failures
+
+    go = DeclaredRunner(PRESETS["go"])
+    assert go.ran_nothing('{"Action":"pass","Package":"p"}\n')  # a package status, no test
+    assert go.ran_nothing("ok  \tp\t0.01s [no tests to run]\n")
+    assert not go.ran_nothing('{"Action":"run","Package":"p","Test":"T"}\n')
+    assert counts_of("Tests: 1,000 passed, 1,000 total") == {"passed": 1000}
+    assert counts_of("2 passed, 1 failed") == {"passed": 2, "failed": 1}
+
+    class _Cfg:
+        class test_runner:
+            failure_regex = r"^A-FAIL (?P<id>\S+)"
+
+    activate(_Cfg)
+    assert [r["id"] for r in other_failures("A-FAIL x\n")] == ["x"]
+    activate(None)  # a gate without a config clears the previous one's grammar
+    assert other_failures("A-FAIL x\n") == []
