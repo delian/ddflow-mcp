@@ -210,21 +210,9 @@ class Worktrees:
 
 @dataclass(frozen=True)
 class Transcripts:
-    none: bool = False  #: documented absence of any harness-written transcript store
     root: tuple[
         str, ...
     ] = ()  #: session transcript root dir(s) the harness writes, e.g. ~/.claude/projects
-    session_db: str = ""  #: optional SQLite session store; empty = NOT VERIFIED / not declared
-    question_tool: str = ""  #: native question operation used for harness-attested answers
-
-
-@dataclass(frozen=True)
-class TranscriptStore:
-    """One declared SQLite question store, retaining its harness proof namespace."""
-
-    harness: str
-    path: str
-    question_tool: str
 
 
 @dataclass(frozen=True)
@@ -378,7 +366,7 @@ def _validate_hooks(hk: Hooks, where: str) -> None:
 
 
 def _validate_surfaces(h: Harness, where: str) -> None:
-    for name in ("plugin", "commands", "skills", "subagents", "worktrees", "env", "transcripts"):
+    for name in ("plugin", "commands", "skills", "subagents", "worktrees", "env"):
         sec = getattr(h, name)
         if sec is None:
             continue
@@ -474,20 +462,8 @@ def _validate_route_names(h: Harness, where: str) -> None:
         )
 
 
-def _validate_transcripts(t: Transcripts | None, where: str) -> None:
-    if t is None:
-        return
-    if t.none and (t.root or t.session_db or t.question_tool):
-        raise DescriptorError(
-            f"{where}: transcripts.none contradicts content (none = true and also gives values)"
-        )
-    if t.session_db and not t.question_tool:
-        raise DescriptorError(f"{where}: transcripts.session_db needs transcripts.question_tool")
-
-
 def _validate(h: Harness, where: str) -> None:
     _validate_home_config(h.mcp, where)
-    _validate_transcripts(h.transcripts, where)
     _validate_route_names(h, where)
     if h.mcp.shape not in SHAPES:
         raise DescriptorError(f"{where}: mcp.shape {h.mcp.shape!r} is not one of {sorted(SHAPES)}")
@@ -608,18 +584,6 @@ def load_in(root: Path | None, directory: Path | None = None) -> tuple[Harness, 
             raise DescriptorError(f"{h.id}.toml: rank {h.rank} is also {ranks[h.rank]}'s")
         ranks[h.rank] = h.id
     return tuple(sorted(merged, key=lambda h: h.rank))
-
-
-def session_stores(
-    root: Path | None = None, directory: Path | None = None
-) -> tuple[TranscriptStore, ...]:
-    """Declared stores only; the consumer resolves paths/fallback and owner; absence yields none."""
-    out = []
-    for h in load_in(root, directory):
-        t = h.transcripts
-        if t is not None and not t.none and t.session_db:
-            out.append(TranscriptStore(h.id, t.session_db, t.question_tool))
-    return tuple(out)
 
 
 #: The shipped descriptors by id, in rank order, loaded on first use (`load`).

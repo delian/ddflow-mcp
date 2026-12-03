@@ -706,8 +706,6 @@ earlier adoption, delete the obsolete `.kilo/agent/ddflow-orchestrator.md` and
 One row per `ddflow/harnesses/<id>.toml`; `ddflow harness show <id>` says what each agent gets, event by event. To add an agent see [`docs/ddflow/adding-a-harness.md`](docs/ddflow/adding-a-harness.md).
 <!-- ddflow:end README/agents -->
 
-Transcript locations and native question operations are descriptor data too (`[transcripts] root`, `session_db`, `question_tool`, or `none = true`). Approval readers keep `[approvals].transcript_dirs` as a configurable, filename-checked fallback; an undeclared store has no guessed default.
-
 Delegating between agents: what each agent is as a worker ddflow starts, and as a master delegating to another (`ddflow spawn`, the `delegate` prompt).
 
 <!-- ddflow:begin README/delegate sha=10ff79df66ac -->

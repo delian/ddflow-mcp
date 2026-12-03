@@ -100,25 +100,7 @@ class ApprovalsConfig:
     )
     forbid_chat_for_t3: bool = knob(
         False,
-        doc="Forbid tier-3 acts over typed chat whatever `accept_chat_for_t3` says (default false). Tighten-only: true in any layer (a project or company file, the machine file, the environment) wins over the opt-in; nothing a chat answer says can undo it, and no agent surface may write it or any chat answer enable it. It cannot be switched on remotely the first time; the operator sets it on the host.",
-    )
-    window_choice_s: int = knob(
-        STANDING_WINDOW_MAX_S,
-        check=lambda v: (
-            ""
-            if isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= STANDING_WINDOW_MAX_S
-            else f"must be an integer between 1 and {STANDING_WINDOW_MAX_S} (24 hours)"
-        ),
-        doc="Seconds opened by the generic in-question standing-window choice (default 86400, 24 hours, capped like standing_window_s). After a verified, currently eligible person chooses it, this configured value is applied as approvals.standing_window_s. An agent may never use it to bypass live gate eligibility; its own config.set is a person's approval.",
-    )
-    window_choice_policy: list[str] = knob(
-        factory=lambda: [
-            "complete_unavailable",
-            "claim_unavailable",
-            "skip_after_unavailable",
-            "accept_baseline_red",
-        ],
-        doc="Standing-rule ids put into `approvals.policy` by the generic in-question window choice (default complete_unavailable, claim_unavailable, skip_after_unavailable, accept_baseline_red). This is a replacement list, not an addition, so operators can omit `accept_baseline_red` or any other rule from this choice. It is applied only after a verified, currently eligible person chooses the standing-window option; it never grants eligibility from a raw window flag.",
+        doc="Forbid tier-3 acts over typed chat whatever `accept_chat_for_t3` says (default false). Tighten-only: true in any layer (a project or company file, the machine file, the environment) wins over the opt-in; nothing a chat answer says can undo it.",
     )
     require_approval: list[str] = knob(
         factory=list,

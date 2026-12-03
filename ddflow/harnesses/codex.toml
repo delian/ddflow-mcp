@@ -56,7 +56,6 @@ client_names = ["codex-mcp-client"]
 
 [transcripts]
 root = ["~/.codex/sessions"]
-question_tool = "request_user_input_async"
 
 [headless]
 argv = ["codex", "exec"]

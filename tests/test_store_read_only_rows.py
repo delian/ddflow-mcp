@@ -10,7 +10,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from ddflow.infra.docindex import read_only_rows, transcript_files
+from ddflow.infra.docindex import read_only_rows
 from ddflow.services import archdeps as A
 
 
@@ -45,13 +45,6 @@ def test_a_file_that_is_not_a_database_is_no_rows(tmp_path: Path) -> None:
     assert read_only_rows(db, "SELECT * FROM part") == []
 
 
-def test_error_signaling_distinguishes_unavailable_from_a_successful_empty_result(tmp_path):
-    db = _db(tmp_path / "store.db")
-    assert read_only_rows(db, "SELECT id FROM part WHERE n > 2", none_on_error=True) == []
-    assert read_only_rows(db, "SELECT * FROM absent_table", none_on_error=True) is None
-    assert read_only_rows(db, "SELECT * FROM absent_table") == []  # old callers unchanged
-
-
 def test_a_wrong_schema_is_no_rows(tmp_path: Path) -> None:
     db = _db(tmp_path / "store.db")
     assert read_only_rows(db, "SELECT * FROM absent_table") == []
@@ -61,57 +54,6 @@ def test_a_path_that_cannot_be_resolved_is_no_rows(tmp_path: Path) -> None:
     loop = tmp_path / "loop.db"
     loop.symlink_to(loop)
     assert read_only_rows(loop, "SELECT 1") == []
-
-
-def test_transcript_files_excludes_links_escaping_root_but_keeps_local_aliases(
-    tmp_path: Path,
-) -> None:
-    root = tmp_path / "projects"
-    outside = tmp_path / "outside"
-    root.mkdir()
-    outside.mkdir()
-    inside = root / "inside.jsonl"
-    outside_file = outside / "external.jsonl"
-    inside.write_text("{}")
-    outside_file.write_text('{"not": "proof"}')
-    local_alias = root / "local-alias.jsonl"
-    local_alias.symlink_to(inside)
-    escaping_alias = root / "escaping.jsonl"
-    escaping_alias.symlink_to(outside_file)
-    (root / "dangling.jsonl").symlink_to(root / "missing.jsonl")
-    (root / "directory.jsonl").mkdir()
-
-    found = transcript_files([root], 0.0)
-
-    assert {path.name for path in found} == {"inside.jsonl", "local-alias.jsonl"}
-    assert set(found) == {inside, local_alias}
-    assert all(path.is_file() for path in found)
-    assert escaping_alias not in found
-    assert (root / "dangling.jsonl") not in found
-
-
-def test_a_symlink_changed_during_discovery_cannot_escape_its_root(tmp_path, monkeypatch):
-    root = tmp_path / "root"
-    root.mkdir()
-    inside = root / "inside.jsonl"
-    inside.write_text("{}\n", encoding="utf-8")
-    outside = tmp_path / "forged.jsonl"
-    outside.write_text('{"forged": true}\n', encoding="utf-8")
-    alias = root / "alias.jsonl"
-    alias.symlink_to(inside)
-    original_stat = Path.stat
-
-    def switch_before_return(path, *args, **kwargs):
-        if path == alias:
-            alias.unlink()
-            alias.symlink_to(outside)
-        return original_stat(path, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "stat", switch_before_return)
-    found = transcript_files([root], 0.0)
-
-    assert inside in found
-    assert all(path.resolve().is_relative_to(root.resolve()) for path in found)
 
 
 def test_a_write_is_refused_and_the_file_keeps_its_rows(tmp_path: Path) -> None:

@@ -29,8 +29,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ..adapters import fs as _fs
-from ..adapters.fs import read_regular_file_nofollow
 from ..core import clock
 from ..core.docchunk import Chunk
 from .fsio import LockTimeout, file_lock, lock_path_for, replace_path
@@ -72,9 +70,6 @@ CREATE TRIGGER chunks_tri_ad AFTER DELETE ON chunks BEGIN
 """
 
 
-file_generation = _fs.file_generation  # preserve this module's public delegation
-
-
 class DocIndexError(Exception):
     """The index could not be read or written; the message says what to do."""
 
@@ -84,104 +79,17 @@ class IndexMissing(DocIndexError):
 
 
 def read_only_rows(
-    path: Path,
-    sql: str,
-    params: tuple[Any, ...] = (),
-    timeout_s: float = 2,
-    *,
-    none_on_error: bool = False,
-) -> list[tuple[Any, ...]] | None:
+    path: Path, sql: str, params: tuple[Any, ...] = (), timeout_s: float = 2
+) -> list[tuple[Any, ...]]:
     """The rows of one query on a SQLite file ddflow does not own, opened read-only: the file
     is never created or changed. A file that cannot be read for any reason (missing, locked,
-    not a database, another schema) is no rows by default. ``none_on_error`` lets a long-lived
-    caller distinguish an unavailable read from a successful empty result and retry later."""
+    not a database, another schema) is no rows."""
     try:
         uri = f"{path.absolute().as_uri()}?mode=ro"
         with closing(sqlite3.connect(uri, uri=True, timeout=timeout_s)) as con:
             return con.execute(sql, params).fetchall()
     except (sqlite3.Error, OSError):
-        return None if none_on_error else []
-
-
-def is_sqlite_file(path: Path) -> bool:
-    """Read the storage signature at the infrastructure boundary; never infer it from the name."""
-    try:
-        return read_regular_file_nofollow(path, max_bytes=16) == b"SQLite format 3\x00"
-    except (OSError, RuntimeError, ValueError):
-        return False
-
-
-def _jsonl_mtime(candidate: Path, root: Path) -> float | None:
-    """The mtime of a regular transcript file only when its target stays inside ``root``.
-
-    Links to targets inside the configured root are supported aliases. Broken links,
-    directories, unreadable paths and links outside the root are not evidence.
-    """
-    try:
-        resolved_root = root.resolve()
-        resolved = candidate.resolve()
-        if not resolved.is_relative_to(resolved_root) or not resolved.is_file():
-            return None
-        mtime = candidate.stat().st_mtime
-        # Never consume a link that changed away from the validated target during discovery.
-        if candidate.resolve() != resolved:
-            return None
-        return mtime
-    except (OSError, RuntimeError, ValueError):
-        return None
-
-
-def read_transcript_bytes(
-    candidate: Path, roots: Sequence[Path] | None, max_bytes: int | None = None
-) -> bytes:
-    """Read a validated regular transcript within allowed roots.
-
-    ``None`` retains the legacy caller-selected-file parent scope and infers no harness
-    ownership. An empty sequence grants no read scope. ``max_bytes`` returns a validated
-    prefix, never a claim that the whole file was read.
-    """
-    try:
-        resolved = candidate.resolve()
-        boundaries = (
-            (resolved.parent,) if roots is None else tuple(root.resolve() for root in roots)
-        )
-
-        def contained(path: Path) -> bool:
-            return any(path.is_relative_to(root) for root in boundaries)
-
-        if not contained(resolved):
-            raise PermissionError("transcript is outside the configured roots")
-        if not resolved.is_file():
-            raise FileNotFoundError(candidate)
-        content = read_regular_file_nofollow(resolved, strict=True, max_bytes=max_bytes)
-        if content is None:
-            raise PermissionError("transcript could not be read")
-        return content
-    except (RuntimeError, ValueError) as exc:
-        raise PermissionError("transcript has an invalid filesystem boundary") from exc
-
-
-def transcript_files(roots: list[Path], since: float) -> list[Path]:
-    """The filesystem port's read-only JSONL candidates, oldest mtime first per root.
-
-    A vanished or unreadable candidate never hides otherwise valid roots. Supported
-    link aliases stay inside their root; a link that escapes it is not an answer source.
-    Sorting uses the mtime collected during validation, never a second stat/sort of a symlink.
-    """
-    ordered: list[tuple[Path, float]] = []
-    for root in roots:
-        found: list[tuple[Path, float]] = []
-        try:
-            if not root.is_dir():
-                continue
-            for candidate in root.rglob("*.jsonl"):
-                mtime = _jsonl_mtime(candidate, root)
-                if mtime is not None and mtime >= since:
-                    found.append((candidate, mtime))
-        except OSError:
-            pass  # retain candidates already yielded by the interrupted traversal
-        ordered.extend(sorted(found, key=lambda entry: entry[1]))
-    return [path for path, _ in ordered]
+        return []
 
 
 def capabilities() -> tuple[bool, bool]:

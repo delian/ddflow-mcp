@@ -53,17 +53,7 @@ approves nothing beyond what the Limits section says.
 | L3 | a one-time code over a sink, or a named GitHub login's review | the person got a message only they could read |
 | L4 | an SSH signature over the canonical payload (`RA-channel-signed`, deferred until you provide a key) | a key ddflow never holds |
 
-For a partial-window approval, the spender derives eligibility from the named item and its
-current baseline-red acceptance record. Auto-red acceptance must still be allowed by current
-configuration; ordinary approvals and `complete.force` keep their existing rules. `window_eligible`
-is retained as diagnostic context, not as authorization. It does not mean a window was chosen or opened.
-Ordinary explicit-person approvals keep their normal path when no window was opened or claimed.
-Forged flags, a copied approval row, or
-a cleared witness bit cannot override person-only or unavailable gate state. Terminal approvals
-still follow their normal explicit-person path.
-
-Each verb has a tier.
- **T1**: standing rules you switched on. **T2**: a person approves each instance
+Each verb has a tier. **T1**: standing rules you switched on. **T2**: a person approves each instance
 (L1, L2 or L3; the default for the generic acts above). **T3**: the approval system's own
 configuration, command reviewers and credentials, which need L4. With no signer, T3 acts are
 terminal-only, and over chat only if you opt in on this machine (`accept_chat_for_t3`, rated no
@@ -114,43 +104,6 @@ approval for you): "let agents regenerate the generated pin files without asking
 (over MCP: `ddflow_configure` with the same key and value); change the list with
 `approvals.policy_pin_recipes`. Each use is `policy:pins_regenerate` in `ddflow approvals log` and
 `doctor`. The rule has a standing window of its own (`standing_window_s`, opened by its first use and extended by each later one): its uses never open or extend the window of `complete.force` and the other rules, and the window choice in a chat answer is not offered for it.
-
-### Configuring the in-question window choice
-
-A generic in-question window choice is configurable; its displayed duration is not a fixed
-product preference. `[approvals].window_choice_s` is the duration in seconds (default 86400,
-24 hours, bounded by the standing-window cap). `[approvals].window_choice_policy` is the
-standing-rule list placed into `approvals.policy` when a verified, eligible person chooses that
-option. Its default retains `complete_unavailable`, `claim_unavailable`,
-`skip_after_unavailable`, and `accept_baseline_red`. To omit `accept_baseline_red`, choose a
-list without it rather than relying on the primary `policy` list to override the choice.
-
-For example, choose a seven-hour window whose rules cover only unavailable completion:
-
-```toml
-[approvals]
-window_choice_s = 25200
-window_choice_policy = ["complete_unavailable"]
-```
-
-Use `ddflow config --local --set approvals.window_choice_s 25200` and
-`ddflow config --local --set approvals.window_choice_policy '["complete_unavailable"]'`
-(or `ddflow_configure` over MCP). An agent's own `config.set` remains an operator approval.
-The choice writes the configured seconds and rule list only after a verified choice; it never
-makes a raw window flag or a stale policy state authorize a person-only gate. A previously chosen
-bounded window label remains a valid choice if the duration or policy display configuration is
-later changed. The duration in the transcript is parsed as a bounded token, not mistaken for an
-authority to extend the window or to override its live gate eligibility.
-
-## Harness transcript and storage evidence
-
-A harness-declared proof requires both a recognized operation and an owned, usable storage path. A matching tool name, filename, or harness-name prefix alone never proves evidence. Declared transcript roots are resolved normally; explicit operator `transcript_dirs` remain the compatibility fallback. An unresolvable root and its sentinel must not become a native owner. Ordinary transcript paths inside a valid root keep their existing behavior, including supported aliases.
-
-Regular-file reads validate containment and descriptor identity through the bounded `adapters.fs` path, with nonblocking opens. Metadata such as a file generation, or a copied `opened_window` / `window_eligible` flag, is diagnostic rather than an ownership or an authorization claim. A read confined to an empty root set is refused. The legacy caller-selected-file case uses only the resolved file's parent and does not itself confer a harness owner.
-
-Session SQLite rows are matched by decoded JSON semantics, including escaped ask markers. One malformed row does not hide a valid sibling, and malformed timestamps or structures do not become empty proof. SQLite support is probed from the actual 16-byte signature, not a filename suffix. The session store's `part.time_created` format is epoch milliseconds, converted consistently at row-selection boundaries.
-
-A native tool-call ID binds one question set and its accepted reply. Reusing that ID for another call or a new verdict revokes its prior acceptance instead of allowing stale evidence to authorize the new question. Missing call/tool IDs are never coalesced through the string `"None"`. A reserved native-operation proof from an unrelated channel cannot authorize ordinary transcript evidence. Restrictive layers require an actual Boolean `forbid_chat_for_t3`: a malformed value, table, or unreadable/dangling symlink-parent path fails closed, while an ordinary absent or non-regular entry preserves the existing absence behavior.
 
 ## Limits, stated plainly
 

@@ -92,10 +92,8 @@ def _headless(h) -> dict:
     headless values nobody read says so (``unverified``) instead of passing over an unknown.
     Malformed means a declared section with no launch command."""
     head = getattr(h, "headless", None)
-    if head is None:
-        return {"status": "unverified", "detail": "not declared (unknown)"}
-    if head.none:
-        return {"status": "ok", "detail": "declared none (verified absence)"}
+    if head is None or head.none:
+        return {"status": "ok", "detail": "not declared (unknown)"}
     if not head.argv:
         return {"status": "failed", "detail": "headless declared but gives no argv"}
     rows = [r for r in harnessfacts.rows(h) if r["fact"].startswith("headless.")]

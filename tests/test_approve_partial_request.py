@@ -36,11 +36,7 @@ def _partial(repo, *, red=True, auto=False):
     run_cli(repo, "task", "add", "T1", "--title", "T1", "--globs", "t.py")
     base = {"red": red, "base": "main", "ids": ["tests/t.py::test_x"]}
     if red:
-        base["auto"] = {
-            "accepted": auto,
-            "why": "item reaches tests/t.py",
-            "ids": ["tests/baseline.py::test_x"] if auto else [],
-        }
+        base["auto"] = {"accepted": auto, "why": "item reaches tests/t.py"}
     EventLog(repo, "ddflow-gate-run").append(
         "gate.partial",
         "T1",

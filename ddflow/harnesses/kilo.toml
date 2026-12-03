@@ -59,26 +59,6 @@ stop = "question tool / operator approval"
 process_names = ["kilo"]
 client_names = ["kilo"]
 
-[transcripts]
-session_db = "~/.local/share/kilo/kilo.db"
-question_tool = "question"
-
-[facts."transcripts.session_db"]
-s = "unverified"
-src = "Rea6bc8e958: read-only SQLite schema and part-row probe; operator-pinned local fact"
-d = "2026-11-01"
-probe = "sqlite read-only: sqlite_master and the part table"
-by = "dx-approvals-kilo-harness"
-note = "The 2026-11-01 probe did not record the Kilo version; the storage location remains an unverified local declaration"
-
-[facts."transcripts.question_tool"]
-s = "unverified"
-src = "Rea6bc8e958: read-only part rows with data.type=tool and data.tool=question"
-d = "2026-11-01"
-probe = "sqlite read-only: SELECT from part filtered by data.type and data.tool"
-by = "dx-approvals-kilo-harness"
-note = "The part shape was probed without recording the Kilo version; completed question parts reportedly carry state.metadata.answers"
-
 [headless]
 argv = ["kilo", "run"]
 model_flag = "--model"

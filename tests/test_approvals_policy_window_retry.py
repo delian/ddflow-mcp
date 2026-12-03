@@ -241,62 +241,6 @@ def test_the_window_choice_reopens_a_lapsed_window(proj, monkeypatch):
     assert got.ok and got.stamp["via"] == "policy"  # the re-opened window auto-approves again
 
 
-def _unverified_window_case(proj, monkeypatch):
-    """A personable raw flag against a now-person-only gate, plus its older legitimate anchor."""
-    from datetime import timedelta
-
-    frozen = _frozen_clock(monkeypatch)
-    log = EventLog(proj, "bot")
-    _only_unavailable_gate(proj, "unavailable")
-    canon = Canon(verb="complete.force", agent="bot", item="T1", target="unit_tests", state="s")
-    cfg = _cfg(policy=["complete_unavailable"], policy_max_uses=99, standing_window_s=120)
-    cfg.root = proj
-    first = C.operator_gate(log, cfg, canon)
-    assert first.ok
-    earlier_anchor = PO.window_start(_state(proj), cfg)
-    frozen[0] = frozen[0] + timedelta(seconds=cfg.approvals.standing_window_s + 1)
-    _person_only_baseline_red(proj)
-    after = C.operator_gate(log, cfg, canon)
-    assert not after.ok and after.ask_id
-    E.answer(
-        log,
-        cfg,
-        after.ask_id,
-        "approved",
-        actor=A.resolve_actor(cfg, "me"),
-        digest=asks_of(_state(proj))[after.ask_id]["digest"],
-        window=True,
-    )
-    return log, cfg, canon, after.ask_id, earlier_anchor
-
-
-def test_a_raw_opened_window_flag_cannot_override_live_gate_eligibility(proj, monkeypatch):
-
-    log, cfg, canon, _ask_id, earlier_anchor = _unverified_window_case(proj, monkeypatch)
-    assert PO.window_start(_state(proj), cfg) == earlier_anchor
-    assert not C.operator_gate(log, cfg, canon).ok
-
-
-def test_window_spend_reuses_the_looked_up_state_for_gate_eligibility(proj, monkeypatch):
-    log, cfg, canon, ask_id, _ = _unverified_window_case(proj, monkeypatch)
-    original_fold = C.fold
-    folds = 0
-
-    def counted_fold(*args, **kwargs):
-        nonlocal folds
-        folds += 1
-        return original_fold(*args, **kwargs)
-
-    monkeypatch.setattr(C, "fold", counted_fold)
-    from ddflow.services.approvals.harness import _window_state
-
-    monkeypatch.setattr(_window_state, "fold", counted_fold)
-
-    result = C.spend(log, canon, ask_id, cfg=cfg)
-    assert not result.ok  # this is an ineligible window, not an ordinary approval
-    assert folds == 1  # the caller's already-folded state is sufficient for live gate checks
-
-
 def test_a_plain_approve_never_reopens_the_window(proj, monkeypatch):
     """B6e5e17ccda: a plain approve (``window=False``) never re-anchors the window -- only the
     standing-window choice does, so a lapsed window stays lapsed unless the operator re-opens it.

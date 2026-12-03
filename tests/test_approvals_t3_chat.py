@@ -82,17 +82,6 @@ def _typed(row):
             "message": {"content": f"approve {row['id']} {row['digest'][:8]}"}}  # fmt: skip
 
 
-def test_t3_restriction_can_be_injected_without_touching_ambient_state(cfg, monkeypatch):
-    from ddflow.adapters.fakes.approval_site import FakeApprovalSite
-
-    cfg.approvals.forbid_chat_for_t3 = False
-    monkeypatch.setenv("DDFLOW_APPROVALS_FORBID_CHAT_FOR_T3", "0")
-    assert H._forbidden(cfg, site=FakeApprovalSite(result=True)) is True
-    cfg.approvals.forbid_chat_for_t3 = True
-    monkeypatch.setenv("DDFLOW_APPROVALS_FORBID_CHAT_FOR_T3", "1")
-    assert H._forbidden(cfg, site=FakeApprovalSite(result=False)) is False
-
-
 def test_a_typed_answer_approves_a_t3_act_and_is_graded(log, cfg):
     row = _file(log, cfg)
     assert row["min_level"] == 4
@@ -170,43 +159,6 @@ def test_an_askuserquestion_answer_never_satisfies_a_t3_act(log, cfg):
     ok, _message = H.attest(log, cfg, row["id"])
     assert not ok
     assert asks_of(_state(log))[row["id"]]["state"] == "pending"
-
-
-def test_a_session_store_namespace_cannot_impersonate_typed_chat(log, cfg, tmp_path, monkeypatch):
-    """A harness named typed remains ordinary session evidence, never a T3 typed-chat proof."""
-    import time
-
-    row = _file(log, cfg)
-    yes, _ = H.labels(row["id"])
-    raw = json.dumps({
-        "type": "tool",
-        "tool": "question",
-        "state": {
-            "status": "completed",
-            "input": {"questions": [{"question": row["text"]}]},
-            "metadata": {"answers": [[yes]]},
-        },
-    })  # fmt: skip
-
-    store = H._SessionStore("typed", tmp_path / "typed.db", "question")
-    monkeypatch.setattr(H._session, "_session_stores", lambda config: [store])
-    monkeypatch.setattr(
-        H._session, "_question_parts", lambda current: ((1, time.time() * 1000, raw),)
-    )
-
-    ordinary = H.find(cfg, row)
-    assert ordinary is not None and ordinary.tool_use_id == "typed:1"
-    assert H.find(cfg, row, typed_only=True) is None
-    ok, _ = H.attest(log, cfg, row["id"])
-    assert not ok
-    assert asks_of(_state(log))[row["id"]]["state"] == "pending"
-
-    log.append("ask.answered", row["id"], {
-        "id": row["id"], "outcome": "approved", "by": "x", "human": True,
-        "digest": row["digest"], "via": "harness", "level": 2, "proof": ordinary.tool_use_id,
-        "source": "terminal",
-    })  # fmt: skip
-    assert not C.operator_gate(log, cfg, _canon(), approval_id=row["id"]).ok
 
 
 def test_a_spend_after_the_opt_in_is_switched_off_is_refused(log, cfg, tmp_path):

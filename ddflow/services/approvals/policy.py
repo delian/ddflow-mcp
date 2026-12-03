@@ -195,18 +195,6 @@ RULES: dict[str, Rule] = {
 }
 
 
-def _verified_window_anchor(row, cfg: Config, state, pins: bool) -> bool:
-    """A policy fire or a verified, currently entitled operator choice may anchor a window."""
-    if row.get("policy"):
-        return (row["verb"] == PINS_VERB) == pins  # preserve the established policy scopes
-    if not row.get("opened_window") or not E.judge(row, row["digest"]).ok:
-        return False
-    if E.verified_level(row, cfg, state=state) < row["min_level"]:
-        return False
-    authority = E.WINDOW_AUTHORITY
-    return authority is not None and authority(row, cfg, state=state)
-
-
 #: How a standing rule's answer is recorded: `policy:<id>`.
 def window_start(state, cfg: Config, *, pins: bool = False) -> float:
     """The start of the standing window: 0.0 before any IN-SCOPE standing rule has fired, else
@@ -230,7 +218,7 @@ def window_start(state, cfg: Config, *, pins: bool = False) -> float:
         for r in asks_of(state).values()
         if r["answered_at"]
         and r["verb"] in cfg.approvals.standing_verbs
-        and _verified_window_anchor(r, cfg, state, pins)
+        and (r["opened_window"] or (r["policy"] and (r["verb"] == PINS_VERB) == pins))
         and r["answered_by"] != f"policy:{RETRY_RULE_ID}"  # the retry rule never opens the window
     ]
     return max(starts, default=0.0)
@@ -366,14 +354,9 @@ def person_only_target(it, verb: str, target: str, cfg: Config | None = None) ->
     """Does ``verb`` over ``target`` name a measured baseline-red partial only a person accepts
     (`GA.person_only`)? `approve.partial` targets one gate, `complete.force` the comma-joined
     unmet gates; no other verb accepts a partial. The retry-threshold rule, which answers the
-    generic T2 verbs without a per-rule predicate, steps aside for it (B1bc4733e43).
-
-    Missing canonical item state is not an exception: for these two verbs, an unavailable
-    partial/baseline gate state fails closed and must not activate generic standing authority."""
+    generic T2 verbs without a per-rule predicate, steps aside for it (B1bc4733e43)."""
     if verb not in ("approve.partial", "complete.force"):
         return False
-    if it is None:
-        return True  # unknown partial/work-item state drops the window, never implicitly renames it
     return any(GA.person_only(it, g, cfg) for g in (target or "").split(",") if g and g in it.gates)
 
 

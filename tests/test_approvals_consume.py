@@ -390,13 +390,13 @@ def test_spend_reads_the_answers_level_with_the_lock_held(log, monkeypatch):
     real = E.verified_level
     free: list[bool] = []
 
-    def _watch(row, cfg=None, **context):
+    def _watch(row, cfg=None):
         try:
             with fsio.file_lock(log.lock_path, 0, poll_s=0.01):
                 free.append(True)
         except fsio.LockTimeout:
             free.append(False)
-        return real(row, cfg, **context)
+        return real(row, cfg)
 
     monkeypatch.setattr(E, "verified_level", _watch)
     d = C.spend(log, _canon(), filed.id, cfg=cfg)

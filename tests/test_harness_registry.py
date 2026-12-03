@@ -148,66 +148,6 @@ def test_unverified_is_not_the_same_as_none():
     assert "everything" in glm.verified.unverified[0]
 
 
-def test_a_sqlite_session_store_is_a_typed_transcript_fact(tmp_path):
-    """The session database belongs with transcript storage, not env/session-process metadata."""
-    text = _GOOD + (
-        '\n[transcripts]\nsession_db = "~/transcripts/session.db"\nquestion_tool = "ask"\n'
-    )
-    (tmp_path / "demo.toml").write_text(text)
-
-    parsed = harnessreg.parse(text, "demo")
-    assert parsed.transcripts is not None
-    assert parsed.transcripts.session_db == "~/transcripts/session.db"
-    assert parsed.transcripts.question_tool == "ask"
-    assert harnessreg.session_stores(directory=tmp_path) == (
-        harnessreg.TranscriptStore("demo", "~/transcripts/session.db", "ask"),
-    )
-
-
-def test_a_missing_or_unprovided_session_store_resolves_to_nothing(tmp_path):
-    """Unverified and verified-absent storage are both unavailable, never a guessed default."""
-    unprovided = tmp_path / "unprovided"
-    unprovided.mkdir()
-    (unprovided / "demo.toml").write_text(_GOOD + "\n[transcripts]\nnone = true\n")
-    assert harnessreg.session_stores(directory=unprovided) == ()
-
-    roots_only = tmp_path / "roots-only"
-    roots_only.mkdir()
-    (roots_only / "demo.toml").write_text(_GOOD + '\n[transcripts]\nroot = ["~/sessions"]\n')
-    assert harnessreg.session_stores(directory=roots_only) == ()
-
-
-@pytest.mark.parametrize(
-    "content",
-    [
-        'root = ["~/sessions"]\n',
-        'session_db = "~/session.db"\nquestion_tool = "ask"\n',
-        'question_tool = "ask"\n',
-    ],
-    ids=["roots", "session", "operation"],
-)
-def test_a_mixed_none_and_content_declaration_is_refused(content):
-    with pytest.raises(harnessreg.DescriptorError, match=r"transcripts.none.*content"):
-        harnessreg.parse(_GOOD + "\n[transcripts]\nnone = true\n" + content, "demo")
-
-
-def test_a_session_store_without_its_question_operation_is_refused():
-    with pytest.raises(harnessreg.DescriptorError, match=r"session_db.*question_tool"):
-        harnessreg.parse(_GOOD + '\n[transcripts]\nsession_db = "~/session.db"\n', "demo")
-
-
-def test_shipped_sqlite_session_facts_have_honest_provenance():
-    """The schema probe did not record Kilo's version, so it is evidence, not verification."""
-    kilo = harnessreg.get("kilo")
-    assert kilo is not None and kilo.transcripts is not None
-    assert kilo.transcripts.session_db == "~/.local/share/kilo/kilo.db"
-    for key in ("transcripts.session_db", "transcripts.question_tool"):
-        assert kilo.facts[key]["s"] == "unverified"
-        assert "Rea6bc8e958" in kilo.facts[key]["src"]
-        assert kilo.facts[key]["probe"]
-        assert "ver" not in kilo.facts[key]
-
-
 def test_hook_events_are_canonical_and_injection_is_mapped():
     for h in harnessreg.load():
         if h.hooks is None:
@@ -247,16 +187,6 @@ def test_parse_accepts_a_minimal_descriptor():
         (lambda t: t.replace("rank = 99", 'rank = "99"'), "expected int"),
         (lambda t: t.replace("[mcp]", '[mcp]\ncolour = "red"'), "unknown key"),
         (lambda t: t + '\n[plugin]\nnone = true\nmanifest = "x"\n', "none = true and also"),
-        (
-            lambda t: (
-                t
-                + (
-                    '\n[transcripts]\nnone = true\nsession_db = "~/session.db"\n'
-                    'question_tool = "question"\n'
-                )
-            ),
-            "none = true and also",
-        ),
         (lambda t: t + "\n[skills]\n", "is empty: omit it"),
         (lambda t: t + "\n[env]\n", "is empty: omit it"),
         (
