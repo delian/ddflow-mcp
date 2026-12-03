@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from xml.etree import ElementTree as ET
 
 Row = dict[str, str]
 
@@ -84,26 +83,30 @@ def tap(text: str) -> list[Row]:
     return out
 
 
+_CASE = re.compile(r"<testcase\b(?P<attrs>[^>]*?)(?:/>|>(?P<body>.*?)</testcase>)", re.S)
+_ATTR = re.compile(r"""(\w+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+_BAD = re.compile(r"<(failure|error)\b(?P<attrs>[^>]*)")
+
+
 def junit(text: str) -> list[Row]:
-    """The failing ``<testcase>`` of every ``<testsuite>`` document in ``text`` (a runner that
-    prints its XML, or a command that ends in `cat report.xml`)."""
+    """The failing ``<testcase>`` elements in ``text`` (a runner that prints its XML, or a command
+    that ends in `cat report.xml`). Read by pattern, never by an XML parser: the report is
+    untrusted text and an entity expansion has no place in a gate."""
     out: list[Row] = []
-    for chunk in re.findall(r"<testsuites?\b.*?</testsuites?>", text, re.S):
-        try:
-            root = ET.fromstring(chunk)
-        except ET.ParseError:
+    for case in _CASE.finditer(text):
+        bad = _BAD.search(case["body"] or "")
+        if bad is None:
             continue
-        for case in root.iter("testcase"):
-            bad = case.find("failure")
-            kind = "FAILED"
-            if bad is None:
-                bad = case.find("error")
-                kind = "ERROR"
-            if bad is None:
-                continue
-            name = case.get("name", "")
-            owner = case.get("classname", "")
-            out.append(_row(f"{owner}.{name}" if owner else name, bad.get("message", ""), kind))
+        attrs = {m[1]: m[2] or m[3] for m in _ATTR.finditer(case["attrs"])}
+        why = {m[1]: m[2] or m[3] for m in _ATTR.finditer(bad["attrs"])}.get("message", "")
+        name, owner = attrs.get("name", ""), attrs.get("classname", "")
+        out.append(
+            _row(
+                f"{owner}.{name}" if owner else name,
+                why,
+                "ERROR" if bad[1] == "error" else "FAILED",
+            )
+        )
     return out
 
 
