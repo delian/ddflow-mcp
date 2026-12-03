@@ -499,6 +499,13 @@ def test_one_invocation_is_not_compound() -> None:
     assert not TS.is_compound("uv run pytest tests/ -q --timeout=420 -n 4")
     assert TS.is_compound("pytest && pytest") and TS.is_compound("pytest -q\npytest")
     assert TS.is_compound("pytest `x`")  # unreadable: cannot tell
+    assert (
+        TS.is_compound("pytest;") and TS.is_compound("pytest -q &") and TS.is_compound("pytest\n")
+    )
+    assert TS.is_compound(
+        "env -u PYTEST_ADDOPTS sh -c 'pytest'"
+    )  # the limit would reach sh, not pytest
+    assert TS.is_compound("bash -c 'pytest -q'") and TS.is_compound("ls | xargs pytest")
 
 
 def test_a_known_red_that_also_errors_holds_in_the_whole_suite_too(repo: Path) -> None:
