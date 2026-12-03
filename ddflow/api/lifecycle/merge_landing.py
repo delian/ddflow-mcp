@@ -98,7 +98,10 @@ def _gated_at(repo: Path, it, head: str) -> bool:
         if not (at := head_of(was)):
             continue
         named = True
-        if _is_ancestor(repo, at, it.base_sha) is not False:  # at or behind the fork point
+        behind = _is_ancestor(repo, at, it.base_sha)
+        if behind is None:
+            return False  # git could not place the commit: it never authorises
+        if behind:  # at or behind the fork point
             continue
         if _is_ancestor(repo, at, head) is not True:
             return False  # an own commit the branch does not hold, or git could not tell
