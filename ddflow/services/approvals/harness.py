@@ -668,6 +668,8 @@ def _proves(hit: Attested, proof: Any, cfg: Config | None = None) -> bool:
         return False
     if hit.tool_use_id == str(proof):
         legacy = _transcript_owner(source)
+        if legacy is None and cfg is not None and _under(source, cfg.approvals.transcript_dirs):
+            legacy = next((h for h in harnessreg.load() if h.transcripts), None)
         namespace, recorded = (legacy.id if legacy else ""), place
     if tool != CODEX_WORK_QUESTION or recorded != place:
         return False

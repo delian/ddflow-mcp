@@ -842,3 +842,20 @@ def test_a_reply_proof_naming_a_registered_non_owning_harness_is_refused(tmp_pat
     hit = H.Attested(f"{H.CODEX_WORK_QUESTION}:c1:0", "y", "2026-10-23T10:00:02Z", str(rollout))
     assert H._proves(hit, "a:c1:0")
     assert not H._proves(hit, "b:c1:0")
+
+
+def test_a_legacy_reply_proof_under_a_configured_dir_is_still_accepted(tmp_path, monkeypatch, cfg):
+    d = tmp_path / "cfgdir"
+    d.mkdir()
+    rollout = d / "rollout-1.jsonl"
+    rollout.write_text("{}\n")
+    other = tmp_path / "elsewhere"
+    monkeypatch.setattr(
+        H.harnessreg,
+        "load",
+        lambda: [SimpleNamespace(id="acme", transcripts=SimpleNamespace(root=(str(other),)))],
+    )
+    cfg.approvals.transcript_dirs = [str(d)]
+    hit = H.Attested(f"{H.CODEX_WORK_QUESTION}:c1:0", "y", "2026-10-23T10:00:02Z", str(rollout))
+    assert H._proves(hit, hit.tool_use_id, cfg)
+    assert not H._proves(hit, hit.tool_use_id)  # no configured dir, no descriptor root
