@@ -160,10 +160,15 @@ def test_review_outcome_does_not_depend_on_git_activity_outside_the_repo(
     real_scratch = W.scratch_tree
 
     @contextmanager
-    def scratch_tree(*args, **kwargs):
-        with real_scratch(*args, **kwargs) as scratch:
-            # only a snapshot OF the repo under review is the review's tree
-            if scratch.path is not None and Path(args[0]).resolve() == repo.resolve():
+    def scratch_tree(root, ref, **kwargs):
+        with real_scratch(root, ref, **kwargs) as scratch:
+            # only a review snapshot (the reviewer's `ddflow-review-` prefix) OF the repo
+            # under review is the review's tree
+            if (
+                scratch.path is not None
+                and kwargs.get("prefix") == "ddflow-review-"
+                and Path(root).resolve() == repo.resolve()
+            ):
                 snapshots.add(Path(scratch.path).resolve())
             yield scratch
 
