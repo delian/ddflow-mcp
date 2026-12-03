@@ -327,7 +327,7 @@ def _shown(body: str) -> list[str]:
     out: list[str] = []
     pos = 0
     for m in _ITEM.finditer(body):
-        if body[pos : m.start()] not in ("", ", ") or (pos and not body[pos : m.start()]):
+        if body[pos : m.start()] != (", " if pos else ""):
             break
         if _ELLIPSIS in m.group(0):
             break
