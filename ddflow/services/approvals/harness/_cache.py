@@ -112,16 +112,10 @@ def _content_key(path: str) -> tuple[int, int, int, bytes]:
 
 
 @lru_cache(maxsize=64)
-def _lines_cached(
-    path: str,
-    mtime_ns: int,
-    size: int,
-    ctime_ns: int = -1,
-    content_digest: bytes = b"",
-    content_lines: tuple[str, ...] | None = None,
+def _read_lines_cached(
+    path: str, mtime_ns: int, size: int, ctime_ns: int, content_digest: bytes
 ) -> tuple[str, ...]:
-    if content_lines is not None:
-        return content_lines  # the content source already read these bytes once
+    """Cache only the bounded, disk-read half of the line-content interface."""
     bound = _READ_ROOTS.get()
     if bound is not None:
         return tuple(
@@ -131,6 +125,23 @@ def _lines_cached(
         return tuple(Path(path).read_text(encoding="utf-8", errors="replace").splitlines())
     except FileNotFoundError:
         return ()  # rotation is no answer; unrelated read errors are NOT cacheable negatives
+
+
+def _lines_cached(
+    path: str,
+    mtime_ns: int,
+    size: int,
+    ctime_ns: int = -1,
+    content_digest: bytes = b"",
+    content_lines: tuple[str, ...] | None = None,
+) -> tuple[str, ...]:
+    if content_lines is not None:
+        return content_lines  # do not retain the whole listing in the disk-read cache key
+    return _read_lines_cached(path, mtime_ns, size, ctime_ns, content_digest)
+
+
+_lines_cached.cache_info = _read_lines_cached.cache_info  # type: ignore[attr-defined]
+_lines_cached.cache_clear = _read_lines_cached.cache_clear  # type: ignore[attr-defined]
 
 
 def _lines(path: str) -> tuple[str, ...]:

@@ -1017,14 +1017,95 @@ def test_later_cache_page_reads_cannot_escape_the_enforced_roots(tmp_path):
             _cache._lines_cached(str(outside), 0, 0, 0, b"", None)
 
 
-def test_an_older_untimed_row_does_not_hide_the_newer_dated_approval(monkeypatch, cfg):
+@pytest.mark.parametrize(
+    ("earlier", "later"), [("a.jsonl", "b.jsonl"), ("z.jsonl", "a.jsonl"), ("a.jsonl", "z.jsonl")]
+)
+def test_an_older_untimed_row_does_not_hide_the_newer_dated_approval(
+    monkeypatch, cfg, earlier, later
+):
     answers = [
-        H.Attested("old-deny", "deny", "", "a.jsonl"),
-        H.Attested("a-approve", "approve", "2026-12-01T00:00:00Z", "a.jsonl"),
-        H.Attested("b-approve", "approve", "2026-12-01T00:00:00Z", "b.jsonl"),
+        H.Attested("old-deny", "deny", "", earlier, file_order=0),
+        H.Attested("a-approve", "approve", "2026-12-01T00:00:00Z", earlier, file_order=0),
+        H.Attested("b-approve", "approve", "2026-12-01T00:00:00Z", later, file_order=1),
     ]
     monkeypatch.setattr(H._core, "find_all", lambda config, row: answers)
     assert H.find(cfg, {}).tool_use_id == "b-approve"
+
+
+def test_find_all_attaches_discovery_indices_not_filename_order(monkeypatch, log, cfg):
+    row = _file(log, cfg)
+    files = [Path("z.jsonl"), Path("a.jsonl")]
+    monkeypatch.setattr(H._transcript, "_files", lambda config, since: files)
+    monkeypatch.setattr(
+        H._transcript,
+        "_scan_page",
+        lambda config, path, ask, surfaced: [
+            H.Attested(f"from-{path.stem}", H.labels(ask["id"])[0], "", str(path))
+        ],
+    )
+
+    assert [(hit.file, hit.file_order) for hit in H.find_all(cfg, row)] == [
+        ("z.jsonl", 0),
+        ("a.jsonl", 1),
+    ]
+
+
+def test_supplied_decoded_lines_stay_out_of_the_file_read_cache(monkeypatch, tmp_path):
+    path = tmp_path / "bounded.jsonl"
+    path.write_text("one\ntwo\n", encoding="utf-8")
+    cache = H._cache
+    cache._lines_cached.cache_clear()
+    reads = []
+    real_read = cache.read_transcript_bytes
+
+    def counted(candidate, roots):
+        reads.append(str(candidate))
+        return real_read(candidate, roots)
+
+    monkeypatch.setattr(cache, "read_transcript_bytes", counted)
+    with cache._page_snapshot((tmp_path,)):
+        source = cache._read_content_source(str(path))
+        assert cache._lines_cached(str(path), *source) == source[4]
+        assert cache._lines_cached.cache_info().currsize == 0
+        assert cache._lines_cached(str(path), *source[:4], None) == source[4]
+        assert cache._lines_cached(str(path), *source[:4], None) == source[4]
+    assert len(reads) == 2
+    assert cache._lines_cached.cache_info().currsize == 1
+    assert cache._lines_cached.cache_info().hits == 1
+
+
+def test_typed_evidence_cannot_claim_an_inflated_harness_level(log, cfg):
+    row = _file(log, cfg)
+    row["min_level"] = 4
+    _transcript(
+        cfg,
+        "typed-level-claim",
+        [
+            {
+                "type": "user",
+                "uuid": "person-level-claim",
+                "message": {
+                    "role": "user",
+                    "content": f"approve {row['id']} {row['digest'][:8]}",
+                },
+                "origin": {"kind": "human"},
+            }
+        ],
+    )
+    ok, message = H.attest(log, cfg, row["id"])
+    assert ok, message
+    answered = {**_state_row(log, row["id"]), "min_level": 4}
+    assert answered["proof"].startswith("typed:")
+    assert E.verified_level(answered, cfg) == 2
+    assert not C._meets_assurance(answered, 2, cfg)
+    forged = {**answered, "level": 4}
+    assert E.verified_level(forged, cfg) == 1
+    assert not C._meets_assurance(forged, E.verified_level(forged, cfg), cfg)
+    cfg.approvals.accept_chat_for_t3 = True
+    cfg.sources[H.KNOB_T3] = "local"
+    assert C._meets_assurance(answered, E.verified_level(answered, cfg), cfg)
+    assert E.verified_level(forged, cfg) == 1
+    assert not C._meets_assurance(forged, E.verified_level(forged, cfg), cfg)
 
 
 def test_tilde_resolution_uses_the_environment_port(tmp_path, monkeypatch):

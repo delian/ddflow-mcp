@@ -16,6 +16,7 @@ file. Accepted for tier T2 only -- except a TYPED answer to a T3 act when the op
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -195,13 +196,14 @@ def find_all(cfg: Config, row: dict[str, Any]) -> list[Attested]:
     since = clock.epoch(row["requested_at"], default=0.0)
     hits: list[Attested] = []
     surfaced = _surfaced_question(row)
-    for path in _transcript._files(cfg, since):
+    files = _transcript._files(cfg, since)
+    for file_order, path in enumerate(files):
         for hit in _transcript._scan_page(cfg, path, row, surfaced):
             if _proves(hit, hit.tool_use_id, cfg):
-                hits.append(hit)  # attest only what verification can reproduce under this config
-    for store in _session._session_stores(cfg):
+                hits.append(replace(hit, file_order=file_order))
+    for offset, store in enumerate(_session._session_stores(cfg), start=len(files)):
         hits += [
-            hit
+            replace(hit, file_order=offset)
             for hit in _session.scan_session_store(store, surfaced, row["id"], since)
             if _proves(hit, hit.tool_use_id, cfg)
         ]
@@ -306,8 +308,10 @@ def verify(row: dict[str, Any], cfg: Config, *, state=E.STATE_UNSET) -> bool:
     """Re-check a recorded harness answer from the transcript (the level verifier): the proof
     tool_use id must still be there, answered the way the row records (approve, +window,
     deny, a question's chosen option, or a question's free text). A later duplicate answer to
-    the same question does not undo it. Above LEVEL, only the structured typed-chat channel
-    can qualify, however another parser's proof id is spelled."""
+    the same question does not undo it. T3 requests require structured typed-chat evidence at
+    the actual harness L2; a handwritten higher claimed grade is not genuine and fails closed."""
+    if (row.get("level") or 0) > LEVEL:
+        return False  # harness attestation records L2, never a self-claimed higher grade
     hits = find_all(cfg, row)
     if row.get("min_level", 0) > LEVEL:
         hits = [hit for hit in hits if hit.channel == "typed"]
