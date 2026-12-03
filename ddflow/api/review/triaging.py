@@ -243,9 +243,9 @@ def _is_numbered_ref(ref, count: int) -> bool:
 
 
 def _probe_mentions_location(probe: str, finding_dict: dict[str, Any]) -> bool:
-    """True when ``finding_dict`` has no checkable file location, or ``probe`` names its
-    path (allowing leading ``./`` or ``/``) or bare basename, including before sentence
-    punctuation."""
+    """True when ``finding_dict`` has no checkable file location, or ``probe`` names its path
+    (optional ``./`` or ``/``) or basename, not inside a longer name: glue
+    punctuation (``a@d1.py``) must follow space or an opener (``**d1.py**`` ok)."""
     if finding_dict.get("malformed"):
         return True
     loc = str(finding_dict.get("location") or "").strip()
@@ -254,13 +254,17 @@ def _probe_mentions_location(probe: str, finding_dict: dict[str, Any]) -> bool:
     path = loc.split(":", 1)[0].strip()
     if not path:
         return True
-    lead = r"(?<![\w./\\)\]-])"
-    if re.search(rf"{lead}(?:\./|/)?{re.escape(path)}(?![\w-]|\.\w)", probe) is not None:
-        return True
-    basename = path.rsplit("/", 1)[-1]
-    if basename != path:
-        return re.search(rf"{lead}{re.escape(basename)}(?![\w-]|\.\w)", probe) is not None
-    return False
+
+    def named(name: str) -> bool:
+        pat = rf"(?<![\w./\\)\]-])(?:\./|/)?{re.escape(name)}(?![\w-]|\.\w)"
+        for m in re.finditer(pat, probe):
+            run = re.search(r"[@+~%#$&^|!*\"'`]*\Z", probe[: m.start()])[0]
+            pre = probe[: m.start() - len(run)][-1:]
+            if not pre or pre in " \t\n([{<" or not re.search(r"[@+~%#$&^|!*]", run):
+                return True
+        return False
+
+    return named(path) or named(path.rsplit("/", 1)[-1])
 
 
 def triage(
