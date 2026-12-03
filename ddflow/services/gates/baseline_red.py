@@ -279,28 +279,37 @@ def _subset_lines(branch: str, base: str) -> bool:
 _ITEM = re.compile(r"'((?:[^'\\]|\\.)*)'|\"((?:[^\"\\]|\\.)*)\"")
 
 
-def _list_parts(line: str) -> tuple[str, list[str], str] | None:
-    """``(before, items, after)`` of a line that is a repr of a list of strings
-    (``assert not ['a', 'b']``), else None. Only a whole, uncut list parses: every character
-    between the brackets must belong to a quoted item or a separator, so an ellipsized repr
-    (``'a...b'``) or any other shape stays unread."""
+def _list_parts(line: str) -> tuple[str, list[str], str, bool] | None:
+    """``(before, items, after, more)`` of a line that is a repr of a list of strings
+    (``assert not ['a', 'b']``), else None. ``more`` is True when the list ends in reprlib's
+    own ``, ...`` (a list past its length limit: only the first items are shown). Every other
+    character between the brackets must belong to a quoted item or a separator, and no item may
+    hold an ellipsis, so a repr cut in the middle (``'a...b'``, which also shifts the quotes) is
+    never read: it stays unread (conservative)."""
     open_, close = line.find("["), line.rfind("]")
     if open_ < 0 or close < open_:
         return None
-    body = line[open_ + 1 : close]
+    body = line[open_ + 1 : close].rstrip()
+    more = body.endswith(_MORE)
+    if more:
+        body = body[: -len(_MORE)]
     items = [m.group(1) if m.group(1) is not None else m.group(2) for m in _ITEM.finditer(body)]
-    if not items or _ITEM.sub("", body).strip(" ,"):
+    if not items or _ITEM.sub("", body).strip(" ,") or any(_ELLIPSIS in i for i in items):
         return None
-    return line[:open_], items, line[close + 1 :]
+    return line[:open_], items, line[close + 1 :], more
 
 
 def _list_subset(branch: str, base: str) -> bool:
     """Do two repr-of-list lines read alike apart from the list, the branch's items being a
     non-empty subset of the base's (an improvement, B139a31c008)? Same text around the list;
-    a number there may only shrink by the items removed (`_head_shrinks`)."""
+    a number there may only shrink by the items removed (`_head_shrinks`). A base list that
+    shows only its first items still proves a branch item that is among them; a branch list that
+    hides items proves nothing."""
     a, b = _list_parts(branch), _list_parts(base)
-    if not a or not b or a[2] != b[2]:
+    if not a or not b or a[2] != b[2] or a[3]:
         return False
+    if b[3]:  # the base hid some items: a count in the text cannot be compared with them
+        return set(a[1]) <= set(b[1]) and a[0] == b[0]
     return set(a[1]) <= set(b[1]) and _head_shrinks(a[0], b[0], len(b[1]) - len(a[1]))
 
 
@@ -312,6 +321,7 @@ def _in_list_line(line: str, base_lines: list[str]) -> bool:
 #: pytest cuts a long repr to a fixed length, ``head...tail`` (`_pytest._io.saferepr._ellipsize`).
 _ELLIPSIS = "..."
 _RUN = re.compile(r"\.{3,}")
+_MORE = ", ..."
 
 
 def _cut(text: str) -> tuple[int, int] | None:

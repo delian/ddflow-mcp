@@ -124,3 +124,21 @@ def test_a_repr_line_among_detail_lines_compares_as_a_subset_too():
     ok = f"r-small-files:\n  {_A}\n  {_B}\n  assert not ['{_A}', '{_B}']"
     assert not _differs(ok, base)
     assert _differs(f"r-small-files:\n  {_A}\n  assert not ['{_A}', 'z']", base)
+
+
+def test_a_base_list_past_the_repr_length_limit_still_proves_a_subset():
+    """reprlib shows six items then a bare ``...``; the branch's items among them are proven."""
+    ids = [f"tests/t{i}.py is 3{i}000 bytes" for i in range(9)]
+    shown = ", ".join(f"'{i}'" for i in ids[:6])
+    base = f"assert not [{shown}, ...]"
+    assert not _differs(f"assert not ['{ids[0]}', '{ids[3]}']", base)
+    assert _differs(f"assert not ['{ids[0]}', '{ids[8]}']", base)  # hidden: unproven
+    assert _differs(base, f"assert not ['{ids[0]}']")
+    assert _differs(f"assert not ['{ids[0]}', ...]", base)  # the branch hides items
+
+
+def test_a_list_cut_in_the_middle_by_pytest_is_never_read_as_a_subset():
+    cut = f"assert not ['{_A}', 'tests/test_rec...: split it into a package', '{_C}']"
+    assert _differs(f"assert not ['{_A}']", cut)
+    assert _differs(cut, _REPR_BASE)
+    assert _differs("assert not ['tests/x.py::te...st']", "assert not ['tests/x.py::te...st', 'b']")
