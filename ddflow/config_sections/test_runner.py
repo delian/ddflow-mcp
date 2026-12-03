@@ -20,6 +20,14 @@ def _regex(value: object) -> str:
     return ""
 
 
+def _regex_with_id(value: object) -> str:
+    """`_regex`, and a non-empty pattern must name the failing test in a group `id`."""
+    bad = _regex(value)
+    if bad or not value or "(?P<id>" in str(value):
+        return bad
+    return "needs a named group (?P<id>...) for the failing test"
+
+
 KINDS = ("auto", "pytest", "go", "cargo", "jest", "ctest", "junit", "custom")
 FORMATS = ("auto", "go", "cargo", "jest", "ctest", "tap", "junit-xml", "json-lines", "regex")
 
@@ -60,7 +68,7 @@ class TestRunnerConfig:
     )
     stops_by_default: bool = knob(
         False,
-        doc="Whether the runner stops at its first failure unless `unlimited_failures` is on the command (cargo test does; go test and jest do not). A command whose runner stops by default and does not carry the argument is read as stopping early.",
+        doc="Whether the runner stops at its first failure unless `unlimited_failures` is on the command (cargo test does; go test and jest do not). It cannot turn a built-in kind's own default off: declare `kind = 'custom'` for that. A command whose runner stops by default and does not carry the argument is read as stopping early.",
     )
     stop_pattern: str = knob(
         "",
@@ -76,7 +84,7 @@ class TestRunnerConfig:
     failure_regex: str = knob(
         "",
         doc="For 'regex': a regular expression matched on each output line, with the named group `id` (the failing test's id) and optionally `why` and `kind` (`ERROR` for an error that is not a failed assertion).",
-        check=_regex,
+        check=_regex_with_id,
     )
     ignore_pattern: str = knob(
         "",

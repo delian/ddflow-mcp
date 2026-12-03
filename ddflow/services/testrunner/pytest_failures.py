@@ -42,7 +42,9 @@ def pytest_failures(text: str) -> list[dict[str, str]]:
         if m := _PYTEST_LINE.match(line):
             kind = "ERROR" if line.startswith("ERROR") else "FAILED"
             tid, why = m["id"], m["why"] or ""
-            if (split := _bracketed(line.split(None, 1)[1])) is not None:
+            if m["id"].count("[") > m["id"].count("]") and (
+                split := _bracketed(line.split(None, 1)[1])
+            ):
                 tid, why = split
             seen.setdefault((tid, kind), why)
         elif m := _UNITTEST_LINE.match(line):

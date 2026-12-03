@@ -11,6 +11,7 @@ Callers that hold no `Config` pass the ``root`` they run in; its `[test_runner]`
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,7 @@ _BUILTIN: tuple[_Port, ...] = (PYTEST, *(DeclaredRunner(p) for p in PRESETS.valu
 _CFG_CACHE: dict[Path, tuple[tuple[int, ...], Any]] = {}
 #: Roots kept; the oldest goes first (a long-lived server walks many temporary worktrees).
 _CACHE_MAX = 64
+_CACHE_LOCK = threading.Lock()
 
 
 class _Unreadable:
@@ -61,9 +63,10 @@ def config_for(root: Path | None) -> Any:
         cfg = Config.load(root)
     except (OSError, ValueError, KeyError, TypeError):  # unreadable: no declared runner
         cfg = UNREADABLE
-    if len(_CFG_CACHE) >= _CACHE_MAX:
-        _CFG_CACHE.pop(next(iter(_CFG_CACHE)))
-    _CFG_CACHE[root] = (stamp, cfg)
+    with _CACHE_LOCK:
+        while len(_CFG_CACHE) >= _CACHE_MAX:
+            _CFG_CACHE.pop(next(iter(_CFG_CACHE)), None)
+        _CFG_CACHE[root] = (stamp, cfg)
     return cfg
 
 

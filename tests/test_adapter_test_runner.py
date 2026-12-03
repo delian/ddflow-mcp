@@ -192,7 +192,7 @@ def test_pytest_readings_that_look_wrong_but_are_right(tmp_path):
     )
     (tmp_path / "pyproject.toml").write_text('dependencies = ["pytest>=7.0"]\n')
     assert uses_pytest(tmp_path)
-    assert PYTEST.tests_failed({"exit": 1}) and not PYTEST.tests_failed({"exit": "1"} | {"exit": 4})
+    assert PYTEST.tests_failed({"exit": 1}) and not PYTEST.tests_failed({"exit": 4})
     assert PYTEST.not_found({"exit": 4}) and PYTEST.not_found({"exit": "4"})
     assert PYTEST.narrow("pytest -q", ["tests::my_test"], tmp_path) == ""  # a Rust id
     assert PYTEST.narrow("pytest -k 'x", ["a.py"], tmp_path) == ""  # unreadable command
@@ -294,3 +294,29 @@ def test_a_pass_that_ran_no_test_is_no_pass_and_an_unliftable_stop_is_partial(tm
         got = RP._execute(tmp_path, GateDef(id="unit_tests", command="suite"), "suite", run)
     assert got[0] == RP.PARTIAL and calls == ["suite"]  # stops at the first failure, not liftable
     assert MP.command_runner  # the factory exists; the ran-nothing branch is covered below
+
+
+def test_round_three_readings(tmp_path):
+    from ddflow.config_sections.test_runner import _regex_with_id
+    from ddflow.services.testrunner.declared import DeclaredRunner as D
+    from ddflow.services.testrunner.pytest_failures import pytest_failures
+
+    row = pytest_failures("FAILED tests/x.py::test_a - AssertionError: got x[1]\n")[0]
+    assert row["id"] == "tests/x.py::test_a" and row["why"] == "AssertionError: got x[1]"
+    ctest = D(PRESETS["ctest"])
+    assert ctest.listed_ids("Test project /b\n  Test #1: a\nTotal Tests: 1\n") == {"a"}
+    go = D(PRESETS["go"])
+    assert go.listed_ids("TestA\nok  \tpkg\t0.01s\n? \tpkg\t[no test files]\n") == {"TestA"}
+    assert PYTEST.narrow("pytest -q", ["docs/a.txt::x"], tmp_path) != ""
+    assert PYTEST.narrow("pytest -q", ["tests::my_test"], tmp_path) == ""
+    xml = (
+        '<testcase classname="C" name=""><system-out>&lt;failure&gt; <failure/></system-out></testcase>'
+        '<testcase classname="C" name="b"><failure message="m"/></testcase>'
+    )
+    assert [r["id"] for r in other_failures(xml)] == ["C.b"]
+    build = '{"ImportPath":"p [p.test]","Action":"fail"}\n'
+    assert other_failures(build)[0]["kind"] == "ERROR"
+    assert _regex_with_id("^F (?P<id>x)") == "" and _regex_with_id("^F x") != ""
+    assert _regex_with_id("") == "" and _regex_with_id("(") != ""
+    assert D(Spec("c", match="x")).lift_fail_fast("x | tee log", {}) == ("x | tee log", {})
+    assert D(PRESETS["jest"]).lift_fail_fast("jest -- --bail", {}) is None

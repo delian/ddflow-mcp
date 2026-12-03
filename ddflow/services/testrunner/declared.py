@@ -89,7 +89,7 @@ PRESETS: dict[str, Spec] = {
 
 #: `ctest -N` lists `Test #1: Math.Add`; Go's `-list` ends with `ok  pkg  0.01s`.
 _CTEST_LISTED = re.compile(r"^\s*Test\s+#\d+:\s+(.+)$", re.M)
-_LISTING_NOISE = re.compile(r"(?:ok|FAIL|\?|---|Test project|Total Tests)\b")
+_LISTING_NOISE = re.compile(r"(?:(?:ok|FAIL|---|Test project|Total Tests)\b|\?)")
 
 
 def _sub(template: str, command: str, ids: Sequence[str], sep: str = " ") -> str:
@@ -161,10 +161,10 @@ class DeclaredRunner:
     def lift_fail_fast(
         self, command: str, env: Mapping[str, str]
     ) -> tuple[str, dict[str, str]] | None:
-        if not self.appendable(command):
-            return None  # the argument would not reach the runner
         if not self.spec.unlimited:
             return None if self.stops_early(command) else (command, dict(env))
+        if not self.appendable(command):
+            return None  # the argument would not reach the runner
         return f"{command} {self.spec.unlimited}", dict(env)
 
     def hides_paths(self, command: str, env: Mapping[str, str], root: Path) -> bool:

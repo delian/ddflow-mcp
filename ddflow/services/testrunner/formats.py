@@ -31,8 +31,13 @@ def _go_json(line: str) -> Row | None:
         rec = json.loads(line)
     except ValueError:
         return None
-    if isinstance(rec, dict) and rec.get("Action") == "fail" and rec.get("Test"):
+    if not isinstance(rec, dict):
+        return None
+    if rec.get("Action") == "fail" and rec.get("Test"):
         return _row(str(rec["Test"]))
+    if rec.get("Action") == "build-fail" or (rec.get("ImportPath") and rec.get("Action") == "fail"):
+        name = str(rec.get("ImportPath") or rec.get("Package") or "build")
+        return _row(name, "build failed", "ERROR")
     return None
 
 
@@ -106,19 +111,25 @@ _ATTR = re.compile(r"""(\w+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
 _BAD = re.compile(r"<(failure|error)\b(?P<attrs>[^>]*)")
 
 
+_OUTPUT = re.compile(r"<system-(?:out|err)\b.*?</system-(?:out|err)>", re.S)
+
+
+def _attrs(text: str) -> dict[str, str]:
+    """The attributes of one tag, entities decoded (an empty double-quoted value is empty)."""
+    return {m[1]: unescape(m[2] if m[2] is not None else m[3]) for m in _ATTR.finditer(text)}
+
+
 def junit(text: str) -> list[Row]:
     """The failing ``<testcase>`` elements in ``text`` (a runner that prints its XML, or a command
     that ends in `cat report.xml`). Read by pattern, never by an XML parser: the report is
     untrusted text and an entity expansion has no place in a gate."""
     out: list[Row] = []
     for case in _CASE.finditer(text):
-        bad = _BAD.search(case["body"] or "")
+        bad = _BAD.search(_OUTPUT.sub("", case["body"] or ""))
         if bad is None:
             continue
-        attrs = {m[1]: unescape(m[2] or m[3]) for m in _ATTR.finditer(case["attrs"])}
-        why = {m[1]: unescape(m[2] or m[3]) for m in _ATTR.finditer(bad["attrs"])}.get(
-            "message", ""
-        )
+        attrs = _attrs(case["attrs"])
+        why = _attrs(bad["attrs"]).get("message", "")
         name, owner = attrs.get("name", ""), attrs.get("classname", "")
         out.append(
             _row(

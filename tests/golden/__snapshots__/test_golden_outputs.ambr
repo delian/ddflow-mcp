@@ -6758,9 +6758,10 @@
           at its first failure is judged partial.
       test_runner.stops_by_default = False   [default]
           Whether the runner stops at its first failure unless `unlimited_failures` is
-          on the command (cargo test does; go test and jest do not). A command whose
-          runner stops by default and does not carry the argument is read as stopping
-          early.
+          on the command (cargo test does; go test and jest do not). It cannot turn a
+          built-in kind's own default off: declare `kind = 'custom'` for that. A
+          command whose runner stops by default and does not carry the argument is
+          read as stopping early.
       test_runner.stop_pattern = ''   [default]
           Regular expression that, found in the command text, means it stops at its
           first failure (`-failfast`, `--bail`, `--stop-on-failure`).

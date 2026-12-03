@@ -25,6 +25,11 @@ from .shell import _segments
 from .testfiles import is_test_file
 
 
+def _pytest_id(test_id: str) -> bool:
+    """A node id: its path part has a `/` or a `.` (Rust's `crate::mod::test` has neither)."""
+    return "::" in test_id and re.search(r"[./]", test_id.split("::", maxsplit=1)[0]) is not None
+
+
 def pytest_at(tokens: list[str]) -> int:
     """The index of the token that runs pytest (`pytest`, `py.test`, by file name), else -1."""
     return next(
@@ -230,7 +235,7 @@ def run_command(configured: str, tests: list[str], root: Path) -> str:
     that name one test (`bug fixed --regression-test`, B-bugfix-verified) can run it
     through the project's own runner prefix rather than a second command.
     """
-    py_tests = [t for t in tests if t.endswith(".py") or ".py::" in t]
+    py_tests = [t for t in tests if t.endswith(".py") or _pytest_id(t)]
     if not py_tests:
         return ""
     try:
@@ -259,6 +264,8 @@ def run_command(configured: str, tests: list[str], root: Path) -> str:
 _VALUE_FLAGS = frozenset(
     {"-c", "-p", "-k", "-m", "-o", "-W", "-n", "--rootdir", "--confcutdir", "--basetemp",
      "--tb", "--capture", "--import-mode", "--override-ini", "--color", "--html", "--config-file",
+     "--junit-prefix", "--cache-dir", "--log-file", "--log-cli-level", "--log-format", "--reruns",
+     "--timeout-method", "--durations-min", "--max-worker-restart",
      "--ignore", "--ignore-glob", "--deselect", "--timeout", "--maxfail", "--numprocesses",
      "--dist", "--durations", "--junitxml", "--cov", "--cov-report", "--log-level"}
 )  # fmt: skip
@@ -335,7 +342,10 @@ class PytestRunner:
 
     def hides_paths(self, command: str, env: Mapping[str, str], root: Path) -> bool:
         texts = [command, env.get("PYTEST_ADDOPTS", "")]
-        words = command.split()
+        try:
+            words = shlex.split(command)
+        except ValueError:
+            words = command.split()
         named = [w.split("=", 1)[1] for w in words if w.startswith("--config-file=")]
         named += [b for a, b in itertools.pairwise(words) if a in ("-c", "--config-file")]
         for name in (*named, *_CONFIG_FILES):
