@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..config import Config
+from ..config_sections.agent import family_for
 from ..core import clock
 from ..core.digest import content_digest
 from ..infra import fsio, proc
@@ -327,6 +328,13 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"reviewer: {r.reviewer} (the model roborev ran the job with, else its agent; pass it as --model)"
         )
+        cfg = Config.load(where)
+        if not family_for(r.reviewer, cfg.agent.families):
+            print(
+                f"family: unrecognised for {r.reviewer!r}; a gate record with this --model is "
+                f"refused as an unknown reviewer. Map its name to a family under "
+                f"[agent].families in the config, or record the underlying model's name."
+            )
         verdict = "passed" if r.outcome == "clean" else "failed"
         if r.outcome in ("clean", "findings"):
             if r.outcome == "findings":
