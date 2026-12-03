@@ -1,0 +1,78 @@
+"""The `[test_runner]` section: which test-runner kind reads the project's test command.
+
+Re-exported from `ddflow.config`, which assembles `Config` from every section."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from ._docs import declare, int_at_least, knob
+
+KINDS = ("auto", "pytest", "go", "cargo", "jest", "ctest", "junit", "custom")
+FORMATS = ("auto", "go", "cargo", "jest", "ctest", "tap", "junit-xml", "regex")
+
+
+@declare("test_runner")
+@dataclass
+class TestRunnerConfig:
+    """How ddflow reads and narrows the project's configured ci / unit_tests command (the port is
+    `ddflow.adapters.test_runner`). The command itself stays in `[gate.*].command`."""
+
+    __test__ = False  # a config class, not a pytest one
+
+    kind: str = knob(
+        "auto",
+        doc="The runner kind of the project's test command: 'auto' (default) picks the first built-in kind that recognises the command (pytest, go test, cargo test or nextest, jest or vitest, ctest), 'pytest', 'go', 'cargo', 'jest', 'ctest', 'junit' (any runner that prints or writes JUnit XML: declare `match` and `narrow_command`), or 'custom' (everything declared below). A command no kind recognises has no per-test reading: the promiscuous proof, the member bisect and the scheduled whole-suite run record it unavailable or partial, never a pass.",
+        choices=KINDS,
+        strictest=(
+            "auto",
+            "an unknown kind reads like none chosen: the built-in kinds recognise only their own commands",
+        ),
+    )
+    match: str = knob(
+        "",
+        doc="Regular expression that a command of the 'junit' or 'custom' kind matches (searched in the whole command text, e.g. `\\bmake\\s+check\\b`). Empty: the kind recognises nothing.",
+    )
+    narrow_command: str = knob(
+        "",
+        doc="Template that narrows the command to named test ids, for 'junit' and 'custom' (and overriding a built-in kind's own): `{command}` is the configured command, `{ids}` the ids joined by spaces, `{ids_regex}` the ids regex-escaped and joined by `|`. Empty: the runner cannot narrow by id, so a proof that needs it is unavailable.",
+    )
+    collect_command: str = knob(
+        "",
+        doc="Template of a command that lists, one id per line, the ids a narrowed run would run (`{command}`, `{ids}`, `{ids_regex}` as above). Empty: ids cannot be listed, and a member bisect of a parametrised case stops undecided.",
+    )
+    unlimited_failures: str = knob(
+        "",
+        doc="The argument that makes the runner run on after a failure (cargo: `--no-fail-fast`, pytest: `--maxfail=0`), appended by the proof and the member probe. Empty: the runner cannot be made to run on, so a command that stops at its first failure is judged partial.",
+    )
+    stops_by_default: bool = knob(
+        False,
+        doc="Whether the runner stops at its first failure unless `unlimited_failures` is on the command (cargo test does; go test and jest do not). A command whose runner stops by default and does not carry the argument is read as stopping early.",
+    )
+    stop_pattern: str = knob(
+        "",
+        doc="Regular expression that, found in the command text, means it stops at its first failure (`-failfast`, `--bail`, `--stop-on-failure`).",
+    )
+    result_format: str = knob(
+        "auto",
+        doc="How failing tests are read from the run's output: 'auto' (default: every built-in reading, which each anchor on their own marker lines), a built-in ('go', 'cargo', 'jest', 'ctest', 'tap', 'junit-xml' when the command prints the XML) or 'regex' (the `failure_regex` below). An output no reading recognises names no failing test: the proof then cannot tolerate or excuse any, and holds.",
+        choices=FORMATS,
+        strictest=("auto", "an unknown format reads like auto"),
+    )
+    failure_regex: str = knob(
+        "",
+        doc="For 'regex': a regular expression matched on each output line, with the named group `id` (the failing test's id) and optionally `why` and `kind` (`ERROR` for an error that is not a failed assertion).",
+    )
+    ignore_pattern: str = knob(
+        "",
+        doc="Regular expression that, found in the command text or the environment's options, means the run leaves tests out (a path ignore, a filter): the proof is then unavailable, because nothing counts what was left out.",
+    )
+    pass_regex: str = knob(
+        "",
+        doc="Regular expression matched on each output line that counts ONE passed test (`^--- PASS:` for `go test -v`). With no passing test counted and no summary line the run is read as having verified nothing: the proof is unavailable, not a pass.",
+    )
+    failed_exit: int = knob(
+        1,
+        doc="The exit status of a run in which tests ran and some failed (pytest, go test, jest: 1; cargo test: 101; ctest: 8). Any other failing status is a usage or build error and names no failing test.",
+        check=int_at_least(0),
+    )

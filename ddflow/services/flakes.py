@@ -31,6 +31,8 @@ from ..config import Config
 from ..core import clock
 from ..infra import fsio
 from .redact_report import redact_secrets
+from .testrunner.pytest_failures import pytest_failures
+from .testrunner.readers import other_failures
 
 #: The machine-local log, relative to the primary checkout.
 FLAKE_LOG = Path(".ddflow") / "local" / "flakes.jsonl"
@@ -46,13 +48,6 @@ TAIL_CHARS = 1500
 #: Flake rows kept in the file; older ones are dropped when it is rewritten.
 MAX_ROWS = 500
 
-# pytest's short test summary: `FAILED tests/x.py::test_y[a-b] - AssertionError: boom`. The
-# id runs to the first ` - ` (a parameter id may hold spaces: `test_y[hello world]`).
-_PYTEST_LINE = re.compile(
-    r"^(?:FAILED|ERROR)\s+(?P<id>\S+\.py(?:::.+?)?|\S+::.+?)(?:\s+-\s+(?P<why>.*))?$"
-)
-# unittest: `FAIL: test_y (pkg.mod.Class.test_y)` / `ERROR: test_y (pkg.mod.Class)`.
-_UNITTEST_LINE = re.compile(r"^(?:FAIL|ERROR):\s+(?P<name>\w+)\s+\((?P<where>[\w.]+)\)\s*$")
 # pytest failure section header: `____ test_y ____` / `____ TestC.test_y[a-b] ____`.
 _SECTION = re.compile(r"^_{3,}\s+(?P<name>.+?)\s+_{3,}$")
 # A long test name leaves room for one underscore a side: `_ ERROR at setup of test_x _`.
@@ -66,21 +61,12 @@ _FIXTURE_DEF = re.compile(r"^\s*(?:async\s+)?def\s+(?P<f>\w+)\s*\(")
 
 
 def failed_tests(text: str) -> list[dict[str, str]]:
-    """``[{"id", "why", "kind"}]`` for every failing test the output names, in order. ``kind``
-    is ERROR for pytest's `ERROR` lines (a fixture or teardown error: the test body may never
-    have run) and FAILED for the rest. A test that failed AND errored in teardown has a row of
-    each kind; a row is never repeated."""
-    seen: dict[tuple[str, str], str] = {}
-    for raw in text.splitlines():
-        line = raw.strip()
-        if m := _PYTEST_LINE.match(line):
-            kind = "ERROR" if line.startswith("ERROR") else "FAILED"
-            seen.setdefault((m["id"], kind), m["why"] or "")
-        elif m := _UNITTEST_LINE.match(line):
-            where = m["where"]
-            tid = where if where.endswith(m["name"]) else f"{where}.{m['name']}"
-            seen.setdefault((tid, "FAILED"), "")
-    return [{"id": k, "why": v, "kind": kind} for (k, kind), v in seen.items()]
+    """``[{"id", "why", "kind"}]`` for every failing test the output names, in order: pytest's and
+    unittest's, then those the other test runners print (`ddflow.services.testrunner`: Go, Cargo,
+    Jest/Vitest, CTest, TAP, JUnit XML and the `[test_runner]` regex). A row is never repeated."""
+    rows = pytest_failures(text)
+    seen = {(r["id"], r["kind"]) for r in rows}
+    return rows + [r for r in other_failures(text) if (r["id"], r["kind"]) not in seen]
 
 
 def failure_tails(text: str) -> list[dict[str, str]]:

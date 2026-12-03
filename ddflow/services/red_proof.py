@@ -14,7 +14,7 @@ changed, declared or import route (D-promiscuous-tolerate-main-red-2026-12-02): 
 can tell whether the change causes the failure. An always-run guard and a pick by a shared name or
 phrase are named tests that do not reach the change, so a known red of theirs does not hold.
 Anything else holds: a code file no test covers, a command
-that is not pytest, a timeout, a partial result, a run in which no test passed. Could-not-run is
+that no test runner reads, a timeout, a partial result, a run in which no test passed. Could-not-run is
 never passed. One change has nothing to run: documents only, with no covering test.
 
 Ports: git and worktrees through `infra.worktree`, selection through `testselect`, the run
@@ -23,7 +23,6 @@ through the command-gate runner. No network, agent or provider is involved.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
@@ -39,9 +38,9 @@ from . import changes as CH
 from . import ci_scope as CS
 from . import flakes as FK
 from . import mainwatch as MW
+from . import testrunner as TRN
 from . import testscope as TSC
 from . import testselect as TS
-from .ci.runner_stages import TESTS_FAILED
 from .ci.scratch import merge_tree
 from .ci.types import CONFLICT
 from .gates import runner as G
@@ -61,6 +60,7 @@ DOCUMENTS_ONLY = "documents-only"
 #: The id the run goes by. Not `unit_tests`: that id is result-cached by a key that leaves
 #: documents out, and a proof must run on the content it is about.
 GATE_ID = "merge_standalone"
+_NO_RUNNER = "no test runner reads the test command (see [test_runner])"
 #: Most ids a text line names; the evidence keeps them all.
 _SHOWN = 8
 
@@ -264,22 +264,10 @@ def _choose(cfg: Config, tree: Path, base: str) -> _Chosen:
     )
 
 
-_IGNORES = re.compile(r"--ignore(?:-glob)?\b")
-#: Where pytest reads options a command line does not show.
-_CONFIG_FILES = ("pytest.ini", "tox.ini", "setup.cfg", "pyproject.toml")
-
-
-def _ignores_paths(gdef: GateDef, tree: Path) -> bool:
-    """Whether the command or the project's pytest config leaves paths out of the run: such a
-    suite is narrowed, and pytest does not count what it ignored. The command, the gate's own
-    environment and the config files are every place the project can say so."""
-    texts = [gdef.command, gdef.env.get("PYTEST_ADDOPTS", "")]
-    for name in _CONFIG_FILES:
-        try:
-            texts.append((tree / name).read_text(encoding="utf-8"))
-        except (OSError, UnicodeError):
-            continue
-    return any(_IGNORES.search(t) for t in texts)
+def _ignores_paths(gdef: GateDef, tree: Path, runner: Any) -> bool:
+    """Whether the command or the runner's config leaves tests out of the run: such a suite is
+    narrowed, and the runner does not count what it ignored."""
+    return runner.hides_paths(gdef.command, gdef.env, tree)
 
 
 def _masked(outcome: str, counts: dict[str, int]) -> bool:
@@ -298,17 +286,13 @@ def _execute(
         seen.append(out)
         return keep(out) if keep else ""
 
-    # A `-x` in a config file or the environment would leave tests unrun: lift it. One written
-    # in the command itself wins over this and is judged partial.
-    # The ambient PYTEST_ADDOPTS is whoever runs ddflow's, not the project's suite: left out.
-    env = {
-        **gdef.env,
-        "PYTEST_ADDOPTS": f"{gdef.env.get('PYTEST_ADDOPTS', '')} --maxfail=0".strip(),
-    }
-    # The same lifted limit as an argument: a wrapper that clears or replaces the environment
-    # (`env -u PYTEST_ADDOPTS`, an inline assignment) cannot take it away, and the last --maxfail wins.
+    # A fail-fast in a config file or the environment would leave tests unrun: the runner lifts
+    # it where it can. One it cannot lift (written in the command itself, or a runner with no such
+    # switch) is judged partial by the callers.
+    lifted = run["runner"].lift_fail_fast(command, gdef.env)
+    command, env = lifted if lifted is not None else (command, dict(gdef.env))
     outcome, ev = G.run_command_gate(
-        replace(gdef, id=GATE_ID, command=f"{command} --maxfail=0", env=env),
+        replace(gdef, id=GATE_ID, command=command, env=env),
         tree,
         cfg=run["cfg"],
         keep_output=capture,
@@ -318,12 +302,21 @@ def _execute(
     return outcome, ev, "".join(seen)
 
 
-def _said(command: str, outcome: str, ev: dict[str, Any]) -> dict[str, Any]:
+def _summary(runner: Any, output: str, ev: dict[str, Any]) -> str:
+    """The runner's own counts of ``output`` as one summary line (`3 passed, 1 failed`), which
+    `TC.counts_of` reads back; the end of the output when the whole of it was not kept."""
+    found = runner.counts(output or str(ev.get("tail", "")))
+    return ", ".join(f"{n} {k}" for k, n in found.items())
+
+
+def _said(
+    command: str, outcome: str, ev: dict[str, Any], runner: Any, output: str = ""
+) -> dict[str, Any]:
     return {
         "result": outcome,
         "why": str(ev.get("reason", "")),
         "command": command,
-        "counts": TC.last_count_line(str(ev.get("tail", ""))),
+        "counts": _summary(runner, output, ev),
         "log": str(ev.get("output_log", "")),
     }
 
@@ -362,16 +355,17 @@ def _run_named(
     the project's own filter deselects has not run, and would not be verified. A failure
     that is red on the target with the same text and in none of ``held_files`` is tolerated
     (`_tolerated`); with ``held_files`` None (the change's own tests) every failure holds."""
-    cmd = TS.run_command(gdef.command, list(tests), tree) if TS.runs_pytest(gdef.command) else ""
+    runner = run["runner"]
+    cmd = runner.narrow(gdef.command, list(tests), tree) if runner else ""
     if not cmd:
-        return {"result": UNAVAILABLE, "why": "the test command does not run pytest"}
-    if _ignores_paths(gdef, tree):  # an ignored test file never runs, and nothing counts it
+        return {"result": UNAVAILABLE, "why": _NO_RUNNER}
+    if _ignores_paths(gdef, tree, runner):  # an ignored test file never runs, and nothing counts it
         return {"result": UNAVAILABLE, "why": "the test command is narrowed: it ignores paths"}
-    cmd += " -m ''"
+    cmd = runner.unfiltered(cmd)
     outcome, ev, output = _execute(tree, gdef, cmd, run)
     failing = tuple(ev.get("failed_tests") or ())
     said = {
-        **_said(cmd, outcome, ev),
+        **_said(cmd, outcome, ev, runner, output),
         "failing": failing,
         # a known red covers the change only where the change owns or reaches its file
         "already_red": tuple(
@@ -384,7 +378,7 @@ def _run_named(
     masked = _masked(outcome, counts)  # asked of the run itself, before any failure is forgiven
     if outcome == FAILED and held_files is not None:
         said = _forgive(
-            said, (ev, output), counts, red, run.get("red_digests") or {}, set(held_files)
+            said, (ev, output), counts, red, run.get("red_digests") or {}, set(held_files), runner
         )
         outcome = said["result"]
     said = _ran_what_it_should(said, outcome, masked, counts, tests)
@@ -414,13 +408,17 @@ def _ran_what_it_should(
 
 
 def _accounted(
-    said: dict[str, Any], ev: dict[str, Any], rows: set[tuple[str, str]], counts: dict[str, int]
+    said: dict[str, Any],
+    ev: dict[str, Any],
+    rows: set[tuple[str, str]],
+    counts: dict[str, int],
+    runner: Any,
 ) -> bool:
     """Whether the failure rows of a FAILED named run account for every failure it counted (a cut
     list, an unreadable count summary or a missing row proves nothing)."""
     named = counts.get(FAILED, 0) + counts.get("error", 0)
     return bool(
-        ev.get("exit") == TESTS_FAILED
+        runner.tests_failed(ev)
         and said["failing"]
         and not ev.get("failed_tests_more")
         and named > 0  # a run whose count summary cannot be read accounts for nothing
@@ -453,14 +451,15 @@ def _forgive(
     red: set[str],
     digests: Mapping[str, str],
     held_files: set[str],
+    runner: Any,
 ) -> dict[str, Any]:
     """``said`` of a FAILED named run, made a pass when every failure is tolerated and every
     failure is named (a cut or unparsed list proves nothing)."""
     ev, output = run_said
     rows = {(f["id"], f["kind"]) for f in FK.failed_tests(output)}  # a test may fail AND error
-    if not _accounted(said, ev, rows, counts):
+    if not _accounted(said, ev, rows, counts, runner):
         return said
-    if TS.fail_fast(str(said.get("command", ""))):
+    if runner.stops_early(str(said.get("command", ""))):
         # tests after the first failure may never have run: the covering ones included
         return {**said, "result": PARTIAL, "why": "the command stops at its first failure"}
     tolerated, held = _split_failures(tuple(said["failing"]), ev, rows, red, digests, held_files)
@@ -484,6 +483,7 @@ def _judge_failures(
     named_tests: Sequence[str],
     red: set[str],
     digests: Mapping[str, str] | None = None,
+    runner: Any = None,
 ) -> dict[str, Any]:
     """The verdict on a whole suite that FAILED: only failures already red on the target with
     the same text, and in no test file the change owns or reaches (``named_tests``), are
@@ -492,7 +492,7 @@ def _judge_failures(
     rows = {(f["id"], f["kind"]) for f in FK.failed_tests(output)}
     ids = tuple(sorted({i for i, _ in rows}))
     named = counts.get(FAILED, 0) + counts.get("error", 0)
-    if ev.get("exit") != TESTS_FAILED or not ids or not named or len(rows) < named:
+    if not runner.tests_failed(ev) or not ids or not named or len(rows) < named:
         return {**said, "why": "not every failure of the suite can be named", "failing": ids}
     if new := tuple(i for i in ids if i not in red):
         return {**said, "failing": new}
@@ -509,15 +509,16 @@ def _run_suite(
     """Run the whole suite; it passes when every failure is one already red on the target and
     outside ``named_tests``. A run that did not finish, or whose failures cannot all be named,
     is no pass."""
-    if not TS.runs_pytest(gdef.command) or not TS.run_command(gdef.command, ["test_any.py"], tree):
-        return {"result": UNAVAILABLE, "why": "the test command does not run pytest"}
-    if not SS._runs_whole_suite(replace(gdef, id=GATE_ID)) or _ignores_paths(gdef, tree):
+    runner = run["runner"]
+    if runner is None:
+        return {"result": UNAVAILABLE, "why": _NO_RUNNER}
+    if not SS._runs_whole_suite(replace(gdef, id=GATE_ID)) or _ignores_paths(gdef, tree, runner):
         return {
             "result": UNAVAILABLE,
             "why": "the test command is narrowed to test files, not a whole suite",
         }
     outcome, ev, output = _execute(tree, gdef, gdef.command, run)
-    said = _said(gdef.command, outcome, ev)
+    said = _said(gdef.command, outcome, ev, runner, output)
     counts = TC.counts_of(said["counts"])
     if _masked(outcome, counts):
         return {
@@ -527,10 +528,10 @@ def _run_suite(
         }
     if outcome in (PASSED, FAILED) and counts.get("deselected"):
         return {**said, "result": PARTIAL, "why": f"{counts['deselected']} test(s) were deselected"}
-    if outcome == FAILED and TS.fail_fast(gdef.command):
+    if outcome == FAILED and runner.stops_early(gdef.command):
         return {**said, "result": PARTIAL, "why": "the suite stops at its first failure"}
     if outcome == FAILED:
-        said = _judge_failures(said, ev, output, named_tests, red, run.get("red_digests"))
+        said = _judge_failures(said, ev, output, named_tests, red, run.get("red_digests"), runner)
     if said["result"] == PASSED and not counts.get(PASSED):
         said.update(result=UNAVAILABLE, why="no test passed in the suite")
     return said
@@ -608,17 +609,19 @@ def prove(
                 return replace(
                     base, why="[gate.unit_tests].command is not set, so no test can be run"
                 )
-            if TS.runs_pytest(gdef.command) and TS.is_compound(gdef.command):
+            runner = TRN.resolve(gdef.command, cfg, tree)
+            if runner is not None and not runner.appendable(gdef.command):
                 return replace(
                     base,
                     why=(
-                        "the test command cannot be shown to hand an appended option to pytest "
+                        "the test command cannot be shown to hand an appended option to its runner "
                         "(several commands, a shell wrapper, an open end or a launcher that may "
                         "keep it): no run of it can be shown complete"
                     ),
                 )
             run = {
                 "cfg": cfg,
+                "runner": runner,
                 "keep_output": keep_output,
                 "tick": tick,
                 "tick_s": tick_s,

@@ -1,0 +1,238 @@
+"""The declared adapter: a test runner described by data, no code.
+
+The built-in kinds for Go, Cargo, Jest/Vitest and CTest are presets of the same `Spec` an
+operator writes into `[test_runner]` for any other runner (a `make check` that prints JUnit XML,
+a bespoke harness). A `Spec` says how to recognise the command, narrow it to ids, list ids, lift
+its fail-fast and read its failures; what it leaves empty the runner cannot do, and the callers
+degrade to partial or unavailable.
+"""
+
+from __future__ import annotations
+
+import re
+import shlex
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+from ...adapters.test_runner import Caps
+from .counts import counts_of, last_count_line
+from .formats import READERS, Row
+from .formats import regex as regex_reader
+from .shell import _segments, single_invocation
+
+
+@dataclass(frozen=True)
+class Spec:
+    name: str
+    match: str = ""
+    narrow: str = ""
+    collect: str = ""
+    unlimited: str = ""
+    stops_by_default: bool = False
+    stop_pattern: str = ""
+    result_format: str = "auto"
+    failure_regex: str = ""
+    ignore_pattern: str = ""
+    pass_regex: str = ""
+    failed_exit: int = 1
+
+
+#: Built-in kinds. Ids are what the runner prints for a failing test (`TestX`, `crate::mod::t`).
+PRESETS: dict[str, Spec] = {
+    "go": Spec(
+        "go",
+        match=r"\bgo\s+test\b",
+        narrow="{command} -run '^({ids_regex})$'",
+        collect="{command} -list '^({ids_regex})$'",
+        stop_pattern=r"-failfast\b(?!=false)",
+        unlimited="-failfast=false",
+        result_format="go",
+        pass_regex=r"^\s*--- PASS: ",
+    ),
+    "cargo": Spec(
+        "cargo",
+        match=r"\bcargo\s+(?:nextest\s+run|test)\b",
+        narrow="{command} {ids}",
+        unlimited="--no-fail-fast",
+        stops_by_default=True,
+        result_format="cargo",
+        pass_regex=r"^test \S+ \.\.\. ok\b",
+        failed_exit=101,
+    ),
+    "jest": Spec(
+        "jest",
+        match=r"\b(?:jest|vitest)\b",
+        narrow="{command} -t '^({ids_regex})$'",
+        stop_pattern=r"(?:--bail\b|\s-b\b)",
+        result_format="jest",
+    ),
+    "ctest": Spec(
+        "ctest",
+        match=r"\bctest\b",
+        narrow="{command} -R '^({ids_regex})$'",
+        collect="{command} -N -R '^({ids_regex})$'",
+        stop_pattern=r"--stop-on-failure\b",
+        result_format="ctest",
+        pass_regex=r"^\s*\d+/\d+ Test\s+#\d+: .*Passed",
+        failed_exit=8,
+    ),
+}
+
+
+def _sub(template: str, command: str, ids: Sequence[str]) -> str:
+    words = " ".join(shlex.quote(i) for i in ids)
+    regexed = "|".join(re.escape(i) for i in ids)
+    return (
+        template.replace("{command}", command)
+        .replace("{ids_regex}", regexed)
+        .replace("{ids}", words)
+    )
+
+
+class DeclaredRunner:
+    """A runner described by a `Spec`."""
+
+    def __init__(self, spec: Spec) -> None:
+        self.spec = spec
+        self.name = spec.name
+        self.caps = Caps(
+            can_narrow_by_id=bool(spec.narrow),
+            can_list_ids=bool(spec.collect),
+            can_lift_fail_fast=bool(spec.unlimited),
+            reports_per_test=spec.result_format != "auto" or bool(spec.failure_regex),
+        )
+        self._reader: Callable[[str], list[Row]] | None = (
+            regex_reader(spec.failure_regex)
+            if spec.result_format == "regex"
+            else READERS.get(spec.result_format)
+        )
+
+    def _re(self, pattern: str, command: str) -> bool:
+        try:
+            return bool(pattern) and re.search(pattern, command) is not None
+        except re.error:
+            return False
+
+    def recognizes(self, command: str) -> bool:
+        return self._re(self.spec.match, command)
+
+    def narrow(self, command: str, ids: Sequence[str], root: Path) -> str:
+        if not self.spec.narrow or not ids or not self.recognizes(command):
+            return ""
+        return _sub(self.spec.narrow, command, ids)
+
+    def stops_early(self, command: str) -> bool:
+        try:
+            invocations = [s for s in _segments(command) if s]
+        except ValueError:
+            return True  # cannot tell
+        spec = self.spec
+        for words in invocations:
+            text = shlex.join(words)
+            if self._re(spec.stop_pattern, text):
+                return True
+            if spec.stops_by_default and spec.unlimited and spec.unlimited not in words:
+                return True
+        return False
+
+    def appendable(self, command: str) -> bool:
+        return single_invocation(command) is not None and self.recognizes(command)
+
+    def lift_fail_fast(
+        self, command: str, env: Mapping[str, str]
+    ) -> tuple[str, dict[str, str]] | None:
+        if not self.spec.unlimited:
+            return None if self.stops_early(command) else (command, dict(env))
+        return f"{command} {self.spec.unlimited}", dict(env)
+
+    def hides_paths(self, command: str, env: Mapping[str, str], root: Path) -> bool:
+        return self._re(self.spec.ignore_pattern, command)
+
+    def counts(self, text: str) -> dict[str, int]:
+        found = counts_of(last_count_line(text))
+        if found:
+            return found
+        out: dict[str, int] = {}
+        if self.spec.pass_regex:
+            try:
+                rx = re.compile(self.spec.pass_regex)
+            except re.error:
+                rx = None
+            n = sum(1 for ln in text.splitlines() if rx and rx.search(ln))
+            if n:
+                out["passed"] = n
+        bad = [r for r in self.failures(text) if r["kind"] == "FAILED"]
+        err = [r for r in self.failures(text) if r["kind"] == "ERROR"]
+        if bad:
+            out["failed"] = len({r["id"] for r in bad})
+        if err:
+            out["error"] = len({r["id"] for r in err})
+        return out
+
+    def tests_failed(self, evidence: Mapping[str, object]) -> bool:
+        return evidence.get("exit") == self.spec.failed_exit
+
+    def failures(self, text: str) -> list[dict[str, str]]:
+        return self._reader(text) if self._reader else []
+
+    def unfiltered(self, command: str) -> str:
+        return command
+
+    def probe_command(self, command: str, ids: Sequence[str], root: Path) -> str:
+        return self.narrow(command, ids, root)
+
+    def collect_command(self, command: str, ids: Sequence[str], root: Path) -> str:
+        if not self.spec.collect or not ids or not self.recognizes(command):
+            return ""
+        return _sub(self.spec.collect, command, ids)
+
+    def listed_ids(self, output: str) -> set[str]:
+        return {ln.strip() for ln in output.splitlines() if ln.strip()}
+
+    def locate(self, root: Path, test_id: str) -> str:
+        return test_id  # no file layout is known: the run says whether it exists
+
+    def names(self, failed: str, wanted: str) -> bool:
+        return failed == wanted or failed.startswith((f"{wanted}/", f"{wanted}::", f"{wanted}."))
+
+    def loosen(self, asked: Sequence[str]) -> list[str]:
+        return list(asked)
+
+    def not_found(self, evidence: Mapping[str, object]) -> bool:
+        return False
+
+
+def from_config(cfg: object) -> Spec | None:
+    """The `Spec` ``[test_runner]`` declares for 'junit' / 'custom', or the preset of a built-in
+    kind with its overrides; None for 'auto' and 'pytest'."""
+    try:
+        section = cfg.test_runner  # type: ignore[attr-defined]
+    except AttributeError:
+        return None  # no config, or a stand-in without the section
+    kind = section.kind
+    base = PRESETS.get(kind) or (Spec(kind) if kind in ("junit", "custom") else None)
+    if base is None:
+        return None
+    pick = {
+        "match": section.match,
+        "narrow": section.narrow_command,
+        "collect": section.collect_command,
+        "unlimited": section.unlimited_failures,
+        "stop_pattern": section.stop_pattern,
+        "failure_regex": section.failure_regex,
+        "ignore_pattern": section.ignore_pattern,
+        "pass_regex": section.pass_regex,
+    }
+    over = {k: v for k, v in pick.items() if v}
+    if section.failed_exit != 1:
+        over["failed_exit"] = section.failed_exit
+    if section.stops_by_default:
+        over["stops_by_default"] = True
+    if section.result_format != "auto":
+        over["result_format"] = section.result_format
+    elif kind == "junit" and base.result_format == "auto":
+        over["result_format"] = "junit-xml"
+    if section.failure_regex and "result_format" not in over and base.result_format == "auto":
+        over["result_format"] = "regex"
+    return replace(base, **over)
