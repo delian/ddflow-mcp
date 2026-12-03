@@ -518,6 +518,11 @@ def test_one_invocation_is_not_compound() -> None:
         "tox -e py311",
         "./run-tests.sh",
         "pytest --",
+        "uv run sh -c 'exec pytest -x'",
+        "uv run bash -c 'pytest -x'",
+        "uv run env -u PYTEST_ADDOPTS pytest",
+        "pytest -x # nightly",  # the limit would land inside the comment
+        "pytest -x # unit tests",
         "python -m pytest -q -- tests/",
     ):
         assert TS.is_compound(unappendable), unappendable

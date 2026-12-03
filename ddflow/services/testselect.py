@@ -641,6 +641,10 @@ _PASSES_ARGUMENTS = frozenset(
 )
 
 
+#: Programs that run another command line from their argument, wherever they stand.
+_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish", "ash", "eval", "xargs", "env"})
+
+
 def _passes_arguments(word: str) -> bool:
     name = PurePosixPath(word).name
     return name in _PASSES_ARGUMENTS or re.fullmatch(r"python3\.\d+", name) is not None
@@ -659,6 +663,8 @@ def is_compound(command: str) -> bool:
     if len(segments) != 1 or ends_open:
         return True
     if "--" in segments[0]:  # after a bare `--` everything is a test location, not an option
+        return True
+    if any(PurePosixPath(w).name in _SHELLS for w in segments[0]):  # a launcher can run one
         return True
     program = next((w for w in segments[0] if not re.fullmatch(r"[A-Za-z_]\w*=.*", w)), "")
     return not _passes_arguments(program)
