@@ -11,12 +11,12 @@ from ddflow.core.clock import epoch
 from ddflow.core.events import Event
 from ddflow.services import mergequeue
 from ddflow.services.lanes.ledger import Lane
-from ddflow.services.lanes.reuse import idle_time_s, merged_per_hour, next_for, released
+from ddflow.services.lanes.reuse import merged_per_hour, next_for, released
 from ddflow.services.lanes.states import WORKING
 
 
-def _lane(state: str, *, item: str = "", since: float = 0.0) -> Lane:
-    return Lane(name="t1", item=item, state=state, since=since)
+def _lane(state: str, *, item: str = "") -> Lane:
+    return Lane(name="t1", item=item, state=state)
 
 
 def _merged(ts: str) -> Event:
@@ -55,11 +55,6 @@ def test_merged_per_hour_ignores_a_future_dated_event() -> None:
 def test_a_zero_window_is_refused_not_divided_by() -> None:
     with pytest.raises(ValueError):
         merged_per_hour([], 0.0, now=0.0)
-
-
-def test_idle_time_is_zero_while_working_and_positive_when_free() -> None:
-    assert idle_time_s(_lane(WORKING, item="T1", since=0.0), 1000.0) == 0.0
-    assert idle_time_s(_lane("idle", since=100.0), 1000.0) == 900.0
 
 
 def test_release_only_suggests_a_ready_successor(tmp_path: Path) -> None:

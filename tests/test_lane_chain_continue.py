@@ -103,19 +103,21 @@ def test_release_does_not_offer_a_successor_until_its_dependency_is_done(repo):
     assert "ddflow next --lane delivery" in text
 
 
-def _continuation_answer(repo):
+def _continuation_answer(repo, *, sid=None):
     cfg = Config.load(repo)
     cfg.continuation.mode = "ask"
     events = EventLog(repo).read_all()
     state = fold(events, strict=False)
-    active = [s.id for s in state.sessions.values() if s.agent == "delivery" and not s.ended_at]
-    assert len(active) <= 1, active
+    if sid is None:
+        active = [s.id for s in state.sessions.values() if s.agent == "delivery" and not s.ended_at]
+        assert len(active) <= 1, active
+        sid = next(iter(active), "native-session")
     inputs, _ = continuation.gather(
         repo,
         cfg,
         state,
         agent="delivery",
-        sid=next(iter(active), "native-session"),
+        sid=sid,
         harness="",
         loop_guard_active=False,
         events=events,
@@ -129,6 +131,20 @@ def test_existing_continuation_prompt_uses_the_same_ready_successor(repo):
 
     answer = _continuation_answer(repo)
     assert answer.action == decision.NOTE
+    assert "ddflow claim Second" in answer.prompt
+
+
+def test_shared_identity_keeps_ready_chain_order_without_suggesting_held_work(repo):
+    _ready_chain(repo)
+    _run(repo, "task", "add", "Held", "--title", "Other session work", "--globs", "held.py")
+    _run(repo, "claim", "Held", "--no-worktree", agent="delivery")
+    log = EventLog(repo, "delivery")
+    log.append("session.started", "observing-session", {})
+    log.append("session.started", "holding-session", {})
+
+    answer = _continuation_answer(repo, sid="observing-session")
+
+    assert answer.action == decision.NOTE and "Held" not in answer.prompt
     assert "ddflow claim Second" in answer.prompt
 
 

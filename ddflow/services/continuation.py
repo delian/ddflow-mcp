@@ -182,10 +182,9 @@ def gather(
     events: Sequence[Event] = (),
 ) -> tuple[C.Inputs, SessionState]:
     session = load_state(repo, sid)
-    shared = _shared_identity(st, agent, sid)
-    held = () if shared else _held(st, cfg, agent)
+    held = () if _shared_identity(st, agent, sid) else _held(st, cfg, agent)
     ready = _ready(st, cfg, agent)
-    if not shared and not held:
+    if not held:
         step = reuse.next_for(repo, cfg, events, agent, ready)
         if step and step.item:
             ready = (step.item, *(item for item in ready if item != step.item))
