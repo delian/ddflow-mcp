@@ -1390,7 +1390,12 @@
    "polluters",
    "candidates",
    "summary",
-   "runs"
+   "runs",
+   "mode",
+   "cleared",
+   "suspects",
+   "context",
+   "probes"
   ],
   "output_schema": {
    "type": "object",
@@ -1404,6 +1409,11 @@
     "candidates": {},
     "summary": {},
     "runs": {},
+    "mode": {},
+    "cleared": {},
+    "suspects": {},
+    "context": {},
+    "probes": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
