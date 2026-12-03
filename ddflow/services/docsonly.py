@@ -190,7 +190,7 @@ def _directives(src: bytes) -> list[tuple[str, int, bool]] | None:
         found: list[tuple[str, int, bool]] = []
         for t in tokenize.tokenize(io.BytesIO(src).readline):
             if t.type == tokenize.COMMENT and CS.DIRECTIVE.search(t.string):
-                found.append((t.string, code, t.line.strip() != t.string))
+                found.append((t.string, code, bool(t.line[: t.start[1]].strip())))
             elif t.type not in skip and t.type != tokenize.ENCODING:
                 code += 1
         return found
@@ -324,8 +324,8 @@ def _names(text: str, path: str) -> bool:
     """Whether test source ``text`` spells ``path`` (or, for a path in a directory, its base
     name): a language-neutral read of a file by its name."""
     base = path.rsplit("/", 1)[-1]
-    # a stem under three characters (`a.h`) is inside too many sources to mean a read
-    return path in text or (bool(base.split(".")[0][2:]) and base in text)
+    # a base name under four characters (`a.h`) is inside too many sources to mean a read
+    return path in text or (bool(base[3:]) and base in text)
 
 
 def tests_reading(

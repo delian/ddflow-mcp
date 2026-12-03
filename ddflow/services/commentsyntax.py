@@ -46,7 +46,7 @@ SYNTAXES: tuple[Syntax, ...] = (
     Syntax("python", (".py", ".pyi"), line=("#",), exact="python"),
     Syntax("c-cpp", (".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx"), **_C_LIKE),
     Syntax("rust", (".rs",), **_C_LIKE),
-    Syntax("go", (".go",), veto=('import "C"',), **_C_LIKE),
+    Syntax("go", (".go",), veto=('"C"',), **_C_LIKE),
     Syntax("javascript", (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts"), **_C_LIKE),
     Syntax("jvm-dotnet", (".java", ".kt", ".kts", ".scala", ".cs", ".swift"), **_C_LIKE),
 )

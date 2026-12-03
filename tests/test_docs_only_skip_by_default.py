@@ -353,3 +353,25 @@ def test_a_non_python_reader_runs_the_projects_own_command_not_a_pytest_path(rep
     st = _state(repo)
     sc = TSC.unit_tests_scope(cfg, st, st.items["T1"], "go test ./...", _tree(repo))
     assert sc.scope == "full" and "not a Python file" in sc.why, (sc.scope, sc.why)
+
+
+def test_a_cgo_import_in_any_spelling_is_never_judged():
+    pre = "/*\nstatic int answer(void) { return 41; }\n*/\n"
+    for imp in ('import\t"C"\n', 'import (\n\t"C"\n)\n', 'import  "C"\n'):
+        src = "package p\n" + pre + imp
+        assert _kind("a.go", src, src.replace("41", "42")) == "", imp
+
+
+def test_a_short_doc_name_a_test_spells_is_found():
+    from ddflow.services.docsonly import _names
+
+    assert _names('assert "db.md" in index', "docs/db.md")
+    assert not _names("a.h", "docs/a.h")
+
+
+def test_a_comment_line_with_trailing_space_is_not_a_trailing_directive(repo):
+    cfg = _with_ci(Config.load(repo))
+    old = "x = 1  # noqa\n"
+    new = "x = 1\n# noqa\n"
+    it = _worktree_change(repo, "src/mod.py", old, new)
+    assert not diff_is_trivial(it, cfg, repo, _paths(repo, it))
