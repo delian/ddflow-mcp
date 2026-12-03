@@ -58,3 +58,7 @@ def test_a_larger_number_in_the_headline_is_a_different_failure():
 def test_a_blank_failure_text_is_different_and_never_raises():
     assert _differs("\n")
     assert _differs("  \n \n")
+
+
+def test_an_inflected_count_headline_may_shrink_with_the_list():
+    assert not _differs("1 offender\na.cpp", "3 offenders\na.cpp\nb.rs\nc.go")

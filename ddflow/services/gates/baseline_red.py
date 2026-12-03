@@ -224,12 +224,18 @@ def _differs(test_id: str, before: dict[str, str] | None, onbase: dict[str, str]
 
 
 _COUNT = re.compile(r"\d+")
+_PLURAL = re.compile(r"(?<=[a-z])s\b")
+
+
+def _shape(head: str) -> str:
+    """``head`` with numbers blanked and a plural ``s`` dropped (``1 offender``, ``3 offenders``)."""
+    return _PLURAL.sub("", _COUNT.sub("#", head))
 
 
 def _head_shrinks(branch: str, base: str) -> bool:
     """Same headline apart from numbers, none of which is larger than the base's: a count
     (``3 offenders``) shrinks with the list, while a larger number is a different failure."""
-    if _COUNT.sub("#", branch) != _COUNT.sub("#", base):
+    if _shape(branch) != _shape(base):
         return False
     ns = (_COUNT.findall(branch), _COUNT.findall(base))
     return all(int(a) <= int(b) for a, b in zip(*ns, strict=True))
