@@ -192,8 +192,9 @@ def _tree_diff(
         diff = W.capture_diff(tree, base, include_untracked=False, exclude=_NOISE_PREFIXES)
         diff = without_stray_gitlinks(diff, registered_submodules(tree, base, "HEAD"))
     except RuntimeError as exc:  # git could not say: an empty diff, recorded unavailable
-        return "", f"{base}..HEAD in {wt_path} could not be read: {exc}"
-    how = f"{base}..HEAD + tracked working-tree changes in {wt_path}"
+        return "", f"{base}..HEAD in {tree} could not be read: {exc}"
+    origin = f"in {wt_path}" if snapshot is None else f"from a detached snapshot of {wt_path}"
+    how = f"{base}..HEAD + tracked working-tree changes {origin}"
     if untracked is None:
         untracked = tuple(W.untracked_files(wt_path))
     if untracked:

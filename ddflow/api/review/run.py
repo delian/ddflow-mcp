@@ -216,24 +216,23 @@ def _scope_from_capture(repo, cfg, st, log, it, say, revs, sargs):
     source = None if commit else _review_source(repo, cfg, st, item, branch, called_from)
     taken = _head_of(repo, it, source.branch if source else branch, commit)
     tree = (source.worktree if source else None) or repo
-    review_edits, snapshot_error = None, ""
+    review_edits, snapshot_error, snapshot = None, "", {}
     with ExitStack() as review_inputs:
         # The diff selector knows the effective round, including automatic deltas and fixes.
         def prepare_source(effective_delta: bool) -> _ReviewSource | None:
-            nonlocal review_edits, snapshot_error
+            nonlocal review_edits, snapshot_error, snapshot
             use_delta = _captures_delta(it, gate, sargs["chunks"], sargs["base"], effective_delta)
             review_edits = _review_edits(revs, tree, taken, source, use_delta)
             frozen, snapshot_error = review_inputs.enter_context(
                 _frozen_review_source(revs, tree, taken, source, review_edits)
             )
+            # Command rounds attest the frozen files. Other rounds read evidence before
+            # the diff, so a save after the diff cannot count as reviewed.
+            snapshot = _reviewed_snapshot(repo, cfg, st, _snapshot_subject(it, frozen), called_from)
             return frozen
 
         sargs["prepare_source"] = prepare_source
         scope = _scope(repo, cfg, st, log, it, say, revs, locals_=sargs)
-        # Take the path evidence from the same captured contents as the review diff.
-        snapshot = _reviewed_snapshot(
-            repo, cfg, st, _snapshot_subject(it, sargs.get("source")), called_from
-        )
     return scope, tree, taken, (review_edits, snapshot_error), snapshot
 
 

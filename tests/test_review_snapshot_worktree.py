@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import json
 import shlex
+from contextlib import contextmanager
 from pathlib import Path
 from threading import Lock
 
 from conftest import run_cli
 from helpers import git_raw, item_of
 
+from ddflow.api.review import delta as review_delta
 from ddflow.api.review import review
 from ddflow.api.review import run as review_api
+from ddflow.services import review as review_service
 from ddflow.services.review import engine
 
 
@@ -233,4 +236,66 @@ def test_command_snapshot_omits_untracked_linked_draft_and_names_it(repo, tmp_pa
     assert result.ok, result.reason
     assert "draft.py" not in request.read_text()
     evidence = item_of(repo).gates["critic"].evidence
+    assert f"from a detached snapshot of {tree}" in evidence["diff_source"]
     assert "untracked, not reviewed: draft.py" in evidence["diff_source"]
+    assert "draft.py" not in evidence["reviewed_paths"]
+
+
+def test_http_review_records_path_before_author_saves_after_diff(repo, monkeypatch):
+    tree = _claim_change(repo, "unused")
+    config = repo / ".ddflow" / "config.toml"
+    config.write_text(
+        '[[reviewer]]\nname = "r"\nkind = "openai"\n'
+        'base_url = "http://127.0.0.1:1/v1"\nmodel = "gemini-2.5-pro"\n'
+        'gates = ["critic"]\n'
+    )
+    path = tree / "a.py"
+    path.write_text("VALUE = 2\n")
+    reviewed_oid = git_raw(tree, "hash-object", "a.py").strip()
+    diff_for = review_delta.diff_for
+
+    def save_after_diff(*args, **kwargs):
+        diff = diff_for(*args, **kwargs)
+        path.write_text("VALUE = 3\n")
+        return diff
+
+    def fake_http_result(reviewer, diff, *_args, **_kwargs):
+        assert "+VALUE = 2" in diff
+        assert "+VALUE = 3" not in diff
+        return review_service.ReviewResult(
+            reviewer.name,
+            reviewer.model,
+            reviewer.resolved_family(),
+            status=review_service.REVIEWED,
+            requested=[1],
+            reviewed=[1],
+        )
+
+    monkeypatch.setattr(review_delta, "diff_for", save_after_diff)
+    monkeypatch.setattr(review_service, "review", fake_http_result)
+
+    result = review(repo, item="T1", called_from=repo)
+
+    assert result.ok, result.reason
+    evidence = item_of(repo).gates["critic"].evidence
+    assert evidence["reviewed_paths"]["a.py"] == f"100644 {reviewed_oid}"
+    assert path.read_text() == "VALUE = 3\n"
+
+
+def test_snapshot_setup_failure_records_unavailable_without_running_tool(repo, monkeypatch):
+    _claim_change(repo, "unused")
+
+    @contextmanager
+    def fail_snapshot(*_args, **_kwargs):
+        yield None, "could not create the command reviewer snapshot (test fixture)"
+
+    def unexpected_tool(*_args, **_kwargs):
+        raise AssertionError("the command reviewer was invoked")
+
+    monkeypatch.setattr(review_api, "_reviewer_snapshot", fail_snapshot)
+    monkeypatch.setattr(review_service, "review", unexpected_tool)
+
+    result = review(repo, item="T1", called_from=repo)
+
+    assert result.data["outcome"] == "unavailable"
+    assert "could not create the command reviewer snapshot" in result.data["text"]
