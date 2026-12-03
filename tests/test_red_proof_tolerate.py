@@ -315,6 +315,7 @@ def test_fail_fast_is_read_from_clusters_and_a_zero_maxfail() -> None:
     assert TS.fail_fast("pytest --maxfail=1\npytest --maxfail=0")
     assert not TS.fail_fast("pytest -q\npytest --maxfail=0")
     assert not TS.fail_fast("pytest -k 'test_a or\ntest_b' --maxfail=0")  # a quoted newline
+    assert not TS.fail_fast("PYTEST_ADDOPTS=-q pytest")  # an inline option that goes on
     assert not TS.fail_fast("pytest -k 'a$b' --maxfail=0")  # single quotes keep a $ literal
     assert not TS.fail_fast("pytest -k 'a#b' --maxfail=0")  # a # inside quotes is plain text
     # syntax this reading does not model is "cannot tell", and so may stop early
@@ -326,6 +327,9 @@ def test_fail_fast_is_read_from_clusters_and_a_zero_maxfail() -> None:
         "pytest $((0))#literal; pytest -x",
         "pytest --basetemp=$(:)#tmp -x",
         "pytest `echo -q`",
+        "PYTEST_ADDOPTS=-x pytest -q",
+        "env PYTEST_ADDOPTS='-q -x' pytest",
+        "PYTEST_ADDOPTS=--exitfirst pytest",
         'pytest "--maxfa$(printf il)=1"',
         'pytest "$(printf %s -x)"',
         "pytest $FLAGS",

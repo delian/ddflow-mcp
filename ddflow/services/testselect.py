@@ -581,8 +581,20 @@ def _segments(command: str) -> list[list[str]]:
     return segments
 
 
+def _inline_addopts(tokens: list[str]) -> list[str]:
+    """``tokens`` with the options of an inline `PYTEST_ADDOPTS=...` (also after `env`) spliced in
+    where it stands: pytest reads them as if written there."""
+    out: list[str] = []
+    for token in tokens:
+        out.append(token)
+        if token.startswith("PYTEST_ADDOPTS="):
+            out.extend(shlex.split(token.partition("=")[2]))
+    return out
+
+
 def _stops_early(tokens: list[str]) -> bool:
     """One invocation's last word on stopping at the first failure."""
+    tokens = _inline_addopts(tokens)
     stops = False
     for i, t in enumerate(tokens):
         if t == "--exitfirst" or _short_cluster_exits_first(t):
