@@ -119,7 +119,7 @@ def scan_kilo(path: str | Path, question: str, marker: str, since: float) -> lis
     declared = _legacy_store_for_path(path)
     if declared is None:
         return []
-    store = _SessionStore(declared.harness, _resolved(path), declared.question_tool)
+    store = _SessionStore(declared.harness, _resolved(declared.path), declared.question_tool)
     return scan_session_store(store, question, marker, since)
 
 

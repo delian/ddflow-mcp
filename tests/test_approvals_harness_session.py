@@ -48,6 +48,22 @@ def test_a_kilo_question_answer_attests_and_the_agent_spends_it(log, cfg):
     assert spent.ok and spent.stamp["via"] == "harness" and spent.stamp["level"] == 2
 
 
+def test_legacy_scan_uses_declared_path_not_a_basename_alias(tmp_path, monkeypatch):
+    declared_file = tmp_path / "declared" / "answers.db"
+    unrelated_file = tmp_path / "unrelated" / "answers.db"
+    declared = H.harnessreg.TranscriptStore("alpha", str(declared_file), "question")
+    monkeypatch.setattr(H.harnessreg, "session_stores", lambda root=None: (declared,))
+    seen = []
+
+    def scan(store, question, marker, since):
+        seen.append(store.path)
+        return []
+
+    monkeypatch.setattr(H._session, "scan_session_store", scan)
+    assert H.scan_kilo(unrelated_file, "Q42 proceed?", "Q42", 0.0) == []
+    assert seen == [declared_file.resolve()]
+
+
 def test_candidate_db_probe_uses_the_existing_read_only_adapter(cfg, tmp_path, monkeypatch):
     from contextlib import closing
 
