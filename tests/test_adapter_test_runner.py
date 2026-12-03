@@ -394,3 +394,12 @@ def test_round_five_readings():
     assert [r["id"] for r in other_failures("A-FAIL x\n")] == ["x"]
     activate(None)  # a gate without a config clears the previous one's grammar
     assert other_failures("A-FAIL x\n") == []
+
+
+def test_a_parameter_holding_a_bracket_and_a_dash_keeps_its_id():
+    from ddflow.services.testrunner.pytest_failures import pytest_failures
+
+    row = pytest_failures("FAILED tests/test_x.py::test_y[a] - b] - AssertionError: nope")[0]
+    assert (row["id"], row["why"]) == ("tests/test_x.py::test_y[a] - b]", "AssertionError: nope")
+    row = pytest_failures("FAILED tests/test_x.py::test_y[a] - AssertionError: x[1]")[0]
+    assert (row["id"], row["why"]) == ("tests/test_x.py::test_y[a]", "AssertionError: x[1]")

@@ -31,6 +31,16 @@ def _bracketed(rest: str) -> tuple[str, str] | None:
     return None
 
 
+def _absorb_stray_brackets(tid: str, why: str) -> tuple[str, str]:
+    """A parameter that holds ` - ` and `]` (`test_y[a] - b]`) ends the lazy id early, so the
+    reason starts inside the id; give the id back what closes a bracket the reason never opened."""
+    while why.count("]") > why.count("[") and "]" in why:
+        cut = why.index("]") + 1
+        tid, why = f"{tid} - {why[:cut]}", why[cut:]
+        why = why.split(" - ", 1)[1] if why.lstrip().startswith("- ") else ""
+    return tid, why
+
+
 def pytest_failures(text: str) -> list[dict[str, str]]:
     """``[{"id", "why", "kind"}]`` for every pytest or unittest failure the output names, in order. ``kind``
     is ERROR for pytest's `ERROR` lines (a fixture or teardown error: the test body may never
@@ -46,6 +56,8 @@ def pytest_failures(text: str) -> list[dict[str, str]]:
                 split := _bracketed(line.split(None, 1)[1])
             ):
                 tid, why = split
+            if "[" in tid and tid.endswith("]"):
+                tid, why = _absorb_stray_brackets(tid, why)
             seen.setdefault((tid, kind), why)
         elif m := _UNITTEST_LINE.match(line):
             where = m["where"]
