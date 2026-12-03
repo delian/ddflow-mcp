@@ -513,6 +513,9 @@ def test_a_fix_task_with_an_open_bug_opens_its_request_and_leaves_the_bug_open(p
     assert forge.st["prs"], "the request must open"
     assert _state(repo).items[fix].state == REVIEW
     assert _state(repo).bugs["BPR1"].open, "closure waits for the landing"
+    # the completion still refuses without the regression test: closure stays required
+    code, out, err = run_cli(repo, "complete", fix, "--check")
+    assert code == 1 and "fixes open bug(s) BPR1" in out + err, out + err
 
 
 def test_an_unreachable_forge_is_exit_2_and_changes_nothing(pr_repo):
