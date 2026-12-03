@@ -93,7 +93,9 @@ def spawn_signature(argv_list) -> str:
     for a in argv_list:
         f = _command_form(a)
         forms[f] = forms.get(f, 0) + 1
-    return f"{len(argv_list)} subprocesses: " + "; ".join(f"{n}x {f}" for f, n in sorted(forms.items()))
+    return f"{len(argv_list)} subprocesses: " + "; ".join(
+        f"{n}x {f}" for f, n in sorted(forms.items())
+    )
 
 
 def test_spawn_signature_ignores_object_ids_but_not_real_differences():
@@ -115,9 +117,7 @@ def test_status_with_126_stale_leases_spawns_few_processes(repo, monkeypatch):
     spawns = _Spawns(monkeypatch)
     out = RP.status(repo, agent="reader")
     assert out.exit == 0, out.reason
-    assert len(spawns.argv) <= MAX_SPAWNS, (
-        f"{STALE} stale leases: {spawn_signature(spawns.argv)}"
-    )
+    assert len(spawns.argv) <= MAX_SPAWNS, f"{STALE} stale leases: {spawn_signature(spawns.argv)}"
 
 
 def test_brief_sweeps_finished_worktrees_at_most_once_per_interval(repo, monkeypatch):
