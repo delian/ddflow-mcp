@@ -51,16 +51,22 @@ Say, in a few lines: the worker (harness, model, route), the item and its globs,
 
 ## 4. Start it, then watch without blocking
 
+Run `ddflow brief` before starting the lane to initialize this controller's change cursor. If automatic change injection is off, run `ddflow changes` to initialize it. For a native launch, record the returned handle and the worker's ddflow identity with `ddflow lanes directive <lane> --item <id> --agent-id <handle> --text-file <brief>`.
+
 - `run`: the call returns at once with the lane id. Watch with `ddflow spawn status <lane>` (MCP `ddflow_spawn verb=status lane`): `starting` -> `running` -> `ended` (or `failed`), the lane's recent events, and one `lane.ended` record with its class (`ok`, `no_result`, `budget_stopped`, `operator_stopped`, `transient`, `crash`, ...).
 - `process`: you started it; its exit code and stdout are the result. Record it with the plan's `record` call (it is stored as `agent_reported`, never as verified).
 - `native`: make the plan's exact call and keep the returned handle for status and coordination while the worker runs. Treat unknown or blocking calls as unavailable for implementation and follow the approved fallback rules above.
 - Check back between your own steps; do not sit in a loop or in `ddflow wait` for a worker. Every wait is bounded.
 
+Relay lane milestones to the operator in the control chat as they arrive. Use one short update for the start, each item handoff, each approval or blocker, the merge and item close, and the lane's terminal exit. Batch routine progress. Use the lane, item and milestone IDs to avoid repeating a report from a hook, receipt or native result. Report a terminal exit and item completion separately, and use `ddflow show` or `ddflow report` to verify the item state.
+
+Give the worker this controller's verified session address when the mailbox supports it. For a milestone outside the lifecycle feed, the worker uses `ddflow session message --to session:<controller> --item <id> --key <stable-milestone-id> --text <short-report>`. Use `ddflow session inbox` to find a verified sender address if `--as-address` is needed. Request `--live` only when the configured notification route supports it. Acknowledge the receipt after relay with `ddflow session ack <receipt>`. A queued receipt waits for pickup. On a harness without live delivery, read and relay worker reports on the next operator interaction through the hook, MCP note, `ddflow brief`, or `ddflow session inbox`. Keep transcripts, reviewer logs and heartbeat messages out of the update.
+
 ## 5. Stop, finish, report
 
 - To stop a supervised lane: `ddflow spawn stop <lane>` (interrupt, then a stop after `lanes.stop_grace_s`). A process you started: stop it by its pid. Never kill by name.
 - When it ends, read what it left: `ddflow show <id>` (gates, lease), `ddflow report <id> --brief`, the branch `ddflow/<id>`. The worker merges and completes its own item through the gates; you do not complete it for it.
-- Tell the operator in one short block: worker, item, how it ended, gates, what is left.
+- Relay the terminal report once in the control chat. Name the worker, the item, how the lane ended, and any gate or follow-up still open.
 
 ## Never
 
