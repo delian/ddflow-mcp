@@ -655,33 +655,39 @@ def _transcript_owner(source: str) -> Any:
     return max(held, key=lambda x: x[0])[1] if held else None
 
 
+def _reply_owner(source: str, namespace: str, exact: bool, cfg: Config | None) -> Any:
+    """The descriptor a reply proof is checked against, or None. An exact (legacy) proof names
+    no harness, so the one whose root holds ``source`` is used (any transcript harness when
+    only a configured dir does); a namespaced one names its harness, which must not be
+    another's: a descriptor root holding the file for a different harness refuses it."""
+    holder = _transcript_owner(source)
+    if exact:
+        if holder is None and cfg is not None and _under(source, cfg.approvals.transcript_dirs):
+            return next((h for h in harnessreg.load() if h.transcripts), None)
+        return holder
+    named = next((h for h in harnessreg.load() if h.id == namespace and h.transcripts), None)
+    return None if holder is not None and named and holder.id != named.id else named
+
+
 def _proves(hit: Attested, proof: Any, cfg: Config | None = None) -> bool:
     """Whether ``hit`` is the answer the recorded ``proof`` names. A reply-tool proof recorded
     before the tool named it holds its harness's id there, with the same ``<call>:<index>``.
     Only a harness that writes transcripts counts, so never ``typed:``, which grants more."""
     tool, _, place = hit.tool_use_id.partition(":")
     namespace, _, recorded = str(proof).partition(":")
-    if hit.tool_use_id == str(proof) and tool != CODEX_WORK_QUESTION:
+    exact = hit.tool_use_id == str(proof)
+    if exact and tool != CODEX_WORK_QUESTION:
         return True
     source = hit.file.strip()
-    if not source:
+    if not source or tool != CODEX_WORK_QUESTION or (recorded if not exact else place) != place:
         return False
-    if hit.tool_use_id == str(proof):
-        legacy = _transcript_owner(source)
-        if legacy is None and cfg is not None and _under(source, cfg.approvals.transcript_dirs):
-            legacy = next((h for h in harnessreg.load() if h.transcripts), None)
-        namespace, recorded = (legacy.id if legacy else ""), place
-    if tool != CODEX_WORK_QUESTION or recorded != place:
-        return False
-    owner = next((h for h in harnessreg.load() if h.id == namespace and h.transcripts), None)
+    owner = _reply_owner(source, namespace, exact, cfg)
     name = Path(source).name.lower()
     if owner is None or not (name.startswith("rollout-") and name.endswith(".jsonl")):
         return False
-    holder = _transcript_owner(source)
-    if holder is not None and holder.id != owner.id:
-        return False  # another harness's descriptor root holds this file: not this one's answer
-    roots = [*owner.transcripts.root, *(cfg.approvals.transcript_dirs if cfg else ())]
-    return _under(source, roots)
+    return _under(
+        source, [*owner.transcripts.root, *(cfg.approvals.transcript_dirs if cfg else ())]
+    )
 
 
 def verify(row: dict[str, Any], cfg: Config) -> bool:
