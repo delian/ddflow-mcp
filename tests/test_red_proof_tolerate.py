@@ -318,6 +318,8 @@ def test_fail_fast_is_read_from_clusters_and_a_zero_maxfail() -> None:
     assert TS.fail_fast("PYTEST_ADDOPTS=-q pytest")  # it replaces the protective environment
     assert TS.fail_fast("PYTEST_ADDOPTS= pytest")
     assert not TS.fail_fast("PYTEST_ADDOPTS=--maxfail=0 pytest")  # only an unlimited one is sure
+    for zero in ("--maxfail 0", "--maxfail=+0", "--maxfail=-0", "--maxfail=00"):
+        assert not TS.fail_fast(f"PYTEST_ADDOPTS=-q pytest {zero}"), zero
     assert not TS.fail_fast("pytest -k 'a$b' --maxfail=0")  # single quotes keep a $ literal
     assert not TS.fail_fast("pytest -k 'a#b' --maxfail=0")  # a # inside quotes is plain text
     # syntax this reading does not model is "cannot tell", and so may stop early

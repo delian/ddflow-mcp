@@ -616,7 +616,9 @@ def _stops_early(tokens: list[str]) -> bool:
             stops = True
         elif t.startswith("--maxfail"):
             stops = _maxfail_stops(tokens, i)
-    unlimited = any(t.startswith("--maxfail=0") for t in tokens)
+    unlimited = any(
+        not _maxfail_stops(tokens, i) for i, t in enumerate(tokens) if t.startswith("--maxfail")
+    )
     return stops or (inline and not unlimited)
 
 
