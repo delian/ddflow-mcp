@@ -24,6 +24,7 @@ import contextlib
 import os
 import re
 import sqlite3
+import stat
 from collections.abc import Iterator, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field
@@ -101,10 +102,13 @@ def read_only_rows(
 
 def is_sqlite_file(path: Path) -> bool:
     """Read the storage signature at the infrastructure boundary; never infer it from the name."""
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
     try:
-        with path.open("rb") as fh:
+        with os.fdopen(os.open(path, flags), "rb", closefd=True) as fh:
+            if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+                return False
             return fh.read(16) == b"SQLite format 3\x00"
-    except OSError:
+    except (OSError, RuntimeError, ValueError):
         return False
 
 
@@ -145,14 +149,17 @@ def read_transcript_bytes(candidate: Path, roots: Sequence[Path]) -> bytes:
             raise PermissionError("transcript is outside the configured roots")
         if not resolved.is_file():
             raise FileNotFoundError(candidate)
-        with candidate.open("rb") as opened:
+        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+        with os.fdopen(os.open(candidate, flags), "rb", closefd=True) as opened:
             opened_stat = os.fstat(opened.fileno())
+            if not stat.S_ISREG(opened_stat.st_mode):
+                raise PermissionError("transcript is not a regular file")
             device_inode = (opened_stat.st_dev, opened_stat.st_ino)
             current = candidate.resolve()
-            stat = current.stat(follow_symlinks=False)
+            current_stat = current.stat(follow_symlinks=False)
             if current != resolved or not contained(current):
                 raise PermissionError("transcript redirected outside its validated source")
-            if device_inode != (stat.st_dev, stat.st_ino):
+            if device_inode != (current_stat.st_dev, current_stat.st_ino):
                 raise OSError("transcript changed between validation and reading")
             return opened.read()
     except (RuntimeError, ValueError) as exc:

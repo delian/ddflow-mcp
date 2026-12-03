@@ -54,14 +54,16 @@ class SystemApprovalSite:
         if os.environ.get("DDFLOW_APPROVALS_FORBID_CHAT_FOR_T3", "").strip().lower() in _TRUE:
             return True
         for path in layers:
+            flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
             try:
-                if not stat.S_ISREG(path.stat().st_mode):
-                    continue  # the config loader skips non-regular files; opening a FIFO would hang
+                with os.fdopen(os.open(path, flags), "rb", closefd=True) as opened:
+                    if not stat.S_ISREG(os.fstat(opened.fileno()).st_mode):
+                        continue  # non-regular files are skipped without a blocking read
                 data = load(path)
             except FileNotFoundError:
                 if path.is_symlink():
-                    return True  # a dangling symlink exists but cannot be read: fail closed
-                continue  # a missing parent directory is the same absence
+                    return True
+                continue
             except (OSError, ValueError):
                 return True  # an unreadable layer may be the one that forbids
             if "approvals" not in data:

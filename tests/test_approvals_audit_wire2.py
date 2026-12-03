@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -113,14 +114,14 @@ def test_listing_three_harness_approvals_scans_the_store_once_not_once_per_ask(
         "_session_stores",
         lambda cfg: [H._SessionStore("fixture", Path("/nonexistent/session.db"), "question")],
     )
-    real_open = Path.open
+    real_open = os.open
     file_reads: list[str] = []
 
     def counting(self, *a, **k):
         file_reads.append(str(self))
         return real_open(self, *a, **k)
 
-    monkeypatch.setattr(Path, "open", counting)
+    monkeypatch.setattr(os, "open", counting)
     for fn in H._answers_cached, H._typed_cached, H._lines_cached, H._question_parts_cached:
         fn.cache_clear()
 

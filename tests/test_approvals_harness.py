@@ -9,6 +9,7 @@ Native and SQLite-specific coverage lives beside this module in the split test f
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -163,7 +164,7 @@ def test_read_permission_error_in_one_transcript_does_not_hide_another_answer(
     yes, _ = H.labels(row["id"])
     _transcript(cfg, "bad-reader-error", [_asked(row["text"]), _answered(row["text"], yes)])
     _transcript(cfg, "good-reader", [_asked(row["text"]), _answered(row["text"], yes)])
-    original = Path.open
+    original = os.open
     attempted = []
 
     def guarded_read(path, *args, **kwargs):
@@ -172,7 +173,7 @@ def test_read_permission_error_in_one_transcript_does_not_hide_another_answer(
             raise PermissionError(str(path))
         return original(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "open", guarded_read)
+    monkeypatch.setattr(os, "open", guarded_read)
     ok, message = H.attest(log, cfg, row["id"])
     assert ok, message
     assert attempted
@@ -441,7 +442,11 @@ def test_an_answer_in_the_transcript_approves_and_the_agent_spends_it(log, cfg):
     ok, message = H.attest(log, cfg, row["id"])
     assert ok, message
     got = asks_of(_state(log))[row["id"]]
-    assert got["outcome"] == "approved" and got["via"] == "harness" and got["proof"] == f"U1-{row['id']}"
+    assert (
+        got["outcome"] == "approved"
+        and got["via"] == "harness"
+        and got["proof"] == f"U1-{row['id']}"
+    )
     assert E.verified_level(got, cfg) == 2
     spent = C.operator_gate(log, cfg, _canon(), approval_id=row["id"])
     assert spent.ok and spent.stamp["via"] == "harness" and spent.stamp["level"] == 2

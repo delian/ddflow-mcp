@@ -121,11 +121,11 @@ def _read_lines_cached(
     bound: tuple[Path, ...] | None = None,
 ) -> tuple[str, ...]:
     """Cache only bounded disk reads for this exact allowed-root scope."""
-    if bound is not None:
-        return tuple(
-            read_transcript_bytes(Path(path), bound).decode("utf-8", "replace").splitlines()
-        )
     try:
+        if bound is not None:
+            return tuple(
+                read_transcript_bytes(Path(path), bound).decode("utf-8", "replace").splitlines()
+            )
         return tuple(Path(path).read_text(encoding="utf-8", errors="replace").splitlines())
     except FileNotFoundError:
         return ()  # rotation is no answer; unrelated read errors are NOT cacheable negatives

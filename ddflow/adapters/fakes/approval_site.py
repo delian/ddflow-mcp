@@ -25,7 +25,13 @@ class FakeApprovalSite:
         layers: Iterable[Path],
         load: Callable[[Path], dict[str, Any]],
     ) -> bool:
-        """Never inspect ambient state; an explicit result wins over the merged config."""
+        """Honor explicit outcomes, plus caller-provided layers in their absence."""
         if self.result is not None:
             return self.result
+        try:
+            for path in layers:
+                if load(path).get("approvals", {}).get("forbid_chat_for_t3") is True:
+                    return True
+        except (OSError, RuntimeError, ValueError):
+            return True
         return cfg.approvals.forbid_chat_for_t3

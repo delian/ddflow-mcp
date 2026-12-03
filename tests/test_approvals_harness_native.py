@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import json
+import multiprocessing
 import os
+import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from approvals_harness_support import (
@@ -462,21 +465,21 @@ def test_low_level_read_error_does_not_fabricate_a_generation(log, cfg, monkeypa
             _answered(row["text"], yes, tool_id="good-call"),
         ],
     )
-    original = Path.open
-    original_bytes = Path.read_bytes
+    original_reader = H._cache.read_transcript_bytes
+    original_open = Path.open
 
-    def unreadable_bytes(path):
+    def unreadable_bound_bytes(path, roots):
         if path == bad:
             raise error_type(str(path))
-        return original_bytes(path)
+        return original_reader(path, roots)
 
-    def unreadable(path, *args, **kwargs):
+    def unreadable_bytes(path, *args, **kwargs):
         if path == bad:
             raise error_type(str(path))
-        return original(path, *args, **kwargs)
+        return original_open(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "read_bytes", unreadable_bytes)
-    monkeypatch.setattr(Path, "open", unreadable)
+    monkeypatch.setattr(H._cache, "read_transcript_bytes", unreadable_bound_bytes)
+    monkeypatch.setattr(Path, "open", unreadable_bytes)
     with pytest.raises(error_type):
         H._cache._read_content_source(str(bad))
     assert H._transcript._scan_page(cfg, bad, row, row["text"]) == []
@@ -839,7 +842,7 @@ def test_one_pending_listing_memoizes_more_than_the_lru_capacity(log, cfg, monke
     for i in range(65):
         _transcript(cfg, f"empty-{i}", [])
     reads = []
-    original_read = Path.open
+    original_read = os.open
     transcript_root = Path(cfg.approvals.transcript_dirs[0]).resolve()
 
     def counted_read(path, *args, **kwargs):
@@ -848,7 +851,7 @@ def test_one_pending_listing_memoizes_more_than_the_lru_capacity(log, cfg, monke
             reads.append(str(path))
         return original_read(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "open", counted_read)
+    monkeypatch.setattr(os, "open", counted_read)
     H._answers_cached.cache_clear()
     H._typed_cached.cache_clear()
 
@@ -1231,3 +1234,61 @@ def test_a_var_keyword_verifier_receives_the_folded_state(monkeypatch):
     monkeypatch.setitem(E.LEVEL_VERIFIERS, "var-keyword-state", verified)
     assert E._accepts_state(verified)
     assert E.verified_level({"via": "var-keyword-state", "level": 2}, state=supplied) == 2
+
+
+def _fifo_transcript_race(filename: str):
+    path = Path(filename)
+    path.write_text("{}\n", encoding="utf-8")
+    raced = False
+
+    def replace(candidate):
+        nonlocal raced
+        if not raced:
+            raced = True
+            candidate.unlink()
+            os.mkfifo(candidate)
+            return True
+        return False
+
+    with patch.object(Path, "is_file", replace):
+        H._transcript.read_transcript_bytes(path, (path.parent,))
+
+
+def test_nul_path_is_not_sqlite_evidence(tmp_path):
+    from ddflow.infra.docindex import is_sqlite_file
+
+    assert is_sqlite_file(tmp_path / "bad\x00store.db") is False
+
+
+def test_a_real_sqlite_file_keeps_its_signature(tmp_path):
+    from contextlib import closing
+
+    from ddflow.infra.docindex import is_sqlite_file
+
+    path = tmp_path / "real.db"
+    with closing(sqlite3.connect(path)) as database:
+        database.execute("CREATE TABLE part (id TEXT PRIMARY KEY)")
+    assert is_sqlite_file(path) is True
+
+
+def test_bounded_file_rotation_returns_no_evidence(tmp_path):
+    with H._cache._page_snapshot((tmp_path,)):
+        assert (
+            H._cache._lines_cached(str(tmp_path / "missing.jsonl"), 1, 1, 1, b"proof", None) == ()
+        )
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX FIFO semantics are required")
+def test_fifo_replacement_fails_closed_without_blocking(tmp_path):
+    process = multiprocessing.get_context("fork").Process(
+        target=_fifo_transcript_race, args=(str(tmp_path / "answer.jsonl"),)
+    )
+    process.start()
+    process.join(0.75)
+    try:
+        assert not process.is_alive(), "The bounded FIFO probe hung during transcript read"
+        assert process.exitcode == 1
+    finally:
+        if process.is_alive():
+            process.terminate()
+        process.join()

@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import multiprocessing
+import os
+from pathlib import Path
+from unittest.mock import patch
+
 import pytest
 
 from ddflow.adapters.approval_site import SystemApprovalSite
@@ -97,3 +102,59 @@ def test_fake_can_override_the_merged_value_without_ambient_monkeypatches():
     assert FakeApprovalSite(result=True).forbidden(cfg, [], lambda path: {}) is True
     cfg.approvals.forbid_chat_for_t3 = True
     assert FakeApprovalSite(result=False).forbidden(cfg, [], lambda path: {}) is False
+
+
+def test_fake_honors_supplied_layer_tightening_without_ambient_access():
+    cfg = Config()
+    cfg.approvals.forbid_chat_for_t3 = False
+    layer = Path("layer.toml")
+    calls = []
+
+    def load(path):
+        calls.append(path)
+        return {"approvals": {"forbid_chat_for_t3": True}}
+
+    assert FakeApprovalSite().forbidden(cfg, [layer], load) is True
+    assert calls == [layer]
+    assert FakeApprovalSite(result=False).forbidden(cfg, [layer], load) is False
+    assert FakeApprovalSite().forbidden(cfg, [], lambda path: {}) is False
+
+
+def _replacement_layer_before_open(filename):
+    path = Path(filename)
+    real_open = os.open
+    raced = False
+
+    def replace_before_open(candidate, *args, **kwargs):
+        nonlocal raced
+        if not raced and Path(candidate) == path:
+            raced = True
+            path.unlink()
+            os.mkfifo(path)
+        return real_open(candidate, *args, **kwargs)
+
+    def unused(candidate):
+        raise AssertionError("a replaced non-regular layer must not reach the loader")
+
+    with patch.object(os, "open", replace_before_open):
+        assert SystemApprovalSite().forbidden(Config(), [path], unused) is False
+    assert raced
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX FIFO semantics are required")
+def test_a_regular_file_becoming_fifo_is_skipped_without_blocking(tmp_path, monkeypatch):
+    monkeypatch.delenv("DDFLOW_APPROVALS_FORBID_CHAT_FOR_T3", raising=False)
+    layer = tmp_path / "layer.toml"
+    layer.write_text("", encoding="utf-8")
+    process = multiprocessing.get_context("fork").Process(
+        target=_replacement_layer_before_open, args=(str(layer),)
+    )
+    process.start()
+    process.join(0.75)
+    try:
+        assert not process.is_alive(), "FIFO replacement blocked the layer reader"
+        assert process.exitcode == 0
+    finally:
+        if process.is_alive():
+            process.terminate()
+        process.join()
