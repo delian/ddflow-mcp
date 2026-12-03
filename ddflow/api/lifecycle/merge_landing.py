@@ -26,6 +26,7 @@ from ...services.cleanup import dispose_tree, stands_in
 from ...services.gates import failed_gate as OC
 from ...services.gates import failed_review as GO
 from ...services.gates import measured as GM
+from ...services.gates.evidence import head_of, normal_fingerprint
 
 
 class _PatientLog:
@@ -74,7 +75,20 @@ def _landed_unrecorded(repo: Path, it, wt: W.Worktree) -> bool:
     head = W.rev(repo, wt.branch)
     if not head or not it.base_sha or head == it.base_sha:
         return False
+    # The item's own footprint: a gate it recorded on exactly this tip. A branch reset or
+    # recycled to a commit the target already holds has none, so it is merely empty.
+    if not _gated_at(it, head):
+        return False
     return W.is_merged(repo, wt.branch, wt.base)
+
+
+def _gated_at(it, head: str) -> bool:
+    """Did any gate of ``it`` record its evidence on commit ``head``?"""
+    for rec in it.gates.values():
+        was = normal_fingerprint(((rec.evidence if rec else None) or {}).get("tree_sha", "") or "")
+        if (at := head_of(was)) and head.startswith(at):  # evidence keeps an abbreviated sha
+            return True
+    return False
 
 
 def _say_pins(repo: Path, cfg: Any, say: Any) -> None:

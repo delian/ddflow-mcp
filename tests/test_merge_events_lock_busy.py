@@ -7,6 +7,7 @@ already on the base with no merge gate and records it instead of refusing "nothi
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -21,11 +22,18 @@ from ddflow.infra.log import EventLog
 from ddflow.infra.log._lock import AppendLockTimeout
 
 
+def git(where, *args):
+    subprocess.run(["git", "-C", str(where), *args], check=True)
+
+
 def _setup(repo):
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "T1", "--title", "note", "--globs", "docs/**")
     _worktree_with_change(repo, "docs/note.md")
-    pass_pipeline(repo, "T1", omit=("merge",))
+    tree = fold(EventLog(repo).read_all(), strict=False).items["T1"].worktree
+    # Recorded from the item's own tree, as an agent working there does: the gates then name
+    # the branch tip, the footprint the recovery looks for.
+    pass_pipeline(W.load_path(repo, tree), "T1", omit=("merge",))
 
 
 def _busy_after_landing(monkeypatch, *, times: int) -> dict:
@@ -98,18 +106,18 @@ def test_a_rerun_refuses_a_dirty_tree_even_when_the_branch_already_landed(repo, 
     assert _merge_gate(repo) is None or _merge_gate(repo).outcome != "passed"
 
 
-def test_an_empty_branch_is_not_taken_for_a_landed_one(repo):
-    """The recovery needs a branch that moved off its fork point: an item that never committed,
-    while main advanced, still refuses with 'nothing ahead' and records no merge outcome."""
-    run_cli(repo, "init")
-    run_cli(repo, "task", "add", "T1", "--title", "note", "--globs", "docs/**")
-    assert run_cli(repo, "claim", "T1", agent="a1")[0] == 0
-    (repo / "other.txt").write_text("main moves\n")
-    import subprocess
+def test_a_branch_recycled_onto_the_target_is_not_taken_for_a_landed_one(repo):
+    """The recovery needs this item's own footprint: a gate it recorded on the branch tip. A
+    branch reset onto a commit the target already holds (the work lost, the target advanced)
+    is an ancestor of the target too, but refuses 'no commits ahead' and records nothing."""
+    _setup(repo)
+    from ddflow.infra import worktree as W
 
-    subprocess.run(["git", "-C", str(repo), "add", "other.txt"], check=True)
-    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "main moves"], check=True)
-    pass_pipeline(repo, "T1", omit=("merge",))
+    tree = W.load_path(repo, fold(EventLog(repo).read_all(), strict=False).items["T1"].worktree)
+    (repo / "other.txt").write_text("main moves\n")
+    git(repo, "add", "other.txt")
+    git(repo, "commit", "-qm", "main moves")
+    git(tree, "reset", "-q", "--hard", "main")  # the item's commit is gone; the tip is main's
     out = do_merge(repo, "T1", agent="a1")
     assert out.exit != 0, out
     assert "no commits ahead" in out.reason, out.reason
