@@ -113,6 +113,7 @@ def test_a_symlink_substitution_is_closed_at_the_read_boundary(
         finally:
             alias.unlink()
             alias.symlink_to(local)
+
     monkeypatch.setattr(Path, "open", swap_for_open)
     assert H.find(cfg, row) is None
 
