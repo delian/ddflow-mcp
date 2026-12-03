@@ -626,17 +626,21 @@ def find(cfg: Config, row: dict[str, Any], *, typed_only: bool = False) -> Attes
     return hits[-1] if hits else None
 
 
-def _transcript_owner(source: str) -> str | None:
-    """The id of the harness whose descriptor `[transcripts].root` holds ``source`` (a fact
-    read from the descriptors, never a name written here), or None."""
+def _under(source: str, roots: Any) -> bool:
+    """Whether the file ``source`` lies below one of ``roots`` (symlinks resolved)."""
     try:
         path = Path(source).expanduser().resolve()
-        for h in harnessreg.load():
-            for root in h.transcripts.root if h.transcripts else ():
-                if path.is_relative_to(Path(root).expanduser().resolve()):
-                    return h.id
+        return any(path.is_relative_to(Path(r).expanduser().resolve()) for r in roots)
     except (OSError, ValueError):
-        return None
+        return False
+
+
+def _transcript_owner(source: str) -> Any:
+    """The descriptor whose `[transcripts].root` holds ``source`` (a fact read from the
+    descriptors, never a name written here), or None."""
+    for h in harnessreg.load():
+        if h.transcripts and _under(source, h.transcripts.root):
+            return h
     return None
 
 
@@ -652,33 +656,16 @@ def _proves(hit: Attested, proof: Any, cfg: Config | None = None) -> bool:
     if not source:
         return False
     if hit.tool_use_id == str(proof):
-        namespace = _transcript_owner(source) or ""
-        recorded = place
+        legacy = _transcript_owner(source)
+        namespace, recorded = (legacy.id if legacy else ""), place
     if tool != CODEX_WORK_QUESTION or recorded != place:
         return False
     owner = next((h for h in harnessreg.load() if h.id == namespace and h.transcripts), None)
-    if owner is None:
+    name = Path(source).name.lower()
+    if owner is None or not (name.startswith("rollout-") and name.endswith(".jsonl")):
         return False
-    source_name = Path(source).name.lower()
-    if not (source_name.startswith("rollout-") and source_name.endswith(".jsonl")):
-        return False
-    roots: list[str] = list(owner.transcripts.root) if owner.transcripts else []
-    if cfg is not None:
-        roots.extend(cfg.approvals.transcript_dirs)
-    if not roots:
-        return False
-    try:
-        hit_path = Path(source).expanduser()
-        hit_path = hit_path.resolve()
-        for root in roots:
-            try:
-                if hit_path.is_relative_to(Path(root).expanduser().resolve()):
-                    return True
-            except (OSError, ValueError):
-                continue
-        return False
-    except (OSError, ValueError):
-        return False
+    roots = [*owner.transcripts.root, *(cfg.approvals.transcript_dirs if cfg else ())]
+    return _under(source, roots)
 
 
 def verify(row: dict[str, Any], cfg: Config) -> bool:
