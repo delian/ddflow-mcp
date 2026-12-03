@@ -517,6 +517,8 @@ def test_one_invocation_is_not_compound() -> None:
         "(pytest) >cover.out",
         "tox -e py311",
         "./run-tests.sh",
+        "pytest --",
+        "python -m pytest -q -- tests/",
     ):
         assert TS.is_compound(unappendable), unappendable
     for appendable in (

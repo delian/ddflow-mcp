@@ -649,14 +649,16 @@ def _passes_arguments(word: str) -> bool:
 def is_compound(command: str) -> bool:
     """Whether an option appended at the end of ``command`` may not reach its pytest: more than
     one invocation (`a && b`, `a; b`, a pipe, two lines), a trailing terminator (`pytest;`), a
-    first program that is not known to pass its arguments on (a shell, `env`, `xargs`...), or a
-    command that cannot be read."""
+    first program that is not known to pass its arguments on (a shell, `env`, `xargs`...), a bare
+    `--` (the rest is positional), or a command that cannot be read."""
     try:
         segments = [segment for segment in _segments(command) if segment]
     except ValueError:
         return True
     ends_open = command.rstrip(" \t\r").endswith(("\n", ";", "&", "|", "\\"))
     if len(segments) != 1 or ends_open:
+        return True
+    if "--" in segments[0]:  # after a bare `--` everything is a test location, not an option
         return True
     program = next((w for w in segments[0] if not re.fullmatch(r"[A-Za-z_]\w*=.*", w)), "")
     return not _passes_arguments(program)
