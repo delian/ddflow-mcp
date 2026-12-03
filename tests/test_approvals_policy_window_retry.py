@@ -259,14 +259,18 @@ def _unverified_window_case(proj, monkeypatch):
     after = C.operator_gate(log, cfg, canon)
     assert not after.ok and after.ask_id
     E.answer(
-        log, cfg, after.ask_id, "approved", actor=A.resolve_actor(cfg, "me"),
-        digest=asks_of(_state(proj))[after.ask_id]["digest"], window=True,
+        log,
+        cfg,
+        after.ask_id,
+        "approved",
+        actor=A.resolve_actor(cfg, "me"),
+        digest=asks_of(_state(proj))[after.ask_id]["digest"],
+        window=True,
     )
     return log, cfg, canon, after.ask_id, earlier_anchor
 
 
 def test_a_raw_opened_window_flag_cannot_override_live_gate_eligibility(proj, monkeypatch):
-    from datetime import timedelta
 
     log, cfg, canon, _ask_id, earlier_anchor = _unverified_window_case(proj, monkeypatch)
     assert PO.window_start(_state(proj), cfg) == earlier_anchor
@@ -285,6 +289,7 @@ def test_window_spend_reuses_the_looked_up_state_for_gate_eligibility(proj, monk
 
     monkeypatch.setattr(C, "fold", counted_fold)
     from ddflow.services.approvals.harness import _window_state
+
     monkeypatch.setattr(_window_state, "fold", counted_fold)
 
     result = C.spend(log, canon, ask_id, cfg=cfg)

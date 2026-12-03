@@ -1,6 +1,7 @@
 """Live item and gate evidence for privileged standing-window choices.
 No boolean witness or approval row can replace this source of eligibility.
 """
+
 from __future__ import annotations
 
 from ....config import Config
@@ -28,7 +29,7 @@ def is_window_label(answer: str, ask_id: str) -> bool:
     if not answer.startswith(prefix) or not answer.endswith("h)"):
         return False
     try:
-        seconds = float(answer[len(prefix):-2]) * 3600
+        seconds = float(answer[len(prefix) : -2]) * 3600
     except (TypeError, ValueError):
         return False
     return 0 < seconds <= STANDING_WINDOW_MAX_S

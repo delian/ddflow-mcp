@@ -97,8 +97,13 @@ def _window_override_error(
 
 
 def _problem(
-    row: dict[str, Any] | None, canon: Canon, now: float, level: int, cfg: Config | None = None,
-    *, snapshot=E.STATE_UNSET,
+    row: dict[str, Any] | None,
+    canon: Canon,
+    now: float,
+    level: int,
+    cfg: Config | None = None,
+    *,
+    snapshot=E.STATE_UNSET,
 ) -> str:
     if row is None or not row["verb"]:
         return "no such approval request"
@@ -162,7 +167,12 @@ def _lookup_state(log, ask_id: str):
 
 
 def _judged(
-    row: dict | None, canon: Canon, ask_id: str, *, now: float, cfg: Config | None,
+    row: dict | None,
+    canon: Canon,
+    ask_id: str,
+    *,
+    now: float,
+    cfg: Config | None,
     snapshot=E.STATE_UNSET,
 ) -> Decision:
     """The verdict on a looked-up ask at ``now``. Under the lock in `spend`, so the level of a
