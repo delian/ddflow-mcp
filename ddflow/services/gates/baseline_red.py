@@ -227,10 +227,13 @@ def _subset_lines(branch: str, base: str) -> bool:
     """Is every detail line of the branch's failure text also a line of the base's (paths and
     addresses blanked)? A test that lists offenders one per line and now lists FEWER of the
     base's is improving, so it still reads as failing as on the base (B49da193978). Runner
-    agnostic: it only compares sets of lines, so a format it cannot split changes nothing."""
-    mine = {x.strip() for x in _norm(branch).splitlines() if x.strip()}
-    theirs = {x.strip() for x in _norm(base).splitlines() if x.strip()}
-    return bool(mine) and mine <= theirs
+    agnostic: it only compares sets of lines, so a format it cannot split changes nothing. A text reduced to its headline alone is not
+    a subset: that is an aborted run, not fewer offenders."""
+    mine = [x.strip() for x in _norm(branch).splitlines() if x.strip()]
+    theirs = [x.strip() for x in _norm(base).splitlines() if x.strip()]
+    # The headline must match and at least one detail line remain: a text cut down to its
+    # headline (an early abort, a capped output) is not an improvement.
+    return len(mine) > 1 and mine[0] == theirs[0] and set(mine) <= set(theirs)
 
 
 #: pytest cuts a long repr to a fixed length, ``head...tail`` (`_pytest._io.saferepr._ellipsize`).
