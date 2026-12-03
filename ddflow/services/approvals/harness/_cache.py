@@ -113,10 +113,14 @@ def _content_key(path: str) -> tuple[int, int, int, bytes]:
 
 @lru_cache(maxsize=64)
 def _read_lines_cached(
-    path: str, mtime_ns: int, size: int, ctime_ns: int, content_digest: bytes
+    path: str,
+    mtime_ns: int,
+    size: int,
+    ctime_ns: int,
+    content_digest: bytes,
+    bound: tuple[Path, ...] | None = None,
 ) -> tuple[str, ...]:
-    """Cache only the bounded, disk-read half of the line-content interface."""
-    bound = _READ_ROOTS.get()
+    """Cache only bounded disk reads for this exact allowed-root scope."""
     if bound is not None:
         return tuple(
             read_transcript_bytes(Path(path), bound).decode("utf-8", "replace").splitlines()
@@ -137,7 +141,7 @@ def _lines_cached(
 ) -> tuple[str, ...]:
     if content_lines is not None:
         return content_lines  # do not retain the whole listing in the disk-read cache key
-    return _read_lines_cached(path, mtime_ns, size, ctime_ns, content_digest)
+    return _read_lines_cached(path, mtime_ns, size, ctime_ns, content_digest, _READ_ROOTS.get())
 
 
 _lines_cached.cache_info = _read_lines_cached.cache_info  # type: ignore[attr-defined]

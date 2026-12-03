@@ -1085,6 +1085,22 @@ def test_supplied_decoded_lines_stay_out_of_the_file_read_cache(monkeypatch, tmp
     assert cache._lines_cached.cache_info().hits == 1
 
 
+def test_disk_line_cache_keys_include_the_allowed_root_scope(tmp_path):
+    path = tmp_path / "scoped.jsonl"
+    path.write_text("bounded\n", encoding="utf-8")
+    cache = H._cache
+    cache._lines_cached.cache_clear()
+    args = (str(path), 1, 1, 1, b"proof", None)
+    with cache._page_snapshot((tmp_path,)):
+        assert cache._lines_cached(*args) == ("bounded",)
+    with cache._page_snapshot(()):
+        with pytest.raises(PermissionError):
+            cache._lines_cached(*args)
+    with cache._page_snapshot((tmp_path,)):
+        assert cache._lines_cached(*args) == ("bounded",)
+    assert cache._lines_cached.cache_info().hits == 1
+
+
 def test_typed_evidence_cannot_claim_an_inflated_harness_level(log, cfg):
     row = _file(log, cfg)
     row["min_level"] = 4
