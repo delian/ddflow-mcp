@@ -195,9 +195,10 @@ def test_a_configured_ci_command_exiting_130_stays_a_failure(repo, tmp_path, mon
     # Negative control: an arbitrary command that returns 130 itself proves no interruption.
     assert run_cli(repo, "init")[0] == OK
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    marker = tmp_path / "ran"
     env = {
         **os.environ,
-        "DDFLOW_CI_COMMAND": "sh -c 'exit 130'",
+        "DDFLOW_CI_COMMAND": f"sh -c 'touch {marker}; exit 130'",
         "DDFLOW_RUNNING_GATE": "ci",
         "PYTHONPATH": str(Path(__file__).resolve().parents[1]),
     }
@@ -209,6 +210,8 @@ def test_a_configured_ci_command_exiting_130_stays_a_failure(repo, tmp_path, mon
         timeout=120,
         check=False,
     )
+    assert marker.exists(), "the configured command never ran"
+    assert p.returncode == 1, (p.returncode, p.stdout, p.stderr)
     assert "interrupted before a verdict" not in (p.stdout + p.stderr).lower()
     assert (
         G.classify_exit(G.DEFAULT_GATES["ci"], p.returncode, p.stdout + p.stderr).outcome
