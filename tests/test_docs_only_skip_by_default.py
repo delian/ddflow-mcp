@@ -366,13 +366,14 @@ def test_a_short_doc_name_a_test_spells_is_found():
     from ddflow.services.docsonly import _names
 
     assert _names('assert "db.md" in index', "docs/db.md")
-    assert not _names("a.h", "docs/a.h")
+    assert not _names("a.h", "docs/a")  # two characters: a path or nothing
+    assert _names("(Path('docs') / 'FAQ').read_text()", "docs/FAQ")
 
 
-def test_a_comment_line_with_trailing_space_is_not_a_trailing_directive(repo):
+def test_a_directive_moved_from_trailing_to_own_line_is_not_trivial_even_with_trailing_space(repo):
     cfg = _with_ci(Config.load(repo))
-    old = "x = 1  # noqa\n"
-    new = "x = 1\n# noqa\n"
+    old = "x = 1\n# noqa  \ny = 2\n"
+    new = "x = 1  # noqa  \ny = 2\n"
     it = _worktree_change(repo, "src/mod.py", old, new)
     assert not diff_is_trivial(it, cfg, repo, _paths(repo, it))
 

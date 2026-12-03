@@ -324,8 +324,8 @@ def _names(text: str, path: str) -> bool:
     """Whether test source ``text`` spells ``path`` (or, for a path in a directory, its base
     name): a language-neutral read of a file by its name."""
     base = path.rsplit("/", 1)[-1]
-    # a base name under four characters (`a.h`) is inside too many sources to mean a read
-    return path in text or (bool(base[3:]) and base in text)
+    # a base name under three characters (`ci`) is inside too many sources to mean a read
+    return path in text or (bool(base[2:]) and base in text)
 
 
 def tests_reading(
