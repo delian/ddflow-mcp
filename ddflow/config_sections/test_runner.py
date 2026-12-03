@@ -13,8 +13,10 @@ from ._docs import declare, int_at_least, knob
 def _regex(value: object) -> str:
     """ "" for a pattern `re` can compile (or none), else why not: an unreadable pattern would read
     as "no failures" or "no match", which is worse than a refused config."""
+    if not isinstance(value, str):
+        return "must be a string"
     try:
-        re.compile(str(value))
+        re.compile(value)
     except re.error as err:
         return f"must be a regular expression: {err}"
     return ""

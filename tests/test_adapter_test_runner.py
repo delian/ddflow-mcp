@@ -159,7 +159,8 @@ def test_narrowing_goes_on_one_invocation_and_quotes_the_ids(tmp_path):
     assert shlex.split(got)[-1] == "^(it's)$"  # the shell hands over the id intact
     cargo = DeclaredRunner(PRESETS["cargo"])
     assert cargo.narrow("cargo test", ["a::t", "b::u"], tmp_path) == "cargo test -- a::t b::u"
-    assert cargo.lift_fail_fast("cargo test -- --nocapture", {}) is None  # after `--`
+    lifted = cargo.lift_fail_fast("cargo test -- --nocapture", {})
+    assert lifted == ("cargo test --no-fail-fast -- --nocapture", {})  # before `--`: cargo's own
     assert ctest.collect_command("ctest", [], tmp_path) == ""
 
 
@@ -334,3 +335,39 @@ def test_descriptor_redirections_keep_the_options_after_them(tmp_path):
     assert FakeTestRunner().ran_nothing("0 passed") and not FakeTestRunner().ran_nothing(
         "10 passed"
     )
+
+
+def test_round_four_readings():
+    """Green runs of summary-less formats ran tests; redirections, packages and jest headers read."""
+    from ddflow.config_sections.test_runner import _regex_with_id
+    from ddflow.services.testrunner.formats import go, jest, junit
+    from ddflow.services.testrunner.pytest_runner import _without_redirections as strip
+
+    ctest = DeclaredRunner(PRESETS["ctest"])
+    assert not ctest.ran_nothing(
+        "1/1 Test #1: A ...   Passed\n100% tests passed, 0 tests failed out of 1"
+    )
+    assert ctest.ran_nothing("")
+    assert not DeclaredRunner(PRESETS["go"]).ran_nothing(
+        '{"Action":"pass","Package":"p","Test":"T"}'
+    )
+    assert not DeclaredRunner(Spec("j", match="x", result_format="junit-xml")).ran_nothing(
+        '<testsuite tests="1"><testcase name="a"/></testsuite>'
+    )
+    jl = DeclaredRunner(Spec("j", match="x", result_format="json-lines"))
+    assert jl.ran_nothing("Running suite...\n") and not jl.ran_nothing(
+        '{"Test":"a","Action":"pass"}'
+    )
+    assert strip("pytest -q 2>&1 -x".split()) == ["pytest", "-q", "-x"]
+    assert strip("pytest -q > /tmp/log -x".split()) == ["pytest", "-q", "-x"]
+    assert [r["id"] for r in go('{"Action":"fail","Package":"p"}')] == ["p"]
+    both = '{"Action":"fail","Package":"p","Test":"T"}\n{"Action":"fail","Package":"p"}'
+    assert [r["id"] for r in go(both)] == ["T"]
+    assert [r["id"] for r in jest("● Console\n● Console > renders\n")] == ["Console > renders"]
+    xml = '<testcase name="a"><system-out/><failure message="m"/><system-err>x</system-err></testcase>'
+    assert junit(xml)[0]["id"] == "a"
+    cargo = DeclaredRunner(PRESETS["cargo"])
+    assert cargo.lift_fail_fast("cargo test -- --nocapture", {})[0] == (
+        "cargo test --no-fail-fast -- --nocapture"
+    )
+    assert _regex_with_id(["(?P<id>x)"]) != ""

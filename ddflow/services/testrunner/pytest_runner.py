@@ -86,6 +86,11 @@ def _maxfail_stops(tokens: list[str], i: int) -> bool:
         return True  # a missing or unreadable limit
 
 
+_REDIRECT = re.compile(r"\d*(?:<<?|>>?|<>|>\|)&?")  # an operator word; its target is the next
+_SELF_CONTAINED = re.compile(r"\d*[<>]&\d+-?")  # `2>&1`: no target word follows
+_REDIRECT_AND_TARGET = re.compile(r"\d*(?:<<?|>>?)&?[^<>&\s]+")  # `2>log`, `>&2`
+
+
 def _without_redirections(tokens: list[str]) -> list[str]:
     """``tokens`` minus the redirections (`> file`, `2>&1`, `< in`): a target is a file name or a
     descriptor, not an option that could take a `-x` back."""
@@ -94,7 +99,9 @@ def _without_redirections(tokens: list[str]) -> list[str]:
     for t in tokens:
         if skip:
             skip = False
-        elif t and set(t) <= set("<>&") and ("<" in t or ">" in t):
+        elif _SELF_CONTAINED.fullmatch(t) or _REDIRECT_AND_TARGET.fullmatch(t):
+            continue  # `2>&1`, `2>log`: the target is part of the word
+        elif _REDIRECT.fullmatch(t):
             skip = True  # the next word is this redirection's target
         else:
             kept.append(t)

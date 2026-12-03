@@ -18,7 +18,7 @@ from typing import Any
 
 from ...adapters.test_runner import Caps
 from .counts import counts_of, last_count_line
-from .formats import READERS, Row, json_lines
+from .formats import READERS, Row, json_lines, json_records
 from .formats import regex as regex_reader
 from .shell import _segments, single_invocation
 
@@ -89,6 +89,13 @@ PRESETS: dict[str, Spec] = {
 
 #: `ctest -N` lists `Test #1: Math.Add`; Go's `-list` ends with `ok  pkg  0.01s`.
 _CTEST_LISTED = re.compile(r"^\s*Test\s+#\d+:\s+(.+)$", re.M)
+#: Signs, beyond a summary count, that a test ran: junit cases, go/json statuses, `ok` lines and
+#: ctest / TAP / cargo result lines.
+_ACTIVITY = re.compile(
+    r'<testcase\b|"Action"\s*:\s*"(?:pass|fail|run)"|^\s*(?:ok|PASS)\b|\btests? passed\b'
+    r"|^\s*(?:not )?ok\s+\d+|^test \S+ \.\.\. |#\d+: .*(?:Passed|Failed)",
+    re.M,
+)
 _LISTING_NOISE = re.compile(r"(?:(?:ok|FAIL|---|Test project|Total Tests)\b|\?)")
 
 
@@ -103,6 +110,13 @@ def _sub(template: str, command: str, ids: Sequence[str], sep: str = " ") -> str
         .replace("{ids_regex}", regexed)
         .replace("{ids}", words)
     )
+
+
+def _with_option(command: str, option: str) -> str:
+    """``command`` with ``option`` appended; before a ` -- ` separator when there is one (an option
+    after it goes to the test binary, not to the runner)."""
+    head, sep, tail = command.partition(" -- ")
+    return f"{head} {option}{sep}{tail}" if sep else f"{command} {option}"
 
 
 class DeclaredRunner:
@@ -163,9 +177,9 @@ class DeclaredRunner:
     ) -> tuple[str, dict[str, str]] | None:
         if not self.spec.unlimited:
             return None if self.stops_early(command) else (command, dict(env))
-        if not self.appendable(command):
+        if single_invocation(command, allow_separator=True) is None or not self.recognizes(command):
             return None  # the argument would not reach the runner
-        return f"{command} {self.spec.unlimited}", dict(env)
+        return _with_option(command, self.spec.unlimited), dict(env)
 
     def hides_paths(self, command: str, env: Mapping[str, str], root: Path) -> bool:
         return self._re(self.spec.ignore_pattern, command)
@@ -198,7 +212,16 @@ class DeclaredRunner:
         return self._reader(text) if self._reader else []
 
     def ran_nothing(self, text: str) -> bool:
-        return self.caps.reports_per_test and not self.counts(text)
+        """True when ``text`` shows no test ran: counts that sum to zero, or no sign of a test in
+        the format the runner reads (a junit `<testcase>`, a go/json-lines record, an `ok` line)."""
+        if not self.caps.reports_per_test:
+            return False
+        found = counts_of(last_count_line(text))
+        if found:
+            return sum(found.values()) == 0
+        if self.spec.result_format == "json-lines":
+            return not json_records(text, self.spec.json_test)
+        return not _ACTIVITY.search(text) and not self.counts(text)
 
     def unfiltered(self, command: str) -> str:
         return command
@@ -247,7 +270,7 @@ def _overrides(section: Any, kind: str, base: Spec, text: dict[str, str]) -> dic
         over["failed_exit"] = section.failed_exit
     if section.id_separator != " ":
         over["id_separator"] = section.id_separator
-    if section.stops_by_default:
+    if section.stops_by_default:  # a preset's own True cannot be turned off: use kind = "custom"
         over["stops_by_default"] = True
     fmt = section.result_format
     if fmt != "auto":

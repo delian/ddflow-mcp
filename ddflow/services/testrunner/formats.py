@@ -35,9 +35,14 @@ def _go_json(line: str) -> Row | None:
         return None
     if rec.get("Action") == "fail" and rec.get("Test"):
         return _row(str(rec["Test"]))
-    if rec.get("Action") == "build-fail" or (rec.get("ImportPath") and rec.get("Action") == "fail"):
-        name = str(rec.get("ImportPath") or rec.get("Package") or "build")
-        return _row(name, "build failed", "ERROR")
+    if rec.get("Action") == "build-fail":
+        return _row(
+            str(rec.get("ImportPath") or rec.get("Package") or "build"), "build failed", "ERROR"
+        )
+    if rec.get("Action") == "fail" and (rec.get("Package") or rec.get("ImportPath")):
+        return _row(
+            str(rec.get("Package") or rec["ImportPath"]), "package failed", "ERROR"
+        )  # kept only if no test failed
     return None
 
 
@@ -51,7 +56,10 @@ def go(text: str) -> list[Row]:
             out.append(_row(m["id"]))
         elif m := _GO_PKG.match(line):
             out.append(_row(m["id"], m["why"], "ERROR"))
-    return out
+    # A failing package also ends with its own `fail` record: it names a failure only when no
+    # test of it did (an init panic, a TestMain exit), so a test failure is not named twice.
+    tests = [r for r in out if r["why"] != "package failed"]
+    return tests or out
 
 
 _CARGO = re.compile(r"^test (?P<id>.+?) \.\.\. FAILED\b")
@@ -73,7 +81,7 @@ def jest(text: str) -> list[Row]:
     out: list[Row] = []
     for raw in text.splitlines():
         line = raw.strip()
-        noise = line.startswith(("● Console", "● Test suite failed to run"))
+        noise = line == "● Console" or line.startswith("● Test suite failed to run")
         if (m := _JEST.match(line)) and not noise:
             out.append(_row(m["id"]))
     return out
@@ -111,7 +119,9 @@ _ATTR = re.compile(r"""(\w+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
 _BAD = re.compile(r"<(failure|error)\b(?P<attrs>[^>]*)")
 
 
-_OUTPUT = re.compile(r"<system-(?:out|err)\b.*?</system-(?:out|err)>", re.S)
+_OUTPUT = re.compile(
+    r"<system-(?P<t>out|err)\b[^>]*?(?:/>|>(?:<!\[CDATA\[.*?\]\]>|.)*?</system-(?P=t)>)", re.S
+)
 
 
 def _attrs(text: str) -> dict[str, str]:
@@ -164,6 +174,21 @@ def json_lines(test_field: str, status_field: str, fail_value: str) -> Callable[
         return out
 
     return read
+
+
+def json_records(text: str, test_field: str) -> list[dict]:
+    """The JSON objects, one per line of ``text``, that carry ``test_field``."""
+    found: list[dict] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("{"):
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(rec, dict) and rec.get(test_field):
+                found.append(rec)
+    return found
 
 
 def regex(pattern: str) -> Callable[[str], list[Row]]:

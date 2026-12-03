@@ -57,14 +57,14 @@ def _segments(command: str) -> list[list[str]]:
     return segments
 
 
-def single_invocation(command: str) -> list[str] | None:
+def single_invocation(command: str, allow_separator: bool = False) -> list[str] | None:
     """The words of ``command`` when it is ONE invocation with an open end nowhere (no `a && b`,
-    no trailing `;`, no bare `--`), else None; None too for a command that cannot be read."""
+    no trailing `;`, no bare `--` unless ``allow_separator``), else None; None too for a command that cannot be read."""
     try:
         segments = [segment for segment in _segments(command) if segment]
     except ValueError:
         return None
     ends_open = command.rstrip(" \t\r").endswith(("\n", ";", "&", "|", "\\"))
-    if len(segments) != 1 or ends_open or "--" in segments[0]:
+    if len(segments) != 1 or ends_open or ("--" in segments[0] and not allow_separator):
         return None
     return segments[0]
