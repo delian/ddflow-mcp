@@ -335,6 +335,7 @@ def test_other_delimiters_before_location_are_accepted(repo):
         "`pytest -k probe`: checked, harmless; see <d1.py>",
         "`pytest -k probe`: checked, harmless; see path=d1.py",
         "`pytest -k probe`: checked, harmless; see **d1.py**",
+        "`pytest -k probe`: checked, harmless; see (**d1.py**)",
     ):
         out = api.triage(
             repo,
@@ -364,6 +365,9 @@ def test_joined_punctuation_before_location_is_refused(repo):
         "`pytest -k probe`: checked, harmless; see user.name+d1.py",
         "`pytest -k probe`: checked, harmless; see v1.2~d1.py",
         "`pytest -k probe`: checked, harmless; see foo()@d1.py",
+        "`pytest -k probe`: checked, harmless; see x'@d1.py",
+        "`pytest -k probe`: checked, harmless; see a,@d1.py",
+        "`pytest -k probe`: checked, harmless; see {a}@d1.py",
     ):
         out = api.triage(
             repo,

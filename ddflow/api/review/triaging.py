@@ -243,9 +243,9 @@ def _is_numbered_ref(ref, count: int) -> bool:
 
 
 def _probe_mentions_location(probe: str, finding_dict: dict[str, Any]) -> bool:
-    """True when ``finding_dict`` has no checkable file location, or ``probe`` names its
-    path (allowing leading ``./`` or ``/``) or bare basename, including before sentence
-    punctuation; never inside a longer name (``a@d1.py``); ``<d1.py>``, ``**d1.py**`` pass."""
+    """True when ``finding_dict`` has no checkable file location, or ``probe`` names its path
+    (optional leading ``./`` or ``/``) or basename, not inside a longer name: glue punctuation
+    (``a@d1.py``) must follow space or an opener (``**d1.py**``, ``<d1.py>`` pass)."""
     if finding_dict.get("malformed"):
         return True
     loc = str(finding_dict.get("location") or "").strip()
@@ -261,7 +261,7 @@ def _probe_mentions_location(probe: str, finding_dict: dict[str, Any]) -> bool:
             i = m.start()
             while i and probe[i - 1] in "@+~%#$&^|!*":
                 i -= 1
-            if i in (0, m.start()) or not re.match(r"[\w./\\)\]-]", probe[i - 1]):
+            if i in (0, m.start()) or probe[i - 1] in " \t\n([{<`":
                 return True
         return False
 
