@@ -23,7 +23,12 @@ from .._base import _load
 from ..gates import item_tree
 from ..knowledge.regression import _unresolved_tests
 from ..review_finding_ref import resolve as resolve_finding
-from .findings import _chunk_numbers, _finding_listing, _mirror_sibling_gates, _review_gate_ids
+from .findings import (
+    _chunk_numbers,
+    _design_point,
+    _mirror_sibling_gates,
+    _review_gate_ids,
+)
 from .records import _item_intent, _prior_evidence
 from .triage_probe import (  # noqa: F401  (read here by callers and tests)
     _BARE_TEST,
@@ -171,6 +176,93 @@ def _settled_answer(
     return O.refused("review.triage", why, id=item, gate=gate, text=why)
 
 
+def _gates_with_findings(it) -> list[str]:
+    return [
+        g
+        for g in _review_gate_ids(it)
+        if GD.is_triageable(_review_evidence(it, g).get("chunk_findings"))
+    ]
+
+
+def _numbered_listing(it, gate: str) -> str:
+    """The gate's own numbered findings with location and digest, for verdict prompts and
+    mismatched-number refusals (bug Bcombinedtriagenumbers)."""
+    gates = [gate] if gate else _gates_with_findings(it)
+    lines: list[str] = []
+    for g in gates:
+        found = _review_evidence(it, g).get("chunk_findings")
+        if not GD.is_triageable(found):
+            continue
+        mine = it.triage.get(g, {})
+        for n, f in enumerate(found, 1):
+            state = mine.get(f["digest"], {}).get("verdict") or (
+                "malformed" if f.get("malformed") else "untriaged"
+            )
+            mal = f" ({f['malformed']})" if f.get("malformed") else ""
+            lines.append(
+                f"  {g} #{n} [{f.get('severity', '')}] {f.get('location', '')} "
+                f"digest {f.get('digest', '')} {f.get('title', '')} -- {state}{mal}"
+            )
+    if not lines:
+        return ""
+    note = (
+        "\nnote: finding numbers are per gate; pass --finding <digest> to key unambiguously."
+        if len(_gates_with_findings(it)) > 1
+        else ""
+    )
+    return "\nfindings:\n" + "\n".join(lines) + note
+
+
+def _per_gate_numbering_differs(it, gate: str, found: list[dict]) -> bool:
+    """True when another gate on ``it`` has a different numbered finding list (different
+    count, different locations at the same positions, or reordered digests across multiple
+    findings), so #N differs per gate."""
+    mine_locs = [_design_point(f.get("location", "")) for f in found]
+    mine_ids = [(loc, f.get("digest", "")) for loc, f in zip(mine_locs, found, strict=True)]
+    for g2 in _review_gate_ids(it):
+        if g2 == gate:
+            continue
+        other = _review_evidence(it, g2).get("chunk_findings")
+        if not GD.is_triageable(other):
+            continue
+        other_locs = [_design_point(f.get("location", "")) for f in other]
+        if other_locs != mine_locs:
+            return True
+        if len(found) > 1:
+            other_ids = [
+                (loc, f.get("digest", "")) for loc, f in zip(other_locs, other, strict=True)
+            ]
+            if other_ids != mine_ids:
+                return True
+    return False
+
+
+def _is_numbered_ref(ref, count: int) -> bool:
+    text = str(ref if ref is not None else "").strip().lstrip("#").lower()
+    return text.isascii() and text.isdigit() and 1 <= int(text) <= count
+
+
+def _probe_mentions_location(probe: str, finding_dict: dict[str, Any]) -> bool:
+    """True when ``finding_dict`` has no checkable file location, or ``probe`` names its
+    path (allowing leading ``./`` or ``/``) or bare basename, including before sentence
+    punctuation."""
+    if finding_dict.get("malformed"):
+        return True
+    loc = str(finding_dict.get("location") or "").strip()
+    if not loc:
+        return True
+    path = loc.split(":", 1)[0].strip()
+    if not path:
+        return True
+    lead = r"(?<![\w./\\)\]-])"
+    if re.search(rf"{lead}(?:\./|/)?{re.escape(path)}(?![\w-]|\.\w)", probe) is not None:
+        return True
+    basename = path.rsplit("/", 1)[-1]
+    if basename != path:
+        return re.search(rf"{lead}{re.escape(basename)}(?![\w-]|\.\w)", probe) is not None
+    return False
+
+
 def triage(
     repo: Path,
     item: str,
@@ -210,7 +302,7 @@ def triage(
     if verdict not in ("refuted", "confirmed"):
         # The LISTING leads, the refusal follows: a read of the recorded round prints the
         # findings first, never hidden behind the error (bug Bdd43b55a2a).
-        listing = _finding_listing(it, gate)
+        listing = _numbered_listing(it, gate)
         remedy = "say which: --refuted (the probe shows the finding false) or --confirmed"
         return bad(f"{listing}\n{remedy}" if listing else remedy)
     if not probe.strip():
@@ -233,10 +325,23 @@ def triage(
             f"{item}.{gate} has no `ddflow review` with numbered findings on record "
             f"(a hand-recorded gate, a clean review, or one from before triage)"
         )
+    raw_finding = finding
     finding, why = resolve_finding(finding, found, f"{item}.{gate}")
     if not finding:
         return bad(why, findings=len(found))
     f = found[finding - 1]
+    if (
+        _is_numbered_ref(raw_finding, len(found))
+        and _per_gate_numbering_differs(it, gate, found)
+        and not _probe_mentions_location(probe, f)
+    ):
+        loc = f.get("location", "")
+        listing = _numbered_listing(it, gate)
+        return bad(
+            f"{item}.{gate} finding #{finding} is at {loc}, which probe {probe.strip()!r} does "
+            f"not mention; finding numbers differ per gate on {item}, so key by digest "
+            f"(--finding {f['digest']}) or mention {loc} in --probe.{listing}"
+        )
     if verdict == "refuted" and not _refutable(probe):  # a refutation can pass a gate (Be259c1167a)
         return bad(
             f"a refutation needs a probe that can be checked later -- {REFUTATION_FORM} -- "

@@ -23,6 +23,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 from helpers import git as _git
 
+from ddflow.config import Config
+from ddflow.services import ci as CI
+from ddflow.services import gates as G
+from ddflow.services import suitelock as SL
+
 OK = 0
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="signals are POSIX")
 
@@ -126,3 +131,89 @@ def test_a_dead_marker_for_a_gate_that_is_gone_is_dropped_without_a_record(repo,
     )
     assert run_cli(tree, "gate", "status", "T1")[0] == OK
     assert not stale.exists()
+
+
+@pytest.mark.parametrize(
+    ("in_gate", "expected"),
+    [pytest.param("ci", 2, id="nested"), pytest.param("", 130, id="direct")],
+)
+def test_interrupting_a_queued_ci_reports_the_correct_exit(
+    repo, tmp_path, monkeypatch, in_gate, expected
+):
+    assert run_cli(repo, "init")[0] == OK
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    pre_commit = fake_bin / "pre-commit"
+    pre_commit.write_text("#!/bin/sh\nexit 99\n", encoding="utf-8")
+    pre_commit.chmod(0o700)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("DDFLOW_CI_MAX_CONCURRENT_SUITES", "1")
+    monkeypatch.setenv("DDFLOW_SUITES_MAX_CONCURRENT", "1")
+    monkeypatch.setenv("DDFLOW_CI_SUITE_WAIT_S", "90")
+    cfg = Config.load(repo)
+    env = {
+        **os.environ,
+        "DDFLOW_CI_COMMAND": CI.DEFAULT_COMMAND,
+        "DDFLOW_RUNNING_GATE": in_gate,
+        "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
+        "PYTHONPATH": str(Path(__file__).resolve().parents[1]),
+    }
+
+    with (
+        SL.hold(cfg, "fixture-blocker"),
+        subprocess.Popen(
+            [sys.executable, "-m", "ddflow", "--repo", str(repo), "ci", "run", "--full"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+        ) as p,
+    ):
+        try:
+            deadline = time.monotonic() + 60
+            while p.poll() is None and not SL.running(cfg)[1] and time.monotonic() < deadline:
+                time.sleep(0.05)
+            assert SL.running(cfg)[1] == 1, "the nested CI never queued"
+            p.send_signal(signal.SIGINT)
+            out, err = p.communicate(timeout=30)
+            assert SL.running(cfg)[1] == 0, "the interrupted CI kept its ticket"
+        finally:
+            if p.poll() is None:
+                p.kill()
+                p.communicate(timeout=30)
+
+    assert p.returncode == expected, (p.returncode, out, err)
+    if in_gate:
+        assert "interrupted" in err.lower()
+        assert (
+            G.classify_exit(G.DEFAULT_GATES["ci"], p.returncode, out + err).outcome == "unavailable"
+        )
+    assert G.classify_exit(G.DEFAULT_GATES["ci"], 130, "").outcome == "failed"
+
+
+def test_a_configured_ci_command_exiting_130_stays_a_failure(repo, tmp_path, monkeypatch):
+    # Negative control: an arbitrary command that returns 130 itself proves no interruption.
+    assert run_cli(repo, "init")[0] == OK
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    marker = tmp_path / "ran"
+    env = {
+        **os.environ,
+        "DDFLOW_CI_COMMAND": f"sh -c 'touch {marker}; exit 130'",
+        "DDFLOW_RUNNING_GATE": "ci",
+        "PYTHONPATH": str(Path(__file__).resolve().parents[1]),
+    }
+    p = subprocess.run(
+        [sys.executable, "-m", "ddflow", "--repo", str(repo), "ci", "run", "--full"],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=120,
+        check=False,
+    )
+    assert marker.exists(), "the configured command never ran"
+    assert p.returncode == 1, (p.returncode, p.stdout, p.stderr)
+    assert "interrupted before a verdict" not in (p.stdout + p.stderr).lower()
+    assert (
+        G.classify_exit(G.DEFAULT_GATES["ci"], p.returncode, p.stdout + p.stderr).outcome
+        == "failed"
+    ), (p.returncode, p.stdout, p.stderr)
