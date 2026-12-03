@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +18,6 @@ from ...services.gates import running as RUN
 from ...services.gates.reviewers import capture_review_edits, reviewer_snapshot
 from ...services.gates.rounds import delta_rounds as _delta_rounds
 from .._base import _load
-from ..gates import item_tree
 from ..lifecycle.author import _author_model
 from ..review_supersede import round_evidence
 from .context import (
@@ -27,7 +28,11 @@ from .context import (
     _with_previous_findings,
 )
 from .delta import _head_of
-from .diff import diff_for  # noqa: F401  (legacy alias read by callers and tests)
+from .diff import (
+    ReviewSource,
+    diff_for,  # noqa: F401  (legacy alias read by callers and tests)
+    review_source,
+)
 from .failover import run_reviewers as _run_reviewers
 from .findings import _announce_rerun
 from .gate import (
@@ -134,21 +139,54 @@ def review(  # noqa: PLR0913 -- what to diff is one of commit | branch | the ite
         RUN.clear_started(marker)
 
 
-def _reviewed_tree(repo: Path, cfg, st, it, called_from: Path | None) -> Path:
-    """Use the item worktree as the source when present, otherwise the primary checkout."""
-    return (item_tree(repo, cfg, st, it, called_from)[0] if it else None) or repo
-
-
-def _review_edits(revs, tree: Path, head: str, explicit_ref: bool):
-    """Command reviewers of the working tree need the tracked edits visible in its diff."""
-    if head and not explicit_ref and any(r.kind == "command" for r in revs):
-        return capture_review_edits(tree, head)
+def _review_edits(revs, tree: Path, head: str, source: ReviewSource | None, delta: bool):
+    if (
+        head
+        and source is not None
+        and source.refusal is None
+        and not source.branch
+        and any(r.kind == "command" for r in revs)
+    ):
+        return capture_review_edits(
+            tree,
+            head,
+            include_untracked=source.worktree is None and not delta,
+            exclude=source.exclude,
+        )
     return None
 
 
-def _run_in_review_tree(reviewer, tree: Path, head: str, edits, run):
+@contextmanager
+def _frozen_review_source(
+    revs, tree: Path, head: str, source: ReviewSource | None, edits
+) -> Iterator[tuple[ReviewSource | None, str]]:
+    """Compute a command review's diff and its path evidence from the captured edits."""
+    if source is None or not any(r.kind == "command" for r in revs):
+        yield source, ""
+        return
+    source = replace(source, head=head)
+    if edits is None:
+        yield source, ""
+        return
+    timeout_s = max(r.timeout_s for r in revs if r.kind == "command")
+    with reviewer_snapshot(tree, head, edits, timeout_s) as (snapshot, error):
+        yield replace(source, snapshot=snapshot), error
+
+
+def _snapshot_subject(it, source: ReviewSource | None):
+    if it is not None and source is not None and source.snapshot is not None:
+        return replace(it, worktree=str(source.snapshot))
+    return it
+
+
+def _run_in_review_tree(reviewer, tree: Path, head: str, capture, run):
     if reviewer.kind != "command":
         return run(tree)
+    edits, capture_error = capture
+    if capture_error:
+        return RV.ReviewResult(
+            reviewer.name, reviewer.model, reviewer.resolved_family(), reason=capture_error
+        )
     with reviewer_snapshot(tree, head, edits, reviewer.timeout_s) as (snapshot, error):
         if snapshot is None:
             return RV.ReviewResult(
@@ -308,12 +346,10 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
     # The head the diff is taken from, captured BEFORE the diff (B4f5be8179f): a commit
     # landing in between is then in the diff AND after this head, so it is reviewed again
     # by the next delta rather than counted as reviewed by none.
-    taken = _head_of(repo, it, branch, commit)
-    tree = _reviewed_tree(repo, cfg, st, it, called_from)
-    review_edits = _review_edits(revs, tree, taken, bool(branch or commit))
-    # ...and the content the reviewer is sent is read now too (B44548e189d): `reviewed_paths`
-    # taken when the round is recorded would claim as reviewed what changed meanwhile.
-    snapshot = _reviewed_snapshot(repo, cfg, st, it, called_from)
+    source = None if commit else review_source(repo, cfg, st, item, branch, called_from)
+    taken = _head_of(repo, it, source.branch if source else branch, commit)
+    tree = (source.worktree if source else None) or repo
+    review_edits = _review_edits(revs, tree, taken, source, delta)
     sargs: dict[str, Any] = {
         "item": item,
         "gate": gate,
@@ -329,9 +365,18 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
         "approval": approval,
         "full": full,
     }
-    kind, done, forced, diff, how, why, rerun = _scope(
-        repo, cfg, st, log, it, say, revs, locals_=sargs
-    )
+    with _frozen_review_source(revs, tree, taken, source, review_edits) as (
+        source_for_diff,
+        snapshot_error,
+    ):
+        sargs["source"] = source_for_diff
+        # Take the path evidence from the same captured contents as the review diff.
+        snapshot = _reviewed_snapshot(
+            repo, cfg, st, _snapshot_subject(it, source_for_diff), called_from
+        )
+        kind, done, forced, diff, how, why, rerun = _scope(
+            repo, cfg, st, log, it, say, revs, locals_=sargs
+        )
     supers, fix = sargs.get("supers") or set(), bool(sargs.get("fix"))
     extra_evidence = round_evidence(extra_evidence, supers, fix, _delta_rounds(it, gate), say)
     extra_evidence = _cite_grant(extra_evidence, sargs.get("grant", ""))
@@ -390,7 +435,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
             r,
             tree,
             taken,
-            review_edits,
+            (review_edits, snapshot_error),
             lambda review_tree: RV.review(
                 r,
                 diff,

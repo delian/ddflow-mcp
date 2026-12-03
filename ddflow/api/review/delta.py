@@ -8,7 +8,7 @@ from typing import Any
 from ...infra import worktree as W
 from ...services.enforce import SELF_MANAGED
 from ...services.review_noise import registered_submodules, without_stray_gitlinks
-from .diff import _NOISE_PATHSPEC, _NOISE_PREFIXES, commit_diff, diff_for
+from .diff import _NOISE_PATHSPEC, _NOISE_PREFIXES, ReviewSource, commit_diff, diff_for
 from .records import _last_review, _prior_evidence
 
 _DELTA_CUT_HOW = "the delta since "  # `diff_source` of a --chunk re-run cut from a delta
@@ -29,6 +29,7 @@ def _pick_diff(repo, cfg, st, it, a: dict[str, Any], delta: bool) -> tuple[str, 
             a["branch"],
             cfg.worktree.base_ref or "",
             worktrees_enabled=cfg.worktree.enabled,
+            source=a.get("source"),
         )
     if (
         a["chunks"]
@@ -40,7 +41,14 @@ def _pick_diff(repo, cfg, st, it, a: dict[str, Any], delta: bool) -> tuple[str, 
     if a["commit"]:
         return (*commit_diff(repo, a["commit"]), "")
     diff, how = diff_for(
-        repo, cfg, st, item, a["base"], branch=a["branch"], called_from=a["called_from"]
+        repo,
+        cfg,
+        st,
+        item,
+        a["base"],
+        branch=a["branch"],
+        called_from=a["called_from"],
+        source=a.get("source"),
     )
     return diff, how, ""
 
@@ -67,6 +75,7 @@ def _delta_cut(repo, cfg, it, a: dict[str, Any]) -> tuple[str, str, str] | None:
             start,
             cfg.worktree.base_ref or "",
             worktrees_enabled=cfg.worktree.enabled,
+            source=a.get("source"),
         )
     except RuntimeError as exc:
         return (
@@ -122,7 +131,14 @@ def _kind(repo, cfg, it, item, gate, chunks, delta, commit, base) -> str:
 
 
 def _delta_scope(
-    repo, it, gate, branch, base: str = "", *, worktrees_enabled: bool = True
+    repo,
+    it,
+    gate,
+    branch,
+    base: str = "",
+    *,
+    worktrees_enabled: bool = True,
+    source: ReviewSource | None = None,
 ) -> tuple[str, str, str]:
     """(diff, how, why not) for `--delta`: the item's own changes since the recorded
     review's head -- never what a merge brought in from ``base`` (Bccf6d1aec7)."""
@@ -135,7 +151,15 @@ def _delta_scope(
             "review, and none is on record: run the full review first.",
         )
     try:
-        diff = _delta_diff(repo, it, branch, head, base, worktrees_enabled=worktrees_enabled)
+        diff = _delta_diff(
+            repo,
+            it,
+            branch,
+            head,
+            base,
+            worktrees_enabled=worktrees_enabled,
+            source=source,
+        )
     except RuntimeError as exc:
         return "", "", f"the delta could not be produced ({exc}); `--full` reviews the whole diff."
     if not diff.strip():
@@ -222,19 +246,28 @@ def _head_of(repo: Path, it, branch: str, commit: str) -> str:
 
 
 def _delta_diff(
-    repo: Path, it, branch: str, head: str, base: str = "", *, worktrees_enabled: bool = True
+    repo: Path,
+    it,
+    branch: str,
+    head: str,
+    base: str = "",
+    *,
+    worktrees_enabled: bool = True,
+    source: ReviewSource | None = None,
 ) -> str:
     """What the item changed since `head`: its branch or tree against that commit --
     against `head` merged with ``base``'s incoming work when the branch merged ``base``
     since (`_delta_start`), so other items' commits are never sent (Bccf6d1aec7)."""
 
     base = base or W.default_branch(repo)
+    if source is not None and source.snapshot is not None and source.worktree is not None:
+        return _delta_of_tree(source.snapshot, head, base)
     wt = W.load_path(repo, it.worktree) if it and it.worktree else None
     if not branch and wt and wt.exists():
         return _delta_of_tree(wt, head, base)
     tip = branch or (it.branch if it and it.branch else "")
     if tip:
-        return _delta_of_branch(repo, tip, head, base)
+        return _delta_of_branch(repo, (source.head if source else "") or tip, head, base)
     if worktrees_enabled:
         # No tree and no branch: the delta cannot name the item's own work. The primary checkout
         # is NOT an item without one (B60de9a57ed): the full path refuses it, and a delta must
@@ -251,7 +284,8 @@ def _delta_diff(
     # reviewed from the primary). `head` is the range directly: in this mode the primary's HEAD
     # advances on the base branch, so `_delta_start` would read its own commits as "incoming from
     # base" -- not the branch case it exists for.
-    return W.capture_diff(repo, head, include_untracked=False, exclude=SELF_MANAGED)
+    primary = (source.snapshot if source else None) or repo
+    return W.capture_diff(primary, head, include_untracked=False, exclude=SELF_MANAGED)
 
 
 def _delta_of_tree(wt: Path, head: str, base: str) -> str:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shlex
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
@@ -10,10 +11,11 @@ from typing import Any
 
 from ...config import Config, family_for, router_set  # noqa: F401 (public gate re-export)
 from ...config_sections.agent import AgentConfig, family_name_of, match_family
-from ...core.bookkeeping import EVENTS_EXCLUDE, STATE_EXCLUDE
+from ...core.bookkeeping import STATE_EXCLUDE
 from ...core.digest import MARKER, content_digest, hasher
 from ...core.model import State
 from ...core.weights import has_model_name, same_weights
+from ...infra import fsio
 from ...infra import git as GIT
 from ...infra import worktree as W
 from ..approvals import hints
@@ -517,11 +519,47 @@ def git_state_change(before: dict[str, str] | None, after: dict[str, str] | None
     )
 
 
-def capture_review_edits(tree: Path, head: str) -> GIT.GitResult:
-    """Capture tracked edits once, before any reviewer starts or the author moves on."""
+def _review_patch(
+    tree: Path, head: str, exclude: tuple[str, ...], env: dict[str, str] | None = None
+) -> GIT.GitResult:
     return GIT.run(
-        tree, "diff", "--binary", "--no-ext-diff", head, "--", ".", *EVENTS_EXCLUDE, binary=True
+        tree,
+        "diff",
+        "--binary",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        head,
+        "--",
+        ".",
+        *(f":(exclude){path}" for path in exclude),
+        binary=True,
+        env=env,
     )
+
+
+def capture_review_edits(
+    tree: Path, head: str, *, include_untracked: bool, exclude: tuple[str, ...]
+) -> GIT.GitResult:
+    """Capture one overlay, including non-ignored new files when the diff would show them."""
+    untracked = W.untracked_files(tree, exclude) if include_untracked else []
+    if not untracked:
+        return _review_patch(tree, head, exclude)
+    # Register additions in a private index so the author's next commit is unaffected.
+    with fsio.scratch_dir("ddflow-review-index-") as tmp:
+        env = {"GIT_INDEX_FILE": str(tmp / "index")}
+        initial = GIT.run(tree, "read-tree", head, env=env)
+        if not initial.ok:
+            return initial
+        paths = b"".join(os.fsencode(path) + b"\0" for path in untracked)
+        added = GIT.run(
+            tree, "add", "-N", "--pathspec-from-file=-", "--pathspec-file-nul", env=env, input=paths
+        )
+        if not added.ok:
+            return added
+        return _review_patch(tree, head, exclude, env)
 
 
 @contextmanager

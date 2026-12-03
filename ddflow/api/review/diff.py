@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
 from ...core.bookkeeping import EVENTS_EXCLUDE
@@ -14,6 +15,31 @@ _NOISE_PATHSPEC = ("--", ".", *EVENTS_EXCLUDE)
 
 
 _NOISE_PREFIXES = (".ddflow/events/",)
+
+
+@dataclass(frozen=True)
+class ReviewSource:
+    worktree: Path | None = None
+    branch: str = ""
+    chosen: str = ""
+    refusal: tuple[str, str] | None = None
+    snapshot: Path | None = None
+    head: str = ""
+    exclude: tuple[str, ...] = ()
+
+
+def review_source(
+    repo: Path, cfg, st, item: str, branch: str, called_from: Path | None
+) -> ReviewSource:
+    """Select the source for the diff and the command reviewer's checkout."""
+    if not item:
+        return ReviewSource()
+    it = st.items.get(item)
+    worktree = W.load_path(repo, it.worktree) if it and it.worktree else None
+    if not branch and worktree is not None and worktree.exists():
+        return ReviewSource(worktree=worktree, exclude=_NOISE_PREFIXES)
+    branch, chosen, early = _review_branch(repo, cfg, st, it, item, branch, called_from)
+    return ReviewSource(branch=branch, chosen=chosen, refusal=early, exclude=SELF_MANAGED)
 
 
 def commit_diff(repo: Path, sha: str) -> tuple[str, str]:
@@ -94,6 +120,8 @@ def diff_for(
     base: str = "",
     branch: str = "",
     called_from: Path | None = None,
+    *,
+    source: ReviewSource | None = None,
 ) -> tuple[str, str]:
     """(diff, how) for an item: its worktree branch vs base, plus tracked edits.
 
@@ -115,34 +143,35 @@ def diff_for(
     own bookkeeping.
     """
     base = base or cfg.worktree.base_ref or W.default_branch(repo)
+    source = source or review_source(repo, cfg, st, item, branch, called_from)
     if not item:
-        return _captured(repo, f"working tree in {repo}")
+        return _captured(source.snapshot or repo, f"working tree in {repo}")
     it = st.items.get(item)
-    wt_path = W.load_path(repo, it.worktree) if it and it.worktree else None
-    if not branch and wt_path and wt_path.exists():
+    if source.worktree is not None:
+        wt_path = source.snapshot or source.worktree
         base, warning = _base_after_rewrite(wt_path, it, base, "HEAD")
         diff, how = _tree_diff(wt_path, base)
         if warning:
             how += f" (WARNING: {warning})"
         return diff, how
-    branch, chosen, early = _review_branch(repo, cfg, st, it, item, branch, called_from)
-    if early is not None:
-        return early
-    if not branch:
+    if source.refusal is not None:
+        return source.refusal
+    if not source.branch:
         return _captured(
-            repo,
+            source.snapshot or repo,
             f"working tree in {repo}, ddflow's bookkeeping excluded -- for {item}'s work "
             f"on a branch, pass --branch <branch> or run review from its worktree",
             exclude=SELF_MANAGED,
         )
-    base, warning = _base_after_rewrite(repo, it, base, branch)
-    d = W.git(repo, "diff", "--no-color", f"{base}...{branch}", *_NOISE_PATHSPEC)
-    how = f"{base}...{branch} ({chosen})"
+    tip = source.head or source.branch
+    base, warning = _base_after_rewrite(repo, it, base, tip)
+    d = W.git(repo, "diff", "--no-color", f"{base}...{tip}", *_NOISE_PATHSPEC)
+    how = f"{base}...{source.branch} ({source.chosen})"
     if warning:
         how += f" (WARNING: {warning})"
     if not d.ok:  # git could not say: an empty diff, recorded unavailable, with the reason
         return "", f"{how} could not be read: {d.err or d.out}"
-    out = without_stray_gitlinks(d.out, registered_submodules(repo, base, branch))
+    out = without_stray_gitlinks(d.out, registered_submodules(repo, base, tip))
     return (out + "\n") if out else "", how
 
 
