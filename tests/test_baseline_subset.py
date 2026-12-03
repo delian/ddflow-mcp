@@ -84,3 +84,43 @@ def test_a_changed_code_in_the_headline_is_not_a_count():
 
 def test_a_headline_count_that_grows_is_different_even_with_repeated_details():
     assert _differs("3 offenders\na\na\na", "2 offenders\na\nb")
+
+
+# B139a31c008: pytest's short summary carries the failure as ONE line, ``assert not [...]``, a
+# repr of the offender list; a strict subset of the base's offenders is an improvement too.
+_A = "ddflow/services/leases/recovery.py is 31757 bytes, over the 30000 limit: split it into a package"
+_B = (
+    "tests/test_recovery_safe_pass.py is 35458 bytes, over the 30000 limit: split it into a package"
+)
+_C = "ddflow/services/gates/other.py is 30500 bytes, over the 30000 limit: split it into a package"
+_REPR_BASE = f"assert not ['{_A}', '{_B}', '{_C}']"
+
+
+def test_a_repr_list_that_is_a_strict_subset_of_the_base_list_is_not_new():
+    assert not _differs(f"assert not ['{_A}', '{_B}']", _REPR_BASE)
+    assert not _differs(f"assert not ['{_C}']", _REPR_BASE)
+
+
+def test_a_repr_list_with_an_added_or_replaced_item_is_still_new():
+    assert _differs(f"assert not ['{_A}', 'new.py is 40000 bytes']", _REPR_BASE)
+    assert _differs(f"assert not ['{_A}', '{_B}', '{_C}', 'new.py is 1 bytes']", _REPR_BASE)
+    assert _differs(f"assert not ['{_A.replace('31757', '31758')}']", _REPR_BASE)
+
+
+def test_a_repr_list_with_another_head_tail_or_an_empty_list_is_still_different():
+    assert _differs(f"assert ['{_A}']", _REPR_BASE)
+    assert _differs(f"assert not ['{_A}'] and x", _REPR_BASE)
+    assert _differs("assert not []", _REPR_BASE)
+
+
+def test_an_unparseable_or_cut_repr_list_stays_conservative():
+    cut = f"assert not ['{_A}', '{_B[:20]}...{_B[-10:]}"
+    assert _differs(f"assert not ['{_A}']", cut)
+    assert _differs(cut, _REPR_BASE)
+
+
+def test_a_repr_line_among_detail_lines_compares_as_a_subset_too():
+    base = f"r-small-files:\n  {_A}\n  {_B}\n  {_C}\n  assert not ['{_A}', '{_B}', '{_C}']"
+    ok = f"r-small-files:\n  {_A}\n  {_B}\n  assert not ['{_A}', '{_B}']"
+    assert not _differs(ok, base)
+    assert _differs(f"r-small-files:\n  {_A}\n  assert not ['{_A}', 'z']", base)

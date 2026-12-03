@@ -259,14 +259,54 @@ def _subset_lines(branch: str, base: str) -> bool:
     offenders, and a bare offender list with no headline stays conservative (different)."""
     mine = [x.strip() for x in _norm(branch).splitlines() if x.strip()]
     theirs = [x.strip() for x in _norm(base).splitlines() if x.strip()]
-    # The headline must match (a count may only shrink with the list) and a detail line must remain.
     if not mine or not theirs:
         return False
-    details = set(mine[1:]) - {mine[0]}
     removed = len(theirs) - len(mine)
+    if (
+        len(mine) == 1 and len(theirs) == 1
+    ):  # one repr line: ``assert not ['a', 'b']`` (B139a31c008)
+        return _list_subset(mine[0], theirs[0])
+    # The headline must match (a count may only shrink with the list) and a detail line must remain.
+    base_lines = set(theirs[1:])
+    details = {d for d in mine[1:] if d != mine[0] and not _in_list_line(d, theirs[1:])}
     return (
-        bool(details) and details <= set(theirs[1:]) and _head_shrinks(mine[0], theirs[0], removed)
+        bool(set(mine[1:]) - {mine[0]})
+        and details <= base_lines
+        and _head_shrinks(mine[0], theirs[0], removed)
     )
+
+
+_ITEM = re.compile(r"'((?:[^'\\]|\\.)*)'|\"((?:[^\"\\]|\\.)*)\"")
+
+
+def _list_parts(line: str) -> tuple[str, list[str], str] | None:
+    """``(before, items, after)`` of a line that is a repr of a list of strings
+    (``assert not ['a', 'b']``), else None. Only a whole, uncut list parses: every character
+    between the brackets must belong to a quoted item or a separator, so an ellipsized repr
+    (``'a...b'``) or any other shape stays unread."""
+    open_, close = line.find("["), line.rfind("]")
+    if open_ < 0 or close < open_:
+        return None
+    body = line[open_ + 1 : close]
+    items = [m.group(1) if m.group(1) is not None else m.group(2) for m in _ITEM.finditer(body)]
+    if not items or _ITEM.sub("", body).strip(" ,"):
+        return None
+    return line[:open_], items, line[close + 1 :]
+
+
+def _list_subset(branch: str, base: str) -> bool:
+    """Do two repr-of-list lines read alike apart from the list, the branch's items being a
+    non-empty subset of the base's (an improvement, B139a31c008)? Same text around the list;
+    a number there may only shrink by the items removed (`_head_shrinks`)."""
+    a, b = _list_parts(branch), _list_parts(base)
+    if not a or not b or a[2] != b[2]:
+        return False
+    return set(a[1]) <= set(b[1]) and _head_shrinks(a[0], b[0], len(b[1]) - len(a[1]))
+
+
+def _in_list_line(line: str, base_lines: list[str]) -> bool:
+    """Is ``line`` a list repr that is a subset of one of the base's list reprs?"""
+    return any(_list_subset(line, other) for other in base_lines)
 
 
 #: pytest cuts a long repr to a fixed length, ``head...tail`` (`_pytest._io.saferepr._ellipsize`).
