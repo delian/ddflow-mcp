@@ -220,7 +220,17 @@ def _differs(test_id: str, before: dict[str, str] | None, onbase: dict[str, str]
     branch = (before or {}).get(test_id)
     if not branch:
         return False
-    return not _same_failure(branch, base)
+    return not (_same_failure(branch, base) or _subset_lines(branch, base))
+
+
+def _subset_lines(branch: str, base: str) -> bool:
+    """Is every detail line of the branch's failure text also a line of the base's (paths and
+    addresses blanked)? A test that lists offenders one per line and now lists FEWER of the
+    base's is improving, so it still reads as failing as on the base (B49da193978). Runner
+    agnostic: it only compares sets of lines, so a format it cannot split changes nothing."""
+    mine = {x.strip() for x in _norm(branch).splitlines() if x.strip()}
+    theirs = {x.strip() for x in _norm(base).splitlines() if x.strip()}
+    return bool(mine) and mine <= theirs
 
 
 #: pytest cuts a long repr to a fixed length, ``head...tail`` (`_pytest._io.saferepr._ellipsize`).
