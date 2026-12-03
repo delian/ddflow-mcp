@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ...config import Config
 from ...infra import git as G
 from ...infra import proc as P
 from ...infra.fsio import replace_text, rmtree_owned, scratch_dir
@@ -43,7 +44,7 @@ from ..approvals.canon import Canon
 from ..lane_driver import Result, unavailable
 from . import githook
 from . import lanehooks_plugin as PL
-from .lanehooks_check import PROBE_DIR
+from .lanehooks_check import PROBE_DIR, write_tool_matcher
 from .lanehooks_check import REFUSE as CK_REFUSE
 
 #: Subdirectory of the lane home that holds the manifest and any non-plugin hook file.
@@ -278,7 +279,8 @@ def _plan(s: Strength, home: Path, repo: Path, agent: str, worktree: Path) -> _P
         return _Plan({target: PL.render(argv, agent)}, (), argv)
     settings = home / DIR_NAME / "claude-settings.json"
     hook = {"type": "command", "command": shlex.join(argv)}
-    doc = {"hooks": {"PreToolUse": [{"matcher": CLAUDE_WRITE_MATCHER, "hooks": [hook]}]}}
+    matcher = write_tool_matcher(CLAUDE_WRITE_MATCHER, Config.load(repo).locks.write_tools)
+    doc = {"hooks": {"PreToolUse": [{"matcher": matcher, "hooks": [hook]}]}}
     return _Plan({settings: json.dumps(doc, indent=2) + "\n"}, ("--settings", str(settings)), argv)
 
 
