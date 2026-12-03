@@ -92,6 +92,14 @@ def test_an_event_log_only_change_is_docs_only(cfg):
     assert diff_is_docs_only(it, cfg, [".ddflow/events/a.jsonl"])
     assert diff_is_docs_only(it, cfg, [".ddflow/events/a.jsonl", "docs/a.md"])
     assert not diff_is_docs_only(it, cfg, [".ddflow/events/a.jsonl", "src/a.py"])
+    assert diff_is_docs_only(it, cfg, [".ddflow/blobs/00/a.json"])
+
+
+def test_ddflow_config_is_a_deliverable_not_docs(cfg):
+    """`.ddflow/gates.toml` and `config.toml` change how gates run: never docs-only."""
+    it = Item(id="X", kind="task", title="t", globs=["src/**"])
+    assert not diff_is_docs_only(it, cfg, [".ddflow/gates.toml"])
+    assert not diff_is_docs_only(it, cfg, [".ddflow/config.toml", "docs/a.md"])
 
 
 def test_a_comment_only_change_no_test_reads_runs_no_test(repo):

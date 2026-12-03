@@ -14,7 +14,7 @@ from pathlib import Path
 
 from ..adapters import git as GIT
 from ..config import Config
-from ..core.bookkeeping import is_state
+from ..core.bookkeeping import is_log_layer, is_state
 from ..core.globs import inside
 from ..core.model import Item
 from ..infra import worktree as W
@@ -114,7 +114,7 @@ def _inert_paths(cfg: Config, paths: list[str]) -> set[str]:
     return {
         p
         for p in paths
-        if is_state(p)
+        if is_log_layer(p)
         or (CS.syntax_for(p) is None and any(inside(p, d) for d in cfg.gates.doc_globs))
     }
 
@@ -318,8 +318,8 @@ def diff_is_docs_only(item: Item, cfg: Config, paths: list[str] | None) -> bool:
         return False
     if item.promote_to or not paths or not cfg.gates.doc_globs:
         return False
-    # ddflow's own records (`.ddflow/`) are no code either: an event-log-only change is docs-only
-    return all(is_state(p) or any(inside(p, d) for d in cfg.gates.doc_globs) for p in paths)
+    # ddflow's own log layer (event shards, blobs) is no code either; its config is a deliverable
+    return all(is_log_layer(p) or any(inside(p, d) for d in cfg.gates.doc_globs) for p in paths)
 
 
 _TEST_DIRS = frozenset({"test", "tests", "__tests__", "spec", "specs", "t"})
@@ -362,7 +362,7 @@ def tests_reading(
     Tests are found in every language, not by pytest file names: a Python test by the reads index
     (paths it opens, globs, owned goldens), and any test file by spelling the changed path or its
     base name in its source."""
-    code = [p for p in paths if not is_state(p)]
+    code = [p for p in paths if not is_log_layer(p)]
     if not code:
         return {}, {}
     picked = {p: "a test file the change edits" for p in code if _is_test_source(p)}
