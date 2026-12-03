@@ -4,6 +4,8 @@ offender. The rule reads only line sets, so it holds for any runner's failure te
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from ddflow.services.gates import baseline_red as BR
 
 BASE = "size ratchet failed\n  a.cpp 900\n  b.rs 800\n  c.go 700"
@@ -47,6 +49,7 @@ def test_a_repeated_headline_is_not_a_detail_line():
 
 def test_a_count_in_the_headline_may_shrink_with_the_list():
     assert not _differs("2 offenders\na.cpp\nc.go", "3 offenders\na.cpp\nb.rs\nc.go")
+    assert not _differs("2 offenders.\na.cpp\nc.go", "3 offenders.\na.cpp\nb.rs\nc.go")
     assert _differs("2 problems\na.cpp\nc.go", "3 offenders\na.cpp\nb.rs\nc.go")
 
 
@@ -80,6 +83,30 @@ def test_a_changed_code_in_the_headline_is_not_a_count():
     assert _differs("E400 request failed\n/a", "E404 request failed\n/a\n/b")
     assert _differs("2 of 9 failed\na.cpp\nc.go", "3 of 8 failed\na.cpp\nb.rs\nc.go")
     assert not _differs("2 of 9 failed\na.cpp\nc.go", "3 of 9 failed\na.cpp\nb.rs\nc.go")
+
+
+def test_a_changed_identifier_is_different_when_the_detail_count_also_shrinks():
+    assert _differs("E400 request failed\na", "E403 request failed\na\nb\nc\nd")
+    assert _differs("shard 1 failed\na", "shard 4 failed\na\nb\nc\nd")
+
+
+def test_base_comparison_reads_the_projects_count_patterns(tmp_path, monkeypatch):
+    test_id = "tests/test_example.py::test_ratchet"
+    recorded = {test_id: "unexpected rows: 3\na\nb\nc"}
+    before = {test_id: "unexpected rows: 2\na\nc"}
+    monkeypatch.setattr(BR.W, "rev", lambda *_: "base")
+    monkeypatch.setattr(BR, "cache_snapshot", lambda *_: ({test_id: True}, recorded, {test_id}))
+    monkeypatch.delenv("DDFLOW_BASELINE_COUNT_PATTERNS", raising=False)
+
+    def already_measured(*_args):
+        raise AssertionError("cached failure text is enough to compare")
+
+    gate = SimpleNamespace(command="pytest")
+    assert not BR.on_base(tmp_path, "main", gate, [test_id], already_measured, before=before)["red"]
+    config = tmp_path / ".ddflow" / "config.toml"
+    config.parent.mkdir()
+    config.write_text('[baseline]\ncount_patterns = ["unexpected rows: {count}"]\n')
+    assert BR.on_base(tmp_path, "main", gate, [test_id], already_measured, before=before)["red"]
 
 
 def test_a_headline_count_that_grows_is_different_even_with_repeated_details():

@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "baseline.count_patterns"
+new = '["{count} offender", "{count} offenders", "{count} violation", "{count} violations", "{count} error", "{count} errors", "{count} of {total} failed"]'
+why = "Recognize offender counts by their headline patterns so a changed error code or other number is still reported as a different failure."
+impact = "additive"

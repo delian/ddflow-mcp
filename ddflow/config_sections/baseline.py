@@ -12,6 +12,36 @@ from dataclasses import dataclass
 
 from ._docs import declare, int_at_least, knob
 
+DEFAULT_COUNT_PATTERNS = (
+    "{count} offender",
+    "{count} offenders",
+    "{count} violation",
+    "{count} violations",
+    "{count} error",
+    "{count} errors",
+    "{count} of {total} failed",
+)
+MAX_COUNT_PATTERNS = 16
+MAX_COUNT_PATTERN_CHARS = 160
+
+
+def _count_patterns_problem(value: object) -> str:
+    if not isinstance(value, list) or len(value) > MAX_COUNT_PATTERNS:
+        return f"expected a list of at most {MAX_COUNT_PATTERNS} patterns"
+    for pattern in value:
+        if (
+            not isinstance(pattern, str)
+            or len(pattern) > MAX_COUNT_PATTERN_CHARS
+            or pattern.splitlines() != [pattern]
+            or pattern.count("{count}") != 1
+            or pattern.count("{total}") > 1
+        ):
+            return (
+                f"each pattern must be one line up to {MAX_COUNT_PATTERN_CHARS} characters "
+                "with exactly one {count} and at most one {total}"
+            )
+    return ""
+
 
 @declare("baseline")
 @dataclass
@@ -50,4 +80,10 @@ class BaselineConfig:
         150,
         doc="How many commits behind a gated sha a recorded baseline may be and still answer for it (B2520186988). A gate whose sha has no record reads the NEWEST complete record of an ANCESTOR of that sha at most this many commits back and compares failing tests by name: a test red there and red now is baseline-red, a test red now and not red there is new and still fails; the gate evidence names the sha the record came from and how far behind it was. A record of a commit that is not an ancestor is never read. The same number caps a measurement: a sha more than this many commits behind its branch's tip is not measured (it is obsolete before it would finish). 0 reads exact-sha records only and measures every sha. Change it for the project (`ddflow config baseline.max_behind 0`), for this machine (add --local), per run (DDFLOW_BASELINE_MAX_BEHIND), or over MCP with `ddflow_configure`.",
         check=int_at_least(0),
+    )
+
+    count_patterns: list[str] = knob(
+        factory=lambda: list(DEFAULT_COUNT_PATTERNS),
+        doc="Literal failure-headline patterns for an offender count, such as '{count} offenders' or '{count} of {total} failed'. Put {count} where the changing number goes and use {total} for an optional unchanged number. All other headline text must match and the count must drop by the number of removed detail lines. Set an empty list to require exact headlines.",
+        check=_count_patterns_problem,
     )
