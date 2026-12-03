@@ -55,7 +55,16 @@ def _resolved(raw: str | Path) -> Path:
         except (OSError, RuntimeError):
             return path.expanduser().absolute()
     except (OSError, RuntimeError, ValueError):
-        return Path("/__ddflow_unresolved_transcript_root__")
+        return _UNRESOLVED_TRANSCRIPT_ROOT
+
+
+def _owned_path(raw: str | Path) -> Path | None:
+    """Normalize one semantic owner path; an unresolvable marker is never an owner."""
+    path = _resolved(raw)
+    return None if path.is_relative_to(_UNRESOLVED_TRANSCRIPT_ROOT) else path
+
+
+_UNRESOLVED_TRANSCRIPT_ROOT = Path("/__ddflow_unresolved_transcript_root__")
 
 
 def _dirs(cfg: Config) -> list[Path]:
@@ -66,8 +75,8 @@ def _dirs(cfg: Config) -> list[Path]:
     out: list[Path] = []
     seen: set[Path] = set()
     for root in roots:
-        path = _resolved(root)
-        if path not in seen:
+        path = _owned_path(root)
+        if path is not None and path not in seen:
             seen.add(path)
             out.append(path)
     return out
@@ -83,15 +92,18 @@ def _transcript_roots(transcripts: harnessreg.Transcripts, cfg: Config | None) -
 
 def _native_tools(cfg: Config, path: Path) -> set[str]:
     """Native JSONL operations declared by the descriptors owning this transcript path."""
-    hit_path = _resolved(path)
+    hit_path = _owned_path(path)
     tools: set[str] = set()
+    if hit_path is None:
+        return tools
     for harness in harnessreg.load_in(cfg.root):
         transcripts = harness.transcripts
         if transcripts is None or transcripts.none or not transcripts.question_tool:
             continue
         for root in _transcript_roots(transcripts, cfg):
+            owned_root = _owned_path(root)
             try:
-                if hit_path.is_relative_to(_resolved(root)):
+                if owned_root is not None and hit_path.is_relative_to(owned_root):
                     tools.add(transcripts.question_tool)
                     break
             except (OSError, RuntimeError, ValueError):

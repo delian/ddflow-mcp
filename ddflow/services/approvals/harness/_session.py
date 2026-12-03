@@ -14,7 +14,7 @@ from ....core import clock
 from ....infra.docindex import read_only_rows
 from ... import harnessreg
 from ._cache import _batch_get, _stat_key
-from ._transcript import Attested, _is_sqlite, _resolved
+from ._transcript import Attested, _is_sqlite, _owned_path, _resolved
 
 
 @dataclass(frozen=True)
@@ -48,11 +48,17 @@ def __getattr__(name: str) -> str:
 def _legacy_store_for_path(path: str | Path) -> harnessreg.TranscriptStore | None:
     """The unique declared store owning this actual path or configured checked filename."""
     stores = harnessreg.session_stores()
-    resolved = _resolved(path)
-    exact = [store for store in stores if _resolved(store.path) == resolved]
+    resolved = _owned_path(path)
+    if resolved is None:
+        return None
+    exact = [store for store in stores if _owned_path(store.path) == resolved]
     if len(exact) == 1:
         return exact[0]
-    named = [store for store in stores if Path(store.path).name == resolved.name]
+    named = [
+        store
+        for store in stores
+        if _owned_path(store.path) is not None and Path(store.path).name == resolved.name
+    ]
     return named[0] if len(named) == 1 else None
 
 
@@ -130,16 +136,18 @@ def _fallback_stores(
     superseded_paths: set[Path],
 ) -> list[_SessionStore]:
     """One configured fallback for a non-superseded, non-declared checked filename."""
-    declared_paths = {_resolved(store.path) for store in declared}
+    declared_paths = {path for store in declared if (path := _owned_path(store.path)) is not None}
     fallback = []
     for raw in cfg.approvals.transcript_dirs:
-        path = _resolved(raw)
-        if path in superseded_paths or path in declared_paths:
+        path = _owned_path(raw)
+        if path is None or path in superseded_paths or path in declared_paths:
             continue  # superseded paths are unavailable; declared paths keep their own identity
         matching = [
             store
             for store in declared
-            if store.harness not in overridden and Path(store.path).name == Path(raw).name
+            if _owned_path(store.path) is not None
+            and store.harness not in overridden
+            and Path(store.path).name == Path(raw).name
         ]
         if len(matching) == 1:
             store = matching[0]
@@ -151,11 +159,16 @@ def _store_candidates(
     cfg: Config, declared: tuple[harnessreg.TranscriptStore, ...]
 ) -> list[_SessionStore]:
     """Declare per-harness candidates and apply configured/overridden path precedence."""
-    shipped_paths = {store.harness: _resolved(store.path) for store in harnessreg.session_stores()}
+    shipped_paths = {
+        store.harness: path
+        for store in harnessreg.session_stores()
+        if (path := _owned_path(store.path)) is not None
+    }
     overridden = {
         store.harness
         for store in declared
-        if store.harness in shipped_paths and _resolved(store.path) != shipped_paths[store.harness]
+        if store.harness in shipped_paths
+        and _owned_path(store.path) != shipped_paths[store.harness]
     }
     declared_harnesses = {store.harness for store in declared}
     superseded_paths = {
@@ -164,8 +177,9 @@ def _store_candidates(
         if harness in overridden or harness not in declared_harnesses
     }
     candidates = [
-        _SessionStore(store.harness, _resolved(store.path), store.question_tool)
+        _SessionStore(store.harness, path, store.question_tool)
         for store in declared
+        if (path := _owned_path(store.path)) is not None
     ]
     return candidates + _fallback_stores(cfg, declared, overridden, superseded_paths)
 
