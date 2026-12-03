@@ -15,9 +15,7 @@ from ....infra.docindex import read_transcript_bytes
 #: Pending listings share only parsed results, not every file's decoded text.
 _SCANS: ContextVar[dict[tuple, Any] | None] = ContextVar("approval_scans", default=None)
 #: A content snapshot belongs to one _scan_page, never to the whole corpus listing.
-_PAGE_CONTENT: ContextVar[dict[str, Any] | None] = ContextVar(
-    "approval_page_content", default=None
-)
+_PAGE_CONTENT: ContextVar[dict[str, Any] | None] = ContextVar("approval_page_content", default=None)
 _READ_ROOTS: ContextVar[tuple[Path, ...] | None] = ContextVar("approval_read_roots", default=None)
 
 
@@ -124,6 +122,11 @@ def _lines_cached(
 ) -> tuple[str, ...]:
     if content_lines is not None:
         return content_lines  # the content source already read these bytes once
+    bound = _READ_ROOTS.get()
+    if bound is not None:
+        return tuple(
+            read_transcript_bytes(Path(path), bound).decode("utf-8", "replace").splitlines()
+        )
     try:
         return tuple(Path(path).read_text(encoding="utf-8", errors="replace").splitlines())
     except FileNotFoundError:

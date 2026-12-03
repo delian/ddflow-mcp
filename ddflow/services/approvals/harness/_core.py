@@ -293,7 +293,7 @@ _eligible_auto_red_partial = _window_state._eligible_auto_red_partial
 
 
 def _authorized_window(row: dict[str, Any], cfg: Config, *, state=E.STATE_UNSET) -> bool:
-    """Whether this item's live gate accepts a standing-window choice, never the row's claim."""
+    """Whether an actual window choice has a live eligible item, never the row's claim."""
     if row.get("verb") not in ("approve.partial", "complete.force"):
         return True
     if not (row.get("opened_window") or row.get("window_eligible")):
@@ -375,9 +375,10 @@ def attest(
         if outcome is None:
             return False, f"the answer {hit.answer!r} is none of the labels for {ask_id}"
         text = ""
+    actor_id = hit.tool_use_id if hit.channel == "session" else f"harness:{Path(hit.file).stem}"
     actor = resolve_actor(
         cfg,
-        f"harness:{Path(hit.file).stem}",
+        actor_id,
         credential_role=cfg.agent.operator_role,
         authenticated=True,
     )

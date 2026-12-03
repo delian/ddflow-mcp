@@ -9,6 +9,7 @@ import pytest
 from approvals_harness_support import (
     _a_person,  # noqa: F401 -- autouse isolation fixture
     _answered,
+    _approved_row,
     _asked,
     _canon,
     _file,
@@ -449,10 +450,17 @@ def test_low_level_read_error_does_not_fabricate_a_generation(log, cfg, monkeypa
     row = _file(log, cfg)
     yes, _ = H.labels(row["id"])
     bad = _transcript(
-        cfg, "bad-reader-error", [_asked(row["text"], tool_id="bad-call"), _answered(row["text"], yes, tool_id="bad-call")]
+        cfg,
+        "bad-reader-error",
+        [_asked(row["text"], tool_id="bad-call"), _answered(row["text"], yes, tool_id="bad-call")],
     )
     good = _transcript(
-        cfg, "good-reader", [_asked(row["text"], tool_id="good-call"), _answered(row["text"], yes, tool_id="good-call")]
+        cfg,
+        "good-reader",
+        [
+            _asked(row["text"], tool_id="good-call"),
+            _answered(row["text"], yes, tool_id="good-call"),
+        ],
     )
     original = Path.open
     original_bytes = Path.read_bytes
@@ -995,3 +1003,78 @@ def test_a_legacy_proof_does_not_invent_a_missing_operation_namespace(cfg, tmp_p
     )
 
     assert not H._proves(hit, "codex:call_missing:0", cfg)
+
+
+def test_later_cache_page_reads_cannot_escape_the_enforced_roots(tmp_path):
+    from ddflow.services.approvals.harness import _cache
+
+    permitted = tmp_path / "permitted"
+    permitted.mkdir()
+    outside = tmp_path / "outside.jsonl"
+    outside.write_text("forbidden\n", encoding="utf-8")
+    with _cache._page_snapshot((permitted,)):
+        with pytest.raises(PermissionError):
+            _cache._lines_cached(str(outside), 0, 0, 0, b"", None)
+
+
+def test_an_older_untimed_row_does_not_hide_the_newer_dated_approval(monkeypatch, cfg):
+    answers = [
+        H.Attested("old-deny", "deny", "", "a.jsonl"),
+        H.Attested("a-approve", "approve", "2026-12-01T00:00:00Z", "a.jsonl"),
+        H.Attested("b-approve", "approve", "2026-12-01T00:00:00Z", "b.jsonl"),
+    ]
+    monkeypatch.setattr(H._core, "find_all", lambda config, row: answers)
+    assert H.find(cfg, {}).tool_use_id == "b-approve"
+
+
+def test_tilde_resolution_uses_the_environment_port(tmp_path, monkeypatch):
+    from ddflow.adapters import env as env_adapter
+
+    injected = tmp_path / "port-home"
+    monkeypatch.setattr(
+        env_adapter,
+        "DEFAULT",
+        SimpleNamespace(
+            get=lambda name, default=None: str(injected) if name == "HOME" else default
+        ),
+    )
+    assert H._resolved("~/sessions") == injected / "sessions"
+
+
+def test_the_window_choice_exemption_names_the_seconds_setting():
+    source = Path(__file__).resolve().parents[1]
+    text = (
+        source / "docs/ddflow/constants-exemptions.d/ddflow.services.approvals.harness._core.toml"
+    ).read_text()
+    assert "'approvals.window_choice_s'" in text
+    assert "'approvals.window_choice_hours'" not in text
+
+
+def test_separately_answered_asks_keep_distinct_tool_ids(log, cfg):
+    first = _file(log, cfg)
+    second = _file(log, cfg, _canon(item="T2"))
+    _transcript(cfg, "distinct-asks", _approved_row(first) + _approved_row(second))
+
+    assert H.find(cfg, first).tool_use_id == f"U1-{first['id']}"
+    assert H.find(cfg, second).tool_use_id == f"U1-{second['id']}"
+
+
+def test_a_required_keyword_only_state_parameter_receives_unset_state(monkeypatch):
+    def verified(row, cfg, *, state):
+        return state is E.STATE_UNSET
+
+    monkeypatch.setitem(E.LEVEL_VERIFIERS, "required-state", verified)
+    assert E.verified_level({"via": "required-state", "level": 2}) == 2
+
+
+def test_a_positional_only_state_parameter_keeps_the_legacy_call_shape(monkeypatch):
+    calls = []
+
+    def verified(row, cfg, state=None, /):
+        calls.append((row, cfg))
+        return True
+
+    monkeypatch.setitem(E.LEVEL_VERIFIERS, "positional-state", verified)
+    assert not E._accepts_state(verified)
+    assert E.verified_level({"via": "positional-state", "level": 2}, state=object()) == 2
+    assert len(calls) == 1

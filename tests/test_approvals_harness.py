@@ -97,7 +97,7 @@ def test_window_choice_uses_configured_duration_and_policies(log, cfg, repo):
 
 def test_an_older_window_label_survives_later_configuration(log, cfg, repo):
     row = _file(log, cfg)
-    yes, no = H.labels(row["id"])
+    yes, _no = H.labels(row["id"])
     old_window = f"Approve {row['id']} + standing window (24h)"
     _transcript(cfg, "older", [_asked(row["text"]), _answered(row["text"], old_window)])
     cfg.approvals.window_choice_s = 25200
@@ -163,16 +163,19 @@ def test_read_permission_error_in_one_transcript_does_not_hide_another_answer(
     yes, _ = H.labels(row["id"])
     _transcript(cfg, "bad-reader-error", [_asked(row["text"]), _answered(row["text"], yes)])
     _transcript(cfg, "good-reader", [_asked(row["text"]), _answered(row["text"], yes)])
-    original = Path.read_bytes
+    original = Path.open
+    attempted = []
 
-    def guarded_read(path):
+    def guarded_read(path, *args, **kwargs):
         if path.name == "bad-reader-error.jsonl":
+            attempted.append(path.name)
             raise PermissionError(str(path))
-        return original(path)
+        return original(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "read_bytes", guarded_read)
+    monkeypatch.setattr(Path, "open", guarded_read)
     ok, message = H.attest(log, cfg, row["id"])
     assert ok, message
+    assert attempted
     got = asks_of(_state(log))[row["id"]]
     assert got["outcome"] == "approved" and E.verified_level(got, cfg) == 2
 
@@ -228,12 +231,11 @@ def test_auto_accepted_partial_window_re_verifies_at_harness_level(log, cfg, rep
     item = _state(log).items["T1"]
     assert not GA.person_only(item, "unit_tests")
     cfg.approvals.standing_verbs = ["approve.partial"]
-    canon = _canon(
-        verb="approve.partial", target="unit_tests", state=GA.digest(item, "unit_tests")
-    )
+    canon = _canon(verb="approve.partial", target="unit_tests", state=GA.digest(item, "unit_tests"))
     row = _file(log, cfg, canon)
     _transcript(
-        cfg, "partial-window-eligible",
+        cfg,
+        "partial-window-eligible",
         [_asked(row["text"]), _answered(row["text"], H.window_label(row["id"]))],
     )
 
@@ -260,26 +262,48 @@ def test_a_copied_window_eligibility_flag_cannot_upgrade_a_person_only_approval(
     cfg.approvals.standing_verbs = ["approve.partial"]
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "T1", "--title", "T1", "--globs", "t.py")
-    baseline = {"red": True, "base": "main", "ids": ["tests/baseline.py::test_x"],
-                "auto": {"accepted": False, "ids": ["tests/baseline.py::test_x"]}}
+    baseline = {
+        "red": True,
+        "base": "main",
+        "ids": ["tests/baseline.py::test_x"],
+        "auto": {"accepted": False, "ids": ["tests/baseline.py::test_x"]},
+    }
     EventLog(repo, "ddflow-gate-run").append(
-        "gate.partial", "T1",
-        {"gate": "unit_tests", "by": "ddflow", "reason": "person-only baseline failure",
-         "evidence": {"baseline": baseline}},
+        "gate.partial",
+        "T1",
+        {
+            "gate": "unit_tests",
+            "by": "ddflow",
+            "reason": "person-only baseline failure",
+            "evidence": {"baseline": baseline},
+        },
     )
     item = _state(log).items["T1"]
     assert GA.person_only(item, "unit_tests")
     canon = _canon(verb="approve.partial", target="unit_tests", state=GA.digest(item, "unit_tests"))
     row = _file(log, cfg, canon)
     _transcript(
-        cfg, "copying-eligibility-is-not-authority",
+        cfg,
+        "copying-eligibility-is-not-authority",
         [_asked(row["text"]), _answered(row["text"], H.window_label(row["id"]))],
     )
-    actor = resolve_actor(cfg, "harness:partial-window-malicious",
-                          credential_role=cfg.agent.operator_role, authenticated=True)
+    actor = resolve_actor(
+        cfg,
+        "harness:partial-window-malicious",
+        credential_role=cfg.agent.operator_role,
+        authenticated=True,
+    )
     forged = E.answer(
-        log, cfg, row["id"], E.APPROVED, actor=actor, digest=row["digest"], via=H.VIA,
-        level=2, proof="U1", window_eligible=True,
+        log,
+        cfg,
+        row["id"],
+        E.APPROVED,
+        actor=actor,
+        digest=row["digest"],
+        via=H.VIA,
+        level=2,
+        proof="U1",
+        window_eligible=True,
     )
     assert H._core._authorized_window(forged, cfg) is False
     assert forged["outcome"] == "approved"
@@ -302,19 +326,37 @@ def test_scoped_itemless_complete_force_fails_closed_without_gate_state(cfg):
     assert H._core._authorized_window(row, cfg) is False
 
 
-def test_named_missing_item_cannot_receive_a_partial_window_even_with_transcript_proof(log, cfg, repo):
+def test_named_missing_item_cannot_receive_a_partial_window_even_with_transcript_proof(
+    log, cfg, repo
+):
     from ddflow.services.actors import resolve_actor
 
     cfg.root = repo
     cfg.approvals.standing_verbs = ["approve.partial"]
     run_cli(repo, "init")
-    canon = _canon(verb="approve.partial", item="absent-item", target="unit_tests", state="named-but-missing")
+    canon = _canon(
+        verb="approve.partial", item="absent-item", target="unit_tests", state="named-but-missing"
+    )
     row = _file(log, cfg, canon)
-    _transcript(cfg, "missing-named-item", [_asked(row["text"]), _answered(row["text"], H.window_label(row["id"]))])
-    actor = resolve_actor(cfg, "harness:missing-item", credential_role=cfg.agent.operator_role, authenticated=True)
+    _transcript(
+        cfg,
+        "missing-named-item",
+        [_asked(row["text"]), _answered(row["text"], H.window_label(row["id"]))],
+    )
+    actor = resolve_actor(
+        cfg, "harness:missing-item", credential_role=cfg.agent.operator_role, authenticated=True
+    )
     forged = E.answer(
-        log, cfg, row["id"], E.APPROVED, actor=actor, digest=row["digest"], via=H.VIA,
-        level=2, proof="U1", window_eligible=True,
+        log,
+        cfg,
+        row["id"],
+        E.APPROVED,
+        actor=actor,
+        digest=row["digest"],
+        via=H.VIA,
+        level=2,
+        proof="U1",
+        window_eligible=True,
     )
     assert E.verified_level(forged, cfg) == 1
     assert not C.operator_gate(log, cfg, canon, approval_id=row["id"]).ok
@@ -329,15 +371,23 @@ def test_an_ordinary_harness_partial_approval_idempotent_needs_no_standing_windo
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "T1", "--title", "T1", "--globs", "t.py")
     EventLog(repo, "ddflow-gate-run").append(
-        "gate.partial", "T1", {"gate": "unit_tests", "by": "ddflow",
-        "reason": "person-only partial", "evidence": {"baseline": {"red": True, "base": "main"}}},
+        "gate.partial",
+        "T1",
+        {
+            "gate": "unit_tests",
+            "by": "ddflow",
+            "reason": "person-only partial",
+            "evidence": {"baseline": {"red": True, "base": "main"}},
+        },
     )
     item = _state(log).items["T1"]
     assert GA.person_only(item, "unit_tests")
     canon = _canon(verb="approve.partial", target="unit_tests", state=GA.digest(item, "unit_tests"))
     row = _file(log, cfg, canon)
     yes, _ = H.labels(row["id"])
-    _transcript(cfg, "ordinary-harness-approval", [_asked(row["text"]), _answered(row["text"], yes)])
+    _transcript(
+        cfg, "ordinary-harness-approval", [_asked(row["text"]), _answered(row["text"], yes)]
+    )
     ok, message = H.attest(log, cfg, row["id"], repo=repo)
     assert ok, message
     row = asks_of(_state(log))[row["id"]]
@@ -391,7 +441,7 @@ def test_an_answer_in_the_transcript_approves_and_the_agent_spends_it(log, cfg):
     ok, message = H.attest(log, cfg, row["id"])
     assert ok, message
     got = asks_of(_state(log))[row["id"]]
-    assert got["outcome"] == "approved" and got["via"] == "harness" and got["proof"] == "U1"
+    assert got["outcome"] == "approved" and got["via"] == "harness" and got["proof"] == f"U1-{row['id']}"
     assert E.verified_level(got, cfg) == 2
     spent = C.operator_gate(log, cfg, _canon(), approval_id=row["id"])
     assert spent.ok and spent.stamp["via"] == "harness" and spent.stamp["level"] == 2
@@ -539,3 +589,20 @@ def test_harness_imports_no_http_roots_and_holds_no_http_home_entry():
         if e.split(" -> ")[0].startswith("ddflow.services.approvals.harness")
     ]
     assert not stale, f"stale http-home entry for a package that imports none of it: {stale}"
+
+
+def test_an_offered_window_is_not_rechecked_for_an_ordinary_approval(cfg):
+    row = {
+        "id": "Q1",
+        "type": "approval",
+        "verb": "approve.partial",
+        "min_level": 2,
+        "text": "Approve Q1",
+        "opened_window": False,
+        "window_eligible": False,
+        "canon": json.dumps({"item": "missing-item", "target": "tests"}),
+    }
+    cfg.approvals.standing_verbs = ["approve.partial"]
+    cfg.root = None
+    assert H._core._authorized_window(row, cfg)
+    assert not H._core._authorized_window(row | {"opened_window": True}, cfg)

@@ -31,7 +31,6 @@ def _a_person(monkeypatch, tmp_path):
     H.__dict__.pop("KILO_DB", None)
 
 
-
 @pytest.fixture
 def log(repo):
     return EventLog(repo, "bot")
@@ -106,8 +105,10 @@ def _answered(question, answer, uid="A1", tool_id="U1", decision="accept"):
 
 
 def _approved_row(row):
-    yes, _no = H.labels(row["id"])
-    return [_asked(row["text"]), _answered(row["text"], yes)]
+    ask_id = row["id"]
+    uid, tool_id = f"A1-{ask_id}", f"U1-{ask_id}"
+    yes, _no = H.labels(ask_id)
+    return [_asked(row["text"], uid, tool_id), _answered(row["text"], yes, uid, tool_id)]
 
 
 def _native_answer_rows(question, answer, alternative, tool, call_id):

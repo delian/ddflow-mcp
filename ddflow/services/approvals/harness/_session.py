@@ -114,7 +114,6 @@ def _kilo_question_parts_cached(
         return ()
 
 
-
 def scan_kilo(path: str | Path, question: str, marker: str, since: float) -> list[Attested]:
     """Legacy wrapper over the descriptor-owned session scanner, never a guessed second store."""
     declared = _legacy_store_for_path(path)
@@ -290,6 +289,7 @@ def scan_session_store(
     level alias. Typed-only T3 answers never come from this scanner.
     """
     found: list[Attested] = []
+    encoded_marker = json.dumps(marker)[1:-1]
     try:
         parts = _question_parts(store)
     except _SessionReadUnavailable:
@@ -302,7 +302,11 @@ def scan_session_store(
         ):
             continue  # a NULL/malformed time_created/data the SQL filter once dropped: skip, never compare
         created_at = _session_time(created)
-        if created_at is None or created < since * 1000 or marker not in raw:
+        if (
+            created_at is None
+            or created < since * 1000
+            or (marker and marker not in raw and encoded_marker not in raw)
+        ):
             continue
         try:
             data = json.loads(raw)

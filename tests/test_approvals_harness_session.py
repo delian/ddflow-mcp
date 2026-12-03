@@ -42,6 +42,7 @@ def test_a_kilo_question_answer_attests_and_the_agent_spends_it(log, cfg):
     assert ok, message
     got = asks_of(_state(log))[row["id"]]
     assert got["outcome"] == "approved" and got["via"] == "harness" and got["proof"] == "kilo:prt_1"
+    assert got["answered_by"] == "kilo:prt_1"  # descriptor/part provenance, not the DB filename
     assert E.verified_level(got, cfg) == 2
     spent = C.operator_gate(log, cfg, _canon(), approval_id=row["id"])
     assert spent.ok and spent.stamp["via"] == "harness" and spent.stamp["level"] == 2
@@ -274,7 +275,6 @@ def test_legacy_session_lookup_resolves_the_store_matching_each_called_path(
     def rows(path, question_tool, *generation):
         tools.append(question_tool)
         return (("prt_1", 1000, raw),)
-
 
     monkeypatch.setattr(H._session, "_question_parts_cached", rows)
     hits = H.scan_kilo(second, question, "42", 0.0)
@@ -558,14 +558,18 @@ def test_same_timestamp_session_answers_follow_sqlite_row_order(log, cfg):
                 "INSERT INTO part (id, time_created, data) VALUES (?, ?, ?)",
                 (pid, stamp, json.dumps(_kilo_question(question, answer)["data"])),
             )
-    answers = H.scan_session_store(H._SessionStore("kilo", path, "question"), question, row["id"], 0)
+    answers = H.scan_session_store(
+        H._SessionStore("kilo", path, "question"), question, row["id"], 0
+    )
     assert [answer.answer for answer in answers] == [yes, no]
     assert [answer.order for answer in answers] == [0, 1]
     selected = H.find(cfg, row)
     assert selected is not None and selected.answer == no
 
 
-def test_conflicting_same_timestamp_session_answers_fail_closed_without_a_sequence(log, cfg, tmp_path):
+def test_conflicting_same_timestamp_session_answers_fail_closed_without_a_sequence(
+    log, cfg, tmp_path
+):
     import time as _time
 
     _kilo_cfg(cfg)
@@ -614,3 +618,13 @@ def test_legacy_question_parts_retry_a_transient_read_error(cfg, monkeypatch):
 def test_session_cache_is_bounded():
     """Stale generations cannot accumulate without limit in a long-lived process."""
     assert H._question_parts_cached.cache_info().maxsize == 32
+
+
+def test_quoted_markers_survive_the_json_encoded_prefilter(monkeypatch):
+    question = 'Choose "yes" or "no"'
+    store = H._SessionStore("custom", Path("sessions.db"), "question")
+    data = json.dumps(_kilo_question(question, "Approve Q1")["data"])
+    monkeypatch.setattr(H._session, "_question_parts", lambda _store: ((0, 1000, data),))
+    hits = H.scan_session_store(store, question, '"yes"', 0.0)
+    assert [hit.answer for hit in hits] == ["Approve Q1"]
+    assert [hit.tool_use_id for hit in hits] == ["custom:0"]

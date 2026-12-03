@@ -1,9 +1,6 @@
-"""JSONL transcript discovery and exact-question answer extraction.
+"""JSONL transcript discovery and exact-answer extraction.
 
-Ports and adapters: actual JSONL discovery and SQLite storage signatures live in the existing
-``infra.docindex`` read-only filesystem port. Config/harnessreg supply descriptor data and root
-paths; this service only resolves ownership/parses the presented records. Reading environment
-layers belongs to ``adapters.approval_site``, never to harness-specific aliases.
+Reads use ``infra.docindex``; descriptors supply stores. Home lookup uses ``adapters.env``.
 """
 
 from __future__ import annotations
@@ -16,6 +13,7 @@ from math import isfinite
 from pathlib import Path
 from typing import Any
 
+from ....adapters import env as _env
 from ....config import Config
 from ....core import clock
 from ....infra.docindex import is_sqlite_file, transcript_files
@@ -45,13 +43,17 @@ class Attested:
 
 def _resolved(raw: str | Path) -> Path:
     try:
-        path = Path(raw).expanduser()
+        path = Path(raw)
+        if str(path) == "~" or str(path).startswith(("~/", "~\\")):
+            home = _env.DEFAULT.get("HOME") or _env.DEFAULT.get("USERPROFILE")
+            if home:
+                path = Path(home) / str(path)[2:]  # tilde alone is the home directory
         try:
-            return path.resolve()  # collapse a symlink alias: the same store is read once
+            return path.expanduser().resolve()  # aliases of one store are deduplicated
         except (OSError, RuntimeError):
-            return path.absolute()
+            return path.expanduser().absolute()
     except (OSError, RuntimeError, ValueError):
-        return Path("/__ddflow_unresolved_transcript_root__")  # an invalid home names no store
+        return Path("/__ddflow_unresolved_transcript_root__")
 
 
 def _dirs(cfg: Config) -> list[Path]:
@@ -386,6 +388,10 @@ def _latest_with_untimed_rows(
             if i > latest_in_file and physical.answer != hits[winning_index].answer:
                 return None  # after the local dated bound: a different answer may be newest
             continue  # bounded earlier row, or an identical answer that agrees
+        if i <= latest_in_file:
+            if physical.file > hits[winning_index].file:
+                return None  # a later-sorted file has no comparable order with the winner
+            continue  # bounded earlier row in a preceding transcript
         if latest_in_file != winning_index:
             return None  # tied dates across files do not order an unknown-time candidate
         if physical.answer != hits[winning_index].answer:
@@ -418,6 +424,8 @@ def _latest_comparable(hits: list[Attested]) -> Attested | None:
     winning_indices = [i for i in dated if epochs[i] == winning_time]
     if _cross_file_answer_conflict([hits[i] for i in winning_indices]):
         return None  # identical answers agree; different tied answers have no common order
+    if len(dated) == len(hits):
+        return hits[winning_indices[-1]]  # equal times retain native row/file order
     winning_index = winning_indices[-1]
     latest_index = _latest_with_untimed_rows(hits, epochs, winning_time, winning_index)
     return hits[latest_index] if latest_index is not None else None

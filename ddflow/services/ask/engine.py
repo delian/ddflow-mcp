@@ -214,7 +214,7 @@ def answer(  # noqa: PLR0913 -- one keyword per facet of an answer; all keyword-
     question that has them, else 'answered' with the free text in ``text``; ``digest`` is what
         the person saw. ``window_eligible`` is diagnostic context only: the spending path derives
     eligibility from actual item and gate state and never treats this flag as authorization proof.
-"""
+    """
     if actor.source not in ANSWER_SOURCES:
         raise AskRefused(
             f"refusing: answering is a person's act, and {actor.id} acts as an agent "
@@ -416,7 +416,16 @@ def _accepts_state(verifier) -> bool:
         params = inspect.signature(verifier).parameters.values()
     except (TypeError, ValueError):
         return False
-    return any(p.name == "state" or p.kind == inspect.Parameter.VAR_KEYWORD for p in params)
+    return any(
+        p.name == "state"
+        and p.kind
+        in {
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            inspect.Parameter.KEYWORD_ONLY,
+            inspect.Parameter.VAR_KEYWORD,
+        }
+        for p in params
+    )
 
 
 def verified_level(row: dict[str, Any], cfg: Config | None = None, *, state=STATE_UNSET) -> int:
@@ -425,7 +434,7 @@ def verified_level(row: dict[str, Any], cfg: Config | None = None, *, state=STAT
     check = LEVEL_VERIFIERS.get(row.get("via", ""))
     if claimed <= 1 or check is None:
         return 1
-    if state is not STATE_UNSET and _accepts_state(check):
+    if _accepts_state(check):
         believed = check(row, cfg or Config(), state=state)
     else:
         believed = check(row, cfg or Config())
