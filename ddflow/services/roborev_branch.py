@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..config import Config
-from ..config_sections.agent import family_for
+from ..config_sections.agent import family_for, family_name_of
 from ..core import clock
 from ..core.digest import content_digest
 from ..infra import fsio, proc
@@ -328,6 +328,7 @@ def main(argv: list[str] | None = None) -> int:
         hint = (
             ""
             if family_for(r.reviewer, cfg.agent.families)
+            or family_name_of(r.reviewer, cfg.agent.families)
             else (
                 f"\nfamily: unrecognised for {r.reviewer!r}; a gate record with this --model is "
                 f"refused as an unknown reviewer. Map its name to a family under "
