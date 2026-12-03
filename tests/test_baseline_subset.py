@@ -43,3 +43,8 @@ def test_a_text_cut_down_to_its_headline_is_not_an_improvement():
 
 def test_a_repeated_headline_is_not_a_detail_line():
     assert _differs("size ratchet failed\nsize ratchet failed")
+
+
+def test_a_count_in_the_headline_may_shrink_with_the_list():
+    assert not _differs("2 offenders\na.cpp\nc.go", "3 offenders\na.cpp\nb.rs\nc.go")
+    assert _differs("2 problems\na.cpp\nc.go", "3 offenders\na.cpp\nb.rs\nc.go")
