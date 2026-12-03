@@ -237,13 +237,8 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     if isinstance(source, O.Outcome):
         return source
     wt, dirty, outside = source
-    # B352f5d8f05: a branch already on the target with no merge outcome is a landing whose
-    # record died (a busy events lock); it is recorded below, not refused as "nothing ahead".
-    stranded = not allow_empty and cfg.flow.integration != "pr" and _landed_unrecorded(repo, it, wt)
-    refusal = (
-        None
-        if stranded
-        else _landing_refusal(repo, cfg, st, it, wt, dirty, item, allow_dirty, allow_empty)
+    stranded, refusal = _stranded_or_refusal(
+        repo, cfg, st, it, wt, dirty, item, allow_dirty, allow_empty
     )
     if refusal is not None:
         return refusal
@@ -286,8 +281,7 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     # post-merge check ticks for itself (`check_after_merge`).
     renew = LK.renewer(log, cfg, it)
     renew()
-    refreshed = {} if borrowed else _refresh_documents(repo, cfg, wt)
-    branch_head = W.rev(repo, wt.branch) if borrowed else W.head_sha(wt.path)
+    refreshed, branch_head = _refreshed_and_head(repo, cfg, wt, borrowed)
     # The commit above is the one that lands, so `promiscuous` runs it (and not whatever the
     # branch holds by the time the run ends) before any git action on the target.
     proof, unproved = _proof_gate(repo, cfg, log, st, it, item, wt.base, branch_head, on_progress)
@@ -369,6 +363,22 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
         callers=(called_from, shell_cwd),
         on_progress=on_progress,
     )
+
+
+def _refreshed_and_head(repo: Path, cfg, wt, borrowed: bool):
+    """The refreshed documents and the tip that lands: a borrowed branch's own tip, untouched."""
+    if borrowed:
+        return {}, W.rev(repo, wt.branch)
+    return _refresh_documents(repo, cfg, wt), W.head_sha(wt.path)
+
+
+def _stranded_or_refusal(repo, cfg, st, it, wt, dirty, item, allow_dirty, allow_empty):
+    """``(stranded, refusal)``. B352f5d8f05: a branch already on the target with no merge
+    outcome is a landing whose record died (a busy events lock); it is recorded by
+    `_record_stranded`, not refused as "nothing ahead"."""
+    if not allow_empty and cfg.flow.integration != "pr" and _landed_unrecorded(repo, it, wt):
+        return True, None
+    return False, _landing_refusal(repo, cfg, st, it, wt, dirty, item, allow_dirty, allow_empty)
 
 
 def _record_stranded(
