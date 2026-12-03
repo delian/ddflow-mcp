@@ -622,6 +622,15 @@ def _stops_early(tokens: list[str]) -> bool:
     return stops or (inline and not unlimited)
 
 
+def is_compound(command: str) -> bool:
+    """Whether ``command`` is more than one invocation (`a && b`, `a; b`, a pipe, two lines), or
+    cannot be read: a limit appended at its end reaches only the last of them."""
+    try:
+        return sum(1 for segment in _segments(command) if segment) > 1
+    except ValueError:
+        return True
+
+
 def fail_fast(command: str) -> bool:
     """Whether a test command stops at its first failure: `-x`, a cluster holding it (`-qx`) or
     `--exitfirst` turn it on, `--maxfail N` sets the limit (zero is unlimited); as in pytest the

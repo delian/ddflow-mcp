@@ -473,3 +473,27 @@ def test_a_wrapper_that_clears_the_environment_cannot_bring_a_config_fail_fast_b
     code, said = _merge(repo, "T1", {"pkg/calc.py": "def double(x):\n    return 3 * x\n"})
     assert code == 3, said
     assert "tests/test_calc.py::test_double" in said  # it ran, and it failed
+
+
+def test_a_compound_test_command_cannot_be_proved_complete_and_holds(repo: Path) -> None:
+    first = "ALWAYS = True\n\n\ndef test_first():\n    assert 0, 'the repo-wide scan is red'\n"
+    first_id = "tests/test_aaa_guard.py::test_first"
+    command = f"env -u PYTEST_ADDOPTS {PYTEST} && {PYTEST}"
+    _project(
+        repo,
+        {"pytest.ini": "[pytest]\naddopts = -x\n", "tests/test_aaa_guard.py": first},
+        command=command,
+    )
+    head = _commit_files(repo, {"base2.md": "more\n"}, "the red moves")
+    _record(repo, head, {"tests/test_red.py::test_red": "", first_id: "boom"})
+    code, said = _merge(repo, "T1", {"pkg/calc.py": "def double(x):\n    return 3 * x\n"})
+    assert code == 3, said
+    assert "several commands" in said
+
+
+def test_one_invocation_is_not_compound() -> None:
+    from ddflow.services import testselect as TS
+
+    assert not TS.is_compound("uv run pytest tests/ -q --timeout=420 -n 4")
+    assert TS.is_compound("pytest && pytest") and TS.is_compound("pytest -q\npytest")
+    assert TS.is_compound("pytest `x`")  # unreadable: cannot tell
