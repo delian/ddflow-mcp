@@ -170,8 +170,9 @@ def command_layer_evidence(gdef: GateDef, cwd: Path) -> dict[str, Any]:
 def _run_holding_the_suite_lock(
     gdef, cwd, cfg, env, on_tick, tick_s, log_host="", fixed_env=None, nested_caller=""
 ):
-    """(the run, the command run, its workers, seconds queued for the lock or None) of a gate's
-    command. A gate that starts a whole suite holds the host-wide full-suite lock `ci run`
+    """Run the command, returning its invocation, worker data, lock wait and any classified result.
+
+    A gate that starts a whole suite holds the host-wide full-suite lock `ci run`
     takes (several agents' unit_tests gates ran suites at once: Bf37f016693) and reads its
     worker count once the slot is held, with the holder's floor. `SuiteBusy` when none frees."""
     holds = _runs_whole_suite(gdef) and not _runs_nested_ci(gdef.command)
@@ -188,7 +189,7 @@ def _run_holding_the_suite_lock(
         )
         if holds
         else nullcontext()
-    ):
+    ) as sample:
         lock_wait = round(time.monotonic() - queued_at, 6) if holds else None
         command, auto = WK.resolve(gdef.command, cfg, holding_suite=holds)
         timeout_s = WK.timeout_for(gdef.timeout_s, auto, cfg)
@@ -206,7 +207,10 @@ def _run_holding_the_suite_lock(
             on_tick=on_tick if ticking else None,
             tick_s=tick_s if ticking else 0,
         )
-    return p, command, auto, lock_wait
+        verdict = classify_exit(gdef, p.code, p.output) if sample is not None and p.ran else None
+        if sample is not None:
+            sample.completed = verdict is not None and verdict.outcome != GateOutcome.UNAVAILABLE
+    return p, command, auto, lock_wait, verdict
 
 
 def _run_evidence(
@@ -403,7 +407,7 @@ def _run_command_gate_uncached(
         # this thread (process-global bookkeeping is unlocked; roborev 827), and kills the
         # whole process group on timeout (Bed0f5b6d99).
         try:
-            p, command, auto, lock_wait = _run_holding_the_suite_lock(
+            p, command, auto, lock_wait, verdict = _run_holding_the_suite_lock(
                 gdef,
                 cwd,
                 conf,
@@ -430,7 +434,7 @@ def _run_command_gate_uncached(
     # The secret-shaped variable NAMES the command saw or lost (never values), and the mode.
     ev.update(env_evidence(conf))
     _keep_output_log(ev, out, keep_output, log_host)
-    outcome, why = classify_exit(gdef, p.code, out)
+    outcome, why = verdict or classify_exit(gdef, p.code, out)
     if why:
         ev["reason"] = why
     if outcome == "failed":
