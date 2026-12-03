@@ -276,7 +276,9 @@ def test_a_reader_of_the_changed_file_red_on_the_target_still_holds(repo: Path) 
     assert rid in said and "already red" in said
 
 
-def test_a_known_red_that_fails_and_errors_at_teardown_is_still_tolerated(repo: Path) -> None:
+def test_a_known_red_that_also_errors_at_teardown_is_held(repo: Path) -> None:
+    """The target's record shows the failure text only: a second row, the teardown error, is a
+    failure it cannot show to be the same."""
     both = (
         "import pytest\n\nALWAYS = True\n\n\n@pytest.fixture\ndef boom():\n    yield\n"
         "    raise RuntimeError('teardown')\n\n\ndef test_both(boom):\n    assert 0, 'red'\n"
@@ -288,8 +290,8 @@ def test_a_known_red_that_fails_and_errors_at_teardown_is_still_tolerated(repo: 
         repo, head, {"tests/test_red.py::test_red": "", rid: _text_of(repo, "test_both.py", rid)}
     )
     code, said = _merge(repo, "T1", CALC_OK)
-    assert code == 0, said
-    assert "tolerated" in said and rid in said
+    assert code == 3, said
+    assert rid in said
 
 
 def test_fail_fast_is_read_from_clusters_and_a_zero_maxfail() -> None:

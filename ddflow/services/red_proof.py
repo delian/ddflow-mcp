@@ -405,6 +405,39 @@ def _ran_what_it_should(
     return said
 
 
+def _accounted(
+    said: dict[str, Any], ev: dict[str, Any], rows: set[tuple[str, str]], counts: dict[str, int]
+) -> bool:
+    """Whether the failure rows of a FAILED named run account for every failure it counted (a cut
+    list, an unreadable count summary or a missing row proves nothing)."""
+    named = counts.get(FAILED, 0) + counts.get("error", 0)
+    return bool(
+        ev.get("exit") == TESTS_FAILED
+        and said["failing"]
+        and not ev.get("failed_tests_more")
+        and named > 0  # a run whose count summary cannot be read accounts for nothing
+        and len(rows) >= named
+    )
+
+
+def _split_failures(
+    failing: Sequence[str],
+    ev: dict[str, Any],
+    rows: set[tuple[str, str]],
+    red: set[str],
+    digests: Mapping[str, str],
+    held_files: set[str],
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """``(tolerated, held)``: `_tolerated`, and a test that both fails and errors is held (the
+    target's record keeps one failure text per test, so a second row cannot be shown the same)."""
+    tolerated, held = _tolerated(failing, ev, red, digests, held_files)
+    twice = {i for i, _ in rows if sum(1 for j, _ in rows if j == i) > 1}
+    return (
+        tuple(i for i in tolerated if i not in twice),
+        (*held, *(i for i in failing if i in twice and i not in held)),
+    )
+
+
 def _forgive(
     said: dict[str, Any],
     run_said: tuple[dict[str, Any], str],
@@ -416,22 +449,13 @@ def _forgive(
     """``said`` of a FAILED named run, made a pass when every failure is tolerated and every
     failure is named (a cut or unparsed list proves nothing)."""
     ev, output = run_said
-    failing = tuple(said["failing"])
-    named = counts.get(FAILED, 0) + counts.get("error", 0)
     rows = {(f["id"], f["kind"]) for f in FK.failed_tests(output)}  # a test may fail AND error
-    complete = (
-        ev.get("exit") == TESTS_FAILED
-        and failing
-        and not ev.get("failed_tests_more")
-        and named > 0  # a run whose count summary cannot be read accounts for nothing
-        and len(rows) >= named
-    )
-    if not complete:
+    if not _accounted(said, ev, rows, counts):
         return said
     if TS.fail_fast(str(said.get("command", ""))):
         # tests after the first failure may never have run: the covering ones included
         return {**said, "result": PARTIAL, "why": "the command stops at its first failure"}
-    tolerated, held = _tolerated(failing, ev, red, digests, held_files)
+    tolerated, held = _split_failures(tuple(said["failing"]), ev, rows, red, digests, held_files)
     if held:
         reaches = tuple(i for i in held if i in red and i.split("::", 1)[0] in held_files)
         return {**said, "failing": held, "already_red": reaches}
