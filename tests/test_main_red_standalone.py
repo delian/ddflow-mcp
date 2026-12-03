@@ -65,6 +65,18 @@ def _record(repo: Path, sha: str, failing: dict[str, str]) -> None:
     BS.baseline_for(repo, sha, command, lambda: BS.Measured(dict(failing)), keep_days=14)
 
 
+def _red_text(repo: Path, command: str) -> str:
+    """The failure text of the red id as a real run gives it ("" when it passes), which is what
+    the target's suite record is made from."""
+    from ddflow.services.gates import runner as G
+    from ddflow.services.gates.defs import GateDef
+
+    ran = G.run_command_gate(
+        GateDef(id="measure", command=f"{command} tests/test_red.py"), repo, cfg=Config.load(repo)
+    )
+    return str((ran[1].get("failed_reasons") or {}).get(RED_ID, ""))
+
+
 def _project(repo: Path, files: dict[str, str] | None = None, command: str = PYTEST) -> None:
     """A project whose working branch is RED (one new failing id at its head)."""
     run_cli(repo, "init")
@@ -72,7 +84,7 @@ def _project(repo: Path, files: dict[str, str] | None = None, command: str = PYT
     first = _commit_files(repo, {**FILES, **(files or {})}, "sources")
     _record(repo, first, {})
     second = _commit_files(repo, {"base.md": "base\n"}, "base")
-    _record(repo, second, {RED_ID: "bang"})
+    _record(repo, second, {RED_ID: _red_text(repo, command)})
     assert MW.current(repo, Config.load(repo), _state(repo)).red
 
 
@@ -279,7 +291,7 @@ def test_the_whole_suite_queues_for_the_suite_slot_like_unit_tests() -> None:
 
 @pytest.mark.parametrize(
     ("command", "needle"),
-    [("no-such-test-runner-xyz run pytest -q", "not on path"), ("", "not set")],
+    [("no-such-test-runner-xyz run pytest -q", "unavailable"), ("", "not set")],
     ids=["missing-runner", "unset"],
 )
 def test_a_run_that_cannot_happen_is_unavailable(repo: Path, command: str, needle: str) -> None:
@@ -327,7 +339,7 @@ def test_the_tests_run_on_the_source_merged_with_the_target(repo: Path) -> None:
         },
         "the target moves on",
     )
-    _record(repo, head, {RED_ID: "bang", "tests/test_other.py::test_o": "new"})
+    _record(repo, head, {RED_ID: "", "tests/test_other.py::test_o": "new"})
     code, out, err = run_cli(repo, "merge", "T1")
     _held(repo, code, out + err, "tests/test_calc.py::test_double")
 
@@ -466,7 +478,7 @@ def pr_red(repo: Path, tmp_path: Path, monkeypatch):
         fh.write('\n[flow]\nintegration = "pr"\nforge = "github"\n')
     _git(repo, "add", ".ddflow")
     _git(repo, "commit", "-qm", "chore: adopt ddflow")
-    _record(repo, _git(repo, "rev-parse", "HEAD"), {RED_ID: "bang", "tests/x.py::t": "new"})
+    _record(repo, _git(repo, "rev-parse", "HEAD"), {RED_ID: "", "tests/x.py::t": "new"})
     _git(repo, "push", "-q", "origin", "main")
     bindir, state = install(tmp_path, remote)
     monkeypatch.setenv("PATH", f"{bindir}:{Path('/usr/bin')}:{Path('/bin')}")
@@ -612,7 +624,7 @@ def test_a_known_red_of_a_named_test_file_is_never_tolerated(repo: Path) -> None
     )
     run_cli(repo, "config", "gates.unit_tests_hub_importers", "1")
     head = _commit_files(repo, {"base2.md": "more\n"}, "the red moves")
-    _record(repo, head, {RED_ID: "bang", "tests/test_calc.py::test_order": "order"})
+    _record(repo, head, {RED_ID: "", "tests/test_calc.py::test_order": "order"})
     code, said = _merge(repo, "T1", CALC_OK)
     _held(repo, code, said, "already red", "tests/test_calc.py::test_order", "cannot be told")
 
@@ -863,12 +875,13 @@ def test_a_suite_that_never_started_is_not_said_to_have_run(repo: Path) -> None:
 
 
 def test_a_masked_exit_status_cannot_hide_failures(repo: Path) -> None:
-    """`|| true` makes pytest's failures exit 0: the summary still says failed."""
+    """`|| true` makes pytest's failures exit 0 and makes the command two commands: it holds
+    (no run of it can be shown complete), whatever the summary says."""
     _project(
         repo, {"tests/test_far.py": "def test_far():\n    assert 0\n"}, command=f"{PYTEST} || true"
     )
     code, said = _merge(repo, "T1", {"pyproject.toml": "[project]\nname = 'x'\n"})
-    _held(repo, code, said, "unavailable", "exit status")
+    _held(repo, code, said, "unavailable", "several commands")
 
 
 def test_a_command_that_ignores_paths_is_not_a_whole_suite(repo: Path) -> None:
@@ -944,7 +957,7 @@ def test_hold_stops_pr_sync_after_base_turns_red(repo: Path, tmp_path: Path, mon
 
     # Now main turns red and is pushed to origin.
     second = _commit_files(repo, {"base.md": "red\n"}, "base turns red")
-    _record(repo, second, {RED_ID: "bang"})
+    _record(repo, second, {RED_ID: ""})
     _git(repo, "push", "-q", "origin", "main")
 
     # Approve the PR and run pr sync: hold must stop the forge merge.
