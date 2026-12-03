@@ -220,7 +220,53 @@ def _differs(test_id: str, before: dict[str, str] | None, onbase: dict[str, str]
     branch = (before or {}).get(test_id)
     if not branch:
         return False
-    return not _same_failure(branch, base)
+    return not (_same_failure(branch, base) or _subset_lines(branch, base))
+
+
+_COUNT = re.compile(r"[0-9]+")
+
+
+def _shape(head: str) -> str:
+    """``head`` with its numbers blanked."""
+    return _COUNT.sub("\x00", head)
+
+
+def _head_shrinks(branch: str, base: str, removed: int) -> bool:
+    """Same headline apart from numbers, of which at most one differs: it is a count (``3
+    offenders``) that shrank by exactly the ``removed`` detail lines. Any other numeric change
+    (an error code, a shard, a value) is a different failure, not fewer offenders. A number
+    too long to read as a count is conservative (different)."""
+    if _shape(branch) != _shape(base):
+        return False
+    ns = (_COUNT.findall(branch), _COUNT.findall(base))
+    if len(ns[0]) != len(ns[1]):
+        return False
+    moved = [(a, b) for a, b in zip(*ns, strict=True) if a.lstrip("0") != b.lstrip("0")]
+    if not moved:
+        return True
+    try:
+        return len(moved) == 1 and removed > 0 and int(moved[0][1]) - int(moved[0][0]) == removed
+    except ValueError:
+        return False
+
+
+def _subset_lines(branch: str, base: str) -> bool:
+    """Is every detail line of the branch's failure text also a line of the base's (paths and
+    addresses blanked)? A test that lists offenders one per line and now lists FEWER of the
+    base's is improving, so it still reads as failing as on the base (B49da193978). Runner
+    agnostic: it only compares sets of lines, so a format it cannot split changes nothing. The
+    first line is read as a headline: a text cut down to it alone is an aborted run, not fewer
+    offenders, and a bare offender list with no headline stays conservative (different)."""
+    mine = [x.strip() for x in _norm(branch).splitlines() if x.strip()]
+    theirs = [x.strip() for x in _norm(base).splitlines() if x.strip()]
+    # The headline must match (a count may only shrink with the list) and a detail line must remain.
+    if not mine or not theirs:
+        return False
+    details = set(mine[1:]) - {mine[0]}
+    removed = len(theirs) - len(mine)
+    return (
+        bool(details) and details <= set(theirs[1:]) and _head_shrinks(mine[0], theirs[0], removed)
+    )
 
 
 #: pytest cuts a long repr to a fixed length, ``head...tail`` (`_pytest._io.saferepr._ellipsize`).
