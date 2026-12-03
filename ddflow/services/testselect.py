@@ -537,9 +537,10 @@ def _short_cluster_exits_first(token: str) -> bool:
     return False
 
 
-#: Shell syntax outside quotes that this reading does not model (comments, subshells and command
-#: substitution, backticks, escapes and line continuations): a command with any is "cannot tell".
-_UNMODELLED = frozenset("()`#\\")
+#: Shell syntax this reading does not model (comments, subshells, `$` expansions and command
+#: substitution, backticks, escapes and line continuations): outside quotes, and inside double
+#: quotes where `$`, a backtick and a backslash still act, a command with any is "cannot tell".
+_UNMODELLED = frozenset("()`#$\\")
 
 
 def _newlines_as_separators(command: str) -> str:
@@ -550,6 +551,8 @@ def _newlines_as_separators(command: str) -> str:
     quote = ""
     for ch in command:
         if quote:
+            if quote == '"' and ch in "$`\\":
+                raise ValueError(f"unmodelled shell syntax {ch!r} in double quotes")
             quote = "" if ch == quote else quote
             out.append(ch)
         elif ch in _UNMODELLED:
