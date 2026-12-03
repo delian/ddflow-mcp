@@ -677,6 +677,9 @@ def _proves(hit: Attested, proof: Any, cfg: Config | None = None) -> bool:
     name = Path(source).name.lower()
     if owner is None or not (name.startswith("rollout-") and name.endswith(".jsonl")):
         return False
+    holder = _transcript_owner(source)
+    if holder is not None and holder.id != owner.id:
+        return False  # another harness's descriptor root holds this file: not this one's answer
     roots = [*owner.transcripts.root, *(cfg.approvals.transcript_dirs if cfg else ())]
     return _under(source, roots)
 

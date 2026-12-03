@@ -859,3 +859,25 @@ def test_a_legacy_reply_proof_under_a_configured_dir_is_still_accepted(tmp_path,
     hit = H.Attested(f"{H.CODEX_WORK_QUESTION}:c1:0", "y", "2026-10-23T10:00:02Z", str(rollout))
     assert H._proves(hit, hit.tool_use_id, cfg)
     assert not H._proves(hit, hit.tool_use_id)  # no configured dir, no descriptor root
+
+
+def test_a_configured_dir_does_not_let_a_proof_borrow_another_harnesss_transcript(
+    tmp_path, monkeypatch, cfg
+):
+    a_root, b_root = tmp_path / "a", tmp_path / "b"
+    a_root.mkdir()
+    b_root.mkdir()
+    rollout = a_root / "rollout-1.jsonl"
+    rollout.write_text("{}\n")
+    monkeypatch.setattr(
+        H.harnessreg,
+        "load",
+        lambda: [
+            SimpleNamespace(id="a", transcripts=SimpleNamespace(root=(str(a_root),))),
+            SimpleNamespace(id="b", transcripts=SimpleNamespace(root=(str(b_root),))),
+        ],
+    )
+    cfg.approvals.transcript_dirs = [str(a_root)]
+    hit = H.Attested(f"{H.CODEX_WORK_QUESTION}:c1:0", "y", "2026-10-23T10:00:02Z", str(rollout))
+    assert H._proves(hit, "a:c1:0", cfg)
+    assert not H._proves(hit, "b:c1:0", cfg)
