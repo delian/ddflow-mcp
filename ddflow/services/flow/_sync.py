@@ -25,6 +25,7 @@ from ..cleanup import dispose_tree
 from ..gates import failed_review as GO
 from ..gates import measured as GR
 from ..gates import runner as GL
+from ..lanes.chain_writes import record_terminal
 from ._core import _state, back_merge_targets, target
 from ._cut import _sync_releases
 from ._report import Change, SyncReport
@@ -202,10 +203,12 @@ def _settle_merged(
     # D-failed-review-gate: the same refusal `complete` applies; a merge is a fact, this is not.
     v.blockers += GO.failed_review_blockers(st, cfg, it.id, G.load_gates(repo, cfg))
     if v.may_complete:
-        log.append(
+        record_terminal(
+            log,
             "item.completed",
             it.id,
             {"sha": sha, "kind": it.kind, "forced": False, "overridden": [], "pr": info.url},
+            chain_ledger=cfg.lanes.chain_ledger,
         )
         rep.changes.append(Change(it.id, "completed", sha[:12], info.url))
     else:

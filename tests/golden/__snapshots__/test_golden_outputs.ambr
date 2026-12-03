@@ -3288,6 +3288,9 @@
           Gates, besides ci and (by `[merge_queue].run_unit_tests`) unit_tests, that
           the integrator runs itself for a released item when they carry no passed
           outcome. Every other gate must carry an outcome before release.
+      lanes.chain_ledger = True   [default]
+          Record ordered lane assignments and their cursor as work completes; show
+          them in `ddflow lanes --json`.
       lanes.chain_max_items = 6   [default]
           Most items one lane chain holds (`ddflow next` / `ddflow dispatch`
           `chains`). Items that depend on each other, or write the same files, are
