@@ -231,7 +231,8 @@ def _head_shrinks(branch: str, base: str) -> bool:
     (``3 offenders``) shrinks with the list, while a larger number is a different failure."""
     if _COUNT.sub("#", branch) != _COUNT.sub("#", base):
         return False
-    return all(int(a) <= int(b) for a, b in zip(_COUNT.findall(branch), _COUNT.findall(base)))
+    ns = (_COUNT.findall(branch), _COUNT.findall(base))
+    return all(int(a) <= int(b) for a, b in zip(*ns, strict=True))
 
 
 def _subset_lines(branch: str, base: str) -> bool:
