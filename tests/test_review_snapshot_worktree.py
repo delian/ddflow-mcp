@@ -49,7 +49,7 @@ def test_author_commit_during_command_review_does_not_invalidate_snapshot(
     tree = _claim_change(repo, command)
     initial_sha = git_raw(tree, "rev-parse", "HEAD").strip()
     (tree / "a.py").write_text("VALUE = 2\n")
-    capture = review_api.capture_review_edits
+    capture = review_api._capture_review_edits
     start = engine._RUNNER.start
     committed = False
     author_lock = Lock()
@@ -69,7 +69,7 @@ def test_author_commit_during_command_review_does_not_invalidate_snapshot(
                 committed = True
         return start(*args, **kwargs)
 
-    monkeypatch.setattr(review_api, "capture_review_edits", capture_then_author_saves)
+    monkeypatch.setattr(review_api, "_capture_review_edits", capture_then_author_saves)
     monkeypatch.setattr(engine._RUNNER, "start", start_with_author_commit)
     result = review(repo, item="T1", called_from=repo)
 

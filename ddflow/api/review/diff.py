@@ -18,7 +18,7 @@ _NOISE_PREFIXES = (".ddflow/events/",)
 
 
 @dataclass(frozen=True)
-class ReviewSource:
+class _ReviewSource:
     worktree: Path | None = None
     branch: str = ""
     chosen: str = ""
@@ -28,18 +28,18 @@ class ReviewSource:
     exclude: tuple[str, ...] = ()
 
 
-def review_source(
+def _review_source(
     repo: Path, cfg, st, item: str, branch: str, called_from: Path | None
-) -> ReviewSource:
+) -> _ReviewSource:
     """Select the source for the diff and the command reviewer's checkout."""
     if not item:
-        return ReviewSource()
+        return _ReviewSource()
     it = st.items.get(item)
     worktree = W.load_path(repo, it.worktree) if it and it.worktree else None
     if not branch and worktree is not None and worktree.exists():
-        return ReviewSource(worktree=worktree, exclude=_NOISE_PREFIXES)
+        return _ReviewSource(worktree=worktree, exclude=_NOISE_PREFIXES)
     branch, chosen, early = _review_branch(repo, cfg, st, it, item, branch, called_from)
-    return ReviewSource(branch=branch, chosen=chosen, refusal=early, exclude=SELF_MANAGED)
+    return _ReviewSource(branch=branch, chosen=chosen, refusal=early, exclude=SELF_MANAGED)
 
 
 def commit_diff(repo: Path, sha: str) -> tuple[str, str]:
@@ -121,7 +121,7 @@ def diff_for(
     branch: str = "",
     called_from: Path | None = None,
     *,
-    source: ReviewSource | None = None,
+    source: _ReviewSource | None = None,
 ) -> tuple[str, str]:
     """(diff, how) for an item: its worktree branch vs base, plus tracked edits.
 
@@ -143,7 +143,7 @@ def diff_for(
     own bookkeeping.
     """
     base = base or cfg.worktree.base_ref or W.default_branch(repo)
-    source = source or review_source(repo, cfg, st, item, branch, called_from)
+    source = source or _review_source(repo, cfg, st, item, branch, called_from)
     if not item:
         return _captured(source.snapshot or repo, f"working tree in {repo}")
     it = st.items.get(item)

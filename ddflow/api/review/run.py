@@ -15,8 +15,8 @@ from ...services import review as RV
 from ...services import review_exclude as REX
 from ...services import review_manifest as RM
 from ...services.gates import running as RUN
-from ...services.gates.reviewers import capture_review_edits, reviewer_snapshot
 from ...services.gates.rounds import delta_rounds as _delta_rounds
+from ...services.review.snapshot import _capture_review_edits, _reviewer_snapshot
 from .._base import _load
 from ..lifecycle.author import _author_model
 from ..review_supersede import round_evidence
@@ -29,9 +29,9 @@ from .context import (
 )
 from .delta import _head_of
 from .diff import (
-    ReviewSource,
+    _review_source,
+    _ReviewSource,
     diff_for,  # noqa: F401  (legacy alias read by callers and tests)
-    review_source,
 )
 from .failover import run_reviewers as _run_reviewers
 from .findings import _announce_rerun
@@ -139,7 +139,7 @@ def review(  # noqa: PLR0913 -- what to diff is one of commit | branch | the ite
         RUN.clear_started(marker)
 
 
-def _review_edits(revs, tree: Path, head: str, source: ReviewSource | None, delta: bool):
+def _review_edits(revs, tree: Path, head: str, source: _ReviewSource | None, delta: bool):
     if (
         head
         and source is not None
@@ -147,7 +147,7 @@ def _review_edits(revs, tree: Path, head: str, source: ReviewSource | None, delt
         and not source.branch
         and any(r.kind == "command" for r in revs)
     ):
-        return capture_review_edits(
+        return _capture_review_edits(
             tree,
             head,
             include_untracked=source.worktree is None and not delta,
@@ -156,10 +156,18 @@ def _review_edits(revs, tree: Path, head: str, source: ReviewSource | None, delt
     return None
 
 
+def _captures_delta(it, gate: str, chunks, base: str, delta: bool) -> bool:
+    if delta:
+        return True
+    if it is None or not chunks or base:
+        return False
+    return bool(_prior_evidence(it.gates.get(gate)).get("delta_from"))
+
+
 @contextmanager
 def _frozen_review_source(
-    revs, tree: Path, head: str, source: ReviewSource | None, edits
-) -> Iterator[tuple[ReviewSource | None, str]]:
+    revs, tree: Path, head: str, source: _ReviewSource | None, edits
+) -> Iterator[tuple[_ReviewSource | None, str]]:
     """Compute a command review's diff and its path evidence from the captured edits."""
     if source is None or not any(r.kind == "command" for r in revs):
         yield source, ""
@@ -169,11 +177,11 @@ def _frozen_review_source(
         yield source, ""
         return
     timeout_s = max(r.timeout_s for r in revs if r.kind == "command")
-    with reviewer_snapshot(tree, head, edits, timeout_s) as (snapshot, error):
+    with _reviewer_snapshot(tree, head, edits, timeout_s) as (snapshot, error):
         yield replace(source, snapshot=snapshot), error
 
 
-def _snapshot_subject(it, source: ReviewSource | None):
+def _snapshot_subject(it, source: _ReviewSource | None):
     if it is not None and source is not None and source.snapshot is not None:
         return replace(it, worktree=str(source.snapshot))
     return it
@@ -187,7 +195,7 @@ def _run_in_review_tree(reviewer, tree: Path, head: str, capture, run):
         return RV.ReviewResult(
             reviewer.name, reviewer.model, reviewer.resolved_family(), reason=capture_error
         )
-    with reviewer_snapshot(tree, head, edits, reviewer.timeout_s) as (snapshot, error):
+    with _reviewer_snapshot(tree, head, edits, reviewer.timeout_s) as (snapshot, error):
         if snapshot is None:
             return RV.ReviewResult(
                 reviewer.name, reviewer.model, reviewer.resolved_family(), reason=error
@@ -346,10 +354,12 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
     # The head the diff is taken from, captured BEFORE the diff (B4f5be8179f): a commit
     # landing in between is then in the diff AND after this head, so it is reviewed again
     # by the next delta rather than counted as reviewed by none.
-    source = None if commit else review_source(repo, cfg, st, item, branch, called_from)
+    source = None if commit else _review_source(repo, cfg, st, item, branch, called_from)
     taken = _head_of(repo, it, source.branch if source else branch, commit)
     tree = (source.worktree if source else None) or repo
-    review_edits = _review_edits(revs, tree, taken, source, delta)
+    review_edits = _review_edits(
+        revs, tree, taken, source, _captures_delta(it, gate, chunks, base, delta)
+    )
     sargs: dict[str, Any] = {
         "item": item,
         "gate": gate,

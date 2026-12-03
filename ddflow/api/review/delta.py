@@ -8,7 +8,7 @@ from typing import Any
 from ...infra import worktree as W
 from ...services.enforce import SELF_MANAGED
 from ...services.review_noise import registered_submodules, without_stray_gitlinks
-from .diff import _NOISE_PATHSPEC, _NOISE_PREFIXES, ReviewSource, commit_diff, diff_for
+from .diff import _NOISE_PATHSPEC, _NOISE_PREFIXES, _ReviewSource, commit_diff, diff_for
 from .records import _last_review, _prior_evidence
 
 _DELTA_CUT_HOW = "the delta since "  # `diff_source` of a --chunk re-run cut from a delta
@@ -138,7 +138,7 @@ def _delta_scope(
     base: str = "",
     *,
     worktrees_enabled: bool = True,
-    source: ReviewSource | None = None,
+    source: _ReviewSource | None = None,
 ) -> tuple[str, str, str]:
     """(diff, how, why not) for `--delta`: the item's own changes since the recorded
     review's head -- never what a merge brought in from ``base`` (Bccf6d1aec7)."""
@@ -253,7 +253,7 @@ def _delta_diff(
     base: str = "",
     *,
     worktrees_enabled: bool = True,
-    source: ReviewSource | None = None,
+    source: _ReviewSource | None = None,
 ) -> str:
     """What the item changed since `head`: its branch or tree against that commit --
     against `head` merged with ``base``'s incoming work when the branch merged ``base``
