@@ -9,6 +9,11 @@ A managed worker given an item implements that item itself. It never delegates o
 ## 1. Pin down what is delegated
 
 - One ddflow item per worker. If the work has no item yet, triage and file it first (`ddflow task add <id> --title ... --needs ... --globs ...`, MCP `ddflow_task action=add`), in the right phase, with dependencies, tags and non-overlapping write globs.
+- If a selected or paused item reports drift, apply **Reconcile drift before work** in the
+  shared driver. Preserve the worktree and coordinate with its live owner through a bounded
+  wait and a named follow-up. When a worker takes the item, have it sync the recorded base
+  and check upstream evidence before editing. Verify a full existing landing before retiring
+  a duplicate.
 - Pick the worker harness and model with the operator if they did not say; never pick a model the operator has not named or configured. The planned worktree, claim, gates, telemetry and recovery belong to that item, not to your control session.
 {% if scope %}- The operator named `{{ scope }}`: its first word may be an item id or a worker harness; the rest is guidance for the worker's brief.
 {% endif %}
