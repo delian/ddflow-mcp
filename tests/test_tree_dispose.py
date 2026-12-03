@@ -216,6 +216,21 @@ def test_finished_lane_cleanup_explains_an_unreadable_recorded_base(repo):
     assert "could not verify merged state against integration" in out.reason
 
 
+def test_finished_lane_cleanup_requires_confirmed_branch_removal(repo, monkeypatch):
+    tree = _released_tree(repo)
+    assert run_cli(repo, "claim", "T1", agent="worker")[0] == OK
+    assert run_cli(tree, "abandon", "T1", "--reason", "fixture", agent="worker")[0] == OK
+    assert run_cli(repo, "config", "--set", "worktree.dispose_finished", "false")[0] == OK
+    assert tree.exists()
+    reads = iter((True, False))
+    with monkeypatch.context() as patch:
+        patch.setattr(W, "branch_exists", lambda *_: next(reads))
+        out = api.cleanup(repo, item="T1", apply=True, agent="sweeper")
+
+    assert tree.exists() and branch_exists(repo, "ddflow/T1")
+    assert out.exit == 2 and out.data["performed"] == []
+
+
 def test_onboard_apply_records_the_tree_it_removed(repo):
     tree = _released_tree(repo)
     ON.apply(repo, [str(tree)])

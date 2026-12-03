@@ -66,22 +66,18 @@ def _cleanup_finished(
             return O.refused("cleanup", f"Unknown item {item}.", **data)
         if current.lease or not (current.terminal or current.removed):
             return O.refused("cleanup", f"{item} must be finished and released.", **data)
-        had_branch = bool(current.branch and W.branch_exists(repo, current.branch))
-        removed, why = CL.dispose_finished(
-            repo, cfg, log, current, callers=(called_from, Path.cwd())
-        )
-        branch_removed = had_branch and not W.branch_exists(repo, current.branch)
-    if removed or branch_removed:
-        message = (
-            f"Removed the finished worktree of {item}."
-            if removed
-            else f"Removed the merged local branch {current.branch}."
-        )
-        if removed and why:
-            message += f" {why}"
-        data["performed"] = [message]
-        return O.ok("cleanup", **data)
-    return O.nothing("cleanup", why or f"No eligible finished worktree remains for {item}.", **data)
+        disposed = CL.dispose_finished(repo, cfg, log, current, callers=(called_from, Path.cwd()))
+    if not disposed.removed:
+        reason = disposed.reason or f"No eligible finished worktree remains for {item}."
+        return O.nothing("cleanup", reason, **data)
+    if disposed.removed == "worktree":
+        message = f"Removed the finished worktree of {item}."
+        if disposed.reason:
+            message += f" {disposed.reason}"
+    else:
+        message = f"Removed the merged local branch {current.branch}."
+    data["performed"] = [message]
+    return O.ok("cleanup", **data)
 
 
 def cleanup(
