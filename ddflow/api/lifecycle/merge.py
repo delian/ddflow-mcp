@@ -376,7 +376,13 @@ def _stranded_or_refusal(repo, cfg, st, it, wt, dirty, item, allow_dirty, allow_
     """``(stranded, refusal)``. B352f5d8f05: a branch already on the target with no merge
     outcome is a landing whose record died (a busy events lock); it is recorded by
     `_record_stranded`, not refused as "nothing ahead"."""
-    if not allow_empty and cfg.flow.integration != "pr" and _landed_unrecorded(repo, it, wt):
+    clean = allow_dirty or not dirty  # a dirty tree is refused as for any landing
+    if (
+        clean
+        and not allow_empty
+        and cfg.flow.integration != "pr"
+        and _landed_unrecorded(repo, it, wt)
+    ):
         return True, None
     return False, _landing_refusal(repo, cfg, st, it, wt, dirty, item, allow_dirty, allow_empty)
 

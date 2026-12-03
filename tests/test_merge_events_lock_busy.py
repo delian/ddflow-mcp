@@ -77,3 +77,24 @@ def test_a_rerun_records_a_merge_that_landed_without_its_outcome(repo, monkeypat
     assert out.exit == 0, out
     assert _merge_gate(repo).outcome == "passed"
     assert fold(EventLog(repo).read_all(), strict=False).items["T1"].merged_sha
+
+
+def test_a_rerun_refuses_a_dirty_tree_even_when_the_branch_already_landed(repo, monkeypatch):
+    _setup(repo)
+    run_cli(repo, "config", "--set", "lease.record_lock_wait_s", "0")
+    seen = _busy_after_landing(monkeypatch, times=-1)
+    try:
+        do_merge(repo, "T1", agent="a1")
+    except Exception:  # the half-written merge is the setup
+        pass
+    assert seen["hit"]
+    seen["left"] = 0
+    tree = next(Path(repo, ".ddflow", "worktrees").glob("T1"), None) or next(
+        Path(repo).glob("**/T1"), None
+    )
+    assert tree is not None
+    (tree / "docs" / "note.md").write_text("uncommitted\n")
+    out = do_merge(repo, "T1", agent="a1")
+    assert out.exit != 0, out
+    assert (tree / "docs" / "note.md").read_text() == "uncommitted\n"
+    assert _merge_gate(repo) is None or _merge_gate(repo).outcome != "passed"

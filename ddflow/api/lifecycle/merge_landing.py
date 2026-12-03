@@ -11,8 +11,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ...adapters.clock import DEFAULT as CLOCK
 from ...core import outcome as O
 from ...infra import worktree as W
+from ...infra.log._lock import AppendLockTimeout
 from ...services import eventcommit as EC
 from ...services import flow as FS
 from ...services import gates as G
@@ -24,7 +26,6 @@ from ...services.cleanup import dispose_tree, stands_in
 from ...services.gates import failed_gate as OC
 from ...services.gates import failed_review as GO
 from ...services.gates import measured as GM
-from ...services.gates.hand_approve import _append_outcome
 
 
 class _PatientLog:
@@ -44,9 +45,17 @@ class _PatientLog:
         return getattr(self._log, name)
 
     def append(self, kind: str, subject: str, data: Any = None, **kw: Any) -> Any:
-        if "lock_timeout_s" in kw:
+        """The real append, every argument kept, its busy lock retried until the budget is spent."""
+        if "lock_timeout_s" in kw or self._wait_s <= 0:
             return self._log.append(kind, subject, data, **kw)
-        return _append_outcome(self._log, kind, subject, data or {}, wait_s=self._wait_s)
+        deadline = CLOCK.monotonic() + self._wait_s
+        while True:
+            left = max(0.0, deadline - CLOCK.monotonic())
+            try:
+                return self._log.append(kind, subject, data, lock_timeout_s=left, **kw)
+            except AppendLockTimeout:
+                if deadline - CLOCK.monotonic() <= 0:
+                    raise
 
 
 def patient(log: Any, cfg: Any) -> Any:
