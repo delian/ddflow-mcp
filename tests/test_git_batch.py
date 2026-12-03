@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -83,7 +84,7 @@ def _command_form(argv) -> str:
     a = [str(x) for x in argv]
     if len(a) > 2 and a[1] == "-C":
         a = [a[0], *a[3:]]
-    return _OID.sub("<oid>", " ".join(a))
+    return _OID.sub("<oid>", shlex.join(a))
 
 
 def spawn_signature(argv_list) -> str:
@@ -110,6 +111,8 @@ def test_spawn_signature_ignores_object_ids_but_not_real_differences():
     assert spawn_signature(one) == spawn_signature(two)
     assert spawn_signature(one) != spawn_signature(fixture("a" * 40, extra=True))
     assert "a" * 40 not in spawn_signature(one)
+    # argument boundaries are part of the command form
+    assert spawn_signature([["git", "log", "a b"]]) != spawn_signature([["git", "log", "a", "b"]])
     # a short hex-looking argument is a command difference, not an object id
     assert spawn_signature([["git", "x", "deadbee"]]) != spawn_signature([["git", "x", "cafebab"]])
 
