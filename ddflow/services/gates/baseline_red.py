@@ -224,12 +224,17 @@ def _differs(test_id: str, before: dict[str, str] | None, onbase: dict[str, str]
 
 
 _COUNT = re.compile(r"\d+")
-_PLURAL = re.compile(r"(?<=[a-z])s\b")
 
 
 def _shape(head: str) -> str:
-    """``head`` with numbers blanked and a plural ``s`` dropped (``1 offender``, ``3 offenders``)."""
-    return _PLURAL.sub("", _COUNT.sub("#", head))
+    """``head`` with its numbers blanked."""
+    return _COUNT.sub("#", head)
+
+
+def _num_le(a: str, b: str) -> bool:
+    """``a <= b`` for digit strings, without ``int`` (its digit limit raises on long runs)."""
+    a, b = a.lstrip("0"), b.lstrip("0")
+    return (len(a), a) <= (len(b), b)
 
 
 def _head_shrinks(branch: str, base: str) -> bool:
@@ -238,7 +243,7 @@ def _head_shrinks(branch: str, base: str) -> bool:
     if _shape(branch) != _shape(base):
         return False
     ns = (_COUNT.findall(branch), _COUNT.findall(base))
-    return len(ns[0]) == len(ns[1]) and all(int(a) <= int(b) for a, b in zip(*ns, strict=True))
+    return len(ns[0]) == len(ns[1]) and all(_num_le(a, b) for a, b in zip(*ns, strict=True))
 
 
 def _subset_lines(branch: str, base: str) -> bool:

@@ -60,8 +60,9 @@ def test_a_blank_failure_text_is_different_and_never_raises():
     assert _differs("  \n \n")
 
 
-def test_an_inflected_count_headline_may_shrink_with_the_list():
-    assert not _differs("1 offender\na.cpp", "3 offenders\na.cpp\nb.rs\nc.go")
+def test_a_huge_number_in_the_headline_never_raises():
+    assert _differs("9" * 5000 + " offenders\na.cpp", "2 offenders\na.cpp\nb.rs")
+    assert not _differs("1" + "0" * 4999 + " x\na.cpp", "9" * 5000 + " x\na.cpp\nb.rs")
 
 
 def test_a_literal_hash_in_a_headline_is_not_read_as_a_number_and_never_raises():
