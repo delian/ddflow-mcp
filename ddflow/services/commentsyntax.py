@@ -156,27 +156,29 @@ def _directives(rows: list[tuple[str, str]]) -> list[tuple[str, int, int]]:
     return found
 
 
+def _unreadable(before: str, after: str, syn: Syntax) -> bool:
+    """Whether either text holds something the whole-line rule cannot read safely: a language
+    veto (a cgo preamble), a line splice, a possible multi-line string, a unicode escape (Java
+    reads those before comments)."""
+    for text in (before, after):
+        if any(v in text for v in syn.veto) or "\\u" in text or _splices(text):
+            return True
+        if _may_hold_multiline_string(text, syn):
+            return True
+    return False
+
+
 def text_kind(before: str, after: str, syn: Syntax) -> str:
-    """ "comment" when ``before`` and ``after`` differ only in blank lines and plain whole-line
-    comments, "docstring" when doc comments differ too, else "" (anything else, or anything the
-    rule cannot read, is behaviour)."""
-    if syn.exact or (not syn.line and not syn.block):
-        return ""
-    if any(v in before or v in after for v in syn.veto):
-        return ""
-    if _splices(before) or _splices(after):
-        return ""
-    if _may_hold_multiline_string(before, syn) or _may_hold_multiline_string(after, syn):
-        return ""
-    if "\\u" in before or "\\u" in after:  # Java-style unicode escapes act before comments do
+    """ "comment" when ``before`` and ``after`` differ only in plain whole-line comments edited in
+    place, "docstring" when doc comments differ too, else "" (anything else, or anything the rule
+    cannot read, is behaviour)."""
+    if syn.exact or (not syn.line and not syn.block) or _unreadable(before, after, syn):
         return ""
     one = _classify(before.splitlines(), syn)
     two = _classify(after.splitlines(), syn)
     # Edited IN PLACE: the same lines, each of the same kind. Adding, removing or turning a line
     # into a blank or a comment moves code (`__LINE__`, a Go build constraint's blank line).
-    if [k for k, _ in one] != [k for k, _ in two]:
-        return ""
-    if _directives(one) != _directives(two):
+    if [k for k, _ in one] != [k for k, _ in two] or _directives(one) != _directives(two):
         return ""
     if _residue(one, {"plain", "doc"}) != _residue(two, {"plain", "doc"}):
         return ""
