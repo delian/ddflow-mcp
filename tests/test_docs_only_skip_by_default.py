@@ -206,7 +206,7 @@ def test_a_test_that_reads_a_changed_test_file_runs_with_it(repo):
 from ddflow.services import commentsyntax as CSX  # noqa: E402
 
 RUST_OLD = "// old note\nfn main() {\n    run();\n}\n"
-RUST_NEW = "// new note\n\n\nfn main() {\n    run();\n}\n"
+RUST_NEW = "// new note\nfn main() {\n    run();\n}\n"
 
 
 def _kind(path: str, old: str, new: str) -> str:
@@ -228,6 +228,8 @@ def test_a_doc_comment_edit_is_docstring_kind_not_comment():
 
 def test_code_trailing_comments_and_formatting_are_never_trivial_off_python():
     assert _kind("a.go", "x := 1\n", "x := 2\n") == ""
+    assert _kind("a.go", "x := 1 // a\n", "x := 1 // b\n") == ""
+    assert _kind("a.go", "x:=1\n", "x := 1\n") == ""
     assert _kind("a.go", "x := 1 // a\n", "x := 1 // b\n") == ""  # trailing: unreadable
     assert _kind("a.go", "x := 1\n", "x  :=  1\n") == ""  # format-only: not proven
     assert _kind("a.rs", "fn a() {}\n", "fn a() {}\nfn b() {}\n") == ""
@@ -428,3 +430,46 @@ def test_a_test_that_globs_the_docs_tree_is_found_for_a_changed_doc(repo):
     assert run_cli(repo, "claim", "T1", agent="a1")[0] == 0
     _add_commit(_tree(repo), "docs/x.md", "words\n")
     assert "unit_tests" in _status(repo, cfg).pipeline
+
+
+def test_comment_edits_must_keep_every_line_where_it_is():
+    assert (
+        _kind(
+            "a.c",
+            'int x;\n_Static_assert(__LINE__ == 2, "b");\n',
+            '// n\nint x;\n_Static_assert(__LINE__ == 2, "b");\n',
+        )
+        == ""
+    )
+    old = "// +build ignore\n\npackage p\n"
+    assert _kind("a.go", old, "// +build ignore\n// note\npackage p\n") == ""
+    assert _kind("a.go", "// a\nfunc f() {}\n", "// b\nfunc f() {}\n") == "comment"
+
+
+def test_unicode_escapes_and_executed_doc_examples_are_never_trivial():
+    old = "class A {\n// harmless\n}\n"
+    assert _kind("A.java", old, "class A {\n// \\u000a static {}\n}\n") == ""
+    rs = "/// ```\n/// assert!(true);\n/// ```\nfn a() {}\n"
+    assert _kind("a.rs", rs, rs.replace("true", "false")) == ""
+
+
+def test_a_scalastyle_comment_and_a_root_walking_test(repo):
+    assert _kind("a.scala", "// scalastyle:off\nval a = 1\n", "// scalastyle:on\nval a = 1\n") == ""
+    from ddflow.services.docsonly import _walks
+
+    assert _walks('for p in Path(".").rglob("*.md"): pass', "docs/guide/x.md")
+
+
+def test_a_python_suppression_moved_inside_one_statement_is_not_trivial(repo):
+    cfg = _with_ci(Config.load(repo))
+    old = "x = (\n    missing  # noqa: F821\n)\n"
+    new = "x = (  # noqa: F821\n    missing\n)\n"
+    it = _worktree_change(repo, "src/mod.py", old, new)
+    assert not diff_is_trivial(it, cfg, repo, _paths(repo, it))
+
+
+def test_a_python_doctest_docstring_edit_is_not_trivial(repo):
+    cfg = _with_ci(Config.load(repo))
+    old = 'def f():\n    """\n    >>> f()\n    1\n    """\n    return 1\n'
+    it = _worktree_change(repo, "src/mod.py", old, old.replace("f()\n    1", "f()\n    2"))
+    assert not diff_is_trivial(it, cfg, repo, _paths(repo, it))

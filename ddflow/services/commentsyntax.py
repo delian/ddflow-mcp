@@ -56,7 +56,7 @@ SYNTAXES: tuple[Syntax, ...] = (
 DIRECTIVE = re.compile(
     r"noqa|type:|pragma|pylint|nosec|fmt:|isort:|ruff:|mypy:|pyright:|coding[:=]|flake8|bandit"
     r"|nolint|eslint|prettier|clang-|cppcheck|rustfmt|clippy|go:|\+build|@ts-|@flow|jshint"
-    r"|istanbul|c8 |webpack|sourceMappingURL|#\s*(?:include|define|if|region|line|undef|error|warning)|safety:|checkstyle|spotbugs|sonar|codeql|swift-tools|gofmt|staticcheck|lint|(?://|/\*)\s*line\b",
+    r"|istanbul|c8 |webpack|sourceMappingURL|#\s*(?:include|define|if|region|line|undef|error|warning)|safety:|scalastyle|noinspection|@formatter|v8 ignore|nosonar|coverage|checkstyle|spotbugs|sonar|codeql|swift-tools|gofmt|staticcheck|lint|(?://|/\*)\s*line\b",
     re.IGNORECASE,
 )
 
@@ -168,12 +168,19 @@ def text_kind(before: str, after: str, syn: Syntax) -> str:
         return ""
     if _may_hold_multiline_string(before, syn) or _may_hold_multiline_string(after, syn):
         return ""
+    if "\\u" in before or "\\u" in after:  # Java-style unicode escapes act before comments do
+        return ""
     one = _classify(before.splitlines(), syn)
     two = _classify(after.splitlines(), syn)
+    # Edited IN PLACE: the same lines, each of the same kind. Adding, removing or turning a line
+    # into a blank or a comment moves code (`__LINE__`, a Go build constraint's blank line).
+    if [k for k, _ in one] != [k for k, _ in two]:
+        return ""
     if _directives(one) != _directives(two):
+        return ""
+    if _residue(one, {"plain", "doc"}) != _residue(two, {"plain", "doc"}):
         return ""
     if _residue(one, {"plain"}) == _residue(two, {"plain"}):
         return "comment"
-    if _residue(one, {"plain", "doc"}) == _residue(two, {"plain", "doc"}):
-        return "docstring"
-    return ""
+    docs = " ".join(t for kind, t in one + two if kind == "doc")
+    return "" if ("```" in docs or ">>>" in docs) else "docstring"  # an executed example

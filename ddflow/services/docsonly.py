@@ -180,7 +180,7 @@ def _py_ast_equal(before: bytes, after: bytes, docstrings: bool = False) -> bool
     return seen is not None and seen == _directives(after)
 
 
-def _directives(src: bytes) -> list[tuple[str, int, bool]] | None:
+def _directives(src: bytes) -> list[tuple[str, tuple[int, int], bool]] | None:
     """The comments of ``src`` that a tool reads, each with the ordinal of the statement it
     attaches to (the one it trails, else the next one) and whether it trails code. Two sources
     with equal parse trees agree on the ordinal exactly when a suppression still guards the same
@@ -191,7 +191,7 @@ def _directives(src: bytes) -> list[tuple[str, int, bool]] | None:
             (n for n in ast.walk(tree) if isinstance(n, ast.stmt)),
             key=lambda n: (n.lineno, n.col_offset),
         )
-        found: list[tuple[str, int, bool]] = []
+        found: list[tuple[str, tuple[int, int], bool]] = []
         for t in tokenize.tokenize(io.BytesIO(src).readline):
             if t.type != tokenize.COMMENT or not CS.DIRECTIVE.search(t.string):
                 continue
@@ -203,18 +203,18 @@ def _directives(src: bytes) -> list[tuple[str, int, bool]] | None:
         return None
 
 
-def _attached(stmts: list, line: int, trailing: bool) -> int:
-    """Ordinal in ``stmts`` (sorted by position) of the statement a comment on ``line`` attaches
-    to: the innermost one spanning the line when it trails code, else the first one after it;
-    -1 when there is none."""
+def _attached(stmts: list, line: int, trailing: bool) -> tuple[int, int]:
+    """(ordinal in ``stmts``, line offset into it) of the statement a comment on ``line``
+    attaches to: the innermost one spanning the line when it trails code, else the first one
+    after it; (-1, 0) when there is none. The offset tells lines of one statement apart."""
     at = -1
     for i, n in enumerate(stmts):
         end = getattr(n, "end_lineno", n.lineno)
         if trailing and n.lineno <= line <= end:
-            at = i  # later in the sorted order = more deeply nested
+            at = i  # the last one starting before the line that spans it is the innermost
         elif not trailing and n.lineno > line:
-            return i
-    return at
+            return i, n.lineno - line
+    return (at, line - stmts[at].lineno) if at >= 0 else (-1, 0)
 
 
 def _shebang(src: bytes) -> bytes:
@@ -292,7 +292,11 @@ def _path_kind(tree, base: str, path: str) -> str:
     if syn.exact == "python":
         if _ast_unchanged(tree, base, [path]):
             return "comment"
-        return "docstring" if _ast_unchanged(tree, base, [path], docstrings=True) else ""
+        if _ast_unchanged(tree, base, [path], docstrings=True):
+            # a doctest (`>>>`) in either version is executed by the project's own runner
+            both = (_show(tree, base, path) or b"") + (_show(tree, "HEAD", path) or b"")
+            return "" if b">>>" in both else "docstring"
+        return ""
     before, after = _show(tree, base, path), _show(tree, "HEAD", path)
     if before is None or after is None:
         return ""
@@ -390,7 +394,7 @@ def _walks(text: str, path: str) -> bool:
     if not _WALKS.search(text):
         return False
     parts = path.split("/")[:-1]
-    dirs = ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
+    dirs = [".", *("/".join(parts[:i]) for i in range(1, len(parts) + 1))]
     return any(q + d + e in text for d in dirs for q in "\"'" for e in (q, "/"))
 
 

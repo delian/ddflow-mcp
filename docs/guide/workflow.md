@@ -819,14 +819,13 @@ tests are found by what they read); a dedicated switch for the code half is file
 
 * **Documents and ddflow's own records** (every path inside `[gates].doc_globs`, or under
   `.ddflow/`, so an event-log-only change counts) run `doc_pipeline`: no `ci`, and no `unit_tests` unless a test reads one (below).
-  Empty `[gates].doc_globs` turns this off.
+  Empty `[gates].doc_globs` turns the documents half off (ddflow's own `.ddflow/` records always count as no code).
 * **Comment-only, format-only and docstring-only code**, with or without documents beside it,
   run the task pipeline without `rubber_duck`, `critic` and `ci`. What a comment is comes from a
   per-language descriptor (`ddflow/services/commentsyntax.py`: Python, C/C++, Rust, Go,
   JavaScript/TypeScript, Java/Kotlin/C#/Swift/Scala), never from one language's syntax. Python is
   proven on its parse tree (equal at the base and at HEAD; a docstring edit is the "docstring"
-  kind). The other languages use a conservative text rule: only blank lines and WHOLE-LINE
-  comments may differ, doc comments (`///`, `/** */`) are the "docstring" kind, and a trailing
+  kind). The other languages use a conservative text rule: only WHOLE-LINE comments may be edited, IN PLACE (same lines, same kinds), doc comments (`///`, `/** */`) are the "docstring" kind, and a trailing
   comment, any reformatting, a file that may hold a multi-line string and any comment a tool
   reads (`noqa`, `nolint`, `eslint`, `//go:`, `#pragma` and the like, moved or not) is behaviour.
   A language with no descriptor is code: never trivial. For format-only and comment-only code the
