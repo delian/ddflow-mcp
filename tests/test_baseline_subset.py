@@ -154,3 +154,8 @@ def test_an_item_that_only_looks_like_an_element_inside_another_item_is_not_proo
     assert _differs("assert not ['a']", "assert not [\", 'a', \", ...]")
     assert not _differs("assert not ['a']", "assert not ['a', 'b', ...]")
     assert _differs("assert not ['b']", "assert not ['a', 'te...st', 'b']")  # past the cut: unread
+
+
+def test_a_repeat_of_an_offender_beyond_the_base_count_is_new():
+    assert _differs("assert not ['a', 'a', 'b']", "assert not ['a', 'b']")
+    assert not _differs("assert not ['a', 'b']", "assert not ['a', 'a', 'b']")
