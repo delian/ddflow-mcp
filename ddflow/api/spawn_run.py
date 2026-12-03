@@ -18,8 +18,9 @@ from typing import Any
 
 from ..adapters import proc as _proc
 from ..adapters.clock import DEFAULT as CLOCK
-from ..core import clock
+from ..core import naming
 from ..core import outcome as O
+from ..infra import hostinfo as H
 from ..services import hookdoors as HD
 from ..services import modelreg
 from ..services import workdir as WD
@@ -28,6 +29,7 @@ from ..services.lanes import endpoint as E
 from ..services.lanes import launch as LN
 from ..services.lanes import launch_template as T
 from ..services.lanes import registry as REG
+from ..services.spawn import plan as P
 from ..services.spawn import run as R
 from ..services.spawn import stop as ST
 from ..services.swarm import lanehooks as LH
@@ -76,6 +78,92 @@ def _refused(refs: list[R.Refusal], **extra: Any) -> O.Outcome:
         f"  {r.code}: {r.reason}\n    next: {r.next}" for r in refs
     )
     return O.refused("spawn", why, refused=[r.to_dict() for r in refs], text=text, **extra)
+
+
+class IdentityRegistryError(OSError):
+    """Lane identity storage could not be checked or written."""
+
+
+def taken_names(repo: Path, log: Any, st: Any) -> tuple[str, ...]:
+    """Every identity a fresh worker must avoid, whatever launch route wrote it.
+
+    Shard stems retain their recorded spelling, including case. ``core.naming`` folds the
+    complete set, so legacy upper-case shards, lease holders and supervised registry entries
+    are collisions on case-insensitive filesystems too.
+    """
+    holders = tuple(it.lease.holder for it in st.items.values() if it.lease and it.lease.holder)
+    try:
+        registry = REG.identity_names(repo)
+    except OSError as exc:
+        raise IdentityRegistryError(f"the lane registry could not be read: {exc}") from exc
+    return (*(p.stem for p in log.shards()), *holders, *registry)
+
+
+def current_name(st: Any, item: str, agent: str) -> str:
+    """The recorded identity when this exact agent resumes its own item, else a fresh launch."""
+    it = st.items.get(item) if item else None
+    lease = it.lease if it is not None else None
+    return lease.holder if lease is not None and lease.holder == agent else ""
+
+
+def reserve_plan_name(repo: Path, cfg: Any, lane: str) -> None:
+    """Reserve the name before returning a process or native plan that the caller may run."""
+    try:
+        REG.reserve_name(
+            repo, lane, now=CLOCK.wall(), max_age_s=cfg.spawn.brief_max_age_s,
+            timeout_s=cfg.lease.acquire_timeout_s,
+        )  # fmt: skip
+    except FileExistsError:
+        raise
+    except OSError as exc:
+        raise IdentityRegistryError(f"the launch identity could not be reserved: {exc}") from exc
+
+
+def _reserve(
+    repo: Path,
+    cfg: Any,
+    t: T.Template,
+    item: str,
+    caller: str,
+    depth: int,
+    log: Any,
+    st: Any,
+) -> REG.Entry:
+    """Atomically allocate lane identity before a claim can become stranded by a race."""
+    reserved: list[REG.Entry] = []
+    here = repo.resolve()
+
+    def reserve(lane: str) -> None:
+        entry = REG.Entry(
+            lane=lane, repo=str(here), item=item, template=t.name, digest=t.digest(), master=caller,
+            holder=lane, depth=depth + 1, worktree="", home=str(here / REG.DIR / lane),
+            log=str(here / REG.DIR / f"{lane}.log"), budget_usd=t.budget_usd, route=t.route,
+            started_at=CLOCK.wall(),
+        )  # fmt: skip
+        REG.reserve_name(
+            repo, lane, now=CLOCK.wall(), max_age_s=cfg.spawn.brief_max_age_s,
+            timeout_s=cfg.lease.acquire_timeout_s, entry=entry,
+        )  # fmt: skip
+        reserved.append(entry)
+
+    naming.generate(
+        cfg.naming,
+        role=t.name,
+        family=getattr(t, "harness", "") or getattr(t, "family", ""),
+        hostname=H.hostname(),
+        taken=taken_names(repo, log, st),
+        reserve=reserve,
+    )
+    return reserved[0]
+
+
+def _discard_reservation(repo: Path, lane: str) -> None:
+    """Remove this launch's unused allocation; it never had a supervisor or worker."""
+    try:
+        REG.clear_stop(repo, lane)
+        REG.path(repo, lane).unlink(missing_ok=True)
+    except OSError:
+        pass  # the failed starting entry remains visible and expires from the live caps
 
 
 def _inputs(
@@ -145,22 +233,40 @@ def launch_brief(repo: Path, item: str, lane: str, caller: str) -> str:
 
 
 def _start(repo: Path, t: T.Template, item: str, caller: str, depth: int) -> O.Outcome:
-    """Claim the item for the lane, register it and start its supervisor (nothing was refused)."""
-    lane = f"{t.name}-{clock.run_stamp()}"
+    """Reserve a unique lane, claim the item for it and start its supervisor."""
+    log, cfg, st = _load(repo, caller)
+    try:
+        entry = _reserve(repo, cfg, t, item, caller, depth, log, st)
+    except naming.NameRefused as exc:
+        retry = f"ddflow spawn --run --template {shlex.quote(t.name)} --item {shlex.quote(item)}"
+        return _refused([R.Refusal(**P.identity_refusal(exc, retry))])
+    except OSError as exc:
+        return O.failed("spawn", f"the lane registry could not allocate an identity: {exc}")
+    lane = entry.lane
     got = claim(repo, item, agent=lane, note=f"spawned by {caller}: lane {lane}")
     if got.exit != O.OK:
+        _discard_reservation(repo, lane)
         reason = got.reason or "the claim was refused"
         return O.refused("spawn", f"the claim was refused: {reason}", refused=[], text=reason)
     holder = got.data.get("holder") or lane
     worktree = got.data.get("worktree") or ""
+    entry.holder = holder
+    entry.worktree = worktree
+    entry.started_at = CLOCK.wall()  # claim can be slow; allow the full supervisor startup grace
     here = repo.resolve()
-    entry = REG.Entry(
-        lane=lane, repo=str(here), item=item, template=t.name, digest=t.digest(), master=caller,
-        holder=holder, depth=depth + 1, worktree=worktree, home=str(here / REG.DIR / lane),
-        log=str(here / REG.DIR / f"{lane}.log"), budget_usd=t.budget_usd, route=t.route,
-        started_at=CLOCK.wall(),
-    )  # fmt: skip
-    REG.write(entry, exclusive=True)
+    try:
+        REG.write(entry)
+    except OSError as exc:
+        why = f"the claimed lane could not be registered: {exc}"
+        released = release(repo, item, note=f"spawn {lane} was not registered", agent=holder)
+        if released.ok:
+            _discard_reservation(repo, lane)
+        else:
+            why += (
+                f"\nThe lease release for {holder} failed: {released.reason}. "
+                f"Inspect the preserved reservation and run ddflow recover --item {item} --plan."
+            )
+        return O.failed("spawn", why)
     _hear_the_end(repo, caller)
     brief_file = launch_brief(repo, item, lane, caller)
     command = " ".join(shlex.quote(a) for a in (sys.executable, "-m", SUPERVISOR, str(here), lane))

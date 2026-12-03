@@ -109,17 +109,17 @@ def _text_refusal(text: str) -> str:
     return ""
 
 
-def _schema_problem(edit: Edit, text: str, path: Path) -> str:
+def _schema_problem(edit: Edit, text: str, path: Path, *, layer: str = "file") -> str:
     """Why the RESULT is not a loadable config (`Config.check`, strict for what the edit
     writes), or "". A `KeyRefused` for a known knob with a value it cannot take."""
     said = "that edit" if isinstance(edit, SetPairs) else "appending this"
     try:
         result = tomllib.loads(text)
         if isinstance(edit, SetPairs):
-            Config.check(result, written=_written_keys(edit.pairs))
+            Config.check(result, written=_written_keys(edit.pairs), layer=layer)
         else:
             data = tomllib.loads(edit.text)
-            Config.check(result, written=_appended_keys(data))
+            Config.check(result, written=_appended_keys(data), layer=layer)
             _check_reviewer_fields(data, path)
     except InvalidValue as exc:  # a known knob, a value it cannot take: refused
         return KeyRefused(f"{said} would break the config: {exc}")
@@ -220,7 +220,7 @@ def _result_problem(
         return ""
     local = layer == "local"
     before = _workflow_problems(repo, prev, local=local) if guards.workflow else set()
-    if problem := _schema_problem(edit, text, path):
+    if problem := _schema_problem(edit, text, path, layer=layer):
         return problem
     if new_range := _new_range_problems(repo, prev, text, local):
         return KeyRefused(_range_refusal(new_range))

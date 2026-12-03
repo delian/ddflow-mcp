@@ -3,9 +3,10 @@
 XA-spawn-plan. Resolves what the planner needs (the caller's harness, whether ddflow runs
 remotely, the worker's facts and binary, the item and its brief, a model route and the NAME of its
 key, whether `spawn --run` could start the worker: the knob, the kill file, the approved
-templates, AA-spawn-plan-fixes) and hands it to the pure planner (`services.spawn.plan`). It starts
-nothing and claims nothing; the one thing it writes is the brief file a `{prompt_file}` argv reads,
-git-ignored under `.ddflow/local/spawn/briefs/` (only when ddflow runs on the caller's machine).
+templates, AA-spawn-plan-fixes) and hands it to the pure planner (`services.spawn.plan`). Planning
+writes git-ignored identity locks and expiring plan reservations in the project. It also writes the
+brief file a `{prompt_file}` argv reads under `.ddflow/local/spawn/briefs/` when ddflow runs on the
+caller's machine. The caller receives launch instructions and owns any subsequent claim or start.
 A refused plan is exit 3 with the exact next call in each entry (r-no-shell: a caller that cannot
 run it itself is told what to run). That no-start guarantee is `--plan`'s: the one-call ENGINE
 (`--worker W --item I` with neither `--plan` nor `--run`, P-spawn.engine) claims and starts the
@@ -22,11 +23,13 @@ from typing import Any
 from ..adapters import env as _env
 from ..adapters import fs as _fs
 from ..adapters.clock import DEFAULT as _clock
+from ..core import naming as N
 from ..core import outcome as O
 from ..core.digest import content_digest
 from ..core.schedule import needs_tree
 from ..infra import container as _container
 from ..infra import fsio as _fsio
+from ..infra import hostinfo as H
 from ..infra import worktree as _W
 from ..services import harnessreg, modelreg
 from ..services.lanes import endpoint as E
@@ -79,7 +82,7 @@ def _route(repo: Path, spec: P.Spec) -> P.RouteInfo | None:
 
 
 def _item_and_brief(
-    repo: Path, cfg: Any, st: Any, spec: P.Spec, agent: str
+    repo: Path, cfg: Any, st: Any, spec: P.Spec, agent: str, worker_name: str = ""
 ) -> tuple[P.ItemInfo | None, str, str]:
     """(the item, its lane brief, why the brief could not be rendered or "")."""
     if not spec.item:
@@ -88,7 +91,11 @@ def _item_and_brief(
     if it is None or it.removed:
         return None, spec.task, ""
     got = agent_brief(
-        repo, item=spec.item, for_agent=P.agent_name(spec), note=spec.task, agent=agent
+        repo,
+        item=spec.item,
+        for_agent=worker_name or P.agent_name(spec),
+        note=spec.task,
+        agent=agent,
     )
     tree = bool(cfg.worktree.enabled) and needs_tree(it)  # what `claim` decides (no-worktree tag)
     item = P.ItemInfo(
@@ -183,7 +190,13 @@ def prune_briefs(repo: Path, *, max_age_s: int, now: float) -> list[Path]:
 
 
 def _brief_file(
-    repo: Path, spec: P.Spec, facts: Any, brief: str, remote: bool, max_age_s: int
+    repo: Path,
+    spec: P.Spec,
+    facts: Any,
+    brief: str,
+    remote: bool,
+    max_age_s: int,
+    worker_name: str = "",
 ) -> tuple[str, bool]:
     """(where a `{prompt_file}` argv reads the brief, whether it was written there). Remote: a path
     relative to the worker's cwd for the caller to write; local: written here, private (0600).
@@ -191,7 +204,7 @@ def _brief_file(
     if facts is None or F.PROMPT_FILE not in facts.argv:
         return "", False
     # named by its content too: two plans for one worker with different briefs never share a file
-    rel = BRIEFS / f"{P.agent_name(spec)}-{content_digest(brief, length=12)}.md"
+    rel = BRIEFS / f"{worker_name or P.agent_name(spec)}-{content_digest(brief, length=12)}.md"
     # bound what is here first, on both routes; a remote caller's copy on its own machine is its own
     prune_briefs(Path(repo), max_age_s=max_age_s, now=_clock.wall())
     if remote:
@@ -208,10 +221,23 @@ def _inputs(repo: Path, spec: P.Spec, master: str, remote: bool, agent: str) -> 
     log, cfg, st = _load(repo, agent)
     who, by_agent = _master(master, _env.DEFAULT.snapshot())
     facts = F.load(spec.worker)
-    item, brief, why = _item_and_brief(repo, cfg, st, spec, agent)
+    taken = SR.taken_names(repo, log, st)
+    # Adoption explicitly reuses existing work. Starting a child is fresh even if its
+    # caller happens to be the item's lease holder.
+    current = SR.current_name(st, spec.item, log.agent_id) if spec.worktree == "adopt" else ""
+    hostname = H.hostname()
+    name = P.agent_name(
+        spec,
+        config=cfg.naming,
+        taken=taken,
+        current=current,
+        hostname=hostname,
+        reserve=lambda candidate: SR.reserve_plan_name(repo, cfg, candidate),
+    )
+    item, brief, why = _item_and_brief(repo, cfg, st, spec, agent, name)
     far = _remote(cfg.spawn.where, remote)
     brief_file, written = (
-        _brief_file(repo, spec, facts, brief, far, cfg.spawn.brief_max_age_s)
+        _brief_file(repo, spec, facts, brief, far, cfg.spawn.brief_max_age_s, name)
         if not why
         else ("", False)
     )
@@ -233,6 +259,11 @@ def _inputs(repo: Path, spec: P.Spec, master: str, remote: bool, agent: str) -> 
         run=_run_info(Path(repo), cfg, st, spec.worker, spec.item, log.agent_id, spec.depth),
         brief_file=brief_file,
         brief_written=written,
+        naming=cfg.naming,
+        taken_names=taken,
+        current_name=current,
+        hostname=hostname,
+        agent_name=name,
     )
 
 
@@ -310,7 +341,21 @@ def _dispatch(  # noqa: PLR0913 -- one parameter per field of the worker spec
         native_tool=native_tool,
         blocking=blocking,
     )
-    inp = _inputs(Path(repo), spec, master, remote, agent)
+    try:
+        inp = _inputs(Path(repo), spec, master, remote, agent)
+    except N.NameRefused as exc:
+        row = P.identity_refusal(exc, P._again(spec))
+        who, _ = _master(master, _env.DEFAULT.snapshot())
+        data = P.Plan(worker=spec.worker, master=who, brief=spec.task, refused=[row]).to_dict()
+        return O.refused(
+            "spawn",
+            f"{row['code']}: {exc} -- next: {row['next']}",
+            plan=data,
+            text=R.refusals(data),
+            engine={} if plan else CH.choose(data).to_dict(),
+        )
+    except SR.IdentityRegistryError as exc:
+        return O.failed("spawn", str(exc))
     plan_ = P.plan(spec, inp)
     if not plan_.ready and not plan_.refused:  # cannot happen: ready is false only with a refusal
         plan_.refused.append(
@@ -361,6 +406,9 @@ def _engine(
     call = data["run"]["call"]
     args = call["mcp"]["arguments"]
     run = SR.run(repo, template=args["template"], item=args["item"], depth=depth, agent=agent)
+    if run.ok:
+        # The supervisor renders a separate brief for the claimed lane.
+        data = {**data, "identity": P.identity_for(run.data["lane"]["holder"]), "brief": ""}
     started = replace(
         run, data={**run.data, "plan": data, "engine": engine}
     )  # never mutate a reply
