@@ -156,7 +156,9 @@ def _note_uses(
                     )
                 )
                 if questions:
-                    uses[str(b.get("id"))] = (row.get("uuid"), questions)
+                    call_id = b.get("id")
+                    if isinstance(call_id, str) and call_id:
+                        uses[call_id] = (row.get("uuid"), questions)
 
 
 def _note_results(
@@ -170,8 +172,8 @@ def _note_results(
     for b in content:
         if not (isinstance(b, dict) and b.get("type") == "tool_result"):
             continue
-        tid = str(b.get("tool_use_id"))
-        if tid not in uses:
+        tid = b.get("tool_use_id")
+        if not isinstance(tid, str) or tid not in uses:
             continue
         uuid, questions = uses[tid]
         tool = row.get("toolUseResult")
@@ -204,7 +206,7 @@ def _answers_cached(
     content_lines: tuple[str, ...] | None = None,
 ) -> tuple[tuple, ...]:
     uses: dict[str, tuple[str | None, list[str]]] = {}  # tool_use id -> (uuid, questions)
-    codex_calls: dict[str, tuple[str, list]] = {}
+    codex_calls: dict[str, tuple[str, list] | None] = {}
     codex_accepted: set[str] = set()
     out: list[tuple] = []
     for ordinal, line in enumerate(
@@ -267,7 +269,7 @@ def _codex_replies(payload: dict) -> list:
 
 
 def _codex_answer(
-    reply: Any, calls: dict[str, tuple[str, list]], accepted: set[str]
+    reply: Any, calls: dict[str, tuple[str, list] | None], accepted: set[str]
 ) -> tuple[str, str, str] | None:
     """``(question title, proof id, answer)`` of one accepted call's reply, or None."""
     if not isinstance(reply, dict):
@@ -278,7 +280,9 @@ def _codex_answer(
     question_tool, source, index = key
     if not isinstance(source, str) or source not in accepted or type(index) is not int:
         return None
-    call = calls[source]
+    call = calls.get(source)
+    if call is None:
+        return None
     if call[0] != question_tool:
         return None
     questions = call[1]
@@ -295,15 +299,30 @@ def _codex_answer(
     return title, f"{question_tool}:{source}:{index}", answer
 
 
+def _discard_codex_acceptance(
+    out: list,
+    calls: dict[str, tuple[str, list] | None],
+    accepted: set[str],
+    call_id: str,
+) -> None:
+    """Withdraw the evidence previously accepted under one call ID."""
+    accepted.discard(call_id)
+    call = calls.get(call_id)
+    if call is None:
+        return
+    prefix = f"{call[0]}:{call_id}:"
+    out[:] = [candidate for candidate in out if not candidate[1].startswith(prefix)]
+
+
 def _note_codex(
     out: list,
-    calls: dict[str, tuple[str, list]],
+    calls: dict[str, tuple[str, list] | None],
     accepted: set[str],
     row: dict,
     question_tool: tuple[str, ...],
     ordinal: int,
 ) -> None:
-    """Bind a Codex Work user reply to the exact question in the accepted tool call."""
+    """Bind a native work reply to one call identity, never to a reused ID's stale acceptance."""
     payload = row.get("payload")
     if not isinstance(payload, dict):
         return
@@ -314,10 +333,18 @@ def _note_codex(
         and kind == "function_call"
         and payload.get("name") in question_tool
     ):
+        if call_id in calls:
+            _discard_codex_acceptance(out, calls, accepted, call_id)
+            calls[call_id] = None  # reuse is ambiguous: neither its old nor new output is proof
+            return
         questions = _json_field(payload.get("arguments"), dict).get("questions")
-        if isinstance(questions, list):
-            calls[call_id] = (payload["name"], questions)
-    elif isinstance(call_id, str) and kind == "function_call_output" and call_id in calls:
+        calls[call_id] = (payload["name"], questions) if isinstance(questions, list) else None
+    elif (
+        isinstance(call_id, str)
+        and kind == "function_call_output"
+        and calls.get(call_id) is not None
+    ):
+        _discard_codex_acceptance(out, calls, accepted, call_id)
         if _json_field(payload.get("output"), dict).get("accepted") is True:
             accepted.add(call_id)
     elif kind == "message":

@@ -144,6 +144,58 @@ def test_native_reply_requires_matching_accepted_call(log, cfg, missing):
     assert H.scan(path, question, row["id"], "project_ask") == []
 
 
+@pytest.mark.parametrize("scenario", ["unaccepted", "malformed", "denied-output", "fresh-output"])
+def test_a_reused_native_call_id_invalidates_its_stale_acceptance(log, cfg, scenario):
+    row = _file(log, cfg)
+    question = row["text"]
+    other_question = f"Another {question}"
+    yes, no = H.labels(row["id"])
+    tool, call_id = "project_ask", "call_reused"
+    initial = _native_answer_rows(question, yes, no, tool, call_id)
+    control_path = _transcript(cfg, f"{scenario}-control", initial)
+    control = H.scan(control_path, question, row["id"], tool)
+    assert len(control) == 1 and control[0].tool_use_id == f"{tool}:{call_id}:0"
+
+    replacement = _native_answer_rows(other_question, yes, no, tool, call_id)
+    if scenario == "unaccepted":
+        extra = [replacement[0], replacement[2]]
+    elif scenario == "malformed":
+        malformed = {
+            "type": "response_item",
+            "payload": {**replacement[0]["payload"], "arguments": "{}"},
+        }
+        extra = [malformed, replacement[2]]
+    else:
+        output = {
+            "type": "response_item",
+            "payload": {
+                **replacement[1]["payload"],
+                "output": json.dumps({"accepted": scenario == "fresh-output"}),
+            },
+        }
+        extra = [replacement[0], output, replacement[2]]
+
+    path = _transcript(cfg, f"reused-{scenario}", [*initial, *extra])
+    assert H.scan(path, question, row["id"], tool) == []
+    assert H.scan(path, other_question, row["id"], tool) == []
+
+
+def test_missing_transcript_tool_ids_do_not_correlate_through_the_string_none(log, cfg):
+    row = _file(log, cfg)
+    question = row["text"]
+    yes, _ = H.labels(row["id"])
+    path = _transcript(
+        cfg,
+        "missing-call-identifiers",
+        [_asked(question, tool_id=None), _answered(question, yes, tool_id=None)],
+    )
+    assert H.scan(path, question, row["id"]) == []
+
+    control = _transcript(cfg, "present-call-identifiers", _approved_row(row))
+    hit = H.scan(control, question, row["id"])
+    assert len(hit) == 1 and hit[0].tool_use_id == f"U1-{row['id']}"
+
+
 def test_an_operation_prefix_does_not_turn_an_ordinary_result_into_native_evidence(
     log, cfg, monkeypatch
 ):

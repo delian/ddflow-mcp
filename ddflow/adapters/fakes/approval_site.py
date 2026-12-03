@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ..approval_site import _layer_forbids
 from . import fake
 
 if TYPE_CHECKING:
@@ -30,7 +31,7 @@ class FakeApprovalSite:
             return self.result
         try:
             for path in layers:
-                if load(path).get("approvals", {}).get("forbid_chat_for_t3") is True:
+                if _layer_forbids(load(path)):
                     return True
         except (OSError, RuntimeError, ValueError):
             return True

@@ -39,6 +39,19 @@ class ApprovalSite(Protocol):
         """Any supplied layer or environment answer forbids chat-opted T3 approval."""
 
 
+def _layer_forbids(data: Any) -> bool:
+    """Only a boolean layer value is interpretable; malformed evidence forbids."""
+    if not isinstance(data, dict):
+        return True
+    if "approvals" not in data:
+        return False
+    approvals = data["approvals"]
+    if not isinstance(approvals, dict):
+        return True
+    value = approvals.get("forbid_chat_for_t3", False)
+    return value if isinstance(value, bool) else True
+
+
 class SystemApprovalSite:
     """The real process environment and configuration files."""
 
@@ -66,12 +79,7 @@ class SystemApprovalSite:
                 continue
             except (OSError, ValueError):
                 return True  # an unreadable layer may be the one that forbids
-            if "approvals" not in data:
-                continue
-            approvals = data["approvals"]
-            if not isinstance(approvals, dict):
-                return True  # no falsy/malformed layer may silently become an absence in fact
-            if approvals.get("forbid_chat_for_t3") is True:
+            if _layer_forbids(data):
                 return True
         return False
 

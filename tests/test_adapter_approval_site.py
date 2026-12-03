@@ -120,6 +120,31 @@ def test_fake_honors_supplied_layer_tightening_without_ambient_access():
     assert FakeApprovalSite().forbidden(cfg, [], lambda path: {}) is False
 
 
+@pytest.mark.parametrize("value", ["true", "false", 1, 0, None, [], "yes"])
+def test_non_boolean_layer_restrictions_fail_closed(tmp_path, monkeypatch, value):
+    monkeypatch.delenv("DDFLOW_APPROVALS_FORBID_CHAT_FOR_T3", raising=False)
+    layer = tmp_path / "malformed-boolean.toml"
+    layer.touch()
+    loaded = {"approvals": {"forbid_chat_for_t3": value}}
+    for site in (SystemApprovalSite(), FakeApprovalSite()):
+        assert site.forbidden(Config(), [layer], lambda path: loaded.copy()) is True
+
+    layer_value = {"approvals": {"forbid_chat_for_t3": False}}
+    for site in (SystemApprovalSite(), FakeApprovalSite()):
+        assert site.forbidden(Config(), [layer], lambda path: layer_value.copy()) is False
+
+
+def test_restrictive_base_config_is_not_weakened_by_a_permissive_layer(tmp_path, monkeypatch):
+    monkeypatch.delenv("DDFLOW_APPROVALS_FORBID_CHAT_FOR_T3", raising=False)
+    layer = tmp_path / "permissive-layer.toml"
+    layer.touch()
+    cfg = Config()
+    cfg.approvals.forbid_chat_for_t3 = True
+    data = {"approvals": {"forbid_chat_for_t3": False}}
+    for site in (SystemApprovalSite(), FakeApprovalSite()):
+        assert site.forbidden(cfg, [layer], lambda path: data.copy()) is True
+
+
 def _replacement_layer_before_open(filename):
     path = Path(filename)
     real_open = os.open
