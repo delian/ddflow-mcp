@@ -15,6 +15,7 @@ from ....infra.log._lock import _HELD, _held_key
 from ....services import identity as ID
 from ....services import leases as L
 from ....services.gates import skip_followup as SF
+from ....services.lanes.chain_writes import append_prepared_terminals, record_terminal
 from ....services.leases.common import _ProvenLog
 from ... import items as _items
 from ..._base import _load_fresh
@@ -65,6 +66,19 @@ def _abandon_release(log, item: str, reason: str, verified_state) -> None:
         L.release(log, item, note=f"abandoned: {reason}", verified_state=verified_state)
     else:
         L.release(log, item, note=f"abandoned: {reason}")
+
+
+def _record_abandonment(log, cfg, st, it, reason: str, verified_state) -> None:
+    terminal = ("item.abandoned", it.id, {"reason": reason, "kind": it.kind})
+    if hasattr(verified_state, "_recovery_chain_ledger"):
+        ledger = verified_state._recovery_chain_ledger
+        append_prepared_terminals(log, [terminal], ledger)
+        if ledger is not None:
+            SF.settle(log, st, cfg, it.id, prepared_ledger=ledger)
+            return
+    else:
+        record_terminal(log, *terminal, chain_ledger=cfg.lanes.chain_ledger)
+    SF.settle(log, st, cfg, it.id)
 
 
 def _abandon_outcome(repo, cfg, log, item, location, verified_state, data) -> O.Outcome:
@@ -155,8 +169,7 @@ def abandon(
         if failed is not None:
             return failed
         stranded = []
-    log.append("item.abandoned", item, {"reason": reason, "kind": it.kind})
-    SF.settle(log, st, cfg, item)
+    _record_abandonment(log, cfg, st, it, reason, verified_state)
     if it.lease:
         _abandon_release(log, item, reason, verified_state)
     data = {

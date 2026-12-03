@@ -28,6 +28,7 @@ from ddflow.core import flow as F
 from ddflow.core.model import REVIEW, Item, State
 from ddflow.infra import forge as FG
 from ddflow.infra import worktree as W
+from ddflow.infra.log import EventLog
 from ddflow.services import ci as CI
 
 AUTHOR = "claude-opus-5"
@@ -376,9 +377,19 @@ def test_merge_in_pr_mode_opens_a_request_and_frees_the_agent(pr_repo):
     assert "T1" not in out, "a tree parked for review is not a crash to salvage"
 
 
+def _assert_chain_end_after_completion(repo: Path, item: str) -> None:
+    events = EventLog(repo).read_all()
+    completed = next(e for e in events if e.kind == "item.completed" and e.subject == item)
+    ends = [e for e in events if e.kind == "lane.chain.ended" and e.subject == "delivery"]
+    assert len(ends) == 1 and ends[0].data["item"] == item
+    assert ends[0].lamport == completed.lamport + 1
+
+
 def test_an_approved_green_request_is_merged_and_the_item_completes(pr_repo):
     repo, forge, remote = pr_repo
     _work(repo, "T1", "a.py", "a\n")
+    code, out, err = run_cli(repo, "lanes", "assign", "delivery", "--items", "T1")
+    assert code == 0, out + err
     run_cli(repo, "merge", "T1", "--model", AUTHOR)
     code, out, err = run_cli(repo, "--json", "pr", "sync")
     assert code == 0, err
@@ -395,6 +406,7 @@ def test_an_approved_green_request_is_merged_and_the_item_completes(pr_repo):
     it = _state(repo).items["T1"]
     assert it.state == "done"
     assert it.gates["merge"].evidence["pr"].endswith("/pull/1")
+    _assert_chain_end_after_completion(repo, "T1")
     merge_call = forge.calls("pr", "merge")[0]
     assert "--match-head-commit" in merge_call, "must pin the approved head"
     assert (

@@ -602,6 +602,14 @@
    },
    "v": 1
   },
+  "lane.assigned": {
+   "fields": {
+    "chain": ["list"],
+    "controller": ["str"],
+    "handle": ["str"]
+   },
+   "v": 1
+  },
   "lane.budget_stopped": {
    "fields": {
     "cap": ["float"],
@@ -628,6 +636,23 @@
     "reason": ["str"],
     "source": ["str"],
     "spent": ["float"]
+   },
+   "v": 1
+  },
+  "lane.chain.advanced": {
+   "fields": {
+    "assignment": ["str"],
+    "cursor": ["int"],
+    "item": ["str"]
+   },
+   "v": 1
+  },
+  "lane.chain.ended": {
+   "fields": {
+    "assignment": ["str"],
+    "cause": ["str"],
+    "cursor": ["int"],
+    "item": ["str"]
    },
    "v": 1
   },
