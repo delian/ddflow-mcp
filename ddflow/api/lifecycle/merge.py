@@ -37,6 +37,7 @@ from .merge_landing import (
     _failed_landing_outcome,
     _gate_blockers,
     _kept_reason,
+    _landed_unrecorded,
     _landing_refusal,
     _record_landing,
     _release_at_merge,
@@ -44,6 +45,7 @@ from .merge_landing import (
     _say_pins,
     _scope_fields,
     _when,
+    patient,
 )
 from .merge_mainred import _main_red_gate, _proof_gate, _target_moved, _with_main_bug
 from .merge_records import (
@@ -235,9 +237,15 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     if isinstance(source, O.Outcome):
         return source
     wt, dirty, outside = source
-    if (
-        refusal := _landing_refusal(repo, cfg, st, it, wt, dirty, item, allow_dirty, allow_empty)
-    ) is not None:
+    # B352f5d8f05: a branch already on the target with no merge outcome is a landing whose
+    # record died (a busy events lock); it is recorded below, not refused as "nothing ahead".
+    stranded = not allow_empty and cfg.flow.integration != "pr" and _landed_unrecorded(repo, it, wt)
+    refusal = (
+        None
+        if stranded
+        else _landing_refusal(repo, cfg, st, it, wt, dirty, item, allow_dirty, allow_empty)
+    )
+    if refusal is not None:
         return refusal
     # The require_gates check runs for EVERY integration mode (Bc6c07dfe52): under `pr` it
     # must still refuse (mode `refuse`) or name the unmet gates (mode `warn`) instead of
@@ -266,6 +274,12 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
             model=model,
             dirty=dirty,
         )
+    if stranded:
+        return _record_stranded(
+            repo, cfg, log, st, it, wt, item, gates, forced_by, pending_approval, agent=agent,
+            borrowed=borrowed, keep=keep, outside=outside, dirty=dirty, callers=(called_from, shell_cwd),
+            on_progress=on_progress,
+        )  # fmt: skip
     # D-lease-lifecycle-automation: the merge keeps its own lease alive, so the agent needs no
     # heartbeat loop. Git's own steps are each bounded (a few minutes at most, hooks included),
     # so a renewal at the entry and one right before the landing cover the whole door; the
@@ -314,6 +328,8 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     # the base cannot be read back, which a merge that just succeeded makes unlikely.
     landed_after = W.rev(repo, wt.base)
     sha = landed_after or branch_head
+    # Git has landed: from here every record outlasts a busy events lock (B352f5d8f05).
+    log = patient(log, cfg)
     _record_landing(
         log,
         item,
@@ -353,6 +369,32 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
         callers=(called_from, shell_cwd),
         on_progress=on_progress,
     )
+
+
+def _record_stranded(
+    repo: Path, cfg, log, st, it, wt, item: str, gates, forced_by, pending_approval: str, **kw
+) -> O.Outcome:
+    """Record a merge that git landed on an earlier run, which died before its outcome was
+    written (B352f5d8f05): `worktree.merged` when absent, then the usual tail (merge gate,
+    lease release, tree disposal, event commit). The landing is the branch tip as it stands
+    on the target now; its pre-merge range is unknown, so no move or reconcile is derived."""
+    log = patient(log, cfg)
+    sha = W.rev(repo, wt.base)
+    branch_head = W.rev(repo, wt.branch)
+    if not it.merged_sha:
+        _record_landing(
+            log, item, wt, gates, borrowed=kw["borrowed"], outside=kw["outside"], sha=sha,
+            branch_head=branch_head, landed_before="", landed_after=sha,
+        )  # fmt: skip
+    note = (
+        f"recorded by a re-run: {wt.branch} was already on {wt.base} when this merge ran "
+        "(an earlier run landed it and died before writing its outcome)"
+    )
+    return _finish_merge(
+        repo, cfg, log, st, it, wt, item, gates, forced_by, pending_approval,
+        refreshed={}, sha=sha, branch_head=branch_head, landed_note=note, proof=None,
+        merge_since=sha, **kw,
+    )  # fmt: skip
 
 
 def _back_merge_target(

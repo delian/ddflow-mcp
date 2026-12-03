@@ -1,0 +1,79 @@
+"""B352f5d8f05: a merge whose events lock is busy right after git landed still records its outcome.
+
+Two guards. The records after the landing retry a contended events lock (bounded by
+`[lease].record_lock_wait_s`), and a re-run of a merge that died anyway recognises its branch
+already on the base with no merge gate and records it instead of refusing "nothing ahead".
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from conftest import pass_pipeline, run_cli
+from test_na_required_gate import _worktree_with_change
+
+from ddflow.api.lifecycle.merge import merge as do_merge
+from ddflow.core.model import fold
+from ddflow.infra import fsio as fsio_mod
+from ddflow.infra import worktree as W
+from ddflow.infra.log import EventLog
+
+
+def _setup(repo):
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "note", "--globs", "docs/**")
+    _worktree_with_change(repo, "docs/note.md")
+    pass_pipeline(repo, "T1", omit=("merge",))
+
+
+def _busy_after_landing(monkeypatch, *, times: int) -> dict:
+    """The events lock times out `times` acquires once git's merge has landed."""
+    seen = {"landed": False, "left": times, "hit": 0}
+    real_lock, real_merge = fsio_mod.file_lock, W.merge
+
+    def merge(*a, **kw):
+        r = real_merge(*a, **kw)
+        seen["landed"] = r.ok
+        return r
+
+    def lock(path, timeout_s=None, **kw):
+        if seen["landed"] and timeout_s and Path(path).name == "events.lock" and seen["left"] != 0:
+            seen["left"] -= 1
+            seen["hit"] += 1
+            raise fsio_mod.LockTimeout(Path(path), timeout_s)
+        return real_lock(path, timeout_s, **kw)
+
+    monkeypatch.setattr(W, "merge", merge)
+    monkeypatch.setattr(fsio_mod, "file_lock", lock)
+    return seen
+
+
+def _merge_gate(repo):
+    return fold(EventLog(repo).read_all(), strict=False).items["T1"].gates.get("merge")
+
+
+def test_a_busy_events_lock_after_the_landing_is_retried(repo, monkeypatch):
+    _setup(repo)
+    seen = _busy_after_landing(monkeypatch, times=2)
+    out = do_merge(repo, "T1", agent="a1")
+    assert seen["hit"] == 2, "the lock was never contended after the landing"
+    assert out.exit == 0, out
+    assert _merge_gate(repo).outcome == "passed"
+
+
+def test_a_rerun_records_a_merge_that_landed_without_its_outcome(repo, monkeypatch):
+    _setup(repo)
+    run_cli(repo, "config", "--set", "lease.record_lock_wait_s", "0")
+    seen = _busy_after_landing(monkeypatch, times=-1)  # busy for good: the first run dies
+    try:
+        do_merge(repo, "T1", agent="a1")
+    except Exception:  # the half-written merge is the setup
+        pass
+    assert seen["hit"], "the lock was never contended after the landing"
+    assert _merge_gate(repo) is None or _merge_gate(repo).outcome != "passed"
+
+    seen["left"] = 0  # the other lane let go
+    out = do_merge(repo, "T1", agent="a1")
+    assert out.exit == 0, out
+    assert _merge_gate(repo).outcome == "passed"
+    assert fold(EventLog(repo).read_all(), strict=False).items["T1"].merged_sha

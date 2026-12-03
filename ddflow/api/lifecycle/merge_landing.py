@@ -24,6 +24,47 @@ from ...services.cleanup import dispose_tree, stands_in
 from ...services.gates import failed_gate as OC
 from ...services.gates import failed_review as GO
 from ...services.gates import measured as GM
+from ...services.gates.hand_approve import _append_outcome
+
+
+class _PatientLog:
+    """The event log as the records AFTER a landing see it (B352f5d8f05).
+
+    Git has already moved the target, so a record that dies on a busy events lock leaves a
+    landed merge with no outcome. Its `append` retries the lock for at most
+    `[lease].record_lock_wait_s` in total (the gate record's own bound,
+    `hand_approve._append_outcome`) and then raises as before, so the wait is bounded and
+    its stop is the same `AppendLockTimeout`. Every other attribute is the real log's."""
+
+    def __init__(self, log: Any, wait_s: int) -> None:
+        self._log = log
+        self._wait_s = wait_s
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._log, name)
+
+    def append(self, kind: str, subject: str, data: Any = None, **kw: Any) -> Any:
+        if "lock_timeout_s" in kw:
+            return self._log.append(kind, subject, data, **kw)
+        return _append_outcome(self._log, kind, subject, data or {}, wait_s=self._wait_s)
+
+
+def patient(log: Any, cfg: Any) -> Any:
+    """``log`` wrapped so its appends outlast a busy events lock (`_PatientLog`)."""
+    return _PatientLog(log, cfg.lease.record_lock_wait_s)
+
+
+def _landed_unrecorded(repo: Path, it, wt: W.Worktree) -> bool:
+    """True when this item's branch is already on its target and no passed merge gate says so:
+    a merge that landed and died before it recorded (B352f5d8f05). A branch that never moved
+    off its fork point is merely empty, not landed, so it still refuses."""
+    gate = it.gates.get("merge")
+    if gate is not None and gate.outcome == "passed":
+        return False
+    head = W.rev(repo, wt.branch)
+    if not head or not it.base_sha or head == it.base_sha:
+        return False
+    return W.is_merged(repo, wt.branch, wt.base)
 
 
 def _say_pins(repo: Path, cfg: Any, say: Any) -> None:
