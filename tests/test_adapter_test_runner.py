@@ -360,6 +360,7 @@ def test_round_four_readings():
     )
     assert strip("pytest -q 2>&1 -x".split()) == ["pytest", "-q", "-x"]
     assert strip("pytest -q > /tmp/log -x".split()) == ["pytest", "-q", "-x"]
+    assert strip("pytest -q &> --maxfail=0 -x".split()) == ["pytest", "-q", "-x"]
     assert [r["id"] for r in go('{"Action":"fail","Package":"p"}')] == ["p"]
     both = '{"Action":"fail","Package":"p","Test":"T"}\n{"Action":"fail","Package":"p"}'
     assert [r["id"] for r in go(both)] == ["T"]

@@ -86,7 +86,7 @@ def _maxfail_stops(tokens: list[str], i: int) -> bool:
         return True  # a missing or unreadable limit
 
 
-_REDIRECT = re.compile(r"\d*(?:<<?|>>?|<>|>\|)&?")  # an operator word; its target is the next
+_REDIRECT = re.compile(r"(?:\d*(?:<<?|>>?|<>|>\|)&?|&>>?)")  # an operator word; its target is the next
 _SELF_CONTAINED = re.compile(r"\d*[<>]&\d+-?")  # `2>&1`: no target word follows
 _REDIRECT_AND_TARGET = re.compile(r"\d*(?:<<?|>>?)&?[^<>&\s]+")  # `2>log`, `>&2`
 
