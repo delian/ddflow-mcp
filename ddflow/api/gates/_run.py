@@ -383,6 +383,13 @@ def run(
 _QUEUED_CANCEL_MARK = "interrupted before a verdict"
 
 
+def _only_queued_cancel(ev: dict) -> bool:
+    """Did the nested ci say, as its LAST output line, that it was cancelled, and never reach a
+    test run (no `ci_run` evidence: that is written once tests started)?"""
+    lines = [x for x in str(ev.get("tail", "")).splitlines() if x.strip()]
+    return bool(lines) and _QUEUED_CANCEL_MARK in lines[-1].lower() and not ev.get("ci_run")
+
+
 def _restore_prior_after_queued_cancel(log, cfg, repo, it, item, gate, done, gates, forced):
     """``done`` (`_guarded`'s result), or -- for a ci rerun cancelled while it only queued, which
     recorded ``unavailable`` over a verdict still true of the same tree -- that verdict put back
@@ -395,7 +402,7 @@ def _restore_prior_after_queued_cancel(log, cfg, repo, it, item, gate, done, gat
     rec = it.gates.get(gate)
     if (
         result != "unavailable"
-        or _QUEUED_CANCEL_MARK not in str(ev.get("tail", "")).lower()
+        or not _only_queued_cancel(ev)
         or rec is None
         or rec.outcome not in ("passed", "failed", "partial")
         or (rec.evidence or {}).get("tree_sha") != ev.get("started_tree_sha")
