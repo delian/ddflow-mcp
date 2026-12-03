@@ -27,3 +27,10 @@ def test_a_replaced_offender_line_is_still_a_new_offender():
 
 def test_single_line_texts_that_differ_still_differ():
     assert _differs("boom 1", "boom 2")
+
+
+def test_a_replaced_offender_under_blanked_tree_roots_is_still_new():
+    """Only the tree root is blanked, so the offender's own path keeps its identity."""
+    base = "ratchet\n /tmp/ddflow-base.k3j2h1x9/ddflow/a.cpp 900\n /tmp/ddflow-base.k3j2h1x9/ddflow/b.rs 8"
+    assert _differs("ratchet\n /tmp/ddflow-ci.h56ye4wg/ddflow/z.js 900", base)
+    assert not _differs("ratchet\n /tmp/ddflow-ci.h56ye4wg/ddflow/a.cpp 900", base)
