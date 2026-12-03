@@ -26,8 +26,7 @@ from ...services.cleanup import dispose_tree, stands_in
 from ...services.gates import failed_gate as OC
 from ...services.gates import failed_review as GO
 from ...services.gates import measured as GM
-from ...services.gates.evidence import head_of, normal_fingerprint
-from ...services.gates.outcomes import lost_branch
+from ...services.gates.evidence import _is_ancestor, head_of, normal_fingerprint
 
 
 class _PatientLog:
@@ -97,8 +96,10 @@ def _gated_at(repo: Path, it, head: str) -> bool:
         was = normal_fingerprint(((rec.evidence if rec else None) or {}).get("tree_sha", "") or "")
         if at := head_of(was):
             named = True
-            own = lost_branch(at, repo, it.base_sha)  # not behind the fork point: the item's own
-            if own and not lost_branch(at, repo, head):  # False too when git cannot tell
+            # Both answers must be a definite one: git that cannot tell never authorises a
+            # recovery (None is neither True nor False here).
+            own = _is_ancestor(repo, at, it.base_sha) is False  # beyond the fork point
+            if own and _is_ancestor(repo, at, head) is True:  # and inside the branch
                 return True
     return not named
 
