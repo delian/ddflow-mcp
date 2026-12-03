@@ -83,6 +83,6 @@ class BaselineConfig:
 
     count_patterns: list[str] = knob(
         factory=lambda: list(DEFAULT_COUNT_PATTERNS),
-        doc="Literal patterns from the start of a failure headline, such as '{count} offenders' or '{count} of {total} failed'. Put {count} where the changing number goes and use {total} for an optional unchanged number. All other headline text must match and the count must drop by the number of removed detail lines. Set an empty list to require exact headlines.",
+        doc="Literal patterns from the start of a failure headline, such as '{count} offenders' or '{count} of {total} failed'. The recognized {count} may stay the same or drop by the number of removed detail lines. An optional {total} must stay numerically equal, and all other text must match. An empty list requires exact headlines.",
         check=_count_patterns_problem,
     )
