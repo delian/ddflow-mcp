@@ -315,12 +315,28 @@ def _name_unreviewed(res: ReviewResult) -> None:
     res.reason = "\n".join([*([res.reason] if res.reason else []), head, *lines])
 
 
-def _error_secret_patterns(rev: Reviewer, repo: Path | None, cfg: Config | None) -> tuple[str, ...]:
-    if rev.kind == "command":
-        return ()
-    if cfg is None and repo is not None:
-        cfg = Config.load(repo)
-    return tuple(session_patterns(cfg))
+def _prepare_review(
+    rev: Reviewer,
+    diff: str,
+    res: ReviewResult,
+    repo: Path | None,
+    cfg: Config | None,
+    lifetime: ExitStack,
+) -> ReviewResult | tuple[str, ...]:
+    """Load the HTTP error policy before allowing preflight to start the reviewer."""
+    patterns: tuple[str, ...] = ()
+    if rev.kind != "command":
+        try:
+            if cfg is None and repo is not None:
+                cfg = Config.load(repo)
+            patterns = tuple(session_patterns(cfg))
+        except (OSError, ValueError, ConfigConflict):
+            res.reason = (
+                "could not load the project's redaction policy. Check its ddflow configuration."
+            )
+            return res
+    problem = _preflight(rev, diff, res, repo, lifetime)
+    return problem if problem is not None else patterns
 
 
 def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
@@ -366,17 +382,12 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
     if chunk_max_tokens > 0 and chunk_max_tokens < rev.max_tokens:
         rev = dataclasses.replace(rev, max_tokens=chunk_max_tokens)
     res = ReviewResult(reviewer=rev.name, model=rev.model, family=rev.resolved_family())
-    try:
-        secret_patterns = _error_secret_patterns(rev, repo, cfg)
-    except (OSError, ValueError, ConfigConflict):
-        res.reason = "could not load the project's redaction policy; check its ddflow configuration"
-        return res
     started = time.time()
 
     with ExitStack() as lifetime:
-        problem = _preflight(rev, diff, res, repo, lifetime)
-        if problem is not None:
-            return problem
+        secret_patterns = _prepare_review(rev, diff, res, repo, cfg, lifetime)
+        if isinstance(secret_patterns, ReviewResult):
+            return secret_patterns
 
         stripped = strip_hunk_context(diff)
         chunk_budget = _chunk_budget(rev)
