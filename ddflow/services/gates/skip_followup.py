@@ -26,11 +26,10 @@ from ...core.records.gates import GateOutcome
 from ...infra.log import EventLog
 from ...services.items import TaskDraft, add_task
 from ..completion._changed import changed_paths
-from ..docsonly import pipeline_by_diff
 from ..lanes.chain_records import ChainLedger
 from ..lanes.chain_writes import append_prepared_terminals, record_terminals
-from .defs import pipeline_for, required_gates
-from .kinds import kind_pipeline
+from .defs import required_gates
+from .outcomes import status
 
 
 def _open(st: State, item: str, gate: str = "") -> list[Item]:
@@ -207,15 +206,8 @@ def record_side_effect(
         it = st.items.get(item)
         if it is None or cfg.gates.skip_followup == "off":
             return ""
-        pipeline, _ = pipeline_by_diff(
-            it,
-            cfg,
-            pipeline_for(it, cfg),
-            lambda: changed_paths(log.root, it),
-            kind_pipeline(cfg, "doc"),
-            repo=log.root,
-        )
-        if gate not in pipeline:
+        gate_status = status(st, cfg, item, diff=lambda: changed_paths(log.root, it), repo=log.root)
+        if gate not in gate_status.pipeline:
             return ""
         _, note = file_for_skip(log, cfg, item, gate)
         return note
