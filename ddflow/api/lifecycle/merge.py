@@ -37,12 +37,14 @@ from .merge_landing import (
     _failed_landing_outcome,
     _gate_blockers,
     _kept_reason,
-    _landing_refusal,
+    _patient,
     _record_landing,
+    _refreshed_and_head,
     _release_at_merge,
     _say_awaiting,
     _say_pins,
     _scope_fields,
+    _stranded_or_refusal,
     _when,
 )
 from .merge_mainred import _main_red_gate, _proof_gate, _target_moved, _with_main_bug
@@ -52,7 +54,6 @@ from .merge_records import (
     _record_reconciled,
     _spend_after_land,
 )
-from .merge_refresh import _refresh_documents
 from .merge_target import (  # noqa: F401  (the names this module's callers and tests still read here)
     _branch_to_land,
     _open_request,
@@ -235,9 +236,10 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     if isinstance(source, O.Outcome):
         return source
     wt, dirty, outside = source
-    if (
-        refusal := _landing_refusal(repo, cfg, st, it, wt, dirty, item, allow_dirty, allow_empty)
-    ) is not None:
+    stranded, refusal = _stranded_or_refusal(
+        repo, cfg, st, it, wt, dirty, item, allow_dirty, allow_empty
+    )
+    if refusal is not None:
         return refusal
     # The require_gates check runs for EVERY integration mode (Bc6c07dfe52): under `pr` it
     # must still refuse (mode `refuse`) or name the unmet gates (mode `warn`) instead of
@@ -266,14 +268,19 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
             model=model,
             dirty=dirty,
         )
+    if stranded:
+        return _record_stranded(
+            repo, cfg, log, st, it, wt, item, gates, forced_by, pending_approval, agent=agent,
+            borrowed=borrowed, keep=keep, outside=outside, dirty=dirty, callers=(called_from, shell_cwd),
+            on_progress=on_progress,
+        )  # fmt: skip
     # D-lease-lifecycle-automation: the merge keeps its own lease alive, so the agent needs no
     # heartbeat loop. Git's own steps are each bounded (a few minutes at most, hooks included),
     # so a renewal at the entry and one right before the landing cover the whole door; the
     # post-merge check ticks for itself (`check_after_merge`).
     renew = LK.renewer(log, cfg, it)
     renew()
-    refreshed = {} if borrowed else _refresh_documents(repo, cfg, wt)
-    branch_head = W.rev(repo, wt.branch) if borrowed else W.head_sha(wt.path)
+    refreshed, branch_head = _refreshed_and_head(repo, cfg, wt, borrowed)
     # The commit above is the one that lands, so `promiscuous` runs it (and not whatever the
     # branch holds by the time the run ends) before any git action on the target.
     proof, unproved = _proof_gate(repo, cfg, log, st, it, item, wt.base, branch_head, on_progress)
@@ -314,6 +321,8 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     # the base cannot be read back, which a merge that just succeeded makes unlikely.
     landed_after = W.rev(repo, wt.base)
     sha = landed_after or branch_head
+    # Git has landed: from here every record outlasts a busy events lock (B352f5d8f05).
+    log = _patient(log, cfg)
     _record_landing(
         log,
         item,
@@ -353,6 +362,32 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
         callers=(called_from, shell_cwd),
         on_progress=on_progress,
     )
+
+
+def _record_stranded(
+    repo: Path, cfg, log, st, it, wt, item: str, gates, forced_by, pending_approval: str, **kw
+) -> O.Outcome:
+    """Record a merge that git landed on an earlier run, which died before its outcome was
+    written (B352f5d8f05): `worktree.merged` when absent, then the usual tail (merge gate,
+    lease release, tree disposal, event commit). The landing is the branch tip as it stands
+    on the target now; its pre-merge range is unknown, so no move or reconcile is derived."""
+    log = _patient(log, cfg)
+    sha = W.rev(repo, wt.base)
+    branch_head = W.rev(repo, wt.branch)
+    if not it.merged_sha:
+        _record_landing(
+            log, item, wt, gates, borrowed=kw["borrowed"], outside=kw["outside"], sha=sha,
+            branch_head=branch_head, landed_before="", landed_after=sha,
+        )  # fmt: skip
+    note = (
+        f"recorded by a re-run: {wt.branch} was already on {wt.base} when this merge ran and "
+        "no merge outcome had been recorded (an earlier landing that did not finish recording)"
+    )
+    return _finish_merge(
+        repo, cfg, log, st, it, wt, item, gates, forced_by, pending_approval,
+        refreshed={}, sha=sha, branch_head=branch_head, landed_note=note, proof=None,
+        merge_since=sha, **kw,
+    )  # fmt: skip
 
 
 def _back_merge_target(
