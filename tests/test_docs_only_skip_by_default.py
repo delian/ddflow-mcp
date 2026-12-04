@@ -670,3 +670,33 @@ def test_an_event_log_only_change_runs_no_review_ci_or_test_through_the_pipeline
     pipe = _status(repo, cfg).pipeline
     assert not {"unit_tests", "ci", "critic", "rubber_duck"} & set(pipe), pipe
     assert _scope(repo, cfg).scope == "covered"
+
+
+def test_a_quote_inside_a_block_comment_does_not_hide_an_open_string():
+    old = 'pub fn t() -> &\'static str {\n /* " */ let o = "begin\n// old\nend"; /* " */\n o\n}\n'
+    assert _kind("a.rs", old, old.replace("old", "new")) == ""
+
+
+def test_eslint_global_comments_and_sphinx_test_blocks_are_never_inert():
+    assert _kind("a.js", "/* global foo */\nfoo();\n", "/* global bar */\nfoo();\n") == ""
+    old = "/// .. testsetup::\n///     x = 1\nfn f() {}\n"
+    assert _kind("a.rs", old, old.replace("1", "2")) == ""
+
+
+def test_a_comment_fix_with_a_regression_test_and_no_reader_selects_the_regression_test(
+    repo, monkeypatch
+):
+    cfg = _with_ci(Config.load(repo))
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "docs/**")
+    assert run_cli(repo, "claim", "T1", agent="a1")[0] == 0
+    _add_commit(_tree(repo), "docs/guide.md", "words\n")
+    monkeypatch.setattr(TSC, "_regression", lambda st, it: {"tests/test_regression.py"})
+    sc = _scope(repo, cfg)
+    assert sc.scope == "selected", (sc.scope, sc.why)
+    assert [t.path for t in sc.tests] == ["tests/test_regression.py"]
+
+
+def test_code_after_a_block_comment_that_changes_is_not_trivial():
+    old = "/* a\n b */\nint x = 1;\n"
+    assert _kind("a.c", old, "/* a\n b */\nint x = 2;\n") == ""

@@ -55,7 +55,7 @@ SYNTAXES: tuple[Syntax, ...] = (
 #: A comment a tool reads, in any language: lint and type-check suppressions, formatter switches,
 #: compiler and build directives, encoding cookies, bundler and coverage hints.
 DIRECTIVE = re.compile(
-    r"noqa|output:|@vitest|@jest|@jsx|<reference|<amd-|type:|pragma|pylint|nosec|fmt:|isort:|ruff:|mypy:|pyright:|coding[:=]|flake8|bandit"
+    r"noqa|output:|test(?:setup|cleanup|output)|(?:/\*|//)\s*(?:global|exported)\b|@vitest|@jest|@jsx|<reference|<amd-|type:|pragma|pylint|nosec|fmt:|isort:|ruff:|mypy:|pyright:|coding[:=]|flake8|bandit"
     r"|nolint|eslint|prettier|clang-|cppcheck|rustfmt|clippy|go:|\+build|@ts-|@flow|jshint"
     r"|istanbul|c8 |webpack|sourceMappingURL|#\s*(?:include|define|if|region|line|undef|error|warning)|safety:|scalastyle|noinspection|@formatter|v8 ignore|nosonar|coverage|checkstyle|spotbugs|sonar|codeql|swift-tools|gofmt|staticcheck|lint|(?://|/\*)\s*line\b",
     re.IGNORECASE,
@@ -83,10 +83,19 @@ def _may_hold_multiline_string(text: str, syn: Syntax) -> bool:
     quote character literal)."""
     if any(m in text for m in syn.string_markers):
         return True
-    return any(
-        line.replace("\\\\", "").replace('\\"', "").replace("'\"'", "").count('"') % 2
-        for line in text.splitlines()
-    )
+    return any(_open_quote(_without_blocks(line, syn)) for line in text.splitlines())
+
+
+def _without_blocks(line: str, syn: Syntax) -> str:
+    """``line`` with its closed block comments cut out: a quote inside one is not a string quote."""
+    for o, c in syn.block:
+        line = re.sub(re.escape(o) + ".*?" + re.escape(c), "", line)
+    return line
+
+
+def _open_quote(line: str) -> bool:
+    """Whether ``line`` holds an odd number of double quotes (escapes and `'"'` literals aside)."""
+    return line.replace("\\\\", "").replace('\\"', "").replace("'\"'", "").count('"') % 2 == 1
 
 
 def _line_kind(s: str, syn: Syntax) -> tuple[str, tuple[str, str] | None]:
