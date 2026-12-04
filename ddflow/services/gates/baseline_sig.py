@@ -56,8 +56,8 @@ def _items(line: str) -> list[str]:
 
 
 def _printed(item: str, text: str) -> bool:
-    """Is ``item`` printed in ``text`` as a whole word (not inside a longer one)?"""
-    return re.search(rf"(?<!\w){re.escape(item)}(?!\w)", text) is not None
+    """Is the non-empty ``item`` printed in ``text`` as a whole word (not inside a longer word or path)?"""
+    return bool(item) and re.search(rf"(?<![\w.]){re.escape(item)}(?![\w.])", text) is not None
 
 
 def _without_repr(lines: list[str]) -> list[str]:

@@ -32,7 +32,7 @@ from .. import testselect as TS
 from ..ci.failure_text import normalise as normalise_paths
 from ..flakes import LINE_CHARS
 from .baseline import cache_snapshot, cache_store
-from .baseline_sig import failure_sig
+from .baseline_sig import failure_sig, is_container_repr
 from .testcmd import counts_of
 
 GATES = ("ci", "unit_tests")
@@ -197,7 +197,13 @@ def _stale_cut(branch: str | None, cached: str) -> bool:
     """Is ``cached`` a one-line cut text (measured before the whole lines were kept) while the
     branch's text is built from those lines? The two cannot be compared; measure the base again
     (B17ded97c5f)."""
-    return bool(branch) and "\n" in branch and "\n" not in cached and "..." in cached
+    return (
+        bool(branch)
+        and "\n" in branch
+        and "\n" not in cached
+        and "..." in cached
+        and is_container_repr(cached)
+    )
 
 
 def _tally(

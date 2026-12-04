@@ -179,3 +179,13 @@ def test_a_cached_one_line_cut_text_is_measured_again_against_a_detail_backed_br
     assert not BR._stale_cut("head\nline", "head\nline")
     assert not BR._stale_cut("assert not ['b...", "assert not ['a...")
     assert not BR._stale_cut(None, "assert not ['a...")
+
+
+def test_empty_items_and_dotted_words_prove_nothing_and_a_complete_reason_is_not_stale():
+    head = "AssertionError: r:"
+    assert _sig([head, "'x' is big", "assert not ['']"])[-1] == "assert not ['']"
+    assert _sig([head, "unexpected foo.py", "assert not ['foo', 'foo.py']"])[-1].startswith(
+        "assert"
+    )
+    assert not BR._stale_cut("head\nline", "AssertionError: waiting for '...'")
+    assert not BR._stale_cut("head\nline", "boom")
