@@ -10,16 +10,20 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextvars import ContextVar
 
-from .formats import READERS, Row, regex
+from .formats import READERS, Row, json_lines, regex
 
 _REGEX_READERS: ContextVar[tuple[Callable[[str], list[Row]], ...]] = ContextVar(
     "ddflow_failure_regex_readers", default=()
 )
 
 
-def set_regex(pattern: str) -> None:
-    """Read the failures ``pattern`` names too (empty: none)."""
-    _REGEX_READERS.set((regex(pattern),) if pattern else ())
+def set_regex(pattern: str, json_fields: tuple[str, str, str] | None = None) -> None:
+    """Read the failures ``pattern`` names too (empty: none), and the json-lines records the
+    ``json_fields`` (test, status, fail value) name."""
+    readers = [regex(pattern)] if pattern else []
+    if json_fields:
+        readers.append(json_lines(*json_fields))
+    _REGEX_READERS.set(tuple(readers))
 
 
 def other_failures(text: str) -> list[Row]:

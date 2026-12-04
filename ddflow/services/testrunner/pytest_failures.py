@@ -36,7 +36,10 @@ def _absorb_stray_brackets(tid: str, why: str) -> tuple[str, str]:
     reason starts inside the id; give the id back what closes a bracket the reason never opened."""
     while why.count("]") > why.count("[") and "]" in why:
         cut = why.index("]") + 1
-        tid, why = f"{tid} - {why[:cut]}", why[cut:]
+        rest = why[cut:]
+        if ": " in why[:cut] or (rest.strip() and not rest.lstrip().startswith("- ")):
+            break  # exception text with a stray `]`, not the tail of a parameter id
+        tid, why = f"{tid} - {why[:cut]}", rest
         why = why.split(" - ", 1)[1] if why.lstrip().startswith("- ") else ""
     return tid, why
 

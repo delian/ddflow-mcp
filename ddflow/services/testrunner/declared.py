@@ -201,7 +201,10 @@ class DeclaredRunner:
         return _with_option(command, self.spec.unlimited), dict(env)
 
     def hides_paths(self, command: str, env: Mapping[str, str], root: Path) -> bool:
-        return self._re(self.spec.ignore_pattern, command)
+        options = " ".join(str(v) for v in env.values())
+        return self._re(self.spec.ignore_pattern, command) or self._re(
+            self.spec.ignore_pattern, options
+        )
 
     def counts(self, text: str) -> dict[str, int]:
         found = counts_of(last_count_line(text))

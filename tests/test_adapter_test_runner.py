@@ -438,3 +438,29 @@ def test_a_lifted_default_stop_is_judged_complete_but_an_explicit_one_is_not():
     jest = DeclaredRunner(PRESETS["jest"])
     assert jest.stops_explicitly("jest --bail") and not jest.stops_explicitly("jest")
     assert PYTEST.stops_explicitly("pytest -x") and not PYTEST.stops_explicitly("pytest -q")
+
+
+def test_round_seven_readings():
+    from ddflow.services.testrunner import activate
+    from ddflow.services.testrunner.pytest_failures import pytest_failures
+    from ddflow.services.testrunner.readers import other_failures
+
+    row = pytest_failures("FAILED tests/test_x.py::test_y[a] - AssertionError: unexpected ]")[0]
+    assert (
+        row["id"] == "tests/test_x.py::test_y[a]" and row["why"] == "AssertionError: unexpected ]"
+    )
+    hide = DeclaredRunner(Spec("c", match="x", ignore_pattern="--exclude"))
+    assert hide.hides_paths("x", {"MY_OPTS": "--exclude tests/new"}, Path("."))
+    assert not hide.hides_paths("x", {}, Path("."))
+
+    class _Cfg:
+        class test_runner:
+            failure_regex = ""
+            result_format = "json-lines"
+            json_test_field = "name"
+            json_status_field = "status"
+            json_fail_value = "bad"
+
+    activate(_Cfg)
+    assert [r["id"] for r in other_failures('{"name":"case","status":"bad"}\n')] == ["case"]
+    activate(None)

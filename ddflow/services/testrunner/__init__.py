@@ -104,7 +104,10 @@ def activate(cfg: Any) -> None:
     except AttributeError:
         section = None
     pattern = section.failure_regex if section is not None else ""
-    set_regex(pattern)
+    fields = None
+    if section is not None and getattr(section, "result_format", "") == "json-lines":
+        fields = (section.json_test_field, section.json_status_field, section.json_fail_value)
+    set_regex(pattern, fields)
 
 
 __all__ = [
