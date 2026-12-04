@@ -235,7 +235,7 @@ def _record_interrupted_ci(log, cfg, repo, it, ev, reason, *, gates, forced):
     lines = [line for line in str(ev.get("tail", "")).splitlines() if line.strip()]
     if not started or ev.get("ci_run") or not lines:
         return None
-    if "interrupted before a verdict" not in lines[-1].lower():
+    if lines[-1].strip() != "CI was interrupted before a verdict":
         return None
 
     def choose():
@@ -260,11 +260,17 @@ def _record_interrupted_ci(log, cfg, repo, it, ev, reason, *, gates, forced):
                 evidence=evidence, gates=gates, forced=forced,
             )  # fmt: skip
     except TimeoutError:
+        # When there is no verdict worth keeping, let the normal lock-timeout
+        # path retry recording unavailable. Otherwise that retry would replace
+        # the same-tree verdict we meant to preserve.
+        kept = choose()
+        if kept is None:
+            raise
         return O.nothing(
             "gate.run",
-            "CI refresh cancelled before a verdict; the interruption note could not be recorded",
+            "CI refresh cancelled before a verdict; the interruption note could not be confirmed",
             gate="ci",
-            outcome="",
+            outcome=kept[1],
             evidence=ev,
             id=it.id,
         )
