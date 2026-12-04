@@ -39,9 +39,9 @@ from ..services import leases as L
 from ..services import mergequeue as MQ
 from ..services import recovery_guards as _guards
 from ..services import treefence as TF
+from ..services.lanes.chain_writes import prepare_terminal_ledger
 from ..services.leases.common import record_expiry_attempt as _record_expiry_attempt
 from ..services.leases.common import record_resume as _record_resume
-from ..services.lanes.chain_writes import prepare_terminal_ledger
 from ..services.leases.lifecycle import _drain_remote_drops
 from ..services.leases.model import LeaseError
 
