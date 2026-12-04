@@ -251,14 +251,17 @@ class Store:
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
 
-    def _read(self) -> dict[str, Any]:
+    def _read(self, *, repair: bool = False) -> dict[str, Any]:
+        """The file's data. Not JSON reads as empty; only a writer under the lock (``repair``)
+        moves such a file aside, so a reader never races a writer's half-written view."""
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return {}
-        except ValueError:  # not JSON: keep a copy and start again (an OSError is not corruption)
-            with contextlib.suppress(OSError):
-                self.path.replace(self.path.with_name(self.path.name + ".corrupt"))
+        except ValueError:  # an OSError is not corruption: it propagates
+            if repair:
+                with contextlib.suppress(OSError):
+                    self.path.replace(self.path.with_name(self.path.name + ".corrupt"))
             return {}
         return data if isinstance(data, dict) else {}
 
@@ -272,7 +275,7 @@ class Store:
     def _change(self, edit: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with file_lock(self.path.with_name(self.path.name + ".lock"), self.LOCK_WAIT_S):
-            atomic_write(self.path, json.dumps(edit(self._read()), sort_keys=True))
+            atomic_write(self.path, json.dumps(edit(self._read(repair=True)), sort_keys=True))
 
     @staticmethod
     def _rows(data: Mapping[str, Any]) -> list[dict[str, Any]]:

@@ -18,7 +18,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ...adapters.fsio import LockTimeout, atomic_write
+from ...adapters.fsio import LockTimeout, atomic_write, file_lock
+from ...adapters.proc import current_pid
 from .. import deferred as D
 from .. import jobs
 from .. import suitelock as SL
@@ -127,6 +128,8 @@ def request_after_merge(repo: Path, cfg: Any, item: str, sha: str, now: float) -
 #: The claim of the one deferred run alive on this checkout, and its output.
 RUN_MARKER = "deferred.run"
 RUN_LOG = "deferred.log"
+#: Seconds a tick waits for the claim lock (a launch takes a moment).
+CLAIM_WAIT_S = 30.0
 
 
 def _marker_pid(path: Path) -> int:
@@ -161,17 +164,20 @@ def start_if_due(
     if not go:
         return f"not due: {why}"
     marker = Path(repo) / ".ddflow" / "local" / RUN_MARKER
-    pid = _marker_pid(marker)
-    if pid and jobs.alive(pid):
-        return f"running (pid {pid})"
     argv = [sys.executable, "-m", "ddflow", "ci", "deferred", "--run"]
-    atomic_write(marker, "{}")  # the claim, before the launch
-    try:
-        pid = spawn(shlex.join(argv), Path(repo), marker.with_name(RUN_LOG))
-    except (OSError, RuntimeError):
-        marker.unlink(missing_ok=True)
-        raise
-    atomic_write(marker, json.dumps({"pid": pid}))
+    # One claim at a time: the check and the write happen under one lock, and the claim names the
+    # claimant's own pid (alive) until the run's pid replaces it.
+    with file_lock(marker.with_name(marker.name + ".lock"), CLAIM_WAIT_S):
+        pid = _marker_pid(marker)
+        if pid and jobs.alive(pid):
+            return f"running (pid {pid})"
+        atomic_write(marker, json.dumps({"pid": current_pid(), "at": now}))
+        try:
+            pid = spawn(shlex.join(argv), Path(repo), marker.with_name(RUN_LOG))
+        except (OSError, RuntimeError):
+            marker.unlink(missing_ok=True)
+            raise
+        atomic_write(marker, json.dumps({"pid": pid, "at": now}))
     return f"started (pid {pid}): {why}"
 
 

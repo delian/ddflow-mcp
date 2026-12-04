@@ -573,3 +573,46 @@ def test_a_merge_tick_requests_then_starts_and_never_raises(repo):
     DR.tick_after_merge(repo, _cfg(repo), "T1", "a" * 40, 1e6, said.append, spawn=lambda *a: 1)
     assert [r.item for r in DR.store_for(repo).requests()] == ["T1"]
     assert said and said[0].startswith("deferred whole-suite run:")
+
+
+def test_concurrent_ticks_start_the_run_once(repo):
+    import threading
+    import time
+
+    from ddflow.adapters.proc import current_pid
+    from ddflow.services.ci import deferred_run as DR
+
+    _suite_repo(repo, "echo 'ok 1 - a'\n")
+    DR.store_for(repo).add(D.Request("T1", "a" * 40, 1.0))
+    launched = []
+
+    def spawn(command, cwd, log):
+        time.sleep(0.2)  # a slow launch: the window a check-then-write race needs
+        launched.append(command)
+        return current_pid()
+
+    results = []
+    threads = [
+        threading.Thread(
+            target=lambda: results.append(
+                DR.start_if_due(repo, _cfg(repo), now=1e6, idle=True, spawn=spawn)
+            )
+        )
+        for _ in range(4)
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(launched) == 1, results
+    assert sum(r.startswith("started") for r in results) == 1
+
+
+def test_a_reader_never_moves_a_damaged_store_aside(tmp_path):
+    path = tmp_path / "d.json"
+    path.write_text("{ not json", "utf-8")
+    store = D.Store(path)
+    assert store.requests() == [] and store.last_start() == 0.0
+    assert path.exists() and not (tmp_path / "d.json.corrupt").exists()  # only a writer repairs
+    store.add(D.Request("a", "1" * 40, 1.0))
+    assert (tmp_path / "d.json.corrupt").exists()
