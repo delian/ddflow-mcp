@@ -231,7 +231,6 @@ BASELINE: dict[str, tuple[str, ...]] = {
         "ddflow.services.gates.evidence",
         "ddflow.services.gates.measured",
         "ddflow.services.gates.regression_diag",
-        "ddflow.services.gates.regression_env",  # os.pathsep only
         "ddflow.services.gates.runner",
         "ddflow.services.gates.running",
         "ddflow.services.gates.testcmd",
