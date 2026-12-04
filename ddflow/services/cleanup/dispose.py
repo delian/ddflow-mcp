@@ -103,6 +103,8 @@ def dispose_tree(
             r = W.remove(repo, cfg, wt, force=bool(forced_by), landed_tip=landed_tip)
             if not r.ok:
                 return Disposal("failed", (r.err or r.out).strip() or f"git exit {r.code}")
+        else:  # drop git's registration of the missing tree too, so a new claim can add it
+            W.git(root, "worktree", "prune")
         try:
             with log.transaction():
                 if item is not None:
