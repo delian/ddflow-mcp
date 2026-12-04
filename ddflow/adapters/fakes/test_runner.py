@@ -10,14 +10,14 @@ import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from ..test_runner import Caps
+from ..test_runner import Caps, TestRunner
 from . import fake
 
 _USAGE = 4
 
 
 @fake
-class FakeTestRunner:
+class FakeTestRunner(TestRunner):
     """The smallest runner every consumer of the port can be driven by."""
 
     name = "fake"

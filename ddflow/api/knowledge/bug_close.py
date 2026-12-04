@@ -230,7 +230,9 @@ def _verified_close(
             {},
             landing,
         )
-    if verified in ("passed-on-prefix", "failed-on-fix"):
+    if verified in ("passed-on-prefix", "failed-on-fix") or (
+        landing is not None and verified == "could-not-run"
+    ):
         return (
             O.refused(
                 "bug.fixed",

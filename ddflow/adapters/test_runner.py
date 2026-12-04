@@ -18,7 +18,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import Protocol
 
 from .ports import port
 
@@ -34,7 +34,6 @@ class Caps:
 
 
 @port
-@runtime_checkable
 class TestRunner(Protocol):
     """One test-runner kind. Home: `ddflow.adapters.test_runner`; adapters in
     `ddflow.services.testrunner`; fake `FakeTestRunner`."""
