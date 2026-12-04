@@ -194,7 +194,8 @@ def test_each_added_reply_is_recorded_as_not_shown_to_block(harness):
 
 
 @pytest.mark.parametrize(
-    ("harness", "recorded"), [("claude", True), ("copilot", False), ("devin", False), ("vibe", False)]
+    ("harness", "recorded"),
+    [("claude", True), ("copilot", False), ("devin", False), ("vibe", False)],
 )
 def test_only_a_reported_native_door_is_recorded_as_a_refusal(repo, monkeypatch, harness, recorded):
     """The session note says "Refused": not for a reply that was never shown to block."""
@@ -215,7 +216,7 @@ def test_a_misspelt_deny_dialect_is_refused_not_silently_unenforced():
     import dataclasses
 
     hk = dataclasses.replace(HR.get("devin").hooks, deny="decision_blok")
-    with pytest.raises(HR.DescriptorError, match="hooks.deny"):
+    with pytest.raises(HR.DescriptorError, match=r"hooks\.deny"):
         HR._validate_hooks(hk, "devin")
 
 
