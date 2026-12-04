@@ -283,6 +283,46 @@ def test_http_review_records_path_before_author_saves_after_diff(repo, monkeypat
     assert path.read_text() == "VALUE = 3\n"
 
 
+def test_http_review_diff_and_path_evidence_agree_when_author_saves_before_diff(repo, monkeypatch):
+    tree = _claim_change(repo, "unused")
+    (repo / ".ddflow" / "config.toml").write_text(
+        '[[reviewer]]\nname = "r"\nkind = "openai"\n'
+        'base_url = "http://127.0.0.1:1/v1"\nmodel = "gemini-2.5-pro"\n'
+        'gates = ["critic"]\n'
+    )
+    path = tree / "a.py"
+    path.write_text("VALUE = 2\n")
+    reviewed_oid = git_raw(tree, "hash-object", "a.py").strip()
+    diff_for = review_delta.diff_for
+
+    def save_before_diff(*args, **kwargs):
+        path.write_text("VALUE = 3\n")
+        return diff_for(*args, **kwargs)
+
+    seen = []
+
+    def fake_http_result(reviewer, diff, *_args, **_kwargs):
+        seen.append(diff)
+        return review_service.ReviewResult(
+            reviewer.name,
+            reviewer.model,
+            reviewer.resolved_family(),
+            status=review_service.REVIEWED,
+            requested=[1],
+            reviewed=[1],
+        )
+
+    monkeypatch.setattr(review_delta, "diff_for", save_before_diff)
+    monkeypatch.setattr(review_service, "review", fake_http_result)
+
+    result = review(repo, item="T1", called_from=repo)
+
+    assert result.ok, result.reason
+    assert "+VALUE = 2" in seen[0] and "+VALUE = 3" not in seen[0]
+    evidence = item_of(repo).gates["critic"].evidence
+    assert evidence["reviewed_paths"]["a.py"] == f"100644 {reviewed_oid}"
+
+
 def test_snapshot_setup_failure_records_unavailable_without_running_tool(repo, monkeypatch):
     _claim_change(repo, "unused")
 
