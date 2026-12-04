@@ -165,9 +165,7 @@ class Instructions:
 
 
 #: A ``[hooks.fields]`` table maps each of these fact names to a list of dotted stdin paths.
-HOOK_FIELDS = frozenset(
-    {"session", "prompt", "source", "model", "cwd", "tool", "args", "command"}
-)
+HOOK_FIELDS = frozenset({"session", "prompt", "source", "model", "cwd", "tool", "args", "command"})
 
 
 @dataclass(frozen=True)
