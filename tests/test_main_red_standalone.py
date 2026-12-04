@@ -638,10 +638,10 @@ def test_a_suite_command_that_is_not_pytest_is_unavailable(repo: Path) -> None:
     gates["unit_tests"] = replace(gates["unit_tests"], command="echo '1 passed'")
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(RP, "load_gates", lambda *a, **k: gates)
-        patch.setattr(RP.TS.G, "uses_pytest", lambda *a, **k: False)
+
         proof = RP.prove(repo, cfg, source_sha=source, target_sha=target)
     assert not proof.ok and proof.result == "unavailable", proof.text()
-    assert "pytest" in proof.why
+    assert "test runner" in proof.why
 
 
 def test_only_reds_of_the_remote_tip_are_tolerated_for_a_forge_merge(monkeypatch) -> None:
@@ -827,7 +827,7 @@ def test_a_command_without_pytest_is_never_replaced_by_a_guess(repo: Path) -> No
             patch.setattr(RP, "load_gates", lambda *a, **k: gates)
             proof = RP.prove(repo, cfg, source_sha=source, target_sha=target)
         assert not proof.ok and proof.result == "unavailable", (command, proof.text())
-        assert "pytest" in proof.why
+        assert "test runner" in proof.why
 
 
 def test_a_skipped_test_of_the_change_is_not_verified(repo: Path) -> None:

@@ -28,6 +28,7 @@ from ..ci_marker import failed_checks, parse_marker, parse_run, parse_wait
 from ..flakes import failed_tests, failure_evidence
 from ..gateenv import child_env, env_evidence
 from ..perf import testtimes
+from ..testrunner import activate
 from .defs import DEFAULT_GATES, GateDef, command_provenance
 from .drift import _account_for_drift
 from .evidence import diff_stat, digest, tree_identity
@@ -316,6 +317,7 @@ def run_command_gate(
     log. A command that ran and failed is ``failed``; one that could not run is
     ``unavailable``, never a pass.
     """
+    activate(cfg)  # no config: the previous gate's failure_regex must not linger in this context
     if not gdef.is_command_gate:
         reason = "no command configured for this gate"
         hint = suggested_test_command(cwd) if gdef.id == "unit_tests" else ""
