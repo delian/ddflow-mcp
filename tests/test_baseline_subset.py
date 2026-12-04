@@ -119,13 +119,6 @@ def test_an_unparseable_or_cut_repr_list_stays_conservative():
     assert _differs(cut, _REPR_BASE)
 
 
-def test_a_repr_line_among_detail_lines_compares_as_a_subset_too():
-    base = f"r-small-files:\n  {_A}\n  {_B}\n  {_C}\n  assert not ['{_A}', '{_B}', '{_C}']"
-    ok = f"r-small-files:\n  {_A}\n  {_B}\n  assert not ['{_A}', '{_B}']"
-    assert not _differs(ok, base)
-    assert _differs(f"r-small-files:\n  {_A}\n  assert not ['{_A}', 'z']", base)
-
-
 def test_a_base_list_past_the_repr_length_limit_still_proves_a_subset():
     """reprlib shows six items then a bare ``...``; the branch's items among them are proven."""
     ids = [f"tests/t{i}.py is 3{i}000 bytes" for i in range(9)]
@@ -177,16 +170,15 @@ def test_adjacent_literals_and_stray_commas_are_not_list_elements():
     assert _differs("assert not ['a']", "assert not ['a', 'b',]")
 
 
-def test_a_list_line_that_lost_items_moves_the_headline_count_with_them():
-    base = "3 offenders\nassert not ['a', 'b', 'c']"
-    assert not _differs("2 offenders\nassert not ['a', 'b']", base)
-    assert not _differs("1 offenders\nassert not ['a']", base)
-    assert _differs("2 offenders\nassert not ['a']", base)  # fell by 1, lost 2
-    assert _differs("1 offenders\nassert not ['a', 'b']", base)  # fell by 2, lost 1
-    assert _differs("4 offenders\nassert not ['a', 'b']", base)
-
-
 def test_the_first_item_before_a_cut_one_is_a_whole_element():
     """pytest keeps the head of a cut repr verbatim, so ``'a'`` ahead of ``'b...c'`` is real."""
     assert not _differs("assert not ['a']", "assert not ['a', 'b...c']")
     assert _differs("assert not ['b']", "assert not ['a', 'b...c']")
+
+
+def test_a_list_line_among_detail_lines_is_never_a_subset_of_another_list_line():
+    """Lines would be matched without consuming the base's: a retained list also justifying a
+    shrunk one hides a repeated offender."""
+    base = "4 offenders\nassert not ['a', 'b']\nassert not ['c', 'd']"
+    assert _differs("3 offenders\nassert not ['a']\nassert not ['a', 'b']", base)
+    assert _differs("2 offenders\nassert not ['a', 'b']", "3 offenders\nassert not ['a', 'b', 'c']")

@@ -267,15 +267,13 @@ def _subset_lines(branch: str, base: str) -> bool:
         # One repr line, ``assert not ['a', 'b']`` (B139a31c008); a bare list has no headline.
         return not mine[0].startswith("[") and _list_subset(mine[0], theirs[0])
     # The headline must match (a count may only shrink with the list) and a detail line must remain.
-    base_lines = set(theirs[1:])
-    details = {d for d in mine[1:] if d != mine[0]}
-    # A list-repr line that shrank adds the items it lost to the offenders removed (a count in
-    # the headline must still fall by exactly that many), a cut base list adds none.
-    for d in sorted(details - base_lines):
-        if (cut := _removed_in_lists(d, theirs[1:])) is None:
-            return False
-        removed += cut
-    return bool(details) and _head_shrinks(mine[0], theirs[0], removed)
+    # Detail lines compare as sets; a list-repr line among them is NOT read as a subset: lines
+    # would be matched without consuming the base's (a retained list also justifying a shrunk
+    # one hides a repeated offender), so such a text stays conservative (different).
+    details = set(mine[1:]) - {mine[0]}
+    return (
+        bool(details) and details <= set(theirs[1:]) and _head_shrinks(mine[0], theirs[0], removed)
+    )
 
 
 _ITEM = re.compile(r"'((?:[^'\\]|\\.)*)'|\"((?:[^\"\\]|\\.)*)\"")
@@ -345,14 +343,6 @@ def _shown(body: str) -> list[str]:
 def _list_subset(branch: str, base: str) -> bool:
     """Is the branch's repr-of-list line an improvement on the base's (`_list_removed`)?"""
     return _list_removed(branch, base) is not None
-
-
-def _removed_in_lists(line: str, base_lines: list[str]) -> int | None:
-    """The items ``line`` lost against the first of the base's list lines it is a subset of."""
-    for other in base_lines:
-        if (lost := _list_removed(line, other)) is not None:
-            return lost
-    return None
 
 
 #: pytest cuts a long repr to a fixed length, ``head...tail`` (`_pytest._io.saferepr._ellipsize`).
