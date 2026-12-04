@@ -427,9 +427,10 @@ def _bound_name(node: ast.AST) -> str | None:
     return None
 
 
-def _literal_module_bindings(tree: ast.Module) -> dict[str, tuple[int, int, str]]:
+def _literal_module_bindings(
+    tree: ast.Module, writes: Counter[str | None]
+) -> dict[str, tuple[int, int, str]]:
     """Use unique top-level string assignments, without guessing about shadowed names."""
-    writes = Counter(map(_bound_name, ast.walk(tree)))
     if writes["*"]:
         return {}
     bindings = {}
@@ -446,18 +447,50 @@ def _literal_module_bindings(tree: ast.Module) -> dict[str, tuple[int, int, str]
     return bindings
 
 
-def _walk_with_deferred_bodies(tree: ast.Module) -> Iterator[tuple[ast.AST, bool]]:
-    """Visit function and lambda bodies as deferred, while defaults and decorators stay eager."""
-    pending: deque[tuple[ast.AST, bool]] = deque([(tree, False)])
+def _direct_module_calls(
+    tree: ast.Module, writes: Counter[str | None]
+) -> dict[ast.FunctionDef, ast.Call]:
+    """Use the last direct module call when all visible references are such calls."""
+    reads = Counter(
+        node.id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
+    )
+    definitions = {}
+    calls: dict[str, list[ast.Call]] = {}
+    for statement in tree.body:
+        if isinstance(statement, ast.FunctionDef):
+            if writes[statement.name] == 1 and not statement.decorator_list:
+                definitions[statement.name] = statement
+        elif isinstance(statement, ast.Expr | ast.Assign | ast.AnnAssign):
+            call = statement.value
+            if isinstance(call, ast.Call) and isinstance(call.func, ast.Name):
+                name = call.func.id
+                if name in definitions:
+                    calls.setdefault(name, []).append(call)
+    return {
+        definitions[name]: sites[-1] for name, sites in calls.items() if len(sites) == reads[name]
+    }
+
+
+def _walk_with_deferred_bodies(
+    tree: ast.Module, direct_calls: dict[ast.FunctionDef, ast.Call]
+) -> Iterator[tuple[ast.AST, ast.Module | ast.Call | None]]:
+    """Carry the module or known call site, with None for deferred bodies of unknown timing."""
+    pending: deque[tuple[ast.AST, ast.Module | ast.Call | None]] = deque([(tree, tree)])
     while pending:
-        node, deferred = pending.popleft()
-        yield node, deferred
+        node, execution = pending.popleft()
+        yield node, execution
         body: set[ast.AST] = set()
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
             body.update(node.body)
         elif isinstance(node, ast.Lambda):
             body.add(node.body)
-        pending.extend((child, deferred or child in body) for child in ast.iter_child_nodes(node))
+        invocation = direct_calls.get(node) if isinstance(node, ast.FunctionDef) else None
+        pending.extend(
+            (child, invocation if child in body else execution)
+            for child in ast.iter_child_nodes(node)
+        )
 
 
 def _scoped_text(node: ast.AST | None, scope: dict[str, str | None]) -> str | None:
@@ -509,7 +542,7 @@ def _interpolated_import_matches(
     module_names: set[str],
     scope: dict[str, str | None],
     bindings: dict[str, tuple[int, int, str]],
-    deferred: bool,
+    execution: ast.Module | ast.Call | None,
 ) -> bool:
     match node.func:
         case ast.Name(id=name) | ast.Attribute(attr=name) if name in {
@@ -521,10 +554,11 @@ def _interpolated_import_matches(
             return False
     if not isinstance(target, ast.JoinedStr):
         return False
+    site = node if isinstance(execution, ast.Module) else execution
     scope = scope | {
         key: value
         for key, (line, column, value) in bindings.items()
-        if deferred or (line, column) <= (node.lineno, node.col_offset)
+        if site is None or (line, column) <= (site.lineno, site.col_offset)
     }
     parts = [_formatted_part(part, scope) for part in target.values]
     if not any(part.replace(r"\.", "") for part in parts if part != ".*"):
@@ -547,9 +581,10 @@ def _planning_estimate_references(
     dynamic_imports = {"ddflow.core.complexity", "ddflow.services.metrics.estimate"}
     scope = {"__package__": package, "__name__": module}
     tree = ast.parse(source)
-    bindings = _literal_module_bindings(tree)
+    writes = Counter(map(_bound_name, ast.walk(tree)))
+    bindings = _literal_module_bindings(tree, writes)
     references = []
-    for node, deferred in _walk_with_deferred_bodies(tree):
+    for node, execution in _walk_with_deferred_bodies(tree, _direct_module_calls(tree, writes)):
         if isinstance(node, ast.Import | ast.ImportFrom):
             imported_from = node.module if isinstance(node, ast.ImportFrom) else ""
             if isinstance(node, ast.ImportFrom) and node.level and package:
@@ -563,7 +598,7 @@ def _planning_estimate_references(
             if _constant_text(node) in fields | dynamic_imports:
                 references.append(node.lineno)
         elif isinstance(node, ast.Call) and _interpolated_import_matches(
-            node, dynamic_imports, scope, bindings, deferred
+            node, dynamic_imports, scope, bindings, execution
         ):
             references.append(node.lineno)
     return references
@@ -621,6 +656,18 @@ def test_planning_estimate_guard_detects_interpolated_module_prefix(binding, arg
             'base = "ddflow.core"\nname = "complexity"\nload()',
             [2],
             id="late-function",
+        ),
+        pytest.param(
+            'def load():\n    return importlib.import_module(f"{base}.{name}")\n'
+            'load()\nbase = "ddflow.core"\nname = "complexity"',
+            [],
+            id="early-direct-call",
+        ),
+        pytest.param(
+            'def load():\n    return importlib.import_module(f"{base}.{name}")\n'
+            'alias = load\nbase = "ddflow.core"\nname = "complexity"\nalias()',
+            [2],
+            id="aliased-call",
         ),
         pytest.param(
             'base = "ddflow.core"; name = "complexity"; importlib.import_module(f"{base}.{name}")',
