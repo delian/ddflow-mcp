@@ -130,33 +130,83 @@ _NOT_A_RECORD = {
 
 
 _CADENCE_FILE = "ddflow/services/schedule.py"
-_CADENCE_BASELINE_READ = (
-    'ev.get("baseline") if isinstance(ev, dict) and "baseline" in ev else last.get("result", "0")'
-)
+
+
+def _binding_before(function: ast.FunctionDef, name: str, use_line: int) -> ast.expr | None:
+    """Return a single direct assignment to a local before its read."""
+    targets = [
+        node
+        for node in ast.walk(function)
+        if isinstance(node, ast.Name) and node.id == name and not isinstance(node.ctx, ast.Load)
+    ]
+    if len(targets) != 1 or targets[0].lineno >= use_line:
+        return None
+    return next(
+        (
+            stmt.value
+            for stmt in function.body
+            if isinstance(stmt, ast.Assign) and stmt.targets == targets
+        ),
+        None,
+    )
+
+
+def _reads_cadence_evidence(function: ast.FunctionDef, evidence: str, use_line: int) -> bool:
+    assignment = _binding_before(function, evidence, use_line)
+    match assignment:
+        case ast.Call(
+            func=ast.Attribute(value=ast.Name(id=last), attr="get"),
+            args=[ast.Constant(value="evidence")],
+            keywords=[],
+        ):
+            last_run = _binding_before(function, last, assignment.lineno)
+        case _:
+            return False
+    match last_run:
+        case ast.Subscript(value=ast.Name(id=runs), slice=index) if ast.unparse(index) == "-1":
+            recorded = _binding_before(function, runs, last_run.lineno)
+        case _:
+            return False
+    args = (*function.args.posonlyargs, *function.args.args)
+    if recorded is None or len(args) < 2:
+        return False
+    state, name = args[:2]
+    return ast.unparse(recorded) == f"{state.arg}.cadences.get({name.arg}, [])"
+
+
+def _inline_cadence_line(function: ast.FunctionDef) -> int | None:
+    reads = []
+    for stmt in function.body:
+        match stmt:
+            case ast.Assign(
+                value=ast.IfExp(
+                    body=ast.Call(
+                        func=ast.Attribute(value=ast.Name(id=evidence), attr="get"),
+                        args=[ast.Constant(value="baseline")],
+                        keywords=[],
+                    ) as read
+                )
+            ) if _reads_cadence_evidence(function, evidence, read.lineno):
+                reads.append(read.lineno)
+    return reads[0] if len(reads) == 1 else None
 
 
 def _bare_evidence_reads(rel: str, source: str) -> list[str]:
     lines = source.splitlines()
     inline_cadence = None
-    # cadence.ran is stored inline. Only exempt its exact lookup inside the cadence count reader.
+    # cadence.ran stays inline. Trace the count reader back to that source before exempting it.
     if rel == _CADENCE_FILE and "cadence.ran" not in B.KINDS:
         for node in ast.parse(source).body:
             if isinstance(node, ast.FunctionDef) and node.name == "count_at_last_run":
-                matches = [
-                    n
-                    for n in range(node.lineno, (node.end_lineno or node.lineno) + 1)
-                    if lines[n - 1].strip() == _CADENCE_BASELINE_READ
-                ]
-                if len(matches) == 1:
-                    inline_cadence = matches[0]
+                inline_cadence = _inline_cadence_line(node)
                 break
     return [
         f"{rel}:{n}: {line.strip()}"
         for n, line in enumerate(lines, 1)
-        if n != inline_cadence
-        and _READ.search(line)
+        if _READ.search(line)
         and "LB." not in line
         and "_blob_value" not in line
+        and (n != inline_cadence or len(_READ.findall(line)) > 1)
     ]
 
 
@@ -171,25 +221,44 @@ def test_every_read_of_a_blob_able_key_off_a_recorded_gate_reads_the_blob_back()
 
 
 def test_guard_exempts_only_the_inline_cadence_count_read(monkeypatch):
-    source = (
-        "def count_at_last_run(state):\n"
-        "    last = state.cadences['tests'][-1]\n"
-        "    ev = last.get('evidence')\n"
-        "    return (\n"
-        f"        {_CADENCE_BASELINE_READ}\n"
-        "    )\n"
-        "def read_gate_evidence(record, last):\n"
-        "    ev = record.evidence\n"
-        "    return (\n"
-        f"        {_CADENCE_BASELINE_READ}\n"
-        "    )\n"
+    source = """\
+def count_at_last_run(st, name, gate):
+    runs = st.cadences.get(name, [])
+    last = runs[-1]
+    cadence_evidence = last.get("evidence")
+    raw = (
+        cadence_evidence.get("baseline")
+        if isinstance(cadence_evidence, dict)
+        else last.get("result", "0")
     )
-    cadence_read = f"{_CADENCE_FILE}:5: {_CADENCE_BASELINE_READ}"
-    broken_gate_read = f"{_CADENCE_FILE}:10: {_CADENCE_BASELINE_READ}"
-    assert _bare_evidence_reads(_CADENCE_FILE, source) == [broken_gate_read]
+    later = gate.evidence.get("baseline")
+    return raw, later
+def read_gate_evidence(record):
+    return record.evidence.get("ci_scope")
+"""
+    cadence_read = f'{_CADENCE_FILE}:6: cadence_evidence.get("baseline")'
+    inside = f'{_CADENCE_FILE}:10: later = gate.evidence.get("baseline")'
+    outside = f'{_CADENCE_FILE}:13: return record.evidence.get("ci_scope")'
+    assert _bare_evidence_reads(_CADENCE_FILE, source) == [inside, outside]
 
     monkeypatch.setattr(B, "KINDS", B.KINDS | {"cadence.ran"})
-    assert _bare_evidence_reads(_CADENCE_FILE, source) == [cadence_read, broken_gate_read]
+    assert _bare_evidence_reads(_CADENCE_FILE, source) == [cadence_read, inside, outside]
+
+
+def test_guard_reports_baseline_read_when_its_value_comes_from_gate_evidence():
+    source = """\
+def count_at_last_run(st, name, gate):
+    runs = st.cadences.get(name, [])
+    last = runs[-1]
+    ev = last.get("evidence")
+    ev = gate.evidence
+    raw = (
+        ev.get("baseline") if isinstance(ev, dict) and "baseline" in ev else last.get("result", "0")
+    )
+    return raw
+"""
+    lookup = source.splitlines()[6].strip()
+    assert _bare_evidence_reads(_CADENCE_FILE, source) == [f"{_CADENCE_FILE}:7: {lookup}"]
 
 
 def test_the_guard_pattern_sees_a_read_with_a_default_and_a_note_read():
