@@ -37,7 +37,7 @@ command = ["CommandLine"]
 s = "unverified"
 src = "https://antigravity.google/docs/hooks"
 d = "2026-12-04"
-note = "payload: toolCall.name/args read from the page (run_command carries args.CommandLine). deny = decision_deny: the page names a required `decision` field whose \"deny\" value hard-blocks and a `reason`, but shows no deny example and no exit-code rule; not observed to block a live client. File-write tool names and their path keys are undocumented, so only shell commands are judged, not writes"
+note = "payload: toolCall.name/args read from the page (run_command carries args.CommandLine). deny = decision_deny: the page names a required `decision` field whose \"deny\" value hard-blocks and a `reason`, but shows no deny example and no exit-code rule; not observed to block a live client. File-write tool names and their path keys are undocumented: a call whose args carry a standard path key (path, file_path, ...) is judged against the lease unless its tool is a known read tool, so a write tool using another key (e.g. TargetFile) is not judged"
 
 [hooks.events]
 prompt = "PreInvocation"
