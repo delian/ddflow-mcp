@@ -15,11 +15,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
+from helpers import git, rpc_call, tool_json
 
 from ddflow import api
 from ddflow.core.model import fold
+from ddflow.infra import worktree as W
 from ddflow.infra.log import EventLog
+from ddflow.infra.worktree import branch_exists
+from ddflow.services import cleanup as C
 from ddflow.services import onboard as ON
+from ddflow.surfaces.mcp import Server
 
 OK = 0
 
@@ -53,6 +58,187 @@ def test_cleanup_apply_records_the_tree_it_removed(repo):
     api.cleanup(repo, apply=True, agent="sweeper")
     assert not tree.exists(), "fixture: cleanup should remove a released merged tree"
     assert _recorded_tree(repo) == "", "the fold still points at the removed tree"
+
+
+def test_finished_lane_cleanup_removes_only_its_tree_after_the_worker_leaves(repo):
+    tree = _released_tree(repo)
+    assert run_cli(repo, "task", "add", "T2", "--title", "Sibling", "--globs", "b.py")[0] == OK
+    assert run_cli(repo, "claim", "T2", agent="worker-2")[0] == OK
+    sibling = _tree_of(repo, "T2")
+    assert run_cli(repo, "claim", "T1", agent="worker")[0] == OK
+    code, out, err = run_cli(repo, "cleanup", "--item", "T1", "--apply", agent="sweeper")
+    assert code == 3 and "must be finished and released" in out + err
+    assert tree.exists() and branch_exists(repo, "ddflow/T1")
+    code, out, err = run_cli(tree, "abandon", "T1", "--reason", "fixture", agent="worker")
+    assert code == OK, out + err
+    assert tree.exists(), "a worker must be able to finish from its own checkout"
+    code, out, err = run_cli(tree, "cleanup", "--item", "T1", "--apply", agent="worker")
+    assert code == 2 and "you are standing in it" in out + err
+    assert tree.exists()
+
+    assert run_cli(repo, "cleanup", "--item", "", "--apply", agent="sweeper")[0] == 3
+    assert tree.exists() and sibling.exists()
+    # A repo-wide sweep would remove this clean, merged sibling once released.
+    assert run_cli(repo, "release", "T2", agent="worker-2")[0] == OK
+    code, out, err = run_cli(repo, "cleanup", "--item", "T1", "--apply", agent="sweeper")
+    assert code == OK, out + err
+    assert not tree.exists()
+    assert not branch_exists(repo, "ddflow/T1")
+    assert _recorded_tree(repo) == ""
+    assert sibling.exists() and branch_exists(repo, "ddflow/T2")
+    assert run_cli(repo, "cleanup", "--item", "T1", "--apply", agent="sweeper")[0] == 2
+
+
+def test_finished_lane_cleanup_reports_merged_branch_only_removal_over_mcp(repo):
+    tree = _released_tree(repo)
+    assert run_cli(repo, "claim", "T1", agent="worker")[0] == OK
+    assert run_cli(repo, "abandon", "T1", "--reason", "fixture", agent="worker")[0] == OK
+    assert not tree.exists()
+
+    # A worktree removal can leave the branch behind. The subsequent cleanup only
+    # drops it once Git can prove that its tip is reachable from the base.
+    unmerged = git(repo, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Unmerged fixture")
+    git(repo, "branch", "ddflow/T1", unmerged)
+    assert run_cli(repo, "cleanup", "--item", "T1", "--apply", agent="sweeper")[0] == 2
+    assert branch_exists(repo, "ddflow/T1")
+    git(repo, "branch", "-f", "ddflow/T1", "HEAD")
+    code, out, err = run_cli(repo, "--json", "cleanup", "--item", "T1", "--apply", agent="sweeper")
+    assert code == OK, out + err
+    assert not branch_exists(repo, "ddflow/T1")
+
+    git(repo, "branch", "ddflow/T1", "HEAD")
+    result = rpc_call(Server(repo, "sweeper"), "ddflow_cleanup", item="T1", apply=True)
+    body = json.loads(out)
+    assert tool_json(result) == body
+    assert body == {
+        "schema": "cleanup@1",
+        "item": "T1",
+        "performed": ["Removed the merged local branch ddflow/T1."],
+    }
+    assert not branch_exists(repo, "ddflow/T1")
+
+
+def test_finished_lane_cleanup_uses_the_items_recorded_base_for_branch_only_removal(repo):
+    tree = _released_tree(repo)
+    assert run_cli(repo, "claim", "T1", agent="worker")[0] == OK
+    assert run_cli(repo, "abandon", "T1", "--reason", "fixture", agent="worker")[0] == OK
+    assert not tree.exists()
+
+    original_base = fold(EventLog(repo).read_all(), strict=False).items["T1"].base
+    assert original_base == git(repo, "branch", "--show-current")
+    git(repo, "branch", "integration")
+    git(repo, "commit", "--allow-empty", "-m", "Only on the original base")
+    git(repo, "branch", "ddflow/T1")
+    assert run_cli(repo, "config", "--set", "worktree.base_ref", "integration")[0] == OK
+
+    code, out, err = run_cli(repo, "cleanup", "--item", "T1", "--apply", agent="sweeper")
+    assert code == OK, out + err
+    assert not branch_exists(repo, "ddflow/T1")
+
+
+def test_finished_lane_cleanup_can_drop_a_merged_branch_from_another_checkout(repo):
+    tree = _released_tree(repo)
+    assert run_cli(repo, "claim", "T1", agent="worker")[0] == OK
+    assert run_cli(repo, "abandon", "T1", "--reason", "fixture", agent="worker")[0] == OK
+    assert not tree.exists()
+    git(repo, "branch", "coordinator")
+    git(repo, "commit", "--allow-empty", "-m", "Only on the recorded base")
+    git(repo, "branch", "ddflow/T1")
+    git(repo, "switch", "coordinator")
+
+    linked = repo.parent / "still-checked-out"
+    git(repo, "worktree", "add", str(linked), "ddflow/T1")
+    out = api.cleanup(repo, item="T1", apply=True, agent="sweeper")
+    assert out.exit == 2
+    assert linked.exists() and branch_exists(repo, "ddflow/T1")
+    git(repo, "worktree", "remove", str(linked))
+
+    out = api.cleanup(repo, item="T1", apply=True, agent="sweeper")
+    assert out.exit == OK, out.reason
+    assert not branch_exists(repo, "ddflow/T1")
+
+
+def test_finished_lane_cleanup_keeps_a_tree_with_work_unmerged_into_its_recorded_base(repo):
+    tree = _released_tree(repo)
+    assert run_cli(repo, "claim", "T1", agent="worker")[0] == OK
+    (tree / "a.py").write_text("answer = 42\n")
+    git(tree, "add", "--", "a.py")
+    git(tree, "commit", "-m", "Only on the worker's branch")
+    assert run_cli(tree, "abandon", "T1", "--reason", "fixture", agent="worker")[0] == OK
+    assert tree.exists()
+
+    git(repo, "branch", "integration", "ddflow/T1")
+    assert run_cli(repo, "config", "--set", "worktree.base_ref", "integration")[0] == OK
+
+    code, out, err = run_cli(repo, "cleanup", "--item", "T1", "--apply", agent="sweeper")
+    assert code == 2, out + err
+    assert tree.exists() and branch_exists(repo, "ddflow/T1")
+
+
+def test_finished_lane_cleanup_keeps_the_mcp_callers_worktree(repo):
+    tree = _released_tree(repo)
+    assert run_cli(repo, "claim", "T1", agent="worker")[0] == OK
+    assert run_cli(tree, "abandon", "T1", "--reason", "fixture", agent="worker")[0] == OK
+    assert tree.exists()
+    result = rpc_call(
+        Server(repo, "worker", called_from=tree), "ddflow_cleanup", item="T1", apply=True
+    )
+    assert tree.exists() and branch_exists(repo, "ddflow/T1")
+    assert result["_meta"]["exit"] == 2
+    assert any("you are standing in it" in block["text"] for block in result["content"])
+
+
+def test_finished_lane_cleanup_refusal_matches_cli_and_mcp(repo):
+    assert run_cli(repo, "init")[0] == OK
+    code, out, err = run_cli(repo, "--json", "cleanup", "--item", "MISSING", "--apply")
+    assert code == 3, out + err
+    result = rpc_call(Server(repo, "sweeper"), "ddflow_cleanup", item="MISSING", apply=True)
+    assert json.loads(out) == tool_json(result)
+    assert json.loads(out)["refusal"] == {
+        "reason": "Unknown item MISSING.",
+        "outcome": "refused",
+        "exit": 3,
+    }
+
+
+def test_finished_lane_cleanup_explains_an_unreadable_recorded_base(repo):
+    assert run_cli(repo, "init")[0] == OK
+    git(repo, "branch", "integration")
+    assert run_cli(repo, "config", "--set", "worktree.base_ref", "integration")[0] == OK
+    assert run_cli(repo, "task", "add", "T1", "--title", "T1 fixture", "--globs", "a.py")[0] == OK
+    assert run_cli(repo, "claim", "T1", agent="worker")[0] == OK
+    assert fold(EventLog(repo).read_all(), strict=False).items["T1"].base == "integration"
+    assert run_cli(repo, "abandon", "T1", "--reason", "fixture", agent="worker")[0] == OK
+    git(repo, "branch", "-d", "integration")
+    git(repo, "branch", "ddflow/T1")
+
+    out = api.cleanup(repo, item="T1", apply=True, agent="sweeper")
+    assert out.exit == 2
+    assert branch_exists(repo, "ddflow/T1")
+    assert "could not verify merged state against integration" in out.reason
+
+
+def test_finished_lane_cleanup_requires_confirmed_branch_removal(repo, monkeypatch):
+    tree = _released_tree(repo)
+    assert run_cli(repo, "claim", "T1", agent="worker")[0] == OK
+    assert run_cli(tree, "abandon", "T1", "--reason", "fixture", agent="worker")[0] == OK
+    assert tree.exists()
+    attempts = []
+
+    def retain_tree(_repo, _cfg, _log, worktree, **_kwargs):
+        attempts.append(worktree.path)
+        return C.Disposal("failed", "could not remove the fixture worktree")
+
+    reads = iter((True, False))
+    with monkeypatch.context() as patch:
+        patch.setattr(C, "dispose_tree", retain_tree)
+        patch.setattr(W, "branch_exists", lambda *_: next(reads))
+        out = api.cleanup(repo, item="T1", apply=True, agent="sweeper")
+
+    assert attempts == [tree]
+    assert tree.exists() and branch_exists(repo, "ddflow/T1")
+    assert out.exit == 2 and out.data["performed"] == []
+    assert "could not remove the fixture worktree" in out.reason
 
 
 def test_onboard_apply_records_the_tree_it_removed(repo):
@@ -113,8 +299,6 @@ def test_the_removal_is_written_as_the_declared_agent(repo):
 import subprocess  # noqa: E402
 
 from ddflow.config import Config  # noqa: E402
-from ddflow.infra import worktree as W  # noqa: E402
-from ddflow.services import cleanup as C  # noqa: E402
 
 
 def _item(repo: Path):
