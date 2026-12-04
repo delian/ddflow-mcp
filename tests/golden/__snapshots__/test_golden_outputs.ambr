@@ -3291,6 +3291,9 @@
       lanes.chain_ledger = True   [default]
           Record ordered lane assignments and their cursor as work completes; show
           them in `ddflow lanes --json`.
+      lanes.chain_sticky = True   [default]
+          Prefer a lane's recorded chain successor when it is ready. False uses the
+          normal queue order.
       lanes.chain_max_items = 6   [default]
           Most items one lane chain holds (`ddflow next` / `ddflow dispatch`
           `chains`). Items that depend on each other, or write the same files, are
