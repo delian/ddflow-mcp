@@ -505,3 +505,71 @@ def test_the_status_line_without_a_deadline_says_so():
     from ddflow.services.ci import deferred_run as DR
 
     assert "no deadline" in DR.awaiting_line(_reqs("a"), now=1e9, max_wait_s=0)
+
+
+def test_an_unreadable_store_is_not_treated_as_corrupt(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    path = tmp_path / "d.json"
+    store = D.Store(path)
+    store.add(D.Request("a", "1" * 40, 1.0))
+    real = Path.read_text
+
+    def broken(self, *a, **k):
+        if self.name == "d.json":
+            raise OSError("too many open files")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_text", broken)
+    assert store.requests() == [] and not (tmp_path / "d.json.corrupt").exists()
+    monkeypatch.setattr(Path, "read_text", real)
+    assert [r.item for r in store.requests()] == ["a"]  # nothing was destroyed
+
+
+# --- starting the run ----------------------------------------------------------------------
+
+
+def _cfg(repo):
+    from ddflow.config import Config
+
+    return Config.load(repo)
+
+
+def test_a_due_run_is_started_detached_once(repo):
+    import os
+
+    from ddflow.services.ci import deferred_run as DR
+
+    _suite_repo(repo, "echo 'ok 1 - a'\n")
+    DR.store_for(repo).add(D.Request("T1", "a" * 40, 1.0))
+    launched = []
+
+    def spawn(command, cwd, log):
+        launched.append(command)
+        return os.getpid()  # a live pid: the claim is held
+
+    first = DR.start_if_due(repo, _cfg(repo), now=1e6, idle=True, spawn=spawn)
+    assert first.startswith("started") and "ci deferred --run" in launched[0]
+    second = DR.start_if_due(repo, _cfg(repo), now=1e6, idle=True, spawn=spawn)
+    assert second.startswith("running") and len(launched) == 1  # one run at a time
+
+
+def test_a_run_that_is_not_due_is_not_started(repo):
+    from ddflow.services.ci import deferred_run as DR
+
+    _suite_repo(repo, "echo 'ok 1 - a'\n")
+    DR.store_for(repo).add(D.Request("T1", "a" * 40, 1e6 - 10))
+    got = DR.start_if_due(
+        repo, _cfg(repo), now=1e6, idle=False, spawn=lambda *a: pytest.fail("must not start")
+    )
+    assert got.startswith("not due")
+
+
+def test_a_merge_tick_requests_then_starts_and_never_raises(repo):
+    from ddflow.services.ci import deferred_run as DR
+
+    _suite_repo(repo, "echo 'ok 1 - a'\n")
+    said = []
+    DR.tick_after_merge(repo, _cfg(repo), "T1", "a" * 40, 1e6, said.append, spawn=lambda *a: 1)
+    assert [r.item for r in DR.store_for(repo).requests()] == ["T1"]
+    assert said and said[0].startswith("deferred whole-suite run:")

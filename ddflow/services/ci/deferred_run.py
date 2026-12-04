@@ -10,13 +10,18 @@ tick holds no process, clock or event-log code, and a test drives it with fakes.
 
 from __future__ import annotations
 
+import json
+import shlex
+import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ...adapters.fsio import LockTimeout
+from ...adapters.fsio import LockTimeout, atomic_write
 from .. import deferred as D
+from .. import jobs
+from .. import suitelock as SL
 from .. import testrunner as TRN
 from ..gates.defs import load_gates
 
@@ -117,3 +122,85 @@ def request_after_merge(repo: Path, cfg: Any, item: str, sha: str, now: float) -
     except (OSError, ValueError, LookupError, TypeError, AttributeError, LockTimeout):
         # a request is a convenience; the merge is the act
         return False
+
+
+#: The claim of the one deferred run alive on this checkout, and its output.
+RUN_MARKER = "deferred.run"
+RUN_LOG = "deferred.log"
+
+
+def _marker_pid(path: Path) -> int:
+    try:
+        pid = json.loads(path.read_text(encoding="utf-8")).get("pid")
+    except (OSError, ValueError, AttributeError):
+        return 0
+    return pid if isinstance(pid, int) else 0
+
+
+def start_if_due(
+    repo: Path,
+    cfg: Any,
+    *,
+    now: float,
+    idle: bool,
+    spawn: Callable[..., int] = jobs.launch,
+) -> str:
+    """Start the deferred run detached when one is due and none is alive; what happened, in a
+    line. Called from merge (and `ddflow ci deferred`): one run at a time per checkout, claimed by
+    a marker holding the run's pid, so a second tick finds it and does nothing."""
+    store = store_for(repo)
+    go, why = D.due(
+        now=now,
+        requests=store.requests(),
+        last_start=store.last_start(),
+        interval_s=cfg.ci.full_suite_interval_s,
+        max_wait_s=cfg.ci.full_suite_max_wait_s,
+        idle=idle,
+        last_unavailable=store.last_unavailable(),
+    )
+    if not go:
+        return f"not due: {why}"
+    marker = Path(repo) / ".ddflow" / "local" / RUN_MARKER
+    pid = _marker_pid(marker)
+    if pid and jobs.alive(pid):
+        return f"running (pid {pid})"
+    argv = [sys.executable, "-m", "ddflow", "ci", "deferred", "--run"]
+    atomic_write(marker, "{}")  # the claim, before the launch
+    try:
+        pid = spawn(shlex.join(argv), Path(repo), marker.with_name(RUN_LOG))
+    except (OSError, RuntimeError):
+        marker.unlink(missing_ok=True)
+        raise
+    atomic_write(marker, json.dumps({"pid": pid}))
+    return f"started (pid {pid}): {why}"
+
+
+def tick_after_merge(
+    repo: Path,
+    cfg: Any,
+    item: str,
+    sha: str,
+    now: float,
+    say: Callable[[str], None],
+    spawn: Callable[..., int] = jobs.launch,
+) -> None:
+    """After a merge: leave its request, and start the deferred run when one is due and the suite
+    slot is idle. Never raises and never blocks: it rides a merge."""
+    if not request_after_merge(repo, cfg, item, sha, now):
+        return
+    try:
+        rows, queued = SL.running(cfg)
+        say(
+            "deferred whole-suite run: "
+            + start_if_due(repo, cfg, now=now, idle=not rows and not queued, spawn=spawn)
+        )
+    except (
+        OSError,
+        RuntimeError,
+        ValueError,
+        LookupError,
+        TypeError,
+        AttributeError,
+        LockTimeout,
+    ) as err:
+        say(f"deferred whole-suite run: not started ({err})")

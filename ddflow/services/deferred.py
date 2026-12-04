@@ -256,11 +256,18 @@ class Store:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return {}
-        except (OSError, ValueError):
+        except ValueError:  # not JSON: keep a copy and start again (an OSError is not corruption)
             with contextlib.suppress(OSError):
                 self.path.replace(self.path.with_name(self.path.name + ".corrupt"))
             return {}
         return data if isinstance(data, dict) else {}
+
+    def _peek(self) -> dict[str, Any]:
+        """`_read` for the readers: a file that cannot be read now reads as empty, untouched."""
+        try:
+            return self._read()
+        except OSError:
+            return {}
 
     def _change(self, edit: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -273,7 +280,7 @@ class Store:
 
     def requests(self) -> list[Request]:
         out = []
-        for row in self._rows(self._read()):
+        for row in self._rows(self._peek()):
             try:
                 out.append(Request(str(row["item"]), str(row["sha"]), float(row["at"])))
             except (KeyError, TypeError, ValueError):
@@ -300,10 +307,10 @@ class Store:
         )
 
     def last_start(self) -> float:
-        return float(self._read().get("last_start", 0.0) or 0.0)
+        return float(self._peek().get("last_start", 0.0) or 0.0)
 
     def last_unavailable(self) -> float:
-        return float(self._read().get("last_unavailable", 0.0) or 0.0)
+        return float(self._peek().get("last_unavailable", 0.0) or 0.0)
 
     def note_start(self, at: float) -> None:
         self._change(lambda data: {**data, "last_start": at})

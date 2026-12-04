@@ -23,6 +23,8 @@ action `deferred`, `full`) runs it now.
 
 Every merge leaves a request (when the deferral is on and a `[test_runner]` adapter reads the
 unit_tests command); the requests live in `.ddflow/local/deferred.json`, changed under a file
-lock. The scheduled run is started by `ddflow ci deferred --run` (cron, a lane, or by hand); a
-tick from brief and session start is still to come. `[ci].full_suite_bug_max` bounds the bugs one
+lock. After a merge leaves its request, the merge starts the scheduled run itself, detached, when one is
+due and the suite slot is idle (one at a time per checkout, claimed by a marker holding its pid);
+`ddflow ci deferred --run` starts it by hand or from cron. A tick from brief, session start and
+complete is still to come. `[ci].full_suite_bug_max` bounds the bugs one
 failed run files; the failures of files left out are named in the first.
