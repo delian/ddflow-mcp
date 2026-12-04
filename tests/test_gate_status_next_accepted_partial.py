@@ -67,12 +67,15 @@ def _project(repo, *, baseline=None):
             "evidence": {"baseline": baseline or _auto_accepted_baseline()},
         },
     )
+    cfg = Config.load(repo)
+    # CI is advisory by default. These cases exercise acceptance of a required gate.
+    cfg.gates.required.append("ci")
+    return cfg
 
 
 def test_next_advances_past_an_auto_accepted_partial(repo):
-    _project(repo)
+    cfg = _project(repo)
     st = _state(repo)
-    cfg = Config.load(repo)
     assert st.items["T1"].gate_outcome("ci") == "partial"  # never a pass
     s = G.status(st, cfg, "T1", G.load_gates(repo, cfg))
     assert s.current != "ci", s.render()
@@ -80,9 +83,8 @@ def test_next_advances_past_an_auto_accepted_partial(repo):
 
 
 def test_next_stays_on_a_person_only_partial(repo):
-    _project(repo, baseline=_person_only_baseline())
+    cfg = _project(repo, baseline=_person_only_baseline())
     st = _state(repo)
-    cfg = Config.load(repo)
     assert st.items["T1"].gate_outcome("ci") == "partial"
     s = G.status(st, cfg, "T1", G.load_gates(repo, cfg))
     assert s.current == "ci", s.render()

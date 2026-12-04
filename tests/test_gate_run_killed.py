@@ -24,6 +24,8 @@ from conftest import run_cli
 from helpers import git as _git
 
 from ddflow.config import Config
+from ddflow.core.model import Item
+from ddflow.infra.log import EventLog
 from ddflow.services import ci as CI
 from ddflow.services import gates as G
 from ddflow.services import suitelock as SL
@@ -184,7 +186,7 @@ def test_interrupting_a_queued_ci_reports_the_correct_exit(
 
     assert p.returncode == expected, (p.returncode, out, err)
     if in_gate:
-        assert "interrupted" in err.lower()
+        assert err.strip().splitlines()[-1] == "CI was interrupted before a verdict"
         assert (
             G.classify_exit(G.DEFAULT_GATES["ci"], p.returncode, out + err).outcome == "unavailable"
         )
@@ -217,3 +219,91 @@ def test_a_configured_ci_command_exiting_130_stays_a_failure(repo, tmp_path, mon
         G.classify_exit(G.DEFAULT_GATES["ci"], p.returncode, p.stdout + p.stderr).outcome
         == "failed"
     ), (p.returncode, p.stdout, p.stderr)
+
+
+_QUEUED_CANCEL = (
+    "import sys; sys.stderr.write('CI was interrupted before a verdict\\\\n'); sys.exit(2)"
+)
+
+
+def _ci_gate(repo: Path) -> dict:
+    _code, out, _err = run_cli(repo, "--json", "show", "T1")
+    return json.loads(out)["gates"].get("ci", {})
+
+
+def _prior_pass_then_queued_cancel(
+    repo, tmp_path, *, first_pass: bool, change_tree: bool = False, command: str = _QUEUED_CANCEL
+) -> dict:
+    tree, _began = _setup(repo, tmp_path)
+    assert (
+        run_cli(repo, "config", "--set", "gate.ci.command", f'{sys.executable} -c "pass"')[0] == OK
+    )
+    if first_pass:
+        code, out, err = run_cli(tree, "gate", "run", "T1", "ci")
+        assert code == OK, out + err
+        assert _ci_gate(repo).get("outcome") == "passed"
+    if change_tree:
+        (tree / "a.py").write_text("changed = 1\n")
+    assert (
+        run_cli(
+            repo,
+            "config",
+            "--set",
+            "gate.ci.command",
+            f'{sys.executable} -c "{command}"',
+        )[0]
+        == OK
+    )
+    code, out, err = run_cli(tree, "gate", "run", "T1", "ci")
+    assert code == 2, out + err
+    return _ci_gate(repo)
+
+
+def test_a_queued_ci_refresh_cancelled_keeps_the_prior_verdict(repo, tmp_path):
+    gate = _prior_pass_then_queued_cancel(repo, tmp_path, first_pass=True)
+    assert gate.get("outcome") == "passed", gate
+    assert "interrupted" in json.dumps(gate), gate  # the attempt is still recorded, as a note
+    outcomes = [
+        event.kind
+        for event in EventLog(repo).read_all()
+        if event.subject == "T1"
+        and event.data.get("gate") == "ci"
+        and event.kind in ("gate.passed", "gate.unavailable")
+    ]
+    assert outcomes == ["gate.passed", "gate.passed"]
+
+
+def test_a_queued_ci_cancelled_with_no_prior_verdict_records_unavailable(repo, tmp_path):
+    gate = _prior_pass_then_queued_cancel(repo, tmp_path, first_pass=False)
+    assert gate.get("outcome") == "unavailable", gate
+
+
+def test_a_queued_ci_cancelled_after_the_tree_changed_records_unavailable(repo, tmp_path):
+    # The earlier verdict is about another tree: it must not be put back.
+    gate = _prior_pass_then_queued_cancel(repo, tmp_path, first_pass=True, change_tree=True)
+    assert gate.get("outcome") == "unavailable", gate
+
+
+def test_a_setup_message_that_negates_queue_cancellation_records_unavailable(repo, tmp_path):
+    command = (
+        "import sys; sys.stderr.write('CI setup failed: it was not interrupted before a verdict'); "
+        "sys.exit(2)"
+    )
+    gate = _prior_pass_then_queued_cancel(repo, tmp_path, first_pass=True, command=command)
+    assert gate.get("outcome") == "unavailable", gate
+
+
+def test_a_queued_ci_cancel_with_no_prior_can_retry_a_failed_outcome_write(repo, monkeypatch):
+    from ddflow.api.gates._execute import _record_interrupted_ci
+
+    log = EventLog(repo)
+
+    def busy(_choose):
+        raise TimeoutError("fixture append lock timeout")
+
+    monkeypatch.setattr(log, "decide_then_append", busy)
+    evidence = {"started_tree_sha": "a+clean", "tail": "CI was interrupted before a verdict"}
+    with pytest.raises(TimeoutError, match="fixture append lock timeout"):
+        _record_interrupted_ci(
+            log, Config(), repo, Item("T1", "task"), evidence, "cancelled", gates={}, forced=False
+        )

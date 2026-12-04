@@ -38,6 +38,7 @@ from .triage_probe import (  # noqa: F401  (read here by callers and tests)
     _SHA,
     REFUTATION_FORM,
     _checkable,
+    _probe_mentions_location,
     _refutable,
 )
 from .triaging_settle import (  # noqa: F401  (the names this module's callers and tests still read here)
@@ -240,27 +241,6 @@ def _per_gate_numbering_differs(it, gate: str, found: list[dict]) -> bool:
 def _is_numbered_ref(ref, count: int) -> bool:
     text = str(ref if ref is not None else "").strip().lstrip("#").lower()
     return text.isascii() and text.isdigit() and 1 <= int(text) <= count
-
-
-def _probe_mentions_location(probe: str, finding_dict: dict[str, Any]) -> bool:
-    """True when ``finding_dict`` has no checkable file location, or ``probe`` names its
-    path (allowing leading ``./`` or ``/``) or bare basename, including before sentence
-    punctuation."""
-    if finding_dict.get("malformed"):
-        return True
-    loc = str(finding_dict.get("location") or "").strip()
-    if not loc:
-        return True
-    path = loc.split(":", 1)[0].strip()
-    if not path:
-        return True
-    lead = r"(?<![\w./\\)\]-])"
-    if re.search(rf"{lead}(?:\./|/)?{re.escape(path)}(?![\w-]|\.\w)", probe) is not None:
-        return True
-    basename = path.rsplit("/", 1)[-1]
-    if basename != path:
-        return re.search(rf"{lead}{re.escape(basename)}(?![\w-]|\.\w)", probe) is not None
-    return False
 
 
 def triage(

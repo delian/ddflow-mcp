@@ -3,22 +3,24 @@
 A release at enqueue (`services.lanerelease`) ends the agent's lease and tells its inbox it
 may claim the next item (`lanerelease.ready_text`); the lanes view shows that freed lane as
 idle-with-ready-work once ready work exists (`services.lanes.states`). This module is the one
-place that turns a freed lane into its next move, and the baseline the phase tracks
-(SW-baseline method): merged items per hour and lane idle time. It reads the ledger and the
-log only; no daemon runs, and `ddflow next` plus the coordinator's lanes view are enough for
-the MVP (D-daemons, r-lock-cycle-selfheal). `ddflow next --lane` scoring is a later
-improvement, not part of this module.
+place that names a ready chain successor. The callers supply their own ready set for any
+recommendation. The module also measures the merge rate for the phase baseline.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
 
+from ...config import Config
 from ...core.clock import epoch
 from ...core.events import Event
-from .. import lanerelease
+from .. import mergequeue as MQ
 from . import states as S
+from .chain_records import Assignment, ChainLedger
 from .ledger import Lane
+from .safe import safe
 
 #: The event kind a merged item records: one per item that landed.
 MERGED_KIND = "worktree.merged"
@@ -27,10 +29,9 @@ _SECONDS_PER_HOUR = 3600.0
 
 def merged_per_hour(events: Iterable[Event], window_s: float, now: float) -> float:
     """Merged items per hour over the trailing ``window_s`` ending at ``now``: the
-    ``worktree.merged`` events inside the window, scaled to an hour. ``now`` is the clock
-    the window is measured from (the caller's), NOT the newest event, so a quiet lane decay
-    to a smaller rate; ``idle_time_s`` takes the same argument. Pure over the log; a window
-    <= 0 is refused so a caller never divides by it and never sees infinity."""
+    ``worktree.merged`` events inside that window, scaled to an hour. The rate decays
+    as older merges leave the window defined by the caller's clock. A nonpositive
+    window raises ValueError."""
     if window_s <= 0:
         raise ValueError("window_s must be positive")
     evs = list(events)
@@ -38,27 +39,51 @@ def merged_per_hour(events: Iterable[Event], window_s: float, now: float) -> flo
     return count * (_SECONDS_PER_HOUR / window_s)
 
 
-def idle_time_s(lane: Lane, now: float) -> float:
-    """How long ``lane`` has sat idle since it was freed (its release, or its lease ending),
-    or 0 while it works or is stopped. The measurement the phase tracks before/after
-    (SW-baseline): a released lane that reclaims fast is a small number, a stuck one a large
-    one."""
-    if lane.state not in S.FREE:
-        return 0.0
-    return max(0.0, now - lane.since)
+@dataclass(frozen=True)
+class ChainStep:
+    assignment: Assignment
+    position: int
+    item: str = ""
+
+    def explanation(self) -> str:
+        chain_id = safe(self.assignment.id)
+        if not self.item:
+            return f"chain {chain_id} ended: {self.assignment.cause or 'exhausted'}"
+        return (
+            f"{safe(self.item)} is next in chain {chain_id}, step "
+            f"{self.position + 1} of {len(self.assignment.chain)}"
+        )
 
 
-def next_for(lane: Lane, now: float) -> str:
-    """The message a freed lane's next move reads: its idle time, the release message that
-    freed it, and the exact call to take the next item. ``lane`` is the coordinator's ledger
-    row (``services.lanes.find`` / ``ddflow lanes``), "" while the lane still holds an item."""
-    if lane.state not in S.FREE:
-        return ""  # still working or stopped: no next item to hand it
-    return (
-        f"lane {lane.name} has been idle for {idle_time_s(lane, now):g}s; claim the best "
-        f"ready item with `ddflow next` (or MCP `ddflow_next`); it was freed by: "
-        f"{lanerelease.ready_text(lane.item)}"
-    )
+def next_for(
+    repo: Path,
+    cfg: Config,
+    events: Iterable[Event],
+    lane: str,
+    ready: Collection[str],
+    *,
+    releasing: str = "",
+) -> ChainStep | None:
+    """Show the lane's ready chain step, or its recorded end, without changing the cursor.
+
+    A live merge-queue entry holds custody of a released item while it waits to land.
+    Only an item in the caller's ready set can be suggested. If a queue entry parks
+    or is removed, its item is considered at its recorded position again.
+    """
+    if not (cfg.lanes.chain_ledger and cfg.lanes.chain_sticky):
+        return None
+    ledger = ChainLedger.from_events(events)
+    assignment = ledger.by_lane.get(lane)
+    if assignment is None or (releasing and releasing not in assignment.chain):
+        return None
+    if not assignment.next_item:
+        return ChainStep(assignment, assignment.cursor)
+    handed_over = {entry.item for entry in MQ.live(repo) if entry.released and entry.lane == lane}
+    for position, item in enumerate(assignment.chain[assignment.cursor :], assignment.cursor):
+        if item in handed_over or item in ledger.completed:
+            continue
+        return ChainStep(assignment, position, item) if item in ready else None
+    return None
 
 
 def released(lanes: Sequence[Lane]) -> list[Lane]:

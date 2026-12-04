@@ -61,6 +61,7 @@ source = "recorded"
 measure = "auto"
 single_flight = "on"
 max_behind = 150
+count_patterns = ["{count} offender", "{count} offenders", "{count} violation", "{count} violations", "{count} errors", "{count} of {total} failed"]
 
 [bugs]
 file_task = true
@@ -484,6 +485,8 @@ release_mode = "flag"
 release_max = 4
 release_gates = ["rubber_duck", "critic", "bug_hunt", "dedupe"]
 release_machine_gates = ["standards"]
+chain_ledger = true
+chain_sticky = true
 chain_max_items = 6
 chain_max_est_tokens = 0
 chain_exclude_globs = []
@@ -640,6 +643,7 @@ auto_run_after_s = 120
 auto_run_max_parallel = 1
 
 [metrics]
+estimate_model = {}
 min_samples = 10
 top = 5
 runs_window_days = 30

@@ -441,6 +441,7 @@ def _assembled(**over):
         "reviewed": [1, 2, 3],
         "unreviewed": [],
         "chunk_findings": [],
+        "delta_rounds": 0,
     }
     return {**ev, **over}
 
@@ -457,8 +458,9 @@ _BEFORE = {"review_kind": "full", "status": "REVIEWED", "reviewed_head": "h0",
            "chunk_findings": [_OLD]}  # fmt: skip
 
 
-def test_an_assembled_full_coverage_chunk_record_clears_an_older_confirmed_finding():
-    runs = _runs(_BEFORE, _FIRST, _assembled())
+@pytest.mark.parametrize("delta_rounds", [0, 2])
+def test_an_assembled_full_coverage_chunk_record_clears_an_older_confirmed_finding(delta_rounds):
+    runs = _runs(_BEFORE, _FIRST, _assembled(delta_rounds=delta_rounds))
     assert FR._complete_full_review(runs[-1].evidence, runs[:-1])
     assert FR._cleared_after_delta(runs, "d-old")
 
@@ -478,6 +480,8 @@ def test_an_assembled_record_that_still_carries_the_finding_clears_nothing():
         {"reviewed": [1, "2", 3]},  # malformed, fails closed
         {"reviewed": 2},  # malformed, fails closed
         {"reviewed": True},
+        {"delta_raised": []},  # even empty delta findings identify a delta cut
+        {"delta_from": "h0"},  # an earlier head identifies a delta cut
         {"delta_raised": [], "delta_from": "h0"},  # a chunk re-run of a delta cut
         {"status": "PARTIAL"},
         {"chunk_findings": None},  # no readable verdict

@@ -1,0 +1,5 @@
+[[change]]
+kind = "event_kind_added"
+key = "lane.chain.ended"
+why = "Records the final cursor when a lane finishes its assigned chain."
+impact = "additive"
