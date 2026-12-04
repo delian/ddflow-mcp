@@ -18,6 +18,7 @@ claude_md = "no"
 style = "cascade"
 file = ".devin/hooks.json"
 emitter = "silent"
+deny = "none"
 block = "exit2"
 session_id = "trajectory_id"
 inject = []

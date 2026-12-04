@@ -89,6 +89,21 @@ HOOK_STYLES = frozenset(
 COMMAND_HOOK_STYLES = HOOK_STYLES - {"plugin", "none"}
 
 BLOCK_MODES = frozenset({"exit2", "json", "throw", "cancel", "none"})
+#: The names `[hooks] deny` may take: the keys of `hookio.DENY_REPLIES` (a test pins the two
+#: together) and "none". A name outside it would silently send no refusal, so it is refused.
+DENY_DIALECTS = frozenset(
+    {
+        "none",
+        "plain",
+        "plain_deny_decision",
+        "json_context",
+        "silent_deny_block",
+        "additional_context",
+        "additional_context_snake",
+        "decision_deny",
+        "decision_block",
+    }
+)
 #: Tri-state answers for "does it read X", with `nv` = not verified.
 SUPPORT = frozenset({"yes", "no", "conditional", "config", "fallback", "nv"})
 NATIVE_FORMS = frozenset({"whole", "block", "aider-conf"})
@@ -163,6 +178,9 @@ class Hooks:
     emitter: str = ""  #: the stdout emit VARIANT (resolved by the hook core's closed list)
     inject: tuple[str, ...] = ()  #: canonical events at which a hook's output reaches the model
     block: str = "none"  #: how a hook blocks: one of BLOCK_MODES
+    #: the pre-tool DENY dialect (a key of `hookio.DENY_REPLIES`, or "none" for no reply);
+    #: empty means the one the emit variant carries
+    deny: str = ""
     session_id: str = ""  #: stdin field that carries the session id
     events: dict[str, str] = field(default_factory=dict)  #: canonical event -> native name
 
@@ -350,6 +368,8 @@ def _validate_hooks(hk: Hooks, where: str) -> None:
         raise DescriptorError(f"{where}: hooks.style must be one of {sorted(HOOK_STYLES)}")
     if hk.block not in BLOCK_MODES:
         raise DescriptorError(f"{where}: hooks.block must be one of {sorted(BLOCK_MODES)}")
+    if hk.deny and hk.deny not in DENY_DIALECTS:
+        raise DescriptorError(f"{where}: hooks.deny must be one of {sorted(DENY_DIALECTS)}")
     bad = sorted(set(hk.events) - set(CANONICAL_EVENTS))
     if bad:
         raise DescriptorError(f"{where}: hooks.events has non-canonical key(s) {', '.join(bad)}")
