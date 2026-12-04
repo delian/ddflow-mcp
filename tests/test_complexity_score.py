@@ -2,6 +2,7 @@
 
 import ast
 import json
+import re
 from importlib.util import resolve_name
 from pathlib import Path
 from types import SimpleNamespace
@@ -399,6 +400,32 @@ def _constant_text(node: ast.AST) -> str | None:
     return None
 
 
+def _interpolated_import_matches(node: ast.Call, module_names: set[str]) -> bool:
+    match node.func:
+        case ast.Name(id=name) | ast.Attribute(attr=name) if name in {
+            "import_module",
+            "__import__",
+        }:
+            target = (
+                node.args[0]
+                if node.args
+                else next(
+                    (keyword.value for keyword in node.keywords if keyword.arg == "name"), None
+                )
+            )
+        case _:
+            return False
+    if not isinstance(target, ast.JoinedStr) or not target.values:
+        return False
+    prefix = _constant_text(target.values[0])
+    if prefix is None or not prefix.startswith("ddflow."):
+        return False
+    pattern = "".join(
+        re.escape(part.value) if isinstance(part, ast.Constant) else ".*" for part in target.values
+    )
+    return any(re.fullmatch(pattern, module_name) for module_name in module_names)
+
+
 def _planning_estimate_references(source: str, *, package: str = "") -> list[int]:
     modules = (".core.complexity.", ".metrics.estimate.")
     fields = {"estimate_lines", "complexity_estimate"}
@@ -417,6 +444,8 @@ def _planning_estimate_references(source: str, *, package: str = "") -> list[int
         elif isinstance(node, ast.Constant | ast.BinOp):
             if _constant_text(node) in fields | dynamic_imports:
                 references.append(node.lineno)
+        elif isinstance(node, ast.Call) and _interpolated_import_matches(node, dynamic_imports):
+            references.append(node.lineno)
     return references
 
 
