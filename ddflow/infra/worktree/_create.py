@@ -18,6 +18,7 @@ from ._local import copy_local_files
 from ._locate import Worktree, _ignore_inside, default_branch, repo_root
 from ._merge import merging
 from ._remote import rev
+from ._reserve import WAIT_S, reserve
 from ._state import sync
 
 
@@ -113,6 +114,9 @@ def create(repo: Path, cfg: Config, item_id: str, *, base: str = "", branch: str
     ``base`` and ``branch`` come from `core.flow` when a branching model names them (a
     gitflow ``feature/`` branch off ``develop``, a task stacked on a dependency's
     branch); empty keeps the trunk defaults.
+
+    Waits (bounded) while the tree's own removal is running, so a claim never adopts a tree
+    that `dispose_tree` is deleting (see ``_reserve``).
     """
     root = repo_root(repo)
     base = base or cfg.worktree.base_ref or default_branch(root)
@@ -123,6 +127,18 @@ def create(repo: Path, cfg: Config, item_id: str, *, base: str = "", branch: str
     # destroyed on exit, taking uncommitted work with it. See container.py.
     wt_root = (root / default_worktree_root(cfg.worktree.root)).resolve()
     path = wt_root / name
+    try:
+        with reserve(root, path, WAIT_S):
+            return _create_reserved(root, cfg, item_id, base, branch, wt_root, path)
+    except fsio.LockTimeout as exc:
+        raise G.GitError(
+            f"{path} is still being removed after {WAIT_S:g}s ({exc}); retry the claim"
+        ) from exc
+
+
+def _create_reserved(
+    root: Path, cfg: Config, item_id: str, base: str, branch: str, wt_root: Path, path: Path
+) -> Worktree:
     wt = Worktree(item=item_id, path=path, branch=branch, base=base)
 
     if path.exists() and (path / ".git").exists():

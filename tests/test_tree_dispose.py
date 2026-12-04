@@ -472,20 +472,69 @@ def test_a_stalled_removal_does_not_block_an_unrelated_append(repo, monkeypatch)
     assert not tree.exists()
 
 
-def test_a_claim_landing_during_a_stalled_removal_keeps_its_tree(repo, monkeypatch):
-    """With the lock let go during the removal, a claim of the same tree can land while it is
-    deleted (B19d87ac436 must stay fixed): the disposal then sees the live lease, puts the tree
-    back and says it kept it, rather than logging a removal under a live lease."""
+def test_a_claim_of_the_tree_being_removed_waits_for_the_removal_then_makes_a_new_tree(
+    repo, monkeypatch
+):
+    """The lock is let go during the removal, so exclusion for THIS tree is its own reservation
+    (B19d87ac436 must stay fixed): a claim of it waits in `W.create` until the removal has ended
+    and then finds no tree and makes a new one; it never adopts the tree being deleted."""
+    import threading
+
     tree = _released_tree(repo)
     wt, cfg = _wt(repo, tree), Config.load(repo)
+    parked, release = threading.Event(), threading.Event()
     real_remove = W.remove
 
-    def remove_while_claimed(*args, **kwargs):
-        assert run_cli(repo, "claim", "T1", agent="worker")[0] == OK
+    def slow_remove(*args, **kwargs):
+        parked.set()
+        assert release.wait(timeout=60), "the test never released the removal"
         return real_remove(*args, **kwargs)
 
-    monkeypatch.setattr(W, "remove", remove_while_claimed)
-    d = C.dispose_tree(repo, cfg, EventLog(repo, "d"), wt)
-    assert not d.removed and d.outcome in ("refused", "failed"), d
-    assert tree.exists(), "a tree claimed during its removal was left deleted"
-    assert _removed_events(repo) == []
+    monkeypatch.setattr(W, "remove", slow_remove)
+    outcome: list = []
+    claims: list = []
+    t = threading.Thread(target=lambda: outcome.append(C.dispose_tree(repo, cfg, EventLog(repo, "d"), wt)))
+    t.start()
+    c = threading.Thread(target=lambda: claims.append(run_cli(repo, "claim", "T1", agent="worker")))
+    try:
+        assert parked.wait(timeout=30), "the removal never started"
+        c.start()
+        c.join(timeout=8)
+        assert c.is_alive(), f"the claim did not wait for the removal of its tree: {claims}"
+    finally:
+        release.set()
+        t.join(timeout=60)
+        c.join(timeout=120)
+    assert outcome and outcome[0].removed, outcome
+    assert claims and claims[0][0] == OK, claims
+    held = W.load_path(repo, _item(repo).worktree)
+    assert held.exists(), "the claim was left with a deleted tree"
+    assert _item(repo).lease is not None
+
+
+def test_a_second_disposal_of_a_tree_under_removal_is_refused_not_queued(repo, monkeypatch):
+    """Two disposers of one tree: the second sees the reservation and stops, visibly."""
+    import threading
+
+    tree = _released_tree(repo)
+    wt, cfg = _wt(repo, tree), Config.load(repo)
+    parked, release = threading.Event(), threading.Event()
+    real_remove = W.remove
+
+    def slow_remove(*args, **kwargs):
+        parked.set()
+        assert release.wait(timeout=60)
+        return real_remove(*args, **kwargs)
+
+    monkeypatch.setattr(W, "remove", slow_remove)
+    first: list = []
+    t = threading.Thread(target=lambda: first.append(C.dispose_tree(repo, cfg, EventLog(repo, "d"), wt)))
+    t.start()
+    try:
+        assert parked.wait(timeout=30)
+        second = C.dispose_tree(repo, cfg, EventLog(repo, "d2"), wt)
+        assert second.outcome == "refused" and "already being removed" in second.why, second
+    finally:
+        release.set()
+        t.join(timeout=60)
+    assert first and first[0].removed, first

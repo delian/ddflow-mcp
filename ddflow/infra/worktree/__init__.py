@@ -112,6 +112,9 @@ _SUBMODULE_OF = {
     # _create
     "create": "_create",
     "isolate_venv": "_create",
+    # _reserve
+    "reserve": "_reserve",
+    "WAIT_S": "_reserve",
     # _diff
     "_DIFF_PREFIXES": "_diff",
     "_diff_text": "_diff",
