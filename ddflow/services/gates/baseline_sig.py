@@ -22,8 +22,8 @@ def is_container_repr(line: str) -> bool:
 
 
 _TAIL = re.compile(
-    r"^(?:,? ?\.\.\.)?[\]})]?(?: .*)?$"
-)  # nothing, or only the cut, then what follows the container
+    r"^(?:,? ?\.\.\.)?(?:,?[\]})]|,\))?(?: = .*)?$"
+)  # nothing, or the cut, then a `+ where` rest
 _ITEM = re.compile(r"'((?:[^'\\]|\\.)*)'|\"((?:[^\"\\]|\\.)*)\"")
 
 

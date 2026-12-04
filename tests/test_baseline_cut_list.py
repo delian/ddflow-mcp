@@ -195,3 +195,11 @@ def test_a_path_segment_or_a_word_inside_a_longer_line_proves_nothing():
     head = "AssertionError: r:"
     assert _sig([head, "unexpected /foo/bar", "assert not ['foo']"])[-1] == "assert not ['foo']"
     assert _sig([head, "unexpected /foo/bar", "assert not ['bar']"])[-1] == "assert not ['bar']"
+
+
+def test_a_singleton_tuple_echo_goes_and_a_comparison_after_the_container_stays():
+    head = "AssertionError: r:"
+    assert _sig([head, "a", "assert not ('a',)"]) == [head, "a"]
+    assert (
+        _sig([head, "a", "assert not ['a'] == ['c', 'd']"])[-1] == "assert not ['a'] == ['c', 'd']"
+    )
