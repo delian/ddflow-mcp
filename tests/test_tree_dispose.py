@@ -436,3 +436,56 @@ def test_the_removal_scan_sees_every_way_to_call_it(tmp_path):
     (tmp_path / "e.py").write_text("from ..infra import worktree as W\nW.list_worktrees(1)\n")
     (tmp_path / "f.py").write_text("items = []\nitems.remove(1)\n")
     assert _removal_callers(tmp_path) == ["a.py", "b.py", "c.py", "d.py"]
+
+
+# -- a slow removal must not hold the global append lock (B-worktree-disposal-global-event-lock) --
+
+
+def test_a_stalled_removal_does_not_block_an_unrelated_append(repo, monkeypatch):
+    """`git worktree remove` of a big tree takes minutes; held under the append lock it made
+    every other claim exit 2 on AppendLockTimeout. Forced deterministically: the removal
+    parks on an event while an unrelated append, with a short bound, must still succeed."""
+    import threading
+
+    tree = _released_tree(repo)
+    wt, cfg = _wt(repo, tree), Config.load(repo)
+    parked, release = threading.Event(), threading.Event()
+    real_remove = W.remove
+
+    def slow_remove(*args, **kwargs):
+        parked.set()
+        assert release.wait(timeout=30), "the test never released the removal"
+        return real_remove(*args, **kwargs)
+
+    monkeypatch.setattr(W, "remove", slow_remove)
+    result: list = []
+    t = threading.Thread(target=lambda: result.append(C.dispose_tree(repo, cfg, EventLog(repo, "d"), wt)))
+    t.start()
+    try:
+        assert parked.wait(timeout=30), "the removal never started"
+        other = EventLog(repo, "other", lock_timeout_s=3.0)
+        other.append("session.note", "unrelated", {"text": "append while a removal is stalled"})
+    finally:
+        release.set()
+        t.join(timeout=60)
+    assert result and result[0].removed, result
+    assert not tree.exists()
+
+
+def test_a_claim_landing_during_a_stalled_removal_keeps_its_tree(repo, monkeypatch):
+    """With the lock let go during the removal, a claim of the same tree can land while it is
+    deleted (B19d87ac436 must stay fixed): the disposal then sees the live lease, puts the tree
+    back and says it kept it, rather than logging a removal under a live lease."""
+    tree = _released_tree(repo)
+    wt, cfg = _wt(repo, tree), Config.load(repo)
+    real_remove = W.remove
+
+    def remove_while_claimed(*args, **kwargs):
+        assert run_cli(repo, "claim", "T1", agent="worker")[0] == OK
+        return real_remove(*args, **kwargs)
+
+    monkeypatch.setattr(W, "remove", remove_while_claimed)
+    d = C.dispose_tree(repo, cfg, EventLog(repo, "d"), wt)
+    assert not d.removed and d.outcome in ("refused", "failed"), d
+    assert tree.exists(), "a tree claimed during its removal was left deleted"
+    assert _removed_events(repo) == []

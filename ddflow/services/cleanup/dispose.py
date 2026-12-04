@@ -20,6 +20,7 @@ from ...core import clock as CK
 from ...core.model import DONE, Item, State, fold
 from ...infra import worktree as W
 from ...infra.log import EventLog
+from ...infra.log._lock import AppendLockTimeout
 from ..leaseclock import localize
 from .model import Disposal, _key
 from .stranded import _protected
@@ -79,32 +80,62 @@ def dispose_tree(
     ``log`` None is a project that keeps no event log: no lock, no guard, nothing to record.
     """
     root = W.repo_root(repo)
-    with log.transaction() if log else contextlib.nullcontext():
-        if log is not None:
-            guard = _protected(
-                root,
-                cfg,
-                localize(fold(log.read_all(), strict=False), log, time.time()),
-                ignore=item.id if item else "",
+    ignore = item.id if item else ""
+
+    def judge():
+        guard = _protected(
+            root, cfg, localize(fold(log.read_all(), strict=False), log, time.time()), ignore=ignore
+        )
+        return guard.why(str(wt.path), wt.branch)
+
+    if log is not None:
+        # The decision is short (a fold); the removal is not (minutes for a big tree), so the
+        # lock is held for the first and let go for the second: unrelated appenders must not
+        # queue behind a deletion (B-worktree-disposal-global-event-lock).
+        with log.transaction():
+            kind, reason = judge()
+        if kind:
+            return Disposal("refused", reason, kind)
+    had_branch = bool(wt.branch) and W.branch_exists(root, wt.branch)
+    r = W.remove(repo, cfg, wt, force=bool(forced_by), landed_tip=landed_tip)
+    if not r.ok:
+        return Disposal("failed", (r.err or r.out).strip() or f"git exit {r.code}")
+    if log is not None:
+        # A claim may have landed while the lock was free (B19d87ac436 stays fixed): look
+        # again, under the lock and bounded by its timeout, before recording the removal.
+        try:
+            with log.transaction():
+                kind, reason = judge()
+                if not kind:
+                    if item is not None:
+                        record_item_removed(log, item)
+                    else:
+                        record_removed(log, root, str(wt.path))
+        except AppendLockTimeout:
+            return Disposal(
+                "failed",
+                f"worktree {wt.path} removed but not recorded: the event log stayed locked for "
+                f"{log.lock_timeout_s:g}s; `ddflow cleanup --apply` records it",
             )
-            kind, reason = guard.why(str(wt.path), wt.branch)
-            if kind:
-                return Disposal("refused", reason, kind)
-        had_branch = bool(wt.branch) and W.branch_exists(root, wt.branch)
-        r = W.remove(repo, cfg, wt, force=bool(forced_by), landed_tip=landed_tip)
-        if not r.ok:
-            return Disposal("failed", (r.err or r.out).strip() or f"git exit {r.code}")
-        if log is not None:
-            if item is not None:
-                record_item_removed(log, item)
-            else:
-                record_removed(log, root, str(wt.path))
+        if kind:
+            return _restore(root, wt, kind, reason)
     if had_branch and W.branch_exists(root, wt.branch):
         rb = W.git(root, "branch", "-d", wt.branch)
         if not rb.ok:
             left = (rb.err or rb.out).strip() or f"git exit {rb.code}"
             return Disposal("removed", branch_left=left, had_branch=True)
     return Disposal("removed", had_branch=had_branch)
+
+
+def _restore(root: Path, wt: W.Worktree, kind: str, reason: str) -> Disposal:
+    """A claim landed on the tree while it was being removed: put the tree back (a clean one,
+    since git refused anything else) so the lease does not point at nothing, and say so."""
+    if wt.branch and W.branch_exists(root, wt.branch):
+        back = W.git(root, "worktree", "add", str(wt.path), wt.branch)
+    else:
+        back = W.git(root, "worktree", "add", "--detach", str(wt.path))
+    note = "" if back.ok else f"; could NOT put it back: {(back.err or back.out).strip()}"
+    return Disposal("refused", f"{reason} (claimed while it was being removed{note})", kind)
 
 
 def stands_in(tree: Path, *wheres: Path | None) -> bool:
