@@ -23,16 +23,19 @@ _GO = re.compile(r"^--- FAIL: (?P<id>\S+)")
 _GO_PKG = re.compile(r"^FAIL\s+(?P<id>\S+)\s+\[(?P<why>build failed|setup failed)\]")
 
 
-def _go_json(line: str) -> Row | None:
-    """A failing test of `go test -json`: ``{"Action":"fail","Package":"p","Test":"TestX"}``."""
+def json_record(line: str) -> dict | None:
+    """The JSON object ``line`` holds, else None (not an object, not JSON, not a JSON line)."""
     if not line.startswith("{"):
         return None
     try:
         rec = json.loads(line)
     except ValueError:
         return None
-    if not isinstance(rec, dict):
-        return None
+    return rec if isinstance(rec, dict) else None
+
+
+def _go_json(rec: dict) -> Row | None:
+    """A failing test of `go test -json`: ``{"Action":"fail","Package":"p","Test":"TestX"}``."""
     if rec.get("Action") == "fail" and rec.get("Test"):
         return _row(str(rec["Test"]))
     if rec.get("Action") == "build-fail":
@@ -52,8 +55,7 @@ def go(text: str) -> list[Row]:
     named: set[str] = set()  # packages in which a test failed
     for raw in text.splitlines():
         line = raw.strip()
-        if (found := _go_json(line)) is not None:
-            rec = json.loads(line)
+        if (rec := json_record(line)) is not None and (found := _go_json(rec)) is not None:
             pkg = str(rec.get("Package") or rec.get("ImportPath") or "")
             if found["why"] == "package failed":
                 pkg_rows.append((pkg, found))
@@ -166,18 +168,8 @@ def json_lines(test_field: str, status_field: str, fail_value: str) -> Callable[
     def read(text: str) -> list[Row]:
         out: list[Row] = []
         for raw in text.splitlines():
-            line = raw.strip()
-            if not line.startswith("{"):
-                continue
-            try:
-                rec = json.loads(line)
-            except ValueError:
-                continue
-            if (
-                isinstance(rec, dict)
-                and rec.get(status_field) == fail_value
-                and rec.get(test_field)
-            ):
+            rec = json_record(raw.strip())
+            if rec is not None and rec.get(status_field) == fail_value and rec.get(test_field):
                 out.append(_row(str(rec[test_field])))
         return out
 
@@ -188,14 +180,9 @@ def json_records(text: str, test_field: str) -> list[dict]:
     """The JSON objects, one per line of ``text``, that carry ``test_field``."""
     found: list[dict] = []
     for raw in text.splitlines():
-        line = raw.strip()
-        if line.startswith("{"):
-            try:
-                rec = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(rec, dict) and rec.get(test_field):
-                found.append(rec)
+        rec = json_record(raw.strip())
+        if rec is not None and rec.get(test_field):
+            found.append(rec)
     return found
 
 

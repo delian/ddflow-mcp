@@ -162,31 +162,42 @@ class DeclaredRunner:
     def recognizes(self, command: str) -> bool:
         return self._re(self.spec.match, command)
 
-    def narrow(self, command: str, ids: Sequence[str], root: Path) -> str:
-        if not self.spec.narrow or not ids or not self.appendable(command):
-            return ""  # the narrowing goes at the END of one invocation (not before a pipe)
-        return _sub(self.spec.narrow, command, ids, self.spec.id_separator)
+    def _templated(self, template: str, command: str, ids: Sequence[str]) -> str:
+        """``template`` filled in for ``command`` and ``ids``; "" without a template or ids, or
+        when the command takes no appended argument (it goes at the END of one invocation, not
+        before a pipe)."""
+        if not template or not ids or not self.appendable(command):
+            return ""
+        return _sub(template, command, ids, self.spec.id_separator)
 
-    def stops_early(self, command: str) -> bool:
+    def narrow(self, command: str, ids: Sequence[str], root: Path) -> str:
+        return self._templated(self.spec.narrow, command, ids)
+
+    def _stops(self, command: str, by_default: bool) -> bool:
+        """Whether any invocation of ``command`` matches the stop pattern, or (``by_default``)
+        runs a runner that stops at the first failure unless told not to; unreadable: cannot
+        tell, so it stops."""
         try:
             invocations = [s for s in _segments(command) if s]
         except ValueError:
-            return True  # cannot tell
+            return True
         spec = self.spec
         for words in invocations:
-            text = shlex.join(words)
-            if self._re(spec.stop_pattern, text):
+            if self._re(spec.stop_pattern, shlex.join(words)):
                 return True
-            if spec.stops_by_default and not (spec.unlimited and spec.unlimited in words):
+            if (
+                by_default
+                and spec.stops_by_default
+                and not (spec.unlimited and spec.unlimited in words)
+            ):
                 return True
         return False
 
+    def stops_early(self, command: str) -> bool:
+        return self._stops(command, by_default=True)
+
     def stops_explicitly(self, command: str) -> bool:
-        try:
-            invocations = [s for s in _segments(command) if s]
-        except ValueError:
-            return True  # cannot tell
-        return any(self._re(self.spec.stop_pattern, shlex.join(words)) for words in invocations)
+        return self._stops(command, by_default=False)
 
     def appendable(self, command: str) -> bool:
         return single_invocation(command) is not None and self.recognizes(command)
@@ -254,9 +265,7 @@ class DeclaredRunner:
         return self.narrow(command, ids, root)
 
     def collect_command(self, command: str, ids: Sequence[str], root: Path) -> str:
-        if not self.spec.collect or not ids or not self.appendable(command):
-            return ""
-        return _sub(self.spec.collect, command, ids, self.spec.id_separator)
+        return self._templated(self.spec.collect, command, ids)
 
     def listed_ids(self, output: str) -> set[str]:
         named = {m[1].strip() for m in _CTEST_LISTED.finditer(output)}
@@ -311,13 +320,17 @@ def _overrides(section: Any, kind: str, base: Spec, text: dict[str, str]) -> dic
     return over
 
 
+def section_of(cfg: object) -> Any:
+    """The `[test_runner]` section of ``cfg``, None for no config or a stand-in without one."""
+    return getattr(cfg, "test_runner", None)
+
+
 def from_config(cfg: object) -> Spec | None:
     """The `Spec` ``[test_runner]`` declares for 'junit' / 'custom', or the preset of a built-in
     kind with its overrides; None for 'auto' and 'pytest'."""
-    try:
-        section = cfg.test_runner  # type: ignore[attr-defined]
-    except AttributeError:
-        return None  # no config, or a stand-in without the section
+    section = section_of(cfg)
+    if section is None:
+        return None
     kind = section.kind
     base = PRESETS.get(kind) or (Spec(kind) if kind in ("junit", "custom") else None)
     if base is None:
