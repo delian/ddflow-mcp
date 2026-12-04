@@ -26,6 +26,7 @@ def conformance(runner: Port, command: str, ids: list[str], root: Path) -> None:
     for one in ids if narrowed else ():
         assert one in narrowed or re.escape(one) in narrowed or shlex.quote(one) in narrowed
     assert isinstance(runner.stops_early(command), bool)
+    assert isinstance(runner.stops_explicitly(command), bool)
     lifted = runner.lift_fail_fast(command, {})
     assert lifted is None or (isinstance(lifted[0], str) and isinstance(lifted[1], dict))
     assert runner.failures("nothing to see here") == []
@@ -409,3 +410,31 @@ def test_a_go_run_that_matched_no_test_ran_nothing():
     go = DeclaredRunner(PRESETS["go"])
     assert go.ran_nothing("testing: warning: no tests to run\nPASS\nok  \texample/p\t0.01s\n")
     assert not go.ran_nothing("--- PASS: TestA (0.00s)\nPASS\nok  \texample/p\t0.01s\n")
+
+
+def test_round_six_readings():
+    from ddflow.services.testrunner.formats import go
+
+    ctest = DeclaredRunner(PRESETS["ctest"])
+    assert ctest.ran_nothing("No tests were found!!!\n0% tests passed, 0 tests failed out of 0\n")
+    assert not ctest.ran_nothing(
+        "1/1 Test #1: A ... Passed\n100% tests passed, 0 tests failed out of 1"
+    )
+    two = (
+        '{"Action":"fail","Package":"a","Test":"TestA"}\n{"Action":"fail","Package":"a"}\n'
+        '{"Action":"fail","Package":"b"}\n'
+    )
+    assert [r["id"] for r in go(two)] == ["TestA", "b"]
+    custom = DeclaredRunner(Spec("c", match="x", narrow="{command} {ids}", pass_regex=r"^PASS "))
+    assert not custom.caps.reports_per_test
+    assert custom.ran_nothing("0 passed\n") and not custom.ran_nothing("PASS a\n")
+
+
+def test_a_lifted_default_stop_is_judged_complete_but_an_explicit_one_is_not():
+    cargo = DeclaredRunner(PRESETS["cargo"])
+    lifted, _ = cargo.lift_fail_fast("cargo test", {})
+    assert cargo.stops_early("cargo test") and not cargo.stops_early(lifted)
+    assert not cargo.stops_explicitly("cargo test")
+    jest = DeclaredRunner(PRESETS["jest"])
+    assert jest.stops_explicitly("jest --bail") and not jest.stops_explicitly("jest")
+    assert PYTEST.stops_explicitly("pytest -x") and not PYTEST.stops_explicitly("pytest -q")

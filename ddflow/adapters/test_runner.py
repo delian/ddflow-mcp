@@ -51,6 +51,10 @@ class TestRunner(Protocol):
     def stops_early(self, command: str) -> bool:
         """Whether ``command`` may stop at its first failure (unreadable: True)."""
 
+    def stops_explicitly(self, command: str) -> bool:
+        """Whether ``command`` ASKS to stop at the first failure (a `-x`, a `--bail`), as against
+        a runner that merely does so by default: a lift undoes the default, never the ask."""
+
     def appendable(self, command: str) -> bool:
         """Whether an argument appended at the end of ``command`` reaches its runner."""
 

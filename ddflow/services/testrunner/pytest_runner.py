@@ -337,6 +337,9 @@ class PytestRunner:
     def stops_early(self, command: str) -> bool:
         return fail_fast(command)
 
+    def stops_explicitly(self, command: str) -> bool:
+        return fail_fast(command)  # pytest stops only when asked
+
     def appendable(self, command: str) -> bool:
         return not is_compound(command)
 

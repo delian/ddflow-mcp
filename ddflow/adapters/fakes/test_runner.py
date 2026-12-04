@@ -37,6 +37,9 @@ class FakeTestRunner:
     def stops_early(self, command: str) -> bool:
         return "--fail-fast" in command.split()
 
+    def stops_explicitly(self, command: str) -> bool:
+        return self.stops_early(command)
+
     def appendable(self, command: str) -> bool:
         return self.recognizes(command) and ";" not in command and "&&" not in command
 

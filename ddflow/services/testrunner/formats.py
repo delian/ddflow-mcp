@@ -48,18 +48,26 @@ def _go_json(line: str) -> Row | None:
 
 def go(text: str) -> list[Row]:
     out: list[Row] = []
+    pkg_rows: list[tuple[str, Row]] = []  # package-level failures, by package
+    named: set[str] = set()  # packages in which a test failed
     for raw in text.splitlines():
         line = raw.strip()
         if (found := _go_json(line)) is not None:
-            out.append(found)
+            rec = json.loads(line)
+            pkg = str(rec.get("Package") or rec.get("ImportPath") or "")
+            if found["why"] == "package failed":
+                pkg_rows.append((pkg, found))
+            else:
+                if found["kind"] == "FAILED":
+                    named.add(pkg)
+                out.append(found)
         elif m := _GO.match(line):
             out.append(_row(m["id"]))
         elif m := _GO_PKG.match(line):
             out.append(_row(m["id"], m["why"], "ERROR"))
     # A failing package also ends with its own `fail` record: it names a failure only when no
-    # test of it did (an init panic, a TestMain exit), so a test failure is not named twice.
-    tests = [r for r in out if r["why"] != "package failed"]
-    return tests or out
+    # test of THAT package did (an init panic, a TestMain exit), so a test failure is not named twice.
+    return out + [row for pkg, row in pkg_rows if pkg not in named]
 
 
 _CARGO = re.compile(r"^test (?P<id>.+?) \.\.\. FAILED\b")

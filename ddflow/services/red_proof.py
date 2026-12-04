@@ -287,6 +287,7 @@ def _execute(
         return keep(out) if keep else ""
 
     # The runner lifts a fail-fast it can; one it cannot lift makes a failed run partial.
+    asked_command = command
     lifted = run["runner"].lift_fail_fast(command, gdef.env)
     unlifted = lifted is None and run["runner"].stops_early(command)
     command, env = lifted if lifted is not None else (command, dict(gdef.env))
@@ -298,6 +299,11 @@ def _execute(
         on_tick=run.get("tick"),
         tick_s=run.get("tick_s", 0),
     )
+    ev = {
+        **ev,
+        "executed_command": command,
+        "asked_command": asked_command,
+    }  # what ran, after the lift: it is judged, not the ask
     if unlifted and outcome == FAILED:
         outcome, ev = PARTIAL, {**ev, "reason": "the command stops at its first failure"}
     return outcome, ev, "".join(seen)
@@ -309,13 +315,21 @@ def _summary(runner: Any, output: str, ev: dict[str, Any]) -> str:
     return ", ".join(f"{n} {k}" for k, n in found.items())
 
 
+def _stopped(runner: Any, asked: str, ev: dict[str, Any]) -> bool:
+    """Whether the run that executed may have stopped at its first failure: the command that RAN
+    (after the lift) says so, or the one asked for did explicitly (`-x` stays asked)."""
+    return runner.stops_early(str(ev.get("executed_command") or asked)) or runner.stops_explicitly(
+        asked
+    )
+
+
 def _said(
     command: str, outcome: str, ev: dict[str, Any], runner: Any, output: str = ""
 ) -> dict[str, Any]:
     return {
         "result": outcome,
         "why": str(ev.get("reason", "")),
-        "command": command,
+        "command": str(ev.get("executed_command") or command),
         "counts": _summary(runner, output, ev),
         "log": str(ev.get("output_log", "")),
     }
@@ -459,7 +473,9 @@ def _forgive(
     rows = {(f["id"], f["kind"]) for f in FK.failed_tests(output)}  # a test may fail AND error
     if not _accounted(said, ev, rows, counts, runner):
         return said
-    if runner.stops_early(str(said.get("command", ""))):
+    if runner.stops_early(str(said.get("command", ""))) or runner.stops_explicitly(
+        str(ev.get("asked_command", ""))
+    ):
         # tests after the first failure may never have run: the covering ones included
         return {**said, "result": PARTIAL, "why": "the command stops at its first failure"}
     tolerated, held = _split_failures(tuple(said["failing"]), ev, rows, red, digests, held_files)
@@ -528,7 +544,7 @@ def _run_suite(
         }
     if outcome in (PASSED, FAILED) and counts.get("deselected"):
         return {**said, "result": PARTIAL, "why": f"{counts['deselected']} test(s) were deselected"}
-    if outcome == FAILED and runner.stops_early(gdef.command):
+    if outcome == FAILED and _stopped(runner, gdef.command, ev):
         return {**said, "result": PARTIAL, "why": "the suite stops at its first failure"}
     if outcome == FAILED:
         said = _judge_failures(said, ev, output, named_tests, red, run.get("red_digests"), runner)

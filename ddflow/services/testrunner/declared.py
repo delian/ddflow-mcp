@@ -92,7 +92,7 @@ _CTEST_LISTED = re.compile(r"^\s*Test\s+#\d+:\s+(.+)$", re.M)
 #: Signs, beyond a summary count, that a test ran: junit cases, go/json statuses, `ok` lines and
 #: ctest / TAP / cargo result lines.
 _ACTIVITY = re.compile(
-    r"<testcase\b|^\s*(?:ok|PASS)\b(?!.*no tests to run)|\btests? passed\b"
+    r"<testcase\b|^\s*(?:ok|PASS)\b(?!.*no tests to run)|\b[1-9]\d*% tests passed\b"
     r"|^\s*(?:not )?ok\s+\d+|^test \S+ \.\.\. |#\d+: .*(?:Passed|Failed)",
     re.M,
 )
@@ -100,7 +100,7 @@ _ACTIVITY = re.compile(
 
 #: A go text status of one test, and the warning go prints (on its own line) when none matched.
 _TEST_LINE = re.compile(r"^\s*--- (?:PASS|FAIL): ", re.M)
-_NO_TESTS = re.compile(r"\bno tests to run\b", re.I)
+_NO_TESTS = re.compile(r"\bno tests (?:to run|were found)\b", re.I)
 
 
 def _test_records(text: str) -> bool:
@@ -181,6 +181,13 @@ class DeclaredRunner:
                 return True
         return False
 
+    def stops_explicitly(self, command: str) -> bool:
+        try:
+            invocations = [s for s in _segments(command) if s]
+        except ValueError:
+            return True  # cannot tell
+        return any(self._re(self.spec.stop_pattern, shlex.join(words)) for words in invocations)
+
     def appendable(self, command: str) -> bool:
         return single_invocation(command) is not None and self.recognizes(command)
 
@@ -226,8 +233,6 @@ class DeclaredRunner:
     def ran_nothing(self, text: str) -> bool:
         """True when ``text`` shows no test ran: counts that sum to zero, or no sign of a test in
         the format the runner reads (a junit `<testcase>`, a go/json-lines record, an `ok` line)."""
-        if not self.caps.reports_per_test:
-            return False
         found = counts_of(last_count_line(text))
         if found:
             return sum(found.values()) == 0
