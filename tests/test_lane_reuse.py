@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
+from ddflow.config import Config
 from ddflow.core.clock import epoch
 from ddflow.core.events import Event
+from ddflow.services import lanerelease, mergequeue
 from ddflow.services.lanes.ledger import Lane
-from ddflow.services.lanes.reuse import idle_time_s, merged_per_hour, next_for, released
+from ddflow.services.lanes.reuse import merged_per_hour, next_for, released
 from ddflow.services.lanes.states import WORKING
 
 
-def _lane(state: str, *, item: str = "", since: float = 0.0) -> Lane:
-    return Lane(name="t1", item=item, state=state, since=since)
+def _lane(state: str, *, item: str = "") -> Lane:
+    return Lane(name="t1", item=item, state=state)
 
 
 def _merged(ts: str) -> Event:
@@ -53,14 +57,32 @@ def test_a_zero_window_is_refused_not_divided_by() -> None:
         merged_per_hour([], 0.0, now=0.0)
 
 
-def test_idle_time_is_zero_while_working_and_positive_when_free() -> None:
-    assert idle_time_s(_lane(WORKING, item="T1", since=0.0), 1000.0) == 0.0
-    assert idle_time_s(_lane("idle", since=100.0), 1000.0) == 900.0
+def test_release_only_suggests_a_ready_successor(tmp_path: Path) -> None:
+    cfg = Config()
+    events = [
+        Event(
+            kind="lane.assigned",
+            subject="t1",
+            data={"chain": ["T1", "T2"], "controller": "owner"},
+        )
+    ]
+    entry, _ = mergequeue.add(
+        tmp_path,
+        "T1",
+        agent="t1",
+        keep_history=0,
+        release={"author": "author", "lane": "t1", "tree": "tree"},
+    )
+    assert next_for(tmp_path, cfg, events, "t1", ("Other",), releasing="T1") is None
+    step = next_for(tmp_path, cfg, events, "t1", ("T2",), releasing="T1")
+    assert step is not None and step.item == "T2"
+    assert "step 2 of 2" in step.explanation()
+    assert lanerelease.ready_text("T1", step=step).endswith("Claim your next item (`ddflow next`).")
 
-
-def test_a_released_lane_gets_a_next_move_and_does_not_while_working() -> None:
-    assert next_for(_lane(WORKING, item="T1", since=100.0), 1000.0) == ""
-    assert "ddflow next" in next_for(_lane("idle", since=100.0), 1000.0)
+    entry.state = mergequeue.PARKED
+    mergequeue.save(tmp_path, entry)
+    step = next_for(tmp_path, cfg, events, "t1", ("T1", "T2"))
+    assert step is not None and step.item == "T1"
 
 
 def test_released_names_only_free_lanes() -> None:

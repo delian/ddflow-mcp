@@ -216,6 +216,10 @@ class LanesConfig:
         True,
         doc="Record ordered lane assignments and their cursor as work completes; show them in `ddflow lanes --json`.",
     )
+    chain_sticky: bool = knob(
+        True,
+        doc="Prefer a lane's recorded chain successor when it is ready. False uses the normal queue order.",
+    )
     chain_max_items: int = knob(
         6,
         doc="Most items one lane chain holds (`ddflow next` / `ddflow dispatch` `chains`). Items that depend on each other, or write the same files, are placed one after another in the same lane; a longer run is cut here into consecutive chains, the later one carrying an `after` edge to the earlier. The operator's answer is 6 (D-autodrive-answers).",

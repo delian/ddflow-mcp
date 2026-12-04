@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1056 knobs across 102 sections, every one documented in place and listed, with its default
+1059 knobs across 102 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -149,8 +149,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=19c6f7cb6789 -->
-<details><summary>All 1056 knobs across 102 sections</summary>
+<!-- ddflow:begin README/knobs sha=15f86b3440b2 -->
+<details><summary>All 1059 knobs across 102 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -203,6 +203,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `baseline.measure` | `"auto"` | `auto` \| `off` |
 | `baseline.single_flight` | `"on"` | `on` \| `off` |
 | `baseline.max_behind` | `150` |  |
+| `baseline.count_patterns` | (long: see `ddflow config --explain`) |  |
 | `bugs.file_task` | `true` |  |
 | `bugs.phase` | `"bugs"` |  |
 | `bugs.lint_checks` | (long: see `ddflow config --explain`) |  |
@@ -557,6 +558,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `lanes.release_gates` | (long: see `ddflow config --explain`) |  |
 | `lanes.release_machine_gates` | `["standards"]` |  |
 | `lanes.chain_ledger` | `true` |  |
+| `lanes.chain_sticky` | `true` |  |
 | `lanes.chain_max_items` | `6` |  |
 | `lanes.chain_max_est_tokens` | `0` |  |
 | `lanes.chain_exclude_globs` | `[]` |  |
@@ -693,6 +695,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `merge_queue.auto_run` | `"on"` | `on` \| `off` |
 | `merge_queue.auto_run_after_s` | `120` |  |
 | `merge_queue.auto_run_max_parallel` | `1` |  |
+| `metrics.estimate_model` | `{}` |  |
 | `metrics.min_samples` | `10` |  |
 | `metrics.top` | `5` |  |
 | `metrics.runs_window_days` | `30` |  |
