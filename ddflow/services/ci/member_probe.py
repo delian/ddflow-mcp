@@ -508,6 +508,13 @@ def command_present(
         if outcome != "passed":
             return None  # a collection that did not finish proves nothing either way
         listed = runner.listed_ids("".join(seen))
-        return all(c in listed for c in cases) if listed else None
+        if not listed and not runner.listing_is_exhaustive():
+            return None
+        missing = [c for c in cases if c not in listed]
+        # a child (`TestA/sub`) of a listed id is undecided: listings stop at the parent
+        undecided = [c for c in missing if any(runner.names(c, w) for w in listed)]
+        if len(undecided) < len(missing):
+            return False  # some id is surely absent: the conjunction is decided
+        return None if undecided else True
 
     return present
