@@ -272,7 +272,12 @@ class DeclaredRunner:
         return test_id
 
     def needs_listing(self, test_id: str) -> bool:
-        return False  # no file layout is known: the run itself says whether it exists
+        # no file layout is known, so only a listing can prove an id absent: where the project
+        # declared one (a `collect_command`, or a preset's); else the run itself decides
+        return bool(self.spec.collect)
+
+    def listing_is_exhaustive(self) -> bool:
+        return True  # a finished listing that names nothing asked for means it is not there
 
     def locate(self, root: Path, test_id: str) -> str:
         return test_id  # no file layout is known: the run says whether it exists
