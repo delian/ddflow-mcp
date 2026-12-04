@@ -21,6 +21,9 @@ def is_container_repr(line: str) -> bool:
     return line.startswith(("assert not [", "assert not {", "assert not ("))
 
 
+_TAIL = re.compile(
+    r"^(?:,? ?\.\.\.)?[\]})]?(?: .*)?$"
+)  # nothing, or only the cut, then what follows the container
 _ITEM = re.compile(r"'((?:[^'\\]|\\.)*)'|\"((?:[^\"\\]|\\.)*)\"")
 
 
@@ -31,8 +34,25 @@ def _echo(line: str) -> bool:
 
 
 def _items(line: str) -> list[str]:
-    """The whole quoted items of ``line``; one holding an ellipsis is the cut and is not one."""
-    return [a or b for a, b in _ITEM.findall(line) if _ELLIPSIS not in (a or b)]
+    """The quoted items of the container ``line`` echoes, or [] unless they are read LOSSLESSLY:
+    after the bracket only quoted items, one ``, `` between them, and at most a trailing cut
+    (an ellipsis) -- an unquoted or unparsed element anywhere before it proves nothing. An item
+    holding an ellipsis is the cut itself and is not one."""
+    start = min((line.find(c) for c in "[{(" if c in line), default=-1)
+    body, found, pos = line[start + 1 :] if start >= 0 else "", [], 0
+    for m in _ITEM.finditer(body):
+        if body[pos : m.start()] != (", " if found else ""):
+            return []
+        item = m.group(1) if m.group(1) is not None else m.group(2)
+        if _ELLIPSIS in item:
+            break
+        found.append(item)
+        pos = m.end()
+    else:
+        tail = body[pos:]
+        if not _TAIL.match(tail):
+            return []
+    return found
 
 
 def _printed(item: str, text: str) -> bool:

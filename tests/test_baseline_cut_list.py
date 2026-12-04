@@ -165,3 +165,17 @@ def test_a_path_with_brackets_and_a_non_container_assert_line():
         "failed_details": {TID: ["AssertionError: c", "kept", "assert a == b"]},
     }
     assert failure_sig(ev, TID).splitlines() == ["AssertionError: c", "kept", "assert a == b"]
+
+
+def test_an_echo_with_a_mixed_unquoted_item_stays():
+    head = "AssertionError: r:"
+    assert _sig([head, "'a' is big", "assert not [1, 'a']"])[-1] == "assert not [1, 'a']"
+    assert _sig([head, "'a' is big", "assert not ['a', 2, ...]"])[-1] == "assert not ['a', 2, ...]"
+    assert _sig([head, "'a' is big", "assert not ['a', ...]"]) == [head, "'a' is big"]
+
+
+def test_a_cached_one_line_cut_text_is_measured_again_against_a_detail_backed_branch():
+    assert BR._stale_cut("head\nline", "assert not ['a...")
+    assert not BR._stale_cut("head\nline", "head\nline")
+    assert not BR._stale_cut("assert not ['b...", "assert not ['a...")
+    assert not BR._stale_cut(None, "assert not ['a...")

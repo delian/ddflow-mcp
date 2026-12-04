@@ -173,7 +173,11 @@ def on_base(
         if i not in known
         or (
             known.get(i)
-            and (i not in cached_sigs or (len(cached_sigs[i]) == LINE_CHARS and i not in whole))
+            and (
+                i not in cached_sigs
+                or (len(cached_sigs[i]) == LINE_CHARS and i not in whole)
+                or _stale_cut((before or {}).get(i), cached_sigs[i])
+            )
         )
     ]
     if not todo:
@@ -187,6 +191,13 @@ def on_base(
     last = outcomes[-1] if outcomes else ""
     return {**found, **where, "isolation": ISOLATION, "command": "; ".join(cmds), "ids": ids,
             "outcome": "failed" if found["red"] or "failed" in outcomes else last}  # fmt: skip
+
+
+def _stale_cut(branch: str | None, cached: str) -> bool:
+    """Is ``cached`` a one-line cut text (measured before the whole lines were kept) while the
+    branch's text is built from those lines? The two cannot be compared; measure the base again
+    (B17ded97c5f)."""
+    return bool(branch) and "\n" in branch and "\n" not in cached and "..." in cached
 
 
 def _tally(
