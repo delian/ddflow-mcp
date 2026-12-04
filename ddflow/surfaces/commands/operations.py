@@ -278,7 +278,10 @@ def _pins_regenerate(a, c: Ctx) -> int:
         on_progress=lambda line: print(line, file=sys.stderr, flush=True),
     )
     if c.json:
-        emit_json(out.body())
+        body = out.body()
+        if out.exit == REFUSED:
+            body = {**refusal_body(out.exit, out.reason, "refused"), **body}
+        emit_json(body)
         return out.exit
     # .gitattributes is tracked: whatever the run's verdict, say what was written to it
     for line in out.data.get("attributes", []):
