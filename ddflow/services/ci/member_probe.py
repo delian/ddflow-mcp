@@ -510,7 +510,9 @@ def command_present(
         listed = runner.listed_ids("".join(seen))
         if not listed and not runner.listing_is_exhaustive():
             return None
-        # a subtest (`TestA/sub`) is not listed on its own: it is there when its parent is
-        return all(c in listed or any(runner.names(c, w) for w in listed) for c in cases)
+        missing = [c for c in cases if c not in listed]
+        if any(runner.names(c, w) for c in missing for w in listed):
+            return None  # a child (`TestA/sub`) of a listed id: listings stop at the parent
+        return not missing
 
     return present

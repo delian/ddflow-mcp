@@ -104,9 +104,9 @@ Python's; other stacks run the whole suite until a `covers` map exists.
 
 ## A test id the base does not have yet
 
-A member probe over a base that predates a new test treats the absent id as neutral, whatever the
-runner. Where the runner can list ids (pytest's `--collect-only`, a preset's `go test -list` or
+A member probe over a base that predates a new test treats the absent id as neutral where the
+runner can prove it absent. Where the runner can list ids (pytest's `--collect-only`, a preset's `go test -list` or
 `ctest -N`, or a `[test_runner].collect_command` you declare), the listing proves absence: an id
-the finished listing does not name (a subtest counts as listed with its parent) is absent. A runner
-with no listing command keeps the run itself as the judge, and a listing that did not finish leaves
+the finished listing does not name is absent, except a child of a listed id (a Go subtest), which a
+listing cannot decide. A runner with no listing command keeps the run itself as the judge, and a listing that did not finish leaves
 the probe undecided rather than guess.

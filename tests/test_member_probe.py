@@ -1004,10 +1004,12 @@ def test_a_declared_runner_finds_a_listed_test_and_its_subtests(monkeypatch, rep
     _listing(monkeypatch, "TestOld\nok  \tpkg\t0.01s\n")
     present = MP.command_present("go test ./...", None)
     assert present(repo, ["TestOld"]) is True
-    assert present(repo, ["TestOld/sub"]) is True
+    assert present(repo, ["TestNew"]) is False  # a non-empty listing that lacks it
+    # a listing stops at the parent: a subtest of a listed test is neither proven nor refuted
+    assert present(repo, ["TestOld/sub"]) is None
 
 
-def test_a_declared_runner_without_a_collect_command_stays_undecided(monkeypatch, repo):
+def test_a_declared_runner_without_a_collect_command_leaves_it_to_the_run(monkeypatch, repo):
     calls = _listing(monkeypatch, "")
     present = MP.command_present("cargo test", None)
     assert present(repo, ["tests::new"]) is True  # nothing can prove absence: the run decides
