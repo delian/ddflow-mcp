@@ -362,6 +362,9 @@ def cmd_review(a, c: Ctx) -> int:
     ids = list(a.id or [])
     if ids[:1] == ["triage"]:
         return _triage_verb(a, c, ids)
+    if len(ids) == _ITEM_AND_GATE and ids[0] != "show" and ids[1] in ("triage", "show"):
+        print(f"did you mean `ddflow review {ids[1]} {shlex.quote(ids[0])}`?", file=sys.stderr)
+        return FAIL
     if message := _stray_triage_flags(a, ids):
         print(message, file=sys.stderr)
         return FAIL
@@ -373,6 +376,10 @@ def cmd_review(a, c: Ctx) -> int:
     ids, gate = resolved
     a.gate = gate  # _report_refusal names it
     if getattr(a, "detach", False):
+        refused = A.review_gate_refusal(c.repo, ids[0] if ids else "", gate or "critic")
+        if refused is not None:
+            _report_refusal(a, c, refused)
+            return refused.exit
         return _detach(a, c)
     out = A.review(
         c.repo,

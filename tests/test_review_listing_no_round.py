@@ -22,12 +22,87 @@ from test_review_triage import _full_review, _setup, _state
 import ddflow.api.review as api
 from ddflow.api.review import _rounds_used
 from ddflow.infra.log import EventLog
+from ddflow.services import review as reviewers
 
-OK, FAIL = 0, 1
+OK, FAIL, NOTHING, REFUSED = 0, 1, 2, 3
 
 
 def _kinds(repo: Path) -> list[str]:
     return [e.kind for e in EventLog(repo).read_all()]
+
+
+def test_misplaced_triage_verb_records_no_gate(repo):
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "fixture", "--globs", "a.py")
+    before = _kinds(repo)
+
+    code, _out, err = run_cli(repo, "review", "T1", "triage")
+
+    assert (code, _kinds(repo)) == (FAIL, before), err
+    assert "ddflow review triage T1" in err
+
+
+def test_unknown_detached_review_gate_refuses_before_launch(repo, monkeypatch, capsys):
+    from ddflow.surfaces.commands import review as commands
+    from ddflow.surfaces.startup import main
+
+    def unexpected_launch(*args, **kwargs):
+        raise AssertionError("an unknown gate reached the job launcher")
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "fixture", "--globs", "a.py")
+    before = _kinds(repo)
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(commands.AJ, "job_detach", unexpected_launch)
+
+    code = main(["review", "T1", "--gate", "unknown_fixture_gate", "--detach"])
+
+    assert (code, _kinds(repo)) == (REFUSED, before)
+    assert "unknown review gate 'unknown_fixture_gate'" in capsys.readouterr().err
+
+
+def test_unknown_review_gate_refuses_the_whole_request_before_selection(repo, monkeypatch):
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "fixture", "--globs", "a.py")
+    before = _kinds(repo)
+    selected = []
+
+    def select(self, pool, gate, definition):
+        selected.append(gate)
+        return reviewers.Selected([])
+
+    monkeypatch.setattr(reviewers.ReviewerDispatch, "select", select)
+    for gate in ("unknown_fixture_gate", "critic,unknown_fixture_gate"):
+        out = api.review(repo, item="T1", gate=gate)
+        assert (out.exit, selected, _kinds(repo)) == (REFUSED, [], before), out.reason
+        assert "unknown review gate 'unknown_fixture_gate'" in out.reason
+
+    cfg = repo / ".ddflow" / "config.toml"
+    cfg.write_text(cfg.read_text() + '\n[gate.triage]\nprompt = "fixture"\n')
+    out = api.review(repo, item="T1", gate="triage")
+    assert (out.exit, selected) == (NOTHING, ["triage"]), out.reason
+    assert "No reviewer is configured" in out.reason
+
+
+def test_interrupted_review_with_an_unknown_gate_records_no_gate(repo):
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "fixture", "--globs", "a.py")
+    before = _kinds(repo)
+
+    out = api._terminated(
+        {
+            "repo": repo,
+            "item": "T1",
+            "gate": "critic,unknown_fixture_gate",
+            "agent": "",
+            "called_from": None,
+        },
+        "SIGTERM",
+        "2000-01-01T00:00:00Z",
+    )
+
+    assert (out.exit, _kinds(repo)) == (REFUSED, before), out.reason
+    assert "unknown review gate 'unknown_fixture_gate'" in out.reason
 
 
 def _two_gate_setup(repo: Path, tmp_path: Path) -> None:
