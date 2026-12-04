@@ -1,7 +1,7 @@
 """The follow-up task a skipped gate files, and how it is settled.
 
-Gated behind `[gates].skip_followup` (`auto` default | `warn` | `off`). One skip of one
-gate files ONE future task whose scope is only to re-run that gate on that item later --
+Gated behind `[gates].skip_followup` (`auto` default | `warn` | `off`). One skip of a
+gate in the item's pipeline files ONE future task whose scope is only to re-run that gate --
 the log entry, the reminder and the effort to re-run the gate, never a repair of the
 gate-check code and never a redo of the item's payload. The follow-up is SETTLED --
 removed from the queue -- when its item is abandoned (`settle` from `abandon`), the gate
@@ -25,9 +25,11 @@ from ...core.model import Item, State, fold
 from ...core.records.gates import GateOutcome
 from ...infra.log import EventLog
 from ...services.items import TaskDraft, add_task
+from ..completion._changed import changed_paths
 from ..lanes.chain_records import ChainLedger
 from ..lanes.chain_writes import append_prepared_terminals, record_terminals
 from .defs import required_gates
+from .outcomes import status
 
 
 def _open(st: State, item: str, gate: str = "") -> list[Item]:
@@ -199,10 +201,14 @@ def owed_for(st: State, cfg: Config, item: str) -> list[Item]:
 def record_side_effect(
     log: EventLog, st: State, cfg: Config, item: str, gate: str, skipped: bool
 ) -> str:
-    """The follow-up's sentence for a gate record: file one on a skip, settle one on a
-    non-skip. Empty when there is nothing to say. The one call `gates.record` makes, so
-    the skip path's extra work stays out of that function's own branch count."""
+    """File a follow-up for an in-pipeline skip, or settle one on a non-skip."""
     if skipped:
+        it = st.items.get(item)
+        if it is None or cfg.gates.skip_followup == "off":
+            return ""
+        gate_status = status(st, cfg, item, diff=lambda: changed_paths(log.root, it), repo=log.root)
+        if gate not in gate_status.pipeline:
+            return ""
         _, note = file_for_skip(log, cfg, item, gate)
         return note
     if settled := settle(log, st, cfg, item, gate):
