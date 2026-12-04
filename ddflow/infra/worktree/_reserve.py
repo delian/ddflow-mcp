@@ -50,7 +50,7 @@ def forget_registration(root: Path, tree: Path) -> str:
     want = (Path(tree) / ".git").resolve()
     for admin in sorted(admin_root.glob("*")) if admin_root.is_dir() else ():
         try:
-            recorded = (admin / "gitdir").read_text("utf-8").strip()
+            recorded = (admin / "gitdir").read_text(encoding="utf-8").strip()
         except FileNotFoundError:
             continue  # positive evidence: that entry is already gone
         except OSError as exc:  # unreadable: fail closed, never report a registration dropped
