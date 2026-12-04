@@ -298,7 +298,9 @@ def _triage_notes(it, rows: list[tuple[str, str]], held: dict[str, str]) -> dict
 ANSWERED_REVIEW_NOTE = "all findings triaged: not blocking"
 
 
-def _answered_failed_reviews(it, gates: list[str], defs, unresolved) -> dict[str, str]:
+def _answered_failed_reviews(
+    it, gates: list[str], defs, unresolved, known: frozenset[str]
+) -> dict[str, str]:
     """gate -> its note for an answered FAILED or all-refuted passed-on-refutation review.
     A refuted pass needs zero confirmed/untriaged and every finding refuted; FAILED stays
     governed by `unresolved`. A failed suite gate is never "answered", so it stays failed."""
@@ -311,7 +313,7 @@ def _answered_failed_reviews(it, gates: list[str], defs, unresolved) -> dict[str
         gd = (defs or {}).get(g)
         if gd is not None and not gd.reviewer:
             continue  # a command gate: a failure is a failure, never an answered one
-        if unresolved(it, g):
+        if unresolved(it, g, known=known):
             continue
         out[g] = ANSWERED_REVIEW_NOTE
     return out
@@ -391,8 +393,9 @@ def status(
     rows = [(g, it.gate_outcome(g)) for g in gates]
     from .failed_review import _filing_ids, _held_confirmed, unresolved_review_failure  # a cycle
 
-    answered = _answered_failed_reviews(it, gates, defs, unresolved_review_failure)
-    held = _held_confirmed(it, rows, _filing_ids(state), is_triageable, defs)
+    known = _filing_ids(state)
+    answered = _answered_failed_reviews(it, gates, defs, unresolved_review_failure, known)
+    held = _held_confirmed(it, rows, known, is_triageable, defs)
     settled = _settled(state, it, gates, required, na, answered, cfg)
     done = [g for g in gates if settled[g] and g not in na]
     blocked = [g for g in _with_outcome(rows, "failed") if g not in answered]
