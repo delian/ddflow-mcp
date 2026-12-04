@@ -14,6 +14,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 
@@ -21,6 +23,7 @@ from ddflow.config import Config
 from ddflow.core.budget import Budget
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
+from ddflow.surfaces.mcp import Server
 
 WHY = "a rotation without a flush lost writes in the zebra cache"
 
@@ -173,3 +176,27 @@ def test_recall_with_an_item_returns_the_index_and_the_left_out_line(repo):
     assert "lesson:L-recall" in body["shown"] and "left_out" in body, body
     code, out, err = run_cli(repo, "recall", "--item", "T1")
     assert code == 0 and "L-recall" in out and "left out:" in out, out
+
+
+@pytest.mark.parametrize(
+    ("tool", "extra"),
+    [("ddflow_memory", {"action": "recall"}), ("ddflow_recall", {})],
+    ids=["family", "flat"],
+)
+def test_mcp_recall_with_an_item_preserves_the_populated_retrieval(repo, tool, extra):
+    log = _project(repo)
+    _lesson(log, "L-mcp-recall", rule="flush before you rotate", globs=["src/zebra/*"])
+    reply = Server(repo).handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": tool, "arguments": {"item": "T1", **extra}},
+        }
+    )
+    result = reply["result"]
+    assert not result.get("isError"), result
+    body = json.loads(result["content"][0]["text"])
+    assert "lesson:L-mcp-recall" in body["shown"]
+    assert isinstance(body["left_out"], list)
+    assert "text" not in body
