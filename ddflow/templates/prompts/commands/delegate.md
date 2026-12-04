@@ -66,6 +66,7 @@ Give the worker this controller's verified session address when the mailbox supp
 
 - To stop a supervised lane: `ddflow spawn stop <lane>` (interrupt, then a stop after `lanes.stop_grace_s`). A process you started: stop it by its pid. Never kill by name.
 - When it ends, read what it left: `ddflow show <id>` (gates, lease), `ddflow report <id> --brief`, the branch `ddflow/<id>`. The worker merges and completes its own item through the gates; you do not complete it for it.
+- After you confirm the worker has exited and its item is finished, run `ddflow cleanup --item <id> --apply` from the coordinator's checkout before reusing the lane.
 - Relay the terminal report once in the control chat. Name the worker, the item, how the lane ended, and any gate or follow-up still open.
 
 ## Never
