@@ -16,8 +16,6 @@ Ports: git and worktrees through `infra.worktree` and `ci.scratch`; the test run
 from __future__ import annotations
 
 import math
-import re
-import shlex
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -26,7 +24,7 @@ from typing import Any
 
 from ...config import Config
 from ...infra import worktree as W
-from .. import testselect as TS
+from .. import testrunner as TRN
 from ..bisect import ddmin
 from ..gates import runner as G
 from ..gates.defs import GateDef
@@ -47,10 +45,6 @@ GATE_ID = "member_probe"
 #: What a commit may change and still be no change of behaviour: ddflow's own records. The rest
 #: of `.ddflow/` (its config, its rules) can change what the tests do.
 _RECORDS = (".ddflow/events/", ".ddflow/blobs/")
-#: pytest's own exit code for "tests ran and some failed".
-_TESTS_FAILED = 1
-#: and for "the command line is wrong": a node id the tree does not have.
-_USAGE_ERROR = "4"
 
 #: ``run(tree, ids)``: True passed, False failed, None could not tell.
 Runner = Callable[[Path, list[str]], "bool | None"]
@@ -102,7 +96,7 @@ def _pick(tree: Path, sha: str) -> bool:
 
 class Budget:
     """The probe runs of one search, counted wherever a test command is launched: the runs
-    `_Probes` makes, the fallback of the default runner and the collections of `pytest_present`
+    `_Probes` makes, the fallback of the default runner and the collections of `command_present`
     all take from it, so ``--max-runs`` bounds the real work."""
 
     def __init__(self, cap: int) -> None:
@@ -405,79 +399,31 @@ def commit_members(repo: Path, base_sha: str, head: str, names: Mapping[str, str
     return out
 
 
-def _asked(tree: Path, test_id: str) -> str:
-    """What to hand pytest for ``test_id`` in ``tree``: "" when its file is not there (the
-    change that adds it is left out, so there is nothing to fail); the file when the test's
-    name is not in it, so a file that no longer loads still fails and a file that merely lacks
-    the test does not read as pytest's "not found"; else the id itself."""
-    path, _, rest = test_id.partition("::")
-    file = tree / path
-    if not file.is_file():
-        return ""
-    if not rest:
-        return test_id
-    name = rest.rsplit("::", 1)[-1].split("[", 1)[0]
-    text = file.read_text(encoding="utf-8", errors="replace")
-    return test_id if re.search(rf"\b{re.escape(name)}\b", text) else path
-
-
-def _is_wanted(failed: str, wanted: str) -> bool:
-    """Whether the failure pytest names is the test (or file) that was asked about."""
-    path = wanted.partition("::")[0]
-    if failed == path:
-        return True  # the whole file did not load
-    if "::" not in wanted:
-        return failed.partition("::")[0] == path
-    return failed == wanted or failed.startswith((f"{wanted}[", f"{wanted}::"))
-
-
-def _verdict(outcome: str, ev: Mapping[str, Any], wanted: list[str]) -> bool | None:
+def _verdict(runner: Any, outcome: str, ev: Mapping[str, Any], wanted: list[str]) -> bool | None:
     """True passed, False a ``wanted`` test is named among the failures, None could not tell:
     a failure that is none of the wanted ones, or that names nothing, is unknown, never a pass
-    (pytest's own configuration can add tests, `-x` can stop the run, a summary can be off)."""
+    (the runner's own configuration can add tests, a fail-fast can stop the run, a summary can be
+    off)."""
     if outcome == "passed":
         return True
     if outcome != "failed":
         return None
     named = [str(f) for f in ev.get("failed_tests") or ()]
-    if any(_is_wanted(f, w) for f in named for w in wanted):
+    if any(runner.names(f, w) for f in named for w in wanted):
         return False
-    # Only a failure that names a wanted test is theirs. An exit 1 that names nothing could be
-    # a test pytest's own configuration added (`addopts`), or a summary that was switched off.
+    # Only a failure that names a wanted test is theirs. A failing exit that names nothing could
+    # be a test the runner's configuration added, or a summary that was switched off.
     return None
 
 
-def _names_pytest(command: str) -> bool:
-    """Whether ``command`` names pytest at all: `TS.run_command` would otherwise put plain pytest
-    in the command's place. The launcher is the command's own business."""
-    return TS.runs_pytest(command)
-
-
-def _without_deselect(command: str) -> str:
-    """``command`` minus `--deselect` options: a test named as a victim must run, and a
-    deselected one would pass vacuously and clear the change that broke it."""
-    words = shlex.split(command)
-    kept: list[str] = []
-    skip = False
-    for word in words:
-        if skip:
-            skip = False
-        elif word == "--deselect":
-            skip = True
-        elif not word.startswith("--deselect="):
-            kept.append(word)
-    return shlex.join(kept)
-
-
-def _gate(command, asked, tree, cfg, timeout_s, tick, tick_s):
+def _gate(runner, command, asked, tree, cfg, timeout_s, tick, tick_s):
     """``(outcome, evidence)`` of the narrowed command over ``asked``, None when there is none."""
-    narrowed = TS.run_command(command, asked, tree)
-    if not narrowed:
+    probe = runner.probe_command(command, asked, tree)
+    if not probe:
         return None
-    narrowed = f"{_without_deselect(narrowed)} --rootdir={shlex.quote(str(tree))}"
     limit = {"timeout_s": max(1, math.ceil(timeout_s))} if timeout_s else {}
     return G.run_command_gate(
-        GateDef(id=GATE_ID, command=f"{narrowed} -m '' -k ''", **limit),
+        GateDef(id=GATE_ID, command=probe, **limit),
         tree,
         cfg=cfg if cfg is not None else Config.load(tree),
         on_tick=tick,
@@ -485,7 +431,7 @@ def _gate(command, asked, tree, cfg, timeout_s, tick, tick_s):
     )
 
 
-def pytest_runner(
+def command_runner(
     command: str,
     cfg: Config | None,
     *,
@@ -494,74 +440,74 @@ def pytest_runner(
     tick_s: float = 0,
     budget: Budget | None = None,
 ) -> Runner:
-    """A `Runner` over the project's test command ``command``, narrowed to the ids asked."""
+    """A `Runner` over the project's test command ``command``, narrowed to the ids asked and read
+    by the test runner that recognises the command (`[test_runner]`); one nothing recognises is
+    never run (the run reads None: could not tell)."""
 
     def run(tree: Path, ids: list[str]) -> bool | None:
-        asked = list(dict.fromkeys(a for i in ids if (a := _asked(tree, i))))
+        runner = TRN.resolve(command, cfg, tree)  # each candidate tree has its own config
+        if runner is None:
+            return None
+        asked = list(dict.fromkeys(a for i in ids if (a := runner.locate(tree, i))))
         if not asked:
             return True
-        if not _names_pytest(command):
-            return None  # `TS.run_command` would put plain pytest in place of a wrapper
-        got = _gate(command, asked, tree, cfg, timeout_s, tick, tick_s)
+        got = _gate(runner, command, asked, tree, cfg, timeout_s, tick, tick_s)
         if got is None:
             return None
         outcome, ev = got
-        # pytest's "not found" (exit 4): a parameter the tree does not have yet. Ask for the
-        # test itself instead, and keep matching failures against the parameter that was asked.
-        loose = list(dict.fromkeys(a.split("[", 1)[0] for a in asked))
-        if outcome == "failed" and str(ev.get("exit")) == _USAGE_ERROR and loose != asked:
+        # "not found": an id the tree does not have yet. Ask for a coarser one, and keep matching
+        # failures against the id that was asked.
+        loose = runner.loosen(asked)
+        if outcome == "failed" and runner.not_found(ev) and loose != asked:
             if budget is not None:
                 budget.take()  # the fallback is a run of its own
             asked = loose
-            got = _gate(command, asked, tree, cfg, timeout_s, tick, tick_s)
+            got = _gate(runner, command, asked, tree, cfg, timeout_s, tick, tick_s)
             if got is None:
                 return None
             outcome, ev = got
-        return _verdict(outcome, ev, ids)
+        if outcome == "passed" and runner.ran_nothing(str(ev.get("tail", ""))):
+            return None  # a pass that ran no test says nothing about the ids asked
+        return _verdict(runner, outcome, ev, ids)
 
     return run
 
 
-def pytest_present(
+def command_present(
     command: str, cfg: Config | None, *, timeout_s: float = 0, budget: Budget | None = None
 ) -> Present:
-    """A `Present` over the project's test command: a test id is in the tree when its file and
-    name are, and a parametrised case when pytest's own collection lists it (a text search of
-    the file cannot tell `[1]` from a `1` elsewhere). Where collection cannot be run the case
-    reads as unknown (None): the search then stops undecided rather than blame or excuse a
-    change on a guess."""
+    """A `Present` over the project's test command: a test id is in the tree when the runner can
+    locate it, and a parametrised case when the runner's own listing names it (a text search of
+    the file cannot tell `[1]` from a `1` elsewhere). Where listing cannot be run the case reads
+    as unknown (None): the search then stops undecided rather than blame or excuse a change on a
+    guess."""
 
     def present(tree: Path, ids: list[str]) -> bool | None:
-        if any(_asked(tree, i) != i for i in ids):
+        runner = TRN.resolve(command, cfg, tree)
+        if runner is None:
+            return None
+        if any(runner.locate(tree, i) != i for i in ids):
             return False
-        cases = [i for i in ids if "[" in i]
+        cases = [i for i in ids if runner.needs_listing(i)]
         if not cases:
             return True
-        if not _names_pytest(command):
+        files = sorted({runner.file_of(i) for i in cases})
+        listing = runner.collect_command(command, files, tree)
+        if not listing:
             return None
-        files = sorted({i.partition("::")[0] for i in cases})
-        narrowed = TS.run_command(command, files, tree)
-        if not narrowed:
-            return None
-        # one -q lists the ids; a second turns the list into per-file counts
-        words = [
-            w for w in shlex.split(_without_deselect(narrowed))
-            if not re.fullmatch(r"-[qv]+|--quiet|--verbose", w)
-        ]  # fmt: skip
-        narrowed = shlex.join([*words, f"--rootdir={tree}"])
         if budget is not None:
             budget.take()  # a collection is a run of its own
         seen: list[str] = []
         limit = {"timeout_s": max(1, math.ceil(timeout_s))} if timeout_s else {}
         outcome, _ev = G.run_command_gate(
-            GateDef(id=GATE_ID, command=f"{narrowed} --collect-only -q -m '' -k ''", **limit),
+            GateDef(id=GATE_ID, command=listing, **limit),
             tree,
             cfg=cfg if cfg is not None else Config.load(tree),
             keep_output=lambda out: seen.append(out) or "",
         )
         if outcome != "passed":
             return None  # a collection that did not finish proves nothing either way
-        listed = {ln.strip() for ln in "".join(seen).splitlines()}
+        listed = runner.listed_ids("".join(seen))
         return all(c in listed for c in cases) if listed else None
 
     return present
