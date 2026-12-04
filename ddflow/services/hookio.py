@@ -213,6 +213,10 @@ EMIT_VARIANTS: dict[str, Emitter] = {
     "context_modification": _cline,
     "empty_json": _antigravity,
     "silent": _silent,
+    # The same context shapes under a name of their own, where only the deny reply differs
+    # (`DENY_REPLIES`).
+    "plain_deny_decision": _plain,
+    "silent_deny_block": _silent,
 }
 
 
@@ -225,6 +229,11 @@ class Plan:
     emitter: str  #: the emit VARIANT this harness prints (`[hooks] emitter`)
     inject: tuple[str, ...]
     events: dict[str, str] = field(default_factory=dict)  #: canonical event -> the agent's name
+    deny: str = ""  #: the deny dialect (`[hooks] deny`); empty: the emit variant's own
+
+    @property
+    def deny_dialect(self) -> str:
+        return self.deny or self.emitter
 
 
 def plan_for(harness: str) -> Plan | None:
@@ -240,7 +249,12 @@ def plan_for(harness: str) -> Plan | None:
     if not h.hooks.emitter:
         return None
     return Plan(
-        harness, fieldmap(h.hooks.fields), h.hooks.emitter, h.hooks.inject, dict(h.hooks.events)
+        harness,
+        fieldmap(h.hooks.fields),
+        h.hooks.emitter,
+        h.hooks.inject,
+        dict(h.hooks.events),
+        h.hooks.deny,
     )
 
 
@@ -250,22 +264,78 @@ def emit(plan: Plan, event: str, text: str) -> str:
     return fn(event, text, event in plan.inject, plan.events.get(event, ""))
 
 
-#: The variants whose PreToolUse hook takes `permissionDecision: deny` as JSON on stdout (exit 0).
+# --- deny replies ----------------------------------------------------------------------
+
+#: A deny reply: (the agent's own name for the pre-tool event, the reason) -> the object to
+#: print on stdout, with exit 0.
+Deny = Callable[[str, str], dict[str, Any]]
+
+
+def _deny_hook_specific(native: str, reason: str) -> dict[str, Any]:
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": native,
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason,
+        }
+    }
+
+
+def _deny_permission(native: str, reason: str) -> dict[str, Any]:
+    return {"permissionDecision": "deny", "permissionDecisionReason": reason}
+
+
+def _deny_decision(native: str, reason: str) -> dict[str, Any]:
+    return {"decision": "deny", "reason": reason}
+
+
+def _deny_block(native: str, reason: str) -> dict[str, Any]:
+    return {"decision": "block", "reason": reason}
+
+
+def _deny_cursor(native: str, reason: str) -> dict[str, Any]:
+    return {"permission": "deny", "user_message": reason, "agent_message": reason}
+
+
+def _deny_json_context(native: str, reason: str) -> dict[str, Any]:
+    """The JSON-context agents: Gemini and Tabnine document `decision`, VS Code the nested
+    `hookSpecificOutput`. One reply carries both; that either ignores the other's keys is NOT
+    verified."""
+    return {**_deny_decision(native, reason), **_deny_hook_specific(native, reason)}
+
+
+#: The deny reply of each dialect: an emit variant's name, or the name a descriptor gives in
+#: `[hooks] deny` (which wins; "none" or a name not here: ddflow cannot enforce). Each shape is read from vendor hook documentation (the descriptor's
+#: `[facts."hooks.emitter"]`); a documented reply is not an observed refusal.
+DENY_REPLIES: dict[str, Deny] = {
+    "plain": _deny_hook_specific,
+    "plain_deny_decision": _deny_decision,
+    "json_context": _deny_json_context,
+    "silent_deny_block": _deny_block,
+    "additional_context": _deny_permission,
+    "additional_context_snake": _deny_cursor,
+    "decision_deny": _deny_decision,
+    "decision_block": _deny_block,
+}
+
+#: The variants `harness list` reports as a native pre-tool door. Deliberately narrower than
+#: `DENY_REPLIES`: the other replies are documented only, and the table claims no blocking that
+#: was not shown.
 DENY_EMITTERS = frozenset({"plain"})
 
 
+def native_door(emitter: str, facts: dict[str, Any]) -> bool:
+    """Whether a deny of this dialect is reported as a native door (the ladder, and the
+    recorded refusal): the variant is one, and the descriptor does not mark its reply
+    unverified (`[facts."hooks.emitter"]`)."""
+    return emitter in DENY_EMITTERS and facts.get("hooks.emitter", {}).get("s") != "unverified"
+
+
 def emit_deny(plan: Plan, event: str, reason: str) -> str | None:
-    """The stdout that makes the agent refuse the tool call it is about to run, with ``reason``
-    shown to the model; None when this agent's hook dialect has no such reply (ddflow then
-    cannot enforce, and says so on stderr rather than pretend)."""
-    if plan.emitter not in DENY_EMITTERS:
+    """The stdout that asks the agent to refuse the tool call it is about to run, with
+    ``reason``; None when this agent's hook dialect has no such reply (ddflow then cannot
+    enforce, and says so on stderr rather than pretend)."""
+    reply = DENY_REPLIES.get(plan.deny_dialect)
+    if reply is None:
         return None
-    return json.dumps(
-        {
-            "hookSpecificOutput": {
-                "hookEventName": plan.events.get(event) or "PreToolUse",
-                "permissionDecision": "deny",
-                "permissionDecisionReason": reason,
-            }
-        }
-    )
+    return json.dumps(reply(plan.events.get(event) or "PreToolUse", reason))

@@ -8,14 +8,17 @@ it never guesses a flag (r-agent-parity: a fact nobody read is unverified).
 
 from __future__ import annotations
 
+import re
 import shlex
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cache
 from typing import Any
 
 from ...adapters.toml import DEFAULT as TOML
+from ...core.digest import content_digest
 from ...infra import paths
 from .. import harnessreg, harnessv2
+from ..facts import READABLE
 
 DATA = "spawn_facts.toml"
 #: The placeholders an argv template may carry; every other word is literal. `{prompt_file}` is
@@ -25,13 +28,30 @@ BINARY, BRIEF, PROMPT_FILE = "{binary}", "{brief}", "{prompt_file}"
 
 @dataclass(frozen=True)
 class Native:
-    """The caller's own subagent call, printed and never made by ddflow."""
+    """The caller's own subagent call, printed and never made by ddflow.
+
+    Blocking and background values retain their descriptor provenance: a ``no`` or ``yes``
+    lead whose fact is unverified is not a known-safe delegation contract.
+    """
 
     tool: str
     arguments: dict[str, Any]
     status: str
     source: str
     unverified_args: tuple[str, ...] = ()
+    blocking: str = "unknown"
+    blocking_status: str = "unverified"
+    background: str = "unknown"
+    background_status: str = "unverified"
+    background_arg: str = ""
+    background_arg_status: str = "unverified"
+    scopes: tuple[str, ...] = ()  #: qualified caller tool names that share this call contract
+    message_arg: str = "prompt"
+    name_arg: str = "description"
+    name_disallowed: str = ""
+    name_separator: str | None = None
+    name_lowercase: bool = False
+    name_max_chars: int = 0  #: zero leaves the generated name untruncated
 
 
 @dataclass(frozen=True)
@@ -61,6 +81,10 @@ def _table() -> dict[str, Any]:
     return TOML.read(paths.package_dir() / "templates" / DATA).get("harness", {})
 
 
+def _tri_value(value: object) -> str:
+    return value if isinstance(value, str) and value in harnessv2.SPAWN_TRI else "unknown"
+
+
 def _native(raw: dict[str, Any] | None) -> Native | None:
     if not raw:
         return None
@@ -70,6 +94,19 @@ def _native(raw: dict[str, Any] | None) -> Native | None:
         status=raw.get("status", "unverified"),
         source=raw.get("source", ""),
         unverified_args=tuple(raw.get("unverified_args", ())),
+        blocking=_tri_value(raw.get("blocking")),
+        blocking_status=raw.get("blocking_status", "unverified"),
+        background=_tri_value(raw.get("background")),
+        background_status=raw.get("background_status", "unverified"),
+        background_arg=raw.get("background_arg", ""),
+        background_arg_status=raw.get("background_arg_status", "unverified"),
+        scopes=tuple(raw.get("scopes", ())),
+        message_arg=raw.get("message_arg", "prompt"),
+        name_arg=raw.get("name_arg", "description"),
+        name_disallowed=raw.get("name_disallowed", ""),
+        name_separator=raw.get("name_separator"),
+        name_lowercase=raw.get("name_lowercase", False),
+        name_max_chars=raw.get("name_max_chars", 0),
     )
 
 
@@ -107,8 +144,10 @@ def _descriptor_argv(hl: Any) -> list[str]:
         # command it gives (`grok -p <brief>`)
         flag = getattr(hl, "prompt_flag", "")
         argv += [flag, BRIEF] if flag else [BRIEF]
-    if hl.output_flag and hl.output_format:
-        argv += [hl.output_flag, hl.output_format]
+    if hl.output_flag:
+        argv.append(hl.output_flag)
+        if hl.output_format:
+            argv.append(hl.output_format)
     return argv
 
 
@@ -119,6 +158,33 @@ def _descriptor_permissions(h: Any) -> dict[str, tuple[str, ...]]:
 
 def _unset(value: str | None) -> bool:
     return value is None or value == "unknown"
+
+
+def _native_semantics(
+    native: Native | None,
+    h: Any,
+    spawn: harnessv2.Spawn | None,
+    over: dict[str, str] | None,
+) -> Native | None:
+    """Attach the typed descriptor's blocking facts without losing their provenance.
+
+    An override changes the value but supplies no new evidence, so its safety status is
+    ``unverified`` just like an overridden native tool. Table-only native calls keep the
+    dataclass's conservative unknown defaults.
+    """
+    if native is None:
+        return None
+    changes: dict[str, str] = {}
+    for name in ("blocking", "background", "background_arg"):
+        key = f"native.{name}"
+        value = spawn.get(key) if spawn is not None else None
+        changes[name] = (value or "") if name == "background_arg" else _tri_value(value)
+        changes[f"{name}_status"] = (
+            "unverified"
+            if over and key in over
+            else h.facts.get(f"spawn.{key}", {}).get("s", "unverified")
+        )
+    return replace(native, **changes)
 
 
 def _native_of(
@@ -135,16 +201,21 @@ def _native_of(
     if tool == "none":
         return None
     if _unset(tool):
-        return tab
+        return _native_semantics(tab, h, spawn, over)
     if tab is not None and tab.tool == tool:
-        return tab
+        if tab.scopes and not any(k.startswith("native.") for k in over or {}):
+            # This table entry describes a narrower tool contract than the descriptor's
+            # harness-wide facts. The planner only uses it when the caller exposes that tool.
+            return tab
+        return _native_semantics(tab, h, spawn, over)
     if over and "native.tool" in over:
         status, source = "unverified", f"override of {h.id} [spawn] native.tool"
     else:
         got = h.facts.get("spawn.native.tool", {})
         status, source = got.get("s", "unverified"), got.get("src", f"descriptor {h.id} [spawn]")
     args = tab.arguments if tab else {}
-    return Native(tool=str(tool), arguments=dict(args), status=status, source=source)
+    native = Native(tool=str(tool), arguments=dict(args), status=status, source=source)
+    return _native_semantics(native, h, spawn, over)
 
 
 def _native_only(
@@ -228,6 +299,63 @@ def _from_descriptor(h: Any, over: dict[str, str] | None = None) -> Facts | None
         unverified=(*tab.unverified, *no_budget, *table_status, *((note,) if stream else ())),
         spawn=spawn,
     )
+
+
+def native_safety_why(f: Facts, native_tool: str) -> str:
+    """Why a native call cannot safely carry long work without detaining its control session."""
+    native = f.native
+    assert native is not None
+    if native.scopes and native_tool not in native.scopes:
+        return "native.blocking=unknown for the caller's tool; name its qualified tool with --native-tool"
+    if native.blocking != "no":
+        return (
+            f"native.blocking={native.blocking}: a blocking or unrecorded native call may not "
+            "carry long work; use a detached process"
+        )
+    if native.blocking_status not in READABLE:
+        return f"native.blocking=no is {native.blocking_status}, not known nonblocking"
+    if native.background != "yes":
+        return f"native.background={native.background}: no known background native route"
+    if native.background_status not in READABLE:
+        return f"native.background=yes is {native.background_status}, not a known background route"
+    if native.status not in READABLE:
+        return f"native call and its arguments are {native.status}, not a known safe route"
+    argument = (f.spawn.get("native.background_arg") if f.spawn else None) or native.background_arg
+    if argument == native.background_arg == "none" and native.background_arg_status in READABLE:
+        return ""
+    if (
+        not argument
+        or argument in ("unknown", "none")
+        or native.arguments.get(argument) is not True
+        or argument in native.unverified_args
+    ):
+        return "the native call has no effective background argument on record"
+    return ""
+
+
+def native_task_name(native: Native, worker: str, item: str) -> str:
+    """Format the name argument using the recorded contract of the native tool."""
+    limit = native.name_max_chars
+    pattern = native.name_disallowed
+    if native.name_separator is None and not (pattern or native.name_lowercase or limit):
+        return f"{worker} worker {item}".strip()
+    separator = "_" if native.name_separator is None else native.name_separator
+    if pattern:
+        separator = re.sub(pattern, "", separator)
+    name = f"{worker}{separator}{item or 'worker'}"
+    stem = name.lower() if native.name_lowercase else name
+    if pattern:
+        stem = re.sub(pattern, lambda _match: separator, stem)
+    if name == stem and (not limit or len(stem) <= limit):
+        return stem
+    digest = content_digest(name, length=12)
+    if pattern:
+        digest = re.sub(pattern, "", digest)
+    suffix = f"{separator}{digest}"
+    if limit and limit <= len(suffix):
+        return digest[:limit]
+    room = limit - len(suffix) if limit else len(stem)
+    return f"{stem[:room]}{suffix}"
 
 
 def known(harness: str) -> bool:

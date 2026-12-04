@@ -8,11 +8,15 @@ this adapter for the path operations: one implementation per function (r-adapter
 
 from __future__ import annotations
 
+import contextlib
 import os
+import secrets
 import shutil
+import stat
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
+from .fsio_beneath import _EXEC_DIR_FLAGS, _walk_beneath
 from .ports import port
 
 #: Re-exported so `FakeFs` raises the exact exceptions `LocalFs` raises (via `shutil`)
@@ -62,7 +66,7 @@ class LocalFs:
         shutil.rmtree(path, ignore_errors=ignore_errors)
 
     def replace_path(self, src: Path | str, dst: Path | str) -> None:
-        os.replace(src, dst)
+        Path(src).replace(dst)
 
 
 #: The shared default instance.
@@ -77,6 +81,225 @@ def which(cmd: str) -> str | None:
     this adapter rather than importing ``shutil`` directly.
     """
     return shutil.which(cmd)
+
+
+def read_link_bytes(path: Path | str) -> bytes:
+    """The link's literal target bytes, including './' and non-UTF-8 octets.
+
+    pathlib.readlink normalizes its return into a Path; os.readlink is the raw observation.
+    """
+    return os.fsencode(os.readlink(path))
+
+
+def _safe_parent(
+    path: Path | str, *, make: bool, mode: int = 0o777
+) -> tuple[int, str, os.stat_result]:
+    """Open a final path's no-follow parent and return its fd, leaf name and identity."""
+    p = Path(path)
+    if not p.name or p.name in {".", ".."}:
+        raise OSError(f"not a file path: {p}")
+    absolute = p.is_absolute()
+    root = p.anchor if absolute else "."
+    parts = p.parts[1:-1] if absolute else p.parts[:-1]
+    fd = _walk_beneath(root, parts, make=make, mode=mode, flags=_EXEC_DIR_FLAGS)
+    return fd, p.name, os.fstat(fd)
+
+
+def _verify_parent(path: Path | str, identity: os.stat_result) -> None:
+    """Refuse publication if the pathname's parent no longer names the opened directory."""
+    parent = Path(path).parent
+    current = parent.stat()
+    if (current.st_dev, current.st_ino) != (identity.st_dev, identity.st_ino):
+        raise OSError(f"parent directory changed during exclusive write: {parent}")
+
+
+def read_regular_file_nofollow(path: Path | str) -> bytes | None:
+    """Read one current regular file beneath a verified parent; any race or error means no match.
+
+    The no-follow descriptor and inode observations close the check/read gap without following a
+    substituted symlink. Disappearance, denial and descriptor failures are unavailable evidence,
+    not exceptions that can abort a caller's remaining filesystem work.
+    """
+    try:
+        dfd, name, identity = _safe_parent(path, make=False)
+        try:
+            _verify_parent(path, identity)
+            fd = os.open(
+                name,
+                os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0),
+                dir_fd=dfd,
+            )
+            try:
+                opened = os.fstat(fd)
+                if not stat.S_ISREG(opened.st_mode):
+                    return None
+                chunks = []
+                while chunk := os.read(fd, 1 << 20):
+                    chunks.append(chunk)
+                current = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+                if (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino):
+                    return None
+                _verify_parent(path, identity)
+                return b"".join(chunks)
+            finally:
+                os.close(fd)
+        finally:
+            os.close(dfd)
+    except OSError:
+        return None
+
+
+def set_regular_file_mode_nofollow(path: Path | str, mode: int) -> None:
+    """Set a regular file's exact mode through its no-follow descriptor before publication."""
+    dfd, name, identity = _safe_parent(path, make=False)
+    try:
+        _verify_parent(path, identity)
+        fd = os.open(
+            name,
+            os.O_WRONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0),
+            dir_fd=dfd,
+        )
+        try:
+            opened = os.fstat(fd)
+            if not stat.S_ISREG(opened.st_mode):
+                raise OSError(f"not a regular file: {path}")
+            os.fchmod(fd, mode)
+            current = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+            if (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino):
+                raise OSError(f"file changed while restoring its mode: {path}")
+            _verify_parent(path, identity)
+        finally:
+            os.close(fd)
+    finally:
+        os.close(dfd)
+
+
+def move_path_nofollow(src: Path | str, dst: Path | str) -> None:
+    """Rename one entry between verified, no-follow parents without touching external targets."""
+    published = False
+    src_fd, src_name, src_identity = _safe_parent(src, make=False)
+    try:
+        dst_fd, dst_name, dst_identity = _safe_parent(dst, make=True, mode=0o700)
+        try:
+            _verify_parent(src, src_identity)
+            _verify_parent(dst, dst_identity)
+            os.rename(src_name, dst_name, src_dir_fd=src_fd, dst_dir_fd=dst_fd)
+            published = True
+            # Close failure cannot undo the rename: suppress it so the caller retains the capture.
+        finally:
+            if published:
+                with contextlib.suppress(OSError):
+                    os.close(dst_fd)
+            else:
+                os.close(dst_fd)
+    finally:
+        if published:
+            with contextlib.suppress(OSError):
+                os.close(src_fd)
+        else:
+            os.close(src_fd)
+
+
+def scan_capture_entries(root: Path | str, limit: int) -> tuple[list[Path], int]:
+    """Explicitly scan at most ``limit + 1`` entries; propagate every enumeration/stat error.
+
+    Directories are traversed without following symlinks; every non-directory is returned,
+    including unusual types the caller must retain rather than misclassify as empty.
+    """
+    entries = []
+    seen = 0
+    pending = [Path(root)]
+    while pending:
+        current = pending.pop()
+        with os.scandir(current) as listing:
+            for entry in listing:
+                seen += 1
+                if seen > limit:
+                    return entries, seen
+                kind = entry.stat(follow_symlinks=False).st_mode
+                path = Path(entry.path)
+                if stat.S_ISDIR(kind):
+                    pending.append(path)
+                else:
+                    entries.append(path)
+    return entries, seen
+
+
+def link_file_exclusive(src: Path | str, dst: Path | str) -> None:
+    """Link an existing entry without replacing a peer or following a substituted parent."""
+    src_fd, src_name, _ = _safe_parent(src, make=False)
+    try:
+        dst_fd, dst_name, identity = _safe_parent(dst, make=True)
+        try:
+            _verify_parent(dst, identity)
+            os.link(
+                src_name,
+                dst_name,
+                src_dir_fd=src_fd,
+                dst_dir_fd=dst_fd,
+                follow_symlinks=False,
+            )
+            _verify_parent(dst, identity)
+        finally:
+            os.close(dst_fd)
+    finally:
+        os.close(src_fd)
+    # Unsupported hard links are surfaced: the caller keeps exact recovery, never a copy.
+
+
+def new_file_mode(path: Path | str, executable: bool) -> int:
+    """Native mode for a new file beneath the destination's own ACL/mount defaults."""
+    dfd, _, identity = _safe_parent(path, make=True)
+    tmp = f".ddflow-mode-{secrets.token_hex(6)}.tmp"
+    try:
+        _verify_parent(path, identity)
+        fd = os.open(
+            tmp,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            0o777 if executable else 0o666,
+            dir_fd=dfd,
+        )
+        try:
+            return os.fstat(fd).st_mode & 0o777
+        finally:
+            os.close(fd)
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp, dir_fd=dfd)
+        os.close(dfd)
+
+
+def write_file_exclusive(path: Path | str, data: bytes, *, mode: int) -> None:
+    """Write and permission a private regular file, then exclusively publish it by hard link.
+
+    No fallback publishes a pathname before permissioning. On linkless filesystems the error
+    remains a refusal with recovery, rather than a chmod/unlink race against a peer.
+    """
+    dfd, name, identity = _safe_parent(path, make=True)
+    tmp = f".ddflow-{secrets.token_hex(6)}.tmp"
+    try:
+        _verify_parent(path, identity)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            os.fchmod(stream.fileno(), mode)
+        os.link(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd, follow_symlinks=False)
+        _verify_parent(path, identity)
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp, dir_fd=dfd)
+        os.close(dfd)
+
+
+def symlink_file_exclusive(path: Path | str, target: bytes) -> None:
+    """Create one literal symlink leaf exclusively beneath verified, no-follow parents."""
+    dfd, name, identity = _safe_parent(path, make=True)
+    try:
+        _verify_parent(path, identity)
+        os.symlink(target, name, dir_fd=dfd)
+        _verify_parent(path, identity)
+    finally:
+        os.close(dfd)
 
 
 def is_executable_file(path: Path | str) -> bool:

@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core import outcome as O
+from ..core.model import fold
 from ..core.plain import plain
 from ..infra import fsio
 from ..infra import worktree as W
@@ -43,7 +44,7 @@ from ..services import workers as WK
 from ..services.cadence import DueContext, due_all, first_runs
 from ..services.gates import load_gates, parallel_test_advice
 from ..services.roadmap_review.due import PASS_NAMES as ROADMAP_PASSES
-from ..services.schedule import COUNT_PASSES, count_unit, done_counts
+from ..services.schedule import COUNT_PASSES, done_counts, record_count_cadence
 from ..services.schedule import calendar as schedule_calendar
 from ._base import _load
 from .lifecycle.claim import _tree_of
@@ -51,13 +52,50 @@ from .pin_files import pins_regenerate  # noqa: F401 -- `pins`' sibling: the MCP
 from .schedule_run import record_run
 
 
-def cleanup(repo: Path, *, apply: bool = False, agent: str = "") -> O.Outcome:
+def _cleanup_finished(
+    repo: Path, item: str, *, apply: bool, called_from: Path | None, agent: str
+) -> O.Outcome:
+    data: dict[str, Any] = {"item": item, "performed": []}
+    if not apply:
+        return O.refused("cleanup", "Single-item cleanup requires --apply.", **data)
+    log, cfg, _ = _load(repo, agent)
+    # The item could have reopened after the worker exited.
+    with log.transaction():
+        current = fold(log.read_all(), strict=False).items.get(item)
+        if current is None:
+            return O.refused("cleanup", f"Unknown item {item}.", **data)
+        if current.lease or not (current.terminal or current.removed):
+            return O.refused("cleanup", f"{item} must be finished and released.", **data)
+        disposed = CL.dispose_finished(repo, cfg, log, current, callers=(called_from, Path.cwd()))
+    if not disposed.removed:
+        reason = disposed.reason or f"No eligible finished worktree remains for {item}."
+        return O.nothing("cleanup", reason, **data)
+    if disposed.removed == "worktree":
+        message = f"Removed the finished worktree of {item}."
+        if disposed.reason:
+            message += f" {disposed.reason}"
+    else:
+        message = f"Removed the merged local branch {current.branch}."
+    data["performed"] = [message]
+    return O.ok("cleanup", **data)
+
+
+def cleanup(
+    repo: Path,
+    *,
+    apply: bool = False,
+    item: str | None = None,
+    called_from: Path | None = None,
+    agent: str = "",
+) -> O.Outcome:
     """Classify every ddflow worktree and branch; with `apply`, land the safe ones.
 
     A tree holding UNCOMMITTED work is reported and never touched, whatever `apply` says.
     That is the whole value of the sweep: it does not destroy what it found.
     """
 
+    if item is not None:
+        return _cleanup_finished(repo, item, apply=apply, called_from=called_from, agent=agent)
     log, cfg, _ = _load(repo, agent)
     st = Store(repo, cfg).ensure(log)
     plan = CL.survey(repo, cfg, st)
@@ -124,11 +162,9 @@ def cadence(repo: Path, *, ran: str = "", note: str = "", agent: str = "") -> O.
             result = json.dumps(
                 {"bytes": sum(len(x.text().encode("utf-8")) for x in live), "entries": len(live)}
             )
+            log.append("cadence.ran", ran, {"result": result, "evidence": {"note": note}})
         else:
-            # A calendar cadence is timed by the run event's own timestamp; what it
-            # records here is incidental.
-            result = str(done_tasks if count_unit(ran) == "tasks" else done_phases)
-        log.append("cadence.ran", ran, {"result": result, "evidence": {"note": note}})
+            record_count_cadence(log, st, ran, evidence={"note": note})
         return O.ok("cadence.ran", cadence=ran, due=[])
 
     due = due_cadences(repo, cfg, st, calendar=calendar)

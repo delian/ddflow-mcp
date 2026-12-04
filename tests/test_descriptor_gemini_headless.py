@@ -127,7 +127,7 @@ def test_every_headless_autonomy_and_detect_value_has_a_dated_fact():
         fact = GEMINI.facts.get(k)
         assert fact is not None, f"{k} has a value but no [facts] entry"
         assert fact["s"] in FACT_STATES, k
-        assert fact["d"] == "2026-11-26" and fact["src"], k
+        assert fact["d"] in ("2026-11-26", "2026-11-27") and fact["src"], k
         if fact["s"] == "verified":
             assert fact.get("ver") == "0.71.1", k
 

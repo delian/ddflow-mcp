@@ -179,14 +179,14 @@ def cmd_companions(a, c: Ctx) -> int:
     return _companions_list(a, c)
 
 
-def _config_key_value(a) -> tuple[str, str]:
-    """(key, value): `--set KEY VALUE`, or the shorter `KEY VALUE` with no flag."""
+def _config_key_value(a) -> tuple[str, str, bool]:
+    """(key, value, value_supplied): `--set KEY VALUE`, or `KEY VALUE` with no flag."""
     words = list(getattr(a, "value", None) or [])
     if a.set:
-        return a.set, " ".join(words)
+        return a.set, " ".join(words), bool(words)
     if len(words) >= 2:  # noqa: PLR2004 -- KEY VALUE...
-        return words[0], " ".join(words[1:])
-    return "", ""
+        return words[0], " ".join(words[1:]), True
+    return "", "", False
 
 
 def _self_request(a) -> tuple[Any, str]:
@@ -345,12 +345,13 @@ def _config_read_key(a, c: Ctx) -> int:
 def cmd_config(a, c: Ctx) -> int:
     if _names_defaults(a):
         return _config_defaults(a, c)
-    key, value = _config_key_value(a)
+    key, value, value_set = _config_key_value(a)
     if getattr(a, "value", None) and not key:
         return _config_read_key(a, c)
     edit = A.ConfigEdit(
         set=key,
         value=value,
+        value_set=value_set,
         append_toml=a.append_toml or "",
         filter=a.filter or "",
         explain=bool(a.explain),

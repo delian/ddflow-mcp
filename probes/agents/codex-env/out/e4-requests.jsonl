@@ -1,0 +1,1 @@
+{"port": 8101, "path": "/v1/responses", "auth_scheme": "Bearer", "key_from": "CODEX_API_KEY"}

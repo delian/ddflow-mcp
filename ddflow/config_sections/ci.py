@@ -111,6 +111,11 @@ class CiConfig:
         120,
         doc="Seconds a run that gave up waiting for the full-suite lock keeps its place in the queue, so a retry within it is not sent to the back.",
     )
+    progress_s: float = knob(
+        30.0,
+        doc="Seconds between the progress lines `ddflow gate run ci` prints to stderr while it queues for the full-suite lock or tests (queued or testing, suites running, time elapsed). 0 keeps the gate silent.",
+        check=float_between(0.0, 86400.0),
+    )
     keep_env: list[str] = knob(
         factory=list,
         doc="Variables the CI command keeps although `[gates].scrub_env` removes them from a gate's or the CI command's environment (the caller's identity variables). Empty by default; `[gates].keep_env` applies to every gate command as well.",

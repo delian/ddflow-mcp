@@ -498,7 +498,7 @@ COMMANDS: tuple[Command, ...] = (
             "--max-s": "a hard cap for a shell caller; over MCP the call is already bounded by "
             "`timeout` (at most MCP_WAIT_MAX_S) and the client re-asks",
         },
-        description="Sleep until an item can be claimed (or, with no item, until anything is ready) and return the moment it can. Use it instead of polling or asking the operator when a claim was refused for another agent's lease or overlapping files, or an unfinished dependency someone is working on. Exit 0: claim now (it says what freed it). Exit 2: deadline passed, or waiting cannot help (done, cycle, operator hold, a dependency nobody works on) and it says what to do. The holder is told you wait. With no item and no lease it returns the first ready item AT ONCE, whatever it is: to wait for a held file or an agent's leases give `lease`.",
+        description="Sleep until an item can be claimed (or, with no item, until anything is ready) and return the moment it can. Use it instead of polling or asking the operator when a claim was refused for another agent's lease or overlapping files, or an unfinished dependency someone is working on. Exit 0: claim now (it says what freed it). Exit 2: deadline passed, or waiting cannot help (done, cycle, operator hold, a dependency nobody works on) and it says what to do. The holder is told you wait. With no item and no lease it returns the first ready item AT ONCE, whatever it is: to wait for a held file, an item's holder or an agent's leases give `lease`.",
         call=lambda repo, a, agent: _api().wait_item(
             repo,
             item=a.get("item", "") or "",
@@ -545,10 +545,21 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "lease",
-                help="Wait for a LEASE instead of an item: an agent id (until it holds nothing) or a path/glob (until no other agent's live lease covers it). A bare wait returns the first ready item at once.",
-                cli_help="wait for a lease instead of an item: an agent id (until it holds nothing) or a "
-                "path/glob (until no other agent's live lease covers it); a bare wait returns the first "
-                "ready item at once",
+                help="Agent id (until it holds nothing), item id (until its holder releases), or "
+                "path/glob (no other live lease covers it, as `claim` judges; shared globs are "
+                "free). Holder > live glob > item id on collision; waits name holders. Free "
+                "items/unknown literals are READY; no claim. Own agent id is refused; own item "
+                "is refused unless another live holder/glob wins. `lease=ITEM` watches its "
+                "holder; `item=ITEM` waits for claimability.",
+                cli_help="wait for a lease instead of an item: an agent id (until it holds nothing), "
+                "an item id (until its holder releases), or a path/glob (until no other agent's "
+                "live lease covers it, as claim judges cover: a shared glob overlaps nothing); "
+                "precedence is holder, then live glob, then item id. A blocked wait names its "
+                "holder. A free item or unknown literal is READY and names the target; nothing "
+                "is claimed. Your own agent id is refused, and an item you hold is also refused "
+                "unless a live holder/glob collision takes precedence. An item-id lease waits "
+                "only for the holder, unlike an item wait, which waits until the item can be "
+                "claimed. A bare wait returns the first ready item at once",
                 default="",
             ),
             Param(

@@ -133,13 +133,22 @@ def _capped(item: str, attempts: int, limits: Limits) -> Action:
 
 
 def _resume(r: dict[str, Any], attempts: int) -> Action:
-    force = ""
-    if r.get("kind") == "expired_lease" and r.get("unmerged_commits", 0):
-        force = " --force"
+    item = r["item"]
+    if r.get("kind") == "expired_lease" and r.get("salvageable") is None:
+        # Unmeasurable expired leases are left untouched by `recover --apply`, and
+        # `unmerged_commits` may be `-1` (truthy). Never offer `--force` (agents cannot
+        # use it) or bare `claim` (which refuses an expired lease); plain release then
+        # claim is the working route (B-recover-offers-force).
+        command = f"ddflow release {item} && ddflow claim {item}"
+    else:
+        force = ""
+        if r.get("kind") == "expired_lease" and (r.get("unmerged_commits") or 0) > 0:
+            force = " --force"
+        command = f"ddflow claim {item}{force}"
     return Action(
-        r["item"],
+        item,
         PROPOSE,
-        f"ddflow claim {r['item']}{force}",
+        command,
         (
             f"{r.get('unmerged_commits', 0)} unmerged commit(s) and the worktree are kept"
             if r.get("salvageable")

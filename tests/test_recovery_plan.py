@@ -119,6 +119,15 @@ class TestExpiredLease:
         assert a.cls == RP.PROPOSE
         assert a.evidence["effect"] == "resume"
 
+    def test_unmeasurable_expired_lease_offers_release_then_claim_without_force(self):
+        """B-recover-offers-force: an unmeasurable expired lease (unmerged=-1 or 0) must
+        never offer `--force` (agents cannot use it); it names plain release then claim."""
+        for unmerged, dirty in ((-1, -1), (0, 0)):
+            (a,) = _one(_facts(recoveries=[_row(salvageable=None, unmerged=unmerged, dirty=dirty)]))
+            assert a.cls == RP.PROPOSE
+            assert "--force" not in a.command, a.command
+            assert a.command == "ddflow release T1 && ddflow claim T1"
+
     def test_attempt_cap_turns_resume_operator(self):
         facts = _facts(recoveries=[_row(salvageable=True)], attempts={"T1": 2})
         (a,) = _one(facts)
@@ -386,3 +395,41 @@ def test_plain_recover_is_unchanged_on_a_clean_project(repo):
         "Nothing to recover — no expired leases, orphan worktrees, dead gate runs, "
         "unended jobs, orphaned queue entries.\n"
     )
+
+
+def test_plan_for_unmeasurable_expired_lease_offers_release_then_claim_without_force(repo):
+    """B-recover-offers-force: `recover --plan` for an expired lease whose tree it could
+    not measure must not offer `claim <id> --force`, because agents cannot use `--force`
+    and `recover --apply` leaves the entry untouched; it names plain `release` then
+    `claim`, which works without `--force`."""
+    import time
+
+    from ddflow.api import lifecycle as LC
+    from ddflow.api import reporting as RP_API
+
+    _crashed_leaves_work(repo, work=False)
+    # Mark this clone as different from the holder's clone so the tree cannot be measured here;
+    # `localize` clocks a newly-seen foreign lease from its first observation on this clone.
+    (repo / ".ddflow" / "local" / "clone-id").write_text("other-clone\n")
+    RP_API.recover(repo, all=True, plan=True, agent="next")
+    time.sleep(1.2)
+
+    rec_plan = RP_API.recover(repo, all=True, plan=True, agent="next")
+    assert rec_plan.exit == 0, rec_plan
+    rows = rec_plan.data["found"]
+    t1 = next(r for r in rows if r["item"] == "T1")
+    assert t1["cls"] == "propose"
+    assert "--force" not in t1["command"], t1["command"]
+    assert t1["command"] == "ddflow release T1 && ddflow claim T1", t1["command"]
+
+    # `recover --apply` leaves the unmeasurable entry untouched.
+    rec = RP_API.recover(repo, all=True, apply=True, agent="op")
+    assert rec.exit == 0, rec.reason
+    lease = fold(EventLog(repo, "r").read_all()).items["T1"].lease
+    assert lease is not None and lease.holder == "crashed" and not lease.expired_at
+
+    # The named route works directly for an agent without `--force`.
+    rel = LC.release(repo, "T1", agent="next")
+    assert rel.exit == 0, rel.reason
+    claimed = LC.claim(repo, "T1", agent="next")
+    assert claimed.exit == 0, claimed.reason

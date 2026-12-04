@@ -20,6 +20,7 @@ from ....services import session_note_report as FNR
 from ....services import umbrella as UM
 from ....services.export import refresh as RF
 from ....services.gates import skip_followup as SF
+from ....services.lanes.chain_writes import record_terminal
 from ..._base import _load_fresh
 from ...bug_reopen import refile_reported
 from ...report import item_report
@@ -46,19 +47,19 @@ from .closing import _close_arg_refusal, _close_bugs, _phase_end_self_assessment
 from .dispose import _dispose
 
 
-def _closing_tail(hard: bool, agent: str, it, gates: list[str]) -> str:
+def _closing_tail(hard: bool, agent: str, it, gates: list[str], cfg=None) -> str:
     """The close after the blockers: what lifts them. `gate_accept.person_only` names the route
     for a person-only baseline-red partial ("Do NOT request an approval: ... `ddflow approve`"),
     so the agent `_ask_hint` tail ("ask the operator to override these in chat") is dropped when
     one of the unmet gates is that one (B-complete-refusal-contradicts-approval-advice)."""
     if hard:
         return "--force does not lift the review-gate blocker above."
-    if any(GA.person_only(it, g) for g in gates):
+    if any(GA.person_only(it, g, cfg) for g in gates):
         return "--force overrides, and the override is recorded."
     return "--force overrides, and the override is recorded." + _ask_hint(agent)
 
 
-def _check_report(item: str, v, hard: list[str], it, agent: str) -> O.Outcome:
+def _check_report(item: str, v, hard: list[str], it, agent: str, cfg=None) -> O.Outcome:
     """The `--check` answer (B7372065218): the completion's verdict, read-only.
 
     Exit 0 when nothing is unmet, 1 when conditions remain (and which policy would grant the
@@ -90,13 +91,13 @@ def _check_report(item: str, v, hard: list[str], it, agent: str) -> O.Outcome:
         lines.append(
             "None of these is lifted by --force or an approval: satisfy them on the record."
         )
-    elif _only_unavailable(v, it):
+    elif _only_unavailable(v, it, cfg):
         lines.append(
             "What policy would grant it: the standing `complete_unavailable` rule answers a "
             "completion whose only unmet required gates are unavailable/partial/skipped."
         )
     else:
-        lines.append(_closing_tail(False, agent, it, list(v.unmet_gates)))
+        lines.append(_closing_tail(False, agent, it, list(v.unmet_gates), cfg))
     return O.failed("item.checked", "\n".join(lines), **data)
 
 
@@ -172,7 +173,9 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
     tests = [regression_test] if isinstance(regression_test, str) else list(regression_test)
     closing = [t for t in tests if t.strip()] or [lint_exempt.strip()] * bool(lint_exempt.strip())
     pending = CM.open_bugs_of(st, item, cfg)
-    bad = _close_arg_refusal(repo, item, closing, pending, tests, lint_exempt, regression_test)
+    bad = _close_arg_refusal(
+        repo, item, closing, pending, tests, lint_exempt, regression_test, st=st, cfg=cfg
+    )
     if bad is not None:
         return bad
 
@@ -202,7 +205,7 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
     hard = _failed_review(repo, cfg, st, item, v, umbrella)
     hard += CM._own_branch_unmerged(st, cfg, it, repo)
     if check:
-        return _check_report(item, v, hard, it, agent)
+        return _check_report(item, v, hard, it, agent, cfg)
     if closing:
         # The one blocker the flag is about to clear; every other one still stands.
         v.blockers = [b for b in v.blockers if not b.startswith(CM.OPEN_BUG_BLOCKER)]
@@ -248,7 +251,7 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
             f"cannot complete {item} — {len(v.blockers)} unmet condition(s):\n"
             + "\n".join(f"  - {b}" for b in v.blockers)
             + f"\n\n`ddflow gate status {item}` shows the pipeline. "
-            + _closing_tail(hard, agent, it, v.unmet_gates),
+            + _closing_tail(hard, agent, it, v.unmet_gates, cfg),
             forced=False,
             **base,
         )
@@ -279,7 +282,8 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
     refiled = refile_reported(log, cfg, item, CM.reported_against(st, item, cfg))
     waiting = _waiters(repo, item)  # before the release: see `release`
 
-    log.append(
+    record_terminal(
+        log,
         "item.completed",
         item,
         {
@@ -307,6 +311,7 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
             # durable record (B-na-required-gate). Absent = none excused.
             **({"not_applicable": _na_map(v.na_evidence)} if v.na_evidence else {}),
         },
+        chain_ledger=cfg.lanes.chain_ledger,
     )
     L.release(log, item, note="completed")
     SF.settle_completed(log, st, cfg, item)

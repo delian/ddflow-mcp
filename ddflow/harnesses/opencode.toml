@@ -18,6 +18,7 @@ claude_md = "fallback"
 style = "plugin"
 file = ".opencode/plugins/"
 emitter = "silent"
+deny = "none"
 block = "throw"
 session_id = "sessionID"
 inject = ["session_start", "prompt"]
@@ -49,7 +50,7 @@ dir = ".opencode/agents"
 loop = "subtask"
 keepalive = "session-goal"
 dispatch = "opencode config/zen agent (one claimed item each)"
-wait = "background task + ddflow wait"
+wait = "background process + ddflow wait"
 persist = "printed ddflow next + cadence"
 stop = "Ask and stop"
 
@@ -61,7 +62,6 @@ argv = ["opencode", "run"]
 model_flag = "--model"
 output_flag = "--format"
 output_format = "json"
-dir_flag = "--dir"
 file_flag = "--file"
 autonomy = "auto"
 
@@ -76,59 +76,68 @@ ver = "1.19.0"
 note = "the first binary the opencode lane looks for, before kilo"
 
 [facts."headless.argv"]
-s = "documented"
-src = "ddflow/services/lanes/opencode.py FACTS (opencode 1.19.0 run --help, read by an earlier lane; opencode is not installed on this machine)"
-d = "2026-11-14"
-ver = "1.19.0"
-note = "same run command shape as kilo, its fork; not re-read here"
+s = "verified"
+src = "probe: opencode 2.3.0 run --help"
+d = "2026-11-29"
+ver = "2.3.0"
+probe = "opencode --version && opencode run --help"
+by = "opencode-fix-B-opencode-v2-dir-flag"
+note = "opencode run [flags] [message...]; the task message is positional"
 
 [facts."headless.dir_flag"]
-s = "unverified"
-src = "ddflow/services/lanes/opencode.py argv_for passed --dir to opencode lanes as a code constant before XA-headless-dir-file-fields; kilo (its fork) lists it in run --help 7.8.32"
-d = "2026-11-26"
-by = "aa-B"
-note = "not read on opencode itself (not installed here; the CLI docs page gives no run flag table); probe: opencode run --help (consented in a throwaway container, D-any-to-any-answers-2026-11-26)"
+s = "verified"
+src = "probe: opencode 2.3.0 run --help and its rejection of --dir"
+d = "2026-11-29"
+ver = "2.3.0"
+probe = "opencode run --help; opencode run --dir /tmp"
+by = "opencode-fix-B-opencode-v2-dir-flag"
+note = "No dir_flag is set: V2.3.0 rejects --dir and the lane suppresses it from an old override after a V2 upgrade. --worktree starts a new git worktree and is not a cwd alias; the lane process already starts in the item worktree"
 
 [facts."headless.file_flag"]
-s = "unverified"
-src = "ddflow/services/lanes/opencode.py argv_for passed --file to opencode lanes as a code constant before XA-headless-dir-file-fields; kilo (its fork) lists -f/--file [array] in run --help 7.8.32"
-d = "2026-11-26"
-by = "aa-B"
-note = "not read on opencode itself; probe: opencode run --help"
+s = "verified"
+src = "probe: opencode 2.3.0 run --help lists --file, -f string (file to attach to the message)"
+d = "2026-11-29"
+ver = "2.3.0"
+probe = "opencode run --help"
+by = "opencode-fix-B-opencode-v2-dir-flag"
 
 [facts."headless.model_flag"]
-s = "documented"
-src = "ddflow/services/lanes/opencode.py FACTS (opencode 1.19.0 run --help, read by an earlier lane; opencode is not installed on this machine)"
-d = "2026-11-14"
-ver = "1.19.0"
-note = "same run command shape as kilo, its fork; not re-read here"
+s = "verified"
+src = "probe: opencode 2.3.0 run --help lists --model, -m provider/model#variant"
+d = "2026-11-29"
+ver = "2.3.0"
+probe = "opencode run --help"
+by = "opencode-fix-B-opencode-v2-dir-flag"
 
 [facts."headless.output_flag"]
-s = "documented"
-src = "ddflow/services/lanes/opencode.py FACTS (opencode 1.19.0 run --help, read by an earlier lane; opencode is not installed on this machine)"
-d = "2026-11-14"
-ver = "1.19.0"
-note = "same run command shape as kilo, its fork; not re-read here"
+s = "verified"
+src = "probe: opencode 2.3.0 run --help lists --format default|json"
+d = "2026-11-29"
+ver = "2.3.0"
+probe = "opencode run --help"
+by = "opencode-fix-B-opencode-v2-dir-flag"
 
 [facts."headless.output_format"]
-s = "documented"
-src = "ddflow/services/lanes/opencode.py FACTS (opencode 1.19.0 run --help, read by an earlier lane; opencode is not installed on this machine)"
-d = "2026-11-14"
-ver = "1.19.0"
-note = "same run command shape as kilo, its fork; not re-read here"
+s = "verified"
+src = "probe: opencode 2.3.0 run --help lists json as an output choice"
+d = "2026-11-29"
+ver = "2.3.0"
+probe = "opencode run --help"
+by = "opencode-fix-B-opencode-v2-dir-flag"
 
 [facts."autonomy.profiles"]
-s = "documented"
-src = "ddflow/services/lanes/opencode.py FACTS (opencode 1.19.0 run --help, read by an earlier lane; opencode is not installed on this machine)"
-d = "2026-11-14"
-ver = "1.19.0"
-note = "same run command shape as kilo, its fork; not re-read here"
+s = "verified"
+src = "probe: opencode 2.3.0 run --help lists --auto for auto-approving permissions not explicitly denied"
+d = "2026-11-29"
+ver = "2.3.0"
+probe = "opencode run --help"
+by = "opencode-fix-B-opencode-v2-dir-flag"
 
 [verified]
 date = "2026-10-09"
 sources = ["https://github.com/anomalyco/opencode"]
 record = "R-hx-opencode"
-unverified = ["worktree dir", "session id env var", "[headless] effort_flag, resume_flag, max_turns_flag and exit codes (not read on opencode; probe: opencode run --help on a machine that has it)"]
+unverified = ["session id env var", "[headless] effort_flag, resume_flag, max_turns_flag and exit codes (not read on opencode; probe: opencode run --help on a machine that has it)"]
 
 # P-spawn.facts: how delegation behaves (research doc: docs/ddflow/research/spawn-semantics.md).
 [spawn]
@@ -156,12 +165,12 @@ note = "docs read 2026-11-16 call the tool `subagent`; the 1.19.0 observation us
 
 [facts."spawn.native.blocking"]
 s = "verified"
-src = "R-opencode-blocking-observed (opencode 1.19.0, free model)"
-d = "2026-11-16"
-ver = "1.19.0"
-probe = "model-backed run, record R-opencode-blocking-observed"
-by = "docs read, lane-spawn-facts"
-note = "parent busy 2 s to 44 s while the child ran. DIFFERENCE: the docs read 2026-11-16 (https://opencode.ai/docs/agents/) say subagents always run in the background and the parent gets a report when a child goes idle; that describes a later version than 1.19.0 and is NOT observed here (no opencode binary is installed). Treat the value as 1.19.0 only"
+src = "B-control-session-foreground operator observation on installed opencode 2.3.0 (2026-11-29), corroborating R-opencode-blocking-observed on 1.19.0"
+d = "2026-11-29"
+ver = "2.3.0"
+probe = "operator control-session observation: every foreground task needed Ctrl+B; official V2 agents documentation compared with the observed behavior"
+by = "operator observation, fix-B-control-session-foreground"
+note = "Operator on installed opencode 2.3.0 had to press Ctrl+B for every foreground task, matching the 1.19.0 model-backed observation where the parent stayed busy while the child ran. DIFFERENCE: the official V2 agents documentation (https://opencode.ai/docs/agents/) says subagents always run in the background and the parent gets a report when a child goes idle. The documented contract and both observations must be retained together: do not infer a new tool flag or plan task/subtask as a safe background route; long work uses a detached supervised/headless process"
 
 [facts."spawn.native.background"]
 s = "verified"
@@ -170,7 +179,7 @@ d = "2026-11-16"
 ver = "1.19.0"
 probe = "model-backed run, record R-opencode-blocking-observed"
 by = "docs read, lane-spawn-facts"
-note = "POST /experimental/session/{id}/background returned false and freed nothing"
+note = "POST /experimental/session/{id}/background returned false and freed nothing on 1.19.0. On 2.3.0 Ctrl+B was a manual escape, not an effective per-call background argument; the V2 documentation's background claim does not remove the observed foreground default"
 
 [facts."spawn.native.steer"]
 s = "documented"

@@ -14,9 +14,9 @@ managed_files_backup = true
 id = ""
 reviewer_family_must_differ = true
 reviewer_independence = "model"
-families = {qwen = "alibaba", claude = "anthropic", gpt = "openai", o1 = "openai", o3 = "openai", codex = "openai", gemini = "google", gemma = "google", llama = "meta", mistral = "mistral", mixtral = "mistral", deepseek = "deepseek", grok = "xai", phi = "microsoft", command = "cohere", yi- = "01ai", glm = "zhipu", nemotron = "nvidia", granite = "ibm", kimi = "moonshot", minimax = "minimax", ernie = "baidu"}
+families = {qwen = "alibaba", claude = "anthropic", gpt = "openai", o1 = "openai", o3 = "openai", codex = "openai", gemini = "google", gemma = "google", llama = "meta", mistral = "mistral", mixtral = "mistral", devstral = "mistral", magistral = "mistral", deepseek = "deepseek", grok = "xai", phi = "microsoft", command = "cohere", yi- = "01ai", glm = "zhipu", nemotron = "nvidia", granite = "ibm", kimi = "moonshot", minimax = "minimax", ernie = "baidu", smollm2 = "huggingface", gpt-j = "eleutherai", gpt-neo = "eleutherai", gpt-neox = "eleutherai", pythia = "eleutherai"}
 family = ""
-routers = {hydrafusion = []}
+routers = {fusion = [], hydrafusion = [], auto = []}
 roles = {operator = ["*"], bot = ["read", "claim", "note", "start_lane", "approve_marked"], agent = ["read", "claim", "note"], observer = ["read"]}
 actors = {}
 default_role = "agent"
@@ -61,6 +61,7 @@ source = "recorded"
 measure = "auto"
 single_flight = "on"
 max_behind = 150
+count_patterns = ["{count} offender", "{count} offenders", "{count} violation", "{count} violations", "{count} errors", "{count} of {total} failed"]
 
 [bugs]
 file_task = true
@@ -122,6 +123,7 @@ selected_lock_runs = 50
 suite_wait_s = 1800
 suite_queue_stale_s = 120
 suite_queue_grace_s = 120
+progress_s = 30.0
 keep_env = []
 on_merge = "fast"
 tests_scope = "selected"
@@ -483,6 +485,8 @@ release_mode = "flag"
 release_max = 4
 release_gates = ["rubber_duck", "critic", "bug_hunt", "dedupe"]
 release_machine_gates = ["standards"]
+chain_ledger = true
+chain_sticky = true
 chain_max_items = 6
 chain_max_est_tokens = 0
 chain_exclude_globs = []
@@ -513,6 +517,7 @@ break_on_timeout = false
 reconcile_tests = "affected"
 inbox_max_chars = 2000
 inbox_max_pending = 50
+inbox_max_receipts = 1000
 inbox_ttl_s = 86400
 inbox_retain_s = 86400
 wait_cap_s = 1800
@@ -539,6 +544,7 @@ verify_load_ratio = 1.0
 
 [locks]
 mode = "enforce"
+write_tools = []
 acquire = "declared"
 hot_files = []
 undeclared_write = "warn"
@@ -623,7 +629,7 @@ brief_items = 12
 
 [merge]
 require_gates = "warn"
-when_main_red = "hold"
+when_main_red = "promiscuous"
 
 [merge_queue]
 max_batch = 5
@@ -637,6 +643,7 @@ auto_run_after_s = 120
 auto_run_max_parallel = 1
 
 [metrics]
+estimate_model = {}
 min_samples = 10
 top = 5
 runs_window_days = 30

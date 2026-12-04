@@ -4,12 +4,14 @@ Re-exported from `ddflow.config`, which assembles `Config` from every section.""
 
 from __future__ import annotations
 
+import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
 from ._docs import declare, knob
 
-#: Model-name substring -> pretraining family, used to answer the one question the
+#: Model-name tokens -> pretraining family, used to answer the one question the
 #: review stack rests on: "is this reviewer independent of the author?"
 #:
 #: One map, in one module. There were two — this one and a richer `FAMILY_HINTS` in
@@ -32,6 +34,8 @@ FAMILY_HINTS: dict[str, str] = {
     "llama": "meta",
     "mistral": "mistral",
     "mixtral": "mistral",
+    "devstral": "mistral",
+    "magistral": "mistral",
     "deepseek": "deepseek",
     "grok": "xai",
     "phi": "microsoft",
@@ -43,11 +47,42 @@ FAMILY_HINTS: dict[str, str] = {
     "kimi": "moonshot",
     "minimax": "minimax",
     "ernie": "baidu",
+    "smollm2": "huggingface",
+    "gpt-j": "eleutherai",
+    "gpt-neo": "eleutherai",
+    "gpt-neox": "eleutherai",
+    "pythia": "eleutherai",
 }
 
 
+def matches_family_hint(model: str, hint: str) -> bool:
+    """Match a case-insensitive literal at a model-name token boundary."""
+    if not hint:
+        return False
+    # Punctuation within the literal is significant. Punctuation at either edge
+    # is itself a boundary. A version digit can follow a word, as in qwen2.5,
+    # but a hint that ends with a digit is already a specific identifier.
+    left = r"(?<![^\W_])" if hint[0].isalnum() else ""
+    right = ""
+    if hint[-1].isalnum():
+        right = r"(?![^\W\d_])" if hint[-1].isalpha() else r"(?![^\W_])"
+    return re.search(f"{left}{re.escape(hint)}{right}", model, re.IGNORECASE) is not None
+
+
+def match_family(model: str, families: dict[str, str]) -> str | None:
+    """Return None for no matching hint and an empty string for ambiguous lineage."""
+    matched: dict[str, str] = {}
+    for hint, family in families.items():
+        if matches_family_hint(model or "", hint):
+            lineage = family.strip().lower()
+            matched.setdefault(lineage, family if lineage else "")
+    if not matched:
+        return None
+    return next(iter(matched.values())) if len(matched) == 1 else ""
+
+
 def family_for(model: str, families: dict[str, str] | None = None) -> str:
-    """Pretraining family for a model name, or ``""`` when it is not recognised.
+    """Pretraining family for a model name, or ``""`` if unknown or ambiguous.
 
     The empty string is deliberate. Both former implementations returned a non-empty
     stand-in for an unknown model — one the literal name, one the string "unknown" —
@@ -56,14 +91,7 @@ def family_for(model: str, families: dict[str, str] | None = None) -> str:
     family; the honest answer is "cannot tell", and a check built to refuse unverified
     independence must not be satisfied by the absence of information.
     """
-    low = (model or "").lower()
-    for needle, fam in (families if families is not None else FAMILY_HINTS).items():
-        # Case-blind, and an empty key matches nothing -- exactly as `router_set` reads
-        # its needles. A capitalised key used to be ignored and an empty one matched
-        # every model (B7f815b7d88).
-        if needle and needle.lower() in low:
-            return fam
-    return ""
+    return match_family(model, families if families is not None else FAMILY_HINTS) or ""
 
 
 def family_name_of(model: str, families: dict[str, str] | None = None) -> str:
@@ -83,10 +111,36 @@ def family_name_of(model: str, families: dict[str, str] | None = None) -> str:
     return low if low and low in known else ""
 
 
+# GitHub publishes no fixed provider roster (R-hydrafusion-families).
+ROUTER_HINTS = ("fusion", "hydrafusion", "auto")
+
+
+def router_keys(model: str, keys: Iterable[str]) -> list[str]:
+    """The configured keys that match a router model, in map order."""
+    low = (model or "").strip().lower()
+    return [
+        key
+        for key in keys
+        if key and (low == "auto" if key.lower() == "auto" else key.lower() in low)
+    ]
+
+
+def router_coverage_notes(routers: dict[str, list[str]]) -> list[str]:
+    """Find shipped router names a project map does not cover."""
+    missing = [name for name in ROUTER_HINTS if not router_keys(name, routers)]
+    if not missing:
+        return []
+    names = ", ".join(missing)
+    return [
+        f"[agent].routers does not cover these shipped router names: {names}. "
+        "If you use these names for routers, add entries listing every family they route to."
+    ]
+
+
 def router_set(model: str, routers: dict[str, list[str]]) -> list[str] | None:
     """The family SET a router model draws on, or ``None`` when ``model`` is no router.
 
-    A router (Copilot's HydraFusion) is chosen like a model but sends each task to
+    A router (such as Copilot Fusion) is chosen like a model but sends each task to
     models from several providers, so it has no one family to compare a reviewer with.
     Mapping it to a single family in `[agent].families` is the trap: a reviewer from one
     of the OTHER families it drew on would then pass as independent of work that family
@@ -94,24 +148,23 @@ def router_set(model: str, routers: dict[str, list[str]]) -> list[str] | None:
     returned as such, never as ``None``: "a router, set unknown" must refuse, and
     falling through to `family_for` would refuse with the wrong remedy.
 
-    Matched like `family_for`, by case-blind substring, and checked BEFORE it: a router
-    name may contain a family needle and must not be taken for that one family. But
-    where `family_for` may stop at the first match, this takes the UNION of every
-    matching entry: first-match-wins on key order let `hydra = ["anthropic"]` hide
+    Router entries use case-blind substrings except auto, which matches exactly. The
+    result is the union of every matching entry: first-match-wins on key order let
+    `hydra = ["anthropic"]` hide
     `hydrafusion = ["openai", ...]`, and an openai reviewer then passed as independent
     of work openai wrote (B15af2d6420). Any matching entry left empty keeps the whole
     answer "set unknown" -- another entry's members are not the full set.
     """
-    low = (model or "").lower()
-    found: set[str] | None = None
-    for needle, members in routers.items():
-        if not (needle and needle.lower() in low):
-            continue
-        these = {m.strip().lower() for m in members if m.strip()}
+    keys = router_keys(model, routers)
+    if not keys:
+        return None
+    found: set[str] = set()
+    for key in keys:
+        these = {m.strip().lower() for m in routers[key] if m.strip()}
         if not these:
             return []
-        found = (found or set()) | these
-    return None if found is None else sorted(found)
+        found.update(these)
+    return sorted(found)
 
 
 def _routers_members(v: Any) -> tuple[Any, list[str]]:
@@ -190,19 +243,26 @@ class AgentConfig:
     )
     families: dict[str, str] = knob(
         factory=lambda: dict(FAMILY_HINTS),
-        doc="Model-name substring (matched case-blind; an empty key matches nothing) to pretraining-family map, used to enforce the rule above. Extend it as new families appear; an unknown model establishes nothing -- an unrecognised author is refused, an unrecognised reviewer is not counted as different.",
+        doc="Case-insensitive model-name token to pretraining-family map. An unversioned hint can end before version digits. Empty keys match nothing. A name with no match or matches from multiple families has unknown lineage and cannot establish independence.",
     )
     family: str = knob(
         "",
         doc="The author model's pretraining family, so `complete` never needs a model id written into this repository's log: `[agent].family` (or DDFLOW_AGENT_FAMILY, per run) is accepted by `complete` and `gate record` in place of `--model <author model>` -- a `--model` flag still wins, and the configured family otherwise wins over the model the session declared -- and the completion event then stores the family only, never a model name (a non-canonical spelling that is a `[agent].families` NEEDLE, such as \"gemini\", resolves to its canonical family value there). Set it once per harness, and let onboarding fill it in per harness. Change it for the project (`ddflow config --set agent.family deepseek`), for this machine (add --local), per run (DDFLOW_AGENT_FAMILY), or over MCP with `ddflow_configure`.",
     )
-    # HydraFusion ships with NO members: GitHub publishes no fixed roster (research
-    # R-hydrafusion-families), and a guessed set that misses a provider passes that
-    # provider's reviewer as independent.
     routers: dict[str, list[str]] = knob(
-        factory=lambda: {"hydrafusion": []},
+        factory=lambda: {key: [] for key in ROUTER_HINTS},
         members=_routers_members,
-        doc='Model-name substring to the SET of families a router author draws on -- a model that routes each task across providers, such as Copilot\'s HydraFusion. A reviewer is independent of a router only when its family is outside the whole set; every entry whose name matches adds its families, and one left empty makes the set unknown. Checked before `families`. Default {hydrafusion = []}: GitHub publishes no fixed roster, so the set is empty and `complete --model hydrafusion` refuses until you list the families your plan routes to, e.g. routers = { hydrafusion = ["anthropic", "openai", "google"] }. From the env, JSON only.',
+        doc=(
+            "Model-name substring to the set of families a router author draws on, such "
+            "as Copilot Fusion. Keys match case-insensitively. The key `auto` matches "
+            "only the bare model name. A reviewer must be outside the union of all "
+            "matching entries. Any empty matching entry makes the router's family set "
+            "unknown. The shipped keys `fusion`, `hydrafusion`, and `auto` have empty "
+            "sets. A project map replaces these defaults. Doctor reports uncovered "
+            "shipped names. A known single-family model using a shipped router name must "
+            "have no matching router entry and an exact model name entry in `families`. "
+            "From the env, JSON only."
+        ),
         # TOML arrives typed and `_coerce` passes it through untouched, so a string where a
         # list belongs (`hydrafusion = "openai"`) would iterate as letters: a set of nonsense
         # families that matches no reviewer, and so clears every one.

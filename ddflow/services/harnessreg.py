@@ -89,6 +89,21 @@ HOOK_STYLES = frozenset(
 COMMAND_HOOK_STYLES = HOOK_STYLES - {"plugin", "none"}
 
 BLOCK_MODES = frozenset({"exit2", "json", "throw", "cancel", "none"})
+#: The names `[hooks] deny` may take: the keys of `hookio.DENY_REPLIES` (a test pins the two
+#: together) and "none". A name outside it would silently send no refusal, so it is refused.
+DENY_DIALECTS = frozenset(
+    {
+        "none",
+        "plain",
+        "plain_deny_decision",
+        "json_context",
+        "silent_deny_block",
+        "additional_context",
+        "additional_context_snake",
+        "decision_deny",
+        "decision_block",
+    }
+)
 #: Tri-state answers for "does it read X", with `nv` = not verified.
 SUPPORT = frozenset({"yes", "no", "conditional", "config", "fallback", "nv"})
 NATIVE_FORMS = frozenset({"whole", "block", "aider-conf"})
@@ -129,6 +144,11 @@ class Mcp:
     #: Settings (dotted key -> scalar literal) written beside the servers: the explicit allowlist,
     #: nothing else is ever written. A literal is typed by `lanes.home_config.scalar`.
     config_settings: dict[str, str] = field(default_factory=dict)
+    #: Settings written beside the servers ONLY for a route lane, their values filled from the
+    #: route: ``{base_url}`` (its endpoint) and ``{key_env}`` (the NAME of the agent's first
+    #: ``[headless].key_env`` variable, never a key value). codex: model_providers.<id>.base_url
+    #: and env_key. Same allowlist rule as config_settings.
+    config_route: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -158,6 +178,9 @@ class Hooks:
     emitter: str = ""  #: the stdout emit VARIANT (resolved by the hook core's closed list)
     inject: tuple[str, ...] = ()  #: canonical events at which a hook's output reaches the model
     block: str = "none"  #: how a hook blocks: one of BLOCK_MODES
+    #: the pre-tool DENY dialect (a key of `hookio.DENY_REPLIES`, or "none" for no reply);
+    #: empty means the one the emit variant carries
+    deny: str = ""
     session_id: str = ""  #: stdin field that carries the session id
     events: dict[str, str] = field(default_factory=dict)  #: canonical event -> native name
 
@@ -345,6 +368,8 @@ def _validate_hooks(hk: Hooks, where: str) -> None:
         raise DescriptorError(f"{where}: hooks.style must be one of {sorted(HOOK_STYLES)}")
     if hk.block not in BLOCK_MODES:
         raise DescriptorError(f"{where}: hooks.block must be one of {sorted(BLOCK_MODES)}")
+    if hk.deny and hk.deny not in DENY_DIALECTS:
+        raise DescriptorError(f"{where}: hooks.deny must be one of {sorted(DENY_DIALECTS)}")
     bad = sorted(set(hk.events) - set(CANONICAL_EVENTS))
     if bad:
         raise DescriptorError(f"{where}: hooks.events has non-canonical key(s) {', '.join(bad)}")
@@ -387,6 +412,9 @@ def _validate_spawn_launch(h: Harness, where: str) -> None:
 
 
 HOME_CONFIG_FORMATS = ("yaml", "toml", "json")
+#: The route values a ``[mcp].config_route`` setting may name.
+ROUTE_SLOTS = ("base_url", "key_env")
+_ROUTE_SLOT = re.compile(r"\{(" + "|".join(ROUTE_SLOTS) + r")\}")
 _KEY_PATH = re.compile(r"[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*")
 _HOME_ENV = re.compile(r"[A-Z][A-Z0-9_]*")
 #: Variables a descriptor must not name as the agent's home: the launcher sets or relies on them.
@@ -400,8 +428,10 @@ def _validate_home_config(m: Mcp, where: str) -> None:
             f"{where}: mcp.config_file, config_format, config_key and home_env go together"
         )
     if not any(group):
-        if m.config_settings:
-            raise DescriptorError(f"{where}: mcp.config_settings needs mcp.config_file")
+        if m.config_settings or m.config_route:
+            raise DescriptorError(
+                f"{where}: mcp.config_settings and config_route need mcp.config_file"
+            )
         return
     if m.config_format not in HOME_CONFIG_FORMATS:
         raise DescriptorError(
@@ -422,10 +452,39 @@ def _validate_home_config(m: Mcp, where: str) -> None:
     for key in m.config_settings:
         if not _KEY_PATH.fullmatch(key):
             raise DescriptorError(f"{where}: mcp.config_settings key {key!r} is not a dotted key")
+    _validate_config_route(m, where)
+
+
+def _validate_config_route(m: Mcp, where: str) -> None:
+    """config_route keys are dotted, new, and their values use only the route slots."""
+    for key, value in m.config_route.items():
+        if not _KEY_PATH.fullmatch(key) or key in m.config_settings:
+            raise DescriptorError(
+                f"{where}: mcp.config_route key {key!r} is not a dotted key or repeats config_settings"
+            )
+        left = _ROUTE_SLOT.sub("", value)
+        if "{" in left or "}" in left:
+            raise DescriptorError(
+                f"{where}: mcp.config_route {key!r} may use only the slots {{base_url}} and {{key_env}}"
+            )
+
+
+def _validate_route_names(h: Harness, where: str) -> None:
+    """A route variable must not be the home variable: the lane sets that one to the private home."""
+    hl = h.headless
+    if hl is None or not h.mcp.home_env:
+        return
+    route = {*hl.key_env, *([hl.base_url_env] if hl.base_url_env else []), *hl.lane_env}
+    if h.mcp.home_env in route:
+        raise DescriptorError(
+            f"{where}: [headless] key_env, base_url_env and lane_env may not name mcp.home_env "
+            f"{h.mcp.home_env!r}: the lane sets it to the private home"
+        )
 
 
 def _validate(h: Harness, where: str) -> None:
     _validate_home_config(h.mcp, where)
+    _validate_route_names(h, where)
     if h.mcp.shape not in SHAPES:
         raise DescriptorError(f"{where}: mcp.shape {h.mcp.shape!r} is not one of {sorted(SHAPES)}")
     if bool(h.mcp.approve_file) != bool(h.mcp.approve_key):

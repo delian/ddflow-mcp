@@ -30,7 +30,14 @@ def _spent_gate_with_every_finding_triaged(repo, tmp_path, monkeypatch):
     wt = _setup(repo, tmp_path, findings=2)
     assert api.review(repo, gate="critic", item="T1").data["outcome"] == "failed"
     for n, verdict in ((1, "confirmed"), (2, "refuted")):
-        out = api.triage(repo, "T1", gate="critic", finding=n, verdict=verdict, probe="ran it, ok")
+        out = api.triage(
+            repo,
+            "T1",
+            gate="critic",
+            finding=n,
+            verdict=verdict,
+            probe="`pytest -k probe`: ran it, ok",
+        )
         assert out.exit == 0, out.reason
     (wt / "f1.py").write_text("x = 2  # fixed\n")
     _git(wt, "add", "-A")
@@ -62,7 +69,15 @@ def test_the_merge_blocker_names_the_retriage_not_only_a_forced_round(repo, tmp_
 def test_the_hint_is_the_truth_the_retriage_does_settle_the_gate(repo, tmp_path, monkeypatch):
     _spent_gate_with_every_finding_triaged(repo, tmp_path, monkeypatch)
     assert _gate(repo).outcome == "failed"
-    out = api.triage(repo, "T1", gate="critic", finding=1, verdict="confirmed", probe="fixed")
+    out = api.triage(
+        repo,
+        "T1",
+        gate="critic",
+        finding=1,
+        verdict="confirmed",
+        probe="`pytest -k probe`: fixed",
+        replace=True,
+    )
     assert out.exit == 0 and _gate(repo).outcome == "passed", out.data.get("text")
 
 

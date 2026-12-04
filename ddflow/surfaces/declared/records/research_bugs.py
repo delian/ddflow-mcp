@@ -152,7 +152,7 @@ COMMANDS: tuple[Command, ...] = (
                 "evidence",
                 help="What showed the bug: evidence kept with the record (agent-supplied "
                 "text, stored, never run).",
-                mcp_only=True,
+                cli_help="what showed the bug (stored verbatim, never run)",
                 default="",
             ),
             Param("item", help="The task it was found in or affects.", cli_help="", default=""),
@@ -241,6 +241,11 @@ COMMANDS: tuple[Command, ...] = (
                 type="boolean",
                 help="List what would be filed; write nothing.",
                 cli_help="list what would be filed",
+            ),
+            Param(
+                "task",
+                help="Bind the bug to this existing open task instead of filing a fix task.",
+                cli_help="bind the bug to an existing task instead of filing a fix task",
             ),
         ),
     ),

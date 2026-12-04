@@ -451,7 +451,11 @@ def verdict(
             f"required gate(s) not passed: {', '.join(missing)} (current outcome: "
             + ", ".join(f"{g}={it.gate_outcome(g) or 'not run'}" for g in missing)
             + ")"
-            + "".join(GA.next_step(it, item_id, g) for g in missing if GA.next_step(it, item_id, g))
+            + "".join(
+                GA.next_step(it, item_id, g, cfg)
+                for g in missing
+                if GA.next_step(it, item_id, g, cfg)
+            )
         )
     _push_reconciled_blocker(cfg, it, v.blockers, repo)
 

@@ -19,13 +19,14 @@ import sys
 # form reads `ddflow.api.review` out of sys.modules and cannot be shadowed.
 import ddflow.api.review as A
 import ddflow.api.review_findings as RS
-import ddflow.api.review_settle as ST
 
 from ...api import jobs as AJ
 from ...api import surf_setup as SS
 from ...api._base import _load
 from ...config import csv_list
 from ..context import FAIL, NOTHING, OK, REFUSED, Ctx
+
+ST = A
 
 
 def _triage(a, c: Ctx, item: str) -> int:
@@ -40,6 +41,7 @@ def _triage(a, c: Ctx, item: str) -> int:
         finding=a.finding or 0,
         verdict="refuted" if a.refuted else "confirmed" if a.confirmed else "",
         probe=a.probe or "",
+        replace=bool(getattr(a, "replace", False)),
         agent=c.requested_agent,
     )
     if out.exit != OK:
@@ -73,7 +75,13 @@ def _triage_verb(a, c: Ctx, ids: list[str]) -> int:
     if a.chunk:
         print("--chunk re-reviews; `review triage` only records a verdict", file=sys.stderr)
         return FAIL
-    if a.finding is None and not a.refuted and not a.confirmed and not (a.probe or ""):
+    if (
+        a.finding is None
+        and not a.refuted
+        and not a.confirmed
+        and not (a.probe or "")
+        and not getattr(a, "replace", False)
+    ):
         return _list_verb(a, c, ids[1])
     return _triage(a, c, ids[1])
 
@@ -143,6 +151,7 @@ def _stray_triage_flags(a, ids: list[str]) -> str:
             ("--refuted", a.refuted),
             ("--confirmed", a.confirmed),
             ("--probe", a.probe),
+            ("--replace", getattr(a, "replace", False)),
         )
         if given is not None and given is not False  # `--finding 0`, `--probe ""` still count
     ]
@@ -183,6 +192,30 @@ def _one_item_and_gate(a, ids: list[str]) -> tuple[list[str], str] | None:
     """One item and the gate, or None with the refusal printed. `review <id> <gate>` spells
     the gate positionally; giving it twice names it twice."""
     gate = a.gate or ""
+    raw = list(getattr(a, "_argv", []) or [])
+    after_dash = set(raw[raw.index("--") + 1 :]) if "--" in raw else set()
+    bad = next(
+        (
+            tok
+            for i, tok in enumerate(ids)
+            if tok.startswith("-") and (i > 0 or tok not in after_dash)
+        ),
+        None,
+    )
+    if bad is not None:
+        print(
+            f"{bad!r} looks like a flag, not an item or gate name; "
+            "pass options like `--agent NAME` before `review` (e.g. `ddflow --agent NAME review ...`)",
+            file=sys.stderr,
+        )
+        return None
+    if gate.startswith("-"):
+        print(
+            f"{gate!r} looks like a flag, not a gate name; "
+            "pass options like `--agent NAME` before `review` (e.g. `ddflow --agent NAME review ...`)",
+            file=sys.stderr,
+        )
+        return None
     if len(ids) == _ITEM_AND_GATE:
         if gate and gate != ids[1]:
             print(f"the gate is given twice: {ids[1]!r} and --gate {gate!r}", file=sys.stderr)
@@ -449,6 +482,7 @@ def _reviewers_test(a, c: Ctx) -> int:
             "@@ -1,3 +1,3 @@\n def f(items):\n-    return sum(items) / len(items)\n"
             "+    return sum(items) / len(items) if items else 0\n",
             intent="guard the empty-list case in the mean helper",
+            repo=c.repo,
         )
         lines.append(
             f"  {r.name}: {res.label} ({res.coverage()}, {res.elapsed_s:.1f}s)"

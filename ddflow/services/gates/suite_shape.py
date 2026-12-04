@@ -48,10 +48,11 @@ def _is_trivial(command: str) -> bool:
 
 
 def _runs_whole_suite(gdef: GateDef) -> bool:
-    """Does this gate start a full test suite on this host? The `unit_tests` gate, unless its
+    """Does this gate start a full test suite on this host? The `unit_tests` gate (and the
+    whole-suite run of a red-branch standalone proof, `red_proof`), unless its
     command names test files (a narrowed run), is a known no-op (`true`), or is a `ddflow ci
     run`, which takes the lock itself (taking it here too would wait on ourselves)."""
-    if gdef.id != "unit_tests" or _runs_ddflow_ci(gdef.command):
+    if gdef.id not in ("unit_tests", "merge_standalone") or _runs_ddflow_ci(gdef.command):
         return False
     if WK.count_test_files(gdef.command) is not None:
         return False
@@ -62,16 +63,75 @@ _SHELL_OPERATORS = frozenset({";", "&&", "||", "|", "&", "(", ")"})
 
 
 def _runs_ddflow_ci(command: str) -> bool:
-    """Is the WHOLE command one `ddflow ci ...` invocation (optionally via `uv run` or a path)?
-    Such a command takes the suite lock itself; taking it here too would wait on ourselves. A
-    command that also does anything else (`pytest; ddflow ci run`) is not exempt: its other
-    parts run a suite that needs the lock held for it."""
+    """Is the whole compound-free command one `ddflow [globals] ci ...` invocation?"""
+    return _without_nested_global_options(_nested_ci_tokens(command))[:1] == ["ci"]
+
+
+def _has_outer_substitution(command: str) -> bool:
+    """Whether command substitution executes in the outer shell, not a single-quoted child."""
+    single = double = escaped = comment = False
+    for at, char in enumerate(command):
+        if comment:
+            comment = char != "\n"
+        elif escaped:
+            escaped = False
+        elif char == "\\" and not single:
+            escaped = True
+        elif char == "'" and not double:
+            single = not single
+        elif char == '"' and not single:
+            double = not double
+        elif char == "#" and not single and not double and (at == 0 or command[at - 1].isspace()):
+            comment = True
+        elif not single and (char == "`" or (char == "$" and command[at + 1 : at + 2] == "(")):
+            return True
+    return False
+
+
+_NESTED_CI_VALUE_OPTIONS = frozenset({"--repo", "--agent", "-a", "--reason"})
+
+
+def _nested_ci_tokens(command: str) -> list[str]:
+    """The ddflow tail of one shell command, without prefixes or unsafe composition."""
     try:
-        words = shlex.split(command, comments=True, posix=True)
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        words = list(lexer)
     except ValueError:
-        return False
-    if "\n" in command or any(w in _SHELL_OPERATORS for w in words) or not words:
-        return False
+        return []
+    if words[-1:] == [";"]:
+        words = words[:-1]
+    if (
+        not words
+        or "\n" in command
+        or any(word in _SHELL_OPERATORS or word == "|&" for word in words)
+        or _has_outer_substitution(command)
+    ):
+        return []
     while words and (words[0] in ("uv", "run", "env") or "=" in words[0]):
         words = words[1:]
-    return bool(words[:1]) and words[0].rsplit("/", 1)[-1] == "ddflow" and words[1:2] == ["ci"]
+    if not words or words[0].rsplit("/", 1)[-1] != "ddflow":
+        return []
+    return words[1:]
+
+
+def _without_nested_global_options(words: list[str]) -> list[str]:
+    """The subcommand tail after the CLI's supported global options."""
+    while words and words[0].startswith("-"):
+        if words[0] in ("--json", "--allow-older-version"):
+            words = words[1:]
+        elif words[0] in _NESTED_CI_VALUE_OPTIONS and len(words) > 1:
+            words = words[2:]
+        elif words[0].split("=", 1)[0] in _NESTED_CI_VALUE_OPTIONS:
+            words = words[1:]
+        else:
+            break
+    return words
+
+
+def _runs_nested_ci(command: str) -> bool:
+    """One nested `ddflow [global options] ci run`, with no additional shell command."""
+    words = _without_nested_global_options(_nested_ci_tokens(command))
+    if words[:1] != ["ci"]:
+        return False
+    return _without_nested_global_options(words[1:])[:1] == ["run"]

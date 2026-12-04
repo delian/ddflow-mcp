@@ -32,6 +32,42 @@ def _done(repo: Path, item: str, title: str, sha: str) -> None:
     log.append("item.completed", item, {"sha": sha})
 
 
+def _set_enforce(repo: Path, **values: str) -> None:
+    """Set fixture-only enforcement policy without invoking the config approval guard."""
+    path = repo / ".ddflow" / "config.toml"
+    text = path.read_text()
+    lines = text.splitlines()
+    section = next(
+        (
+            index
+            for index, line in enumerate(lines)
+            if re.match(r"^\s*\[enforce\]\s*(?:#.*)?$", line)
+        ),
+        None,
+    )
+    if section is None:
+        lines.extend(["", "[enforce]", *[f'{key} = "{value}"' for key, value in values.items()]])
+    else:
+        end = next(
+            (
+                index
+                for index in range(section + 1, len(lines))
+                if re.match(r"^\s*\[[^]]+\]\s*(?:#.*)?$", lines[index])
+            ),
+            len(lines),
+        )
+        for key, value in values.items():
+            key_pattern_compact = re.compile(rf"^\s*{re.escape(key)}\s*=")
+            for index in range(section + 1, end):
+                if key_pattern_compact.match(lines[index]):
+                    lines[index] = f'{key} = "{value}"'
+                    break
+            else:
+                lines.insert(end, f'{key} = "{value}"')
+                end += 1
+    path.write_text("\n".join(lines).rstrip() + "\n")
+
+
 @pytest.fixture
 def proj(repo):
     """main: baseline v1.0.0, then two done tasks (one feat, one fix) not yet released."""
@@ -219,13 +255,22 @@ def gitflow_pr(repo, tmp_path, monkeypatch):
     return repo, Forge(state), remote
 
 
+def _bare_git(remote: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "--git-dir", str(remote), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
 def test_pr_mode_carries_the_changelog_in_the_release_request(gitflow_pr):
     repo, forge, remote = gitflow_pr
     _done(repo, "T1", "Shiny new thing", _commit(repo, "a.py", "feat: shiny"))
     _git(repo, "push", "-q", "origin", "develop")
     code, out, err = _cut(repo, "--changelog")
     assert code == 0, out + err
-    head = _git(remote, "show", "release/1.1.0:CHANGELOG.md")
+    head = _bare_git(remote, "show", "release/1.1.0:CHANGELOG.md")
     assert "## [1.1.0]" in head and "- Shiny new thing" in head
     assert "Shiny new thing" in forge.pr(1)["body"], "the request body is the version's section"
     assert _git(repo, "tag", "-l") == "v1.0.0", "the tag waits for the merged request"
@@ -235,7 +280,7 @@ def test_pr_mode_carries_the_changelog_in_the_release_request(gitflow_pr):
     assert code == 0
     assert (
         subprocess.run(
-            ["git", "-C", str(remote), "cat-file", "-e", "release/1.2.0:CHANGELOG.md"],
+            ["git", "--git-dir", str(remote), "cat-file", "-e", "release/1.2.0:CHANGELOG.md"],
             capture_output=True,
         ).returncode
         != 0
@@ -275,8 +320,7 @@ def test_cut_with_changelog_commits_under_a_blocking_generated_views_policy(proj
     removes it before the commit, so the committed file never matched: with
     [enforce].generated_views = block the commit was refused as 'stale: the log moved'."""
     repo = proj
-    assert run_cli(repo, "config", "enforce.generated_views", "block")[0] == 0
-    assert run_cli(repo, "config", "enforce.commit_without_lease", "off")[0] == 0  # not under test
+    _set_enforce(repo, generated_views="block", commit_without_lease="off")
     _git(repo, "add", ".ddflow")
     _git(repo, "commit", "-qm", "chore: block generated views")
     hcode, hout, herr = run_cli(repo, "hooks", "install")
@@ -318,8 +362,7 @@ def test_gitflow_cut_commits_the_changelog_under_a_blocking_generated_views_poli
     """The scratch-worktree path: the tag is made in the repo, the commit happens in another
     worktree of it, and the hook there must see the tag."""
     repo, _forge, remote = gitflow_pr
-    assert run_cli(repo, "config", "enforce.generated_views", "block")[0] == 0
-    assert run_cli(repo, "config", "enforce.commit_without_lease", "off")[0] == 0
+    _set_enforce(repo, generated_views="block", commit_without_lease="off")
     _git(repo, "add", ".ddflow")
     _git(repo, "commit", "-qm", "chore: block generated views")
     assert run_cli(repo, "hooks", "install")[0] == 0
@@ -327,7 +370,7 @@ def test_gitflow_cut_commits_the_changelog_under_a_blocking_generated_views_poli
     _git(repo, "push", "-q", "origin", "develop")
     code, out, err = _cut(repo, "--changelog")
     assert code == 0, out + err
-    assert "## [1.1.0]" in _git(remote, "show", "release/1.1.0:CHANGELOG.md")
+    assert "## [1.1.0]" in _bare_git(remote, "show", "release/1.1.0:CHANGELOG.md")
 
 
 def test_a_tag_already_gone_is_not_an_error_on_the_normal_path(proj):

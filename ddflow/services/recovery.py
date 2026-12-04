@@ -41,6 +41,7 @@ from ..services import recovery_guards as _guards
 from ..services import treefence as TF
 from ..services.leases.common import record_expiry_attempt as _record_expiry_attempt
 from ..services.leases.common import record_resume as _record_resume
+from ..services.lanes.chain_writes import prepare_terminal_ledger
 from ..services.leases.lifecycle import _drain_remote_drops
 from ..services.leases.model import LeaseError
 
@@ -363,6 +364,13 @@ def _decision_state(log):
     return state
 
 
+def _abandon_decision(log, cfg):
+    """Prepare the chain audit with the queue state under the same optimistic decision."""
+    state = _decision_state(log)
+    state._recovery_chain_ledger = prepare_terminal_ledger(log, enabled=cfg.lanes.chain_ledger)
+    return state
+
+
 def _expire(repo: Path, log, a, cfg, agent: str = "", *, clock: Clock | None = None) -> dict:
     """Expire only the exact expired lease and unchanged tree named by the plan."""
     config = _config(repo, cfg)
@@ -547,7 +555,7 @@ def _abandon_stale_backlog(repo: Path, log, agent: str, a, cfg) -> dict:
         # record. Real logged work never takes this path: every production plan is fenced.
         return _abandon_now(repo, agent, a)
     config = _config(repo, cfg)
-    with log.decide_then_append(lambda: _decision_state(log)) as snapshot:
+    with log.decide_then_append(lambda: _abandon_decision(log, config)) as snapshot:
         if changed := _fence_problem(repo, log, a, config, st=snapshot):
             return {"item": a.item, "applied": False, "note": changed}
         wt_text = a.evidence.get("worktree", "")

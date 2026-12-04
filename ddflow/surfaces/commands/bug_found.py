@@ -37,6 +37,7 @@ def _bug_found(a, c: Ctx) -> int:
             test=a.test or "",
             repro_cmd=a.repro_cmd or "",
             repro_capture=a.repro_capture or "",
+            evidence=a.evidence or "",
             answer=answer,
             agent=c.requested_agent,
         ),

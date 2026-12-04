@@ -170,6 +170,7 @@ def _configure_reported(repo, a, agent, called_from=None):
     edit = _api().ConfigEdit(
         set=a.get("set", "") or "",
         value=a.get("value", "") or "",
+        value_set="value" in a,
         append_toml=a.get("toml", "") or "",
         filter=a.get("filter", "") or "",
         explain=True,
@@ -213,6 +214,7 @@ def _bisect(repo, a):
         timeout_s=float(a.get("timeout") or 600),
         repeat=a.get("repeat", 1),
         max_runs=a.get("max_runs", 200),
+        members=a.get("members", "") or "",
     )
 
 

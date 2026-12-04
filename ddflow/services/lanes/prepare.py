@@ -322,7 +322,9 @@ def _mcp_file(r: PrepareRequest, shape: str, home: Path) -> Path:
     return target
 
 
-def _home_config(r: PrepareRequest, mcp: HR.Mcp, home: Path) -> dict[str, str]:
+def _home_config(
+    r: PrepareRequest, mcp: HR.Mcp, home: Path, route: dict[str, str | None] | None = None
+) -> dict[str, str]:
     """The agent's own home with ddflow's MCP entry in its config file, as the one variable that
     points the agent there (``{}`` for an agent given its MCP config at launch). The directory is
     inside the lane's private files, so ``cleanup`` removes it with the lane."""
@@ -330,7 +332,7 @@ def _home_config(r: PrepareRequest, mcp: HR.Mcp, home: Path) -> dict[str, str]:
         return {}
     argv = OC.mcp_entry(r.repo, r.agent, worktree=r.worktree)["command"]
     entry = {"command": argv[0], "args": argv[1:], "env": {"DDFLOW_AGENT": r.agent}}
-    return {mcp.home_env: str(HC.write(mcp, home / PRIVATE_DIR, entry))}
+    return {mcp.home_env: str(HC.write(mcp, home / PRIVATE_DIR, entry, route=route))}
 
 
 def _route_args(h: HR.Harness, ep: Any, t: Any) -> dict[str, Any]:
@@ -340,7 +342,10 @@ def _route_args(h: HR.Harness, ep: Any, t: Any) -> dict[str, Any]:
     hl = h.headless
     return {
         "max_turns": getattr(t, "max_turns", 0) or hl.max_turns_default,
-        "base_url": ep.base_url if hl.base_url_flag and ep is not None else "",
+        # the endpoint fills base_url_flag or a {base_url} argv word (endpoint_gap names the others)
+        "base_url": ep.base_url
+        if ep is not None and (hl.base_url_flag or "{base_url}" in hl.argv)
+        else "",
     }
 
 
@@ -383,7 +388,60 @@ def _route_values(ep: Any, key: Any, r: PrepareRequest) -> dict[str, Any]:
     serves the template's model (or the agent's own default) and hands over no key."""
     if ep is None:
         return {"model": r.model or getattr(r.template, "model", ""), "env": {}, "secret_env": {}}
-    return {"model": ep.model, "env": E.launch_env(ep, key), "secret_env": E.secret_env(ep, key)}
+    names = _key_names(r)
+    return {
+        "model": ep.model,
+        "env": E.launch_env(ep, key, names),
+        "secret_env": E.secret_env(ep, key, names),
+    }
+
+
+def _key_names(r: PrepareRequest) -> tuple[str, ...]:
+    """The agent's own key variables (``[headless].key_env``), from the descriptor ``r`` sees."""
+    h = descriptor(r.harness, r.repo)
+    return tuple(h.headless.key_env) if h is not None and h.headless is not None else ()
+
+
+def _route_env(h: HR.Harness, ep: Any) -> dict[str, str]:
+    """The non-secret route values a route lane sets: the endpoint under ``base_url_env`` and
+    the descriptor's fixed ``lane_env`` ({} for a harness login with no route)."""
+    hl = h.headless
+    if ep is None:
+        return {}
+    out = dict(hl.lane_env)
+    if hl.base_url_env and ep.base_url:
+        out[hl.base_url_env] = ep.base_url
+    return out
+
+
+def _route_slots(h: HR.Harness, ep: Any) -> dict[str, str | None] | None:
+    """The values a ``[mcp].config_route`` setting is filled from (``None`` without a route).
+    A slot holding ``None`` drops the settings naming it: a keyless route hands no key over."""
+    if ep is None:
+        return None
+    slots: dict[str, str | None] = {"base_url": ep.base_url or ""}
+    if h.headless.key_env:
+        slots["key_env"] = h.headless.key_env[0] if ep.api_key_env else None
+    return slots
+
+
+def endpoint_gap(h: HR.Harness, ep: Any) -> str:
+    """Why the route's endpoint cannot reach the agent, naming the descriptor keys to add, or "".
+    It is carried by ``[headless].base_url_flag`` (or a ``{base_url}`` argv word),
+    ``base_url_env``, or a ``{base_url}`` setting in ``[mcp].config_route``; never dropped."""
+    if ep is None or not ep.base_url:
+        return ""
+    hl = h.headless
+    in_config = any("{base_url}" in v for v in h.mcp.config_route.values())
+    if hl.base_url_flag or "{base_url}" in hl.argv or hl.base_url_env or in_config:
+        return ""
+    over = f".ddflow/harnesses.d/{h.id}.toml"
+    return (
+        # named by route, never by address: this refusal is stored in the lane's end record
+        f"route {ep.route}'s endpoint has no way to reach {h.id}: add [headless] base_url_env "
+        f"(the variable the agent reads its endpoint from), base_url_flag, or a {{base_url}} "
+        f"setting in [mcp].config_route, in {over}; it is never dropped silently"
+    )
 
 
 def _real_home() -> Path:
@@ -407,21 +465,24 @@ def _login_files(r: PrepareRequest) -> tuple[str, ...] | Result | None:
     return files
 
 
-def _mcp_door(r: PrepareRequest, h: HR.Harness, home: Path) -> tuple[str, dict[str, str]] | Result:
+def _mcp_door(
+    r: PrepareRequest, h: HR.Harness, home: Path, route: dict[str, str | None] | None = None
+) -> tuple[str, dict[str, str]] | Result:
     """How the lane reaches the ddflow MCP server: ``(the file an mcp flag is given, the variable
     that points the agent at its private home)``. An agent given its MCP config at launch gets the
     file and no variable; one with a home config door gets the variable and no file."""
     mcp_file = _mcp_file(r, h.mcp.shape, home) if has_mcp_flag(h.headless) else None
     try:
-        agent_home = _home_config(r, h.mcp, home)
+        agent_home = _home_config(r, h.mcp, home, route)
     except HC.HomeConfigError as e:
         return unavailable(str(e))
     return str(mcp_file or ""), agent_home
 
 
 def lane_tmp_env(repo: Path, cfg: Config, lane: str) -> dict[str, str]:
-    """The lane's OWN temp folder as ``TMPDIR`` (and pytest's temp root), made now: a lane never
-    inherits the launcher's, whatever ``[lanes].pass_env`` lets through (TMP-root)."""
+    """The lane's OWN temp folder as ``TMPDIR``, ``TMP``, ``TEMP`` (and pytest's temp root),
+    made now: a lane never inherits the launcher's spill env, whatever ``[lanes].pass_env``
+    lets through (TMP-root)."""
     return TR.lane_env(repo, cfg, lane)
 
 
@@ -444,6 +505,8 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
     if isinstance(got_auth, Result):
         return got_auth
     ep, key, login = got_auth
+    if gap := endpoint_gap(h, ep):
+        return unavailable(f"harness {r.harness!r} cannot be launched on route {r.route!r}: {gap}")
     home = Path(r.home)
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
     login_note = _place_login(r, home, login)
@@ -456,7 +519,7 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
         tmp_env = lane_tmp_env(r.repo, r.cfg, r.agent)
     except TR.TmpError as e:
         return unavailable(str(e))
-    door = _mcp_door(r, h, home)
+    door = _mcp_door(r, h, home, _route_slots(h, ep))
     if isinstance(door, Result):
         return door
     mcp_config, agent_home = door
@@ -481,7 +544,7 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
         mcp_config=mcp_config,
         cwd=str(r.worktree),
         prompt=f"{text}\n{r.prompt}",
-        fixed_env={**hooks.env, **tmp_env, **agent_home},
+        fixed_env={**_route_env(h, ep), **hooks.env, **tmp_env, **agent_home},
         home=home,
         pass_env=pass_env,
         io_log=IV.for_launch(r.repo, r.cfg, r.agent),

@@ -1,0 +1,7 @@
+[[change]]
+kind = "knob_changed"
+key = "agent.routers"
+old = '{"hydrafusion": []}'
+new = '{"auto": [], "fusion": [], "hydrafusion": []}'
+why = "Recognize Copilot Fusion and the bare auto model as routers for reviewer independence."
+effect = "The shipped router entries start with unknown provider families. Existing project overrides are preserved. Doctor names uncovered shipped router names so you can add the provider families they use."

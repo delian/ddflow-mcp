@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -27,7 +28,7 @@ from .evidence import (
     tree_fingerprint,
     worktree_entries,
 )
-from .failed_gate import skipped_after_failure
+from .failed_gate import _skip_after_failure_note
 from .hand_approve import approve, record  # noqa: F401  (re-exported: `outcomes.approve`/`outcomes.record` stay reachable)
 from .kinds import DiffPaths, kind_pipeline, not_applicable
 from .rounds import delta_rounds, full_rounds
@@ -67,7 +68,7 @@ class GateStatus:
     not_applicable: dict[str, str] = field(default_factory=dict)
     #: gate -> "passed with a local-only command" for a PASS run from the git-ignored layer (B924bdc92d7).
     local_command: dict[str, str] = field(default_factory=dict, metadata={"omit_empty": True})
-    #: gate -> "skipped after a failed run" for a skip that replaced a failure.
+    #: gate -> the approval and failure counts for an approved skip, else "skipped after a failed run".
     after_failure: dict[str, str] = field(default_factory=dict, metadata={"omit_empty": True})
     #: gate -> its recorded reason when `unavailable` or `partial` (B305db5608b), else how
     #: long its recorded run queued before it ran (`queued Xm of Ym elapsed`).
@@ -299,18 +300,17 @@ ANSWERED_REVIEW_NOTE = "all findings triaged: not blocking"
 
 
 def _answered_failed_reviews(it, gates: list[str], defs, unresolved) -> dict[str, str]:
-    """gate -> ``ANSWERED_REVIEW_NOTE`` for a review gate recorded FAILED whose findings a
-    re-review could no longer change (its failure is answered, `unresolved_review_failure`
-    has nothing left), else absent. A failed suite gate (`ci`, `unit_tests`) has no numbered
-    findings and is never "answered", so it stays a plain failure."""
+    """gate -> its note for an answered FAILED or all-refuted passed-on-refutation review.
+    A refuted pass needs zero confirmed/untriaged and every finding refuted; FAILED stays
+    governed by `unresolved`. A failed suite gate is never "answered", so it stays failed."""
     out: dict[str, str] = {}
     for g in gates:
         if it.gate_outcome(g) != "failed":
-            continue
+            c = triage_counts(it, g) if on_refutation(it, g) else None
+            if not c or any((c["untriaged"], c["confirmed"], c["refuted"] != c["findings"])):
+                continue
         gd = (defs or {}).get(g)
-        if gd is not None and not gd.reviewer:
-            continue  # a command gate: a failure is a failure, never an answered one
-        if unresolved(it, g):
+        if (gd is not None and not gd.reviewer) or unresolved(it, g):
             continue
         out[g] = ANSWERED_REVIEW_NOTE
     return out
@@ -346,12 +346,12 @@ def _stale_mark(notes: Sequence[StaleNote] | None) -> dict[str, str]:
 def _settled(
     state, it, gates: list[str], required, na, answered: dict[str, str], cfg
 ) -> dict[str, bool]:
-    """gate -> nothing left to do: not applicable, an answered review failure, a pass (or a
-    skip when not required), or a partial a person/measurement accepted."""
+    """Treat measured advisory partials as settled while keeping their partial outcome."""
     return {
         g: g in na
         or g in answered
         or it.gate_satisfied(g, g in required)
+        or (g not in required and not GA.refusal(it, g))
         or GA.accepted(state, it, g, cfg).ok
         for g in gates
     }
@@ -390,8 +390,11 @@ def status(
     rows = [(g, it.gate_outcome(g)) for g in gates]
     from .failed_review import _filing_ids, _held_confirmed, unresolved_review_failure  # a cycle
 
-    answered = _answered_failed_reviews(it, gates, defs, unresolved_review_failure)
-    held = _held_confirmed(it, rows, _filing_ids(state), is_triageable, defs)
+    known = _filing_ids(state)
+    answered = _answered_failed_reviews(
+        it, gates, defs, functools.partial(unresolved_review_failure, known=known)
+    )
+    held = _held_confirmed(it, rows, known, is_triageable, defs)
     settled = _settled(state, it, gates, required, na, answered, cfg)
     done = [g for g in gates if settled[g] and g not in na]
     blocked = [g for g in _with_outcome(rows, "failed") if g not in answered]
@@ -417,9 +420,7 @@ def status(
         not_applicable=na,
         local_command=local_command_notes(it, rows),
         why=_why_notes(it, rows),
-        after_failure={
-            g: "skipped after a failed run" for g, o in rows if skipped_after_failure(it, g)
-        },
+        after_failure={g: note for g, _o in rows if (note := _skip_after_failure_note(it, g))},
         stale=_stale_mark(stale_notes),
         answered=answered,
     )

@@ -45,6 +45,13 @@ _CLEANUP_EPILOG = (
 )
 
 
+def cleanup_payload(data: dict) -> tuple[str, ...]:
+    """Select the scoped receipt or the existing sweep report on both surfaces."""
+    if "item" in data:
+        return "item", "performed"
+    return "trees", "stale_branches", "orphan_blobs"
+
+
 def _text(out, a) -> str:
     # `digest --ask <id>` with no such entry is `nothing`: its data carries no `text`, so
     # fall back to the reason that names the miss (a `KeyError` here would mask it).
@@ -239,7 +246,8 @@ COMMANDS: tuple[Command, ...] = (
         tool="ddflow_cleanup",
         summary="classify ddflow worktrees/branches; --apply lands the safe ones",
         description=(
-            "Classify every ddflow worktree and branch: merged (safe to remove), unmerged (carries commits nobody landed), dirty (uncommitted edits: a human looks), orphan, or stale branch. Reports by default; apply=true removes merged worktrees and branches and lands commits for items the queue considers done. A dirty tree is NEVER touched automatically: it exists nowhere else."
+            "Report worktrees and branches. With apply, remove merged trees and branches and land "
+            "commits for done items, keeping dirty trees. With item and apply, clean only that finished item."
         ),
         params=(
             Param(
@@ -248,9 +256,19 @@ COMMANDS: tuple[Command, ...] = (
                 help="Perform the safe actions.",
                 cli_help="perform the safe actions listed below (default: report only)",
             ),
+            Param(
+                "item", help="With apply, dispose only this finished item's worktree and branch."
+            ),
         ),
-        call=lambda repo, a, agent: _api().cleanup(repo, apply=bool(a.get("apply")), agent=agent),
-        payload=("trees", "stale_branches", "orphan_blobs"),
+        call=lambda repo, a, agent, called_from=None: _api().cleanup(
+            repo,
+            apply=bool(a.get("apply")),
+            item=a.get("item"),
+            called_from=called_from,
+            agent=agent,
+        ),
+        wants_called_from=True,
+        payload=cleanup_payload,
     ),
     Command(
         path=("rebuild",),

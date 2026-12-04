@@ -28,7 +28,17 @@ def _flag(repo, tmp_path):
     _setup(repo, tmp_path)
     for _ in (1, 2):
         api.review(repo, gate="critic", item="T1")
-    assert api.triage(repo, "T1", gate="critic", finding=1, verdict="refuted", probe="ok").exit == 0
+    assert (
+        api.triage(
+            repo,
+            "T1",
+            gate="critic",
+            finding=1,
+            verdict="refuted",
+            probe="`pytest -k probe` ran it: ok",
+        ).exit
+        == 0
+    )
 
 
 def test_the_service_lists_only_flagged_passes_with_their_counts(repo, tmp_path):
@@ -93,7 +103,14 @@ def test_status_counts_them_and_stays_quiet_when_there_are_none(repo, tmp_path):
     assert "passed on refutation" not in text
     for _ in (1, 2):
         api.review(repo, gate="critic", item="T1")
-    api.triage(repo, "T1", gate="critic", finding=1, verdict="refuted", probe="ok")
+    api.triage(
+        repo,
+        "T1",
+        gate="critic",
+        finding=1,
+        verdict="refuted",
+        probe="`pytest -k probe` ran it: ok",
+    )
     data = A.status(repo).data
     assert data["refuted_passes"]["gates"] == 1 and data["refuted_passes"]["items"] == 1
     _, text, _ = run_cli(repo, "status")
@@ -105,7 +122,14 @@ def test_the_brief_names_an_unfinished_items_flagged_gate(repo, tmp_path):
     assert "Passed on refutation" not in A.brief(repo).data["text"]
     for _ in (1, 2):
         api.review(repo, gate="critic", item="T1")
-    api.triage(repo, "T1", gate="critic", finding=1, verdict="refuted", probe="ok")
+    api.triage(
+        repo,
+        "T1",
+        gate="critic",
+        finding=1,
+        verdict="refuted",
+        probe="`pytest -k probe` ran it: ok",
+    )
     text = A.brief(repo).data["text"]
     assert "Passed on refutation, not yet completed: T1.critic" in text
     assert "ddflow gate list --refuted" in text
