@@ -23,7 +23,8 @@ _MESSAGE = re.compile(r"^E(?: +(?P<text>.*))?$")
 
 def _section_name(test_id: str) -> str:
     """pytest's section title of ``test_id``: ``f.py::C::test_y[p]`` is ``C.test_y[p]``."""
-    return test_id.split("::", 1)[-1].replace("::", ".")
+    name, bracket, params = test_id.partition("[")  # a parameter id may hold `::`
+    return name.split("::", 1)[-1].replace("::", ".") + bracket + params
 
 
 def _sections(text: str) -> dict[str, list[list[str]]]:

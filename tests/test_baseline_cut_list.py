@@ -106,3 +106,30 @@ def test_a_short_section_header_closes_the_previous_section():
         "_ test_other_with_a_long_name _\nE       stray line\n=== short test summary info ===",
     )
     assert "stray line" not in str(F.failure_evidence(out)["failed_details"])
+
+
+def test_only_the_last_assert_line_is_the_repr_and_a_whole_repr_is_dropped_too():
+    from ddflow.services.gates.baseline_sig import failure_sig
+
+    ev = {
+        "failed_reasons": {TID: "assert not ['a...'"},
+        "failed_details": {
+            TID: [
+                "AssertionError: r:",
+                "assert ['new'...] is 9 bytes",
+                "o2",
+                "assert not ['x', 'y']",
+            ]
+        },
+    }
+    assert failure_sig(ev, TID).splitlines() == [
+        "AssertionError: r:",
+        "assert ['new'...] is 9 bytes",
+        "o2",
+    ]
+
+
+def test_a_parameter_id_with_a_double_colon_finds_its_section():
+    pid = "t.py::test_r[a::b]"
+    out = "=== FAILURES ===\n___ test_r[a::b] ___\nE   head\nE   line 1\n=== short test summary info ===\n"
+    assert PD.failure_details(out, {pid: "assert not [x..."}) == {pid: ["head", "line 1"]}
