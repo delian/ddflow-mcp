@@ -196,6 +196,24 @@ def _assemble(
     return text + ("\n\n" + charter if charter else "")
 
 
+def _queue_note(text: str, note: str, plan: Plan) -> str:
+    """Use the existing truncation footer when the queue section was cut entirely."""
+    body, footer, after = text.rpartition(note)
+    if not footer or "\n## Ready now\n" in body:
+        return text
+    ready = len(plan.ready)
+    blocked = len({row.item for row in plan.blocked} - set(plan.capped))
+    if not (ready or blocked):
+        return text
+    lead = f"\n\n_[brief truncated. Ready now: {ready}"
+    tail = f". Blocked: {blocked}. `ddflow next --blocked` `ddflow recall`]_"
+    first = f" ({plan.ready[0].id})" if ready else ""
+    if len(lead) + len(first) + len(tail) > len(note):
+        first = ""
+    summary = lead + first + tail
+    return body + summary + after if len(summary) <= len(note) else text
+
+
 def brief(  # noqa: PLR0913 -- each section's input, all keyword-only; held/suggested decide the heading
     state: State,
     cfg: Config,
@@ -290,4 +308,6 @@ def brief(  # noqa: PLR0913 -- each section's input, all keyword-only; held/sugg
         )
         kept.append("")
         reserved = kept
-    return _assemble(reserved + head, sections, budget * 4, note, charter, item)
+    chars = budget * 4
+    text = _assemble(reserved + head, sections, chars, note, charter, item)
+    return _queue_note(text, note, plan) if len(note) <= chars else text
