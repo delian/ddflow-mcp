@@ -310,9 +310,7 @@ def _answered_failed_reviews(it, gates: list[str], defs, unresolved) -> dict[str
             if not c or any((c["untriaged"], c["confirmed"], c["refuted"] != c["findings"])):
                 continue
         gd = (defs or {}).get(g)
-        if gd is not None and not gd.reviewer:
-            continue  # a command gate: a failure is a failure, never an answered one
-        if unresolved(it, g):
+        if (gd is not None and not gd.reviewer) or unresolved(it, g):
             continue
         out[g] = ANSWERED_REVIEW_NOTE
     return out
