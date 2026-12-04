@@ -189,7 +189,7 @@ def _directives(src: bytes) -> list[tuple[str, tuple[int, int], bool]] | None:
         tree = ast.parse(src)
         stmts = sorted(
             (n for n in ast.walk(tree) if isinstance(n, ast.stmt)),
-            key=lambda n: (n.lineno, n.col_offset),
+            key=lambda n: (_start(n), n.col_offset),
         )
         found: list[tuple[str, tuple[int, int], bool]] = []
         for t in tokenize.tokenize(io.BytesIO(src).readline):
@@ -203,6 +203,12 @@ def _directives(src: bytes) -> list[tuple[str, tuple[int, int], bool]] | None:
         return None
 
 
+def _start(n) -> int:
+    """First line of statement ``n``: a decorated definition starts at its first decorator, not
+    at its `def` (``lineno``), so a suppression moved between decorator lines tells apart."""
+    return min([n.lineno, *(d.lineno for d in getattr(n, "decorator_list", ()))])
+
+
 def _attached(stmts: list, line: int, trailing: bool) -> tuple[int, int]:
     """(ordinal in ``stmts``, line offset into it) of the statement a comment on ``line``
     attaches to: the innermost one spanning the line when it trails code, else the first one
@@ -210,11 +216,11 @@ def _attached(stmts: list, line: int, trailing: bool) -> tuple[int, int]:
     at = -1
     for i, n in enumerate(stmts):
         end = getattr(n, "end_lineno", n.lineno)
-        if trailing and n.lineno <= line <= end:
+        if trailing and _start(n) <= line <= end:
             at = i  # the last one starting before the line that spans it is the innermost
-        elif not trailing and n.lineno > line:
-            return i, n.lineno - line
-    return (at, line - stmts[at].lineno) if at >= 0 else (-1, 0)
+        elif not trailing and _start(n) > line:
+            return i, _start(n) - line
+    return (at, line - _start(stmts[at])) if at >= 0 else (-1, 0)
 
 
 def _shebang(src: bytes) -> bytes:

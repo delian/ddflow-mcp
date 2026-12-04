@@ -481,3 +481,34 @@ def test_a_python_doctest_docstring_edit_is_not_trivial(repo):
     old = 'def f():\n    """\n    >>> f()\n    1\n    """\n    return 1\n'
     it = _worktree_change(repo, "src/mod.py", old, old.replace("f()\n    1", "f()\n    2"))
     assert not diff_is_trivial(it, cfg, repo, _paths(repo, it))
+
+
+def test_a_suppression_moved_between_decorator_lines_is_not_trivial(repo):
+    cfg = _with_ci(Config.load(repo))
+    old = "@a.get('/x')  # noqa: E501\n@cache(1)\ndef f():\n    return 1\n"
+    new = "@a.get('/x')\n@cache(1)  # noqa: E501\ndef f():\n    return 1\n"
+    it = _worktree_change(repo, "src/mod.py", old, new)
+    assert not diff_is_trivial(it, cfg, repo, _paths(repo, it))
+
+
+def test_a_format_only_python_change_runs_the_no_test_path(repo):
+    """Format-only code is kind "comment": it routes to the inert scope like a comment edit."""
+    cfg = _with_ci(Config.load(repo))
+    it = _worktree_change(repo, "src/mod.py", "x=1\n", "x = 1\n")
+    paths = _paths(repo, it)
+    assert diff_is_trivial(it, cfg, repo, paths)
+    assert TSC._trivial_kind(cfg, it, W.load_path(repo, _state(repo).items["T1"].worktree)) in (
+        "docs",
+        "comment",
+    )
+
+
+def test_an_edited_go_example_output_comment_is_never_trivial():
+    old = "func ExampleF() {\n\tfmt.Println(f())\n\t// Output: 1\n}\n"
+    assert _kind("a_test.go", old, old.replace("1", "2")) == ""
+    assert _kind("a_test.go", old.replace("Output", "Unordered output"), old) == ""
+
+
+def test_a_tilde_fenced_doc_example_is_never_trivial():
+    old = "/// Adds.\n///\n/// ~~~rust\n/// assert_eq!(add(1, 1), 2);\n/// ~~~\nfn add() {}\n"
+    assert _kind("a.rs", old, old.replace("2)", "3)")) == ""
