@@ -19,7 +19,9 @@ from ddflow.services.testrunner.declared import PRESETS
 def satisfies_port(runner: Port) -> None:
     """Structural check: the port is not runtime_checkable (it declares `name`)."""
     members = [n for n, v in vars(Port).items() if callable(v) and not n.startswith("_")]
-    assert all(callable(getattr(runner, m, None)) for m in members), "a port method is missing"
+    for m in members:  # defined by the adapter itself, not merely inherited as the port's stub
+        impl = getattr(type(runner), m, None)
+        assert callable(impl) and impl is not vars(Port)[m], f"{m} is not implemented"
     assert isinstance(runner.name, str) and isinstance(runner.caps, Caps)
 
 
