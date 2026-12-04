@@ -268,12 +268,14 @@ def _subset_lines(branch: str, base: str) -> bool:
         return not mine[0].startswith("[") and _list_subset(mine[0], theirs[0])
     # The headline must match (a count may only shrink with the list) and a detail line must remain.
     base_lines = set(theirs[1:])
-    details = {d for d in mine[1:] if d != mine[0] and not _in_list_line(d, theirs[1:])}
-    return (
-        bool(set(mine[1:]) - {mine[0]})
-        and details <= base_lines
-        and _head_shrinks(mine[0], theirs[0], removed)
-    )
+    details = {d for d in mine[1:] if d != mine[0]}
+    # A list-repr line that shrank adds the items it lost to the offenders removed (a count in
+    # the headline must still fall by exactly that many), a cut base list adds none.
+    for d in sorted(details - base_lines):
+        if (cut := _removed_in_lists(d, theirs[1:])) is None:
+            return False
+        removed += cut
+    return bool(details) and _head_shrinks(mine[0], theirs[0], removed)
 
 
 _ITEM = re.compile(r"'((?:[^'\\]|\\.)*)'|\"((?:[^\"\\]|\\.)*)\"")
@@ -301,9 +303,10 @@ def _tokens(body: str) -> list[str] | None:
     return [m.group(0) for m in found]
 
 
-def _list_subset(branch: str, base: str) -> bool:
-    """Do two repr-of-list lines read alike apart from the list, the branch's items being a
-    non-empty sub-multiset of the base's (an improvement, B139a31c008)? Same text around the
+def _list_removed(branch: str, base: str) -> int | None:
+    """How many items the branch's repr-of-list line lost against the base's (0 for a cut base),
+    or None unless the two read alike apart from the list and the branch's items are a
+    non-empty sub-multiset of the base's (an improvement, B139a31c008). Same text around the
     list. A whole base list also needs a number in that text to shrink only by the items
     removed (`_head_shrinks`). A base list that pytest or reprlib CUT (it holds an ellipsis,
     anywhere) cannot be counted, but a branch item among its leading whole elements (`_shown`) is proven; the text before the list must then be equal. A branch list
@@ -311,15 +314,15 @@ def _list_subset(branch: str, base: str) -> bool:
     a, b = _list_parts(branch), _list_parts(base)
     mine = _tokens(a[1]) if a else None
     if not a or not b or not mine or a[2] != b[2]:
-        return False
+        return None
     theirs = _tokens(b[1])
     if theirs is not None:
-        return not Counter(mine) - Counter(theirs) and _head_shrinks(
-            a[0], b[0], len(theirs) - len(mine)
-        )
+        lost = len(theirs) - len(mine)
+        ok = not Counter(mine) - Counter(theirs) and _head_shrinks(a[0], b[0], lost)
+        return lost if ok else None
     if _ELLIPSIS not in b[1] or a[0] != b[0]:
-        return False
-    return not Counter(mine) - Counter(_shown(b[1]))
+        return None
+    return 0 if not Counter(mine) - Counter(_shown(b[1])) else None
 
 
 def _shown(body: str) -> list[str]:
@@ -339,9 +342,17 @@ def _shown(body: str) -> list[str]:
     return out
 
 
-def _in_list_line(line: str, base_lines: list[str]) -> bool:
-    """Is ``line`` a list repr that is a subset of one of the base's list reprs?"""
-    return any(_list_subset(line, other) for other in base_lines)
+def _list_subset(branch: str, base: str) -> bool:
+    """Is the branch's repr-of-list line an improvement on the base's (`_list_removed`)?"""
+    return _list_removed(branch, base) is not None
+
+
+def _removed_in_lists(line: str, base_lines: list[str]) -> int | None:
+    """The items ``line`` lost against the first of the base's list lines it is a subset of."""
+    for other in base_lines:
+        if (lost := _list_removed(line, other)) is not None:
+            return lost
+    return None
 
 
 #: pytest cuts a long repr to a fixed length, ``head...tail`` (`_pytest._io.saferepr._ellipsize`).

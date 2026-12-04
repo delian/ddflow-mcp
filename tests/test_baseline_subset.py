@@ -175,3 +175,18 @@ def test_adjacent_literals_and_stray_commas_are_not_list_elements():
     assert _differs("assert not ['a']", "assert not ['a' 'b']")  # one element 'ab'
     assert _differs("assert not ['a']", "assert not ['a',, 'b']")
     assert _differs("assert not ['a']", "assert not ['a', 'b',]")
+
+
+def test_a_list_line_that_lost_items_moves_the_headline_count_with_them():
+    base = "3 offenders\nassert not ['a', 'b', 'c']"
+    assert not _differs("2 offenders\nassert not ['a', 'b']", base)
+    assert not _differs("1 offenders\nassert not ['a']", base)
+    assert _differs("2 offenders\nassert not ['a']", base)  # fell by 1, lost 2
+    assert _differs("1 offenders\nassert not ['a', 'b']", base)  # fell by 2, lost 1
+    assert _differs("4 offenders\nassert not ['a', 'b']", base)
+
+
+def test_the_first_item_before_a_cut_one_is_a_whole_element():
+    """pytest keeps the head of a cut repr verbatim, so ``'a'`` ahead of ``'b...c'`` is real."""
+    assert not _differs("assert not ['a']", "assert not ['a', 'b...c']")
+    assert _differs("assert not ['b']", "assert not ['a', 'b...c']")
