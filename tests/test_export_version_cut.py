@@ -324,8 +324,10 @@ def test_set_enforce_stays_inside_its_own_table_B38d1450f35(proj, array_table, h
     hook = ['name = "guard"', 'kind = "command"', 'command = "echo keep"']
     if hook_views is not None:
         hook.append(f'generated_views = "{hook_views}"')
+    enforce = '[enforce]\ngenerated_views = "off"\n' if hook_views is not None else "[enforce]\n"
     config.write_text(
-        "[enforce]\n\n"
+        enforce
+        + "\n"
         + f"[[{array_table}]]\n"
         + "\n".join(hook)
         + "\n\n[session]\nbrief_max_tokens = 1200\n"
