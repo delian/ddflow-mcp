@@ -346,11 +346,7 @@ def _stale_mark(notes: Sequence[StaleNote] | None) -> dict[str, str]:
 def _settled(
     state, it, gates: list[str], required, na, answered: dict[str, str], cfg
 ) -> dict[str, bool]:
-    """Gate readiness includes measured baseline partials on advisory gates.
-
-    Their outcome and coverage stay partial. Required gates still need automatic
-    or human acceptance before the pipeline moves on.
-    """
+    """Treat measured advisory partials as settled while keeping their partial outcome."""
     return {
         g: g in na
         or g in answered
