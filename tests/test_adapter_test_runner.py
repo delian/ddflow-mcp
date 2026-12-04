@@ -16,12 +16,16 @@ from ddflow.services.testrunner import PYTEST, DeclaredRunner, Spec, other_failu
 from ddflow.services.testrunner.declared import PRESETS
 
 
-def conformance(runner: Port, command: str, ids: list[str], root: Path) -> None:
-    """What every runner promises about a command it recognises."""
+def satisfies_port(runner: Port) -> None:
+    """Structural check: the port is not runtime_checkable (it declares `name`)."""
     members = [n for n, v in vars(Port).items() if callable(v) and not n.startswith("_")]
     assert all(callable(getattr(runner, m, None)) for m in members), "a port method is missing"
-    assert isinstance(runner.name, str)
-    assert isinstance(runner.caps, Caps)
+    assert isinstance(runner.name, str) and isinstance(runner.caps, Caps)
+
+
+def conformance(runner: Port, command: str, ids: list[str], root: Path) -> None:
+    """What every runner promises about a command it recognises."""
+    satisfies_port(runner)
     assert runner.recognizes(command)
     assert not runner.recognizes("true")
     narrowed = runner.narrow(command, ids, root)
