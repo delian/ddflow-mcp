@@ -166,8 +166,10 @@ def _forget_registration(root: Path, tree: Path) -> str:
     for admin in admin_root.glob("*") if admin_root.is_dir() else ():
         try:
             recorded = (admin / "gitdir").read_text("utf-8").strip()
-        except OSError:
-            continue
+        except FileNotFoundError:
+            continue  # positive evidence: that entry is already gone
+        except OSError as exc:  # unreadable: fail closed, never report a registration dropped
+            return f"its registration {admin} could not be inspected: {exc}"
         if Path(recorded) == want or Path(recorded).resolve() == want.resolve():
             try:
                 shutil.rmtree(admin)
