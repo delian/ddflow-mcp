@@ -7,12 +7,15 @@ transaction body, and the idle-lease breaking that runs before it.
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 from ...config import Config
 from ...core import clock, schedule
 from ...core import globspec as GS
+from ...core.complexity import configured_model, estimate
 from ...core.model import DONE, Item, Lease, State
+from ...core.plain import plain
 from ...core.schedule import capacities, plan_blocker, resource_shortfall
 from ...core.schedule import plan as _plan
 from ...infra.log import EventLog
@@ -60,6 +63,15 @@ def _claiming_session(cfg: Config) -> str:
 def _session_data(session: str | None) -> dict[str, str]:
     """The optional event field; an explicit empty string survives when it IS the claimant."""
     return {} if session is None else {"session": session}
+
+
+def _planning_snapshot(cfg: Config, item: Item, globs: list[str]) -> dict[str, Any]:
+    """Measure the task's effective write scope once for this lease window."""
+    if not item.is_work:
+        return {}
+    scoped = replace(item, globs=globs) if item.globs != globs else item
+    measurement = estimate(scoped, model=configured_model(cfg.metrics.estimate_model))
+    return {} if measurement is None else {"complexity_estimate": plain(measurement)}
 
 
 def _renew_in_place(  # noqa: PLR0913, PLR0917 -- lease attachments plus the claimant
@@ -441,6 +453,7 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
         # The answer is built BEFORE anything is written: whatever stops it being built (a
         # long-lived server holding an older `Lease` than this module) must leave no lease
         # behind a call that then reports failure (Bstale-claim-half-write).
+        planning = _planning_snapshot(cfg, it, mine)
         lease = Lease(
             holder=holder,
             acquired_at=now,
@@ -454,6 +467,7 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
             resources=wants,
             optimistic=optimistic,
             mode="lazy" if lazy else "declared",
+            **planning,
         )
         _record_claimed_globs(log, it, globs, resources)
         log.append(
@@ -472,6 +486,7 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
                 **_session_data(session),
                 "optimistic": optimistic,
                 "mode": "lazy" if lazy else "declared",
+                **planning,
                 **_clone_field(log, holder),
             },
         )

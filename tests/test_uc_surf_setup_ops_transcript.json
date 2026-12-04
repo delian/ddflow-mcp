@@ -1208,7 +1208,7 @@
   ],
   1,
   "",
-  "unavailable mcp handshake: no ddflow entry registered in .mcp.json\nfailed      hooks armed: not armed: pre-commit, commit-msg\nunavailable trailer refused: no commit-msg hook to probe\npassed      brief/next answer: brief 30 line(s); next: ready\nunavailable freeze ratchet: nothing was imported here; no ratchet expected\n4 of 5 check(s) did not pass: mcp handshake, hooks armed, trailer refused, freeze ratchet\n"
+  "unavailable mcp handshake: no ddflow entry registered in .mcp.json\nfailed      hooks armed: not armed: pre-commit, commit-msg\nunavailable trailer refused: no commit-msg hook to probe\npassed      brief/next answer: brief 32 line(s); next: ready\nunavailable freeze ratchet: nothing was imported here; no ratchet expected\n4 of 5 check(s) did not pass: mcp handshake, hooks armed, trailer refused, freeze ratchet\n"
  ],
  [
   [
@@ -1216,7 +1216,7 @@
    "onboard"
   ],
   1,
-  "{\n  \"schema\": \"onboard@1\",\n  \"checks\": [\n    {\n      \"name\": \"mcp handshake\",\n      \"outcome\": \"unavailable\",\n      \"detail\": \"no ddflow entry registered in .mcp.json\"\n    },\n    {\n      \"name\": \"hooks armed\",\n      \"outcome\": \"failed\",\n      \"detail\": \"not armed: pre-commit, commit-msg\"\n    },\n    {\n      \"name\": \"trailer refused\",\n      \"outcome\": \"unavailable\",\n      \"detail\": \"no commit-msg hook to probe\"\n    },\n    {\n      \"name\": \"brief/next answer\",\n      \"outcome\": \"passed\",\n      \"detail\": \"brief 30 line(s); next: ready\"\n    },\n    {\n      \"name\": \"freeze ratchet\",\n      \"outcome\": \"unavailable\",\n      \"detail\": \"nothing was imported here; no ratchet expected\"\n    }\n  ],\n  \"text\": \"unavailable mcp handshake: no ddflow entry registered in .mcp.json\\nfailed      hooks armed: not armed: pre-commit, commit-msg\\nunavailable trailer refused: no commit-msg hook to probe\\npassed      brief/next answer: brief 30 line(s); next: ready\\nunavailable freeze ratchet: nothing was imported here; no ratchet expected\\n4 of 5 check(s) did not pass: mcp handshake, hooks armed, trailer refused, freeze ratchet\"\n}\n",
+  "{\n  \"schema\": \"onboard@1\",\n  \"checks\": [\n    {\n      \"name\": \"mcp handshake\",\n      \"outcome\": \"unavailable\",\n      \"detail\": \"no ddflow entry registered in .mcp.json\"\n    },\n    {\n      \"name\": \"hooks armed\",\n      \"outcome\": \"failed\",\n      \"detail\": \"not armed: pre-commit, commit-msg\"\n    },\n    {\n      \"name\": \"trailer refused\",\n      \"outcome\": \"unavailable\",\n      \"detail\": \"no commit-msg hook to probe\"\n    },\n    {\n      \"name\": \"brief/next answer\",\n      \"outcome\": \"passed\",\n      \"detail\": \"brief 32 line(s); next: ready\"\n    },\n    {\n      \"name\": \"freeze ratchet\",\n      \"outcome\": \"unavailable\",\n      \"detail\": \"nothing was imported here; no ratchet expected\"\n    }\n  ],\n  \"text\": \"unavailable mcp handshake: no ddflow entry registered in .mcp.json\\nfailed      hooks armed: not armed: pre-commit, commit-msg\\nunavailable trailer refused: no commit-msg hook to probe\\npassed      brief/next answer: brief 32 line(s); next: ready\\nunavailable freeze ratchet: nothing was imported here; no ratchet expected\\n4 of 5 check(s) did not pass: mcp handshake, hooks armed, trailer refused, freeze ratchet\"\n}\n",
   ""
  ],
  [
@@ -1226,7 +1226,7 @@
   ],
   1,
   "",
-  "unavailable mcp handshake: no ddflow entry registered in .mcp.json\nfailed      hooks armed: not armed: pre-commit, commit-msg\nunavailable trailer refused: no commit-msg hook to probe\npassed      brief/next answer: brief 30 line(s); next: ready\nunavailable freeze ratchet: nothing was imported here; no ratchet expected\n4 of 5 check(s) did not pass: mcp handshake, hooks armed, trailer refused, freeze ratchet\n"
+  "unavailable mcp handshake: no ddflow entry registered in .mcp.json\nfailed      hooks armed: not armed: pre-commit, commit-msg\nunavailable trailer refused: no commit-msg hook to probe\npassed      brief/next answer: brief 32 line(s); next: ready\nunavailable freeze ratchet: nothing was imported here; no ratchet expected\n4 of 5 check(s) did not pass: mcp handshake, hooks armed, trailer refused, freeze ratchet\n"
  ],
  [
   [
@@ -1281,7 +1281,7 @@
   ],
   1,
   "",
-  "unavailable mcp handshake: no ddflow entry registered in .mcp.json\nfailed      hooks armed: not armed: pre-commit, commit-msg\nunavailable trailer refused: no commit-msg hook to probe\npassed      brief/next answer: brief 30 line(s); next: ready\nunavailable freeze ratchet: nothing was imported here; no ratchet expected\nunavailable suite green: no gate.unit_tests.command configured\n5 of 6 check(s) did not pass: mcp handshake, hooks armed, trailer refused, freeze ratchet, suite green\n"
+  "unavailable mcp handshake: no ddflow entry registered in .mcp.json\nfailed      hooks armed: not armed: pre-commit, commit-msg\nunavailable trailer refused: no commit-msg hook to probe\npassed      brief/next answer: brief 32 line(s); next: ready\nunavailable freeze ratchet: nothing was imported here; no ratchet expected\nunavailable suite green: no gate.unit_tests.command configured\n5 of 6 check(s) did not pass: mcp handshake, hooks armed, trailer refused, freeze ratchet, suite green\n"
  ],
  [
   [

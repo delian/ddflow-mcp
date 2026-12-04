@@ -1148,6 +1148,10 @@
           "type": "string",
           "description": "Move the task under this phase (or task); empty makes it top level. ..."
          },
+         "estimate_lines": {
+          "type": "integer",
+          "description": "Planning estimate in changed lines."
+         },
          "resources": {
           "type": "string",
           "description": "Physical resources the work RUNS on, beside its files: 'gpu:4,vllm-fleet'. ..."
@@ -1505,6 +1509,7 @@
            "directive",
            "discard",
            "ended",
+           "estimate",
            "fleet",
            "forecast",
            "killed",

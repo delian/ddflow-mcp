@@ -346,12 +346,12 @@ def _stale_mark(notes: Sequence[StaleNote] | None) -> dict[str, str]:
 def _settled(
     state, it, gates: list[str], required, na, answered: dict[str, str], cfg
 ) -> dict[str, bool]:
-    """gate -> nothing left to do: not applicable, an answered review failure, a pass (or a
-    skip when not required), or a partial a person/measurement accepted."""
+    """Treat measured advisory partials as settled while keeping their partial outcome."""
     return {
         g: g in na
         or g in answered
         or it.gate_satisfied(g, g in required)
+        or (g not in required and not GA.refusal(it, g))
         or GA.accepted(state, it, g, cfg).ok
         for g in gates
     }

@@ -61,17 +61,27 @@ REPLIES = {
     "grok": _decision_deny,
     "openhands": _decision_deny,
     "goose": _decision_block,
-    # NOT what Devin documents ({"decision": "block"}): pinned as what is sent today, see
-    # B-hook-deny-unanswered-agents.
-    "devin": _hook_specific,
+    # Devin and Vibe name their reply in the descriptor (`[hooks] deny`), not by the emitter.
+    "devin": _decision_block,
+    "vibe": _decision_deny,
     "hermes": _decision_block,
     "copilot": _permission,
     "cursor": _cursor,
 }
-#: A hook ddflow can run but sends no deny reply for: no reply found in the documentation
-#: (windsurf, cline), the payload is not read yet (antigravity), no door reads stdout (kilo,
-#: opencode: a plugin), or the documented reply needs a variant of its own (vibe).
-UNENFORCED = {"antigravity", "cline", "windsurf", "kilo", "opencode", "vibe"}
+#: A hook ddflow can run but sends no deny reply for, and says so (`[hooks] deny = "none"`): no
+#: reply found in the documentation (windsurf, cline), the payload is not read yet
+#: (antigravity), no door reads stdout (kilo, opencode: a plugin).
+UNENFORCED = {"antigravity", "cline", "windsurf", "kilo", "opencode"}
+
+
+def test_every_hooked_agent_with_a_pre_tool_door_states_its_deny_dialect():
+    """No silent gap: a descriptor names the deny reply it takes, or states `none`."""
+    for h in HR.load():
+        if hookio.plan_for(h.id) and "pre_tool" in h.hooks.events:
+            dialect = h.hooks.deny or h.hooks.emitter
+            assert dialect == "none" or dialect in hookio.DENY_REPLIES, h.id
+            if h.id in UNENFORCED:
+                assert h.hooks.deny == "none", h.id
 
 
 def test_every_hooked_agent_is_either_answered_or_listed_as_unenforced():
@@ -184,7 +194,8 @@ def test_each_added_reply_is_recorded_as_not_shown_to_block(harness):
 
 
 @pytest.mark.parametrize(
-    ("harness", "recorded"), [("claude", True), ("copilot", False), ("devin", False)]
+    ("harness", "recorded"),
+    [("claude", True), ("copilot", False), ("devin", False), ("vibe", False)],
 )
 def test_only_a_reported_native_door_is_recorded_as_a_refusal(repo, monkeypatch, harness, recorded):
     """The session note says "Refused": not for a reply that was never shown to block."""
@@ -195,3 +206,38 @@ def test_only_a_reported_native_door_is_recorded_as_a_refusal(repo, monkeypatch,
     payload = PUSH.get(harness, {"tool_name": "Bash", "tool_input": {"command": "git push"}})
     assert _run(repo, harness, payload)["result"] == "denied"
     assert bool(seen) is recorded
+
+
+def test_the_descriptor_deny_names_are_the_reply_table_and_none():
+    assert HR.DENY_DIALECTS == set(hookio.DENY_REPLIES) | {"none"}
+
+
+def test_a_misspelt_deny_dialect_is_refused_not_silently_unenforced():
+    import dataclasses
+
+    hk = dataclasses.replace(HR.get("devin").hooks, deny="decision_blok")
+    with pytest.raises(HR.DescriptorError, match=r"hooks\.deny"):
+        HR._validate_hooks(hk, "devin")
+
+
+@pytest.mark.parametrize("harness", ["devin", "vibe"])
+def test_a_named_harness_cannot_state_none(harness):
+    assert HR.get(harness).hooks.deny not in ("", "none")
+
+
+def test_a_stated_none_records_no_refusal_and_is_no_native_door(repo, monkeypatch):
+    """The refusal record and the ladder read the effective dialect, as emit_deny does."""
+    import dataclasses
+
+    from ddflow.services import forbidden as FB
+
+    base = HR.get("claude")
+    copy = dataclasses.replace(base, hooks=dataclasses.replace(base.hooks, deny="none"))
+    real = HR.get
+    monkeypatch.setattr(HR, "get", lambda hid: copy if hid == "claude" else real(hid))
+    seen = []
+    monkeypatch.setattr(FB, "record", lambda *a: seen.append(a))
+    payload = {"tool_name": "Bash", "tool_input": {"command": "git push"}}
+    assert _run(repo, "claude", payload)["result"] == "not enforceable"
+    assert seen == []
+    assert H.event_level(copy, "pre_tool") != H.NATIVE

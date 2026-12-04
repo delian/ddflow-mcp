@@ -276,6 +276,8 @@
     '''
       Upgraded ddflow to <VERSION> (this project predates version stamps): run `ddflow upgrade --plan`
       
+      Planning estimate 278 changed lines (M, calibrated).
+      
       ## Open workflow choices
       
       Nobody has decided these for this project. Ask the operator if you can; if they do not care, choose what suits the project with `ddflow flow choose <knob> <value> --reason ...`. Left alone, the default shown is applied the first time it matters and followed from then on.
@@ -331,6 +333,8 @@
     0,
     '''
       Upgraded ddflow to <VERSION> (this project predates version stamps): run `ddflow upgrade --plan`
+      
+      Planning estimate 278 changed lines (M, calibrated).
       
       ## Open workflow choices
       
@@ -388,6 +392,8 @@
     0,
     '''
       Upgraded ddflow to <VERSION> (this project predates version stamps): run `ddflow upgrade --plan`
+      
+      Planning estimate 278 changed lines (M, calibrated).
       
       ## Open workflow choices
       
@@ -849,6 +855,12 @@
           sha records only and measures every sha. Change it for the project (`ddflow
           config baseline.max_behind 0`), for this machine (add --local), per run
           (DDFLOW_BASELINE_MAX_BEHIND), or over MCP with `ddflow_configure`.
+      baseline.count_patterns = ['{count} offender', '{count} offenders', '{count} violation', '{count} violations', '{count} errors', '{count} of {total} failed']   [default]
+          Literal patterns from the start of a failure headline, such as '{count}
+          offenders' or '{count} of {total} failed'. The recognized {count} may stay
+          the same or drop by the number of removed detail lines. An optional {total}
+          must stay numerically equal, and all other text must match. An empty list
+          requires exact headlines.
       bugs.file_task = True   [default]
           Whether `bug found` files the bug's fix task in the queue (default true):
           `fix-<bug id>`, tagged as a bug fix, under the found item's own OPEN phase
@@ -4294,6 +4306,14 @@
           How many automatically started integrator jobs may be alive at once. The
           queue's own lock still lets only one integrate, so more than 1 only matters
           for a very short overlap while one ends and the next starts.
+      metrics.estimate_model = {}   [default]
+          Planning estimate overrides. An empty table uses the shipped calibration.
+          Set enabled = false for filer estimates only. The optional keys are cutoff
+          (ISO date), intercept, margin (0.01 to 100), size_limits (four ascending
+          positive line counts), weights for the structural features, and title_terms
+          or body_terms for word weights. An explicitly supplied weight table replaces
+          that shipped table. Set the same table via ddflow config --set
+          metrics.estimate_model or the ddflow_configure MCP action.
       metrics.min_samples = 10   [default]
           Fewest samples a metrics figure may rest on. Under it the figure is reported
           unavailable (n/a, with its sample count), never as a number, and a view with
@@ -7457,6 +7477,7 @@
         state open
         needs T1
         globs src/parse.py
+        planning estimate 278 changed lines (M, calibrated)
         [ ] research
         [ ] rules
         [ ] implement

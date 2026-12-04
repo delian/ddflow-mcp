@@ -101,6 +101,7 @@ def rename(
             needs=list(it.needs),
             globs=list(it.globs),
             resources=list(it.resources) or None,
+            estimate_lines=it.estimate_lines,
             body=it.body,
             tags=list(it.tags),
             priority=it.priority,
