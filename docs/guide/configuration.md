@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1071 knobs across 103 sections, every one documented in place and listed, with its default
+1073 knobs across 103 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -149,8 +149,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=b83b2feb3825 -->
-<details><summary>All 1071 knobs across 103 sections</summary>
+<!-- ddflow:begin README/knobs sha=509d067d9ab6 -->
+<details><summary>All 1073 knobs across 103 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -556,6 +556,8 @@ README, so that a new knob never pushes the front door past its line limit.
 | `lanes.release_max` | `4` |  |
 | `lanes.release_gates` | (long: see `ddflow config --explain`) |  |
 | `lanes.release_machine_gates` | `["standards"]` |  |
+| `lanes.chain_ledger` | `true` |  |
+| `lanes.chain_sticky` | `true` |  |
 | `lanes.chain_max_items` | `6` |  |
 | `lanes.chain_max_est_tokens` | `0` |  |
 | `lanes.chain_exclude_globs` | `[]` |  |
@@ -835,7 +837,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `pty_sup.call_timeout_s` | `5.0` |  |
 | `pty_sup.anchor_interval_s` | `900` |  |
 | `quality.max_file_bytes` | `30000` |  |
-| `quality.default_toml_max_bytes` | `40000` |  |
+| `quality.default_toml_max_bytes` | `41000` |  |
 | `quota.stale_after_s` | `900` |  |
 | `quota.claude_state` | `""` |  |
 | `quota.claude_projects` | `""` |  |
