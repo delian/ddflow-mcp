@@ -17,6 +17,7 @@ unknown path or node id makes pytest abort every id beside it.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -283,16 +284,91 @@ def _subset_lines(branch: str, base: str, count_patterns: Sequence[str]) -> bool
     offenders, and a bare offender list with no headline stays conservative (different)."""
     mine = [x.strip() for x in _norm(branch).splitlines() if x.strip()]
     theirs = [x.strip() for x in _norm(base).splitlines() if x.strip()]
-    # The headline must match (a count may only shrink with the list) and a detail line must remain.
     if not mine or not theirs:
         return False
-    details = set(mine[1:]) - {mine[0]}
     removed = len(theirs) - len(mine)
+    if len(mine) == 1 and len(theirs) == 1:
+        # One repr line, ``assert not ['a', 'b']`` (B139a31c008); a bare list has no headline.
+        return not mine[0].startswith("[") and _list_subset(mine[0], theirs[0], count_patterns)
+    # The headline must match (a count may only shrink with the list) and a detail line must remain.
+    # Detail lines compare as sets; a list-repr line among them is NOT read as a subset: lines
+    # would be matched without consuming the base's (a retained list also justifying a shrunk
+    # one hides a repeated offender), so such a text stays conservative (different).
+    details = set(mine[1:]) - {mine[0]}
     return (
         bool(details)
         and details <= set(theirs[1:])
         and _head_shrinks(mine[0], theirs[0], removed, count_patterns)
     )
+
+
+_ITEM = re.compile(r"'((?:[^'\\]|\\.)*)'|\"((?:[^\"\\]|\\.)*)\"")
+
+
+def _list_parts(line: str) -> tuple[str, str, str] | None:
+    """``(before, body, after)`` of a line that is a repr of a list (``assert not ['a', 'b']``):
+    the text before the first ``[``, what the brackets hold and what follows the last ``]``."""
+    open_, close = line.find("["), line.rfind("]")
+    if open_ < 0 or close < open_:
+        return None
+    return line[:open_], line[open_ + 1 : close].strip(), line[close + 1 :]
+
+
+def _tokens(body: str) -> list[str] | None:
+    """The quoted items of a list body, each as written, or None unless the body is WHOLE: only
+    quoted items and separators, none holding an ellipsis (a repr cut by pytest or reprlib)."""
+    found = list(_ITEM.finditer(body))
+    if not found or any(_ELLIPSIS in m.group(0) for m in found):
+        return None
+    ends = [0, *(x for m in found for x in m.span())]
+    gaps = [body[ends[i] : ends[i + 1]] for i in range(0, len(ends) - 1, 2)] + [body[ends[-1] :]]
+    if gaps[0] or gaps[-1] or any(g != ", " for g in gaps[1:-1]):  # one comma between elements
+        return None
+    return [m.group(0) for m in found]
+
+
+def _list_removed(branch: str, base: str, count_patterns: Sequence[str]) -> int | None:
+    """How many items the branch's repr-of-list line lost against the base's (0 for a cut base),
+    or None unless the two read alike apart from the list and the branch's items are a
+    non-empty sub-multiset of the base's (an improvement, B139a31c008). Same text around the
+    list. A whole base list also needs a number in that text to shrink only by the items
+    removed (`_head_shrinks`). A base list that pytest or reprlib CUT (it holds an ellipsis,
+    anywhere) cannot be counted, but a branch item among its leading whole elements (`_shown`) is proven; the text before the list must then be equal. A branch list
+    that is itself cut proves nothing."""
+    a, b = _list_parts(branch), _list_parts(base)
+    mine = _tokens(a[1]) if a else None
+    if not a or not b or not mine or a[2] != b[2]:
+        return None
+    theirs = _tokens(b[1])
+    if theirs is not None:
+        lost = len(theirs) - len(mine)
+        ok = not Counter(mine) - Counter(theirs) and _head_shrinks(a[0], b[0], lost, count_patterns)
+        return lost if ok else None
+    if _ELLIPSIS not in b[1] or a[0] != b[0]:
+        return None
+    return 0 if not Counter(mine) - Counter(_shown(b[1])) else None
+
+
+def _shown(body: str) -> list[str]:
+    """The quoted items at the start of a CUT list body that are surely whole elements: read
+    left to right, each after a ``, `` separator, up to the first item that holds the cut (an
+    ellipsis) or the first text that is not a separator. Past the cut pytest's repr has lost
+    quotes, so nothing there pairs reliably and none of it is read."""
+    out: list[str] = []
+    pos = 0
+    for m in _ITEM.finditer(body):
+        if body[pos : m.start()] != (", " if pos else ""):
+            break
+        if _ELLIPSIS in m.group(0) or body[m.end() : m.end() + 2] not in (", ", ""):
+            break  # the cut, or a literal not followed by a separator (``'a' 'b'`` is one 'ab')
+        out.append(m.group(0))
+        pos = m.end()
+    return out
+
+
+def _list_subset(branch: str, base: str, count_patterns: Sequence[str]) -> bool:
+    """Is the branch's repr-of-list line an improvement on the base's (`_list_removed`)?"""
+    return _list_removed(branch, base, count_patterns) is not None
 
 
 #: pytest cuts a long repr to a fixed length, ``head...tail`` (`_pytest._io.saferepr._ellipsize`).
