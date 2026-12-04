@@ -226,6 +226,12 @@ def _workflow_state(a, c: Ctx) -> int:
         return out.exit
     o = out.data
     wf, q, proj = o["workflow"], o["task_queue"], o["project"]
+    cap_lines = []
+    if q["held_by_cap"]:
+        cap_lines = [
+            f"## Held by the cap ({o['blockers']['capped']})",
+            *[f"  - {t['id']}: {t['title']}" for t in q["held_by_cap"]],
+        ]
     lines = [
         "# Workflow state",
         "",
@@ -244,6 +250,7 @@ def _workflow_state(a, c: Ctx) -> int:
         *[f"  - {t['id']}: {t['title']} [priority {t['priority']}]" for t in q["ready"]],
         f"## In progress ({len(q['in_progress'])})",
         *[f"  - {t['id']}: {t['title']}" for t in q["in_progress"]],
+        *cap_lines,
         f"## Blocked ({q['blocked_total']})",
         *[
             f"  - {b['id']}: {b['reason']} {', '.join(b['waiting_on'])}".rstrip()

@@ -23,6 +23,8 @@ def workflow_state(repo: Path, agent: str = "") -> O.Outcome:
     now = time.time()
     leases = st.active_leases(now, cfg.lease.grace_s)
     live_items = st.live_items()
+    capped = set(p.capped)
+    blocked = [b for b in p.blocked if b.item not in capped]
 
     tasks: dict[str, int] = {}
     for i in live_items:
@@ -57,14 +59,15 @@ def workflow_state(repo: Path, agent: str = "") -> O.Outcome:
             "ready": [_task(i) for i in p.ready[:_READY_SHOWN]],
             "ready_total": len(p.ready),
             "in_progress": [_task(i) for i in p.running[:_READY_SHOWN]],
+            "held_by_cap": [_task(st.items[item]) for item in p.capped[:_BLOCKED_SHOWN]],
             "blocked": [
                 {"id": b.item, "reason": b.reason, "waiting_on": b.waiting_on[:3]}
-                for b in p.blocked[:_BLOCKED_SHOWN]
+                for b in blocked[:_BLOCKED_SHOWN]
             ],
-            "blocked_total": len(p.blocked),
+            "blocked_total": len(blocked),
         },
         "bugs": {"open": bugs[:_BUGS_SHOWN], "total_open": len(bugs)},
-        "blockers": {"count": len(p.blocked), "capped": len(p.capped)},
+        "blockers": {"count": len(blocked), "capped": len(p.capped)},
         "discovery_hints": [
             "`ddflow brief` — what to do next and what governs it",
             "`ddflow board` — every item and its state",

@@ -26,6 +26,35 @@ def test_state_reports_queue_and_diagram_as_json(repo):
     assert o["project"]["tasks"].get("open") == 2
 
 
+def test_state_distinguishes_the_capacity_hold_from_a_dependency(repo):
+    code, out, err = run_cli(repo, "init")
+    assert code == 0, out + err
+    local = repo / ".ddflow" / "local" / "config.toml"
+    local.parent.mkdir(exist_ok=True)
+    local.write_text(
+        '[schedule]\nparallel = "fixed"\nmax_parallel_tasks = 1\nmax_parallel_min = 1\n'
+    )
+    _task(repo, "T1")
+    _task(repo, "T2")
+    _task(repo, "T3", "--needs", "T1")
+    code, out, err = run_cli(repo, "claim", "T1", "--no-worktree", agent="fixture-a")
+    assert code == 0, out + err
+
+    code, out, err = run_cli(repo, "--json", "workflow", "state")
+    assert code == 0, out + err
+    overview = json.loads(out)
+    queue = overview["task_queue"]
+    assert queue["blocked"] == [{"id": "T3", "reason": "deps", "waiting_on": ["T1"]}]
+    assert queue["blocked_total"] == overview["blockers"]["count"] == 1
+    assert [item["id"] for item in queue["held_by_cap"]] == ["T2"]
+    assert overview["blockers"]["capped"] == 1
+
+    code, out, err = run_cli(repo, "workflow", "state")
+    assert code == 0, out + err
+    assert "## Held by the cap (1)\n  - T2: title T2" in out
+    assert "## Blocked (1)\n  - T3: deps T1" in out
+
+
 def test_state_prose_lists_names_and_open_bugs(repo):
     _task(repo, "T1")
     run_cli(
