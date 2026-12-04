@@ -640,14 +640,19 @@ def test_an_item_rebound_during_the_removal_keeps_its_new_tree(repo, monkeypatch
 
 
 def test_a_retry_forgets_only_the_missing_trees_registration(repo):
-    """The tree vanished by hand: its registration goes, a peer's stays, and a new claim can add it."""
-    tree = _released_tree(repo)
-    wt, cfg = _wt(repo, tree), Config.load(repo)
+    """The tree vanished by hand: its registration goes; a peer's (also missing) stays."""
     import shutil
 
+    tree = _released_tree(repo)
+    wt, cfg = _wt(repo, tree), Config.load(repo)
+    assert run_cli(repo, "task", "add", "T2", "--title", "Peer", "--globs", "b.py")[0] == OK
+    assert run_cli(repo, "claim", "T2", agent="peer")[0] == OK
+    peer = _tree_of(repo, "T2")
     shutil.rmtree(tree)
+    shutil.rmtree(peer)  # transiently missing, e.g. a dropped mount
     assert C.dispose_tree(repo, cfg, EventLog(repo, "d"), wt).removed
     listed = subprocess.run(
         ["git", "-C", str(repo), "worktree", "list", "--porcelain"], capture_output=True, text=True
     ).stdout
     assert str(tree) not in listed, "git still registers the removed tree"
+    assert str(peer) in listed, "a peer's registration was dropped with it"
