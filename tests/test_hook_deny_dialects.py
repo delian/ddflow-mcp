@@ -205,3 +205,20 @@ def test_only_a_reported_native_door_is_recorded_as_a_refusal(repo, monkeypatch,
     payload = PUSH.get(harness, {"tool_name": "Bash", "tool_input": {"command": "git push"}})
     assert _run(repo, harness, payload)["result"] == "denied"
     assert bool(seen) is recorded
+
+
+def test_the_descriptor_deny_names_are_the_reply_table_and_none():
+    assert HR.DENY_DIALECTS == set(hookio.DENY_REPLIES) | {"none"}
+
+
+def test_a_misspelt_deny_dialect_is_refused_not_silently_unenforced():
+    import dataclasses
+
+    hk = dataclasses.replace(HR.get("devin").hooks, deny="decision_blok")
+    with pytest.raises(HR.DescriptorError, match="hooks.deny"):
+        HR._validate_hooks(hk, "devin")
+
+
+@pytest.mark.parametrize("harness", ["devin", "vibe"])
+def test_a_named_harness_cannot_state_none(harness):
+    assert HR.get(harness).hooks.deny not in ("", "none")
