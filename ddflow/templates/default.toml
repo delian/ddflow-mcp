@@ -642,6 +642,7 @@ auto_run_after_s = 120
 auto_run_max_parallel = 1
 
 [metrics]
+estimate_model = {}
 min_samples = 10
 top = 5
 runs_window_days = 30
