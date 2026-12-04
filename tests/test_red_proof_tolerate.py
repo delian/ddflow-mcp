@@ -20,6 +20,7 @@ from test_main_red_standalone import (
 
 from ddflow.services import baseline_store as BS
 from ddflow.services import red_proof as RP
+from ddflow.services.testrunner import PYTEST as PYTEST_RUNNER
 
 GUARD_ID = "tests/test_guard.py::test_guard"
 NOTES_ID = "tests/test_lonely_notes.py::test_notes"
@@ -386,7 +387,7 @@ def test_a_failed_run_without_a_readable_count_summary_is_not_forgiven(
     (tmp_path / "pytest.ini").write_text("[pytest]\n")
     boom = "the repo-wide scan is red"
     ev = {
-        "exit": RP.TESTS_FAILED,
+        "exit": 1,
         "failed_tests": [GUARD_ID],
         "failed_reasons": {GUARD_ID: boom},
         "tail": "done",
@@ -394,7 +395,7 @@ def test_a_failed_run_without_a_readable_count_summary_is_not_forgiven(
     monkeypatch.setattr(
         RP, "_execute", lambda *a, **k: ("failed", ev, f"FAILED {GUARD_ID} - {boom}\n")
     )
-    run = {"cfg": None, "red_digests": {GUARD_ID: BS.digest_of(boom)}}
+    run = {"cfg": None, "runner": PYTEST_RUNNER, "red_digests": {GUARD_ID: BS.digest_of(boom)}}
     got = RP._run_named(
         tmp_path,
         GateDef(id="unit_tests", command=PYTEST),
@@ -445,13 +446,13 @@ def test_a_cached_or_shared_result_with_no_output_is_not_forgiven(monkeypatch, t
     (tmp_path / "pytest.ini").write_text("[pytest]\n")
     boom = "the repo-wide scan is red"
     ev = {
-        "exit": RP.TESTS_FAILED,
+        "exit": 1,
         "failed_tests": [GUARD_ID],
         "failed_reasons": {GUARD_ID: boom},
         "tail": "1 failed, 1 passed in 0.1s",
     }
     monkeypatch.setattr(RP, "_execute", lambda *a, **k: ("failed", ev, ""))  # no output
-    run = {"cfg": None, "red_digests": {GUARD_ID: BS.digest_of(boom)}}
+    run = {"cfg": None, "runner": PYTEST_RUNNER, "red_digests": {GUARD_ID: BS.digest_of(boom)}}
     gdef = GateDef(id="unit_tests", command=PYTEST)
     got = RP._run_named(tmp_path, gdef, ["tests/test_guard.py"], {GUARD_ID}, run, ())
     assert got["result"] == RP.FAILED and not got.get("tolerated")

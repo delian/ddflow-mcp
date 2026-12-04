@@ -123,3 +123,106 @@ def test_base_comparison_reads_the_projects_count_patterns(tmp_path, monkeypatch
 
 def test_a_headline_count_that_grows_is_different_even_with_repeated_details():
     assert _differs("3 offenders\na\na\na", "2 offenders\na\nb")
+
+
+# B139a31c008: pytest's short summary carries the failure as ONE line, ``assert not [...]``, a
+# repr of the offender list; a strict subset of the base's offenders is an improvement too.
+_A = "ddflow/services/leases/recovery.py is 31757 bytes, over the 30000 limit: split it into a package"
+_B = (
+    "tests/test_recovery_safe_pass.py is 35458 bytes, over the 30000 limit: split it into a package"
+)
+_C = "ddflow/services/gates/other.py is 30500 bytes, over the 30000 limit: split it into a package"
+_REPR_BASE = f"assert not ['{_A}', '{_B}', '{_C}']"
+
+
+def test_a_repr_list_that_is_a_strict_subset_of_the_base_list_is_not_new():
+    assert not _differs(f"assert not ['{_A}', '{_B}']", _REPR_BASE)
+    assert not _differs(f"assert not ['{_C}']", _REPR_BASE)
+
+
+def test_a_repr_list_with_an_added_or_replaced_item_is_still_new():
+    assert _differs(f"assert not ['{_A}', 'new.py is 40000 bytes']", _REPR_BASE)
+    assert _differs(f"assert not ['{_A}', '{_B}', '{_C}', 'new.py is 1 bytes']", _REPR_BASE)
+    assert _differs(f"assert not ['{_A.replace('31757', '31758')}']", _REPR_BASE)
+
+
+def test_a_repr_list_with_another_head_tail_or_an_empty_list_is_still_different():
+    assert _differs(f"assert ['{_A}']", _REPR_BASE)
+    assert _differs(f"assert not ['{_A}'] and x", _REPR_BASE)
+    assert _differs("assert not []", _REPR_BASE)
+
+
+def test_an_unparseable_or_cut_repr_list_stays_conservative():
+    cut = f"assert not ['{_A}', '{_B[:20]}...{_B[-10:]}"
+    assert _differs(f"assert not ['{_A}']", cut)  # no closing bracket: unread
+    assert _differs(cut, _REPR_BASE)
+
+
+def test_a_base_list_past_the_repr_length_limit_still_proves_a_subset():
+    """reprlib shows six items then a bare ``...``; the branch's items among them are proven."""
+    ids = [f"tests/t{i}.py is 3{i}000 bytes" for i in range(9)]
+    shown = ", ".join(f"'{i}'" for i in ids[:6])
+    base = f"assert not [{shown}, ...]"
+    assert not _differs(f"assert not ['{ids[0]}', '{ids[3]}']", base)
+    assert _differs(f"assert not ['{ids[0]}', '{ids[8]}']", base)  # hidden: unproven
+    assert _differs(base, f"assert not ['{ids[0]}']")
+    assert _differs(f"assert not ['{ids[0]}', ...]", base)  # the branch hides items
+
+
+def test_a_list_cut_in_the_middle_by_pytest_is_never_read_as_a_subset():
+    cut = f"assert not ['{_A}', 'tests/test_rec...: split it into a package', '{_C}']"
+    assert not _differs(f"assert not ['{_A}']", cut)  # proven: it stands in the shown part
+    assert _differs(f"assert not ['{_A}', '{_B}']", cut)  # _B is not shown whole: unproven
+    assert _differs(cut, _REPR_BASE)
+    assert _differs("assert not ['tests/x.py::te...st']", "assert not ['tests/x.py::te...st', 'b']")
+
+
+def test_a_repeated_item_is_not_a_subset_of_the_base_list():
+    assert _differs("assert not ['a', 'b', 'a']", "assert not ['a', 'b', 'c']")
+    assert _differs("assert not ['a', 'a', 'b']", "assert not ['a', 'b', ...]")
+
+
+def test_an_item_that_only_looks_like_an_element_inside_another_item_is_not_proof():
+    assert _differs("assert not ['a']", "assert not [\", 'a', \", ...]")
+    assert not _differs("assert not ['a']", "assert not ['a', 'b', ...]")
+    assert _differs("assert not ['b']", "assert not ['a', 'te...st', 'b']")  # past the cut: unread
+
+
+def test_a_repeat_of_an_offender_beyond_the_base_count_is_new():
+    assert _differs("assert not ['a', 'a', 'b']", "assert not ['a', 'b']")
+    assert not _differs("assert not ['a', 'b']", "assert not ['a', 'a', 'b']")
+
+
+def test_a_malformed_cut_list_with_a_stray_separator_is_not_proof():
+    assert _differs("assert not ['a']", "assert not [, 'a', ...]")
+    assert _differs("assert not ['b']", "assert not ['a''b', ...]")
+
+
+def test_a_bare_list_without_a_headline_stays_different():
+    assert _differs("['a']", "['a', 'b']")
+    assert not _differs("assert not ['a']", "assert not ['a', 'b']")
+
+
+def test_adjacent_literals_and_stray_commas_are_not_list_elements():
+    assert _differs("assert not ['a']", "assert not ['a' 'b']")  # one element 'ab'
+    assert _differs("assert not ['a']", "assert not ['a',, 'b']")
+    assert _differs("assert not ['a']", "assert not ['a', 'b',]")
+
+
+def test_the_first_item_before_a_cut_one_is_a_whole_element():
+    """pytest keeps the head of a cut repr verbatim, so ``'a'`` ahead of ``'b...c'`` is real."""
+    assert not _differs("assert not ['a']", "assert not ['a', 'b...c']")
+    assert _differs("assert not ['b']", "assert not ['a', 'b...c']")
+
+
+def test_a_list_line_among_detail_lines_is_never_a_subset_of_another_list_line():
+    """Lines would be matched without consuming the base's: a retained list also justifying a
+    shrunk one hides a repeated offender."""
+    base = "4 offenders\nassert not ['a', 'b']\nassert not ['c', 'd']"
+    assert _differs("3 offenders\nassert not ['a']\nassert not ['a', 'b']", base)
+    assert _differs("2 offenders\nassert not ['a', 'b']", "3 offenders\nassert not ['a', 'b', 'c']")
+
+
+def test_adjacent_literals_in_a_cut_base_are_one_element():
+    assert _differs("assert not ['a']", "assert not ['a' 'b', ...]")
+    assert not _differs("assert not ['a']", "assert not ['a', 'b' 'c', ...]")

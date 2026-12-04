@@ -78,7 +78,7 @@ def _rerun_failed_tests(repo, cfg, it, gate, gdef, cwd, ev, rerun) -> None:
         ev["rerun"] = {
             "outcome": "not run",
             "note": "no failing test id was read from the output" if not ids
-            else "the gate's command does not run pytest, so the failed tests cannot be run alone",
+            else "the gate's command is not read by a test runner ([test_runner]), so the failed tests cannot be run alone",
         }  # fmt: skip
         return
     outcome, rev = rerun(replace(gdef, command=cmd))
