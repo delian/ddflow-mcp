@@ -94,10 +94,10 @@ def test_captured_output_is_not_assertion_message():
     assert not BR._differs(TID, BR._failure_sigs(a), BR._base_signatures(b, [TID]))
 
 
-def test_a_cached_one_line_cut_text_is_remeasured_but_a_whole_one_is_not():
-    assert BR._old_cut("assert not ['a', 'b...c']")
-    assert not BR._old_cut("AssertionError: x:\npkg/a.cpp is 9 bytes")
-    assert not BR._old_cut("boom")
+def test_an_echo_with_unquoted_or_unprinted_items_stays_and_substrings_prove_nothing():
+    head = "AssertionError: r:"
+    assert _sig([head, "old", "assert not [1, ...]"])[-1] == "assert not [1, ...]"
+    assert _sig([head, "aa is big", "assert not ['a', ...]"])[-1] == "assert not ['a', ...]"
 
 
 def test_a_short_section_header_closes_the_previous_section():
@@ -165,4 +165,3 @@ def test_a_path_with_brackets_and_a_non_container_assert_line():
         "failed_details": {TID: ["AssertionError: c", "kept", "assert a == b"]},
     }
     assert failure_sig(ev, TID).splitlines() == ["AssertionError: c", "kept", "assert a == b"]
-    assert not BR._old_cut("AssertionError: waiting for '...'")

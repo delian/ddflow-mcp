@@ -35,14 +35,19 @@ def _items(line: str) -> list[str]:
     return [a or b for a, b in _ITEM.findall(line) if _ELLIPSIS not in (a or b)]
 
 
+def _printed(item: str, text: str) -> bool:
+    """Is ``item`` printed in ``text`` as a whole word (not inside a longer one)?"""
+    return re.search(rf"(?<!\w){re.escape(item)}(?!\w)", text) is not None
+
+
 def _without_repr(lines: list[str]) -> list[str]:
     """``lines`` less pytest's echoes of the asserted container (`_echo`), but only an echo whose
-    every whole item is already printed in one of the other lines: such a repr says nothing the
+    every whole item (at least one, none unquoted) is already printed in one of the other lines: such a repr says nothing the
     message lines do not, whereas one holding an item they lack (a manual multi-line raise whose
     last line is itself an offender) is evidence and is kept, so a new offender never hides."""
     echoes = [x for x in lines if _echo(x)]
     rest = "\n".join(x for x in lines if not _echo(x))
-    gone = [x for x in echoes if all(i in rest for i in _items(x))]
+    gone = [x for x in echoes if (found := _items(x)) and all(_printed(i, rest) for i in found)]
     return [x for x in lines if not any(x is g for g in gone)]
 
 
