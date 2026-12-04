@@ -6,12 +6,13 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from ...adapters import git_review as REVIEW_GIT
 from ...adapters.clock import DEFAULT as CLOCK
 from ...infra import git as GIT
 from ...infra import worktree as W
 from .. import submodules as SM
 
-_capture_review_edits = GIT.capture_review_edits
+_capture_review_edits = REVIEW_GIT.capture_edits
 
 
 def _populate_local_submodules(source: Path, snapshot: Path, remaining: Callable[[], float]) -> str:
@@ -27,7 +28,7 @@ def _populate_local_submodules(source: Path, snapshot: Path, remaining: Callable
             return f"{module.path}: the source submodule is not a directory within the original checkout"
         if problems := SM.problems(source, [module]):
             return problems[0].text()
-        error = GIT.prepare_review_submodule(snapshot, src, dst, module.gitlink, remaining)
+        error = REVIEW_GIT.prepare_submodule(snapshot, src, dst, module.gitlink, remaining)
         if error is not None:
             return f"{module.path}: {error}"
         if error := _populate_local_submodules(src, dst, remaining):
@@ -56,7 +57,7 @@ def _reviewer_snapshot(
             yield None, f"could not create the command reviewer snapshot: {scratch.error}"
             return
         if edits is not None and edits.out_bytes:
-            applied = GIT.apply_review_edits(scratch.path, edits.out_bytes, timeout=timeout_s)
+            applied = REVIEW_GIT.apply_edits(scratch.path, edits.out_bytes, timeout=timeout_s)
             if not applied.ok:
                 yield (
                     None,
