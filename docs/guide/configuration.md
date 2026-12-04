@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1060 knobs across 102 sections, every one documented in place and listed, with its default
+1076 knobs across 103 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -149,8 +149,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=9b68e294d726 -->
-<details><summary>All 1060 knobs across 102 sections</summary>
+<!-- ddflow:begin README/knobs sha=0dd57ff779b6 -->
+<details><summary>All 1076 knobs across 103 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -839,7 +839,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `pty_sup.call_timeout_s` | `5.0` |  |
 | `pty_sup.anchor_interval_s` | `900` |  |
 | `quality.max_file_bytes` | `30000` |  |
-| `quality.default_toml_max_bytes` | `40000` |  |
+| `quality.default_toml_max_bytes` | `41000` |  |
 | `quota.stale_after_s` | `900` |  |
 | `quota.claude_state` | `""` |  |
 | `quota.claude_projects` | `""` |  |
@@ -1138,6 +1138,22 @@ README, so that a new knob never pushes the front door past its line limit.
 | `swarm.remote_detail_chars` | `200` |  |
 | `sync.notify` | `"relevant"` | `off` \| `relevant` \| `all` |
 | `sync.relevant_commits` | `1` |  |
+| `test_runner.kind` | `"auto"` | `auto` \| `pytest` \| `go` \| `cargo` \| `jest` \| `ctest` \| `junit` \| `custom` |
+| `test_runner.match` | `""` |  |
+| `test_runner.narrow_command` | `""` |  |
+| `test_runner.collect_command` | `""` |  |
+| `test_runner.unlimited_failures` | `""` |  |
+| `test_runner.stops_by_default` | `false` |  |
+| `test_runner.stop_pattern` | `""` |  |
+| `test_runner.result_format` | `"auto"` | `auto` \| `go` \| `cargo` \| `jest` \| `ctest` \| `tap` \| `junit-xml` \| `json-lines` \| `regex` |
+| `test_runner.failure_regex` | `""` |  |
+| `test_runner.ignore_pattern` | `""` |  |
+| `test_runner.pass_regex` | `""` |  |
+| `test_runner.failed_exit` | `0` |  |
+| `test_runner.id_separator` | `" "` |  |
+| `test_runner.json_test_field` | `""` |  |
+| `test_runner.json_status_field` | `""` |  |
+| `test_runner.json_fail_value` | `""` |  |
 | `tmp.root` | `""` |  |
 | `tmp.allow_system` | `false` |  |
 | `tmp.max_bytes` | `5368709120` |  |
