@@ -10,7 +10,9 @@ the company -> project -> local override order. These are the regression tests f
 behaviour: a skip only ADDS the follow-up, so a skip today records nothing extra.
 """
 
+import pytest
 from conftest import run_cli, write_config
+from test_na_required_gate import _worktree_with_change
 
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
@@ -49,6 +51,35 @@ def test_a_gate_skip_autofiles_one_followup(repo):
     assert len(fups) == 1, f"expected exactly one follow-up, got {[f.id for f in fups]}"
     assert fups[0].followup_gate == "dedupe", fups[0]
     assert "re-run" in fups[0].title.lower() or "re-run" in fups[0].body.lower()
+
+
+@pytest.mark.parametrize("policy", ["auto", "warn"])
+def test_a_skip_outside_the_pipeline_records_no_followup(repo, policy):
+    _add(repo)
+    write_config(repo, [("gates.skip_followup", policy)])
+
+    code, out, err = run_cli(
+        repo, "gate", "skip", "T1", "docs", "--reason", "no documentation change"
+    )
+
+    assert code == 0, out + err
+    assert _fold(repo).items["T1"].gate_outcome("docs") == "skipped"
+    assert _followups(repo, "T1") == []
+    assert "skip_followup" not in out + err
+
+
+def test_a_task_with_only_document_changes_uses_the_effective_pipeline_for_skip_followups(repo):
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "T1 fixture", "--globs", "docs/note.md")
+    _worktree_with_change(repo, "docs/note.md")
+
+    code, out, err = run_cli(
+        repo, "gate", "skip", "T1", "bug_hunt", "--reason", "documentation only", agent="a1"
+    )
+
+    assert code == 0, out + err
+    assert _fold(repo).items["T1"].gate_outcome("bug_hunt") == "skipped"
+    assert _followups(repo, "T1") == []
 
 
 def test_a_gate_skip_autofiles_none_when_disabled(repo):
