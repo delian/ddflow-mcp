@@ -137,7 +137,7 @@ def _show_verb(a, c: Ctx, ids: list[str]) -> int:
     return OK
 
 
-def _review_argument_hint(a, ids: list[str]) -> str:
+def _review_argument_hint(a, c: Ctx, ids: list[str]) -> str:
     """Help for a misplaced verb or for triage flags given without the verb.
 
     The triage flags are accepted by this parser (it is the verb's parser too) but mean
@@ -145,7 +145,9 @@ def _review_argument_hint(a, ids: list[str]) -> str:
     asked for (bug B3531d304ec), so refuse BEFORE any reviewer is contacted.
     """
     if len(ids) == _ITEM_AND_GATE and ids[0] != "show" and ids[1] in ("triage", "show"):
-        return f"did you mean `ddflow review {ids[1]} {shlex.quote(ids[0])}`?"
+        item, verb = ids
+        if A.review_gate_refusal(c.repo, item, verb) is not None:
+            return f"did you mean `ddflow review {verb} {shlex.quote(item)}`?"
     stray = [
         flag
         for flag, given in (
@@ -369,7 +371,7 @@ def cmd_review(a, c: Ctx) -> int:
     ids = list(a.id or [])
     if ids[:1] == ["triage"]:
         return _triage_verb(a, c, ids)
-    if message := _review_argument_hint(a, ids):
+    if message := _review_argument_hint(a, c, ids):
         print(message, file=sys.stderr)
         return FAIL
     if ids[:1] == ["show"]:
@@ -378,7 +380,7 @@ def cmd_review(a, c: Ctx) -> int:
     if resolved is None:
         return FAIL
     ids, gate = resolved
-    a.gate = gate  # _report_refusal names it
+    a.gate = gate  # Use the resolved gate for detached preflight and refusal output.
     if getattr(a, "detach", False):
         return _detach(a, c)
     out = A.review(
