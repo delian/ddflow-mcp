@@ -6,6 +6,7 @@ One test per reader, each asserting what the reader returns when the value is th
 
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 
@@ -128,17 +129,67 @@ _NOT_A_RECORD = {
 }
 
 
+_CADENCE_FILE = "ddflow/services/schedule.py"
+_CADENCE_BASELINE_READ = (
+    'ev.get("baseline") if isinstance(ev, dict) and "baseline" in ev else last.get("result", "0")'
+)
+
+
+def _bare_evidence_reads(rel: str, source: str) -> list[str]:
+    lines = source.splitlines()
+    inline_cadence = None
+    # cadence.ran is stored inline. Only exempt its exact lookup inside the cadence count reader.
+    if rel == _CADENCE_FILE and "cadence.ran" not in B.KINDS:
+        for node in ast.parse(source).body:
+            if isinstance(node, ast.FunctionDef) and node.name == "count_at_last_run":
+                matches = [
+                    n
+                    for n in range(node.lineno, (node.end_lineno or node.lineno) + 1)
+                    if lines[n - 1].strip() == _CADENCE_BASELINE_READ
+                ]
+                if len(matches) == 1:
+                    inline_cadence = matches[0]
+                break
+    return [
+        f"{rel}:{n}: {line.strip()}"
+        for n, line in enumerate(lines, 1)
+        if n != inline_cadence
+        and _READ.search(line)
+        and "LB." not in line
+        and "_blob_value" not in line
+    ]
+
+
 def test_every_read_of_a_blob_able_key_off_a_recorded_gate_reads_the_blob_back():
     root = Path(__file__).resolve().parents[1] / "ddflow"
     bare = []
     for path in sorted(root.rglob("*.py")):
         rel = path.relative_to(root.parent).as_posix()
-        if rel in _NOT_A_RECORD:
-            continue
-        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            if _READ.search(line) and "LB." not in line and "_blob_value" not in line:
-                bare.append(f"{rel}:{n}: {line.strip()}")
+        if rel not in _NOT_A_RECORD:
+            bare.extend(_bare_evidence_reads(rel, path.read_text(encoding="utf-8")))
     assert not bare, "reads a possible blob stub as the value:\n" + "\n".join(bare)
+
+
+def test_guard_exempts_only_the_inline_cadence_count_read(monkeypatch):
+    source = (
+        "def count_at_last_run(state):\n"
+        "    last = state.cadences['tests'][-1]\n"
+        "    ev = last.get('evidence')\n"
+        "    return (\n"
+        f"        {_CADENCE_BASELINE_READ}\n"
+        "    )\n"
+        "def read_gate_evidence(record, last):\n"
+        "    ev = record.evidence\n"
+        "    return (\n"
+        f"        {_CADENCE_BASELINE_READ}\n"
+        "    )\n"
+    )
+    cadence_read = f"{_CADENCE_FILE}:5: {_CADENCE_BASELINE_READ}"
+    broken_gate_read = f"{_CADENCE_FILE}:10: {_CADENCE_BASELINE_READ}"
+    assert _bare_evidence_reads(_CADENCE_FILE, source) == [broken_gate_read]
+
+    monkeypatch.setattr(B, "KINDS", B.KINDS | {"cadence.ran"})
+    assert _bare_evidence_reads(_CADENCE_FILE, source) == [cadence_read, broken_gate_read]
 
 
 def test_the_guard_pattern_sees_a_read_with_a_default_and_a_note_read():
