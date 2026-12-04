@@ -3,6 +3,7 @@
 import ast
 import json
 import re
+from collections import Counter
 from importlib.util import resolve_name
 from pathlib import Path
 from types import SimpleNamespace
@@ -389,7 +390,7 @@ def test_landed_lines_leaves_generated_views_out(repo, relative, exclude):
     assert GitProbes(repo, 10, "2.0", churn_exclude=exclude).landed_lines(before, after) == 0
 
 
-def _constant_text(node: ast.AST) -> str | None:
+def _constant_text(node: ast.AST | None) -> str | None:
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
@@ -400,43 +401,139 @@ def _constant_text(node: ast.AST) -> str | None:
     return None
 
 
-def _interpolated_import_matches(node: ast.Call, module_names: set[str]) -> bool:
+def _call_argument(node: ast.Call, index: int, name: str) -> ast.AST | None:
+    if index < len(node.args):
+        return node.args[index]
+    return next((keyword.value for keyword in node.keywords if keyword.arg == name), None)
+
+
+def _bound_name(node: ast.AST) -> str | None:
+    match node:
+        case (
+            ast.Name(id=name, ctx=ast.Store() | ast.Del())
+            | ast.arg(arg=name)
+            | ast.FunctionDef(name=name)
+            | ast.AsyncFunctionDef(name=name)
+            | ast.ClassDef(name=name)
+            | ast.ExceptHandler(name=name)
+            | ast.MatchAs(name=name)
+            | ast.MatchStar(name=name)
+            | ast.MatchMapping(rest=name)
+        ):
+            return name
+        case ast.alias(asname=alias, name=name):
+            return alias or name.partition(".")[0]
+    return None
+
+
+def _literal_module_bindings(tree: ast.Module) -> dict[str, tuple[int, str]]:
+    """Use unique top-level string assignments, without guessing about shadowed names."""
+    writes = Counter(map(_bound_name, ast.walk(tree)))
+    if writes["*"]:
+        return {}
+    bindings = {}
+    for statement in tree.body:
+        match statement:
+            case (
+                ast.Assign(targets=[ast.Name(id=name)], value=node)
+                | ast.AnnAssign(target=ast.Name(id=name), value=node)
+            ):
+                value = _constant_text(node)
+                if writes[name] == 1 and value is not None:
+                    bindings[name] = (statement.end_lineno, value)
+    return bindings
+
+
+def _scoped_text(node: ast.AST | None, scope: dict[str, str | None]) -> str | None:
+    if isinstance(node, ast.Name):
+        return scope.get(node.id)
+    return _constant_text(node)
+
+
+def _formatted_part(part: ast.AST, scope: dict[str, str | None]) -> str:
+    if isinstance(part, ast.Constant):
+        return re.escape(part.value)
+    if isinstance(part, ast.FormattedValue) and part.conversion == -1 and part.format_spec is None:
+        text = _scoped_text(part.value, scope)
+        if text is not None:
+            return re.escape(text)
+    return ".*"
+
+
+def _relative_module_names(module_names: set[str], package: str) -> set[str]:
+    spellings = set()
+    for level in range(1, len(package.split(".")) + 1):
+        dots = "." * level
+        base = resolve_name(dots, package)
+        for name in module_names:
+            if name == base:
+                spellings.add(dots)
+            elif name.startswith(f"{base}."):
+                spellings.add(dots + name[len(base) + 1 :])
+    return spellings
+
+
+def _unresolved_package_names(module_names: set[str], pattern: str) -> set[str]:
+    """A relative import with an unknown package can start at any ancestor of the target."""
+    leading_dots = re.match(r"(?:\\\.)+", pattern)
+    if leading_dots is None:
+        return set()
+    dots = leading_dots.group().replace("\\", "")
+    spellings = {dots}
+    for name in module_names:
+        suffix = name.partition(".")[2]
+        while suffix:
+            spellings.add(dots + suffix)
+            suffix = suffix.partition(".")[2]
+    return spellings
+
+
+def _interpolated_import_matches(
+    node: ast.Call,
+    module_names: set[str],
+    scope: dict[str, str | None],
+    bindings: dict[str, tuple[int, str]],
+) -> bool:
     match node.func:
         case ast.Name(id=name) | ast.Attribute(attr=name) if name in {
             "import_module",
             "__import__",
         }:
-            target = (
-                node.args[0]
-                if node.args
-                else next(
-                    (keyword.value for keyword in node.keywords if keyword.arg == "name"), None
-                )
-            )
+            target = _call_argument(node, 0, "name")
         case _:
             return False
-    if not isinstance(target, ast.JoinedStr) or not target.values:
+    if not isinstance(target, ast.JoinedStr):
         return False
-    prefix = _constant_text(target.values[0])
-    if prefix is None or not prefix.startswith("ddflow."):
-        return False
-    pattern = "".join(
-        re.escape(part.value) if isinstance(part, ast.Constant) else ".*" for part in target.values
-    )
+    scope = scope | {key: value for key, (line, value) in bindings.items() if line < node.lineno}
+    parts = [_formatted_part(part, scope) for part in target.values]
+    if not any(part.replace(r"\.", "") for part in parts if part != ".*"):
+        return False  # Unknown components and separators alone identify no module.
+    pattern = "".join(parts)
+    package_argument = _call_argument(node, 1, "package") if name == "import_module" else None
+    package = _scoped_text(package_argument, scope)
+    if package:
+        module_names = module_names | _relative_module_names(module_names, package)
+    elif package_argument is not None and package is None:
+        module_names = module_names | _unresolved_package_names(module_names, pattern)
     return any(re.fullmatch(pattern, module_name) for module_name in module_names)
 
 
-def _planning_estimate_references(source: str, *, package: str = "") -> list[int]:
+def _planning_estimate_references(
+    source: str, *, package: str | None = None, module: str | None = None
+) -> list[int]:
     modules = (".core.complexity.", ".metrics.estimate.")
     fields = {"estimate_lines", "complexity_estimate"}
     dynamic_imports = {"ddflow.core.complexity", "ddflow.services.metrics.estimate"}
+    scope = {"__package__": package, "__name__": module}
+    tree = ast.parse(source)
+    bindings = _literal_module_bindings(tree)
     references = []
-    for node in ast.walk(ast.parse(source)):
+    for node in ast.walk(tree):
         if isinstance(node, ast.Import | ast.ImportFrom):
-            module = node.module if isinstance(node, ast.ImportFrom) else ""
+            imported_from = node.module if isinstance(node, ast.ImportFrom) else ""
             if isinstance(node, ast.ImportFrom) and node.level and package:
-                module = resolve_name("." * node.level + (module or ""), package)
-            imported = [".".join(filter(None, (module, alias.name))) for alias in node.names]
+                imported_from = resolve_name("." * node.level + (imported_from or ""), package)
+            imported = [".".join(filter(None, (imported_from, alias.name))) for alias in node.names]
             if any(module in f".{name}." for name in imported for module in modules):
                 references.append(node.lineno)
         elif isinstance(node, ast.Attribute) and node.attr in fields | {"complexity"}:
@@ -444,7 +541,9 @@ def _planning_estimate_references(source: str, *, package: str = "") -> list[int
         elif isinstance(node, ast.Constant | ast.BinOp):
             if _constant_text(node) in fields | dynamic_imports:
                 references.append(node.lineno)
-        elif isinstance(node, ast.Call) and _interpolated_import_matches(node, dynamic_imports):
+        elif isinstance(node, ast.Call) and _interpolated_import_matches(
+            node, dynamic_imports, scope, bindings
+        ):
             references.append(node.lineno)
     return references
 
@@ -474,6 +573,34 @@ def test_planning_estimate_guard_detects_relative_imports(source, package):
     assert _planning_estimate_references(source, package=package)
 
 
+@pytest.mark.parametrize(
+    ("binding", "argument", "matches"),
+    [
+        ('base = "ddflow.core"', 'f"{base}.complexity"', True),
+        ('base = "ddflow"', 'f"{base}.core.complexity"', True),
+        ('name = "complexity"', 'f".core.{name}", package="ddflow"', True),
+        ('package = "ddflow"\nname = "complexity"', 'f".core.{name}", package=package', True),
+        ('package = "ddflow"\nname = "engine"', 'f".unrelated.{name}", package=package', False),
+        ("", 'f"{name}"', False),
+        ("", 'f"{namespace}.{name}"', False),
+        ('base = "unrelated"', 'f"{base}.complexity"', False),
+    ],
+)
+def test_planning_estimate_guard_detects_interpolated_module_prefix(binding, argument, matches):
+    source = f"import importlib\n{binding}\nmodule = importlib.import_module({argument})\n"
+    expected = [source.count("\n")] if matches else []
+    assert _planning_estimate_references(source, package="ddflow.services.gates") == expected
+
+
+def test_planning_estimate_guard_uses_resolved_relative_prefix():
+    source = (
+        'import importlib\nprefix = ".core"\nname = "complexity"\n'
+        'def load(package):\n    return importlib.import_module(f"{prefix}.{name}", package=package)\n'
+    )
+
+    assert _planning_estimate_references(source, package="ddflow.services.gates") == [5]
+
+
 def test_gates_and_fasttrack_never_consume_the_planning_estimate():
     root = Path(__file__).resolve().parents[1] / "ddflow"
     paths = [
@@ -485,7 +612,8 @@ def test_gates_and_fasttrack_never_consume_the_planning_estimate():
     assert len(paths) > 10
     for path in paths:
         package = ".".join(path.parent.relative_to(root.parent).parts)
+        module = package if path.stem == "__init__" else f"{package}.{path.stem}"
         references = _planning_estimate_references(
-            path.read_text(encoding="utf-8"), package=package
+            path.read_text(encoding="utf-8"), package=package, module=module
         )
         assert not references, (path, references)
