@@ -15,7 +15,7 @@ DETAIL_LINES = 100
 DETAIL_CHARS = 300
 DETAIL_TESTS = 10
 _ELLIPSIS = "..."
-_SECTION = re.compile(r"^_{3,}\s+(?P<name>.+?)\s+_{3,}$")
+_SECTION = re.compile(r"^_+\s+(?P<name>.+?)\s+_+$")
 _BANNER = re.compile(r"^={3,}")
 _CAPTURE = re.compile(r"^-{3,}\s+Captured .*-{3,}$")
 _MESSAGE = re.compile(r"^E(?: +(?P<text>.*))?$")
@@ -32,7 +32,7 @@ def _sections(text: str) -> dict[str, list[list[str]]]:
     body: list[str] | None = None
     for raw in text.splitlines():
         line = raw.rstrip()
-        if m := _SECTION.match(line.strip()):
+        if line == line.strip() and (m := _SECTION.match(line)):
             body = []
             found.setdefault(m["name"], []).append(body)
         elif _BANNER.match(line.strip()) or _CAPTURE.match(line.strip()):

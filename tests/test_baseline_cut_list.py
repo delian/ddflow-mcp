@@ -98,3 +98,11 @@ def test_a_cached_one_line_cut_text_is_remeasured_but_a_whole_one_is_not():
     assert BR._old_cut("assert not ['a', 'b...c']")
     assert not BR._old_cut("AssertionError: x:\npkg/a.cpp is 9 bytes")
     assert not BR._old_cut("boom")
+
+
+def test_a_short_section_header_closes_the_previous_section():
+    out = _out(MAIN).replace(
+        "=== short test summary info ===",
+        "_ test_other_with_a_long_name _\nE       stray line\n=== short test summary info ===",
+    )
+    assert "stray line" not in str(F.failure_evidence(out)["failed_details"])
