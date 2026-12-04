@@ -72,6 +72,25 @@ def diff_is_trivial(item: Item, cfg: Config, repo, paths: list[str] | None) -> b
 
 
 def trivial_kind(item: Item, cfg: Config, repo, paths: list[str] | None) -> str:
+    """`_trivial_kind_raw`, except that a change a test the unit_tests command cannot run reads
+    (a Go or JavaScript test that opens a changed document) is code: its project's own pipeline,
+    `ci` included, is the only run that reaches it."""
+    kind = _trivial_kind_raw(item, cfg, repo, paths)
+    if not kind or not paths:
+        return kind
+    tree = _item_tree(item, repo)
+    if tree is not None and _foreign_reader(cfg, tree, list(paths)):
+        return ""
+    return kind
+
+
+def _foreign_reader(cfg: Config, tree: Path, paths: list[str]) -> bool:
+    """Whether a test that is not a Python file reads a changed path (selected or cut)."""
+    picked, cut = tests_reading(cfg, tree, paths)
+    return any(not t.endswith(".py") for t in (*picked, *cut))
+
+
+def _trivial_kind_raw(item: Item, cfg: Config, repo, paths: list[str] | None) -> str:
     """How this TASK changed no behavior: "docs" (every path a document or ddflow record),
     "comment" (format-only or comment-only code, beside any documents), "docstring" (as
     "comment", but a docstring changed too, and a docstring is data a test can read), or "" (it
@@ -416,9 +435,13 @@ _WALKS = re.compile(r"glob|walk|listdir|iterdir|scandir|readdir|ReadDir|Glob|fin
 def _walks(text: str, path: str) -> bool:
     """Whether test source ``text`` walks a directory above ``path``: it spells that directory
     as a quoted literal and calls a listing or globbing function (any language), so it reads
-    every file there without naming one."""
+    every file there without naming one; or it globs for the changed file's own extension
+    (`*.md`) from a root it computes, which can be any directory."""
     if not _WALKS.search(text):
         return False
+    ext = path.rsplit(".", 1)[-1] if "." in path.rsplit("/", 1)[-1] else ""
+    if ext and f"*.{ext}" in text:  # a glob for the changed file's own kind, from any root
+        return True
     parts = path.split("/")[:-1]
     dirs = [".", *("/".join(parts[:i]) for i in range(1, len(parts) + 1))]
     return any(q + d + e in text for d in dirs for q in "\"'" for e in (q, "/"))
@@ -454,7 +477,11 @@ def _with_readers(
     if not (picked or cut):
         return doc_pipeline
     at = doc_pipeline.index("merge") if "merge" in doc_pipeline else len(doc_pipeline)
-    return [*doc_pipeline[:at], "unit_tests", *doc_pipeline[at:]]
+    # a reader the unit_tests command cannot run (not a Python test) is reached by `ci` only
+    stages = ["unit_tests"]
+    if any(not t.endswith(".py") for t in (*picked, *cut)) and "ci" not in doc_pipeline:
+        stages.append("ci")
+    return [*doc_pipeline[:at], *stages, *doc_pipeline[at:]]
 
 
 def pipeline_by_diff(

@@ -362,7 +362,9 @@ def test_a_non_python_reader_runs_the_projects_own_command_not_a_pytest_path(rep
     _add_commit(_tree(repo), "docs/guide.md", "words\n")
     st = _state(repo)
     sc = TSC.unit_tests_scope(cfg, st, st.items["T1"], "go test ./...", _tree(repo))
-    assert sc.scope == "full" and "not a Python file" in sc.why, (sc.scope, sc.why)
+    assert sc.scope == "full", (sc.scope, sc.why)  # not the inert no-run scope
+    pipe = _status(repo, _with_ci(cfg)).pipeline
+    assert "unit_tests" in pipe and "ci" in pipe, pipe  # ci is what runs a Go reader
 
 
 def test_a_cgo_import_in_any_spelling_is_never_judged():
@@ -643,3 +645,28 @@ def test_the_inert_knobs_are_documented_in_the_config_guide():
     guide = (Path(__file__).resolve().parents[1] / "docs/guide/configuration.md").read_text()
     for key in ("inert_change_tier", "inert_languages", "inert_directives"):
         assert f"gates.{key}" in guide, key
+
+
+def test_a_test_that_globs_a_computed_root_for_the_changed_extension_is_found(repo):
+    from ddflow.services.docsonly import tests_reading
+
+    cfg = Config.load(repo)
+    _commit(
+        repo,
+        "tests/test_index.py",
+        "import pathlib\n\nROOT = pathlib.Path(__file__).resolve().parents[1]\n\n\n"
+        'def test_t():\n    for p in ROOT.glob("**/*.md"):\n        assert p.read_text()\n',
+    )
+    picked, _cut = tests_reading(cfg, repo, ["docs/guide/workflow.md"])
+    assert "tests/test_index.py" in picked, picked
+
+
+def test_an_event_log_only_change_runs_no_review_ci_or_test_through_the_pipeline(repo):
+    cfg = _with_ci(Config.load(repo))
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "docs/**")
+    assert run_cli(repo, "claim", "T1", agent="a1")[0] == 0
+    _add_commit(_tree(repo), ".ddflow/events/z.jsonl", "{}\n")
+    pipe = _status(repo, cfg).pipeline
+    assert not {"unit_tests", "ci", "critic", "rubber_duck"} & set(pipe), pipe
+    assert _scope(repo, cfg).scope == "covered"
