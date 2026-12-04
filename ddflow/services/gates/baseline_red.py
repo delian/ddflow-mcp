@@ -359,8 +359,8 @@ def _shown(body: str) -> list[str]:
     for m in _ITEM.finditer(body):
         if body[pos : m.start()] != (", " if pos else ""):
             break
-        if _ELLIPSIS in m.group(0):
-            break
+        if _ELLIPSIS in m.group(0) or body[m.end() : m.end() + 2] not in (", ", ""):
+            break  # the cut, or a literal not followed by a separator (``'a' 'b'`` is one 'ab')
         out.append(m.group(0))
         pos = m.end()
     return out

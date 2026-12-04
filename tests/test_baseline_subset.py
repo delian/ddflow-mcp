@@ -221,3 +221,8 @@ def test_a_list_line_among_detail_lines_is_never_a_subset_of_another_list_line()
     base = "4 offenders\nassert not ['a', 'b']\nassert not ['c', 'd']"
     assert _differs("3 offenders\nassert not ['a']\nassert not ['a', 'b']", base)
     assert _differs("2 offenders\nassert not ['a', 'b']", "3 offenders\nassert not ['a', 'b', 'c']")
+
+
+def test_adjacent_literals_in_a_cut_base_are_one_element():
+    assert _differs("assert not ['a']", "assert not ['a' 'b', ...]")
+    assert not _differs("assert not ['a']", "assert not ['a', 'b' 'c', ...]")
