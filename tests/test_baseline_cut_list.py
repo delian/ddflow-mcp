@@ -133,3 +133,19 @@ def test_a_parameter_id_with_a_double_colon_finds_its_section():
     pid = "t.py::test_r[a::b]"
     out = "=== FAILURES ===\n___ test_r[a::b] ___\nE   head\nE   line 1\n=== short test summary info ===\n"
     assert PD.failure_details(out, {pid: "assert not [x..."}) == {pid: ["head", "line 1"]}
+
+
+def test_a_path_with_brackets_and_a_non_container_assert_line():
+    from ddflow.services.gates.baseline_sig import failure_sig
+
+    pid = "tests/[legacy]/t.py::test_x"
+    out = (
+        "=== FAILURES ===\n___ test_x ___\nE   head\nE   line 1\n=== short test summary info ===\n"
+    )
+    assert PD.failure_details(out, {pid: "assert not [x..."}) == {pid: ["head", "line 1"]}
+    ev = {
+        "failed_reasons": {TID: "assert a == b ..."},
+        "failed_details": {TID: ["AssertionError: c", "kept", "assert a == b"]},
+    }
+    assert failure_sig(ev, TID).splitlines() == ["AssertionError: c", "kept", "assert a == b"]
+    assert not BR._old_cut("AssertionError: waiting for '...'")

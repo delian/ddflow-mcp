@@ -32,7 +32,7 @@ from .. import testselect as TS
 from ..ci.failure_text import normalise as normalise_paths
 from ..flakes import LINE_CHARS
 from .baseline import cache_snapshot, cache_store
-from .baseline_sig import failure_sig
+from .baseline_sig import failure_sig, is_container_repr
 from .testcmd import counts_of
 
 GATES = ("ci", "unit_tests")
@@ -195,7 +195,7 @@ def on_base(
 
 def _old_cut(sig: str) -> bool:
     """A cached one-line text pytest cut: measured before the whole lines were kept (B17ded97c5f)."""
-    return "\n" not in sig and "..." in sig
+    return "\n" not in sig and "..." in sig and is_container_repr(sig)
 
 
 def _tally(

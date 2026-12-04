@@ -15,11 +15,16 @@ _ELLIPSIS = "..."
 _MIN_LINES = 2
 
 
+def is_container_repr(line: str) -> bool:
+    """Is ``line`` pytest's ``assert not [...]`` explanation of a container (cut or whole)?"""
+    return line.startswith(("assert not [", "assert not {", "assert not ("))
+
+
 def _without_repr(lines: list[str]) -> list[str]:
-    """``lines`` less the assertion's own repr line, the LAST ``assert ...`` line (cut or whole):
+    """``lines`` less the assertion's own repr line, the LAST ``assert not [...]`` line (cut or whole):
     pytest prints it after the message, and the message lines already say every item. An
     offender line that merely looks like one, earlier in the list, is kept."""
-    return lines[:-1] if lines and lines[-1].startswith("assert ") else lines
+    return lines[:-1] if lines and is_container_repr(lines[-1]) else lines
 
 
 def failure_sig(ev: dict[str, Any], test_id: str) -> str:
