@@ -6,74 +6,13 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from ...adapters import git_review as REVIEW_GIT
 from ...adapters.clock import DEFAULT as CLOCK
-from ...infra import fsio
 from ...infra import git as GIT
 from ...infra import worktree as W
 from .. import submodules as SM
 
-
-def _review_patch(
-    tree: Path, head: str, pathspec: tuple[str, ...], env: dict[str, str] | None = None
-) -> GIT.GitResult:
-    return GIT.run(
-        tree,
-        "diff",
-        "--binary",
-        "--no-color",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--src-prefix=a/",
-        "--dst-prefix=b/",
-        head,
-        *pathspec,
-        binary=True,
-        env=env,
-    )
-
-
-def _capture_review_edits(
-    tree: Path, head: str, *, include_untracked: bool, exclude: tuple[str, ...]
-) -> GIT.GitResult:
-    """Capture one overlay, including non-ignored new files when the diff would show them."""
-    pathspec = ("--", ".", *(f":(exclude){path}" for path in exclude))
-    if not include_untracked:
-        return _review_patch(tree, head, pathspec)
-    untracked = GIT.run(tree, "ls-files", "--others", "--exclude-standard", *pathspec, z=True)
-    if not untracked.ok:
-        return untracked
-    if not untracked.out_bytes:
-        return _review_patch(tree, head, pathspec)
-    # Register additions in a private index so the author's next commit is unaffected.
-    with fsio.scratch_dir("ddflow-review-index-") as tmp:
-        index = tmp / "index"
-        env = {"GIT_INDEX_FILE": str(index)}
-        original = GIT.run(tree, "rev-parse", "--path-format=absolute", "--git-path", "index")
-        if not original.ok:
-            return original
-        try:
-            fsio.copy_file(original.out, index)
-        except FileNotFoundError:
-            initial = GIT.run(tree, "read-tree", head, env=env)
-            if not initial.ok:
-                return initial
-        except OSError as exc:
-            return GIT.GitResult(1, "", f"could not copy the Git index: {exc}")
-        added = GIT.run(
-            tree,
-            "--literal-pathspecs",
-            "-c",
-            "core.splitIndex=false",
-            "add",
-            "-N",
-            "--pathspec-from-file=-",
-            "--pathspec-file-nul",
-            env=env,
-            input=untracked.out_bytes,
-        )
-        if not added.ok:
-            return added
-        return _review_patch(tree, head, pathspec, env)
+_capture_review_edits = REVIEW_GIT.capture_edits
 
 
 def _populate_local_submodules(source: Path, snapshot: Path, remaining: Callable[[], float]) -> str:
@@ -89,24 +28,9 @@ def _populate_local_submodules(source: Path, snapshot: Path, remaining: Callable
             return f"{module.path}: the source submodule is not a directory within the original checkout"
         if problems := SM.problems(source, [module]):
             return problems[0].text()
-        commands = (
-            (
-                snapshot,
-                ("clone", "--local", "--no-hardlinks", "--no-checkout", "--", str(src), str(dst)),
-            ),
-            (dst, ("checkout", "--quiet", "--detach", module.gitlink)),
-        )
-        for cwd, args in commands:
-            if (timeout := remaining()) <= 0:
-                return f"{module.path}: timed out initializing the review snapshot"
-            result = GIT.run(
-                cwd,
-                *args,
-                timeout=timeout,
-                env={"GIT_ALLOW_PROTOCOL": "file", "GIT_TERMINAL_PROMPT": "0"},
-            )
-            if not result.ok:
-                return f"{module.path}: {result.err or result.out}"
+        error = REVIEW_GIT.prepare_submodule(snapshot, src, dst, module.gitlink, remaining)
+        if error is not None:
+            return f"{module.path}: {error}"
         if error := _populate_local_submodules(src, dst, remaining):
             return f"{module.path}/{error}"
     return ""
@@ -133,15 +57,7 @@ def _reviewer_snapshot(
             yield None, f"could not create the command reviewer snapshot: {scratch.error}"
             return
         if edits is not None and edits.out_bytes:
-            applied = GIT.run(
-                scratch.path,
-                "apply",
-                "--index",
-                "--whitespace=nowarn",
-                "-",
-                input=edits.out_bytes,
-                timeout=timeout_s,
-            )
+            applied = REVIEW_GIT.apply_edits(scratch.path, edits.out_bytes, timeout=timeout_s)
             if not applied.ok:
                 yield (
                     None,
