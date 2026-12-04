@@ -101,30 +101,37 @@ def dispose_tree(
     if not r.ok:
         return Disposal("failed", (r.err or r.out).strip() or f"git exit {r.code}")
     if log is not None:
-        # A claim may have landed while the lock was free (B19d87ac436 stays fixed): look
-        # again, under the lock and bounded by its timeout, before recording the removal.
-        try:
-            with log.transaction():
-                kind, reason = judge()
-                if not kind:
-                    if item is not None:
-                        record_item_removed(log, item)
-                    else:
-                        record_removed(log, root, str(wt.path))
-        except AppendLockTimeout:
-            return Disposal(
-                "failed",
-                f"worktree {wt.path} removed but not recorded: the event log stayed locked for "
-                f"{log.lock_timeout_s:g}s; `ddflow cleanup --apply` records it",
-            )
-        if kind:
-            return _restore(root, wt, kind, reason)
+        late = _record_unless_claimed(log, root, wt, item, judge)
+        if late is not None:
+            return late
     if had_branch and W.branch_exists(root, wt.branch):
         rb = W.git(root, "branch", "-d", wt.branch)
         if not rb.ok:
             left = (rb.err or rb.out).strip() or f"git exit {rb.code}"
             return Disposal("removed", branch_left=left, had_branch=True)
     return Disposal("removed", had_branch=had_branch)
+
+
+def _record_unless_claimed(log, root: Path, wt: W.Worktree, item, judge) -> Disposal | None:
+    """After the removal: look again under the lock (bounded by its timeout) -- a claim may have
+    landed while it was free (B19d87ac436 stays fixed) -- and record the removal, or put the
+    tree back. None means recorded; a `Disposal` is the visible stop."""
+    try:
+        with log.transaction():
+            kind, reason = judge()
+            if not kind:
+                if item is not None:
+                    record_item_removed(log, item)
+                else:
+                    record_removed(log, root, str(wt.path))
+                return None
+    except AppendLockTimeout:
+        return Disposal(
+            "failed",
+            f"worktree {wt.path} removed but not recorded: the event log stayed locked for "
+            f"{log.lock_timeout_s:g}s; `ddflow cleanup --apply` records it",
+        )
+    return _restore(root, wt, kind, reason)
 
 
 def _restore(root: Path, wt: W.Worktree, kind: str, reason: str) -> Disposal:
