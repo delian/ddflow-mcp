@@ -51,3 +51,24 @@ def test_the_descriptor_states_the_reply_is_not_observed_to_block():
     fact = h.facts["hooks.emitter"]
     assert fact["s"] == "unverified" and "not observed" in fact["note"]
     assert not hookio.native_door(hookio.plan_for("antigravity").deny_dialect, h.facts)
+
+
+def test_a_nested_read_outside_the_lease_is_allowed_and_a_write_is_not(repo, monkeypatch):
+    from ddflow.services.swarm import lanehooks_check as CK
+
+    monkeypatch.setattr(CK, "_mine", lambda repo, agent: (["src/a.py"], []))
+    args = {"path": str(repo / "src/b.py")}
+    read = {"toolCall": {"name": "read_file", "args": args}}
+    assert _run(repo, read)["result"] == "allowed"
+    # The write tool names are undocumented; a name outside READ_TOOLS is judged like a write.
+    write = {"toolCall": {"name": "write_to_file", "args": args}}
+    assert _run(repo, write)["result"] == "denied"
+
+
+def test_the_fieldmap_engine_accepts_the_antigravity_fields_table():
+    from ddflow.services.engines import fieldmap
+
+    fm = fieldmap.from_table(
+        {k: list(v) for k, v in HR.get("antigravity").hooks.fields.items()}, "antigravity"
+    )
+    assert fm.args == ("toolCall.args",) and fm.command == ("CommandLine",)
