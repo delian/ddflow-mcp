@@ -173,7 +173,11 @@ def on_base(
         if i not in known
         or (
             known.get(i)
-            and (i not in cached_sigs or (len(cached_sigs[i]) == LINE_CHARS and i not in whole))
+            and (
+                i not in cached_sigs
+                or (len(cached_sigs[i]) == LINE_CHARS and i not in whole)
+                or _old_cut(cached_sigs[i])
+            )
         )
     ]
     if not todo:
@@ -187,6 +191,11 @@ def on_base(
     last = outcomes[-1] if outcomes else ""
     return {**found, **where, "isolation": ISOLATION, "command": "; ".join(cmds), "ids": ids,
             "outcome": "failed" if found["red"] or "failed" in outcomes else last}  # fmt: skip
+
+
+def _old_cut(sig: str) -> bool:
+    """A cached one-line text pytest cut: measured before the whole lines were kept (B17ded97c5f)."""
+    return "\n" not in sig and "..." in sig
 
 
 def _tally(
@@ -277,7 +286,7 @@ def _head_shrinks(branch: str, base: str, removed: int, count_patterns: Sequence
 
 
 def _subset_lines(branch: str, base: str, count_patterns: Sequence[str]) -> bool:
-    """Is every detail line of the branch's failure text also a line of the base's (paths and
+    """Is every detail line of the branch's failure text (as a multiset) a line of the base's (paths and
     addresses blanked)? A test that lists offenders one per line and now lists FEWER of the
     base's is improving, so it still reads as failing as on the base (B49da193978). Runner
     agnostic: it only compares sets of lines, so a format it cannot split changes nothing. The
@@ -292,9 +301,10 @@ def _subset_lines(branch: str, base: str, count_patterns: Sequence[str]) -> bool
         # One repr line, ``assert not ['a', 'b']`` (B139a31c008); a bare list has no headline.
         return not mine[0].startswith("[") and _list_subset(mine[0], theirs[0], count_patterns)
     # The headline must match (a count may only shrink with the list) and a detail line must remain.
-    # Detail lines compare as sets; a list-repr line among them is NOT read as a subset: lines
-    # would be matched without consuming the base's (a retained list also justifying a shrunk
-    # one hides a repeated offender), so such a text stays conservative (different).
+    # Detail lines compare as MULTISETS: each branch line consumes one base line, so a repeated
+    # offender needs as many base lines. A list-repr line among them is NOT read as a subset (a
+    # retained list also justifying a shrunk one hides a repeated offender): such a text stays
+    # conservative (different).
     details = Counter(mine[1:])
     details.pop(mine[0], None)
     return (

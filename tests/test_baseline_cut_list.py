@@ -80,3 +80,21 @@ def test_details_past_the_cap_are_not_kept_and_stay_different():
 
 def test_an_unknown_format_without_details_stays_different():
     assert BR._differs(TID, {TID: "boom 1..."}, {TID: "boom 2..."})
+
+
+def test_captured_output_is_not_assertion_message():
+    out = _out(MAIN).replace(
+        "tests/test_ratchet.py:28: AssertionError\n",
+        "tests/test_ratchet.py:28: AssertionError\n----- Captured stdout call -----\nE   noise 1\n",
+    )
+    other = out.replace("noise 1", "noise 2")
+    a, b = F.failure_evidence(out), F.failure_evidence(other)
+    assert a["failed_details"] == b["failed_details"]
+    assert "E   noise" not in str(a["failed_details"])
+    assert not BR._differs(TID, BR._failure_sigs(a), BR._base_signatures(b, [TID]))
+
+
+def test_a_cached_one_line_cut_text_is_remeasured_but_a_whole_one_is_not():
+    assert BR._old_cut("assert not ['a', 'b...c']")
+    assert not BR._old_cut("AssertionError: x:\npkg/a.cpp is 9 bytes")
+    assert not BR._old_cut("boom")

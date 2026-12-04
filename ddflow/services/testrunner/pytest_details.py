@@ -17,6 +17,7 @@ DETAIL_TESTS = 10
 _ELLIPSIS = "..."
 _SECTION = re.compile(r"^_{3,}\s+(?P<name>.+?)\s+_{3,}$")
 _BANNER = re.compile(r"^={3,}")
+_CAPTURE = re.compile(r"^-{3,}\s+Captured .*-{3,}$")
 _MESSAGE = re.compile(r"^E(?: +(?P<text>.*))?$")
 
 
@@ -34,8 +35,8 @@ def _sections(text: str) -> dict[str, list[list[str]]]:
         if m := _SECTION.match(line.strip()):
             body = []
             found.setdefault(m["name"], []).append(body)
-        elif _BANNER.match(line.strip()):
-            body = None
+        elif _BANNER.match(line.strip()) or _CAPTURE.match(line.strip()):
+            body = None  # captured output is not the assertion message
         elif body is not None and (m := _MESSAGE.match(line)) and (m["text"] or "").strip():
             body.append(m["text"].strip())
     return found
