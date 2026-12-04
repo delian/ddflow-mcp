@@ -408,7 +408,7 @@ def _call_argument(node: ast.Call, index: int, name: str) -> ast.AST | None:
 
 def _scoped_text(node: ast.AST | None, scope: dict[str, str]) -> str | None:
     if isinstance(node, ast.Name):
-        return scope.get(node.id)
+        return scope.get(node.id) or None
     return _constant_text(node) if node is not None else None
 
 
@@ -461,9 +461,7 @@ def _planning_estimate_references(source: str, *, package: str = "", module: str
     modules = (".core.complexity.", ".metrics.estimate.")
     fields = {"estimate_lines", "complexity_estimate"}
     dynamic_imports = {"ddflow.core.complexity", "ddflow.services.metrics.estimate"}
-    scope = {
-        name: value for name, value in {"__package__": package, "__name__": module}.items() if value
-    }
+    scope = {"__package__": package, "__name__": module}
     references = []
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Import | ast.ImportFrom):
