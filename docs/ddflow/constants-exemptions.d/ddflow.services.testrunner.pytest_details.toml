@@ -1,0 +1,3 @@
+[knob]
+"ddflow/services/testrunner/pytest_details.py:DETAIL_CHARS" = 'flakes.detail_chars'
+"ddflow/services/testrunner/pytest_details.py:DETAIL_LINES" = 'flakes.detail_lines'
