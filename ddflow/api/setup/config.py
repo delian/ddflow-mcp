@@ -26,6 +26,7 @@ from ...views import default_toml as D
 from ...views import human
 from .._base import _load
 from ..knowledge import session_note
+from .adopt import files_tree
 
 
 @dataclass
@@ -179,19 +180,18 @@ def refuse_local_from_worktree(
     # ``--explain``/``--origin``) write nothing. ``append_toml`` names its text, a write.
     if not edit.append_toml and not (edit.set and (edit.value_set or edit.value != "")):
         return None
-    tree = W.current(where)
-    if tree is None:
+    try:
+        primary = W.repo_root(repo).resolve()
+    except W.GitError:
         return None
-    # ``where`` must be a linked worktree of ``repo``: a caller standing in one repo's
-    # worktree while ``--repo`` names another is configuring THAT repo's own primary
-    # layer, which is the "run it from the primary checkout" case, not a shared-layer write.
-    if W.repo_root(repo) != W.repo_root(where):
+    tree = files_tree(primary, where)
+    if tree == primary:
         return None
     return O.refused(
         "config",
         "--local writes the machine-local layer, which resolves to the PRIMARY checkout's "
         f"shared {TC.layer_path(repo, 'local')} (read by every worktree); writing it from "
-        f"the linked worktree {tree.path} would change every other lane. Run the command "
+        f"the linked worktree {tree} would change every other lane. Run the command "
         "from the primary checkout to set it, or drop --local for the committed "
         ".ddflow/config.toml.",
         key=edit.set,
