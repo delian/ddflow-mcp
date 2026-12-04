@@ -276,6 +276,7 @@ def test_round_two_readings(tmp_path):
 
 def test_a_pass_that_ran_no_test_is_no_pass_and_an_unliftable_stop_is_partial(tmp_path):
     from ddflow.services import red_proof as RP
+    from ddflow.services import red_proof_exec as RPE
     from ddflow.services.ci import member_probe as MP
     from ddflow.services.gates.defs import GateDef
 
@@ -291,7 +292,7 @@ def test_a_pass_that_ran_no_test_is_no_pass_and_an_unliftable_stop_is_partial(tm
 
     from unittest import mock
 
-    with mock.patch.object(RP.G, "run_command_gate", fake_gate):
+    with mock.patch.object(RPE.G, "run_command_gate", fake_gate):
         run = {"cfg": None, "runner": runner}
         got = RP._execute(tmp_path, GateDef(id="unit_tests", command="suite"), "suite", run)
     assert got[0] == RP.PARTIAL and calls == ["suite"]  # stops at the first failure, not liftable

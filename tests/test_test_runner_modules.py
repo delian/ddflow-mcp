@@ -66,3 +66,17 @@ def test_the_gate_and_selection_paths_read_one_stop_rule():
     assert _execute._fail_fast is testselect.fail_fast
     assert testselect.fail_fast("pytest -x") and not testselect.fail_fast("pytest -q")
     assert testselect.is_compound("pytest && pytest") and not testselect.is_compound("pytest -q")
+
+
+def test_red_proof_keeps_its_helpers_and_stays_under_the_size_limit():
+    """ddflow/services/red_proof_exec.py was split out of red_proof.py (r-small-files): the old
+    names still resolve and the file no longer exceeds the limit."""
+    from pathlib import Path
+
+    from ddflow.services import red_proof as RP
+    from ddflow.services import red_proof_exec as RPE
+
+    for name in ("_execute", "_said", "_summary", "_stopped", "_masked", "_ignores_paths"):
+        assert getattr(RP, name) is getattr(RPE, name)
+    assert RP.GATE_ID == RPE.GATE_ID and RP.PASSED == "passed"
+    assert Path(RP.__file__).stat().st_size < 30000
