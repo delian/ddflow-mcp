@@ -1,0 +1,286 @@
+"""The deferred whole-suite run (CI-main-deferred-full, D-deferred-full-suite-2026-12-01).
+
+Merges stay fast and do not wait for the whole suite. Each merge that skipped it leaves a
+`Request`; one scheduled run tests the head once for every merge awaiting it, at the first idle
+moment (`[ci].full_suite_interval_s` since the last run, the suite slot free) and at the latest
+`[ci].full_suite_max_wait_s` after the oldest request. A pass settles every covered merge; a
+failure is attributed to a merge only by the member search, narrowed by test id; anything the run
+or the search could not say leaves the merges awaiting and names every suspect: nobody is passed
+on a guess.
+
+Nothing here assumes a language. The suite is the project's configured test command, read through
+the `TestRunner` port (`ddflow.adapters.test_runner`): whether the full run may stop at its first
+failure, which test ids failed and whether the runner can narrow a run by id are the adapter's
+answers. The run itself and the member search come in as functions (`execute`, `search`), so the
+rule is pure and tests drive it without a process; `default_search` is the real one.
+
+Ports and adapters: the test runner port, the command-gate runner (`execute`, built by the
+caller), the member probe, and one local JSON store (`Store`) written atomically.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from ..adapters.fsio import atomic_write
+from .ci.member_probe import FOUND, Culprit
+
+PASSED = "passed"
+FAILED = "failed"
+UNAVAILABLE = "unavailable"
+AWAITING = "awaiting"
+
+#: A run that came back unavailable is retried after this share of the interval.
+RETRY_SHARE = 0.25
+#: The most failing test files one run files a bug for (the rest are named in the first).
+DEFAULT_BUG_CAP = 5
+
+Execute = Callable[[str, Mapping[str, str]], "tuple[str, dict[str, Any], str]"]
+Search = Callable[[list[str]], Culprit]
+
+
+@dataclass(frozen=True)
+class Request:
+    """One merge that landed without the whole suite: its item and the commit that landed it."""
+
+    item: str
+    sha: str
+    at: float
+
+
+@dataclass(frozen=True)
+class Verdict:
+    """What one run settled. ``items`` maps each covered item to passed / failed / awaiting."""
+
+    state: str
+    items: dict[str, str]
+    failing: tuple[str, ...] = ()
+    culprits: tuple[str, ...] = ()
+    suspects: tuple[str, ...] = ()
+    why: str = ""
+    evidence: Mapping[str, Any] | None = None
+
+
+@dataclass(frozen=True)
+class BugPlan:
+    """One bug to file: a failing test file, its failing ids and the merges that may be to blame."""
+
+    file: str
+    ids: tuple[str, ...]
+    suspects: tuple[str, ...]
+    title: str
+
+
+# --- when ---------------------------------------------------------------------------------
+
+
+def due(
+    *,
+    now: float,
+    requests: Sequence[Request],
+    last_start: float,
+    interval_s: float,
+    max_wait_s: float,
+    idle: bool,
+    last_unavailable: float = 0.0,
+) -> tuple[bool, str]:
+    """``(due, why)``: a run is due when something awaits one and the knob is on, and either the
+    suite slot is idle and ``interval_s`` has passed since the last run, or the oldest request has
+    waited ``max_wait_s`` (a busy slot does not hold that one back). A run that came back
+    unavailable is not retried before a quarter of the interval."""
+    if not requests:
+        return False, "no merge awaits a full run"
+    if interval_s <= 0:
+        return False, "[ci].full_suite_interval_s = 0: the deferred run is off"
+    oldest = min(r.at for r in requests)
+    if max_wait_s > 0 and now - oldest >= max_wait_s:
+        return True, f"the oldest request has waited {int(now - oldest)} s (max {int(max_wait_s)})"
+    if last_unavailable and now - last_unavailable < interval_s * RETRY_SHARE:
+        return False, "the last run was unavailable; retrying after a quarter of the interval"
+    if not idle:
+        return False, "the suite slot is busy"
+    if now - last_start < interval_s:
+        return False, f"the last run started {int(now - last_start)} s ago"
+    return True, "idle, and the interval has passed"
+
+
+def covered(requests: Sequence[Request], is_ancestor: Callable[[str], bool]) -> list[Request]:
+    """The requests a run of some head covers: those whose merge commit is in its history."""
+    return [r for r in requests if is_ancestor(r.sha)]
+
+
+# --- the run ------------------------------------------------------------------------------
+
+
+def _awaiting(reqs: Sequence[Request]) -> dict[str, str]:
+    return {r.item: AWAITING for r in reqs}
+
+
+def run_full(
+    *,
+    command: str,
+    env: Mapping[str, str],
+    requests: Sequence[Request],
+    runner: Any,
+    execute: Execute,
+    search: Search,
+) -> Verdict:
+    """Run the whole suite once for ``requests`` (oldest first) and say what each merge got.
+
+    ``runner`` is the `TestRunner` that reads ``command`` (None: no adapter does, so nothing is
+    run). ``execute(command, env)`` runs it once and answers ``(outcome, evidence, output)``;
+    ``search(failing_ids)`` is the member search over the covered merges."""
+    items = _awaiting(requests)
+    names = tuple(items)
+    if runner is None:
+        return Verdict(
+            UNAVAILABLE, items, why="no test runner reads the test command", suspects=names
+        )
+    lifted = runner.lift_fail_fast(command, env)
+    unlifted = lifted is None and runner.stops_early(command)
+    run_command, run_env = lifted if lifted is not None else (command, dict(env))
+    outcome, evidence, output = execute(run_command, run_env)
+    if outcome == "passed":
+        if runner.ran_nothing(output):
+            return Verdict(
+                UNAVAILABLE, items, why="the run passed but ran no test", evidence=evidence
+            )
+        return Verdict(PASSED, {r.item: PASSED for r in requests}, evidence=evidence)
+    if outcome != "failed":
+        return Verdict(
+            UNAVAILABLE, items, why=f"the run was {outcome}", suspects=names, evidence=evidence
+        )
+    failing = tuple(dict.fromkeys(row["id"] for row in runner.failures(output)))
+    if unlifted:
+        return Verdict(
+            UNAVAILABLE, items, why="the runner stops at its first failure and cannot be told not to",
+            suspects=names, evidence=evidence,
+        )  # fmt: skip
+    if not failing:
+        return Verdict(
+            UNAVAILABLE, items, why="the failure names no test the runner can read", suspects=names,
+            evidence=evidence,
+        )  # fmt: skip
+    if not runner.caps.can_narrow_by_id:
+        return Verdict(
+            FAILED, items, failing=failing, suspects=names, evidence=evidence,
+            why="the runner cannot narrow a run by test id, so no merge can be cleared or blamed",
+        )  # fmt: skip
+    found = search(list(failing))
+    if found.state != FOUND:
+        return Verdict(
+            FAILED, items, failing=failing, suspects=found.suspects or names, evidence=evidence,
+            why=f"{found.state}: {found.why}",
+        )  # fmt: skip
+    verdicts = dict(items)
+    for name in found.cleared:
+        if name in verdicts:
+            verdicts[name] = PASSED
+    for name in found.culprits:
+        if name in verdicts:
+            verdicts[name] = FAILED
+    return Verdict(
+        FAILED, verdicts, failing=failing, culprits=tuple(found.culprits), evidence=evidence,
+        why=found.why,
+    )  # fmt: skip
+
+
+def bug_plans(
+    failing: Sequence[str],
+    runner: Any,
+    *,
+    suspects: Sequence[str],
+    cap: int = DEFAULT_BUG_CAP,
+) -> list[BugPlan]:
+    """One bug per failing test file (deduplicated by file), at most ``cap``, each naming the
+    merges that may be to blame. The file is the runner's own notion (`file_of`)."""
+    by_file: dict[str, list[str]] = {}
+    for test_id in failing:
+        by_file.setdefault(runner.file_of(test_id), []).append(test_id)
+    plans = []
+    for file, ids in list(by_file.items())[: max(cap, 0)]:
+        names = ", ".join(suspects) or "unknown"
+        plans.append(
+            BugPlan(
+                file=file,
+                ids=tuple(ids),
+                suspects=tuple(suspects),
+                title=f"deferred full run: {file} fails ({len(ids)} test(s)); suspects: {names}",
+            )
+        )
+    return plans
+
+
+def default_search(repo: Path, base_sha: str, requests: Sequence[Request], cap: int, run: Any):
+    """The real member search over the covered merges, bounded by ``cap`` probe runs. ``run`` is
+    `member_probe.command_runner(...)`, which narrows by id through the adapter."""
+    from .ci import member_probe as MP
+
+    members = [MP.Member(r.item, r.sha) for r in requests]
+
+    def search(failing: list[str]) -> Culprit:
+        return MP.probe_members(repo, base_sha, members, failing, run, max_probes=cap)
+
+    return search
+
+
+# --- the store ----------------------------------------------------------------------------
+
+
+class Store:
+    """The pending requests and the last run's times, in one small JSON file. A damaged or
+    absent file reads as empty (a lost request is rediscovered from the awaiting gates; a crash
+    here must not stop a merge)."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+
+    def _read(self) -> dict[str, Any]:
+        try:
+            data = json.loads(self.path.read_text("utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def _write(self, data: dict[str, Any]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(self.path, json.dumps(data, sort_keys=True))
+
+    def requests(self) -> list[Request]:
+        out = []
+        for row in self._read().get("requests", []):
+            try:
+                out.append(Request(str(row["item"]), str(row["sha"]), float(row["at"])))
+            except (KeyError, TypeError, ValueError):
+                continue
+        return sorted(out, key=lambda r: r.at)
+
+    def add(self, request: Request) -> None:
+        data = self._read()
+        rows = [r for r in data.get("requests", []) if isinstance(r, dict)]
+        if any(r.get("item") == request.item and r.get("sha") == request.sha for r in rows):
+            return  # the same merge: one request
+        rows.append({"item": request.item, "sha": request.sha, "at": request.at})
+        self._write({**data, "requests": rows})
+
+    def settle(self, items: Sequence[str]) -> None:
+        data = self._read()
+        gone = set(items)
+        rows = [r for r in data.get("requests", []) if r.get("item") not in gone]
+        self._write({**data, "requests": rows})
+
+    def last_start(self) -> float:
+        return float(self._read().get("last_start", 0.0) or 0.0)
+
+    def last_unavailable(self) -> float:
+        return float(self._read().get("last_unavailable", 0.0) or 0.0)
+
+    def note_start(self, at: float) -> None:
+        self._write({**self._read(), "last_start": at})
+
+    def note_unavailable(self, at: float) -> None:
+        self._write({**self._read(), "last_unavailable": at})

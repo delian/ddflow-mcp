@@ -409,6 +409,124 @@ def failed_first(repo: Path, *, ref: str = "", agent: str = "") -> O.Outcome:
     )
 
 
+def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
+    """The `ddflow_ci` action `deferred`: the merges awaiting the scheduled whole-suite run and,
+    with ``run`` (or when one is due), the run itself (CI-main-deferred-full). The suite is the
+    project's own unit_tests command, read through the `[test_runner]` adapter."""
+    from ..adapters.clock import DEFAULT as CLOCK
+    from ..services import deferred as D
+    from ..services import mainwatch as MW
+    from ..services import suitelock as SL
+    from ..services import testrunner as TRN
+    from ..services.ci import deferred_run as DR
+    from ..services.ci import member_probe as MP
+    from ..services.ci.scratch import merge_tree
+    from ..services.gates import runner as GR
+    from ..services.gates.defs import GateDef, load_gates
+    from ._dedupe import Answer
+    from .knowledge import bug_found
+
+    _log, cfg, _st = _load(repo, agent)
+    store = D.Store(repo / ".ddflow" / "local" / "deferred.json")
+    now = CLOCK.wall()
+    interval, wait = cfg.ci.full_suite_interval_s, cfg.ci.full_suite_max_wait_s
+    pending = store.requests()
+    info = {
+        "enabled": interval > 0,
+        "pending": [r.item for r in pending],
+        "line": DR.awaiting_line(pending, now=now, max_wait_s=wait),
+        "interval_s": interval,
+        "max_wait_s": wait,
+    }
+    if not run and not pending:
+        return O.ok("ci.deferred", ran=False, why="no merge awaits a full run", **info)
+    gdef = load_gates(repo, cfg).get("unit_tests")
+    command = gdef.command if gdef is not None else ""
+    head = W.rev(repo, MW.base_branch(repo, cfg))
+    if not command or not head:
+        return O.nothing("ci.deferred", "no unit_tests command or no base branch to test", **info)
+    runner = TRN.resolve(command, cfg, repo)
+    rows, queued = SL.running(cfg)
+    outputs: list[str] = []
+
+    def execute(cmd: str, env):
+        with merge_tree(repo, head, "") as (tree, why):
+            if tree is None:
+                return "unavailable", {"reason": str(why)}, ""
+            outcome, ev = GR.run_command_gate(
+                GateDef(id="deferred_full", command=cmd, env=dict(env)),
+                tree,
+                cfg=cfg,
+                keep_output=lambda out: outputs.append(out) or "",
+            )
+            return outcome, ev, "".join(outputs)
+
+    def search(failing):
+        oldest = D.covered(
+            pending, lambda sha: W.git(repo, "merge-base", "--is-ancestor", sha, head).ok
+        )
+        base = W.rev(repo, f"{oldest[0].sha}^") if oldest else ""
+        member = MP.command_runner(command, cfg, timeout_s=0)
+        cap = cfg.ci.full_suite_probe_max
+        if not base or cap <= 0:
+            return MP.Culprit(MP.UNAVAILABLE, "no search (cap 0 or no base)", suspects=())
+        return D.default_search(repo, base, oldest, cap, member)(failing)
+
+    def record_item(item: str, state: str, verdict) -> None:
+        if state == D.AWAITING:
+            return
+        for gate in ("unit_tests", "ci"):
+            record(
+                repo,
+                item,
+                gate,
+                outcome=state,
+                evidence=Evidence(note=f"deferred whole-suite run: {verdict.why or state}"),
+                agent=agent,
+            )
+
+    def file_bug(plan: D.BugPlan) -> None:
+        bug_found(
+            repo,
+            id="",
+            title=plan.title,
+            summary=f"{plan.title}. Failing ids: {', '.join(plan.ids)}",
+            severity="high",
+            answer=Answer(relation="new"),
+            agent=agent,
+            item=plan.suspects[0] if len(plan.suspects) == 1 else "",
+            evidence="deferred whole-suite run (CI-main-deferred-full)",
+        )
+
+    result = DR.tick(
+        now=now,
+        store=store,
+        interval_s=interval,
+        max_wait_s=wait,
+        idle=not rows and not queued,
+        command=command,
+        env=gdef.env if gdef is not None else {},
+        runner=runner,
+        is_ancestor=lambda sha: W.git(repo, "merge-base", "--is-ancestor", sha, head).ok,
+        execute=execute,
+        search=search,
+        record=record_item,
+        file_bug=file_bug,
+        force=run,
+    )
+    state = result.verdict.state if result.verdict else ""
+    return O.ok(
+        "ci.deferred",
+        ran=result.ran,
+        why=result.why,
+        state=state,
+        covered=list(result.covered),
+        items=dict(result.verdict.items) if result.verdict else {},
+        bugs=[b.title for b in result.bugs],
+        **info,
+    )
+
+
 def ci_tool(
     repo: Path,
     *,
@@ -421,7 +539,7 @@ def ci_tool(
     full: bool = False,
     timeout_s: int | None = None,
 ) -> O.Outcome:
-    """The `ddflow_ci` tool: action run | status | failed-first | log. ``ref`` empty is no ref (the held item's
+    """The `ddflow_ci` tool: action run | status | failed-first | log | deferred. ``ref`` empty is no ref (the held item's
     branch, Be81c39acb8); a ref named, `HEAD` included, is taken at its word (B8f41346d9f)."""
     if action == "run":
         explicit_ref = bool(ref)
@@ -446,8 +564,14 @@ def ci_tool(
         if base or command or full or timeout_s is not None:
             return O.refused("ci", "base, command, full and timeout are for action=run")
         return output_logs(repo, ref=ref, agent=agent, where=called_from)
+    if action == "deferred":
+        if base or command or ref or timeout_s is not None:
+            return O.refused("ci", "base, command, ref and timeout are for action=run")
+        return deferred(repo, run=full, agent=agent)
     if action == "status":
         if base or command or ref not in ("", "HEAD") or timeout_s is not None:
             return O.refused("ci", "ref, base, command and timeout are for action=run")
         return status(repo, agent=agent)
-    return O.refused("ci", f"unknown action {action!r}: run | status | failed-first | log")
+    return O.refused(
+        "ci", f"unknown action {action!r}: run | status | failed-first | log | deferred"
+    )

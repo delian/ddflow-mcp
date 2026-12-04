@@ -694,13 +694,14 @@
 # ---
 # name: test_help[ddflow ci]
   '''
-  usage: ddflow ci [-h] [--ref REF] [--base BASE] [--command COMMAND] [--full] [--stage STAGE] [--result {passed,failed}] [--report REPORT] [--sha SHA] [--timeout TIMEOUT] [--list-guards] [{run,status,record,failed-first,log}]
+  usage: ddflow ci [-h] [--ref REF] [--base BASE] [--command COMMAND] [--full] [--stage STAGE] [--result {passed,failed}] [--report REPORT] [--sha SHA] [--timeout TIMEOUT] [--list-guards] [{run,status,record,failed-first,log,deferred}]
   
   positional arguments:
-    {run,status,record,failed-first,log}
+    {run,status,record,failed-first,log,deferred}
                           run: check the merge result; status (default): what would run, and whether
                           it can; failed-first: the tests the next run of the item puts first; log:
-                          the newest kept full-output logs of the item
+                          the newest kept full-output logs of the item; deferred: the merges
+                          awaiting the scheduled whole-suite run (--full runs it now)
   
   options:
     -h, --help            show this help message and exit

@@ -143,6 +143,21 @@ class CiConfig:
             "systemd scope when available, never an unavailable run for its absence",
         ),
     )
+    full_suite_interval_s: int = knob(
+        14400,
+        doc="Seconds between deferred whole-suite runs (default 14400; 0 = off: nothing is deferred). Where an item's ci / unit_tests would take the whole suite, the project's test command runs through the `[test_runner]` adapter only as a deferred batch: one run at the first idle moment once this long has passed since the last, for every merge awaiting it. Per stack: any runner `[test_runner]` reads.",
+        check=int_between(0, 31536000),
+    )
+    full_suite_max_wait_s: int = knob(
+        86400,
+        doc="The longest a merge waits for its deferred whole-suite run (default 86400; 0 = no limit): the oldest request this old forces a run even when the suite slot is busy or one ran a moment ago.",
+        check=int_between(0, 31536000),
+    )
+    full_suite_probe_max: int = knob(
+        40,
+        doc="At most this many probe runs the member search of a failed deferred run may spend narrowing the failing test ids over the covered merges (default 40; 0 = no search: every covered merge stays awaiting and is named a suspect). A runner that cannot narrow by test id never searches.",
+        check=int_between(0, 10000),
+    )
     covering_run_max: int = knob(
         20,
         doc="How many recorded whole-suite `unit_tests` runs of OTHER items `ddflow gate run <merged item> unit_tests` examines (newest first) for one that settles the merged item without another suite (default 20, at most 500; 0 = never: every merged item runs its own). A run covers a merged item when ddflow can verify it from the log and git, never on an agent's word: its outcome is passed, `gate run` measured it (the command digest is recorded and equals this gate's command), it took the whole suite (`scope` full), exited 0, printed a pytest summary with passes and no failure, ran on a clean tree, and the item's merged commit is an ancestor of that tree's commit. The pass is recorded with scope `covered` and names the run (`covered_by`, `covering_item`, `covering_tree_sha`, `covering_output_digest`, `merged_sha`). A run that fails any check covers nothing and the gate runs as before.",

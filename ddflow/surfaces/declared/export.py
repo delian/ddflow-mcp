@@ -492,9 +492,9 @@ COMMANDS: tuple[Command, ...] = (
                 positional=True,
                 nargs="?",
                 default="status",
-                choices=("run", "status", "record", "failed-first", "log"),
+                choices=("run", "status", "record", "failed-first", "log", "deferred"),
                 cli_only=True,
-                cli_help="run: check the merge result; status (default): what would run, and whether it can; failed-first: the tests the next run of the item puts first; log: the newest kept full-output logs of the item",
+                cli_help="run: check the merge result; status (default): what would run, and whether it can; failed-first: the tests the next run of the item puts first; log: the newest kept full-output logs of the item; deferred: the merges awaiting the scheduled whole-suite run (--full runs it now)",
             ),
             Param(
                 "ref",
@@ -552,7 +552,11 @@ COMMANDS: tuple[Command, ...] = (
                 cli_only=True,
                 cli_help="print the guard tier a selected run takes for every item: each test file, what it cost, why it is in, and what the budget left out",
             ),
-            Param("action", help="run | status (default) | failed-first | log.", mcp_only=True),
+            Param(
+                "action",
+                help="run | status (default) | failed-first | log | deferred (full runs the deferred suite now).",
+                mcp_only=True,
+            ),
         ),
         tool_order=("action", "ref", "base", "command", "full", "timeout"),
         flag_exempt={

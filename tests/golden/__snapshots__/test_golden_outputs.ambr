@@ -1225,6 +1225,22 @@
           when available, never an unavailable run for its absence); `config --set`,
           `ddflow_configure` and the environment refuse it, and so does loading
           ddflow's own source tree, where the file and the code are one commit.
+      ci.full_suite_interval_s = 14400   [default]
+          Seconds between deferred whole-suite runs (default 14400; 0 = off: nothing
+          is deferred). Where an item's ci / unit_tests would take the whole suite,
+          the project's test command runs through the `[test_runner]` adapter only as
+          a deferred batch: one run at the first idle moment once this long has passed
+          since the last, for every merge awaiting it. Per stack: any runner
+          `[test_runner]` reads.
+      ci.full_suite_max_wait_s = 86400   [default]
+          The longest a merge waits for its deferred whole-suite run (default 86400; 0
+          = no limit): the oldest request this old forces a run even when the suite
+          slot is busy or one ran a moment ago.
+      ci.full_suite_probe_max = 40   [default]
+          At most this many probe runs the member search of a failed deferred run may
+          spend narrowing the failing test ids over the covered merges (default 40; 0
+          = no search: every covered merge stays awaiting and is named a suspect). A
+          runner that cannot narrow by test id never searches.
       ci.covering_run_max = 20   [default]
           How many recorded whole-suite `unit_tests` runs of OTHER items `ddflow gate
           run <merged item> unit_tests` examines (newest first) for one that settles
