@@ -538,3 +538,40 @@ def test_a_second_disposal_of_a_tree_under_removal_is_refused_not_queued(repo, m
         release.set()
         t.join(timeout=60)
     assert first and first[0].removed, first
+
+
+def test_a_claim_adopting_the_tree_being_removed_waits_for_the_removal(repo, monkeypatch):
+    """An agent standing in a landed item's tree claims ANOTHER item: adoption would bind that
+    tree, whose lease names no path yet. It waits for the removal like a claim of the tree."""
+    import threading
+
+    tree = _released_tree(repo)
+    assert run_cli(repo, "task", "add", "T2", "--title", "Next", "--globs", "b.py")[0] == OK
+    wt, cfg = _wt(repo, tree), Config.load(repo)
+    parked, release = threading.Event(), threading.Event()
+    real_remove = W.remove
+
+    def slow_remove(*args, **kwargs):
+        parked.set()
+        assert release.wait(timeout=60)
+        return real_remove(*args, **kwargs)
+
+    monkeypatch.setattr(W, "remove", slow_remove)
+    outcome: list = []
+    claims: list = []
+    t = threading.Thread(target=lambda: outcome.append(C.dispose_tree(repo, cfg, EventLog(repo, "d"), wt)))
+    t.start()
+    c = threading.Thread(target=lambda: claims.append(run_cli(tree, "claim", "T2", agent="worker")))
+    try:
+        assert parked.wait(timeout=30)
+        c.start()
+        c.join(timeout=8)
+        assert c.is_alive(), f"the adopting claim did not wait for the removal: {claims}"
+    finally:
+        release.set()
+        t.join(timeout=60)
+        c.join(timeout=120)
+    assert outcome and outcome[0].removed, outcome
+    assert claims and claims[0][0] == OK, claims
+    bound = fold(EventLog(repo).read_all(), strict=False).items["T2"].worktree
+    assert W.load_path(repo, bound).exists(), "T2 was bound to the tree that was removed"

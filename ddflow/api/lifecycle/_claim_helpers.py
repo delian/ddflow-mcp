@@ -48,26 +48,26 @@ def _bind_tree(
     if not cfg.worktree.enabled or no_worktree:
         return _Bound()
     held = st.items.get(item)
-    adopted = W.current(called_from or repo) if cfg.worktree.adopt_existing else None
-    # A removal of a tree this claim may bind -- the item's own or the one the caller stands
-    # in -- may be running without the log's lock (see `worktree._reserve`): wait it out
-    # (bounded), then look again, so a tree is never bound while it is being deleted.
-    waited = [W.load_path(repo, held.worktree)] if held is not None and held.worktree else []
-    waited += [adopted.path] if adopted is not None else []
-    for tree in waited:
-        try:
-            with W.reserve(W.repo_root(repo), tree, W.WAIT_S):
+    # A removal of a tree this claim may bind runs without the log's lock (see
+    # `worktree._reserve`): wait it out (bounded), then look again, so a tree is never bound
+    # while it is being deleted. The item's own tree is protected once recorded on its lease;
+    # a tree ADOPTED from the caller's directory is held for the whole adoption, because the
+    # lease that protects it names no path until `_adopt` has attached it.
+    try:
+        if held is not None and held.worktree:
+            with W.reserve(W.repo_root(repo), W.load_path(repo, held.worktree), W.WAIT_S):
                 pass
-        except fsio.LockTimeout as exc:
-            _undo_claim(log, item, held_before, "claim refused: tree removal still running")
-            return O.failed("item.claimed", f"{tree} is still being removed ({exc}); retry", id=item)
-    if adopted is not None and not adopted.path.exists():
-        adopted = None
-    recorded = _recorded_tree(repo, held)
-    if recorded is not None:
-        return _rebind(repo, log, cfg, st, item, want, recorded)
-    if adopted is not None:
-        return _adopt(repo, log, cfg, st, item, want, held_before, adopted)
+        recorded = _recorded_tree(repo, held)
+        if recorded is not None:
+            return _rebind(repo, log, cfg, st, item, want, recorded)
+        adopted = W.current(called_from or repo) if cfg.worktree.adopt_existing else None
+        if adopted is not None:
+            with W.reserve(W.repo_root(repo), adopted.path, W.WAIT_S):
+                if adopted.path.exists():
+                    return _adopt(repo, log, cfg, st, item, want, held_before, adopted)
+    except fsio.LockTimeout as exc:
+        _undo_claim(log, item, held_before, "claim refused: tree removal still running")
+        return O.failed("item.claimed", f"a tree is still being removed ({exc}); retry", id=item)
     return _create_tree(repo, log, cfg, st, item, want, held_before)
 
 
