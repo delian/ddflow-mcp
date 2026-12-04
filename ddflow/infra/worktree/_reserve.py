@@ -12,10 +12,10 @@ then finds no tree and makes a new one -- exactly what the global lock gave, for
 from __future__ import annotations
 
 import contextlib
-import hashlib
 from collections.abc import Iterator
 from pathlib import Path
 
+from ...adapters import digest
 from .. import fsio
 
 #: How long a claim waits for a removal of its own tree before it stops with a message; also
@@ -26,7 +26,7 @@ WAIT_S = 600.0
 
 def lock_file(root: Path, tree: Path) -> Path:
     """The reservation file of ``tree``: one per path, in the project's git-ignored local layer."""
-    key = hashlib.sha256(str(Path(tree).resolve()).encode()).hexdigest()[:24]
+    key = digest.hasher(str(Path(tree).resolve()).encode()).hexdigest()[:24]
     return Path(root) / ".ddflow" / "local" / "tree-locks" / f"{key}.lock"
 
 

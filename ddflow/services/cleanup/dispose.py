@@ -92,28 +92,10 @@ def dispose_tree(
     # only, so unrelated appenders do not queue behind it
     # (B-worktree-disposal-global-event-lock). A claim of THIS tree appends its lease and
     # then waits in `W.create` for the reservation, so it cannot adopt a tree being deleted.
-    try:
-        with log.transaction():
-            guard = _protected(
-                root,
-                cfg,
-                localize(fold(log.read_all(), strict=False), log, time.time()),
-                ignore=item.id if item else "",
-            )
-            kind, reason = guard.why(str(wt.path), wt.branch)
-            if kind:
-                return Disposal("refused", reason, kind)
-            reservation = contextlib.ExitStack()
-            try:
-                reservation.enter_context(W.reserve(root, wt.path, 0))
-            except fsio.LockTimeout:
-                return Disposal("refused", f"{wt.path} is already being removed", "held")
-    except AppendLockTimeout:
-        return Disposal(
-            "failed",
-            f"the event log stayed locked for {log.lock_timeout_s:g}s; nothing was removed, retry",
-        )
-    with reservation:
+    with contextlib.ExitStack() as reservation:
+        stop = _judge_and_reserve(log, root, cfg, wt, item, reservation)
+        if stop is not None:
+            return stop
         had_branch = bool(wt.branch) and W.branch_exists(root, wt.branch)
         r = W.remove(repo, cfg, wt, force=bool(forced_by), landed_tip=landed_tip)
         if not r.ok:
@@ -125,16 +107,41 @@ def dispose_tree(
                 else:
                     record_removed(log, root, str(wt.path))
         except AppendLockTimeout:
-            # visible stop, not silence: the tree is gone, the fold still points at it
-            gone = _drop_branch_after(root, wt, had_branch)
+            # visible stop, not silence: the tree is gone, the fold still points at it. The
+            # branch is kept: with it a person can still tell what the removed tree was.
             return Disposal(
                 "failed",
                 f"worktree {wt.path} removed but `worktree.removed` was not recorded: the event "
-                f"log stayed locked for {log.lock_timeout_s:g}s",
-                branch_left=gone.branch_left,
-                had_branch=gone.had_branch,
+                f"log stayed locked for {log.lock_timeout_s:g}s; its branch {wt.branch} was kept",
+                had_branch=had_branch,
             )
     return _drop_branch_after(root, wt, had_branch)
+
+
+def _judge_and_reserve(log, root: Path, cfg: Config, wt: W.Worktree, item, stack) -> Disposal | None:
+    """Under the log's lock (short): refuse a protected tree, else reserve it on ``stack``.
+    None means reserved; a `Disposal` is the visible stop."""
+    try:
+        with log.transaction():
+            guard = _protected(
+                root,
+                cfg,
+                localize(fold(log.read_all(), strict=False), log, time.time()),
+                ignore=item.id if item else "",
+            )
+            kind, reason = guard.why(str(wt.path), wt.branch)
+            if kind:
+                return Disposal("refused", reason, kind)
+            try:
+                stack.enter_context(W.reserve(root, wt.path, 0))
+            except fsio.LockTimeout:
+                return Disposal("refused", f"{wt.path} is already being removed", "held")
+    except AppendLockTimeout:
+        return Disposal(
+            "failed",
+            f"the event log stayed locked for {log.lock_timeout_s:g}s; nothing was removed, retry",
+        )
+    return None
 
 
 def _drop_branch_after(root: Path, wt: W.Worktree, had_branch: bool) -> Disposal:
