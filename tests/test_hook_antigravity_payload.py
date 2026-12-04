@@ -1,0 +1,74 @@
+"""The Antigravity pre-tool guard reads `toolCall.args` and answers a refusal (B-hook-deny-antigravity-payload).
+
+The payload shape (`toolCall.name`, `toolCall.args`, the `CommandLine` key of `run_command`) and
+the reply field (`decision` = "deny", `reason`) are read from https://antigravity.google/docs/hooks
+(2026-12-04). The page shows no deny example and no exit-code rule, and nothing here observed a
+live client refusing: the descriptor marks the reply unverified, so only what ddflow PRINTS is pinned.
+Every mapping is descriptor data (`[hooks.fields] args/command`, `[hooks] shell_tools`).
+"""
+
+from __future__ import annotations
+
+import json
+
+from ddflow.api import setup as AS
+from ddflow.services import harnessreg as HR
+from ddflow.services import hookio
+
+PUSH = {
+    "conversationId": "c1",
+    "hookEventName": "PreToolUse",
+    "toolCall": {"id": "t1", "name": "run_command", "args": {"CommandLine": "git push"}},
+}
+
+
+def _run(repo, payload):
+    return AS.hooks(
+        repo,
+        action="run",
+        event="pre_tool",
+        harness="antigravity",
+        agent="lane-1",
+        stdin=json.dumps({"cwd": str(repo), **payload}),
+    ).data
+
+
+def test_a_forbidden_command_in_toolcall_args_is_denied_with_the_decision_reply(repo):
+    data = _run(repo, PUSH)
+    assert data["result"] == "denied"
+    assert json.loads(data["stdout"]) == {"decision": "deny", "reason": data["note"]}
+
+
+def test_an_ordinary_command_is_allowed(repo):
+    payload = json.loads(json.dumps(PUSH).replace("git push", "git status"))
+    assert _run(repo, payload)["result"] == "allowed"
+
+
+def test_the_descriptor_states_the_reply_is_not_observed_to_block():
+    h = HR.get("antigravity")
+    assert h.hooks.deny == "decision_deny"
+    assert h.hooks.fields["args"] == ("toolCall.args",)
+    fact = h.facts["hooks.emitter"]
+    assert fact["s"] == "unverified" and "not observed" in fact["note"]
+    assert not hookio.native_door(hookio.plan_for("antigravity").deny_dialect, h.facts)
+
+
+def test_a_nested_read_outside_the_lease_is_allowed_and_a_write_is_not(repo, monkeypatch):
+    from ddflow.services.swarm import lanehooks_check as CK
+
+    monkeypatch.setattr(CK, "_mine", lambda repo, agent: (["src/a.py"], []))
+    args = {"path": str(repo / "src/b.py")}
+    read = {"toolCall": {"name": "read_file", "args": args}}
+    assert _run(repo, read)["result"] == "allowed"
+    # The write tool names are undocumented; a name outside READ_TOOLS is judged like a write.
+    write = {"toolCall": {"name": "write_to_file", "args": args}}
+    assert _run(repo, write)["result"] == "denied"
+
+
+def test_the_fieldmap_engine_accepts_the_antigravity_fields_table():
+    from ddflow.services.engines import fieldmap
+
+    fm = fieldmap.from_table(
+        {k: list(v) for k, v in HR.get("antigravity").hooks.fields.items()}, "antigravity"
+    )
+    assert fm.args == ("toolCall.args",) and fm.command == ("CommandLine",)

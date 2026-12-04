@@ -68,7 +68,15 @@ def _hook_door_rung(h: Harness, event: str) -> str | None:
             # whose inject, events or emitter were changed must be judged by the copy. A
             # _silent dialect renders the neutral reply ("{empty}") and the door is
             # DECLARED.
-            probe = Plan(h.id, fieldmap(hk.fields), hk.emitter, hk.inject, dict(hk.events), hk.deny)
+            probe = Plan(
+                h.id,
+                fieldmap(hk.fields),
+                hk.emitter,
+                hk.inject,
+                dict(hk.events),
+                hk.deny,
+                hk.shell_tools,
+            )
             out = emit(probe, "session_start", "probe").strip()
             return NATIVE if out and out != "{}" else DECLARED
         if event == "pre_tool" and can_deny:

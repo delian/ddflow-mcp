@@ -268,7 +268,8 @@ def _scope(repo, cfg, st, log, it, say, revs, *, locals_: dict[str, Any]):
     delta = _wants_delta(repo, cfg, it, a, say)
     new, old = _superseded(repo, cfg, it, a) if it and item and not a["chunks"] else (set(), set())
     a["supers"], a["supers_new"] = new | old, new
-    a["fix"] = not delta and _is_fix_round(cfg, it, a)
+    # A plain review can qualify as a free fix when delta_default already selected that cut.
+    a["fix"] = not (delta and a["delta"]) and _is_fix_round(cfg, it, a)
     delta = delta or a["fix"]
     kind = _kind(repo, cfg, it, item, gate, a["chunks"], delta, a["commit"], a["base"])
     a["partial_retry"] = _is_partial_retry(it, a, kind)
