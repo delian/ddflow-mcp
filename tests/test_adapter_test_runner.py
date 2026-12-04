@@ -18,7 +18,10 @@ from ddflow.services.testrunner.declared import PRESETS
 
 def conformance(runner: Port, command: str, ids: list[str], root: Path) -> None:
     """What every runner promises about a command it recognises."""
-    assert isinstance(runner, Port) and isinstance(runner.caps, Caps)
+    members = [n for n, v in vars(Port).items() if callable(v) and not n.startswith("_")]
+    assert all(callable(getattr(runner, m, None)) for m in members), "a port method is missing"
+    assert isinstance(runner.name, str)
+    assert isinstance(runner.caps, Caps)
     assert runner.recognizes(command)
     assert not runner.recognizes("true")
     narrowed = runner.narrow(command, ids, root)
@@ -33,6 +36,19 @@ def conformance(runner: Port, command: str, ids: list[str], root: Path) -> None:
     assert runner.counts("nothing to see here") == {}
     assert runner.loosen(ids) and runner.names(ids[0], ids[0])
     assert runner.listed_ids("") == set()
+
+
+_CASES = {"fake": ("fake-test", ["a", "b"]), "pytest": ("uv run pytest -q", ["tests/a.py::t"])}
+
+
+def _cases(runner: Port) -> None:
+    command, ids = _CASES[runner.name]
+    conformance(runner, command, ids, Path("."))
+
+
+#: Read by the generic contract test (tests/test_ports_contract.py): the same cases run against
+#: the default real adapter (pure text in and out, nothing to script) and the registered fake.
+CONFORMANCE = {"TestRunner": {"real": lambda monkeypatch: PYTEST, "cases": _cases}}
 
 
 def test_the_fake_conforms(tmp_path):
