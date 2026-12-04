@@ -239,7 +239,12 @@ def _on_pre_tool(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _
     # roots the lease globs.
     cfg = Config.load(repo)
     paths = CK.paths_of(
-        p.raw, cfg.locks.write_tools, args=p.args, tool=p.tool, write_paths=plan.write_paths
+        p.raw,
+        cfg.locks.write_tools,
+        args=p.args,
+        tool=p.tool,
+        write_paths=plan.write_paths,
+        read_tools=plan.read_tools,
     )
     logged = ""  # a `log`-mode refusal: noted and allowed, never a blocker
     if paths and cfg.locks.mode != "off":

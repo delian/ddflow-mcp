@@ -125,3 +125,21 @@ def test_the_guard_follows_the_descriptor_table(repo, monkeypatch):
     assert _run(repo, p)["result"] == "denied"  # "hi" is outside the lease
     with_table({"other_tool": ("Path",)})
     assert _run(repo, p)["result"] == "allowed"
+
+
+def test_a_descriptor_read_tool_is_not_judged_as_a_write(repo, monkeypatch):
+    """`[hooks] read_tools` extends the common read-tool list: the recorded call, once its tool is
+    declared a read tool, is allowed; the same call with no declaration is denied."""
+    import dataclasses
+
+    from ddflow.services.swarm import lanehooks_check as CK
+
+    monkeypatch.setattr(CK, "_mine", lambda repo, agent: (["src/a.py"], []))
+    real = hookio.plan_for("antigravity")
+    assert real.read_tools == ()  # the recording names no Antigravity read tool: none is declared
+    p = _recorded(repo)
+    assert _run(repo, p)["result"] == "denied"
+    monkeypatch.setattr(
+        hookio, "plan_for", lambda h: dataclasses.replace(real, read_tools=("Write_File",))
+    )
+    assert _run(repo, p)["result"] == "allowed"

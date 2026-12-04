@@ -120,6 +120,7 @@ def paths_of(
     args: dict[str, Any] | None = None,
     tool: str = "",
     write_paths: Mapping[str, Collection[str]] | None = None,
+    read_tools: Collection[str] = (),
 ) -> list[str]:
     """File paths a tool call may write, read from its arguments (`tool_args`); for Copilot's
     ``apply_patch`` also from the patch's headers, in a bare patch text or a field of one."""
@@ -129,7 +130,7 @@ def paths_of(
         if isinstance(payload, dict)
         else ""
     ) or tool
-    if tool_name.lower() in READ_TOOLS:
+    if tool_name.lower() in READ_TOOLS or tool_name.lower() in {t.lower() for t in read_tools}:
         return []
     if isinstance(payload, dict) and "toolArgs" in payload:
         named = _copilot_paths(payload, inp, tool_name, write_tools)
