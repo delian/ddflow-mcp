@@ -81,6 +81,14 @@ def test_a_task_with_only_document_changes_uses_the_effective_pipeline_for_skip_
     assert _fold(repo).items["T1"].gate_outcome("bug_hunt") == "skipped"
     assert _followups(repo, "T1") == []
 
+    code, out, err = run_cli(
+        repo, "gate", "skip", "T1", "dedupe", "--reason", "defer duplicate check", agent="a1"
+    )
+
+    assert code == 0, out + err
+    assert _fold(repo).items["T1"].gate_outcome("dedupe") == "skipped"
+    assert [followup.followup_gate for followup in _followups(repo, "T1")] == ["dedupe"]
+
 
 def test_a_gate_skip_autofiles_none_when_disabled(repo):
     """`skip_followup = off` files no follow-up for the same skip."""
