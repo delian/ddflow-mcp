@@ -855,6 +855,12 @@
           sha records only and measures every sha. Change it for the project (`ddflow
           config baseline.max_behind 0`), for this machine (add --local), per run
           (DDFLOW_BASELINE_MAX_BEHIND), or over MCP with `ddflow_configure`.
+      baseline.count_patterns = ['{count} offender', '{count} offenders', '{count} violation', '{count} violations', '{count} errors', '{count} of {total} failed']   [default]
+          Literal patterns from the start of a failure headline, such as '{count}
+          offenders' or '{count} of {total} failed'. The recognized {count} may stay
+          the same or drop by the number of removed detail lines. An optional {total}
+          must stay numerically equal, and all other text must match. An empty list
+          requires exact headlines.
       bugs.file_task = True   [default]
           Whether `bug found` files the bug's fix task in the queue (default true):
           `fix-<bug id>`, tagged as a bug fix, under the found item's own OPEN phase

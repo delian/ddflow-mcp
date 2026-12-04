@@ -61,6 +61,7 @@ source = "recorded"
 measure = "auto"
 single_flight = "on"
 max_behind = 150
+count_patterns = ["{count} offender", "{count} offenders", "{count} violation", "{count} violations", "{count} errors", "{count} of {total} failed"]
 
 [bugs]
 file_task = true
