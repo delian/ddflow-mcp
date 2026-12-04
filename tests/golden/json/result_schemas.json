@@ -741,30 +741,8 @@
  "ddflow_cleanup": {
   "command": "cleanup",
   "schema": "cleanup@1",
-  "shape": "object",
-  "payload": [
-   "trees",
-   "stale_branches",
-   "orphan_blobs"
-  ],
-  "output_schema": {
-   "type": "object",
-   "properties": {
-    "schema": {
-     "const": "cleanup@1"
-    },
-    "trees": {},
-    "stale_branches": {},
-    "orphan_blobs": {},
-    "export_refresh": {},
-    "ci": {},
-    "progress": {},
-    "guidance": {},
-    "glob_warnings": {},
-    "refusal": {}
-   },
-   "additionalProperties": true
-  },
+  "shape": "dynamic",
+  "output_schema": null,
   "array_schema": null
  },
  "ddflow_onboard": {
