@@ -45,8 +45,10 @@ from .gate import (
     _misplaced,
     _name_the_item,
     _record_review,
+    _review_gate_names,
     _say_selection,
     _unknown_item,
+    review_gate_refusal,
 )
 from .records import (
     PROGRESS_EVERY_S,
@@ -126,16 +128,20 @@ def review(  # noqa: PLR0913 -- what to diff is one of commit | branch | the ite
     refused = _misplaced(repo, item, agent, gate, branch, commit, called_from, force, reason)
     if refused is not None:  # a refusal is falsy
         return refused
-    asked = list(dict.fromkeys(g.strip() for g in gate.split(",") if g.strip()))
-    _l, _c, _st = _load(repo, agent)
-    taken = _head_of(repo, _st.items.get(item), branch, commit)
+    _log, cfg, state = _load(repo, agent)
+    if (
+        refused := review_gate_refusal(repo, item, gate, definitions=GD.load_gates(repo, cfg))
+    ) is not None:
+        return refused
+    asked = _review_gate_names(gate)
+    taken = _head_of(repo, state.items.get(item), branch, commit)
     marker, twin_refusal = _claim_or_refuse_twin(repo, item, taken)
     if twin_refusal is not None:  # a refusal is falsy
         return twin_refusal
     try:
         if len(asked) > 1:
             return _review_gates(asked, args)
-        return _review_gate(**{**args, "gate": asked[0] if asked else gate})
+        return _review_gate(**{**args, "gate": asked[0]})
     finally:
         RUN.clear_started(marker)
 

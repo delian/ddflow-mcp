@@ -42,6 +42,7 @@ from ..config_sections.suites import SuitesConfig
 from ..infra import fsio
 from ..infra import signals as SIG
 from . import slots as SLOTS
+from . import suiteprogress as SP
 from . import suitequeue as SQ
 from .suitequeue import write_holder_note as _write_holder_note
 
@@ -204,19 +205,8 @@ def running(
     return sorted(rows, key=lambda n: n.get("at", 0)), queued
 
 
-def _has_queued_run_id(cfg: Any, directory: Path, run_id: str) -> bool:
-    """Whether a live ticket in ``directory / QUEUE`` carries ``run_id`` (read-only)."""
-    if not run_id:
-        return False
-    stale = float(cfg.ci.suite_queue_stale_s)
-    now = CLOCK.wall()
-    for path in (directory / QUEUE).glob("*.ticket"):
-        with contextlib.suppress(OSError):
-            if now - path.stat().st_mtime > stale:
-                continue
-            if SQ.read_note(path).get("run_id") == run_id:
-                return True
-    return False
+def test_activity() -> contextlib.AbstractContextManager[None]:
+    return SP.test_activity(state_dir(), ENV.get(RUN_ID_ENV) or "")
 
 
 def progress_text(
@@ -228,8 +218,8 @@ def progress_text(
     run_id: str = "",
 ) -> str:
     """One line saying what a foreground ``ci`` gate is doing, read-only from the suite lock.
-    When ``run_id`` is provided, it distinguishes THIS invocation's active slot or queued ticket
-    from another invocation under the same ``agent`` (B-ci-gate-progress-run-identity). Without
+    When ``run_id`` is provided, distinguish its slot, ticket, or slot-free test stage from
+    another invocation under the same ``agent`` (B-ci-gate-progress-run-identity). Without
     ``run_id``, it falls back to matching ``holder == agent`` on held slots
     (B-ci-gate-silent-progress).
 
@@ -242,8 +232,10 @@ def progress_text(
     if run_id:
         if any(r.get("run_id") == run_id for r in held):
             return f"ci gate: running; this run holds a suite slot ({lock}), {secs} elapsed"
-        if waiting and _has_queued_run_id(cfg, base, run_id):
+        if waiting and SP.queued_run(base / QUEUE, run_id, float(cfg.ci.suite_queue_stale_s)):
             return f"ci gate: queued; waiting for a suite slot ({lock}), {secs} elapsed"
+        if SP.tests_active(base, run_id):
+            return f"ci gate: running tests without a suite slot ({lock}), {secs} elapsed"
         if held or waiting:
             return f"ci gate: running; suite lock: {lock}, {secs} elapsed"
         return f"ci gate: running; no suite lock entry yet, {secs} elapsed"
