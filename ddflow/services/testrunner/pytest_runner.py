@@ -412,6 +412,9 @@ class PytestRunner:
     def needs_listing(self, test_id: str) -> bool:
         return "[" in test_id  # a parametrised case: only the runner's own listing names it
 
+    def listing_is_exhaustive(self) -> bool:
+        return False  # an empty collection may be an import error: it proves nothing
+
     def locate(self, root: Path, test_id: str) -> str:
         path, _, rest = test_id.partition("::")
         file = root / path
