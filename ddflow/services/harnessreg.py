@@ -183,6 +183,9 @@ class Hooks:
     deny: str = ""
     #: tool names that run a shell command, besides the common ones (the guard judges their command)
     shell_tools: tuple[str, ...] = ()
+    #: file-write tool name -> the argument keys that name the path it writes, where those are
+    #: outside the common keys (read from a recorded payload, never guessed)
+    write_paths: dict[str, tuple[str, ...]] = field(default_factory=dict)
     session_id: str = ""  #: stdin field that carries the session id
     events: dict[str, str] = field(default_factory=dict)  #: canonical event -> native name
 

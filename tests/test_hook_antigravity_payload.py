@@ -10,6 +10,7 @@ Every mapping is descriptor data (`[hooks.fields] args/command`, `[hooks] shell_
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 from ddflow.api import setup as AS
 from ddflow.services import harnessreg as HR
@@ -72,3 +73,30 @@ def test_the_fieldmap_engine_accepts_the_antigravity_fields_table():
         {k: list(v) for k, v in HR.get("antigravity").hooks.fields.items()}, "antigravity"
     )
     assert fm.args == ("toolCall.args",) and fm.command == ("CommandLine",)
+
+
+FIXTURE = Path(__file__).parent / "fixtures/harness/antigravity-pre-tool-write-file.json"
+
+
+def _recorded(repo, name):
+    """The recorded PreToolUse payload of a file write (agy 1.5.13), its scratch root moved to `repo`."""
+    text = json.dumps(json.loads(FIXTURE.read_text())["payload"])
+    payload = json.loads(text.replace("/scratch/project", str(repo)))
+    payload["toolCall"]["args"]["Path"] = str(repo / name)
+    return payload
+
+
+def test_the_recorded_write_file_call_is_judged_by_its_path_key(repo, monkeypatch):
+    """B-antigravity-write-path-keys: the recorded call is `write_file` with `args.Path` (capital P),
+    a key outside `PATH_KEYS`; it must reach the lease check, not pass unjudged."""
+    from ddflow.services.swarm import lanehooks_check as CK
+
+    monkeypatch.setattr(CK, "_mine", lambda repo, agent: (["src/a.py"], []))
+    p = _recorded(repo, "src/b.py")
+    assert p["toolCall"]["name"] == "write_file"
+    assert _run(repo, p)["result"] == "denied"
+    assert _run(repo, _recorded(repo, "src/a.py"))["result"] == "allowed"
+
+
+def test_the_write_tool_and_its_key_are_descriptor_data():
+    assert HR.get("antigravity").hooks.write_paths == {"write_file": ("Path",)}

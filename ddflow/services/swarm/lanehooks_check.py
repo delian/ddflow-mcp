@@ -21,7 +21,7 @@ import json
 import os
 import re
 import sys
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -119,6 +119,7 @@ def paths_of(
     write_tools: Collection[str] = (),
     args: dict[str, Any] | None = None,
     tool: str = "",
+    write_paths: Mapping[str, Collection[str]] | None = None,
 ) -> list[str]:
     """File paths a tool call may write, read from its arguments (`tool_args`); for Copilot's
     ``apply_patch`` also from the patch's headers, in a bare patch text or a field of one."""
@@ -134,7 +135,8 @@ def paths_of(
         named = _copilot_paths(payload, inp, tool_name, write_tools)
         if named is not None:
             return named
-    return [str(inp[k]) for k in PATH_KEYS if isinstance(inp.get(k), str) and inp[k]]
+    keys = (*PATH_KEYS, *(write_paths or {}).get(tool_name, ()))
+    return [str(inp[k]) for k in keys if isinstance(inp.get(k), str) and inp[k]]
 
 
 def _relative(path: str, cwd: Path, root: Path | None = None) -> str | None:
