@@ -203,3 +203,9 @@ def test_a_singleton_tuple_echo_goes_and_a_comparison_after_the_container_stays(
     assert (
         _sig([head, "a", "assert not ['a'] == ['c', 'd']"])[-1] == "assert not ['a'] == ['c', 'd']"
     )
+
+
+def test_a_repeated_item_needs_a_printed_line_per_repeat():
+    head = "AssertionError: r:"
+    assert _sig([head, "a", "assert not ['a']"]) == [head, "a"]
+    assert _sig([head, "a", "assert not ['a', 'a']"])[-1] == "assert not ['a', 'a']"

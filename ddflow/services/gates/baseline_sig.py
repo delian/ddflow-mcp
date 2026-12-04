@@ -9,6 +9,7 @@ compares conservatively (different)."""
 from __future__ import annotations
 
 import re
+from collections import Counter
 from typing import Any
 
 _ELLIPSIS = "..."
@@ -55,11 +56,13 @@ def _items(line: str) -> list[str]:
     return found
 
 
-def _printed(item: str, lines: set[str]) -> bool:
-    """Is the non-empty ``item`` a whole line among ``lines``? A container's items are the very
-    lines a test joins into its message (``"\\n".join(bad)``), so only an exact line proves one:
-    a path segment, a word inside a longer line or an empty item proves nothing."""
-    return bool(item) and item in lines
+def _covered(items: list[str], lines: Counter[str]) -> bool:
+    """Does every non-empty item of an echo equal a whole line of ``lines``, as many times as the
+    echo holds it? A container's items are the very lines a test joins into its message
+    (``"\\n".join(bad)``), so only an exact line proves one: a path segment, a word inside a longer
+    line or an empty item proves nothing, and a repeated offender needs a line per repeat."""
+    need = Counter(items)
+    return bool(items) and "" not in need and not need - lines
 
 
 def _without_repr(lines: list[str]) -> list[str]:
@@ -68,8 +71,8 @@ def _without_repr(lines: list[str]) -> list[str]:
     message lines do not, whereas one holding an item they lack (a manual multi-line raise whose
     last line is itself an offender) is evidence and is kept, so a new offender never hides."""
     echoes = [x for x in lines if _echo(x)]
-    rest = {x for x in lines if not _echo(x)}
-    gone = [x for x in echoes if (found := _items(x)) and all(_printed(i, rest) for i in found)]
+    rest = Counter(x for x in lines if not _echo(x))
+    gone = [x for x in echoes if _covered(_items(x), rest)]
     return [x for x in lines if not any(x is g for g in gone)]
 
 
