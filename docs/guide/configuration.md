@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1056 knobs across 102 sections, every one documented in place and listed, with its default
+1058 knobs across 102 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -149,8 +149,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=6c00b8ef41e8 -->
-<details><summary>All 1056 knobs across 102 sections</summary>
+<!-- ddflow:begin README/knobs sha=78d209b7ddf5 -->
+<details><summary>All 1058 knobs across 102 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -556,6 +556,8 @@ README, so that a new knob never pushes the front door past its line limit.
 | `lanes.release_max` | `4` |  |
 | `lanes.release_gates` | (long: see `ddflow config --explain`) |  |
 | `lanes.release_machine_gates` | `["standards"]` |  |
+| `lanes.chain_ledger` | `true` |  |
+| `lanes.chain_sticky` | `true` |  |
 | `lanes.chain_max_items` | `6` |  |
 | `lanes.chain_max_est_tokens` | `0` |  |
 | `lanes.chain_exclude_globs` | `[]` |  |
