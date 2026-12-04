@@ -511,8 +511,10 @@ def command_present(
         if not listed and not runner.listing_is_exhaustive():
             return None
         missing = [c for c in cases if c not in listed]
-        if any(runner.names(c, w) for c in missing for w in listed):
-            return None  # a child (`TestA/sub`) of a listed id: listings stop at the parent
-        return not missing
+        # a child (`TestA/sub`) of a listed id is undecided: listings stop at the parent
+        undecided = [c for c in missing if any(runner.names(c, w) for w in listed)]
+        if len(undecided) < len(missing):
+            return False  # some id is surely absent: the conjunction is decided
+        return None if undecided else True
 
     return present

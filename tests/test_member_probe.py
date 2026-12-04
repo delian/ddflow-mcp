@@ -1020,3 +1020,9 @@ def test_a_declared_listing_that_did_not_finish_proves_nothing(monkeypatch, repo
     _listing(monkeypatch, "", outcome="failed")
     present = MP.command_present("go test ./...", None)
     assert present(repo, ["TestNew"]) is None
+
+
+def test_a_definitely_absent_id_decides_over_an_undecidable_subtest(monkeypatch, repo):
+    _listing(monkeypatch, "TestOld\nok  \tpkg\t0.01s\n")
+    present = MP.command_present("go test ./...", None)
+    assert present(repo, ["TestOld/sub", "TestNew"]) is False
