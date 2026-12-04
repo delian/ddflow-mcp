@@ -30,6 +30,7 @@ from api_layer_support import (
 from conftest import run_cli
 
 from ddflow.surfaces.mcp import TOOLS
+from tests import fake_systemd_support
 
 #: How far apart the CLI's and the MCP call's readings of one clock age may be (seconds):
 #: they run one after the other, so a loaded host gives seconds, never minutes.
@@ -126,7 +127,9 @@ def seed_template(tmp_path_factory) -> Path:
 
 
 @pytest.mark.parametrize("tool", sorted(MIGRATED_WIRE_SHAPES))
-def test_a_migrated_tool_reproduces_its_CLI_json_exactly(repo, seed_template, tool):
+def test_a_migrated_tool_reproduces_its_CLI_json_exactly(
+    repo, seed_template, tool, tmp_path, monkeypatch
+):
     """One test for every migration, present and future.
 
     Compares the two payloads WITHOUT indexing into either. The bespoke version of this
@@ -142,6 +145,11 @@ def test_a_migrated_tool_reproduces_its_CLI_json_exactly(repo, seed_template, to
     from ddflow.surfaces.mcp import Server
 
     _seeded_repo(repo, seed_template)
+    scope_name = "ddflow-ci-wire-fixture"
+    if tool == "ddflow_doctor":
+        # Both calls must see the same suite scope even while other lanes run CI.
+        _, taken = fake_systemd_support.install(tmp_path, monkeypatch)
+        taken.write_text(scope_name, encoding="utf-8")
     # A fixed probe result for every companion, so neither surface shells out to detect
     # one. Each probe runs the real tool (npx, docker, ...) with a timeout, and two live
     # probes need not agree: under load one times out (`unknown`) while the other
@@ -189,6 +197,8 @@ def test_a_migrated_tool_reproduces_its_CLI_json_exactly(repo, seed_template, to
         # Document against document: the trailing newline `print` adds and one bounded clock
         # reading (doctor's shard age) are the only permitted differences.
         _same_document(tool, cli_out, text)
+        if tool == "ddflow_doctor":
+            assert f"{scope_name}.scope is still loaded" in text
         assert text.strip(), f"{tool} returned an empty document"
         return
 

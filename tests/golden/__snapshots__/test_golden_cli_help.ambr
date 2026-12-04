@@ -299,7 +299,7 @@
 # ---
 # name: test_help[ddflow bisect]
   '''
-  usage: ddflow bisect [-h] --cmd CMD [--candidates CANDIDATES] [--glob GLOB] [--timeout TIMEOUT] [--repeat REPEAT] [--max-runs MAX_RUNS] victim
+  usage: ddflow bisect [-h] --cmd CMD [--candidates CANDIDATES] [--glob GLOB] [--timeout TIMEOUT] [--repeat REPEAT] [--max-runs MAX_RUNS] [--members MEMBERS] victim
   
   positional arguments:
     victim                the test that fails only after others ran (a test id)
@@ -314,6 +314,8 @@
     --timeout TIMEOUT     seconds per run (default 600)
     --repeat REPEAT       runs per probe; any failure counts
     --max-runs MAX_RUNS   stop after this many runs
+    --members MEMBERS     BASE..HEAD: which change in that range makes the test(s) fail (comma-
+                          separated ids)
   
   '''
 # ---
@@ -757,11 +759,12 @@
 # ---
 # name: test_help[ddflow cleanup]
   '''
-  usage: ddflow cleanup [-h] [--apply]
+  usage: ddflow cleanup [-h] [--apply] [--item ITEM]
   
   options:
-    -h, --help  show this help message and exit
-    --apply     perform the safe actions listed below (default: report only)
+    -h, --help   show this help message and exit
+    --apply      perform the safe actions listed below (default: report only)
+    --item ITEM  With apply, dispose only this finished item's worktree and branch.
   
   Each ddflow worktree, branch and ci scratch tree is classified:
     merged        fully on the base (or only a landed item's merge/pin leftovers): safe to remove
@@ -1964,10 +1967,10 @@
 # ---
 # name: test_help[ddflow lanes]
   '''
-  usage: ddflow lanes [-h] [--approval APPROVAL] [--coordinator] [--all] [--item ITEM] [--text TEXT] [--text-file TEXT_FILE] [--agent-id AGENT_ID] [--brief-path BRIEF_PATH] [--epoch EPOCH] [--tail TAIL] [--since SINCE] [--kind KIND] [--max-tokens MAX_TOKENS] [--check] [--reason REASON] [--restore RESTORE] [--cmd CMD] [--attach] [--watch] [{state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive,owners,adopt,log,pty,parked,park,discard}] [lane]
+  usage: ddflow lanes [-h] [--approval APPROVAL] [--coordinator] [--all] [--item ITEM] [--text TEXT_OR_ITEMS] [--text-file TEXT_FILE] [--agent-id AGENT_ID] [--brief-path BRIEF_PATH] [--epoch EPOCH] [--tail TAIL] [--since SINCE] [--kind KIND] [--max-tokens MAX_TOKENS] [--check] [--reason REASON] [--restore RESTORE] [--cmd CMD] [--attach] [--watch] [{state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive,owners,adopt,assign,log,pty,parked,park,discard}] [lane]
   
   positional arguments:
-    {state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive,owners,adopt,log,pty,parked,park,discard}
+    {state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive,owners,adopt,assign,log,pty,parked,park,discard}
                           state (default), brief <lane>, advise, lead, fleet, resume [<lane>] (no
                           lane: the RESUME LANES plan), ended, owners, adopt <lane>, log <lane>, pty
                           <lane>, parked, park <item>, discard <item> or approve <template>
@@ -1985,11 +1988,12 @@
     --all                 list the gone lanes too and lift the row cap ([output].max_rows)
     --item ITEM           with --coordinator: an item whose blocked-by chain to show; with
                           directive: the lane's item
-    --text TEXT           with directive: the prompt the lane was given; with log: only frames
-                          holding this text
+    --text, --items TEXT_OR_ITEMS
+                          directive prompt, log filter, or ordered item ids for assign
     --text-file TEXT_FILE
                           with directive: read the prompt from this file instead of --text
-    --agent-id AGENT_ID   with directive: the harness agent id of the launched lane
+    --agent-id, --handle AGENT_ID
+                          harness handle for directive or assign
     --brief-path BRIEF_PATH
                           with directive: where the lane's brief file is kept
     --epoch EPOCH         with adopt: the lane's epoch you saw in `lanes owners` (the swap fails if
@@ -3898,6 +3902,20 @@
   
   '''
 # ---
+# name: test_help[ddflow session assign]
+  '''
+  usage: ddflow session assign [-h] --items TEXT [--handle HANDLE] lane
+  
+  positional arguments:
+    lane
+  
+  options:
+    -h, --help       show this help message and exit
+    --items TEXT     ordered item ids, comma-separated
+    --handle HANDLE  native harness handle, if known
+  
+  '''
+# ---
 # name: test_help[ddflow session end]
   '''
   usage: ddflow session end [-h] [--summary SUMMARY] session
@@ -4029,15 +4047,16 @@
 # ---
 # name: test_help[ddflow session]
   '''
-  usage: ddflow session [-h] {start,prompt,message,inbox,receipt,ack,note,adopt-orphans,end,list,show} ...
+  usage: ddflow session [-h] {start,prompt,message,inbox,receipt,ack,note,assign,adopt-orphans,end,list,show} ...
   
   positional arguments:
-    {start,prompt,message,inbox,receipt,ack,note,adopt-orphans,end,list,show}
+    {start,prompt,message,inbox,receipt,ack,note,assign,adopt-orphans,end,list,show}
       message             queue a pending message for another lane (delivery is not acknowledged)
       inbox               pick up instance messages or read retained agent messages
       receipt             Look up the state of a local message as its sender or verified recipient.
       ack                 Acknowledge a local message after pickup as its current verified
                           recipient.
+      assign              record the lane's ordered item chain
       adopt-orphans       attach prompts/notes recorded with no session id to a session
       list                sessions, newest first: agent, span, items, prompts, state
       show                one session: every prompt and note in order, redacted
@@ -5270,6 +5289,7 @@
     'ddflow session',
     'ddflow session ack',
     'ddflow session adopt-orphans',
+    'ddflow session assign',
     'ddflow session end',
     'ddflow session inbox',
     'ddflow session list',

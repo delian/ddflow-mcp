@@ -34,6 +34,6 @@ exempt = "a state change of a record that already exists; it adds no text to com
 [[kind]]
 name = "lease.renewed"
 doc = "A lease was extended."
-fields = { "at" = ["float"], "branch" = ["str"], "event" = ["str"], "globs" = ["list"], "holder" = ["str"], "resources" = ["list"], "session" = ["str"], "worktree" = ["str"] }
-lookup = { "event" = "the id of the lease.acquired event this re-claim renews", "holder" = "an agent id", "session" = "the re-claiming control session's id; empty for a sessionless re-claim" }
+fields = { "at" = ["float"], "branch" = ["str"], "event" = ["str"], "globs" = ["list"], "holder" = ["str"], "optimistic" = ["list"], "resources" = ["list"], "session" = ["str"], "worktree" = ["str"] }
+lookup = { "event" = "the id of the lease.acquired event this re-claim renews", "holder" = "an agent id", "optimistic" = "claimed globs granted after a clean merge probe", "session" = "the re-claiming control session's id; empty for a sessionless re-claim" }
 exempt = "a state change of a record that already exists; it adds no text to compare"

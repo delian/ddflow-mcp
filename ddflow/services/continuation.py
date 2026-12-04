@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -22,12 +23,14 @@ from typing import Any
 from ..adapters.clock import DEFAULT as CLOCK
 from ..config import Config
 from ..core import continuation as C
+from ..core.events import Event
 from ..core.schedule import plan as schedule_plan
 from ..infra.fsio import Unreadable, atomic_write, read_json
 from . import meters, quota
 from . import meters_base as B
 from . import quota_eval as QE
 from .approvals import view as AV
+from .lanes import reuse
 
 STATE_DIR = Path(".ddflow") / "local" / "continuation"
 _SAFE = re.compile(r"[^A-Za-z0-9._-]+")
@@ -168,13 +171,27 @@ def quota_pause(cfg: Config, harness: str) -> str:
 
 
 def gather(
-    repo: Path, cfg: Config, st: Any, *, agent: str, sid: str, harness: str, loop_guard_active: bool
+    repo: Path,
+    cfg: Config,
+    st: Any,
+    *,
+    agent: str,
+    sid: str,
+    harness: str,
+    loop_guard_active: bool,
+    events: Sequence[Event] = (),
 ) -> tuple[C.Inputs, SessionState]:
     session = load_state(repo, sid)
+    held = () if _shared_identity(st, agent, sid) else _held(st, cfg, agent)
+    ready = _ready(st, cfg, agent)
+    if not held:
+        step = reuse.next_for(repo, cfg, events, agent, ready)
+        if step and step.item:
+            ready = (step.item, *(item for item in ready if item != step.item))
     inp = C.Inputs(
         mode=mode_for(cfg, harness, session),
-        held=() if _shared_identity(st, agent, sid) else _held(st, cfg, agent),
-        ready=_ready(st, cfg, agent),
+        held=held,
+        ready=ready,
         quota_pause=quota_pause(cfg, harness),
         waiting=_waiting(st, agent),
         consecutive=session.count,

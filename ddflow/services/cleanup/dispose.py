@@ -11,7 +11,9 @@ from __future__ import annotations
 import contextlib
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from ...config import Config
 from ...core import clock as CK
@@ -21,6 +23,14 @@ from ...infra.log import EventLog
 from ..leaseclock import localize
 from .model import Disposal, _key
 from .stranded import _protected
+
+
+@dataclass(frozen=True)
+class FinishedDisposal:
+    """The confirmed removal target and the reason or follow-up to report."""
+
+    removed: Literal["worktree", "branch", ""] = ""
+    reason: str = ""
 
 
 def record_item_removed(log: EventLog, it) -> None:
@@ -118,8 +128,8 @@ def stands_in(tree: Path, *wheres: Path | None) -> bool:
 
 def dispose_finished(
     repo: Path, cfg: Config, log: EventLog, it: Item, *, callers: tuple[Path | None, ...] = ()
-) -> tuple[bool, str]:
-    """(removed, why kept) for the OWN tree and branch of an item that is finished with:
+) -> FinishedDisposal:
+    """Report disposal of the OWN tree and branch of an item that is finished with:
     done, abandoned or removed (B79319c6ada, B4757c428f4).
 
     The one rule `merge` already follows, for the other ways an item ends. Only what
@@ -129,45 +139,78 @@ def dispose_finished(
     reason says how to look at it; "" means there was nothing to do.
     """
     if not (cfg.worktree.dispose_finished and cfg.worktree.remove_on_merge):
-        return False, ""  # `remove_on_merge = false` is the standing "keep my trees" setting
-    if not it.worktree or it.adopted:
-        return False, ""
+        return (
+            FinishedDisposal()
+        )  # `remove_on_merge = false` is the standing "keep my trees" setting
+    if it.adopted:
+        return FinishedDisposal()
+    if not it.worktree:
+        return _drop_branch(repo, cfg, log, it)
     path = W.load_path(repo, it.worktree)
     if not path.exists():
         return _drop_branch(repo, cfg, log, it)
     if stands_in(path, *callers):
-        return False, (
-            f"worktree {path} kept: you are standing in it, and removing it would leave your "
+        return FinishedDisposal(
+            reason=f"worktree {path} kept: you are standing in it, and removing it would leave your "
             f"shell in a deleted directory. cd {W.repo_root(repo)} -- the next `ddflow brief` "
             f"or `ddflow cleanup --apply` removes it."
         )
-    base = cfg.worktree.base_ref or W.default_branch(repo)
+    base = it.base or cfg.worktree.base_ref or W.default_branch(repo)
     wt = W.Worktree(item=it.id, path=path, branch=it.branch, base=base)
     # late-bound: honours monkeypatch of the package attr
     _dispose_tree = sys.modules[__package__].dispose_tree
 
     gone = _dispose_tree(repo, cfg, log, wt, item=it)
     if gone.removed:
-        return True, (f"branch {it.branch} left: {gone.branch_left}" if gone.branch_left else "")
-    return False, f"worktree {path} and branch {it.branch} kept: {gone.why}"
+        reason = f"branch {it.branch} left: {gone.branch_left}" if gone.branch_left else ""
+        return FinishedDisposal("worktree", reason)
+    return FinishedDisposal(reason=f"worktree {path} and branch {it.branch} kept: {gone.why}")
 
 
-def _drop_branch(repo: Path, cfg: Config, log: EventLog, it: Item) -> tuple[bool, str]:
+def _drop_branch(repo: Path, cfg: Config, log: EventLog, it: Item) -> FinishedDisposal:
     """The branch of an item whose tree is already gone (removed by hand): deleted when it is
     fully merged (`git branch -d` never deletes unmerged work), never while a live lease holds
     it, and named in the answer when it is kept."""
     root = W.repo_root(repo)
     if not it.branch or not W.branch_exists(root, it.branch):
-        return False, ""
+        return FinishedDisposal()
     with log.transaction():
         held = _protected(root, cfg, localize(fold(log.read_all(), strict=False), log, time.time()))
         kind, _why = held.why("", it.branch)
         if kind:
-            return False, ""
-        done = W.git(root, "branch", "-d", it.branch)
+            return FinishedDisposal()
+        base = it.base or cfg.worktree.base_ref or W.default_branch(root)
+        merged = W.git(root, "merge-base", "--is-ancestor", it.branch, base)
+        if merged.code == 1:
+            return FinishedDisposal(
+                reason=f"branch {it.branch} kept: its tip is not merged into {base}"
+            )
+        if not merged.ok:
+            why = (merged.err or merged.out).strip() or f"git exit {merged.code}"
+            return FinishedDisposal(
+                reason=f"branch {it.branch} kept: could not verify merged state against {base}: {why}",
+            )
+        # Git checks the configured upstream when deleting a branch. Use the item's recorded
+        # base for this invocation while keeping Git's own checked-out-worktree check.
+        upstream = f"refs/heads/{base.removeprefix('refs/heads/')}"
+        done = W.git(
+            root,
+            "-c",
+            f"branch.{it.branch}.remote=.",
+            "-c",
+            f"branch.{it.branch}.merge={upstream}",
+            "branch",
+            "-d",
+            "--",
+            it.branch,
+        )
     if done.ok:
-        return False, f"branch {it.branch} removed (its worktree was already gone)"
-    return False, f"branch {it.branch} kept: {(done.err or done.out).strip() or 'not merged'}"
+        return FinishedDisposal(
+            "branch", f"branch {it.branch} removed (its worktree was already gone)"
+        )
+    return FinishedDisposal(
+        reason=f"branch {it.branch} kept: {(done.err or done.out).strip() or 'not merged'}"
+    )
 
 
 def _finish_stamps(log: EventLog) -> dict[str, str]:
@@ -222,8 +265,9 @@ def sweep_finished(
         finished_for = CK.age_s(stamp, now) if stamp else 0.0
         if finished_for < cfg.worktree.sweep_min_age_s:
             continue  # too fresh, or no finish time: the tree may be an agent's cwd
-        removed, why = dispose_finished(repo, cfg, log, it, callers=callers)
-        if removed:
+        disposed = dispose_finished(repo, cfg, log, it, callers=callers)
+        why = disposed.reason
+        if disposed.removed == "worktree":
             out.append(f"removed the finished worktree of {it.id}" + (f"; {why}" if why else ""))
         elif why:
             out.append(f"{it.id}: {why}")
