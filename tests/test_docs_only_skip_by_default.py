@@ -497,6 +497,8 @@ def test_a_format_only_python_change_runs_the_no_test_path(repo):
     it = _worktree_change(repo, "src/mod.py", "x=1\n", "x = 1\n")
     paths = _paths(repo, it)
     assert diff_is_trivial(it, cfg, repo, paths)
+    sc = _scope(repo, cfg)
+    assert sc.scope == "covered", (sc.scope, sc.why)  # the no-run path, not a test selection
     assert TSC._trivial_kind(cfg, it, W.load_path(repo, _state(repo).items["T1"].worktree)) in (
         "docs",
         "comment",
@@ -517,3 +519,54 @@ def test_a_tilde_fenced_doc_example_is_never_trivial():
 def test_an_indented_markdown_code_block_in_a_doc_comment_is_never_trivial():
     old = "/// Adds.\n///\n///     assert_eq!(add(1, 1), 2);\nfn add() {}\n"
     assert _kind("a.rs", old, old.replace("2)", "3)")) == ""
+
+
+def test_tool_read_comments_of_test_runners_and_ts_references_are_never_trivial():
+    for path, a, b in (
+        (
+            "t.test.ts",
+            "// @vitest-environment node\nit();\n",
+            "// @vitest-environment jsdom\nit();\n",
+        ),
+        (
+            "m.ts",
+            '/// <reference path="./a.ts" />\nrun();\n',
+            '/// <reference path="./b.ts" />\nrun();\n',
+        ),
+    ):
+        assert _kind(path, a, b) == "", path
+
+
+def test_a_rust_quote_char_literal_does_not_hide_an_open_string():
+    old = "fn t() -> &'static str { let q = '\"'; let o = \"before\n// old\nafter\"; let r = '\"'; o }\n"
+    assert _kind("a.rs", old, old.replace("old", "new")) == ""
+
+
+def test_a_sphinx_testcode_docstring_edit_is_not_trivial(repo):
+    cfg = _with_ci(Config.load(repo))
+    old = 'def f():\n    """\n    .. testcode::\n\n        assert f() == 2\n    """\n    return 2\n'
+    it = _worktree_change(repo, "src/mod.py", old, old.replace("== 2", "== 3"))
+    assert not diff_is_trivial(it, cfg, repo, _paths(repo, it))
+
+
+def test_every_reader_cut_at_the_budget_runs_the_whole_command_even_with_a_regression_test(
+    repo, monkeypatch
+):
+    cfg = _with_ci(Config.load(repo))
+    cfg.gates.unit_tests_max_files = 1
+    run_cli(repo, "init")
+    for n in ("a", "b"):
+        _commit(
+            repo,
+            f"tests/test_{n}.py",
+            'from pathlib import Path\n\n\ndef test_g():\n    Path("docs/guide.md").read_text()\n',
+        )
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "docs/**")
+    assert run_cli(repo, "claim", "T1", agent="a1")[0] == 0
+    _add_commit(_tree(repo), "docs/guide.md", "words\n")
+    monkeypatch.setattr(TSC, "_regression", lambda st, it: {"tests/test_reg.py"})
+    monkeypatch.setattr(
+        TSC, "tests_reading", lambda cfg, tree, paths: ({}, {"tests/test_a.py": "x"})
+    )
+    sc = _scope(repo, cfg)
+    assert sc.scope == "full", (sc.scope, sc.why)

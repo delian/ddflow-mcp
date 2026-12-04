@@ -301,7 +301,7 @@ def _path_kind(tree, base: str, path: str) -> str:
         if _ast_unchanged(tree, base, [path], docstrings=True):
             # a doctest (`>>>`) in either version is executed by the project's own runner
             both = (_show(tree, base, path) or b"") + (_show(tree, "HEAD", path) or b"")
-            return "" if b">>>" in both else "docstring"
+            return "" if any(m in both for m in (b">>>", b"testcode", b"doctest")) else "docstring"
         return ""
     before, after = _show(tree, base, path), _show(tree, "HEAD", path)
     if before is None or after is None:

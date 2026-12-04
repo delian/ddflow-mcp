@@ -299,7 +299,7 @@ def _inert(cfg, st, it, command: str, tree: Path, lines: int | None) -> Scope:
             changed_lines=lines,
             covered_by="the no-behavior-change check (the diff alters no code)",
         )
-    if not tests:  # readers exist, but every one was cut at the fan-out budget
+    if not picked:  # readers exist, but every one was cut at the fan-out budget
         return Scope(
             "full",
             f"{kind}, but all {len(cut)} test(s) that read it are over the "
