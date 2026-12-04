@@ -131,6 +131,7 @@ suite_scope = "auto"
 full_suite_interval_s = 14400
 full_suite_max_wait_s = 86400
 full_suite_probe_max = 40
+full_suite_bug_max = 5
 covering_run_max = 20
 guard_budget_s = 1200
 guard_test_max_s = 1.0

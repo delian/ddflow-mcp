@@ -18,5 +18,11 @@ unavailable run, a pass that ran no test, a failure the runner cannot name: ever
 stays awaiting and all are named as suspects. Nobody is passed on a guess, and an unavailable run
 is retried after a quarter of the interval.
 
-`ddflow ci deferred` lists what awaits a run; `ddflow ci deferred --full` (MCP: `ddflow_ci`
+`ddflow ci deferred` lists what awaits a run; `ddflow ci deferred --run` (MCP: `ddflow_ci`
 action `deferred`, `full`) runs it now.
+
+Every merge leaves a request (when the deferral is on and a `[test_runner]` adapter reads the
+unit_tests command); the requests live in `.ddflow/local/deferred.json`, changed under a file
+lock. The scheduled run is started by `ddflow ci deferred --run` (cron, a lane, or by hand); a
+tick from brief and session start is still to come. `[ci].full_suite_bug_max` bounds the bugs one
+failed run files; the failures of files left out are named in the first.

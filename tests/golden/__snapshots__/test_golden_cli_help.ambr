@@ -694,14 +694,14 @@
 # ---
 # name: test_help[ddflow ci]
   '''
-  usage: ddflow ci [-h] [--ref REF] [--base BASE] [--command COMMAND] [--full] [--stage STAGE] [--result {passed,failed}] [--report REPORT] [--sha SHA] [--timeout TIMEOUT] [--list-guards] [{run,status,record,failed-first,log,deferred}]
+  usage: ddflow ci [-h] [--ref REF] [--base BASE] [--command COMMAND] [--full] [--stage STAGE] [--result {passed,failed}] [--report REPORT] [--sha SHA] [--timeout TIMEOUT] [--run] [--list-guards] [{run,status,record,failed-first,log,deferred}]
   
   positional arguments:
     {run,status,record,failed-first,log,deferred}
                           run: check the merge result; status (default): what would run, and whether
                           it can; failed-first: the tests the next run of the item puts first; log:
                           the newest kept full-output logs of the item; deferred: the merges
-                          awaiting the scheduled whole-suite run (--full runs it now)
+                          awaiting the scheduled whole-suite run (--run runs it now)
   
   options:
     -h, --help            show this help message and exit
@@ -717,6 +717,8 @@
     --sha SHA             record: the commit that was checked
     --timeout TIMEOUT     run: seconds this run may take instead of [ci].timeout_s (at most
                           [gates].max_run_timeout_s)
+    --run                 deferred: run the scheduled whole-suite run now instead of only listing
+                          what awaits it
     --list-guards         print the guard tier a selected run takes for every item: each test file,
                           what it cost, why it is in, and what the budget left out
   

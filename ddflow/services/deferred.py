@@ -20,13 +20,14 @@ caller), the member probe, and one local JSON store (`Store`) written atomically
 
 from __future__ import annotations
 
+import contextlib
 import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..adapters.fsio import atomic_write
+from ..adapters.fsio import atomic_write, file_lock
 from .ci import member_probe as MP
 from .ci.member_probe import FOUND, Culprit
 
@@ -92,16 +93,16 @@ def due(
     """``(due, why)``: a run is due when something awaits one and the knob is on, and either the
     suite slot is idle and ``interval_s`` has passed since the last run, or the oldest request has
     waited ``max_wait_s`` (a busy slot does not hold that one back). A run that came back
-    unavailable is not retried before a quarter of the interval."""
+    unavailable is not retried before a quarter of the interval, the max wait included."""
     if not requests:
         return False, "no merge awaits a full run"
     if interval_s <= 0:
         return False, "[ci].full_suite_interval_s = 0: the deferred run is off"
+    if last_unavailable and now - last_unavailable < interval_s * RETRY_SHARE:
+        return False, "the last run was unavailable; retrying after a quarter of the interval"
     oldest = min(r.at for r in requests)
     if max_wait_s > 0 and now - oldest >= max_wait_s:
         return True, f"the oldest request has waited {int(now - oldest)} s (max {int(max_wait_s)})"
-    if last_unavailable and now - last_unavailable < interval_s * RETRY_SHARE:
-        return False, "the last run was unavailable; retrying after a quarter of the interval"
     if not idle:
         return False, "the suite slot is busy"
     if now - last_start < interval_s:
@@ -203,14 +204,23 @@ def bug_plans(
     for test_id in failing:
         by_file.setdefault(runner.file_of(test_id), []).append(test_id)
     plans = []
-    for file, ids in list(by_file.items())[: max(cap, 0)]:
+    kept = list(by_file.items())[: max(cap, 0)]
+    rest = [i for f, ids in list(by_file.items())[max(cap, 0) :] for i in ids]
+    for n, (file, own) in enumerate(kept):
         names = ", ".join(suspects) or "unknown"
+        # the cap leaves files out: the first bug names their failures
+        ids = [*own, *rest] if n == 0 else own
         plans.append(
             BugPlan(
                 file=file,
                 ids=tuple(ids),
                 suspects=tuple(suspects),
-                title=f"deferred full run: {file} fails ({len(ids)} test(s)); suspects: {names}",
+                title=f"deferred full run: {file} fails ({len(ids)} test(s)); suspects: {names}"
+                + (
+                    f" (+{len(rest)} failure(s) in {len(by_file) - len(kept)} more file(s))"
+                    if n == 0 and rest
+                    else ""
+                ),
             )
         )
     return plans
@@ -231,9 +241,12 @@ def default_search(repo: Path, base_sha: str, requests: Sequence[Request], cap: 
 
 
 class Store:
-    """The pending requests and the last run's times, in one small JSON file. A damaged or
-    absent file reads as empty (a lost request is rediscovered from the awaiting gates; a crash
-    here must not stop a merge)."""
+    """The pending requests and the last run's times, in one small JSON file. Every change is a
+    read-modify-write under an exclusive file lock (a merge adds while the detached run settles).
+    A damaged file is moved aside to ``<name>.corrupt`` and read as empty: a lost request is
+    rediscovered from the awaiting gates, and a crash here must not stop a merge."""
+
+    LOCK_WAIT_S = 10.0
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
@@ -241,17 +254,26 @@ class Store:
     def _read(self) -> dict[str, Any]:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
         except (OSError, ValueError):
+            with contextlib.suppress(OSError):
+                self.path.replace(self.path.with_name(self.path.name + ".corrupt"))
             return {}
         return data if isinstance(data, dict) else {}
 
-    def _write(self, data: dict[str, Any]) -> None:
+    def _change(self, edit: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write(self.path, json.dumps(data, sort_keys=True))
+        with file_lock(self.path.with_name(self.path.name + ".lock"), self.LOCK_WAIT_S):
+            atomic_write(self.path, json.dumps(edit(self._read()), sort_keys=True))
+
+    @staticmethod
+    def _rows(data: Mapping[str, Any]) -> list[dict[str, Any]]:
+        return [r for r in data.get("requests", []) if isinstance(r, dict)]
 
     def requests(self) -> list[Request]:
         out = []
-        for row in self._read().get("requests", []):
+        for row in self._rows(self._read()):
             try:
                 out.append(Request(str(row["item"]), str(row["sha"]), float(row["at"])))
             except (KeyError, TypeError, ValueError):
@@ -259,18 +281,23 @@ class Store:
         return sorted(out, key=lambda r: r.at)
 
     def add(self, request: Request) -> None:
-        data = self._read()
-        rows = [r for r in data.get("requests", []) if isinstance(r, dict)]
-        if any(r.get("item") == request.item and r.get("sha") == request.sha for r in rows):
-            return  # the same merge: one request
-        rows.append({"item": request.item, "sha": request.sha, "at": request.at})
-        self._write({**data, "requests": rows})
+        def edit(data: dict[str, Any]) -> dict[str, Any]:
+            rows = self._rows(data)
+            if any(r.get("item") == request.item and r.get("sha") == request.sha for r in rows):
+                return data  # the same merge: one request
+            rows.append({"item": request.item, "sha": request.sha, "at": request.at})
+            return {**data, "requests": rows}
+
+        self._change(edit)
 
     def settle(self, items: Sequence[str]) -> None:
-        data = self._read()
         gone = set(items)
-        rows = [r for r in data.get("requests", []) if r.get("item") not in gone]
-        self._write({**data, "requests": rows})
+        self._change(
+            lambda data: {
+                **data,
+                "requests": [r for r in self._rows(data) if r.get("item") not in gone],
+            }
+        )
 
     def last_start(self) -> float:
         return float(self._read().get("last_start", 0.0) or 0.0)
@@ -279,7 +306,7 @@ class Store:
         return float(self._read().get("last_unavailable", 0.0) or 0.0)
 
     def note_start(self, at: float) -> None:
-        self._write({**self._read(), "last_start": at})
+        self._change(lambda data: {**data, "last_start": at})
 
     def note_unavailable(self, at: float) -> None:
-        self._write({**self._read(), "last_unavailable": at})
+        self._change(lambda data: {**data, "last_unavailable": at})

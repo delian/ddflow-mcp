@@ -1,3 +1,3 @@
 [exempt]
 "ddflow/services/deferred.py:RETRY_SHARE" = "the share of [ci].full_suite_interval_s an unavailable deferred run waits before retrying: derived from that knob, a quarter so a broken suite is not retried every tick"
-"ddflow/services/deferred.py:DEFAULT_BUG_CAP" = "the most failing test files one deferred run files a bug for (the rest are named in the first): a bound on filed records, not a workload setting"
+"ddflow/services/deferred.py:DEFAULT_BUG_CAP" = "only the default of the bug_plans keyword; the run passes [ci].full_suite_bug_max"

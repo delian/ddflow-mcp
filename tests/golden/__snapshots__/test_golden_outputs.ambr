@@ -1241,6 +1241,10 @@
           spend narrowing the failing test ids over the covered merges (default 40; 0
           = no search: every covered merge stays awaiting and is named a suspect). A
           runner that cannot narrow by test id never searches.
+      ci.full_suite_bug_max = 5   [default]
+          At most this many bugs one failed deferred whole-suite run files (default
+          5), one per failing test file; the failures of the files left out are named
+          in the first bug.
       ci.covering_run_max = 20   [default]
           How many recorded whole-suite `unit_tests` runs of OTHER items `ddflow gate
           run <merged item> unit_tests` examines (newest first) for one that settles

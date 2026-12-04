@@ -226,7 +226,9 @@ def test_one_bug_per_failing_test_file_naming_the_suspects_capped():
         cap=2,
     )
     assert [p.file for p in got] == ["a/t.go", "b/u.go"]  # capped, one per file
-    assert got[0].ids == ("a/t.go::T1", "a/t.go::T2")
+    # the cap left c/v.go out: the first bug names its failure too
+    assert got[0].ids == ("a/t.go::T1", "a/t.go::T2", "c/v.go::T4")
+    assert "+1 failure(s) in 1 more file(s)" in got[0].title
     assert got[0].suspects == ("m1", "m2")
     assert "m1" in got[0].title and "a/t.go" in got[0].title
 
@@ -413,3 +415,93 @@ def test_the_api_names_a_failing_test_of_a_shell_suite(repo):
     D.Store(repo / ".ddflow" / "local" / "deferred.json").add(D.Request("T1", sha, 1.0))
     out = cirun.deferred(repo, run=True)
     assert out.data["ran"] and out.data["state"] == "failed", out.data
+
+
+# --- review fixes --------------------------------------------------------------------------
+
+
+def test_the_unavailable_backoff_holds_even_when_the_max_wait_has_passed():
+    kw = {"requests": _reqs("a"), "interval_s": 14_400, "max_wait_s": 86_400, "idle": True}
+    # the request is overdue, but the run was unavailable a moment ago
+    got, why = D.due(now=90_000, last_start=0, last_unavailable=89_900, **kw)
+    assert got is False and "unavailable" in why
+    assert D.due(now=89_900 + 3_700, last_start=0, last_unavailable=89_900, **kw)[0]
+
+
+def test_an_unavailable_run_does_not_use_up_the_interval(tmp_path):
+    got, store, *_ = _tick(tmp_path, _reqs("a"), _run("unavailable", "x"), now=100_000.0)
+    assert got.ran and store.last_start() == 0.0 and store.last_unavailable() == 100_000.0
+    later, *_ = _tick(tmp_path, [], _run("passed", "1 passed"), now=100_000.0 + 3_700)
+    assert later.ran  # a quarter of the interval is enough to retry
+
+
+def test_a_recent_run_holds_the_next_one_back_even_when_idle(tmp_path):
+    store = D.Store(tmp_path / "d.json")
+    store.add(D.Request("a", "1" * 40, 99_900.0))
+    store.note_start(99_000.0)
+    from ddflow.services.ci import deferred_run as DR
+
+    got = DR.tick(
+        now=100_000.0, store=store, interval_s=14_400, max_wait_s=86_400, idle=True,
+        command="fake-test", env={}, runner=FakeTestRunner(), is_ancestor=lambda s: True,
+        execute=lambda c, e: pytest.fail("must not run"), search=lambda f: None,
+        record=lambda *a: None, file_bug=lambda p: None,
+    )  # fmt: skip
+    assert not got.ran and "ago" in got.why
+
+
+def test_a_damaged_store_is_moved_aside_and_a_later_write_keeps_working(tmp_path):
+    path = tmp_path / "d.json"
+    path.write_text("{ not json", "utf-8")
+    store = D.Store(path)
+    store.add(D.Request("a", "1" * 40, 1.0))
+    assert [r.item for r in store.requests()] == ["a"]
+    assert (tmp_path / "d.json.corrupt").exists()
+
+
+def test_a_junk_row_in_the_store_does_not_stop_a_settle(tmp_path):
+    import json
+
+    path = tmp_path / "d.json"
+    path.write_text(
+        json.dumps({"requests": [{"item": "m", "sha": "s", "at": 1.0}, "junk"]}), "utf-8"
+    )
+    D.Store(path).settle(["m"])
+    assert D.Store(path).requests() == []
+
+
+def test_concurrent_adds_lose_no_request(tmp_path):
+    import threading
+
+    path = tmp_path / "d.json"
+    threads = [
+        threading.Thread(target=lambda n=n: D.Store(path).add(D.Request(f"i{n}", f"{n:040d}", n)))
+        for n in range(8)
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(D.Store(path).requests()) == 8
+
+
+def test_a_merge_leaves_a_request_only_when_a_runner_reads_the_suite(repo):
+    from ddflow.config import Config
+    from ddflow.services.ci import deferred_run as DR
+
+    _suite_repo(repo, "echo 'ok 1 - a'\n")
+    cfg = Config.load(repo)
+    assert DR.request_after_merge(repo, cfg, "T1", "a" * 40, 5.0) is True
+    assert [r.item for r in DR.store_for(repo).requests()] == ["T1"]
+    (repo / ".ddflow" / "config.toml").write_text(
+        "[gate.unit_tests]\ncommand = 'make check'\n", "utf-8"
+    )
+    assert DR.request_after_merge(repo, Config.load(repo), "T2", "b" * 40, 6.0) is False
+    (repo / ".ddflow" / "config.toml").write_text("[ci]\nfull_suite_interval_s = 0\n", "utf-8")
+    assert DR.request_after_merge(repo, Config.load(repo), "T3", "c" * 40, 7.0) is False
+
+
+def test_the_status_line_without_a_deadline_says_so():
+    from ddflow.services.ci import deferred_run as DR
+
+    assert "no deadline" in DR.awaiting_line(_reqs("a"), now=1e9, max_wait_s=0)

@@ -511,9 +511,16 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         search=search,
         record=record_item,
         file_bug=file_bug,
+        bug_cap=cfg.ci.full_suite_bug_max,
         force=run,
     )
     state = result.verdict.state if result.verdict else ""
+    after = store.requests()  # what still awaits a run now, not before this one
+    info = {
+        **info,
+        "pending": [r.item for r in after],
+        "line": DR.awaiting_line(after, now=now, max_wait_s=wait),
+    }
     return O.ok(
         "ci.deferred",
         ran=result.ran,
