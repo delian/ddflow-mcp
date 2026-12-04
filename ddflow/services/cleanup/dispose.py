@@ -104,13 +104,18 @@ def dispose_tree(
             if not r.ok:
                 return Disposal("failed", (r.err or r.out).strip() or f"git exit {r.code}")
         else:  # drop git's registration of the missing tree too, so a new claim can add it
-            W.git(root, "worktree", "prune")
+            pruned = W.git(root, "worktree", "prune")
+            if not pruned.ok:
+                return Disposal(
+                    "failed",
+                    f"{wt.path} is gone but git could not prune its registration: "
+                    f"{(pruned.err or pruned.out).strip() or f'git exit {pruned.code}'}",
+                )
         try:
             with log.transaction():
-                if item is not None:
-                    record_item_removed(log, item)
-                else:
-                    record_removed(log, root, str(wt.path))
+                # path-conditional, read afresh: an item rebound to another tree while the
+                # removal ran keeps its new binding
+                record_removed(log, root, str(wt.path))
         except AppendLockTimeout:
             # visible stop, not silence: the tree is gone, the fold still points at it. A retry
             # only records it (the tree is already gone).

@@ -615,3 +615,25 @@ def test_a_claim_that_outwaits_a_removal_could_not_run_and_holds_no_lease(repo):
     assert code == 2 and "still being removed" in out + err, (code, out, err)
     assert _item(repo).lease is None, "the refused claim left a lease"
     assert tree.exists()
+
+
+def test_an_item_rebound_during_the_removal_keeps_its_new_tree(repo, monkeypatch):
+    """The removal runs without the log lock, so the item may be bound to ANOTHER tree meanwhile;
+    recording the removal must not clear that newer binding."""
+    tree = _released_tree(repo)
+    wt, cfg = _wt(repo, tree), Config.load(repo)
+    item = _item(repo)
+    real_remove = W.remove
+
+    def rebind_then_remove(*args, **kwargs):
+        EventLog(repo, "other").append(
+            "worktree.created",
+            "T1",
+            {"path": "elsewhere", "branch": "ddflow/T1-b", "base": "main", "base_sha": ""},
+        )
+        return real_remove(*args, **kwargs)
+
+    monkeypatch.setattr(W, "remove", rebind_then_remove)
+    d = C.dispose_tree(repo, cfg, EventLog(repo, "d"), wt, item=item)
+    assert d.removed, d
+    assert _recorded_tree(repo) == "elsewhere", "the removal erased the item's newer tree"
