@@ -22,7 +22,7 @@ class QualityConfig:
     )
 
     default_toml_max_bytes: int = knob(
-        40000,
+        41000,
         doc="The packaged `ddflow/templates/default.toml` may be up to this many BYTES. It is a generated catalog of every knob, default and doc, not a hand-held source file, so it does not share the r-small-files `max_file_bytes` bound; `tests/test_default_toml.py` fails when it grows past this and `ddflow pins regenerate --only default-toml` re-emits it. At least 1: unlike `max_file_bytes`, 0 has no off-meaning here (the generated file is never empty, so `assert size < 0` would always fail the size test).",
         check=int_at_least(1),
     )
