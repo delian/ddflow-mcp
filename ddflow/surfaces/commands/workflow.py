@@ -227,10 +227,10 @@ def _workflow_state(a, c: Ctx) -> int:
     o = out.data
     wf, q, proj = o["workflow"], o["task_queue"], o["project"]
     cap_lines = []
-    if q["held_by_cap"]:
+    if held_by_cap := q.get("held_by_cap"):
         cap_lines = [
             f"## Held by the cap ({o['blockers']['capped']})",
-            *[f"  - {t['id']}: {t['title']}" for t in q["held_by_cap"]],
+            *[f"  - {t['id']}: {t['title']}" for t in held_by_cap],
         ]
     lines = [
         "# Workflow state",

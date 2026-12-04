@@ -22,6 +22,7 @@ def test_state_reports_queue_and_diagram_as_json(repo):
     o = json.loads(out)
     assert [t["id"] for t in o["task_queue"]["ready"]] == ["T1"]
     assert o["task_queue"]["blocked"][0]["id"] == "T2"
+    assert "held_by_cap" not in o["task_queue"]
     assert o["workflow_diagram"].startswith("flowchart LR")
     assert o["project"]["tasks"].get("open") == 2
 
@@ -46,13 +47,20 @@ def test_state_distinguishes_the_capacity_hold_from_a_dependency(repo):
     queue = overview["task_queue"]
     assert queue["blocked"] == [{"id": "T3", "reason": "deps", "waiting_on": ["T1"]}]
     assert queue["blocked_total"] == overview["blockers"]["count"] == 1
-    assert [item["id"] for item in queue["held_by_cap"]] == ["T2"]
+    [held] = queue["held_by_cap"]
+    assert held["id"] == "T2"
+    assert "waiting_on" not in held
     assert overview["blockers"]["capped"] == 1
 
     code, out, err = run_cli(repo, "workflow", "state")
     assert code == 0, out + err
-    assert "## Held by the cap (1)\n  - T2: title T2" in out
-    assert "## Blocked (1)\n  - T3: deps T1" in out
+    assert (
+        "## Held by the cap (1)\n"
+        "  - T2: title T2\n"
+        "## Blocked (1)\n"
+        "  - T3: deps T1\n"
+        "## Open bugs (0)\n"
+    ) in out
 
 
 def test_state_prose_lists_names_and_open_bugs(repo):
