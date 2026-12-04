@@ -7,6 +7,7 @@ A read verb (r-read-verbs-read-only): it appends nothing. The choice is
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,8 @@ from ...services import flowstate as FL
 from ...services import modelreg
 from ...services.lanes import launch as LN
 from ...services.lanes import launch_template as T
+from ...services.lanes import owner as OW
+from ...services.lanes import reuse
 from ...services.swarm import dispatch as D
 from ...services.swarm import ledger as LG
 from ...services.swarm import score
@@ -141,7 +144,6 @@ def _candidates(p: Any, st: State, cfg: Config, c: Caps, live: dict[str, Any]) -
 
 
 def _ask(
-    repo: Path,
     log: Any,
     cfg: Config,
     st: State,
@@ -149,15 +151,44 @@ def _ask(
     lane: str,
     ids: list[str],
     *,
+    agent: str,
     slots: D.Slots,
     phase: str,
     now: float,
 ) -> D.Answer:
     w, bounds = Weights.from_config(cfg), D.Bounds.from_config(cfg)
-    if D.gaps(src) or slots.held():  # no item is offered: do not fold the whole log for it
+    missing = D.gaps(src)
+    native_hint = (
+        cfg.lanes.chain_ledger
+        and cfg.lanes.chain_sticky
+        and lane == agent
+        and src.template is None
+        and not src.defect
+        and not src.live
+    )
+    if slots.held() or (missing and not native_hint):
         return D.pull_for(lane, src, (), score.World(), w, slots, bounds)
-    world, items = _world_and_items(log.read_all(), cfg, st, ids, phase, now)
-    return D.pull_for(lane, src, items, world, w, slots, bounds)
+    events = log.read_all()
+    step = reuse.next_for(log.root, cfg, events, lane, ids)
+    if missing:
+        answer = D.pull_for(lane, src, (), score.World(), w, slots, bounds)
+        # A controller-assigned native lane can see its recorded step without
+        # implying that it has a scored offer or an approved launch template.
+        owner = OW.latest(events).get(lane) if step else None
+        if step and owner and step.assignment.controller == owner.session:
+            answer = replace(answer, why=(step.explanation(), *answer.why))
+        return answer
+    world, items = _world_and_items(events, cfg, st, ids, phase, now)
+    return D.pull_for(
+        lane,
+        src,
+        items,
+        world,
+        w,
+        slots,
+        bounds,
+        chain_step=(step.item, step.explanation()) if step else None,
+    )
 
 
 def next_lane(
@@ -197,13 +228,13 @@ def next_lane(
     c = caps(st, cfg, live, parallel)
     ids = _candidates(p, st, cfg, c, live)
     a = _ask(
-        repo,
         log,
         cfg,
         st,
         _source(repo, cfg, st, lane, now),
         lane,
         ids,
+        agent=me,
         slots=_slots(c, parallel.reason, ids),
         phase=phase,
         now=now,
