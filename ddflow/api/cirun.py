@@ -8,21 +8,33 @@ import os
 import time
 from pathlib import Path
 
+from ..adapters.clock import DEFAULT as CLOCK
 from ..core import outcome as O
 from ..core.globs import match
 from ..infra import worktree as W
 from ..services import ci as CI
 from ..services import ci_marker as CM
+from ..services import deferred as D
+from ..services import mainwatch as MW
+from ..services import suitelock as SL
+from ..services import testrunner as TRN
 from ..services.ci import admission as AD
+from ..services.ci import deferred_run as DR
 from ..services.ci import failed_first as FF
+from ..services.ci import member_probe as MP
 from ..services.ci import outlog as OL
+from ..services.ci.scratch import merge_tree
 from ..services.flakes import failed_tests
 from ..services.gates import baseline as BL
+from ..services.gates import runner as GR
+from ..services.gates.defs import GateDef, load_gates
 from ..services.gates.handrecord import CI_RUN
 from ..services.schedule import record_count_cadence
 from ._base import _load
+from ._dedupe import Answer
 from .ci import lease_tick, status
 from .gates import Evidence, record
+from .knowledge import bug_found
 
 #: Set by `gate run` in the environment of the command it runs: the gate that will record
 #: the outcome itself, so a nested `ddflow ci run` must not record it a second time.
@@ -413,19 +425,6 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
     """The `ddflow_ci` action `deferred`: the merges awaiting the scheduled whole-suite run and,
     with ``run`` (or when one is due), the run itself (CI-main-deferred-full). The suite is the
     project's own unit_tests command, read through the `[test_runner]` adapter."""
-    from ..adapters.clock import DEFAULT as CLOCK
-    from ..services import deferred as D
-    from ..services import mainwatch as MW
-    from ..services import suitelock as SL
-    from ..services import testrunner as TRN
-    from ..services.ci import deferred_run as DR
-    from ..services.ci import member_probe as MP
-    from ..services.ci.scratch import merge_tree
-    from ..services.gates import runner as GR
-    from ..services.gates.defs import GateDef, load_gates
-    from ._dedupe import Answer
-    from .knowledge import bug_found
-
     _log, cfg, _st = _load(repo, agent)
     store = D.Store(repo / ".ddflow" / "local" / "deferred.json")
     now = CLOCK.wall()
@@ -527,6 +526,39 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
     )
 
 
+def _read_action(
+    repo: Path,
+    action: str,
+    *,
+    ref: str,
+    base: str,
+    command: str,
+    full: bool,
+    timeout_s: int | None,
+    agent: str,
+    called_from: Path | None,
+) -> O.Outcome | None:
+    """The `ddflow_ci` actions that do not run the checks (None: not one of them)."""
+    stray = bool(base or command or timeout_s is not None)
+    if action == "failed-first":
+        if stray or full:
+            return O.refused("ci", "base, command, full and timeout are for action=run")
+        return failed_first(repo, ref=ref, agent=agent)
+    if action == "log":
+        if stray or full:
+            return O.refused("ci", "base, command, full and timeout are for action=run")
+        return output_logs(repo, ref=ref, agent=agent, where=called_from)
+    if action == "deferred":
+        if stray or ref:
+            return O.refused("ci", "base, command, ref and timeout are for action=run")
+        return deferred(repo, run=full, agent=agent)
+    if action == "status":
+        if stray or ref not in ("", "HEAD"):
+            return O.refused("ci", "ref, base, command and timeout are for action=run")
+        return status(repo, agent=agent)
+    return None
+
+
 def ci_tool(
     repo: Path,
     *,
@@ -556,22 +588,12 @@ def ci_tool(
             timeout_s=timeout_s,
             record_full=explicit_ref,
         )
-    if action == "failed-first":
-        if base or command or full or timeout_s is not None:
-            return O.refused("ci", "base, command, full and timeout are for action=run")
-        return failed_first(repo, ref=ref, agent=agent)
-    if action == "log":
-        if base or command or full or timeout_s is not None:
-            return O.refused("ci", "base, command, full and timeout are for action=run")
-        return output_logs(repo, ref=ref, agent=agent, where=called_from)
-    if action == "deferred":
-        if base or command or ref or timeout_s is not None:
-            return O.refused("ci", "base, command, ref and timeout are for action=run")
-        return deferred(repo, run=full, agent=agent)
-    if action == "status":
-        if base or command or ref not in ("", "HEAD") or timeout_s is not None:
-            return O.refused("ci", "ref, base, command and timeout are for action=run")
-        return status(repo, agent=agent)
+    got = _read_action(
+        repo, action, ref=ref, base=base, command=command, full=full, timeout_s=timeout_s,
+        agent=agent, called_from=called_from,
+    )  # fmt: skip
+    if got is not None:
+        return got
     return O.refused(
         "ci", f"unknown action {action!r}: run | status | failed-first | log | deferred"
     )

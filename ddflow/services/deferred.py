@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from ..adapters.fsio import atomic_write
+from .ci import member_probe as MP
 from .ci.member_probe import FOUND, Culprit
 
 PASSED = "passed"
@@ -218,8 +219,6 @@ def bug_plans(
 def default_search(repo: Path, base_sha: str, requests: Sequence[Request], cap: int, run: Any):
     """The real member search over the covered merges, bounded by ``cap`` probe runs. ``run`` is
     `member_probe.command_runner(...)`, which narrows by id through the adapter."""
-    from .ci import member_probe as MP
-
     members = [MP.Member(r.item, r.sha) for r in requests]
 
     def search(failing: list[str]) -> Culprit:
@@ -241,7 +240,7 @@ class Store:
 
     def _read(self) -> dict[str, Any]:
         try:
-            data = json.loads(self.path.read_text("utf-8"))
+            data = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
         return data if isinstance(data, dict) else {}
