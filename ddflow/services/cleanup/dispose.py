@@ -76,8 +76,9 @@ def dispose_tree(
       caller measured the tree itself.
     * ``landed_tip`` is the weaker proof (a landed item's merge/pin leftovers are the only
       commits up to that commit): not forced, so git refuses a file written after the caller's check itself.
-    * **Logged**: a removal that worked appends `worktree.removed` -- for ``item`` when given,
-      else for every item whose recorded tree is this path (B5e83fb22cb).
+    * **Logged**: a removal that worked appends `worktree.removed` for every item still bound to
+      this path, read afresh after the removal (B5e83fb22cb): an item rebound to another tree
+      meanwhile, ``item`` included, keeps its newer binding.
 
     ``log`` None is a project that keeps no event log: no lock, no guard, nothing to record.
     """

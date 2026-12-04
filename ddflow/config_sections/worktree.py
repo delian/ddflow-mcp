@@ -17,6 +17,10 @@ def _behind_ignore_globs_problem(v: object) -> str:
     return "" if ok else "a list of non-empty path/glob strings"
 
 
+#: The longest a bounded wait may be configured (a day): never inf, never unbounded.
+MAX_WAIT_S = 86400
+
+
 @declare("worktree")
 @dataclass
 class WorktreeConfig:
@@ -71,7 +75,7 @@ class WorktreeConfig:
         doc="How long a claim waits for the removal of the very worktree it would bind (`dispose_tree` removes a tree without holding the event log's append lock, under a per-tree reservation) before it stops with a message to retry. Bounded on purpose; a removal of a large tree can take minutes.",
         check=lambda v: (
             ""
-            if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 86400
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= MAX_WAIT_S
             else "must be a number from 0 to 86400 (a bounded wait: never inf or nan)"
         ),
     )
