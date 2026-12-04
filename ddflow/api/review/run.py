@@ -141,13 +141,7 @@ def review(  # noqa: PLR0913 -- what to diff is one of commit | branch | the ite
 
 
 def _review_edits(revs, tree: Path, head: str, source: _ReviewSource | None, delta: bool):
-    if (
-        head
-        and source is not None
-        and source.refusal is None
-        and not source.branch
-        and revs
-    ):
+    if head and source is not None and source.refusal is None and not source.branch and revs:
         return _capture_review_edits(
             tree,
             head,

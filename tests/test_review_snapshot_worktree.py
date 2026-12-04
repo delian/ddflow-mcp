@@ -283,9 +283,7 @@ def test_http_review_records_path_before_author_saves_after_diff(repo, monkeypat
     assert path.read_text() == "VALUE = 3\n"
 
 
-def test_http_review_diff_and_path_evidence_agree_when_author_saves_before_diff(
-    repo, monkeypatch
-):
+def test_http_review_diff_and_path_evidence_agree_when_author_saves_before_diff(repo, monkeypatch):
     tree = _claim_change(repo, "unused")
     (repo / ".ddflow" / "config.toml").write_text(
         '[[reviewer]]\nname = "r"\nkind = "openai"\n'
