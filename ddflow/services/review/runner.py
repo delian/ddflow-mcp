@@ -16,10 +16,12 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
+from ...config import Config
 from ...core import blobref as B
 from ...core import unidiff
 from ...core.digest import content_digest
 from .. import prompts as PR
+from ..redact_report import session_patterns
 from . import checklist as CK
 from .engine import (
     TRUNCATED,
@@ -313,6 +315,14 @@ def _name_unreviewed(res: ReviewResult) -> None:
     res.reason = "\n".join([*([res.reason] if res.reason else []), head, *lines])
 
 
+def _error_secret_patterns(rev: Reviewer, repo: Path | None, cfg: Config | None) -> tuple[str, ...]:
+    if rev.kind == "command":
+        return ()
+    if cfg is None and repo is not None:
+        cfg = Config.load(repo)
+    return tuple(session_patterns(cfg))
+
+
 def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
     rev: Reviewer,
     diff: str,
@@ -321,6 +331,7 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
     context: str = "",
     repo: Path | None = None,
     tree: Path | None = None,
+    cfg: Config | None = None,
     prompt_overrides: dict[str, str] | None = None,
     only: list[int] | None = None,
     on_progress: Callable[[str], None] | None = None,
@@ -341,6 +352,8 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
     caller can keep the finding bodies even if the run is cut short (bug B206).
     ``tree`` is the working tree under review: a command reviewer must leave it as it
     found it, and only it is watched (B708761957b).
+    ``cfg`` supplies the existing project redaction policy for HTTP errors. Without it,
+    load the policy from ``repo``, or use the shipped defaults if no repo was supplied.
     ``manifest`` (``review_manifest.build``) lists the whole change; every chunk's prompt
     carries it, so a reviewer can check what a sibling chunk adds.
     ``only`` names the chunks (1-based, as a full run numbers them) to send; the rest
@@ -360,6 +373,7 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
         if problem is not None:
             return problem
 
+        secret_patterns = _error_secret_patterns(rev, repo, cfg)
         stripped = strip_hunk_context(diff)
         chunk_budget = _chunk_budget(rev)
         _split_diff = sys.modules[__package__].split_diff
@@ -433,6 +447,7 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
             on_tick=lambda waiting: progress.tick([wanted[k] - 1 for k in waiting]),
             tick_s=tick_s,
             tree=tree,
+            secret_patterns=secret_patterns,
         )
         # The retry races PARTS of the lost chunks, so its indices are not chunk numbers:
         # its ticks name the chunks being retried instead (critic).
@@ -451,6 +466,7 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
             tick_s=tick_s,
             rounds=split_rounds,
             partial=partial,
+            secret_patterns=secret_patterns,
         )
     for k, (before, after) in enumerate(zip(first, results, strict=True)):
         if before != after:

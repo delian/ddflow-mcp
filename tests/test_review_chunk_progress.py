@@ -79,13 +79,25 @@ def test_progress_is_reported_as_each_chunk_settles(repo, tmp_path, monkeypatch,
     assert any("waiting" in line for line in lines[:slow]), f"no word while waiting: {lines}"
 
 
-def test_a_reviewer_http_error_masks_labelled_secrets_in_both_cli_sinks(monkeypatch, capsys):
+@pytest.mark.parametrize(
+    ("assignment", "prefix"),
+    [("api_key: ", ""), ("", "glpat-"), ("proxy_identity: ", "")],
+    ids=["default-label", "provider-shape", "configured-pattern"],
+)
+def test_a_reviewer_http_error_masks_secrets_in_both_cli_sinks(
+    tmp_path, monkeypatch, capsys, assignment, prefix
+):
     from ddflow.core import outcome
     from ddflow.services import review as RV
     from ddflow.surfaces.commands.review import _report_refusal
 
-    synthetic_identifier = "0123456789abcdef" * 4
-    error = f"HTTP 429: rate limit for api_key: {synthetic_identifier}. Limit type: parallel."
+    meta = tmp_path / ".ddflow"
+    meta.mkdir()
+    (meta / "config.toml").write_text(
+        "[session]\nredact_extra = ['proxy_identity: \\S+']\n", encoding="utf-8"
+    )
+    synthetic_identifier = prefix + "0123456789abcdef" * 4
+    error = f"HTTP 429: rate limit for {assignment}{synthetic_identifier}. Limit type: parallel."
     monkeypatch.setattr(RV, "_post_json", lambda *args: (None, error))
     reviewer = RV.Reviewer(
         name="fake",
@@ -95,7 +107,9 @@ def test_a_reviewer_http_error_masks_labelled_secrets_in_both_cli_sinks(monkeypa
         hedge=1,
     )
     progress: list[str] = []
-    result = RV.review(reviewer, _new_file("a.py", 1), "add a file", on_progress=progress.append)
+    result = RV.review(
+        reviewer, _new_file("a.py", 1), "add a file", repo=tmp_path, on_progress=progress.append
+    )
     assert result.status == RV.UNAVAILABLE
 
     bodies: list[dict] = []
@@ -107,5 +121,5 @@ def test_a_reviewer_http_error_masks_labelled_secrets_in_both_cli_sinks(monkeypa
         leaked = stream.count(synthetic_identifier)
         assert leaked == 0
         assert "HTTP 429" in stream
-        assert "api_key: [REDACTED]" in stream
+        assert f"{assignment}[REDACTED]" in stream
         assert "Limit type: parallel" in stream

@@ -32,9 +32,7 @@ from ...adapters.reviewer_clients import (
 from ...adapters.reviewer_clients import (
     no_answer_in_time as _no_answer_in_time,
 )
-from ...config_sections.session import SessionConfig
 from ...core import unidiff
-from ...core.redact import mask_secrets
 from ...infra import proc as P
 from ...infra.container import rewrite_localhost
 from .. import cmdrunner as CR
@@ -331,12 +329,7 @@ def _chat_kind(client, rev: Reviewer, system: str, user: str, timeout_s: float) 
     monkeypatches ``R._post_json`` or ``R._client`` binds what the adapter calls, exactly
     as it bound ``_chat_openai`` before the wire bodies moved behind the port.
     """
-    content, error = client.complete(_reviewer_chat(client, rev, system, user, timeout_s))
-    if error:
-        # The configured key is already scrubbed by the adapter. A proxy can also
-        # echo a different credential identifier before any event-log redaction runs.
-        error, _count = mask_secrets(error, SessionConfig().redact_patterns)
-    return content, error
+    return client.complete(_reviewer_chat(client, rev, system, user, timeout_s))
 
 
 def _reviewer_chat(client, rev: Reviewer, system: str, user: str, timeout_s: float):

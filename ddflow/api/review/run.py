@@ -472,6 +472,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
                 context=context,
                 repo=repo,
                 tree=review_tree,
+                cfg=cfg,
                 prompt_overrides=overrides,
                 on_progress=say,
                 on_tick=keep_lease,
