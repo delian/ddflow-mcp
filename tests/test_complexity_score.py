@@ -435,6 +435,21 @@ def _relative_module_names(module_names: set[str], package: str) -> set[str]:
     return spellings
 
 
+def _unresolved_package_names(module_names: set[str], target: ast.JoinedStr) -> set[str]:
+    """A relative import with an unknown package can start at any ancestor of the target."""
+    first = next(iter(target.values), None)
+    if not isinstance(first, ast.Constant) or not first.value.startswith("."):
+        return set()
+    dots = first.value[: len(first.value) - len(first.value.lstrip("."))]
+    spellings = {dots}
+    for name in module_names:
+        suffix = name.partition(".")[2]
+        while suffix:
+            spellings.add(dots + suffix)
+            suffix = suffix.partition(".")[2]
+    return spellings
+
+
 def _interpolated_import_matches(
     node: ast.Call, module_names: set[str], scope: dict[str, str]
 ) -> bool:
@@ -448,11 +463,12 @@ def _interpolated_import_matches(
             return False
     if not isinstance(target, ast.JoinedStr):
         return False
-    package = (
-        _scoped_text(_call_argument(node, 1, "package"), scope) if name == "import_module" else None
-    )
+    package_argument = _call_argument(node, 1, "package") if name == "import_module" else None
+    package = _scoped_text(package_argument, scope)
     if package:
         module_names = module_names | _relative_module_names(module_names, package)
+    elif package_argument is not None and package is None:
+        module_names = module_names | _unresolved_package_names(module_names, target)
     pattern = "".join(_formatted_part(part, scope) for part in target.values)
     return any(re.fullmatch(pattern, module_name) for module_name in module_names)
 
@@ -509,16 +525,19 @@ def test_planning_estimate_guard_detects_relative_imports(source, package):
 
 
 @pytest.mark.parametrize(
-    ("binding", "argument"),
+    ("binding", "argument", "matches"),
     [
-        ('base = "ddflow.core"', 'f"{base}.complexity"'),
-        ('base = "ddflow"', 'f"{base}.core.complexity"'),
-        ('name = "complexity"', 'f".core.{name}", package="ddflow"'),
+        ('base = "ddflow.core"', 'f"{base}.complexity"', True),
+        ('base = "ddflow"', 'f"{base}.core.complexity"', True),
+        ('name = "complexity"', 'f".core.{name}", package="ddflow"', True),
+        ('package = "ddflow"\nname = "complexity"', 'f".core.{name}", package=package', True),
+        ('package = "ddflow"\nname = "engine"', 'f".unrelated.{name}", package=package', False),
     ],
 )
-def test_planning_estimate_guard_detects_interpolated_module_prefix(binding, argument):
+def test_planning_estimate_guard_detects_interpolated_module_prefix(binding, argument, matches):
     source = f"import importlib\n{binding}\nmodule = importlib.import_module({argument})\n"
-    assert _planning_estimate_references(source, package="ddflow.services.gates") == [3]
+    expected = [source.count("\n")] if matches else []
+    assert _planning_estimate_references(source, package="ddflow.services.gates") == expected
 
 
 def test_gates_and_fasttrack_never_consume_the_planning_estimate():
