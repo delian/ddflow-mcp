@@ -459,7 +459,9 @@ def test_a_stalled_removal_does_not_block_an_unrelated_append(repo, monkeypatch)
 
     monkeypatch.setattr(W, "remove", slow_remove)
     result: list = []
-    t = threading.Thread(target=lambda: result.append(C.dispose_tree(repo, cfg, EventLog(repo, "d"), wt)))
+    t = threading.Thread(
+        target=lambda: result.append(C.dispose_tree(repo, cfg, EventLog(repo, "d"), wt))
+    )
     t.start()
     try:
         assert parked.wait(timeout=30), "the removal never started"
@@ -493,7 +495,9 @@ def test_a_claim_of_the_tree_being_removed_waits_for_the_removal_then_makes_a_ne
     monkeypatch.setattr(W, "remove", slow_remove)
     outcome: list = []
     claims: list = []
-    t = threading.Thread(target=lambda: outcome.append(C.dispose_tree(repo, cfg, EventLog(repo, "d"), wt)))
+    t = threading.Thread(
+        target=lambda: outcome.append(C.dispose_tree(repo, cfg, EventLog(repo, "d"), wt))
+    )
     t.start()
     c = threading.Thread(target=lambda: claims.append(run_cli(repo, "claim", "T1", agent="worker")))
     try:
@@ -534,7 +538,9 @@ def test_a_second_disposal_of_a_tree_under_removal_is_refused_not_queued(repo, m
 
     monkeypatch.setattr(W, "remove", slow_remove)
     first: list = []
-    t = threading.Thread(target=lambda: first.append(C.dispose_tree(repo, cfg, EventLog(repo, "d"), wt)))
+    t = threading.Thread(
+        target=lambda: first.append(C.dispose_tree(repo, cfg, EventLog(repo, "d"), wt))
+    )
     t.start()
     try:
         assert parked.wait(timeout=30)
@@ -565,7 +571,9 @@ def test_a_claim_adopting_the_tree_being_removed_waits_for_the_removal(repo, mon
     monkeypatch.setattr(W, "remove", slow_remove)
     outcome: list = []
     claims: list = []
-    t = threading.Thread(target=lambda: outcome.append(C.dispose_tree(repo, cfg, EventLog(repo, "d"), wt)))
+    t = threading.Thread(
+        target=lambda: outcome.append(C.dispose_tree(repo, cfg, EventLog(repo, "d"), wt))
+    )
     t.start()
     c = threading.Thread(target=lambda: claims.append(run_cli(tree, "claim", "T2", agent="worker")))
     try:

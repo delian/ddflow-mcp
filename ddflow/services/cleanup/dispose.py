@@ -18,8 +18,8 @@ from typing import Literal
 from ...config import Config
 from ...core import clock as CK
 from ...core.model import DONE, Item, State, fold
-from ...infra import worktree as W
 from ...infra import fsio
+from ...infra import worktree as W
 from ...infra.log import EventLog
 from ...infra.log._lock import AppendLockTimeout
 from ..leaseclock import localize
@@ -122,7 +122,9 @@ def dispose_tree(
         return _drop_branch_after(root, wt, had_branch)
 
 
-def _judge_and_reserve(log, root: Path, cfg: Config, wt: W.Worktree, item, stack) -> Disposal | None:
+def _judge_and_reserve(
+    log, root: Path, cfg: Config, wt: W.Worktree, item, stack
+) -> Disposal | None:
     """Under the log's lock (short): refuse a protected tree, else reserve it on ``stack``.
     None means reserved; a `Disposal` is the visible stop."""
     try:

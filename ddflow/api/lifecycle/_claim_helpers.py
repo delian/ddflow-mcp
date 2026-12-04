@@ -55,7 +55,9 @@ def _bind_tree(
     # lease that protects it names no path until `_adopt` has attached it.
     try:
         if held is not None and held.worktree:
-            with W.reserve(W.repo_root(repo), W.load_path(repo, held.worktree), cfg.worktree.removal_wait_s):
+            with W.reserve(
+                W.repo_root(repo), W.load_path(repo, held.worktree), cfg.worktree.removal_wait_s
+            ):
                 pass
         recorded = _recorded_tree(repo, held)
         if recorded is not None:
