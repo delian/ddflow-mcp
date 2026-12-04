@@ -158,6 +158,20 @@ class GatesConfig:
         choices=("on", "off"),
         strictest=("on", "a change to a file a test reads selects that test"),
     )
+    inert_change_tier: str = knob(
+        "on",
+        doc="Which changes alter no behaviour and so skip the cross-family review, the whole-suite ci and every test no changed file reaches (DX-docs-comment-only-skip-by-default). 'on' (default): documents, ddflow's own log layer, and source edits that are comment-only, format-only or docstring-only, judged per language (Python by its parse tree, other languages by `inert_languages` and the built-in C-like, Go, Rust, JavaScript/TypeScript and JVM/.NET descriptors; a language with none is code). A test that READS a changed file still runs. 'docs': documents only; every source edit, a comment included, is code and runs the project's own pipeline. 'off': no inert tier at all (what `doc_globs` selects as a documents task still applies). Anything but these values reads as 'off'. Change it for the project (`ddflow config gates.inert_change_tier docs`), for this machine (add --local), per run (DDFLOW_GATES_INERT_CHANGE_TIER), or over MCP with `ddflow_configure`.",
+        choices=("on", "docs", "off"),
+        strictest=("off", "every change runs the project's own pipeline"),
+    )
+    inert_languages: list[str] = knob(
+        factory=list,
+        doc="Your own languages for the inert tier (`inert_change_tier` = on), added to the built-in descriptors and taking precedence over them. One entry per language, `NAME;SUFFIXES;LINE;BLOCK;DOC`: SUFFIXES, LINE (whole-line comment openers) and DOC (doc-comment openers) are comma lists, BLOCK is comma-listed `OPEN|CLOSE` pairs, e.g. `ruby;.rb,.rake;#;=begin|=end` or `sql;.sql;--;/*|*/`. Only a whole-line comment edited in place is ever judged inert, and a file that may hold a multi-line string never is. A name with no suffixes (`go;`) withdraws that built-in language, whose files then count as code. A malformed entry is skipped, so its files stay code. A language with no descriptor is always code.",
+    )
+    inert_directives: list[str] = knob(
+        factory=list,
+        doc="Extra regular expressions (case-insensitive, searched in a comment) for comments a tool of yours reads, added to the built-in list of lint and type suppressions, formatter switches, build constraints, compiler and bundler directives and runner pragmas. A comment edit that matches one is never inert: it can change what a tool does, so the project's pipeline runs. An invalid pattern is skipped.",
+    )
     baseline_red_auto: str = knob(
         "on",
         doc="Whether a ci or unit_tests gate whose every failing test ddflow MEASURED as failing on the base branch too (evidence `baseline.red`), and none of which sits in a file the item changed or reaches by import, is accepted AUTOMATICALLY (decision D-baseline-red-auto-accept): the gate stays `partial` and shows as accepted-baseline-red, never passed; `complete` warns; the coordinator is told through the inbox and the approvals log, naming the test ids; a bug tagged baseline-red is filed or linked by test id. 'on' (default) accepts; 'off' leaves every such partial to a person (`ddflow approve <id> <gate>`). A failed gate, a new failing test, an unavailable probe and a failure in the item's own files are never accepted. Change it for the project (`ddflow config gates.baseline_red_auto off`), for this machine (add --local), per run (DDFLOW_GATES_BASELINE_RED_AUTO), or over MCP with `ddflow_configure`.",

@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1059 knobs across 102 sections, every one documented in place and listed, with its default
+1062 knobs across 102 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -149,8 +149,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=15f86b3440b2 -->
-<details><summary>All 1059 knobs across 102 sections</summary>
+<!-- ddflow:begin README/knobs sha=6d59b226d235 -->
+<details><summary>All 1062 knobs across 102 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -406,6 +406,9 @@ README, so that a new knob never pushes the front door past its line limit.
 | `gates.unit_tests_max_hops` | `2` |  |
 | `gates.unit_tests_name_max_tests` | `30` |  |
 | `gates.unit_tests_reads_index` | `"on"` | `on` \| `off` |
+| `gates.inert_change_tier` | `"on"` | `on` \| `docs` \| `off` |
+| `gates.inert_languages` | `[]` |  |
+| `gates.inert_directives` | `[]` |  |
 | `gates.baseline_red_auto` | `"on"` | `on` \| `off` |
 | `gates.baseline_cache_ttl_s` | `86400` |  |
 | `gates.baseline_red_rate_warn` | `10` |  |

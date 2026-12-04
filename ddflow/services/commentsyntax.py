@@ -11,8 +11,9 @@ differ. Everything else, trailing comments and formatting included, must be byte
 line the rule cannot read can only make the change non-trivial, never trivial. A file that may hold
 a multi-line string (where a comment-looking line is data) is never judged, and neither is an edit
 to a comment a tool reads (a lint or type suppression, a build constraint, a compiler directive).
-The descriptors are data: a project's own languages belong in the config route filed as
-DX-trivial-tier-knob.
+The descriptors are data, and so is the tool-read list: a project adds its own languages
+(`[gates].inert_languages`) and comment directives (`[gates].inert_directives`), or turns the whole
+tier down (`[gates].inert_change_tier`), through the config layers (`settings`).
 """
 
 from __future__ import annotations
@@ -39,7 +40,7 @@ _C_LIKE = {
     "line": ("//",),
     "block": (("/*", "*/"),),
     "doc": ("///", "//!", "/**", "/*!"),
-    "string_markers": ("`", 'R"', 'r"', "r#", "br#", 'br"', '@"', '$@"', '"""'),
+    "string_markers": ("`", 'R"', 'r"', "r#", "br#", 'br"', '@"', '$@"', '@$"', '"""'),
 }
 
 SYNTAXES: tuple[Syntax, ...] = (
@@ -54,17 +55,17 @@ SYNTAXES: tuple[Syntax, ...] = (
 #: A comment a tool reads, in any language: lint and type-check suppressions, formatter switches,
 #: compiler and build directives, encoding cookies, bundler and coverage hints.
 DIRECTIVE = re.compile(
-    r"noqa|output:|@vitest|@jest|<reference|<amd-|type:|pragma|pylint|nosec|fmt:|isort:|ruff:|mypy:|pyright:|coding[:=]|flake8|bandit"
+    r"noqa|output:|@vitest|@jest|@jsx|<reference|<amd-|type:|pragma|pylint|nosec|fmt:|isort:|ruff:|mypy:|pyright:|coding[:=]|flake8|bandit"
     r"|nolint|eslint|prettier|clang-|cppcheck|rustfmt|clippy|go:|\+build|@ts-|@flow|jshint"
     r"|istanbul|c8 |webpack|sourceMappingURL|#\s*(?:include|define|if|region|line|undef|error|warning)|safety:|scalastyle|noinspection|@formatter|v8 ignore|nosonar|coverage|checkstyle|spotbugs|sonar|codeql|swift-tools|gofmt|staticcheck|lint|(?://|/\*)\s*line\b",
     re.IGNORECASE,
 )
 
 
-def syntax_for(path: str) -> Syntax | None:
+def syntax_for(path: str, syntaxes: tuple[Syntax, ...] = SYNTAXES) -> Syntax | None:
     """The descriptor of ``path``'s language, or None (= code the tier knows nothing about)."""
     low = path.lower()
-    for syn in SYNTAXES:
+    for syn in syntaxes:
         if low.endswith(syn.suffixes):
             return syn
     return None
@@ -139,7 +140,9 @@ def _residue(rows: list[tuple[str, str]], drop: set[str]) -> list[str]:
     return [text for kind, text in rows if kind not in drop and kind != "blank"]
 
 
-def _directives(rows: list[tuple[str, str]]) -> list[tuple[str, int, int]]:
+def _directives(
+    rows: list[tuple[str, str]], directive: re.Pattern[str] = DIRECTIVE
+) -> list[tuple[str, int, int]]:
     """The directive comments, each with how many code lines precede it and how many lines
     separate it from the next code line (a suppression that moved, or lost its target line,
     suppresses something else)."""
@@ -147,7 +150,7 @@ def _directives(rows: list[tuple[str, str]]) -> list[tuple[str, int, int]]:
     pending: list[tuple[str, int, int]] = []  # (text, code lines before, line index)
     code = 0
     for i, (kind, text) in enumerate(rows):
-        if kind in ("plain", "doc") and DIRECTIVE.search(text):
+        if kind in ("plain", "doc") and directive.search(text):
             pending.append((text.strip(), code, i))
         elif kind == "code":
             found.extend((t, c, i - at) for t, c, at in pending)
@@ -173,7 +176,7 @@ def _unreadable(before: str, after: str, syn: Syntax) -> bool:
     return False
 
 
-def text_kind(before: str, after: str, syn: Syntax) -> str:
+def text_kind(before: str, after: str, syn: Syntax, directive: re.Pattern[str] = DIRECTIVE) -> str:
     """ "comment" when ``before`` and ``after`` differ only in plain whole-line comments edited in
     place, "docstring" when doc comments differ too, else "" (anything else, or anything the rule
     cannot read, is behaviour)."""
@@ -183,7 +186,9 @@ def text_kind(before: str, after: str, syn: Syntax) -> str:
     two = _classify(after.splitlines(), syn)
     # Edited IN PLACE: the same lines, each of the same kind. Adding, removing or turning a line
     # into a blank or a comment moves code (`__LINE__`, a Go build constraint's blank line).
-    if [k for k, _ in one] != [k for k, _ in two] or _directives(one) != _directives(two):
+    if [k for k, _ in one] != [k for k, _ in two] or _directives(one, directive) != _directives(
+        two, directive
+    ):
         return ""
     if _residue(one, {"plain", "doc"}) != _residue(two, {"plain", "doc"}):
         return ""
@@ -195,3 +200,69 @@ def text_kind(before: str, after: str, syn: Syntax) -> str:
         if any(m in docs for m in ("```", "~~~", ">>>")) or _INDENTED_CODE.search(docs)
         else "docstring"
     )  # an executed example
+
+
+#: The values of `[gates].inert_change_tier`: "on" (documents, comments, formatting and docstrings
+#: change no behaviour), "docs" (documents only; every source edit is code), "off" (no inert tier).
+TIERS = ("on", "docs", "off")
+
+#: What a language `[gates].inert_languages` adds may hold as a multi-line string, unless it says.
+_USER_STRING_MARKERS = ("`", '"""', "'''", 'R"')
+
+
+@dataclass(frozen=True)
+class Settings:
+    """The trivial tier as a project configured it: which tier applies, the languages it can read
+    and the comments a tool reads."""
+
+    tier: str = "on"
+    syntaxes: tuple[Syntax, ...] = SYNTAXES
+    directive: re.Pattern[str] = DIRECTIVE
+
+
+def parse_language(entry: str) -> Syntax | None:
+    """One `[gates].inert_languages` entry, `NAME;SUFFIXES;LINE;BLOCK;DOC` (fields after the
+    suffixes optional): SUFFIXES, LINE and DOC are comma lists, BLOCK is `OPEN|CLOSE` pairs in a
+    comma list. A name with no suffixes withdraws that language (its files become code). None for an
+    entry that names no language or no way to write a comment: it is ignored, so the file stays code."""
+    f = [x.strip() for x in entry.split(";")] + [""] * 5
+    name = f[0]
+    if not name:
+        return None
+    cut = lambda x: tuple(i.strip() for i in x.split(",") if i.strip())  # noqa: E731
+    block = tuple(
+        (a.strip(), b.strip()) for a, _, b in (x.partition("|") for x in cut(f[3])) if a and b
+    )
+    line = cut(f[2])
+    if cut(f[1]) and not (line or block):
+        return None
+    return Syntax(
+        name,
+        tuple(x.lower() for x in cut(f[1])),
+        line=line,
+        block=block,
+        doc=cut(f[4]),
+        string_markers=_USER_STRING_MARKERS,
+    )
+
+
+def settings(cfg) -> Settings:
+    """The tier settings of ``cfg`` (`[gates].inert_change_tier`, `inert_languages`,
+    `inert_directives`). Anything unreadable falls back to the stricter reading: an unknown tier is
+    "off", a bad language entry is skipped (its files stay code), a bad pattern is skipped."""
+    g = cfg.gates
+    tier = g.inert_change_tier if g.inert_change_tier in TIERS else "off"
+    own = [x for x in map(parse_language, g.inert_languages) if x is not None]
+    withdrawn = {x.name for x in own if not x.suffixes}
+    syntaxes = tuple(x for x in own if x.suffixes) + tuple(
+        x for x in SYNTAXES if x.name not in withdrawn
+    )
+    extra = []
+    for pat in g.inert_directives:
+        try:
+            re.compile(pat)
+        except re.error:
+            continue
+        extra.append(f"(?:{pat})")
+    directive = re.compile("|".join([DIRECTIVE.pattern, *extra]), re.IGNORECASE)
+    return Settings(tier, syntaxes, directive)

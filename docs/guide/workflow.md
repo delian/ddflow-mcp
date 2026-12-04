@@ -834,14 +834,21 @@ task still needs `merge`.
 
 On by default and derived from the ACTUAL diff (never the declared globs): a task whose change
 cannot alter behaviour does not start the whole-suite `ci`, the cross-family review (the trivial
-tier of fix-Bbd88c54354, unchanged) or a test run. The switches are `[gates].doc_globs` (what a
-document is; empty turns the documents half off) and `[gates].unit_tests_reads_index` (which
-tests are found by what they read); a dedicated switch for the code half is filed as
-`DX-trivial-tier-knob`.
+tier of fix-Bbd88c54354, unchanged) or a test run. Four knobs change it, each through the file,
+`ddflow config`, `--local`, `DDFLOW_GATES_*` and MCP `ddflow_configure`:
 
-* **Documents and ddflow's own records** (every path inside `[gates].doc_globs`, or under
-  `.ddflow/`, so an event-log-only change counts) run `doc_pipeline`: no `ci`, and no `unit_tests` unless a test reads one (below).
-  Empty `[gates].doc_globs` turns the documents half off (ddflow's own `.ddflow/` records always count as no code).
+* `[gates].inert_change_tier`: `on` (default) as described below; `docs` keeps only the documents
+  half (every source edit, a comment included, is code); `off` has no inert tier (the project's
+  own pipeline runs; `doc_globs` still selects a documents task). Anything else reads as `off`.
+* `[gates].inert_languages`: your own languages, `NAME;SUFFIXES;LINE;BLOCK;DOC` (for example
+  `ruby;.rb,.rake;#;=begin|=end`); `NAME;` withdraws a built-in language.
+* `[gates].inert_directives`: extra regexes for comments a tool of yours reads.
+* `[gates].doc_globs` (what a document is; empty turns the documents half off) and
+  `[gates].unit_tests_reads_index` (which tests are found by what they read).
+
+* **Documents and ddflow's own records** (every path inside `[gates].doc_globs`, or in ddflow's log layer
+  `.ddflow/events/`, `.ddflow/blobs/`, so an event-log-only change counts; its config is code) run `doc_pipeline`: no `ci`, and no `unit_tests` unless a test reads one (below).
+  Empty `[gates].doc_globs` turns the documents half off (ddflow's log layer always counts as no code).
 * **Comment-only, format-only and docstring-only code**, with or without documents beside it,
   run the task pipeline without `rubber_duck`, `critic` and `ci`. What a comment is comes from a
   per-language descriptor (`ddflow/services/commentsyntax.py`: Python, C/C++, Rust, Go,

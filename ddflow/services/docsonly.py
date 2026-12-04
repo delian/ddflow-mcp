@@ -87,6 +87,9 @@ def trivial_kind(item: Item, cfg: Config, repo, paths: list[str] | None) -> str:
         return ""
     if not paths:
         return ""
+    st = CS.settings(cfg)
+    if st.tier == "off":
+        return ""
     tree = _item_tree(item, repo)
     if tree is None:
         # No tree to inspect: a pure path-list judgement. Uncommitted work lives in a
@@ -96,6 +99,8 @@ def trivial_kind(item: Item, cfg: Config, repo, paths: list[str] | None) -> str:
         return ""
     if diff_is_docs_only(item, cfg, paths):
         return "docs"
+    if st.tier != "on":  # "docs": a source edit, a comment included, is code
+        return ""
     base = item.base or W.default_branch(repo)
     # A tree whose HEAD IS the base holds no committed change of this item to judge: the
     # item already landed (the primary checkout after `merge`), so base-vs-HEAD is empty and
@@ -104,10 +109,10 @@ def trivial_kind(item: Item, cfg: Config, repo, paths: list[str] | None) -> str:
     basecommit = W.git(tree, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")
     if not head.ok or not basecommit.ok or head.out == basecommit.out:
         return ""
-    return _is_format_or_comment(tree, base, paths, _inert_paths(cfg, paths))
+    return _is_format_or_comment(tree, base, paths, _inert_paths(cfg, paths, st), st)
 
 
-def _inert_paths(cfg: Config, paths: list[str]) -> set[str]:
+def _inert_paths(cfg: Config, paths: list[str], st: CS.Settings) -> set[str]:
     """The ``paths`` that are no code: ddflow's own records and `[gates].doc_globs` documents
     that are not source in a language `commentsyntax` describes. Beside format-only code they do
     not stop the trivial tier."""
@@ -115,11 +120,15 @@ def _inert_paths(cfg: Config, paths: list[str]) -> set[str]:
         p
         for p in paths
         if is_log_layer(p)
-        or (CS.syntax_for(p) is None and any(inside(p, d) for d in cfg.gates.doc_globs))
+        or (
+            CS.syntax_for(p, st.syntaxes) is None and any(inside(p, d) for d in cfg.gates.doc_globs)
+        )
     }
 
 
-def _ast_unchanged(tree, base: str, paths: list[str], *, docstrings: bool = False) -> bool:
+def _ast_unchanged(
+    tree, base: str, paths: list[str], *, docstrings: bool = False, directive=CS.DIRECTIVE
+) -> bool:
     """True when every changed path is a Python file whose AST is the same at ``base`` and at
     HEAD -- so the change is format-only or comment-only (a `#` comment is not in the AST, and
     ``ast`` does not record whitespace or indentation). The AST is the one thing a formatter and
@@ -137,7 +146,11 @@ def _ast_unchanged(tree, base: str, paths: list[str], *, docstrings: bool = Fals
             return False
         before = _show(tree, base, p)
         after = _show(tree, "HEAD", p)
-        if before is None or after is None or not _py_ast_equal(before, after, docstrings):
+        if (
+            before is None
+            or after is None
+            or not _py_ast_equal(before, after, docstrings, directive)
+        ):
             return False
     return True
 
@@ -156,7 +169,9 @@ def _without_docstrings(mod: ast.AST) -> ast.AST:
     return mod
 
 
-def _py_ast_equal(before: bytes, after: bytes, docstrings: bool = False) -> bool:
+def _py_ast_equal(
+    before: bytes, after: bytes, docstrings: bool = False, directive=CS.DIRECTIVE
+) -> bool:
     """Do two Python sources describe the same module AND the same shebang? ``ast.parse`` is
     given the RAW byte content, so PEP 263 encoding-cookie detection applies and distinct
     non-UTF-8 bytes never collapse (the string values a latin-1 file holds are read as the
@@ -176,11 +191,13 @@ def _py_ast_equal(before: bytes, after: bytes, docstrings: bool = False) -> bool
         return False
     if _shebang(before) != _shebang(after):
         return False
-    seen = _directives(before)
-    return seen is not None and seen == _directives(after)
+    seen = _directives(before, directive)
+    return seen is not None and seen == _directives(after, directive)
 
 
-def _directives(src: bytes) -> list[tuple[str, tuple[int, int], bool]] | None:
+def _directives(
+    src: bytes, directive=CS.DIRECTIVE
+) -> list[tuple[str, tuple[int, int], bool]] | None:
     """The comments of ``src`` that a tool reads, each with the ordinal of the statement it
     attaches to (the one it trails, else the next one) and whether it trails code. Two sources
     with equal parse trees agree on the ordinal exactly when a suppression still guards the same
@@ -193,7 +210,7 @@ def _directives(src: bytes) -> list[tuple[str, tuple[int, int], bool]] | None:
         )
         found: list[tuple[str, tuple[int, int], bool]] = []
         for t in tokenize.tokenize(io.BytesIO(src).readline):
-            if t.type != tokenize.COMMENT or not CS.DIRECTIVE.search(t.string):
+            if t.type != tokenize.COMMENT or not directive.search(t.string):
                 continue
             line = t.start[0]
             trailing = bool(t.line[: t.start[1]].strip())
@@ -263,7 +280,9 @@ def _is_regular(tree, ref: str, path: str) -> bool:
     return _mode(tree, ref, path) in ("100644", "100755")
 
 
-def _is_format_or_comment(tree, base: str, paths: list[str], inert: set[str]) -> str:
+def _is_format_or_comment(
+    tree, base: str, paths: list[str], inert: set[str], st: CS.Settings
+) -> str:
     """ "comment" or "docstring" when the item's own committed change to ``paths`` is format-only,
     comment-only or (the latter) docstring-only code beside ``inert`` paths, else "". Uncommitted
     edits fail closed (only the committed change is judged), and so does a new file among the
@@ -278,17 +297,17 @@ def _is_format_or_comment(tree, base: str, paths: list[str], inert: set[str]) ->
     tracked = W.git(tree, "diff", "HEAD", "--", *(f":(literal){p}" for p in paths))
     if not tracked.ok or tracked.out.strip():
         return ""
-    kinds = [_path_kind(tree, base, p) for p in code]
+    kinds = [_path_kind(tree, base, p, st) for p in code]
     if not all(kinds):
         return ""
     return "docstring" if "docstring" in kinds else "comment"
 
 
-def _path_kind(tree, base: str, path: str) -> str:
+def _path_kind(tree, base: str, path: str, st: CS.Settings) -> str:
     """ "comment", "docstring" or "" for one changed source file: Python by its parse tree, any
     other language `commentsyntax` describes by its whole-line-comment rule, an unknown language
     as code. A file that is no regular file, changed mode, is new or unreadable is code."""
-    syn = CS.syntax_for(path)
+    syn = CS.syntax_for(path, st.syntaxes)
     if syn is None:
         return ""
     if not _is_regular(tree, base, path) or not _is_regular(tree, "HEAD", path):
@@ -296,9 +315,9 @@ def _path_kind(tree, base: str, path: str) -> str:
     if _mode(tree, base, path) != _mode(tree, "HEAD", path):
         return ""
     if syn.exact == "python":
-        if _ast_unchanged(tree, base, [path]):
+        if _ast_unchanged(tree, base, [path], directive=st.directive):
             return "comment"
-        if _ast_unchanged(tree, base, [path], docstrings=True):
+        if _ast_unchanged(tree, base, [path], docstrings=True, directive=st.directive):
             # a doctest (`>>>`) in either version is executed by the project's own runner
             both = (_show(tree, base, path) or b"") + (_show(tree, "HEAD", path) or b"")
             return "" if any(m in both for m in (b">>>", b"testcode", b"doctest")) else "docstring"
@@ -307,7 +326,7 @@ def _path_kind(tree, base: str, path: str) -> str:
     if before is None or after is None:
         return ""
     try:
-        return CS.text_kind(before.decode("utf-8"), after.decode("utf-8"), syn)
+        return CS.text_kind(before.decode("utf-8"), after.decode("utf-8"), syn, st.directive)
     except UnicodeDecodeError:
         return ""
 
@@ -343,10 +362,10 @@ def is_test_path(path: str) -> bool:
     )
 
 
-def _is_test_source(path: str) -> bool:
+def _is_test_source(path: str, syntaxes=CS.SYNTAXES) -> bool:
     """A test file proper: a recognised test name, or source code in a described language under a
     test directory (data under `tests/` is read by tests, not run as one)."""
-    return is_test_file(path) or (is_test_path(path) and CS.syntax_for(path) is not None)
+    return is_test_file(path) or (is_test_path(path) and CS.syntax_for(path, syntaxes) is not None)
 
 
 def _names(text: str, path: str) -> bool:
@@ -371,11 +390,12 @@ def tests_reading(
     code = [p for p in paths if not is_log_layer(p)]
     if not code:
         return {}, {}
-    picked = {p: "a test file the change edits" for p in code if _is_test_source(p)}
+    syns = CS.settings(cfg).syntaxes
+    picked = {p: "a test file the change edits" for p in code if _is_test_source(p, syns)}
     if cfg.gates.unit_tests_reads_index != "on":
         return picked, {}
     listed = GIT.files(tree, "all") or []
-    tests = [p for p in sorted(set(listed)) if _is_test_source(p)]
+    tests = [p for p in sorted(set(listed)) if _is_test_source(p, syns)]
     found, cut = READS.readers(
         READS.build(tree, [t for t in tests if t.endswith(".py")]), code,
         cap=cfg.gates.unit_tests_max_files,
