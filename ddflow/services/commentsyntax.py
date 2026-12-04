@@ -156,6 +156,10 @@ def _directives(rows: list[tuple[str, str]]) -> list[tuple[str, int, int]]:
     return found
 
 
+#: A doc-comment line holding a 4-space-indented Markdown code block (rustdoc runs it as a doctest).
+_INDENTED_CODE = re.compile(r"(?:///|//!|\*) {5,}\S")
+
+
 def _unreadable(before: str, after: str, syn: Syntax) -> bool:
     """Whether either text holds something the whole-line rule cannot read safely: a language
     veto (a cgo preamble), a line splice, a possible multi-line string, a unicode escape (Java
@@ -186,5 +190,7 @@ def text_kind(before: str, after: str, syn: Syntax) -> str:
         return "comment"
     docs = " ".join(t for kind, t in one + two if kind == "doc")
     return (
-        "" if any(m in docs for m in ("```", "~~~", ">>>")) else "docstring"
+        ""
+        if any(m in docs for m in ("```", "~~~", ">>>")) or _INDENTED_CODE.search(docs)
+        else "docstring"
     )  # an executed example

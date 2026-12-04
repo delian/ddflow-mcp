@@ -512,3 +512,8 @@ def test_an_edited_go_example_output_comment_is_never_trivial():
 def test_a_tilde_fenced_doc_example_is_never_trivial():
     old = "/// Adds.\n///\n/// ~~~rust\n/// assert_eq!(add(1, 1), 2);\n/// ~~~\nfn add() {}\n"
     assert _kind("a.rs", old, old.replace("2)", "3)")) == ""
+
+
+def test_an_indented_markdown_code_block_in_a_doc_comment_is_never_trivial():
+    old = "/// Adds.\n///\n///     assert_eq!(add(1, 1), 2);\nfn add() {}\n"
+    assert _kind("a.rs", old, old.replace("2)", "3)")) == ""
