@@ -8,6 +8,7 @@ lives here, so `claim.py` stays small (Bcf17254965). `claim.py` imports `_bind_t
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -120,32 +121,34 @@ def _create_tree(
             # The branching model decides the fork point: gitflow's develop or
             # production, or a dependency's unmerged branch when stacking.
             base, branch = FS.fork_point(repo, cfg, st, st.items[item])
-        wt = W.create(repo, cfg, item, base=base, branch=branch)
-        if not wt.created:
-            # `W.create` reuses whatever tree sits at the default path. One on
-            # ANOTHER branch is not this item's: binding it recorded a branch
-            # that is not checked out there, and `merge` merged the wrong work.
-            if not _is_items_tree(repo, wt.path, wt.branch):
-                head = W.git(wt.path, "rev-parse", "--abbrev-ref", "HEAD")
-                there = head.out if head.ok else "something else"
-                there = "a detached HEAD" if there == "HEAD" else there
-                _undo_claim(log, item, held_before, "claim refused: worktree path occupied")
-                return O.refused(
-                    "item.claimed",
-                    f"{wt.path} already exists with {there} checked out, not {wt.branch}: it is not "
-                    f"{item}'s tree. Inspect it first: `git -C {wt.path} status`. If it is yours to "
-                    f"discard, `git worktree remove {wt.path}` then `ddflow claim {item}`; else claim from a tree of your own.",
-                    id=item,
-                    path=str(wt.path),
-                )
-        stored = W.store_path(repo, wt.path)
-        log.append(
-            "worktree.created",
-            item,
-            {"path": stored, "branch": wt.branch, "base": wt.base, "base_sha": wt.base_sha},
-        )
-        L.acquire(log, cfg, item, worktree=stored, branch=wt.branch, globs=want, force=True)
-        return _Bound(wt, ours=True)
+        # the reservation is held until the tree and its path-bearing lease are recorded
+        with contextlib.ExitStack() as hold:
+            wt = W.create(repo, cfg, item, base=base, branch=branch, hold=hold)
+            if not wt.created:
+                # `W.create` reuses whatever tree sits at the default path. One on
+                # ANOTHER branch is not this item's: binding it recorded a branch
+                # that is not checked out there, and `merge` merged the wrong work.
+                if not _is_items_tree(repo, wt.path, wt.branch):
+                    head = W.git(wt.path, "rev-parse", "--abbrev-ref", "HEAD")
+                    there = head.out if head.ok else "something else"
+                    there = "a detached HEAD" if there == "HEAD" else there
+                    _undo_claim(log, item, held_before, "claim refused: worktree path occupied")
+                    return O.refused(
+                        "item.claimed",
+                        f"{wt.path} already exists with {there} checked out, not {wt.branch}: it is not "
+                        f"{item}'s tree. Inspect it first: `git -C {wt.path} status`. If it is yours to "
+                        f"discard, `git worktree remove {wt.path}` then `ddflow claim {item}`; else claim from a tree of your own.",
+                        id=item,
+                        path=str(wt.path),
+                    )
+            stored = W.store_path(repo, wt.path)
+            log.append(
+                "worktree.created",
+                item,
+                {"path": stored, "branch": wt.branch, "base": wt.base, "base_sha": wt.base_sha},
+            )
+            L.acquire(log, cfg, item, worktree=stored, branch=wt.branch, globs=want, force=True)
+            return _Bound(wt, ours=True)
     except W.TreeBusy as exc:  # could not run (exit 2), not a failure: the claim is undone
         _undo_claim(log, item, held_before, "claim refused: tree removal still running")
         return O.nothing("item.claimed", str(exc), id=item)
