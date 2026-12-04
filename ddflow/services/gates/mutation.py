@@ -418,9 +418,12 @@ def _prefix_check(
         if pre_outcome == "passed"
         else not_a_failure(pre_ev, where="the pre-fix tree")
     )
-    if unproven:
-        return REGRESSION_COULD_NOT_RUN, {**evidence, "reason": unproven}
-    if pre_outcome == "passed":
+    overlay_passed = pre_outcome == "passed" and not unproven
+    # A new test helper can be absent from the overlay of the named test files.
+    # A supplied mutation can still prove a test-only change on a copy of the fix.
+    if overlay_passed or (pre_outcome == "failed" and unproven and mutation):
+        if unproven:
+            evidence["prefix_diagnostic"] = unproven
         testfix = verify_test_only_fix(
             repo,
             cfg,
@@ -433,6 +436,9 @@ def _prefix_check(
         )
         if testfix is not None:
             return testfix[0], {**evidence, **testfix[1]}
+    if unproven:
+        return REGRESSION_COULD_NOT_RUN, {**evidence, "reason": unproven}
+    if overlay_passed:
         return REGRESSION_PASSES_ON_PREFIX, {
             **evidence,
             "reason": "the named test PASSES on the pre-fix tree (the base with the test "
