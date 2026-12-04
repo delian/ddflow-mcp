@@ -11,8 +11,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ...adapters.clock import DEFAULT as CLOCK
 from ...core import outcome as O
 from ...infra import worktree as W
+from ...infra.log._lock import AppendLockTimeout
 from ...services import eventcommit as EC
 from ...services import flow as FS
 from ...services import gates as G
@@ -24,6 +26,93 @@ from ...services.cleanup import dispose_tree, stands_in
 from ...services.gates import failed_gate as OC
 from ...services.gates import failed_review as GO
 from ...services.gates import measured as GM
+from ...services.gates.evidence import _is_ancestor, head_of, normal_fingerprint
+from .merge_refresh import _refresh_documents
+
+
+class _PatientLog:
+    """The event log as the records AFTER a landing see it (B352f5d8f05).
+
+    Git has already moved the target, so a record that dies on a busy events lock leaves a
+    landed merge with no outcome. Its `append` retries the lock for at most
+    `[lease].record_lock_wait_s` in total (the gate record's own bound,
+    `hand_approve._append_outcome`) and then raises as before, so the wait is bounded and
+    its stop is the same `AppendLockTimeout`. Every other attribute is the real log's."""
+
+    def __init__(self, log: Any, wait_s: int) -> None:
+        self._log = log
+        self._wait_s = wait_s
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._log, name)
+
+    def append(self, kind: str, subject: str, data: Any = None, **kw: Any) -> Any:
+        """The real append, every argument kept, its busy lock retried until the budget is spent."""
+        if "lock_timeout_s" in kw or self._wait_s <= 0:
+            return self._log.append(kind, subject, data, **kw)
+        deadline = CLOCK.monotonic() + self._wait_s
+        while True:
+            left = max(0.0, deadline - CLOCK.monotonic())
+            try:
+                return self._log.append(kind, subject, data, lock_timeout_s=left, **kw)
+            except AppendLockTimeout:
+                if deadline - CLOCK.monotonic() <= 0:
+                    raise
+
+
+def _patient(log: Any, cfg: Any) -> Any:
+    """``log`` wrapped so its appends outlast a busy events lock (`_PatientLog`)."""
+    return _PatientLog(log, cfg.lease.record_lock_wait_s)
+
+
+def _landed_unrecorded(repo: Path, it, wt: W.Worktree) -> bool:
+    """True when this item's branch is already on its target and no merge gate outcome says so:
+    a merge that landed and died before it recorded (B352f5d8f05). A branch that never moved
+    off its fork point is merely empty, not landed, so it still refuses."""
+    if (
+        it.gates.get("merge") is not None
+    ):  # any recorded outcome stands; only an absent one is recovered
+        return False
+    head = W.rev(repo, wt.branch)
+    if not head or not it.base_sha or head == it.base_sha:
+        return False
+    # The item's own footprint: a gate it recorded on exactly this tip. A branch reset or
+    # recycled to a commit the target already holds has none, so it is merely empty.
+    if not _gated_at(repo, it, head):
+        return False
+    return W.is_merged(repo, wt.branch, wt.base)
+
+
+def _gated_at(repo: Path, it, head: str) -> bool:
+    """Is ``head`` consistent with the commits ``it``'s own gates were recorded on?
+
+    True when a gate recorded its evidence on ``head`` itself (the strongest footprint: the
+    item's own gates saw exactly this tip, whatever else was rewritten before), or when no gate
+    named a commit at all (gates off, or a landing forced past them: nothing can say otherwise).
+    Otherwise every commit a gate named beyond the fork point `it.base_sha` (the item's OWN
+    commits; a gate run before the first commit says nothing) must be in ``head``'s history, and
+    at least one must exist. A gate naming an own commit the branch no longer holds, or only
+    pre-commit gates, mean the branch was reset or recycled since, which is how a branch
+    holding nothing of the item's differs from the one that landed. Git that cannot tell
+    (None) never authorises."""
+    named_at = []
+    for rec in it.gates.values():
+        was = normal_fingerprint(((rec.evidence if rec else None) or {}).get("tree_sha", "") or "")
+        if at := head_of(was):
+            named_at.append(at)
+    if any(head.startswith(at) for at in named_at):
+        return True
+    named, own_found = bool(named_at), False
+    for at in named_at:
+        behind = _is_ancestor(repo, at, it.base_sha)
+        if behind is None:
+            return False  # git could not place the commit: it never authorises
+        if behind:  # at or behind the fork point
+            continue
+        if _is_ancestor(repo, at, head) is not True:
+            return False  # an own commit the branch does not hold, or git could not tell
+        own_found = True
+    return own_found or not named
 
 
 def _say_pins(repo: Path, cfg: Any, say: Any) -> None:
@@ -264,3 +353,25 @@ def _scope_fields(outside: list[str] | None, *, listed: bool) -> dict[str, Any]:
     if outside is None:
         return {"outside_globs": [], "outside_globs_unknown": True}
     return {"outside_globs": outside, "outside_globs_unknown": False}
+
+
+def _refreshed_and_head(repo: Path, cfg, wt, borrowed: bool):
+    """The refreshed documents and the tip that lands: a borrowed branch's own tip, untouched."""
+    if borrowed:
+        return {}, W.rev(repo, wt.branch)
+    return _refresh_documents(repo, cfg, wt), W.head_sha(wt.path)
+
+
+def _stranded_or_refusal(repo, cfg, st, it, wt, dirty, item, allow_dirty, allow_empty):
+    """``(stranded, refusal)``. B352f5d8f05: a branch already on the target with no merge
+    outcome is a landing whose record died (a busy events lock); it is recorded by
+    `_record_stranded`, not refused as "nothing ahead"."""
+    clean = allow_dirty or not dirty  # a dirty tree is refused as for any landing
+    if (
+        clean
+        and not allow_empty
+        and cfg.flow.integration != "pr"
+        and _landed_unrecorded(repo, it, wt)
+    ):
+        return True, None
+    return False, _landing_refusal(repo, cfg, st, it, wt, dirty, item, allow_dirty, allow_empty)

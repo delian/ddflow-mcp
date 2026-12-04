@@ -261,7 +261,7 @@ def _on_pre_tool(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _
         # Only a refusal that holds is recorded: a reply merely documented, or marked
         # unverified by its descriptor, was never shown to block.
         h = HR.get(p.harness)
-        if h is not None and HI.native_door(plan.emitter, h.facts):
+        if h is not None and HI.native_door(plan.deny_dialect, h.facts):
             try:
                 log, _who = ID.open_log(
                     repo, cfg, agent, lock_timeout_s=min(cfg.lease.acquire_timeout_s, 3.0)

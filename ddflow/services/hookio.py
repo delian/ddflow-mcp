@@ -229,6 +229,11 @@ class Plan:
     emitter: str  #: the emit VARIANT this harness prints (`[hooks] emitter`)
     inject: tuple[str, ...]
     events: dict[str, str] = field(default_factory=dict)  #: canonical event -> the agent's name
+    deny: str = ""  #: the deny dialect (`[hooks] deny`); empty: the emit variant's own
+
+    @property
+    def deny_dialect(self) -> str:
+        return self.deny or self.emitter
 
 
 def plan_for(harness: str) -> Plan | None:
@@ -244,7 +249,12 @@ def plan_for(harness: str) -> Plan | None:
     if not h.hooks.emitter:
         return None
     return Plan(
-        harness, fieldmap(h.hooks.fields), h.hooks.emitter, h.hooks.inject, dict(h.hooks.events)
+        harness,
+        fieldmap(h.hooks.fields),
+        h.hooks.emitter,
+        h.hooks.inject,
+        dict(h.hooks.events),
+        h.hooks.deny,
     )
 
 
@@ -294,8 +304,8 @@ def _deny_json_context(native: str, reason: str) -> dict[str, Any]:
     return {**_deny_decision(native, reason), **_deny_hook_specific(native, reason)}
 
 
-#: The deny reply of each emit variant. A variant not named here has none: ddflow then cannot
-#: enforce. Each shape is read from vendor hook documentation (the descriptor's
+#: The deny reply of each dialect: an emit variant's name, or the name a descriptor gives in
+#: `[hooks] deny` (which wins; "none" or a name not here: ddflow cannot enforce). Each shape is read from vendor hook documentation (the descriptor's
 #: `[facts."hooks.emitter"]`); a documented reply is not an observed refusal.
 DENY_REPLIES: dict[str, Deny] = {
     "plain": _deny_hook_specific,
@@ -304,6 +314,8 @@ DENY_REPLIES: dict[str, Deny] = {
     "silent_deny_block": _deny_block,
     "additional_context": _deny_permission,
     "additional_context_snake": _deny_cursor,
+    "decision_deny": _deny_decision,
+    "decision_block": _deny_block,
 }
 
 #: The variants `harness list` reports as a native pre-tool door. Deliberately narrower than
@@ -323,7 +335,7 @@ def emit_deny(plan: Plan, event: str, reason: str) -> str | None:
     """The stdout that asks the agent to refuse the tool call it is about to run, with
     ``reason``; None when this agent's hook dialect has no such reply (ddflow then cannot
     enforce, and says so on stderr rather than pretend)."""
-    reply = DENY_REPLIES.get(plan.emitter)
+    reply = DENY_REPLIES.get(plan.deny_dialect)
     if reply is None:
         return None
     return json.dumps(reply(plan.events.get(event) or "PreToolUse", reason))

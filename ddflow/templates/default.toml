@@ -61,6 +61,7 @@ source = "recorded"
 measure = "auto"
 single_flight = "on"
 max_behind = 150
+count_patterns = ["{count} offender", "{count} offenders", "{count} violation", "{count} violations", "{count} errors", "{count} of {total} failed"]
 
 [bugs]
 file_task = true
@@ -485,6 +486,7 @@ release_max = 4
 release_gates = ["rubber_duck", "critic", "bug_hunt", "dedupe"]
 release_machine_gates = ["standards"]
 chain_ledger = true
+chain_sticky = true
 chain_max_items = 6
 chain_max_est_tokens = 0
 chain_exclude_globs = []
@@ -641,6 +643,7 @@ auto_run_after_s = 120
 auto_run_max_parallel = 1
 
 [metrics]
+estimate_model = {}
 min_samples = 10
 top = 5
 runs_window_days = 30
@@ -810,7 +813,7 @@ anchor_interval_s = 900
 
 [quality]
 max_file_bytes = 30000
-default_toml_max_bytes = 40000
+default_toml_max_bytes = 41000
 
 [quota]
 stale_after_s = 900
@@ -1163,6 +1166,24 @@ remote_detail_chars = 200
 [sync]
 notify = "relevant"
 relevant_commits = 1
+
+[test_runner]
+kind = "auto"
+match = ""
+narrow_command = ""
+collect_command = ""
+unlimited_failures = ""
+stops_by_default = false
+stop_pattern = ""
+result_format = "auto"
+failure_regex = ""
+ignore_pattern = ""
+pass_regex = ""
+failed_exit = 0
+id_separator = " "
+json_test_field = ""
+json_status_field = ""
+json_fail_value = ""
 
 [tmp]
 root = ""

@@ -9,6 +9,7 @@ from typing import Any
 
 from ...core import clock
 from ...core import outcome as O
+from ...core.model import fold
 from ...infra import worktree as W
 from ...services import flakes as FK
 from ...services import gates as G
@@ -77,7 +78,7 @@ def _rerun_failed_tests(repo, cfg, it, gate, gdef, cwd, ev, rerun) -> None:
         ev["rerun"] = {
             "outcome": "not run",
             "note": "no failing test id was read from the output" if not ids
-            else "the gate's command does not run pytest, so the failed tests cannot be run alone",
+            else "the gate's command is not read by a test runner ([test_runner]), so the failed tests cannot be run alone",
         }  # fmt: skip
         return
     outcome, rev = rerun(replace(gdef, command=cmd))
@@ -228,6 +229,63 @@ def _nested_ci_caller_env(gdef, agent: str, caller: str) -> dict[str, str] | Non
     return {"DDFLOW_AGENT": caller}
 
 
+def _record_interrupted_ci(log, cfg, repo, it, ev, reason, *, gates, forced):
+    """Record a queued cancellation or keep the latest same-tree CI verdict."""
+    started = ev.get("started_tree_sha")
+    lines = [line for line in str(ev.get("tail", "")).splitlines() if line.strip()]
+    if not started or ev.get("ci_run") or not lines:
+        return None
+    if lines[-1].strip() != "CI was interrupted before a verdict":
+        return None
+
+    def choose():
+        current = fold(log.read_all(), strict=False).items.get(it.id)
+        prior = current.gates.get("ci") if current is not None else None
+        if prior is None or prior.outcome not in ("passed", "failed", "partial"):
+            return None
+        evidence = dict(prior.evidence or {})
+        if evidence.get("tree_sha") != started:
+            return None
+        note = {"at": clock.now_iso(), "reason": "CI refresh was interrupted before a verdict"}
+        evidence["interrupted_refreshes"] = [*(evidence.get("interrupted_refreshes") or []), note]
+        return current, prior.outcome, prior.reason, evidence
+
+    try:
+        # Choose and record against the same event snapshot. A newer verdict on
+        # this tree may have been recorded while the refresh was queued.
+        with log.decide_then_append(choose) as kept:
+            current, outcome, saved_reason, evidence = kept or (it, "unavailable", reason, ev)
+            R.record_measured(
+                log, cfg, repo, current, "ci", outcome, reason=saved_reason,
+                evidence=evidence, gates=gates, forced=forced,
+            )  # fmt: skip
+    except TimeoutError:
+        # When there is no verdict worth keeping, let the normal lock-timeout
+        # path retry recording unavailable. Otherwise that retry would replace
+        # the same-tree verdict we meant to preserve.
+        kept = choose()
+        if kept is None:
+            raise
+        return O.nothing(
+            "gate.run",
+            "CI refresh cancelled before a verdict; the interruption note could not be confirmed",
+            gate="ci",
+            outcome=kept[1],
+            evidence=ev,
+            id=it.id,
+        )
+    if kept is None:
+        return "unavailable", ev, reason
+    return O.nothing(
+        "gate.run",
+        "CI refresh cancelled before a verdict; the earlier verdict stands",
+        gate="ci",
+        outcome=outcome,
+        evidence=ev,
+        id=it.id,
+    )
+
+
 def _execute(  # noqa: PLR0913 -- everything `run` resolved, handed on whole
     log,
     cfg,
@@ -286,6 +344,12 @@ def _execute(  # noqa: PLR0913 -- everything `run` resolved, handed on whole
         repo, cfg, agent, it, gate, gdef, result, ev, run_resolved, _fail_fast(gdef.command), cwd
     )
     reason = red or _failure_reason(gdef, result, ev)
+    if gate == "ci" and result == "unavailable":
+        cancelled = _record_interrupted_ci(
+            log, cfg, repo, it, ev, reason, gates=gates, forced=forced
+        )
+        if cancelled is not None:
+            return cancelled
     # Unmeasured here: `run_command_gate` measured the tree the command ran on.
     measured = (log, cfg, repo, it, gate, result)  # what `record_measured` is told first
     R.record_measured(*measured, evidence=ev, reason=reason, gates=gates, forced=forced)

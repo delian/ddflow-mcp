@@ -364,9 +364,6 @@ def run(
             started_at=started_at,
             marker=marker,
         )
-    done = _restore_prior_after_queued_cancel(
-        log, cfg, repo, agent, it, item, gate, done, gates, forced
-    )
     if isinstance(done, O.Outcome):
         return done
     result, ev, reason = done
@@ -379,76 +376,6 @@ def run(
     if exit_code == O.FAIL:
         return O.failed("gate.run", reason or f"{gate} failed", **data)
     return O.nothing("gate.run", reason or f"{gate} could not report", **data)
-
-
-#: What a nested `ddflow ci run` says when it was cancelled before it got a suite slot.
-_QUEUED_CANCEL_MARK = "interrupted before a verdict"
-
-
-def _only_queued_cancel(ev: dict) -> bool:
-    """Did the nested ci say, as its LAST output line, that it was cancelled, and never reach a
-    test run (no `ci_run` evidence: that is written once tests started)?"""
-    lines = [x for x in str(ev.get("tail", "")).splitlines() if x.strip()]
-    return bool(lines) and _QUEUED_CANCEL_MARK in lines[-1].lower() and not ev.get("ci_run")
-
-
-def _put_back(log, cfg, repo, agent, it, gate, rec, ev, gates, forced) -> bool:
-    """Record ``rec`` again, with the cancelled attempt noted, but only while the current record
-    is still the ``unavailable`` this run wrote (another agent may have recorded since). The
-    write retries a bounded number of times against a transient event-log lock."""
-    prior = dict(rec.evidence or {})
-    note = {"at": clock.now_iso(), "reason": "CI refresh was interrupted before a verdict"}
-    prior["interrupted_refreshes"] = [*(prior.get("interrupted_refreshes") or []), note]
-    for attempt in range(_RECORD_LOCK_RETRIES + 1):
-        _log, _cfg, now = _load(repo, agent)
-        cur = now.items[it.id].gates.get(gate) if it.id in now.items else None
-        if (
-            cur is None
-            or cur.outcome != "unavailable"
-            or (cur.evidence or {}).get("started_tree_sha") != ev.get("started_tree_sha")
-        ):
-            return False
-        try:
-            R.record_measured(
-                log, cfg, repo, it, gate, rec.outcome, reason=rec.reason, evidence=prior,
-                gates=gates, forced=forced,
-            )  # fmt: skip
-            return True
-        except TimeoutError:
-            if attempt < _RECORD_LOCK_RETRIES:
-                CLOCK.sleep(_RECORD_LOCK_RETRY_S)
-    return False
-
-
-def _restore_prior_after_queued_cancel(log, cfg, repo, agent, it, item, gate, done, gates, forced):
-    """``done`` (`_guarded`'s result), or -- for a ci rerun cancelled while it only queued, which
-    recorded ``unavailable`` over a verdict still true of the same tree -- that verdict put back
-    with the cancelled attempt added as a note under `interrupted_refreshes`, answered as an
-    Outcome. ``it`` is the item as it stood BEFORE the run. A first or ineligible record (other
-    tree, no verdict) stays ``unavailable``."""
-    if isinstance(done, O.Outcome) or gate != "ci":
-        return done
-    result, ev, _reason = done
-    rec = it.gates.get(gate)
-    if (
-        result != "unavailable"
-        or not _only_queued_cancel(ev)
-        or rec is None
-        or rec.outcome not in ("passed", "failed", "partial")
-        or not ev.get("started_tree_sha")
-        or (rec.evidence or {}).get("tree_sha") != ev.get("started_tree_sha")
-    ):
-        return done
-    if not _put_back(log, cfg, repo, agent, it, gate, rec, ev, gates, forced):
-        return done
-    return O.nothing(
-        "gate.run",
-        "CI refresh cancelled before a verdict; the earlier verdict stands",
-        gate=gate,
-        outcome=rec.outcome,
-        evidence=ev,
-        id=item,
-    )
 
 
 def _record_unavailable_reliably(log, cfg, repo, it, gate, reason, evidence, gates, forced) -> bool:
