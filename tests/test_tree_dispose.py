@@ -637,3 +637,17 @@ def test_an_item_rebound_during_the_removal_keeps_its_new_tree(repo, monkeypatch
     d = C.dispose_tree(repo, cfg, EventLog(repo, "d"), wt, item=item)
     assert d.removed, d
     assert _recorded_tree(repo) == "elsewhere", "the removal erased the item's newer tree"
+
+
+def test_a_retry_forgets_only_the_missing_trees_registration(repo):
+    """The tree vanished by hand: its registration goes, a peer's stays, and a new claim can add it."""
+    tree = _released_tree(repo)
+    wt, cfg = _wt(repo, tree), Config.load(repo)
+    import shutil
+
+    shutil.rmtree(tree)
+    assert C.dispose_tree(repo, cfg, EventLog(repo, "d"), wt).removed
+    listed = subprocess.run(
+        ["git", "-C", str(repo), "worktree", "list", "--porcelain"], capture_output=True, text=True
+    ).stdout
+    assert str(tree) not in listed, "git still registers the removed tree"
