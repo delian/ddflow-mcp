@@ -24,6 +24,7 @@ from conftest import run_cli
 from helpers import git as _git
 
 from ddflow.config import Config
+from ddflow.infra.log import EventLog
 from ddflow.services import ci as CI
 from ddflow.services import gates as G
 from ddflow.services import suitelock as SL
@@ -252,7 +253,8 @@ def _prior_pass_then_queued_cancel(
         )[0]
         == OK
     )
-    run_cli(tree, "gate", "run", "T1", "ci")
+    code, out, err = run_cli(tree, "gate", "run", "T1", "ci")
+    assert code == 2, out + err
     return _ci_gate(repo)
 
 
@@ -260,6 +262,14 @@ def test_a_queued_ci_refresh_cancelled_keeps_the_prior_verdict(repo, tmp_path):
     gate = _prior_pass_then_queued_cancel(repo, tmp_path, first_pass=True)
     assert gate.get("outcome") == "passed", gate
     assert "interrupted" in json.dumps(gate), gate  # the attempt is still recorded, as a note
+    outcomes = [
+        event.kind
+        for event in EventLog(repo).read_all()
+        if event.subject == "T1"
+        and event.data.get("gate") == "ci"
+        and event.kind in ("gate.passed", "gate.unavailable")
+    ]
+    assert outcomes == ["gate.passed", "gate.passed"]
 
 
 def test_a_queued_ci_cancelled_with_no_prior_verdict_records_unavailable(repo, tmp_path):
