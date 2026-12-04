@@ -471,6 +471,7 @@ def test_a_scratch_tree_under_the_projects_configured_tmp_root_is_not_foreign(
     configured root) and the tree sits in `<project>/<custom root>/<lane>/`: the project's
     `[tmp].root` still says it is ddflow's own scratch, not another lane's code."""
     primary, _tree = checkout
+    monkeypatch.delenv("DDFLOW_TMP_ROOT", raising=False)
     (primary / ".ddflow").mkdir()
     (primary / ".ddflow" / "config.toml").write_text('[tmp]\nroot = ".ddflow/local/tmp-custom"\n')
     lane = primary / ".ddflow" / "local" / "tmp-custom" / "lane"
@@ -524,6 +525,7 @@ def test_a_tmp_root_that_cannot_be_resolved_leaves_a_scratch_named_tree_foreign(
     checkout, monkeypatch, tmp_path
 ):
     primary, _tree = checkout
+    monkeypatch.delenv("DDFLOW_TMP_ROOT", raising=False)
     _scratch_under_custom_root(
         primary, monkeypatch, tmp_path, '[tmp]\nroot = ".ddflow/local/tmp-custom"\n'
     )
