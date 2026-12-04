@@ -196,10 +196,10 @@ def _assemble(
     return text + ("\n\n" + charter if charter else "")
 
 
-def _queue_note(text: str, note: str, plan: Plan) -> str:
+def _queue_note(text: str, note: str, plan: Plan, chars: int) -> str:
     """Use the existing truncation footer when the queue section was cut entirely."""
     body, footer, after = text.rpartition(note)
-    if not footer or "\n## Ready now\n" in body:
+    if not footer or len(note) > chars or "\n## Ready now\n" in body:
         return text
     ready = len(plan.ready)
     blocked = len({row.item for row in plan.blocked} - set(plan.capped))
@@ -310,4 +310,4 @@ def brief(  # noqa: PLR0913 -- each section's input, all keyword-only; held/sugg
         reserved = kept
     chars = budget * 4
     text = _assemble(reserved + head, sections, chars, note, charter, item)
-    return _queue_note(text, note, plan) if len(note) <= chars else text
+    return _queue_note(text, note, plan, chars)
