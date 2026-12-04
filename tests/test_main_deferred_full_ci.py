@@ -415,6 +415,7 @@ def test_the_api_names_a_failing_test_of_a_shell_suite(repo):
     D.Store(repo / ".ddflow" / "local" / "deferred.json").add(D.Request("T1", sha, 1.0))
     out = cirun.deferred(repo, run=True)
     assert out.data["ran"] and out.data["state"] == "failed", out.data
+    assert out.exit == 1  # a failed suite is not exit 0
 
 
 # --- review fixes --------------------------------------------------------------------------
@@ -616,3 +617,16 @@ def test_a_reader_never_moves_a_damaged_store_aside(tmp_path):
     assert path.exists() and not (tmp_path / "d.json.corrupt").exists()  # only a writer repairs
     store.add(D.Request("a", "1" * 40, 1.0))
     assert (tmp_path / "d.json.corrupt").exists()
+
+
+def test_an_unavailable_suite_exits_two_and_a_passing_one_zero(repo):
+    from ddflow.api import cirun
+
+    sha = _suite_repo(repo, "echo 'ok 1 - a'\n")
+    D.Store(repo / ".ddflow" / "local" / "deferred.json").add(D.Request("T1", sha, 1.0))
+    assert cirun.deferred(repo, run=True).exit == 0
+    # a suite that prints no test result is a pass that ran nothing: could not tell
+    sha = _suite_repo(repo, "echo nothing to see\n")
+    D.Store(repo / ".ddflow" / "local" / "deferred.json").add(D.Request("T2", sha, 2.0))
+    out = cirun.deferred(repo, run=True)
+    assert out.data["state"] == "unavailable" and out.exit == 2

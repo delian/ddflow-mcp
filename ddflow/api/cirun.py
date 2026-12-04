@@ -521,16 +521,20 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         "pending": [r.item for r in after],
         "line": DR.awaiting_line(after, now=now, max_wait_s=wait),
     }
-    return O.ok(
-        "ci.deferred",
-        ran=result.ran,
-        why=result.why,
-        state=state,
-        covered=list(result.covered),
-        items=dict(result.verdict.items) if result.verdict else {},
-        bugs=[b.title for b in result.bugs],
+    data = {
+        "ran": result.ran,
+        "state": state,
+        "covered": list(result.covered),
+        "items": dict(result.verdict.items) if result.verdict else {},
+        "bugs": [b.title for b in result.bugs],
         **info,
-    )
+    }
+    # Exit codes mean what they say: a run that failed is 1, one that could not tell is 2.
+    if state == D.FAILED:
+        return O.failed("ci.deferred", result.why or "the deferred whole-suite run failed", **data)
+    if state == D.UNAVAILABLE:
+        return O.nothing("ci.deferred", result.why or "the deferred run was unavailable", **data)
+    return O.ok("ci.deferred", why=result.why, **data)
 
 
 def _read_action(
