@@ -123,3 +123,22 @@ def test_a_reviewer_http_error_masks_secrets_in_both_cli_sinks(
         assert "HTTP 429" in stream
         assert f"{assignment}[REDACTED]" in stream
         assert "Limit type: parallel" in stream
+
+
+def test_an_unreadable_redaction_policy_prevents_the_reviewer_request(tmp_path, monkeypatch):
+    from ddflow.services import review as RV
+
+    meta = tmp_path / ".ddflow"
+    meta.mkdir()
+    (meta / "config.toml").write_text("[session\n", encoding="utf-8")
+
+    def unexpected_request(*_args):
+        pytest.fail("a reviewer request was sent without a usable redaction policy")
+
+    monkeypatch.setattr(RV, "_post_json", unexpected_request)
+    reviewer = RV.Reviewer(
+        name="fake", base_url="https://example.invalid/v1", model="synthetic", hedge=1
+    )
+    result = RV.review(reviewer, _new_file("a.py", 1), "add a file", repo=tmp_path)
+    assert result.status == RV.UNAVAILABLE
+    assert "could not load the project's redaction policy" in result.reason

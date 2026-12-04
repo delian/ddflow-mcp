@@ -16,7 +16,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
-from ...config import Config
+from ...config import Config, ConfigConflict
 from ...core import blobref as B
 from ...core import unidiff
 from ...core.digest import content_digest
@@ -366,6 +366,11 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
     if chunk_max_tokens > 0 and chunk_max_tokens < rev.max_tokens:
         rev = dataclasses.replace(rev, max_tokens=chunk_max_tokens)
     res = ReviewResult(reviewer=rev.name, model=rev.model, family=rev.resolved_family())
+    try:
+        secret_patterns = _error_secret_patterns(rev, repo, cfg)
+    except (OSError, ValueError, ConfigConflict):
+        res.reason = "could not load the project's redaction policy; check its ddflow configuration"
+        return res
     started = time.time()
 
     with ExitStack() as lifetime:
@@ -373,7 +378,6 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
         if problem is not None:
             return problem
 
-        secret_patterns = _error_secret_patterns(rev, repo, cfg)
         stripped = strip_hunk_context(diff)
         chunk_budget = _chunk_budget(rev)
         _split_diff = sys.modules[__package__].split_diff
