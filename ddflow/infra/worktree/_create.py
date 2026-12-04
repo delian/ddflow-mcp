@@ -18,7 +18,7 @@ from ._local import copy_local_files
 from ._locate import Worktree, _ignore_inside, default_branch, repo_root
 from ._merge import merging
 from ._remote import rev
-from ._reserve import reserve
+from ._reserve import TreeBusy, reserve
 from ._state import sync
 
 
@@ -131,7 +131,7 @@ def create(repo: Path, cfg: Config, item_id: str, *, base: str = "", branch: str
         with reserve(root, path, cfg.worktree.removal_wait_s):
             return _create_reserved(root, cfg, item_id, base, branch, wt_root, path)
     except fsio.LockTimeout as exc:
-        raise G.GitError(
+        raise TreeBusy(
             f"{path} is still being removed after {cfg.worktree.removal_wait_s:g}s ({exc}); retry the claim"
         ) from exc
 

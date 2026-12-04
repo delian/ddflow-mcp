@@ -114,6 +114,7 @@ _SUBMODULE_OF = {
     "isolate_venv": "_create",
     # _reserve
     "reserve": "_reserve",
+    "TreeBusy": "_reserve",
     # _diff
     "_DIFF_PREFIXES": "_diff",
     "_diff_text": "_diff",

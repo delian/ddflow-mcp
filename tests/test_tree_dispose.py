@@ -602,3 +602,16 @@ def test_a_retry_records_a_removal_whose_record_was_lost_to_a_locked_log(repo):
     d = C.dispose_tree(repo, cfg, EventLog(repo, "d"), wt)
     assert d.removed, d
     assert _recorded_tree(repo) == "", "the fold still points at the removed tree"
+
+
+def test_a_claim_that_outwaits_a_removal_could_not_run_and_holds_no_lease(repo):
+    """The wait is bounded by `[worktree].removal_wait_s`: a removal that outlasts it is
+    "could not run" (exit 2), and the fresh claim is undone, not left half-taken."""
+    tree = _released_tree(repo)
+    cfg_code, cfg_out, cfg_err = run_cli(repo, "config", "--set", "worktree.removal_wait_s", "0.5")
+    assert cfg_code == OK, cfg_out + cfg_err
+    with W.reserve(repo, tree, 0):  # a removal in flight
+        code, out, err = run_cli(repo, "claim", "T1", agent="worker")
+    assert code == 2 and "still being removed" in out + err, (code, out, err)
+    assert _item(repo).lease is None, "the refused claim left a lease"
+    assert tree.exists()

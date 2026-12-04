@@ -19,6 +19,10 @@ from ...adapters import digest
 from .. import fsio
 
 
+class TreeBusy(TimeoutError):
+    """The tree's removal outlasted the wait: the claim could not run, and may be retried."""
+
+
 def lock_file(root: Path, tree: Path) -> Path:
     """The reservation file of ``tree``: one per path, in the project's git-ignored local layer."""
     key = digest.hasher(str(Path(tree).resolve()).encode()).hexdigest()[:24]

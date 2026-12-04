@@ -69,7 +69,9 @@ def _bind_tree(
                     return _adopt(repo, log, cfg, st, item, want, held_before, adopted)
     except fsio.LockTimeout as exc:
         _undo_claim(log, item, held_before, "claim refused: tree removal still running")
-        return O.failed("item.claimed", f"a tree is still being removed ({exc}); retry", id=item)
+        return O.nothing(
+            "item.claimed", f"a tree is still being removed ({exc}); retry the claim", id=item
+        )
     return _create_tree(repo, log, cfg, st, item, want, held_before)
 
 
@@ -144,6 +146,9 @@ def _create_tree(
         )
         L.acquire(log, cfg, item, worktree=stored, branch=wt.branch, globs=want, force=True)
         return _Bound(wt, ours=True)
+    except W.TreeBusy as exc:  # could not run (exit 2), not a failure: the claim is undone
+        _undo_claim(log, item, held_before, "claim refused: tree removal still running")
+        return O.nothing("item.claimed", str(exc), id=item)
     except W.GitError as exc:
         return O.failed("item.claimed", f"lease held, but worktree creation failed: {exc}", id=item)
 

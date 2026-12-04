@@ -110,12 +110,12 @@ def dispose_tree(
                 else:
                     record_removed(log, root, str(wt.path))
         except AppendLockTimeout:
-            # visible stop, not silence: the tree is gone, the fold still points at it. The
-            # branch is kept: with it a person can still tell what the removed tree was.
+            # visible stop, not silence: the tree is gone, the fold still points at it. A retry
+            # only records it (the tree is already gone).
             return Disposal(
                 "failed",
                 f"worktree {wt.path} removed but `worktree.removed` was not recorded: the event "
-                f"log stayed locked for {log.lock_timeout_s:g}s; its branch {wt.branch} was kept",
+                f"log stayed locked for {log.lock_timeout_s:g}s; branch {wt.branch} is as git left it",
                 had_branch=had_branch,
             )
         # still under the reservation: a claim waiting for it must not meet the branch deletion
