@@ -72,6 +72,10 @@ def _without_repr(lines: list[str]) -> list[str]:
     last line is itself an offender) is evidence and is kept, so a new offender never hides."""
     echoes = [x for x in lines if _echo(x)]
     rest = Counter(x for x in lines if not _echo(x))
+    if (
+        lines and ": " in lines[0]
+    ):  # `assert not bad, "\\n".join(bad)` prints `AssertionError: <first>`
+        rest[lines[0].split(": ", 1)[1]] += 1
     gone = [x for x in echoes if _covered(_items(x), rest)]
     return [x for x in lines if not any(x is g for g in gone)]
 

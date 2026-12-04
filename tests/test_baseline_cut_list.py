@@ -209,3 +209,7 @@ def test_a_repeated_item_needs_a_printed_line_per_repeat():
     head = "AssertionError: r:"
     assert _sig([head, "a", "assert not ['a']"]) == [head, "a"]
     assert _sig([head, "a", "assert not ['a', 'a']"])[-1] == "assert not ['a', 'a']"
+
+
+def test_the_first_message_line_is_proven_past_the_exception_name():
+    assert _sig(["AssertionError: a", "b", "assert not ['a', 'b']"]) == ["AssertionError: a", "b"]
