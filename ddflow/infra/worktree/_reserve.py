@@ -12,11 +12,13 @@ then finds no tree and makes a new one -- exactly what the global lock gave, for
 from __future__ import annotations
 
 import contextlib
+import shutil
 from collections.abc import Iterator
 from pathlib import Path
 
 from ...adapters import digest
 from .. import fsio
+from .. import worktree as _W
 
 
 class TreeBusy(TimeoutError):
@@ -35,3 +37,31 @@ def reserve(root: Path, tree: Path, timeout_s: float) -> Iterator[None]:
     (0 tries once). The wait a claim allows is `[worktree].removal_wait_s`."""
     with fsio.file_lock(lock_file(root, tree), timeout_s):
         yield
+
+
+def forget_registration(root: Path, tree: Path) -> str:
+    """Drop git's registration of THIS missing tree only (never a repository-wide prune, which
+    would also drop a peer's transiently missing tree). "" when done or when git holds none;
+    else why it could not (an unreadable entry, or a locked one, is never removed)."""
+    common = _W.git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if not common.ok:
+        return f"git could not locate its directory: {(common.err or common.out).strip()}"
+    admin_root = Path(common.out.strip()) / "worktrees"
+    want = (Path(tree) / ".git").resolve()
+    for admin in sorted(admin_root.glob("*")) if admin_root.is_dir() else ():
+        try:
+            recorded = (admin / "gitdir").read_text("utf-8").strip()
+        except FileNotFoundError:
+            continue  # positive evidence: that entry is already gone
+        except OSError as exc:  # unreadable: fail closed, never report a registration dropped
+            return f"its registration {admin} could not be inspected: {exc}"
+        # a relative gitdir (worktree.useRelativePaths) is relative to its admin directory
+        if (admin / recorded).resolve() != want:
+            continue
+        if (admin / "locked").exists():
+            return f"its registration {admin} is locked (`git worktree unlock` first)"
+        try:
+            shutil.rmtree(admin)
+        except OSError as exc:
+            return f"its registration {admin} could not be removed: {exc}"
+    return ""

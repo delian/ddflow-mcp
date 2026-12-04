@@ -656,3 +656,16 @@ def test_a_retry_forgets_only_the_missing_trees_registration(repo):
     ).stdout
     assert str(tree) not in listed, "git still registers the removed tree"
     assert str(peer) in listed, "a peer's registration was dropped with it"
+
+
+def test_a_locked_registration_is_not_forgotten(repo):
+    """A `git worktree lock`ed tree whose directory is transiently missing keeps its registration."""
+    import shutil
+
+    tree = _released_tree(repo)
+    wt, cfg = _wt(repo, tree), Config.load(repo)
+    subprocess.run(["git", "-C", str(repo), "worktree", "lock", str(tree)], check=True)
+    shutil.rmtree(tree)
+    d = C.dispose_tree(repo, cfg, EventLog(repo, "d"), wt)
+    assert d.outcome == "failed" and "locked" in d.why, d
+    assert _recorded_tree(repo) != "", "a failed disposal must not clear the binding"

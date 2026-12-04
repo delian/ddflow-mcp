@@ -9,7 +9,6 @@ on ``model`` and ``stranded`` and knows nothing about the survey/apply planning 
 from __future__ import annotations
 
 import contextlib
-import shutil
 import sys
 import time
 from dataclasses import dataclass
@@ -106,7 +105,7 @@ def dispose_tree(
             if not r.ok:
                 return Disposal("failed", (r.err or r.out).strip() or f"git exit {r.code}")
         else:  # drop git's registration of the missing tree too, so a new claim can add it
-            stale = _forget_registration(root, wt.path)
+            stale = W.forget_registration(root, wt.path)
             if stale:
                 return Disposal("failed", f"{wt.path} is gone but {stale}")
         try:
@@ -153,29 +152,6 @@ def _judge_and_reserve(
             f"the event log stayed locked for {log.lock_timeout_s:g}s; nothing was removed, retry",
         )
     return None
-
-
-def _forget_registration(root: Path, tree: Path) -> str:
-    """Drop git's registration of THIS missing tree only (never a repository-wide prune, which
-    would also drop a peer's transiently missing tree). "" when done, else why it could not."""
-    common = W.git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    if not common.ok:
-        return f"git could not locate its directory: {(common.err or common.out).strip()}"
-    admin_root = Path(common.out.strip()) / "worktrees"
-    want = Path(tree) / ".git"
-    for admin in admin_root.glob("*") if admin_root.is_dir() else ():
-        try:
-            recorded = (admin / "gitdir").read_text("utf-8").strip()
-        except FileNotFoundError:
-            continue  # positive evidence: that entry is already gone
-        except OSError as exc:  # unreadable: fail closed, never report a registration dropped
-            return f"its registration {admin} could not be inspected: {exc}"
-        if Path(recorded) == want or Path(recorded).resolve() == want.resolve():
-            try:
-                shutil.rmtree(admin)
-            except OSError as exc:
-                return f"its registration {admin} could not be removed: {exc}"
-    return ""
 
 
 def _drop_branch_after(root: Path, wt: W.Worktree, had_branch: bool) -> Disposal:

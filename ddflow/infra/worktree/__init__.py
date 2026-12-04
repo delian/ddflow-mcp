@@ -115,6 +115,7 @@ _SUBMODULE_OF = {
     # _reserve
     "reserve": "_reserve",
     "TreeBusy": "_reserve",
+    "forget_registration": "_reserve",
     # _diff
     "_DIFF_PREFIXES": "_diff",
     "_diff_text": "_diff",
