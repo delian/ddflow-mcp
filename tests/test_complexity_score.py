@@ -473,12 +473,12 @@ def _relative_module_names(module_names: set[str], package: str) -> set[str]:
     return spellings
 
 
-def _unresolved_package_names(module_names: set[str], target: ast.JoinedStr) -> set[str]:
+def _unresolved_package_names(module_names: set[str], pattern: str) -> set[str]:
     """A relative import with an unknown package can start at any ancestor of the target."""
-    first = next(iter(target.values), None)
-    if not isinstance(first, ast.Constant) or not first.value.startswith("."):
+    leading_dots = re.match(r"(?:\\\.)+", pattern)
+    if leading_dots is None:
         return set()
-    dots = first.value[: len(first.value) - len(first.value.lstrip("."))]
+    dots = leading_dots.group().replace("\\", "")
     spellings = {dots}
     for name in module_names:
         suffix = name.partition(".")[2]
@@ -508,13 +508,13 @@ def _interpolated_import_matches(
     parts = [_formatted_part(part, scope) for part in target.values]
     if not any(part.replace(r"\.", "") for part in parts if part != ".*"):
         return False  # Unknown components and separators alone identify no module.
+    pattern = "".join(parts)
     package_argument = _call_argument(node, 1, "package") if name == "import_module" else None
     package = _scoped_text(package_argument, scope)
     if package:
         module_names = module_names | _relative_module_names(module_names, package)
     elif package_argument is not None and package is None:
-        module_names = module_names | _unresolved_package_names(module_names, target)
-    pattern = "".join(parts)
+        module_names = module_names | _unresolved_package_names(module_names, pattern)
     return any(re.fullmatch(pattern, module_name) for module_name in module_names)
 
 
@@ -590,6 +590,15 @@ def test_planning_estimate_guard_detects_interpolated_module_prefix(binding, arg
     source = f"import importlib\n{binding}\nmodule = importlib.import_module({argument})\n"
     expected = [source.count("\n")] if matches else []
     assert _planning_estimate_references(source, package="ddflow.services.gates") == expected
+
+
+def test_planning_estimate_guard_uses_resolved_relative_prefix():
+    source = (
+        'import importlib\nprefix = ".core"\nname = "complexity"\n'
+        'def load(package):\n    return importlib.import_module(f"{prefix}.{name}", package=package)\n'
+    )
+
+    assert _planning_estimate_references(source, package="ddflow.services.gates") == [5]
 
 
 def test_gates_and_fasttrack_never_consume_the_planning_estimate():
