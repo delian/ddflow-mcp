@@ -78,12 +78,11 @@ def test_the_fieldmap_engine_accepts_the_antigravity_fields_table():
 FIXTURE = Path(__file__).parent / "fixtures/harness/antigravity-pre-tool-write-file.json"
 
 
-def _recorded(repo, name):
-    """The recorded PreToolUse payload of a file write (agy 1.5.13), its scratch root moved to `repo`."""
+def _recorded(repo):
+    """The recorded PreToolUse payload of a file write (agy 1.5.13), its scratch root moved to `repo`.
+    Nothing but the root is edited: the tool name and the path key stay as recorded."""
     text = json.dumps(json.loads(FIXTURE.read_text())["payload"])
-    payload = json.loads(text.replace("/scratch/project", str(repo)))
-    payload["toolCall"]["args"]["Path"] = str(repo / name)
-    return payload
+    return json.loads(text.replace("/scratch/project", str(repo)))
 
 
 def test_the_recorded_write_file_call_is_judged_by_its_path_key(repo, monkeypatch):
@@ -91,12 +90,38 @@ def test_the_recorded_write_file_call_is_judged_by_its_path_key(repo, monkeypatc
     a key outside `PATH_KEYS`; it must reach the lease check, not pass unjudged."""
     from ddflow.services.swarm import lanehooks_check as CK
 
-    monkeypatch.setattr(CK, "_mine", lambda repo, agent: (["src/a.py"], []))
-    p = _recorded(repo, "src/b.py")
+    p = _recorded(repo)
     assert p["toolCall"]["name"] == "write_file"
+    assert list(p["toolCall"]["args"]) == ["Content", "Path"]  # as recorded
+    monkeypatch.setattr(CK, "_mine", lambda repo, agent: (["src/a.py"], []))
     assert _run(repo, p)["result"] == "denied"
-    assert _run(repo, _recorded(repo, "src/a.py"))["result"] == "allowed"
+    monkeypatch.setattr(CK, "_mine", lambda repo, agent: (["hello.txt"], []))
+    assert _run(repo, p)["result"] == "allowed"
 
 
 def test_the_write_tool_and_its_key_are_descriptor_data():
     assert HR.get("antigravity").hooks.write_paths == {"write_file": ("Path",)}
+
+
+def test_the_guard_follows_the_descriptor_table(repo, monkeypatch):
+    """Perturb the descriptor's table: with no entry the recorded call is not judged, and a
+    table naming another key judges that key. The guard holds no tool or key of its own."""
+    import dataclasses
+
+    from ddflow.services.swarm import lanehooks_check as CK
+
+    monkeypatch.setattr(CK, "_mine", lambda repo, agent: (["src/a.py"], []))
+    real = hookio.plan_for("antigravity")
+    p = _recorded(repo)
+
+    def with_table(table):
+        monkeypatch.setattr(
+            hookio, "plan_for", lambda h: dataclasses.replace(real, write_paths=table)
+        )
+
+    with_table({})
+    assert _run(repo, p)["result"] == "allowed"
+    with_table({"write_file": ("Content",)})
+    assert _run(repo, p)["result"] == "denied"  # "hi" is outside the lease
+    with_table({"other_tool": ("Path",)})
+    assert _run(repo, p)["result"] == "allowed"
