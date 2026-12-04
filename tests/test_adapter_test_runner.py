@@ -403,3 +403,9 @@ def test_a_parameter_holding_a_bracket_and_a_dash_keeps_its_id():
     assert (row["id"], row["why"]) == ("tests/test_x.py::test_y[a] - b]", "AssertionError: nope")
     row = pytest_failures("FAILED tests/test_x.py::test_y[a] - AssertionError: x[1]")[0]
     assert (row["id"], row["why"]) == ("tests/test_x.py::test_y[a]", "AssertionError: x[1]")
+
+
+def test_a_go_run_that_matched_no_test_ran_nothing():
+    go = DeclaredRunner(PRESETS["go"])
+    assert go.ran_nothing("testing: warning: no tests to run\nPASS\nok  \texample/p\t0.01s\n")
+    assert not go.ran_nothing("--- PASS: TestA (0.00s)\nPASS\nok  \texample/p\t0.01s\n")

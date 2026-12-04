@@ -98,6 +98,11 @@ _ACTIVITY = re.compile(
 )
 
 
+#: A go text status of one test, and the warning go prints (on its own line) when none matched.
+_TEST_LINE = re.compile(r"^\s*--- (?:PASS|FAIL): ", re.M)
+_NO_TESTS = re.compile(r"\bno tests to run\b", re.I)
+
+
 def _test_records(text: str) -> bool:
     """Whether ``text`` holds a JSON status record of one test (``Test`` and ``Action``)."""
     return any(r.get("Action") in ("pass", "fail", "run") for r in json_records(text, "Test"))
@@ -228,8 +233,10 @@ class DeclaredRunner:
             return sum(found.values()) == 0
         if self.spec.result_format == "json-lines":
             return not json_records(text, self.spec.json_test)
-        if _test_records(text):
-            return False  # a go/json status of a TEST: a package-level one says nothing
+        if _test_records(text) or _TEST_LINE.search(text):
+            return False  # a status of a TEST: a package-level one says nothing
+        if _NO_TESTS.search(text):
+            return True  # `testing: warning: no tests to run` then a package-level PASS / ok
         return not _ACTIVITY.search(text) and not self.counts(text)
 
     def unfiltered(self, command: str) -> str:
