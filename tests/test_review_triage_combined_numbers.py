@@ -13,6 +13,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 
@@ -352,6 +354,22 @@ def test_other_delimiters_before_location_are_accepted(repo):
         assert out.exit == OK, (good_probe, out)
 
 
+@pytest.mark.parametrize(
+    "mention", ["Location:**d1.py:12**", "|check|d1.py|"], ids=["label", "table"]
+)
+def test_numbered_triage_accepts_markup_attached_to_location(repo, mention):
+    _setup_two_gates(repo)
+    out = api.triage(
+        repo,
+        "T1",
+        gate="rubber_duck",
+        finding=1,
+        verdict="refuted",
+        probe=f"`pytest -k probe`: checked, harmless.\n{mention}",
+    )
+    assert out.exit == OK, out
+
+
 def test_joined_punctuation_before_location_is_refused(repo):
     _setup_two_gates(repo)
     for bad_probe in (
@@ -363,6 +381,9 @@ def test_joined_punctuation_before_location_is_refused(repo):
         "`pytest -k probe`: checked, harmless; see a$d1.py",
         "`pytest -k probe`: checked, harmless; see a*d1.py",
         "`pytest -k probe`: checked, harmless; see a**d1.py",
+        "`pytest -k probe`: checked, harmless; see a|d1.py",
+        "`pytest -k probe`: checked, harmless; see Location:**d1.py",
+        "`pytest -k probe`: checked, harmless.\n| a | name@d1.py |",
         "`pytest -k probe`: checked, harmless; see name@@d1.py",
         "`pytest -k probe`: checked, harmless; see a++d1.py",
         "`pytest -k probe`: checked, harmless; see user.name+d1.py",

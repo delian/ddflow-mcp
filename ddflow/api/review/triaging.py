@@ -38,6 +38,7 @@ from .triage_probe import (  # noqa: F401  (read here by callers and tests)
     _SHA,
     REFUTATION_FORM,
     _checkable,
+    _probe_mentions_location,
     _refutable,
 )
 from .triaging_settle import (  # noqa: F401  (the names this module's callers and tests still read here)
@@ -240,31 +241,6 @@ def _per_gate_numbering_differs(it, gate: str, found: list[dict]) -> bool:
 def _is_numbered_ref(ref, count: int) -> bool:
     text = str(ref if ref is not None else "").strip().lstrip("#").lower()
     return text.isascii() and text.isdigit() and 1 <= int(text) <= count
-
-
-def _probe_mentions_location(probe: str, finding_dict: dict[str, Any]) -> bool:
-    """True when ``finding_dict`` has no checkable file location, or ``probe`` names its path
-    (optional ``./`` or ``/``) or basename, not inside a longer name: glue
-    punctuation (``a@d1.py``) must follow space or an opener (``**d1.py**`` ok)."""
-    if finding_dict.get("malformed"):
-        return True
-    loc = str(finding_dict.get("location") or "").strip()
-    if not loc:
-        return True
-    path = loc.split(":", 1)[0].strip()
-    if not path:
-        return True
-
-    def named(name: str) -> bool:
-        pat = rf"(?<![\w./\\)\]-])(?:\./|/)?{re.escape(name)}(?![\w-]|\.\w)"
-        for m in re.finditer(pat, probe):
-            run = re.search(r"[@+~%#$&^|!*\"'`]*\Z", probe[: m.start()])[0]
-            pre = probe[: m.start() - len(run)][-1:]
-            if not pre or pre in " \t\n([{<" or not re.search(r"[@+~%#$&^|!*]", run):
-                return True
-        return False
-
-    return named(path) or named(path.rsplit("/", 1)[-1])
 
 
 def triage(
