@@ -111,11 +111,11 @@ def _race(
             rev, system, users[i], min(rev.timeout_s, remaining), tokens[(i, c)], tree
         )
         if error and secret_patterns:
-            # A provider can echo a credential other than the request's own key.
+            # HTTP providers and command wrappers can both echo credentials in errors.
             try:
                 error, _count = mask_secrets(error, secret_patterns)
             except PatternError:
-                error = "HTTP reviewer error hidden because a session redaction pattern is invalid"
+                error = "Reviewer error hidden because a session redaction pattern is invalid"
         return content, error
 
     order = [(i, c) for c in range(hedge) for i in range(n)]

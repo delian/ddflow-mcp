@@ -5,6 +5,7 @@ Split from tests/test_review_chunks.py, which is at the file-size limit.
 
 from __future__ import annotations
 
+import shlex
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -80,12 +81,17 @@ def test_progress_is_reported_as_each_chunk_settles(repo, tmp_path, monkeypatch,
 
 
 @pytest.mark.parametrize(
-    ("assignment", "prefix"),
-    [("api_key: ", ""), ("", "glpat-"), ("proxy_identity: ", "")],
-    ids=["default-label", "provider-shape", "configured-pattern"],
+    ("kind", "assignment", "prefix"),
+    [
+        ("openai", "api_key: ", ""),
+        ("openai", "", "glpat-"),
+        ("openai", "proxy_identity: ", ""),
+        ("command", "api_key: ", ""),
+    ],
+    ids=["default-label", "provider-shape", "configured-pattern", "command-wrapper"],
 )
 def test_a_reviewer_http_error_masks_secrets_in_both_cli_sinks(
-    tmp_path, monkeypatch, capsys, assignment, prefix
+    tmp_path, monkeypatch, capsys, kind, assignment, prefix
 ):
     from ddflow.core import outcome
     from ddflow.services import review as RV
@@ -98,10 +104,12 @@ def test_a_reviewer_http_error_masks_secrets_in_both_cli_sinks(
     )
     synthetic_identifier = prefix + "0123456789abcdef" * 4
     error = f"HTTP 429: rate limit for {assignment}{synthetic_identifier}. Limit type: parallel."
+    script = f"printf '%s\\n' {shlex.quote(error)} >&2; exit 1"
     monkeypatch.setattr(RV, "_post_json", lambda *args: (None, error))
     reviewer = RV.Reviewer(
         name="fake",
-        kind="openai",
+        kind=kind,
+        command=f"sh -c {shlex.quote(script)}" if kind == "command" else "",
         base_url="https://example.invalid/v1",
         model="synthetic",
         hedge=1,
@@ -125,12 +133,17 @@ def test_a_reviewer_http_error_masks_secrets_in_both_cli_sinks(
         assert "Limit type: parallel" in stream
 
 
-def test_an_unreadable_redaction_policy_prevents_the_reviewer_request(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "config", ["[session\n", "[session]\nredact_extra = ['[']\n"], ids=["bad-toml", "bad-regex"]
+)
+def test_an_unreadable_redaction_policy_prevents_the_reviewer_request(
+    tmp_path, monkeypatch, config
+):
     from ddflow.services import review as RV
 
     meta = tmp_path / ".ddflow"
     meta.mkdir()
-    (meta / "config.toml").write_text("[session\n", encoding="utf-8")
+    (meta / "config.toml").write_text(config, encoding="utf-8")
 
     def unexpected_request(*_args):
         pytest.fail("a reviewer request was sent without a usable redaction policy")

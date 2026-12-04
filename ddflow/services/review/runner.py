@@ -20,6 +20,7 @@ from ...config import Config, ConfigConflict
 from ...core import blobref as B
 from ...core import unidiff
 from ...core.digest import content_digest
+from ...core.redact import mask_secrets
 from .. import prompts as PR
 from ..redact_report import session_patterns
 from . import checklist as CK
@@ -323,18 +324,17 @@ def _prepare_review(
     cfg: Config | None,
     lifetime: ExitStack,
 ) -> ReviewResult | tuple[str, ...]:
-    """Load the HTTP error policy before allowing preflight to start the reviewer."""
-    patterns: tuple[str, ...] = ()
-    if rev.kind != "command":
-        try:
-            if cfg is None and repo is not None:
-                cfg = Config.load(repo)
-            patterns = tuple(session_patterns(cfg))
-        except (OSError, ValueError, ConfigConflict):
-            res.reason = (
-                "could not load the project's redaction policy. Check its ddflow configuration."
-            )
-            return res
+    """Resolve and validate the error policy before preflight can start a reviewer."""
+    try:
+        if cfg is None and repo is not None:
+            cfg = Config.load(repo)
+        patterns = tuple(session_patterns(cfg))
+        mask_secrets("", patterns)
+    except (OSError, ValueError, ConfigConflict):
+        res.reason = (
+            "could not load the project's redaction policy. Check its ddflow configuration."
+        )
+        return res
     problem = _preflight(rev, diff, res, repo, lifetime)
     return problem if problem is not None else patterns
 
@@ -368,7 +368,7 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
     caller can keep the finding bodies even if the run is cut short (bug B206).
     ``tree`` is the working tree under review: a command reviewer must leave it as it
     found it, and only it is watched (B708761957b).
-    ``cfg`` supplies the existing project redaction policy for HTTP errors. Without it,
+    ``cfg`` supplies the existing project redaction policy for reviewer errors. Without it,
     load the policy from ``repo``, or use the shipped defaults if no repo was supplied.
     ``manifest`` (``review_manifest.build``) lists the whole change; every chunk's prompt
     carries it, so a reviewer can check what a sibling chunk adds.
