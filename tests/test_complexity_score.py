@@ -447,10 +447,29 @@ def _literal_module_bindings(
     return bindings
 
 
+def _deferred_body(node: ast.AST) -> set[ast.AST]:
+    if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+        return set(node.body)
+    if isinstance(node, ast.Lambda):
+        return {node.body}
+    return set()
+
+
+def _is_generator(function: ast.FunctionDef) -> bool:
+    pending: deque[ast.AST] = deque(function.body)
+    while pending:
+        node = pending.popleft()
+        if isinstance(node, ast.Yield | ast.YieldFrom):
+            return True
+        deferred = _deferred_body(node)
+        pending.extend(child for child in ast.iter_child_nodes(node) if child not in deferred)
+    return False
+
+
 def _direct_module_calls(
     tree: ast.Module, writes: Counter[str | None]
 ) -> dict[ast.FunctionDef, ast.Call]:
-    """Use the last direct module call when all visible references are such calls."""
+    """Find a known execution point when all visible references are direct module calls."""
     reads = Counter(
         node.id
         for node in ast.walk(tree)
@@ -468,9 +487,21 @@ def _direct_module_calls(
                 name = call.func.id
                 if name in definitions:
                     calls.setdefault(name, []).append(call)
-    return {
-        definitions[name]: sites[-1] for name, sites in calls.items() if len(sites) == reads[name]
-    }
+    execution = {}
+    for name, sites in calls.items():
+        function = definitions[name]
+        if len(sites) != reads[name] or _is_generator(function):
+            continue
+        if len(sites) > 1:
+            # An unconditional first call can fail before later module statements run.
+            # For larger bodies the first invocation might take a different path.
+            match function.body:
+                case [ast.Expr(value=ast.Call()) | ast.Return(value=ast.Call())]:
+                    pass
+                case _:
+                    continue
+        execution[function] = sites[0]
+    return execution
 
 
 def _walk_with_deferred_bodies(
@@ -481,11 +512,7 @@ def _walk_with_deferred_bodies(
     while pending:
         node, execution = pending.popleft()
         yield node, execution
-        body: set[ast.AST] = set()
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-            body.update(node.body)
-        elif isinstance(node, ast.Lambda):
-            body.add(node.body)
+        body = _deferred_body(node)
         invocation = direct_calls.get(node) if isinstance(node, ast.FunctionDef) else None
         pending.extend(
             (child, invocation if child in body else execution)
@@ -665,9 +692,34 @@ def test_planning_estimate_guard_detects_interpolated_module_prefix(binding, arg
         ),
         pytest.param(
             'def load():\n    return importlib.import_module(f"{base}.{name}")\n'
+            'load()\nbase = "ddflow.core"\nname = "complexity"\nload()',
+            [],
+            id="early-call-preempts-late-call",
+        ),
+        pytest.param(
+            'def load(enabled):\n    if enabled:\n        return importlib.import_module(f"{base}.{name}")\n'
+            'load(False)\nbase = "ddflow.core"\nname = "complexity"\nload(True)',
+            [3],
+            id="conditional-first-call-can-return",
+        ),
+        pytest.param(
+            'def load():\n    return importlib.import_module(f"{base}.{name}")\n'
             'alias = load\nbase = "ddflow.core"\nname = "complexity"\nalias()',
             [2],
             id="aliased-call",
+        ),
+        pytest.param(
+            'def load():\n    importlib.import_module(f"{base}.{name}")\n    yield\n'
+            'gen = load()\nbase = "ddflow.core"\nname = "complexity"\nnext(gen)',
+            [2],
+            id="generator-resumed-after-binding",
+        ),
+        pytest.param(
+            "def load():\n    def generate():\n        yield\n"
+            '    return importlib.import_module(f"{base}.{name}")\n'
+            'load()\nbase = "ddflow.core"\nname = "complexity"',
+            [],
+            id="nested-generator-does-not-defer-call",
         ),
         pytest.param(
             'base = "ddflow.core"; name = "complexity"; importlib.import_module(f"{base}.{name}")',
