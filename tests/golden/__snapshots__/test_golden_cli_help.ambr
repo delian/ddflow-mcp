@@ -2301,12 +2301,13 @@
 # ---
 # name: test_help[ddflow metrics]
   '''
-  usage: ddflow metrics [-h] [--phase PHASE] [--since SINCE] [--group-by GROUP_BY] [--trigger] [{summary,forecast,retro,skips,lanes,stages,locks,tiny,paths,variants,swarm,slo,batch,suitewaste,killed,contention}] [item]
+  usage: ddflow metrics [-h] [--phase PHASE] [--since SINCE] [--group-by GROUP_BY] [--trigger] [{summary,forecast,retro,skips,lanes,stages,locks,tiny,paths,variants,swarm,slo,batch,suitewaste,killed,contention,estimate}] [item]
   
   positional arguments:
-    {summary,forecast,retro,skips,lanes,stages,locks,tiny,paths,variants,swarm,slo,batch,suitewaste,killed,contention}
+    {summary,forecast,retro,skips,lanes,stages,locks,tiny,paths,variants,swarm,slo,batch,suitewaste,killed,contention,estimate}
                           summary (default), forecast, retro <id>, skips, lanes, stages, locks,
-                          tiny, paths, variants, swarm, slo, batch, suitewaste, killed or contention
+                          tiny, paths, variants, swarm, slo, batch, suitewaste, killed, contention
+                          or estimate
     item                  with retro: the item id
   
   options:
@@ -4228,7 +4229,7 @@
 # ---
 # name: test_help[ddflow task add]
   '''
-  usage: ddflow task add [-h] [--title TITLE] [--needs NEEDS] [--globs GLOBS] [--tags TAGS] [--body BODY] [--kind KIND] [--resources RESOURCES] [--priority PRIORITY] [--line LINE] [--readd] [--allow-unknown-needs] [--new | --extends ID | --merge-into ID | --duplicate-of ID | --related ID | --check] [--phase PHASE] [--parent PARENT] [--lines LINES] [--port-of PORT_OF] id
+  usage: ddflow task add [-h] [--title TITLE] [--needs NEEDS] [--globs GLOBS] [--tags TAGS] [--body BODY] [--estimate-lines ESTIMATE_LINES] [--kind KIND] [--resources RESOURCES] [--priority PRIORITY] [--line LINE] [--readd] [--allow-unknown-needs] [--new | --extends ID | --merge-into ID | --duplicate-of ID | --related ID | --check] [--phase PHASE] [--parent PARENT] [--lines LINES] [--port-of PORT_OF] id
   
   positional arguments:
     id
@@ -4241,6 +4242,8 @@
                           to add more -- every value is kept
     --tags TAGS
     --body BODY
+    --estimate-lines ESTIMATE_LINES
+                          Planning estimate in changed lines.
     --kind KIND           what kind of work: task (default), doc, research or job. A kind runs the
                           gate pipeline [gates].kind_pipelines gives it (doc ships without the code
                           gates), so docs-only work completes without unit_tests

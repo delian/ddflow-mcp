@@ -95,8 +95,9 @@ def _whole_cut(ev: Mapping[str, Any]) -> bool:
         return False
     if "wanted" in ev and wanted != list(range(1, total + 1)):
         return False
+    # The cumulative delta_rounds counter is emitted for every review shape.
     return not ev.get("unreviewed") and not any(
-        k.startswith("delta_") or k == "full_coverage" for k in ev
+        (key.startswith("delta_") and key != "delta_rounds") or key == "full_coverage" for key in ev
     )
 
 
