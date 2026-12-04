@@ -98,8 +98,8 @@ class WorktreeConfig:
         doc="The first pause (seconds) before retrying a transient pre-merge failure that merged nothing (`fatal: stash failed`, or a lost `MERGE_MSG` read); the nth retry pauses `stash_retry_pause_s * 2**n` (B-merge-stash-failed-transient).",
         check=lambda v: (
             ""
-            if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 86400
-            else "must be a number from 0 to 86400 (a bounded wait: never inf or nan)"
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0
+            else "must be a number >= 0"
         ),
     )
     max_parallel: int = knob(

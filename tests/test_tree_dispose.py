@@ -496,9 +496,9 @@ def test_a_claim_of_the_tree_being_removed_waits_for_the_removal_then_makes_a_ne
     t = threading.Thread(target=lambda: outcome.append(C.dispose_tree(repo, cfg, EventLog(repo, "d"), wt)))
     t.start()
     c = threading.Thread(target=lambda: claims.append(run_cli(repo, "claim", "T1", agent="worker")))
-    c.start()  # before the try: the finally joins it
     try:
         assert parked.wait(timeout=30), "the removal never started"
+        c.start()
         c.join(timeout=8)
         assert c.is_alive(), f"the claim did not wait for the removal of its tree: {claims}"
         # it waits on the TREE's reservation, not on the global append lock: another append
@@ -509,7 +509,8 @@ def test_a_claim_of_the_tree_being_removed_waits_for_the_removal_then_makes_a_ne
     finally:
         release.set()
         t.join(timeout=60)
-        c.join(timeout=120)
+        if c.ident is not None:  # started
+            c.join(timeout=120)
     assert outcome and outcome[0].removed, outcome
     assert claims and claims[0][0] == OK, claims
     held = W.load_path(repo, _item(repo).worktree)
@@ -567,15 +568,16 @@ def test_a_claim_adopting_the_tree_being_removed_waits_for_the_removal(repo, mon
     t = threading.Thread(target=lambda: outcome.append(C.dispose_tree(repo, cfg, EventLog(repo, "d"), wt)))
     t.start()
     c = threading.Thread(target=lambda: claims.append(run_cli(tree, "claim", "T2", agent="worker")))
-    c.start()  # before the try: the finally joins it
     try:
         assert parked.wait(timeout=30)
+        c.start()
         c.join(timeout=8)
         assert c.is_alive(), f"the adopting claim did not wait for the removal: {claims}"
     finally:
         release.set()
         t.join(timeout=60)
-        c.join(timeout=120)
+        if c.ident is not None:  # started
+            c.join(timeout=120)
     assert outcome and outcome[0].removed, outcome
     assert claims and claims[0][0] == OK, claims
     bound = fold(EventLog(repo).read_all(), strict=False).items["T2"].worktree

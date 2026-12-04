@@ -118,7 +118,8 @@ def dispose_tree(
                 f"log stayed locked for {log.lock_timeout_s:g}s; its branch {wt.branch} was kept",
                 had_branch=had_branch,
             )
-    return _drop_branch_after(root, wt, had_branch)
+        # still under the reservation: a claim waiting for it must not meet the branch deletion
+        return _drop_branch_after(root, wt, had_branch)
 
 
 def _judge_and_reserve(log, root: Path, cfg: Config, wt: W.Worktree, item, stack) -> Disposal | None:
