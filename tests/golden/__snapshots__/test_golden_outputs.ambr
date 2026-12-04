@@ -5010,7 +5010,7 @@
           an exempt one that grew (the exemptions are the shrink-only baseline
           tests/file_size_baseline.txt). An organisation that wants the limit held for
           every clone sets and locks it in its shared config. 0 turns the check off.
-      quality.default_toml_max_bytes = 40000   [default]
+      quality.default_toml_max_bytes = 41000   [default]
           The packaged `ddflow/templates/default.toml` may be up to this many BYTES.
           It is a generated catalog of every knob, default and doc, not a hand-held
           source file, so it does not share the r-small-files `max_file_bytes` bound;
@@ -6749,6 +6749,91 @@
           How many of the new base commits must touch the item's files before `notify
           = relevant` speaks (default 1). A higher number keeps a busy base from
           interrupting for a single touch; 0 speaks for any code change, like `all`.
+      test_runner.kind = 'auto'   [default]
+          The runner kind of the project's test command: 'auto' (default) picks the
+          first built-in kind that recognises the command (pytest, go test, cargo test
+          or nextest, jest or vitest, ctest), 'pytest', 'go', 'cargo', 'jest',
+          'ctest', 'junit' (any runner that prints or writes JUnit XML: declare
+          `match` and `narrow_command`), or 'custom' (everything declared below). A
+          command no kind recognises has no per-test reading: the promiscuous proof,
+          the member bisect and the scheduled whole-suite run record it unavailable or
+          partial, never a pass. An unrecognised value in a config file is warned
+          about, reported by `doctor` and falls back to 'auto', the strictest (an
+          unknown kind reads like none chosen: the built-in kinds recognise only their
+          own commands); `config --set`, `ddflow_configure` and the environment refuse
+          it, and so does loading ddflow's own source tree, where the file and the
+          code are one commit.
+      test_runner.match = ''   [default]
+          Regular expression that a command of the 'junit' or 'custom' kind matches
+          (searched in the whole command text, e.g. `\bmake\s+check\b`). Empty: the
+          kind recognises nothing.
+      test_runner.narrow_command = ''   [default]
+          Template that narrows the command to named test ids, for 'junit' and
+          'custom' (and overriding a built-in kind's own): `{command}` is the
+          configured command, `{ids}` the ids joined by spaces, `{ids_regex}` the ids
+          regex-escaped and joined by `|`. Empty: the runner cannot narrow by id, so a
+          proof that needs it is unavailable.
+      test_runner.collect_command = ''   [default]
+          Template of a command that lists, one id per line, the ids a narrowed run
+          would run (`{command}`, `{ids}`, `{ids_regex}` as above). Empty: ids cannot
+          be listed, and a member bisect of a parametrised case stops undecided.
+      test_runner.unlimited_failures = ''   [default]
+          The argument that makes the runner run on after a failure (cargo: `--no-
+          fail-fast`, pytest: `--maxfail=0`), appended by the proof and the member
+          probe. Empty: the runner cannot be made to run on, so a command that stops
+          at its first failure is judged partial.
+      test_runner.stops_by_default = False   [default]
+          Whether the runner stops at its first failure unless `unlimited_failures` is
+          on the command (cargo test does; go test and jest do not). It cannot turn a
+          built-in kind's own default off: declare `kind = 'custom'` for that. A
+          command whose runner stops by default and does not carry the argument is
+          read as stopping early.
+      test_runner.stop_pattern = ''   [default]
+          Regular expression that, found in the command text, means it stops at its
+          first failure (`-failfast`, `--bail`, `--stop-on-failure`).
+      test_runner.result_format = 'auto'   [default]
+          How failing tests are read from the run's output: 'auto' (default: every
+          built-in reading, which each anchor on their own marker lines), a built-in
+          ('go', 'cargo', 'jest', 'ctest', 'tap', 'junit-xml' when the command prints
+          the XML, 'json-lines' for one JSON object per line) or 'regex' (the
+          `failure_regex` below). An output no reading recognises names no failing
+          test: the proof then cannot tolerate or excuse any, and holds. An
+          unrecognised value in a config file is warned about, reported by `doctor`
+          and falls back to 'auto', the strictest (an unknown format reads like auto);
+          `config --set`, `ddflow_configure` and the environment refuse it, and so
+          does loading ddflow's own source tree, where the file and the code are one
+          commit.
+      test_runner.failure_regex = ''   [default]
+          For 'regex': a regular expression matched on each output line, with the
+          named group `id` (the failing test's id) and optionally `why` and `kind`
+          (`ERROR` for an error that is not a failed assertion).
+      test_runner.ignore_pattern = ''   [default]
+          Regular expression that, found in the command text or the environment's
+          options, means the run leaves tests out (a path ignore, a filter): the proof
+          is then unavailable, because nothing counts what was left out.
+      test_runner.pass_regex = ''   [default]
+          Regular expression matched on each output line that counts ONE passed test
+          (`^--- PASS:` for `go test -v`). With no passing test counted and no summary
+          line the run is read as having verified nothing: the proof is unavailable,
+          not a pass.
+      test_runner.failed_exit = 0   [default]
+          The exit status of a run in which tests ran and some failed; 0 (default) is
+          the kind's own (pytest, go test, jest and a declared runner: 1; cargo test:
+          101; ctest: 8). Any other failing status is a usage or build error and names
+          no failing test.
+      test_runner.id_separator = ' '   [default]
+          What joins the ids in `{ids}` of the narrow and collect templates. A space
+          (default) quotes each id as its own word; any other separator (`,`) joins
+          them into ONE quoted word (`--tests={ids}` becomes `--tests='a,b'`).
+      test_runner.json_test_field = ''   [default]
+          For the 'json-lines' format (one JSON object per output line, such as `go
+          test -json`): the field that names the test. Empty (default): `Test`.
+      test_runner.json_status_field = ''   [default]
+          For 'json-lines': the field that holds the outcome. Empty (default):
+          `Action`.
+      test_runner.json_fail_value = ''   [default]
+          For 'json-lines': the outcome value that means the test failed. Empty
+          (default): `fail`.
       tmp.root = ''   [default]
           The folder every temporary directory of ddflow is made in (default empty:
           `<project>/.ddflow/local/tmp`, git-ignored, mode 0700, one `<lane>/`

@@ -1,0 +1,7 @@
+[[change]]
+kind = "knob_changed"
+key = "quality.default_toml_max_bytes"
+old = "40000"
+new = "41000"
+why = "The [test_runner] knobs (D-generic-test-runner-2026-12-03) grew the generated default.toml catalog past the old bound."
+effect = "A packaged default.toml up to 41000 bytes passes tests/test_default_toml.py; a project that set its own bound keeps it."

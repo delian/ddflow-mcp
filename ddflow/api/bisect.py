@@ -123,11 +123,11 @@ def _members(repo: Path, victim: str, cmd: str, spec: str, timeout_s: float, cap
         base_sha,
         members,
         ids,
-        MP.pytest_runner(
+        MP.command_runner(
             command, None, timeout_s=timeout_s, budget=budget
         ),  # each tree has its own config
         max_probes=cap,
-        present=MP.pytest_present(command, None, timeout_s=timeout_s, budget=budget),
+        present=MP.command_present(command, None, timeout_s=timeout_s, budget=budget),
         budget=budget,
     )
     data = _member_data(got, victim, len(members))
