@@ -32,6 +32,7 @@ from .. import testselect as TS
 from ..ci.failure_text import normalise as normalise_paths
 from ..flakes import LINE_CHARS
 from .baseline import cache_snapshot, cache_store
+from .baseline_sig import failure_sig
 from .testcmd import counts_of
 
 GATES = ("ci", "unit_tests")
@@ -294,10 +295,11 @@ def _subset_lines(branch: str, base: str, count_patterns: Sequence[str]) -> bool
     # Detail lines compare as sets; a list-repr line among them is NOT read as a subset: lines
     # would be matched without consuming the base's (a retained list also justifying a shrunk
     # one hides a repeated offender), so such a text stays conservative (different).
-    details = set(mine[1:]) - {mine[0]}
+    details = Counter(mine[1:])
+    details.pop(mine[0], None)
     return (
         bool(details)
-        and details <= set(theirs[1:])
+        and not details - Counter(theirs[1:])
         and _head_shrinks(mine[0], theirs[0], removed, count_patterns)
     )
 
@@ -416,7 +418,7 @@ def _failure_sigs(ev: dict[str, Any]) -> dict[str, str]:
     compares against the base's text to spot a new offender in an already-red test. Each FAILED
     reason is kept WHOLE so a new cause past the old display cap is told apart
     (B-baseline-red-hides-new-cause)."""
-    return dict(ev.get("failed_reasons") or {})
+    return {i: sig for i in ev.get("failed_reasons") or {} if (sig := failure_sig(ev, i))}
 
 
 def _not_run(why: str, found: dict[str, Any], where: dict[str, str]) -> dict[str, Any]:
@@ -502,8 +504,7 @@ def _probe(gdef, root: Path, part: list[str], run):
 
 def _base_signatures(ev: dict[str, Any], part: list[str]) -> dict[str, str]:
     """The base run's own failure text per id ({} for ids whose text it kept none of)."""
-    reasons = ev.get("failed_reasons") or {}
-    return {i: reasons[i] for i in part if reasons.get(i)}
+    return {i: sig for i in part if (sig := failure_sig(ev, i))}
 
 
 def _no_verdict(outcome: str, ev: dict[str, Any], asked: int) -> bool:

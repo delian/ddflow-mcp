@@ -1,0 +1,82 @@
+"""Bug B17ded97c5f: pytest CUT the list repr of an improving ratchet test, so the recorded
+reason (``assert not ['a', 'b...``) proves nothing. The whole offender lines pytest printed in the
+failure section are kept (`failed_details`) and compared instead, as a multiset."""
+
+from __future__ import annotations
+
+from ddflow.services import flakes as F
+from ddflow.services.gates import baseline_red as BR
+from ddflow.services.testrunner import pytest_details as PD
+
+TID = "tests/test_ratchet.py::test_no_new_oversized_file"
+
+
+def _out(offenders: list[str], summary: str | None = None) -> str:
+    lines = "\n".join(f"E         {o}" for o in offenders)
+    whole = "', '".join(offenders)
+    cut = "E       assert not ['" + whole[:40] + "..." + whole[-20:] + "']"
+    reason = summary or ("assert not ['" + whole[:40] + "..." + whole[-20:] + "']")
+    return (
+        "=== FAILURES ===\n"
+        "___ test_no_new_oversized_file ___\n\n"
+        ">       assert not bad, 'r-small-files:\\n' + '\\n'.join(bad)\n"
+        f"E       AssertionError: r-small-files:\n{lines}\n{cut}\n\n"
+        "tests/test_ratchet.py:28: AssertionError\n"
+        "=== short test summary info ===\n"
+        f"FAILED {TID} - {reason}\n1 failed in 1s\n"
+    )
+
+
+def _differs_ev(branch: list[str], base: list[str]) -> bool:
+    b, m = F.failure_evidence(_out(branch)), F.failure_evidence(_out(base))
+    return BR._differs(TID, BR._failure_sigs(b), BR._base_signatures(m, [TID]))
+
+
+MAIN = [f"pkg/m{i}.cpp is {900 + i} bytes" for i in range(12)]
+
+
+def test_the_whole_offender_lines_are_kept_when_the_reason_was_cut():
+    ev = F.failure_evidence(_out(MAIN))
+    assert ev["failed_details"][TID][0] == "AssertionError: r-small-files:"
+    assert ev["failed_details"][TID][1:13] == MAIN
+    assert "..." in ev["failed_reasons"][TID]
+
+
+def test_a_cut_branch_list_that_is_a_strict_subset_of_the_base_is_not_new():
+    assert not _differs_ev(MAIN[:10], MAIN)
+
+
+def test_the_same_cut_list_is_not_new():
+    assert not _differs_ev(MAIN, MAIN)
+
+
+def test_an_added_or_replaced_offender_is_new():
+    assert _differs_ev([*MAIN[:10], "pkg/new.cpp is 999 bytes"], MAIN)
+    assert _differs_ev([*MAIN[:9], "pkg/new.cpp is 999 bytes"], MAIN)
+
+
+def test_a_repeated_offender_does_not_hide_behind_the_base_line():
+    assert _differs_ev([*MAIN[:3], MAIN[0]], MAIN)
+
+
+def test_a_list_with_no_whole_lines_stays_different():
+    """No E-lines beyond the cut repr: nothing proves a subset."""
+    out = (
+        "=== FAILURES ===\n___ test_x ___\nE       assert not ['aaaa', 'bbb...ccc']\n"
+        "=== short test summary info ===\nFAILED t.py::test_x - assert not ['aaaa', 'bbb...\n"
+    )
+    ev = F.failure_evidence(out)
+    base = F.failure_evidence(out.replace("aaaa", "zzzz"))
+    assert BR._differs(
+        "t.py::test_x", BR._failure_sigs(ev), BR._base_signatures(base, ["t.py::test_x"])
+    )
+
+
+def test_details_past_the_cap_are_not_kept_and_stay_different():
+    many = [f"pkg/m{i}.cpp is {i} bytes" for i in range(PD.DETAIL_LINES + 5)]
+    assert "failed_details" not in F.failure_evidence(_out(many))
+    assert _differs_ev(many[:10], many)
+
+
+def test_an_unknown_format_without_details_stays_different():
+    assert BR._differs(TID, {TID: "boom 1..."}, {TID: "boom 2..."})
