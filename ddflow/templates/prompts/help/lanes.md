@@ -158,3 +158,7 @@ or `ddflow session assign` with the same arguments. Over MCP, call `ddflow_sessi
 `action=assign`, `lane`, ordered item IDs in `text`, and optional `handle`.
 `ddflow lanes --json` shows the chain and its cursor. Ask to turn off the lane chain ledger,
 or set `lanes.chain_ledger` to false through the normal configuration surfaces.
+
+Use `ddflow next --lane <lane>` to see its ready successor and chain position. Release and
+continuation messages use the same recorded order. Say “use the normal queue order again”
+or run `ddflow config lanes.chain_sticky false` to turn off the preference.
