@@ -88,6 +88,9 @@ class FakeTestRunner:
     def needs_listing(self, test_id: str) -> bool:
         return False
 
+    def listing_is_exhaustive(self) -> bool:
+        return False
+
     def locate(self, root: Path, test_id: str) -> str:
         return test_id if not self.existing or test_id in self.existing else ""
 

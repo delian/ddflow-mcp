@@ -99,6 +99,10 @@ class TestRunner(Protocol):
         """Whether only the runner's own listing can say the id exists in a tree (a parametrised
         case), not a text search of its file."""
 
+    def listing_is_exhaustive(self) -> bool:
+        """Whether a finished listing that names none of the ids asked proves them absent (else an
+        empty listing says nothing)."""
+
     def locate(self, root: Path, test_id: str) -> str:
         """What to hand the runner for ``test_id`` in ``root``: "" when the test's file is not
         there, a coarser id when only the test is missing, else the id."""

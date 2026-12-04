@@ -978,3 +978,43 @@ def test_a_parameter_the_tree_lacks_is_unknown_not_preexisting_when_a_sibling_fa
     (repo / "tests/test_x.py").write_text(body, encoding="utf-8")
     run = MP.command_runner(f"{sys.executable} -m pytest -q -p no:cacheprovider", None)
     assert run(repo, ["tests/test_x.py::test_x[new]"]) is None  # the sibling's failure is not its
+
+
+def _listing(monkeypatch, out: str, outcome: str = "passed") -> list[str]:
+    calls: list[str] = []
+
+    def fake(gdef, tree, **kw):
+        calls.append(gdef.command)
+        kw["keep_output"](out)
+        return outcome, {}
+
+    monkeypatch.setattr(MP.G, "run_command_gate", fake)
+    return calls
+
+
+def test_a_declared_runner_proves_a_new_test_absent_from_its_listing(monkeypatch, repo):
+    # go: the base predates TestNew, so `go test -list` names nothing: absent, as for pytest
+    calls = _listing(monkeypatch, "ok  \tpkg\t0.01s\n")
+    present = MP.command_present("go test ./...", None)
+    assert present(repo, ["TestNew"]) is False
+    assert "-list" in calls[0]
+
+
+def test_a_declared_runner_finds_a_listed_test_and_its_subtests(monkeypatch, repo):
+    _listing(monkeypatch, "TestOld\nok  \tpkg\t0.01s\n")
+    present = MP.command_present("go test ./...", None)
+    assert present(repo, ["TestOld"]) is True
+    assert present(repo, ["TestOld/sub"]) is True
+
+
+def test_a_declared_runner_without_a_collect_command_stays_undecided(monkeypatch, repo):
+    calls = _listing(monkeypatch, "")
+    present = MP.command_present("cargo test", None)
+    assert present(repo, ["tests::new"]) is True  # nothing can prove absence: the run decides
+    assert calls == []
+
+
+def test_a_declared_listing_that_did_not_finish_proves_nothing(monkeypatch, repo):
+    _listing(monkeypatch, "", outcome="failed")
+    present = MP.command_present("go test ./...", None)
+    assert present(repo, ["TestNew"]) is None

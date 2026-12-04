@@ -508,6 +508,9 @@ def command_present(
         if outcome != "passed":
             return None  # a collection that did not finish proves nothing either way
         listed = runner.listed_ids("".join(seen))
-        return all(c in listed for c in cases) if listed else None
+        if not listed and not runner.listing_is_exhaustive():
+            return None
+        # a subtest (`TestA/sub`) is not listed on its own: it is there when its parent is
+        return all(c in listed or any(runner.names(c, w) for w in listed) for c in cases)
 
     return present

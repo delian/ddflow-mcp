@@ -101,3 +101,12 @@ A command no kind recognises has no per-test reading and is recorded unavailable
 A runner that cannot be made to run on after a failure (`unlimited_failures` empty and a
 `stop_pattern` or `stops_by_default` that applies) is judged partial. Selection by import graph is
 Python's; other stacks run the whole suite until a `covers` map exists.
+
+## A test id the base does not have yet
+
+A member probe over a base that predates a new test treats the absent id as neutral, whatever the
+runner. Where the runner can list ids (pytest's `--collect-only`, a preset's `go test -list` or
+`ctest -N`, or a `[test_runner].collect_command` you declare), the listing proves absence: an id
+the finished listing does not name (a subtest counts as listed with its parent) is absent. A runner
+with no listing command keeps the run itself as the judge, and a listing that did not finish leaves
+the probe undecided rather than guess.
