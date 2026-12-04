@@ -14,8 +14,6 @@ import json
 import sys
 from pathlib import Path
 
-import pytest
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 
@@ -178,25 +176,21 @@ def test_recall_with_an_item_returns_the_index_and_the_left_out_line(repo):
     assert code == 0 and "L-recall" in out and "left out:" in out, out
 
 
-@pytest.mark.parametrize(
-    ("tool", "extra"),
-    [("ddflow_memory", {"action": "recall"}), ("ddflow_recall", {})],
-    ids=["family", "flat"],
-)
-def test_mcp_recall_with_an_item_preserves_the_populated_retrieval(repo, tool, extra):
+def test_mcp_recall_with_an_item_preserves_the_populated_retrieval(repo):
     log = _project(repo)
     _lesson(log, "L-mcp-recall", rule="flush before you rotate", globs=["src/zebra/*"])
-    reply = Server(repo).handle(
-        {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": {"name": tool, "arguments": {"item": "T1", **extra}},
-        }
-    )
-    result = reply["result"]
-    assert not result.get("isError"), result
-    body = json.loads(result["content"][0]["text"])
-    assert "lesson:L-mcp-recall" in body["shown"]
-    assert isinstance(body["left_out"], list)
-    assert "text" not in body
+    for tool, extra in (("ddflow_memory", {"action": "recall"}), ("ddflow_recall", {})):
+        reply = Server(repo).handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": tool, "arguments": {"item": "T1", **extra}},
+            }
+        )
+        result = reply["result"]
+        assert not result.get("isError"), (tool, result)
+        body = json.loads(result["content"][0]["text"])
+        assert "lesson:L-mcp-recall" in body["shown"], tool
+        assert isinstance(body["left_out"], list), tool
+        assert "text" not in body, tool
