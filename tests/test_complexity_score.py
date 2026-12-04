@@ -400,36 +400,70 @@ def _constant_text(node: ast.AST) -> str | None:
     return None
 
 
-def _interpolated_import_matches(node: ast.Call, module_names: set[str]) -> bool:
+def _call_argument(node: ast.Call, index: int, name: str) -> ast.AST | None:
+    if index < len(node.args):
+        return node.args[index]
+    return next((keyword.value for keyword in node.keywords if keyword.arg == name), None)
+
+
+def _scoped_text(node: ast.AST | None, scope: dict[str, str]) -> str | None:
+    if isinstance(node, ast.Name):
+        return scope.get(node.id)
+    return _constant_text(node) if node is not None else None
+
+
+def _formatted_part(part: ast.AST, scope: dict[str, str]) -> str:
+    if isinstance(part, ast.Constant):
+        return re.escape(part.value)
+    if isinstance(part, ast.FormattedValue) and part.conversion == -1 and part.format_spec is None:
+        text = _scoped_text(part.value, scope)
+        if text is not None:
+            return re.escape(text)
+    return ".*"
+
+
+def _relative_module_names(module_names: set[str], package: str) -> set[str]:
+    spellings = set()
+    for level in range(1, len(package.split(".")) + 1):
+        dots = "." * level
+        base = resolve_name(dots, package)
+        for name in module_names:
+            if name == base:
+                spellings.add(dots)
+            elif name.startswith(f"{base}."):
+                spellings.add(dots + name[len(base) + 1 :])
+    return spellings
+
+
+def _interpolated_import_matches(
+    node: ast.Call, module_names: set[str], scope: dict[str, str]
+) -> bool:
     match node.func:
         case ast.Name(id=name) | ast.Attribute(attr=name) if name in {
             "import_module",
             "__import__",
         }:
-            target = (
-                node.args[0]
-                if node.args
-                else next(
-                    (keyword.value for keyword in node.keywords if keyword.arg == "name"), None
-                )
-            )
+            target = _call_argument(node, 0, "name")
         case _:
             return False
-    if not isinstance(target, ast.JoinedStr) or not target.values:
+    if not isinstance(target, ast.JoinedStr):
         return False
-    prefix = _constant_text(target.values[0])
-    if prefix is None or not prefix.startswith("ddflow."):
-        return False
-    pattern = "".join(
-        re.escape(part.value) if isinstance(part, ast.Constant) else ".*" for part in target.values
+    package = (
+        _scoped_text(_call_argument(node, 1, "package"), scope) if name == "import_module" else None
     )
+    if package:
+        module_names = module_names | _relative_module_names(module_names, package)
+    pattern = "".join(_formatted_part(part, scope) for part in target.values)
     return any(re.fullmatch(pattern, module_name) for module_name in module_names)
 
 
-def _planning_estimate_references(source: str, *, package: str = "") -> list[int]:
+def _planning_estimate_references(source: str, *, package: str = "", module: str = "") -> list[int]:
     modules = (".core.complexity.", ".metrics.estimate.")
     fields = {"estimate_lines", "complexity_estimate"}
     dynamic_imports = {"ddflow.core.complexity", "ddflow.services.metrics.estimate"}
+    scope = {
+        name: value for name, value in {"__package__": package, "__name__": module}.items() if value
+    }
     references = []
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Import | ast.ImportFrom):
@@ -444,7 +478,9 @@ def _planning_estimate_references(source: str, *, package: str = "") -> list[int
         elif isinstance(node, ast.Constant | ast.BinOp):
             if _constant_text(node) in fields | dynamic_imports:
                 references.append(node.lineno)
-        elif isinstance(node, ast.Call) and _interpolated_import_matches(node, dynamic_imports):
+        elif isinstance(node, ast.Call) and _interpolated_import_matches(
+            node, dynamic_imports, scope
+        ):
             references.append(node.lineno)
     return references
 
@@ -474,6 +510,19 @@ def test_planning_estimate_guard_detects_relative_imports(source, package):
     assert _planning_estimate_references(source, package=package)
 
 
+@pytest.mark.parametrize(
+    ("binding", "argument"),
+    [
+        ('base = "ddflow.core"', 'f"{base}.complexity"'),
+        ('base = "ddflow"', 'f"{base}.core.complexity"'),
+        ('name = "complexity"', 'f".core.{name}", package="ddflow"'),
+    ],
+)
+def test_planning_estimate_guard_detects_interpolated_module_prefix(binding, argument):
+    source = f"import importlib\n{binding}\nmodule = importlib.import_module({argument})\n"
+    assert _planning_estimate_references(source, package="ddflow.services.gates") == [3]
+
+
 def test_gates_and_fasttrack_never_consume_the_planning_estimate():
     root = Path(__file__).resolve().parents[1] / "ddflow"
     paths = [
@@ -485,7 +534,8 @@ def test_gates_and_fasttrack_never_consume_the_planning_estimate():
     assert len(paths) > 10
     for path in paths:
         package = ".".join(path.parent.relative_to(root.parent).parts)
+        module = package if path.stem == "__init__" else f"{package}.{path.stem}"
         references = _planning_estimate_references(
-            path.read_text(encoding="utf-8"), package=package
+            path.read_text(encoding="utf-8"), package=package, module=module
         )
         assert not references, (path, references)
