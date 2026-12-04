@@ -164,3 +164,14 @@ def test_a_repeat_of_an_offender_beyond_the_base_count_is_new():
 def test_a_malformed_cut_list_with_a_stray_separator_is_not_proof():
     assert _differs("assert not ['a']", "assert not [, 'a', ...]")
     assert _differs("assert not ['b']", "assert not ['a''b', ...]")
+
+
+def test_a_bare_list_without_a_headline_stays_different():
+    assert _differs("['a']", "['a', 'b']")
+    assert not _differs("assert not ['a']", "assert not ['a', 'b']")
+
+
+def test_adjacent_literals_and_stray_commas_are_not_list_elements():
+    assert _differs("assert not ['a']", "assert not ['a' 'b']")  # one element 'ab'
+    assert _differs("assert not ['a']", "assert not ['a',, 'b']")
+    assert _differs("assert not ['a']", "assert not ['a', 'b',]")

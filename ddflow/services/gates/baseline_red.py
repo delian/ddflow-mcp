@@ -263,10 +263,9 @@ def _subset_lines(branch: str, base: str) -> bool:
     if not mine or not theirs:
         return False
     removed = len(theirs) - len(mine)
-    if (
-        len(mine) == 1 and len(theirs) == 1
-    ):  # one repr line: ``assert not ['a', 'b']`` (B139a31c008)
-        return _list_subset(mine[0], theirs[0])
+    if len(mine) == 1 and len(theirs) == 1:
+        # One repr line, ``assert not ['a', 'b']`` (B139a31c008); a bare list has no headline.
+        return not mine[0].startswith("[") and _list_subset(mine[0], theirs[0])
     # The headline must match (a count may only shrink with the list) and a detail line must remain.
     base_lines = set(theirs[1:])
     details = {d for d in mine[1:] if d != mine[0] and not _in_list_line(d, theirs[1:])}
@@ -293,7 +292,11 @@ def _tokens(body: str) -> list[str] | None:
     """The quoted items of a list body, each as written, or None unless the body is WHOLE: only
     quoted items and separators, none holding an ellipsis (a repr cut by pytest or reprlib)."""
     found = list(_ITEM.finditer(body))
-    if not found or _ITEM.sub("", body).strip(" ,") or any(_ELLIPSIS in m.group(0) for m in found):
+    if not found or any(_ELLIPSIS in m.group(0) for m in found):
+        return None
+    ends = [0, *(x for m in found for x in m.span())]
+    gaps = [body[ends[i] : ends[i + 1]] for i in range(0, len(ends) - 1, 2)] + [body[ends[-1] :]]
+    if gaps[0] or gaps[-1] or any(g != ", " for g in gaps[1:-1]):  # one comma between elements
         return None
     return [m.group(0) for m in found]
 
