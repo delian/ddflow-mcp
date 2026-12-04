@@ -97,9 +97,12 @@ def dispose_tree(
         if stop is not None:
             return stop
         had_branch = bool(wt.branch) and W.branch_exists(root, wt.branch)
-        r = W.remove(repo, cfg, wt, force=bool(forced_by), landed_tip=landed_tip)
-        if not r.ok:
-            return Disposal("failed", (r.err or r.out).strip() or f"git exit {r.code}")
+        # A tree already gone (an earlier call removed it but could not record it: the log
+        # stayed locked) is only recorded, so a retry repairs the fold instead of failing in git.
+        if wt.path.exists():
+            r = W.remove(repo, cfg, wt, force=bool(forced_by), landed_tip=landed_tip)
+            if not r.ok:
+                return Disposal("failed", (r.err or r.out).strip() or f"git exit {r.code}")
         try:
             with log.transaction():
                 if item is not None:

@@ -496,11 +496,16 @@ def test_a_claim_of_the_tree_being_removed_waits_for_the_removal_then_makes_a_ne
     t = threading.Thread(target=lambda: outcome.append(C.dispose_tree(repo, cfg, EventLog(repo, "d"), wt)))
     t.start()
     c = threading.Thread(target=lambda: claims.append(run_cli(repo, "claim", "T1", agent="worker")))
+    c.start()  # before the try: the finally joins it
     try:
         assert parked.wait(timeout=30), "the removal never started"
-        c.start()
         c.join(timeout=8)
         assert c.is_alive(), f"the claim did not wait for the removal of its tree: {claims}"
+        # it waits on the TREE's reservation, not on the global append lock: another append
+        # (the claim's own lease is already in) still goes through while the removal is stalled
+        EventLog(repo, "other", lock_timeout_s=3.0).append(
+            "session.note", "unrelated", {"text": "append during the stalled removal"}
+        )
     finally:
         release.set()
         t.join(timeout=60)
@@ -562,9 +567,9 @@ def test_a_claim_adopting_the_tree_being_removed_waits_for_the_removal(repo, mon
     t = threading.Thread(target=lambda: outcome.append(C.dispose_tree(repo, cfg, EventLog(repo, "d"), wt)))
     t.start()
     c = threading.Thread(target=lambda: claims.append(run_cli(tree, "claim", "T2", agent="worker")))
+    c.start()  # before the try: the finally joins it
     try:
         assert parked.wait(timeout=30)
-        c.start()
         c.join(timeout=8)
         assert c.is_alive(), f"the adopting claim did not wait for the removal: {claims}"
     finally:
@@ -575,3 +580,15 @@ def test_a_claim_adopting_the_tree_being_removed_waits_for_the_removal(repo, mon
     assert claims and claims[0][0] == OK, claims
     bound = fold(EventLog(repo).read_all(), strict=False).items["T2"].worktree
     assert W.load_path(repo, bound).exists(), "T2 was bound to the tree that was removed"
+
+
+def test_a_retry_records_a_removal_whose_record_was_lost_to_a_locked_log(repo):
+    """The tree is gone but `worktree.removed` never landed (the log stayed locked): the next
+    disposal only records it rather than failing in git on a path that no longer exists."""
+    tree = _released_tree(repo)
+    wt, cfg = _wt(repo, tree), Config.load(repo)
+    subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(tree)], check=True)
+    assert not tree.exists() and _recorded_tree(repo) != ""
+    d = C.dispose_tree(repo, cfg, EventLog(repo, "d"), wt)
+    assert d.removed, d
+    assert _recorded_tree(repo) == "", "the fold still points at the removed tree"
