@@ -97,10 +97,12 @@ def write_tool_matcher(built_in: str, write_tools: Collection[str]) -> str:
     return "|".join((built_in, *configured))
 
 
-def paths_of(payload: Any, write_tools: Collection[str] = ()) -> list[str]:
+def paths_of(
+    payload: Any, write_tools: Collection[str] = (), args: dict[str, Any] | None = None
+) -> list[str]:
     """File paths a tool call may write, read from its arguments (`tool_args`); for Copilot's
     ``apply_patch`` also from the patch's headers, in a bare patch text or a field of one."""
-    inp = tool_args(payload)
+    inp = args or tool_args(payload)
     tool_name = (
         str(payload.get("tool_name") or payload.get("toolName") or "")
         if isinstance(payload, dict)
