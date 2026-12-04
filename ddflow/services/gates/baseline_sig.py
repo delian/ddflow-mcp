@@ -8,6 +8,7 @@ compares conservatively (different)."""
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 _ELLIPSIS = "..."
@@ -20,11 +21,29 @@ def is_container_repr(line: str) -> bool:
     return line.startswith(("assert not [", "assert not {", "assert not ("))
 
 
+_ITEM = re.compile(r"'((?:[^'\\]|\\.)*)'|\"((?:[^\"\\]|\\.)*)\"")
+
+
+def _echo(line: str) -> bool:
+    """Is ``line`` a repr of a container pytest echoes: the ``assert not [...]`` line, or an
+    explanation line (``+  where [...] = f()``) that holds one?"""
+    return is_container_repr(line) or (line.startswith("+") and any(c in line for c in "[{("))
+
+
+def _items(line: str) -> list[str]:
+    """The whole quoted items of ``line``; one holding an ellipsis is the cut and is not one."""
+    return [a or b for a, b in _ITEM.findall(line) if _ELLIPSIS not in (a or b)]
+
+
 def _without_repr(lines: list[str]) -> list[str]:
-    """``lines`` less the assertion's own repr line, the LAST ``assert not [...]`` line (cut or whole):
-    pytest prints it after the message, and the message lines already say every item. An
-    offender line that merely looks like one, earlier in the list, is kept."""
-    return lines[:-1] if lines and is_container_repr(lines[-1]) else lines
+    """``lines`` less pytest's echoes of the asserted container (`_echo`), but only an echo whose
+    every whole item is already printed in one of the other lines: such a repr says nothing the
+    message lines do not, whereas one holding an item they lack (a manual multi-line raise whose
+    last line is itself an offender) is evidence and is kept, so a new offender never hides."""
+    echoes = [x for x in lines if _echo(x)]
+    rest = "\n".join(x for x in lines if not _echo(x))
+    gone = [x for x in echoes if all(i in rest for i in _items(x))]
+    return [x for x in lines if not any(x is g for g in gone)]
 
 
 def failure_sig(ev: dict[str, Any], test_id: str) -> str:

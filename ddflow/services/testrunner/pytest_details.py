@@ -17,7 +17,7 @@ DETAIL_TESTS = 10
 _ELLIPSIS = "..."
 _SECTION = re.compile(r"^_+\s+(?P<name>.+?)\s+_+$")
 _BANNER = re.compile(r"^={3,}")
-_CAPTURE = re.compile(r"^-{3,}\s+Captured .*-{3,}$")
+_CAPTURE = re.compile(r"^-+\s+Captured .*-+$")
 _MESSAGE = re.compile(r"^E(?: +(?P<text>.*))?$")
 
 

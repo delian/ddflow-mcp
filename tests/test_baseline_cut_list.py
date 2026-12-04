@@ -108,25 +108,42 @@ def test_a_short_section_header_closes_the_previous_section():
     assert "stray line" not in str(F.failure_evidence(out)["failed_details"])
 
 
-def test_only_the_last_assert_line_is_the_repr_and_a_whole_repr_is_dropped_too():
+def _sig(details, reason="assert not ['a...") -> list[str]:
     from ddflow.services.gates.baseline_sig import failure_sig
 
-    ev = {
-        "failed_reasons": {TID: "assert not ['a...'"},
-        "failed_details": {
-            TID: [
-                "AssertionError: r:",
-                "assert ['new'...] is 9 bytes",
-                "o2",
-                "assert not ['x', 'y']",
-            ]
-        },
-    }
-    assert failure_sig(ev, TID).splitlines() == [
-        "AssertionError: r:",
-        "assert ['new'...] is 9 bytes",
-        "o2",
+    return failure_sig(
+        {"failed_reasons": {TID: reason}, "failed_details": {TID: details}}, TID
+    ).splitlines()
+
+
+def test_an_echo_of_the_container_is_dropped_only_when_the_lines_already_say_its_items():
+    head = "AssertionError: r:"
+    assert _sig([head, "'a' is big", "'b' is big", "assert not ['a', 'b']"]) == [
+        head,
+        "'a' is big",
+        "'b' is big",
     ]
+    # a `+  where` echo after it goes too
+    assert _sig([head, "'a' is big", "assert not ['a', ...]", "+  where ['a', ...] = f()"]) == [
+        head,
+        "'a' is big",
+    ]
+
+
+def test_a_repr_holding_an_item_no_line_prints_is_evidence_and_stays():
+    head = "AssertionError: r:"
+    assert _sig([head, "old", "assert not ['new']"])[-1] == "assert not ['new']"
+    base = _sig([head, "old", "assert not ['a', 'b', 'c']"])
+    branch = _sig([head, "old", "assert not ['x', 'y']"])
+    assert base != branch
+
+
+def test_a_narrow_capture_header_closes_the_section():
+    out = _out(MAIN).replace(
+        "tests/test_ratchet.py:28: AssertionError\n",
+        "tests/test_ratchet.py:28: AssertionError\n- Captured stdout call -\nE   noise\n",
+    )
+    assert "noise" not in str(F.failure_evidence(out)["failed_details"])
 
 
 def test_a_parameter_id_with_a_double_colon_finds_its_section():
