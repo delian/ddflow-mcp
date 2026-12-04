@@ -7,9 +7,10 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
-from test_review_chunks import _api_repo
+from test_review_chunks import _api_repo, _new_file
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -76,3 +77,35 @@ def test_progress_is_reported_as_each_chunk_settles(repo, tmp_path, monkeypatch,
     quick, slow = _first_chunk_order(lines)
     assert quick is not None and slow is not None and quick < slow, f"order: {lines}"
     assert any("waiting" in line for line in lines[:slow]), f"no word while waiting: {lines}"
+
+
+def test_a_reviewer_http_error_masks_labelled_secrets_in_both_cli_sinks(monkeypatch, capsys):
+    from ddflow.core import outcome
+    from ddflow.services import review as RV
+    from ddflow.surfaces.commands.review import _report_refusal
+
+    synthetic_identifier = "0123456789abcdef" * 4
+    error = f"HTTP 429: rate limit for api_key: {synthetic_identifier}. Limit type: parallel."
+    monkeypatch.setattr(RV, "_post_json", lambda *args: (None, error))
+    reviewer = RV.Reviewer(
+        name="fake",
+        kind="openai",
+        base_url="https://example.invalid/v1",
+        model="synthetic",
+        hedge=1,
+    )
+    progress: list[str] = []
+    result = RV.review(reviewer, _new_file("a.py", 1), "add a file", on_progress=progress.append)
+    assert result.status == RV.UNAVAILABLE
+
+    bodies: list[dict] = []
+    cli = SimpleNamespace(json=True, out=lambda _text, data: bodies.append(data))
+    _report_refusal(SimpleNamespace(gate="critic"), cli, outcome.nothing("review", result.reason))
+
+    streams = ("\n".join(progress), capsys.readouterr().err, bodies[0]["refusal"]["reason"])
+    for stream in streams:
+        leaked = stream.count(synthetic_identifier)
+        assert leaked == 0
+        assert "HTTP 429" in stream
+        assert "api_key: [REDACTED]" in stream
+        assert "Limit type: parallel" in stream
