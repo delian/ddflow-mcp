@@ -36,6 +36,41 @@ def test_progress_text_gives_the_lock_counts_when_another_holds_the_slot(tmp_pat
     assert "1 suite running" in text and "testing" not in text
 
 
+def test_lock_free_selected_tests_report_their_own_progress(tmp_path: Path, monkeypatch):
+    from types import SimpleNamespace
+
+    from ddflow.services.ci import runner_stages
+
+    cfg = _cfg()
+    cfg.ci.suite_scope = "off"
+    scope = SimpleNamespace(
+        scope="selected", command="pytest tests/test_sample.py", always_command="", skip="", ok={}
+    )
+    seen = []
+    monkeypatch.setenv(SL.RUN_ID_ENV, "selected-run")
+    monkeypatch.setattr(SL, "state_dir", lambda: tmp_path)
+
+    def run(_runner, *_args, **_kwargs):
+        seen.append(
+            (
+                SL.progress_text(cfg, "agent-a", 5, run_id="selected-run"),
+                SL.progress_text(cfg, "agent-a", 5, run_id="other-run"),
+            )
+        )
+        return SimpleNamespace(elapsed_s=1.0, ran=True, code=0, output="")
+
+    monkeypatch.setattr(runner_stages.CommandRunner, "run", run)
+    with SL.hold(cfg, "agent-a", tmp_path, say=lambda _t: None, run_id="other-run"):
+        runner_stages._execute(cfg, tmp_path, "true", scope, 30)
+        after = SL.progress_text(cfg, "agent-a", 5, run_id="selected-run")
+
+    hooks, selected = seen
+    assert "suite lock: 1 suite running" in hooks[0]
+    assert "running tests without a suite slot" in selected[0]
+    assert "this run holds a suite slot" in selected[1]
+    assert "running tests" not in after
+
+
 def test_a_longer_holder_label_is_not_mistaken_for_the_agent(tmp_path: Path):
     with SL.hold(_cfg(), "agent-ab", tmp_path, say=lambda _t: None):
         text = SL.progress_text(_cfg(), "agent-a", 5.0, tmp_path)
