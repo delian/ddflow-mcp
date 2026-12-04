@@ -223,3 +223,21 @@ def test_a_misspelt_deny_dialect_is_refused_not_silently_unenforced():
 @pytest.mark.parametrize("harness", ["devin", "vibe"])
 def test_a_named_harness_cannot_state_none(harness):
     assert HR.get(harness).hooks.deny not in ("", "none")
+
+
+def test_a_stated_none_records_no_refusal_and_is_no_native_door(repo, monkeypatch):
+    """The refusal record and the ladder read the effective dialect, as emit_deny does."""
+    import dataclasses
+
+    from ddflow.services import forbidden as FB
+
+    base = HR.get("claude")
+    copy = dataclasses.replace(base, hooks=dataclasses.replace(base.hooks, deny="none"))
+    real = HR.get
+    monkeypatch.setattr(HR, "get", lambda hid: copy if hid == "claude" else real(hid))
+    seen = []
+    monkeypatch.setattr(FB, "record", lambda *a: seen.append(a))
+    payload = {"tool_name": "Bash", "tool_input": {"command": "git push"}}
+    assert _run(repo, "claude", payload)["result"] == "not enforceable"
+    assert seen == []
+    assert H.event_level(copy, "pre_tool") != H.NATIVE

@@ -61,7 +61,7 @@ def _hook_door_rung(h: Harness, event: str) -> str | None:
     hk = h.hooks
     if hk is None or not (hk.style in HR.COMMAND_HOOK_STYLES and event in hk.events):
         return None
-    can_deny = native_door(hk.emitter, h.facts)
+    can_deny = native_door(hk.deny or hk.emitter, h.facts)
     if event in hk.inject:
         if event == "session_start":
             # BOTH claims read ONE source -- this hk, never the registry: a copied harness
