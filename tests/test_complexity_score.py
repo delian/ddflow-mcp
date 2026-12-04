@@ -447,12 +447,22 @@ def _literal_module_bindings(
     return bindings
 
 
-def _deferred_body(node: ast.AST) -> set[ast.AST]:
+def _execution_children(node: ast.AST) -> Iterator[tuple[ast.AST, bool]]:
+    """Mark children that run after their enclosing expression or definition."""
+    if isinstance(node, ast.GeneratorExp):
+        first, *rest = node.generators
+        # Python evaluates the first iterable at creation and the rest on iteration.
+        yield first.iter, False
+        yield node.elt, True
+        yield first.target, True
+        yield from ((child, True) for child in (*first.ifs, *rest))
+        return
+    deferred: set[ast.AST] = set()
     if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-        return set(node.body)
-    if isinstance(node, ast.Lambda):
-        return {node.body}
-    return set()
+        deferred.update(node.body)
+    elif isinstance(node, ast.Lambda):
+        deferred.add(node.body)
+    yield from ((child, child in deferred) for child in ast.iter_child_nodes(node))
 
 
 def _is_generator(function: ast.FunctionDef) -> bool:
@@ -461,15 +471,37 @@ def _is_generator(function: ast.FunctionDef) -> bool:
         node = pending.popleft()
         if isinstance(node, ast.Yield | ast.YieldFrom):
             return True
-        deferred = _deferred_body(node)
-        pending.extend(child for child in ast.iter_child_nodes(node) if child not in deferred)
+        pending.extend(child for child, deferred in _execution_children(node) if not deferred)
     return False
 
 
-def _direct_module_calls(
+def _generator_resumes(
+    tree: ast.Module, writes: Counter[str | None], reads: Counter[str]
+) -> dict[ast.AST, ast.Call]:
+    """Resolve a generator's single direct module-level use through built-in next()."""
+    if writes["next"] or writes["*"]:
+        return {}
+    created: dict[str, ast.Call | ast.GeneratorExp] = {}
+    resumes: dict[ast.AST, ast.Call] = {}
+    for statement in tree.body:
+        match statement:
+            case ast.Assign(
+                targets=[ast.Name(id=name)], value=ast.Call() | ast.GeneratorExp() as value
+            ) if writes[name] == reads[name] == 1:
+                created[name] = value
+            case ast.Expr(
+                value=ast.Call(
+                    func=ast.Name(id="next"), args=[ast.Name(id=name)], keywords=[]
+                ) as call
+            ) if name in created:
+                resumes[created[name]] = call
+    return resumes
+
+
+def _known_execution_sites(
     tree: ast.Module, writes: Counter[str | None]
-) -> dict[ast.FunctionDef, ast.Call]:
-    """Find a known execution point when all visible references are direct module calls."""
+) -> dict[ast.AST, ast.Call]:
+    """Find known body execution points for direct module calls and generator resumes."""
     reads = Counter(
         node.id
         for node in ast.walk(tree)
@@ -487,10 +519,15 @@ def _direct_module_calls(
                 name = call.func.id
                 if name in definitions:
                     calls.setdefault(name, []).append(call)
-    execution = {}
+    resumes = _generator_resumes(tree, writes, reads)
+    execution = {node: site for node, site in resumes.items() if isinstance(node, ast.GeneratorExp)}
     for name, sites in calls.items():
         function = definitions[name]
-        if len(sites) != reads[name] or _is_generator(function):
+        if len(sites) != reads[name]:
+            continue
+        if _is_generator(function):
+            if len(sites) == 1 and sites[0] in resumes:
+                execution[function] = resumes[sites[0]]
             continue
         if len(sites) > 1:
             # An unconditional first call can fail before later module statements run.
@@ -505,18 +542,17 @@ def _direct_module_calls(
 
 
 def _walk_with_deferred_bodies(
-    tree: ast.Module, direct_calls: dict[ast.FunctionDef, ast.Call]
+    tree: ast.Module, execution_sites: dict[ast.AST, ast.Call]
 ) -> Iterator[tuple[ast.AST, ast.Module | ast.Call | None]]:
     """Carry the module or known call site, with None for deferred bodies of unknown timing."""
     pending: deque[tuple[ast.AST, ast.Module | ast.Call | None]] = deque([(tree, tree)])
     while pending:
         node, execution = pending.popleft()
         yield node, execution
-        body = _deferred_body(node)
-        invocation = direct_calls.get(node) if isinstance(node, ast.FunctionDef) else None
+        invocation = execution_sites.get(node)
         pending.extend(
-            (child, invocation if child in body else execution)
-            for child in ast.iter_child_nodes(node)
+            (child, invocation if deferred else execution)
+            for child, deferred in _execution_children(node)
         )
 
 
@@ -611,7 +647,7 @@ def _planning_estimate_references(
     writes = Counter(map(_bound_name, ast.walk(tree)))
     bindings = _literal_module_bindings(tree, writes)
     references = []
-    for node, execution in _walk_with_deferred_bodies(tree, _direct_module_calls(tree, writes)):
+    for node, execution in _walk_with_deferred_bodies(tree, _known_execution_sites(tree, writes)):
         if isinstance(node, ast.Import | ast.ImportFrom):
             imported_from = node.module if isinstance(node, ast.ImportFrom) else ""
             if isinstance(node, ast.ImportFrom) and node.level and package:
@@ -704,6 +740,12 @@ def test_planning_estimate_guard_detects_interpolated_module_prefix(binding, arg
         ),
         pytest.param(
             'def load():\n    return importlib.import_module(f"{base}.{name}")\n'
+            'if False:\n    load()\nbase = "ddflow.core"\nname = "complexity"\nif True:\n    load()',
+            [2],
+            id="conditional-module-call-sites",
+        ),
+        pytest.param(
+            'def load():\n    return importlib.import_module(f"{base}.{name}")\n'
             'alias = load\nbase = "ddflow.core"\nname = "complexity"\nalias()',
             [2],
             id="aliased-call",
@@ -713,6 +755,30 @@ def test_planning_estimate_guard_detects_interpolated_module_prefix(binding, arg
             'gen = load()\nbase = "ddflow.core"\nname = "complexity"\nnext(gen)',
             [2],
             id="generator-resumed-after-binding",
+        ),
+        pytest.param(
+            'def load():\n    importlib.import_module(f"{base}.{name}")\n    yield\n'
+            'gen = load()\nnext(gen)\nbase = "ddflow.core"\nname = "complexity"',
+            [],
+            id="generator-resumed-before-binding",
+        ),
+        pytest.param(
+            'gen = (importlib.import_module(f"{base}.{name}") for _ in (0,))\n'
+            'base = "ddflow.core"\nname = "complexity"\nnext(gen)',
+            [1],
+            id="generator-expression-body-deferred",
+        ),
+        pytest.param(
+            'gen = (importlib.import_module(f"{base}.{name}") for _ in (0,))\n'
+            'next(gen)\nbase = "ddflow.core"\nname = "complexity"',
+            [],
+            id="generator-expression-resumed-before-binding",
+        ),
+        pytest.param(
+            'gen = (_ for _ in importlib.import_module(f"{base}.{name}"))\n'
+            'base = "ddflow.core"\nname = "complexity"',
+            [],
+            id="generator-expression-outer-iterable-eager",
         ),
         pytest.param(
             "def load():\n    def generate():\n        yield\n"
