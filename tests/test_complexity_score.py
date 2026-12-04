@@ -495,7 +495,37 @@ def _generator_resumes(
                 ) as call
             ) if name in created:
                 resumes[created[name]] = call
+            case ast.Expr(
+                value=ast.Call(
+                    func=ast.Name(id="next"),
+                    args=[ast.Call() | ast.GeneratorExp() as value],
+                    keywords=[],
+                ) as call
+            ):
+                resumes[value] = call
     return resumes
+
+
+def _direct_function_calls(
+    tree: ast.Module, writes: Counter[str | None], resumes: dict[ast.AST, ast.Call]
+) -> dict[ast.FunctionDef, list[ast.Call]]:
+    definitions: dict[str, ast.FunctionDef] = {}
+    calls: dict[ast.FunctionDef, list[ast.Call]] = {}
+    for statement in tree.body:
+        if isinstance(statement, ast.FunctionDef):
+            if writes[statement.name] == 1 and not statement.decorator_list:
+                definitions[statement.name] = statement
+        elif isinstance(statement, ast.Expr | ast.Assign | ast.AnnAssign):
+            call = statement.value
+            if isinstance(call, ast.Call) and len(call.args) == 1:
+                argument = call.args[0]
+                if isinstance(argument, ast.Call) and resumes.get(argument) is call:
+                    call = argument
+            if isinstance(call, ast.Call) and isinstance(call.func, ast.Name):
+                function = definitions.get(call.func.id)
+                if function is not None:
+                    calls.setdefault(function, []).append(call)
+    return calls
 
 
 def _known_execution_sites(
@@ -507,23 +537,10 @@ def _known_execution_sites(
         for node in ast.walk(tree)
         if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
     )
-    definitions = {}
-    calls: dict[str, list[ast.Call]] = {}
-    for statement in tree.body:
-        if isinstance(statement, ast.FunctionDef):
-            if writes[statement.name] == 1 and not statement.decorator_list:
-                definitions[statement.name] = statement
-        elif isinstance(statement, ast.Expr | ast.Assign | ast.AnnAssign):
-            call = statement.value
-            if isinstance(call, ast.Call) and isinstance(call.func, ast.Name):
-                name = call.func.id
-                if name in definitions:
-                    calls.setdefault(name, []).append(call)
     resumes = _generator_resumes(tree, writes, reads)
     execution = {node: site for node, site in resumes.items() if isinstance(node, ast.GeneratorExp)}
-    for name, sites in calls.items():
-        function = definitions[name]
-        if len(sites) != reads[name]:
+    for function, sites in _direct_function_calls(tree, writes, resumes).items():
+        if len(sites) != reads[function.name]:
             continue
         if _is_generator(function):
             if len(sites) == 1 and sites[0] in resumes:
@@ -773,6 +790,18 @@ def test_planning_estimate_guard_detects_interpolated_module_prefix(binding, arg
             'next(gen)\nbase = "ddflow.core"\nname = "complexity"',
             [],
             id="generator-expression-resumed-before-binding",
+        ),
+        pytest.param(
+            'next(importlib.import_module(f"{base}.{name}") for _ in (0,))\n'
+            'base = "ddflow.core"\nname = "complexity"',
+            [],
+            id="generator-expression-consumed-immediately",
+        ),
+        pytest.param(
+            'def load():\n    importlib.import_module(f"{base}.{name}")\n    yield\n'
+            'next(load())\nbase = "ddflow.core"\nname = "complexity"',
+            [],
+            id="generator-function-consumed-immediately",
         ),
         pytest.param(
             'gen = (_ for _ in importlib.import_module(f"{base}.{name}"))\n'
