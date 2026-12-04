@@ -759,11 +759,12 @@
 # ---
 # name: test_help[ddflow cleanup]
   '''
-  usage: ddflow cleanup [-h] [--apply]
+  usage: ddflow cleanup [-h] [--apply] [--item ITEM]
   
   options:
-    -h, --help  show this help message and exit
-    --apply     perform the safe actions listed below (default: report only)
+    -h, --help   show this help message and exit
+    --apply      perform the safe actions listed below (default: report only)
+    --item ITEM  With apply, dispose only this finished item's worktree and branch.
   
   Each ddflow worktree, branch and ci scratch tree is classified:
     merged        fully on the base (or only a landed item's merge/pin leftovers): safe to remove

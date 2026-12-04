@@ -246,6 +246,10 @@ merged B-fix (1c2d3e4f) into main
 branch and ci scratch tree and changes nothing; `--apply` (MCP: `ddflow_doctor` action `cleanup`,
 `apply=true`) carries out only the safe rows.
 
+After the worker exits, its coordinator can run `ddflow cleanup --item <id> --apply`
+from outside the worker's checkout. It disposes only the finished, released item using
+the same retention settings and safety checks as completion.
+
 | class | meaning | `--apply` |
 |---|---|---|
 | `merged` | fully on the base, or only a landed item's merge and pin commits | removes the tree and its branch |
