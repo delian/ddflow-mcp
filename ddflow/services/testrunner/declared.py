@@ -322,7 +322,11 @@ def _overrides(section: Any, kind: str, base: Spec, text: dict[str, str]) -> dic
 
 def section_of(cfg: object) -> Any:
     """The `[test_runner]` section of ``cfg``, None for no config or a stand-in without one."""
-    return getattr(cfg, "test_runner", None)
+    try:
+        section = cfg.test_runner  # type: ignore[attr-defined]
+    except AttributeError:
+        return None
+    return section
 
 
 def from_config(cfg: object) -> Spec | None:
