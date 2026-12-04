@@ -97,7 +97,7 @@ def test_captured_output_is_not_assertion_message():
 def test_an_echo_with_unquoted_or_unprinted_items_stays_and_substrings_prove_nothing():
     head = "AssertionError: r:"
     assert _sig([head, "old", "assert not [1, ...]"])[-1] == "assert not [1, ...]"
-    assert _sig([head, "aa is big", "assert not ['a', ...]"])[-1] == "assert not ['a', ...]"
+    assert _sig([head, "aa", "assert not ['a', ...]"])[-1] == "assert not ['a', ...]"
 
 
 def test_a_short_section_header_closes_the_previous_section():
@@ -118,15 +118,15 @@ def _sig(details, reason="assert not ['a...") -> list[str]:
 
 def test_an_echo_of_the_container_is_dropped_only_when_the_lines_already_say_its_items():
     head = "AssertionError: r:"
-    assert _sig([head, "'a' is big", "'b' is big", "assert not ['a', 'b']"]) == [
+    assert _sig([head, "a", "b", "assert not ['a', 'b']"]) == [
         head,
-        "'a' is big",
-        "'b' is big",
+        "a",
+        "b",
     ]
     # a `+  where` echo after it goes too
-    assert _sig([head, "'a' is big", "assert not ['a', ...]", "+  where ['a', ...] = f()"]) == [
+    assert _sig([head, "a", "assert not ['a', ...]", "+  where ['a', ...] = f()"]) == [
         head,
-        "'a' is big",
+        "a",
     ]
 
 
@@ -169,9 +169,9 @@ def test_a_path_with_brackets_and_a_non_container_assert_line():
 
 def test_an_echo_with_a_mixed_unquoted_item_stays():
     head = "AssertionError: r:"
-    assert _sig([head, "'a' is big", "assert not [1, 'a']"])[-1] == "assert not [1, 'a']"
-    assert _sig([head, "'a' is big", "assert not ['a', 2, ...]"])[-1] == "assert not ['a', 2, ...]"
-    assert _sig([head, "'a' is big", "assert not ['a', ...]"]) == [head, "'a' is big"]
+    assert _sig([head, "a", "assert not [1, 'a']"])[-1] == "assert not [1, 'a']"
+    assert _sig([head, "a", "assert not ['a', 2, ...]"])[-1] == "assert not ['a', 2, ...]"
+    assert _sig([head, "a", "assert not ['a', ...]"]) == [head, "a"]
 
 
 def test_a_cached_one_line_cut_text_is_measured_again_against_a_detail_backed_branch():
@@ -189,3 +189,9 @@ def test_empty_items_and_dotted_words_prove_nothing_and_a_complete_reason_is_not
     )
     assert not BR._stale_cut("head\nline", "AssertionError: waiting for '...'")
     assert not BR._stale_cut("head\nline", "boom")
+
+
+def test_a_path_segment_or_a_word_inside_a_longer_line_proves_nothing():
+    head = "AssertionError: r:"
+    assert _sig([head, "unexpected /foo/bar", "assert not ['foo']"])[-1] == "assert not ['foo']"
+    assert _sig([head, "unexpected /foo/bar", "assert not ['bar']"])[-1] == "assert not ['bar']"

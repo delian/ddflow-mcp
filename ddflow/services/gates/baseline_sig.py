@@ -55,18 +55,20 @@ def _items(line: str) -> list[str]:
     return found
 
 
-def _printed(item: str, text: str) -> bool:
-    """Is the non-empty ``item`` printed in ``text`` as a whole word (not inside a longer word or path)?"""
-    return bool(item) and re.search(rf"(?<![\w.]){re.escape(item)}(?![\w.])", text) is not None
+def _printed(item: str, lines: set[str]) -> bool:
+    """Is the non-empty ``item`` a whole line among ``lines``? A container's items are the very
+    lines a test joins into its message (``"\\n".join(bad)``), so only an exact line proves one:
+    a path segment, a word inside a longer line or an empty item proves nothing."""
+    return bool(item) and item in lines
 
 
 def _without_repr(lines: list[str]) -> list[str]:
     """``lines`` less pytest's echoes of the asserted container (`_echo`), but only an echo whose
-    every whole item (at least one, none unquoted) is already printed in one of the other lines: such a repr says nothing the
+    every whole item (at least one, none unquoted) is exactly one of the other lines: such a repr says nothing the
     message lines do not, whereas one holding an item they lack (a manual multi-line raise whose
     last line is itself an offender) is evidence and is kept, so a new offender never hides."""
     echoes = [x for x in lines if _echo(x)]
-    rest = "\n".join(x for x in lines if not _echo(x))
+    rest = {x for x in lines if not _echo(x)}
     gone = [x for x in echoes if (found := _items(x)) and all(_printed(i, rest) for i in found)]
     return [x for x in lines if not any(x is g for g in gone)]
 
