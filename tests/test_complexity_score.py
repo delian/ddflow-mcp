@@ -3,7 +3,8 @@
 import ast
 import json
 import re
-from collections import Counter
+from collections import Counter, deque
+from collections.abc import Iterator
 from importlib.util import resolve_name
 from pathlib import Path
 from types import SimpleNamespace
@@ -426,7 +427,7 @@ def _bound_name(node: ast.AST) -> str | None:
     return None
 
 
-def _literal_module_bindings(tree: ast.Module) -> dict[str, tuple[int, str]]:
+def _literal_module_bindings(tree: ast.Module) -> dict[str, tuple[int, int, str]]:
     """Use unique top-level string assignments, without guessing about shadowed names."""
     writes = Counter(map(_bound_name, ast.walk(tree)))
     if writes["*"]:
@@ -440,8 +441,23 @@ def _literal_module_bindings(tree: ast.Module) -> dict[str, tuple[int, str]]:
             ):
                 value = _constant_text(node)
                 if writes[name] == 1 and value is not None:
-                    bindings[name] = (statement.end_lineno, value)
+                    assert statement.end_lineno is not None and statement.end_col_offset is not None
+                    bindings[name] = (statement.end_lineno, statement.end_col_offset, value)
     return bindings
+
+
+def _walk_with_deferred_bodies(tree: ast.Module) -> Iterator[tuple[ast.AST, bool]]:
+    """Visit function and lambda bodies as deferred, while defaults and decorators stay eager."""
+    pending: deque[tuple[ast.AST, bool]] = deque([(tree, False)])
+    while pending:
+        node, deferred = pending.popleft()
+        yield node, deferred
+        body: set[ast.AST] = set()
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            body.update(node.body)
+        elif isinstance(node, ast.Lambda):
+            body.add(node.body)
+        pending.extend((child, deferred or child in body) for child in ast.iter_child_nodes(node))
 
 
 def _scoped_text(node: ast.AST | None, scope: dict[str, str | None]) -> str | None:
@@ -492,7 +508,8 @@ def _interpolated_import_matches(
     node: ast.Call,
     module_names: set[str],
     scope: dict[str, str | None],
-    bindings: dict[str, tuple[int, str]],
+    bindings: dict[str, tuple[int, int, str]],
+    deferred: bool,
 ) -> bool:
     match node.func:
         case ast.Name(id=name) | ast.Attribute(attr=name) if name in {
@@ -504,7 +521,11 @@ def _interpolated_import_matches(
             return False
     if not isinstance(target, ast.JoinedStr):
         return False
-    scope = scope | {key: value for key, (line, value) in bindings.items() if line < node.lineno}
+    scope = scope | {
+        key: value
+        for key, (line, column, value) in bindings.items()
+        if deferred or (line, column) <= (node.lineno, node.col_offset)
+    }
     parts = [_formatted_part(part, scope) for part in target.values]
     if not any(part.replace(r"\.", "") for part in parts if part != ".*"):
         return False  # Unknown components and separators alone identify no module.
@@ -528,7 +549,7 @@ def _planning_estimate_references(
     tree = ast.parse(source)
     bindings = _literal_module_bindings(tree)
     references = []
-    for node in ast.walk(tree):
+    for node, deferred in _walk_with_deferred_bodies(tree):
         if isinstance(node, ast.Import | ast.ImportFrom):
             imported_from = node.module if isinstance(node, ast.ImportFrom) else ""
             if isinstance(node, ast.ImportFrom) and node.level and package:
@@ -542,7 +563,7 @@ def _planning_estimate_references(
             if _constant_text(node) in fields | dynamic_imports:
                 references.append(node.lineno)
         elif isinstance(node, ast.Call) and _interpolated_import_matches(
-            node, dynamic_imports, scope, bindings
+            node, dynamic_imports, scope, bindings, deferred
         ):
             references.append(node.lineno)
     return references
@@ -590,6 +611,49 @@ def test_planning_estimate_guard_detects_interpolated_module_prefix(binding, arg
     source = f"import importlib\n{binding}\nmodule = importlib.import_module({argument})\n"
     expected = [source.count("\n")] if matches else []
     assert _planning_estimate_references(source, package="ddflow.services.gates") == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "references"),
+    [
+        pytest.param(
+            'def load():\n    return importlib.import_module(f"{base}.{name}")\n'
+            'base = "ddflow.core"\nname = "complexity"\nload()',
+            [2],
+            id="late-function",
+        ),
+        pytest.param(
+            'base = "ddflow.core"; name = "complexity"; importlib.import_module(f"{base}.{name}")',
+            [1],
+            id="same-line",
+        ),
+        pytest.param(
+            'importlib.import_module(f"{base}.{name}"); base = "ddflow.core"; name = "complexity"',
+            [],
+            id="same-line-used-first",
+        ),
+        pytest.param(
+            'def load(module=importlib.import_module(f"{base}.{name}")):\n    return module\n'
+            'base = "ddflow.core"\nname = "complexity"',
+            [],
+            id="eager-default",
+        ),
+        pytest.param(
+            'def load(base, name):\n    return importlib.import_module(f"{base}.{name}")\n'
+            'base = "ddflow.core"\nname = "complexity"',
+            [],
+            id="shadowed",
+        ),
+        pytest.param(
+            'base = "ddflow.core"\nname = "complexity"\nbase = "unrelated"\nname = "driver"\n'
+            'importlib.import_module(f"{base}.{name}")',
+            [],
+            id="reassigned",
+        ),
+    ],
+)
+def test_planning_estimate_guard_respects_binding_evaluation_order(source, references):
+    assert _planning_estimate_references(source) == references
 
 
 def test_planning_estimate_guard_uses_resolved_relative_prefix():
