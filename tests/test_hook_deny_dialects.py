@@ -64,14 +64,14 @@ REPLIES = {
     # Devin and Vibe name their reply in the descriptor (`[hooks] deny`), not by the emitter.
     "devin": _decision_block,
     "vibe": _decision_deny,
+    "antigravity": _decision_deny,
     "hermes": _decision_block,
     "copilot": _permission,
     "cursor": _cursor,
 }
 #: A hook ddflow can run but sends no deny reply for, and says so (`[hooks] deny = "none"`): no
-#: reply found in the documentation (windsurf, cline), the payload is not read yet
-#: (antigravity), no door reads stdout (kilo, opencode: a plugin).
-UNENFORCED = {"antigravity", "cline", "windsurf", "kilo", "opencode"}
+#: reply found in the documentation (windsurf, cline), no door reads stdout (kilo, opencode: a plugin).
+UNENFORCED = {"cline", "windsurf", "kilo", "opencode"}
 
 
 def test_every_hooked_agent_with_a_pre_tool_door_states_its_deny_dialect():

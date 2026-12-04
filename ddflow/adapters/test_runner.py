@@ -18,7 +18,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import Protocol
 
 from .ports import port
 
@@ -34,7 +34,6 @@ class Caps:
 
 
 @port
-@runtime_checkable
 class TestRunner(Protocol):
     """One test-runner kind. Home: `ddflow.adapters.test_runner`; adapters in
     `ddflow.services.testrunner`; fake `FakeTestRunner`."""
@@ -98,6 +97,10 @@ class TestRunner(Protocol):
     def needs_listing(self, test_id: str) -> bool:
         """Whether only the runner's own listing can say the id exists in a tree (a parametrised
         case), not a text search of its file."""
+
+    def listing_is_exhaustive(self) -> bool:
+        """Whether a finished listing that names none of the ids asked proves them absent (else an
+        empty listing says nothing)."""
 
     def locate(self, root: Path, test_id: str) -> str:
         """What to hand the runner for ``test_id`` in ``root``: "" when the test's file is not

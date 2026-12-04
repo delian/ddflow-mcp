@@ -32,6 +32,7 @@ from .. import testselect as TS
 from ..ci.failure_text import normalise as normalise_paths
 from ..flakes import LINE_CHARS
 from .baseline import cache_snapshot, cache_store
+from .baseline_sig import failure_sig, is_container_repr
 from .testcmd import counts_of
 
 GATES = ("ci", "unit_tests")
@@ -172,7 +173,11 @@ def on_base(
         if i not in known
         or (
             known.get(i)
-            and (i not in cached_sigs or (len(cached_sigs[i]) == LINE_CHARS and i not in whole))
+            and (
+                i not in cached_sigs
+                or (len(cached_sigs[i]) == LINE_CHARS and i not in whole)
+                or _stale_cut((before or {}).get(i), cached_sigs[i])
+            )
         )
     ]
     if not todo:
@@ -186,6 +191,19 @@ def on_base(
     last = outcomes[-1] if outcomes else ""
     return {**found, **where, "isolation": ISOLATION, "command": "; ".join(cmds), "ids": ids,
             "outcome": "failed" if found["red"] or "failed" in outcomes else last}  # fmt: skip
+
+
+def _stale_cut(branch: str | None, cached: str) -> bool:
+    """Is ``cached`` a one-line cut text (measured before the whole lines were kept) while the
+    branch's text is built from those lines? The two cannot be compared; measure the base again
+    (B17ded97c5f)."""
+    return (
+        bool(branch)
+        and "\n" in branch
+        and "\n" not in cached
+        and "..." in cached
+        and is_container_repr(cached)
+    )
 
 
 def _tally(
@@ -276,7 +294,7 @@ def _head_shrinks(branch: str, base: str, removed: int, count_patterns: Sequence
 
 
 def _subset_lines(branch: str, base: str, count_patterns: Sequence[str]) -> bool:
-    """Is every detail line of the branch's failure text also a line of the base's (paths and
+    """Is every detail line of the branch's failure text (as a multiset) a line of the base's (paths and
     addresses blanked)? A test that lists offenders one per line and now lists FEWER of the
     base's is improving, so it still reads as failing as on the base (B49da193978). Runner
     agnostic: it only compares sets of lines, so a format it cannot split changes nothing. The
@@ -291,13 +309,15 @@ def _subset_lines(branch: str, base: str, count_patterns: Sequence[str]) -> bool
         # One repr line, ``assert not ['a', 'b']`` (B139a31c008); a bare list has no headline.
         return not mine[0].startswith("[") and _list_subset(mine[0], theirs[0], count_patterns)
     # The headline must match (a count may only shrink with the list) and a detail line must remain.
-    # Detail lines compare as sets; a list-repr line among them is NOT read as a subset: lines
-    # would be matched without consuming the base's (a retained list also justifying a shrunk
-    # one hides a repeated offender), so such a text stays conservative (different).
-    details = set(mine[1:]) - {mine[0]}
+    # Detail lines compare as MULTISETS: each branch line consumes one base line, so a repeated
+    # offender needs as many base lines. A list-repr line among them is NOT read as a subset (a
+    # retained list also justifying a shrunk one hides a repeated offender): such a text stays
+    # conservative (different).
+    details = Counter(mine[1:])
+    details.pop(mine[0], None)
     return (
         bool(details)
-        and details <= set(theirs[1:])
+        and not details - Counter(theirs[1:])
         and _head_shrinks(mine[0], theirs[0], removed, count_patterns)
     )
 
@@ -416,7 +436,7 @@ def _failure_sigs(ev: dict[str, Any]) -> dict[str, str]:
     compares against the base's text to spot a new offender in an already-red test. Each FAILED
     reason is kept WHOLE so a new cause past the old display cap is told apart
     (B-baseline-red-hides-new-cause)."""
-    return dict(ev.get("failed_reasons") or {})
+    return {i: sig for i in ev.get("failed_reasons") or {} if (sig := failure_sig(ev, i))}
 
 
 def _not_run(why: str, found: dict[str, Any], where: dict[str, str]) -> dict[str, Any]:
@@ -502,8 +522,7 @@ def _probe(gdef, root: Path, part: list[str], run):
 
 def _base_signatures(ev: dict[str, Any], part: list[str]) -> dict[str, str]:
     """The base run's own failure text per id ({} for ids whose text it kept none of)."""
-    reasons = ev.get("failed_reasons") or {}
-    return {i: reasons[i] for i in part if reasons.get(i)}
+    return {i: sig for i in part if (sig := failure_sig(ev, i))}
 
 
 def _no_verdict(outcome: str, ev: dict[str, Any], asked: int) -> bool:

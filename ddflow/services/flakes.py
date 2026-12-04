@@ -31,6 +31,7 @@ from ..config import Config
 from ..core import clock
 from ..infra import fsio
 from .redact_report import redact_secrets
+from .testrunner.pytest_details import failure_details
 from .testrunner.pytest_failures import pytest_failures
 from .testrunner.readers import other_failures
 
@@ -124,6 +125,8 @@ def failure_evidence(text: str) -> dict[str, Any]:
         ev["failed_reasons"] = reasons
     if tails:
         ev["failure_tails"] = tails
+    if details := failure_details(text, reasons):
+        ev["failed_details"] = details  # the whole lines of a reason pytest cut (B17ded97c5f)
     return {**ev, **errors}
 
 
