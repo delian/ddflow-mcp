@@ -18,12 +18,6 @@ from pathlib import Path
 from ...adapters import digest
 from .. import fsio
 
-#: How long a claim waits for a removal of its own tree before it stops with a message; also
-#: how long a disposer waits for a peer disposing of the same tree (it never waits: see
-#: `dispose_tree`). Bounded on purpose (r-bounded-everything).
-WAIT_S = 600.0
-
-
 def lock_file(root: Path, tree: Path) -> Path:
     """The reservation file of ``tree``: one per path, in the project's git-ignored local layer."""
     key = digest.hasher(str(Path(tree).resolve()).encode()).hexdigest()[:24]
@@ -31,8 +25,8 @@ def lock_file(root: Path, tree: Path) -> Path:
 
 
 @contextlib.contextmanager
-def reserve(root: Path, tree: Path, timeout_s: float = WAIT_S) -> Iterator[None]:
+def reserve(root: Path, tree: Path, timeout_s: float) -> Iterator[None]:
     """Hold the reservation of ``tree`` for the block; `fsio.LockTimeout` after ``timeout_s``
-    (0 tries once)."""
+    (0 tries once). The wait a claim allows is `[worktree].removal_wait_s`."""
     with fsio.file_lock(lock_file(root, tree), timeout_s):
         yield

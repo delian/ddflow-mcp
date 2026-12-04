@@ -18,7 +18,7 @@ from ._local import copy_local_files
 from ._locate import Worktree, _ignore_inside, default_branch, repo_root
 from ._merge import merging
 from ._remote import rev
-from ._reserve import WAIT_S, reserve
+from ._reserve import reserve
 from ._state import sync
 
 
@@ -128,11 +128,11 @@ def create(repo: Path, cfg: Config, item_id: str, *, base: str = "", branch: str
     wt_root = (root / default_worktree_root(cfg.worktree.root)).resolve()
     path = wt_root / name
     try:
-        with reserve(root, path, WAIT_S):
+        with reserve(root, path, cfg.worktree.removal_wait_s):
             return _create_reserved(root, cfg, item_id, base, branch, wt_root, path)
     except fsio.LockTimeout as exc:
         raise G.GitError(
-            f"{path} is still being removed after {WAIT_S:g}s ({exc}); retry the claim"
+            f"{path} is still being removed after {cfg.worktree.removal_wait_s:g}s ({exc}); retry the claim"
         ) from exc
 
 

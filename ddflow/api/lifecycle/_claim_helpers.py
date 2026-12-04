@@ -55,14 +55,14 @@ def _bind_tree(
     # lease that protects it names no path until `_adopt` has attached it.
     try:
         if held is not None and held.worktree:
-            with W.reserve(W.repo_root(repo), W.load_path(repo, held.worktree), W.WAIT_S):
+            with W.reserve(W.repo_root(repo), W.load_path(repo, held.worktree), cfg.worktree.removal_wait_s):
                 pass
         recorded = _recorded_tree(repo, held)
         if recorded is not None:
             return _rebind(repo, log, cfg, st, item, want, recorded)
         adopted = W.current(called_from or repo) if cfg.worktree.adopt_existing else None
         if adopted is not None:
-            with W.reserve(W.repo_root(repo), adopted.path, W.WAIT_S):
+            with W.reserve(W.repo_root(repo), adopted.path, cfg.worktree.removal_wait_s):
                 if adopted.path.exists():
                     return _adopt(repo, log, cfg, st, item, want, held_before, adopted)
     except fsio.LockTimeout as exc:

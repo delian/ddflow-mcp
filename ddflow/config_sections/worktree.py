@@ -66,6 +66,15 @@ class WorktreeConfig:
             else "must be an integer >= 0"
         ),
     )
+    removal_wait_s: float = knob(
+        600.0,
+        doc="How long a claim waits for the removal of the very worktree it would bind (`dispose_tree` removes a tree without holding the event log's append lock, under a per-tree reservation) before it stops with a message to retry. Bounded on purpose; a removal of a large tree can take minutes.",
+        check=lambda v: (
+            ""
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0
+            else "must be a number >= 0"
+        ),
+    )
     sweep_interval_s: int = knob(
         900,
         doc="The most often the `brief` sweeps finished items' leftover worktrees (`dispose_finished`): the sweep drops a git branch per tree and took 17 s on a project with 96 of them, which no session start should pay on every call. The time of the last sweep is a local stamp (`.ddflow/local/sweep-finished.last`); losing it only brings the next sweep forward. 0 sweeps on every brief, as before.",
