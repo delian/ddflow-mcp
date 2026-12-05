@@ -532,7 +532,8 @@ def cmd_hooks(a, c: Ctx) -> int:
         # One entry point for every agent. The reply goes to stdout shaped for the agent
         # (Claude Code adds ANY stdout to the model's context; Gemini CLI insists on JSON),
         # a diagnostic goes to stderr, which no agent treats as a decision, and the exit is
-        # ALWAYS 0: a hook that fails can block the very turn it observes.
+        # 0: a hook that fails can block the very turn it observes. The one exception is a
+        # refusal under an exit-code dialect (`[hooks] deny = "exit2"`), which exits 2.
         event, harness = alias
         out = A.hooks(
             c.repo,
