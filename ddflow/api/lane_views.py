@@ -406,6 +406,7 @@ def lanes(  # noqa: PLR0913 - one keyword per view's own arguments (directive, i
         "chain": None,
         "cursor": None,
         "next_item": None,
+        "foreign_ids": None,
     }
     parked = park_outcome(
         Path(repo), view, lane, (reason, restore), data, (log, cfg, st, at, agent)
