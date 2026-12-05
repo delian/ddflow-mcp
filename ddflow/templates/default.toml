@@ -152,6 +152,7 @@ max_members = 100
 mode = "auto"
 harness_modes = {}
 max_consecutive = 10
+max_reoffers = 2
 loop_guard = "honor"
 session_off_phrase = "continue off"
 session_on_phrase = "continue on"
