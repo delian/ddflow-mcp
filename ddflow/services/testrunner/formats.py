@@ -87,6 +87,10 @@ def cargo(text: str) -> list[Row]:
 _JEST = re.compile(r"^●\s+(?P<id>.+?)\s*$")
 
 
+#: Jest prints a captured call as its own line (`console.log`), the message on the lines below.
+_CONSOLE_CALL = re.compile(r"^console\.\w+$")
+
+
 def jest(text: str) -> list[Row]:
     """Failing tests (`● suite > test`). The `● Console` header of captured output is not one,
     but a test of that name is: the header is followed by a `console.*` line (or another
@@ -99,7 +103,7 @@ def jest(text: str) -> list[Row]:
             continue
         if line == "● Console":
             after = next((ln for ln in lines[i + 1 :] if ln), "")
-            if not after or after.startswith(("console.", "●")):
+            if not after or after.startswith("●") or _CONSOLE_CALL.match(after):
                 continue
         out.append(_row(m["id"]))
     return out

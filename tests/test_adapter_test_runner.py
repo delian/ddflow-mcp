@@ -530,3 +530,10 @@ def test_an_escaped_quote_does_not_move_the_separator():
 def test_no_tests_ran_in_a_tests_own_output_is_not_a_summary():
     out = "no tests ran printed by a test\nF\n1 failed, 3 passed in 0.5s\n"
     assert not PYTEST.ran_nothing(out)
+
+
+def test_a_console_test_failing_with_a_console_message_is_still_a_failure():
+    from ddflow.services.testrunner.formats import jest
+
+    text = "  ● Console\n\n    console.error: boom\n      at stack\n"
+    assert [r["id"] for r in jest(text)] == ["Console"]
