@@ -133,7 +133,7 @@ def env_for(repo: Path, cfg: Config, lane: str, *, create: bool = True) -> dict[
         "PYTEST_DEBUG_TEMPROOT": str(lane_path),
     }
     for name in cfg.tmp.spill_env:  # a harness's OWN spill variable (descriptor-less contract)
-        if isinstance(name, str) and name.isidentifier():
+        if isinstance(name, str) and name and "=" not in name and "\x00" not in name:
             env[name] = str(lane_path)
     if cfg.tmp.cache_in_project:
         cache = shared_root(repo, cfg) / "cache"

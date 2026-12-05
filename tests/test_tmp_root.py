@@ -710,3 +710,12 @@ def test_prepare_notes_an_unrelocatable_harness(tmp_path):
     cfg = _cfg(spill_unrelocatable=["h1"])
     assert "h1" in P.spill_note(tmp_path, cfg, "h1")
     assert P.spill_note(tmp_path, cfg, "h2") == ""
+
+
+def test_a_spill_env_name_with_a_hyphen_or_a_dot_is_exported_not_dropped(tmp_path):
+    repo = tmp_path / "proj"
+    (repo / ".ddflow").mkdir(parents=True)
+    cfg = _cfg(spill_env=["X-SPILL.DIR", "bad=name", ""])
+    env = TR.env_for(repo, cfg, "l")
+    assert env["X-SPILL.DIR"] == str(TR.lane_dir(repo, cfg, "l"))
+    assert "bad=name" not in env and "" not in env
