@@ -238,6 +238,11 @@ class LanesConfig:
         factory=list,
         doc="Globs that never join two items into one lane chain, besides `[lease] shared_globs`: files nearly every item touches (a changelog, a hub module) that would otherwise chain the whole queue into one lane. Empty by default.",
     )
+    foreign_ids_max: int = knob(
+        16,
+        doc="Most foreign ids (a control plane's agent id, a harness session id, a terminal handle, a tmux target) kept and shown per lane, the newest; a later record of the same backend and kind replaces the earlier. 0 keeps every one.",
+        check=_whole,
+    )
     chain_max_rows: int = knob(
         20,
         doc="Most chains `ddflow next --json` and `ddflow dispatch --json` return under `chains`, the earliest first (a chain's `after` edges only name earlier chains, so the cut list stays consistent); `chains_total` says how many there are. 0 returns every chain.",
