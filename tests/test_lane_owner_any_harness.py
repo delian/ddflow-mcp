@@ -167,6 +167,33 @@ def test_late_discovery_keeps_the_declared_coordinator_for_the_same_process(
     assert (owner.epoch, owner.session, owner.launch_parent) == (1, "control-east", False)
 
 
+def test_lost_discovery_does_not_downgrade_verified_owner(
+    repo, monkeypatch, undiscoverable_harness
+):
+    """B3724a49b86: transient discovery loss must not weaken verified ownership."""
+    pid = P.current_pid()
+    start = PO.proc_start(pid)
+    if not start:
+        pytest.skip("requires observable process start times")
+    _add_task(repo)
+    monkeypatch.setenv("DDFLOW_COORDINATOR", "control-east")
+    assert run_cli(repo, "claim", "T1", "--no-worktree", agent="delivery-lane")[0] == 0
+    native = undiscoverable_harness / f"{pid}.json"
+    native.write_text(
+        json.dumps({"sessionId": "native-session", "procStart": start}), encoding="utf-8"
+    )
+    assert run_cli(repo, "claim", "T1", "--no-worktree", agent="delivery-lane")[0] == 0
+    before = [event.data for event in EventLog(repo).read_all() if event.kind == "lane.owned"]
+    assert not before[-1]["launch_parent"]
+
+    native.unlink()
+    code, out, err = run_cli(repo, "lanes", "adopt", "delivery-lane", "--epoch", "1")
+
+    assert code == 0, out + err
+    records = [event.data for event in EventLog(repo).read_all() if event.kind == "lane.owned"]
+    assert records == before
+
+
 def test_doctor_names_unowned_lanes_with_unfinished_leases(repo, undiscoverable_harness):
     _add_task(repo)
     code, out, err = run_cli(repo, "claim", "T1", "--no-worktree", agent="unparented-lane")
