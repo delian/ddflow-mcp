@@ -37,6 +37,11 @@ def attempt_counts(log) -> dict[str, int]:
     return {item: len(events) for item, events in _attempts(log.read_all()).items()}
 
 
+def _check_guard_evidence(evidence) -> None:
+    if not isinstance(evidence, tuple) or len(evidence) != len(("attempts", "progress")):
+        raise TypeError("guard evidence must be an (attempts, progress) tuple")
+
+
 def guard_facts(
     log, cfg, *, now: float | None = None, guard_evidence=None, clock: Clock | None = None
 ) -> dict:
@@ -48,10 +53,7 @@ def guard_facts(
     if guard_evidence is None:
         events = log.read_all()
         guard_evidence = (_attempts(events), _progress_index(events))
-    if not isinstance(guard_evidence, tuple) or len(guard_evidence) != len(
-        ("attempts", "progress")
-    ):
-        raise TypeError("guard evidence must be an (attempts, progress) tuple")
+    _check_guard_evidence(guard_evidence)
     entries, progress = guard_evidence
     now = _wall_now(clock if clock is not None else CLOCK) if now is None else now
     cfg = _config(log.root, cfg)
