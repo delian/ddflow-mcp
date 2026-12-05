@@ -37,18 +37,24 @@ def attempt_counts(log) -> dict[str, int]:
     return {item: len(events) for item, events in _attempts(log.read_all()).items()}
 
 
+def _check_guard_evidence(evidence) -> None:
+    if not isinstance(evidence, tuple) or len(evidence) != len(("attempts", "progress")):
+        raise TypeError("guard evidence must be an (attempts, progress) tuple")
+
+
 def guard_facts(
-    log, cfg, *, now: float | None = None, evidence=None, clock: Clock | None = None
+    log, cfg, *, now: float | None = None, guard_evidence=None, clock: Clock | None = None
 ) -> dict:
     """Evaluate one shared evidence fold in O(events + unique attempts).
 
     Missing time metadata requires review; it is neither a durable failed attempt nor
     evidence that the recovered item is healthy. Timed-out attempts age out by deadline.
     """
-    if evidence is None:
+    if guard_evidence is None:
         events = log.read_all()
-        evidence = (_attempts(events), _progress_index(events))
-    entries, progress = evidence
+        guard_evidence = (_attempts(events), _progress_index(events))
+    _check_guard_evidence(guard_evidence)
+    entries, progress = guard_evidence
     now = _wall_now(clock if clock is not None else CLOCK) if now is None else now
     cfg = _config(log.root, cfg)
     configured = cfg.recover
@@ -105,23 +111,34 @@ def _has_progress(
 
 
 def breaker_open(
-    log, cfg, *, now: float | None = None, evidence=None, clock: Clock | None = None
+    log, cfg, *, now: float | None = None, guard_evidence=None, clock: Clock | None = None
 ) -> bool:
     """Whether confirmed progressless attempts open the circuit at the current time."""
-    return bool(guard_facts(log, cfg, now=now, evidence=evidence, clock=clock)["breaker_open"])
+    return bool(
+        guard_facts(log, cfg, now=now, guard_evidence=guard_evidence, clock=clock)["breaker_open"]
+    )
 
 
 def _attempt_stop(
-    log, item: str, cfg, agent: str, *, state=None, evidence=None, clock: Clock | None = None
+    log,
+    item: str,
+    cfg,
+    agent: str,
+    *,
+    state=None,
+    attempt_evidence=None,
+    clock: Clock | None = None,
 ) -> dict:
     """Evaluate a bounded review from the same merged evidence as attempt_counts."""
     cfg = _config(log.root, cfg)
     recover = cfg.recover
-    if evidence is None and state is not None:
-        evidence = getattr(state, "_recovery_attempt_evidence", None)
-    if evidence is None:
-        evidence = _attempts(log.read_all())
-    rows = evidence.get(item, {})
+    if attempt_evidence is None and state is not None:
+        attempt_evidence = getattr(state, "_recovery_attempt_evidence", None)
+    if attempt_evidence is None:
+        attempt_evidence = _attempts(log.read_all())
+    if not isinstance(attempt_evidence, dict):
+        raise TypeError("attempt evidence must be an item -> attempts dict")
+    rows = attempt_evidence.get(item, {})
     attempts = len(rows)
     limit = recover.max_attempts
     if any(at is None for at in rows.values()):
@@ -160,9 +177,11 @@ def _attempt_stop(
 
 def operator_plan(actions, log, cfg, agent: str, *, state=None, clock: Clock | None = None):
     """Share cap/undated operator outcomes across plan and apply, without effects."""
-    evidence = getattr(state, "_recovery_attempt_evidence", None) if state is not None else None
-    if evidence is None:
-        evidence = _attempts(log.read_all())
+    attempt_evidence = (
+        getattr(state, "_recovery_attempt_evidence", None) if state is not None else None
+    )
+    if attempt_evidence is None:
+        attempt_evidence = _attempts(log.read_all())
     out = []
     for action in actions:
         is_cap = action.evidence.get("effect") == "block" and "cap" in action.evidence
@@ -171,7 +190,13 @@ def operator_plan(actions, log, cfg, agent: str, *, state=None, clock: Clock | N
             out.append(action)
             continue
         blocked = _attempt_stop(
-            log, action.item, cfg, agent, state=state, evidence=evidence, clock=clock
+            log,
+            action.item,
+            cfg,
+            agent,
+            state=state,
+            attempt_evidence=attempt_evidence,
+            clock=clock,
         )
         if not blocked or (
             effect == "resume" and blocked["operator_action"]["kind"] != "undated_evidence_review"
