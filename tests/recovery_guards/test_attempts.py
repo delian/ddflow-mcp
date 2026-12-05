@@ -306,3 +306,14 @@ def test_safe_apply_records_each_resume_once(repo):
     assert first is True and second is False
     assert [e.kind for e in log.read_all()].count("recovery.resumed") == 1
     assert SR.attempt_counts(log) == {"T1": 1}
+
+
+def test_evidence_shapes_are_distinct_and_mixups_fail_clearly(repo):
+    log = _pg(repo)
+    cfg = _recover_cfg(repo, max_attempts=1)
+    with pytest.raises(TypeError, match="attempt evidence"):
+        SR._attempt_stop(log, "T1", cfg, "recovery-test", attempt_evidence=({}, {}))
+    assert SR._attempt_stop(log, "T1", cfg, "recovery-test", attempt_evidence={}) == {}
+    with pytest.raises(TypeError, match="guard evidence"):
+        SR.guard_facts(log, cfg, guard_evidence={})
+    assert SR.guard_facts(log, cfg, guard_evidence=({}, {}), now=1)["undated_items"] == []
