@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 
 from ddflow.api import approvals, approvals_answer, lifecycle
-from ddflow.core import outcome
+from ddflow.core import clock, outcome
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 from ddflow.services import actors
@@ -19,11 +19,11 @@ def test_approval_supersedes_pending_siblings(repo, cfg, policy):
     subject = "fixture.inspect:sample"
     digest = engine.digest_of("fixture sample")
 
-    def ask(**changes):
+    def ask(request_log=log, **changes):
         fields = {"subject": subject, "digest": digest, "command": command}
-        return engine.request(log, cfg, **(fields | changes)).id
+        return engine.request(request_log, cfg, **(fields | changes)).id
 
-    siblings = [ask() for _ in range(3)]
+    siblings = [ask(), ask(), ask(EventLog(repo, "other-requester"))]
     if policy:
         approved = engine.record_policy(
             log,
@@ -70,9 +70,9 @@ def test_approval_leaves_distinct_requests_pending(repo, cfg):
     digest = engine.digest_of("fixture sample")
     operator = actors.Actor("operator", "operator", "terminal", frozenset({"approve"}))
 
-    def ask(request_log=log, **changes):
+    def ask(**changes):
         fields = {"subject": subject, "digest": digest, "command": command}
-        return engine.request(request_log, cfg, **(fields | changes)).id
+        return engine.request(log, cfg, **(fields | changes)).id
 
     distinct = {
         ask(subject="fixture.inspect:other"),
@@ -81,7 +81,6 @@ def test_approval_leaves_distinct_requests_pending(repo, cfg):
         ask(command=replace(command, min_level=2)),
         ask(command=replace(command, uses=2)),
         ask(with_code=True),
-        ask(EventLog(repo, "other-requester")),
     }
     expired = ask(now=1, ttl_s=2)
     equivalent = ask()
@@ -123,6 +122,27 @@ def _two_requests(repo, cfg):
     first = engine.request(log, cfg, subject=subject, digest=digest, command=command)
     second = engine.request(log, cfg, subject=subject, digest=digest, command=command)
     return log, digest, first.id, second.id
+
+
+def test_replay_keeps_a_sibling_expired_at_the_recorded_answer_time(repo, cfg):
+    log, digest, sibling, winner = _two_requests(repo, cfg)
+    operator = actors.Actor("operator", "operator", "terminal", frozenset({"approve"}))
+    engine.answer(log, cfg, winner, engine.APPROVED, actor=operator, digest=digest)
+    events = log.read_all()
+    answer = next(event for event in events if event.kind == "ask.answered")
+    at = clock.epoch(answer.ts, default=0.0)
+    assert sibling in answer.data["supersedes"]
+
+    # Replay the same series with the sibling's expiry just before the answer.
+    replay = [
+        replace(event, data={**event.data, "expires_at": clock.iso_at(at - 1)})
+        if event.kind == "ask.requested" and event.subject == sibling
+        else event
+        for event in events
+    ]
+    row = engine.get(fold(replay, strict=False), sibling)
+    assert engine.status(row, at) == engine.EXPIRED
+    assert "superseded_by" not in row
 
 
 @pytest.mark.parametrize("all_pending", [False, True], ids=["explicit", "all"])

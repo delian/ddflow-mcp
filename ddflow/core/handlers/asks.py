@@ -28,7 +28,6 @@ _SCOPE_FIELDS = (
     "verb",
     "subject",
     "digest",
-    "requested_by",
     "tier",
     "uses",
     "use_ttl_s",
@@ -37,7 +36,11 @@ _SCOPE_FIELDS = (
 
 
 def same_command_request(candidate: dict[str, Any], winner: dict[str, Any]) -> bool:
-    """Whether the winning request covers a pending request's scope and assurance."""
+    """Whether the winning request covers a pending request's scope and assurance.
+
+    A command digest binds the action. Equivalent requests can come from different agents.
+    The one-time challenge is per request, so its required presence must match.
+    """
     return (
         candidate["type"] == winner["type"] == APPROVAL
         and bool(winner["verb"])
@@ -151,9 +154,14 @@ def h_answered(st: State, ev: Event) -> None:
         or not isinstance(supersedes, list)
     ):
         return
+    answered_at = clock.epoch(ev.ts, default=0.0)
     for ask_id in supersedes:
         sibling = rows.get(ask_id) if isinstance(ask_id, str) else None
-        if sibling and sibling["state"] == PENDING and same_command_request(sibling, row):
+        if (
+            sibling
+            and status(sibling, answered_at) == PENDING
+            and same_command_request(sibling, row)
+        ):
             sibling.update(state=SUPERSEDED, superseded_by=row["id"])
 
 
