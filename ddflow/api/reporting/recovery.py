@@ -67,8 +67,8 @@ def _recover_clock(clock=None):
 
 
 def _guarded_expiry(repo, log, cfg, st, swept, agent, *, status=None, clock=None):
-    clock = _recover_clock(clock)
     """Prepare plain apply expiry under the configured limits and real stop conditions."""
+    clock = _recover_clock(clock)
     facts = RP.Facts(
         recoveries=tuple(plain(r) for r in swept),
         dead=(),
