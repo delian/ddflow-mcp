@@ -1,3 +1,0 @@
-[exempt]
-"ddflow/services/ci/deferred_run.py:CLAIM_WAIT_S" = "how long a tick waits for the claim lock of the one deferred run (a launch takes a moment): a bound on a lock wait, not a workload setting"
-"ddflow/services/ci/deferred_run.py:MIN_CLAIM_S" = "the shortest a deferred run holds its claim whatever [ci].timeout_s says (a floor so a zero setting does not free a live run): derived from that knob"

@@ -341,16 +341,7 @@ class Item:
 
     def gate_satisfied(self, gate: str, required: bool) -> bool:
         """Is nothing left to do for ``gate``? See `GateOutcome.satisfies`."""
-        if GateOutcome.settled(self.gate_outcome(gate), required):
-            return True
-        rec = self.gates.get(gate)
-        # A deferred `ci` (its whole suite left to the scheduled run) is settled while it awaits.
-        return bool(
-            gate == "ci"
-            and rec is not None
-            and rec.outcome == GateOutcome.PARTIAL.value
-            and ((rec.evidence or {}).get("ci_scope") or {}).get("deferred") is True
-        )
+        return GateOutcome.settled(self.gate_outcome(gate), required)
 
     def contest_summary(self) -> str:
         """What is contested about this item, naming the rivals; "" when nothing is.

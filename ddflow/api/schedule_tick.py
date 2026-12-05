@@ -60,9 +60,11 @@ ST.STAGES.register(triggers_stage, "triggers")
 def deferred_stage(env: ST.TickEnv, rep: ST.TickReport) -> None:
     """Start the deferred whole-suite run when one is due and the suite slot is idle: the tick of
     brief, session start, merge and complete (CI-main-deferred-full). Quiet when nothing awaits."""
-    if env.dry_run or not DR.store_for(env.repo).requests():
+    if env.dry_run:
         return
     try:
+        if not DR.store_for(env.repo).requests():
+            return
         rows, queued = SL.running(env.cfg)
         rep.stages["deferred"] = DR.start_if_due(
             env.repo, env.cfg, now=rep.now, idle=not rows and not queued

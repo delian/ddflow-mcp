@@ -11,6 +11,7 @@ tick holds no process, clock or event-log code, and a test drives it with fakes.
 from __future__ import annotations
 
 import json
+import math
 import shlex
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -132,19 +133,19 @@ def request_after_merge(
 #: The claim of the one deferred run alive on this checkout, and its output.
 RUN_MARKER = "deferred.run"
 RUN_LOG = "deferred.log"
-#: The shortest a run holds its claim, whatever `[ci].timeout_s` says.
-MIN_CLAIM_S = 3600.0
-#: Seconds a tick waits for the claim lock (a launch takes a moment).
-CLAIM_WAIT_S = 30.0
 
 
-def read_claim(path: Path) -> dict[str, Any]:
-    """The claim marker's record (``pid``, ``host``, ``at``), {} when absent or unreadable."""
+def read_claim(path: Path) -> dict[str, Any] | None:
+    """The claim marker's record (``pid``, ``host``, ``at``): {} when there is none, None when
+    it exists but cannot be read (a transient error, damage): then nothing is known, and a tick
+    must not take the claim over."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return {}
-    return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def claim_live(claim: Mapping[str, Any], *, now: float, deadline_s: float) -> bool:
@@ -154,7 +155,9 @@ def claim_live(claim: Mapping[str, Any], *, now: float, deadline_s: float) -> bo
     deadline, never for good."""
     at = claim.get("at")
     pid = claim.get("pid")
-    if not isinstance(at, int | float) or isinstance(at, bool) or now - at >= deadline_s:
+    if not isinstance(at, int | float) or isinstance(at, bool) or not math.isfinite(at):
+        return False
+    if at > now + deadline_s or now - at >= deadline_s:  # from the future, or past its deadline
         return False
     if claim.get("host", jobs.host()) != jobs.host():
         return True
@@ -162,9 +165,10 @@ def claim_live(claim: Mapping[str, Any], *, now: float, deadline_s: float) -> bo
 
 
 def _deadline_s(cfg: Any) -> float:
-    """How long a run may hold the claim: the CI command's own budget (`[ci].timeout_s`), with
-    a floor so a zero or tiny setting does not free the claim of a live run."""
-    return max(float(cfg.ci.timeout_s), MIN_CLAIM_S)
+    """How long a run may hold the claim: the CI command's own budget (`[ci].timeout_s`; when that
+    is unlimited, the longest a request waits), so a run is never owed more than it was given."""
+    budget = float(cfg.ci.timeout_s)
+    return budget if budget > 0 else float(cfg.ci.full_suite_max_wait_s) or 86400.0
 
 
 def start_if_due(
@@ -194,8 +198,10 @@ def start_if_due(
     argv = [sys.executable, "-m", "ddflow", "ci", "deferred", "--run"]
     # One claim at a time: the check and the write happen under one lock, and the claim names the
     # claimant's own pid (alive) until the run's pid replaces it.
-    with file_lock(marker.with_name(marker.name + ".lock"), CLAIM_WAIT_S):
+    with file_lock(marker.with_name(marker.name + ".lock"), float(cfg.ci.suite_queue_grace_s)):
         held = read_claim(marker)
+        if held is None:
+            return "not started: the claim marker cannot be read"
         if claim_live(held, now=now, deadline_s=_deadline_s(cfg)):
             return f"running (pid {held.get('pid')} on {held.get('host', 'this host')})"
         atomic_write(marker, json.dumps({"pid": current_pid(), "host": jobs.host(), "at": now}))
@@ -245,15 +251,12 @@ def rebuild_from_gates(store: D.Store, items: Mapping[str, Any], *, now: float) 
     """Re-add the requests of merged items whose ci gate is a deferred partial and that the store
     does not hold (a lost or damaged file); how many were added. The gates are the record, the
     store a cache of it."""
-    held = {r.item for r in store.requests()}
-    added = 0
-    for item_id, it in items.items():
-        sha = getattr(it, "merged_sha", "")
-        if item_id in held or not sha or not awaits_deferred_run(it):
-            continue
-        store.add(D.Request(item_id, sha, now))
-        added += 1
-    return added
+    wanted = [
+        D.Request(item_id, it.merged_sha, now)
+        for item_id, it in items.items()
+        if getattr(it, "merged_sha", "") and awaits_deferred_run(it)
+    ]
+    return store.add_missing(wanted)  # one locked change: no request is added twice or lost
 
 
 def rebuild_if_on(cfg: Any, store: D.Store, items: Mapping[str, Any], *, now: float) -> int:

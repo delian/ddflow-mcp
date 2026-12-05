@@ -43,6 +43,14 @@ def test_brief_style_lazy_tick_starts_a_due_deferred_run(repo, launched):
     assert len(launched) == 1 and "ci deferred --run" in launched[0]
 
 
+@pytest.mark.parametrize("via", ["session_start", "complete", "merge"])
+def test_every_lazy_caller_starts_a_due_run(repo, launched, via):
+    _suite_repo(repo)
+    DR.store_for(repo).add(D.Request("T1", "a" * 40, 1.0))
+    ST.lazy(repo, via=via)
+    assert len(launched) == 1
+
+
 def test_the_lazy_tick_is_quiet_when_nothing_awaits_a_run(repo, launched):
     _suite_repo(repo)
     ST.lazy(repo, via="session_start")

@@ -160,21 +160,34 @@ def _item_with_ci(outcome: str, scope: dict | None) -> Item:
     return it
 
 
-def test_a_deferred_partial_ci_is_settled_for_completion():
+def test_a_deferred_partial_ci_is_settled_for_completion_while_the_run_is_scheduled():
+    from ddflow.services.completion.rules import _deferred_ci_settles
+
+    on = _cfg_ns(14400)
     deferred = {"scope": "selected", "deferred": True}
-    assert _item_with_ci("partial", deferred).gate_satisfied("ci", True)
-    assert not _item_with_ci("partial", {"scope": "selected"}).gate_satisfied("ci", True)
-    assert not _item_with_ci("partial", None).gate_satisfied("ci", True)
-    assert not _item_with_ci("failed", deferred).gate_satisfied("ci", True)
-    assert _item_with_ci("passed", None).gate_satisfied("ci", True)
+    assert _deferred_ci_settles(on, _item_with_ci("partial", deferred), "ci")
+    assert not _deferred_ci_settles(on, _item_with_ci("partial", {"scope": "selected"}), "ci")
+    assert not _deferred_ci_settles(on, _item_with_ci("partial", None), "ci")
+    assert not _deferred_ci_settles(on, _item_with_ci("failed", deferred), "ci")
+    assert not _deferred_ci_settles(on, _item_with_ci("partial", deferred), "unit_tests")
 
 
-def test_only_a_ci_gate_can_be_deferred():
-    it = Item(id="T1", kind="task", title="t")
-    it.gates["unit_tests"] = GateRecord(
-        gate="unit_tests", outcome="partial", evidence={"ci_scope": {"deferred": True}}
-    )
-    assert not it.gate_satisfied("unit_tests", True)
+def test_with_the_deferral_off_nothing_would_settle_it_so_it_does_not_count():
+    from ddflow.services.completion.rules import _deferred_ci_settles
+
+    deferred = {"scope": "selected", "deferred": True}
+    assert not _deferred_ci_settles(_cfg_ns(0), _item_with_ci("partial", deferred), "ci")
+
+
+def _cfg_ns(interval):
+    from types import SimpleNamespace as NS
+
+    return NS(ci=NS(full_suite_interval_s=interval))
+
+
+def test_the_item_itself_never_calls_a_deferred_partial_satisfied():
+    deferred = {"scope": "selected", "deferred": True}
+    assert not _item_with_ci("partial", deferred).gate_satisfied("ci", True)
 
 
 # --- the request after a merge ---------------------------------------------------------------
@@ -214,5 +227,5 @@ def test_a_ci_record_of_a_deferred_run_is_partial_through_the_shared_record(bran
     assert out.exit != 1, out.reason
     from ddflow.api._base import _load
 
-    _log, _cfg_, st = _load(branch, "")
+    _log, _unused, st = _load(branch, "")
     assert st.items["T1"].gates["ci"].outcome == "partial"  # recorded, and not as passed

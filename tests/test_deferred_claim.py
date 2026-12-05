@@ -16,7 +16,14 @@ from ddflow.services.ci import deferred_run as DR
 
 
 def _cfg(timeout_s=3600):
-    return NS(ci=NS(full_suite_interval_s=60, full_suite_max_wait_s=86400, timeout_s=timeout_s))
+    return NS(
+        ci=NS(
+            full_suite_interval_s=60,
+            full_suite_max_wait_s=86400,
+            timeout_s=timeout_s,
+            suite_queue_grace_s=30,
+        )
+    )
 
 
 def test_a_claim_of_a_live_pid_on_this_host_inside_its_deadline_holds():
@@ -49,8 +56,6 @@ def test_a_claim_without_a_time_is_not_trusted():
 
 
 def test_start_if_due_writes_host_time_and_the_run_pid(tmp_path):
-    from ddflow.config import Config
-
     repo = tmp_path
     (repo / ".ddflow").mkdir()
     DR.store_for(repo).add(D.Request("T1", "a" * 40, 1.0))
@@ -58,7 +63,6 @@ def test_start_if_due_writes_host_time_and_the_run_pid(tmp_path):
     assert got.startswith("started")
     claim = json.loads((repo / ".ddflow" / "local" / DR.RUN_MARKER).read_text("utf-8"))
     assert claim == {"pid": 4242, "host": jobs.host(), "at": 1e6}
-    del Config
 
 
 def test_a_stale_claim_is_replaced_not_obeyed(tmp_path):
@@ -112,3 +116,48 @@ def test_nothing_is_rebuilt_when_the_deferral_is_off(tmp_path, interval):
     store = D.Store(tmp_path / "d.json")
     cfg = NS(ci=NS(full_suite_interval_s=interval))
     assert DR.rebuild_if_on(cfg, store, {"A": _awaiting("A", "1" * 40)}, now=1.0) == 0
+
+
+def test_a_claim_from_the_future_or_with_a_non_finite_time_is_not_live():
+    me = {"pid": current_pid(), "host": jobs.host()}
+    assert DR.claim_live({**me, "at": 1e30}, now=1000.0, deadline_s=3600) is False
+    assert DR.claim_live({**me, "at": float("inf")}, now=1000.0, deadline_s=3600) is False
+    assert DR.claim_live({**me, "at": float("nan")}, now=1000.0, deadline_s=3600) is False
+
+
+def test_an_unreadable_claim_is_not_taken_over(tmp_path):
+    repo = tmp_path
+    (repo / ".ddflow" / "local").mkdir(parents=True)
+    marker = repo / ".ddflow" / "local" / DR.RUN_MARKER
+    marker.write_text("{ not json", "utf-8")
+    assert DR.read_claim(marker) is None
+    marker.write_text("[1, 2]", "utf-8")
+    assert DR.read_claim(marker) is None  # valid JSON, not a record
+    DR.store_for(repo).add(D.Request("T1", "a" * 40, 1e6 - 5))
+    got = DR.start_if_due(
+        repo, _cfg(), now=1e6, idle=True, spawn=lambda *a: pytest.fail("must not start")
+    )
+    assert got.startswith("not started")
+    marker.unlink()
+    assert DR.read_claim(marker) == {}  # no marker: nothing is claimed
+
+
+def test_the_claim_deadline_follows_the_ci_budget_and_never_a_hidden_floor():
+    assert DR._deadline_s(_cfg(timeout_s=900)) == 900
+    assert DR._deadline_s(_cfg(timeout_s=0)) == 86400  # unlimited budget: the longest request wait
+
+
+def test_rebuilding_adds_each_item_once_under_one_lock(tmp_path):
+    import threading
+
+    store = D.Store(tmp_path / "d.json")
+    items = {f"I{n}": _awaiting(f"I{n}", f"{n:040d}") for n in range(5)}
+    threads = [
+        threading.Thread(target=lambda: DR.rebuild_from_gates(store, items, now=1.0))
+        for _ in range(4)
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(r.item for r in store.requests()) == sorted(items)  # none twice, none lost
