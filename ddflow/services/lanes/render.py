@@ -52,7 +52,7 @@ def _foreign_line(ln: Lane) -> list[str]:
     """The lane's foreign ids on one line (CP-foreign-ids), or nothing."""
     if not ln.foreign_ids:
         return []
-    return [f"  {safe(ln.name)}: foreign {', '.join(f.label() for f in ln.foreign_ids)}"]
+    return [f"  {safe(ln.name)}: foreign {safe(', '.join(f.label() for f in ln.foreign_ids))}"]
 
 
 def render_ledger(lanes: Sequence[Lane], now: float, footer: str = "") -> str:

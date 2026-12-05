@@ -49,7 +49,7 @@ def test_the_cap_keeps_the_newest():
 
 
 @pytest.mark.parametrize(
-    "value", ["a b", "a<b>", "`rm`", "", "x" * 300, "a\x00b", "line\nbreak", '"q"']
+    "value", ["a b", "a<b>", "`rm`", "", "x" * 300, "a\x00b", "\x1b[2Kx", "line\nbreak", '"q"']
 )
 def test_a_hostile_value_in_the_log_is_never_folded(value):
     assert FI.ledger([_ev("L1", value=value)]) == {}
@@ -73,6 +73,7 @@ def test_the_lane_view_shows_the_ids_in_json_and_text(repo):
     }
     code, out, _ = run_cli(repo, "lanes", "--all", agent="controller")
     assert "L1: foreign paseo/agent-id=ag-1, tmux/target=work:0.1" in out
+    assert "\x1b" not in out
 
 
 def test_recording_the_same_value_twice_writes_one_event_and_a_new_value_replaces(repo):
