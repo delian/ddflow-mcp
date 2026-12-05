@@ -74,7 +74,12 @@ def _long_gate(repo: Path, monkeypatch) -> tuple[FakeClock, list[bool]]:
     production runner must still call ``on_tick``, and each renewal observes the lease first.
     """
     assert run_cli(repo, "config", "gate.unit_tests.command", ": fake-long-gate")[0] == 0
-    clock = FakeClock(wall=time.time())
+    # Start where the claim's lease was last renewed, not at `time.time()`: claim and config subprocesses
+    # run in real time, and on a loaded host they can take longer than TTL_S, so a clock that
+    # starts "now" would find the lease already lapsed before the first renewal.
+    lease = fold(EventLog(repo, "worker").read_all()).items["T1"].lease
+    assert lease is not None
+    clock = FakeClock(wall=lease.renewed_at)
     monkeypatch.setattr(time, "time", clock.wall)
     monkeypatch.setattr(time, "monotonic", clock.monotonic)
     live_before_renewal: list[bool] = []
@@ -126,6 +131,19 @@ def test_a_long_gate_keeps_its_lease_with_no_external_heartbeat(repo, monkeypatc
     assert _renewals(repo) >= before + 2
     assert live_before_renewal and all(live_before_renewal), live_before_renewal
     assert _lease_live(repo, clock.wall()), "the gate ran past the TTL and the lease lapsed"
+
+
+def test_a_slow_setup_before_the_gate_does_not_lapse_the_lease(repo, monkeypatch):
+    """Bfin1-heartbeat-setup-ttl: a loaded host that spends more than the TTL between claim and
+    the gate (simulated by a real-time offset) must not make the fixture see a dead lease."""
+    _claimed(repo, monkeypatch)
+    real_time = time.time
+    monkeypatch.setattr(time, "time", lambda: real_time() + TTL_S + 1)
+    clock, live_before_renewal = _long_gate(repo, monkeypatch)
+    out = api.gate_run(repo, "T1", "unit_tests", agent="worker")
+    assert out.exit == 0, out.reason
+    assert live_before_renewal and all(live_before_renewal), live_before_renewal
+    assert _lease_live(repo, clock.wall())
 
 
 def test_the_same_gate_lets_the_lease_lapse_when_the_renewal_is_off(repo, monkeypatch):
