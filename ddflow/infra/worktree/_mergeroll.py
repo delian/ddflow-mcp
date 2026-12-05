@@ -24,21 +24,17 @@ capture/index helpers accept its lineage callbacks and never decide ownership th
 from __future__ import annotations
 
 import os
-import re
 import stat
 import sys
 from collections.abc import Callable
-from itertools import islice
 from pathlib import Path
 
 from ddflow.adapters import proc as P
 from ddflow.adapters.fs import (
-    link_file_exclusive,
     move_path_nofollow,
     new_file_mode,
     read_link_bytes,
     read_regular_file_nofollow,
-    scan_capture_entries,
     set_regular_file_mode_nofollow,
     symlink_file_exclusive,
     write_file_exclusive,
@@ -47,113 +43,41 @@ from ddflow.adapters.fs import (
 from .. import fsio as RFS
 from .. import git as G
 from .. import worktree as _W
+from ._mergeroll_git import (
+    _OID,  # noqa: F401 -- re-exported
+    _blob,
+    _core_symlinks_disabled,
+    _literal,
+    _merge_result,  # noqa: F401 -- re-exported
+    _own_paths,  # noqa: F401 -- re-exported
+    _owner_executable,
+    _result_entry,
+    _staged_entry,
+    _unmerged_entries,
+)
+from ._mergeroll_inspect import (
+    _disk_blob,  # noqa: F401 -- re-exported
+    _left_on_disk,  # noqa: F401 -- re-exported
+)
+from ._mergeroll_recovery import (
+    _CAPTURE_DIR_MODE,
+    _CAPTURE_FORMAT,
+    _CAPTURE_MARKER,
+    _CAPTURE_PAYLOAD,
+    _CAPTURE_PENDING_FORMAT,
+    _RECOVERY_DIRS,  # noqa: F401 -- re-exported
+    _RECOVERY_ENTRIES,  # noqa: F401 -- re-exported
+    _recover_captures,  # noqa: F401 -- re-exported
+    _recover_one_capture,  # noqa: F401 -- re-exported
+    _return_capture,
+)
 
-#: A full object id as git prints it (SHA-1 or SHA-256).
-_OID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 #: git's words for a merge commit that lost the race for HEAD to another commit.
 _RACE = ("cannot lock ref 'HEAD'", "update_ref failed for ref 'HEAD'")
-#: Crash recovery is deliberately bounded; reaching either limit leaves named recovery state.
-_RECOVERY_DIRS = 32
-_RECOVERY_ENTRIES = 64
-_CAPTURE_MARKER = "CAPTURE"
-_CAPTURE_PAYLOAD = "payload"
-_CAPTURE_FORMAT = b"ddflow merge put-back capture v1\n"
-_CAPTURE_PENDING_FORMAT = b"ddflow merge put-back capture pending\n"
-_CAPTURE_DIR_MODE = 0o700
-
-
-def _literal(path: str) -> str:
-    """``path`` as a LITERAL pathspec: a file named ``pkg*`` must never match ``pkg-one``."""
-    return f":(literal){path}"
 
 
 def _lost_race(err: str) -> bool:
     return any(words in (err or "") for words in _RACE)
-
-
-def _own_paths(tree: Path, start: str, result: str) -> list[str] | None:
-    """Every path the merge wrote: where its result tree differs from the head it started
-    from -- the branch's changes, auto-combined files, file AND directory rename targets,
-    conflicts. Listed through `W.git`'s NUL-delimited result, so any file name round-trips.
-    None when git cannot say (nothing is then put back)."""
-    return _W.git(
-        tree,
-        "diff",
-        "--name-only",
-        "--no-renames",
-        start,
-        result,
-        z=True,
-        timeout=G.LISTING_TIMEOUT,
-    ).paths()
-
-
-def _blob(tree: Path, spec: str) -> str:
-    r = _W.git(tree, "rev-parse", "-q", "--verify", spec)
-    return r.out if r.ok else ""
-
-
-def _merge_result(tree: Path, start: str, source: str) -> str | None:
-    """The tree a merge of ``source`` into ``start`` produces (conflicted files hold their
-    markers, as the merge wrote them), or None when git cannot compute it (git < 2.38)."""
-    r = _W.git(tree, "merge-tree", "--write-tree", "--no-messages", start, source)
-    first = (r.out or "").splitlines()[0].strip() if r.out else ""
-    return first if r.code in (0, 1) and _OID.fullmatch(first) else None
-
-
-def _staged_entry(tree: Path, path: str) -> tuple[str, str] | None:
-    """``(mode, blob)`` of the stage-0 index entry, ("", "") for absence, None if unreadable."""
-    r = _W.git(tree, "ls-files", "-s", "--", _literal(path))
-    if not r.ok:
-        return None
-    mode, blob, stage = [*r.out.split("\t", 1)[0].split(), "", "", ""][:3]
-    return (mode, blob) if stage == "0" else ("", "")
-
-
-def _unmerged_entries(tree: Path, path: str) -> tuple[tuple[str, str, str], ...] | None:
-    """All stage-1/2/3 ``(mode, blob, stage)`` entries, or None when unreadable."""
-    r = _W.git(tree, "ls-files", "-s", "--", _literal(path))
-    if not r.ok:
-        return None
-    entries = []
-    for line in r.out.splitlines():
-        mode, blob, stage = [*line.split("\t", 1)[0].split(), "", "", ""][:3]
-        if stage in {"1", "2", "3"}:
-            entries.append((mode, blob, stage))
-    return tuple(entries)
-
-
-def _result_entry(tree: Path, result: str, path: str) -> tuple[str, str] | None:
-    """``(mode, blob)`` of ``path``, ("", "") for confirmed absence, None if unreadable."""
-    r = _W.git(tree, "ls-tree", result, "--", _literal(path))
-    if not r.ok:
-        return None
-    mode, _kind, blob = [*r.out.split("\t", 1)[0].split(), "", "", ""][:3]
-    return (mode, blob)
-
-
-def _core_symlinks_disabled(tree: Path) -> bool | None:
-    """Git's core.symlinks value (unset = enabled), or None when it cannot be read."""
-    r = _W.git(tree, "config", "--type=bool", "core.symlinks")
-    unset = r.code == 1 and not r.unavailable and not r.out and not r.err
-    if not r.ok and not unset:
-        return None
-    return bool(r.ok and r.out == "false")
-
-
-def _owner_executable(tree: Path, on_disk: Path) -> tuple[bool, bool | None]:
-    """``(known, owner-exec)``; None ignores bits when fileMode is confirmed false."""
-    r = _W.git(tree, "config", "--type=bool", "core.fileMode")
-    unset = r.code == 1 and not r.unavailable and not r.out and not r.err
-    if not r.ok and not unset:
-        return False, None
-    if r.ok and r.out == "false":
-        return True, None
-    try:
-        mode = on_disk.stat().st_mode
-    except OSError:
-        return False, None
-    return True, bool(mode & 0o100)
 
 
 def _conflict_as_written(tree: Path, path: str, result: str, start: str, want: str) -> bool:
@@ -458,106 +382,6 @@ def _capture_for_put_back(
     return (scratch, captured), problem
 
 
-def _return_capture(tree: Path, path: str, capture: tuple[Path, Path] | None, reason: str) -> str:
-    """Return a changed entry without replacing any new path, or keep an explicit recovery."""
-    if capture is None:
-        return reason
-    scratch, captured = capture
-    on_disk = tree / path
-    if on_disk.exists() or on_disk.is_symlink():
-        return f"{reason}; {on_disk} appeared too, so both it and recovery {captured} were kept"
-    if not captured.is_symlink() and not captured.is_file():
-        return f"{reason}; the captured entry remains at {captured} for a person to restore"
-    try:
-        # Preserve the exact entry: hard-link relationships, timestamps and inode metadata all
-        # stay intact. Unsupported links keep an actionable capture instead of substituting a copy.
-        link_file_exclusive(captured, on_disk)
-    except OSError as exc:
-        return (
-            f"{reason}; could not return it without replacing another path ({exc}); kept {captured}"
-        )
-    RFS.rmtree_owned(scratch)
-    return reason
-
-
-def _recover_one_capture(tree: Path, scratch: Path) -> str:
-    """Recover one marked directory, or return the explicit reason it must be retained."""
-    payload = scratch / _CAPTURE_PAYLOAD
-    marker = scratch / _CAPTURE_MARKER
-    try:
-        marker_stat = marker.lstat()
-        formats = (_CAPTURE_FORMAT, _CAPTURE_PENDING_FORMAT)
-        marker_bytes = b""
-        if stat.S_ISREG(marker_stat.st_mode) and marker_stat.st_size in {
-            len(fmt) for fmt in formats
-        }:
-            marker_bytes = marker.read_bytes()
-        if marker_bytes == _CAPTURE_PENDING_FORMAT:
-            return f"{scratch}: incomplete capture setup or move; left for a person"
-        if marker_bytes != _CAPTURE_FORMAT:
-            return ""
-    except FileNotFoundError:
-        return ""  # no marker means this prefix is not owned put-back recovery state
-    except OSError as exc:
-        return f"{scratch}: could not inspect capture ownership ({exc}); left for a person"
-    try:
-        payload_mode = payload.lstat().st_mode
-    except FileNotFoundError:
-        return f"{scratch}: marked capture payload is missing; left for a person"
-    except OSError as exc:
-        return f"{scratch}: could not inspect marked capture payload ({exc}); left for a person"
-    if not stat.S_ISDIR(payload_mode):
-        return f"{scratch}: marked capture payload is not a directory; left for a person"
-    try:
-        entries, seen = scan_capture_entries(payload, _RECOVERY_ENTRIES)
-    except OSError as exc:
-        return f"{scratch}: could not enumerate capture ({exc}); left for a person"
-    if seen > _RECOVERY_ENTRIES:
-        return f"{scratch}: recovery entry limit reached; left for a person"
-    if not entries:
-        try:
-            RFS.rmtree_owned(scratch, ignore_errors=False)
-        except OSError as exc:
-            return f"{scratch}: could not remove empty capture ({exc}); left for a person"
-        if scratch.exists():
-            return f"{scratch}: empty capture directory remains; left for a person"
-        return ""
-    if len(entries) != 1:
-        return f"{scratch}: ambiguous interrupted put-back; left for a person"
-    captured = entries[0]
-    path = captured.relative_to(payload).as_posix()
-    reason = f"{path}: interrupted put-back recovery from {captured}"
-    problem = _return_capture(tree, path, (scratch, captured), reason)
-    return problem if scratch.exists() else ""
-
-
-def _recover_captures(tree: Path) -> list[str]:
-    """Return marked captures stranded by process/host termination, within explicit bounds.
-
-    The path below the marked ``payload/`` is the original repository-relative name, including
-    any root or nested .gitignore. Callers hold the repository put-back lock, so a live capture
-    cannot look abandoned. Unknown directories and existing replacement paths remain untouched.
-    """
-    problems = []
-    directories = list(
-        islice(
-            (p for p in tree.glob(".ddflow-put-back-*") if p.is_dir() and not p.is_symlink()),
-            _RECOVERY_DIRS + 1,
-        )
-    )
-    if len(directories) > _RECOVERY_DIRS:
-        problems.append(
-            f"more than {_RECOVERY_DIRS} interrupted put-back directories; "
-            "recovery stopped at its bound"
-        )
-    problems.extend(
-        problem
-        for scratch in directories[:_RECOVERY_DIRS]
-        if (problem := _recover_one_capture(tree, scratch))
-    )
-    return problems
-
-
 def _head_entry_kind(head: G.GitResult) -> str:
     fields = head.out.split("\t", 1)[0].split()
     return fields[1] if head.ok and len(fields) > 1 else "invalid"
@@ -798,32 +622,3 @@ def _put_back_one(
     return _finish_put_back(
         tree, path, result, conflicted, unmerged, source, head, capture, before_mutate=before_mutate
     )
-
-
-def _disk_blob(tree: Path, path: str) -> str:
-    """The blob id git would store for the working copy of ``path`` ("" when it cannot tell):
-    a symlink as its target text (git stores links, it never follows them), a file through the
-    path's filters (`hash-object` applies them by default)."""
-    on_disk = tree / path
-    if on_disk.is_symlink():
-        target = bytes(on_disk.readlink())  # raw bytes: a target need not be text
-        r = _W.git(tree, "hash-object", "--stdin", input=target)
-    elif on_disk.is_file():
-        r = _W.git(tree, "hash-object", "--", path)
-    else:
-        return ""
-    return r.out if r.ok else ""
-
-
-def _left_on_disk(tree: Path, path: str, start: str) -> str:
-    """One of the merge's paths that is no longer staged (an index entry dropped by a failed
-    abort or by hand) but whose working copy is neither what ``start`` nor HEAD has: the merge's content
-    may still be on disk, so it is reported, never silently counted as put back."""
-    on_disk = tree / path
-    known = {_blob(tree, f"{start}:{path}"), _blob(tree, f"HEAD:{path}")}  # before, or main now
-    if not on_disk.exists() and not on_disk.is_symlink():
-        return "" if "" in known else f"{path}: missing from disk, not staged; left as found"
-    have = _disk_blob(tree, path)
-    if have and have in known - {""}:
-        return ""
-    return f"{path}: not staged but its working copy is neither {start[:12]}'s nor HEAD's; left as found"
