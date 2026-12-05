@@ -250,3 +250,13 @@ def test_a_row_with_no_finite_time_is_said_not_raised_by_the_state_of_main(repo)
     store.write_text('{"requests": [{"item": "T1", "sha": "a", "at": "nan"}]}', "utf-8")
     state = MW.current(repo, Config.load(repo), _load(repo, "")[2])
     assert state.state == MW.UNKNOWN and "cannot be read" in state.line()
+
+
+def test_a_measured_pass_with_no_output_is_incomplete_for_the_real_pytest_runner(repo):
+    def run(gdef, where=None):
+        return "passed", {"summary": [], "tail": "", "exit": 0}
+
+    got = BM.measure_on(
+        repo, _git(repo, "rev-parse", "HEAD"), GateDef(id="unit_tests", command="pytest -q"), run
+    )
+    assert got.complete is False
