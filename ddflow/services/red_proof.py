@@ -51,6 +51,7 @@ from .red_proof_exec import (  # noqa: F401  (re-exported: the proof's helpers k
     GATE_ID,
     PARTIAL,
     PASSED,
+    _defers,
     _execute,
     _ignores_paths,
     _masked,
@@ -64,6 +65,7 @@ UNAVAILABLE = "unavailable"
 UNDETERMINED = "undetermined"
 #: Every changed file is a document and no test covers any: nothing to run (operator 2026-12-01).
 DOCUMENTS_ONLY = "documents-only"
+DEFERRED = "deferred"
 
 _NO_RUNNER = "no test runner reads the test command (see [test_runner])"
 #: Most ids a text line names; the evidence keeps them all.
@@ -101,7 +103,7 @@ class Proof:
 
     @property
     def ok(self) -> bool:
-        return self.result in (PASSED, DOCUMENTS_ONLY)
+        return self.result in (PASSED, DOCUMENTS_ONLY, DEFERRED)
 
     def text(self) -> str:
         out = (
@@ -487,12 +489,27 @@ def _run_suite(
     return said
 
 
+def _closed(
+    said: dict[str, Any], chosen: _Chosen, *, ran: int, passes: int, deferral: bool
+) -> dict[str, Any]:
+    """No test passed is no pass; a suite left to the scheduled run is DEFERRED."""
+    if said.get("result") == PASSED and ran and not passes:
+        # a tolerated red verifies nothing of the change: some test of it must have passed
+        said.update(result=UNAVAILABLE, why=f"no test passed in {_some(said['tests'])}")
+    elif said.get("result") == PASSED and chosen.unnarrowed and deferral:
+        said.update(
+            result=DEFERRED, why=f"whole suite ({chosen.unnarrowed}) left to the scheduled run"
+        )
+    return said
+
+
 def _run(
     tree: Path, gdef: GateDef, chosen: _Chosen, red: set[str], run: dict[str, Any]
 ) -> dict[str, Any]:
     """The change's own tests, then the covering ones, then -- where they cannot be narrowed --
     the whole suite. The first that is not a pass is the answer."""
     said: dict[str, Any] = {"tests": tuple(sorted({*chosen.own, *chosen.covering}))}
+    deferral = _defers(chosen, run, tree, gdef)
     commands: list[str] = []
     steps = [
         lambda: _run_named(tree, gdef, chosen.own, red, run) if chosen.own else None,
@@ -503,7 +520,7 @@ def _run(
         ),
         lambda: (
             _run_suite(tree, gdef, (*chosen.own, *chosen.reach), red, run)
-            if chosen.unnarrowed
+            if chosen.unnarrowed and not deferral
             else None
         ),
     ]
@@ -524,10 +541,7 @@ def _run(
             said["tolerated"] = forgiven
         if said["result"] != PASSED:
             break
-    if said.get("result") == PASSED and ran and not passes:
-        # a tolerated red verifies nothing of the change: some test of it must have passed
-        said.update(result=UNAVAILABLE, why=f"no test passed in {_some(said['tests'])}")
-    return said
+    return _closed(said, chosen, ran=ran, passes=passes, deferral=deferral)
 
 
 def prove(
@@ -681,6 +695,11 @@ def forge_merge_hold(
         **run,
     )
     refusal = MW.merge_verdict(cfg, state, item, proof=proof)[0]
+    if not refusal and proof.result == DEFERRED:  # the forge's merge records no deferral
+        refusal = (
+            f"the suite of {head_sha[:12]} is left to the scheduled run, which `ddflow merge` "
+            f"records; or wait until {base} is green {mode}"
+        )
     if not refusal and tip() != before:
         refusal = (
             f"{base} moved during the standalone run of {head_sha[:12]}; it is run again at the "

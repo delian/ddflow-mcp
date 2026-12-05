@@ -81,6 +81,8 @@ def _project(repo: Path, files: dict[str, str] | None = None, command: str = PYT
     """A project whose working branch is RED (one new failing id at its head)."""
     run_cli(repo, "init")
     run_cli(repo, "config", "gate.unit_tests.command", command)
+    # these cases are about the synchronous whole suite; the deferred one is its own test below
+    run_cli(repo, "config", "ci.full_suite_interval_s", "0")
     first = _commit_files(repo, {**FILES, **(files or {})}, "sources")
     _record(repo, first, {})
     second = _commit_files(repo, {"base.md": "base\n"}, "base")
@@ -1056,3 +1058,75 @@ def test_hold_gates_forge_merge_hold_unless_green_or_fix(repo: Path, monkeypatch
         queued=lambda: False,
     )
     assert not held and proof is None
+
+
+# ---- the whole suite left to the scheduled run (D-deferred-full-suite-2026-12-01, item 3) -----
+
+
+def test_an_unnarrowable_change_lands_awaiting_the_scheduled_run_not_a_suite_run(
+    repo: Path,
+) -> None:
+    from ddflow.services import deferred as D
+
+    _hub_project(repo, {"tests/test_far.py": "def test_far():\n    assert 0\n"})
+    run_cli(repo, "config", "ci.full_suite_interval_s", "14400")
+    _change(repo, "T1", CALC_OK)
+    holder = _state(repo).items["T1"].lease.holder
+    from ddflow.api.gates import Evidence, record
+    from ddflow.services.gates.handrecord import CI_RUN
+
+    record(  # a ci that ran: the deferral the proof adds is then made durable on it
+        repo,
+        "T1",
+        "ci",
+        outcome="passed",
+        evidence=Evidence(note="n", ran_by=CI_RUN, ci_scope={"scope": "selected"}),
+        agent=holder,
+    )
+    result = api.merge_item(repo, "T1", agent=holder)
+    assert result.exit == 0, getattr(result, "reason", "")
+    proof = result.data["red_proof"]
+    # the named tests passed; test_far (a new failure the suite would hold on) never ran
+    assert proof["result"] == "deferred" and proof["tests"] == ["tests/test_calc.py"]
+    assert "whole_suite" not in proof or not proof["whole_suite"]
+    assert "scheduled run" in proof["why"]
+    assert [r.item for r in D.Store(repo / ".ddflow" / "local" / "deferred.json").requests()] == [
+        "T1"
+    ]  # and the merge left the request the scheduled run settles
+    # durable: the item's ci gate is a deferred partial, so a lost store is rebuilt from it
+    from ddflow.services.gates import deferred_outcome as DO
+
+    assert DO.awaits_deferred_run(_state(repo).items["T1"])
+    (repo / ".ddflow" / "local" / "deferred.json").unlink()
+    from ddflow.services.ci import deferred_run as DR
+
+    store = DR.store_for(repo)
+    assert DR.rebuild_from_gates(store, _state(repo).items, now=1.0) == 1
+    assert [r.item for r in store.requests()] == ["T1"]
+
+
+def test_a_command_narrowed_to_files_never_defers_the_whole_suite(repo: Path) -> None:
+    narrowed = f"{PYTEST} tests/test_calc.py"
+    _hub_project(repo, {"tests/test_far.py": "def test_far():\n    assert 0\n"}, command=narrowed)
+    run_cli(repo, "config", "ci.full_suite_interval_s", "14400")
+    code, said = _merge(repo, "T1", CALC_OK)
+    _held(repo, code, said, "narrowed")  # unavailable, never a deferral that nothing could settle
+
+
+def test_a_forge_merge_is_held_when_the_proof_defers_the_whole_suite(repo: Path) -> None:
+    _hub_project(repo)
+    run_cli(repo, "config", "ci.full_suite_interval_s", "14400")
+    cfg = Config.load(repo)
+    base = _git(repo, "rev-parse", "main")
+    head = _branch(repo, "hubby", CALC_OK)
+    held, proof = RP.forge_merge_hold(
+        repo,
+        cfg,
+        _state(repo),
+        "T1",
+        base="main",
+        head_sha=head,
+        tip=lambda: base,
+        queued=lambda: False,
+    )
+    assert proof.result == "deferred" and "scheduled run" in held  # no bookkeeping on the forge
