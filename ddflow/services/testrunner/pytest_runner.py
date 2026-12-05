@@ -367,7 +367,8 @@ class PytestRunner:
     def ran_nothing(self, text: str) -> bool:
         """True for a summary that says no test ran (`no tests ran`, or counts of zero); pytest
         also exits 5 for it, which the callers read first."""
-        if re.search(r"\bno tests ran\b", text):
+        last = next((ln for ln in reversed(text.splitlines()) if ln.strip()), "")
+        if re.search(r"\bno tests ran\b", last):  # the summary line, not a test's own output
             return True
         found = counts_of(last_count_line(text))
         return bool(found) and sum(found.values()) == 0

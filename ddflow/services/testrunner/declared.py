@@ -128,8 +128,13 @@ def _separator_at(command: str) -> int:
     """The index of the first ` -- ` of ``command`` that is outside quotes, else -1 (a quoted
     ` -- ` is an argument's text, not the option terminator)."""
     quote = ""
+    skip = False
     for i, ch in enumerate(command):
-        if quote:
+        if skip:  # the character after a backslash (outside single quotes) is literal
+            skip = False
+        elif ch == "\\" and quote != "'":
+            skip = True
+        elif quote:
             quote = "" if ch == quote else quote
         elif ch in "'\"":
             quote = ch

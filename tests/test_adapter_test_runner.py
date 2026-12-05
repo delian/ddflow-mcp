@@ -517,3 +517,16 @@ def test_pytest_reads_a_run_that_collected_nothing_as_ran_nothing():
     assert PYTEST.ran_nothing("0 passed in 0.01s\n")
     assert not PYTEST.ran_nothing("2 passed in 0.01s\n")
     assert not PYTEST.ran_nothing("")
+
+
+def test_an_escaped_quote_does_not_move_the_separator():
+    from ddflow.services.testrunner.declared import _with_option
+
+    escaped = 'pytest -k "x and \\"slow -- api\\"" -- tests'
+    assert _with_option(escaped, "-v") == 'pytest -k "x and \\"slow -- api\\"" -v -- tests'
+    assert _with_option("pytest -k test\\'x -- tests", "-v") == "pytest -k test\\'x -v -- tests"
+
+
+def test_no_tests_ran_in_a_tests_own_output_is_not_a_summary():
+    out = "no tests ran printed by a test\nF\n1 failed, 3 passed in 0.5s\n"
+    assert not PYTEST.ran_nothing(out)
