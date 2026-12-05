@@ -28,7 +28,7 @@ from ..ci_marker import failed_checks, parse_marker, parse_run, parse_wait
 from ..flakes import failed_tests, failure_evidence
 from ..gateenv import child_env, env_evidence
 from ..testrunner import activate
-from . import deferred_outcome as DO
+from .deferred_outcome import settle_deferred
 from .defs import DEFAULT_GATES, GateDef, command_provenance
 from .drift import _account_for_drift
 from .evidence import diff_stat, digest, tree_identity
@@ -439,7 +439,7 @@ def _run_command_gate_uncached(
     _keep_output_log(ev, out, keep_output, log_host)
     outcome, why = verdict or classify_exit(gdef, p.code, out)
     if gdef.id == "ci":  # a deferred run's pass awaits the scheduled whole-suite run
-        outcome, deferred_why = DO.settle_deferred(str(outcome), ev.get("ci_scope"))
+        outcome, deferred_why = settle_deferred(str(outcome), ev.get("ci_scope"))
         why = deferred_why or why
     if why:
         ev["reason"] = why
