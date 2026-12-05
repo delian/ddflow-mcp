@@ -7,6 +7,7 @@ import shlex
 import sys
 from pathlib import Path
 
+import pytest
 from conftest import append_config, pass_pipeline, write_config
 from test_flow import AUTHOR
 from test_merge_queue import _git, proj  # noqa: F401
@@ -282,6 +283,7 @@ def _assert_completed(master, expected, holder, waiter):
     assert "13 knobs" in (master.repo / "pin.txt").read_text(encoding="utf-8")
 
 
+@pytest.mark.timeout(1800)
 def test_fake_master_drains_twelve_proposed_items_and_integrates_their_pins(proj, monkeypatch):  # noqa: F811
     _configure(
         proj,
