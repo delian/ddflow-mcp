@@ -24,6 +24,7 @@ from conftest import run_cli
 from ddflow.adapters import fsio
 from ddflow.config import Config
 from ddflow.services import tmproot as TR
+from ddflow.services import tmpspill as TS
 
 ROOT = Path(__file__).resolve().parents[1]
 ALWAYS = True  # scans the whole package source: no import closure reaches it (Bf3cadcc85c)
@@ -648,14 +649,14 @@ def test_system_opt_in_exports_no_spill_env(tmp_path):
 
 def test_a_harness_listed_unrelocatable_is_reported_not_claimed_isolated(tmp_path):
     cfg = _cfg(spill_unrelocatable=["stubborn"])
-    assert TR.spill_gap(tmp_path, cfg, "stubborn") != ""
-    assert "stubborn" in TR.spill_gap(tmp_path, cfg, "stubborn")
-    assert TR.spill_gap(tmp_path, cfg, "other") == ""
+    assert TS.gap(cfg, "stubborn", TR.is_system(tmp_path, cfg)) != ""
+    assert "stubborn" in TS.gap(cfg, "stubborn", TR.is_system(tmp_path, cfg))
+    assert TS.gap(cfg, "other", TR.is_system(tmp_path, cfg)) == ""
 
 
 def test_the_system_opt_in_is_reported_as_a_spill_gap_for_every_harness(tmp_path):
     cfg = _cfg(allow_system=True)
-    assert "system" in TR.spill_gap(tmp_path, cfg, "any")
+    assert "system" in TS.gap(cfg, "any", TR.is_system(tmp_path, cfg))
 
 
 def test_spill_files_are_trimmed_oldest_first_to_the_cap_and_others_kept(tmp_path):
@@ -671,7 +672,7 @@ def test_spill_files_are_trimmed_oldest_first_to_the_cap_and_others_kept(tmp_pat
         os.utime(p, (1000 + i, 1000 + i))
     keep = lane / "unrelated.txt"
     keep.write_bytes(b"y" * 500)
-    removed = TR.trim_spill(repo, cfg, "l")
+    removed = TS.trim(TR.lane_dir(repo, cfg, "l"), cfg)
     assert removed == 100
     assert not (lane / "copilot-tool-output-1").exists()
     assert (lane / "copilot-tool-output-2").exists() and keep.exists()
@@ -688,7 +689,7 @@ def test_spill_directories_are_trimmed_too_and_a_symlink_is_never_followed(tmp_p
     outside = tmp_path / "outside"
     outside.write_bytes(b"keep me")
     (lane / "y-tool-output-link").symlink_to(outside)
-    TR.trim_spill(repo, cfg, "l")
+    TS.trim(TR.lane_dir(repo, cfg, "l"), cfg)
     assert not d.exists() and outside.read_bytes() == b"keep me"
 
 
@@ -732,7 +733,7 @@ def test_a_spill_glob_can_only_ever_match_direct_children_of_the_lane_folder(tmp
     (lane / "own").write_bytes(b"o")
     (lane / "sub").mkdir()
     (lane / "sub" / "deep").write_bytes(b"d")
-    TR.trim_spill(repo, cfg, "l")
+    TS.trim(TR.lane_dir(repo, cfg, "l"), cfg)
     assert (sibling / "keep").exists() and lane.is_dir()
     assert (lane / "sub" / "deep").exists()
 
@@ -744,6 +745,6 @@ def test_a_zero_cap_removes_empty_spill_files_and_folders_too(tmp_path):
     lane = TR.lane_dir(repo, cfg, "l", create=True)
     (lane / "a-tool-output-empty").write_bytes(b"")
     (lane / "b-tool-output-emptydir").mkdir()
-    TR.trim_spill(repo, cfg, "l")
+    TS.trim(TR.lane_dir(repo, cfg, "l"), cfg)
     assert not (lane / "a-tool-output-empty").exists()
     assert not (lane / "b-tool-output-emptydir").exists()

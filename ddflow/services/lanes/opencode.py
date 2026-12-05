@@ -34,6 +34,7 @@ from ...infra import proc as P
 from .. import harnessreg, mcpconfig, modelreg
 from .. import lane_iolog_view as IV
 from .. import tmproot as TR
+from .. import tmpspill as TS
 from ..engines import stream_map
 from ..lane_driver import (
     LaunchSpec,
@@ -353,7 +354,9 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
         hooks,
         ep,
         home,
-        tuple(n for n in (TR.spill_gap(repo, cfg or Config(), b.name),) if n),
+        tuple(
+            n for n in (TS.gap(cfg or Config(), b.name, TR.is_system(repo, cfg or Config())),) if n
+        ),
     )
 
 

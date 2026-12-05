@@ -40,6 +40,7 @@ from .. import lane_iolog_view as IV
 from .. import mcpconfig, modelreg
 from .. import streams as ST
 from .. import tmproot as TR
+from .. import tmpspill as TS
 from ..engines import stream_map
 from ..engines.safety import EngineError
 from ..harnessv2 import DescriptorError
@@ -488,7 +489,7 @@ def lane_tmp_env(repo: Path, cfg: Config, lane: str) -> dict[str, str]:
 
 def spill_note(repo: Path, cfg: Config, harness: str) -> str:
     """The honest note for a harness whose tool-output spill the lane temp root cannot hold."""
-    return TR.spill_gap(repo, cfg, harness)
+    return TS.gap(cfg, harness, TR.is_system(repo, cfg))
 
 
 def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
