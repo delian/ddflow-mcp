@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1089 knobs across 104 sections, every one documented in place and listed, with its default
+1095 knobs across 104 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -149,8 +149,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=c2885c2d5e03 -->
-<details><summary>All 1089 knobs across 104 sections</summary>
+<!-- ddflow:begin README/knobs sha=a193044a3871 -->
+<details><summary>All 1095 knobs across 104 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -278,6 +278,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `continuation.mode` | `"auto"` | `auto` \| `ask` \| `off` |
 | `continuation.harness_modes` | `{}` |  |
 | `continuation.max_consecutive` | `10` |  |
+| `continuation.max_reoffers` | `2` |  |
 | `continuation.loop_guard` | `"honor"` | `honor` \| `count` |
 | `continuation.session_off_phrase` | `"continue off"` |  |
 | `continuation.session_on_phrase` | `"continue on"` |  |
@@ -1058,6 +1059,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `spawn.max_total_budget_usd` | `20.0` |  |
 | `spawn.kill_file` | `".ddflow/local/spawn.off"` |  |
 | `spawn.event_log_bytes` | `1000000` |  |
+| `spawn.max_resumes` | `3` |  |
 | `spawn.allow_blocking` | `false` |  |
 | `spawn.keep_ended` | `50` |  |
 | `spawn.brief_max_age_s` | `604800` |  |
@@ -1176,6 +1178,10 @@ README, so that a new knob never pushes the front door past its line limit.
 | `tmp.tests_in_project` | `true` |  |
 | `tmp.pytest_keep` | `1` |  |
 | `tmp.keep_failed_hours` | `24` |  |
+| `tmp.spill_env` | `[]` |  |
+| `tmp.spill_unrelocatable` | `[]` |  |
+| `tmp.spill_globs` | `["*tool-output*"]` |  |
+| `tmp.spill_max_bytes` | `1073741824` |  |
 | `tree.depth` | `3` |  |
 | `tree.max_rows` | `0` |  |
 | `triggers.max_fires_per_hour` | `10` |  |
