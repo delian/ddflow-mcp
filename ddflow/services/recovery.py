@@ -92,7 +92,7 @@ def _global_stop_reason(repo: Path, cfg=None, log=None, *, clock: Clock | None =
         if log is not None
         else EventLog(repo, cache_writes=False, log_cfg=_config(repo, cfg).log)
     )
-    if breaker_open(log, cfg, evidence=_guard_evidence(log), clock=clock):
+    if breaker_open(log, cfg, guard_evidence=_guard_evidence(log), clock=clock):
         return "circuit-breaker open"
     return ""
 
