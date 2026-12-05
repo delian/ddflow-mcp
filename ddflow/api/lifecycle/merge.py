@@ -27,6 +27,7 @@ from ...services.cleanup import (  # noqa: F401  (re-exported)
     dispose_tree,
     record_item_removed,
 )
+from ...services.gates import deferred_outcome as DO
 from ...services.gates import measured as GM
 from .._base import _load
 from ..ci import check_after_merge
@@ -508,7 +509,9 @@ def _finish_merge(  # noqa: PLR0913 -- the landing already cost each of these; t
         f"post-merge check finished ({ci_after.get('status', 'nothing to check')}); committing the event log"
     )
     _say_pins(repo, cfg, say)
-    DR.tick_after_merge(repo, cfg, item, sha, CLOCK.wall(), say)  # the scheduled whole-suite run
+    DR.tick_after_merge(
+        repo, cfg, item, sha, CLOCK.wall(), say, awaiting=DO.awaits_deferred_run(it)
+    )  # the scheduled whole-suite run
     # Last: the after-merge check may record a result of its own.
     _schedule_tick(repo, via="merge", agent=agent)  # lazy, never raises; its events ride the commit
     committed = EC.commit_at(log, cfg, "merge", f"merge {item}")
