@@ -6963,6 +6963,30 @@
           Change it for the project (`ddflow config tmp.keep_failed_hours 72`), for
           this machine (add --local), per run (DDFLOW_TMP_KEEP_FAILED_HOURS), or over
           MCP with `ddflow_configure`.
+      tmp.spill_env = []   [default]
+          Extra environment variables a lane child gets set to its lane folder, beside
+          `TMPDIR`, `TMP`, `TEMP` (default none): the names a harness reads for its
+          OWN tool-output spill when it ignores the standard ones. Add a name here
+          when `ddflow work tmp` shows spill files under the system temp. A harness
+          descriptor field replaces this later. Change it for the project (`ddflow
+          config tmp.spill_env`), for this machine (add --local), or over MCP with
+          `ddflow_configure`.
+      tmp.spill_unrelocatable = []   [default]
+          Harness ids known to write tool-output spill outside the lane folder
+          whatever the environment says (default none: an unverified harness is not
+          listed). A listed harness still launches, with a note that its spill is NOT
+          isolated, never a claim of project-local isolation. Change it for the
+          project, this machine (--local), or over MCP.
+      tmp.spill_globs = ['*tool-output*']   [default]
+          Name patterns of harness tool-output spill files and folders directly inside
+          the lane folder (default `*tool-output*`, e.g. <agent>-tool-output-*). They
+          are the ones `spill_max_bytes` bounds; they also count in the lane total and
+          go with the folder when the lane closes.
+      tmp.spill_max_bytes = 1073741824   [default]
+          Most bytes the spill files of one lane may hold (default 1 GiB). Past it the
+          OLDEST spill files are removed at the next lane launch, ci run or gate run,
+          until the rest fit; other files in the lane folder are never touched. 0
+          removes every spill file at launch.
       tree.depth = 3   [default]
           How many levels of needs `ddflow tree --item ID` walks up or down (default
           3); a row at the cut says how many more lie below it and the flag that

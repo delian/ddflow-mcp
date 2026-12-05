@@ -65,7 +65,7 @@ class TmpConfig:
     )
     spill_globs: list[str] = knob(
         factory=lambda: ["*tool-output*"],
-        doc="Name patterns of harness tool-output spill files and folders directly inside the lane folder (default `*tool-output*`, e.g. copilot-tool-output-*). They are the ones `spill_max_bytes` bounds; they also count in the lane total and go with the folder when the lane closes.",
+        doc="Name patterns of harness tool-output spill files and folders directly inside the lane folder (default `*tool-output*`, e.g. <agent>-tool-output-*). They are the ones `spill_max_bytes` bounds; they also count in the lane total and go with the folder when the lane closes.",
     )
     spill_max_bytes: int = knob(
         1_073_741_824,
