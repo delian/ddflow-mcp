@@ -626,6 +626,17 @@ def _ignored_approval_refusal(
     return None
 
 
+def _deferred_ci(
+    gate: str, result: str, reason: str, evidence: Evidence, skip: bool
+) -> tuple[str, str]:
+    """A ddflow `ci` run whose whole suite was left to the scheduled run: its pass awaits that
+    run (partial), never passed. Anything else is returned as it came."""
+    if gate != "ci" or skip or not evidence.ran_by:
+        return result, reason
+    settled, why = DO.settle_deferred(result, evidence.ci_scope)
+    return settled, why or reason
+
+
 def record(  # noqa: PLR0913 -- one keyword per facet of a gate record; all keyword-only
     repo: Path,
     item: str,
@@ -698,10 +709,7 @@ def record(  # noqa: PLR0913 -- one keyword per facet of a gate record; all keyw
     )
 
     result = "skipped" if skip else outcome
-    if gate == "ci" and evidence.ran_by and not skip:
-        # A ddflow run whose whole suite was left to the scheduled run: its pass awaits that run.
-        result, deferred_why = DO.settle_deferred(result, evidence.ci_scope)
-        reason = deferred_why or reason
+    result, reason = _deferred_ci(gate, result, reason, evidence, skip)
     ev, bad = _evidence_fields(evidence, item, gate, approval_stamp)
     if bad is not None:
         return bad
