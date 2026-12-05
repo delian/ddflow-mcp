@@ -37,15 +37,27 @@ def _oversized(paths: list[Path], limit: int, root: Path = ROOT) -> list[str]:
     ]
 
 
-def test_merge_race_modules_stay_under_the_size_limit():
+def _merge_race_violations(limit: int) -> list[str]:
     paths = [
         ROOT / "ddflow/infra/worktree/_mergeroll.py",
         ROOT / "tests/test_merge_head_race.py",
         *(ROOT / "ddflow/infra/worktree").glob("_mergeroll_*.py"),
         *(ROOT / "tests").glob("test_merge_head_race_*.py"),
     ]
-    bad = _oversized(paths, LIMIT)
+    return _oversized(paths, limit)
+
+
+def test_merge_race_modules_stay_under_the_size_limit():
+    bad = _merge_race_violations(LIMIT)
     assert not bad, "merge-race modules must stay split:\n" + "\n".join(bad)
+
+
+def test_the_configured_zero_limit_reaches_the_merge_race_check_as_off():
+    """`quality.max_file_bytes = 0` disables the ratchet: the config value is what the check reads."""
+    assert _merge_race_violations(QualityConfig(max_file_bytes=0).max_file_bytes) == []
+    assert _merge_race_violations(1), (
+        "a positive limit still reports (the real files exceed 1 byte)"
+    )
 
 
 def test_a_zero_limit_turns_the_merge_race_size_check_off(tmp_path):
