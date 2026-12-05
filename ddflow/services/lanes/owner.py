@@ -196,6 +196,15 @@ def _write(
     refreshes the instance at the same epoch: the owner did not change. ``refresh`` writes that
     same-epoch record for the same process too: a granted claim dates its owner record, so
     the record is never older than the lease it was made with (`not_the_claimer`)."""
+    if (
+        cur is not None
+        and not cur.launch_parent
+        and isinstance(here, PO.DeclaredParent)
+        and cur.session == here.session
+        and _same_process(cur, here)
+    ):
+        # Bd11bad4fe7: verified process identity outranks a temporarily absent harness file.
+        here = cur.instance
     if cur is not None and _same_process(cur, here) and cur.session == here.session and not refresh:
         return None
     if cur is not None and _same(cur, here):
@@ -273,9 +282,7 @@ def _holds(st: Any) -> dict[str, list[str]]:
 
 
 def unowned_notes(events: Sequence[Event], st: Any, cfg: Config) -> list[str]:
-    """Name the unfinished lanes whose claims recorded no coordinator."""
-    if not cfg.lane_owner.record_on_claim:
-        return []
+    """Name unfinished lanes with no owner, regardless of the owner-recording write knob."""
     lanes = sorted(_holds(st).keys() - latest(events).keys())
     cap = int(cfg.lanes.fleet_max_rows)
     shown = lanes[:cap] if cap > 0 else lanes
