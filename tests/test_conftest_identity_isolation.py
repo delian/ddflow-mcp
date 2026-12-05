@@ -11,8 +11,17 @@ ROOT = Path(__file__).resolve().parent.parent
 # Tests that failed whenever the shell running pytest exported a lane identity.
 VICTIMS = [
     "tests/test_human_gate.py::test_an_unapproved_item_cannot_complete_when_the_gate_is_required",
+    "tests/test_human_gate.py::test_workflow_drop_cannot_remove_a_human_gate",
+    "tests/test_config_writes.py::test_a_gate_command_that_looks_like_a_number_stays_a_string",
+    "tests/test_config_writes.py::test_a_workflow_write_syncs_gitattributes_like_configure",
 ]
-IDENTITY_VARS = ("DDFLOW_AGENT", "DDFLOW_SESSION_ID", "CLAUDE_SESSION_ID", "CLAUDE_CODE_SESSION_ID")
+IDENTITY_VARS = (
+    "DDFLOW_AGENT",
+    "DDFLOW_SESSION_ID",
+    "CLAUDE_SESSION_ID",
+    "CLAUDE_CODE_SESSION_ID",
+    "GEMINI_SESSION_ID",
+)
 
 
 def test_a_pytest_run_under_a_lane_identity_passes_the_identity_reading_tests() -> None:
