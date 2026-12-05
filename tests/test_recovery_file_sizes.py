@@ -1,32 +1,44 @@
-"""Regression for Ba329e14025: the lease recovery code and its safe-pass tests stay under 30000 bytes.
+"""Regression for Ba329e14025: the lease recovery code and its safe-pass tests stay small.
 
-The limit is the r-small-files default, fixed here so a raised `[quality].max_file_bytes`
-cannot hide an oversized recovery module. A split into a package is measured too (recursive).
+Measured with the project's own facility (`services.file_size.oversized`, the one the general
+ratchet uses), narrowed to the recovery paths, so a split into a package is covered and the
+two cannot disagree on discovery or size accounting. The ceiling is the stricter of the
+configured `[quality].max_file_bytes` and the 30000 default, so a raised knob cannot hide an
+oversized recovery module.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
+from ddflow.config import Config
+from ddflow.services import file_size as FS
+
 ROOT = Path(__file__).resolve().parent.parent
-LIMIT = 30000
+LIMIT = min(Config().quality.max_file_bytes or 30000, 30000)
+LEASES = "ddflow/services/leases/"
 
 
-def _sources() -> dict[str, list[Path]]:
-    leases = ROOT / "ddflow/services/leases"
-    return {
-        "recovery source": sorted(
-            [*leases.glob("recovery*.py"), *leases.glob("recovery*/**/*.py")]
-        ),
-        "safe-pass tests": sorted((ROOT / "tests").glob("test_recovery_safe_pass*.py")),
-    }
+def _is_recovery_source(rel: str) -> bool:
+    return rel.startswith(LEASES + "recovery")
+
+
+def _is_safe_pass_test(rel: str) -> bool:
+    return rel.startswith("tests/test_recovery_safe_pass")
 
 
 def test_recovery_sources_and_safe_pass_tests_are_under_the_size_limit():
-    over: dict[str, int] = {}
-    for kind, files in _sources().items():
-        assert files, f"no {kind} file found: the guard would measure nothing"
-        over.update(
-            {str(p.relative_to(ROOT)): p.stat().st_size for p in files if p.stat().st_size > LIMIT}
+    present = FS.oversized(ROOT, 1)  # every tracked .py file, with its size
+    for kind, pick in (
+        ("recovery source", _is_recovery_source),
+        ("safe-pass tests", _is_safe_pass_test),
+    ):
+        assert any(pick(rel) for rel in present), (
+            f"no {kind} file found: the guard would measure nothing"
         )
+    over = {
+        rel: n
+        for rel, n in present.items()
+        if n > LIMIT and (_is_recovery_source(rel) or _is_safe_pass_test(rel))
+    }
     assert not over, f"over the {LIMIT}-byte limit: {over}"
