@@ -16,8 +16,6 @@ from ..services import ci as CI
 from ..services import ci_marker as CM
 from ..services import deferred as D
 from ..services import mainwatch as MW
-from ..services import suitelock as SL
-from ..services import testrunner as TRN
 from ..services.ci import admission as AD
 from ..services.ci import deferred_run as DR
 from ..services.ci import failed_first as FF
@@ -29,7 +27,7 @@ from ..services.gates import baseline as BL
 from ..services.gates import runner as GR
 from ..services.gates import suite_shape as SS
 from ..services.gates.deferred_outcome import awaits_deferred_run
-from ..services.gates.defs import GateDef, load_gates
+from ..services.gates.defs import GateDef
 from ..services.gates.handrecord import CI_RUN
 from ..services.red_proof_exec import _ignores_paths
 from ..services.schedule import record_count_cadence
@@ -487,17 +485,16 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
     }
     if not run and not pending:
         return O.ok("ci.deferred", ran=False, why="no merge awaits a full run", **info)
-    gdef = load_gates(repo, cfg).get("unit_tests")
-    command = gdef.command if gdef is not None else ""
+    suite = DR.suite_of(repo, cfg)
+    command, gdef, runner = suite.command, suite.gate, suite.runner
     head = W.rev(repo, MW.base_branch(repo, cfg))
+    is_ancestor = lambda sha: W.git(repo, "merge-base", "--is-ancestor", sha, head).ok  # noqa: E731
     if not command or not head:
         return O.nothing("ci.deferred", "no unit_tests command or no base branch to test", **info)
     if not SS._runs_whole_suite(gdef):  # a narrowed command would settle merges on a partial run
         return O.nothing(
             "ci.deferred", "the unit_tests command is narrowed, not a whole suite", **info
         )
-    runner = TRN.resolve(command, cfg, repo)
-    rows, queued = SL.running(cfg)
     outputs: list[str] = []
 
     def execute(cmd: str, env):
@@ -519,9 +516,7 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
             return outcome, ev, "".join(outputs)
 
     def search(failing):
-        oldest = D.covered(
-            pending, lambda sha: W.git(repo, "merge-base", "--is-ancestor", sha, head).ok
-        )
+        oldest = D.covered(pending, is_ancestor)
         base = W.rev(repo, f"{oldest[0].sha}^") if oldest else ""
         member = MP.command_runner(command, cfg, timeout_s=0)
         cap = cfg.ci.full_suite_probe_max
@@ -550,11 +545,11 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         store=store,
         interval_s=interval,
         max_wait_s=wait,
-        idle=not rows and not queued,
+        idle=DR.suite_idle(cfg),
         command=command,
-        env=gdef.env if gdef is not None else {},
+        env=suite.env,
         runner=runner,
-        is_ancestor=lambda sha: W.git(repo, "merge-base", "--is-ancestor", sha, head).ok,
+        is_ancestor=is_ancestor,
         execute=execute,
         search=search,
         record=record_item,
