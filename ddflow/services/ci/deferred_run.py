@@ -11,6 +11,7 @@ tick holds no process, clock or event-log code, and a test drives it with fakes.
 from __future__ import annotations
 
 import json
+import math
 import shlex
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -24,6 +25,7 @@ from .. import deferred as D
 from .. import jobs
 from .. import suitelock as SL
 from .. import testrunner as TRN
+from ..gates.deferred_outcome import awaits_deferred_run
 from ..gates.defs import load_gates
 
 
@@ -108,12 +110,15 @@ def store_for(repo: Path) -> D.Store:
     return D.Store(Path(repo) / ".ddflow" / "local" / "deferred.json")
 
 
-def request_after_merge(repo: Path, cfg: Any, item: str, sha: str, now: float) -> bool:
+def request_after_merge(
+    repo: Path, cfg: Any, item: str, sha: str, now: float, *, awaiting: bool = True
+) -> bool:
     """Leave a request for the scheduled whole-suite run after ``item`` landed as ``sha``: when
-    the deferral is on and a `[test_runner]` adapter reads the project's unit_tests command (a
-    suite nothing can read is never run, so nothing awaits it). Never raises: it rides a merge."""
+    the deferral is on, ``awaiting`` (the item's ci is a deferred partial: only a dependent item
+    requests a run) and a `[test_runner]` adapter reads the project's unit_tests command (a suite
+    nothing can read is never run, so nothing awaits it). Never raises: it rides a merge."""
     try:
-        if cfg.ci.full_suite_interval_s <= 0:
+        if cfg.ci.full_suite_interval_s <= 0 or not awaiting:
             return False
         gdef = load_gates(Path(repo), cfg).get("unit_tests")
         if gdef is None or not gdef.command or TRN.resolve(gdef.command, cfg, Path(repo)) is None:
@@ -128,16 +133,62 @@ def request_after_merge(repo: Path, cfg: Any, item: str, sha: str, now: float) -
 #: The claim of the one deferred run alive on this checkout, and its output.
 RUN_MARKER = "deferred.run"
 RUN_LOG = "deferred.log"
-#: Seconds a tick waits for the claim lock (a launch takes a moment).
-CLAIM_WAIT_S = 30.0
 
 
-def _marker_pid(path: Path) -> int:
+def read_claim(path: Path) -> dict[str, Any] | None:
+    """The claim marker's record (``pid``, ``host``, ``at``): {} when there is none, None when
+    it exists but cannot be read (a transient error, damage): then nothing is known, and a tick
+    must not take the claim over."""
     try:
-        pid = json.loads(path.read_text(encoding="utf-8")).get("pid")
-    except (OSError, ValueError, AttributeError):
-        return 0
-    return pid if isinstance(pid, int) else 0
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _stale_marker(marker: Path, now: float, deadline_s: float) -> bool:
+    """Whether an UNREADABLE marker is old enough (by its file time, since its own text cannot be
+    trusted) that its claim would have expired: a damaged marker then does not lock the run out
+    for good."""
+    try:
+        return abs(now - marker.stat().st_mtime) >= deadline_s  # a time ahead of ours is as old
+    except OSError:
+        return False
+
+
+def claim_live(claim: Mapping[str, Any], *, now: float, deadline_s: float) -> bool:
+    """Whether a run claim still holds. It must name a sane time (a claim without one is not
+    trusted). On THIS host a claim that recorded its process's start identity holds exactly while
+    that process lives with that identity, however long it runs (a recycled pid has another start
+    time); a claim without one, or of another host (whose process cannot be checked here), holds
+    inside its deadline, and for a local one the pid must be alive as well."""
+    at = claim.get("at")
+    pid = claim.get("pid")
+    if not isinstance(at, int | float) or isinstance(at, bool):
+        return False
+    try:
+        if not math.isfinite(at):
+            return False
+    except OverflowError:  # an integer too large for a float is not a time
+        return False
+    if at > now + deadline_s:  # from the future
+        return False
+    if claim.get("host", jobs.host()) == jobs.host():
+        if not (isinstance(pid, int) and not isinstance(pid, bool) and jobs.alive(pid)):
+            return False
+        start = claim.get("start")
+        if isinstance(start, str) and start:
+            return jobs.proc_start(pid) == start  # the same process, however long it has run
+    return now - at < deadline_s
+
+
+def _deadline_s(cfg: Any) -> float:
+    """How long a run may hold the claim: the CI command's own budget (`[ci].timeout_s`; when that
+    is unlimited, the longest a request waits), so a run is never owed more than it was given."""
+    budget = float(cfg.ci.timeout_s)
+    return budget if budget > 0 else float(cfg.ci.full_suite_max_wait_s) or 86400.0
 
 
 def start_if_due(
@@ -146,7 +197,7 @@ def start_if_due(
     *,
     now: float,
     idle: bool,
-    spawn: Callable[..., int] = jobs.launch,
+    spawn: Callable[..., int] | None = None,
 ) -> str:
     """Start the deferred run detached when one is due and none is alive; what happened, in a
     line. Called from merge (and `ddflow ci deferred`): one run at a time per checkout, claimed by
@@ -167,17 +218,23 @@ def start_if_due(
     argv = [sys.executable, "-m", "ddflow", "ci", "deferred", "--run"]
     # One claim at a time: the check and the write happen under one lock, and the claim names the
     # claimant's own pid (alive) until the run's pid replaces it.
-    with file_lock(marker.with_name(marker.name + ".lock"), CLAIM_WAIT_S):
-        pid = _marker_pid(marker)
-        if pid and jobs.alive(pid):
-            return f"running (pid {pid})"
-        atomic_write(marker, json.dumps({"pid": current_pid(), "at": now}))
+    with file_lock(marker.with_name(marker.name + ".lock"), float(cfg.ci.suite_queue_grace_s)):
+        held = read_claim(marker)
+        if held is None and not _stale_marker(marker, now, _deadline_s(cfg)):
+            return "not started: the claim marker cannot be read"
+        held = held or {}
+        if claim_live(held, now=now, deadline_s=_deadline_s(cfg)):
+            return f"running (pid {held.get('pid')} on {held.get('host', 'this host')})"
+        atomic_write(marker, json.dumps({"pid": current_pid(), "host": jobs.host(), "at": now}))
         try:
-            pid = spawn(shlex.join(argv), Path(repo), marker.with_name(RUN_LOG))
+            pid = (spawn or jobs.launch)(shlex.join(argv), Path(repo), marker.with_name(RUN_LOG))
         except (OSError, RuntimeError):
             marker.unlink(missing_ok=True)
             raise
-        atomic_write(marker, json.dumps({"pid": pid, "at": now}))
+        atomic_write(
+            marker,
+            json.dumps({"pid": pid, "host": jobs.host(), "at": now, "start": jobs.proc_start(pid)}),
+        )
     return f"started (pid {pid}): {why}"
 
 
@@ -188,11 +245,13 @@ def tick_after_merge(
     sha: str,
     now: float,
     say: Callable[[str], None],
-    spawn: Callable[..., int] = jobs.launch,
+    spawn: Callable[..., int] | None = None,
+    *,
+    awaiting: bool = True,
 ) -> None:
     """After a merge: leave its request, and start the deferred run when one is due and the suite
     slot is idle. Never raises and never blocks: it rides a merge."""
-    if not request_after_merge(repo, cfg, item, sha, now):
+    if not request_after_merge(repo, cfg, item, sha, now, awaiting=awaiting):
         return
     try:
         rows, queued = SL.running(cfg)
@@ -210,3 +269,22 @@ def tick_after_merge(
         LockTimeout,
     ) as err:
         say(f"deferred whole-suite run: not started ({err})")
+
+
+def rebuild_from_gates(store: D.Store, items: Mapping[str, Any], *, now: float) -> int:
+    """Re-add the requests of merged items whose ci gate is a deferred partial and that the store
+    does not hold (a lost or damaged file); how many were added. The gates are the record, the
+    store a cache of it."""
+    wanted = [
+        D.Request(item_id, it.merged_sha, now)
+        for item_id, it in items.items()
+        if getattr(it, "merged_sha", "") and awaits_deferred_run(it)
+    ]
+    return store.add_missing(wanted)  # one locked change: no request is added twice or lost
+
+
+def rebuild_if_on(cfg: Any, store: D.Store, items: Mapping[str, Any], *, now: float) -> int:
+    """`rebuild_from_gates` while the deferral is on, else nothing."""
+    if cfg.ci.full_suite_interval_s <= 0:
+        return 0
+    return rebuild_from_gates(store, items, now=now)
