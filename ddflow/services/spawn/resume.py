@@ -29,6 +29,7 @@ def refusals(
     max_resumes: int,
     worktree_exists: bool,
     home_kept: bool = True,
+    harness_now: str = "",
 ) -> list[Refusal]:
     """Why ``lane`` may not be resumed now, each with the exact next call; empty means it may."""
     out: list[Refusal] = []
@@ -87,6 +88,16 @@ def refusals(
                 f"lane {lane} was resumed {entry.resumes} time(s); spawn.max_resumes is "
                 f"{max_resumes}",
                 "ddflow config spawn.max_resumes <n>, or a fresh run with spawn --run",
+            )
+        )
+    started_on = str(getattr(entry, "harness", "") or "")
+    if started_on and harness_now and started_on != harness_now:
+        out.append(
+            Refusal(
+                "harness_changed",
+                f"lane {lane} ran on {started_on} but its template now names {harness_now}: a "
+                "session id belongs to the harness that made it",
+                f"ddflow spawn --run --template {entry.template} --item {entry.item}  (a fresh run)",
             )
         )
     if not worktree_exists:

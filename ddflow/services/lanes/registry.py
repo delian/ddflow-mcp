@@ -68,6 +68,7 @@ class Entry:
     detail: str = ""  #: why it failed, or how it ended (one line)
     session: str = ""  #: the agent session a resume re-invokes ("" = a fresh run)
     task: str = ""  #: the resume's task text (the supervisor sends it as the prompt)
+    harness: str = ""  #: the harness the lane started on (a resume must stay on it)
     resumes: int = 0  #: how many times this lane was resumed (spawn.max_resumes caps it)
 
     def to_dict(self) -> dict[str, Any]:

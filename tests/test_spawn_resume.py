@@ -397,3 +397,18 @@ def test_a_harness_whose_sessions_live_in_its_removed_agent_home_is_refused():
         worktree_exists=True, home_kept=False,
     )  # fmt: skip
     assert [r.code for r in refs] == ["no_agent_home"] and "AA-resume-agent-home" in refs[0].reason
+
+
+def test_a_template_edited_to_another_harness_does_not_adopt_the_old_session():
+    from types import SimpleNamespace as NS
+
+    from ddflow.services.spawn import resume as RSM
+
+    e = NS(state="ended", template="h", item="X-1", resumes=0, worktree="/w", harness="claude")
+    kw = {"live": False, "resume_flag": "--resume", "max_resumes": 3, "worktree_exists": True}
+    refs = RSM.refusals("L", e, {"session": "s"}, harness_now="opencode", **kw)
+    assert [r.code for r in refs] == ["harness_changed"]
+    assert "claude" in refs[0].reason and "opencode" in refs[0].reason
+    assert RSM.refusals("L", e, {"session": "s"}, harness_now="claude", **kw) == []
+    old = NS(state="ended", template="h", item="X-1", resumes=0, worktree="/w", harness="")
+    assert RSM.refusals("L", old, {"session": "s"}, harness_now="opencode", **kw) == []

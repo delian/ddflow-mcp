@@ -139,7 +139,7 @@ def _reserve(
 
     def reserve(lane: str) -> None:
         entry = REG.Entry(
-            lane=lane, repo=str(here), item=item, template=t.name, digest=t.digest(), master=caller,
+            lane=lane, repo=str(here), item=item, template=t.name, digest=t.digest(), master=caller, harness=t.harness,
             holder=lane, depth=depth + 1, worktree="", home=str(here / REG.DIR / lane),
             log=str(here / REG.DIR / f"{lane}.log"), budget_usd=t.budget_usd, route=t.route,
             started_at=CLOCK.wall(),
@@ -329,6 +329,7 @@ def _resume_refusals(
         max_resumes=cfg.spawn.max_resumes,
         worktree_exists=bool(e.worktree) and Path(e.worktree).is_dir(),
         home_kept=not (desc is not None and desc.mcp is not None and desc.mcp.config_file),
+        harness_now=t.harness if t else "",
     )  # fmt: skip
     if refs and refs[0].code == "live":
         return refs, t
