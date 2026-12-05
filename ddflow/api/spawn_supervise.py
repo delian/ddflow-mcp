@@ -204,6 +204,7 @@ def supervise(repo: Path, lane: str) -> int:
         template=t, item=e.item, agent=e.holder or lane, repo=repo, worktree=Path(e.worktree),
         home=Path(e.home), state=st, cat=modelreg.load(local_dir=repo / LOCAL),
         world=_world(repo, lane, st, templates, cfg), cfg=run_cfg, log=log,
+        session=e.session, resume_prompt=e.task,
     )  # fmt: skip
     r = LN.launch(req)
     if isinstance(r, LN.Refused):

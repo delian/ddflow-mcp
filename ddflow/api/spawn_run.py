@@ -13,6 +13,7 @@ from __future__ import annotations
 import shlex
 import signal
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -25,11 +26,14 @@ from ..services import hookdoors as HD
 from ..services import modelreg
 from ..services import workdir as WD
 from ..services.lanes import capacity as CAP
+from ..services.lanes import ended as EN
 from ..services.lanes import endpoint as E
 from ..services.lanes import launch as LN
 from ..services.lanes import launch_template as T
+from ..services.lanes import prepare as PR
 from ..services.lanes import registry as REG
 from ..services.spawn import plan as P
+from ..services.spawn import resume as RSM
 from ..services.spawn import run as R
 from ..services.spawn import stop as ST
 from ..services.swarm import lanehooks as LH
@@ -270,16 +274,9 @@ def _start(repo: Path, t: T.Template, item: str, caller: str, depth: int) -> O.O
             )
         return O.failed("spawn", why)
     brief_file = launch_brief(repo, item, lane, caller)
-    command = " ".join(shlex.quote(a) for a in (sys.executable, "-m", SUPERVISOR, str(here), lane))
-    job = job_detach(
-        repo, item, command, cwd=str(repo), log_file=entry.log, agent=caller,
-        resume=f"ddflow spawn status {lane}",
-    )  # fmt: skip
+    job = _detach(repo, entry, caller)
     if job.exit != O.OK:
-        why = f"the supervisor did not start: {job.reason}"
-        REG.update(repo, lane, state=REG.FAILED, detail=why)
-        release(repo, item, note=f"spawn {lane} did not start", agent=lane)
-        return O.failed("spawn", why)
+        return job
     pid = int(job.data["pid"])
     # the SUPERVISOR records its own pid and start time (spawn_supervise): the job's pid is its
     # `sh` wrapper, and two writers of one file lose updates, so this verb writes none after the start
@@ -296,6 +293,116 @@ def _start(repo: Path, t: T.Template, item: str, caller: str, depth: int) -> O.O
             "item": item, "template": t.name, "job": job.data.get("id", ""),
             "poll": f"ddflow spawn status {lane}",
         },
+    )  # fmt: skip
+
+
+def _detach(repo: Path, entry: REG.Entry, caller: str) -> O.Outcome:
+    """Start the lane's supervisor with the one detached launcher: the job's outcome (exit 0, its
+    ``pid``), or a failed Outcome (the entry marked failed, the item released)."""
+    here = repo.resolve()
+    lane, item = entry.lane, entry.item
+    command = " ".join(shlex.quote(a) for a in (sys.executable, "-m", SUPERVISOR, str(here), lane))
+    job = job_detach(
+        repo, item, command, cwd=str(repo), log_file=entry.log, agent=caller,
+        resume=f"ddflow spawn status {lane}",
+    )  # fmt: skip
+    if job.exit != O.OK:
+        why = f"the supervisor did not start: {job.reason}"
+        # Keep STARTING through cleanup: a later resume must not renew a lease this failure releases.
+        release(repo, item, note=f"spawn {lane} did not start", agent=entry.holder or lane)
+        REG.update(repo, lane, state=REG.FAILED, detail=why)
+        return O.failed("spawn", why)
+    return job
+
+
+def _resume_refusals(
+    repo: Path, cfg: Any, st: Any, e: REG.Entry, ended: Any, caller: str
+) -> tuple[list[R.Refusal], T.Template | None]:
+    """Every reason ``e`` may not be resumed (the resume judgement, then every --run refusal),
+    and the template the resume would start."""
+    inp, t = _inputs(
+        repo, cfg, st, template=e.template, item=e.item, caller=caller, depth=max(0, e.depth - 1)
+    )
+    desc = PR.descriptor(t.harness, repo) if t else None
+    flag = desc.headless.resume_flag if desc is not None and desc.headless is not None else ""
+    refs = RSM.refusals(
+        e.lane, e, ended, live=REG.live(e, CLOCK.wall()), resume_flag=flag,
+        max_resumes=cfg.spawn.max_resumes,
+        worktree_exists=bool(e.worktree) and Path(e.worktree).is_dir(),
+        home_kept=not (desc is not None and desc.mcp is not None and desc.mcp.config_file),
+    )  # fmt: skip
+    if refs and refs[0].code == "live":
+        return refs, t
+    refs += R.refusals(inp)
+    if t is None and not refs:
+        refs.append(R.Refusal("no_template", f"no lane template {e.template!r}", "ddflow lanes"))
+    return refs, t
+
+
+def resume(repo: Path, lane: str, task: str = "", agent: str = "") -> O.Outcome:
+    """``spawn resume <lane> [--task T]``: re-invoke an ended lane's agent session, same identity,
+    worktree and lease, through the same supervisor; refused (nothing started) by the resume
+    judgement (``services.spawn.resume``) and by every ``--run`` refusal."""
+    repo = Path(repo)
+    e = REG.read(repo, lane)
+    if e is None:
+        names = ", ".join(x.lane for x in REG.entries(repo)[-5:]) or "none"
+        return O.failed("spawn.resume", f"no spawned lane {lane!r} (known: {names})")
+    log, cfg, st = _load(repo, agent)
+    ended = EN.ended_by_lane(log.read_all()).get(lane, ("", None))[1]
+    refs, t = _resume_refusals(repo, cfg, st, e, ended, log.agent_id)
+    if refs or t is None:
+        return _refused(refs)
+    session = RSM.session_of(ended)
+    changes = {
+        "state": REG.STARTING, "session": session, "task": RSM.prompt(e.item, task),
+        "resumes": e.resumes + 1, "digest": t.digest(), "supervisor_pid": 0, "supervisor_start": "",
+        "lane_pid": 0, "started_at": CLOCK.wall(), "ended_at": 0.0, "detail": f"resuming session {session}",
+    }  # fmt: skip
+    if REG.serialized_size(replace(e, **changes)) > REG.MAX_ENTRY_BYTES:
+        return _refused(
+            [
+                R.Refusal(
+                    "task_too_large",
+                    f"the resumed registry entry would exceed {REG.MAX_ENTRY_BYTES} bytes: "
+                    "shorten the continuation task",
+                    f"ddflow spawn resume {lane} --task <shorter continuation>",
+                )
+            ]
+        )
+    # Reserve the transition before claiming: prune cannot remove STARTING, and a failed claim
+    # rolls back only our exact reservation. A removed/changed entry therefore has no side effect.
+    entry = REG.update_if_current(repo, lane, e, **changes)
+    if entry is None:
+        return _refused(
+            [
+                R.Refusal(
+                    "superseded",
+                    f"lane {lane} changed while its resume was being admitted; nothing was started",
+                    f"ddflow spawn status {lane}",
+                )
+            ]
+        )
+    got = claim(repo, e.item, agent=e.holder or lane, note=f"spawn resume {lane} by {log.agent_id}")
+    if got.exit != O.OK:
+        reason = got.reason or "the claim was refused"
+        if REG.update_if_current(repo, lane, entry, **e.to_dict()) is None:
+            reason += "; the registry rollback also changed: inspect spawn status before retrying"
+        return O.refused(
+            "spawn.resume", f"the claim was refused: {reason}", refused=[], text=reason
+        )
+    job = _detach(repo, entry, log.agent_id)
+    if job.exit != O.OK:
+        return job
+    pid = int(job.data["pid"])
+    text = (
+        f"resumed lane {lane} on {e.item} (session {session}, resume {e.resumes + 1}): job pid "
+        f"{pid}, worktree {e.worktree}\n  watch: ddflow spawn wait {lane}"
+    )
+    return O.ok(
+        "spawn.resume", text=text,
+        lane={"id": lane, "pid": pid, "session": session, "item": e.item, "worktree": e.worktree,
+              "holder": e.holder, "resumes": e.resumes + 1, "poll": f"ddflow spawn wait {lane}"},
     )  # fmt: skip
 
 
