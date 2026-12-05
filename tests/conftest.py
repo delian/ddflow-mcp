@@ -173,6 +173,22 @@ def _no_ambient_harness_marker(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_ambient_caller_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A lane exports `DDFLOW_AGENT` (and a harness a session id): ddflow reads them as the
+    caller, so tests of person-only or identity paths read false reds under a lane. Gates scrub
+    these (`[gates].scrub_env`); a hand-run pytest did not. A test of
+    the variable sets it itself."""
+    for var in (
+        "DDFLOW_AGENT",
+        "DDFLOW_SESSION_ID",
+        "CLAUDE_SESSION_ID",
+        "CLAUDE_CODE_SESSION_ID",
+        "GEMINI_SESSION_ID",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _no_ambient_mcp_tool_tier(monkeypatch: pytest.MonkeyPatch) -> None:
     """``DDFLOW_MCP_TOOLS`` is a documented env knob; one exported in a developer's shell
     must not narrow ``tools/list`` under every test (and `run_cli` subprocesses inherit).
