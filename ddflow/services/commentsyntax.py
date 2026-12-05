@@ -265,26 +265,37 @@ def parse_language(entry: str) -> Syntax | None:
     )
 
 
+def _languages(entries) -> tuple[Syntax, ...]:
+    """The built-in descriptors with a project's `inert_languages` entries layered over them (a
+    scalar or a non-string entry is no language: its files stay code)."""
+    listed = entries if isinstance(entries, (list, tuple)) else []
+    own = [x for x in map(parse_language, (e for e in listed if isinstance(e, str))) if x]
+    withdrawn = {x.name for x in own if not x.suffixes}
+    return tuple(x for x in own if x.suffixes) + tuple(
+        x for x in SYNTAXES if x.name not in withdrawn
+    )
+
+
+def _directive_pattern(pats) -> re.Pattern[str] | None:
+    """The built-in tool-read pattern plus a project's `inert_directives`, or None when they are
+    unusable (not a list of strings, or a pattern that does not compile alone or joined): a
+    skipped guard would leave the project believing a tool of its is protected."""
+    if not isinstance(pats, (list, tuple)) or not all(isinstance(x, str) for x in pats):
+        return None
+    try:
+        return re.compile("|".join([DIRECTIVE.pattern, *(f"(?:{p})" for p in pats)]), re.I)
+    except re.error:
+        return None
+
+
 def settings(cfg) -> Settings:
     """The tier settings of ``cfg`` (`[gates].inert_change_tier`, `inert_languages`,
     `inert_directives`). Anything unreadable falls back to the stricter reading: an unknown tier is
-    "off", a bad language entry is skipped (its files stay code), a directive pattern that
-    does not compile turns the tier off (a skipped guard would be a silent hole)."""
+    "off", a bad language entry is skipped (its files stay code), unusable directive patterns turn
+    the tier off (a skipped guard would be a silent hole)."""
     g = cfg.gates
-    tier = g.inert_change_tier if g.inert_change_tier in TIERS else "off"
-    langs = g.inert_languages if isinstance(g.inert_languages, (list, tuple)) else []
-    own = [x for x in map(parse_language, (e for e in langs if isinstance(e, str))) if x]
-    withdrawn = {x.name for x in own if not x.suffixes}
-    syntaxes = tuple(x for x in own if x.suffixes) + tuple(
-        x for x in SYNTAXES if x.name not in withdrawn
-    )
-    pats = g.inert_directives
-    if not isinstance(pats, (list, tuple)) or not all(isinstance(x, str) for x in pats):
-        return Settings("off", syntaxes)  # unreadable: the stricter reading, never a quiet skip
-    try:
-        directive = re.compile("|".join([DIRECTIVE.pattern, *(f"(?:{p})" for p in pats)]), re.I)
-    except re.error:
-        # a directive of the project's that does not compile would be dropped silently, and the
-        # project would believe it guards its tool: fail closed, no inert tier until it is fixed
+    syntaxes = _languages(g.inert_languages)
+    directive = _directive_pattern(g.inert_directives)
+    if directive is None or g.inert_change_tier not in TIERS:
         return Settings("off", syntaxes)
-    return Settings(tier, syntaxes, directive)
+    return Settings(g.inert_change_tier, syntaxes, directive)
