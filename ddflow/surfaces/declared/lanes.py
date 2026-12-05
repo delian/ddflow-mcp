@@ -59,6 +59,7 @@ COMMANDS: tuple[Command, ...] = (
             "directive records a launch prompt. log reads lane I/O. view=pty shows, sends or stops. "
             "parked lists work. park/discard use lane=item and optional restore conditions in text. "
             "assign records the lane's ordered item IDs in text and optional handle in agent_id. "
+            "foreign records another system's handle for a lane: backend, kind and the value in text. "
             "approve records template, login, or plugin consent. Starts no agent."
         ),
         call=lambda repo, a, agent: (
@@ -72,6 +73,15 @@ COMMANDS: tuple[Command, ...] = (
                 agent=agent,
             )
             if a.get("view") == "assign"
+            else _api().lane_foreign_id(
+                repo,
+                a.get("lane") or "",
+                a.get("backend") or "",
+                a.get("kind") or "",
+                a.get("text") or "",
+                agent=agent,
+            )
+            if a.get("view") == "foreign"
             else _api().lanes(
                 repo,
                 view="coordinator" if a.get("coordinator") else (a.get("view") or "state"),
@@ -137,6 +147,7 @@ COMMANDS: tuple[Command, ...] = (
             "chain",
             "cursor",
             "next_item",
+            "foreign_ids",
         ),
         render=_text,
         params=(
@@ -160,6 +171,7 @@ COMMANDS: tuple[Command, ...] = (
                     "owners",
                     "adopt",
                     "assign",
+                    "foreign",
                     "log",
                     "pty",
                     "parked",
@@ -204,7 +216,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "text",
                 help="Directive, log filter or ordered item IDs.",
-                cli_help="directive prompt, log filter, or ordered item ids for assign",
+                cli_help="directive prompt, log filter, ordered item ids for assign, or the handle value for foreign",
                 additional_flags=("--items",),
                 metavar="TEXT_OR_ITEMS",
                 default="",
@@ -252,9 +264,15 @@ COMMANDS: tuple[Command, ...] = (
                 default=None,
             ),
             Param(
+                "backend",
+                help="foreign: the lane backend that owns the handle.",
+                cli_help="with foreign: the lane backend that owns the handle (a plain token: paseo, tmux, orca, ...)",
+                default="",
+            ),
+            Param(
                 "kind",
-                help="log: in,out,meta,..; pty: stop,redraw",
-                cli_help="with log: only these directions or kinds (comma list: in, out, meta, stdout, stderr, prompt, start, exit, marker, truncated, pty); with pty: status, send, stop or redraw",
+                help="log: in,out,meta,..; pty: stop,redraw; foreign: what the handle names",
+                cli_help="with foreign: what the handle names (agent-id, session-id, terminal, target, ...); with log: only these directions or kinds (comma list: in, out, meta, stdout, stderr, prompt, start, exit, marker, truncated, pty); with pty: status, send, stop or redraw",
                 default="",
             ),
             Param(
