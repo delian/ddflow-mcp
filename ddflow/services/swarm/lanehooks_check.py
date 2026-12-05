@@ -21,7 +21,7 @@ import json
 import os
 import re
 import sys
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -119,6 +119,8 @@ def paths_of(
     write_tools: Collection[str] = (),
     args: dict[str, Any] | None = None,
     tool: str = "",
+    write_paths: Mapping[str, Collection[str]] | None = None,
+    read_tools: Collection[str] = (),
 ) -> list[str]:
     """File paths a tool call may write, read from its arguments (`tool_args`); for Copilot's
     ``apply_patch`` also from the patch's headers, in a bare patch text or a field of one."""
@@ -128,13 +130,15 @@ def paths_of(
         if isinstance(payload, dict)
         else ""
     ) or tool
-    if tool_name.lower() in READ_TOOLS:
+    if tool_name.lower() in READ_TOOLS or tool_name.lower() in {t.lower() for t in read_tools}:
         return []
     if isinstance(payload, dict) and "toolArgs" in payload:
         named = _copilot_paths(payload, inp, tool_name, write_tools)
         if named is not None:
             return named
-    return [str(inp[k]) for k in PATH_KEYS if isinstance(inp.get(k), str) and inp[k]]
+    by_tool = {name.lower(): found for name, found in (write_paths or {}).items()}
+    keys = (*PATH_KEYS, *by_tool.get(tool_name.lower(), ()))
+    return [str(inp[k]) for k in keys if isinstance(inp.get(k), str) and inp[k]]
 
 
 def _relative(path: str, cwd: Path, root: Path | None = None) -> str | None:
