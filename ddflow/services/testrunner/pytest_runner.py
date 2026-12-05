@@ -368,6 +368,7 @@ class PytestRunner:
         """True for a summary that says no test ran (`no tests ran`, or counts of zero); pytest
         also exits 5 for it, which the callers read first."""
         last = next((ln for ln in reversed(text.splitlines()) if ln.strip()), "")
+        last = re.sub(r"\x1b\[[\d;]*m", "", last)  # colour markup of a --color=yes run
         if re.match(
             r"^\W*no tests ran\b[^\n]* in [\d.]+s\b", last
         ):  # the summary line, not a test's own output
