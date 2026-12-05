@@ -321,3 +321,12 @@ def test_evidence_shapes_are_distinct_and_mixups_fail_clearly(repo):
 
 def test_guarded_expiry_has_a_docstring():
     assert REPORTING._guarded_expiry.__doc__
+
+
+@pytest.mark.parametrize(("auto", "expected"), [("safe", 1), ("propose", 0), ("operator", 0)])
+def test_after_effects_run_only_in_safe_mode(repo, auto, expected):
+    log = _pg(repo)
+    calls = []
+    cfg = _recover_cfg(repo, auto=auto)
+    SR.apply(repo, log, "recovery-test", [], cfg, after_effects=lambda: calls.append(1))
+    assert len(calls) == expected
