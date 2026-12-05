@@ -137,6 +137,7 @@ def agent_brief(
         item=item,
         for_agent=for_agent,
         sections=got["sections"],
+        lessons_shown=got["lessons_shown"],
         over=got["over"],
         approx_tokens=approx_tokens(got["text"]),
     )

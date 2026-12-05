@@ -134,6 +134,55 @@ def test_the_ceiling_leaves_a_short_brief_whole(proj):
     assert "pins regenerate" in brief(proj)[1]
 
 
+def test_a_budgeted_brief_points_to_lessons_that_did_not_fit(proj):
+    code, _, err = run_cli(
+        proj,
+        "lesson",
+        "add",
+        "--id",
+        "L-widget",
+        "--title",
+        "Widen the widget",
+        "--rule",
+        "Measure the widget before widening. " * 12,
+    )
+    assert code == 0, err
+    prompts = proj / ".ddflow" / "prompts"
+    prompts.mkdir(parents=True, exist_ok=True)
+    (prompts / "agent_brief.md").write_text(
+        "<!-- section: identity -->\nReview the widget measurements.\n"
+        "<!-- section: rules -->\nBinding rules carry through.\n"
+        "<!-- section: lessons -->\n{{ lessons_text }}\n",
+        encoding="utf-8",
+    )
+    assert run_cli(proj, "config", "session.agent_brief_lean_chars", "0")[0] == 0
+
+    def brief_at(cap):
+        assert run_cli(proj, "config", "session.agent_brief_max_chars", str(cap))[0] == 0
+        code, out, err = run_cli(proj, "--json", "brief", "--for-agent", "a", "T1")
+        assert code == 0, err
+        return json.loads(out)
+
+    whole = brief_at(0)
+    assert 'id="L-widget"' in whole["sections"]["lessons"]
+    mandatory = "\n\n".join(whole["sections"][section] for section in ("identity", "rules")) + "\n"
+    mandatory_bytes = len(mandatory.encode("utf-8"))
+    cap = mandatory_bytes + 140
+    cut = brief_at(cap)
+    assert "1 omitted. Run `ddflow recall --item T1 --sources lessons`" in cut["sections"].get(
+        "lessons", ""
+    )
+    assert cut["sections"]["rules"] == whole["sections"]["rules"]
+    assert len(cut["brief"].encode("utf-8")) <= cap and cut["over"] is False
+    assert whole["lessons_shown"] == 1 and cut["lessons_shown"] == 0
+
+    tiny = brief_at(mandatory_bytes)
+    assert tiny["brief"] == mandatory and tiny["lessons_shown"] == 0
+    assert run_cli(proj, "config", "session.agent_brief_off", "lessons")[0] == 0
+    off = brief_at(0)
+    assert off["brief"] == mandatory and off["lessons_shown"] == 0
+
+
 def test_a_project_template_replaces_the_shipped_text(proj):
     d = proj / ".ddflow" / "prompts"
     d.mkdir(parents=True, exist_ok=True)
