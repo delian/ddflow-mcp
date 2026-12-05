@@ -575,13 +575,13 @@ def _awaiting_run(repo: Path, cfg: Any, state: MainState) -> MainState:
         return state
     try:
         pending = DR.store_for(repo).requests()
-    except (OSError, ValueError) as exc:
-        # unreadable is not "nothing pending": say that the store could not be read
+        line = DR.awaiting_line(
+            pending, now=CLOCK.wall(), max_wait_s=float(cfg.ci.full_suite_max_wait_s)
+        )
+    except (OSError, ValueError, OverflowError) as exc:
+        # unreadable (or a row no time can be made of) is not "nothing pending": say so
         note = f"the deferred-run store cannot be read now ({type(exc).__name__}): a full run may be pending"
         return replace(state, why="; ".join(filter(None, (state.why, note))))
-    line = DR.awaiting_line(
-        pending, now=CLOCK.wall(), max_wait_s=float(cfg.ci.full_suite_max_wait_s)
-    )
     return replace(state, why=line) if line else state
 
 

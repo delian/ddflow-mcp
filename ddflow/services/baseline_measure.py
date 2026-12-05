@@ -48,7 +48,7 @@ def measure_on(repo: Path, sha: str, gdef: GateDef, run: RunFn) -> BS.Measured:
             # a pass that ran no test says nothing of main: never a green record
             runner = TRN.resolve(gdef.command, None, repo)
             said = "\n".join(ev.get("summary") or ()) or str(ev.get("tail", ""))
-            if runner is not None and said and runner.ran_nothing(said):
+            if runner is not None and runner.ran_nothing(said):
                 return BS.Measured({}, complete=False)
             return BS.Measured({})
         ids = _failing(repo, tree.path, ev) if outcome == "failed" else None

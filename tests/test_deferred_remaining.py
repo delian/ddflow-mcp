@@ -219,3 +219,34 @@ def test_the_scheduled_run_is_unavailable_when_the_head_config_ignores_tests(rep
     assert [r.item for r in D.Store(repo / ".ddflow" / "local" / "deferred.json").requests()] == [
         "T1"
     ]
+
+
+def test_a_measured_pass_with_no_output_at_all_is_not_a_green_record_for_a_declared_runner(repo):
+
+    class Silent:
+        def ran_nothing(self, text):
+            return text == ""  # a declared runner reads no output as no test evidence
+
+    def run(gdef, where=None):
+        return "passed", {"summary": [], "tail": "", "exit": 0}
+
+    import ddflow.services.baseline_measure as bm
+
+    orig = bm.TRN.resolve
+    bm.TRN.resolve = lambda *a, **k: Silent()
+    try:
+        got = BM.measure_on(
+            repo, _git(repo, "rev-parse", "HEAD"), GateDef(id="unit_tests", command="x"), run
+        )
+    finally:
+        bm.TRN.resolve = orig
+    assert got.complete is False
+
+
+def test_a_row_with_no_finite_time_is_said_not_raised_by_the_state_of_main(repo):
+    run_cli(repo, "init")
+    store = repo / ".ddflow" / "local" / "deferred.json"
+    store.parent.mkdir(parents=True, exist_ok=True)
+    store.write_text('{"requests": [{"item": "T1", "sha": "a", "at": "nan"}]}', "utf-8")
+    state = MW.current(repo, Config.load(repo), _load(repo, "")[2])
+    assert state.state == MW.UNKNOWN and "cannot be read" in state.line()
