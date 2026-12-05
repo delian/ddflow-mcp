@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 import sys
 from pathlib import Path
 
@@ -289,7 +290,8 @@ def test_fake_master_drains_twelve_proposed_items_and_integrates_their_pins(proj
         ("worktree.auto_sync", "false"),
         ("gates.unit_tests_scope", "full"),
     )
-    error, _ = append_config(proj, '[gate.unit_tests]\ncommand = "python check.py"\n')
+    command = shlex.join((sys.executable, "check.py"))
+    error, _ = append_config(proj, f'[gate.unit_tests]\ncommand = "{command}"\n')
     assert not error
     _fake_fleet(monkeypatch)
     expected = _workload(proj)
