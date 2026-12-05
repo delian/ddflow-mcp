@@ -24,7 +24,17 @@ def test_new_private_dir_has_the_exact_mode_under_a_restrictive_umask(tmp_path):
 def test_new_private_dir_never_reuses_an_existing_path(tmp_path):
     target = tmp_path / "taken"
     target.mkdir()
-    with pytest.raises(
-        OSError
-    ):  # FileExistsError natively; a plain OSError from the isolated child
+    with pytest.raises(FileExistsError):
         FS.new_private_dir(str(target), 0o700)
+
+
+def test_the_fallback_branch_also_refuses_an_existing_path_and_names_it(tmp_path, monkeypatch):
+    """Without an execute-only open the child's mkdir refuses: a plain OSError naming the failure."""
+    for option in ("O_PATH", "O_EXEC", "O_SEARCH"):
+        monkeypatch.delattr(os, option, raising=False)
+    target = tmp_path / "taken"
+    target.mkdir()
+    (target / "keep").write_text("peer data\n")
+    with pytest.raises(OSError, match="File exists|isolated capture directory creation failed"):
+        FS.new_private_dir(target, 0o700)
+    assert (target / "keep").read_text() == "peer data\n"
