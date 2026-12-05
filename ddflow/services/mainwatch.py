@@ -22,14 +22,16 @@ function.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from ..adapters.clock import DEFAULT as CLOCK
 from ..core.digest import content_digest
 from ..infra import worktree as W
 from . import baseline_store as BS
 from . import ci as CI
+from .ci import deferred_run as DR
 from .gates.defs import load_gates
 
 GREEN = "green"
@@ -553,7 +555,7 @@ def current(repo: Path, cfg: Any, st: Any, branch: str = "") -> MainState:
         result = W.git(repo, "merge-base", "--is-ancestor", sha, head)
         return result.ok if result.code in (0, 1) else None
 
-    return evaluate(
+    state = evaluate(
         st,
         cfg,
         head=head,
@@ -563,6 +565,24 @@ def current(repo: Path, cfg: Any, st: Any, branch: str = "") -> MainState:
         check_scope=check_scope,
         bug_scope=bug_scope(repo, branch, default),
     )
+    return _awaiting_run(repo, cfg, state)
+
+
+def _awaiting_run(repo: Path, cfg: Any, state: MainState) -> MainState:
+    """An unknown main with a deferred whole-suite run pending says so (status, doctor, brief):
+    the run is what will settle it. Never raises; a store that cannot be read says nothing."""
+    if state.state != UNKNOWN or cfg.ci.full_suite_interval_s <= 0:
+        return state
+    try:
+        pending = DR.store_for(repo).requests()
+        line = DR.awaiting_line(
+            pending, now=CLOCK.wall(), max_wait_s=float(cfg.ci.full_suite_max_wait_s)
+        )
+    except (OSError, ValueError, OverflowError) as exc:
+        # unreadable (or a row no time can be made of) is not "nothing pending": say so
+        note = f"the deferred-run store cannot be read now ({type(exc).__name__}): a full run may be pending"
+        return replace(state, why="; ".join(filter(None, (state.why, note))))
+    return replace(state, why=line) if line else state
 
 
 # ---- what `merge` does with it -------------------------------------------------------------
