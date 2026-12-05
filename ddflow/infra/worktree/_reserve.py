@@ -12,7 +12,6 @@ then finds no tree and makes a new one -- exactly what the global lock gave, for
 from __future__ import annotations
 
 import contextlib
-import shutil
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -61,7 +60,7 @@ def forget_registration(root: Path, tree: Path) -> str:
         if (admin / "locked").exists():
             return f"its registration {admin} is locked (`git worktree unlock` first)"
         try:
-            shutil.rmtree(admin)
-        except OSError as exc:
+            fsio.rmtree_owned(admin, ignore_errors=False)
+        except (OSError, ValueError) as exc:
             return f"its registration {admin} could not be removed: {exc}"
     return ""
