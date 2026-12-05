@@ -113,3 +113,13 @@ def test_the_kind_is_registered_with_its_handler():
 
     assert FI.KIND in HANDLERS
     assert FI.KIND in EK.EVENT_KINDS
+
+
+def test_the_text_line_keeps_every_id_whole_past_one_value_cap(repo):
+    run_cli(repo, "init", agent="controller")
+    long_value = "v" * FI.VALUE_CAP
+    for kind in ("one", "two", "three"):
+        assert _foreign(repo, "L1", "paseo", kind, long_value)[0] == 0
+    code, out, _ = run_cli(repo, "lanes", "--all", agent="controller")
+    assert f"paseo/three={long_value}" in out
+    assert out.count(long_value) == 3

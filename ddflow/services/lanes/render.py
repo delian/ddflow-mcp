@@ -49,10 +49,11 @@ def _row(ln: Lane, now: float) -> tuple[str, ...]:
 
 
 def _foreign_line(ln: Lane) -> list[str]:
-    """The lane's foreign ids on one line (CP-foreign-ids), or nothing."""
+    """The lane's foreign ids on one line (CP-foreign-ids), or nothing. Each label is already safe
+    (tokens and a `safe` value), so the join is not cut at the one-value cap."""
     if not ln.foreign_ids:
         return []
-    return [f"  {safe(ln.name)}: foreign {safe(', '.join(f.label() for f in ln.foreign_ids))}"]
+    return [f"  {safe(ln.name)}: foreign {', '.join(f.label() for f in ln.foreign_ids)}"]
 
 
 def render_ledger(lanes: Sequence[Lane], now: float, footer: str = "") -> str:

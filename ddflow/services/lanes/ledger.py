@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
+import ddflow.services.lanes.foreign_ids as FI
 import ddflow.services.lanes.states as S
 
 from ...config import Config
@@ -19,7 +20,6 @@ from ...core.records import Item, State
 from ...core.schedule import Plan
 from .. import waiting as WG
 from ..gates import pipeline_for, required_gates
-import ddflow.services.lanes.foreign_ids as FI
 from .chain_records import ADVANCED, ASSIGNED, Assignment, ChainLedger
 from .chain_records import ENDED as CHAIN_ENDED
 from .ended import CLASSES, UNCHECKED, ends_by_lane_item, move_for
