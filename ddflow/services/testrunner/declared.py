@@ -125,7 +125,7 @@ def _sub(template: str, command: str, ids: Sequence[str], sep: str = " ") -> str
 
 
 def _separator_at(command: str) -> int:
-    """The index of the first ` -- ` of ``command`` that is outside quotes, else -1 (a quoted
+    """The index of the first bare ` --` word of ``command`` that is outside quotes, else -1 (a quoted
     ` -- ` is an argument's text, not the option terminator)."""
     quote = ""
     skip = False
@@ -138,7 +138,7 @@ def _separator_at(command: str) -> int:
             quote = "" if ch == quote else quote
         elif ch in "'\"":
             quote = ch
-        elif command.startswith(" -- ", i):
+        elif command.startswith(" --", i) and command[i + 3 : i + 4] in ("", " ", "\t"):
             return i
     return -1
 

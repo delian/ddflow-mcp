@@ -547,3 +547,21 @@ def test_a_console_test_failing_with_a_console_message_is_still_a_failure():
 
     text = "  ● Console\n\n    console.error: boom\n      at stack\n"
     assert [r["id"] for r in jest(text)] == ["Console"]
+
+
+def test_a_trailing_separator_still_gets_the_option_before_it():
+    from ddflow.services.testrunner.declared import _with_option
+
+    assert _with_option("cargo test --", "--no-fail-fast") == "cargo test --no-fail-fast --"
+    assert _with_option("cargo test -- ", "--no-fail-fast") == "cargo test --no-fail-fast -- "
+    assert _with_option("cargo test --release", "--no-fail-fast") == (
+        "cargo test --release --no-fail-fast"
+    )
+
+
+def test_a_pytest_run_that_only_deselected_or_skipped_ran_nothing():
+    assert PYTEST.ran_nothing("2 deselected in 0.1s\n")
+    assert PYTEST.ran_nothing("0 passed, 2 deselected in 0.1s\n")
+    assert PYTEST.ran_nothing("1 skipped in 0.1s\n")
+    assert not PYTEST.ran_nothing("1 passed, 2 deselected in 0.1s\n")
+    assert not PYTEST.ran_nothing("1 failed, 1 skipped in 0.1s\n")

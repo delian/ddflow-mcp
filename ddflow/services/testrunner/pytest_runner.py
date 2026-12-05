@@ -374,7 +374,9 @@ class PytestRunner:
         ):  # the summary line, not a test's own output
             return True
         found = counts_of(last_count_line(text))
-        return bool(found) and sum(found.values()) == 0
+        # deselected and skipped tests did not run: only an executed verdict means pytest ran one
+        executed = sum(n for kind, n in found.items() if kind not in ("deselected", "skipped"))
+        return bool(found) and executed == 0
 
     def unfiltered(self, command: str) -> str:
         return f"{command} -m ''"
