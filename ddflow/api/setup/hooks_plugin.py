@@ -30,7 +30,8 @@ def launchers() -> list[dict]:
             "argv": [str(launch_python()), "-m", "ddflow"],
             "env": {"PYTHONPATH": str(launch_parent())},
         }
-    return [first, {"argv": ["ddflow"]}]
+    # every candidate ends in the subcommand: the plugin appends `<event> --harness <id>`
+    return [{**c, "argv": [*c["argv"], "hooks", "run"]} for c in (first, {"argv": ["ddflow"]})]
 
 
 def apply(repo: Path, h: Harness, action: str) -> O.Outcome:

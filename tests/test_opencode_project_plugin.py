@@ -32,10 +32,10 @@ def approved(harness, digest=None, human=True):
 
 def test_render_values_are_data_not_code():
     out = PP.render(
-        [{"argv": ['x"; throw 1; "']}], 'a"b', {"stop": "session.idle", "pre_tool": "t"}
+        [{"argv": ['x\\"; throw 1; "']}], 'a"b', {"stop": "session.idle", "pre_tool": "t"}
     )
-    assert '"x\\"; throw 1; \\""' in out and '"a\\"b"' in out
-    assert "sh" not in PP.TEMPLATE.split("spawnSync(")[1].split(",")[0]  # no shell
+    assert json.dumps('x\\"; throw 1; "') in out and '"a\\"b"' in out
+    assert "shell:" not in PP.TEMPLATE and '"sh"' not in PP.TEMPLATE  # no shell
     assert '"stop": "session.idle"' in out and "pre_tool" not in out  # not routed
     with pytest.raises(ValueError):
         PP.render([], "a", EVENTS)
@@ -161,3 +161,22 @@ def test_unknown_action_and_empty_dir_never_delete_or_write_in_the_root(tmp_path
     assert HP.apply(tmp_path, h, "status").exit == 1 and f.exists()
     with pytest.raises(ValueError):
         PP.path_for(tmp_path, "")
+
+
+def test_launchers_reach_the_real_hooks_run_command(tmp_path):
+    """The fake-ddflow test cannot catch a wrong subcommand: run the REAL first launcher."""
+    import os
+    import subprocess
+
+    from ddflow.api.setup import hooks_plugin as HP
+
+    for c in HP.launchers():
+        assert c["argv"][-2:] == ["hooks", "run"]
+    first = HP.launchers()[0]
+    got = subprocess.run(
+        [*first["argv"], "session_start", "--harness", "kilo", "--dry-run"],
+        input='{"session_id": "s1"}', capture_output=True, text=True, timeout=120, cwd=tmp_path,
+        env={**os.environ, **first.get("env", {})},
+    )  # fmt: skip
+    assert got.returncode == 0, got.stderr
+    assert "unknown event" not in got.stderr + got.stdout
