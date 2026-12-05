@@ -300,6 +300,24 @@ class Store:
 
         self._change(edit)
 
+    def add_missing(self, requests: Sequence[Request]) -> int:
+        """Add the requests of items the store holds none for, in one locked change; how many."""
+        added = 0
+
+        def edit(data: dict[str, Any]) -> dict[str, Any]:
+            nonlocal added
+            rows = self._rows(data)
+            held = {r.get("item") for r in rows}
+            for request in requests:
+                if request.item not in held:
+                    rows.append({"item": request.item, "sha": request.sha, "at": request.at})
+                    held.add(request.item)
+                    added += 1
+            return {**data, "requests": rows} if added else data
+
+        self._change(edit)
+        return added
+
     def settle(self, items: Sequence[str]) -> None:
         gone = set(items)
         self._change(

@@ -36,6 +36,7 @@ from .. import observed_globs as OG
 from .. import review_exclude as RX
 from ..cadence import phase_overdue
 from ..docsonly import diff_is_docs_only, diff_is_trivial
+from ..gates import deferred_outcome as DO
 from ..gates import reviewers as GR
 from ..gates.evidence import head_of
 from ..gates.evidence import tree_being_completed as _tree_being_completed
@@ -187,6 +188,12 @@ def _reported_bug_warnings(state: State, cfg: Config, item_id: str) -> list[str]
     ]
 
 
+def _deferred_ci_settles(cfg: Config, it: Item, gate: str) -> bool:
+    """A deferred `ci` partial (its whole suite left to the scheduled run) is settled while that
+    run is still scheduled: with the deferral off nothing would ever settle it."""
+    return gate == "ci" and cfg.ci.full_suite_interval_s > 0 and DO.awaits_deferred_run(it)
+
+
 def _unsettled(
     cfg: Config, it: Item, excused, s, required, state: State | None = None
 ) -> list[str]:
@@ -201,6 +208,7 @@ def _unsettled(
         and not (
             CO.skipped_ok(cfg, it, excused, g)
             or it.gate_satisfied(g, True)
+            or _deferred_ci_settles(cfg, it, g)
             or (state is not None and GA.accepted(state, it, g, cfg).ok)
         )
     ]
