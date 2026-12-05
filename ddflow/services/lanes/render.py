@@ -68,6 +68,10 @@ def render_ledger(lanes: Sequence[Lane], now: float, footer: str = "") -> str:
         if ln.claim:
             lines.append(f"  {safe(ln.name)}: {safe(ln.claim)}")
         lines += [f"  {safe(ln.name)}: {safe(w)}" for w in ln.waits]
+        if ln.foreign_ids:
+            lines.append(
+                f"  {safe(ln.name)}: foreign {', '.join(f.label() for f in ln.foreign_ids)}"
+            )
     text = "\n".join(lines) if lanes else "no lanes active in the window"
     return f"{text}\n{footer}" if footer else text
 

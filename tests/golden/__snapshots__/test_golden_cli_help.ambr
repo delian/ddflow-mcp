@@ -1970,10 +1970,10 @@
 # ---
 # name: test_help[ddflow lanes]
   '''
-  usage: ddflow lanes [-h] [--approval APPROVAL] [--coordinator] [--all] [--item ITEM] [--text TEXT_OR_ITEMS] [--text-file TEXT_FILE] [--agent-id AGENT_ID] [--brief-path BRIEF_PATH] [--epoch EPOCH] [--tail TAIL] [--since SINCE] [--kind KIND] [--max-tokens MAX_TOKENS] [--check] [--reason REASON] [--restore RESTORE] [--cmd CMD] [--attach] [--watch] [{state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive,owners,adopt,assign,log,pty,parked,park,discard}] [lane]
+  usage: ddflow lanes [-h] [--approval APPROVAL] [--coordinator] [--all] [--item ITEM] [--text TEXT_OR_ITEMS] [--text-file TEXT_FILE] [--agent-id AGENT_ID] [--brief-path BRIEF_PATH] [--epoch EPOCH] [--tail TAIL] [--since SINCE] [--backend BACKEND] [--kind KIND] [--max-tokens MAX_TOKENS] [--check] [--reason REASON] [--restore RESTORE] [--cmd CMD] [--attach] [--watch] [{state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive,owners,adopt,assign,foreign,log,pty,parked,park,discard}] [lane]
   
   positional arguments:
-    {state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive,owners,adopt,assign,log,pty,parked,park,discard}
+    {state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive,owners,adopt,assign,foreign,log,pty,parked,park,discard}
                           state (default), brief <lane>, advise, lead, fleet, resume [<lane>] (no
                           lane: the RESUME LANES plan), ended, owners, adopt <lane>, log <lane>, pty
                           <lane>, parked, park <item>, discard <item> or approve <template>
@@ -1992,7 +1992,8 @@
     --item ITEM           with --coordinator: an item whose blocked-by chain to show; with
                           directive: the lane's item
     --text, --items TEXT_OR_ITEMS
-                          directive prompt, log filter, or ordered item ids for assign
+                          directive prompt, log filter, ordered item ids for assign, or the handle
+                          value for foreign
     --text-file TEXT_FILE
                           with directive: read the prompt from this file instead of --text
     --agent-id, --handle AGENT_ID
@@ -2003,9 +2004,12 @@
                           it moved; 0 = no owner yet)
     --tail TAIL           with log: how many of the newest frames to show ([lane_io] tail)
     --since SINCE         with log: only frames after this sequence number
-    --kind KIND           with log: only these directions or kinds (comma list: in, out, meta,
-                          stdout, stderr, prompt, start, exit, marker, truncated, pty); with pty:
-                          status, send, stop or redraw
+    --backend BACKEND     with foreign: the lane backend that owns the handle (a plain token: paseo,
+                          tmux, orca, ...)
+    --kind KIND           with foreign: what the handle names (agent-id, session-id, terminal,
+                          target, ...); with log: only these directions or kinds (comma list: in,
+                          out, meta, stdout, stderr, prompt, start, exit, marker, truncated, pty);
+                          with pty: status, send, stop or redraw
     --max-tokens MAX_TOKENS
                           with log: most tokens to render ([lane_io] max_tokens)
     --check               with log: walk the whole hash chain and the anchors in the event log, and

@@ -494,6 +494,7 @@ chain_sticky = true
 chain_max_items = 6
 chain_max_est_tokens = 0
 chain_exclude_globs = []
+foreign_ids_max = 16
 chain_max_rows = 20
 park = true
 auto_resume = "advise"
