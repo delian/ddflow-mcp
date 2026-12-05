@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "test_runner.pass_regex"
+new = "\"\""
+why = "The test command is read through a runner port (D-generic-test-runner-2026-12-03): pytest is one adapter, and Go, Cargo, Jest, CTest and a declared runner use the same proof, bisect and deferred run."
+impact = "additive"

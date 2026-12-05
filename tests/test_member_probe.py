@@ -11,6 +11,8 @@ import pytest
 
 from ddflow.services.ci import member_probe as MP
 
+PYTEST = MP.TRN.PYTEST
+
 FAILING = ["tests/test_x.py::test_x"]
 
 
@@ -173,22 +175,22 @@ def test_commit_members_reads_the_first_parent_range(repo):
 )  # fmt: skip
 def test_the_default_runner_reads_pytest_honestly(repo, body, expected):
     (repo / "tests/test_x.py").write_text(body, encoding="utf-8")
-    run = MP.pytest_runner(f"{sys.executable} -m pytest -q -p no:cacheprovider", None)
+    run = MP.command_runner(f"{sys.executable} -m pytest -q -p no:cacheprovider", None)
     assert run(repo, FAILING) is expected
 
 
 def test_the_default_runner_passes_a_test_the_tree_does_not_have_yet(repo):
-    run = MP.pytest_runner(f"{sys.executable} -m pytest -q -p no:cacheprovider", None)
+    run = MP.command_runner(f"{sys.executable} -m pytest -q -p no:cacheprovider", None)
     assert run(repo, ["tests/test_later.py::test_new"]) is True
 
 
 def test_a_test_not_yet_in_its_file_does_not_read_as_failing(repo):
-    run = MP.pytest_runner(f"{sys.executable} -m pytest -q -p no:cacheprovider", None)
+    run = MP.command_runner(f"{sys.executable} -m pytest -q -p no:cacheprovider", None)
     assert run(repo, ["tests/test_x.py::test_added_later"]) is True
 
 
 def test_a_command_that_is_not_pytest_cannot_probe(repo):
-    run = MP.pytest_runner("make test", None)
+    run = MP.command_runner("make test", None)
     assert run(repo, FAILING) is None
 
 
@@ -288,11 +290,11 @@ def test_a_test_moved_by_a_later_change_does_not_clear_the_one_that_broke_it(rep
         ({"exit": 3, "failed_tests": []}, ["tests/test_b.py::test_y"], None),
     ],
 )  # fmt: skip
-def test_the_verdict_matches_failures_to_what_was_asked(ev, wanted, expected):
-    assert MP._verdict("failed", ev, wanted) is expected
+def test_the_verdict_matches_failures_to_the_ask(ev, wanted, expected):
+    assert MP._verdict(PYTEST, "failed", ev, wanted) is expected
 
 
-def test_ddflow_bisect_members_needs_the_placeholder_too(repo):
+def test_bisect_members_needs_the_placeholder_too(repo):
     from ddflow.api import bisect as API
 
     out = API.bisect(repo, FAILING[0], "pytest -q", members="HEAD..HEAD")
@@ -314,7 +316,7 @@ def test_only_the_placeholder_is_taken_out_of_the_command(monkeypatch, repo):
     seen: list[str] = []
     monkeypatch.setattr(
         API.MP,
-        "pytest_runner",
+        "command_runner",
         lambda command, cfg, **kw: seen.append(command) or (lambda t, i: True),
     )
     API.bisect(
@@ -330,8 +332,8 @@ def test_an_unrelated_failure_beside_a_widened_ask_is_never_a_pass():
         {"exit": 1, "failed_tests": []},  # a summary that could not be parsed
         {"exit": 1, "failed_tests": ["tests/a.py::other"], "failed_tests_more": 3},
     ):
-        assert MP._verdict("failed", ev, wanted) is None
-    assert MP._verdict("passed", {}, wanted) is True
+        assert MP._verdict(PYTEST, "failed", ev, wanted) is None
+    assert MP._verdict(PYTEST, "passed", {}, wanted) is True
 
 
 def test_a_fractional_timeout_is_kept_not_dropped(monkeypatch, repo):
@@ -342,7 +344,7 @@ def test_a_fractional_timeout_is_kept_not_dropped(monkeypatch, repo):
         return "passed", {}
 
     monkeypatch.setattr(MP.G, "run_command_gate", fake)
-    run = MP.pytest_runner(f"{sys.executable} -m pytest -q", None, timeout_s=0.5)
+    run = MP.command_runner(f"{sys.executable} -m pytest -q", None, timeout_s=0.5)
     assert run(repo, FAILING) is True
     assert seen == [1]
 
@@ -354,7 +356,7 @@ def test_a_quoted_placeholder_is_a_placeholder(cmd, monkeypatch, repo):
     seen: list[str] = []
     monkeypatch.setattr(
         API.MP,
-        "pytest_runner",
+        "command_runner",
         lambda command, cfg, **kw: seen.append(command) or (lambda t, i: True),
     )
     API.bisect(repo, FAILING[0], cmd, members="HEAD..HEAD")
@@ -426,7 +428,7 @@ def test_a_config_only_commit_is_a_member_but_a_log_only_commit_is_not(repo):
 def test_a_wrapper_is_never_swapped_for_plain_pytest(repo):
     (repo / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
     for wrapper in ("make test", "tox -e py311 --"):
-        assert MP.pytest_runner(wrapper, None)(repo, FAILING) is None
+        assert MP.command_runner(wrapper, None)(repo, FAILING) is None
 
 
 def test_a_range_over_diverged_history_is_refused(repo):
@@ -480,19 +482,19 @@ def test_a_rename_into_the_records_is_still_a_change(repo):
     "cmd",
     ["make test", "tox -e py311 --", "uv run tox"],
 )
-def test_a_command_that_never_names_pytest_is_not_pytest(cmd):
-    assert MP._names_pytest(cmd) is False
+def test_a_command_without_pytest_is_not_pytest(cmd):
+    assert PYTEST.recognizes(cmd) is False
 
 
 @pytest.mark.parametrize(
     "cmd",
     ["pytest -q", "uv run --with pytest-xdist pytest -q", "python -m pytest", "FOO=1 pytest -q"],
 )
-def test_pytest_and_its_runners_are_pytest(cmd):
-    assert MP._names_pytest(cmd) is True
+def test_pytest_and_runners_are_pytest(cmd):
+    assert PYTEST.recognizes(cmd) is True
 
 
-def test_a_directory_that_starts_with_dots_is_inside_the_repository(repo):
+def test_a_dotted_directory_is_inside_the_repository(repo):
     from ddflow.api import bisect as API
 
     assert API._relative(repo, f"{repo}/..fixtures/test_x.py::t") == "..fixtures/test_x.py::t"
@@ -548,7 +550,7 @@ def test_a_gate_setting_a_config_only_change_makes_is_read_from_that_tree(repo):
     original = mp.G.run_command_gate
     mp.G.run_command_gate = fake
     try:
-        run = MP.pytest_runner(f"{sys.executable} -m pytest -q", None)
+        run = MP.command_runner(f"{sys.executable} -m pytest -q", None)
         assert run(repo, FAILING) is True
     finally:
         mp.G.run_command_gate = original
@@ -734,7 +736,7 @@ def test_a_new_failure_is_found_beside_one_that_failed_before_the_range(repo):
 
 
 def test_a_parameter_text_elsewhere_in_the_file_is_not_the_case(repo):
-    run = MP.pytest_present(f"{sys.executable} -m pytest -q -p no:cacheprovider", None)
+    run = MP.command_present(f"{sys.executable} -m pytest -q -p no:cacheprovider", None)
     body = (
         "import pytest\n\n@pytest.mark.parametrize('n', [0])\ndef test_x(n):\n    assert n != 1\n"
     )
@@ -745,11 +747,11 @@ def test_a_parameter_text_elsewhere_in_the_file_is_not_the_case(repo):
 
 
 @pytest.mark.parametrize("cmd", ["python -W error -m pytest -q", "python -X dev -m pytest"])
-def test_python_options_with_values_before_pytest_are_still_pytest(cmd):
-    assert MP._names_pytest(cmd) is True
+def test_python_options_before_pytest_still_pytest(cmd):
+    assert PYTEST.recognizes(cmd) is True
 
 
-def test_a_change_that_supplies_one_test_and_is_needed_for_another_failure_stays_a_culprit(repo):
+def test_a_change_supplying_one_test_needed_for_another_failure_stays_a_culprit(repo):
     base, members = range_of(repo, 2)  # item1 supplies id_new and carries a latent defect
 
     def run(tree: Path, ids: list[str]) -> bool | None:
@@ -806,7 +808,7 @@ def test_a_collection_that_did_not_finish_proves_nothing_absent(monkeypatch, rep
         return "failed", {}
 
     monkeypatch.setattr(MP.G, "run_command_gate", broken)
-    present = MP.pytest_present(f"{sys.executable} -m pytest", None)
+    present = MP.command_present(f"{sys.executable} -m pytest", None)
     assert present(repo, ["tests/test_x.py::test_x[1]"]) is None
 
 
@@ -821,13 +823,13 @@ def test_the_exit_four_fallback_and_the_collection_take_from_the_same_cap(monkey
 
     monkeypatch.setattr(MP.G, "run_command_gate", usage_error)
     budget = MP.Budget(1)
-    run = MP.pytest_runner(f"{sys.executable} -m pytest", None, budget=budget)
+    run = MP.command_runner(f"{sys.executable} -m pytest", None, budget=budget)
     budget.take()  # the probe's own run is the one unit there is
     with pytest.raises(MP._Stop) as stop:
         run(repo, ["tests/test_x.py::test_x[1]"])
     assert stop.value.state == MP.CAP
     assert len(calls) == 1  # the fallback was never launched
-    present = MP.pytest_present(f"{sys.executable} -m pytest", None, budget=budget)
+    present = MP.command_present(f"{sys.executable} -m pytest", None, budget=budget)
     with pytest.raises(MP._Stop):
         present(repo, ["tests/test_x.py::test_x[1]"])
     assert len(calls) == 1
@@ -883,7 +885,7 @@ def test_a_selection_option_of_the_command_does_not_hide_a_case_from_collection(
         "@pytest.mark.parametrize('n', [0, 1])\ndef test_x(n):\n    pass\n"
     )
     (repo / "tests/test_x.py").write_text(body, encoding="utf-8")
-    present = MP.pytest_present(f"{sys.executable} -m pytest -q -k keep -p no:cacheprovider", None)
+    present = MP.command_present(f"{sys.executable} -m pytest -q -k keep -p no:cacheprovider", None)
     assert present(repo, ["tests/test_x.py::test_x[1]"]) is True
     assert present(repo, ["tests/test_x.py::test_x[7]"]) is False
 
@@ -929,7 +931,7 @@ def test_a_selection_option_of_the_command_cannot_deselect_the_victim(monkeypatc
         return "passed", {}
 
     monkeypatch.setattr(MP.G, "run_command_gate", fake)
-    run = MP.pytest_runner(f"{sys.executable} -m pytest -q -k other", None)
+    run = MP.command_runner(f"{sys.executable} -m pytest -q -k other", None)
     assert run(repo, FAILING) is True
     assert seen and seen[0].endswith("-m '' -k ''")  # the later -k wins: nothing is deselected
 
@@ -956,7 +958,7 @@ def test_a_deselect_option_of_the_command_cannot_hide_a_victim(monkeypatch, repo
         return "passed", {}
 
     monkeypatch.setattr(MP.G, "run_command_gate", fake)
-    run = MP.pytest_runner(
+    run = MP.command_runner(
         f"{sys.executable} -m pytest -q --deselect tests/test_x.py::test_x --deselect=other", None
     )
     assert run(repo, FAILING) is True
@@ -967,12 +969,60 @@ def test_a_deselect_option_cannot_hide_a_case_from_collection(repo):
     body = "import pytest\n\n@pytest.mark.parametrize('n', [0, 1])\ndef test_x(n):\n    pass\n"
     (repo / "tests/test_x.py").write_text(body, encoding="utf-8")
     cmd = f"{sys.executable} -m pytest -q -p no:cacheprovider --deselect tests/test_x.py::test_x[1]"
-    present = MP.pytest_present(cmd, None)
+    present = MP.command_present(cmd, None)
     assert present(repo, ["tests/test_x.py::test_x[1]"]) is True
 
 
 def test_a_parameter_the_tree_lacks_is_unknown_not_preexisting_when_a_sibling_fails(repo):
     body = "import pytest\n\n@pytest.mark.parametrize('n', ['old'])\ndef test_x(n):\n    assert False\n"
     (repo / "tests/test_x.py").write_text(body, encoding="utf-8")
-    run = MP.pytest_runner(f"{sys.executable} -m pytest -q -p no:cacheprovider", None)
+    run = MP.command_runner(f"{sys.executable} -m pytest -q -p no:cacheprovider", None)
     assert run(repo, ["tests/test_x.py::test_x[new]"]) is None  # the sibling's failure is not its
+
+
+def _listing(monkeypatch, out: str, outcome: str = "passed") -> list[str]:
+    calls: list[str] = []
+
+    def fake(gdef, tree, **kw):
+        calls.append(gdef.command)
+        kw["keep_output"](out)
+        return outcome, {}
+
+    monkeypatch.setattr(MP.G, "run_command_gate", fake)
+    return calls
+
+
+def test_a_declared_runner_proves_a_new_test_absent_from_its_listing(monkeypatch, repo):
+    # go: the base predates TestNew, so `go test -list` names nothing: absent, as for pytest
+    calls = _listing(monkeypatch, "ok  \tpkg\t0.01s\n")
+    present = MP.command_present("go test ./...", None)
+    assert present(repo, ["TestNew"]) is False
+    assert "-list" in calls[0]
+
+
+def test_a_declared_runner_finds_a_listed_test_and_its_subtests(monkeypatch, repo):
+    _listing(monkeypatch, "TestOld\nok  \tpkg\t0.01s\n")
+    present = MP.command_present("go test ./...", None)
+    assert present(repo, ["TestOld"]) is True
+    assert present(repo, ["TestNew"]) is False  # a non-empty listing that lacks it
+    # a listing stops at the parent: a subtest of a listed test is neither proven nor refuted
+    assert present(repo, ["TestOld/sub"]) is None
+
+
+def test_a_declared_runner_without_a_collect_command_leaves_it_to_the_run(monkeypatch, repo):
+    calls = _listing(monkeypatch, "")
+    present = MP.command_present("cargo test", None)
+    assert present(repo, ["tests::new"]) is True  # nothing can prove absence: the run decides
+    assert calls == []
+
+
+def test_a_declared_listing_that_did_not_finish_proves_nothing(monkeypatch, repo):
+    _listing(monkeypatch, "", outcome="failed")
+    present = MP.command_present("go test ./...", None)
+    assert present(repo, ["TestNew"]) is None
+
+
+def test_a_definitely_absent_id_decides_over_an_undecidable_subtest(monkeypatch, repo):
+    _listing(monkeypatch, "TestOld\nok  \tpkg\t0.01s\n")
+    present = MP.command_present("go test ./...", None)
+    assert present(repo, ["TestOld/sub", "TestNew"]) is False

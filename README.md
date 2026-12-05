@@ -247,7 +247,7 @@ every tool's declared result schema; `tests/golden/json/result_schemas.json` pin
 
 ## Table of contents
 
-<!-- ddflow:begin README/toc sha=1392ab1ee7aa -->
+<!-- ddflow:begin README/toc sha=67e6a1304248 -->
 - [Instruction for an agent reader](#instruction-for-an-agent-reader)
 - [Everything is yours to change, per project](#everything-is-yours-to-change-per-project)
 - [Introduction](#introduction)
@@ -261,6 +261,7 @@ every tool's declared result schema; `tests/golden/json/result_schemas.json` pin
 - [The default workflow at a glance](#the-default-workflow-at-a-glance)
 - [Why it is built this way](#why-it-is-built-this-way)
 - [Where the rest lives](#where-the-rest-lives)
+  - [Bounded recovery controls](#bounded-recovery-controls)
 - [Generated reference tables](#generated-reference-tables)
   - [Every command](#every-command)
   - [Agent portability](#agent-portability)
@@ -496,6 +497,12 @@ The README is the front door. The reference lives in `docs/guide/`, one file per
 - [Crash recovery](docs/guide/upgrading.md#crash-recovery)
 - [Reconstruction from logs alone](docs/guide/upgrading.md#reconstruction-from-logs-alone)
 - [Reading the log, and why it is never compacted](docs/guide/upgrading.md#reading-the-log-and-why-it-is-never-compacted)
+
+### Bounded recovery controls
+
+`recover` also accepts an optional protocol clock for Python integrations, with the default unchanged; triage, operator decisions and resume timestamps use that one selected clock. `ddflow recover --all --plan` shows every proposal and command; `ddflow recover --all --apply` acts only on fenced SAFE_AUTO actions. PROPOSE and OPERATOR remain proposals. Adopted, live, foreign, or unmeasurable trees never authorize automatic abandonment. A qualifying dirty stale backlog may be abandoned only after the exact claim/tree match is revalidated and the dirty diff is exported; new post-scan content or HEAD changes stop the action. `[recover]` can be changed through file, CLI, MCP and prompt: `enabled`, `auto` (`safe` or `propose`), `max_attempts`, `abandon_stale_behind`, `grace_s`, `breaker_failures`, and `breaker_window_s`.
+
+An actual expiry/resume is counted once per exact lease-event identity via `recovery.resumed`; existing legacy `lease.expired` history already represents that attempt, so backfill does not move its deadline. An unrelated job or repeated apply is not another attempt. Each item's cap is independent. After that attempt's `grace_s`, missing a real gate/merge/branch-sync verdict is a failure, not a healthy or passing state; `gate.unavailable` is not a verdict and never counts as progress. The breaker window is anchored to each attempt's `at + grace_s` deadline, with one shared evidence fold per evaluation. Sufficient failures within `breaker_window_s` open the circuit and stop new safe effects. Undated evidence yields an immediate, item-scoped operator review with a resumer, inspection command and zero automatic retries. It does not stop unrelated dated recovery or infer health or a permanent failure. A known cap's deadline is derived from the latest observed attempt plus `grace_s`, not reset by rereading the plan. An exhausted cap returns a structured `operator_actions` entry with a resumer, the next claim-approval call, a review deadline and zero automatic retries. Plan and apply surfaces carry the same per-item decisions, and plain apply returns a failure when a safe recovery step fails rather than reporting success. Flock contention or a stop detected after the pre-check is a refusal with `paused` and an exact `stop_reason`; contention also returns `coordination="flock_busy"` in the row. Whole-pass status keeps that cause visible when no safe-action rows exist. Gone-orphan cleanup is the final guarded effect and is skipped on contention or a mid-pass stop, so it cannot append `worktree.removed` while reporting a refusal. `cleanup_error` records a later cleanup failure without marking expired work unapplied: it is exit 1, distinct from paused coordination. When expiry commits but resume bookkeeping or cleanup then fails, `applied` remains true and the command reports the follow-up failure rather than describing expiry as unapplied. Intentional stale/fenced no-ops stay distinct from failures. `.ddflow/local/recovery.stop` or `enabled = false` is the global stop; `auto = "propose"` keeps observation and the exact next action visible without applying effects. A deliberate non-auto mode also reports its reason in `stop_reason` while `paused` stays false. `applied` is the apply-request flag, not a completion certificate; inspect `applied_rows` for recorded, skipped, and failed effects. These controls do not start agents or a background monitor, and are separate from `[recovery] session_start` used when a control session resumes lanes.
 
 **[Parallelism and coordination](docs/guide/parallelism.md)**: Many agents, lanes, adaptive parallelism and one shared server.
 

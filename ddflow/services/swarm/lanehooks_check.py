@@ -97,27 +97,43 @@ def write_tool_matcher(built_in: str, write_tools: Collection[str]) -> str:
     return "|".join((built_in, *configured))
 
 
-def paths_of(payload: Any, write_tools: Collection[str] = ()) -> list[str]:
+def _copilot_paths(
+    payload: dict[str, Any], inp: dict[str, Any], tool_name: str, write_tools: Collection[str]
+) -> list[str] | None:
+    """The paths of a Copilot call: [] for a tool that does not write, the patch's headers for
+    ``apply_patch``; None to read the paths from the arguments like any other dialect."""
+    is_writer = tool_name in (*COPILOT_WRITE_TOOLS, *write_tools)
+    is_editor_view = tool_name == "str_replace_editor" and inp.get("command") == "view"
+    if not is_writer or is_editor_view:
+        return []
+    if tool_name == "apply_patch":
+        texts = inp.values() if inp else (payload["toolArgs"],)
+        named = [n for t in texts if isinstance(t, str) for n in PATCH_HEADER.findall(t)]
+        if named:
+            return named
+    return None
+
+
+def paths_of(
+    payload: Any,
+    write_tools: Collection[str] = (),
+    args: dict[str, Any] | None = None,
+    tool: str = "",
+) -> list[str]:
     """File paths a tool call may write, read from its arguments (`tool_args`); for Copilot's
     ``apply_patch`` also from the patch's headers, in a bare patch text or a field of one."""
-    inp = tool_args(payload)
+    inp = args or tool_args(payload)
     tool_name = (
         str(payload.get("tool_name") or payload.get("toolName") or "")
         if isinstance(payload, dict)
         else ""
-    )
+    ) or tool
     if tool_name.lower() in READ_TOOLS:
         return []
     if isinstance(payload, dict) and "toolArgs" in payload:
-        is_writer = tool_name in (*COPILOT_WRITE_TOOLS, *write_tools)
-        is_editor_view = tool_name == "str_replace_editor" and inp.get("command") == "view"
-        if not is_writer or is_editor_view:
-            return []
-        if tool_name == "apply_patch":
-            texts = inp.values() if inp else (payload["toolArgs"],)
-            named = [n for t in texts if isinstance(t, str) for n in PATCH_HEADER.findall(t)]
-            if named:
-                return named
+        named = _copilot_paths(payload, inp, tool_name, write_tools)
+        if named is not None:
+            return named
     return [str(inp[k]) for k in PATH_KEYS if isinstance(inp.get(k), str) and inp[k]]
 
 

@@ -8,10 +8,11 @@
   reusing the very same measures `doctor` and `scan` read, never a second detector;
 * applies only SAFE_AUTO actions, each under the recovery flock, re-checking its own
   precondition immediately before acting (time-of-check gap);
-* counts recovery attempts per item (today the fold of `lease.expired`, the honest
-  predecessor of the `recovery.resumed` fold `DX-recovery-guards` will add);
-* reads the kill switch: with `.ddflow/local/recovery.stop` present, an apply refuses
-  (exit 3) instead of running -- the plan keeps printing, a dry run changes nothing.
+* counts each attempt once per exact lease-event identity, across `recovery.resumed`
+  and legacy `lease.expired` evidence, without advancing old grace deadlines;
+* refuses global effects when `[recover].enabled = false`, `.ddflow/local/recovery.stop`
+  exists, or bounded progressless attempts open the circuit. Plans remain readable,
+  and `stop_reason` distinguishes each cause.
 
 All the I/O in one place; everything irreversible is an event append with a
 deterministic key (`L.expire` and `job.ended` already behave that way: folding twice is
@@ -23,18 +24,37 @@ from __future__ import annotations
 import contextlib
 import importlib
 import re
+from dataclasses import replace
 from pathlib import Path
 
 from ..adapters import lifecycle_abandon as abandon_port
 from ..adapters.clock import DEFAULT as CLOCK
-from ..config import Config
+from ..adapters.clock import Clock
+from ..core import recovery_plan as RP
+from ..core.handlers.recovery import merge_legacy_attempts
 from ..infra import fsio
 from ..infra import worktree as W
+from ..infra.log import EventLog
 from ..services import leases as L
 from ..services import mergequeue as MQ
+from ..services import recovery_guards as _guards
 from ..services import treefence as TF
 from ..services.lanes.chain_writes import prepare_terminal_ledger
+from ..services.leases.common import record_expiry_attempt as _record_expiry_attempt
+from ..services.leases.common import record_resume as _record_resume
 from ..services.leases.lifecycle import _drain_remote_drops
+from ..services.leases.model import LeaseError
+
+# Keep the established facade while guard evaluation lives in its cohesive module.
+_attempt_stop = _guards._attempt_stop
+_attempts = _guards._attempts
+_config = _guards._config
+_has_progress = _guards._has_progress
+_progress_index = _guards._progress_index
+attempt_counts = _guards.attempt_counts
+breaker_open = _guards.breaker_open
+guard_facts = _guards.guard_facts
+operator_plan = _guards.operator_plan
 
 #: Marker file that stops `recover --apply` from running anything (plan stays dry).
 KILL_SWITCH = "recovery.stop"
@@ -52,30 +72,73 @@ def kill_switch_path(repo: Path) -> Path:
     return local_dir(repo) / KILL_SWITCH
 
 
-def kill_switch(repo: Path, cfg=None) -> bool:
-    """Is the emergency brake on? Read per pass: the operator can pull it mid-flight.
-
-    D-recovery-one-design names one knob family `[recover]` (enabled kill switch;
-    auto = propose|safe), landed with DX-recovery-guards. Until it exists, the brake is
-    the marker file; once the section ships, its `enabled` is the one answer and the
-    file waits for file-less projects."""
-    rc = getattr(cfg, "recover", None)
-    if rc is not None and hasattr(rc, "enabled"):
-        return not rc.enabled
-    return kill_switch_path(repo).exists()
+def _emergency_stop_reason(repo, cfg) -> str:
+    """Cheap global disable/marker probe, done without reading event history."""
+    cfg = _config(repo, cfg)
+    rc = cfg.recover
+    if not rc.enabled:
+        return "recover.enabled=false"
+    if kill_switch_path(repo).exists():
+        return "recovery.stop present in .ddflow/local"
+    return ""
 
 
-def attempt_counts(log) -> dict[str, int]:
-    """item -> how many times its lease lapsed into recovery so far.
+def _global_stop_reason(repo: Path, cfg=None, log=None, *, clock: Clock | None = None) -> str:
+    """Only a global emergency/circuit stop, not a proposal or operator action mode."""
+    if reason := _emergency_stop_reason(repo, cfg):
+        return reason
+    log = (
+        log
+        if log is not None
+        else EventLog(repo, cache_writes=False, log_cfg=_config(repo, cfg).log)
+    )
+    if breaker_open(log, cfg, evidence=_guard_evidence(log), clock=clock):
+        return "circuit-breaker open"
+    return ""
 
-    Work began here because falling back into the expire-to-claim loop is the loop the
-    cap exists to break; the `recovery.resumed` event lands with DX-recovery-guards and
-    this fold moves with it."""
-    out: dict[str, int] = {}
-    for e in log.read_all():
-        if e.kind == "lease.expired":
-            out[e.subject] = out.get(e.subject, 0) + 1
-    return out
+
+def _mode_stop_reason(repo, cfg) -> str:
+    """Explain a deliberate non-auto mode without making it a global emergency."""
+    mode = _config(repo, cfg).recover.auto
+    if mode == "safe":
+        return ""
+    return f'recover.auto="{mode}" (actions shown, no automatic effects applied)'
+
+
+def stop_reason(repo: Path, cfg=None, log=None, *, clock: Clock | None = None) -> str:
+    """Cause for withheld automatic effects, whether global or deliberate non-auto mode."""
+    return _global_stop_reason(repo, cfg, log, clock=clock) or _mode_stop_reason(repo, cfg)
+
+
+def kill_switch(repo: Path, cfg=None, log=None, *, clock: Clock | None = None) -> bool:
+    """Is any global emergency brake or recovery circuit open? Read per pass/apply."""
+    return bool(_global_stop_reason(repo, cfg, log, clock=clock))
+
+
+def record_resume(log, item: str, lease_event: str, *, clock: Clock | None = None) -> bool:
+    """Record one recovery effect through the caller's clock port, or the default."""
+    return _record_resume(log, item, lease_event, clock=clock)
+
+
+def _guard_evidence(log):
+    """Cache parsed evidence by log mark, never a time-sensitive stop/health verdict."""
+    mark = log.mark()
+    cached = getattr(log, "_recovery_guard_evidence", None)
+    if cached is not None and cached[0] == mark:
+        return cached[1]
+    events = log.read_all()
+    evidence = (_attempts(events), _progress_index(events))
+    log._recovery_guard_evidence = (mark, evidence)
+    return evidence
+
+
+def constrain_actions(actions, cfg, repo):
+    """Allow automatic effects only for 'safe'; every other non-auto mode is shown only."""
+    mode = _config(repo, cfg).recover.auto
+    if mode == "safe":
+        return list(actions)
+    cls = RP.PROPOSE if mode == "propose" else RP.OPERATOR
+    return [replace(a, cls=cls) if a.cls == RP.SAFE_AUTO else a for a in actions]
 
 
 @contextlib.contextmanager
@@ -104,7 +167,17 @@ def job_rows(st, jobs) -> list[dict]:
     return out
 
 
-def apply(repo: Path, log, agent: str, actions, cfg=None) -> list[dict]:
+def apply(
+    repo: Path,
+    log,
+    agent: str,
+    actions,
+    cfg=None,
+    *,
+    status=None,
+    after_effects=None,
+    clock: Clock | None = None,
+) -> list[dict]:
     """Run each SAFE_AUTO action, once, under the flock; PROPOSE/OPERATOR are shown only.
 
     Returns one row per action, IN INPUT ORDER: ``applied`` True/False and what was recorded. An action
@@ -119,39 +192,93 @@ def apply(repo: Path, log, agent: str, actions, cfg=None) -> list[dict]:
     # later fenced action look externally changed. Execution priority does NOT change the
     # public result contract: each result remains at the supplied action's original index.
     ordered = sorted(
-        enumerate(actions), key=lambda pair: pair[1].evidence.get("effect") == "repair_base_ref"
+        enumerate(constrain_actions(actions, cfg, repo)),
+        key=lambda pair: pair[1].evidence.get("effect") == "repair_base_ref",
     )
     results = []
+    status = {} if status is None else status
+    status.clear()
+    emergency = _emergency_stop_reason(repo, cfg)
+    status.update(
+        {
+            "paused": bool(emergency),
+            "stop_reason": emergency or _mode_stop_reason(repo, cfg),
+            "coordination": "",
+        }
+    )
     with pass_lock(repo) as lock:
         if not lock:
+            reason = "another recovery pass holds the flock; nothing ran here"
+            status.update({"paused": True, "stop_reason": reason, "coordination": "flock_busy"})
             return [
                 {
                     "item": a.item,
                     "applied": False,
-                    "note": "another recovery pass holds the flock; nothing ran here",
+                    "note": reason,
+                    "paused": True,
+                    "stop_reason": reason,
+                    "coordination": "flock_busy",
                 }
                 for a in actions
             ]
+        paused_reason = ""
+        attempted = False
         for executed, (position, a) in enumerate(ordered):
-            if kill_switch(repo, cfg):
-                # Re-read per action: the operator can pull the brake mid-pass and the
-                # remaining SAFE_AUTO must stop. The note says which of the two it was.
+            if a.cls != RP.SAFE_AUTO:
+                results.append(
+                    (
+                        position,
+                        {
+                            "item": a.item,
+                            "applied": False,
+                            "note": f"{a.cls} is shown only (no effect is applied)",
+                        },
+                    )
+                )
+                continue
+            if kill_switch(repo, cfg, log, clock=clock):
+                paused_reason = stop_reason(repo, cfg, log, clock=clock) or (
+                    "recovery stop observed; current cause requires inspection"
+                )
+                status.update({"paused": True, "stop_reason": paused_reason})
                 note = (
                     "the kill switch was pulled mid-pass"
-                    if executed
+                    if attempted
                     else "the kill switch is on: nothing ran"
                 )
-                results += [
-                    (index, {"item": x.item, "applied": False, "note": note})
-                    for index, x in ordered[executed:]
-                ]
+                for index, x in ordered[executed:]:
+                    results.append(
+                        (
+                            index,
+                            {
+                                "item": x.item,
+                                "applied": False,
+                                "note": note,
+                                "paused": True,
+                                "stop_reason": paused_reason,
+                            },
+                        )
+                    )
                 break
             try:
-                results.append((position, _one_safe(repo, log, agent, a, L, MQ, cfg)))
+                attempted = True
+                results.append((position, _one_safe(repo, log, agent, a, L, MQ, cfg, clock=clock)))
             except Exception as e:  # one bad step must not sink the pass
                 results.append(
                     (position, {"item": a.item, "applied": False, "note": f"failed: {e!r}"})
                 )
+        if after_effects is not None and not paused_reason:
+            if kill_switch(repo, cfg, log, clock=clock):
+                paused_reason = stop_reason(repo, cfg, log, clock=clock) or (
+                    "recovery stop observed; current cause requires inspection"
+                )
+                status.update({"paused": True, "stop_reason": paused_reason})
+            else:
+                try:
+                    after_effects()
+                    status["cleanup_recorded"] = True
+                except (OSError, ValueError, LeaseError) as error:
+                    status["cleanup_error"] = f"failed: gone-orphan cleanup failed: {error!r}"
     return [row for _position, row in sorted(results)]
 
 
@@ -173,12 +300,6 @@ def fence_actions(repo: Path, st, actions, recoveries) -> None:
             **TF.claim_snapshot(it.lease if it is not None else None),
             **TF.tree_evidence(rec),
         }
-
-
-def _config(repo: Path, cfg):
-    if cfg is not None:
-        return cfg
-    return Config.load(repo)
 
 
 def _lease_fence_problem(log, lease, expected, cfg) -> str:
@@ -235,10 +356,11 @@ def _fence_problem(repo: Path, log, a, cfg, *, st) -> str:
 
 
 def _decision_state(log):
-    """A fold whose private, in-memory mark proves the successful optimistic decision."""
+    """Preserve the verified mark while merging legacy/new attempt evidence."""
     mark = log.mark()
     state = L._fold(log)
     state._recovery_log_mark = mark
+    state._recovery_attempt_evidence = merge_legacy_attempts(state, log.read_all())
     return state
 
 
@@ -249,19 +371,60 @@ def _abandon_decision(log, cfg):
     return state
 
 
-def _expire(repo: Path, log, a, cfg) -> dict:
+def _expire(repo: Path, log, a, cfg, agent: str = "", *, clock: Clock | None = None) -> dict:
     """Expire only the exact expired lease and unchanged tree named by the plan."""
     config = _config(repo, cfg)
     with log.decide_then_append(lambda: _decision_state(log)) as snapshot:
         if changed := _fence_problem(repo, log, a, config, st=snapshot):
             return {"item": a.item, "applied": False, "note": changed}
-        recorded = L.expire(
-            log,
-            a.item,
-            reason="recovery-plan sweep: clean tree",
-            verified_state=snapshot,
-        )
-    _drain_remote_drops(log, snapshot)
+        if blocked := _attempt_stop(log, a.item, cfg, agent, state=snapshot, clock=clock):
+            return {"item": a.item, "applied": False, **blocked}
+        lease = snapshot.items[a.item].lease
+        # At the recorded contact instant, only recorded expiry ends the lease,
+        # independently of an aged TTL. Keep that question behind Lease.live.
+        already_expired = not lease.live(lease.renewed_at)
+        try:
+            recorded = L.expire(
+                log,
+                a.item,
+                reason="recovery-plan sweep: clean tree",
+                verified_state=snapshot,
+            )
+        except LeaseError as error:
+            item = snapshot.items.get(a.item)
+            partially_expired = bool(
+                item and item.lease and not item.lease.live(item.lease.renewed_at)
+            )
+            changed_mark = getattr(snapshot, "_recovery_log_mark", None) != log.mark()
+            if (
+                "verified_state needs its owning transaction and matching ledger mark"
+                not in str(error)
+                or partially_expired
+                or not changed_mark
+            ):
+                raise
+            return {
+                "item": a.item,
+                "applied": False,
+                "note": "ledger changed before expiry; the current claim was left untouched",
+            }
+    if recorded:
+        try:
+            if lease := snapshot.items[a.item].lease:
+                _record_expiry_attempt(
+                    log, a.item, lease.event, clock=clock, fresh_expiry=not already_expired
+                )
+            _drain_remote_drops(log, snapshot)
+        except (OSError, ValueError, LeaseError) as error:
+            # Expiry is already durable; do not discard that principal effect because a
+            # later resume marker or cleanup failed. The failure is still operator-visible.
+            return {
+                "item": a.item,
+                "applied": True,
+                "note": f"failed: expiry committed; follow-up bookkeeping failed: {error!r}",
+            }
+    else:
+        _drain_remote_drops(log, snapshot)
     return {
         "item": a.item,
         "applied": bool(recorded),
@@ -269,13 +432,13 @@ def _expire(repo: Path, log, a, cfg) -> dict:
     }
 
 
-def _one_safe(repo, log, agent, a, L, MQ, cfg=None) -> dict:
+def _one_safe(repo, log, agent, a, L, MQ, cfg=None, *, clock: Clock | None = None) -> dict:
     """One action under the flock, its own precondition re-checked immediately before it
     acts. PROPOSE/OPERATOR come back shown-only; an unexpected step reports, never sinks."""
     if a.cls != "safe_auto":
         return {"item": a.item, "applied": False, "note": f"{a.cls} is shown only"}
     if a.evidence.get("effect") == "expire":
-        return _expire(repo, log, a, cfg)
+        return _expire(repo, log, a, cfg, agent, clock=clock)
     if a.evidence.get("effect") == "record_unavailable":
         GA = importlib.import_module("ddflow.api.gates")
         swept = GA.sweep_dead_runs(repo, agent, a.item)

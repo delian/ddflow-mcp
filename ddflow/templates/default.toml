@@ -128,6 +128,10 @@ keep_env = []
 on_merge = "fast"
 tests_scope = "selected"
 suite_scope = "auto"
+full_suite_interval_s = 14400
+full_suite_max_wait_s = 86400
+full_suite_probe_max = 40
+full_suite_bug_max = 5
 covering_run_max = 20
 guard_budget_s = 1200
 guard_test_max_s = 1.0
@@ -816,7 +820,7 @@ anchor_interval_s = 900
 
 [quality]
 max_file_bytes = 30000
-default_toml_max_bytes = 40000
+default_toml_max_bytes = 41000
 
 [quota]
 stale_after_s = 900
@@ -846,6 +850,15 @@ correct_digest_new = false
 correct_reason_max_chars = 500
 correct_max_fields = 8
 correct_batch_max = 200
+
+[recover]
+enabled = true
+auto = "safe"
+max_attempts = 2
+grace_s = 3600
+breaker_failures = 3
+breaker_window_s = 3600
+abandon_stale_behind = 0
 
 [recovery]
 session_start = "propose"
@@ -1169,6 +1182,24 @@ remote_detail_chars = 200
 [sync]
 notify = "relevant"
 relevant_commits = 1
+
+[test_runner]
+kind = "auto"
+match = ""
+narrow_command = ""
+collect_command = ""
+unlimited_failures = ""
+stops_by_default = false
+stop_pattern = ""
+result_format = "auto"
+failure_regex = ""
+ignore_pattern = ""
+pass_regex = ""
+failed_exit = 0
+id_separator = " "
+json_test_field = ""
+json_status_field = ""
+json_fail_value = ""
 
 [tmp]
 root = ""

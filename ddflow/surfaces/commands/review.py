@@ -137,13 +137,17 @@ def _show_verb(a, c: Ctx, ids: list[str]) -> int:
     return OK
 
 
-def _stray_triage_flags(a, ids: list[str]) -> str:
-    """The message for triage flags given without the verb, or "".
+def _review_argument_hint(a, c: Ctx, ids: list[str]) -> str:
+    """Help for a misplaced verb or for triage flags given without the verb.
 
     The triage flags are accepted by this parser (it is the verb's parser too) but mean
     nothing to a review. Ignoring them started a 25-minute reviewer run the caller never
     asked for (bug B3531d304ec), so refuse BEFORE any reviewer is contacted.
     """
+    if len(ids) == _ITEM_AND_GATE and ids[0] != "show" and ids[1] in ("triage", "show"):
+        item, verb = ids
+        if A.review_gate_refusal(c.repo, item, verb) is not None:
+            return f"did you mean `ddflow review {verb} {shlex.quote(item)}`?"
     stray = [
         flag
         for flag, given in (
@@ -311,14 +315,19 @@ def _detach(a, c: Ctx) -> int:
     if not argv:
         print("--detach needs the review's own arguments to relaunch", file=sys.stderr)
         return FAIL
-    busy = A.review_in_flight(c.repo, a.id[0] if a.id else "")
+    item = a.id[0] if a.id else ""
+    refused = A.review_gate_refusal(c.repo, item, getattr(a, "gate", "") or "critic")
+    if refused is not None:
+        _report_refusal(a, c, refused)
+        return refused.exit
+    busy = A.review_in_flight(c.repo, item)
     if busy is not None:
         # A live review of the item refuses its twin: say so here, not in a job log (B6fc5db6a69).
         print(busy.reason, file=sys.stderr)
         return busy.exit
     out = AJ.job_detach(
         c.repo,
-        a.id[0] if a.id else "",
+        item,
         shlex.join([sys.executable, "-m", "ddflow", *argv]),
         cwd=str(c.called_from),
         agent=c.log.agent_id,
@@ -362,7 +371,7 @@ def cmd_review(a, c: Ctx) -> int:
     ids = list(a.id or [])
     if ids[:1] == ["triage"]:
         return _triage_verb(a, c, ids)
-    if message := _stray_triage_flags(a, ids):
+    if message := _review_argument_hint(a, c, ids):
         print(message, file=sys.stderr)
         return FAIL
     if ids[:1] == ["show"]:
@@ -371,7 +380,7 @@ def cmd_review(a, c: Ctx) -> int:
     if resolved is None:
         return FAIL
     ids, gate = resolved
-    a.gate = gate  # _report_refusal names it
+    a.gate = gate  # Use the resolved gate for detached preflight and refusal output.
     if getattr(a, "detach", False):
         return _detach(a, c)
     out = A.review(

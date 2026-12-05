@@ -1074,6 +1074,13 @@
    },
    "v": 1
   },
+  "recovery.resumed": {
+   "fields": {
+    "at": ["str"],
+    "lease": ["str"]
+   },
+   "v": 1
+  },
   "release.closed": {
    "fields": {},
    "v": 1

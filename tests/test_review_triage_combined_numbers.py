@@ -236,6 +236,41 @@ def test_digest_triage_succeeds_without_location_when_gates_differ(repo):
     assert [e.data["digest"] for e in _triaged(repo)] == ["eeee5555eeee5555"]
 
 
+@pytest.mark.parametrize("reference", ["aaaa1111aaaa1111", "aaaa1111"], ids=["exact", "prefix"])
+def test_digest_triage_accepts_repeated_rows_for_one_digest(repo, reference):
+    _setup_two_gates(repo)
+    repeated = {
+        "severity": "MEDIUM",
+        "location": "c1.py:10",
+        "title": "repeated finding",
+        "detail": "repeated detail",
+        "digest": "aaaa1111aaaa1111",
+    }
+    other = {**repeated, "title": "different finding", "digest": "aaaa1122bbbb2222"}
+    GD.record(
+        EventLog(repo),
+        Config.load(repo),
+        "T1",
+        "critic",
+        "failed",
+        reason="findings",
+        evidence={"chunk_findings": [repeated, repeated, other]},
+    )
+    triage = {
+        "gate": "critic",
+        "verdict": "refuted",
+        "probe": "`pytest -k repeated_rows`: checked the duplicate digest fixture",
+    }
+
+    ambiguous = api.triage(repo, "T1", finding="aaaa11", **triage)
+    assert ambiguous.exit != OK and "matches 3 findings" in ambiguous.reason
+    assert not _triaged(repo)
+
+    out = api.triage(repo, "T1", finding=reference, **triage)
+    assert out.exit == OK, out.reason
+    assert [e.data["digest"] for e in _triaged(repo)] == [repeated["digest"]]
+
+
 def test_prose_period_and_relative_dot_slash_location_are_accepted(repo):
     _setup_two_gates(repo)
     out1 = api.triage(
