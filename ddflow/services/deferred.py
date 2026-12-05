@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -283,7 +284,10 @@ class Store:
         out = []
         for row in self._rows(self._peek()):
             try:
-                out.append(Request(str(row["item"]), str(row["sha"]), float(row["at"])))
+                at = float(row["at"])
+                if not math.isfinite(at):  # no time to wait from: a damaged row, not a request
+                    continue
+                out.append(Request(str(row["item"]), str(row["sha"]), at))
             except (KeyError, TypeError, ValueError):
                 continue
         return sorted(out, key=lambda r: r.at)

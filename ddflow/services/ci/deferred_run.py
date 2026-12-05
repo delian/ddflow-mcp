@@ -280,7 +280,8 @@ def tick_after_merge(
         if lost:  # said, never silent: the item's ci gate still holds it for a rebuild
             say(
                 f"deferred whole-suite run: the request for {item} was NOT recorded ({lost[0]}); "
-                "`ddflow ci deferred --run` rebuilds the requests from the awaiting gates"
+                "`ddflow ci deferred --run` rebuilds it from the item's awaiting ci gate (an item "
+                "whose ci did not run has none: merge its change again once main is green)"
             )
         return
     try:

@@ -243,13 +243,17 @@ def test_a_measured_pass_with_no_output_at_all_is_not_a_green_record_for_a_decla
     assert got.complete is False
 
 
-def test_a_row_with_no_finite_time_is_said_not_raised_by_the_state_of_main(repo):
+def test_a_row_with_no_finite_time_is_dropped_and_nothing_raises(repo):
     run_cli(repo, "init")
     store = repo / ".ddflow" / "local" / "deferred.json"
     store.parent.mkdir(parents=True, exist_ok=True)
     store.write_text('{"requests": [{"item": "T1", "sha": "a", "at": "nan"}]}', "utf-8")
+    assert D.Store(store).requests() == []  # a damaged row is no request
     state = MW.current(repo, Config.load(repo), _load(repo, "")[2])
-    assert state.state == MW.UNKNOWN and "cannot be read" in state.line()
+    assert state.state == MW.UNKNOWN and "full run pending" not in state.line()
+    from ddflow.api import cirun
+
+    assert cirun.deferred(repo, run=False).exit != 1  # `ci deferred` does not raise either
 
 
 def test_a_measured_pass_with_no_output_is_incomplete_for_the_real_pytest_runner(repo):
