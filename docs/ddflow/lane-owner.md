@@ -47,8 +47,8 @@ lists, orphans first:
 
 A lane whose owner is dead and which holds no unfinished lease is a finished lane, not an orphan
 (`--all` lists it). Rows are cut at `[lanes] fleet_max_rows` and say how many were left out.
-`ddflow doctor` names lanes that hold unfinished leases without a recorded owner when ownership
-recording is enabled.
+`ddflow doctor` names lanes that hold unfinished leases without a recorded owner, whether or
+not owner-event recording is enabled.
 `services.lanes.owner.orphans(...)` is the same list as a short Python read, the seam the
 session-start resume (`resume-lanes.md`) builds on.
 
@@ -62,7 +62,10 @@ and the other is told the epoch moved (exit 3, nothing written). It also writes 
 
 - A dead owner is taken at once; without `--epoch` the swap is on the epoch read now.
 - An owner that cannot be checked from here is taken only when its heartbeat is stale AND you
-  pass its epoch (you looked).
+  pass its epoch (you looked). Launch-parent evidence alone is not proof that the declared
+  coordinator died: a different coordinator cannot adopt through this stale-heartbeat/epoch route.
+  The declared coordinator resumes using its declared identity; another coordinator follows
+  `ddflow recover --plan --item <id>` for an operator decision.
 - A live owner is not an orphan and is not taken, and adopt never signals or stops a process (a
   harness session is the coordinator itself; stopping it is the operator's act). The one exception is a stalled owner (a paused or hung process, the case fencing exists
   for): alive but with no sign of life for `[lane_owner] ttl_s`, it is taken when you pass its

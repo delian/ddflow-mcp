@@ -216,7 +216,7 @@ def test_lost_discovery_does_not_downgrade_verified_owner(
 
     assert code == 0, out + err
     records = [event.data for event in EventLog(repo).read_all() if event.kind == "lane.owned"]
-    assert records == before + [verified]
+    assert records == [*before, verified]
 
 
 @pytest.mark.parametrize("record_on_claim", [True, False])
