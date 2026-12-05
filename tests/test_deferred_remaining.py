@@ -190,4 +190,14 @@ def test_the_run_budget_is_the_claim_deadline(repo):
     on = _cfg_with(timeout_s=900)
     assert DR.budget_s(on) == 900 == int(DR._deadline_s(on))
     unlimited = _cfg_with(timeout_s=0, full_suite_max_wait_s=7200)
-    assert DR.budget_s(unlimited) == 7200
+    assert DR.budget_s(unlimited) == 7200 == int(DR._deadline_s(unlimited))
+
+
+def test_an_unreadable_store_is_said_not_read_as_nothing_pending(repo):
+    run_cli(repo, "init")
+    store = repo / ".ddflow" / "local" / "deferred.json"
+    store.parent.mkdir(parents=True, exist_ok=True)
+    store.mkdir()  # reading it raises an OSError that is no damage of the content
+    state = MW.current(repo, Config.load(repo), _load(repo, "")[2])
+    assert state.state == MW.UNKNOWN
+    assert "cannot be read" in state.line()
