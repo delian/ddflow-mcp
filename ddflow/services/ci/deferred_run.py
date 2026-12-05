@@ -110,23 +110,39 @@ def store_for(repo: Path) -> D.Store:
     return D.Store(Path(repo) / ".ddflow" / "local" / "deferred.json")
 
 
+def _leave_request(repo: Path, cfg: Any, item: str, sha: str, now: float, awaiting: bool) -> bool:
+    """Leave the request (True), or decide there is none to leave (False); a store that cannot be
+    written raises."""
+    if cfg.ci.full_suite_interval_s <= 0 or not awaiting:
+        return False
+    gdef = load_gates(Path(repo), cfg).get("unit_tests")
+    if gdef is None or not gdef.command or TRN.resolve(gdef.command, cfg, Path(repo)) is None:
+        return False
+    store_for(repo).add(D.Request(item, sha, now))
+    return True
+
+
 def request_after_merge(
-    repo: Path, cfg: Any, item: str, sha: str, now: float, *, awaiting: bool = True
+    repo: Path,
+    cfg: Any,
+    item: str,
+    sha: str,
+    now: float,
+    *,
+    awaiting: bool = True,
+    on_error: Callable[[Exception], None] | None = None,
 ) -> bool:
     """Leave a request for the scheduled whole-suite run after ``item`` landed as ``sha``: when
-    the deferral is on, ``awaiting`` (the item's ci is a deferred partial: only a dependent item
-    requests a run) and a `[test_runner]` adapter reads the project's unit_tests command (a suite
-    nothing can read is never run, so nothing awaits it). Never raises: it rides a merge."""
+    the deferral is on, ``awaiting`` (the item's ci is a deferred partial, or its red-main proof
+    left the whole suite to the run) and a `[test_runner]` adapter reads the project's unit_tests
+    command (a suite nothing can read is never run, so nothing awaits it). Never raises: it
+    rides a merge; ``on_error`` hears why a request could not be left (the caller says it)."""
     try:
-        if cfg.ci.full_suite_interval_s <= 0 or not awaiting:
-            return False
-        gdef = load_gates(Path(repo), cfg).get("unit_tests")
-        if gdef is None or not gdef.command or TRN.resolve(gdef.command, cfg, Path(repo)) is None:
-            return False
-        store_for(repo).add(D.Request(item, sha, now))
-        return True
-    except (OSError, ValueError, LookupError, TypeError, AttributeError, LockTimeout):
+        return _leave_request(repo, cfg, item, sha, now, awaiting)
+    except (OSError, ValueError, LookupError, TypeError, AttributeError, LockTimeout) as err:
         # a request is a convenience; the merge is the act
+        if on_error is not None:
+            on_error(err)
         return False
 
 
@@ -182,6 +198,14 @@ def claim_live(claim: Mapping[str, Any], *, now: float, deadline_s: float) -> bo
         if isinstance(start, str) and start:
             return jobs.proc_start(pid) == start  # the same process, however long it has run
     return now - at < deadline_s
+
+
+def budget_s(cfg: Any) -> int:
+    """The seconds the detached run's gate may take: the claim's own deadline (`_deadline_s`:
+    `[ci].timeout_s`, the longest a request waits when that is unlimited), so the run is never
+    cut short of what the claim holds for it, nor held beyond. A whole suite is what it runs: the
+    CI budget, not the unit_tests gate's default."""
+    return int(_deadline_s(cfg))
 
 
 def _deadline_s(cfg: Any) -> float:
@@ -251,7 +275,14 @@ def tick_after_merge(
 ) -> None:
     """After a merge: leave its request, and start the deferred run when one is due and the suite
     slot is idle. Never raises and never blocks: it rides a merge."""
-    if not request_after_merge(repo, cfg, item, sha, now, awaiting=awaiting):
+    lost: list[Exception] = []
+    if not request_after_merge(repo, cfg, item, sha, now, awaiting=awaiting, on_error=lost.append):
+        if lost:  # said, never silent: the item's ci gate still holds it for a rebuild
+            say(
+                f"deferred whole-suite run: the request for {item} was NOT recorded ({lost[0]}); "
+                "`ddflow ci deferred --run` rebuilds it from the item's awaiting ci gate (an item "
+                "whose ci did not run has none: merge its change again once main is green)"
+            )
         return
     try:
         rows, queued = SL.running(cfg)

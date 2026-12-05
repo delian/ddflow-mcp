@@ -191,7 +191,11 @@ def _reported_bug_warnings(state: State, cfg: Config, item_id: str) -> list[str]
 def _deferred_ci_settles(cfg: Config, it: Item, gate: str) -> bool:
     """A deferred `ci` partial (its whole suite left to the scheduled run) is settled while that
     run is still scheduled: with the deferral off nothing would ever settle it."""
-    return gate == "ci" and cfg.ci.full_suite_interval_s > 0 and DO.awaits_deferred_run(it)
+    return (
+        gate in ("ci", "unit_tests")
+        and cfg.ci.full_suite_interval_s > 0
+        and DO.awaits_deferred_run(it, gate)
+    )
 
 
 def _unsettled(
