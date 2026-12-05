@@ -93,12 +93,16 @@ def _here(session: str, pid: int, start: str, *, kind: type[Instance] = Instance
 
 
 def declared_parent(session: str) -> Instance | None:
-    """Bind a declared coordinator to the observable life of the launching parent."""
+    """Bind a declaration to its observable parent, or to the declaring process without one.
+    PID 0/1 may be a container launcher or a reaper: using this declaring process keeps the
+    owner observable without inventing verified lineage or authorizing automatic adoption."""
     if not session:
         return None
     pid = P.parent_pid()
-    start = proc_start(pid) if pid > 1 else ""
-    if not start or P.parent_pid() != pid:
+    has_parent = pid > 1
+    pid = pid if has_parent else P.current_pid()
+    start = proc_start(pid)
+    if not start or (has_parent and P.parent_pid() != pid):
         return None
     return _here(session, pid, start, kind=DeclaredParent)
 
