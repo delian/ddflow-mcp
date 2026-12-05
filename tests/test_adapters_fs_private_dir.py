@@ -7,6 +7,7 @@ import os
 import pytest
 
 from ddflow.adapters import fs as FS
+from ddflow.adapters import proc as P
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="POSIX modes and umask are required")
 
@@ -29,12 +30,16 @@ def test_new_private_dir_never_reuses_an_existing_path(tmp_path):
 
 
 def test_the_fallback_branch_also_refuses_an_existing_path_and_names_it(tmp_path, monkeypatch):
-    """Without an execute-only open the child's mkdir refuses: a plain OSError naming the failure."""
+    """Without an execute-only open the child's mkdir refuses with the same FileExistsError."""
     for option in ("O_PATH", "O_EXEC", "O_SEARCH"):
         monkeypatch.delattr(os, option, raising=False)
+    calls = []
+    real_run = P.run
+    monkeypatch.setattr(P, "run", lambda *a, **k: calls.append(1) or real_run(*a, **k))
     target = tmp_path / "taken"
     target.mkdir()
     (target / "keep").write_text("peer data\n")
-    with pytest.raises(OSError, match="File exists|isolated capture directory creation failed"):
+    with pytest.raises(FileExistsError):
         FS.new_private_dir(target, 0o700)
+    assert calls, "the isolated-child fallback was not exercised"
     assert (target / "keep").read_text() == "peer data\n"

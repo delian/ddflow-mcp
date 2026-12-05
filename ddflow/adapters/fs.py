@@ -9,6 +9,7 @@ this adapter for the path operations: one implementation per function (r-adapter
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import secrets
 import shutil
@@ -347,6 +348,8 @@ def _mkdir_isolated(path: Path, mode: int) -> tuple[int, int]:
     except (OSError, P.TimeoutExpired) as exc:
         raise OSError(f"isolated capture directory creation failed ({exc})") from exc
     if made.returncode:
+        if "FileExistsError" in made.stderr:  # the same error the in-process mkdir raises
+            raise FileExistsError(errno.EEXIST, "File exists", str(path))
         raise OSError(f"isolated capture directory creation failed: {made.stderr.strip()}")
     try:
         fields = tuple(int(field) for field in made.stdout.split())
