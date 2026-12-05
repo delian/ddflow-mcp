@@ -8,7 +8,8 @@ import json
 from pathlib import Path
 
 from ..core import outcome as O
-from ..core.handlers.asks import asks_of
+from ..core.handlers.asks import SUPERSEDED, asks_of
+from ..core.model import fold
 from ..services.approvals import harness as H
 from ._base import _load
 
@@ -65,6 +66,19 @@ def approvals_attest_all(repo: Path, *, agent: str = "") -> O.Outcome:
     attested = [r["id"] for r in results if r["ok"]]
     refused = [r for r in results if not r["ok"] and not r["message"].startswith(H.WAITING)]
     lines = [r["message"] for r in results if r["ok"]]
+    if attested and refused:
+        # The batch starts from one pending snapshot. An earlier successful attestation
+        # may have closed another target in that snapshot as an equivalent request.
+        rows = asks_of(fold(log.read_all(), strict=False))
+        remaining = []
+        for result in refused:
+            ask_id = result["id"]
+            row = rows.get(ask_id)
+            if row and row["state"] == SUPERSEDED and row["superseded_by"] in attested:
+                lines.append(f"{ask_id} superseded by {row['superseded_by']}")
+            else:
+                remaining.append(result)
+        refused = remaining
     if refused:
         # A refusal among the answered requests is not dropped behind a success: `attest` said
         # no to one request, and `--all` reports it (a mix is not an overall success).

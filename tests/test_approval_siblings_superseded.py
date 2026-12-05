@@ -4,11 +4,12 @@ from dataclasses import replace
 
 import pytest
 
-from ddflow.api import approvals, approvals_answer, lifecycle
+from ddflow.api import approvals, approvals_answer, approvals_harness, lifecycle
 from ddflow.core import clock, outcome
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 from ddflow.services import actors
+from ddflow.services.approvals import harness
 from ddflow.services.ask import engine
 
 
@@ -170,6 +171,20 @@ def test_bulk_approval_keeps_a_superseded_siblings_digest_refusal(repo, cfg, mon
     assert result.data["id"] == [winner]
     assert result.data["refused"][0]["id"] == sibling
     assert "say which one you read" in result.data["refused"][0]["reason"]
+
+
+def test_attest_all_reports_a_sibling_it_superseded(repo, cfg, monkeypatch):
+    _, _, winner, sibling = _two_requests(repo, cfg)
+
+    def transcript_answer(_cfg, row, *, typed_only):
+        return harness.Attested("fixture-answer", harness.labels(row["id"])[0], "", "fixture.jsonl")
+
+    monkeypatch.setattr(harness, "find", transcript_answer)
+    result = approvals_harness.approvals_attest_all(repo)
+
+    assert result.exit == outcome.OK, result.reason
+    assert result.data["id"] == [winner]
+    assert f"{sibling} superseded by {winner}" in result.data["text"]
 
 
 def test_wait_on_a_superseded_approval_names_the_winner(repo, cfg):
