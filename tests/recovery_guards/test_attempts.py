@@ -306,3 +306,27 @@ def test_safe_apply_records_each_resume_once(repo):
     assert first is True and second is False
     assert [e.kind for e in log.read_all()].count("recovery.resumed") == 1
     assert SR.attempt_counts(log) == {"T1": 1}
+
+
+def test_evidence_shapes_are_distinct_and_mixups_fail_clearly(repo):
+    log = _pg(repo)
+    cfg = _recover_cfg(repo, max_attempts=1)
+    with pytest.raises(TypeError, match="attempt evidence"):
+        SR._attempt_stop(log, "T1", cfg, "recovery-test", attempt_evidence=SR._guard_evidence(log))
+    assert SR._attempt_stop(log, "T1", cfg, "recovery-test", attempt_evidence={}) == {}
+    with pytest.raises(TypeError, match="guard evidence"):
+        SR.guard_facts(log, cfg, guard_evidence={})
+    assert SR.guard_facts(log, cfg, guard_evidence=({}, {}), now=1)["undated_items"] == []
+
+
+def test_guarded_expiry_has_a_docstring():
+    assert REPORTING._guarded_expiry.__doc__
+
+
+@pytest.mark.parametrize(("auto", "expected"), [("safe", 1), ("propose", 0), ("operator", 0)])
+def test_after_effects_run_only_in_safe_mode(repo, auto, expected):
+    log = _pg(repo)
+    calls = []
+    cfg = _recover_cfg(repo, auto=auto)
+    SR.apply(repo, log, "recovery-test", [], cfg, after_effects=lambda: calls.append(1))
+    assert len(calls) == expected
