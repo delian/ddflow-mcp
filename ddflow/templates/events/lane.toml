@@ -51,3 +51,25 @@ doc = "A machine restart the boot id proved, written once per boot by the health
 fields = { "boot_id" = ["str"], "boot_time" = ["float"], "detected_at" = ["float"], "lanes" = ["list"], "previous" = ["str"] }
 lookup = { "boot_id" = "the kernel boot id after the restart", "lanes" = "the lane ids the registry showed running that started before the boot", "previous" = "the kernel boot id before the restart" }
 exempt = "a machine record of a restart: boot ids, times and lane ids built by ddflow, no authored text"
+
+[[kind]]
+name = "lane.assigned"
+doc = "A controller assigned an ordered item chain and optional harness handle to a lane."
+fields = { chain = ["list"], controller = ["str"], handle = ["str"] }
+text = ["handle"]
+lookup = { chain = "ordered item ids", controller = "the controller's session or agent id" }
+exempt = "a chain assignment: lookup ids plus a redacted opaque harness handle"
+
+[[kind]]
+name = "lane.chain.advanced"
+doc = "A completed item moved an assignment's cursor to its next pending item."
+fields = { assignment = ["str"], cursor = ["int"], item = ["str"] }
+lookup = { assignment = "the lane.assigned event id", item = "the item whose completion moved the cursor" }
+exempt = "a deterministic cursor move recorded alongside item completion"
+
+[[kind]]
+name = "lane.chain.ended"
+doc = "A lane's chain ended when it completed all items or reached a removed or abandoned item."
+fields = { assignment = ["str"], cause = ["str"], cursor = ["int"], item = ["str"] }
+lookup = { assignment = "the lane.assigned event id", cause = "the event kind that canceled the remaining plan", item = "the queue item whose terminal event ended the chain" }
+exempt = "a deterministic chain end recorded alongside the terminal item event"

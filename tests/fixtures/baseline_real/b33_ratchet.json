@@ -1,0 +1,23 @@
+{
+ "source": "gate evidence of fix-Bb33b0f9b76 ci recorded 2026-12-05T00:17:43Z by lane-chain: branch_reason is failed_reasons verbatim, branch_lines are the E lines of its recorded tail (the head of the section was cut off the 2000-char tail; the headline is the test's own message)",
+ "id": "tests/test_file_size_ratchet.py::test_no_new_oversized_file_and_no_baselined_file_grew",
+ "branch_reason": "assert not ['ddflow/api/gates/_run.py is 32985 bytes, over the 30000 limit: split it into a package', 'ddflow/services/approvals/...nto a package', 'tests/test_main_red_standalone.py is 42281 bytes, over the 30000 limit: split it in",
+ "branch_lines": [
+  "AssertionError: r-small-files:",
+  "ddflow/api/gates/_run.py is 32985 bytes, over the 30000 limit: split it into a package",
+  "ddflow/services/approvals/harness.py is 34586 bytes, over the 30000 limit: split it into a package",
+  "ddflow/services/leases/recovery.py is 31937 bytes, over the 30000 limit: split it into a package",
+  "ddflow/services/tmproot.py is 32852 bytes, over the 30000 limit: split it into a package",
+  "tests/test_approvals_harness.py is 36382 bytes, over the 30000 limit: split it into a package",
+  "tests/test_main_red_standalone.py is 42281 bytes, over the 30000 limit: split it into a package",
+  "tests/test_member_probe.py is 40418 bytes, over the 30000 limit: split it into a package",
+  "tests/test_recovery_safe_pass.py is 35458 bytes, over the 30000 limit: split it into a package",
+  "tests/test_rubber_duck_findings.py grew to 31188 bytes (baseline 31166): split it",
+  "assert not ['ddflow/api/gates/_run.py is 32985 bytes, over the 30000 limit: split it into a package', 'ddflow/services/approvals/...nto a package', 'tests/test_main_red_standalone.py is 42281 bytes, over the 30000 limit: split it in"
+ ],
+ "main_extra_lines": [
+  "ddflow/infra/worktree/_mergeroll.py is 36448 bytes, over the 30000 limit: split it into a package",
+  "tests/test_merge_head_race.py is 87861 bytes, over the 30000 limit: split it into a package"
+ ],
+ "heartbeat_reason": "+  where False = all([False, True, True, True, True, True, ...])"
+}

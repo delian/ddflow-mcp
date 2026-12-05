@@ -163,7 +163,6 @@ BASELINE: dict[str, tuple[str, ...]] = {
         "ddflow.api.operations",
         "ddflow.api.reporting.digest",
         "ddflow.api.reporting.overview",
-        "ddflow.api.reporting.recovery",
         "ddflow.api.reporting.recovery_notes",
         "ddflow.api.reporting.views",
         "ddflow.api.reporting.vigil",
@@ -196,6 +195,7 @@ BASELINE: dict[str, tuple[str, ...]] = {
         "ddflow.infra.treeactivity",
         "ddflow.infra.worktree",
         "ddflow.infra.worktree._diff",
+        "ddflow.infra.worktree._mergeroll",  # os.fchmod/open flags for the capture dir, no environment read
         "ddflow.infra.worktree._paths",
         "ddflow.mcpshim.probe_server",
         "ddflow.services.approvals.audit",

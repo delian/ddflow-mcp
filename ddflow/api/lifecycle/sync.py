@@ -11,8 +11,11 @@ from ...core import outcome as O
 from ...infra import worktree as W
 from ...services import autosync as AS
 from ...services import branchsync as BS
+from ...services import testscope as TSC
 from ...services.completion import changed_paths, refine_stale_notes
+from ...services.gates import load_gates
 from ...services.gates import outcomes as GO
+from ...services.pipeline_diff import effective_pipeline
 from .._base import _load
 
 
@@ -138,6 +141,8 @@ def _sync_item(
             },
         )
     text = _text(r, data)
+    if "ci" in data.get("gates_valid", ()) and _unit_tests_need_ci(repo, cfg, st, it, tree):
+        text += f" Run `ddflow gate run {it.id} ci` before `unit_tests` to check the synced head."
     if r.kept_stash:
         text += (
             f"\nYour uncommitted work could not be put back cleanly; a copy is kept in stash "
@@ -153,6 +158,13 @@ def _sync_item(
     if r.status in ("unknown", "current"):
         return O.nothing("sync", text, **data)
     return O.ok("sync", text=text, **data)
+
+
+def _unit_tests_need_ci(repo: Path, cfg, st, it, tree: Path) -> bool:
+    if "unit_tests" not in effective_pipeline(repo, cfg, it):
+        return False
+    gate = load_gates(repo, cfg).get("unit_tests")
+    return gate is not None and TSC.unit_tests_scope(cfg, st, it, gate.command, tree).needs_ci
 
 
 def _here(called_from) -> Path:

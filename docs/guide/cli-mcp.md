@@ -96,6 +96,20 @@ that enforces claim-before-you-edit.
 - **Prompts** — which a client turns into slash commands. **Tools are things an agent
   calls; prompts are things you invoke.**
 
+**Lane progress in the control session.** The controller that starts a native or supervised lane receives its start, handoffs,
+operator decisions, blockers, merges, completions and exit through the existing change
+feed. An exit describes the worker session. Check the item for its completion status.
+For supervised lanes, `ddflow spawn status <lane> --result` gives the exit details.
+
+When the control session can receive a live wake, use that path and check the session-mail
+receipt. A queued receipt means the message is waiting. On surfaces without live delivery,
+the controller can read the reports on its next interaction in the brief, MCP notes or
+session inbox. `ddflow changes` (MCP `ddflow_changes`) is the explicit fallback, including
+for reports that did not fit in a note. With automatic change injection disabled, run
+`ddflow changes` before launching to initialize the reader and again to read its reports.
+The adopted `delegate` prompt tells the controller
+which milestones to relay in the operator chat and which routine updates to batch.
+
 **A refused call says so first.** Over MCP a tool that did not do what was asked — a claim
 refused for an overlap (exit 3), or any call whose result would otherwise be its success
 shape in nulls — returns a JSON body whose first key is

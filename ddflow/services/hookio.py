@@ -53,6 +53,9 @@ class HookPayload:
     model: str = ""
     cwd: str = ""
     tool: str = ""  #: the tool name on a tool event
+    #: the tool call's argument object (`[hooks.fields] args`); {} when the dialect declares none
+    args: dict[str, Any] = field(default_factory=dict)
+    command: str = ""  #: the shell command in `args` (`[hooks.fields] command`)
     #: the parsed stdin, for a handler that needs more
     raw: dict[str, Any] = field(default_factory=dict)
     malformed: bool = False  #: stdin was present but not a JSON object
@@ -68,6 +71,8 @@ class FieldMap:
     model: tuple[str, ...] = ()
     cwd: tuple[str, ...] = ("cwd",)
     tool: tuple[str, ...] = ()
+    args: tuple[str, ...] = ()  #: the argument object of a tool call (object or JSON string)
+    command: tuple[str, ...] = ("command",)  #: keys of that object holding a shell command
 
 
 #: The ``[hooks.fields]`` fact names the field map covers (one definition, cheap import).
@@ -104,6 +109,7 @@ def normalize(normalizer: FieldMap, event: str, harness: str, stdin: str) -> Hoo
     malformed = bool(stdin.strip()) and not raw and not _is_empty_object(stdin)
     fm = normalizer
     prompt = _first_text(raw, fm.prompt)
+    args = _first_object(raw, fm.args)
     # A `prompt` that is present but not text (a malformed hook) is "no prompt", as before.
     return HookPayload(
         event=event,
@@ -114,6 +120,8 @@ def normalize(normalizer: FieldMap, event: str, harness: str, stdin: str) -> Hoo
         model=_first_text(raw, fm.model) or "",
         cwd=_first_text(raw, fm.cwd) or "",
         tool=_first_text(raw, fm.tool) or "",
+        args=args,
+        command=_first_text(args, fm.command) or "",
         raw=raw,
         malformed=malformed,
     )
@@ -138,6 +146,20 @@ def _first_text(raw: dict[str, Any], paths: tuple[str, ...]) -> str | None:
         if isinstance(v, str) and v:
             return v
     return None
+
+
+def _first_object(raw: dict[str, Any], paths: tuple[str, ...]) -> dict[str, Any]:
+    """The first path holding an object, or a JSON string of one; {} when none does."""
+    for p in paths:
+        v = _dig(raw, p)
+        if isinstance(v, str):
+            try:
+                v = json.loads(v)
+            except (ValueError, RecursionError):
+                continue
+        if isinstance(v, dict):
+            return v
+    return {}
 
 
 def parse_stdin(stdin: str) -> dict[str, Any]:
@@ -229,6 +251,12 @@ class Plan:
     emitter: str  #: the emit VARIANT this harness prints (`[hooks] emitter`)
     inject: tuple[str, ...]
     events: dict[str, str] = field(default_factory=dict)  #: canonical event -> the agent's name
+    deny: str = ""  #: the deny dialect (`[hooks] deny`); empty: the emit variant's own
+    shell_tools: tuple[str, ...] = ()  #: `[hooks] shell_tools`
+
+    @property
+    def deny_dialect(self) -> str:
+        return self.deny or self.emitter
 
 
 def plan_for(harness: str) -> Plan | None:
@@ -244,7 +272,13 @@ def plan_for(harness: str) -> Plan | None:
     if not h.hooks.emitter:
         return None
     return Plan(
-        harness, fieldmap(h.hooks.fields), h.hooks.emitter, h.hooks.inject, dict(h.hooks.events)
+        harness,
+        fieldmap(h.hooks.fields),
+        h.hooks.emitter,
+        h.hooks.inject,
+        dict(h.hooks.events),
+        h.hooks.deny,
+        h.hooks.shell_tools,
     )
 
 
@@ -294,8 +328,8 @@ def _deny_json_context(native: str, reason: str) -> dict[str, Any]:
     return {**_deny_decision(native, reason), **_deny_hook_specific(native, reason)}
 
 
-#: The deny reply of each emit variant. A variant not named here has none: ddflow then cannot
-#: enforce. Each shape is read from vendor hook documentation (the descriptor's
+#: The deny reply of each dialect: an emit variant's name, or the name a descriptor gives in
+#: `[hooks] deny` (which wins; "none" or a name not here: ddflow cannot enforce). Each shape is read from vendor hook documentation (the descriptor's
 #: `[facts."hooks.emitter"]`); a documented reply is not an observed refusal.
 DENY_REPLIES: dict[str, Deny] = {
     "plain": _deny_hook_specific,
@@ -304,6 +338,8 @@ DENY_REPLIES: dict[str, Deny] = {
     "silent_deny_block": _deny_block,
     "additional_context": _deny_permission,
     "additional_context_snake": _deny_cursor,
+    "decision_deny": _deny_decision,
+    "decision_block": _deny_block,
 }
 
 #: The variants `harness list` reports as a native pre-tool door. Deliberately narrower than
@@ -323,7 +359,7 @@ def emit_deny(plan: Plan, event: str, reason: str) -> str | None:
     """The stdout that asks the agent to refuse the tool call it is about to run, with
     ``reason``; None when this agent's hook dialect has no such reply (ddflow then cannot
     enforce, and says so on stderr rather than pretend)."""
-    reply = DENY_REPLIES.get(plan.emitter)
+    reply = DENY_REPLIES.get(plan.deny_dialect)
     if reply is None:
         return None
     return json.dumps(reply(plan.events.get(event) or "PreToolUse", reason))
