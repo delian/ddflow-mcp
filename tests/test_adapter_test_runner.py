@@ -534,6 +534,7 @@ def test_no_tests_ran_in_a_tests_own_output_is_not_a_summary():
     assert not PYTEST.ran_nothing(out)
     # nor a trailing line of a test's output, once the summary is past
     assert not PYTEST.ran_nothing("1 passed in 0.01s\nno tests ran printed by a test\n")
+    assert not PYTEST.ran_nothing("1 passed in 0.01s\nno tests ran printed by a test in 0.02s\n")
 
 
 def test_a_console_test_failing_with_a_console_message_is_still_a_failure():

@@ -370,7 +370,7 @@ class PytestRunner:
         last = next((ln for ln in reversed(text.splitlines()) if ln.strip()), "")
         last = re.sub(r"\x1b\[[\d;]*m", "", last)  # colour markup of a --color=yes run
         if re.match(
-            r"^\W*no tests ran\b[^\n]* in [\d.]+s\b", last
+            r"^\W*no tests ran(?:, [^\n]*?)? in [\d.]+s\b", last
         ):  # the summary line, not a test's own output
             return True
         found = counts_of(last_count_line(text))
