@@ -383,6 +383,14 @@ def _node_references(n: ast.AST) -> set[str]:
     return set()
 
 
+def _registration_decorator(node: ast.AST) -> bool:
+    """Whether a decorator is an explicit registration, not an ordinary wrapper."""
+    fn = node.func if isinstance(node, ast.Call) else node
+    if isinstance(fn, ast.Name):
+        return fn.id in {"rule", "register"}
+    return isinstance(fn, ast.Attribute) and fn.attr in {"rule", "register"}
+
+
 def _unreferenced(sources: dict[str, str]) -> list[str]:
     """`path:line name` of each module-level function that has no AST reference.
 
@@ -398,6 +406,7 @@ def _unreferenced(sources: dict[str, str]) -> list[str]:
             (path, n.lineno, n.name)
             for n in tree.body
             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and not any(_registration_decorator(d) for d in n.decorator_list)
         ]
         for n in ast.walk(tree):
             used.update(_node_references(n))

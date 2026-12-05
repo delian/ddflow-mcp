@@ -2,9 +2,10 @@
 
 For a window and the events the log already holds, this produces the sections that are
 computable today -- per-gate time and failure rate, the cycle-time split, the lease and merge
-wait, the rework loops and the drift findings -- each number carrying its ``n`` and an env
-class, with ``None`` where there is not enough data. Sections whose SOURCE is not yet merged
-(test times, resource use, LLM wait/tokens/cost, flaky rate, complexity) are named under
+wait, and the rework loops -- each number carrying its ``n`` and an env
+class, with ``None`` where there is not enough data. Sections that require local stores or
+inputs outside the folded event-log ``Context`` (test times, resource use, LLM
+wait/tokens/cost, flaky rate, complexity, deltas, findings) are named under
 ``not_collected``, never rendered as empty or zero (D-perf-metrics-answers: the per-agent and
 per-model comparison is always present, and below the minimum it says not enough data).
 """
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 
 from ddflow.config import Config
 from ddflow.services.metrics.providers import Context
@@ -20,19 +22,21 @@ from ddflow.services.metrics.stats import stat
 from ddflow.services.metrics.summary import completed_spans, gate_durations
 
 from ...core import gateyield
+from . import wiring
 
-#: The report sections whose SOURCE module is not merged yet. Each names the task that ships
-#: the data; a renderer renders "not collected" for it, never an empty table (r-unavailable).
+#: The report sections not computed by ``build(ctx)`` (which folds only the event-log
+#: ``Context``, without a repo/store or package path). A renderer renders "not collected" for
+#: each, never an empty table (r-unavailable).
 NOT_COLLECTED = {
-    "test_suite_size": "PM-test-durations",
-    "slowest_files": "PM-test-durations",
-    "resource_use": "PM-sampler",
-    "llm_wait_tokens_cost": "PM-agent-calls",
-    "flaky_rate": "PM-flaky",
-    "complexity": "PM-complexity",
+    "test_suite_size": "not wired into report.build (reads local perf store; PM-report-wire)",
+    "slowest_files": "not wired into report.build (reads local perf store; PM-report-wire)",
+    "resource_use": "not wired into report.build (reads local perf store; PM-report-wire)",
+    "llm_wait_tokens_cost": "not wired into report.build (reads local perf store; PM-report-wire)",
+    "flaky_rate": "not wired into report.build (reads local flake log; PM-report-wire)",
+    "complexity": "not wired into report.build (requires package path; PM-report-wire)",
     "network": "not collected by decision (D-perf-metrics-answers .8)",
-    "deltas": "PM-report-data (period-over-period deltas) - computed by the renderer over two windows",
-    "findings": "PM-detect (merged) for drift findings; PM-auto for the proposals",
+    "deltas": "not in single-window report (computed over two windows; PM-report-wire)",
+    "findings": "not wired into report.build (drift/proposals live in perfdetect/prop_*; PM-report-wire)",
 }
 
 
@@ -160,27 +164,7 @@ def _cycle_split(ctx: Context, minimum: int) -> dict:
 
 def _waits(ctx: Context, minimum: int) -> dict[str, dict]:
     """Lease (a refused claim) and merge (branch landed) wait, as p50/p90/max seconds."""
-    lease_wait: list[float] = []
-    for item, waits in ctx.facts.waits.items():
-        span = ctx.facts.spans.get(item)
-        if (
-            span is not None
-            and span.first_claim is not None
-            and ctx.in_scope(item, span.first_claim)
-        ):
-            before = [w for w in waits if w <= span.first_claim]
-            if before:
-                lease_wait.append(span.first_claim - min(before))
-    merge_wait: list[float] = []
-    for item, merged in ctx.facts.merges.items():
-        span = ctx.facts.spans.get(item)
-        if (
-            span is not None
-            and span.completed_at is not None
-            and span.completed_at <= merged[0]
-            and ctx.in_scope(item, span.completed_at)
-        ):
-            merge_wait.append(merged[0] - span.completed_at)
+    lease_wait, merge_wait = wiring.stage_waits(ctx)
     return {
         "lease": stat(lease_wait, minimum),
         "merge": stat(merge_wait, minimum),
@@ -190,7 +174,7 @@ def _waits(ctx: Context, minimum: int) -> dict[str, dict]:
 @dataclass
 class Report:
     """The whole window's report data. ``sections`` are the computed tables/series; the
-    ``not_collected`` sections are named with the task that will provide them."""
+    ``not_collected`` sections record why each uncomputed section is omitted."""
 
     gates: list[dict] = field(default_factory=list)
     cycle: dict = field(default_factory=dict)
@@ -198,6 +182,10 @@ class Report:
     rework: list[dict] = field(default_factory=list)
     comparisons: dict = field(default_factory=dict)
     not_collected: dict = field(default_factory=dict)
+    findings: list[dict] = field(default_factory=list)
+    blocked: list[dict] = field(default_factory=list)
+    path_effect: dict = field(default_factory=dict)
+    flaky_rate: dict = field(default_factory=dict)
 
     def find(self, section: str) -> list[dict] | dict:
         if section in ("models", "reviewers", "agents"):
@@ -208,17 +196,43 @@ class Report:
         return {"not_collected": self.not_collected.get(section, "")}
 
 
-def build(ctx: Context, minimum: int | None = None) -> Report:
+def build(
+    ctx: Context,
+    minimum: int | None = None,
+    *,
+    repo: Path | None = None,
+    test_rollup: dict | None = None,
+    file_sizes: dict[str, int] | None = None,
+    selection_runs: list[dict] | None = None,
+    lease_globs: dict[str, float] | None = None,
+) -> Report:
     """The report data as one structure. Deterministic for the same log and config."""
-    cfg = Config()
+    cfg = ctx.cfg or Config()
     minimum = int(cfg.metrics.min_samples) if minimum is None else minimum
+    wired = wiring.analyze(
+        ctx,
+        repo=repo,
+        test_rollup=test_rollup,
+        file_sizes=file_sizes,
+        selection_runs=selection_runs,
+        lease_globs=lease_globs,
+    )
+    not_collected = dict(NOT_COLLECTED)
+    not_collected.pop("findings", None)
+    flaky_rate = wired["flaky_rate"]
+    if flaky_rate and not flaky_rate.get("unavailable"):
+        not_collected.pop("flaky_rate", None)
     return Report(
         gates=_per_gate(ctx, minimum),
         cycle=_cycle_split(ctx, minimum),
         waits=_waits(ctx, minimum),
         rework=gateyield.rework_loops(_scoped_facts(ctx)),
         comparisons=_comparisons(ctx, minimum),
-        not_collected=dict(NOT_COLLECTED),
+        not_collected=not_collected,
+        findings=wired["findings"],
+        blocked=wired["blocked"],
+        path_effect=wired["path_effect"],
+        flaky_rate=flaky_rate,
     )
 
 

@@ -6,7 +6,7 @@ records expiry for the un-salvageable ones only.
 
 from __future__ import annotations
 
-import importlib
+import sys
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -22,13 +22,24 @@ from ...infra.gitbatch import RepoFacts
 from ...infra.log import EventLog
 from .. import branchsync as BS
 from .. import drift as DRIFT
-from .. import leases as _leases
+from .. import recovery_measurement as RM
 from .. import treefence as TF
 from ..leaseclock import foreign
-from .common import _fold
+from .common import _fold, record_expiry_attempt
 from .lifecycle import expire
 from .model import Recovery
 from .recovery_notes import _no_git_entry, _note_no_git, _note_stale_base_ref
+
+# Compatibility re-exports: the scanner owns callers' import location, not the helper's home.
+_SHOWN_BLOCKERS = RM._SHOWN_BLOCKERS
+_landed_on_base = RM._landed_on_base
+open_session_model = RM.open_session_model
+
+
+def _note_landed(*args, **kwargs) -> None:
+    """Keep patching the lazy package's legacy constant visible to the measurement helper."""
+    facade = sys.modules[__package__]
+    RM._note_landed(*args, shown_blockers=facade._SHOWN_BLOCKERS, **kwargs)
 
 
 def _expired_lease(it: Item, lease: Lease | None, now: float, grace_s: int) -> bool:
@@ -249,94 +260,6 @@ def _tree_is_gone(repo: Path, recorded: str) -> bool:
     return not wt or not wt.exists()
 
 
-def open_session_model(st: State, agent: str) -> str:
-    """The model ``agent`` declared on its most recent session, OPEN or ENDED, or "".
-
-    Only this agent's: another agent's session names another author, and borrowing its
-    model would judge reviewer independence against the wrong family. A session names an
-    agent, not an item. The declaration is the record, not its liveness (the driver's
-    close step ends a session, and a completion afterwards must still see the model);
-    the agent's LATEST session (by started_at) speaks last, and a newer model-less one
-    supersedes older declarations. One definition, shared by `complete`, `gate record`'s
-    author-family vet and what `recover` advises."""
-    own = [s for s in st.sessions.values() if s.agent == agent]
-    return max(own, key=lambda s: s.started_at).model if own else ""
-
-
-#: How many of `complete`'s refusals the recovery advice names before it counts the rest.
-_SHOWN_BLOCKERS = 3
-
-
-def _landed_on_base(repo: Path, cfg: Config, it: Item, facts: RepoFacts | None = None) -> str:
-    """The commit `merge` recorded when it is reachable from the base branch, else "".
-    Checked against git, not the log: a recorded merge on a branch since rewound is not
-    "on main"."""
-    sha = it.merged_sha
-    if it.gate_outcome("merge") != "passed" or not sha:
-        return ""
-    facts = facts or RepoFacts(repo)
-    return sha if facts.on_base(sha, facts.base(cfg.worktree.base_ref)) else ""
-
-
-def _note_landed(
-    rec: Recovery,
-    it: Item,
-    state: State,
-    cfg: Config,
-    repo: Path,
-    facts: RepoFacts | None = None,
-    budget: _Budget | None = None,
-    cache: dict | None = None,
-) -> None:
-    """An item whose merge gate is done and whose commit is on the base, with nothing left in
-    its tree, needs COMPLETING, not releasing (Ba2eff5726b): `release` only returned it to the
-    queue to be claimed and merged again. Says what `complete` still wants, if anything."""
-    if rec.salvageable is not False or rec.adopted or it.terminal:
-        return  # a finished item is owed nothing: `complete` would record it twice
-    sha = _landed_on_base(repo, cfg, it, facts)
-    if not sha:
-        return
-    if budget is not None and not budget.take_verdict():
-        # A read-only view does not weigh the completion (dozens of git calls per item):
-        # it says the item is merged and where the full answer is.
-        rec.advice = (
-            f"merged to the base ({sha[:9]}, merge gate passed); nothing left to salvage. "
-            f"Finish it: `ddflow complete {it.id} --model <author model>`; "
-            "`ddflow recover` says what `complete` still wants."
-        )
-        return
-    # Resolved at call time: completion imports the gate stack, which imports this module
-    # (a module-level import is a cycle; a deferred `import` statement is a ratchet breach).
-    CM = importlib.import_module("..completion", package=__package__)
-
-    # The holder's own model, standing in for the author's (`complete` judges reviewer
-    # independence against it); whoever completes may not be the holder, so the advice says to
-    # pass `--model`.
-    model = open_session_model(state, rec.holder)
-    v = CM.verdict(state, cfg, it.id, repo=repo, model=model, cache=cache)
-    head = f"merged to the base ({sha[:9]}, merge gate passed); nothing left to salvage. "
-    if v.may_complete:
-        rec.advice = (
-            head
-            + f"Finish it: `ddflow complete {it.id} --model <author model>`"
-            + (" (it also clears the lease)." if rec.kind == "expired_lease" else ".")
-            + " (An advisory read: `complete` also runs the phase-suite and review checks.)"
-        )
-    else:
-        rec.advice = (
-            head
-            + f"`ddflow complete {it.id}` is refused for now: "
-            + "; ".join(b.split("\n")[0][:200] for b in v.blockers[: _leases._SHOWN_BLOCKERS])
-            + (
-                f" (+{len(v.blockers) - _leases._SHOWN_BLOCKERS} more)"
-                if len(v.blockers) > _leases._SHOWN_BLOCKERS
-                else ""
-            )
-            + f". Settle what `ddflow gate status {it.id}` shows, then "
-            + f"`ddflow complete {it.id} --model <author model>`."
-        )
-
-
 def _branch_ahead(repo: Path, facts: RepoFacts, cfg: Config, branch: str) -> int:
     """Commits ``branch`` holds that the base lacks, three-valued like the rest of this
     module: N>0 unmerged · 0 the branch is gone or fully merged · -1 cannot be told.
@@ -543,6 +466,11 @@ def _measure(
             f"{tw.err or 'an error'!r:.80}). Treat it as containing work until "
             f"you have looked: `git -C {wt} status` and `git -C {wt} log {base}..HEAD`. "
             f"It will NOT be swept automatically."
+            + (
+                f" `ddflow release {rec.item}` then `ddflow claim {rec.item}` clears and resumes it."
+                if held
+                else ""
+            )
         )
         return
     rec.salvageable = rec.dirty_files > 0 or rec.unmerged_commits > 0
@@ -648,14 +576,16 @@ def _expiry_guard(log, cfg, repo, initial_state, original) -> Callable[[State, I
     return refuse
 
 
-def sweep(log: EventLog, cfg: Config, repo: Path, *, apply: bool = False) -> list[Recovery]:
+def sweep(
+    log: EventLog, cfg: Config, repo: Path, *, apply: bool = False, state: State | None = None
+) -> list[Recovery]:
     """Report recoverable state; with ``apply``, record expiry for an expired lease whose
     tree holds NO uncommitted files (``dirty_files == 0``). A dirty tree is never touched
     automatically, whatever the policy -- the knob controls convenience, not safety. A
     clean-of-dirty tree whose branch holds unmerged COMMITS is also expired: the release
     frees only the claim and the branch keeps the commits, so the item re-enters the
     ready/resume set (B4e7c440b3d)."""
-    state = _fold(log)
+    state = _fold(log) if state is None else state
     found = scan(log, cfg, repo, state=state, capture_fence=apply)
     if apply:
         for rec in found:
@@ -676,10 +606,19 @@ def sweep(log: EventLog, cfg: Config, repo: Path, *, apply: bool = False) -> lis
                 lease = state.items[rec.item].lease
                 if lease is not None and lease.expired_at:
                     continue
-                expire(
+                already_expired = bool(
+                    state.items[rec.item].lease and state.items[rec.item].lease.expired_at
+                )
+                if expire(
                     log,
                     rec.item,
                     reason=f"swept: {rec.advice}",
                     refuse=_expiry_guard(log, cfg, repo, state, rec),
-                )
+                ):
+                    record_expiry_attempt(
+                        log,
+                        rec.item,
+                        state.items[rec.item].lease.event,
+                        fresh_expiry=not already_expired,
+                    )
     return found

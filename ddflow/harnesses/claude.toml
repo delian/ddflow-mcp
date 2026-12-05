@@ -254,6 +254,7 @@ note = "the Stop hook input carries stop_hook_active = true when Claude is alrea
 "native.tool" = "Agent"
 "native.blocking" = "no"
 "native.background" = "yes"
+"native.background_arg" = "run_in_background"
 "native.steer" = "yes"
 "native.resume" = "yes"
 "native.abort" = "yes"
@@ -283,6 +284,13 @@ src = "https://code.claude.com/docs/en/sub-agents"
 d = "2026-11-16"
 by = "docs read, lane-spawn-facts"
 note = "frontmatter background: true keeps it in the background; Ctrl+B moves a waiting one"
+
+[facts."spawn.native.background_arg"]
+s = "documented"
+src = "https://code.claude.com/docs/en/sub-agents"
+d = "2026-11-29"
+by = "docs read, fix-B-control-session-foreground"
+note = "the call-level run_in_background=true argument named by the sub-agents documentation; kept as descriptor data so another harness can name its verified background argument instead of matching a provider-specific list in code"
 
 [facts."spawn.native.steer"]
 s = "documented"

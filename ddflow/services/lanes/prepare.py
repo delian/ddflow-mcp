@@ -480,8 +480,9 @@ def _mcp_door(
 
 
 def lane_tmp_env(repo: Path, cfg: Config, lane: str) -> dict[str, str]:
-    """The lane's OWN temp folder as ``TMPDIR`` (and pytest's temp root), made now: a lane never
-    inherits the launcher's, whatever ``[lanes].pass_env`` lets through (TMP-root)."""
+    """The lane's OWN temp folder as ``TMPDIR``, ``TMP``, ``TEMP`` (and pytest's temp root),
+    made now: a lane never inherits the launcher's spill env, whatever ``[lanes].pass_env``
+    lets through (TMP-root)."""
     return TR.lane_env(repo, cfg, lane)
 
 

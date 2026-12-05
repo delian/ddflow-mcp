@@ -14,6 +14,7 @@ from typing import Any
 
 from ...config import Config
 from ...core import outcome as O
+from ...core.budget import Budget
 from ...core.model import fold
 from ...infra import git as G
 from ...infra import worktree as W
@@ -22,6 +23,7 @@ from ...services import compaction as CP
 from ...services import companions as CO
 from ...services import enforce as E
 from ...services import identity as ID
+from ...services import session_mail as SM
 from ...services import sessions as S
 from ...services import upgrade_check as UC
 from ...services import upgrade_notice as UN
@@ -242,10 +244,25 @@ def _lifecycle_lines(repo: Path, agent: str, stdin: str, *, dry_run: bool) -> li
     current = S.harness_sid(str(payload.get("session_id") or ""))
     log, who = ID.open_log(repo, cfg, agent, lock_timeout_s=min(cfg.lease.acquire_timeout_s, 3.0))
     S.start_housekeeping(log, cfg, current=current, dry_run=dry_run)
-    if payload.get("source") == "compact":
-        return []
-    events = log.read_all()
-    return S.previous_lines(events, fold(events, strict=False), who.id, current, cfg)
+    parts = []
+    if SM.has_mailbox(log):
+        messages, _addresses = SM.inbox(log, cfg, pending_only=True, dry_run=dry_run)
+        if messages:
+            cap = Budget(cfg.session.brief_max_tokens, "tokens").chars // 2
+            lines = ["## Instance inbox messages", ""]
+            footer = "Read full messages with `ddflow session inbox`."
+            remaining = cap - len("\n".join(lines)) - len(footer) - 3
+            for message in messages:
+                block = f"Receipt: {message['receipt']['id']}\n{message['fenced']}"
+                if len(block) + 2 > remaining:
+                    break
+                lines += [block, ""]
+                remaining -= len(block) + 2
+            parts += [*lines, footer, ""] if remaining >= 0 else [footer, ""]
+    if payload.get("source") != "compact":
+        events = log.read_all()
+        parts += S.previous_lines(events, fold(events, strict=False), who.id, current, cfg)
+    return parts
 
 
 def _session_start(repo: Path, agent: str, stdin: str = "", *, dry_run: bool = False) -> O.Outcome:

@@ -19,8 +19,7 @@ PREFIX = "ddflow_"
 
 #: The most-called verbs keep their own direct tool (family == the tool, no action).
 HOT_SINGLES = tuple(
-    PREFIX + n
-    for n in "identify brief next claim heartbeat complete merge show help companions".split()
+    PREFIX + n for n in "identify brief next claim heartbeat complete merge show help".split()
 )
 
 #: Legacy placement: family noun -> the tool-name suffixes (after ``ddflow_``) it serves.
@@ -69,6 +68,7 @@ _SELF_NAMED_ACTION = {"doctor": "check", "workflow": "show"}
 #: byte budget has no room); they are `ddflow_bug_invalid`/`ddflow_bug_fixed` in their reopen/tag
 #: mode, and B470534f9fd makes them visible as actions so a family-profile agent can reach them.
 _PINNED: dict[str, dict[str, tuple[str, str]]] = {
+    "ddflow_session": {"assign": ("ddflow_session_note", "assign")},
     "ddflow_bug": {
         "reopen": ("ddflow_bug_invalid", "reopen"),
         "tag": ("ddflow_bug_fixed", "tag"),

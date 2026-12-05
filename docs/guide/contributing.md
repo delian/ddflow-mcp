@@ -276,10 +276,18 @@ family  = "anthropic"
 gates   = ["rubber_duck"]
 ```
 
-Auto-launch is **opt-in per reviewer** — starting a multi-gigabyte model server as a
-side effect of asking for a code review is a surprise nobody wants by default. When it
-fails it never leaves a half-started process behind, because a reviewer stuck "starting"
-forever is indistinguishable from one that is down except that it also holds a process.
+To enable auto-launch, configure `launch.command` from an operator terminal and run
+`ddflow reviewers approve NAME`. For existing launch configurations, approve the reviewer
+before its next automatic start. Changes to the launch settings require fresh approval.
+A hand-edited reviewer entry can use an answering endpoint while launch approval is pending.
+Tool-written entries from before launch settings were fingerprinted need fresh approval to
+retain their reviewer trust.
+
+Set `stop_after = true` inside `launch` to stop the server ddflow starts when its review
+finishes or is cancelled. The default is `false`, and an already-running server keeps its
+own lifecycle. Launch output and the last observed PID and state are stored in
+`.ddflow/local/reviewer-servers/`. Set `launch.log_max_bytes` to adjust the per-endpoint
+log limit from its 1 MiB default. Set it to `0` to stop retaining output.
 
 **Keys are never written to the config.** Only `api_key_env`, the *name* of an
 environment variable — the config file is committed, and a key in git is a leaked key.
@@ -374,7 +382,7 @@ only for a finding whose text is identical (decision D-review-triage). Over MCP 
 `ddflow_review_triage`; `--chunk` is an argument of `ddflow_review`. The `triage` verb is
 required: `--finding`/`--refuted`/`--confirmed`/`--probe` on a plain `review` are refused
 (exit 1) before any reviewer is contacted, as is `--chunk` on `review triage`.
-A re-triage of a settled finding is allowed (the log keeps both events) and its answer names the verdict it replaced; flipping a *refuted* finding to *confirmed* needs a probe that names a test, a file path, a commit sha or a described run, not a bare word (B9ce0128a19).
+Any re-triage of a settled finding, including one with the same verdict, requires the explicit `--replace` scope and exits 3 with the old verdict when that scope is absent. This prevents a wrong finding number from silently replacing the old verdict's author or probe. A permitted replacement keeps both events and its answer names the verdict it replaced. Independently, flipping a *refuted* finding to *confirmed* always needs a probe that names a test, a file path, a commit sha or a described run, not a bare word (B9ce0128a19), even with `--replace`.
 Finding numbers are per gate, so `--gate` is never defaulted on `review triage`: omitted, it is
 refused (exit 1) naming the gates that have findings when several do, and resolved to that gate
 (the output names it) when exactly one does. `ddflow_review_triage`'s `gate` works the same.

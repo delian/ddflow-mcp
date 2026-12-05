@@ -20,7 +20,7 @@ _REVIEW_EPILOG = (
     "  ddflow review triage <id> --gate G --finding N --refuted|--confirmed --probe ...\n"
     "                                            record what became of one finding\n"
     "  ddflow review show <id> [--gate G]        list the recorded round's numbered findings\n"
-    "--finding/--refuted/--confirmed/--probe belong to the second form only. It REQUIRES the\n"
+    "--finding/--refuted/--confirmed/--probe/--replace belong to the second form only. It REQUIRES the\n"
     "`triage` verb: without it they are refused, never run as a review.\n"
     "--agent AGENT names who this review is recorded under (a global option, accepted before or\n"
     "            after `review`); pass your `as_agent` so a run from a shell is not recorded\n"
@@ -124,6 +124,7 @@ COMMANDS: tuple[Command, ...] = (
             "--refuted": "belongs to `review triage`, which is ddflow_review_triage (plain `review` refuses them)",
             "--confirmed": "belongs to `review triage`, which is ddflow_review_triage (plain `review` refuses them)",
             "--probe": "belongs to `review triage`, which is ddflow_review_triage (plain `review` refuses them)",
+            "--replace": "belongs to `review triage`, which is ddflow_review_triage (plain `review` refuses them)",
             "--force": "lifting the review-round budget belongs to the operator",
             "--reason": "lifting the review-round budget belongs to the operator",
             "--detach": "relaunching the review into a detached session is a CLI concern of surviving the harness time limit; the MCP caller's connection is already the session to stream to",
@@ -270,6 +271,12 @@ COMMANDS: tuple[Command, ...] = (
                 cli_only=True,
             ),
             Param("probe", help="triage: the evidence for the verdict", cli_only=True),
+            Param(
+                "replace",
+                type="boolean",
+                help="triage: required to re-triage a settled finding",
+                cli_only=True,
+            ),
         ),
         tool_order=(
             "id",
@@ -291,12 +298,10 @@ COMMANDS: tuple[Command, ...] = (
         path=(),
         tool="ddflow_review_triage",
         prose_reason="a confirmation line, or the findings listing",
-        description="Record your triage of ONE finding of an item's recorded `ddflow review`: it is "
-        "refuted (probe = the run that shows it false) or confirmed (probe = the fix or "
-        "test that answers it). The finding number is the #N the review printed. The "
-        "gate stays failed (D-review-triage) until, after the round cap, the triage of "
-        "its last finding records it passed on refutation, flagged. Without finding, "
-        "verdict and probe it LISTS the recorded findings (#N, severity, digest, state).",
+        description="Triage ONE recorded finding: refuted (probe proves false) or confirmed "
+        "(probe names fix/test). Use the printed #N. After the round cap, final triage may "
+        "pass on refutation. Without finding/verdict/probe, lists findings "
+        "(#N, severity, digest, state, probe).",
         kind="review.triage",
         prose=True,
         call=lambda repo, a, agent: (
@@ -307,9 +312,10 @@ COMMANDS: tuple[Command, ...] = (
                 finding=a.get("finding") or 0,
                 verdict=a.get("verdict", "") or "",
                 probe=a.get("probe", "") or "",
+                replace=bool(a.get("replace")),
                 agent=agent,
             )
-            if a.get("finding") or a.get("verdict") or a.get("probe")
+            if a.get("finding") or a.get("verdict") or a.get("probe") or a.get("replace")
             else _api().review_show(
                 repo, a.get("id", "") or "", gate=a.get("gate") or "", agent=agent
             )
@@ -325,6 +331,12 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param("verdict", help="refuted or confirmed.", mcp_only=True),
             Param("probe", help="The evidence for the verdict.", mcp_only=True),
+            Param(
+                "replace",
+                type="boolean",
+                help="Required for every settled-finding re-triage.",
+                mcp_only=True,
+            ),
         ),
     ),
     Command(

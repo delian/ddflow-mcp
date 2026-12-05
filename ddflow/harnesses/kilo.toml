@@ -18,6 +18,7 @@ claude_md = "yes"
 style = "plugin"
 file = ".kilo/plugin/"
 emitter = "silent"
+deny = "none"
 block = "throw"
 session_id = "sessionID"
 inject = ["session_start", "prompt"]

@@ -13,14 +13,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 from test_review_triage import _full_review, _setup, _state
 
-import ddflow.api.review_settle as ST
+import ddflow.api.review as ST
 from ddflow.infra.log import EventLog
 
 OK = 0
 
 
-def _tri(repo, n, verdict="refuted", probe="`pytest -k probe` ran it: no such bug"):
-    return ST.triage(repo, "T1", gate="critic", finding=n, verdict=verdict, probe=probe)
+def _tri(repo, n, verdict="refuted", probe="`pytest -k probe` ran it: no such bug", **extra):
+    return ST.triage(repo, "T1", gate="critic", finding=n, verdict=verdict, probe=probe, **extra)
 
 
 def _passed_events(repo) -> int:
@@ -63,7 +63,7 @@ def test_a_second_triage_after_the_pass_does_not_pass_it_again(repo, tmp_path):
     _full_review(repo)
     _tri(repo, 1)
     _tri(repo, 2)
-    again = _tri(repo, 2, probe="`pytest -k probe`: a better probe")
+    again = _tri(repo, 2, probe="`pytest -k probe`: a better probe", replace=True)
     assert again.exit == OK and "ON REFUTATION" not in again.data["text"]
     assert _passed_events(repo) == 1
 

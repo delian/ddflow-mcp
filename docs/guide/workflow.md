@@ -224,6 +224,28 @@ ddflow task add P2.T3 --phase P2 --title "checkout wiring" --needs "P2.T1,P2.T2"
 **Declare globs.** They are what lets two agents work at once safely. A task with no
 declared globs is a task the conflict detector cannot protect.
 
+Use `ddflow task add --estimate-lines N` to supply a positive estimate of added and deleted
+lines. Existing tasks and tasks without a filer estimate use the same deterministic calibration
+from their filing details. `ddflow show`, `ddflow list task` and `ddflow brief --item <id>` show
+the planning estimate separately from the description. A new lease records the estimate it saw
+when it was granted. Gates and fast-track eligibility use the actual diff.
+
+The project can set `metrics.estimate_model` to choose its calibration. An empty table uses
+the shipped model. A table may supply the training cutoff date, intercept, planning margin,
+four ascending size boundaries, structural weights and word weights for titles and bodies.
+The structural weight names are `globs`, `areas`, `needs`, `title_length`, `body_length`,
+`bug_fix`, `tests`, `source`, `docs`, `wildcard`, `unscoped`, `regression`, `repro` and
+`title_test`. When the project supplies a weight table, omitted entries have zero weight.
+Use `ddflow config --explain --filter metrics.estimate_model` for the option details. Set
+`metrics.estimate_model = { enabled = false }` in the project config or pass the same table to
+`ddflow config --set metrics.estimate_model` or `ddflow_configure` to keep only filer estimates.
+
+`ddflow metrics estimate` compares estimates against completed landings outside the calibration
+window. Use `--phase` or `--since` to narrow the comparison. It reports rank correlation,
+the share within one size band, and the share estimated at 150 lines or fewer that exceeded 400.
+The counts exclude event shards, blobs and generated snapshots. Filer estimates and calibrated
+estimates have separate results.
+
 **Phase needs bind the phase; tasks inherit them only on request.** A phase is never
 claimed -- only its tasks are -- so `P2 needs P1` governs the phase itself (it cannot
 start or close before P1) and, by default, nothing inside it: a task of P2 is claimable
@@ -643,11 +665,24 @@ need it most.
 Same-family reviewers share the author's blind spots, so their agreement measures shared
 priors rather than correctness. `complete` refuses unless one reviewer came from a
 different pretraining family — and a reviewer whose model is not in `[agent].families`
-counts as *unknown*, never as *different*. Each `families` key is a case-blind substring of
-the model name, as each `routers` key is; an empty key matches nothing. (It used to count as different: `gate record`
+counts as *unknown* and establishes no independence. A `families` key matches the model name
+at token boundaries, case-insensitively, and can be followed by a numeric version. Matches
+for multiple families leave it unknown. `routers` keys match case-insensitive substrings.
+An empty key matches nothing. (Unidentified reviewers used to count as different because `gate record`
 defaults the reviewer to the agent id, so a `standards` gate recorded with no `--model`
 arrived as family "host-12345", compared unequal to "anthropic", and satisfied the
 independence requirement on its own.)
+
+**The author's own weights never count, however the id is spelled.** The comparison
+normalises repository prefixes, provider prefixes before full model names, server tags
+(`qwen3:32b`, `:latest`, `[1m]`), formats and quantisation (`.gguf`, `-q4_k_m`, `-TQ1_0`,
+`-AWQ`), `-Instruct`, and punctuation. The shipped and configured family hints distinguish
+recognised model names before a colon from custom provider prefixes. When two custom prefixes
+would leave only a shared tag, the comparison requires a family hint for the target model.
+`Qwen/Qwen3-32B` and `qwen3:32b-q8_0` identify the
+same weights. Another size, generation or variant (`-mini`,
+`-coder`) is another model. Where one id leaves out the size or the date, the two are taken as
+the same. A deployment's private suffix cannot be recognised from the name.
 
 `--model` on `gate record` names the *reviewer*; the author's model is `complete --model`
 (or the one declared at `session start`). Recording the author's own model on a reviewer
@@ -1404,6 +1439,20 @@ part that matters.
   (the gate runner's own command, or a deliberate whole-suite run), any file, `file::node`,
   `--collect-only`, `--help`, `xargs -r pytest`. `DDFLOW_HOOKS_ALLOW=pytest` lifts it for a
   session (`all` lifts every guard). It guards agents' Bash, not the operator's terminal.
+* **What the guard's refusal looks like per agent.** `hooks run pre_tool` exits 0 and prints
+  the agent's own deny reply. Only the shapes are verified against ddflow's tests; each was
+  read from the vendor's documentation and **none was observed to block a live client** by
+  these tests. Claude Code, Codex, Qwen, Kimi, dsh and Devin get the nested
+  `hookSpecificOutput`; Gemini, Tabnine and VS Code the same plus `decision: deny`; Grok and
+  OpenHands `decision: deny`; Goose and Hermes `decision: block`; Copilot a top-level
+  `permissionDecision`; Cursor `permission: deny`. Antigravity, Cline, Windsurf, Kilo,
+  opencode and Vibe get **no reply**: the refusal is only reported on stderr. A reply is not
+  enough on its own: the hook must be installed (ddflow writes no `BeforeTool` hook for
+  Gemini, and no hook file for several agents) and the call must be read (Grok's `toolInput`,
+  and shell tools not named `bash`, `shell` or `run_shell_command`, are not judged).
+  `ddflow harness list` therefore claims a native pre-tool door only for the nested reply.
+  A call by a known read tool (`read_file`, `Read`, `grep` and the like) names a path but is
+  not judged as a write.
 * **One hook entry point for every agent**: `ddflow hooks run <event> --harness <id>`,
   where `<event>` is one of the canonical lifecycle events (`session_start`, `prompt`,
   `pre_tool`, `post_tool`, `pre_compact`, `stop`, `session_end`) and `<id>` is an agent's

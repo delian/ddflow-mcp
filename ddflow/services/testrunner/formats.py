@@ -1,0 +1,212 @@
+"""Failing tests read out of a runner's text output, one reader per format.
+
+Each reader anchors on a marker line its runner prints, so reading all of them over one output
+finds only what that runner printed. A row is ``{"id", "why", "kind"}`` (kind FAILED or ERROR),
+as `ddflow.services.flakes.pytest_failures` makes them. Nothing here starts a process.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Callable
+from html import unescape
+
+Row = dict[str, str]
+
+
+def _row(tid: str, why: str = "", kind: str = "FAILED") -> Row:
+    return {"id": tid, "why": why, "kind": kind}
+
+
+_GO = re.compile(r"^--- FAIL: (?P<id>\S+)")
+_GO_PKG = re.compile(r"^FAIL\s+(?P<id>\S+)\s+\[(?P<why>build failed|setup failed)\]")
+
+
+def json_record(line: str) -> dict | None:
+    """The JSON object ``line`` holds, else None (not an object, not JSON, not a JSON line)."""
+    if not line.startswith("{"):
+        return None
+    try:
+        rec = json.loads(line)
+    except ValueError:
+        return None
+    return rec if isinstance(rec, dict) else None
+
+
+def _go_json(rec: dict) -> Row | None:
+    """A failing test of `go test -json`: ``{"Action":"fail","Package":"p","Test":"TestX"}``."""
+    if rec.get("Action") == "fail" and rec.get("Test"):
+        return _row(str(rec["Test"]))
+    if rec.get("Action") == "build-fail":
+        return _row(
+            str(rec.get("ImportPath") or rec.get("Package") or "build"), "build failed", "ERROR"
+        )
+    if rec.get("Action") == "fail" and (rec.get("Package") or rec.get("ImportPath")):
+        return _row(
+            str(rec.get("Package") or rec["ImportPath"]), "package failed", "ERROR"
+        )  # kept only if no test failed
+    return None
+
+
+def go(text: str) -> list[Row]:
+    out: list[Row] = []
+    pkg_rows: list[tuple[str, Row]] = []  # package-level failures, by package
+    named: set[str] = set()  # packages in which a test failed
+    for raw in text.splitlines():
+        line = raw.strip()
+        if (rec := json_record(line)) is not None and (found := _go_json(rec)) is not None:
+            pkg = str(rec.get("Package") or rec.get("ImportPath") or "")
+            if found["why"] == "package failed":
+                pkg_rows.append((pkg, found))
+            else:
+                if found["kind"] == "FAILED":
+                    named.add(pkg)
+                out.append(found)
+        elif m := _GO.match(line):
+            out.append(_row(m["id"]))
+        elif m := _GO_PKG.match(line):
+            out.append(_row(m["id"], m["why"], "ERROR"))
+    # A failing package also ends with its own `fail` record: it names a failure only when no
+    # test of THAT package did (an init panic, a TestMain exit), so a test failure is not named twice.
+    return out + [row for pkg, row in pkg_rows if pkg not in named]
+
+
+_CARGO = re.compile(r"^test (?P<id>.+?) \.\.\. FAILED\b")
+_NEXTEST = re.compile(r"^\s*(?:FAIL|SIGABRT|SIGSEGV|TIMEOUT)\s+\[[^\]]*\]\s+(?P<id>.+?)\s*$")
+
+
+def cargo(text: str) -> list[Row]:
+    out: list[Row] = []
+    for raw in text.splitlines():
+        if m := _CARGO.match(raw.strip()) or _NEXTEST.match(raw):
+            out.append(_row(m["id"]))
+    return out
+
+
+_JEST = re.compile(r"^●\s+(?P<id>.+?)\s*$")
+
+
+def jest(text: str) -> list[Row]:
+    out: list[Row] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        noise = line == "● Console" or line.startswith("● Test suite failed to run")
+        if (m := _JEST.match(line)) and not noise:
+            out.append(_row(m["id"]))
+    return out
+
+
+_CTEST = re.compile(r"^\s*\d+\s*-\s*(?P<id>.+?)\s+\((?P<why>[^)]+)\)\s*$")
+
+
+def ctest(text: str) -> list[Row]:
+    out: list[Row] = []
+    inside = False
+    for raw in text.splitlines():
+        if raw.strip().startswith("The following tests FAILED"):
+            inside = True
+        elif inside and (m := _CTEST.match(raw)):
+            out.append(_row(m["id"], m["why"]))
+        elif inside and raw.strip():
+            inside = False
+    return out
+
+
+_TAP = re.compile(r"^not ok\s+\d+\s*-?\s*(?P<id>.*?)\s*$")
+
+
+def tap(text: str) -> list[Row]:
+    out: list[Row] = []
+    for raw in text.splitlines():
+        if (m := _TAP.match(raw.strip())) and not re.search(r"#\s*(?:SKIP|TODO)", raw, re.I):
+            out.append(_row(m["id"] or raw.strip()))
+    return out
+
+
+_CASE = re.compile(r"<testcase\b(?P<attrs>[^>]*?)(?:/>|>(?P<body>.*?)</testcase>)", re.S)
+_ATTR = re.compile(r"""(\w+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+_BAD = re.compile(r"<(failure|error)\b(?P<attrs>[^>]*)")
+
+
+_OUTPUT = re.compile(
+    r"<system-(?P<t>out|err)\b[^>]*?(?:/>|>(?:<!\[CDATA\[.*?\]\]>|.)*?</system-(?P=t)>)", re.S
+)
+
+
+def _attrs(text: str) -> dict[str, str]:
+    """The attributes of one tag, entities decoded (an empty double-quoted value is empty)."""
+    return {m[1]: unescape(m[2] if m[2] is not None else m[3]) for m in _ATTR.finditer(text)}
+
+
+def junit(text: str) -> list[Row]:
+    """The failing ``<testcase>`` elements in ``text`` (a runner that prints its XML, or a command
+    that ends in `cat report.xml`). Read by pattern, never by an XML parser: the report is
+    untrusted text and an entity expansion has no place in a gate."""
+    out: list[Row] = []
+    for case in _CASE.finditer(text):
+        bad = _BAD.search(_OUTPUT.sub("", case["body"] or ""))
+        if bad is None:
+            continue
+        attrs = _attrs(case["attrs"])
+        why = _attrs(bad["attrs"]).get("message", "")
+        name, owner = attrs.get("name", ""), attrs.get("classname", "")
+        out.append(
+            _row(
+                f"{owner}.{name}" if owner else name,
+                why,
+                "ERROR" if bad[1] == "error" else "FAILED",
+            )
+        )
+    return out
+
+
+def json_lines(test_field: str, status_field: str, fail_value: str) -> Callable[[str], list[Row]]:
+    """A reader for one JSON object per line (`go test -json`, many harnesses): a line whose
+    ``status_field`` is ``fail_value`` and that names a test in ``test_field`` is a failure."""
+
+    def read(text: str) -> list[Row]:
+        out: list[Row] = []
+        for raw in text.splitlines():
+            rec = json_record(raw.strip())
+            if rec is not None and rec.get(status_field) == fail_value and rec.get(test_field):
+                out.append(_row(str(rec[test_field])))
+        return out
+
+    return read
+
+
+def json_records(text: str, test_field: str) -> list[dict]:
+    """The JSON objects, one per line of ``text``, that carry ``test_field``."""
+    found: list[dict] = []
+    for raw in text.splitlines():
+        rec = json_record(raw.strip())
+        if rec is not None and rec.get(test_field):
+            found.append(rec)
+    return found
+
+
+def regex(pattern: str) -> Callable[[str], list[Row]]:
+    """A reader for the ``failure_regex`` of `[test_runner]`: a named group `id`, optional `why`
+    and `kind`. An unreadable pattern reads nothing."""
+    try:
+        rx = re.compile(pattern)
+    except re.error:
+        return lambda _text: []
+
+    def read(text: str) -> list[Row]:
+        out: list[Row] = []
+        for line in text.splitlines():
+            if (m := rx.search(line)) and "id" in rx.groupindex and m["id"]:
+                why = m["why"] if "why" in rx.groupindex else ""
+                kind = m["kind"] if "kind" in rx.groupindex and m["kind"] else "FAILED"
+                out.append(_row(m["id"], why or "", kind))
+        return out
+
+    return read
+
+
+#: The built-in readers by `[test_runner].result_format` name.
+READERS: dict[str, Callable[[str], list[Row]]] = {
+    "go": go, "cargo": cargo, "jest": jest, "ctest": ctest, "tap": tap, "junit-xml": junit,
+}  # fmt: skip

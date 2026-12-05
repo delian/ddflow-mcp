@@ -137,6 +137,12 @@ COMMANDS: tuple[Command, ...] = (
             Param("verb", default="", cli_help="only this gated verb"),
             Param("agent_filter", default="", cli_help="only this agent's requests"),
             Param("since", default="", cli_help="only requests filed at or after this ISO date"),
+            Param(
+                "limit",
+                type="integer",
+                default=None,
+                cli_help="newest N approvals plus first N audit findings (default [output].max_rows; 0 lists all when allowed)",
+            ),
         ),
     ),
     Command(

@@ -22,6 +22,7 @@ native_why = "Cline reads .clinerules/, not AGENTS.md"
 style = "cline"
 file = ".cline/hooks/"
 emitter = "context_modification"
+deny = "none"
 block = "cancel"
 session_id = "taskId"
 inject = ["prompt"]

@@ -56,9 +56,13 @@ def _state(repo: Path):
 
 
 def _triage(
-    repo: Path, n: int, verdict: str = "refuted", probe: str = "`pytest -k one`: no such bug"
+    repo: Path,
+    n: int,
+    verdict: str = "refuted",
+    probe: str = "`pytest -k one`: no such bug",
+    **extra,
 ):
-    return api.triage(repo, "T1", gate="critic", finding=n, verdict=verdict, probe=probe)
+    return api.triage(repo, "T1", gate="critic", finding=n, verdict=verdict, probe=probe, **extra)
 
 
 def _full_review(repo: Path):
@@ -121,7 +125,7 @@ def test_a_triage_can_be_changed_and_the_log_keeps_both(repo, tmp_path):
     _setup(repo, tmp_path)
     _full_review(repo)
     _triage(repo, 1, "refuted")
-    _triage(repo, 1, "confirmed", "after all: fixed in abc123")
+    _triage(repo, 1, "confirmed", "after all: fixed in abc123", replace=True)
     assert len([e for e in EventLog(repo).read_all() if e.kind == "review.triaged"]) == 2
     counts = G.triage_counts(_state(repo), "critic")
     assert counts == {"findings": 2, "refuted": 0, "confirmed": 1, "untriaged": 1}

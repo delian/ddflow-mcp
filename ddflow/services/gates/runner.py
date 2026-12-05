@@ -27,12 +27,14 @@ from .. import workers as WK
 from ..ci_marker import failed_checks, parse_marker, parse_run, parse_wait
 from ..flakes import failed_tests, failure_evidence
 from ..gateenv import child_env, env_evidence
-from ..perf import testtimes
+from ..testrunner import activate
+from .deferred_outcome import settle_deferred
 from .defs import DEFAULT_GATES, GateDef, command_provenance
 from .drift import _account_for_drift
 from .evidence import diff_stat, digest, tree_identity
 from .regression_env import isolate_regression_code_roots
 from .suite_shape import _runs_nested_ci, _runs_whole_suite
+from .test_durations import capture_test_durations  # noqa: F401
 from .testcmd import suggested_test_command, summary_lines
 
 #: Where `gate run` keeps each run's full output, under the primary's `.ddflow/`.
@@ -88,6 +90,7 @@ def _unavailable_evidence(gdef: GateDef, p: cmdrunner.CommandRun) -> dict[str, A
             "timed_out": True,
             "elapsed_s": round(p.elapsed_s, 1),
             **_cost_evidence(p),
+            **output_evidence(p.output),
         }
     if p.kind == cmdrunner.NOT_FOUND:
         return {"reason": p.reason, "command": gdef.command, "exit": p.code}
@@ -169,8 +172,9 @@ def command_layer_evidence(gdef: GateDef, cwd: Path) -> dict[str, Any]:
 def _run_holding_the_suite_lock(
     gdef, cwd, cfg, env, on_tick, tick_s, log_host="", fixed_env=None, nested_caller=""
 ):
-    """(the run, the command run, its workers, seconds queued for the lock or None) of a gate's
-    command. A gate that starts a whole suite holds the host-wide full-suite lock `ci run`
+    """Run the command, returning its invocation, worker data, lock wait and any classified result.
+
+    A gate that starts a whole suite holds the host-wide full-suite lock `ci run`
     takes (several agents' unit_tests gates ran suites at once: Bf37f016693) and reads its
     worker count once the slot is held, with the holder's floor. `SuiteBusy` when none frees."""
     holds = _runs_whole_suite(gdef) and not _runs_nested_ci(gdef.command)
@@ -187,7 +191,7 @@ def _run_holding_the_suite_lock(
         )
         if holds
         else nullcontext()
-    ):
+    ) as sample:
         lock_wait = round(time.monotonic() - queued_at, 6) if holds else None
         command, auto = WK.resolve(gdef.command, cfg, holding_suite=holds)
         timeout_s = WK.timeout_for(gdef.timeout_s, auto, cfg)
@@ -205,7 +209,10 @@ def _run_holding_the_suite_lock(
             on_tick=on_tick if ticking else None,
             tick_s=tick_s if ticking else 0,
         )
-    return p, command, auto, lock_wait
+        verdict = classify_exit(gdef, p.code, p.output) if sample is not None and p.ran else None
+        if sample is not None:
+            sample.completed = verdict is not None and verdict.outcome != GateOutcome.UNAVAILABLE
+    return p, command, auto, lock_wait, verdict
 
 
 def _run_evidence(
@@ -311,6 +318,7 @@ def run_command_gate(
     log. A command that ran and failed is ``failed``; one that could not run is
     ``unavailable``, never a pass.
     """
+    activate(cfg)  # no config: the previous gate's failure_regex must not linger in this context
     if not gdef.is_command_gate:
         reason = "no command configured for this gate"
         hint = suggested_test_command(cwd) if gdef.id == "unit_tests" else ""
@@ -344,28 +352,33 @@ def run_command_gate(
                 "waited_s": round(ticket.waited_s, 1),
                 "tree_sha": tree_at_request,
             }
+        env = (
+            {**env, "__DDFLOW_REGRESSION_CODE_ROOT": str(code_root)}
+            if env is not None and code_root is not None
+            else (
+                {"__DDFLOW_REGRESSION_CODE_ROOT": str(code_root)} if code_root is not None else env
+            )
+        )
         outcome, ev = _run_command_gate_uncached(
-            gdef,
-            cwd,
-            (
-                {**env, "__DDFLOW_REGRESSION_CODE_ROOT": str(code_root)}
-                if env is not None and code_root is not None
-                else (
-                    {"__DDFLOW_REGRESSION_CODE_ROOT": str(code_root)}
-                    if code_root is not None
-                    else env
-                )
-            ),
-            on_tick,
-            tick_s,
-            keep_output,
-            log_host,
-            nested_caller,
-            conf,
-            rc_key,
+            gdef, cwd, env, on_tick, tick_s, keep_output, log_host, nested_caller, conf, rc_key
         )
         ticket.publish(outcome, ev)  # the waiters take it, a failure included
         return outcome, ev
+
+
+def _keep_output_log(
+    ev: dict[str, Any], out: str, keep_output: Callable[[str], str] | None, log_host: str
+) -> None:
+    if keep_output is None:
+        return
+    # The full output the digest is over, so the digest can be checked. A log that
+    # cannot be written is said so in the evidence; it does not change the outcome.
+    try:
+        ev["output_log"] = keep_output(out)
+        if log_host:
+            ev["output_log_host"] = log_host
+    except (OSError, ValueError) as exc:  # ValueError: an encoding the log refused
+        ev["output_log_error"] = str(exc)[:200]
 
 
 def _run_command_gate_uncached(
@@ -397,7 +410,7 @@ def _run_command_gate_uncached(
         # this thread (process-global bookkeeping is unlocked; roborev 827), and kills the
         # whole process group on timeout (Bed0f5b6d99).
         try:
-            p, command, auto, lock_wait = _run_holding_the_suite_lock(
+            p, command, auto, lock_wait, verdict = _run_holding_the_suite_lock(
                 gdef,
                 cwd,
                 conf,
@@ -415,21 +428,19 @@ def _run_command_gate_uncached(
                 "waited_s": round(busy.waited_s, 6),
             }
     if not p.ran:
-        return "unavailable", _unavailable_evidence(gdef, p)
+        ev = _unavailable_evidence(gdef, p)
+        if p.kind == cmdrunner.TIMEOUT:
+            _keep_output_log(ev, p.output, keep_output, log_host)
+        return "unavailable", ev
     out = p.output
     ev = _run_evidence(gdef, cwd, p, out, command, auto, lock_wait)
     # The secret-shaped variable NAMES the command saw or lost (never values), and the mode.
     ev.update(env_evidence(conf))
-    if keep_output is not None:
-        # The full output the digest is over, so the digest can be checked. A log that
-        # cannot be written is said so in the evidence; it does not change the outcome.
-        try:
-            ev["output_log"] = keep_output(out)
-            if log_host:
-                ev["output_log_host"] = log_host
-        except (OSError, ValueError) as exc:  # ValueError: an encoding the log refused
-            ev["output_log_error"] = str(exc)[:200]
-    outcome, why = classify_exit(gdef, p.code, out)
+    _keep_output_log(ev, out, keep_output, log_host)
+    outcome, why = verdict or classify_exit(gdef, p.code, out)
+    if gdef.id == "ci":  # a deferred run's pass awaits the scheduled whole-suite run
+        outcome, deferred_why = settle_deferred(str(outcome), ev.get("ci_scope"))
+        why = deferred_why or why
     if why:
         ev["reason"] = why
     if outcome == "failed":
@@ -574,17 +585,3 @@ _SHELL_META = cmdrunner.SHELL_META
 _SHELL_BUILTINS = cmdrunner.SHELL_WORDS
 _missing_executable = cmdrunner.executable_missing
 _looks_like_not_found = cmdrunner.looks_like_not_found
-
-
-def capture_test_durations(repo, item_id: str, gate: str, xml_report: str, workers: int) -> dict:
-    """PM-test-durations: parse a gate's junit report, fold the per-test durations into the
-    local ring, and return only the ROLLUP (count, top slowest, per-file totals, skew,
-    serial-equivalent seconds, critical-path floor) to ride the gate's evidence. The runner's
-    own pytest/junit output feeds this; other stacks plug the same parse_junit port. A report
-    that cannot be parsed is ``{"unavailable": True}``, never zero."""
-    try:
-        cases = testtimes.parse_junit(xml_report)
-        testtimes.fold(cases, repo, gate)
-        return testtimes.rollup(cases, workers)
-    except (OSError, ValueError, SyntaxError):  # ElementTree.ParseError is a SyntaxError
-        return {"unavailable": True, "item": item_id, "gate": gate}

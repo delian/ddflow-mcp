@@ -1,0 +1,2 @@
+[knob]
+"ddflow/services/ci_marker.py:DETAILS_MAX_CHARS" = 'ci.details_max_chars'

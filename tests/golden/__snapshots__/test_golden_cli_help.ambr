@@ -125,7 +125,7 @@
 # ---
 # name: test_help[ddflow approvals log]
   '''
-  usage: ddflow approvals log [-h] [--verb VERB] [--agent-filter AGENT_FILTER] [--since SINCE]
+  usage: ddflow approvals log [-h] [--verb VERB] [--agent-filter AGENT_FILTER] [--since SINCE] [--limit LIMIT]
   
   options:
     -h, --help            show this help message and exit
@@ -133,6 +133,8 @@
     --agent-filter AGENT_FILTER
                           only this agent's requests
     --since SINCE         only requests filed at or after this ISO date
+    --limit LIMIT         newest N approvals plus first N audit findings (default [output].max_rows;
+                          0 lists all when allowed)
   
   '''
 # ---
@@ -297,7 +299,7 @@
 # ---
 # name: test_help[ddflow bisect]
   '''
-  usage: ddflow bisect [-h] --cmd CMD [--candidates CANDIDATES] [--glob GLOB] [--timeout TIMEOUT] [--repeat REPEAT] [--max-runs MAX_RUNS] victim
+  usage: ddflow bisect [-h] --cmd CMD [--candidates CANDIDATES] [--glob GLOB] [--timeout TIMEOUT] [--repeat REPEAT] [--max-runs MAX_RUNS] [--members MEMBERS] victim
   
   positional arguments:
     victim                the test that fails only after others ran (a test id)
@@ -312,6 +314,8 @@
     --timeout TIMEOUT     seconds per run (default 600)
     --repeat REPEAT       runs per probe; any failure counts
     --max-runs MAX_RUNS   stop after this many runs
+    --members MEMBERS     BASE..HEAD: which change in that range makes the test(s) fail (comma-
+                          separated ids)
   
   '''
 # ---
@@ -388,22 +392,23 @@
 # ---
 # name: test_help[ddflow bug file-tasks]
   '''
-  usage: ddflow bug file-tasks [-h] [--all] [--dry-run] [id]
+  usage: ddflow bug file-tasks [-h] [--all] [--dry-run] [--task TASK] [id]
   
   positional arguments:
-    id          the open bug to file the fix task of (omit to preview; --all files every bug's)
+    id           the open bug to file the fix task of (omit to preview; --all files every bug's)
   
   options:
-    -h, --help  show this help message and exit
-    --all       file a task for every open bug that has none (other agents' too); without it and
-                without an id, only a preview
-    --dry-run   list what would be filed
+    -h, --help   show this help message and exit
+    --all        file a task for every open bug that has none (other agents' too); without it and
+                 without an id, only a preview
+    --dry-run    list what would be filed
+    --task TASK  bind the bug to an existing task instead of filing a fix task
   
   '''
 # ---
 # name: test_help[ddflow bug fixed]
   '''
-  usage: ddflow bug fixed [-h] [--regression-test REGRESSION_TEST] [--skip-regression-verify] [--verify-reason VERIFY_REASON] [--mutation-file MUTATION_FILE] [--mutation-old MUTATION_OLD] [--mutation-new MUTATION_NEW] [--mutation MUTATION] [--landed LANDED] [--lint-exempt LINT_EXEMPT] [--lesson LESSON] [--lesson-title LESSON_TITLE] [--lesson-rule LESSON_RULE] [--changelog CHANGELOG] id
+  usage: ddflow bug fixed [-h] [--regression-test REGRESSION_TEST] [--skip-regression-verify] [--verify-reason VERIFY_REASON] [--mutation-file MUTATION_FILE] [--mutation-old MUTATION_OLD] [--mutation-new MUTATION_NEW] [--mutation MUTATION] [--landed LANDED] [--fix-commit FIX_COMMIT] [--lint-exempt LINT_EXEMPT] [--lesson LESSON] [--lesson-title LESSON_TITLE] [--lesson-rule LESSON_RULE] [--changelog CHANGELOG] id
   
   positional arguments:
     id
@@ -432,6 +437,9 @@
                           when both forms are given
     --landed LANDED       a commit already on the base that holds the fix: the test must fail on its
                           first parent and pass on it; the bug's fix task is ended naming it
+    --fix-commit FIX_COMMIT
+                          Repair commit on the reporting item's unmerged branch. The test must fail
+                          on its first parent and pass on the current branch head.
     --lint-exempt LINT_EXEMPT
                           close a CI-filed lint bug (no test to write) with this reason, recorded,
                           instead of --regression-test
@@ -686,13 +694,14 @@
 # ---
 # name: test_help[ddflow ci]
   '''
-  usage: ddflow ci [-h] [--ref REF] [--base BASE] [--command COMMAND] [--full] [--stage STAGE] [--result {passed,failed}] [--report REPORT] [--sha SHA] [--timeout TIMEOUT] [--list-guards] [{run,status,record,failed-first,log}]
+  usage: ddflow ci [-h] [--ref REF] [--base BASE] [--command COMMAND] [--full] [--stage STAGE] [--result {passed,failed}] [--report REPORT] [--sha SHA] [--timeout TIMEOUT] [--run] [--list-guards] [{run,status,record,failed-first,log,deferred}]
   
   positional arguments:
-    {run,status,record,failed-first,log}
+    {run,status,record,failed-first,log,deferred}
                           run: check the merge result; status (default): what would run, and whether
                           it can; failed-first: the tests the next run of the item puts first; log:
-                          the newest kept full-output logs of the item
+                          the newest kept full-output logs of the item; deferred: the merges
+                          awaiting the scheduled whole-suite run (--run runs it now)
   
   options:
     -h, --help            show this help message and exit
@@ -708,6 +717,8 @@
     --sha SHA             record: the commit that was checked
     --timeout TIMEOUT     run: seconds this run may take instead of [ci].timeout_s (at most
                           [gates].max_run_timeout_s)
+    --run                 deferred: run the scheduled whole-suite run now instead of only listing
+                          what awaits it
     --list-guards         print the guard tier a selected run takes for every item: each test file,
                           what it cost, why it is in, and what the budget left out
   
@@ -751,11 +762,12 @@
 # ---
 # name: test_help[ddflow cleanup]
   '''
-  usage: ddflow cleanup [-h] [--apply]
+  usage: ddflow cleanup [-h] [--apply] [--item ITEM]
   
   options:
-    -h, --help  show this help message and exit
-    --apply     perform the safe actions listed below (default: report only)
+    -h, --help   show this help message and exit
+    --apply      perform the safe actions listed below (default: report only)
+    --item ITEM  With apply, dispose only this finished item's worktree and branch.
   
   Each ddflow worktree, branch and ci scratch tree is classified:
     merged        fully on the base (or only a landed item's merge/pin leftovers): safe to remove
@@ -1958,10 +1970,10 @@
 # ---
 # name: test_help[ddflow lanes]
   '''
-  usage: ddflow lanes [-h] [--approval APPROVAL] [--coordinator] [--all] [--item ITEM] [--text TEXT] [--text-file TEXT_FILE] [--agent-id AGENT_ID] [--brief-path BRIEF_PATH] [--epoch EPOCH] [--tail TAIL] [--since SINCE] [--kind KIND] [--max-tokens MAX_TOKENS] [--check] [--reason REASON] [--restore RESTORE] [--cmd CMD] [--attach] [--watch] [{state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive,owners,adopt,log,pty,parked,park,discard}] [lane]
+  usage: ddflow lanes [-h] [--approval APPROVAL] [--coordinator] [--all] [--item ITEM] [--text TEXT_OR_ITEMS] [--text-file TEXT_FILE] [--agent-id AGENT_ID] [--brief-path BRIEF_PATH] [--epoch EPOCH] [--tail TAIL] [--since SINCE] [--kind KIND] [--max-tokens MAX_TOKENS] [--check] [--reason REASON] [--restore RESTORE] [--cmd CMD] [--attach] [--watch] [{state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive,owners,adopt,assign,log,pty,parked,park,discard}] [lane]
   
   positional arguments:
-    {state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive,owners,adopt,log,pty,parked,park,discard}
+    {state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive,owners,adopt,assign,log,pty,parked,park,discard}
                           state (default), brief <lane>, advise, lead, fleet, resume [<lane>] (no
                           lane: the RESUME LANES plan), ended, owners, adopt <lane>, log <lane>, pty
                           <lane>, parked, park <item>, discard <item> or approve <template>
@@ -1979,11 +1991,12 @@
     --all                 list the gone lanes too and lift the row cap ([output].max_rows)
     --item ITEM           with --coordinator: an item whose blocked-by chain to show; with
                           directive: the lane's item
-    --text TEXT           with directive: the prompt the lane was given; with log: only frames
-                          holding this text
+    --text, --items TEXT_OR_ITEMS
+                          directive prompt, log filter, or ordered item ids for assign
     --text-file TEXT_FILE
                           with directive: read the prompt from this file instead of --text
-    --agent-id AGENT_ID   with directive: the harness agent id of the launched lane
+    --agent-id, --handle AGENT_ID
+                          harness handle for directive or assign
     --brief-path BRIEF_PATH
                           with directive: where the lane's brief file is kept
     --epoch EPOCH         with adopt: the lane's epoch you saw in `lanes owners` (the swap fails if
@@ -2136,10 +2149,10 @@
 # ---
 # name: test_help[ddflow list]
   '''
-  usage: ddflow list [-h] [--query QUERY] [--state STATE] [--phase PHASE] [--tag TAG] [--owner OWNER] [--since SINCE] [--match MATCH] [--limit LIMIT] [--offset OFFSET] [--all] [--item ITEM] [--severity {low,medium,high,critical}] [--sort {severity}] [{task,phase,bug,research,lesson,session,search}]
+  usage: ddflow list [-h] [--query QUERY] [--state STATE] [--phase PHASE] [--tag TAG] [--owner OWNER] [--since SINCE] [--match MATCH] [--limit LIMIT] [--offset OFFSET] [--all] [--priority] [--item ITEM] [--severity {low,medium,high,critical}] [--sort {severity}] [{task,phase,bug,research,lesson,decision,session,search}]
   
   positional arguments:
-    {task,phase,bug,research,lesson,session,search}
+    {task,phase,bug,research,lesson,decision,session,search}
                           what to list
   
   options:
@@ -2156,11 +2169,16 @@
                           most)
     --offset OFFSET       skip this many rows (paging)
     --all                 list every row, not one page (up to the most a list gives)
+    --priority            include the stored priority column in text output (JSON rows always carry
+                          it; no reordering)
     --item ITEM           only bugs filed in or against this queue item id
     --severity {low,medium,high,critical}
                           only rows of this severity (one of critical/high/medium/low)
     --sort {severity}     order the rows by severity (critical first, id as the tiebreak); default:
                           newest change first
+  
+  For kind=decision: --all includes superseded decisions; --since keeps only decisions recorded at
+  or after an ISO date; --limit returns the newest N decisions (default 25; 0 = all).
   
   '''
 # ---
@@ -2286,12 +2304,13 @@
 # ---
 # name: test_help[ddflow metrics]
   '''
-  usage: ddflow metrics [-h] [--phase PHASE] [--since SINCE] [--group-by GROUP_BY] [--trigger] [{summary,forecast,retro,skips,lanes,stages,locks,tiny,paths,variants,swarm,slo,batch,suitewaste,killed,contention}] [item]
+  usage: ddflow metrics [-h] [--phase PHASE] [--since SINCE] [--group-by GROUP_BY] [--trigger] [{summary,forecast,retro,skips,lanes,stages,locks,tiny,paths,variants,swarm,slo,batch,suitewaste,killed,contention,estimate}] [item]
   
   positional arguments:
-    {summary,forecast,retro,skips,lanes,stages,locks,tiny,paths,variants,swarm,slo,batch,suitewaste,killed,contention}
+    {summary,forecast,retro,skips,lanes,stages,locks,tiny,paths,variants,swarm,slo,batch,suitewaste,killed,contention,estimate}
                           summary (default), forecast, retro <id>, skips, lanes, stages, locks,
-                          tiny, paths, variants, swarm, slo, batch, suitewaste, killed or contention
+                          tiny, paths, variants, swarm, slo, batch, suitewaste, killed, contention
+                          or estimate
     item                  with retro: the item id
   
   options:
@@ -2419,10 +2438,15 @@
 # ---
 # name: test_help[ddflow paths]
   '''
-  usage: ddflow paths [-h]
+  usage: ddflow paths [-h] [--match MATCH] [--limit LIMIT] [--full] [--cursor CURSOR]
   
   options:
-    -h, --help  show this help message and exit
+    -h, --help       show this help message and exit
+    --match MATCH    only items whose id contains this text (case-insensitive)
+    --limit LIMIT    rows per table (default [output].max_rows; 0 = all)
+    --full           print everything: lift the default output caps ([output] max_rows, max_chars)
+                     for this call
+    --cursor CURSOR  resume a cut list at this row (the number the previous footer gave)
   
   '''
 # ---
@@ -3144,7 +3168,7 @@
 # ---
 # name: test_help[ddflow review]
   '''
-  usage: ddflow review [-h] [--gate GATE] [--intent INTENT] [--context CONTEXT] [--base BASE] [--commit COMMIT] [--branch BRANCH] [--chunk CHUNK] [--delta] [--full] [--detach] [--exclude EXCLUDE] [--include-pinned] [--force] [--reason REASON] [--approval APPROVAL] [--finding FINDING] [--refuted] [--confirmed] [--probe PROBE] [id ...]
+  usage: ddflow review [-h] [--gate GATE] [--intent INTENT] [--context CONTEXT] [--base BASE] [--commit COMMIT] [--branch BRANCH] [--chunk CHUNK] [--delta] [--full] [--detach] [--exclude EXCLUDE] [--include-pinned] [--force] [--reason REASON] [--approval APPROVAL] [--finding FINDING] [--refuted] [--confirmed] [--probe PROBE] [--replace] [id ...]
   
   positional arguments:
     id                   the item; or `triage <item>`
@@ -3185,6 +3209,7 @@
     --refuted            triage: --probe shows the finding is false
     --confirmed          triage: --probe is the fix/test that answers it
     --probe PROBE        triage: the evidence for the verdict
+    --replace            triage: required to re-triage a settled finding
   
   two commands share this parser:
     ddflow review <id> [G | --gate G] [--chunk N | --delta]   run the reviewer(s) (slow, shared);
@@ -3192,7 +3217,7 @@
     ddflow review triage <id> --gate G --finding N --refuted|--confirmed --probe ...
                                               record what became of one finding
     ddflow review show <id> [--gate G]        list the recorded round's numbered findings
-  --finding/--refuted/--confirmed/--probe belong to the second form only. It REQUIRES the
+  --finding/--refuted/--confirmed/--probe/--replace belong to the second form only. It REQUIRES the
   `triage` verb: without it they are refused, never run as a review.
   --agent AGENT names who this review is recorded under (a global option, accepted before or
               after `review`); pass your `as_agent` so a run from a shell is not recorded
@@ -3857,12 +3882,40 @@
   
   '''
 # ---
+# name: test_help[ddflow session ack]
+  '''
+  usage: ddflow session ack [-h] [--as-address AS_ADDRESS] id
+  
+  positional arguments:
+    id                    Message receipt ID.
+  
+  options:
+    -h, --help            show this help message and exit
+    --as-address AS_ADDRESS
+                          Verified caller address.
+  
+  '''
+# ---
 # name: test_help[ddflow session adopt-orphans]
   '''
   usage: ddflow session adopt-orphans [-h]
   
   options:
     -h, --help  show this help message and exit
+  
+  '''
+# ---
+# name: test_help[ddflow session assign]
+  '''
+  usage: ddflow session assign [-h] --items TEXT [--handle HANDLE] lane
+  
+  positional arguments:
+    lane
+  
+  options:
+    -h, --help       show this help message and exit
+    --items TEXT     ordered item ids, comma-separated
+    --handle HANDLE  native harness handle, if known
   
   '''
 # ---
@@ -3881,10 +3934,12 @@
 # ---
 # name: test_help[ddflow session inbox]
   '''
-  usage: ddflow session inbox [-h]
+  usage: ddflow session inbox [-h] [--as-address AS_ADDRESS]
   
   options:
-    -h, --help  show this help message and exit
+    -h, --help            show this help message and exit
+    --as-address AS_ADDRESS
+                          Verified caller address.
   
   '''
 # ---
@@ -3903,15 +3958,22 @@
 # ---
 # name: test_help[ddflow session message]
   '''
-  usage: ddflow session message [-h] --to TO [--text TEXT] [--reason {message,ready,merge_offer,yield}] [--item ITEM]
+  usage: ddflow session message [-h] --to TO [--text TEXT] [--reason {message,ready,merge_offer,yield}] [--item ITEM] [--decision DECISION] [--key KEY] [--ttl-s TTL_S] [--live] [--legacy-agent] [--as-address AS_ADDRESS]
   
   options:
     -h, --help            show this help message and exit
-    --to TO
+    --to TO               Recipient address or agent ID.
     --text TEXT           the message text
     --reason {message,ready,merge_offer,yield}
                           the wake kind; free text goes in --text
-    --item ITEM
+    --item ITEM           Related item ID.
+    --decision DECISION   Decision record ID.
+    --key KEY             Retry key.
+    --ttl-s TTL_S         Message lifetime in seconds.
+    --live                Request live notification.
+    --legacy-agent        Use a literal agent ID.
+    --as-address AS_ADDRESS
+                          Verified caller address.
   
   '''
 # ---
@@ -3948,6 +4010,20 @@
   
   '''
 # ---
+# name: test_help[ddflow session receipt]
+  '''
+  usage: ddflow session receipt [-h] [--as-address AS_ADDRESS] id
+  
+  positional arguments:
+    id                    Message receipt ID.
+  
+  options:
+    -h, --help            show this help message and exit
+    --as-address AS_ADDRESS
+                          Verified caller address.
+  
+  '''
+# ---
 # name: test_help[ddflow session show]
   '''
   usage: ddflow session show [-h] id
@@ -3962,24 +4038,28 @@
 # ---
 # name: test_help[ddflow session start]
   '''
-  usage: ddflow session start [-h] [--model MODEL] [--tool TOOL]
+  usage: ddflow session start [-h] [--model MODEL] [--tool TOOL] [--mailbox]
   
   options:
     -h, --help     show this help message and exit
     --model MODEL
     --tool TOOL
+    --mailbox      Register a local inbox.
   
   '''
 # ---
 # name: test_help[ddflow session]
   '''
-  usage: ddflow session [-h] {start,prompt,message,inbox,note,adopt-orphans,end,list,show} ...
+  usage: ddflow session [-h] {start,prompt,message,inbox,receipt,ack,note,assign,adopt-orphans,end,list,show} ...
   
   positional arguments:
-    {start,prompt,message,inbox,note,adopt-orphans,end,list,show}
-      message             put a message in another lane's inbox (delivered at its next wait, watch
-                          or heartbeat)
-      inbox               read this lane's delivered inbox messages again
+    {start,prompt,message,inbox,receipt,ack,note,assign,adopt-orphans,end,list,show}
+      message             queue a pending message for another lane (delivery is not acknowledged)
+      inbox               pick up instance messages or read retained agent messages
+      receipt             Look up the state of a local message as its sender or verified recipient.
+      ack                 Acknowledge a local message after pickup as its current verified
+                          recipient.
+      assign              record the lane's ordered item chain
       adopt-orphans       attach prompts/notes recorded with no session id to a session
       list                sessions, newest first: agent, span, items, prompts, state
       show                one session: every prompt and note in order, redacted
@@ -4019,7 +4099,7 @@
 # ---
 # name: test_help[ddflow spawn]
   '''
-  usage: ddflow spawn [-h] [--plan] [--run] [--template TEMPLATE] [--worker WORKER] [--master MASTER] [--model MODEL] [--route ROUTE] [--effort EFFORT] [--permissions PERMISSIONS] [--budget-usd BUDGET_USD] [--item ITEM] [--worktree {new,adopt,none}] [--task TASK] [--remote] [--depth DEPTH] [--result] [--blocking] [--timeout TIMEOUT] [{status,wait,stop}] [lane]
+  usage: ddflow spawn [-h] [--plan] [--run] [--template TEMPLATE] [--worker WORKER] [--master MASTER] [--native-tool NATIVE_TOOL] [--model MODEL] [--route ROUTE] [--effort EFFORT] [--permissions PERMISSIONS] [--budget-usd BUDGET_USD] [--item ITEM] [--worktree {new,adopt,none}] [--task TASK] [--remote] [--depth DEPTH] [--result] [--blocking] [--timeout TIMEOUT] [{status,wait,stop}] [lane]
   
   positional arguments:
     {status,wait,stop}    `status <lane>`: read a lane started with --run (--result: its result);
@@ -4035,6 +4115,8 @@
     --worker WORKER       the worker's harness id (ddflow harness list)
     --master MASTER       the caller's harness id, `person`, or `auto` (the default: read from the
                           environment)
+    --native-tool NATIVE_TOOL
+                          Qualified native spawn tool exposed in the caller's session, if known.
     --model MODEL         Worker model id.
     --route ROUTE         Model-catalog route (provider endpoint).
     --effort EFFORT       Effort level the worker harness supports.
@@ -4150,7 +4232,7 @@
 # ---
 # name: test_help[ddflow task add]
   '''
-  usage: ddflow task add [-h] [--title TITLE] [--needs NEEDS] [--globs GLOBS] [--tags TAGS] [--body BODY] [--kind KIND] [--resources RESOURCES] [--priority PRIORITY] [--line LINE] [--readd] [--allow-unknown-needs] [--new | --extends ID | --merge-into ID | --duplicate-of ID | --related ID | --check] [--phase PHASE] [--parent PARENT] [--lines LINES] [--port-of PORT_OF] id
+  usage: ddflow task add [-h] [--title TITLE] [--needs NEEDS] [--globs GLOBS] [--tags TAGS] [--body BODY] [--estimate-lines ESTIMATE_LINES] [--kind KIND] [--resources RESOURCES] [--priority PRIORITY] [--line LINE] [--readd] [--allow-unknown-needs] [--new | --extends ID | --merge-into ID | --duplicate-of ID | --related ID | --check] [--phase PHASE] [--parent PARENT] [--lines LINES] [--port-of PORT_OF] id
   
   positional arguments:
     id
@@ -4163,6 +4245,8 @@
                           to add more -- every value is kept
     --tags TAGS
     --body BODY
+    --estimate-lines ESTIMATE_LINES
+                          Planning estimate in changed lines.
     --kind KIND           what kind of work: task (default), doc, research or job. A kind runs the
                           gate pipeline [gates].kind_pipelines gives it (doc ships without the code
                           gates), so docs-only work completes without unit_tests
@@ -4215,7 +4299,7 @@
 # ---
 # name: test_help[ddflow task list]
   '''
-  usage: ddflow task list [-h] [--state STATE] [--phase PHASE] [--tag TAG] [--owner OWNER] [--since SINCE] [--match MATCH] [--limit LIMIT] [--offset OFFSET] [--all]
+  usage: ddflow task list [-h] [--state STATE] [--phase PHASE] [--tag TAG] [--owner OWNER] [--since SINCE] [--match MATCH] [--limit LIMIT] [--offset OFFSET] [--all] [--priority]
   
   options:
     -h, --help       show this help message and exit
@@ -4229,6 +4313,8 @@
     --limit LIMIT    most rows to show (default 50; 0 or above 1000 = the 1000 a list gives at most)
     --offset OFFSET  skip this many rows (paging)
     --all            list every row, not one page (up to the most a list gives)
+    --priority       include the stored priority column in text output (JSON rows always carry it;
+                     no reordering)
   
   '''
 # ---
@@ -4583,9 +4669,16 @@
     --globs GLOBS        with --item: the globs you will claim with, so READY means that claim will
                          succeed; path globs, comma-separated (a.py,src/**) or a JSON array; repeat
                          the flag to add more -- every value is kept
-    --lease LEASE        wait for a lease instead of an item: an agent id (until it holds nothing)
-                         or a path/glob (until no other agent's live lease covers it); a bare wait
-                         returns the first ready item at once
+    --lease LEASE        wait for a lease instead of an item: an agent id (until it holds nothing),
+                         an item id (until its holder releases), or a path/glob (until no other
+                         agent's live lease covers it, as claim judges cover: a shared glob overlaps
+                         nothing); precedence is holder, then live glob, then item id. A blocked
+                         wait names its holder. A free item or unknown literal is READY and names
+                         the target; nothing is claimed. Your own agent id is refused, and an item
+                         you hold is also refused unless a live holder/glob collision takes
+                         precedence. An item-id lease waits only for the holder, unlike an item
+                         wait, which waits until the item can be claimed. A bare wait returns the
+                         first ready item at once
     --approval APPROVAL  wait for an operator-approval request id until it is answered; ready then
                          means re-run the gated command with --approval ID
     --job JOB            wait for a job (a detached review's run handle) instead of an item, lease
@@ -4892,8 +4985,8 @@
                           match)
       identify            who this shell is and which layer named it (declaring is `--agent` /
                           DDFLOW_AGENT)
-      list                list tasks, phases, bugs, research notes, lessons or sessions (what
-                          `<kind> list` shows); `search --query TEXT` is `ddflow search`
+      list                list tasks, phases, bugs, research notes, decisions, lessons or sessions
+                          (what `<kind> list` shows); `search --query TEXT` is `ddflow search`
       archdeps            the external-dependency census: families, importing modules, home,
                           violations
       changes             what changed in the log since you last looked: rules, decisions, lessons;
@@ -5197,13 +5290,16 @@
     'ddflow schedule watch list',
     'ddflow search',
     'ddflow session',
+    'ddflow session ack',
     'ddflow session adopt-orphans',
+    'ddflow session assign',
     'ddflow session end',
     'ddflow session inbox',
     'ddflow session list',
     'ddflow session message',
     'ddflow session note',
     'ddflow session prompt',
+    'ddflow session receipt',
     'ddflow session show',
     'ddflow session start',
     'ddflow show',
