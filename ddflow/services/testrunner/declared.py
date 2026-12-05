@@ -124,11 +124,30 @@ def _sub(template: str, command: str, ids: Sequence[str], sep: str = " ") -> str
     )
 
 
+def _separator_at(command: str) -> int:
+    """The index of the first bare ` --` word of ``command`` that is outside quotes, else -1 (a quoted
+    ` -- ` is an argument's text, not the option terminator)."""
+    quote = ""
+    skip = False
+    for i, ch in enumerate(command):
+        if skip:  # the character after a backslash (outside single quotes) is literal
+            skip = False
+        elif ch == "\\" and quote != "'":
+            skip = True
+        elif quote:
+            quote = "" if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+        elif command.startswith(" --", i) and command[i + 3 : i + 4] in ("", " ", "\t"):
+            return i
+    return -1
+
+
 def _with_option(command: str, option: str) -> str:
-    """``command`` with ``option`` appended; before a ` -- ` separator when there is one (an option
-    after it goes to the test binary, not to the runner)."""
-    head, sep, tail = command.partition(" -- ")
-    return f"{head} {option}{sep}{tail}" if sep else f"{command} {option}"
+    """``command`` with ``option`` appended; before a bare ` -- ` separator when there is one (an
+    option after it goes to the test binary, not to the runner)."""
+    at = _separator_at(command)
+    return f"{command[:at]} {option}{command[at:]}" if at >= 0 else f"{command} {option}"
 
 
 class DeclaredRunner:
