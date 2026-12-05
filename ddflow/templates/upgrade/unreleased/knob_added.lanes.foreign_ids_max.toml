@@ -2,5 +2,5 @@
 kind = "knob_added"
 key = "lanes.foreign_ids_max"
 new = '16'
-why = "CP-foreign-ids: the most foreign ids kept and shown per lane (newest first); 0 keeps every one."
+why = "CP-foreign-ids: the most foreign ids kept and shown per lane (the newest are kept, listed oldest first); 0 keeps every one."
 impact = "additive"
