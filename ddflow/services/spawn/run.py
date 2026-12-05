@@ -46,6 +46,7 @@ class Inputs:
     caller: str  #: the caller's agent id
     caller_depth: int  #: 0 = top-level; a live spawned lane is its own depth
     live: Sequence[REG.Entry] = field(default_factory=tuple)  #: lanes that count against the caps
+    started: Sequence[REG.Entry] = field(default_factory=tuple)  #: every kept lane (`max_starts`)
     key_missing: str = ""  #: the NAME of a key variable the route needs and this process lacks
     endpoint_refusals: Sequence[str] = ()  #: ``capacity.refusals``: a full or too small pool
     plugin_reason: str = ""  #: why current plugin bytes lack person consent ("" = approved/none)
@@ -141,6 +142,17 @@ def _caps(inp: Inputs) -> list[Refusal]:
                 "ddflow spawn status <lane> to see them, or raise spawn.max_children",
             )
         )
+    if sp.max_starts > 0:
+        began = sum(1 for e in inp.started if e.master == inp.caller)
+        if began >= sp.max_starts:
+            out.append(
+                Refusal(
+                    "max_starts",
+                    f"{inp.caller or 'the caller'} has started {began} lane(s) and "
+                    f"spawn.max_starts is {sp.max_starts}",
+                    "a person raises spawn.max_starts, or ddflow spawn status to see them",
+                )
+            )
     spent = sum(e.budget_usd for e in inp.live)
     if inp.template_found and spent + inp.template_budget_usd > sp.max_total_budget_usd:
         out.append(

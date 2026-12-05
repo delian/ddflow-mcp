@@ -92,6 +92,11 @@ class SpawnConfig:
         doc="Most workers one master may have running at once. The plan states the cap in force; it cannot count workers started by hand, which no record names (that count is `unverified` in the plan). 0 refuses every spawn.",
         check=_whole,
     )
+    max_starts: int = knob(
+        0,
+        doc="Most lanes one caller (a person's session or a trusted bot) may have started that the lane registry still keeps (ended lanes stay for `spawn.keep_ended`): a caller at the cap is refused, every start has the caller's identity in its claim. 0 (the default) sets no cap. The start gate for bots: only operator-approved templates start at all.",
+        check=_whole,
+    )
     max_depth: int = knob(
         1,
         doc="Deepest chain of spawns: a caller that is itself a worker at this depth may not spawn another (1: a worker never spawns). The plan refuses when the depth the caller reports is at the cap. 0 refuses every spawn.",
