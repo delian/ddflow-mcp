@@ -48,3 +48,24 @@ def test_the_identity_variables_are_cleared_for_every_test() -> None:
 def test_a_test_may_still_set_the_variable_itself(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DDFLOW_AGENT", "me")
     assert os.environ["DDFLOW_AGENT"] == "me"
+
+
+def test_the_identity_is_gone_before_collection() -> None:
+    probe = ROOT / "tests" / "_identity_collection_probe_tmp.py"
+    probe.write_text(
+        "import os\nSEEN = os.environ.get('DDFLOW_AGENT')\n\n"
+        "def test_seen_at_import():\n    assert SEEN is None, SEEN\n"
+    )
+    try:
+        env = {**os.environ, "DDFLOW_AGENT": "lane-leak-probe"}
+        r = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(probe)],
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+    finally:
+        probe.unlink(missing_ok=True)
+    assert r.returncode == 0, r.stdout[-1200:]

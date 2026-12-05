@@ -172,19 +172,29 @@ def _no_ambient_harness_marker(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(var, raising=False)
 
 
+CALLER_IDENTITY_VARS = (
+    "DDFLOW_AGENT",
+    "DDFLOW_SESSION_ID",
+    "CLAUDE_SESSION_ID",
+    "CLAUDE_CODE_SESSION_ID",
+    "GEMINI_SESSION_ID",
+)
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Drop the caller's identity before collection too: module-level reads and parametrize
+    lists see the scrubbed environment, not a lane's."""
+    for var in CALLER_IDENTITY_VARS:
+        os.environ.pop(var, None)
+
+
 @pytest.fixture(autouse=True)
 def _no_ambient_caller_identity(monkeypatch: pytest.MonkeyPatch) -> None:
     """A lane exports `DDFLOW_AGENT` (and a harness a session id): ddflow reads them as the
     caller, so tests of person-only or identity paths read false reds under a lane. Gates scrub
-    these (`[gates].scrub_env`); a hand-run pytest did not. A test of
-    the variable sets it itself."""
-    for var in (
-        "DDFLOW_AGENT",
-        "DDFLOW_SESSION_ID",
-        "CLAUDE_SESSION_ID",
-        "CLAUDE_CODE_SESSION_ID",
-        "GEMINI_SESSION_ID",
-    ):
+    these (`[gates].scrub_env`); a hand-run pytest did not. A test of the variable sets it itself
+    (the fixture also guards a test that leaked one)."""
+    for var in CALLER_IDENTITY_VARS:
         monkeypatch.delenv(var, raising=False)
 
 
