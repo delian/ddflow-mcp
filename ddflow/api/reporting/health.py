@@ -61,6 +61,7 @@ from ...services.export import select as export_select
 from ...services.gates import load_gates
 from ...services.guidance import ruleview as RULEVIEW
 from ...services.lanes import auth as LAUTH
+from ...services.lanes import owner as LOWNER
 from ...services.review import degraded_notes, load_reviewers
 from ...views import human
 from ...views.markdown import render_views
@@ -406,6 +407,7 @@ def doctor(  # noqa: PLR0915 -- the doctor registry grows one statement per find
     notes += [f"{g.shard}: accepted the new count ({g.now}, was {g.was})" for g in accepted]
     notes.extend(unknown_tier_notes(st.items.values()))
     notes.extend(_orphan_notes(events))
+    notes.extend(LOWNER.unowned_notes(events, st, cfg))
     notes += [*export_select.doctor_notes(repo, cfg, st), *_export_target_notes(repo, cfg)]
     notes.extend(RULEVIEW.notes(repo, cfg, st))
     notes.extend(OVR.notes(events, st, cfg))  # forced completions, skips, typed-chat T3 uses ...
