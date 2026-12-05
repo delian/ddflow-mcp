@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1076 knobs across 103 sections, every one documented in place and listed, with its default
+1093 knobs across 104 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -149,8 +149,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=0dd57ff779b6 -->
-<details><summary>All 1076 knobs across 103 sections</summary>
+<!-- ddflow:begin README/knobs sha=2530c85c8be9 -->
+<details><summary>All 1093 knobs across 104 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -260,6 +260,10 @@ README, so that a new knob never pushes the front door past its line limit.
 | `ci.on_merge` | `"fast"` | `off` \| `fast` \| `full` |
 | `ci.tests_scope` | `"selected"` | `selected` \| `full` |
 | `ci.suite_scope` | `"auto"` | `auto` \| `off` \| `required` |
+| `ci.full_suite_interval_s` | `14400` |  |
+| `ci.full_suite_max_wait_s` | `86400` |  |
+| `ci.full_suite_probe_max` | `40` |  |
+| `ci.full_suite_bug_max` | `5` |  |
 | `ci.covering_run_max` | `20` |  |
 | `ci.guard_budget_s` | `1200` |  |
 | `ci.guard_test_max_s` | `1.0` |  |
@@ -274,6 +278,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `continuation.mode` | `"auto"` | `auto` \| `ask` \| `off` |
 | `continuation.harness_modes` | `{}` |  |
 | `continuation.max_consecutive` | `10` |  |
+| `continuation.max_reoffers` | `2` |  |
 | `continuation.loop_guard` | `"honor"` | `honor` \| `count` |
 | `continuation.session_off_phrase` | `"continue off"` |  |
 | `continuation.session_on_phrase` | `"continue on"` |  |
@@ -863,6 +868,13 @@ README, so that a new knob never pushes the front door past its line limit.
 | `records.correct_reason_max_chars` | `500` |  |
 | `records.correct_max_fields` | `8` |  |
 | `records.correct_batch_max` | `200` |  |
+| `recover.enabled` | `true` |  |
+| `recover.auto` | `"safe"` | `safe` \| `propose` |
+| `recover.max_attempts` | `2` |  |
+| `recover.grace_s` | `3600` |  |
+| `recover.breaker_failures` | `3` |  |
+| `recover.breaker_window_s` | `3600` |  |
+| `recover.abandon_stale_behind` | `0` |  |
 | `recovery.session_start` | `"propose"` | `propose` \| `auto` \| `off` |
 | `recovery.max_rows` | `6` |  |
 | `recovery.directive_chars` | `160` |  |
@@ -1044,6 +1056,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `spawn.max_total_budget_usd` | `20.0` |  |
 | `spawn.kill_file` | `".ddflow/local/spawn.off"` |  |
 | `spawn.event_log_bytes` | `1000000` |  |
+| `spawn.max_resumes` | `3` |  |
 | `spawn.allow_blocking` | `false` |  |
 | `spawn.keep_ended` | `50` |  |
 | `spawn.brief_max_age_s` | `604800` |  |
@@ -1162,6 +1175,10 @@ README, so that a new knob never pushes the front door past its line limit.
 | `tmp.tests_in_project` | `true` |  |
 | `tmp.pytest_keep` | `1` |  |
 | `tmp.keep_failed_hours` | `24` |  |
+| `tmp.spill_env` | `[]` |  |
+| `tmp.spill_unrelocatable` | `[]` |  |
+| `tmp.spill_globs` | `["*tool-output*"]` |  |
+| `tmp.spill_max_bytes` | `1073741824` |  |
 | `tree.depth` | `3` |  |
 | `tree.max_rows` | `0` |  |
 | `triggers.max_fires_per_hour` | `10` |  |
