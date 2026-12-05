@@ -1356,6 +1356,16 @@
           Most continuations ddflow forces in a row before it lets the agent stop; the
           count resets when the operator speaks (a prompt). 0 means no cap of ddflow's
           own (the harness's loop guard still applies).
+      continuation.max_reoffers = 2   [default]
+          How many times ddflow offers the same ready item to a session that has not
+          claimed it before it parks that offer for the session and offers the next
+          ready item, or lets the agent stop when none is left (a coordinator that
+          delegates, or a session that cannot take the item, would otherwise be re-
+          offered it after every answer). The park survives the operator speaking and
+          a spell of the item not being ready; its count is forgotten when the item is
+          removed or finished, when this agent holds it, or when the operator says
+          `session_on_phrase`. Only offers ddflow forces count (`ask` mode only
+          suggests). 0 never parks.
       continuation.loop_guard = 'honor'   [default]
           How the harness's own loop flag (the descriptor's `[continuation]
           loop_guard`, a flag in the stop event's payload) is read: `honor` stops when
@@ -6400,6 +6410,11 @@
           `.ddflow/local/lanes/` for `ddflow spawn status`; events past it are
           counted, not kept. The committed record of the run is its `lane.ended`
           event.
+      spawn.max_resumes = 3   [default]
+          Most times `ddflow spawn resume <lane>` may re-invoke one lane's agent
+          session (its stream's session id, the descriptor's
+          `[headless].resume_flag`), same identity, worktree and lease. 0 refuses
+          every resume.
       spawn.allow_blocking = False   [default]
           Whether `ddflow spawn --worker W --item I --blocking` may start a supervised
           lane and then wait for it (at most `wait_timeout_s`). false (the default)
