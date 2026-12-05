@@ -18,7 +18,17 @@ from ...core import outcome as O
 from ...core.clock import WAIT_MAX_S
 from ...core.clock import epoch as _epoch
 from ...core.defaults import DEFAULT_WAIT_TIMEOUT_S
-from ...core.handlers.asks import ANSWERED, APPROVAL, APPROVED, EXPIRED, WITHDRAWN, asks_of, status
+from ...core.handlers.asks import (
+    ANSWERED,
+    APPROVAL,
+    APPROVED,
+    EXPIRED,
+    SUPERSEDED,
+    WITHDRAWN,
+    asks_of,
+    same_command_request,
+    status,
+)
 from ...services import jobs as J
 from ...services import leasekeep as LK
 from ...services import waits as WT
@@ -110,7 +120,8 @@ def _judge_approval(st, ask_id: str, now: float) -> dict[str, Any]:
     Pending means waiting can help (the person may answer): blocked. Answered and approved
     means resume the gated command: ready. Not an approval (a question, which never answers
     "approved"), or denied, withdrawn, expired or unknown, is what no further waiting ends --
-    refused up front with the move that WOULD help.
+    refused up front with the move that WOULD help. A superseded request leads to the
+    answer that closed it and can never itself be spent.
     """
     out: dict[str, Any] = {"why": "", "waiting_on": [], "ready": [], "blocked": []}
     row = asks_of(st).get(ask_id)
@@ -121,6 +132,21 @@ def _judge_approval(st, ask_id: str, now: float) -> dict[str, Any]:
         # with a spendable grant, so refuse it up front like an unknown id.
         return {**out, "status": "hopeless", "why": f"{ask_id} is not an approval request"}
     state = status(row, now)
+    if state == SUPERSEDED:
+        winner_id = row["superseded_by"]
+        winner = asks_of(st).get(winner_id)
+        if (
+            winner is None
+            or winner["state"] not in (ANSWERED, WITHDRAWN)
+            or not same_command_request(row, winner)
+        ):
+            return {
+                **out,
+                "status": "hopeless",
+                "why": f"{ask_id} was superseded by {winner_id}: no usable answer was recorded",
+            }
+        row, ask_id = winner, winner_id
+        state = status(row, now)
     if state == ANSWERED:
         if row["outcome"] != APPROVED:
             return {
@@ -166,6 +192,9 @@ def _approval_advice(v: dict[str, Any], ask_id: str) -> str:
     """What to do on an approval wait's end: resume the gated command, or stop. Nothing to
     claim -- the lane already holds its item and only needs the answer it asked for."""
     if v["status"] == "ready":
+        winner = v["ready"][0]
+        if winner != ask_id:
+            return f"{ask_id} superseded by {winner}: re-run the gated command with --approval {winner}"
         return f"{ask_id} answered: re-run the gated command with --approval {ask_id}"
     if v["status"] == "hopeless":
         return f"not waiting: {v['why']}"

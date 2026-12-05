@@ -4,7 +4,8 @@ from dataclasses import replace
 
 import pytest
 
-from ddflow.api import approvals
+from ddflow.api import approvals, approvals_answer, lifecycle
+from ddflow.core import outcome
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 from ddflow.services import actors
@@ -55,6 +56,12 @@ def test_approval_supersedes_pending_siblings(repo, cfg, policy):
         assert shown["approval"]["status"] == "superseded"
         assert shown["approval"]["superseded_by"] == approved
         assert f"superseded by {approved}" in shown["text"]
+
+    if policy:
+        spent = lifecycle.wait(repo, approval=siblings[0], timeout_s=0)
+        assert spent.exit == outcome.NOTHING
+        assert not spent.data["waitable"]
+        assert f"{approved} is spent" in spent.reason
 
     # A new request is live even though the identical digest was approved earlier.
     assert ask() in {
@@ -112,3 +119,53 @@ def test_approval_keeps_siblings_when_the_answer_lacks_the_required_assurance(re
     assert [row["id"] for row in approvals.approvals_pending(repo).data["approvals_pending"]] == [
         sibling
     ]
+
+
+def _two_requests(repo, cfg):
+    log = EventLog(repo, "requester")
+    command = engine.Command("fixture.inspect", "prompt", 1)
+    digest = engine.digest_of("fixture sample")
+    subject = "fixture.inspect:sample"
+    first = engine.request(log, cfg, subject=subject, digest=digest, command=command)
+    second = engine.request(log, cfg, subject=subject, digest=digest, command=command)
+    return log, digest, first.id, second.id
+
+
+@pytest.mark.parametrize("all_pending", [False, True], ids=["explicit", "all"])
+def test_bulk_approval_reports_a_sibling_it_superseded(repo, cfg, monkeypatch, all_pending):
+    _, _, winner, sibling = _two_requests(repo, cfg)
+    monkeypatch.delenv("DDFLOW_AGENT", raising=False)
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    ids = [] if all_pending else [winner, sibling]
+    result = approvals_answer.approvals_approve_bulk(repo, ids, all_pending=all_pending)
+
+    assert result.exit == outcome.OK, result.reason
+    assert result.data["id"] == [winner]
+    assert f"{sibling} superseded by {winner}" in result.data["text"]
+
+
+def test_bulk_approval_keeps_a_superseded_siblings_digest_refusal(repo, cfg, monkeypatch):
+    _, digest, winner, sibling = _two_requests(repo, cfg)
+    monkeypatch.delenv("DDFLOW_AGENT", raising=False)
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    result = approvals_answer.approvals_approve_bulk(
+        repo, [f"{winner}:{digest}", f"{sibling}:{engine.digest_of('different fixture')}"]
+    )
+
+    assert result.exit == outcome.REFUSED
+    assert result.data["id"] == [winner]
+    assert result.data["refused"][0]["id"] == sibling
+    assert "say which one you read" in result.data["refused"][0]["reason"]
+
+
+def test_wait_on_a_superseded_approval_names_the_winner(repo, cfg):
+    log, digest, sibling, winner = _two_requests(repo, cfg)
+    operator = actors.Actor("operator", "operator", "terminal", frozenset({"approve"}))
+    engine.answer(log, cfg, winner, engine.APPROVED, actor=operator, digest=digest)
+
+    result = lifecycle.wait(repo, approval=sibling, timeout_s=0)
+
+    assert result.exit == outcome.OK, result.reason
+    assert result.data["approval"] == sibling
+    assert result.data["ready"] == [winner]
+    assert f"--approval {winner}" in result.data["advice"]

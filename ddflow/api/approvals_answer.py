@@ -9,7 +9,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..core import outcome as O
-from ..core.handlers.asks import asks_of
+from ..core.handlers.asks import SUPERSEDED, asks_of
+from ..core.model import fold
 from ..services.approvals import answer as AN
 from ..services.approvals import view as V
 from ._base import _load
@@ -97,28 +98,33 @@ def approvals_answer(repo: Path, ask_id: str, *, text: str = "", agent: str = ""
     )
 
 
-def _record(log, cfg, st, ask_id: str, actor, prefix: str) -> str:
-    """Answer ONE request; return "" on success, else the reason.
+def _record(log, cfg, st, ask_id: str, actor, prefix: str, approved: list[str]) -> tuple[str, str]:
+    """Answer one request and return a refusal reason or its same-batch successor.
 
     A non-empty ``prefix`` is read back first, exactly as a single ``approve ID`` checks it;
     a batched command passes "" and the FULL digest is recorded — the read receipt is never
     dropped, it lands in the audit as ``answered_digest`` the way the single form records it."""
     row = asks_of(st).get(ask_id)
     if row is None or not row["verb"]:
-        return f"no approval request {ask_id}"
+        return f"no approval request {ask_id}", ""
     shown = row["digest"]
     if prefix and (
         len(prefix) < cfg.approvals.min_digest_chars or not shown.startswith(prefix.lower())
     ):
-        return (
+        reason = (
             f"say which one you read: pass --digest with the first {cfg.approvals.min_digest_chars}+ characters of "
             f"the digest shown by `ddflow approvals show {ask_id}`"
         )
+        return reason, ""
     try:
         AN.answer(log, cfg, ask_id, AN.APPROVED, actor=actor, digest=shown)
     except AN.AskRefused as exc:
-        return str(exc)
-    return ""
+        if approved:
+            fresh = asks_of(fold(log.read_all(), strict=False)).get(ask_id)
+            if fresh and fresh["state"] == SUPERSEDED and fresh["superseded_by"] in approved:
+                return "", fresh["superseded_by"]
+        return str(exc), ""
+    return "", ""
 
 
 def _split_ids(ids: list[str], digests: list[str]) -> list[tuple[str, str]] | None:
@@ -172,14 +178,18 @@ def approvals_approve_bulk(
 
     approved: list[str] = []
     refused: list[tuple[str, str]] = []
+    superseded: dict[str, str] = {}
     for ask_id, prefix in target:
-        reason = _record(log, cfg, st, ask_id, actor, prefix)
+        reason, winner = _record(log, cfg, st, ask_id, actor, prefix, approved)
         if reason:
             refused.append((ask_id, reason))
+        elif winner:
+            superseded[ask_id] = winner
         else:
             approved.append(ask_id)
 
     lines = [f"{ask_id} approved by {actor.id}" for ask_id in approved]
+    lines.extend(f"{ask_id} superseded by {winner}" for ask_id, winner in superseded.items())
     if not approved and not refused:
         return O.ok(
             "approvals.approve", id=[], outcome=AN.APPROVED, text="no approval requests pending"
