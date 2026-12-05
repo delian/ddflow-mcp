@@ -128,6 +128,10 @@ keep_env = []
 on_merge = "fast"
 tests_scope = "selected"
 suite_scope = "auto"
+full_suite_interval_s = 14400
+full_suite_max_wait_s = 86400
+full_suite_probe_max = 40
+full_suite_bug_max = 5
 covering_run_max = 20
 guard_budget_s = 1200
 guard_test_max_s = 1.0
@@ -843,6 +847,15 @@ correct_digest_new = false
 correct_reason_max_chars = 500
 correct_max_fields = 8
 correct_batch_max = 200
+
+[recover]
+enabled = true
+auto = "safe"
+max_attempts = 2
+grace_s = 3600
+breaker_failures = 3
+breaker_window_s = 3600
+abandon_stale_behind = 0
 
 [recovery]
 session_start = "propose"

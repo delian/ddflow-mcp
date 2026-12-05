@@ -30,6 +30,7 @@ from typing import Any
 from ..config import Config
 from ..core import clock
 from ..infra import fsio
+from .ci_marker import parse_details
 from .redact_report import redact_secrets
 from .testrunner.pytest_details import failure_details
 from .testrunner.pytest_failures import pytest_failures
@@ -125,8 +126,12 @@ def failure_evidence(text: str) -> dict[str, Any]:
         ev["failed_reasons"] = reasons
     if tails:
         ev["failure_tails"] = tails
-    if details := failure_details(text, reasons):
-        ev["failed_details"] = details  # the whole lines of a reason pytest cut (B17ded97c5f)
+    # The whole lines of a reason pytest cut (B17ded97c5f): read from the sections of ``text``,
+    # and the details line a `ddflow ci run` printed wins, since its own output keeps only capped
+    # tails (B3747ef9738).
+    printed = {i: v for i, v in parse_details(text).items() if i in reasons}
+    if details := {**failure_details(text, reasons), **printed}:
+        ev["failed_details"] = details
     return {**ev, **errors}
 
 

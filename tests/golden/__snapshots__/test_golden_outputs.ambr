@@ -1225,6 +1225,26 @@
           when available, never an unavailable run for its absence); `config --set`,
           `ddflow_configure` and the environment refuse it, and so does loading
           ddflow's own source tree, where the file and the code are one commit.
+      ci.full_suite_interval_s = 14400   [default]
+          Seconds between deferred whole-suite runs (default 14400; 0 = off: nothing
+          is deferred). Where an item's ci / unit_tests would take the whole suite,
+          the project's test command runs through the `[test_runner]` adapter only as
+          a deferred batch: one run at the first idle moment once this long has passed
+          since the last, for every merge awaiting it. Per stack: any runner
+          `[test_runner]` reads.
+      ci.full_suite_max_wait_s = 86400   [default]
+          The longest a merge waits for its deferred whole-suite run (default 86400; 0
+          = no limit): the oldest request this old forces a run even when the suite
+          slot is busy or one ran a moment ago.
+      ci.full_suite_probe_max = 40   [default]
+          At most this many probe runs the member search of a failed deferred run may
+          spend narrowing the failing test ids over the covered merges (default 40; 0
+          = no search: every covered merge stays awaiting and is named a suspect). A
+          runner that cannot narrow by test id never searches.
+      ci.full_suite_bug_max = 5   [default]
+          At most this many bugs one failed deferred whole-suite run files (default
+          5), one per failing test file; the failures of the files left out are named
+          in the first bug.
       ci.covering_run_max = 20   [default]
           How many recorded whole-suite `unit_tests` runs of OTHER items `ddflow gate
           run <merged item> unit_tests` examines (newest first) for one that settles
@@ -5115,6 +5135,47 @@
           One approval request lists every one of them with the value it holds and the
           value it would get, and carries one use per record: this bound is the length
           of the question a person reads and the most uses one answer grants.
+      recover.enabled = True   [default]
+          Master switch for recovery side effects (default true). Observation and
+          plans remain available. false, or the existing .ddflow/local/recovery.stop
+          marker, prevents every permit/apply action. A disabled stop is never
+          reported as healthy.
+      recover.auto = 'safe'   [default]
+          How recovery treats actions classified SAFE_AUTO: 'safe' (default) applies
+          only the existing bounded, fenced effects; 'propose' shows every such action
+          as PROPOSE and never applies it. 'propose' is the strictest interpretation
+          for a typo. No background resume is launched. An unrecognised value in a
+          config file is warned about, reported by `doctor` and falls back to
+          'propose', the strictest (every safe-looking step is shown only, never
+          executed); `config --set`, `ddflow_configure` and the environment refuse it,
+          and so does loading ddflow's own source tree, where the file and the code
+          are one commit.
+      recover.max_attempts = 2   [default]
+          Maximum safe expiry/resume attempts per item (default 2). A cap requires an
+          operator plan for that item and does not block independent items. Attempts
+          are counted once per actual lease identity/effect, not per job, proposal or
+          repeated apply. 0 refuses new expire/resume attempts while retaining cleanup
+          proposals.
+      recover.grace_s = 3600   [default]
+          Seconds allowed after a recovery/resume action for an evidence-bearing
+          progress event (default 3600). A gate outcome, merge or branch sync counts;
+          an unrelated job does not. 0 requires that progress at the attempt
+          timestamp. Unknown progress does not count as healthy.
+      recover.breaker_failures = 3   [default]
+          How many distinct resume attempts must finish grace_s without progress
+          during breaker_window_s before the recovery circuit opens (default 3). While
+          open, plans remain readable but no new safe effect is applied. 0 disables
+          that circuit without changing the enabled kill switch.
+      recover.breaker_window_s = 3600   [default]
+          The sliding interval, seconds, in which grace-expired, progressless resume
+          attempts count toward the circuit breaker (default 3600). 0 disables window-
+          based opening. Expired evidence ages out; unrelated jobs and repeated apply
+          verbs do not renew or enlarge it.
+      recover.abandon_stale_behind = 0   [default]
+          Minimum positive behind-count for safe stale-backlog abandonment. 0 allows
+          it for any positive branch-behind count that has no code-bearing behind work
+          or merge-ready commits. This changes drift policy only; it does not allow
+          dirty/unmeasurable/adopted/live trees, unowned hosts or a cap bypass.
       recovery.session_start = 'propose'   [default]
           What a new control session does about lanes it could resume (their owner
           session is dead, the machine restarted, a lease is about to lapse, or

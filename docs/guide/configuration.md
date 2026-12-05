@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1075 knobs across 103 sections, every one documented in place and listed, with its default
+1086 knobs across 104 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -149,8 +149,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=1da4934ab915 -->
-<details><summary>All 1075 knobs across 103 sections</summary>
+<!-- ddflow:begin README/knobs sha=27bfec9b34b4 -->
+<details><summary>All 1086 knobs across 104 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -260,6 +260,10 @@ README, so that a new knob never pushes the front door past its line limit.
 | `ci.on_merge` | `"fast"` | `off` \| `fast` \| `full` |
 | `ci.tests_scope` | `"selected"` | `selected` \| `full` |
 | `ci.suite_scope` | `"auto"` | `auto` \| `off` \| `required` |
+| `ci.full_suite_interval_s` | `14400` |  |
+| `ci.full_suite_max_wait_s` | `86400` |  |
+| `ci.full_suite_probe_max` | `40` |  |
+| `ci.full_suite_bug_max` | `5` |  |
 | `ci.covering_run_max` | `20` |  |
 | `ci.guard_budget_s` | `1200` |  |
 | `ci.guard_test_max_s` | `1.0` |  |
@@ -863,6 +867,13 @@ README, so that a new knob never pushes the front door past its line limit.
 | `records.correct_reason_max_chars` | `500` |  |
 | `records.correct_max_fields` | `8` |  |
 | `records.correct_batch_max` | `200` |  |
+| `recover.enabled` | `true` |  |
+| `recover.auto` | `"safe"` | `safe` \| `propose` |
+| `recover.max_attempts` | `2` |  |
+| `recover.grace_s` | `3600` |  |
+| `recover.breaker_failures` | `3` |  |
+| `recover.breaker_window_s` | `3600` |  |
+| `recover.abandon_stale_behind` | `0` |  |
 | `recovery.session_start` | `"propose"` | `propose` \| `auto` \| `off` |
 | `recovery.max_rows` | `6` |  |
 | `recovery.directive_chars` | `160` |  |
