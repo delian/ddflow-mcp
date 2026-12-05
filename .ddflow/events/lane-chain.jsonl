@@ -820,3 +820,5 @@
 {"agent":"lane-chain","data":{"at":1796478128.2013896,"holder":"lane-chain"},"id":"e73f8ef62ca7df5fc78e527ba","kind":"lease.renewed","lamport":290415,"schema":1,"subject":"fix-B53aec47c7c","ts":"2026-12-05T13:42:10.536689Z"}
 {"agent":"lane-chain","data":{"gate":"rubber_duck"},"id":"eaea897494bbc4de14127a4fc","kind":"gate.started","lamport":290425,"schema":1,"subject":"fix-B53aec47c7c","ts":"2026-12-05T13:43:17.219391Z"}
 {"agent":"lane-chain","data":{"at":1796478276.0184238,"holder":"lane-chain"},"id":"efb26327e4da836657f27722a","kind":"lease.renewed","lamport":290437,"schema":1,"subject":"fix-B53aec47c7c","ts":"2026-12-05T13:44:36.443386Z"}
+{"agent":"lane-chain","data":{"at":1796478424.852801,"holder":"lane-chain"},"id":"e6938fb9c584749e8c6d02eb2","kind":"lease.renewed","lamport":290461,"schema":1,"subject":"fix-B53aec47c7c","ts":"2026-12-05T13:47:07.264724Z"}
+{"agent":"lane-chain","data":{"at":1796478569.7452896,"holder":"lane-chain"},"id":"ef4931a734a0b8c2ed44750f8","kind":"lease.renewed","lamport":290472,"schema":1,"subject":"fix-B53aec47c7c","ts":"2026-12-05T13:49:31.867491Z"}
