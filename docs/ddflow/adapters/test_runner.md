@@ -27,7 +27,7 @@ unavailable, never a pass.
 Not yet behind the port: test SELECTION for non-Python stacks (a `covers` map). A change in a Go,
 Rust or JavaScript tree selects no test, so the proof runs the whole suite through the runner.
 
-Known limits (bug B-test-runner-known-limits, still open for these): Go ids drop the package, so
+Known limits (open, owned by bug B-test-runner-known-limits-2 and its fix task fix-B-test-runner-known-limits-2): Go ids drop the package, so
 same-named tests in two packages collide; `unlimited_failures` has no environment form, so a
 fail-fast set by environment is invisible to `stops_early`; `stops_by_default` cannot turn a
 preset's True off (use `kind = "custom"`); declared runners have no `not_found`, `needs_listing`
