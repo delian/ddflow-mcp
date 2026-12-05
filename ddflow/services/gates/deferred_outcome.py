@@ -30,12 +30,13 @@ def settle_deferred(outcome: str, scope: Mapping[str, Any] | None) -> tuple[str,
     return outcome, ""
 
 
-def awaits_deferred_run(item: Any) -> bool:
-    """Whether ``item``'s ci gate is a deferred partial: it awaits the scheduled whole-suite run
-    (only such an item requests one)."""
-    rec = getattr(item, "gates", {}).get("ci")
-    return bool(
-        rec is not None
-        and rec.outcome == "partial"
-        and is_deferred((rec.evidence or {}).get("ci_scope"))
-    )
+def awaits_deferred_run(item: Any, gate: str = "ci") -> bool:
+    """Whether ``item``'s ``gate`` (ci or unit_tests) is a deferred partial: it awaits the
+    scheduled whole-suite run (only such an item requests one)."""
+    rec = getattr(item, "gates", {}).get(gate)
+    if rec is None or rec.outcome != "partial":
+        return False
+    ev = rec.evidence or {}
+    if gate == "ci":
+        return is_deferred(ev.get("ci_scope"))
+    return ev.get("scope") == "deferred"

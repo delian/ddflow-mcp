@@ -184,6 +184,12 @@ def claim_live(claim: Mapping[str, Any], *, now: float, deadline_s: float) -> bo
     return now - at < deadline_s
 
 
+def budget_s(cfg: Any) -> int:
+    """The seconds the detached run's gate may take: `[ci].timeout_s` (a whole suite is what it
+    runs, so the CI budget, not the unit_tests gate's default); 0 = unlimited."""
+    return max(0, int(cfg.ci.timeout_s))
+
+
 def _deadline_s(cfg: Any) -> float:
     """How long a run may hold the claim: the CI command's own budget (`[ci].timeout_s`; when that
     is unlimited, the longest a request waits), so a run is never owed more than it was given."""

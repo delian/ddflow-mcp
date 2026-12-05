@@ -19,6 +19,7 @@ from ..config import Config
 from ..infra import worktree as W
 from . import baseline_store as BS
 from . import baseline_wire as BW
+from . import testrunner as TRN
 from .gates import baseline as BL
 from .gates import baseline_red as BR
 from .gates import runner as G
@@ -44,6 +45,11 @@ def measure_on(repo: Path, sha: str, gdef: GateDef, run: RunFn) -> BS.Measured:
             return BS.Measured({}, complete=False)
         outcome, ev = run(gdef, tree.path)
         if outcome == "passed":
+            # a pass that ran no test says nothing of main: never a green record
+            runner = TRN.resolve(gdef.command, None, repo)
+            said = "\n".join(ev.get("summary") or ()) or str(ev.get("tail", ""))
+            if runner is not None and said and runner.ran_nothing(said):
+                return BS.Measured({}, complete=False)
             return BS.Measured({})
         ids = _failing(repo, tree.path, ev) if outcome == "failed" else None
         if not ids:

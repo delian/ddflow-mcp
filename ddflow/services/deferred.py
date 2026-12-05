@@ -266,11 +266,9 @@ class Store:
         return data if isinstance(data, dict) else {}
 
     def _peek(self) -> dict[str, Any]:
-        """`_read` for the readers: a file that cannot be read now reads as empty, untouched."""
-        try:
-            return self._read()
-        except OSError:
-            return {}
+        """`_read` for the readers: an OSError (a transient error, no damage of the content) is
+        raised, never read as an empty store: "nothing awaits a run" would be a wrong answer."""
+        return self._read()
 
     def _change(self, edit: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)

@@ -581,9 +581,22 @@ def _scoped(log, cfg, repo, st, it, gdef, cwd, gates, forced):
             "gate.run", scope.why, id=it.id, gate=gdef.id, outcome="", evidence=scope.evidence()
         )
         return scope, gdef, refusal
+    if scope.scope == "deferred":
+        return scope, gdef, _left_to_the_run(log, cfg, repo, it, gdef.id, cwd, scope, gates, forced)
     if scope.scope == "covered":
         return scope, gdef, _covered_by_ci(log, cfg, repo, it, gdef.id, cwd, scope, gates, forced)
     return scope, replace(gdef, command=scope.command) if scope.command else gdef, None
+
+
+def _left_to_the_run(log, cfg, repo, it, gate, cwd, scope, gates, forced) -> O.Outcome:
+    """Record ``gate`` partial without a run: its whole suite is left to the scheduled run, the
+    ci gate having left it there on this very tree (D-deferred-full-suite-2026-12-01)."""
+    ev: dict[str, Any] = {**scope.evidence(), "tree_sha": G.tree_identity(cwd)}
+    reason = f"awaits the scheduled whole-suite run: {scope.why}"
+    R.record_measured(
+        log, cfg, repo, it, gate, "partial", reason=reason, evidence=ev, gates=gates, forced=forced
+    )
+    return O.nothing("gate.run", reason, gate=gate, outcome="partial", evidence=ev, id=it.id)
 
 
 def _covered_by_ci(log, cfg, repo, it, gate, cwd, scope, gates, forced) -> O.Outcome:

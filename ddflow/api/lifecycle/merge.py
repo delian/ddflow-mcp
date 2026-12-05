@@ -510,7 +510,14 @@ def _finish_merge(  # noqa: PLR0913 -- the landing already cost each of these; t
     )
     _say_pins(repo, cfg, say)
     DR.tick_after_merge(
-        repo, cfg, item, sha, CLOCK.wall(), say, awaiting=DO.awaits_deferred_run(it)
+        repo,
+        cfg,
+        item,
+        sha,
+        CLOCK.wall(),
+        say,
+        # a ci partial awaiting the run, or a red-main proof that left the whole suite to it
+        awaiting=DO.awaits_deferred_run(it) or getattr(proof, "result", "") == "deferred",
     )  # the scheduled whole-suite run
     # Last: the after-merge check may record a result of its own.
     _schedule_tick(repo, via="merge", agent=agent)  # lazy, never raises; its events ride the commit

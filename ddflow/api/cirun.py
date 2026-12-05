@@ -27,6 +27,7 @@ from ..services.ci.scratch import merge_tree
 from ..services.flakes import failed_tests
 from ..services.gates import baseline as BL
 from ..services.gates import runner as GR
+from ..services.gates.deferred_outcome import awaits_deferred_run
 from ..services.gates.defs import GateDef, load_gates
 from ..services.gates.handrecord import CI_RUN
 from ..services.schedule import record_count_cadence
@@ -428,13 +429,44 @@ def failed_first(repo: Path, *, ref: str = "", agent: str = "") -> O.Outcome:
     )
 
 
+def record_deferred_outcome(repo: Path, item: str, state: str, verdict, agent: str = "") -> None:
+    """Record what the scheduled run settled for ``item``: its `ci` gate becomes passed or failed
+    (it was a deferred partial), on evidence only a ddflow run can write (`ran_by`). An item still
+    awaiting keeps its partial."""
+    if state not in (D.PASSED, D.FAILED):
+        return
+    note = f"deferred whole-suite run: {verdict.why or state}"
+    if state == D.FAILED and verdict.failing:
+        note += f"; failing: {', '.join(verdict.failing[:8])}"
+    gates = ["ci"]
+    held = _load(repo, agent)[2].items.get(item)
+    if held is not None and awaits_deferred_run(held, "unit_tests"):
+        gates.append("unit_tests")  # the gate that left its whole suite to this run too
+    for gate in gates:
+        record(
+            repo,
+            item,
+            gate,
+            outcome=state,
+            reason="" if state == D.PASSED else note,
+            evidence=Evidence(
+                note=note,
+                ran_by=CI_RUN,
+                ci_scope={"scope": "deferred-run", "covered": True},
+                exit_code=0 if state == D.PASSED else 1,
+            ),
+            agent=agent,
+        )
+
+
 def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
     """The `ddflow_ci` action `deferred`: the merges awaiting the scheduled whole-suite run and,
     with ``run`` (or when one is due), the run itself (CI-main-deferred-full). The suite is the
     project's own unit_tests command, read through the `[test_runner]` adapter."""
     _log, cfg, _st = _load(repo, agent)
-    store = D.Store(repo / ".ddflow" / "local" / "deferred.json")
+    store = DR.store_for(repo)
     now = CLOCK.wall()
+    DR.rebuild_if_on(cfg, store, _st.items, now=now)  # the gates are the record, the store a cache
     interval, wait = cfg.ci.full_suite_interval_s, cfg.ci.full_suite_max_wait_s
     pending = store.requests()
     info = {
@@ -460,7 +492,7 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
             if tree is None:
                 return "unavailable", {"reason": str(why)}, ""
             outcome, ev = GR.run_command_gate(
-                GateDef(id="deferred_full", command=cmd, env=dict(env)),
+                GateDef(id="deferred_full", command=cmd, env=dict(env), timeout_s=DR.budget_s(cfg)),
                 tree,
                 cfg=cfg,
                 keep_output=lambda out: outputs.append(out) or "",
@@ -479,17 +511,7 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         return D.default_search(repo, base, oldest, cap, member)(failing)
 
     def record_item(item: str, state: str, verdict) -> None:
-        if state == D.AWAITING:
-            return
-        for gate in ("unit_tests", "ci"):
-            record(
-                repo,
-                item,
-                gate,
-                outcome=state,
-                evidence=Evidence(note=f"deferred whole-suite run: {verdict.why or state}"),
-                agent=agent,
-            )
+        record_deferred_outcome(repo, item, state, verdict, agent)
 
     def file_bug(plan: D.BugPlan) -> None:
         bug_found(

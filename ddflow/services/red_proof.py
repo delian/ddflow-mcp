@@ -64,6 +64,9 @@ UNAVAILABLE = "unavailable"
 UNDETERMINED = "undetermined"
 #: Every changed file is a document and no test covers any: nothing to run (operator 2026-12-01).
 DOCUMENTS_ONLY = "documents-only"
+#: The named tests passed; the whole suite they could not narrow is left to the scheduled run
+#: (`[ci].full_suite_interval_s`, D-deferred-full-suite-2026-12-01): the change lands awaiting it.
+DEFERRED = "deferred"
 
 _NO_RUNNER = "no test runner reads the test command (see [test_runner])"
 #: Most ids a text line names; the evidence keeps them all.
@@ -101,7 +104,7 @@ class Proof:
 
     @property
     def ok(self) -> bool:
-        return self.result in (PASSED, DOCUMENTS_ONLY)
+        return self.result in (PASSED, DOCUMENTS_ONLY, DEFERRED)
 
     def text(self) -> str:
         out = (
@@ -493,6 +496,14 @@ def _run(
     """The change's own tests, then the covering ones, then -- where they cannot be narrowed --
     the whole suite. The first that is not a pass is the answer."""
     said: dict[str, Any] = {"tests": tuple(sorted({*chosen.own, *chosen.covering}))}
+    cfg = run.get("cfg")
+    # Deferred only when named tests stand in for the suite and the suite can be read later.
+    deferral = bool(
+        cfg is not None
+        and cfg.ci.full_suite_interval_s > 0
+        and run.get("runner") is not None
+        and (chosen.own or chosen.covering)
+    )
     commands: list[str] = []
     steps = [
         lambda: _run_named(tree, gdef, chosen.own, red, run) if chosen.own else None,
@@ -503,7 +514,7 @@ def _run(
         ),
         lambda: (
             _run_suite(tree, gdef, (*chosen.own, *chosen.reach), red, run)
-            if chosen.unnarrowed
+            if chosen.unnarrowed and not deferral
             else None
         ),
     ]
@@ -527,6 +538,11 @@ def _run(
     if said.get("result") == PASSED and ran and not passes:
         # a tolerated red verifies nothing of the change: some test of it must have passed
         said.update(result=UNAVAILABLE, why=f"no test passed in {_some(said['tests'])}")
+    elif said.get("result") == PASSED and chosen.unnarrowed and deferral:
+        said.update(
+            result=DEFERRED,
+            why=f"the whole suite ({chosen.unnarrowed}) is left to the scheduled run",
+        )
     return said
 
 
