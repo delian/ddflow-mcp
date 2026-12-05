@@ -62,7 +62,14 @@ def _line(row: dict[str, Any], now: float) -> str:
     word = "question" if row["type"] == "question" else "approval"
     usable = _usable_until(row)
     left = f"  usable until {clock.iso_at(usable)}" if usable and now <= usable else ""
-    return f"{row['id']}  {_status(row, now):<14} {word:<9} {row['requested_by']:<14} {row['subject'][:70]}{left}"
+    return f"{row['id']}  {_status_text(row, now):<14} {word:<9} {row['requested_by']:<14} {row['subject'][:70]}{left}"
+
+
+def _status_text(row: dict[str, Any], now: float) -> str:
+    status = _status(row, now)
+    if winner := row.get("superseded_by"):
+        return f"{status} by {winner}"
+    return status
 
 
 def approvals_list(repo: Path, *, all_rows: bool = False, agent: str = "") -> O.Outcome:
@@ -119,6 +126,7 @@ def _row(r: dict[str, Any], now: float) -> dict[str, Any]:
         "expires_at": r["expires_at"], "answered_at": r["answered_at"],
         "used": r["used"], "uses": r["uses"],
         "usable_until": clock.iso_at(u) if (u := _usable_until(r)) else None,
+        **({"superseded_by": r["superseded_by"]} if "superseded_by" in r else {}),
     }  # fmt: skip
 
 
@@ -129,7 +137,7 @@ def approvals_show(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
         return O.failed("approvals.show", f"no ask {ask_id}")
     now = time.time()
     tail = f"\n  requested by: {row['requested_by']}  (any identity may spend an answered approval of the same command)"
-    tail += f"\n  status  : {_status(row, now)}  (expires {row['expires_at']})"
+    tail += f"\n  status  : {_status_text(row, now)}  (expires {row['expires_at']})"
     if row["state"] == "answered":
         who = (
             f"{row['outcome']} by {row['answered_by']} via {row['via']}, level "

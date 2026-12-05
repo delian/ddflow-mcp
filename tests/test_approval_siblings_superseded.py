@@ -1,0 +1,114 @@
+"""A completed command approval clears only equivalent pending requests."""
+
+from dataclasses import replace
+
+import pytest
+
+from ddflow.api import approvals
+from ddflow.core.model import fold
+from ddflow.infra.log import EventLog
+from ddflow.services import actors
+from ddflow.services.ask import engine
+
+
+@pytest.mark.parametrize("policy", [False, True], ids=["terminal", "policy"])
+def test_approval_supersedes_pending_siblings(repo, cfg, policy):
+    log = EventLog(repo, "requester")
+    command = engine.Command("fixture.inspect", "prompt", 1)
+    subject = "fixture.inspect:sample"
+    digest = engine.digest_of("fixture sample")
+
+    def ask(**changes):
+        fields = {"subject": subject, "digest": digest, "command": command}
+        return engine.request(log, cfg, **(fields | changes)).id
+
+    siblings = [ask() for _ in range(3)]
+    if policy:
+        approved = engine.record_policy(
+            log,
+            cfg,
+            subject=subject,
+            digest=digest,
+            text="fixture",
+            command=command,
+            rule_id="fixture",
+            agent="requester",
+        )
+    else:
+        approved = ask()
+        operator = actors.Actor("operator", "operator", "terminal", frozenset({"approve"}))
+        engine.answer(log, cfg, approved, engine.APPROVED, actor=operator, digest=digest)
+
+    assert approvals.approvals_pending(repo).data["approvals_pending"] == []
+    state = fold(log.read_all(), strict=False)
+    winner = engine.get(state, approved)
+    assert winner["outcome"] == "approved"
+    assert winner["used"] == int(policy)
+    answered = next(event for event in log.read_all() if event.kind == "ask.answered")
+    assert set(answered.data["supersedes"]) == set(siblings)
+    for sibling in siblings:
+        row = engine.get(state, sibling)
+        assert row["outcome"] == ""
+        assert row["used"] == 0
+        assert not engine.judge(row, digest).ok
+        shown = approvals.approvals_show(repo, sibling).data
+        assert shown["approval"]["status"] == "superseded"
+        assert shown["approval"]["superseded_by"] == approved
+        assert f"superseded by {approved}" in shown["text"]
+
+    # A new request is live even though the identical digest was approved earlier.
+    assert ask() in {
+        row["id"] for row in approvals.approvals_pending(repo).data["approvals_pending"]
+    }
+
+
+def test_approval_leaves_distinct_requests_pending(repo, cfg):
+    log = EventLog(repo, "requester")
+    command = engine.Command("fixture.inspect", "prompt", 1)
+    subject = "fixture.inspect:sample"
+    digest = engine.digest_of("fixture sample")
+    operator = actors.Actor("operator", "operator", "terminal", frozenset({"approve"}))
+
+    def ask(request_log=log, **changes):
+        fields = {"subject": subject, "digest": digest, "command": command}
+        return engine.request(request_log, cfg, **(fields | changes)).id
+
+    distinct = {
+        ask(subject="fixture.inspect:other"),
+        ask(digest=engine.digest_of("distinct sample")),
+        ask(command=replace(command, verb="fixture.describe")),
+        ask(command=replace(command, min_level=2)),
+        ask(command=replace(command, uses=2)),
+        ask(with_code=True),
+        ask(EventLog(repo, "other-requester")),
+    }
+    expired = ask(now=1, ttl_s=2)
+    equivalent = ask()
+    denied = ask()
+    engine.answer(log, cfg, denied, engine.DENIED, actor=operator, digest=digest)
+    assert equivalent in {
+        row["id"] for row in approvals.approvals_pending(repo).data["approvals_pending"]
+    }
+    approved = ask()
+    engine.answer(log, cfg, approved, engine.APPROVED, actor=operator, digest=digest)
+
+    assert {
+        row["id"] for row in approvals.approvals_pending(repo).data["approvals_pending"]
+    } == distinct
+    assert approvals.approvals_show(repo, expired).data["approval"]["status"] == "expired"
+    assert approvals.approvals_show(repo, denied).data["approval"]["status"] == "denied"
+
+
+def test_approval_keeps_siblings_when_the_answer_lacks_the_required_assurance(repo, cfg):
+    log = EventLog(repo, "requester")
+    command = engine.Command("fixture.inspect", "prompt", 2)
+    subject = "fixture.inspect:sample"
+    digest = engine.digest_of("fixture sample")
+    operator = actors.Actor("operator", "operator", "terminal", frozenset({"approve"}))
+    sibling = engine.request(log, cfg, subject=subject, digest=digest, command=command).id
+    approved = engine.request(log, cfg, subject=subject, digest=digest, command=command).id
+    engine.answer(log, cfg, approved, engine.APPROVED, actor=operator, digest=digest, level=1)
+
+    assert [row["id"] for row in approvals.approvals_pending(repo).data["approvals_pending"]] == [
+        sibling
+    ]

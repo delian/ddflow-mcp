@@ -52,6 +52,7 @@
     "proof": ["str"],
     "role": ["str"],
     "source": ["str"],
+    "supersedes": ["list"],
     "via": ["str"]
    },
    "v": 1
