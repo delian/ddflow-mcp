@@ -31,13 +31,16 @@ def approved(harness, digest=None, human=True):
 
 
 def test_render_values_are_data_not_code():
-    out = PP.render('x"; throw 1; "', 'a"b', {"stop": "session.idle", "pre_tool": "t"})
+    out = PP.render(
+        [{"argv": ['x"; throw 1; "']}], 'a"b', {"stop": "session.idle", "pre_tool": "t"}
+    )
     assert '"x\\"; throw 1; \\""' in out and '"a\\"b"' in out
+    assert "sh" not in PP.TEMPLATE.split("spawnSync(")[1].split(",")[0]  # no shell
     assert '"stop": "session.idle"' in out and "pre_tool" not in out  # not routed
     with pytest.raises(ValueError):
-        PP.render("", "a", EVENTS)
+        PP.render([], "a", EVENTS)
     with pytest.raises(ValueError):
-        PP.render("l", "a", {"pre_tool": "t"})
+        PP.render([{"argv": ["l"]}], "a", {"pre_tool": "t"})
 
 
 def test_consent_is_digest_bound_and_person_only():
@@ -109,7 +112,9 @@ def test_fake_harness_drives_every_event(tmp_path):
     )
     fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
     plugin = tmp_path / "plugin.mjs"
-    plugin.write_text(PP.render(f'"{fake}" "$@"', "kilo", EVENTS))
+    plugin.write_text(
+        PP.render([{"argv": ["/nonexistent/x"]}, {"argv": [str(fake)]}], "kilo", EVENTS)
+    )
     driver = tmp_path / "run.mjs"
     driver.write_text(_DRIVER)
     got = subprocess.run(["node", str(driver), str(plugin)], capture_output=True, text=True,
@@ -135,10 +140,24 @@ def test_fake_harness_drives_every_event(tmp_path):
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is needed to run the plugin")
 def test_a_missing_ddflow_fails_open(tmp_path):
     plugin = tmp_path / "plugin.mjs"
-    plugin.write_text(PP.render("exit 7", "kilo", EVENTS))
+    plugin.write_text(
+        PP.render([{"argv": ["/nonexistent/x"]}, {"argv": ["false"]}], "kilo", EVENTS)
+    )
     driver = tmp_path / "run.mjs"
     driver.write_text(_DRIVER)
     got = subprocess.run(["node", str(driver), str(plugin)], capture_output=True, text=True,
                          timeout=60)  # fmt: skip
     assert got.returncode == 0, got.stderr
     assert json.loads(got.stdout)["calls"] == []
+
+
+def test_unknown_action_and_empty_dir_never_delete_or_write_in_the_root(tmp_path):
+    from ddflow.api.setup import hooks_plugin as HP
+
+    h = HR.get("kilo")
+    f = tmp_path / ".kilo" / "plugin" / PP.FILE_NAME
+    f.parent.mkdir(parents=True)
+    f.write_text(PP.MARKER + "\n")
+    assert HP.apply(tmp_path, h, "status").exit == 1 and f.exists()
+    with pytest.raises(ValueError):
+        PP.path_for(tmp_path, "")

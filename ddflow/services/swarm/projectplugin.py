@@ -9,8 +9,8 @@ canonical stdin (``session_id``, ``prompt``, ``cwd``, ``source``), so the descri
 ``sessionID`` spelling never has to be read.
 
 Executable code, so it is shown to the operator as a diff and approved once per TEMPLATE
-(``digest``): the launch line, the harness id and the event names are data (JSON literals), never
-code. It fails open (a ddflow that cannot run never blocks the turn it observes) and only the
+(``digest``): the launch argv list, the harness id and the event names are data (JSON literals), never
+code (the plugin runs no shell). It fails open (a ddflow that cannot run never blocks the turn it observes) and only the
 stop reply can act: a ``{"continue": "<prompt>"}`` reply re-prompts the session through the
 host's ``session.promptAsync`` (the continuation mechanism of P-agent-parity.continuation).
 ``pre_tool`` and ``post_tool`` are NOT routed: refusing a tool call is a separate template.
@@ -48,17 +48,20 @@ const HARNESS = __DDFLOW_HARNESS__;
 const EVENTS = __DDFLOW_EVENTS__;
 
 function run(event, payload) {
-  try {
-    const r = spawnSync("sh", ["-c", LAUNCH, "ddflow", event, "--harness", HARNESS], {
-      input: JSON.stringify(payload),
-      encoding: "utf8",
-      timeout: 60000,
-    });
-    if (r.error || r.status !== 0) return "";
-    return (r.stdout || "").trim();
-  } catch (e) {
-    return "";
+  // No shell: each candidate is an argv array (data); the first that can start answers.
+  for (const c of LAUNCH) {
+    try {
+      const r = spawnSync(c.argv[0], [...c.argv.slice(1), event, "--harness", HARNESS], {
+        input: JSON.stringify(payload),
+        encoding: "utf8",
+        timeout: 60000,
+        env: { ...process.env, ...(c.env || {}) },
+      });
+      if (r.error) continue;
+      return r.status === 0 ? (r.stdout || "").trim() : "";
+    } catch (e) {}
   }
+  return "";
 }
 
 export const DdflowProjectHook = async (ctx) => {
@@ -127,19 +130,28 @@ def _esc(value: Any) -> str:
     return json.dumps(value).replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
 
 
-def render(launch: str, harness: str, events: dict[str, str]) -> str:
+def render(launch: list[dict[str, Any]], harness: str, events: dict[str, str]) -> str:
     """The plugin text for one project: JSON literals substituted for the three placeholders.
 
     ``events`` maps each canonical event to the harness's native name; only ``ROUTED`` ones
     are carried, so the file never names an event the descriptor does not declare."""
     if (
-        not isinstance(launch, str)
-        or not launch.strip()
+        not isinstance(launch, list)
+        or not launch
+        or not all(
+            isinstance(c, dict)
+            and isinstance(c.get("argv"), list)
+            and c["argv"]
+            and all(isinstance(a, str) for a in c["argv"])
+            for c in launch
+        )
         or not isinstance(harness, str)
         or not harness
         or not isinstance(events, dict)
     ):
-        raise ValueError("the plugin needs the launch line, the harness id and its event names")
+        raise ValueError(
+            "the plugin needs the launch argv list, the harness id and its event names"
+        )
     routed = {k: v for k, v in events.items() if k in ROUTED and isinstance(v, str) and v}
     if not routed:
         raise ValueError(f"{harness}: its descriptor maps none of {', '.join(ROUTED)}")
@@ -165,7 +177,7 @@ def missing_consent(harness: str, state: Any) -> str:
 def path_for(repo: Path, hooks_file: str) -> Path:
     """Where the plugin lives: the descriptor's plugin directory in the project."""
     p = Path(hooks_file)
-    if p.is_absolute() or ".." in p.parts or any(c in hooks_file for c in "~$:\\"):
+    if not p.parts or p.is_absolute() or ".." in p.parts or any(c in hooks_file for c in "~$:\\"):
         raise ValueError(f"{hooks_file} is not a project directory ddflow writes")
     return Path(repo) / p / FILE_NAME
 
