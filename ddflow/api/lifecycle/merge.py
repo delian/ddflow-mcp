@@ -421,6 +421,11 @@ def _back_merge_target(
             message=f"back-merge {item} into {extra}",
         )
         return br.ok, extra if br.ok else f"{extra}: {br.err or br.out}"
+    if extra_proof.result == "deferred":  # only the primary landing records and schedules one
+        return False, (
+            f"{extra}: its whole suite would be left to the scheduled run, which a back-merge "
+            "records nothing for; merge it by hand once its branch is green"
+        )
     target_sha = W.rev(repo, extra)
     if (moved := _target_moved(repo, item, extra, extra_proof, target_sha)) is not None:
         return False, f"{extra}: {moved.reason}"
@@ -518,7 +523,7 @@ def _finish_merge(  # noqa: PLR0913 -- the landing already cost each of these; t
         CLOCK.wall(),
         say,
         # a ci partial awaiting the run, or a red-main proof that left the whole suite to it
-        awaiting=DO.awaits_deferred_run(it) or _red_proof_deferred(it, proof),
+        awaiting=DO.awaits_deferred_run(it) or getattr(proof, "result", "") == "deferred",
     )  # the scheduled whole-suite run
     # Last: the after-merge check may record a result of its own.
     _schedule_tick(repo, via="merge", agent=agent)  # lazy, never raises; its events ride the commit
@@ -553,7 +558,15 @@ def _finish_merge(  # noqa: PLR0913 -- the landing already cost each of these; t
 def _red_proof_deferred(it, proof) -> bool:
     """Whether the red-main proof left the whole suite to the scheduled run and the item's ci gate
     does not say so yet."""
-    return getattr(proof, "result", "") == "deferred" and not DO.awaits_deferred_run(it)
+    ci = it.gates.get("ci")
+    return (
+        getattr(proof, "result", "") == "deferred"
+        and not DO.awaits_deferred_run(it)
+        # only a ci that ran (passed, or was partial) becomes a deferred partial: an unavailable
+        # or skipped one stays what it was, and the request store alone holds the deferral
+        and ci is not None
+        and ci.outcome in ("passed", "partial")
+    )
 
 
 def _record_red_proof_deferral(log, cfg, repo, it, proof) -> None:

@@ -260,3 +260,21 @@ def test_a_measured_pass_with_no_output_is_incomplete_for_the_real_pytest_runner
         repo, _git(repo, "rev-parse", "HEAD"), GateDef(id="unit_tests", command="pytest -q"), run
     )
     assert got.complete is False
+
+
+def test_only_a_ci_that_ran_becomes_a_deferred_partial_for_a_red_proof():
+    from ddflow.api.lifecycle.merge import _red_proof_deferred
+    from ddflow.core.model import GateRecord, Item
+
+    proof = NS(result="deferred")
+    for outcome, expected in (
+        ("passed", True),
+        ("partial", True),
+        ("unavailable", False),
+        ("skipped", False),
+    ):
+        it = Item(id="T1", kind="task", title="t")
+        it.gates["ci"] = GateRecord(gate="ci", outcome=outcome)
+        assert _red_proof_deferred(it, proof) is expected, outcome
+    assert _red_proof_deferred(Item(id="T1", kind="task", title="t"), proof) is False  # no ci
+    assert _red_proof_deferred(it, NS(result="passed")) is False

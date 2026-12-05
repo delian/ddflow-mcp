@@ -1072,6 +1072,17 @@ def test_an_unnarrowable_change_lands_awaiting_the_scheduled_run_not_a_suite_run
     run_cli(repo, "config", "ci.full_suite_interval_s", "14400")
     _change(repo, "T1", CALC_OK)
     holder = _state(repo).items["T1"].lease.holder
+    from ddflow.api.gates import Evidence, record
+    from ddflow.services.gates.handrecord import CI_RUN
+
+    record(  # a ci that ran: the deferral the proof adds is then made durable on it
+        repo,
+        "T1",
+        "ci",
+        outcome="passed",
+        evidence=Evidence(note="n", ran_by=CI_RUN, ci_scope={"scope": "selected"}),
+        agent=holder,
+    )
     result = api.merge_item(repo, "T1", agent=holder)
     assert result.exit == 0, getattr(result, "reason", "")
     proof = result.data["red_proof"]
