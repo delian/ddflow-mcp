@@ -152,6 +152,7 @@ max_members = 100
 mode = "auto"
 harness_modes = {}
 max_consecutive = 10
+max_reoffers = 2
 loop_guard = "honor"
 session_off_phrase = "continue off"
 session_on_phrase = "continue on"
@@ -1078,6 +1079,7 @@ enabled = false
 max_total_budget_usd = 20.0
 kill_file = ".ddflow/local/spawn.off"
 event_log_bytes = 1000000
+max_resumes = 3
 allow_blocking = false
 keep_ended = 50
 brief_max_age_s = 604800
@@ -1210,6 +1212,10 @@ cache_max_bytes = 10737418240
 tests_in_project = true
 pytest_keep = 1
 keep_failed_hours = 24
+spill_env = []
+spill_unrelocatable = []
+spill_globs = ["*tool-output*"]
+spill_max_bytes = 1073741824
 
 [tree]
 depth = 3

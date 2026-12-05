@@ -691,6 +691,8 @@
     "epoch": ["int"],
     "host": ["str"],
     "lane": ["str"],
+    "launch_parent": ["bool"],
+    "launch_parent_pidns": ["str"],
     "pid": ["int"],
     "pidns": ["str"],
     "prev_epoch": ["int"],
