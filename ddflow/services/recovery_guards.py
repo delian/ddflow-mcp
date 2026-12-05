@@ -177,9 +177,11 @@ def _attempt_stop(
 
 def operator_plan(actions, log, cfg, agent: str, *, state=None, clock: Clock | None = None):
     """Share cap/undated operator outcomes across plan and apply, without effects."""
-    evidence = getattr(state, "_recovery_attempt_evidence", None) if state is not None else None
-    if evidence is None:
-        evidence = _attempts(log.read_all())
+    attempt_evidence = (
+        getattr(state, "_recovery_attempt_evidence", None) if state is not None else None
+    )
+    if attempt_evidence is None:
+        attempt_evidence = _attempts(log.read_all())
     out = []
     for action in actions:
         is_cap = action.evidence.get("effect") == "block" and "cap" in action.evidence
@@ -188,7 +190,13 @@ def operator_plan(actions, log, cfg, agent: str, *, state=None, clock: Clock | N
             out.append(action)
             continue
         blocked = _attempt_stop(
-            log, action.item, cfg, agent, state=state, attempt_evidence=evidence, clock=clock
+            log,
+            action.item,
+            cfg,
+            agent,
+            state=state,
+            attempt_evidence=attempt_evidence,
+            clock=clock,
         )
         if not blocked or (
             effect == "resume" and blocked["operator_action"]["kind"] != "undated_evidence_review"

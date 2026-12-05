@@ -312,7 +312,7 @@ def test_evidence_shapes_are_distinct_and_mixups_fail_clearly(repo):
     log = _pg(repo)
     cfg = _recover_cfg(repo, max_attempts=1)
     with pytest.raises(TypeError, match="attempt evidence"):
-        SR._attempt_stop(log, "T1", cfg, "recovery-test", attempt_evidence=({}, {}))
+        SR._attempt_stop(log, "T1", cfg, "recovery-test", attempt_evidence=SR._guard_evidence(log))
     assert SR._attempt_stop(log, "T1", cfg, "recovery-test", attempt_evidence={}) == {}
     with pytest.raises(TypeError, match="guard evidence"):
         SR.guard_facts(log, cfg, guard_evidence={})
