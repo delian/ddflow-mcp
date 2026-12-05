@@ -290,7 +290,13 @@ def _assert_completed(master, expected, holder, waiter):
 
 
 def test_unit_tests_gate_toml_preserves_portable_interpreter_paths():
-    for executable in (r"C:\Python313\python.exe", "/tmp/o'brien/python", "/tmp/🐍/python"):
+    paths = (
+        r"C:\Python313\python.exe",
+        "/tmp/o'brien/python",
+        "/tmp/🐍/python",
+        "/tmp/\x7f/python",
+    )
+    for executable in paths:
         config = tomllib.loads(_unit_tests_gate_config(executable))
         assert config["gate"]["unit_tests"]["command"] == shlex.join((executable, "check.py"))
 
