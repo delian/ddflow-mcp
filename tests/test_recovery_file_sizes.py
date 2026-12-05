@@ -2,20 +2,19 @@
 
 Measured with the project's own facility (`services.file_size.oversized`, the one the general
 ratchet uses), narrowed to the recovery paths, so a split into a package is covered and the
-two cannot disagree on discovery or size accounting. The ceiling is the stricter of the
-configured `[quality].max_file_bytes` and the 30000 default, so a raised knob cannot hide an
-oversized recovery module.
+two cannot disagree on discovery or size accounting. The ceiling is the fixed 30000 r-small-files
+default (not the configured knob), so a raised `[quality].max_file_bytes` cannot hide an
+oversized recovery module; the general ratchet still enforces the configured limit.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from ddflow.config import Config
 from ddflow.services import file_size as FS
 
 ROOT = Path(__file__).resolve().parent.parent
-LIMIT = min(Config().quality.max_file_bytes or 30000, 30000)
+LIMIT = 30000
 LEASES = "ddflow/services/leases/"
 
 
