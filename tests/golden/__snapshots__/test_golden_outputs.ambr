@@ -2311,10 +2311,10 @@
           gates.inert_change_tier docs`), for this machine (add --local), per run
           (DDFLOW_GATES_INERT_CHANGE_TIER), or over MCP with `ddflow_configure`. An
           unrecognised value in a config file is warned about, reported by `doctor`
-          and falls back to 'off', the strictest (every change runs the project's own
-          pipeline); `config --set`, `ddflow_configure` and the environment refuse it,
-          and so does loading ddflow's own source tree, where the file and the code
-          are one commit.
+          and falls back to 'off', the strictest (no source edit is inert; only a
+          doc_globs documents task skips tests); `config --set`, `ddflow_configure`
+          and the environment refuse it, and so does loading ddflow's own source tree,
+          where the file and the code are one commit.
       gates.inert_languages = []   [default]
           Your own languages for the inert tier (`inert_change_tier` = on), added to
           the built-in descriptors and taking precedence over them. One entry per

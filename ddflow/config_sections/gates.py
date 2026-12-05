@@ -162,7 +162,7 @@ class GatesConfig:
         "on",
         doc="Which changes alter no behaviour and so skip the cross-family review, the whole-suite ci and every test no changed file reaches (DX-docs-comment-only-skip-by-default). 'on' (default): documents, ddflow's own log layer, and source edits that are comment-only, format-only or docstring-only, judged per language (Python by its parse tree, other languages by `inert_languages` and the built-in C-like, Go, Rust, JavaScript/TypeScript and JVM/.NET descriptors; a language with none is code). A test that READS a changed file still runs. 'docs': documents only; every source edit, a comment included, is code and runs the project's own pipeline. 'off': no inert tier at all (what `doc_globs` selects as a documents task still applies). Anything but these values reads as 'off'. Change it for the project (`ddflow config gates.inert_change_tier docs`), for this machine (add --local), per run (DDFLOW_GATES_INERT_CHANGE_TIER), or over MCP with `ddflow_configure`.",
         choices=("on", "docs", "off"),
-        strictest=("off", "every change runs the project's own pipeline"),
+        strictest=("off", "no source edit is inert; only a doc_globs documents task skips tests"),
     )
     inert_languages: list[str] = knob(
         factory=list,

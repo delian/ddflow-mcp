@@ -34,6 +34,7 @@ class Syntax:
     exact: str = ""  #: "python": judged by `docsonly` on the parse tree, not on text
     string_markers: tuple[str, ...] = ()  #: text that may open a multi-line string
     veto: tuple[str, ...] = ()  #: text that makes a comment code (a cgo preamble): never judged
+    single_quotes: bool = False  #: a single quote may open a (multi-line) string too
 
 
 _C_LIKE = {
@@ -55,11 +56,16 @@ SYNTAXES: tuple[Syntax, ...] = (
 #: A comment a tool reads, in any language: lint and type-check suppressions, formatter switches,
 #: compiler and build directives, encoding cookies, bundler and coverage hints.
 DIRECTIVE = re.compile(
-    r"noqa|output:|test(?:setup|cleanup|output)|(?:/\*|//)\s*(?:global|exported)\b|@vitest|@jest|@jsx|<reference|<amd-|type:|pragma|pylint|nosec|fmt:|isort:|ruff:|mypy:|pyright:|coding[:=]|flake8|bandit"
+    r"noqa|output:|test(?:setup|cleanup|output)|(?:/\*|//)\s*(?:globals?|exported)\b|@vitest|@jest|@jsx|<reference|<amd-|type:|pragma|pylint|nosec|fmt:|isort:|ruff:|mypy:|pyright:|coding[:=]|flake8|bandit"
     r"|nolint|eslint|prettier|clang-|cppcheck|rustfmt|clippy|go:|\+build|@ts-|@flow|jshint"
-    r"|istanbul|c8 |webpack|sourceMappingURL|#\s*(?:include|define|if|region|line|undef|error|warning)|safety:|scalastyle|noinspection|@formatter|v8 ignore|nosonar|coverage|checkstyle|spotbugs|sonar|codeql|swift-tools|gofmt|staticcheck|lint|(?://|/\*)\s*line\b",
+    r"|istanbul|lcov_excl|gcovr_excl|c8 |webpack|sourceMappingURL|#\s*(?:include|define|if|region|line|undef|error|warning)|safety:|scalastyle|noinspection|@formatter|v8 ignore|nosonar|coverage|checkstyle|spotbugs|sonar|codeql|swift-tools|gofmt|staticcheck|lint|(?://|/\*)\s*line\b",
     re.IGNORECASE,
 )
+
+
+#: Text in a doc comment or docstring that a doc tool EXECUTES (doctest prompts, Sphinx doctest
+#: directives): editing it can fail a project's ci, so it is never an inert docstring edit.
+EXECUTED_EXAMPLE_MARKERS = (">>>", "testcode", "testsetup", "testcleanup", "testoutput", "doctest")
 
 
 def syntax_for(path: str, syntaxes: tuple[Syntax, ...] = SYNTAXES) -> Syntax | None:
@@ -74,7 +80,7 @@ def syntax_for(path: str, syntaxes: tuple[Syntax, ...] = SYNTAXES) -> Syntax | N
 def _splices(text: str) -> bool:
     """Whether a line ends in a backslash: C-like languages join it to the next line before they
     recognise comments, so a comment can swallow the following code line."""
-    return any(line.rstrip().endswith("\\") for line in text.splitlines())
+    return "??/" in text or any(line.rstrip().endswith("\\") for line in text.splitlines())
 
 
 def _may_hold_multiline_string(text: str, syn: Syntax) -> bool:
@@ -82,6 +88,8 @@ def _may_hold_multiline_string(text: str, syn: Syntax) -> bool:
     a multi-line string, or an odd number of double quotes on a line (an open string, or a
     quote character literal)."""
     if any(m in text for m in syn.string_markers):
+        return True
+    if syn.single_quotes and any(line.count("'") % 2 for line in text.splitlines()):
         return True
     return any(_open_quote(_without_blocks(line, syn)) for line in text.splitlines())
 
@@ -170,7 +178,7 @@ def _directives(
 
 
 #: A doc-comment line holding a 4-space-indented Markdown code block (rustdoc runs it as a doctest).
-_INDENTED_CODE = re.compile(r"(?:///|//!|\*) {5,}\S")
+_INDENTED_CODE = re.compile(r"(?:///|//!|\*)(?: {4,}|\t)\S")
 
 
 def _unreadable(before: str, after: str, syn: Syntax) -> bool:
@@ -206,7 +214,8 @@ def text_kind(before: str, after: str, syn: Syntax, directive: re.Pattern[str] =
     docs = " ".join(t for kind, t in one + two if kind == "doc")
     return (
         ""
-        if any(m in docs for m in ("```", "~~~", ">>>")) or _INDENTED_CODE.search(docs)
+        if any(m in docs for m in ("```", "~~~", *EXECUTED_EXAMPLE_MARKERS))
+        or _INDENTED_CODE.search(docs)
         else "docstring"
     )  # an executed example
 
@@ -252,26 +261,30 @@ def parse_language(entry: str) -> Syntax | None:
         block=block,
         doc=cut(f[4]),
         string_markers=_USER_STRING_MARKERS,
+        single_quotes=True,
     )
 
 
 def settings(cfg) -> Settings:
     """The tier settings of ``cfg`` (`[gates].inert_change_tier`, `inert_languages`,
     `inert_directives`). Anything unreadable falls back to the stricter reading: an unknown tier is
-    "off", a bad language entry is skipped (its files stay code), a bad pattern is skipped."""
+    "off", a bad language entry is skipped (its files stay code), a directive pattern that
+    does not compile turns the tier off (a skipped guard would be a silent hole)."""
     g = cfg.gates
     tier = g.inert_change_tier if g.inert_change_tier in TIERS else "off"
-    own = [x for x in map(parse_language, g.inert_languages) if x is not None]
+    langs = g.inert_languages if isinstance(g.inert_languages, (list, tuple)) else []
+    own = [x for x in map(parse_language, (e for e in langs if isinstance(e, str))) if x]
     withdrawn = {x.name for x in own if not x.suffixes}
     syntaxes = tuple(x for x in own if x.suffixes) + tuple(
         x for x in SYNTAXES if x.name not in withdrawn
     )
-    extra = []
-    for pat in g.inert_directives:
-        try:
-            re.compile(pat)
-        except re.error:
-            continue
-        extra.append(f"(?:{pat})")
-    directive = re.compile("|".join([DIRECTIVE.pattern, *extra]), re.IGNORECASE)
+    pats = g.inert_directives
+    if not isinstance(pats, (list, tuple)) or not all(isinstance(x, str) for x in pats):
+        return Settings("off", syntaxes)  # unreadable: the stricter reading, never a quiet skip
+    try:
+        directive = re.compile("|".join([DIRECTIVE.pattern, *(f"(?:{p})" for p in pats)]), re.I)
+    except re.error:
+        # a directive of the project's that does not compile would be dropped silently, and the
+        # project would believe it guards its tool: fail closed, no inert tier until it is fixed
+        return Settings("off", syntaxes)
     return Settings(tier, syntaxes, directive)
