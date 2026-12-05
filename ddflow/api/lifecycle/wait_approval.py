@@ -132,7 +132,8 @@ def _judge_approval(st, ask_id: str, now: float) -> dict[str, Any]:
         # with a spendable grant, so refuse it up front like an unknown id.
         return {**out, "status": "hopeless", "why": f"{ask_id} is not an approval request"}
     state = status(row, now)
-    if state == SUPERSEDED:
+    superseded = state == SUPERSEDED
+    if superseded:
         winner_id = row["superseded_by"]
         winner = asks_of(st).get(winner_id)
         if (
@@ -169,6 +170,12 @@ def _judge_approval(st, ask_id: str, now: float) -> dict[str, Any]:
                     f"{ask_id} was answered more than {row['use_ttl_s']}s ago: "
                     "request a new approval"
                 ),
+            }
+        if superseded and row["policy"]:
+            return {
+                **out,
+                "status": "hopeless",
+                "why": f"{ask_id} was approved by policy: there is no operator approval to spend",
             }
         return {
             **out,

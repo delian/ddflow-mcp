@@ -165,7 +165,8 @@ def test_wait_on_a_superseded_approval_names_the_winner(repo, cfg):
     assert f"--approval {winner}" in result.data["advice"]
 
 
-def test_wait_on_a_superseded_approval_reports_a_spent_winner(repo, cfg):
+@pytest.mark.parametrize("consume", [False, True], ids=["deferred", "spent"])
+def test_wait_on_a_superseded_approval_reports_a_policy_answer(repo, cfg, consume):
     log, digest, sibling, _ = _two_requests(repo, cfg)
     winner = engine.record_policy(
         log,
@@ -176,9 +177,11 @@ def test_wait_on_a_superseded_approval_reports_a_spent_winner(repo, cfg):
         command=engine.Command("fixture.inspect", "prompt", 1),
         rule_id="fixture",
         agent="requester",
+        consume=consume,
     )
 
     spent = lifecycle.wait(repo, approval=sibling, timeout_s=0)
     assert spent.exit == outcome.NOTHING
     assert not spent.data["waitable"]
-    assert f"{winner} is spent" in spent.reason
+    assert winner in spent.reason
+    assert ("is spent" if consume else "was approved by policy") in spent.reason
