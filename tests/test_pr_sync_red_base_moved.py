@@ -1,0 +1,43 @@
+"""B-redproof-forge-base-window: a forge merge is held when the base tip is no longer the one
+the standalone proof ran against (the forge CLIs bind the head, not the base)."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from ddflow.config import Config
+from ddflow.services import red_proof as RP
+from ddflow.services.flow import _sync as S
+from ddflow.services.flow._report import SyncReport
+
+PROVED = "a" * 40
+MOVED = "b" * 40
+
+
+def _call(monkeypatch, tip_now: str, proof_target: str = PROVED):
+    cfg = Config()
+    cfg.merge.when_main_red = "promiscuous"
+    proof = RP.Proof("c" * 40, proof_target, RP.PASSED)
+    monkeypatch.setattr(S.W, "fetch", lambda *a, **k: None)
+    monkeypatch.setattr(S, "_state", lambda log: None)
+    monkeypatch.setattr(S.GL, "run_log_writer", lambda *a, **k: None)
+    monkeypatch.setattr(RP, "forge_merge_hold", lambda *a, **k: ("", proof))
+    monkeypatch.setattr(S, "_remote_tip", lambda *a: tip_now)
+    monkeypatch.setattr(S, "_waiting", lambda item, info: {"item": item})
+    info = SimpleNamespace(base="main", head_sha="c" * 40, url="u")
+    it = SimpleNamespace(id="T1", branch="b")
+    rep = SyncReport()
+    forge = SimpleNamespace(base_queued=lambda base: False)
+    held = S._held_for_red(None, cfg, None, forge, it, info, rep)
+    return held, rep
+
+
+def test_a_base_that_moved_since_the_proof_holds_the_forge_merge(monkeypatch) -> None:
+    held, rep = _call(monkeypatch, MOVED)
+    assert held
+    assert "moved" in rep.waiting[0]["note"]
+
+
+def test_an_unmoved_base_lets_the_forge_merge_go(monkeypatch) -> None:
+    held, rep = _call(monkeypatch, PROVED)
+    assert not held

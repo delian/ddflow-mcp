@@ -614,6 +614,16 @@ def _held_for_red(
     )
     if proof is not None:
         rep.changes.append(Change(it.id, "red_proof", proof.text(), info.url))
+    if not reason and proof is not None and proof.ok:
+        # The forge binds the head, not the base: the proof stands for the tip it ran on.
+        # Read once more right before the forge merges, so only the forge's own latency is
+        # left of the window; a base that moved is proved again at the next sync.
+        now = _remote_tip(repo, cfg, info.base)
+        if now != proof.target_sha:
+            reason = (
+                f"{info.base} moved from {proof.target_sha[:12]} (where {info.head_sha[:12]} "
+                "passed standalone) before the forge merge; it is run again at the next sync"
+            )
     if not reason:
         return False
     row = _waiting(it.id, info)
