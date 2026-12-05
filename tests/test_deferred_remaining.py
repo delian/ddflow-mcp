@@ -305,3 +305,27 @@ def test_the_scheduled_run_reports_an_unreadable_store_as_could_not_run(repo):
     store.mkdir()
     out = cirun.deferred(repo, run=True)
     assert out.exit == 2 and "cannot be read" in out.reason
+
+
+def test_a_lock_timeout_while_rebuilding_is_could_not_run_too(repo, monkeypatch):
+    from ddflow.adapters.fsio import LockTimeout
+    from ddflow.api import cirun
+
+    run_cli(repo, "init")
+
+    def busy(*a, **k):
+        raise LockTimeout(repo / "x.lock", 1.0)
+
+    monkeypatch.setattr(cirun.DR, "rebuild_if_on", busy)
+    out = cirun.deferred(repo, run=True)
+    assert out.exit == 2  # a TimeoutError is an OSError: could not run, never an exception
+
+
+def test_a_forced_unit_tests_run_is_not_left_to_the_scheduled_run(monkeypatch):
+    from ddflow.api.gates import _run as GRUN
+    from ddflow.services import testscope as TSC
+
+    monkeypatch.setattr(TSC, "unit_tests_scope", lambda *a: TSC.Scope("deferred", "left"))
+    gdef = NS(id="unit_tests", command="pytest -q")
+    scope, _got, outcome = GRUN._scoped(None, None, None, None, NS(id="T1"), gdef, None, {}, True)
+    assert scope.scope == "full" and outcome is None  # forcing asks for the run
