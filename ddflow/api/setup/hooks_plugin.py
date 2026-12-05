@@ -1,0 +1,55 @@
+"""``hooks install|uninstall --harness <id>`` for a plugin-style harness (kilo, opencode).
+
+The writer is ``services.swarm.projectplugin``; this is its API half: the descriptor's events
+and file, the consent check (a person approves the template digest once), and the outcome.
+Uninstall needs no consent and removes only the file ddflow wrote.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from ...adapters.fs import which
+from ...core import outcome as O
+from ...infra.paths import launch_parent, launch_python
+from ...services import enforce as E
+from ...services.harnessreg import Harness
+from ...services.install_info import running_from_source
+from ...services.swarm import projectplugin as PP
+from .._base import _load
+
+
+def launchers() -> list[dict]:
+    """The ways to start THIS ddflow, tried in order at run time (no shell): the launcher found at
+    install time, then `ddflow` on PATH. A missing ddflow is skipped, never a failed turn."""
+    script = which("ddflow")
+    if script and not running_from_source():
+        first = {"argv": [script]}
+    else:
+        first = {
+            "argv": [str(launch_python()), "-m", "ddflow"],
+            "env": {"PYTHONPATH": str(launch_parent())},
+        }
+    # every candidate ends in the subcommand: the plugin appends `<event> --harness <id>`
+    return [{**c, "argv": [*c["argv"], "hooks", "run"]} for c in (first, {"argv": ["ddflow"]})]
+
+
+def apply(repo: Path, h: Harness, action: str) -> O.Outcome:
+    hk = h.hooks
+    if hk is None or hk.style != "plugin":
+        return O.failed("hooks", f"{h.id}: not a plugin-style harness")
+    if action not in ("install", "uninstall"):
+        return O.failed("hooks", f"unknown hooks action {action!r} for a plugin harness")
+    try:
+        path = PP.path_for(repo, hk.file)
+        if action != "install":
+            msg = PP.uninstall(path)
+            return O.ok("hooks", message=msg, installed=E.installed(repo))
+        _log, _cfg, st = _load(repo, "")
+        why = PP.missing_consent(h.id, st)
+        if why:
+            return O.refused("hooks", why, message=why, installed=E.installed(repo))
+        msg = PP.install(path, PP.render(launchers(), h.id, dict(hk.events)))
+    except (ValueError, OSError) as exc:
+        return O.failed("hooks", str(exc), message=str(exc), installed=E.installed(repo))
+    return O.ok("hooks", message=msg, installed=E.installed(repo))
