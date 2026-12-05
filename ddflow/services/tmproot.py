@@ -24,7 +24,6 @@ from __future__ import annotations
 import contextlib
 import errno
 import fnmatch
-import os
 import re
 import stat
 import sys
@@ -168,7 +167,7 @@ def _spill_entries(lane: Path, cfg: Config) -> list[tuple[float, int, Path]]:
     (fnmatch on the name: ``..``, ``.`` or a pattern with a separator can never reach beyond it)."""
     pats = [p for p in cfg.tmp.spill_globs if isinstance(p, str) and p]
     try:
-        names = sorted(os.listdir(lane))
+        names = sorted(p.name for p in lane.iterdir())
     except OSError:
         return []
     found = [lane / n for n in names if any(fnmatch.fnmatchcase(n, p) for p in pats)]
