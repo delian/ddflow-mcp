@@ -7,9 +7,9 @@ Uninstall needs no consent and removes only the file ddflow wrote.
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 
+from ...adapters.fs import which
 from ...core import outcome as O
 from ...infra.paths import launch_parent, launch_python
 from ...services import enforce as E
@@ -22,7 +22,7 @@ from .._base import _load
 def launchers() -> list[dict]:
     """The ways to start THIS ddflow, tried in order at run time (no shell): the launcher found at
     install time, then `ddflow` on PATH. A missing ddflow is skipped, never a failed turn."""
-    script = shutil.which("ddflow")
+    script = which("ddflow")
     if script and not running_from_source():
         first = {"argv": [script]}
     else:

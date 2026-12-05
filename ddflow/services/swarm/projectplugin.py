@@ -184,7 +184,7 @@ def path_for(repo: Path, hooks_file: str) -> Path:
 
 def _ours(path: Path) -> bool:
     try:
-        return path.read_text("utf-8").splitlines()[0].startswith(MARKER)
+        return path.read_text(encoding="utf-8").splitlines()[0].startswith(MARKER)
     except (OSError, IndexError, UnicodeDecodeError):
         return False
 
@@ -200,7 +200,7 @@ def install(path: Path, text: str) -> str:
     """Write (or refresh) the plugin. A file with our name that is not ours is never touched."""
     if installed(path) is None:
         raise FileExistsError(f"{path} exists and is not a ddflow plugin; not touching it")
-    if path.exists() and path.read_text("utf-8") == text:
+    if path.exists() and path.read_text(encoding="utf-8") == text:
         return f"the ddflow project plugin is already in {path}"
     path.parent.mkdir(parents=True, exist_ok=True)
     existed = path.exists()
