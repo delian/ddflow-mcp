@@ -1207,6 +1207,10 @@ cache_max_bytes = 10737418240
 tests_in_project = true
 pytest_keep = 1
 keep_failed_hours = 24
+spill_env = []
+spill_unrelocatable = []
+spill_globs = ["*tool-output*"]
+spill_max_bytes = 1073741824
 
 [tree]
 depth = 3
