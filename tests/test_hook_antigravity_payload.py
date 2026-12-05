@@ -158,3 +158,14 @@ def test_the_loader_reads_read_tools_and_write_paths_from_a_descriptor():
     h = HR.parse(text, "antigravity")
     assert h.hooks.read_tools == ("peek_file",)
     assert h.hooks.write_paths == {"write_file": ("Path",), "save": ("Target",)}
+
+
+def test_a_write_tool_is_matched_to_the_table_ignoring_case(repo, monkeypatch):
+    """Read tools are matched case-insensitively; the write-path table must be too, or a tool
+    named `Write_File` loses the guard (its `Path` key is outside the common keys)."""
+    from ddflow.services.swarm import lanehooks_check as CK
+
+    monkeypatch.setattr(CK, "_mine", lambda repo, agent: (["src/a.py"], []))
+    p = _recorded(repo)
+    p["toolCall"]["name"] = "Write_File"
+    assert _run(repo, p)["result"] == "denied"

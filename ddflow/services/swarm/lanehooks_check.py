@@ -136,7 +136,8 @@ def paths_of(
         named = _copilot_paths(payload, inp, tool_name, write_tools)
         if named is not None:
             return named
-    keys = (*PATH_KEYS, *(write_paths or {}).get(tool_name, ()))
+    by_tool = {name.lower(): found for name, found in (write_paths or {}).items()}
+    keys = (*PATH_KEYS, *by_tool.get(tool_name.lower(), ()))
     return [str(inp[k]) for k in keys if isinstance(inp.get(k), str) and inp[k]]
 
 
