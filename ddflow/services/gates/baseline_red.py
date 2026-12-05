@@ -32,7 +32,7 @@ from .. import testselect as TS
 from ..ci.failure_text import normalise as normalise_paths
 from ..flakes import LINE_CHARS
 from .baseline import cache_snapshot, cache_store
-from .baseline_sig import failure_sig, is_container_repr
+from .baseline_sig import failure_sig, is_container_repr, uncompared_why
 from .testcmd import counts_of
 
 GATES = ("ci", "unit_tests")
@@ -228,7 +228,8 @@ def _tally(
     #: full selection whose reach cannot be told) must treat them as not compared (B0f41a2f1d6).
     uncompared = [i for i in ids if not (before or {}).get(i) or not (onbase or {}).get(i)]
     return {"red": len(still) == len(ids), "still_failing": still, "different": different,
-            "unmeasured": [i for i in ids if i not in known], "uncompared": uncompared}  # fmt: skip
+            "unmeasured": [i for i in ids if i not in known], "uncompared": uncompared,
+            **({"uncompared_why": why} if (why := uncompared_why(uncompared, known, before, onbase)) else {})}  # fmt: skip
 
 
 def _differs(
