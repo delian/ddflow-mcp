@@ -382,3 +382,27 @@ def test_an_item_overlapping_a_live_lease_of_another_agent_is_not_offered(proj):
     run_cli(proj, "task", "add", "F-1", "--title", "follow-up", "--globs", "src/x/sub/*.py")
     reason = json.dumps(_stop(proj))
     assert "F-1" not in reason and "X-1" not in reason, reason
+
+
+def test_a_park_outlives_a_spell_of_the_item_not_being_ready(proj):
+    _stop(proj)
+    _stop(proj)
+    assert _stop(proj) == {}  # parked
+    code, out, err = run_cli(proj, "claim", "X-1", agent="someone-else")  # not ready for a while
+    assert code == 0, out + err
+    assert _stop(proj) == {}
+    code, out, err = run_cli(proj, "release", "X-1", "--note", "t", agent="someone-else")
+    assert code == 0, out + err
+    assert _stop(proj) == {}  # ready again, still parked: the budget did not renew
+
+
+def test_a_follow_up_of_an_unmerged_item_is_not_offered(proj):
+    run_cli(proj, "remove", "X-1")
+    run_cli(proj, "task", "add", "P-2", "--title", "parent", "--globs", "src/z/*.py")
+    code, out, err = run_cli(proj, "claim", "P-2", agent="someone-else")
+    assert code == 0, out + err
+    code, out, err = run_cli(
+        proj, "task", "add", "F-2", "--title", "follow-up", "--needs", "P-2", "--globs", "src/f/*.py"
+    )
+    assert code == 0, out + err
+    assert _stop(proj) == {}

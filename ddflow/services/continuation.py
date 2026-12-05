@@ -197,7 +197,17 @@ def gather(
     # An offer the session has not taken in `max_reoffers` stops is parked: it declined, and the
     # hook offering it again after every answer only burns turns (B0907ca5961).
     cap = cfg.continuation.max_reoffers
-    session = replace(session, offers={k: v for k, v in session.offers.items() if k in ready})
+    # kept while the item is still open work this session has not taken: a park outlives a spell
+    # of not being ready (a peer's lease, an unmerged parent), or the budget would renew at every
+    # flip; dropped once the item is gone, finished, or held by this agent (it took the offer)
+    session = replace(
+        session,
+        offers={
+            k: v
+            for k, v in session.offers.items()
+            if k not in held and k in st.items and not st.items[k].removed and not st.items[k].terminal
+        },
+    )
     if cap > 0:
         ready = tuple(i for i in ready if session.offers.get(i, 0) < cap)
     if not held:
