@@ -39,5 +39,17 @@ def test_a_base_that_moved_since_the_proof_holds_the_forge_merge(monkeypatch) ->
 
 
 def test_an_unmoved_base_lets_the_forge_merge_go(monkeypatch) -> None:
-    held, rep = _call(monkeypatch, PROVED)
+    held, _ = _call(monkeypatch, PROVED)
     assert not held
+
+
+def test_a_landing_on_another_base_than_the_proved_one_is_reported(monkeypatch) -> None:
+    info = SimpleNamespace(base="main", url="u", merge_sha="m", commits=1)
+    monkeypatch.setattr(S.W, "fetch", lambda *a, **k: None)
+    monkeypatch.setattr(S, "_landing", lambda *a: {"landed_before": MOVED})
+    rep = SyncReport()
+    S._report_unproved_base(None, Config(), info, {"tip": PROVED}, rep, "T1")
+    assert [c.what for c in rep.changes] == ["red_proof_base_moved"]
+    rep = SyncReport()
+    S._report_unproved_base(None, Config(), info, {}, rep, "T1")
+    assert not rep.changes

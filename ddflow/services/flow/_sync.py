@@ -497,7 +497,8 @@ def _apply(
     if not ready:
         rep.waiting.append(_waiting(it.id, info))
         return
-    if _held_back(repo, cfg, log, forge, it, info, rep):
+    proved: dict[str, str] = {}
+    if _held_back(repo, cfg, log, forge, it, info, rep, proved):
         return
     try:
         # The target's tip BEFORE the forge merges: where a rebase's commits will start.
@@ -515,6 +516,7 @@ def _apply(
         return
     if after.state == "merged":
         rep.changes.append(Change(it.id, "merged_by_ddflow", "approved and green", after.url))
+        _report_unproved_base(repo, cfg, after, proved, rep, it.id)
         _settle_merged(repo, cfg, log, forge, _state(log).items[it.id], after, rep, base_before)
         return
     if after.queue:
@@ -525,6 +527,29 @@ def _apply(
         log.append("pr.synced", it.id, qdata)
         rep.changes.append(Change(it.id, "queued", _queue_detail(after), after.url))
     rep.waiting.append({**_waiting(it.id, after), "queued": True})
+
+
+def _report_unproved_base(
+    repo: Path, cfg: Config, info: FG.PRInfo, proved: dict[str, str], rep: SyncReport, item: str
+) -> None:
+    """Say so when the forge landed the head on a base other than the one it was proved on.
+
+    The forge binds the head, not the base, so a commit can still reach the base between the
+    last tip read and its merge; that cannot be refused beforehand, only seen afterwards."""
+    if not proved.get("tip"):
+        return
+    W.fetch(repo, cfg.flow.remote, info.base)
+    before = _landing(repo, cfg, info, proved["tip"]).get("landed_before", "")
+    if before and before != proved["tip"]:
+        rep.changes.append(
+            Change(
+                item,
+                "red_proof_base_moved",
+                f"{info.base} moved from {proved['tip'][:12]} to {before[:12]} before the forge "
+                "merged: the head landed on a base its standalone run did not see",
+                info.url,
+            )
+        )
 
 
 def _merge_ready(cfg: Config, info: FG.PRInfo, final: str) -> bool:
@@ -578,10 +603,11 @@ def _held_back(
     it: Item,
     info: FG.PRInfo,
     rep: SyncReport,
+    proved: dict[str, str],
 ) -> bool:
     """May ddflow not ask the forge to merge now: no person approved, or the base is red."""
     return _held_for_a_person(cfg, it, info, rep) or _held_for_red(
-        repo, cfg, log, forge, it, info, rep
+        repo, cfg, log, forge, it, info, rep, proved
     )
 
 
@@ -593,6 +619,7 @@ def _held_for_red(
     it: Item,
     info: FG.PRInfo,
     rep: SyncReport,
+    proved: dict[str, str] | None = None,
 ) -> bool:
     """True (and the request reported waiting, saying why) while the base is red under ``hold``
     or the head the forge would merge has not passed standalone (``promiscuous``).
@@ -625,6 +652,8 @@ def _held_for_red(
                 "passed standalone) before the forge merge; it is run again at the next sync"
             )
     if not reason:
+        if proof is not None and proved is not None:
+            proved["tip"] = proof.target_sha
         return False
     row = _waiting(it.id, info)
     row["note"] = "; ".join(x for x in (row.get("note", ""), reason) if x)
