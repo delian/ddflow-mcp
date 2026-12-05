@@ -490,20 +490,41 @@ def _run_suite(
     return said
 
 
+def _defers(chosen: _Chosen, run: dict[str, Any]) -> bool:
+    """Whether the whole suite the change could not narrow is left to the scheduled run: the
+    deferral is on, named tests stand in for it, and `[test_runner]` can read the suite later."""
+    cfg = run.get("cfg")
+    return bool(
+        cfg is not None
+        and cfg.ci.full_suite_interval_s > 0
+        and run.get("runner") is not None
+        and (chosen.own or chosen.covering)
+    )
+
+
+def _closed(
+    said: dict[str, Any], chosen: _Chosen, *, ran: int, passes: int, deferral: bool
+) -> dict[str, Any]:
+    """The answer of the steps: a pass that verified nothing is no pass, and a pass whose whole
+    suite was left to the scheduled run is DEFERRED."""
+    if said.get("result") == PASSED and ran and not passes:
+        # a tolerated red verifies nothing of the change: some test of it must have passed
+        said.update(result=UNAVAILABLE, why=f"no test passed in {_some(said['tests'])}")
+    elif said.get("result") == PASSED and chosen.unnarrowed and deferral:
+        said.update(
+            result=DEFERRED,
+            why=f"the whole suite ({chosen.unnarrowed}) is left to the scheduled run",
+        )
+    return said
+
+
 def _run(
     tree: Path, gdef: GateDef, chosen: _Chosen, red: set[str], run: dict[str, Any]
 ) -> dict[str, Any]:
     """The change's own tests, then the covering ones, then -- where they cannot be narrowed --
     the whole suite. The first that is not a pass is the answer."""
     said: dict[str, Any] = {"tests": tuple(sorted({*chosen.own, *chosen.covering}))}
-    cfg = run.get("cfg")
-    # Deferred only when named tests stand in for the suite and the suite can be read later.
-    deferral = bool(
-        cfg is not None
-        and cfg.ci.full_suite_interval_s > 0
-        and run.get("runner") is not None
-        and (chosen.own or chosen.covering)
-    )
+    deferral = _defers(chosen, run)
     commands: list[str] = []
     steps = [
         lambda: _run_named(tree, gdef, chosen.own, red, run) if chosen.own else None,
@@ -535,15 +556,7 @@ def _run(
             said["tolerated"] = forgiven
         if said["result"] != PASSED:
             break
-    if said.get("result") == PASSED and ran and not passes:
-        # a tolerated red verifies nothing of the change: some test of it must have passed
-        said.update(result=UNAVAILABLE, why=f"no test passed in {_some(said['tests'])}")
-    elif said.get("result") == PASSED and chosen.unnarrowed and deferral:
-        said.update(
-            result=DEFERRED,
-            why=f"the whole suite ({chosen.unnarrowed}) is left to the scheduled run",
-        )
-    return said
+    return _closed(said, chosen, ran=ran, passes=passes, deferral=deferral)
 
 
 def prove(
