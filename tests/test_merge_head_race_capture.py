@@ -8,6 +8,8 @@ from pathlib import Path
 import pytest
 from test_merge_head_race import G, _join, _put_back, _repo, _run
 
+from ddflow.adapters import fs as FS
+from ddflow.adapters import proc as P
 from ddflow.infra.worktree import _mergeroll as RB
 
 pytestmark = pytest.mark.skipif(
@@ -49,7 +51,7 @@ def test_capture_permission_failure_is_explicit_without_unsafe_cleanup(tmp_path,
     def denied(_fd):
         raise PermissionError("directory permissioning unsupported")
 
-    monkeypatch.setattr(RB, "_chmod_capture_fd", denied)
+    monkeypatch.setattr(FS, "_chmod_dir_fd", lambda _fd, _mode: denied(_fd))
     with pytest.raises(PermissionError, match="unsupported") as caught:
         RB._new_capture_dir(candidate)
 
@@ -163,7 +165,7 @@ def test_capture_fallback_rejects_a_directory_replaced_after_child_creation(tmp_
         monkeypatch.delattr(os, option, raising=False)
     candidate = tmp_path / ".ddflow-put-back-fallback-race"
     moved = tmp_path / "moved-fallback-capture"
-    real_run = RB.P.run
+    real_run = P.run
     swapped = []
 
     def create_then_replace(*args, **kwargs):
@@ -174,7 +176,7 @@ def test_capture_fallback_rejects_a_directory_replaced_after_child_creation(tmp_
             swapped.append((candidate, moved))
         return result
 
-    monkeypatch.setattr(RB.P, "run", create_then_replace)
+    monkeypatch.setattr(P, "run", create_then_replace)
     with pytest.raises(OSError, match="replaced"):
         RB._new_capture_dir(candidate)
 
