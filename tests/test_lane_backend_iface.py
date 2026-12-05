@@ -163,3 +163,8 @@ def test_the_tee_records_the_session_once_from_the_started_event(tmp_path):
     tee = S.Tee(driver, tmp_path, "L1", 10_000, on_session=got.append)
     list(tee.events(None))
     assert got == ["s-1"]
+
+
+def test_an_unknown_backend_reports_the_verb_that_was_asked():
+    got = B.call("paseo-cli", "stop", "/r", lane="L")
+    assert got.exit == O.NOTHING and got.data["verb"] == "stop" and got.kind == "lane.stop"

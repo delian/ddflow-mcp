@@ -80,11 +80,11 @@ def backends() -> tuple[str, ...]:
     return tuple(BACKENDS.names())
 
 
-def backend_for(name: str) -> BackendBase | O.Outcome:
-    """The backend ``name``, or an unavailable Outcome naming those known."""
+def backend_for(name: str, verb: str = "start") -> BackendBase | O.Outcome:
+    """The backend ``name``, or an unavailable Outcome (for ``verb``) naming those known."""
     if name not in BACKENDS:
         return _unavailable(
-            name, "start", f"no lane backend {name!r}; known: {', '.join(backends()) or '(none)'}"
+            name, verb, f"no lane backend {name!r}; known: {', '.join(backends()) or '(none)'}"
         )
     return BACKENDS[name]
 
@@ -93,7 +93,7 @@ def call(name: str, verb: str, repo: Any, **kw: Any) -> O.Outcome:
     """Run one verb on one backend; an unknown backend or verb is unavailable, not an error."""
     if verb not in VERBS:
         return _unavailable(name, verb, f"no lane verb {verb!r}; known: {', '.join(VERBS)}")
-    be = backend_for(name)
+    be = backend_for(name, verb)
     if isinstance(be, O.Outcome):
         return be
     return getattr(be, verb)(repo, **kw)
