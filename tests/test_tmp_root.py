@@ -748,3 +748,22 @@ def test_a_zero_cap_removes_empty_spill_files_and_folders_too(tmp_path):
     TS.trim(TR.lane_dir(repo, cfg, "l"), cfg)
     assert not (lane / "a-tool-output-empty").exists()
     assert not (lane / "b-tool-output-emptydir").exists()
+
+
+def test_a_file_vanishing_while_a_spill_folder_is_sized_does_not_zero_the_folder(
+    tmp_path, monkeypatch
+):
+    d = tmp_path / "x-tool-output-dir"
+    d.mkdir()
+    (d / "keep").write_bytes(b"k" * 10)
+    gone = d / "gone"
+    gone.write_bytes(b"g")
+    real = Path.lstat
+
+    def lstat(self, *a, **k):
+        if self == gone:
+            raise FileNotFoundError(str(self))
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "lstat", lstat)
+    assert TS._size(d) == 10

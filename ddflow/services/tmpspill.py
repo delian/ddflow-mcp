@@ -41,12 +41,21 @@ def gap(cfg: Config, harness: str, system: bool) -> str:
 
 
 def _size(p: Path) -> int:
+    """Bytes of one entry; a file that vanishes mid-count adds nothing, the rest still counts."""
     try:
         if p.is_symlink() or not p.is_dir():
             return p.lstat().st_size
-        return sum(f.lstat().st_size for f in p.rglob("*") if f.is_file() and not f.is_symlink())
+        files = list(p.rglob("*"))
     except OSError:
         return 0
+    total = 0
+    for f in files:
+        try:
+            if not f.is_symlink() and f.is_file():
+                total += f.lstat().st_size
+        except OSError:
+            continue
+    return total
 
 
 def _entries(lane: Path, cfg: Config) -> list[tuple[float, int, Path]]:
