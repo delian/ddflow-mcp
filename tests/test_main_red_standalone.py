@@ -1092,3 +1092,11 @@ def test_an_unnarrowable_change_lands_awaiting_the_scheduled_run_not_a_suite_run
     store = DR.store_for(repo)
     assert DR.rebuild_from_gates(store, _state(repo).items, now=1.0) == 1
     assert [r.item for r in store.requests()] == ["T1"]
+
+
+def test_a_command_narrowed_to_files_never_defers_the_whole_suite(repo: Path) -> None:
+    narrowed = f"{PYTEST} tests/test_calc.py"
+    _hub_project(repo, {"tests/test_far.py": "def test_far():\n    assert 0\n"}, command=narrowed)
+    run_cli(repo, "config", "ci.full_suite_interval_s", "14400")
+    code, said = _merge(repo, "T1", CALC_OK)
+    _held(repo, code, said, "narrowed")  # unavailable, never a deferral that nothing could settle

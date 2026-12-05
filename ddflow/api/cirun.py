@@ -27,6 +27,7 @@ from ..services.ci.scratch import merge_tree
 from ..services.flakes import failed_tests
 from ..services.gates import baseline as BL
 from ..services.gates import runner as GR
+from ..services.gates import suite_shape as SS
 from ..services.gates.deferred_outcome import awaits_deferred_run
 from ..services.gates.defs import GateDef, load_gates
 from ..services.gates.handrecord import CI_RUN
@@ -483,6 +484,10 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
     head = W.rev(repo, MW.base_branch(repo, cfg))
     if not command or not head:
         return O.nothing("ci.deferred", "no unit_tests command or no base branch to test", **info)
+    if not SS._runs_whole_suite(gdef):  # a narrowed command would settle merges on a partial run
+        return O.nothing(
+            "ci.deferred", "the unit_tests command is narrowed, not a whole suite", **info
+        )
     runner = TRN.resolve(command, cfg, repo)
     rows, queued = SL.running(cfg)
     outputs: list[str] = []
