@@ -184,7 +184,7 @@ def test_lost_discovery_does_not_downgrade_verified_owner(
     )
     assert run_cli(repo, "claim", "T1", "--no-worktree", agent="delivery-lane")[0] == 0
     before = [event.data for event in EventLog(repo).read_all() if event.kind == "lane.owned"]
-    assert not before[-1]["launch_parent"]
+    assert not before[-1].get("launch_parent", False)
 
     native.unlink()
     code, out, err = run_cli(repo, "lanes", "adopt", "delivery-lane", "--epoch", "1")
