@@ -62,7 +62,12 @@ def test_start_if_due_writes_host_time_and_the_run_pid(tmp_path):
     got = DR.start_if_due(repo, _cfg(), now=1e6, idle=True, spawn=lambda c, cwd, log: 4242)
     assert got.startswith("started")
     claim = json.loads((repo / ".ddflow" / "local" / DR.RUN_MARKER).read_text("utf-8"))
-    assert claim == {"pid": 4242, "host": jobs.host(), "at": 1e6}
+    assert claim == {
+        "pid": 4242,
+        "host": jobs.host(),
+        "at": 1e6,
+        "start": "",
+    }  # 4242: no such process
 
 
 def test_a_stale_claim_is_replaced_not_obeyed(tmp_path):
@@ -133,9 +138,10 @@ def test_an_unreadable_claim_is_not_taken_over(tmp_path):
     assert DR.read_claim(marker) is None
     marker.write_text("[1, 2]", "utf-8")
     assert DR.read_claim(marker) is None  # valid JSON, not a record
-    DR.store_for(repo).add(D.Request("T1", "a" * 40, 1e6 - 5))
+    now = marker.stat().st_mtime + 5  # a fresh damaged marker: a claim being written
+    DR.store_for(repo).add(D.Request("T1", "a" * 40, now - 5))
     got = DR.start_if_due(
-        repo, _cfg(), now=1e6, idle=True, spawn=lambda *a: pytest.fail("must not start")
+        repo, _cfg(), now=now, idle=True, spawn=lambda *a: pytest.fail("must not start")
     )
     assert got.startswith("not started")
     marker.unlink()
@@ -182,3 +188,53 @@ def test_a_damaged_marker_is_taken_over_once_it_is_older_than_the_deadline(tmp_p
     os.utime(marker, (1.0, 1.0))  # old
     got = DR.start_if_due(repo, _cfg(900), now=now, idle=True, spawn=lambda c, cwd, log: 77)
     assert got.startswith("started")
+
+
+# --- a live run keeps its claim past the deadline; a recycled pid does not -----------------------
+
+
+def test_a_live_run_with_its_start_identity_keeps_the_claim_past_the_deadline():
+    claim = {
+        "pid": current_pid(),
+        "host": jobs.host(),
+        "at": 1000.0,
+        "start": jobs.proc_start(current_pid()),
+    }
+    assert claim["start"], "this platform reports process start times"
+    assert DR.claim_live(claim, now=1000.0 + 10 * 3600, deadline_s=3600) is True
+
+
+def test_a_recycled_pid_has_another_start_identity_and_does_not_hold_the_claim():
+    claim = {"pid": current_pid(), "host": jobs.host(), "at": 1000.0, "start": "1"}
+    assert (
+        DR.claim_live(claim, now=1001.0, deadline_s=3600) is False
+    )  # not even inside the deadline
+
+
+def test_without_a_start_identity_the_deadline_still_bounds_the_claim():
+    claim = {"pid": current_pid(), "host": jobs.host(), "at": 1000.0}
+    assert DR.claim_live(claim, now=1000.0 + 3601, deadline_s=3600) is False
+
+
+def test_a_damaged_marker_with_a_future_file_time_is_still_taken_over(tmp_path):
+    import os
+
+    repo = tmp_path
+    (repo / ".ddflow" / "local").mkdir(parents=True)
+    marker = repo / ".ddflow" / "local" / DR.RUN_MARKER
+    marker.write_text("{ not json", "utf-8")
+    DR.store_for(repo).add(D.Request("T1", "a" * 40, 1e6 - 5))
+    os.utime(marker, (1e6 + 10**7, 1e6 + 10**7))  # restored from a backup with a time ahead
+    got = DR.start_if_due(repo, _cfg(900), now=1e6, idle=True, spawn=lambda c, cwd, log: 78)
+    assert got.startswith("started")
+
+
+def test_start_if_due_records_the_runs_start_identity(tmp_path):
+    from ddflow.adapters.proc import current_pid
+
+    repo = tmp_path
+    (repo / ".ddflow").mkdir()
+    DR.store_for(repo).add(D.Request("T1", "a" * 40, 1e6 - 5))
+    DR.start_if_due(repo, _cfg(), now=1e6, idle=True, spawn=lambda c, cwd, log: current_pid())
+    claim = json.loads((repo / ".ddflow" / "local" / DR.RUN_MARKER).read_text("utf-8"))
+    assert claim["start"] == jobs.proc_start(current_pid())

@@ -34,7 +34,9 @@ partial and awaiting.
 
 **What starts the run.** The lazy tick that brief, session start, merge and complete already make
 starts it, detached, when one is due and the suite slot is idle; `ddflow ci deferred --run` starts
-it by hand or from cron. One run at a time per checkout: a claim marker names the run's pid, host
-and start time and holds for the CI command's budget (`[ci].timeout_s`, at least an hour), so a
-recycled pid or a dead run never blocks it for good. `[ci].full_suite_bug_max` bounds the bugs one
+it by hand or from cron. One run at a time per checkout: a claim marker names the run's pid, host,
+start time and the process's start identity. A claim of a live process on this host holds for as
+long as it lives (a recycled pid has another start identity); a damaged marker, or a claim whose
+process cannot be checked, holds only for the CI command's budget (`[ci].timeout_s`, or the longest
+request wait when that is unlimited). `[ci].full_suite_bug_max` bounds the bugs one
 failed run files; the failures of files left out are named in the first.

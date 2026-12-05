@@ -153,16 +153,17 @@ def _stale_marker(marker: Path, now: float, deadline_s: float) -> bool:
     trusted) that its claim would have expired: a damaged marker then does not lock the run out
     for good."""
     try:
-        return now - marker.stat().st_mtime >= deadline_s
+        return abs(now - marker.stat().st_mtime) >= deadline_s  # a time ahead of ours is as old
     except OSError:
         return False
 
 
 def claim_live(claim: Mapping[str, Any], *, now: float, deadline_s: float) -> bool:
-    """Whether a run claim still holds: it names a time inside its deadline (a claim without one
-    is not trusted), and on THIS host its pid is alive; a claim of another host cannot be checked
-    here, so its deadline alone decides. A recycled pid therefore blocks a run for at most the
-    deadline, never for good."""
+    """Whether a run claim still holds. It must name a sane time (a claim without one is not
+    trusted). On THIS host a claim that recorded its process's start identity holds exactly while
+    that process lives with that identity, however long it runs (a recycled pid has another start
+    time); a claim without one, or of another host (whose process cannot be checked here), holds
+    inside its deadline, and for a local one the pid must be alive as well."""
     at = claim.get("at")
     pid = claim.get("pid")
     if not isinstance(at, int | float) or isinstance(at, bool):
@@ -172,11 +173,15 @@ def claim_live(claim: Mapping[str, Any], *, now: float, deadline_s: float) -> bo
             return False
     except OverflowError:  # an integer too large for a float is not a time
         return False
-    if at > now + deadline_s or now - at >= deadline_s:  # from the future, or past its deadline
+    if at > now + deadline_s:  # from the future
         return False
-    if claim.get("host", jobs.host()) != jobs.host():
-        return True
-    return isinstance(pid, int) and not isinstance(pid, bool) and jobs.alive(pid)
+    if claim.get("host", jobs.host()) == jobs.host():
+        if not (isinstance(pid, int) and not isinstance(pid, bool) and jobs.alive(pid)):
+            return False
+        start = claim.get("start")
+        if isinstance(start, str) and start:
+            return jobs.proc_start(pid) == start  # the same process, however long it has run
+    return now - at < deadline_s
 
 
 def _deadline_s(cfg: Any) -> float:
@@ -226,7 +231,10 @@ def start_if_due(
         except (OSError, RuntimeError):
             marker.unlink(missing_ok=True)
             raise
-        atomic_write(marker, json.dumps({"pid": pid, "host": jobs.host(), "at": now}))
+        atomic_write(
+            marker,
+            json.dumps({"pid": pid, "host": jobs.host(), "at": now, "start": jobs.proc_start(pid)}),
+        )
     return f"started (pid {pid}): {why}"
 
 
