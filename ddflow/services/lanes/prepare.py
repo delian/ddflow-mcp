@@ -87,6 +87,7 @@ class PrepareRequest:
     cfg: Config = field(default_factory=Config)
     binary: OC.Binary | None = None
     template: Any = None  #: the approved ``launch_template.Template`` (autonomy/effort/max_turns)
+    session: str = ""  #: resume this agent session ([headless].resume_flag); "" = a fresh run
 
 
 @dataclass(frozen=True)
@@ -548,6 +549,7 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
         **_route_args(h, ep, t),
         **_route_values(ep, key, r),
         mcp_config=mcp_config,
+        session=r.session,
         cwd=str(r.worktree),
         prompt=f"{text}\n{r.prompt}",
         fixed_env={**_route_env(h, ep), **hooks.env, **tmp_env, **agent_home},
@@ -629,6 +631,8 @@ def _opencode_prepare(r: PrepareRequest) -> Any:
         binary=r.binary,
         require_tools=False,
         cfg=r.cfg,
+        session=r.session,
+        descriptor=descriptor(r.harness, r.repo),
     )
 
 

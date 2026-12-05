@@ -4099,13 +4099,15 @@
 # ---
 # name: test_help[ddflow spawn]
   '''
-  usage: ddflow spawn [-h] [--plan] [--run] [--template TEMPLATE] [--worker WORKER] [--master MASTER] [--native-tool NATIVE_TOOL] [--model MODEL] [--route ROUTE] [--effort EFFORT] [--permissions PERMISSIONS] [--budget-usd BUDGET_USD] [--item ITEM] [--worktree {new,adopt,none}] [--task TASK] [--remote] [--depth DEPTH] [--result] [--blocking] [--timeout TIMEOUT] [{status,wait,stop}] [lane]
+  usage: ddflow spawn [-h] [--plan] [--run] [--template TEMPLATE] [--worker WORKER] [--master MASTER] [--native-tool NATIVE_TOOL] [--model MODEL] [--route ROUTE] [--effort EFFORT] [--permissions PERMISSIONS] [--budget-usd BUDGET_USD] [--item ITEM] [--worktree {new,adopt,none}] [--task TASK] [--remote] [--depth DEPTH] [--result] [--blocking] [--timeout TIMEOUT] [{status,wait,stop,resume}] [lane]
   
   positional arguments:
-    {status,wait,stop}    `status <lane>`: read a lane started with --run (--result: its result);
+    {status,wait,stop,resume}
+                          `status <lane>`: read a lane started with --run (--result: its result);
                           `wait <lane>`: block until it ends or --timeout, then its result; `stop
-                          <lane>`: interrupt it, then stop it after lanes.stop_grace_s
-    lane                  with status: the lane id a run returned
+                          <lane>`: interrupt it, then stop it after lanes.stop_grace_s; `resume
+                          <lane>` (--task T): re-invoke an ended lane's session
+    lane                  with status, wait, stop or resume: the lane id a run returned
   
   options:
     -h, --help            show this help message and exit
@@ -5019,7 +5021,8 @@
                           redeem` spends it)
       spawn               plan a worker agent (--plan: starts nothing) or start one from an approved
                           template, detached (--run); `status <lane>` reads it (--result: its fenced
-                          result), `wait <lane>` waits for it, `stop <lane>` stops it
+                          result), `wait <lane>` waits for it, `stop <lane>` stops it, `resume
+                          <lane>` re-invokes its session
       stacks              show the stack this repository resolves to and its build, smoke, lock-
                           check and test commands
       submodules          git submodules: which exist, which are unusable in a tree, which an item's
