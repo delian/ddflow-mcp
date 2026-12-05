@@ -165,7 +165,7 @@ class Instructions:
 
 
 #: A ``[hooks.fields]`` table maps each of these fact names to a list of dotted stdin paths.
-HOOK_FIELDS = frozenset({"session", "prompt", "source", "model", "cwd", "tool"})
+HOOK_FIELDS = frozenset({"session", "prompt", "source", "model", "cwd", "tool", "args", "command"})
 
 
 @dataclass(frozen=True)
@@ -181,6 +181,13 @@ class Hooks:
     #: the pre-tool DENY dialect (a key of `hookio.DENY_REPLIES`, or "none" for no reply);
     #: empty means the one the emit variant carries
     deny: str = ""
+    #: tool names that run a shell command, besides the common ones (the guard judges their command)
+    shell_tools: tuple[str, ...] = ()
+    #: file-write tool name -> the argument keys that name the path it writes, where those are
+    #: outside the common keys (read from a recorded payload, never guessed)
+    write_paths: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    #: tool names that only read, besides the common ones (`lanehooks_check.READ_TOOLS`): never judged as writes
+    read_tools: tuple[str, ...] = ()
     session_id: str = ""  #: stdin field that carries the session id
     events: dict[str, str] = field(default_factory=dict)  #: canonical event -> native name
 

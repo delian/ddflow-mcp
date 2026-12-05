@@ -113,6 +113,7 @@ from .handlers.pausing import PAUSE_HANDLERS
 from .handlers.probe import PROBE_HANDLERS
 from .handlers.queue import QUEUE_HANDLERS
 from .handlers.record_update import UPDATE_HANDLERS
+from .handlers.recovery import RECOVERY_HANDLERS
 from .handlers.schedule_fires import SCHEDULE_FIRE_HANDLERS
 from .handlers.sessions import (
     _h_ci_result,
@@ -250,6 +251,8 @@ HANDLERS: dict[str, Callable[[State, Event], None]] = {
     **WATCH_HANDLERS,
     # first writer: services/parking.py (a lease that ends with work attached, `lanes park`)
     **PARKING_HANDLERS,
+    # first writer: services.recovery (one actual bounded expiry/resume per lease effect)
+    **RECOVERY_HANDLERS,
     **WAKE_HANDLERS,
     # first writer: api/mergequeue_add.py / mergequeue_run.py (services/mergequeue_events.py)
     **QUEUE_HANDLERS,

@@ -128,6 +128,10 @@ keep_env = []
 on_merge = "fast"
 tests_scope = "selected"
 suite_scope = "auto"
+full_suite_interval_s = 14400
+full_suite_max_wait_s = 86400
+full_suite_probe_max = 40
+full_suite_bug_max = 5
 covering_run_max = 20
 guard_budget_s = 1200
 guard_test_max_s = 1.0
@@ -148,6 +152,7 @@ max_members = 100
 mode = "auto"
 harness_modes = {}
 max_consecutive = 10
+max_reoffers = 2
 loop_guard = "honor"
 session_off_phrase = "continue off"
 session_on_phrase = "continue on"
@@ -844,6 +849,15 @@ correct_reason_max_chars = 500
 correct_max_fields = 8
 correct_batch_max = 200
 
+[recover]
+enabled = true
+auto = "safe"
+max_attempts = 2
+grace_s = 3600
+breaker_failures = 3
+breaker_window_s = 3600
+abandon_stale_behind = 0
+
 [recovery]
 session_start = "propose"
 max_rows = 6
@@ -1062,6 +1076,7 @@ enabled = false
 max_total_budget_usd = 20.0
 kill_file = ".ddflow/local/spawn.off"
 event_log_bytes = 1000000
+max_resumes = 3
 allow_blocking = false
 keep_ended = 50
 brief_max_age_s = 604800
@@ -1194,6 +1209,10 @@ cache_max_bytes = 10737418240
 tests_in_project = true
 pytest_keep = 1
 keep_failed_hours = 24
+spill_env = []
+spill_unrelocatable = []
+spill_globs = ["*tool-output*"]
+spill_max_bytes = 1073741824
 
 [tree]
 depth = 3

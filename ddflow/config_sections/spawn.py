@@ -58,6 +58,11 @@ class SpawnConfig:
         doc="Most bytes of a spawned worker's events a lane keeps under `.ddflow/local/lanes/` for `ddflow spawn status`; events past it are counted, not kept. The committed record of the run is its `lane.ended` event.",
         check=_whole,
     )
+    max_resumes: int = knob(
+        3,
+        doc="Most times `ddflow spawn resume <lane>` may re-invoke one lane's agent session (its stream's session id, the descriptor's `[headless].resume_flag`), same identity, worktree and lease. 0 refuses every resume.",
+        check=_whole,
+    )
     allow_blocking: bool = knob(
         False,
         doc="Whether `ddflow spawn --worker W --item I --blocking` may start a supervised lane and then wait for it (at most `wait_timeout_s`). false (the default) refuses `--blocking` and names this knob: a master that blocks on a long worker holds its own session; start the lane and read it with `ddflow spawn wait <lane>` instead.",

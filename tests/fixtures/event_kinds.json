@@ -691,6 +691,8 @@
     "epoch": ["int"],
     "host": ["str"],
     "lane": ["str"],
+    "launch_parent": ["bool"],
+    "launch_parent_pidns": ["str"],
     "pid": ["int"],
     "pidns": ["str"],
     "prev_epoch": ["int"],
@@ -1071,6 +1073,13 @@
     "score": ["float", "null"],
     "text": ["str"],
     "who": ["str"]
+   },
+   "v": 1
+  },
+  "recovery.resumed": {
+   "fields": {
+    "at": ["str"],
+    "lease": ["str"]
    },
    "v": 1
   },

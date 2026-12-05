@@ -7,6 +7,7 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
+from ...adapters.clock import DEFAULT as CLOCK
 from ...adapters.proc import current_pid
 from ...core import flow as F
 from ...core import outcome as O
@@ -21,10 +22,12 @@ from ...services import leases as LS
 from ...services import mainwatch as MW
 from ...services import merge_force as MF
 from ...services import mergequeue as MQ
+from ...services.ci import deferred_run as DR
 from ...services.cleanup import (  # noqa: F401  (re-exported)
     dispose_tree,
     record_item_removed,
 )
+from ...services.gates import deferred_outcome as DO
 from ...services.gates import measured as GM
 from .._base import _load
 from ..ci import check_after_merge
@@ -506,6 +509,9 @@ def _finish_merge(  # noqa: PLR0913 -- the landing already cost each of these; t
         f"post-merge check finished ({ci_after.get('status', 'nothing to check')}); committing the event log"
     )
     _say_pins(repo, cfg, say)
+    DR.tick_after_merge(
+        repo, cfg, item, sha, CLOCK.wall(), say, awaiting=DO.awaits_deferred_run(it)
+    )  # the scheduled whole-suite run
     # Last: the after-merge check may record a result of its own.
     _schedule_tick(repo, via="merge", agent=agent)  # lazy, never raises; its events ride the commit
     committed = EC.commit_at(log, cfg, "merge", f"merge {item}")

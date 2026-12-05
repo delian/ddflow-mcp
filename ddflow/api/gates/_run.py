@@ -27,6 +27,7 @@ from ...services import flakes as FK
 from ...services import gates as G
 from ...services import suitelock as SL
 from ...services import testscope as TSC
+from ...services.gates import deferred_outcome as DO
 from ...services.gates import handrecord as HR
 from ...services.gates import kill_facts as KF
 from ...services.gates import measured as R
@@ -625,6 +626,17 @@ def _ignored_approval_refusal(
     return None
 
 
+def _deferred_ci(
+    gate: str, result: str, reason: str, evidence: Evidence, skip: bool
+) -> tuple[str, str]:
+    """A ddflow `ci` run whose whole suite was left to the scheduled run: its pass awaits that
+    run (partial), never passed. Anything else is returned as it came."""
+    if gate != "ci" or skip or not evidence.ran_by:
+        return result, reason
+    settled, why = DO.settle_deferred(result, evidence.ci_scope)
+    return settled, why or reason
+
+
 def record(  # noqa: PLR0913 -- one keyword per facet of a gate record; all keyword-only
     repo: Path,
     item: str,
@@ -697,6 +709,7 @@ def record(  # noqa: PLR0913 -- one keyword per facet of a gate record; all keyw
     )
 
     result = "skipped" if skip else outcome
+    result, reason = _deferred_ci(gate, result, reason, evidence, skip)
     ev, bad = _evidence_fields(evidence, item, gate, approval_stamp)
     if bad is not None:
         return bad
