@@ -24,7 +24,8 @@ The first owner is epoch 1; another owner instance claiming the lane takes the n
 same instance claiming again writes nothing, and the same session in a new process life only
 refreshes the instance at the same epoch. The owner's heartbeat is the lane's own: a renewal of
 one of its leases. An MCP `ddflow_claim` with `as_agent` records the named agent's lane under the
-server's coordinator.
+server's coordinator. `[lane_owner] record_on_claim = false` disables those owner events, never
+the doctor notes that name unfinished lanes with no owner on record.
 
 ## See the owners
 

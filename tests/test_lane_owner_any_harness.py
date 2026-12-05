@@ -202,15 +202,31 @@ def test_lost_discovery_does_not_downgrade_verified_owner(
     assert not before[-1].get("launch_parent", False)
 
     native.unlink()
+    # Bd11bad4fe7: a granted dated claim must retain the stronger native process proof.
+    code, out, err = run_cli(repo, "claim", "T1", "--no-worktree", agent="delivery-lane")
+    assert code == 0, out + err
+    records = [event.data for event in EventLog(repo).read_all() if event.kind == "lane.owned"]
+    assert len(records) == len(before) + 1
+    verified = records[-1]
+    for field in ("session", "boot_id", "pidns", "host", "pid", "start", "epoch"):
+        assert verified[field] == before[-1][field]
+    assert not verified.get("launch_parent", False)
+
     code, out, err = run_cli(repo, "lanes", "adopt", "delivery-lane", "--epoch", "1")
 
     assert code == 0, out + err
     records = [event.data for event in EventLog(repo).read_all() if event.kind == "lane.owned"]
-    assert records == before
+    assert records == before + [verified]
 
 
-def test_doctor_names_unowned_lanes_with_unfinished_leases(repo, undiscoverable_harness):
+@pytest.mark.parametrize("record_on_claim", [True, False])
+def test_doctor_names_unowned_lanes_with_unfinished_leases(
+    repo, undiscoverable_harness, record_on_claim
+):
     _add_task(repo)
+    if not record_on_claim:
+        cfgfile = repo / ".ddflow" / "config.toml"
+        cfgfile.write_text(cfgfile.read_text() + "\n[lane_owner]\nrecord_on_claim = false\n")
     code, out, err = run_cli(repo, "claim", "T1", "--no-worktree", agent="unparented-lane")
     assert code == 0, out + err
 
