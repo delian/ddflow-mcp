@@ -24,5 +24,7 @@ def test_new_private_dir_has_the_exact_mode_under_a_restrictive_umask(tmp_path):
 def test_new_private_dir_never_reuses_an_existing_path(tmp_path):
     target = tmp_path / "taken"
     target.mkdir()
-    with pytest.raises(FileExistsError):
+    with pytest.raises(
+        OSError
+    ):  # FileExistsError natively; a plain OSError from the isolated child
         FS.new_private_dir(str(target), 0o700)
