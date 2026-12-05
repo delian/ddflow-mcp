@@ -57,12 +57,6 @@ def test_approval_supersedes_pending_siblings(repo, cfg, policy):
         assert shown["approval"]["superseded_by"] == approved
         assert f"superseded by {approved}" in shown["text"]
 
-    if policy:
-        spent = lifecycle.wait(repo, approval=siblings[0], timeout_s=0)
-        assert spent.exit == outcome.NOTHING
-        assert not spent.data["waitable"]
-        assert f"{approved} is spent" in spent.reason
-
     # A new request is live even though the identical digest was approved earlier.
     assert ask() in {
         row["id"] for row in approvals.approvals_pending(repo).data["approvals_pending"]
@@ -169,3 +163,22 @@ def test_wait_on_a_superseded_approval_names_the_winner(repo, cfg):
     assert result.data["approval"] == sibling
     assert result.data["ready"] == [winner]
     assert f"--approval {winner}" in result.data["advice"]
+
+
+def test_wait_on_a_superseded_approval_reports_a_spent_winner(repo, cfg):
+    log, digest, sibling, _ = _two_requests(repo, cfg)
+    winner = engine.record_policy(
+        log,
+        cfg,
+        subject="fixture.inspect:sample",
+        digest=digest,
+        text="fixture",
+        command=engine.Command("fixture.inspect", "prompt", 1),
+        rule_id="fixture",
+        agent="requester",
+    )
+
+    spent = lifecycle.wait(repo, approval=sibling, timeout_s=0)
+    assert spent.exit == outcome.NOTHING
+    assert not spent.data["waitable"]
+    assert f"{winner} is spent" in spent.reason
