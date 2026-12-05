@@ -1,0 +1,144 @@
+"""XA-opencode-project-plugin: the project plugin that routes kilo/opencode events to ddflow."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import stat
+import subprocess
+from types import SimpleNamespace
+
+import pytest
+
+from ddflow.api.setup import hooks_agents as H
+from ddflow.services import harnessreg as HR
+from ddflow.services.swarm import projectplugin as PP
+
+EVENTS = {
+    "session_start": "session.created",
+    "prompt": "chat.message",
+    "pre_tool": "tool.execute.before",
+    "pre_compact": "experimental.session.compacting",
+    "stop": "session.idle",
+    "session_end": "session.deleted",
+}
+
+
+def approved(harness, digest=None, human=True):
+    row = {"human": human, "digest": digest or PP.digest(), "token_hash": "", "used_at": "",
+           "user": "op"}  # fmt: skip
+    return SimpleNamespace(approvals={PP.consent_subject(harness): [row]})
+
+
+def test_render_values_are_data_not_code():
+    out = PP.render('x"; throw 1; "', 'a"b', {"stop": "session.idle", "pre_tool": "t"})
+    assert '"x\\"; throw 1; \\""' in out and '"a\\"b"' in out
+    assert '"stop": "session.idle"' in out and "pre_tool" not in out  # not routed
+    with pytest.raises(ValueError):
+        PP.render("", "a", EVENTS)
+    with pytest.raises(ValueError):
+        PP.render("l", "a", {"pre_tool": "t"})
+
+
+def test_consent_is_digest_bound_and_person_only():
+    assert PP.missing_consent("kilo", approved("kilo")) == ""
+    assert PP.digest() in PP.missing_consent("kilo", None)
+    assert PP.missing_consent("kilo", approved("kilo", digest="old"))
+    assert PP.missing_consent("kilo", approved("kilo", human=False))
+    assert PP.missing_consent("opencode", approved("kilo"))  # per harness
+
+
+def test_install_is_refused_without_consent_and_writes_nothing(tmp_path):
+    for hid, rel in (("kilo", ".kilo/plugin"), ("opencode", ".opencode/plugins")):
+        out = H._harness_hooks(tmp_path, "install", hid)
+        assert out.exit == 3 and PP.digest() in out.data["message"]
+        assert not (tmp_path / rel).exists()
+
+
+def test_install_and_uninstall_touch_only_our_file(tmp_path, monkeypatch):
+    monkeypatch.setattr("ddflow.api.setup.hooks_plugin._load",
+                        lambda repo, agent: (None, None, approved("kilo")))  # fmt: skip
+    d = tmp_path / ".kilo" / "plugin"
+    d.mkdir(parents=True)
+    (d / "mine.js").write_text("// theirs\n")
+    out = H._harness_hooks(tmp_path, "install", "kilo")
+    assert out.exit == 0, out.data
+    f = d / PP.FILE_NAME
+    text = f.read_text()
+    assert text.startswith(PP.MARKER) and '"session_end": "session.deleted"' in text
+    assert H._harness_hooks(tmp_path, "install", "kilo").data["message"].startswith("the ddflow")
+    assert H._harness_hooks(tmp_path, "uninstall", "kilo").exit == 0
+    assert not f.exists() and (d / "mine.js").read_text() == "// theirs\n"
+    f.write_text("// not ours\n")  # a foreign file with our name is never overwritten or removed
+    assert H._harness_hooks(tmp_path, "install", "kilo").exit == 1
+    assert H._harness_hooks(tmp_path, "uninstall", "kilo").exit == 1
+    assert f.read_text() == "// not ours\n"
+
+
+def test_descriptors_are_plugin_style_with_a_routable_event():
+    for hid in ("kilo", "opencode"):
+        h = HR.get(hid)
+        assert h.hooks.style == "plugin"
+        assert set(PP.ROUTED) & set(h.hooks.events)
+
+
+_DRIVER = """
+import { pathToFileURL } from "node:url";
+const mod = await import(pathToFileURL(process.argv[2]).href);
+const calls = [];
+const ctx = { directory: "/proj", client: { session: { promptAsync: async (a) => calls.push(a) } } };
+const h = await mod.DdflowProjectHook(ctx);
+await h.event({ event: { type: "session.created", properties: { info: { id: "s1" } } } });
+await h["chat.message"]({ sessionID: "s1" }, { parts: [{ type: "text", text: "hi" }, { type: "file" }] });
+const comp = { context: [] };
+await h["experimental.session.compacting"]({ sessionID: "s1" }, comp);
+await h.event({ event: { type: "session.idle", properties: { sessionID: "s1" } } });
+await h.event({ event: { type: "session.deleted", properties: { info: { id: "s1" } } } });
+console.log(JSON.stringify({ calls, comp, keys: Object.keys(h) }));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is needed to run the plugin")
+def test_fake_harness_drives_every_event(tmp_path):
+    log = tmp_path / "log.jsonl"
+    fake = tmp_path / "fake-ddflow"
+    fake.write_text(
+        "#!/bin/sh\n"
+        f'printf \'%s\\t%s\\n\' "$*" "$(cat)" >> {log}\n'
+        'case "$1" in pre_compact) echo "NOTE";; stop) echo \'{"continue": "go on"}\';; esac\n'
+    )
+    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    plugin = tmp_path / "plugin.mjs"
+    plugin.write_text(PP.render(f'"{fake}" "$@"', "kilo", EVENTS))
+    driver = tmp_path / "run.mjs"
+    driver.write_text(_DRIVER)
+    got = subprocess.run(["node", str(driver), str(plugin)], capture_output=True, text=True,
+                         timeout=60)  # fmt: skip
+    assert got.returncode == 0, got.stderr
+    res = json.loads(got.stdout)
+    rows = [ln.split("\t") for ln in log.read_text().splitlines()]
+    assert [r[0] for r in rows] == [
+        "session_start --harness kilo",
+        "prompt --harness kilo",
+        "pre_compact --harness kilo",
+        "stop --harness kilo",
+        "session_end --harness kilo",
+    ]
+    payloads = [json.loads(r[1]) for r in rows]
+    assert all(p["session_id"] == "s1" and p["cwd"] == "/proj" for p in payloads)
+    assert payloads[1]["prompt"] == "hi"
+    assert res["comp"]["context"] == ["NOTE"]
+    assert res["calls"] == [{"path": {"id": "s1"},
+                             "body": {"parts": [{"type": "text", "text": "go on"}]}}]  # fmt: skip
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is needed to run the plugin")
+def test_a_missing_ddflow_fails_open(tmp_path):
+    plugin = tmp_path / "plugin.mjs"
+    plugin.write_text(PP.render("exit 7", "kilo", EVENTS))
+    driver = tmp_path / "run.mjs"
+    driver.write_text(_DRIVER)
+    got = subprocess.run(["node", str(driver), str(plugin)], capture_output=True, text=True,
+                         timeout=60)  # fmt: skip
+    assert got.returncode == 0, got.stderr
+    assert json.loads(got.stdout)["calls"] == []
