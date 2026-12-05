@@ -89,7 +89,9 @@ def test_a_logic_change_does_not_accept_the_trivial_tier(repo):
     assert CO.needs_independent_reviewer(it, cfg, CO.changed_paths(repo, it), repo)
 
 
-def test_an_event_log_only_change_keeps_the_review_and_ci_gates(repo):
+def test_an_event_log_only_change_skips_the_review_and_ci_gates(repo):
+    """DX-docs-comment-only-skip-by-default: ddflow's log layer is no code, so an event-log-only
+    change plans no review, no whole-suite ci and no test run (it kept all three before)."""
     cfg = _with_ci(Config.load(repo))
     cfg.gates.unit_tests_scope = "selected"
     it = _worktree_change(repo, ".ddflow/events/fixture.jsonl", "", "\n")
@@ -98,8 +100,9 @@ def test_an_event_log_only_change_keeps_the_review_and_ci_gates(repo):
     status = _pipeline(repo, cfg)
     scope = unit_tests_scope(cfg, _state(repo), it, "uv run pytest -q", tree)
 
-    assert set(TRIVIAL_EXCUSED_GATES) <= set(status.pipeline)
-    assert (scope.scope, scope.needs_ci) == ("full", True)
+    assert not set(TRIVIAL_EXCUSED_GATES) & set(status.pipeline)
+    assert "unit_tests" not in status.pipeline
+    assert (scope.scope, scope.needs_ci) == ("covered", False)
 
 
 def test_a_logic_change_already_landed_is_not_trivial_from_the_primary(repo):
