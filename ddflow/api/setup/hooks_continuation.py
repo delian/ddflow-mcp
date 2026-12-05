@@ -124,6 +124,8 @@ def _continuation(repo: Path, agent: str, p, plan) -> tuple[str, str]:
         return d.prompt, ""
     if d.action == CC.NOTE:
         return "", f"ddflow: next step ({d.reason}): {d.prompt}"
-    if inp.quota_pause:  # a stop the operator may not expect: say why, never silently
+    if inp.quota_pause or (
+        inp.parked and not inp.ready
+    ):  # unexpected stop: say why, never silently
         return "", f"ddflow: not continued: {d.reason}"
     return "", ""
