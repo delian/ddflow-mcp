@@ -123,17 +123,26 @@ def _leave_request(repo: Path, cfg: Any, item: str, sha: str, now: float, awaiti
 
 
 def request_after_merge(
-    repo: Path, cfg: Any, item: str, sha: str, now: float, *, awaiting: bool = True
+    repo: Path,
+    cfg: Any,
+    item: str,
+    sha: str,
+    now: float,
+    *,
+    awaiting: bool = True,
+    on_error: Callable[[Exception], None] | None = None,
 ) -> bool:
     """Leave a request for the scheduled whole-suite run after ``item`` landed as ``sha``: when
     the deferral is on, ``awaiting`` (the item's ci is a deferred partial, or its red-main proof
     left the whole suite to the run) and a `[test_runner]` adapter reads the project's unit_tests
     command (a suite nothing can read is never run, so nothing awaits it). Never raises: it
-    rides a merge; `tick_after_merge` is the caller that says when the request was lost."""
+    rides a merge; ``on_error`` hears why a request could not be left (the caller says it)."""
     try:
         return _leave_request(repo, cfg, item, sha, now, awaiting)
-    except (OSError, ValueError, LookupError, TypeError, AttributeError, LockTimeout):
+    except (OSError, ValueError, LookupError, TypeError, AttributeError, LockTimeout) as err:
         # a request is a convenience; the merge is the act
+        if on_error is not None:
+            on_error(err)
         return False
 
 
@@ -266,15 +275,13 @@ def tick_after_merge(
 ) -> None:
     """After a merge: leave its request, and start the deferred run when one is due and the suite
     slot is idle. Never raises and never blocks: it rides a merge."""
-    try:
-        if not _leave_request(repo, cfg, item, sha, now, awaiting):
-            return
-    except (OSError, ValueError, LookupError, TypeError, AttributeError, LockTimeout) as err:
-        # said, never silent: nothing else would resume this item's whole suite
-        say(
-            f"deferred whole-suite run: the request for {item} was NOT recorded ({err}); "
-            "`ddflow ci deferred --run` runs the suite for the merges that wait"
-        )
+    lost: list[Exception] = []
+    if not request_after_merge(repo, cfg, item, sha, now, awaiting=awaiting, on_error=lost.append):
+        if lost:  # said, never silent: the item's ci gate still holds it for a rebuild
+            say(
+                f"deferred whole-suite run: the request for {item} was NOT recorded ({lost[0]}); "
+                "`ddflow ci deferred --run` rebuilds the requests from the awaiting gates"
+            )
         return
     try:
         rows, queued = SL.running(cfg)

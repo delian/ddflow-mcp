@@ -491,6 +491,7 @@ def _finish_merge(  # noqa: PLR0913 -- the landing already cost each of these; t
         reason=landed_note,
         evidence={"sha": sha, "branch_head": branch_head, "branch": wt.branch},
     )
+    _record_red_proof_deferral(log, cfg, repo, it, proof)
     removed_tree, kept_reason = _dispose_tree(
         repo, cfg, log, it, wt, borrowed=borrowed, keep=keep, callers=callers
     )
@@ -517,7 +518,7 @@ def _finish_merge(  # noqa: PLR0913 -- the landing already cost each of these; t
         CLOCK.wall(),
         say,
         # a ci partial awaiting the run, or a red-main proof that left the whole suite to it
-        awaiting=DO.awaits_deferred_run(it) or getattr(proof, "result", "") == "deferred",
+        awaiting=DO.awaits_deferred_run(it) or _red_proof_deferred(it, proof),
     )  # the scheduled whole-suite run
     # Last: the after-merge check may record a result of its own.
     _schedule_tick(repo, via="merge", agent=agent)  # lazy, never raises; its events ride the commit
@@ -547,6 +548,31 @@ def _finish_merge(  # noqa: PLR0913 -- the landing already cost each of these; t
         **({"red_proof": proof.evidence()} if proof else {}),
         **committed,
     )
+
+
+def _red_proof_deferred(it, proof) -> bool:
+    """Whether the red-main proof left the whole suite to the scheduled run and the item's ci gate
+    does not say so yet."""
+    return getattr(proof, "result", "") == "deferred" and not DO.awaits_deferred_run(it)
+
+
+def _record_red_proof_deferral(log, cfg, repo, it, proof) -> None:
+    """Make a deferral that only the red-main proof knows durable: the item's ci gate becomes a
+    deferred partial, the record the request store is rebuilt from, so a request lost with
+    the local store (or a lock timeout) is found again. Never raises: it rides a merge."""
+    if not _red_proof_deferred(it, proof):
+        return
+    try:
+        GM.record_measured(
+            log, cfg, repo, it, "ci", "partial",
+            gates=G.load_gates(repo, cfg), reason=DO.REASON,
+            evidence={
+                "note": f"red-main proof: {proof.why}",
+                "ci_scope": {"scope": "selected", "deferred": True, "red_proof": True},
+            },
+        )  # fmt: skip
+    except (ValueError, OSError, TimeoutError):
+        pass  # the request store still holds it; the merge is the act
 
 
 def _ci_notice(repo: Path, cfg) -> str:

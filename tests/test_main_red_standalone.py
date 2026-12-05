@@ -1082,4 +1082,13 @@ def test_an_unnarrowable_change_lands_awaiting_the_scheduled_run_not_a_suite_run
     assert [r.item for r in D.Store(repo / ".ddflow" / "local" / "deferred.json").requests()] == [
         "T1"
     ]  # and the merge left the request the scheduled run settles
+    # durable: the item's ci gate is a deferred partial, so a lost store is rebuilt from it
+    from ddflow.services.gates import deferred_outcome as DO
 
+    assert DO.awaits_deferred_run(_state(repo).items["T1"])
+    (repo / ".ddflow" / "local" / "deferred.json").unlink()
+    from ddflow.services.ci import deferred_run as DR
+
+    store = DR.store_for(repo)
+    assert DR.rebuild_from_gates(store, _state(repo).items, now=1.0) == 1
+    assert [r.item for r in store.requests()] == ["T1"]
