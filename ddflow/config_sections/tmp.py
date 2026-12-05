@@ -57,7 +57,7 @@ class TmpConfig:
     )
     spill_env: list[str] = knob(
         factory=list,
-        doc="Extra environment variables a lane child gets set to its lane folder, beside `TMPDIR`, `TMP`, `TEMP` (default none): the names a harness reads for its OWN tool-output spill when it ignores the standard ones. Add a name here when `ddflow work tmp` shows spill files under the system temp. A harness descriptor field replaces this later. Change it for the project (`ddflow config tmp.spill_env`), for this machine (add --local), or over MCP with `ddflow_configure`.",
+        doc="Extra environment variables a lane child gets set to its lane folder, beside `TMPDIR`, `TMP`, `TEMP` (default none): the names a harness reads for its OWN tool-output spill when it ignores the standard ones. Add a name here when `ddflow work tmp` shows spill files under the system temp. A harness descriptor field replaces this later. KNOWN LIMIT: the standard variables only relocate a harness whose runtime honours them (a Node or Python runtime does); no harness is verified or listed by default, so a default lane for a harness that ignores them is NOT reported as unisolated until you list it in `spill_env` or `spill_unrelocatable` (follow-up DX-descriptor-spill-field). Change it for the project (`ddflow config tmp.spill_env`), for this machine (add --local), or over MCP with `ddflow_configure`.",
     )
     spill_unrelocatable: list[str] = knob(
         factory=list,

@@ -195,7 +195,8 @@ def trim_spill(repo: Path, cfg: Config, lane: str) -> int:
     total = sum(size for _, size, _ in entries)
     removed = 0
     for _, size, p in entries:
-        if total <= int(cfg.tmp.spill_max_bytes):
+        cap = int(cfg.tmp.spill_max_bytes)
+        if cap and total <= cap:  # cap 0 removes every spill entry, empty ones too
             break
         try:
             if p.is_dir() and not p.is_symlink():

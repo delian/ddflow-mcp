@@ -735,3 +735,15 @@ def test_a_spill_glob_can_only_ever_match_direct_children_of_the_lane_folder(tmp
     TR.trim_spill(repo, cfg, "l")
     assert (sibling / "keep").exists() and lane.is_dir()
     assert (lane / "sub" / "deep").exists()
+
+
+def test_a_zero_cap_removes_empty_spill_files_and_folders_too(tmp_path):
+    repo = tmp_path / "proj"
+    (repo / ".ddflow").mkdir(parents=True)
+    cfg = _cfg(spill_max_bytes=0)
+    lane = TR.lane_dir(repo, cfg, "l", create=True)
+    (lane / "a-tool-output-empty").write_bytes(b"")
+    (lane / "b-tool-output-emptydir").mkdir()
+    TR.trim_spill(repo, cfg, "l")
+    assert not (lane / "a-tool-output-empty").exists()
+    assert not (lane / "b-tool-output-emptydir").exists()
