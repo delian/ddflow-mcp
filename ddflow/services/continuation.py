@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +41,9 @@ class SessionState:
     count: int = 0
     mode: str = ""  #: "" = no session override
     broken: bool = False  #: the cache was there but unreadable (read as off, and said so)
+    #: ready item -> times offered to this session; at `max_reoffers` it is parked. Kept across
+    #: the operator's prompts (they reset `count`), dropped when the item leaves the ready set.
+    offers: dict[str, int] = field(default_factory=dict)
 
 
 def _path(repo: Path, sid: str) -> Path:
@@ -58,16 +61,22 @@ def load_state(repo: Path, sid: str) -> SessionState:
         return SessionState(count=0, mode="off", broken=True)
     count = got.get("count")
     mode = got.get("mode")
+    offers = got.get("offers")
     return SessionState(
         count=count if isinstance(count, int) and count >= 0 else 0,
         mode=mode if mode in C.MODES else "",
+        offers={
+            k: v
+            for k, v in (offers if isinstance(offers, dict) else {}).items()
+            if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v > 0
+        },
     )
 
 
 def save_state(repo: Path, sid: str, st: SessionState) -> None:
     path = _path(repo, sid)
     path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write(path, json.dumps({"count": st.count, "mode": st.mode}) + "\n")
+    atomic_write(path, json.dumps({"count": st.count, "mode": st.mode, "offers": st.offers}) + "\n")
 
 
 def _norm(text: str) -> str:
@@ -96,10 +105,11 @@ def on_prompt(repo: Path, cfg: Config, sid: str, prompt: str, harness: str = "")
         mode, note = "off", "continuation off for this session" + clash
     elif said == on_p:
         mode = ""
-        now = mode_for(cfg, harness, SessionState(0, ""))
+        now = mode_for(cfg, harness, SessionState())
         note = f"continuation for this session follows the configuration again (mode {now})"
-    if st.count or mode != st.mode or st.broken:
-        save_state(repo, sid, SessionState(0, mode))
+    offers = {} if said == on_p and said != off_p else st.offers  # the on phrase unparks too
+    if st.count or mode != st.mode or st.broken or offers != st.offers:
+        save_state(repo, sid, SessionState(0, mode, offers=offers))
     return note
 
 
@@ -184,6 +194,12 @@ def gather(
     session = load_state(repo, sid)
     held = () if _shared_identity(st, agent, sid) else _held(st, cfg, agent)
     ready = _ready(st, cfg, agent)
+    # An offer the session has not taken in `max_reoffers` stops is parked: it declined, and the
+    # hook offering it again after every answer only burns turns (B0907ca5961).
+    cap = cfg.continuation.max_reoffers
+    session = replace(session, offers={k: v for k, v in session.offers.items() if k in ready})
+    if cap > 0:
+        ready = tuple(i for i in ready if session.offers.get(i, 0) < cap)
     if not held:
         step = reuse.next_for(repo, cfg, events, agent, ready)
         if step and step.item:
@@ -204,9 +220,16 @@ def gather(
 
 
 def record(repo: Path, sid: str, session: SessionState, decision: C.Decision) -> None:
-    """A forced continuation counts one; any other answer leaves the count as it is."""
-    if decision.forced and sid:
-        save_state(repo, sid, SessionState(session.count + 1, session.mode))
+    """A forced continuation counts one, and the ready item it offered counts one offer; any other
+    answer leaves the counts as they are (the offers already pruned to the ready set are saved)."""
+    if not sid:
+        return
+    offers = dict(session.offers)
+    if decision.forced and decision.item:
+        offers[decision.item] = offers.get(decision.item, 0) + 1
+    count = session.count + 1 if decision.forced else session.count
+    if decision.forced or offers != load_state(repo, sid).offers:
+        save_state(repo, sid, SessionState(count, session.mode, offers=offers))
 
 
 #: The stdout each `[continuation].mechanism` takes to keep the agent going (None: ddflow has no

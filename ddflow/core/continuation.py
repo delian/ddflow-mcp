@@ -43,6 +43,7 @@ class Decision:
     action: str  #: continue | note | stop
     reason: str
     prompt: str = ""
+    item: str = ""  #: the READY item this offers (empty: held work, or no offer)
 
     @property
     def forced(self) -> bool:
@@ -104,4 +105,5 @@ def decide(inp: Inputs) -> Decision:
     if not prompt:
         return Decision(STOP, "the queue has nothing ready for this agent")
     text = f"{prompt} {off_hint(inp)}"
-    return Decision(NOTE if inp.mode == "ask" else CONTINUE, reason, text)
+    offered = "" if inp.held else inp.ready[0]
+    return Decision(NOTE if inp.mode == "ask" else CONTINUE, reason, text, offered)

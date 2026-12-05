@@ -1356,6 +1356,14 @@
           Most continuations ddflow forces in a row before it lets the agent stop; the
           count resets when the operator speaks (a prompt). 0 means no cap of ddflow's
           own (the harness's loop guard still applies).
+      continuation.max_reoffers = 2   [default]
+          How many times ddflow offers the same ready item to a session that has not
+          claimed it before it parks that offer for the session and offers the next
+          ready item, or lets the agent stop when none is left (a coordinator that
+          delegates, or a session that cannot take the item, would otherwise be re-
+          offered it after every answer). The park survives the operator speaking; it
+          ends when the item leaves the ready set or the operator says
+          `session_on_phrase`. 0 never parks.
       continuation.loop_guard = 'honor'   [default]
           How the harness's own loop flag (the descriptor's `[continuation]
           loop_guard`, a flag in the stop event's payload) is read: `honor` stops when

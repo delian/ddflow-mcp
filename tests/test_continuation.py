@@ -149,6 +149,7 @@ def test_the_loop_guard_is_honored_by_default_and_can_be_counted(proj):
 
 def test_the_cap_stops_it_and_an_operator_prompt_resets_the_count(proj):
     _set(proj, "continuation.max_consecutive", "2")
+    _set(proj, "continuation.max_reoffers", "0")  # the cap alone is under test, not parking
     assert _stop(proj).get("decision") == "block"
     assert _stop(proj).get("decision") == "block"
     assert _stop(proj) == {}  # two in a row: the third stop is let through, never a loop
@@ -323,3 +324,61 @@ def test_a_second_session_of_the_same_agent_is_not_told_to_continue_the_first_on
     _prompt(proj, "hello", sid="s-other")
     got = _stop(proj, sid="s-other")
     assert "X-1" not in json.dumps(got), got  # X-1 is not ready (held) and not offered as held
+
+
+# --- an offer the session does not take is parked (B0907ca5961) ---------------------------------
+
+
+def test_the_decision_names_the_item_it_offers():
+    assert C.decide(_inp()).item == "X-1"
+    assert C.decide(_inp(held=("H-1",))).item == ""  # held work is the session's own, not an offer
+    assert C.decide(_inp(ready=())).item == ""
+
+
+def test_an_offer_the_session_never_takes_is_parked_and_survives_the_operator_speaking(proj):
+    run_cli(proj, "task", "add", "Y-1", "--title", "more", "--globs", "src/y/*.py", "--priority", "500")
+    assert "claim X-1" in _stop(proj)["reason"]
+    assert "claim X-1" in _stop(proj)["reason"]  # offered twice: continuation.max_reoffers
+    _prompt(proj, "hello")  # the operator's prompt resets the count, not the parked offer
+    third = _stop(proj)
+    assert "X-1" not in json.dumps(third), third  # parked: the next ready item is offered instead
+    assert "claim Y-1" in third["reason"]
+
+
+def test_when_every_ready_item_is_parked_the_agent_may_stop(proj):
+    _stop(proj)
+    _stop(proj)
+    assert _stop(proj) == {}
+
+
+def test_parking_can_be_turned_off_and_the_on_phrase_clears_it(proj):
+    _stop(proj)
+    _stop(proj)
+    assert _stop(proj) == {}
+    _prompt(proj, "continue off")
+    _prompt(proj, "continue on")  # the operator asks for continuation again
+    assert "claim X-1" in _stop(proj)["reason"]
+    _set(proj, "continuation.max_reoffers", "0")
+    for _ in range(4):
+        assert "claim X-1" in _stop(proj, sid="s-2")["reason"]
+
+
+def test_a_parked_item_is_offered_again_once_it_has_left_and_returned_to_the_ready_set(proj):
+    _stop(proj)
+    _stop(proj)
+    assert _stop(proj) == {}
+    code, out, err = run_cli(proj, "claim", "X-1", agent=AGENT)  # the session takes it after all
+    assert code == 0, out + err
+    assert "Continue X-1" in _stop(proj)["reason"]  # held, so no longer ready: the park is dropped
+    code, out, err = run_cli(proj, "release", "X-1", "--note", "t", agent=AGENT)
+    assert code == 0, out + err
+    assert "claim X-1" in _stop(proj)["reason"]  # ready again: a fresh offer
+
+
+def test_an_item_overlapping_a_live_lease_of_another_agent_is_not_offered(proj):
+    run_cli(proj, "task", "add", "P-1", "--title", "parent", "--globs", "src/x/*.py", "--priority", "1")
+    code, out, err = run_cli(proj, "claim", "P-1", agent="someone-else")
+    assert code == 0, out + err
+    run_cli(proj, "task", "add", "F-1", "--title", "follow-up", "--globs", "src/x/sub/*.py")
+    reason = json.dumps(_stop(proj))
+    assert "F-1" not in reason and "X-1" not in reason, reason
