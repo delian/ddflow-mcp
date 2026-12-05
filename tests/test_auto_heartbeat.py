@@ -139,11 +139,12 @@ def test_a_slow_setup_before_the_gate_does_not_lapse_the_lease(repo, monkeypatch
     _claimed(repo, monkeypatch)
     real_time = time.time
     monkeypatch.setattr(time, "time", lambda: real_time() + TTL_S + 1)
+    host_now = time.time()  # what the fixture would read as "now" if it asked the host clock
     clock, live_before_renewal = _long_gate(repo, monkeypatch)
     # The offset is real: the host clock now reads more than a TTL past the claim, yet the
     # simulated gate starts inside the lease, whatever `time.time()` says at fixture time.
     lease = fold(EventLog(repo, "worker").read_all()).items["T1"].lease
-    assert lease is not None and real_time() + TTL_S + 1 - lease.renewed_at > TTL_S
+    assert lease is not None and host_now - lease.renewed_at > TTL_S
     assert clock.wall() - lease.renewed_at < TTL_S
     out = api.gate_run(repo, "T1", "unit_tests", agent="worker")
     assert out.exit == 0, out.reason
