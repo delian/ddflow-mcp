@@ -347,7 +347,14 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
         io_log=IV.for_launch(repo, cfg or Config(), agent),
         **opts,
     )
-    return LanePrep(b, spec, hooks, ep, home, tuple(n for n in (TR.spill_gap(repo, cfg or Config(), b.name),) if n))
+    return LanePrep(
+        b,
+        spec,
+        hooks,
+        ep,
+        home,
+        tuple(n for n in (TR.spill_gap(repo, cfg or Config(), b.name),) if n),
+    )
 
 
 def cleanup(home: Path) -> str:
