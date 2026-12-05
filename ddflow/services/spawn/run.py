@@ -142,7 +142,7 @@ def _caps(inp: Inputs) -> list[Refusal]:
                 "ddflow spawn status <lane> to see them, or raise spawn.max_children",
             )
         )
-    if sp.max_starts > 0:
+    if sp.max_starts > 0 and inp.caller:  # an anonymous start has no identity to count
         began = sum(1 for e in inp.started if e.master == inp.caller)
         if began >= sp.max_starts:
             out.append(

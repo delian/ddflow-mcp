@@ -43,7 +43,7 @@ def echo():
 def test_the_spawn_engine_is_the_first_backend_and_has_the_full_verb_set():
     be = B.backend_for("spawn")
     assert not isinstance(be, O.Outcome)
-    assert be.verbs == frozenset(B.VERBS) - {"steer"}
+    assert be.verbs == frozenset(B.VERBS) - {"steer", "logs"}
     assert "spawn" in B.backends()
 
 
@@ -168,3 +168,15 @@ def test_the_tee_records_the_session_once_from_the_started_event(tmp_path):
 def test_an_unknown_backend_reports_the_verb_that_was_asked():
     got = B.call("paseo-cli", "stop", "/r", lane="L")
     assert got.exit == O.NOTHING and got.data["verb"] == "stop" and got.kind == "lane.stop"
+
+
+def test_logs_is_a_verb_a_daemon_backend_can_add_and_a_lane_backend_may_lack(echo):
+    assert "logs" in B.VERBS
+    assert B.call("echo", "logs", "/r", lane="L").exit == O.NOTHING
+
+
+def test_an_anonymous_caller_is_not_counted_against_the_start_cap():
+    anon = [_entry("", f"a{i}") for i in range(4)]
+    assert not [
+        r for r in R.refusals(_inputs(anon, max_starts=2, caller="")) if r.code == "max_starts"
+    ]

@@ -21,7 +21,7 @@ from typing import Any
 from ...adapters.registry import Registry
 from ...core import outcome as O
 
-VERBS = ("start", "steer", "report", "stop", "status")
+VERBS = ("start", "steer", "report", "stop", "status", "logs")
 SESSION_ID = "session-id"
 #: The convention, not a closed list (`foreign_ids.TOKEN` accepts any plain token).
 STANDARD_IDS = (
@@ -69,6 +69,10 @@ class BackendBase:
 
     def status(self, repo: Any, lane: str, agent: str = "") -> O.Outcome:
         return self._no("status")
+
+    def logs(self, repo: Any, lane: str, agent: str = "") -> O.Outcome:
+        """A daemon's log (DM-supervisors use this one interface); a lane backend may lack it."""
+        return self._no("logs")
 
 
 #: backend name -> backend. A taken name with another definition is refused.
