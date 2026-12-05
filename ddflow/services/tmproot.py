@@ -23,6 +23,8 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import fnmatch
+import os
 import re
 import stat
 import sys
@@ -162,10 +164,14 @@ def spill_gap(repo: Path, cfg: Config, harness: str) -> str:
 
 
 def _spill_entries(lane: Path, cfg: Config) -> list[tuple[float, int, Path]]:
-    found: dict[Path, None] = {}
-    for pat in cfg.tmp.spill_globs:
-        if isinstance(pat, str) and pat and "/" not in pat:
-            found.update(dict.fromkeys(lane.glob(pat)))
+    """Direct children of the lane folder whose NAME matches a `[tmp].spill_globs` pattern
+    (fnmatch on the name: ``..``, ``.`` or a pattern with a separator can never reach beyond it)."""
+    pats = [p for p in cfg.tmp.spill_globs if isinstance(p, str) and p]
+    try:
+        names = sorted(os.listdir(lane))
+    except OSError:
+        return []
+    found = [lane / n for n in names if any(fnmatch.fnmatchcase(n, p) for p in pats)]
     out = []
     for p in found:
         try:

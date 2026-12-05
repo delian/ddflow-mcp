@@ -719,3 +719,19 @@ def test_a_spill_env_name_with_a_hyphen_or_a_dot_is_exported_not_dropped(tmp_pat
     env = TR.env_for(repo, cfg, "l")
     assert env["X-SPILL.DIR"] == str(TR.lane_dir(repo, cfg, "l"))
     assert "bad=name" not in env and "" not in env
+
+
+@pytest.mark.parametrize("pattern", ["..", ".", "*/*", "../*"])
+def test_a_spill_glob_can_only_ever_match_direct_children_of_the_lane_folder(tmp_path, pattern):
+    repo = tmp_path / "proj"
+    (repo / ".ddflow").mkdir(parents=True)
+    cfg = _cfg(spill_globs=[pattern], spill_max_bytes=0)
+    lane = TR.lane_dir(repo, cfg, "l", create=True)
+    sibling = TR.lane_dir(repo, cfg, "other", create=True)
+    (sibling / "keep").write_bytes(b"k")
+    (lane / "own").write_bytes(b"o")
+    (lane / "sub").mkdir()
+    (lane / "sub" / "deep").write_bytes(b"d")
+    TR.trim_spill(repo, cfg, "l")
+    assert (sibling / "keep").exists() and lane.is_dir()
+    assert (lane / "sub" / "deep").exists()
