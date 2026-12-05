@@ -250,8 +250,15 @@ def record(repo: Path, sid: str, session: SessionState, decision: C.Decision) ->
 
 
 #: The stdout each `[continuation].mechanism` takes to keep the agent going (None: ddflow has no
-#: reply for it here; the plugin and driver mechanisms answer elsewhere).
+#: reply for it: `none`, and `followup-message`/`plugin-agent-end`, which answer elsewhere).
+#: `plugin-idle-prompt`: the project plugin (`swarm.projectplugin`) re-prompts the idle session
+#: with `continue`; `external-driver`: the driver that launched the agent reads `reinvoke` and
+#: starts the agent again with that prompt (a harness with no hook of its own to keep it going).
 def emit(mechanism: str, text: str) -> str | None:
     if mechanism == "stop-hook-block":
         return json.dumps({"decision": "block", "reason": text})
+    if mechanism == "plugin-idle-prompt":
+        return json.dumps({"continue": text})
+    if mechanism == "external-driver":
+        return json.dumps({"reinvoke": text})
     return None

@@ -56,6 +56,17 @@ dispatch = "task (one ordinary implement worker per lane)"
 wait = "background process + ddflow wait"
 stop = "question tool / operator approval"
 
+# P-agent-parity.continuation.plugins: how ddflow keeps the session going when it goes idle.
+[continuation]
+mechanism = "plugin-idle-prompt"
+
+[facts."continuation.mechanism"]
+s = "documented"
+src = "https://kilo.ai/docs/automate/extending/plugins (plugin client SDK) and the spawn facts' POST /session/{id}/prompt_async"
+d = "2026-12-05"
+by = "lane-opencode-plugin"
+note = "the project plugin (ddflow hooks install --harness kilo) answers session.idle by calling client.session.promptAsync with the stop reply's `continue` prompt; the wiring is tested with a fake host, not observed in a live kilo session"
+
 [detect]
 process_names = ["kilo"]
 client_names = ["kilo"]
