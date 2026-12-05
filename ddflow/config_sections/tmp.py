@@ -55,3 +55,20 @@ class TmpConfig:
         doc="Hours a red pytest run's directory is kept (default 24), within the `pytest_keep` slots: an older one goes when the next run ends. 0 keeps none. Change it for the project (`ddflow config tmp.keep_failed_hours 72`), for this machine (add --local), per run (DDFLOW_TMP_KEEP_FAILED_HOURS), or over MCP with `ddflow_configure`.",
         check=int_at_least(0),
     )
+    spill_env: list[str] = knob(
+        factory=list,
+        doc="Extra environment variables a lane child gets set to its lane folder, beside `TMPDIR`, `TMP`, `TEMP` (default none): the names a harness reads for its OWN tool-output spill when it ignores the standard ones. Add a name here when `ddflow work tmp` shows spill files under the system temp. A harness descriptor field replaces this later. Change it for the project (`ddflow config tmp.spill_env`), for this machine (add --local), or over MCP with `ddflow_configure`.",
+    )
+    spill_unrelocatable: list[str] = knob(
+        factory=list,
+        doc="Harness ids known to write tool-output spill outside the lane folder whatever the environment says (default none: an unverified harness is not listed). A listed harness still launches, with a note that its spill is NOT isolated, never a claim of project-local isolation. Change it for the project, this machine (--local), or over MCP.",
+    )
+    spill_globs: list[str] = knob(
+        factory=lambda: ["*tool-output*"],
+        doc="Name patterns of harness tool-output spill files and folders directly inside the lane folder (default `*tool-output*`, e.g. copilot-tool-output-*). They are the ones `spill_max_bytes` bounds; they also count in the lane total and go with the folder when the lane closes.",
+    )
+    spill_max_bytes: int = knob(
+        1_073_741_824,
+        doc="Most bytes the spill files of one lane may hold (default 1 GiB). Past it the OLDEST spill files are removed at the next lane launch, ci run or gate run, until the rest fit; other files in the lane folder are never touched. 0 removes every spill file at launch.",
+        check=int_at_least(0),
+    )

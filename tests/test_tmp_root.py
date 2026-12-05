@@ -627,3 +627,86 @@ def test_a_tolerant_walk_that_stops_at_the_file_cap_is_still_truncated(tmp_path)
         (cache / f"f{i}").write_bytes(b"x")
     got = TR.usage(cache, max_files=2, tolerant=True)
     assert got.truncated and not got.error  # the cap is a refusal of its own, race or not
+
+
+# --- harness tool-output spill contract (DX-lane-tool-output-tmp) -------------------------------
+
+
+def test_spill_env_names_get_the_lane_root_for_a_harness_with_its_own_variable(tmp_path):
+    repo = tmp_path / "proj"
+    (repo / ".ddflow").mkdir(parents=True)
+    cfg = _cfg(spill_env=["COPILOT_TOOL_OUTPUT_DIR", "TMPDIR"])
+    env = TR.env_for(repo, cfg, "lane-a")
+    lane = str(TR.lane_dir(repo, cfg, "lane-a"))
+    assert env["COPILOT_TOOL_OUTPUT_DIR"] == lane and env["TMPDIR"] == lane
+
+
+def test_system_opt_in_exports_no_spill_env(tmp_path):
+    cfg = _cfg(allow_system=True, spill_env=["X_SPILL"])
+    assert TR.env_for(tmp_path, cfg, "l") == {}
+
+
+def test_a_harness_listed_unrelocatable_is_reported_not_claimed_isolated(tmp_path):
+    cfg = _cfg(spill_unrelocatable=["stubborn"])
+    assert TR.spill_gap(tmp_path, cfg, "stubborn") != ""
+    assert "stubborn" in TR.spill_gap(tmp_path, cfg, "stubborn")
+    assert TR.spill_gap(tmp_path, cfg, "other") == ""
+
+
+def test_the_system_opt_in_is_reported_as_a_spill_gap_for_every_harness(tmp_path):
+    cfg = _cfg(allow_system=True)
+    assert "system" in TR.spill_gap(tmp_path, cfg, "any")
+
+
+def test_spill_files_are_trimmed_oldest_first_to_the_cap_and_others_kept(tmp_path):
+    repo = tmp_path / "proj"
+    (repo / ".ddflow").mkdir(parents=True)
+    cfg = _cfg(spill_max_bytes=250)
+    lane = TR.lane_dir(repo, cfg, "l", create=True)
+    for i, name in enumerate(
+        ["copilot-tool-output-1", "copilot-tool-output-2", "copilot-tool-output-3"]
+    ):
+        p = lane / name
+        p.write_bytes(b"x" * 100)
+        os.utime(p, (1000 + i, 1000 + i))
+    keep = lane / "unrelated.txt"
+    keep.write_bytes(b"y" * 500)
+    removed = TR.trim_spill(repo, cfg, "l")
+    assert removed == 100
+    assert not (lane / "copilot-tool-output-1").exists()
+    assert (lane / "copilot-tool-output-2").exists() and keep.exists()
+
+
+def test_spill_directories_are_trimmed_too_and_a_symlink_is_never_followed(tmp_path):
+    repo = tmp_path / "proj"
+    (repo / ".ddflow").mkdir(parents=True)
+    cfg = _cfg(spill_max_bytes=0)
+    lane = TR.lane_dir(repo, cfg, "l", create=True)
+    d = lane / "x-tool-output-dir"
+    d.mkdir()
+    (d / "f").write_bytes(b"z" * 10)
+    outside = tmp_path / "outside"
+    outside.write_bytes(b"keep me")
+    (lane / "y-tool-output-link").symlink_to(outside)
+    TR.trim_spill(repo, cfg, "l")
+    assert not d.exists() and outside.read_bytes() == b"keep me"
+
+
+def test_lane_env_trims_spill_at_launch_and_still_counts_spill_in_the_lane_total(tmp_path):
+    repo = tmp_path / "proj"
+    (repo / ".ddflow").mkdir(parents=True)
+    cfg = _cfg(spill_max_bytes=10, max_bytes=10_000)
+    lane = TR.lane_dir(repo, cfg, "l", create=True)
+    (lane / "a-tool-output-1").write_bytes(b"x" * 100)
+    TR.lane_env(repo, cfg, "l")
+    assert not (lane / "a-tool-output-1").exists()
+    (lane / "b-tool-output-2").write_bytes(b"x" * 5)
+    assert TR.usage(lane).bytes >= 5  # room accounting covers spill files
+
+
+def test_prepare_notes_an_unrelocatable_harness(tmp_path):
+    from ddflow.services.lanes import prepare as P
+
+    cfg = _cfg(spill_unrelocatable=["h1"])
+    assert "h1" in P.spill_note(tmp_path, cfg, "h1")
+    assert P.spill_note(tmp_path, cfg, "h2") == ""

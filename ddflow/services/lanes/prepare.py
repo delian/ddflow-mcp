@@ -486,6 +486,11 @@ def lane_tmp_env(repo: Path, cfg: Config, lane: str) -> dict[str, str]:
     return TR.lane_env(repo, cfg, lane)
 
 
+def spill_note(repo: Path, cfg: Config, harness: str) -> str:
+    """The honest note for a harness whose tool-output spill the lane temp root cannot hold."""
+    return TR.spill_gap(repo, cfg, harness)
+
+
 def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
     """Write the generic lane's private files and return the launch. ``Consent`` (the hook
     needs a person's approval) or an ``unavailable`` Result means no model was reached and
@@ -555,7 +560,15 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
     spec = replace(spec, argv=(*spec.argv, *hooks.args))
     fact = h.facts.get("headless.argv", {}).get("s", "unrecorded")
     notes = tuple(
-        n for n in (f"headless.argv fact: {fact}", rules_note, hooks.note, login_note) if n
+        n
+        for n in (
+            f"headless.argv fact: {fact}",
+            rules_note,
+            hooks.note,
+            login_note,
+            spill_note(r.repo, r.cfg, r.harness),
+        )
+        if n
     )
     return Prep(b, spec, hooks, None, home, notes)
 

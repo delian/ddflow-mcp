@@ -132,6 +132,9 @@ def env_for(repo: Path, cfg: Config, lane: str, *, create: bool = True) -> dict[
         "TEMP": str(lane_path),
         "PYTEST_DEBUG_TEMPROOT": str(lane_path),
     }
+    for name in cfg.tmp.spill_env:  # a harness's OWN spill variable (descriptor-less contract)
+        if isinstance(name, str) and name.isidentifier():
+            env[name] = str(lane_path)
     if cfg.tmp.cache_in_project:
         cache = shared_root(repo, cfg) / "cache"
         env["UV_CACHE_DIR"] = str(cache / "uv")
@@ -143,8 +146,62 @@ def lane_env(repo: Path, cfg: Config, lane: str) -> dict[str, str]:
     """`env_for` for a lane about to LAUNCH: refused (`TmpError`) when its folder is over the cap,
     otherwise made, so the child finds it."""
     trim_cache(repo, cfg)
+    trim_spill(repo, cfg, lane)
     ensure_room(repo, cfg, lane)
     return env_for(repo, cfg, lane, create=True)
+
+
+def spill_gap(repo: Path, cfg: Config, harness: str) -> str:
+    """Why this harness's tool-output spill is NOT confined to the lane folder ("" when the
+    contract holds): the system opt-in, or a harness `[tmp].spill_unrelocatable` lists."""
+    if is_system(repo, cfg):
+        return "the system temp is in use ([tmp].allow_system or an outside [tmp].root): tool-output spill is not isolated"
+    if harness in cfg.tmp.spill_unrelocatable:
+        return f"harness {harness!r} cannot relocate its tool-output spill: it may write outside the lane temp folder"
+    return ""
+
+
+def _spill_entries(lane: Path, cfg: Config) -> list[tuple[float, int, Path]]:
+    found: dict[Path, None] = {}
+    for pat in cfg.tmp.spill_globs:
+        if isinstance(pat, str) and pat and "/" not in pat:
+            found.update(dict.fromkeys(lane.glob(pat)))
+    out = []
+    for p in found:
+        try:
+            st = p.lstat()
+            size = st.st_size if not p.is_dir() or p.is_symlink() else usage(p, tolerant=True).bytes
+        except OSError:
+            continue
+        out.append((st.st_mtime, size, p))
+    return sorted(out)
+
+
+def trim_spill(repo: Path, cfg: Config, lane: str) -> int:
+    """Remove the OLDEST spill files of the lane folder until the rest fit `[tmp].spill_max_bytes`;
+    returns the bytes removed. Only direct children matching `[tmp].spill_globs` are touched, and a
+    symlink is unlinked, never followed."""
+    if is_system(repo, cfg):
+        return 0
+    d = lane_dir(repo, cfg, lane)
+    if not d.is_dir():
+        return 0
+    entries = _spill_entries(d, cfg)
+    total = sum(size for _, size, _ in entries)
+    removed = 0
+    for _, size, p in entries:
+        if total <= int(cfg.tmp.spill_max_bytes):
+            break
+        try:
+            if p.is_dir() and not p.is_symlink():
+                IFS.rmtree_owned(p)
+            else:
+                p.unlink()
+        except OSError:
+            continue
+        total -= size
+        removed += size
+    return removed
 
 
 @contextlib.contextmanager
