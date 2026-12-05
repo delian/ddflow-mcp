@@ -14,7 +14,10 @@ owning control session, its process instance (host, boot id, pid namespace, pid 
 start time) and an epoch. ddflow discovers the session through the harness descriptor. If the
 harness offers no session discovery, set `DDFLOW_COORDINATOR` in the environment before
 launching ddflow or its MCP server. ddflow uses that declared id and checks the launch parent's
-process start time. A missing or unreadable parent leaves ownership unrecorded.
+process start time. With no usable launch parent (PID 0/1, as in some container process
+topologies), it uses the declaring process's own observable identity instead, still as
+declaration-only evidence, rather than leaving ownership unrecorded. An unreadable launch
+parent above PID 1 still leaves ownership unrecorded.
 When a valid harness session later identifies the same process, ddflow retains the declared
 coordinator's name and uses the verified process on subsequent claims.
 The first owner is epoch 1; another owner instance claiming the lane takes the next epoch; the

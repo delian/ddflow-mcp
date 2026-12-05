@@ -43,6 +43,19 @@ def _row(repo, lane):
     return next(row for row in json.loads(out)["owners"]["rows"] if row["lane"] == lane)
 
 
+def test_pid_one_launcher_uses_declaring_process_evidence(monkeypatch):
+    """Bc4d38c8ead: a PID-1 launcher must not erase the declaration's owner."""
+    monkeypatch.setattr(P, "parent_pid", lambda: 1)
+
+    instance = PO.declared_parent("control-east")
+
+    assert isinstance(instance, PO.DeclaredParent)
+    assert instance.session == "control-east"
+    assert instance.pid == P.current_pid()
+    assert instance.start == PO.proc_start(instance.pid)
+    assert instance.start
+
+
 def test_a_claim_uses_its_declared_coordinator_and_launch_parent(
     repo, monkeypatch, undiscoverable_harness
 ):
@@ -184,6 +197,8 @@ def test_lost_discovery_does_not_downgrade_verified_owner(
     )
     assert run_cli(repo, "claim", "T1", "--no-worktree", agent="delivery-lane")[0] == 0
     before = [event.data for event in EventLog(repo).read_all() if event.kind == "lane.owned"]
+    assert before[-1]["session"] == "control-east"
+    assert before[-1]["pidns"] == PO.pid_namespace()
     assert not before[-1].get("launch_parent", False)
 
     native.unlink()
