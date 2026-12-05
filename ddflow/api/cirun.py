@@ -468,9 +468,16 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
     _log, cfg, _st = _load(repo, agent)
     store = DR.store_for(repo)
     now = CLOCK.wall()
-    DR.rebuild_if_on(cfg, store, _st.items, now=now)  # the gates are the record, the store a cache
     interval, wait = cfg.ci.full_suite_interval_s, cfg.ci.full_suite_max_wait_s
-    pending = store.requests()
+    try:
+        DR.rebuild_if_on(cfg, store, _st.items, now=now)  # the gates are the record
+        pending = store.requests()
+    except (OSError, ValueError) as err:  # could not run, not "nothing awaits": exit 2
+        return O.nothing(
+            "ci.deferred",
+            f"the deferred-run store cannot be read now ({err})",
+            enabled=interval > 0,
+        )
     info = {
         "enabled": interval > 0,
         "pending": [r.item for r in pending],

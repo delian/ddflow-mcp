@@ -278,3 +278,30 @@ def test_only_a_ci_that_ran_becomes_a_deferred_partial_for_a_red_proof():
         assert _red_proof_deferred(it, proof) is expected, outcome
     assert _red_proof_deferred(Item(id="T1", kind="task", title="t"), proof) is False  # no ci
     assert _red_proof_deferred(it, NS(result="passed")) is False
+
+
+def test_a_scheduled_run_that_passed_with_no_output_settles_nothing():
+    from ddflow.services import testrunner as TRN
+
+    runner = TRN.resolve("pytest -q", None, None)
+    reqs = [D.Request("T1", "a" * 40, 1.0)]
+    verdict = D.run_full(
+        command="pytest -q",
+        env={},
+        requests=reqs,
+        runner=runner,
+        execute=lambda cmd, env: ("passed", {}, ""),
+        search=lambda failing: None,
+    )
+    assert verdict.state == D.UNAVAILABLE and "no test" in verdict.why
+
+
+def test_the_scheduled_run_reports_an_unreadable_store_as_could_not_run(repo):
+    from ddflow.api import cirun
+
+    run_cli(repo, "init")
+    store = repo / ".ddflow" / "local" / "deferred.json"
+    store.parent.mkdir(parents=True, exist_ok=True)
+    store.mkdir()
+    out = cirun.deferred(repo, run=True)
+    assert out.exit == 2 and "cannot be read" in out.reason

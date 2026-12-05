@@ -147,7 +147,7 @@ def run_full(
     run_command, run_env = lifted if lifted is not None else (command, dict(env))
     outcome, evidence, output = execute(run_command, run_env)
     if outcome == "passed":
-        if runner.ran_nothing(output):
+        if not (output or "").strip() or runner.ran_nothing(output):
             return Verdict(
                 UNAVAILABLE, items, why="the run passed but ran no test", evidence=evidence
             )
