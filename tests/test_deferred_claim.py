@@ -161,3 +161,24 @@ def test_rebuilding_adds_each_item_once_under_one_lock(tmp_path):
     for t in threads:
         t.join()
     assert sorted(r.item for r in store.requests()) == sorted(items)  # none twice, none lost
+
+
+def test_an_integer_too_large_for_a_float_is_not_a_time():
+    me = {"pid": current_pid(), "host": jobs.host()}
+    assert DR.claim_live({**me, "at": 10**400}, now=1000.0, deadline_s=3600) is False
+
+
+def test_a_damaged_marker_is_taken_over_once_it_is_older_than_the_deadline(tmp_path):
+    import os
+
+    repo = tmp_path
+    (repo / ".ddflow" / "local").mkdir(parents=True)
+    marker = repo / ".ddflow" / "local" / DR.RUN_MARKER
+    marker.write_text("{ not json", "utf-8")
+    DR.store_for(repo).add(D.Request("T1", "a" * 40, 1e6 - 5))
+    now = marker.stat().st_mtime + 10  # fresh: still treated as a claim in progress
+    fresh = DR.start_if_due(repo, _cfg(900), now=now, idle=True, spawn=lambda *a: pytest.fail("no"))
+    assert fresh.startswith("not started")
+    os.utime(marker, (1.0, 1.0))  # old
+    got = DR.start_if_due(repo, _cfg(900), now=now, idle=True, spawn=lambda c, cwd, log: 77)
+    assert got.startswith("started")

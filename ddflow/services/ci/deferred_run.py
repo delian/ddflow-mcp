@@ -148,6 +148,16 @@ def read_claim(path: Path) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+def _stale_marker(marker: Path, now: float, deadline_s: float) -> bool:
+    """Whether an UNREADABLE marker is old enough (by its file time, since its own text cannot be
+    trusted) that its claim would have expired: a damaged marker then does not lock the run out
+    for good."""
+    try:
+        return now - marker.stat().st_mtime >= deadline_s
+    except OSError:
+        return False
+
+
 def claim_live(claim: Mapping[str, Any], *, now: float, deadline_s: float) -> bool:
     """Whether a run claim still holds: it names a time inside its deadline (a claim without one
     is not trusted), and on THIS host its pid is alive; a claim of another host cannot be checked
@@ -155,7 +165,12 @@ def claim_live(claim: Mapping[str, Any], *, now: float, deadline_s: float) -> bo
     deadline, never for good."""
     at = claim.get("at")
     pid = claim.get("pid")
-    if not isinstance(at, int | float) or isinstance(at, bool) or not math.isfinite(at):
+    if not isinstance(at, int | float) or isinstance(at, bool):
+        return False
+    try:
+        if not math.isfinite(at):
+            return False
+    except OverflowError:  # an integer too large for a float is not a time
         return False
     if at > now + deadline_s or now - at >= deadline_s:  # from the future, or past its deadline
         return False
@@ -200,8 +215,9 @@ def start_if_due(
     # claimant's own pid (alive) until the run's pid replaces it.
     with file_lock(marker.with_name(marker.name + ".lock"), float(cfg.ci.suite_queue_grace_s)):
         held = read_claim(marker)
-        if held is None:
+        if held is None and not _stale_marker(marker, now, _deadline_s(cfg)):
             return "not started: the claim marker cannot be read"
+        held = held or {}
         if claim_live(held, now=now, deadline_s=_deadline_s(cfg)):
             return f"running (pid {held.get('pid')} on {held.get('host', 'this host')})"
         atomic_write(marker, json.dumps({"pid": current_pid(), "host": jobs.host(), "at": now}))

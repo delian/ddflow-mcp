@@ -21,6 +21,8 @@ is retried after a quarter of the interval.
 `ddflow ci deferred` lists what awaits a run; `ddflow ci deferred --run` (MCP: `ddflow_ci`
 action `deferred`, `full`) runs it now.
 
+**What defers.** Where a change would take the whole suite only because the selector cannot narrow
+it (test infrastructure, suite configuration, an unknown file type, a hub) and the deferral is on,
 the item's `ci` runs the always-run guards now and records itself PARTIAL ("awaiting the scheduled
 run"), never passed; a failing guard is a failure like any other. A partial of this kind is settled
 for completion and merge while it awaits. An explicit `[ci].command`, `--full`, `tests_scope =
