@@ -54,7 +54,7 @@ class ContinuationConfig:
     )
     max_reoffers: int = knob(
         2,
-        doc="How many times ddflow offers the same ready item to a session that has not claimed it before it parks that offer for the session and offers the next ready item, or lets the agent stop when none is left (a coordinator that delegates, or a session that cannot take the item, would otherwise be re-offered it after every answer). The park survives the operator speaking; it ends when the item leaves the ready set or the operator says `session_on_phrase`. 0 never parks.",
+        doc="How many times ddflow offers the same ready item to a session that has not claimed it before it parks that offer for the session and offers the next ready item, or lets the agent stop when none is left (a coordinator that delegates, or a session that cannot take the item, would otherwise be re-offered it after every answer). The park survives the operator speaking and a spell of the item not being ready; its count is forgotten when the item is removed or finished, when this agent holds it, or when the operator says `session_on_phrase`. Only offers ddflow forces count (`ask` mode only suggests). 0 never parks.",
         check=int_at_least(0),
     )
     loop_guard: str = knob(
