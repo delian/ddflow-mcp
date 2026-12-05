@@ -575,7 +575,7 @@ def _awaiting_run(repo: Path, cfg: Any, state: MainState) -> MainState:
         return state
     try:
         pending = DR.store_for(repo).requests()
-    except OSError:
+    except (OSError, ValueError):
         return state
     line = DR.awaiting_line(
         pending, now=CLOCK.wall(), max_wait_s=float(cfg.ci.full_suite_max_wait_s)

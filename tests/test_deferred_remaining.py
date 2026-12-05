@@ -164,3 +164,30 @@ def test_a_whole_suite_unit_tests_scope_is_left_to_the_run_after_a_deferred_ci(m
     assert TSC.unit_tests_scope(forced, None, it, "pytest", None).scope == "full"
     it.kind = "phase"
     assert TSC.unit_tests_scope(on, None, it, "pytest", None).scope == "full"
+
+
+def test_a_lost_request_after_a_merge_is_said_not_silent(repo, monkeypatch):
+    from ddflow.adapters.fsio import LockTimeout
+    from ddflow.services.ci import deferred_run as DR
+
+    run_cli(repo, "init")
+    run_cli(repo, "config", "gate.unit_tests.command", "pytest -q")
+    cfg = Config.load(repo)
+
+    def busy(self, request):
+        raise LockTimeout(repo / "x.lock", 1.0)
+
+    monkeypatch.setattr(D.Store, "add", busy)
+    said: list[str] = []
+    DR.tick_after_merge(repo, cfg, "T1", "a" * 40, 1.0, said.append)
+    assert any("NOT recorded" in line and "ddflow ci deferred" in line for line in said), said
+    assert DR.request_after_merge(repo, cfg, "T1", "a" * 40, 1.0) is False  # still never raises
+
+
+def test_the_run_budget_is_the_claim_deadline(repo):
+    from ddflow.services.ci import deferred_run as DR
+
+    on = _cfg_with(timeout_s=900)
+    assert DR.budget_s(on) == 900 == int(DR._deadline_s(on))
+    unlimited = _cfg_with(timeout_s=0, full_suite_max_wait_s=7200)
+    assert DR.budget_s(unlimited) == 7200

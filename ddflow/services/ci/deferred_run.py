@@ -110,21 +110,28 @@ def store_for(repo: Path) -> D.Store:
     return D.Store(Path(repo) / ".ddflow" / "local" / "deferred.json")
 
 
+def _leave_request(repo: Path, cfg: Any, item: str, sha: str, now: float, awaiting: bool) -> bool:
+    """Leave the request (True), or decide there is none to leave (False); a store that cannot be
+    written raises."""
+    if cfg.ci.full_suite_interval_s <= 0 or not awaiting:
+        return False
+    gdef = load_gates(Path(repo), cfg).get("unit_tests")
+    if gdef is None or not gdef.command or TRN.resolve(gdef.command, cfg, Path(repo)) is None:
+        return False
+    store_for(repo).add(D.Request(item, sha, now))
+    return True
+
+
 def request_after_merge(
     repo: Path, cfg: Any, item: str, sha: str, now: float, *, awaiting: bool = True
 ) -> bool:
     """Leave a request for the scheduled whole-suite run after ``item`` landed as ``sha``: when
-    the deferral is on, ``awaiting`` (the item's ci is a deferred partial: only a dependent item
-    requests a run) and a `[test_runner]` adapter reads the project's unit_tests command (a suite
-    nothing can read is never run, so nothing awaits it). Never raises: it rides a merge."""
+    the deferral is on, ``awaiting`` (the item's ci is a deferred partial, or its red-main proof
+    left the whole suite to the run) and a `[test_runner]` adapter reads the project's unit_tests
+    command (a suite nothing can read is never run, so nothing awaits it). Never raises: it
+    rides a merge; `tick_after_merge` is the caller that says when the request was lost."""
     try:
-        if cfg.ci.full_suite_interval_s <= 0 or not awaiting:
-            return False
-        gdef = load_gates(Path(repo), cfg).get("unit_tests")
-        if gdef is None or not gdef.command or TRN.resolve(gdef.command, cfg, Path(repo)) is None:
-            return False
-        store_for(repo).add(D.Request(item, sha, now))
-        return True
+        return _leave_request(repo, cfg, item, sha, now, awaiting)
     except (OSError, ValueError, LookupError, TypeError, AttributeError, LockTimeout):
         # a request is a convenience; the merge is the act
         return False
@@ -185,9 +192,11 @@ def claim_live(claim: Mapping[str, Any], *, now: float, deadline_s: float) -> bo
 
 
 def budget_s(cfg: Any) -> int:
-    """The seconds the detached run's gate may take: `[ci].timeout_s` (a whole suite is what it
-    runs, so the CI budget, not the unit_tests gate's default); 0 = unlimited."""
-    return max(0, int(cfg.ci.timeout_s))
+    """The seconds the detached run's gate may take: the claim's own deadline (`_deadline_s`:
+    `[ci].timeout_s`, the longest a request waits when that is unlimited), so the run is never
+    cut short of what the claim holds for it, nor held beyond. A whole suite is what it runs: the
+    CI budget, not the unit_tests gate's default."""
+    return int(_deadline_s(cfg))
 
 
 def _deadline_s(cfg: Any) -> float:
@@ -257,7 +266,15 @@ def tick_after_merge(
 ) -> None:
     """After a merge: leave its request, and start the deferred run when one is due and the suite
     slot is idle. Never raises and never blocks: it rides a merge."""
-    if not request_after_merge(repo, cfg, item, sha, now, awaiting=awaiting):
+    try:
+        if not _leave_request(repo, cfg, item, sha, now, awaiting):
+            return
+    except (OSError, ValueError, LookupError, TypeError, AttributeError, LockTimeout) as err:
+        # said, never silent: nothing else would resume this item's whole suite
+        say(
+            f"deferred whole-suite run: the request for {item} was NOT recorded ({err}); "
+            "`ddflow ci deferred --run` runs the suite for the merges that wait"
+        )
         return
     try:
         rows, queued = SL.running(cfg)
