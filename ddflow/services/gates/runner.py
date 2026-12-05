@@ -27,13 +27,14 @@ from .. import workers as WK
 from ..ci_marker import failed_checks, parse_marker, parse_run, parse_wait
 from ..flakes import failed_tests, failure_evidence
 from ..gateenv import child_env, env_evidence
-from ..perf import testtimes
 from ..testrunner import activate
+from .deferred_outcome import settle_deferred
 from .defs import DEFAULT_GATES, GateDef, command_provenance
 from .drift import _account_for_drift
 from .evidence import diff_stat, digest, tree_identity
 from .regression_env import isolate_regression_code_roots
 from .suite_shape import _runs_nested_ci, _runs_whole_suite
+from .test_durations import capture_test_durations  # noqa: F401
 from .testcmd import suggested_test_command, summary_lines
 
 #: Where `gate run` keeps each run's full output, under the primary's `.ddflow/`.
@@ -437,6 +438,9 @@ def _run_command_gate_uncached(
     ev.update(env_evidence(conf))
     _keep_output_log(ev, out, keep_output, log_host)
     outcome, why = verdict or classify_exit(gdef, p.code, out)
+    if gdef.id == "ci":  # a deferred run's pass awaits the scheduled whole-suite run
+        outcome, deferred_why = settle_deferred(str(outcome), ev.get("ci_scope"))
+        why = deferred_why or why
     if why:
         ev["reason"] = why
     if outcome == "failed":
@@ -581,17 +585,3 @@ _SHELL_META = cmdrunner.SHELL_META
 _SHELL_BUILTINS = cmdrunner.SHELL_WORDS
 _missing_executable = cmdrunner.executable_missing
 _looks_like_not_found = cmdrunner.looks_like_not_found
-
-
-def capture_test_durations(repo, item_id: str, gate: str, xml_report: str, workers: int) -> dict:
-    """PM-test-durations: parse a gate's junit report, fold the per-test durations into the
-    local ring, and return only the ROLLUP (count, top slowest, per-file totals, skew,
-    serial-equivalent seconds, critical-path floor) to ride the gate's evidence. The runner's
-    own pytest/junit output feeds this; other stacks plug the same parse_junit port. A report
-    that cannot be parsed is ``{"unavailable": True}``, never zero."""
-    try:
-        cases = testtimes.parse_junit(xml_report)
-        testtimes.fold(cases, repo, gate)
-        return testtimes.rollup(cases, workers)
-    except (OSError, ValueError, SyntaxError):  # ElementTree.ParseError is a SyntaxError
-        return {"unavailable": True, "item": item_id, "gate": gate}
