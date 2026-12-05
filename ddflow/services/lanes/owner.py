@@ -158,9 +158,7 @@ def _same(rec: Owned, here: PO.Instance) -> bool:
 
 
 def _same_process(rec: Owned, here: PO.Instance) -> bool:
-    """Compare the recorded process at the same level of authority."""
-    if rec.launch_parent != isinstance(here, PO.DeclaredParent):
-        return False
+    """Compare process evidence across native and declared discovery transitions."""
     instance = rec.instance
     if rec.launch_parent:
         instance = replace(instance, pidns=rec.launch_parent_pidns)
