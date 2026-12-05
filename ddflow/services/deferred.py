@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -147,7 +148,7 @@ def run_full(
     run_command, run_env = lifted if lifted is not None else (command, dict(env))
     outcome, evidence, output = execute(run_command, run_env)
     if outcome == "passed":
-        if runner.ran_nothing(output):
+        if not (output or "").strip() or runner.ran_nothing(output):
             return Verdict(
                 UNAVAILABLE, items, why="the run passed but ran no test", evidence=evidence
             )
@@ -266,11 +267,9 @@ class Store:
         return data if isinstance(data, dict) else {}
 
     def _peek(self) -> dict[str, Any]:
-        """`_read` for the readers: a file that cannot be read now reads as empty, untouched."""
-        try:
-            return self._read()
-        except OSError:
-            return {}
+        """`_read` for the readers: an OSError (a transient error, no damage of the content) is
+        raised, never read as an empty store: "nothing awaits a run" would be a wrong answer."""
+        return self._read()
 
     def _change(self, edit: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -285,7 +284,10 @@ class Store:
         out = []
         for row in self._rows(self._peek()):
             try:
-                out.append(Request(str(row["item"]), str(row["sha"]), float(row["at"])))
+                at = float(row["at"])
+                if not math.isfinite(at):  # no time to wait from: a damaged row, not a request
+                    continue
+                out.append(Request(str(row["item"]), str(row["sha"]), at))
             except (KeyError, TypeError, ValueError):
                 continue
         return sorted(out, key=lambda r: r.at)
