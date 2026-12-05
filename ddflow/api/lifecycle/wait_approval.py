@@ -132,8 +132,7 @@ def _judge_approval(st, ask_id: str, now: float) -> dict[str, Any]:
         # with a spendable grant, so refuse it up front like an unknown id.
         return {**out, "status": "hopeless", "why": f"{ask_id} is not an approval request"}
     state = status(row, now)
-    superseded = state == SUPERSEDED
-    if superseded:
+    if state == SUPERSEDED:
         winner_id = row["superseded_by"]
         winner = asks_of(st).get(winner_id)
         if (
@@ -171,7 +170,7 @@ def _judge_approval(st, ask_id: str, now: float) -> dict[str, Any]:
                     "request a new approval"
                 ),
             }
-        if superseded and row["policy"]:
+        if row["policy"]:
             return {
                 **out,
                 "status": "hopeless",

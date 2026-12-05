@@ -39,13 +39,13 @@ def same_command_request(candidate: dict[str, Any], winner: dict[str, Any]) -> b
     """Whether the winning request covers a pending request's scope and assurance.
 
     A command digest binds the action. Equivalent requests can come from different agents.
-    The one-time challenge is per request, so its required presence must match.
+    A request requiring a one-time challenge needs a winner that required one as well.
     """
     return (
         candidate["type"] == winner["type"] == APPROVAL
         and bool(winner["verb"])
         and all(candidate[field] == winner[field] for field in _SCOPE_FIELDS)
-        and bool(candidate["code_hash"]) == bool(winner["code_hash"])
+        and (not candidate["code_hash"] or bool(winner["code_hash"]))
         and candidate["min_level"] <= winner["min_level"]
     )
 

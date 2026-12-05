@@ -115,13 +115,15 @@ def test_approval_keeps_siblings_when_the_answer_lacks_the_required_assurance(re
     ]
 
 
-def _two_requests(repo, cfg):
+def _two_requests(repo, cfg, *, winner_with_code=False):
     log = EventLog(repo, "requester")
     command = engine.Command("fixture.inspect", "prompt", 1)
     digest = engine.digest_of("fixture sample")
     subject = "fixture.inspect:sample"
     first = engine.request(log, cfg, subject=subject, digest=digest, command=command)
-    second = engine.request(log, cfg, subject=subject, digest=digest, command=command)
+    second = engine.request(
+        log, cfg, subject=subject, digest=digest, command=command, with_code=winner_with_code
+    )
     return log, digest, first.id, second.id
 
 
@@ -144,6 +146,16 @@ def test_replay_keeps_a_sibling_expired_at_the_recorded_answer_time(repo, cfg):
     row = engine.get(fold(replay, strict=False), sibling)
     assert engine.status(row, at) == engine.EXPIRED
     assert "superseded_by" not in row
+
+
+def test_code_required_approval_can_supersede_a_request_without_a_code(repo, cfg):
+    log, digest, sibling, winner = _two_requests(repo, cfg, winner_with_code=True)
+    operator = actors.Actor("operator", "operator", "terminal", frozenset({"approve"}))
+    engine.answer(log, cfg, winner, engine.APPROVED, actor=operator, digest=digest)
+
+    shown = approvals.approvals_show(repo, sibling).data["approval"]
+    assert shown["status"] == "superseded"
+    assert shown["superseded_by"] == winner
 
 
 @pytest.mark.parametrize("all_pending", [False, True], ids=["explicit", "all"])
@@ -215,8 +227,9 @@ def test_wait_on_a_superseded_approval_reports_a_policy_answer(repo, cfg, consum
         consume=consume,
     )
 
-    spent = lifecycle.wait(repo, approval=sibling, timeout_s=0)
-    assert spent.exit == outcome.NOTHING
-    assert not spent.data["waitable"]
-    assert winner in spent.reason
-    assert ("is spent" if consume else "was approved by policy") in spent.reason
+    for ask in (sibling, winner):
+        result = lifecycle.wait(repo, approval=ask, timeout_s=0)
+        assert result.exit == outcome.NOTHING
+        assert not result.data["waitable"]
+        assert winner in result.reason
+        assert ("is spent" if consume else "was approved by policy") in result.reason
