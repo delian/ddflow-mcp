@@ -312,6 +312,8 @@ def _dispatch(  # noqa: PLR0913 -- one parameter per field of the worker spec
         if result:
             return SRES.result(Path(repo), lane, agent)
         return SR.status(Path(repo), lane, agent)
+    if verb == "resume":
+        return SR.resume(Path(repo), lane, task, agent)
     if verb == "wait":
         return SRES.wait(Path(repo), lane, timeout_s, agent)
     if verb == "stop":
@@ -321,7 +323,7 @@ def _dispatch(  # noqa: PLR0913 -- one parameter per field of the worker spec
         return O.refused(
             "spawn",
             "name a worker: --worker <harness> (the engine plans and acts), with --plan (a plan "
-            "only), or --run --template T --item I, `status|wait|stop <lane>`. Next: " + nxt,
+            "only), or --run --template T --item I, `status|wait|stop|resume <lane>`. Next: " + nxt,
             plan=None,
             text=f"spawn needs --worker, --run or a lane verb; next call: {nxt}",
         )

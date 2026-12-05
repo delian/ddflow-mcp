@@ -1075,6 +1075,7 @@ enabled = false
 max_total_budget_usd = 20.0
 kill_file = ".ddflow/local/spawn.off"
 event_log_bytes = 1000000
+max_resumes = 3
 allow_blocking = false
 keep_ended = 50
 brief_max_age_s = 604800
