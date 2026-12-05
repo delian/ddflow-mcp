@@ -336,7 +336,9 @@ def test_the_decision_names_the_item_it_offers():
 
 
 def test_an_offer_the_session_never_takes_is_parked_and_survives_the_operator_speaking(proj):
-    run_cli(proj, "task", "add", "Y-1", "--title", "more", "--globs", "src/y/*.py", "--priority", "500")
+    run_cli(
+        proj, "task", "add", "Y-1", "--title", "more", "--globs", "src/y/*.py", "--priority", "500"
+    )
     assert "claim X-1" in _stop(proj)["reason"]
     assert "claim X-1" in _stop(proj)["reason"]  # offered twice: continuation.max_reoffers
     _prompt(proj, "hello")  # the operator's prompt resets the count, not the parked offer
@@ -345,10 +347,12 @@ def test_an_offer_the_session_never_takes_is_parked_and_survives_the_operator_sp
     assert "claim Y-1" in third["reason"]
 
 
-def test_when_every_ready_item_is_parked_the_agent_may_stop(proj):
+def test_when_every_ready_item_is_parked_the_agent_may_stop_and_the_operator_is_told(proj):
     _stop(proj)
     _stop(proj)
-    assert _stop(proj) == {}
+    code, out, err = _hook(proj, "stop", {"session_id": "s-1"})
+    assert code == 0 and out.strip() == "", out
+    assert "X-1" in err and "parked" in err and "continue on" in err, err
 
 
 def test_parking_can_be_turned_off_and_the_on_phrase_clears_it(proj):
@@ -376,7 +380,9 @@ def test_a_parked_item_is_offered_again_once_it_has_left_and_returned_to_the_rea
 
 
 def test_an_item_overlapping_a_live_lease_of_another_agent_is_not_offered(proj):
-    run_cli(proj, "task", "add", "P-1", "--title", "parent", "--globs", "src/x/*.py", "--priority", "1")
+    run_cli(
+        proj, "task", "add", "P-1", "--title", "parent", "--globs", "src/x/*.py", "--priority", "1"
+    )
     code, out, err = run_cli(proj, "claim", "P-1", agent="someone-else")
     assert code == 0, out + err
     run_cli(proj, "task", "add", "F-1", "--title", "follow-up", "--globs", "src/x/sub/*.py")
@@ -402,7 +408,16 @@ def test_a_follow_up_of_an_unmerged_item_is_not_offered(proj):
     code, out, err = run_cli(proj, "claim", "P-2", agent="someone-else")
     assert code == 0, out + err
     code, out, err = run_cli(
-        proj, "task", "add", "F-2", "--title", "follow-up", "--needs", "P-2", "--globs", "src/f/*.py"
+        proj,
+        "task",
+        "add",
+        "F-2",
+        "--title",
+        "follow-up",
+        "--needs",
+        "P-2",
+        "--globs",
+        "src/f/*.py",
     )
     assert code == 0, out + err
     assert _stop(proj) == {}

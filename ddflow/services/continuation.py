@@ -205,11 +205,16 @@ def gather(
         offers={
             k: v
             for k, v in session.offers.items()
-            if k not in held and k in st.items and not st.items[k].removed and not st.items[k].terminal
+            if k not in held
+            and k in st.items
+            and not st.items[k].removed
+            and not st.items[k].terminal
         },
     )
+    parked: tuple[str, ...] = ()
     if cap > 0:
-        ready = tuple(i for i in ready if session.offers.get(i, 0) < cap)
+        parked = tuple(i for i in ready if session.offers.get(i, 0) >= cap)
+        ready = tuple(i for i in ready if i not in parked)
     if not held:
         step = reuse.next_for(repo, cfg, events, agent, ready)
         if step and step.item:
@@ -225,6 +230,8 @@ def gather(
         loop_guard_active=loop_guard_active,
         loop_guard=cfg.continuation.loop_guard,
         off_phrase=cfg.continuation.session_off_phrase,
+        on_phrase=cfg.continuation.session_on_phrase,
+        parked=parked,
     )
     return inp, session
 
