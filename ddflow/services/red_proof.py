@@ -51,6 +51,7 @@ from .red_proof_exec import (  # noqa: F401  (re-exported: the proof's helpers k
     GATE_ID,
     PARTIAL,
     PASSED,
+    _defers,
     _execute,
     _ignores_paths,
     _masked,
@@ -64,8 +65,6 @@ UNAVAILABLE = "unavailable"
 UNDETERMINED = "undetermined"
 #: Every changed file is a document and no test covers any: nothing to run (operator 2026-12-01).
 DOCUMENTS_ONLY = "documents-only"
-#: The named tests passed; the whole suite they could not narrow is left to the scheduled run
-#: (`[ci].full_suite_interval_s`, D-deferred-full-suite-2026-12-01): the change lands awaiting it.
 DEFERRED = "deferred"
 
 _NO_RUNNER = "no test runner reads the test command (see [test_runner])"
@@ -490,34 +489,16 @@ def _run_suite(
     return said
 
 
-def _defers(chosen: _Chosen, run: dict[str, Any], tree: Path, gdef: GateDef) -> bool:
-    """Whether the whole suite the change could not narrow is left to the scheduled run: the
-    deferral is on, named tests stand in for it, `[test_runner]` can read the suite later, and the
-    command is a whole, path-visible suite (what `_run_suite` requires of it too): a narrowed one
-    would settle the scheduled run's requests on a suite that never ran."""
-    cfg, runner = run.get("cfg"), run.get("runner")
-    return bool(
-        cfg is not None
-        and cfg.ci.full_suite_interval_s > 0
-        and runner is not None
-        and (chosen.own or chosen.covering)
-        and SS._runs_whole_suite(replace(gdef, id=GATE_ID))
-        and not _ignores_paths(gdef, tree, runner)
-    )
-
-
 def _closed(
     said: dict[str, Any], chosen: _Chosen, *, ran: int, passes: int, deferral: bool
 ) -> dict[str, Any]:
-    """The answer of the steps: a pass that verified nothing is no pass, and a pass whose whole
-    suite was left to the scheduled run is DEFERRED."""
+    """No test passed is no pass; a suite left to the scheduled run is DEFERRED."""
     if said.get("result") == PASSED and ran and not passes:
         # a tolerated red verifies nothing of the change: some test of it must have passed
         said.update(result=UNAVAILABLE, why=f"no test passed in {_some(said['tests'])}")
     elif said.get("result") == PASSED and chosen.unnarrowed and deferral:
         said.update(
-            result=DEFERRED,
-            why=f"the whole suite ({chosen.unnarrowed}) is left to the scheduled run",
+            result=DEFERRED, why=f"whole suite ({chosen.unnarrowed}) left to the scheduled run"
         )
     return said
 
@@ -716,8 +697,8 @@ def forge_merge_hold(
     refusal = MW.merge_verdict(cfg, state, item, proof=proof)[0]
     if not refusal and proof.result == DEFERRED:  # the forge's merge records no deferral
         refusal = (
-            f"the whole suite of {head_sha[:12]} is left to the scheduled run, which only "
-            f"`ddflow merge` records and schedules; run it, or wait until {base} is green {mode}"
+            f"the suite of {head_sha[:12]} is left to the scheduled run, which `ddflow merge` "
+            f"records; or wait until {base} is green {mode}"
         )
     if not refusal and tip() != before:
         refusal = (
