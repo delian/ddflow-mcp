@@ -519,8 +519,3 @@ def fail_fast(command: str, cfg=None, root: Path | None = None) -> bool:
     """Whether a test command stops at its first failure, as its runner reads it; a command no
     runner recognises is read as pytest's (the conservative reading: unreadable stops)."""
     return TRN.reader_for(command, cfg, root).stops_early(command)
-
-
-def is_compound(command: str, cfg=None, root: Path | None = None) -> bool:
-    """Whether an option appended at the end of ``command`` may not reach its runner."""
-    return not TRN.reader_for(command, cfg, root).appendable(command)
