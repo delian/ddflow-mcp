@@ -23,8 +23,20 @@ action `deferred`, `full`) runs it now.
 
 Every merge leaves a request (when the deferral is on and a `[test_runner]` adapter reads the
 unit_tests command); the requests live in `.ddflow/local/deferred.json`, changed under a file
-lock. After a merge leaves its request, the merge starts the scheduled run itself, detached, when one is
-due and the suite slot is idle (one at a time per checkout, claimed by a marker holding its pid);
-`ddflow ci deferred --run` starts it by hand or from cron. A tick from brief, session start and
-complete is still to come. `[ci].full_suite_bug_max` bounds the bugs one
+lock. **What defers.** Where a change would take the whole suite only because the selector cannot narrow
+it (test infrastructure, suite configuration, an unknown file type, a hub) and the deferral is on,
+the item's `ci` runs the always-run guards now and records itself PARTIAL ("awaiting the scheduled
+run"), never passed; a failing guard is a failure like any other. A partial of this kind is settled
+for completion and merge while it awaits. An explicit `[ci].command`, `--full`, `tests_scope =
+"full"`, a change git cannot describe, and a project with no guard to run in its place keep the
+whole suite. Only such an item requests a run when it merges (requests are also rebuilt from the
+awaiting gates if the store is lost). The run records the real outcome of each covered item's `ci`
+gate: passed, or failed for the merge the member search blames; one it could not decide stays
+partial and awaiting.
+
+**What starts the run.** The lazy tick that brief, session start, merge and complete already make
+starts it, detached, when one is due and the suite slot is idle; `ddflow ci deferred --run` starts
+it by hand or from cron. One run at a time per checkout: a claim marker names the run's pid, host
+and start time and holds for the CI command's budget (`[ci].timeout_s`, at least an hour), so a
+recycled pid or a dead run never blocks it for good. `[ci].full_suite_bug_max` bounds the bugs one
 failed run files; the failures of files left out are named in the first.

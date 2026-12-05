@@ -27,6 +27,7 @@ from ...services import flakes as FK
 from ...services import gates as G
 from ...services import suitelock as SL
 from ...services import testscope as TSC
+from ...services.gates import deferred_outcome as DO
 from ...services.gates import handrecord as HR
 from ...services.gates import kill_facts as KF
 from ...services.gates import measured as R
@@ -697,6 +698,10 @@ def record(  # noqa: PLR0913 -- one keyword per facet of a gate record; all keyw
     )
 
     result = "skipped" if skip else outcome
+    if gate == "ci" and evidence.ran_by and not skip:
+        # A ddflow run whose whole suite was left to the scheduled run: its pass awaits that run.
+        result, deferred_why = DO.settle_deferred(result, evidence.ci_scope)
+        reason = deferred_why or reason
     ev, bad = _evidence_fields(evidence, item, gate, approval_stamp)
     if bad is not None:
         return bad
