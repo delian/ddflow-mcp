@@ -21,9 +21,11 @@ from ..core.model import State
 from ..infra.log import EventLog
 from ..services import schedule_doctor as SDOC  # noqa: F401 -- registers the alerts stage
 from ..services import schedule_tick as ST
+from ..services import suitelock as SL
 from ..services import ticks as TK
 from ..services import triggers as TR
 from ..services import watches as _watch  # registers the watch stage
+from ..services.ci import deferred_run as DR
 from ._base import _load
 from .schedule import trigger_evaluate
 
@@ -55,6 +57,26 @@ def triggers_stage(env: ST.TickEnv, rep: ST.TickReport) -> None:
 ST.STAGES.register(triggers_stage, "triggers")
 
 
+def deferred_stage(env: ST.TickEnv, rep: ST.TickReport) -> None:
+    """Start the deferred whole-suite run when one is due and the suite slot is idle: the tick of
+    brief, session start, merge and complete (CI-main-deferred-full). Quiet when nothing awaits."""
+    if env.dry_run:
+        return
+    try:
+        if not DR.store_for(env.repo).requests():
+            return
+        rows, queued = SL.running(env.cfg)
+        rep.stages["deferred"] = DR.start_if_due(
+            env.repo, env.cfg, now=rep.now, idle=not rows and not queued
+        )
+    except ST.NONFATAL as exc:  # a tick never raises
+        ST.SF.raise_if_fatal(exc)
+        rep.notes.append(f"deferred run: {exc}")
+
+
+ST.STAGES.register(deferred_stage, "deferred")
+
+
 def schedule_tick(
     repo: Path,
     *,
@@ -81,6 +103,7 @@ def _worth_ticking(repo: Path, cfg: Config, st: State) -> bool:
         _has_triggers(repo)
         or (Path(repo) / _watch.WATCHES_DIR).is_dir()
         or ST.pending(repo, cfg, st, CLOCK.wall())
+        or bool(DR.store_for(repo).requests())
     )
 
 
@@ -99,6 +122,7 @@ def lazy(
         if dry_run or not (Path(repo) / ".ddflow").is_dir():
             return
         log, cfg, st = loaded or _load(repo, agent)
+        DR.rebuild_if_on(cfg, DR.store_for(repo), st.items, now=CLOCK.wall())  # a lost store
         if cfg.scheduler.tick != "lazy" or not _worth_ticking(Path(repo), cfg, st):
             return
         env = ST.TickEnv(Path(repo), cfg, log, CLOCK, via=via)

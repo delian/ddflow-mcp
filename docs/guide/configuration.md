@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1054 knobs across 102 sections, every one documented in place and listed, with its default
+1086 knobs across 104 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -149,8 +149,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=9caa7bb29bb4 -->
-<details><summary>All 1054 knobs across 102 sections</summary>
+<!-- ddflow:begin README/knobs sha=27bfec9b34b4 -->
+<details><summary>All 1086 knobs across 104 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -203,6 +203,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `baseline.measure` | `"auto"` | `auto` \| `off` |
 | `baseline.single_flight` | `"on"` | `on` \| `off` |
 | `baseline.max_behind` | `150` |  |
+| `baseline.count_patterns` | (long: see `ddflow config --explain`) |  |
 | `bugs.file_task` | `true` |  |
 | `bugs.phase` | `"bugs"` |  |
 | `bugs.lint_checks` | (long: see `ddflow config --explain`) |  |
@@ -259,6 +260,10 @@ README, so that a new knob never pushes the front door past its line limit.
 | `ci.on_merge` | `"fast"` | `off` \| `fast` \| `full` |
 | `ci.tests_scope` | `"selected"` | `selected` \| `full` |
 | `ci.suite_scope` | `"auto"` | `auto` \| `off` \| `required` |
+| `ci.full_suite_interval_s` | `14400` |  |
+| `ci.full_suite_max_wait_s` | `86400` |  |
+| `ci.full_suite_probe_max` | `40` |  |
+| `ci.full_suite_bug_max` | `5` |  |
 | `ci.covering_run_max` | `20` |  |
 | `ci.guard_budget_s` | `1200` |  |
 | `ci.guard_test_max_s` | `1.0` |  |
@@ -556,6 +561,8 @@ README, so that a new knob never pushes the front door past its line limit.
 | `lanes.release_max` | `4` |  |
 | `lanes.release_gates` | (long: see `ddflow config --explain`) |  |
 | `lanes.release_machine_gates` | `["standards"]` |  |
+| `lanes.chain_ledger` | `true` |  |
+| `lanes.chain_sticky` | `true` |  |
 | `lanes.chain_max_items` | `6` |  |
 | `lanes.chain_max_est_tokens` | `0` |  |
 | `lanes.chain_exclude_globs` | `[]` |  |
@@ -607,6 +614,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `lessons.verify_output_lines` | `12` |  |
 | `lessons.verify_load_ratio` | `1.0` |  |
 | `locks.mode` | `"enforce"` | `enforce` \| `log` \| `off` |
+| `locks.write_tools` | `[]` |  |
 | `locks.acquire` | `"declared"` | `declared` \| `lazy` |
 | `locks.hot_files` | `[]` |  |
 | `locks.undeclared_write` | `"warn"` | `block` \| `warn` \| `off` |
@@ -691,6 +699,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `merge_queue.auto_run` | `"on"` | `on` \| `off` |
 | `merge_queue.auto_run_after_s` | `120` |  |
 | `merge_queue.auto_run_max_parallel` | `1` |  |
+| `metrics.estimate_model` | `{}` |  |
 | `metrics.min_samples` | `10` |  |
 | `metrics.top` | `5` |  |
 | `metrics.runs_window_days` | `30` |  |
@@ -834,7 +843,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `pty_sup.call_timeout_s` | `5.0` |  |
 | `pty_sup.anchor_interval_s` | `900` |  |
 | `quality.max_file_bytes` | `30000` |  |
-| `quality.default_toml_max_bytes` | `40000` |  |
+| `quality.default_toml_max_bytes` | `41000` |  |
 | `quota.stale_after_s` | `900` |  |
 | `quota.claude_state` | `""` |  |
 | `quota.claude_projects` | `""` |  |
@@ -858,6 +867,13 @@ README, so that a new knob never pushes the front door past its line limit.
 | `records.correct_reason_max_chars` | `500` |  |
 | `records.correct_max_fields` | `8` |  |
 | `records.correct_batch_max` | `200` |  |
+| `recover.enabled` | `true` |  |
+| `recover.auto` | `"safe"` | `safe` \| `propose` |
+| `recover.max_attempts` | `2` |  |
+| `recover.grace_s` | `3600` |  |
+| `recover.breaker_failures` | `3` |  |
+| `recover.breaker_window_s` | `3600` |  |
+| `recover.abandon_stale_behind` | `0` |  |
 | `recovery.session_start` | `"propose"` | `propose` \| `auto` \| `off` |
 | `recovery.max_rows` | `6` |  |
 | `recovery.directive_chars` | `160` |  |
@@ -1133,6 +1149,22 @@ README, so that a new knob never pushes the front door past its line limit.
 | `swarm.remote_detail_chars` | `200` |  |
 | `sync.notify` | `"relevant"` | `off` \| `relevant` \| `all` |
 | `sync.relevant_commits` | `1` |  |
+| `test_runner.kind` | `"auto"` | `auto` \| `pytest` \| `go` \| `cargo` \| `jest` \| `ctest` \| `junit` \| `custom` |
+| `test_runner.match` | `""` |  |
+| `test_runner.narrow_command` | `""` |  |
+| `test_runner.collect_command` | `""` |  |
+| `test_runner.unlimited_failures` | `""` |  |
+| `test_runner.stops_by_default` | `false` |  |
+| `test_runner.stop_pattern` | `""` |  |
+| `test_runner.result_format` | `"auto"` | `auto` \| `go` \| `cargo` \| `jest` \| `ctest` \| `tap` \| `junit-xml` \| `json-lines` \| `regex` |
+| `test_runner.failure_regex` | `""` |  |
+| `test_runner.ignore_pattern` | `""` |  |
+| `test_runner.pass_regex` | `""` |  |
+| `test_runner.failed_exit` | `0` |  |
+| `test_runner.id_separator` | `" "` |  |
+| `test_runner.json_test_field` | `""` |  |
+| `test_runner.json_status_field` | `""` |  |
+| `test_runner.json_fail_value` | `""` |  |
 | `tmp.root` | `""` |  |
 | `tmp.allow_system` | `false` |  |
 | `tmp.max_bytes` | `5368709120` |  |

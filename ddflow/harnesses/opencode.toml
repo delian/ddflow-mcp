@@ -18,6 +18,7 @@ claude_md = "fallback"
 style = "plugin"
 file = ".opencode/plugins/"
 emitter = "silent"
+deny = "none"
 block = "throw"
 session_id = "sessionID"
 inject = ["session_start", "prompt"]

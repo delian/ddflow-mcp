@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..config import Config
+from ..config_sections.agent import family_for, family_name_of
 from ..core import clock
 from ..core.digest import content_digest
 from ..infra import fsio, proc
@@ -313,8 +314,8 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     where = Path(a.repo).resolve()
     wait_s, base = a.wait_s, a.base
+    cfg = Config.load(where)
     if wait_s is None or not base:
-        cfg = Config.load(where)
         wait_s = cfg.gates.standards_wait_s if wait_s is None else wait_s
         base = base or cfg.worktree.base_ref or W.default_branch(W.repo_root(where))
     r = run_job(where, a.job, wait_s) if a.job is not None else run(where, base, wait_s)
@@ -324,8 +325,19 @@ def main(argv: list[str] | None = None) -> int:
     if r.job is not None:
         print(f"roborev job: {r.job}")
     if r.reviewer:
+        hint = (
+            ""
+            if family_for(r.reviewer, cfg.agent.families)
+            or family_name_of(r.reviewer, cfg.agent.families)
+            else (
+                f"\nfamily: unrecognised for {r.reviewer!r}; a gate record with this --model is "
+                f"refused as an unknown reviewer. Map its name to a family under "
+                f"[agent].families in the config, or record the underlying model's name."
+            )
+        )
         print(
             f"reviewer: {r.reviewer} (the model roborev ran the job with, else its agent; pass it as --model)"
+            + hint
         )
         verdict = "passed" if r.outcome == "clean" else "failed"
         if r.outcome in ("clean", "findings"):

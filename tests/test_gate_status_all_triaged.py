@@ -13,11 +13,14 @@ from __future__ import annotations
 import stat
 from pathlib import Path
 
+import pytest
 from conftest import run_cli
 from helpers import git as _git
 
 import ddflow.api.review as api
 import ddflow.services.gates.outcomes as gate_outcomes
+from ddflow.config import Config
+from ddflow.core.model import GateRecord, Item, State
 
 
 def _setup(repo: Path, tmp_path: Path) -> None:
@@ -121,3 +124,40 @@ def test_cleared_confirmed_failed_review_keeps_its_answered_status(monkeypatch):
         lambda *_: "",  # a later delta cleared the confirmation
     )
     assert notes == {"critic": "all findings triaged: not blocking"}
+
+
+@pytest.mark.parametrize(
+    ("required", "measured", "next_gate"),
+    [
+        (False, True, "merge"),
+        (True, True, "ci"),
+        (False, False, "ci"),
+    ],
+    ids=["advisory-measured", "required-measured", "advisory-unmeasured"],
+)
+def test_gate_status_preserves_partial_ci_and_selects_the_actionable_gate(
+    required, measured, next_gate
+):
+    cfg = Config()
+    cfg.gates.task_pipeline = ["ci", "merge"]
+    cfg.gates.required = ["ci", "merge"] if required else ["merge"]
+    test_id = "tests/test_example.py::test_example"
+    evidence = (
+        {
+            "baseline": {
+                "red": True,
+                "ids": [test_id],
+                "auto": {"accepted": False, "ids": [test_id]},
+            }
+        }
+        if measured
+        else {}
+    )
+    item = Item("T1", "task", gates={"ci": GateRecord("ci", "partial", evidence=evidence)})
+
+    status = gate_outcomes.status(State(items={item.id: item}), cfg, item.id)
+
+    assert status.rows == [("ci", "partial"), ("merge", "")]
+    assert status.partial == ["ci"]
+    assert status.blocked_by == []
+    assert status.current == next_gate

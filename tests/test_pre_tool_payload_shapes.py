@@ -112,6 +112,37 @@ def test_the_door_allows_a_write_inside_the_lease(repo, monkeypatch, shape):
     assert data["result"] == "allowed"
 
 
+def test_configured_writer_reaches_project_lease_check(repo, monkeypatch, shape):
+    monkeypatch.setenv("DDFLOW_LOCKS_WRITE_TOOLS", '["FixtureWriter"]')
+    checked = []
+
+    def verdict(repo, agent, paths, cwd, **kwargs):
+        checked.extend(paths)
+        return 0, ""
+
+    monkeypatch.setattr(CK, "verdict", verdict)
+    data = _run(repo, "FixtureWriter", shape({"path": "fixtures/sample.txt"}))
+
+    assert data["result"] == "allowed"
+    assert checked == ["fixtures/sample.txt"]
+
+
+def test_configured_writer_reaches_lane_lease_check(repo, monkeypatch):
+    monkeypatch.setenv("DDFLOW_LOCKS_WRITE_TOOLS", '["FixtureWriter"]')
+    checked = []
+
+    def verdict(root, agent, paths, cwd, worktree):
+        checked.extend(paths)
+        return 0, ""
+
+    monkeypatch.setattr(CK, "verdict", verdict)
+    payload = _payload("FixtureWriter", {"path": "fixtures/sample.txt"}, str(repo))
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+
+    assert CK.main(["--repo", str(repo), "--agent", "lane-1"]) == 0
+    assert checked == ["fixtures/sample.txt"]
+
+
 def test_the_door_judges_a_forbidden_command(repo, shape):
     data = _run(repo, "bash", shape({"command": "git push origin main"}))
     assert data["result"] in ("denied", "not enforceable")
@@ -128,3 +159,77 @@ def test_the_lane_check_refuses_a_camel_case_write(repo, monkeypatch, capsys, sh
     monkeypatch.setattr("sys.stdin", io.StringIO(stdin))
     assert CK.main(["--repo", str(repo), "--agent", "lane-1"]) == CK.REFUSE
     assert "outside the item's lease globs" in capsys.readouterr().err
+
+
+def _grok_payload(tool, tool_input, cwd="/x"):
+    return {
+        "hookEventName": "PreToolUse",
+        "sessionId": "s-1",
+        "cwd": cwd,
+        "workspaceRoot": cwd,
+        "toolName": tool,
+        "toolInput": tool_input,
+    }
+
+
+def _run_grok(repo, tool, tool_input):
+    return AS.hooks(
+        repo,
+        action="run",
+        event="pre_tool",
+        harness="grok",
+        agent="lane-1",
+        stdin=json.dumps(_grok_payload(tool, tool_input, str(repo))),
+    ).data
+
+
+@pytest.mark.parametrize("tool", ["Write", "Edit", "create_file"])
+def test_grok_write_tool_names_its_path(tool):
+    assert CK.paths_of(_grok_payload(tool, {"file_path": "src/b.py"})) == ["src/b.py"]
+
+
+@pytest.mark.parametrize("tool", ["Read", "View", "Grep", "Glob", "read_file"])
+def test_grok_read_tool_names_no_path(tool):
+    assert CK.paths_of(_grok_payload(tool, {"file_path": "src/b.py"})) == []
+
+
+def test_grok_door_refuses_write_outside_the_lease(repo, monkeypatch):
+    monkeypatch.setattr(CK, "_mine", lambda repo, agent: (["src/a.py"], []))
+    data = _run_grok(repo, "Write", {"file_path": str(repo / "src/b.py")})
+    assert data["result"] == "denied"
+    assert "outside the item's lease globs" in data["note"]
+    assert json.loads(data["stdout"]) == {"decision": "deny", "reason": data["note"]}
+
+
+def test_grok_door_allows_write_inside_the_lease(repo, monkeypatch):
+    monkeypatch.setattr(CK, "_mine", lambda repo, agent: (["src/a.py"], []))
+    data = _run_grok(repo, "Write", {"file_path": str(repo / "src/a.py")})
+    assert data["result"] == "allowed"
+
+
+def test_grok_door_refuses_forbidden_command(repo):
+    data = _run_grok(repo, "Bash", {"command": "git push origin main"})
+    assert data["result"] == "denied"
+    assert "git push" in data["note"]
+    assert json.loads(data["stdout"]) == {"decision": "deny", "reason": data["note"]}
+
+
+def test_grok_door_allows_ordinary_command(repo):
+    assert _run_grok(repo, "Bash", {"command": "git status"})["result"] == "allowed"
+
+
+def test_grok_lane_check_refuses_tool_input_write(repo, monkeypatch, capsys):
+    monkeypatch.setattr(CK, "_mine", lambda repo, agent: (["src/a.py"], []))
+    stdin = json.dumps(_grok_payload("Edit", {"file_path": "src/b.py"}, str(repo)))
+    monkeypatch.setattr("sys.stdin", io.StringIO(stdin))
+    assert CK.main(["--repo", str(repo), "--agent", "lane-1"]) == CK.REFUSE
+    assert "outside the item's lease globs" in capsys.readouterr().err
+
+
+def test_write_tool_cannot_bypass_with_command_view():
+    assert CK.paths_of(_grok_payload("Write", {"file_path": "src/b.py", "command": "view"})) == [
+        "src/b.py"
+    ]
+    assert CK.paths_of(
+        {"tool_name": "Write", "tool_input": {"file_path": "src/b.py", "command": "view"}}
+    ) == ["src/b.py"]
