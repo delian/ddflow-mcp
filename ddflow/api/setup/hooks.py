@@ -381,6 +381,15 @@ _HOOK_HANDLERS = {
 }
 
 
+def refusal_exit(harness: str, data: dict[str, Any]) -> int:
+    """The process exit of one `hooks run` reply: 2 for a refusal under a dialect that refuses by
+    exit code (`[hooks] deny = "exit2"`); 0 for every other run, and for a dry run."""
+    if data.get("dry_run") or data.get("result") != "denied":
+        return 0
+    plan = HI.plan_for(harness)
+    return HI.deny_exit_code(plan) if plan is not None else 0
+
+
 def _run_hook(
     repo: Path, event: str, harness: str, agent: str, stdin: str, *, dry_run: bool = False
 ) -> O.Outcome:
