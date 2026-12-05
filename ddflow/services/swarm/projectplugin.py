@@ -215,5 +215,5 @@ def uninstall(path: Path) -> str:
         raise FileExistsError(f"{path} exists and is not a ddflow plugin; not removing it")
     if not state:
         return f"no ddflow project plugin at {path}; nothing to remove"
-    path.unlink()
+    path.unlink(missing_ok=True)
     return f"removed the ddflow project plugin {path}"
