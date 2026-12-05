@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shlex
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -39,6 +40,11 @@ def _ok(outcome):
 def _configure(repo, *pairs):
     error, _ = write_config(repo, list(pairs))
     assert not error
+
+
+def _unit_tests_gate_config(executable):
+    command = json.dumps(shlex.join((executable, "check.py")))
+    return f"[gate.unit_tests]\ncommand = {command}\n"
 
 
 def _fake_fleet(monkeypatch):
@@ -283,6 +289,12 @@ def _assert_completed(master, expected, holder, waiter):
     assert "13 knobs" in (master.repo / "pin.txt").read_text(encoding="utf-8")
 
 
+def test_unit_tests_gate_toml_preserves_portable_interpreter_paths():
+    for executable in (r"C:\Python313\python.exe", "/tmp/o'brien/python", "/tmp/🐍/python"):
+        config = tomllib.loads(_unit_tests_gate_config(executable))
+        assert config["gate"]["unit_tests"]["command"] == shlex.join((executable, "check.py"))
+
+
 @pytest.mark.timeout(1800)
 def test_fake_master_drains_twelve_proposed_items_and_integrates_their_pins(proj, monkeypatch):  # noqa: F811
     _configure(
@@ -293,8 +305,7 @@ def test_fake_master_drains_twelve_proposed_items_and_integrates_their_pins(proj
         ("worktree.auto_sync", "false"),
         ("gates.unit_tests_scope", "full"),
     )
-    command = json.dumps(shlex.join((sys.executable, "check.py")))
-    error, _ = append_config(proj, f"[gate.unit_tests]\ncommand = {command}\n")
+    error, _ = append_config(proj, _unit_tests_gate_config(sys.executable))
     assert not error
     _fake_fleet(monkeypatch)
     expected = _workload(proj)
