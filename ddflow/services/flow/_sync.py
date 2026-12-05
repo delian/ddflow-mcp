@@ -503,6 +503,8 @@ def _apply(
     try:
         # The target's tip BEFORE the forge merges: where a rebase's commits will start.
         base_before = _remote_tip(repo, cfg, info.base)
+        if _base_off_proof(it, info, proved, base_before, rep):
+            return
         forge.merge(
             info.number, strategy=cfg.worktree.merge_strategy, head_sha=info.head_sha, auto=False
         )
@@ -527,6 +529,24 @@ def _apply(
         log.append("pr.synced", it.id, qdata)
         rep.changes.append(Change(it.id, "queued", _queue_detail(after), after.url))
     rep.waiting.append({**_waiting(it.id, after), "queued": True})
+
+
+def _base_off_proof(
+    it: Item, info: FG.PRInfo, proved: dict[str, str], base_before: str, rep: SyncReport
+) -> bool:
+    """True (the request reported waiting) when the base tip read right before the forge call
+    is not the tip the standalone proof ran on (moved, or unreadable)."""
+    tip = proved.get("tip", "")
+    if not tip or base_before == tip:
+        return False
+    row = _waiting(it.id, info)
+    why = (
+        f"{info.base} is not at {tip[:12]}, where {info.head_sha[:12]} passed standalone "
+        "(moved, or unreadable); it is run again at the next sync"
+    )
+    row["note"] = "; ".join(x for x in (row.get("note", ""), why) if x)
+    rep.waiting.append(row)
+    return True
 
 
 def _report_unproved_base(

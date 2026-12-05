@@ -53,3 +53,18 @@ def test_a_landing_on_another_base_than_the_proved_one_is_reported(monkeypatch) 
     rep = SyncReport()
     S._report_unproved_base(None, Config(), info, {}, rep, "T1")
     assert not rep.changes
+
+
+def _off(monkeypatch, proved: dict, base_before: str):
+    monkeypatch.setattr(S, "_waiting", lambda item, info: {"item": item})
+    info = SimpleNamespace(base="main", head_sha="c" * 40)
+    rep = SyncReport()
+    return S._base_off_proof(SimpleNamespace(id="T1"), info, proved, base_before, rep), rep
+
+
+def test_the_last_read_before_the_forge_call_holds_a_base_off_the_proof(monkeypatch) -> None:
+    for seen in (MOVED, ""):  # moved, or unreadable
+        held, rep = _off(monkeypatch, {"tip": PROVED}, seen)
+        assert held and rep.waiting
+    assert not _off(monkeypatch, {"tip": PROVED}, PROVED)[0]
+    assert not _off(monkeypatch, {}, MOVED)[0]  # no proof was needed: nothing to compare
