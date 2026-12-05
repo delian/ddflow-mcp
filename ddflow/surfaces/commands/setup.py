@@ -561,7 +561,7 @@ def cmd_hooks(a, c: Ctx) -> int:
             print(out.data["stdout"])
         if out.data["note"] and not c.json:
             print(out.data["note"], file=sys.stderr)
-        return OK if c.json else A.refusal_exit(harness, out.data)
+        return A.refusal_exit(harness, out.data)
     harness = getattr(a, "harness", "") or ""
     out = A.hooks(
         c.repo,

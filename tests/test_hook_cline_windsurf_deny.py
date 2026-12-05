@@ -108,3 +108,27 @@ def test_the_cli_exits_two_on_a_windsurf_denial_and_zero_otherwise(repo, monkeyp
     assert "git push" in capsys.readouterr().err
     pay["tool_info"]["command_line"] = "git status"
     assert S.cmd_hooks(A, c) == 0
+
+
+def test_the_exit_two_holds_under_json_output_too(repo, monkeypatch, capsys):
+    """Output formatting must not turn a refusal into a success: --json keeps exit 2."""
+    from ddflow.surfaces.commands import setup as S
+
+    class A:
+        hooks_cmd = "run"
+        hook_event = "pre_tool"
+        harness = "windsurf"
+        dry_run = False
+
+    emitted = []
+
+    class C:
+        json = True
+        requested_agent = "lane-1"
+        out = staticmethod(lambda text, data=None: emitted.append(data))
+
+    C.repo = repo
+    pay = {**WINDSURF_PUSH, "tool_info": {"command_line": "git push", "cwd": str(repo)}}
+    monkeypatch.setattr(S, "_hook_stdin", lambda: json.dumps(pay))
+    assert S.cmd_hooks(A, C) == 2
+    assert emitted[0]["result"] == "denied"
