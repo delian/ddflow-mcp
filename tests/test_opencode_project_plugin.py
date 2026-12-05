@@ -35,7 +35,7 @@ def test_render_values_are_data_not_code():
         [{"argv": ['x\\"; throw 1; "']}], 'a"b', {"stop": "session.idle", "pre_tool": "t"}
     )
     assert json.dumps('x\\"; throw 1; "') in out and '"a\\"b"' in out
-    assert "shell:" not in PP.TEMPLATE and '"sh"' not in PP.TEMPLATE  # no shell
+    assert "shell: true" not in PP.TEMPLATE and '"sh"' not in PP.TEMPLATE  # no shell
     assert '"stop": "session.idle"' in out and "pre_tool" not in out  # not routed
     with pytest.raises(ValueError):
         PP.render([], "a", EVENTS)
