@@ -45,7 +45,22 @@ def test_without_the_marker_the_real_evidence_stays_different():
     """What the recorded gate had: no failed_details, only the cut reason on both sides."""
     out = f"FAILED {TID} - {FX['branch_reason']}\n"
     ev = GR.output_evidence(out)
-    assert "failed_details" not in ev
+    assert "failed_details" not in ev and "..." in ev["failed_reasons"][TID]
+    base = GR.output_evidence(out.replace("32985", "32986"))
+    assert BR._differs(TID, BR._failure_sigs(ev), BR._base_signatures(base, [TID]))
+
+
+def test_the_printed_marker_wins_over_the_capped_tail_of_the_same_output():
+    capped = ["AssertionError: r-small-files:", "ddflow/api/gates/_run.py is 32985 bytes"]
+    out = (
+        f"1 failing test(s):\n  FAILED {TID} - {FX['branch_reason']}\n"
+        "=== FAILURES ===\n___ test_no_new_oversized_file_and_no_baselined_file_grew ___\n"
+        + "\n".join("E   " + x for x in capped)
+        + "\n"
+        + CM.details_line({TID: FX["branch_lines"]})
+        + "\n"
+    )
+    assert GR.output_evidence(out)["failed_details"][TID] == FX["branch_lines"]
 
 
 def test_an_oversized_or_malformed_marker_is_ignored():

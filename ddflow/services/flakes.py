@@ -127,10 +127,10 @@ def failure_evidence(text: str) -> dict[str, Any]:
     if tails:
         ev["failure_tails"] = tails
     # The whole lines of a reason pytest cut (B17ded97c5f): read from the sections of ``text``,
-    # else from the details line a `ddflow ci run` printed, whose own output keeps only capped
+    # and the details line a `ddflow ci run` printed wins, since its own output keeps only capped
     # tails (B3747ef9738).
     printed = {i: v for i, v in parse_details(text).items() if i in reasons}
-    if details := {**printed, **failure_details(text, reasons)}:
+    if details := {**failure_details(text, reasons), **printed}:
         ev["failed_details"] = details
     return {**ev, **errors}
 
