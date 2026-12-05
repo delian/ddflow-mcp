@@ -88,7 +88,7 @@ _JEST = re.compile(r"^●\s+(?P<id>.+?)\s*$")
 
 
 def jest(text: str) -> list[Row]:
-    """Failing tests (`● suite › test`). The `● Console` header of captured output is not one,
+    """Failing tests (`● suite > test`). The `● Console` header of captured output is not one,
     but a test of that name is: the header is followed by a `console.*` line (or another
     marker), a failure by its message."""
     out: list[Row] = []
