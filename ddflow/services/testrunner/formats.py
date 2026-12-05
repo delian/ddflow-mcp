@@ -88,12 +88,20 @@ _JEST = re.compile(r"^●\s+(?P<id>.+?)\s*$")
 
 
 def jest(text: str) -> list[Row]:
+    """Failing tests (`● suite › test`). The `● Console` header of captured output is not one,
+    but a test of that name is: the header is followed by a `console.*` line (or another
+    marker), a failure by its message."""
     out: list[Row] = []
-    for raw in text.splitlines():
-        line = raw.strip()
-        noise = line == "● Console" or line.startswith("● Test suite failed to run")
-        if (m := _JEST.match(line)) and not noise:
-            out.append(_row(m["id"]))
+    lines = [raw.strip() for raw in text.splitlines()]
+    for i, line in enumerate(lines):
+        m = _JEST.match(line)
+        if not m or line.startswith("● Test suite failed to run"):
+            continue
+        if line == "● Console":
+            after = next((ln for ln in lines[i + 1 :] if ln), "")
+            if not after or after.startswith(("console.", "●")):
+                continue
+        out.append(_row(m["id"]))
     return out
 
 

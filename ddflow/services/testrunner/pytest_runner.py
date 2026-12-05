@@ -365,7 +365,12 @@ class PytestRunner:
         return pytest_failures(text)
 
     def ran_nothing(self, text: str) -> bool:
-        return False  # pytest says so itself: exit 5 when no test was collected
+        """True for a summary that says no test ran (`no tests ran`, or counts of zero); pytest
+        also exits 5 for it, which the callers read first."""
+        if re.search(r"\bno tests ran\b", text):
+            return True
+        found = counts_of(last_count_line(text))
+        return bool(found) and sum(found.values()) == 0
 
     def unfiltered(self, command: str) -> str:
         return f"{command} -m ''"

@@ -487,3 +487,33 @@ def test_round_seven_readings():
     activate(_Cfg)
     assert [r["id"] for r in other_failures('{"name":"case","status":"bad"}\n')] == ["case"]
     activate(None)
+
+
+def test_a_quoted_separator_is_not_the_option_terminator():
+    from ddflow.services.testrunner.declared import _with_option
+
+    quoted = "cargo test -k 'a -- b'"
+    assert _with_option(quoted, "--no-fail-fast") == f"{quoted} --no-fail-fast"
+    assert _with_option("cargo test -- --nocapture", "--no-fail-fast") == (
+        "cargo test --no-fail-fast -- --nocapture"
+    )
+    mixed = "cargo test -k 'a -- b' -- --nocapture"
+    assert _with_option(mixed, "--no-fail-fast") == (
+        "cargo test -k 'a -- b' --no-fail-fast -- --nocapture"
+    )
+
+
+def test_a_jest_test_named_console_is_a_failure_but_the_console_header_is_not():
+    from ddflow.services.testrunner.formats import jest
+
+    header = "  ● Console\n\n    console.log\n      hello\n\n  ● Dashboard > renders\n"
+    assert [r["id"] for r in jest(header)] == ["Dashboard > renders"]
+    failed = "  ● Console\n\n    expect(received).toBe(expected)\n\n      Expected: 1\n"
+    assert [r["id"] for r in jest(failed)] == ["Console"]
+
+
+def test_pytest_reads_a_run_that_collected_nothing_as_ran_nothing():
+    assert PYTEST.ran_nothing("============ no tests ran in 0.01s ============\n")
+    assert PYTEST.ran_nothing("0 passed in 0.01s\n")
+    assert not PYTEST.ran_nothing("2 passed in 0.01s\n")
+    assert not PYTEST.ran_nothing("")
