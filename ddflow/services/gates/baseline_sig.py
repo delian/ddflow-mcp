@@ -87,3 +87,23 @@ def failure_sig(ev: dict[str, Any], test_id: str) -> str:
         return reason
     lines = _without_repr(list((ev.get("failed_details") or {}).get(test_id) or []))
     return "\n".join(lines) if len(lines) >= _MIN_LINES else reason
+
+
+def uncompared_why(
+    ids: list[str],
+    known: dict[str, bool],
+    before: dict[str, str] | None,
+    onbase: dict[str, str] | None,
+) -> dict[str, str]:
+    """Why each id whose failure text was missing on a side was not compared ({id: reason})."""
+    out: dict[str, str] = {}
+    for i in ids:
+        if (before or {}).get(i) and (onbase or {}).get(i):
+            continue
+        if not known.get(i):
+            out[i] = "passes on the base (or was not measured there): no base failure text"
+        elif not (before or {}).get(i):
+            out[i] = "no failure text was kept for it on the branch"
+        else:
+            out[i] = "no failure text was kept for it on the base"
+    return out

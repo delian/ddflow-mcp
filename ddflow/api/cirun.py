@@ -205,6 +205,16 @@ def _auto_fix_ruff(repo: Path, cfg, st, item: str, res: CI.Result, data: dict) -
         data["corrections"] = {"ruff": ruff, **ready}
 
 
+def _marker_lines(data: dict, res) -> None:
+    """The scope, run and details lines a ci gate reads from the printed output."""
+    if res.scope:
+        data["scope_line"] = CM.marker_line(res.scope)
+    if res.run:
+        data["run_line"] = CM.run_line(res.run)
+    if line := CM.details_line((res.failures or {}).get("failed_details")):
+        data["details_line"] = line
+
+
 def _keep_failing_ids(repo: Path, res) -> dict:
     """The evidence caps the list of failing tests; the whole one is kept aside (read by
     `gate_baseline` to measure a red ci against the base), with a note when it cannot be."""
@@ -352,10 +362,7 @@ def run(
         data["output_log"] = kept
     data.update(_keep_failing_ids(repo, res))
     _note_unmeasured_baseline(item, data, res.checks, in_ci_gate=in_ci_gate)
-    if res.scope:
-        data["scope_line"] = CM.marker_line(res.scope)
-    if res.run:
-        data["run_line"] = CM.run_line(res.run)
+    _marker_lines(data, res)
     _auto_fix_ruff(repo, cfg, st, item, res, data)
     if _should_record_item_gate(item, command, in_ci_gate, full, record_full):
         why = _record_gate(repo, item, res, agent, called_from, data)
