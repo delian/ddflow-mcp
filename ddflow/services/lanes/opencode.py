@@ -34,6 +34,7 @@ from ...infra import proc as P
 from .. import harnessreg, mcpconfig, modelreg
 from .. import lane_iolog_view as IV
 from .. import tmproot as TR
+from .. import tmpspill as TS
 from ..engines import stream_map
 from ..lane_driver import (
     LaunchSpec,
@@ -279,6 +280,7 @@ class LanePrep:
     hooks: LH.Prepared
     endpoint: E.Prepared
     home: Path
+    notes: tuple[str, ...] = ()  #: what the launch reports (an unrelocatable tool-output spill)
 
     @property
     def level(self) -> str:
@@ -346,7 +348,16 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
         io_log=IV.for_launch(repo, cfg or Config(), agent),
         **opts,
     )
-    return LanePrep(b, spec, hooks, ep, home)
+    return LanePrep(
+        b,
+        spec,
+        hooks,
+        ep,
+        home,
+        tuple(
+            n for n in (TS.gap(cfg or Config(), b.name, TR.is_system(repo, cfg or Config())),) if n
+        ),
+    )
 
 
 def cleanup(home: Path) -> str:
