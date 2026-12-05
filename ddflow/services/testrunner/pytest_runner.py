@@ -369,7 +369,7 @@ class PytestRunner:
         also exits 5 for it, which the callers read first."""
         last = next((ln for ln in reversed(text.splitlines()) if ln.strip()), "")
         if re.match(
-            r"^\W*no tests ran in [\d.]+s\b", last
+            r"^\W*no tests ran\b[^\n]* in [\d.]+s\b", last
         ):  # the summary line, not a test's own output
             return True
         found = counts_of(last_count_line(text))

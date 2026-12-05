@@ -515,6 +515,7 @@ def test_a_jest_test_named_console_is_a_failure_but_the_console_header_is_not():
 def test_pytest_reads_a_run_that_collected_nothing_as_ran_nothing():
     assert PYTEST.ran_nothing("============ no tests ran in 0.01s ============\n")
     assert PYTEST.ran_nothing("0 passed in 0.01s\n")
+    assert PYTEST.ran_nothing("=== no tests ran, 1 warning in 0.02s ===\n")
     assert not PYTEST.ran_nothing("2 passed in 0.01s\n")
     assert not PYTEST.ran_nothing("")
 
