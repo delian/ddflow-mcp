@@ -317,3 +317,7 @@ def test_evidence_shapes_are_distinct_and_mixups_fail_clearly(repo):
     with pytest.raises(TypeError, match="guard evidence"):
         SR.guard_facts(log, cfg, guard_evidence={})
     assert SR.guard_facts(log, cfg, guard_evidence=({}, {}), now=1)["undated_items"] == []
+
+
+def test_guarded_expiry_has_a_docstring():
+    assert REPORTING._guarded_expiry.__doc__
