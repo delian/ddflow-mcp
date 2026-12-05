@@ -31,6 +31,7 @@ from ..core.digest import content_digest
 from ..infra import worktree as W
 from . import baseline_store as BS
 from . import ci as CI
+from .ci import deferred_run as DR
 from .gates.defs import load_gates
 
 GREEN = "green"
@@ -572,8 +573,6 @@ def _awaiting_run(repo: Path, cfg: Any, state: MainState) -> MainState:
     the run is what will settle it. Never raises; a store that cannot be read says nothing."""
     if state.state != UNKNOWN or cfg.ci.full_suite_interval_s <= 0:
         return state
-    from .ci import deferred_run as DR  # late: it reads the gates, which read this module
-
     try:
         pending = DR.store_for(repo).requests()
     except OSError:
