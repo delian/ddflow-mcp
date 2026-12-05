@@ -201,3 +201,21 @@ def test_an_unreadable_store_is_said_not_read_as_nothing_pending(repo):
     state = MW.current(repo, Config.load(repo), _load(repo, "")[2])
     assert state.state == MW.UNKNOWN
     assert "cannot be read" in state.line()
+
+
+def test_the_scheduled_run_is_unavailable_when_the_head_config_ignores_tests(repo, monkeypatch):
+    from ddflow.api import cirun
+    from ddflow.services.gates import runner as GR
+
+    run_cli(repo, "init")
+    run_cli(repo, "config", "gate.unit_tests.command", "pytest -q")
+    head = _git(repo, "rev-parse", "HEAD")
+    D.Store(repo / ".ddflow" / "local" / "deferred.json").add(D.Request("T1", head, 1.0))
+    ran: list[str] = []
+    monkeypatch.setattr(cirun, "_ignores_paths", lambda gate, tree, runner: True)
+    monkeypatch.setattr(GR, "run_command_gate", lambda *a, **k: ran.append("x") or ("passed", {}))
+    out = cirun.deferred(repo, run=True)
+    assert not ran and out.exit != 0  # nothing ran, so nothing was settled as passed
+    assert [r.item for r in D.Store(repo / ".ddflow" / "local" / "deferred.json").requests()] == [
+        "T1"
+    ]

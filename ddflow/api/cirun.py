@@ -31,6 +31,7 @@ from ..services.gates import suite_shape as SS
 from ..services.gates.deferred_outcome import awaits_deferred_run
 from ..services.gates.defs import GateDef, load_gates
 from ..services.gates.handrecord import CI_RUN
+from ..services.red_proof_exec import _ignores_paths
 from ..services.schedule import record_count_cadence
 from ._base import _load
 from ._dedupe import Answer
@@ -496,8 +497,14 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         with merge_tree(repo, head, "") as (tree, why):
             if tree is None:
                 return "unavailable", {"reason": str(why)}, ""
+            gate = GateDef(
+                id="deferred_full", command=cmd, env=dict(env), timeout_s=DR.budget_s(cfg)
+            )
+            if runner is not None and _ignores_paths(gate, tree, runner):
+                # the head's config leaves tests out: a pass would settle merges on a partial run
+                return "unavailable", {"reason": "the test config of the head ignores tests"}, ""
             outcome, ev = GR.run_command_gate(
-                GateDef(id="deferred_full", command=cmd, env=dict(env), timeout_s=DR.budget_s(cfg)),
+                gate,
                 tree,
                 cfg=cfg,
                 keep_output=lambda out: outputs.append(out) or "",

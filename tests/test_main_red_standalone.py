@@ -1100,3 +1100,22 @@ def test_a_command_narrowed_to_files_never_defers_the_whole_suite(repo: Path) ->
     run_cli(repo, "config", "ci.full_suite_interval_s", "14400")
     code, said = _merge(repo, "T1", CALC_OK)
     _held(repo, code, said, "narrowed")  # unavailable, never a deferral that nothing could settle
+
+
+def test_a_forge_merge_is_held_when_the_proof_defers_the_whole_suite(repo: Path) -> None:
+    _hub_project(repo)
+    run_cli(repo, "config", "ci.full_suite_interval_s", "14400")
+    cfg = Config.load(repo)
+    base = _git(repo, "rev-parse", "main")
+    head = _branch(repo, "hubby", CALC_OK)
+    held, proof = RP.forge_merge_hold(
+        repo,
+        cfg,
+        _state(repo),
+        "T1",
+        base="main",
+        head_sha=head,
+        tip=lambda: base,
+        queued=lambda: False,
+    )
+    assert proof.result == "deferred" and "scheduled run" in held  # no bookkeeping on the forge

@@ -714,6 +714,11 @@ def forge_merge_hold(
         **run,
     )
     refusal = MW.merge_verdict(cfg, state, item, proof=proof)[0]
+    if not refusal and proof.result == DEFERRED:  # the forge's merge records no deferral
+        refusal = (
+            f"the whole suite of {head_sha[:12]} is left to the scheduled run, which only "
+            f"`ddflow merge` records and schedules; run it, or wait until {base} is green {mode}"
+        )
     if not refusal and tip() != before:
         refusal = (
             f"{base} moved during the standalone run of {head_sha[:12]}; it is run again at the "
