@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .gates import runner as G
+from .gates import suite_shape as SS
 from .gates.defs import GateDef
 
 PASSED = "passed"
@@ -25,6 +26,22 @@ def _ignores_paths(gdef: GateDef, tree: Path, runner: Any) -> bool:
     """Whether the command or the runner's config leaves tests out of the run: such a suite is
     narrowed, and the runner does not count what it ignored."""
     return runner.hides_paths(gdef.command, gdef.env, tree)
+
+
+def _defers(chosen: Any, run: dict[str, Any], tree: Path, gdef: GateDef) -> bool:
+    """Whether the whole suite the change could not narrow is left to the scheduled run: the
+    deferral is on, named tests stand in for it, `[test_runner]` can read the suite later, and the
+    command is a whole, path-visible suite (what `_run_suite` requires of it too): a narrowed one
+    would settle the scheduled run's requests on a suite that never ran."""
+    cfg, runner = run.get("cfg"), run.get("runner")
+    return bool(
+        cfg is not None
+        and cfg.ci.full_suite_interval_s > 0
+        and runner is not None
+        and (chosen.own or chosen.covering)
+        and SS._runs_whole_suite(replace(gdef, id=GATE_ID))
+        and not _ignores_paths(gdef, tree, runner)
+    )
 
 
 def _masked(outcome: str, counts: dict[str, int]) -> bool:
