@@ -169,9 +169,13 @@ def test_a_budgeted_brief_points_to_lessons_that_did_not_fit(proj):
     mandatory_bytes = len(mandatory.encode("utf-8"))
     cap = mandatory_bytes + 140
     cut = brief_at(cap)
-    assert "1 omitted. Run `ddflow recall --item T1 --sources lessons`" in cut["sections"].get(
-        "lessons", ""
-    )
+    lesson_section = cut["sections"].get("lessons", "")
+    assert "1 omitted. Run `ddflow lesson show L-widget`" in lesson_section
+    command = lesson_section.split("`")[1].split()
+    assert command == ["ddflow", "lesson", "show", "L-widget"]
+    code, out, err = run_cli(proj, *command[1:])
+    assert code == 0, err
+    assert "Measure the widget before widening." in out
     assert cut["sections"]["rules"] == whole["sections"]["rules"]
     assert len(cut["brief"].encode("utf-8")) <= cap and cut["over"] is False
     assert whole["lessons_shown"] == 1 and cut["lessons_shown"] == 0

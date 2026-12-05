@@ -18,12 +18,19 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from ..config import id_problem
 from . import prompts as P
 from .guidance import inject as GI
 from .guidance.resolve import GLOBS
 
 SECTION = re.compile(r"^<!--\s*section:\s*([a-z_]+)\s*-->[ \t]*\n?", re.M)
 AGENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
+
+@dataclass(frozen=True)
+class Lesson:
+    id: str
+    line: str
 
 
 @dataclass
@@ -42,7 +49,7 @@ class Facts:
     note: str = ""
     extra: str = ""
     decisions: list[str] = field(default_factory=list)  # one fenced line each, ranked
-    lessons: list[str] = field(default_factory=list)
+    lessons: list[Lesson] = field(default_factory=list)
     rules: list[str] = field(default_factory=list)  # the rules charter, a line per rule
     decisions_all: int = 0  # how many decisions govern the item, shown or not
     lean_note: str = ""  # the closing line of a LEAN brief (services.launchbrief)
@@ -91,7 +98,7 @@ def _variables(f: Facts, n_dec: int, n_les: int, lesson_note: str = "") -> dict[
         "lessons_text": _listing(
             "Lessons that bear on this task",
             "_Ranked against the task text._",
-            f.lessons[:n_les],
+            [lesson.line for lesson in f.lessons[:n_les]],
             lesson_note,
         ),
     }
@@ -126,7 +133,7 @@ def render(tmpl, f: Facts, *, off: set[str] | tuple[str, ...] = (), max_chars: i
 
     Over the ceiling the last lesson goes first, then the last decision; the rest is the
     standard text, which is never cut, so a ceiling below it is simply exceeded
-    (``over`` says so). A recall pointer uses any space left after trimming lessons."""
+    (``over`` says so). A lesson lookup uses any space left after trimming lessons."""
     off = set(off)
     n_dec, n_les = len(f.decisions), len(f.lessons)
     while True:
@@ -139,7 +146,10 @@ def render(tmpl, f: Facts, *, off: set[str] | tuple[str, ...] = (), max_chars: i
         else:
             n_dec -= 1
     if n_les < len(f.lessons) and "lessons" not in off:
-        note = f"_{len(f.lessons) - n_les} omitted. Run `ddflow recall --item {f.item} --sources lessons`._"
+        omitted = f.lessons[n_les:]
+        lesson_id = next((lesson.id for lesson in omitted if not id_problem(lesson.id)), "")
+        hint = f" Run `ddflow lesson show {lesson_id}`." if lesson_id else ""
+        note = f"_{len(omitted)} omitted.{hint}_"
         noted = _sections(tmpl, off, _variables(f, n_dec, n_les, lesson_note=note))
         noted_text = _join_sections(noted, f.lean_note)
         if _nbytes(noted_text) <= max_chars:
@@ -148,7 +158,7 @@ def render(tmpl, f: Facts, *, off: set[str] | tuple[str, ...] = (), max_chars: i
         "text": text,
         "sections": sections,
         "decisions_shown": n_dec,
-        "lessons_shown": sum(line in text for line in f.lessons[:n_les]),
+        "lessons_shown": sum(lesson.line in text for lesson in f.lessons[:n_les]),
         "over": bool(max_chars and _nbytes(text) > max_chars),
     }
 
