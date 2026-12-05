@@ -530,6 +530,8 @@ def test_an_escaped_quote_does_not_move_the_separator():
 def test_no_tests_ran_in_a_tests_own_output_is_not_a_summary():
     out = "no tests ran printed by a test\nF\n1 failed, 3 passed in 0.5s\n"
     assert not PYTEST.ran_nothing(out)
+    # nor a trailing line of a test's output, once the summary is past
+    assert not PYTEST.ran_nothing("1 passed in 0.01s\nno tests ran printed by a test\n")
 
 
 def test_a_console_test_failing_with_a_console_message_is_still_a_failure():

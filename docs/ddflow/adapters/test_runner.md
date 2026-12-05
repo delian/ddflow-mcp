@@ -33,6 +33,7 @@ fail-fast set by environment is invisible to `stops_early`; `stops_by_default` c
 preset's True off (use `kind = "custom"`); declared runners have no `not_found`, `needs_listing`
 or `locate` beyond the `collect_command` listing; pytest commands are rebuilt with shlex, which can
 alter exotic shell syntax; pytest's value-taking options are an enumeration; `id_separator` has no
-way to say "unset" apart from its default.
+way to say "unset" apart from its default; a jest test named `Console` whose failure message is
+exactly a bare `console.<call>` line is read as the console header.
 
 The pattern is in [README.md](README.md).
