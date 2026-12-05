@@ -267,7 +267,7 @@ def apply(
                 results.append(
                     (position, {"item": a.item, "applied": False, "note": f"failed: {e!r}"})
                 )
-        if after_effects is not None and not paused_reason:
+        if after_effects is not None and not paused_reason and not _mode_stop_reason(repo, cfg):
             if kill_switch(repo, cfg, log, clock=clock):
                 paused_reason = stop_reason(repo, cfg, log, clock=clock) or (
                     "recovery stop observed; current cause requires inspection"

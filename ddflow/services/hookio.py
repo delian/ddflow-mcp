@@ -253,6 +253,8 @@ class Plan:
     events: dict[str, str] = field(default_factory=dict)  #: canonical event -> the agent's name
     deny: str = ""  #: the deny dialect (`[hooks] deny`); empty: the emit variant's own
     shell_tools: tuple[str, ...] = ()  #: `[hooks] shell_tools`
+    write_paths: dict[str, tuple[str, ...]] = field(default_factory=dict)  #: `[hooks.write_paths]`
+    read_tools: tuple[str, ...] = ()  #: `[hooks] read_tools`
 
     @property
     def deny_dialect(self) -> str:
@@ -279,6 +281,8 @@ def plan_for(harness: str) -> Plan | None:
         dict(h.hooks.events),
         h.hooks.deny,
         h.hooks.shell_tools,
+        dict(h.hooks.write_paths),
+        h.hooks.read_tools,
     )
 
 
