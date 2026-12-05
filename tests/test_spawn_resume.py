@@ -182,6 +182,14 @@ def test_prune_cannot_delete_a_lane_after_its_stale_snapshot_was_resumed(proj):
     assert Path(selected.home).is_dir() and Path(selected.log).is_file()
 
 
+def test_a_task_that_leaves_no_room_for_the_supervisors_own_fields_is_refused(proj):
+    lane = _run_to_end(proj)
+    base = REG.serialized_size(REG.read(proj, lane))
+    room = REG.MAX_ENTRY_BYTES - base - 100  # fits today, but the supervisor adds pids and a start
+    code, _got, raw = spawn(proj, "resume", lane, "--task", "x" * room)
+    assert code == 3 and "task_too_large" in raw
+
+
 def test_oversized_resume_task_is_refused_before_any_side_effect(proj, tmp_path):
     lane = _run_to_end(proj)
     before = REG.read(proj, lane).to_dict()

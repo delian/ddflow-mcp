@@ -171,6 +171,11 @@ template approval at its digest, caps, key NAME, endpoint slots). Over MCP: `ddf
 action=spawn verb=resume lane=L task=...`. Prompt: "pick lane L up again and have it add the test" ->
 `ddflow spawn resume L --task "add the test"`, then `ddflow spawn wait L`.
 
+Ports and adapters: resume reuses the lane registry (state, compare-and-swap `update_if_current`),
+the event log (`lane.ended`), the claim/lease verbs, the clock and the one detached job launcher; it
+adds no port and no adapter. The judgement (`services/spawn/resume.py`) is a pure service function;
+the effects stay in `api/spawn_run.py`. A resume stays on the harness the lane started on.
+
 ## Being told when a lane ends (P-spawn.notify)
 
 A master need not poll: the supervisor's one `lane.ended` event (written while `lanes.end_record` is

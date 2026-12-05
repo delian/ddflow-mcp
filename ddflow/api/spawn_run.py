@@ -359,12 +359,12 @@ def resume(repo: Path, lane: str, task: str = "", agent: str = "") -> O.Outcome:
         "resumes": e.resumes + 1, "digest": t.digest(), "supervisor_pid": 0, "supervisor_start": "",
         "lane_pid": 0, "started_at": CLOCK.wall(), "ended_at": 0.0, "detail": f"resuming session {session}",
     }  # fmt: skip
-    if REG.serialized_size(replace(e, **changes)) > REG.MAX_ENTRY_BYTES:
+    if REG.serialized_size(replace(e, **changes)) > REG.MAX_ENTRY_BYTES - REG.ENTRY_HEADROOM:
         return _refused(
             [
                 R.Refusal(
                     "task_too_large",
-                    f"the resumed registry entry would exceed {REG.MAX_ENTRY_BYTES} bytes: "
+                    f"the resumed registry entry would exceed {REG.MAX_ENTRY_BYTES - REG.ENTRY_HEADROOM} bytes: "
                     "shorten the continuation task",
                     f"ddflow spawn resume {lane} --task <shorter continuation>",
                 )

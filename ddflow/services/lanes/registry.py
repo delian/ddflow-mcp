@@ -33,6 +33,8 @@ STOP_SUFFIX = ".stop"
 MAX_ENTRIES = 500
 #: Most bytes of one registry file read (a bigger file is not ours: it reads as missing).
 MAX_ENTRY_BYTES = 65_536
+#: Room a resume leaves under the bound for the fields the supervisor fills in after admission.
+ENTRY_HEADROOM = 1_024
 #: A lane registered but whose supervisor pid is still unrecorded after this many seconds is dead
 #: (the verb died between writing the file and starting the supervisor): it no longer counts.
 STARTING_GRACE_S = 60.0
