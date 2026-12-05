@@ -327,6 +327,10 @@ def _chmod_dir_fd(fd: int, mode: int) -> None:
         raise original
 
 
+#: The isolated child's exit status for an existing path (never searched for in stderr text).
+_EXISTS_EXIT = 17
+
+
 def _mkdir_isolated(path: Path, mode: int) -> tuple[int, int]:
     """Create in a child's own umask and return the fresh directory's device and inode."""
     try:
@@ -334,7 +338,9 @@ def _mkdir_isolated(path: Path, mode: int) -> tuple[int, int]:
             [
                 sys.executable,
                 "-c",
-                "import os,sys; os.umask(0); os.mkdir(sys.argv[1], int(sys.argv[2], 8)); "
+                "import os,sys; os.umask(0)\n"
+                "try: os.mkdir(sys.argv[1], int(sys.argv[2], 8))\n"
+                f"except FileExistsError: sys.exit({_EXISTS_EXIT})\n"
                 "st=os.stat(sys.argv[1], follow_symlinks=False); "
                 "print(st.st_dev, st.st_ino)",
                 str(path),
@@ -348,7 +354,7 @@ def _mkdir_isolated(path: Path, mode: int) -> tuple[int, int]:
     except (OSError, P.TimeoutExpired) as exc:
         raise OSError(f"isolated capture directory creation failed ({exc})") from exc
     if made.returncode:
-        if "FileExistsError" in made.stderr:  # the same error the in-process mkdir raises
+        if made.returncode == _EXISTS_EXIT:  # the child's own signal, not traceback text
             raise FileExistsError(errno.EEXIST, "File exists", str(path))
         raise OSError(f"isolated capture directory creation failed: {made.stderr.strip()}")
     try:

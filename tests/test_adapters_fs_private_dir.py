@@ -43,3 +43,14 @@ def test_the_fallback_branch_also_refuses_an_existing_path_and_names_it(tmp_path
         FS.new_private_dir(target, 0o700)
     assert calls, "the isolated-child fallback was not exercised"
     assert (target / "keep").read_text() == "peer data\n"
+
+
+def test_the_fallback_reports_a_missing_parent_as_it_is_not_as_an_existing_path(
+    tmp_path, monkeypatch
+):
+    """A path that merely contains the word FileExistsError is not an existing path."""
+    for option in ("O_PATH", "O_EXEC", "O_SEARCH"):
+        monkeypatch.delattr(os, option, raising=False)
+    with pytest.raises(OSError) as caught:
+        FS.new_private_dir(tmp_path / "FileExistsError" / "capture", 0o700)
+    assert not isinstance(caught.value, FileExistsError)
