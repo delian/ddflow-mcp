@@ -32,3 +32,10 @@ listed. The ledger is a pure replay of the log, folded into no other state.
 Registered per SE-event-registry in `ddflow/templates/events/lane_foreign.toml`; retention is the
 event log's own. The backend interface (CP-backend-iface) records the ids its backend returns through
 the same call (`api.lane_foreign_id`).
+
+## Ports and adapters
+
+No new port. The write (`api/lane_foreign_ids.py`, the API layer) reuses the event log, the clock and
+the lane-owner check (`services/lanes/owner.py`) that `lanes assign` uses. `services/lanes/foreign_ids.py`
+(services layer) is a pure replay with no I/O, clock or environment access; `core/handlers/lane.py`
+folds the kind into nothing. The surface only declares the `foreign` view in `surfaces/declared/lanes.py`.
