@@ -259,7 +259,6 @@ def _start(repo: Path, t: T.Template, item: str, caller: str, depth: int) -> O.O
     entry.holder = holder
     entry.worktree = worktree
     entry.started_at = CLOCK.wall()  # claim can be slow; allow the full supervisor startup grace
-    here = repo.resolve()
     try:
         REG.write(entry)
     except OSError as exc:
