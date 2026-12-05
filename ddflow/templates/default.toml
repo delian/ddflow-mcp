@@ -848,6 +848,15 @@ correct_reason_max_chars = 500
 correct_max_fields = 8
 correct_batch_max = 200
 
+[recover]
+enabled = true
+auto = "safe"
+max_attempts = 2
+grace_s = 3600
+breaker_failures = 3
+breaker_window_s = 3600
+abandon_stale_behind = 0
+
 [recovery]
 session_start = "propose"
 max_rows = 6
