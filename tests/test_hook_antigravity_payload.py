@@ -124,7 +124,12 @@ def test_the_guard_follows_the_descriptor_table(repo, monkeypatch):
     with_table({"write_file": ("Content",)})
     assert _run(repo, p)["result"] == "denied"  # "hi" is outside the lease
     with_table({"other_tool": ("Path",)})
-    assert _run(repo, p)["result"] == "allowed"
+    assert _run(repo, p)["result"] == "allowed"  # write_file is no longer in the table
+    other = _recorded(repo)
+    other["toolCall"]["name"] = "other_tool"
+    assert _run(repo, other)["result"] == "denied"  # the table now names other_tool and its key
+    with_table({"write_file": ("TargetFile",)})
+    assert _run(repo, p)["result"] == "allowed"  # the recorded Path is no longer a path key
 
 
 def test_a_descriptor_read_tool_is_not_judged_as_a_write(repo, monkeypatch):
@@ -143,3 +148,13 @@ def test_a_descriptor_read_tool_is_not_judged_as_a_write(repo, monkeypatch):
         hookio, "plan_for", lambda h: dataclasses.replace(real, read_tools=("Write_File",))
     )
     assert _run(repo, p)["result"] == "allowed"
+
+
+def test_the_loader_reads_read_tools_and_write_paths_from_a_descriptor():
+    """The descriptor keys reach the parsed harness, so a misspelled or dropped key fails here."""
+    text = (Path(HR.__file__).parent.parent / "harnesses/antigravity.toml").read_text()
+    text = text.replace("[hooks.fields]", 'read_tools = ["peek_file"]\n\n[hooks.fields]', 1)
+    text = text.replace('write_file = ["Path"]', 'write_file = ["Path"]\nsave = ["Target"]', 1)
+    h = HR.parse(text, "antigravity")
+    assert h.hooks.read_tools == ("peek_file",)
+    assert h.hooks.write_paths == {"write_file": ("Path",), "save": ("Target",)}
