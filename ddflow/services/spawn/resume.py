@@ -91,12 +91,17 @@ def refusals(
             )
         )
     started_on = str(getattr(entry, "harness", "") or "")
-    if started_on and harness_now and started_on != harness_now:
+    if harness_now and started_on != harness_now:
+        was = (
+            f"ran on {started_on}"
+            if started_on
+            else "has no recorded harness (it predates the record)"
+        )
         out.append(
             Refusal(
                 "harness_changed",
-                f"lane {lane} ran on {started_on} but its template now names {harness_now}: a "
-                "session id belongs to the harness that made it",
+                f"lane {lane} {was} but its template now names {harness_now}: a session id "
+                "belongs to the harness that made it",
                 f"ddflow spawn --run --template {entry.template} --item {entry.item}  (a fresh run)",
             )
         )

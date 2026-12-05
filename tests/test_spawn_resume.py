@@ -419,4 +419,5 @@ def test_a_template_edited_to_another_harness_does_not_adopt_the_old_session():
     assert "claude" in refs[0].reason and "opencode" in refs[0].reason
     assert RSM.refusals("L", e, {"session": "s"}, harness_now="claude", **kw) == []
     old = NS(state="ended", template="h", item="X-1", resumes=0, worktree="/w", harness="")
-    assert RSM.refusals("L", old, {"session": "s"}, harness_now="opencode", **kw) == []
+    refs = RSM.refusals("L", old, {"session": "s"}, harness_now="opencode", **kw)
+    assert [r.code for r in refs] == ["harness_changed"] and "no recorded harness" in refs[0].reason

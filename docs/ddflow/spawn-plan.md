@@ -174,7 +174,7 @@ action=spawn verb=resume lane=L task=...`. Prompt: "pick lane L up again and hav
 Ports and adapters: resume reuses the lane registry (state, compare-and-swap `update_if_current`),
 the event log (`lane.ended`), the claim/lease verbs, the clock and the one detached job launcher; it
 adds no port and no adapter. The judgement (`services/spawn/resume.py`) is a pure service function;
-the effects stay in `api/spawn_run.py`. A resume stays on the harness the lane started on.
+the effects stay in `api/spawn_run.py`. A resume stays on the harness the lane started on (a lane that predates that record is refused: start a fresh run).
 
 ## Being told when a lane ends (P-spawn.notify)
 
