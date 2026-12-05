@@ -501,10 +501,7 @@ def _apply(
     if _held_back(repo, cfg, log, forge, it, info, rep, proved):
         return
     try:
-        # The target's tip BEFORE the forge merges: where a rebase's commits will start.
-        base_before = _remote_tip(repo, cfg, info.base)
-        if _base_off_proof(it, info, proved, base_before, rep):
-            return
+        base_before = proved["base_before"]
         forge.merge(
             info.number, strategy=cfg.worktree.merge_strategy, head_sha=info.head_sha, auto=False
         )
@@ -626,9 +623,14 @@ def _held_back(
     proved: dict[str, str],
 ) -> bool:
     """May ddflow not ask the forge to merge now: no person approved, or the base is red."""
-    return _held_for_a_person(cfg, it, info, rep) or _held_for_red(
+    if _held_for_a_person(cfg, it, info, rep) or _held_for_red(
         repo, cfg, log, forge, it, info, rep, proved
-    )
+    ):
+        return True
+    # The last read before the forge call is also the last chance to refuse (and where a
+    # rebase's commits will start).
+    proved["base_before"] = _remote_tip(repo, cfg, info.base)
+    return _base_off_proof(it, info, proved, proved["base_before"], rep)
 
 
 def _held_for_red(
