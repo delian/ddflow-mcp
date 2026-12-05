@@ -40,6 +40,22 @@ class Tick:
     bugs: tuple[D.BugPlan, ...] = field(default=())
 
 
+def due_now(
+    store: D.Store, *, now: float, interval_s: float, max_wait_s: float, idle: bool
+) -> tuple[bool, str]:
+    """Whether the deferred run is due, and why: the scheduling state (requests, last start, last
+    unavailable) read from the store once, for every caller."""
+    return D.due(
+        now=now,
+        requests=store.requests(),
+        last_start=store.last_start(),
+        interval_s=interval_s,
+        max_wait_s=max_wait_s,
+        idle=idle,
+        last_unavailable=store.last_unavailable(),
+    )
+
+
 def tick(  # noqa: PLR0913 -- the ports of one tick, all keyword-only
     *,
     now: float,
@@ -60,15 +76,7 @@ def tick(  # noqa: PLR0913 -- the ports of one tick, all keyword-only
 ) -> Tick:
     """Run the deferred suite when it is due (or ``force``), once, for every covered merge."""
     pending = store.requests()
-    go, why = D.due(
-        now=now,
-        requests=pending,
-        last_start=store.last_start(),
-        interval_s=interval_s,
-        max_wait_s=max_wait_s,
-        idle=idle,
-        last_unavailable=store.last_unavailable(),
-    )
+    go, why = due_now(store, now=now, interval_s=interval_s, max_wait_s=max_wait_s, idle=idle)
     if not go and not (force and pending):
         return Tick(False, why)
     reqs = D.covered(pending, is_ancestor)
@@ -115,11 +123,35 @@ def _leave_request(repo: Path, cfg: Any, item: str, sha: str, now: float, awaiti
     written raises."""
     if cfg.ci.full_suite_interval_s <= 0 or not awaiting:
         return False
-    gdef = load_gates(Path(repo), cfg).get("unit_tests")
-    if gdef is None or not gdef.command or TRN.resolve(gdef.command, cfg, Path(repo)) is None:
+    if suite_of(repo, cfg).runner is None:
         return False
     store_for(repo).add(D.Request(item, sha, now))
     return True
+
+
+@dataclass(frozen=True)
+class Suite:
+    """The project's unit_tests command and the `[test_runner]` adapter that reads it (None when
+    nothing does: such a suite is never run, so nothing awaits it)."""
+
+    command: str = ""
+    env: Mapping[str, str] = field(default_factory=dict)
+    runner: Any = None
+    gate: Any = None  #: the unit_tests `GateDef` the command was read from
+
+
+def suite_of(repo: Path, cfg: Any) -> Suite:
+    """Read the unit_tests gate and resolve its runner, once for every caller."""
+    gdef = load_gates(Path(repo), cfg).get("unit_tests")
+    if gdef is None or not gdef.command:
+        return Suite()
+    return Suite(gdef.command, dict(gdef.env), TRN.resolve(gdef.command, cfg, Path(repo)), gdef)
+
+
+def suite_idle(cfg: Any) -> bool:
+    """Whether the suite slot has nothing running or queued: a run may start without waiting."""
+    rows, queued = SL.running(cfg)
+    return not rows and not queued
 
 
 def request_after_merge(
@@ -227,14 +259,12 @@ def start_if_due(
     line. Called from merge (and `ddflow ci deferred`): one run at a time per checkout, claimed by
     a marker holding the run's pid, so a second tick finds it and does nothing."""
     store = store_for(repo)
-    go, why = D.due(
+    go, why = due_now(
+        store,
         now=now,
-        requests=store.requests(),
-        last_start=store.last_start(),
         interval_s=cfg.ci.full_suite_interval_s,
         max_wait_s=cfg.ci.full_suite_max_wait_s,
         idle=idle,
-        last_unavailable=store.last_unavailable(),
     )
     if not go:
         return f"not due: {why}"
@@ -285,10 +315,9 @@ def tick_after_merge(
             )
         return
     try:
-        rows, queued = SL.running(cfg)
         say(
             "deferred whole-suite run: "
-            + start_if_due(repo, cfg, now=now, idle=not rows and not queued, spawn=spawn)
+            + start_if_due(repo, cfg, now=now, idle=suite_idle(cfg), spawn=spawn)
         )
     except (
         OSError,
