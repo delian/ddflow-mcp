@@ -11,6 +11,7 @@ from pathlib import Path
 
 from ddflow.config import Config
 from ddflow.config_sections.quality import QualityConfig
+from ddflow.services import archdeps as A
 from ddflow.services import file_size as FS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,6 +27,41 @@ def test_default_limit_is_30k():
 def test_no_new_oversized_file_and_no_baselined_file_grew():
     bad = FS.violations(ROOT, LIMIT)
     assert not bad, "r-small-files:\n" + "\n".join(bad)
+
+
+def test_merge_race_modules_stay_under_the_size_limit():
+    paths = [
+        ROOT / "ddflow/infra/worktree/_mergeroll.py",
+        ROOT / "tests/test_merge_head_race.py",
+        *(ROOT / "ddflow/infra/worktree").glob("_mergeroll_*.py"),
+        *(ROOT / "tests").glob("test_merge_head_race_*.py"),
+    ]
+    bad = [
+        f"{path.relative_to(ROOT)} is {path.stat().st_size} bytes"
+        for path in paths
+        if path.stat().st_size > LIMIT
+    ]
+    assert not bad, "merge-race modules must stay split:\n" + "\n".join(bad)
+
+
+def _split_helper_native_imports(path: Path) -> set[str]:
+    imported = A._external_roots(path)
+    assert imported is not None, f"{path}: could not parse architecture imports"
+    return set(imported) & {"os", "sys"}
+
+
+def test_split_mergeroll_helpers_keep_os_and_sys_in_the_facade():
+    """Split-declared helpers must not become new clock-env architecture owners."""
+    for path in (ROOT / "ddflow/infra/worktree").glob("_mergeroll_*.py"):
+        assert not _split_helper_native_imports(path), (
+            f"{path.relative_to(ROOT)} gains a clock-env import"
+        )
+
+
+def test_split_helper_guard_rejects_from_os_and_sys_imports(tmp_path):
+    path = tmp_path / "_mergeroll_from_import.py"
+    path.write_text("from os import environ\nfrom sys import argv\n")
+    assert _split_helper_native_imports(path) == {"os", "sys"}
 
 
 def test_baseline_lines_name_a_reason():
