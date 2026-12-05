@@ -29,9 +29,9 @@ def test_no_new_oversized_file_and_no_baselined_file_grew():
     assert not bad, "r-small-files:\n" + "\n".join(bad)
 
 
-def _oversized(paths: list[Path], limit: int) -> list[str]:
+def _oversized(paths: list[Path], limit: int, root: Path = ROOT) -> list[str]:
     return [
-        f"{path.relative_to(ROOT)} is {path.stat().st_size} bytes"
+        f"{path.relative_to(root)} is {path.stat().st_size} bytes"
         for path in paths
         if limit > 0 and path.stat().st_size > limit  # 0 disables the ratchet
     ]
@@ -48,11 +48,12 @@ def test_merge_race_modules_stay_under_the_size_limit():
     assert not bad, "merge-race modules must stay split:\n" + "\n".join(bad)
 
 
-def test_a_zero_limit_turns_the_merge_race_size_check_off():
+def test_a_zero_limit_turns_the_merge_race_size_check_off(tmp_path):
     """`quality.max_file_bytes = 0` disables the ratchet (as it does for `FS.violations`)."""
-    big = ROOT / "tests" / "test_file_size_ratchet.py"
-    assert big.stat().st_size > 0
-    assert _oversized([big], 0) == []
+    big = tmp_path / "big.py"
+    big.write_text("#" * (FIXTURE_LIMIT + 10))
+    assert _oversized([big], FIXTURE_LIMIT, tmp_path) == [f"big.py is {FIXTURE_LIMIT + 10} bytes"]
+    assert _oversized([big], 0, tmp_path) == []
 
 
 def _split_helper_native_imports(path: Path) -> set[str]:
