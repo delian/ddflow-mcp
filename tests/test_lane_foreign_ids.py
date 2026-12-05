@@ -120,6 +120,6 @@ def test_the_text_line_keeps_every_id_whole_past_one_value_cap(repo):
     long_value = "v" * FI.VALUE_CAP
     for kind in ("one", "two", "three"):
         assert _foreign(repo, "L1", "paseo", kind, long_value)[0] == 0
-    code, out, _ = run_cli(repo, "lanes", "--all", agent="controller")
+    _, out, _ = run_cli(repo, "lanes", "--all", agent="controller")
     assert f"paseo/three={long_value}" in out
     assert out.count(long_value) == 3
