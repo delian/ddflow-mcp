@@ -21,6 +21,13 @@ from test_main_red_standalone import (
 from ddflow.services import baseline_store as BS
 from ddflow.services import red_proof as RP
 from ddflow.services.testrunner import PYTEST as PYTEST_RUNNER
+from ddflow.services.testrunner import reader_for as _reader_for
+
+
+def _compound(command: str) -> bool:
+    """Whether an option appended to ``command`` may not reach its runner."""
+    return not _reader_for(command).appendable(command)
+
 
 GUARD_ID = "tests/test_guard.py::test_guard"
 NOTES_ID = "tests/test_lonely_notes.py::test_notes"
@@ -496,21 +503,17 @@ def test_a_compound_test_command_cannot_be_proved_complete_and_holds(repo: Path)
 
 
 def test_one_invocation_is_not_compound() -> None:
-    from ddflow.services import testselect as TS
-
-    assert not TS.is_compound("uv run pytest tests/ -q --timeout=420 -n 4")
-    assert TS.is_compound("pytest && pytest") and TS.is_compound("pytest -q\npytest")
-    assert TS.is_compound("pytest `x`")  # unreadable: cannot tell
+    assert not _compound("uv run pytest tests/ -q --timeout=420 -n 4")
+    assert _compound("pytest && pytest") and _compound("pytest -q\npytest")
+    assert _compound("pytest `x`")  # unreadable: cannot tell
     for single in (
         "pytest -q < /dev/null",
         "pytest -q 2>&1",
         "pytest -q > out.txt",
         "pytest -q >> log 2>&1",
     ):
-        assert not TS.is_compound(single), single  # a redirection is not a second command
-    assert (
-        TS.is_compound("pytest;") and TS.is_compound("pytest -q &") and TS.is_compound("pytest\n")
-    )
+        assert not _compound(single), single  # a redirection is not a second command
+    assert _compound("pytest;") and _compound("pytest -q &") and _compound("pytest\n")
     for unappendable in (
         "env -u PYTEST_ADDOPTS sh -c 'pytest'",
         "env -u PYTEST_ADDOPTS /bin/ash -c 'exec pytest'",
@@ -540,7 +543,7 @@ def test_one_invocation_is_not_compound() -> None:
         "pytest -x # unit tests",
         "python -m pytest -q -- tests/",
     ):
-        assert TS.is_compound(unappendable), unappendable
+        assert _compound(unappendable), unappendable
     for appendable in (
         "uv run pytest tests/ -q",
         "python -m pytest",
@@ -553,7 +556,7 @@ def test_one_invocation_is_not_compound() -> None:
         "uv run --python 3.12 pytest",
         "/usr/bin/pytest",
     ):
-        assert not TS.is_compound(appendable), appendable
+        assert not _compound(appendable), appendable
 
 
 def test_a_known_red_that_also_errors_holds_in_the_whole_suite_too(repo: Path) -> None:
