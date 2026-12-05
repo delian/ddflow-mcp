@@ -41,13 +41,19 @@ class Tick:
 
 
 def due_now(
-    store: D.Store, *, now: float, interval_s: float, max_wait_s: float, idle: bool
+    store: D.Store,
+    *,
+    now: float,
+    interval_s: float,
+    max_wait_s: float,
+    idle: bool,
+    requests: Sequence[D.Request] | None = None,
 ) -> tuple[bool, str]:
     """Whether the deferred run is due, and why: the scheduling state (requests, last start, last
     unavailable) read from the store once, for every caller."""
     return D.due(
         now=now,
-        requests=store.requests(),
+        requests=store.requests() if requests is None else requests,
         last_start=store.last_start(),
         interval_s=interval_s,
         max_wait_s=max_wait_s,
@@ -76,7 +82,9 @@ def tick(  # noqa: PLR0913 -- the ports of one tick, all keyword-only
 ) -> Tick:
     """Run the deferred suite when it is due (or ``force``), once, for every covered merge."""
     pending = store.requests()
-    go, why = due_now(store, now=now, interval_s=interval_s, max_wait_s=max_wait_s, idle=idle)
+    go, why = due_now(
+        store, now=now, interval_s=interval_s, max_wait_s=max_wait_s, idle=idle, requests=pending
+    )
     if not go and not (force and pending):
         return Tick(False, why)
     reqs = D.covered(pending, is_ancestor)
