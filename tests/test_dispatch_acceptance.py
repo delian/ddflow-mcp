@@ -43,7 +43,9 @@ def _configure(repo, *pairs):
 
 
 def _unit_tests_gate_config(executable):
-    command = json.dumps(shlex.join((executable, "check.py")), ensure_ascii=False)
+    command = json.dumps(shlex.join((executable, "check.py")), ensure_ascii=False).replace(
+        "\x7f", "\\u007F"
+    )
     return f"[gate.unit_tests]\ncommand = {command}\n"
 
 
