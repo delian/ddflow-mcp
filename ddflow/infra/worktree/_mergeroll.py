@@ -23,16 +23,14 @@ capture/index helpers accept its lineage callbacks and never decide ownership th
 
 from __future__ import annotations
 
-import os
 import stat
-import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from ddflow.adapters import proc as P
 from ddflow.adapters.fs import (
     move_path_nofollow,
     new_file_mode,
+    new_private_dir,
     read_link_bytes,
     read_regular_file_nofollow,
     set_regular_file_mode_nofollow,
@@ -201,107 +199,15 @@ def _capture_matches(
     return False, f"{path}: changed after validation; its original entry is protected, not put back"
 
 
-def _chmod_capture_fd(fd: int) -> None:
-    """Permission one open capture directory, never the path a peer may have substituted."""
-    try:
-        os.fchmod(fd, _CAPTURE_DIR_MODE)
-    except OSError as original:
-        # Linux O_PATH descriptors reject fchmod. Their stable proc/devfd name still names
-        # the OPEN directory even when the capture pathname has become somebody else's link.
-        for root in ("/proc/self/fd", "/dev/fd"):
-            try:
-                Path(root, str(fd)).chmod(_CAPTURE_DIR_MODE)
-            except OSError:
-                continue
-            return
-        raise original
-
-
-def _mkdir_capture_isolated(path: Path) -> tuple[int, int]:
-    """Create in a child's own umask and return the fresh directory's device and inode."""
-    try:
-        made = P.run(
-            [
-                sys.executable,
-                "-c",
-                "import os,sys; os.umask(0); os.mkdir(sys.argv[1], 0o700); "
-                "st=os.stat(sys.argv[1], follow_symlinks=False); "
-                "print(st.st_dev, st.st_ino)",
-                str(path),
-            ],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=P.TIMEOUTS["probe"],
-        )
-    except (OSError, P.TimeoutExpired) as exc:
-        raise OSError(f"isolated capture directory creation failed ({exc})") from exc
-    if made.returncode:
-        raise OSError(f"isolated capture directory creation failed: {made.stderr.strip()}")
-    try:
-        fields = tuple(int(field) for field in made.stdout.split())
-        reported_dev, reported_ino = fields
-    except ValueError as exc:
-        raise OSError("isolated capture directory creation reported invalid identity") from exc
-    return reported_dev, reported_ino
-
-
 def _new_capture_dir(path: Path) -> None:
     """Create one fresh owner-readable capture directory without reusing a peer's path.
 
     Capture metadata is private implementation state, not a restored worktree file: an umask
     that removes owner read must not make crash recovery or temp-tree measurement impossible.
-    ``mkdir`` without ``exist_ok`` is the ownership boundary. Permissioning uses a no-follow
-    descriptor and verifies its identity, never a pathname chmod through a replacement link.
-    Failed setup stays in place: a later pathname removal could delete a peer's replacement.
+    The no-follow descriptor work lives behind the fs port (`adapters.fs.new_private_dir`); failed setup
+    stays in place, because a later pathname removal could delete a peer's replacement.
     """
-    if os.name == "nt":
-        path.mkdir(mode=_CAPTURE_DIR_MODE)
-        return
-    execute_only = next(
-        (flag for name in ("O_PATH", "O_EXEC", "O_SEARCH") if (flag := getattr(os, name, None))),
-        None,
-    )
-    if execute_only is None:
-        created_identity = _mkdir_capture_isolated(path)
-    else:
-        path.mkdir(mode=_CAPTURE_DIR_MODE)
-    created = path.lstat()
-    if not stat.S_ISDIR(created.st_mode):
-        raise OSError(f"new capture path is not a directory: {path}")
-    if execute_only is None:
-        if (created.st_dev, created.st_ino) != created_identity:
-            raise OSError(f"new capture directory was replaced during permission setup: {path}")
-        if stat.S_IMODE(created.st_mode) != _CAPTURE_DIR_MODE:
-            raise OSError(f"could not make new capture directory owner-readable: {path}")
-        return
-    flags = execute_only | os.O_DIRECTORY | os.O_NOFOLLOW
-    try:
-        fd = os.open(path, flags)
-        try:
-            opened = os.fstat(fd)
-            current = path.lstat()
-            if (
-                not stat.S_ISDIR(current.st_mode)
-                or (current.st_dev, current.st_ino) != (created.st_dev, created.st_ino)
-                or (opened.st_dev, opened.st_ino) != (created.st_dev, created.st_ino)
-            ):
-                raise OSError(f"new capture directory was replaced during permission setup: {path}")
-            _chmod_capture_fd(fd)
-            opened = os.fstat(fd)
-            current = path.lstat()
-            if not stat.S_ISDIR(current.st_mode) or (current.st_dev, current.st_ino) != (
-                opened.st_dev,
-                opened.st_ino,
-            ):
-                raise OSError(f"new capture directory was replaced during permission setup: {path}")
-            if stat.S_IMODE(opened.st_mode) != _CAPTURE_DIR_MODE:
-                raise OSError(f"could not make new capture directory owner-readable: {path}")
-        finally:
-            os.close(fd)
-    except OSError as exc:
-        exc.add_note(f"automatic removal would be unsafe; fresh capture path left at {path}")
-        raise
+    new_private_dir(path, _CAPTURE_DIR_MODE)
 
 
 def _capture_for_put_back(
