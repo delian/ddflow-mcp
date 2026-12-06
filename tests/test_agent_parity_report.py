@@ -51,12 +51,15 @@ def test_runs_fill_only_their_cells():
     (row,) = P.matrix([h], {h.id: {"claim": P.FAKE_RUN, "stop": P.FAILED}})
     assert row["cells"]["claim"]["run"] == P.FAKE_RUN
     assert row["cells"]["stop"]["run"] == P.FAILED
-    assert row["cells"]["offboard"]["run"] == P.NOT_RUN
+    others = {k: c["run"] for k, c in row["cells"].items() if k not in ("claim", "stop")}
+    assert set(others.values()) == {P.NOT_RUN}
     assert P.ran([row])[h.id] == 1
 
 
 def test_the_report_names_what_a_fake_run_is_not():
-    text = P.render(P.matrix())
+    h = HR.load()[0]
+    text = P.render(P.matrix([h], {h.id: {"claim": P.FAKE_RUN}}))
+    assert "fake-run" in text
     assert "NOT" in text and "passed against the real client" in text
     assert P.region(P.matrix()).startswith("<!-- ddflow:begin agent-parity sha=")
 
@@ -178,9 +181,18 @@ def test_the_baseline_is_never_lowered_or_shrunk_without_allow_drop(tmp_path):
     base.write_text(json.dumps({"score": {**now, "removed-agent": 3}}))
     got = _write_baseline(script, base)
     assert got.returncode == 1 and "removed-agent" in got.stderr
+    assert json.loads(base.read_text())["score"] == {**now, "removed-agent": 3}  # untouched too
     # --allow-drop accepts a removed agent, never a lowered score
     base.write_text(json.dumps({"score": {**high, "removed-agent": 3}}))
     assert _write_baseline(script, base, "--allow-drop").returncode == 1
     base.write_text(json.dumps({"score": {**now, "removed-agent": 3}}))
     assert _write_baseline(script, base, "--allow-drop").returncode == 0
     assert json.loads(base.read_text())["score"] == now
+
+
+def test_an_unreadable_baseline_is_exit_2(tmp_path):
+    script = Path(__file__).resolve().parents[1] / "scripts" / "ci" / "agent-parity"
+    base = tmp_path / "baseline.json"
+    base.write_text("{ not json")
+    got = _write_baseline(script, base)
+    assert got.returncode == 2 and "Traceback" not in got.stderr, got.stderr
