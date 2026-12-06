@@ -178,5 +178,9 @@ def test_the_baseline_is_never_lowered_or_shrunk_without_allow_drop(tmp_path):
     base.write_text(json.dumps({"score": {**now, "removed-agent": 3}}))
     got = _write_baseline(script, base)
     assert got.returncode == 1 and "removed-agent" in got.stderr
+    # --allow-drop accepts a removed agent, never a lowered score
+    base.write_text(json.dumps({"score": {**high, "removed-agent": 3}}))
+    assert _write_baseline(script, base, "--allow-drop").returncode == 1
+    base.write_text(json.dumps({"score": {**now, "removed-agent": 3}}))
     assert _write_baseline(script, base, "--allow-drop").returncode == 0
     assert json.loads(base.read_text())["score"] == now

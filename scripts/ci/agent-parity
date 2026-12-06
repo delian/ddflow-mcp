@@ -65,7 +65,7 @@ def main(argv: list[str]) -> int:
         old = json.loads(base.read_text())["score"] if base.is_file() else {}
         fell = {k: (v, new[k]) for k, v in old.items() if k in new and new[k] < v}
         gone = sorted(set(old) - set(new))
-        if (fell or gone) and not a.allow_drop:
+        if fell or (gone and not a.allow_drop):
             # the ratchet only moves up: lowering or dropping an entry is a decision, not a regeneration
             print(
                 f"agent-parity: refusing to lower the baseline (old, new): {fell}; dropped: {gone} "
