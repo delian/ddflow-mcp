@@ -4,6 +4,9 @@ made, is run again."""
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -81,9 +84,34 @@ def test_a_changed_configuration_is_proved_again(calls, tmp_path: Path) -> None:
     _ask(tmp_path)
     cfg = Config()
     cfg.merge.when_main_red = "promiscuous"
-    cfg.merge.when_main_red = "hold" if False else "promiscuous"
     cfg.flow.remote = "elsewhere"
     RP.forge_merge_hold(
         tmp_path, cfg, None, "T1", base="main", head_sha=HEAD, tip=lambda: TIP, queued=lambda: False
     )
     assert len(calls) == 2
+
+
+def test_a_failed_run_is_remembered_too(calls, tmp_path: Path) -> None:
+    calls.outcome["result"] = RP.FAILED
+    _ask(tmp_path)
+    _ask(tmp_path)
+    assert len(calls) == 1
+
+
+def test_the_fingerprint_is_the_same_in_every_process(tmp_path: Path) -> None:
+    code = (
+        "from ddflow.config import Config\n"
+        "from ddflow.services.red_proof_memo import run_context\n"
+        "print(run_context(Config(), None, {'a': 'b'}))\n"
+    )
+    seen = {
+        subprocess.run(
+            [sys.executable, "-c", code],
+            env={**os.environ, "PYTHONHASHSEED": seed},
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        for seed in ("1", "2", "3")
+    }
+    assert len(seen) == 1 and not seen.pop().startswith("unstable")

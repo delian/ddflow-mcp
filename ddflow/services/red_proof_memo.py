@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import uuid
 from collections.abc import Callable, Sequence
-from dataclasses import fields
+from dataclasses import asdict, fields, is_dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -58,7 +59,7 @@ def remember(
         (runs / item).mkdir(exist_ok=True)
         text = json.dumps({"key": _key(head, tip, red, context), "proof": proof.evidence()})
         fsio.replace_text(_path(repo, item), text, fsync=False)
-    except OSError:
+    except (OSError, TypeError, ValueError):
         pass  # a memo that was not written costs one more run, never a wrong answer
 
 
@@ -82,10 +83,23 @@ def prove_once(
     return proof
 
 
-def run_context(cfg: object, gate: object, digests: object) -> str:
-    """A fingerprint of what a proof depends on besides the head, tip and red ids."""
-    from dataclasses import asdict, is_dataclass
+def _plain(value: object) -> object:
+    """JSON-encodable and the same in every process: sets sorted, paths as text, dataclasses as
+    their fields; anything else cannot be told apart across processes and raises."""
+    if isinstance(value, (set, frozenset)):
+        return sorted(value, key=repr)
+    if isinstance(value, Path):
+        return str(value)
+    if is_dataclass(value) and not isinstance(value, type):
+        return asdict(value)
+    raise TypeError(type(value).__name__)
 
-    body = asdict(cfg) if is_dataclass(cfg) and not isinstance(cfg, type) else repr(cfg)
-    text = json.dumps([body, repr(gate), digests], sort_keys=True, default=str)
+
+def run_context(cfg: object, gate: object, digests: object) -> str:
+    """A fingerprint of what a proof depends on besides the head, tip and red ids. One that cannot
+    be made the same in every process is unique, so the memo misses instead of going stale."""
+    try:
+        text = json.dumps([cfg, gate, digests], sort_keys=True, default=_plain)
+    except (TypeError, ValueError):
+        return f"unstable-{uuid.uuid4().hex}"
     return hashlib.sha256(text.encode()).hexdigest()
