@@ -62,12 +62,13 @@ def test_the_failure_hint_never_recommends_the_destructive_backfill(monkeypatch)
             test_replaying_the_manifest_gives_this_releases_knobs_and_event_kinds()
     for msg in (str(knob.value), str(kind.value)):
         assert "git merge main" in msg and "unreleased/" in msg, msg
+        assert "knob_added" in msg and "fragment" in msg, msg  # the safe remedy itself
         # every mention of `backfill` must be the prohibition itself, never advice to run it
         assert "do not run" in msg.lower(), msg
         stripped = re.sub(
             r"do not run `[^`]*backfill`", "", msg, flags=re.IGNORECASE
         )
-        assert "backfill" not in stripped, stripped
+        assert not re.search("backfill", stripped, flags=re.IGNORECASE), stripped
 
 
 def test_unreleased_fragments_store_defaults_json_encoded():
