@@ -243,3 +243,11 @@ def test_a_whole_repr_compares_with_tree_paths_and_addresses_blanked():
     mine = {TID: f"assert not ['{here}/pkg/a.cpp is 9 bytes']"}
     assert not BR._differs(TID, mine, base)
     assert BR._differs(TID, {TID: f"assert not ['{here}/pkg/c.cpp is 9 bytes']"}, base)
+
+
+def test_a_changed_offender_line_is_new_on_the_whole_repr_path_as_on_the_multiline_one():
+    """Count tolerance applies to a headline only; a shrunk offender line is a different one."""
+    base = {TID: "AssertionError: r:\npkg/a.cpp is 1000 bytes\npkg/b.cpp is 2000 bytes"}
+    shrunk = {TID: "AssertionError: r:\npkg/a.cpp is 900 bytes\npkg/b.cpp is 2000 bytes"}
+    assert BR._differs(TID, shrunk, base)
+    assert BR._differs(TID, {TID: "assert not ['pkg/a.cpp is 900 bytes', 'pkg/b.cpp is 2000 bytes']"}, base)
