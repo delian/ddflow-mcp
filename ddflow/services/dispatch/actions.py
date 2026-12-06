@@ -588,9 +588,9 @@ def _steered(
         kind = str(getattr(move, "verb", "") or "").upper()
         adopt = kind == "RESUME" and _needs_adoption(controller, lane, owner)
         if not _self_control(controller, owner, lane) and not adopt:
-            # YIELD on an adoptable lane is advisory only: no executable park action,
-            # but do not erase the historical overload hint as foreign work either.
-            if kind != "YIELD" or not _adoptable(owner):
+            # YIELD/NUDGE on an adoptable lane stay advisory only: no executable
+            # park/wait action, but do not erase historical overload/stall advice.
+            if kind not in {"YIELD", "NUDGE"} or not _adoptable(owner):
                 peers.append(_peer(lane, facts, owner))
             continue
         action, skipped = _steered_step(

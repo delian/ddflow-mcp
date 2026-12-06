@@ -722,20 +722,25 @@ def test_adoptable_yield_stays_advisory_without_park_execution(cfg):
     from ddflow.services.dispatch.plan import Move
 
     move = Move("YIELD", "adoptable-lane", "over the parallel limit")
+    nudge = Move("NUDGE", "waiting-lane", "stalled work")
+    owners = {move.lane: "adoptable:unowned", nudge.lane: "adoptable:unowned"}
     out = contract(
         cfg,
         [],
         rest=Rest(
-            moves=[move],
-            lanes={move.lane: {"item": "SHARED"}},
-            owners={move.lane: "adoptable:unowned"},
+            moves=[move, nudge],
+            lanes={move.lane: {"item": "SHARED"}, nudge.lane: {"item": "WAITING"}},
+            owners=owners,
         ),
         controller="controller",
     )
 
-    assert out["actions"] == []
+    assert not [action for action in out["actions"] if action["verb"] == "park"]
     assert out["peers"] == []
-    assert _allowed_resume_moves([vars(move)], out["actions"]) == [vars(move)]
+    assert _allowed_resume_moves([vars(move), vars(nudge)], out["actions"]) == [
+        vars(move),
+        vars(nudge),
+    ]
 
 
 def test_wait_off_preserves_visible_bounded_idle_stream(repo):

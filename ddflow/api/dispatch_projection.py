@@ -272,15 +272,14 @@ def _allowed_resume_moves(move_rows, actions):
     }
 
     def keep(move):
-        move_lane = move.get("lane")
-        if str(move.get("verb") or "").upper() == "YIELD":
-            # A legacy YIELD is advisory, not an executable lease-yield/park command.
-            # Preserve it for unowned/adoptable lanes; actual foreign peers are removed
-            # separately. Only an explicitly off park action withdraws that advisory.
+        advisory = {"YIELD": "park", "NUDGE": "wait"}
+        move_kind = str(move.get("verb") or "").upper()
+        if move_kind in advisory:
+            # Legacy steering is advisory, not an executable park/lease command.
+            # Preserve it for adoptable lanes; actual foreign peers are removed earlier.
+            # An explicitly off counterpart action withdraws that advisory.
             return not any(
-                row.get("verb") == "park"
-                and row.get("mode") == "off"
-                and row.get("lane") == move_lane
+                row.get("verb") == advisory[move_kind] and row.get("mode") == "off"
                 for row in actions
             )
         required = verbs.get(str(move.get("verb") or "").upper(), {"wait"})
