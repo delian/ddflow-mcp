@@ -9,7 +9,7 @@ which only a ddflow tool that ran the command can write (`Evidence.ci_scope`).
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 REASON = (
@@ -61,14 +61,20 @@ def awaits_red_proof_run(item: Any) -> bool:
     return not (covered and ci is not None and _not_before(ci.at, rec.at))
 
 
-def _not_before(at: str, other: str) -> bool:
-    """Whether the time ``at`` is not earlier than ``other`` (ISO-8601, any precision or zone
-    spelling); a time that cannot be read compares as text, as it was written."""
+def _when(text: str) -> datetime | None:
+    """An ISO-8601 time (``Z`` or ``z`` for UTC, any precision) as an aware time; a time with no
+    zone is read as UTC; None when it cannot be read."""
     try:
-        a = datetime.fromisoformat(at.replace("Z", "+00:00"))
-        b = datetime.fromisoformat(other.replace("Z", "+00:00"))
-        if (a.tzinfo is None) == (b.tzinfo is None):
-            return a >= b
-    except ValueError:
-        pass
-    return at >= other
+        t = datetime.fromisoformat(text.strip().replace("Z", "+00:00").replace("z", "+00:00"))
+    except (ValueError, AttributeError):
+        return None
+    return t if t.tzinfo is not None else t.replace(tzinfo=UTC)
+
+
+def _not_before(at: str, other: str) -> bool:
+    """Whether the time ``at`` is not earlier than ``other``. A time that cannot be read is not
+    known to be later: the answer is False, so the request is rebuilt (a rebuild is idempotent)."""
+    a, b = _when(at), _when(other)
+    if a is None or b is None:
+        return at == other == ""  # two absent times (no clock on a hand-built record) are equal
+    return a >= b

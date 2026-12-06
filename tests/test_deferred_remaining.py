@@ -397,3 +397,13 @@ def test_settlement_times_compare_as_times_not_as_text():
 
     assert _not_before("2026-01-01T00:00:01Z", "2026-01-01T00:00:00.500000Z")
     assert not _not_before("2026-01-01T00:00:00Z", "2026-01-01T00:00:00.500000Z")
+
+
+def test_settlement_times_of_mixed_spelling_and_damage_are_safe():
+    from ddflow.services.gates.deferred_outcome import _not_before
+
+    assert not _not_before("2026-01-01T00:00:00Z", "2026-01-01T00:00:00.500000")  # naive = UTC
+    assert not _not_before("2026-01-01T00:00:00z", "2026-01-01T00:00:00.500000z")
+    assert _not_before("2026-01-01T00:00:01+00:00", "2026-01-01T00:00:00.500000")
+    assert not _not_before("garbage", "2026-01-01T00:00:00Z")  # unreadable: not settled
+    assert _not_before("", "")
