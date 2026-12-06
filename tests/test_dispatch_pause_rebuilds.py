@@ -399,10 +399,15 @@ def test_cold_rebuild_rejects_same_mark_content_substitution(repo, monkeypatch):
 
     def transaction(reader):
         original = reader.shard.read_bytes()
-        if b'"paused": false' in original:
+        if b'"paused":false' in original:
+            replaced = original.replace(b'"paused":false', b'"paused":true ')
+        elif b'"paused":true ' in original:
+            replaced = original.replace(b'"paused":true ', b'"paused":false')
+        elif b'"paused": false' in original:
             replaced = original.replace(b'"paused": false', b'"paused": true ')
         else:
             replaced = original.replace(b'"paused": true ', b'"paused": false')
+        assert replaced != original
         assert len(replaced) == len(original)
         reader.shard.write_bytes(replaced)
         return original_transaction(reader)
