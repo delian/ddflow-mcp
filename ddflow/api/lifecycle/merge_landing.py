@@ -258,9 +258,8 @@ def _stale_pin_refusal(repo: Path, cfg, wt: W.Worktree, item: str) -> O.Outcome 
         held = PRM.read(repo, cfg) if names else None
     except Exception:  # a guard that cannot run does not stop a merge; `[pins].merge_check` says
         return None
-    if (
-        held is not None and held.base == wt.base
-    ):  # the target's live refresh owner: its list is not the item's, whichever commit it saw
+    # the target's own live refresh owner: its list is not the item's, whichever commit it saw
+    if held is not None and held.base == wt.base:
         names = [n for n in names if n not in held.stale]
     if not names:
         return None
