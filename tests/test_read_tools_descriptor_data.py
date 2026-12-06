@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 
 from ddflow.services import harnessreg as HR
@@ -39,9 +41,18 @@ def test_the_descriptors_declare_the_names():
     assert set(FORMER) <= declared
 
 
-def test_a_descriptor_read_tool_is_found_case_insensitively(monkeypatch):
-    assert "peek_file" not in CK.known_read_tools()
-    assert "peek_file" in CK.known_read_tools(["Peek_File"])
+def test_the_guard_reads_a_name_a_descriptor_declares(monkeypatch):
+    """A new agent's read tool is descriptor data: declared there, the guard stops judging it."""
+    call = {"tool_name": "Peek_File", "tool_input": {"path": "src/x.py"}}
+    assert CK.paths_of(call) == ["src/x.py"]
+    real = HR.load()[0]
+    declaring = dataclasses.replace(
+        real, hooks=dataclasses.replace(real.hooks, read_tools=("peek_FILE",))
+    )
+    monkeypatch.setattr(HR, "load", lambda directory=None: (declaring,))
+    assert CK.known_read_tools() == {"peek_file"}
+    assert CK.paths_of(call) == []
+    assert CK.known_read_tools(["Other"]) == {"peek_file", "other"}
 
 
 def test_an_unknown_tool_with_a_path_is_still_judged_like_a_write():
