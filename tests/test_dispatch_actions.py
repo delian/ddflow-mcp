@@ -581,6 +581,8 @@ def test_launch_allowance_charges_old_acquisition_once_inside_window(cfg):
         )
     ]
 
+    # Each call derives allowance afresh from events and its independently supplied clock.
+    # An out-of-window claim costs none and cannot leave suppression state across polls.
     assert remaining_launches(events, cfg, old + 3601) == 1
     assert remaining_launches(events, cfg, old + 1800) == 0
     assert remaining_launches(events, cfg, old + 3601) == 1
