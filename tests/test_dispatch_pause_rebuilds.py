@@ -383,11 +383,12 @@ def test_cold_rebuild_cannot_resume_away_a_concurrent_pause(repo, monkeypatch):
 
 def test_cold_rebuild_rejects_same_mark_content_substitution(repo, monkeypatch):
     from ddflow.api import dispatch as dispatch_api
+    from ddflow.api import dispatch_pause as pause_api
 
     log = EventLog(repo, "controller")
     log.append("dispatch.paused", "dispatch", {"paused": False, "controller": "controller"})
     original_transaction = EventLog.transaction
-    original_check = dispatch_api._pause_prefix_matches
+    original_check = pause_api._pause_prefix_matches
     validations = []
 
     def checked(event_log, marks, proof):
@@ -407,7 +408,7 @@ def test_cold_rebuild_rejects_same_mark_content_substitution(repo, monkeypatch):
         return original_transaction(reader)
 
     monkeypatch.setattr(EventLog, "transaction", transaction)
-    monkeypatch.setattr(dispatch_api, "_pause_prefix_matches", checked)
+    monkeypatch.setattr(pause_api, "_pause_prefix_matches", checked)
 
     result = dispatch_api._rebuild_index(log)
     assert result is None, validations
