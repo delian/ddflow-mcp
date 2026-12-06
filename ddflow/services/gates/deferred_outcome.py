@@ -76,5 +76,5 @@ def _not_before(at: str, other: str) -> bool:
     known to be later: the answer is False, so the request is rebuilt (a rebuild is idempotent)."""
     a, b = _when(at), _when(other)
     if a is None or b is None:
-        return at == other == ""  # two absent times (no clock on a hand-built record) are equal
+        return False
     return a >= b
