@@ -84,3 +84,22 @@ def test_a_camel_case_payload_shape_is_judged_too(tmp_path, monkeypatch, capsys)
     assert run(tmp_path, monkeypatch, capsys, shape)[0] == CK.REFUSE
     ok = {"toolName": "bash", "toolArgs": {"command": "ls"}, "cwd": str(tmp_path)}
     assert run(tmp_path, monkeypatch, capsys, ok)[0] == 0
+
+
+def test_the_configured_shell_tools_are_judged_and_default_to_none(tmp_path, monkeypatch, capsys):
+    """B-lane-guard-shell-tools-no-knob: `[hooks].shell_tools` names extra shell tools."""
+    call = {"tool_name": "terminal_exec", "tool_input": {"command": "git push"}}
+    call["cwd"] = str(tmp_path)
+    assert run(tmp_path, monkeypatch, capsys, call)[0] == 0  # default: not a shell tool
+    (tmp_path / ".ddflow").mkdir()
+    (tmp_path / ".ddflow" / "config.toml").write_text('[hooks]\nshell_tools = ["Terminal_Exec"]\n')
+    code, err = run(tmp_path, monkeypatch, capsys, call)
+    assert code == CK.REFUSE and "git push" in err
+    built_in = {"tool_name": "bash", "tool_input": {"command": "git push"}, "cwd": str(tmp_path)}
+    assert run(tmp_path, monkeypatch, capsys, built_in)[0] == CK.REFUSE  # built-ins stay
+
+
+def test_the_default_shell_tools_knob_is_empty():
+    from ddflow.config import Config
+
+    assert Config().hooks.shell_tools == []
