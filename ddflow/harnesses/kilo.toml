@@ -18,7 +18,7 @@ claude_md = "yes"
 style = "plugin"
 file = ".kilo/plugin/"
 emitter = "silent"
-deny = "none"
+deny = "exit2"
 block = "throw"
 session_id = "sessionID"
 inject = ["session_start", "prompt"]
@@ -77,6 +77,12 @@ profiles = { auto = "--auto" }
 [acp]
 command = "kilo acp"
 cwd_flag = "--cwd"
+
+[facts."hooks.emitter"]
+s = "unverified"
+src = "docs/ddflow/RESEARCH.md (the plugin hook block mode: throw in tool.execute.before)"
+d = "2026-12-06"
+note = "deny = exit2: the project plugin (swarm.projectplugin template v2) runs `hooks run pre_tool` and throws the stderr reason on exit 2; a throw in tool.execute.before is documented to block the tool and show the text to the model (docs/ddflow/RESEARCH.md, Kilo 7.2.20 source reading). Not observed to block a live client: no agent client was run for this descriptor"
 
 [facts."detect.process_names"]
 s = "verified"

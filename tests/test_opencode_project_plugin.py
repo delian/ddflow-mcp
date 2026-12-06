@@ -36,11 +36,12 @@ def test_render_values_are_data_not_code():
     )
     assert json.dumps('x\\"; throw 1; "') in out and '"a\\"b"' in out
     assert "shell: true" not in PP.TEMPLATE and '"sh"' not in PP.TEMPLATE  # no shell
-    assert '"stop": "session.idle"' in out and "pre_tool" not in out  # not routed
+    assert '"stop": "session.idle"' in out and '"pre_tool": "t"' in out  # routed (v2)
+    assert "post_tool" not in PP.render([{"argv": ["l"]}], "a", {"stop": "s", "post_tool": "x"})
     with pytest.raises(ValueError):
         PP.render([], "a", EVENTS)
     with pytest.raises(ValueError):
-        PP.render([{"argv": ["l"]}], "a", {"pre_tool": "t"})
+        PP.render([{"argv": ["l"]}], "a", {"post_tool": "t"})
 
 
 def test_consent_is_digest_bound_and_person_only():
