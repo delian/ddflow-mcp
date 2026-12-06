@@ -16,7 +16,14 @@ import pytest
 from ddflow.core.events import version_key
 from ddflow.services import upgrade_manifest as UM
 
-FIX = "uv run python scripts/upgrade_manifest.py backfill"
+# The remedy named in a failure. `scripts/upgrade_manifest.py backfill` is NOT it: it
+# rewrites the whole manifest and deletes tracked unreleased fragments on a branch behind main.
+FIX = (
+    "first sync main into this branch (git merge main), then write one fragment file "
+    "ddflow/templates/upgrade/unreleased/<kind>.<key>.toml per change (kind knob_added, "
+    "knob_changed, knob_removed or event_added; see docs/guide/upgrading.md); do not run "
+    "`scripts/upgrade_manifest.py backfill` on a branch behind main"
+)
 
 
 def test_replaying_the_manifest_gives_this_releases_knobs_and_event_kinds():
@@ -27,15 +34,26 @@ def test_replaying_the_manifest_gives_this_releases_knobs_and_event_kinds():
     gone = sorted(k for k in knobs if k not in here)
     assert not (missing or changed or gone), (
         f"config knobs the upgrade manifest does not announce -- added: {missing}, "
-        f"default changed: {changed}, removed: {gone}. Run `{FIX}` and commit "
+        f"default changed: {changed}, removed: {gone}. Fix: {FIX}. Commit "
         f"ddflow/templates/upgrade/ (one fragment per change under unreleased/); add a "
         f"`why` and, for a changed default, the `effect` a project will see."
     )
     new_kinds, lost = sorted(UM.event_kinds() - kinds), sorted(kinds - UM.event_kinds())
     assert not (new_kinds or lost), (
         f"event kinds the upgrade manifest does not announce -- added: {new_kinds}, "
-        f"removed: {lost}. Run `{FIX}` and commit ddflow/templates/upgrade/."
+        f"removed: {lost}. Fix: {FIX}. Commit ddflow/templates/upgrade/."
     )
+
+
+def test_the_failure_hint_never_recommends_the_destructive_backfill():
+    """A stale branch must not be told to run `backfill`: it deletes tracked fragments."""
+    text = open(__file__, encoding="utf-8").read()
+    advice = [ln for ln in text.splitlines() if re.search(r"\bRun `\{FIX\}`", ln)]
+    assert not advice, f"a failure message still says Run `{{FIX}}`: {advice}"
+    assert "git merge main" in FIX and "unreleased/" in FIX
+    for sentence in re.split(r"[;,]\s", FIX):
+        if "backfill" in sentence:
+            assert re.search(r"\bdo not\b|\bnever\b", sentence), sentence
 
 
 def test_unreleased_fragments_store_defaults_json_encoded():
