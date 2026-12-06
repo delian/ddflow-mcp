@@ -14,7 +14,6 @@ not code of ours: ``[]`` (the default) runs tmux directly.
 
 from __future__ import annotations
 
-import shutil
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
@@ -81,8 +80,6 @@ class TmuxCli:
     def run(self, socket: str, args: Sequence[str], *, timeout_s: float) -> TmuxResult:
         if not socket or not args:
             return TmuxResult(2, err="a socket name and a tmux command are required")
-        if shutil.which(self.binary) is None:
-            return TmuxResult(NOT_RUN, err=f"{self.binary!r} was not found", available=False)
         prefix = list(self.scope) if args[0] in STARTERS else []
         got = proc.capture([*prefix, self.binary, "-L", socket, *args], timeout=timeout_s)
         if got.timed_out:

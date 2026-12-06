@@ -13,7 +13,6 @@ import uuid
 import pytest
 
 from ddflow.adapters import proc
-from ddflow.adapters import tmux as T
 from ddflow.adapters.fakes import FAKES
 from ddflow.adapters.fakes.tmux import FakeTmux
 from ddflow.adapters.tmux import Tmux, TmuxCli, TmuxResult
@@ -69,7 +68,6 @@ def test_the_scope_prefix_wraps_only_the_command_that_starts_a_server(monkeypatc
         return proc.Captured(0, "", "")
 
     monkeypatch.setattr(proc, "capture", capture)
-    monkeypatch.setattr(T.shutil, "which", lambda b: "/usr/bin/" + b)
     cli = TmuxCli("tmux", scope=("run-in-scope", "--user"))
     cli.run("sock", ["new-session", "-d"], timeout_s=1)
     cli.run("sock", ["has-session", "-t", "=a"], timeout_s=1)
@@ -85,7 +83,6 @@ def test_a_timeout_is_a_failed_result_that_is_still_available(monkeypatch):
         "capture",
         lambda argv, timeout, **kw: proc.Captured(error=subprocess.TimeoutExpired(argv, timeout)),
     )
-    monkeypatch.setattr(T.shutil, "which", lambda b: "/usr/bin/tmux")
     got = TmuxCli().run("s", ["has-session"], timeout_s=2)
     assert not got.ok and got.available and got.code == 124 and "timed out" in got.err
 

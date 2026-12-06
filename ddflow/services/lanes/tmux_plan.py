@@ -78,7 +78,7 @@ def has(session: str) -> list[str]:
     return ["has-session", "-t", session_target(session)]
 
 
-def kill(session: str) -> list[str]:
+def kill_session(session: str) -> list[str]:
     return ["kill-session", "-t", session_target(session)]
 
 

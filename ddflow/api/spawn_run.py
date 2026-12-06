@@ -331,7 +331,9 @@ def _detach(
         # Keep STARTING through cleanup: a later resume must not renew a lease this failure releases.
         release(repo, item, note=f"spawn {lane} did not start", agent=entry.holder or lane)
         REG.update(repo, lane, state=REG.FAILED, detail=why)
-        if job.data.get("unavailable"):  # could not run is not a failure to run: keep the exit 2
+        if (getattr(job, "data", None) or {}).get(
+            "unavailable"
+        ):  # could not run is not a failure to run: keep the exit 2
             return O.nothing("spawn", why, unavailable=True)
         return O.failed("spawn", why)
     return job

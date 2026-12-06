@@ -20,6 +20,7 @@ missing program answers `unavailable`, never a pass.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +56,11 @@ class _Ctx:
 
 def _no(verb: str, why: str) -> O.Outcome:
     return O.nothing(f"lane.{verb}", why, unavailable=True, backend="tmux", verb=verb)
+
+
+def _with(got: O.Outcome, **data: Any) -> O.Outcome:
+    """``got`` with ``data`` added, as a new Outcome (the engine's own is never written to)."""
+    return replace(got, data={**got.data, **data})
 
 
 def _digits(text: str) -> int:
@@ -113,12 +119,13 @@ class TmuxBackend(B.BackendBase):
         lane = got.data.get("lane", {})
         target = P.handle(ctx.socket, lane.get("id", ""))
         recorded = LFI.lane_foreign_id(repo, lane["id"], "tmux", "target", target, agent=agent).ok
-        lane["tmux"] = {"target": target, "foreign_id": recorded}
-        got.data["text"] = (
+        text = (
             f"{got.data.get('text', '')}\n  attach: {ctx.cfg.spawn.tmux_binary} -L {ctx.socket}"
             f" attach -t ={lane['id']}"
         )
-        return got
+        return _with(
+            got, text=text, lane={**lane, "tmux": {"target": target, "foreign_id": recorded}}
+        )
 
     def _launch(self, ctx: _Ctx, repo: Path, entry: REG.Entry) -> O.Outcome:
         session = P.session_for(entry.lane)
@@ -163,7 +170,7 @@ class TmuxBackend(B.BackendBase):
     def _cleanup(self, ctx: _Ctx, session: str) -> str:
         """Kill a half-started session and say honestly what is known: " (the session was killed)",
         or the exact command that kills it when that could not be confirmed."""
-        if ctx.run(P.kill(session)).ok or ctx.run(P.has(session)).gone:
+        if ctx.run(P.kill_session(session)).ok or ctx.run(P.has(session)).gone:
             return " (no session is left)"
         return (
             f"; the session may still run (the engine releases the lane's item): "
@@ -271,8 +278,8 @@ class TmuxBackend(B.BackendBase):
             session
         ):  # the supervisor is gone, so the pane has nothing left to run: clear the leftover
             ctx = self._ctx(repo, agent)
-            if ctx.run(P.has(session)).ok and ctx.run(P.kill(session)).ok:
-                got.data["tmux_session_killed"] = True
+            if ctx.run(P.has(session)).ok and ctx.run(P.kill_session(session)).ok:
+                return _with(got, tmux_session_killed=True)
         return got
 
     def status(self, repo: Any, lane: str, agent: str = "") -> O.Outcome:
@@ -289,8 +296,7 @@ class TmuxBackend(B.BackendBase):
             if alive.ok
             else (False if alive.gone else None),  # None: tmux could not say
         }
-        got.data["lane"]["tmux"] = info
-        return got
+        return _with(got, lane={**got.data.get("lane", {}), "tmux": info})
 
 
 TMUX = TmuxBackend()
