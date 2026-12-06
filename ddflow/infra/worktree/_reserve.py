@@ -73,7 +73,7 @@ def _drop_unlocked(common: Path, admin: Path) -> str:
     moved back."""
     held = common / f"ddflow-forgetting-{admin.name}-{os.getpid()}-{time.time_ns()}"
     try:
-        os.rename(admin, held)
+        fsio.replace_path(admin, held)
     except FileNotFoundError:
         # The entry was there a moment ago and a peer has it now: it may put it back (a locked
         # one), so "gone" cannot be told from "held" without a check-then-act. Refuse; the next
@@ -83,7 +83,7 @@ def _drop_unlocked(common: Path, admin: Path) -> str:
         return f"its registration {admin} could not be removed: {exc}"
     if (held / "locked").exists():
         try:
-            os.rename(held, admin)
+            fsio.replace_path(held, admin)
         except OSError as exc:  # never lose a lock: say where the entry is
             return f"its registration is locked and could not be put back from {held}: {exc}"
         return f"its registration {admin} is locked (`git worktree unlock` first)"
@@ -91,7 +91,7 @@ def _drop_unlocked(common: Path, admin: Path) -> str:
         fsio.rmtree_owned(held, ignore_errors=False)
     except (OSError, ValueError) as exc:
         try:  # leave it where a retry finds it, not stranded
-            os.rename(held, admin)
+            fsio.replace_path(held, admin)
         except OSError:  # never lose a registration silently: say where it is
             return f"its registration could not be removed ({exc}) nor put back from {held}"
         return f"its registration {admin} could not be removed: {exc}"

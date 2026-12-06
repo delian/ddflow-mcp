@@ -59,7 +59,7 @@ def test_a_registration_that_cannot_be_put_back_is_reported_where_it_is(repo, mo
     tree = repo.parent / "stranded-tree"
     _git(repo, "worktree", "add", "-q", str(tree), "-b", "stranded-work")
     shutil.rmtree(tree)
-    real_rename = R.os.rename
+    real_rename = R.fsio.replace_path
 
     def refuse(path, **kw):
         raise PermissionError("denied")
@@ -70,7 +70,7 @@ def test_a_registration_that_cannot_be_put_back_is_reported_where_it_is(repo, mo
         real_rename(src, dst)
 
     monkeypatch.setattr(R.fsio, "rmtree_owned", refuse)
-    monkeypatch.setattr(R.os, "rename", no_way_back)
+    monkeypatch.setattr(R.fsio, "replace_path", no_way_back)
     why = R.forget_registration(repo, tree)
     assert "ddflow-forgetting-" in why and "put back" in why, why
 
@@ -89,12 +89,12 @@ def test_a_registration_a_peer_put_back_is_not_reported_dropped(repo, monkeypatc
     _git(repo, "worktree", "add", "-q", str(tree), "-b", "restored-work")
     shutil.rmtree(tree)
     admin = next((repo / ".git" / "worktrees").iterdir())
-    real_rename = R.os.rename
+    real_rename = R.fsio.replace_path
 
     def lose_the_race(src, dst):
         if Path(src) == admin:
             raise FileNotFoundError(src)  # the peer held it a moment ago, and has restored it
         real_rename(src, dst)
 
-    monkeypatch.setattr(R.os, "rename", lose_the_race)
+    monkeypatch.setattr(R.fsio, "replace_path", lose_the_race)
     assert R._drop_unlocked(repo / ".git", admin) != ""
