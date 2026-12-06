@@ -452,7 +452,11 @@ def record_deferred_outcome(repo: Path, item: str, state: str, verdict, agent: s
             evidence=Evidence(
                 note=note,
                 ran_by=CI_RUN,
-                ci_scope={"scope": "deferred-run", "covered": True},
+                ci_scope={
+                    "scope": "deferred-run",
+                    "covered": True,
+                    **({"sha": held.merged_sha} if held is not None and held.merged_sha else {}),
+                },
                 exit_code=0 if state == D.PASSED else 1,
             ),
             agent=agent,

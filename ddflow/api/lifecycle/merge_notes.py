@@ -27,12 +27,15 @@ def _red_proof_deferred(it, proof) -> bool:
     )
 
 
-def _record_red_proof_deferral(log, cfg, repo, it, proof) -> None:
+def _record_red_proof_deferral(log, cfg, repo, it, proof, *, sha: str = "", say=None) -> None:
     """Make a deferral that only the red-main proof knows durable: the item's ci gate becomes a
     deferred partial, the record the request store is rebuilt from, so a request lost with
-    the local store (or a lock timeout) is found again. Never raises: it rides a merge."""
+    the local store (or a lock timeout) is found again. Never raises: it rides a merge; a record
+    that could not be written is said through ``say``, never dropped silently."""
     if getattr(proof, "result", "") == "deferred" and not _red_proof_deferred(it, proof):
-        _record_nonci_deferral(log, cfg, repo, it, proof)  # no ci ran: its own durable record
+        _record_nonci_deferral(
+            log, cfg, repo, it, proof, sha, say
+        )  # no ci ran: its own durable record
         return
     if not _red_proof_deferred(it, proof):
         return
@@ -45,11 +48,20 @@ def _record_red_proof_deferral(log, cfg, repo, it, proof) -> None:
                 "ci_scope": {"scope": "selected", "deferred": True, "red_proof": True},
             },
         )  # fmt: skip
-    except (ValueError, OSError, TimeoutError):
-        pass  # the request store still holds it; the merge is the act
+    except (ValueError, OSError, TimeoutError) as err:
+        _say_unrecorded(say, it, err)  # the request store still holds it; the merge is the act
 
 
-def _record_nonci_deferral(log, cfg, repo, it, proof) -> None:
+def _say_unrecorded(say, it, err) -> None:
+    """Say that a red-proof deferral record was not written (when there is someone to say it to)."""
+    if say is not None:
+        say(
+            f"deferred whole-suite run: the durable record for {it.id} was NOT written ({err}); "
+            "only the local request store holds it"
+        )
+
+
+def _record_nonci_deferral(log, cfg, repo, it, proof, sha="", say=None) -> None:
     """The durable record of a red-proof deferral whose item's ci did not run (absent, skipped,
     unavailable): a `deferred_run` partial the request store is rebuilt from. The ci gate is left
     as it was, since a deferred ci partial there would fabricate a ci result. Never raises."""
@@ -59,10 +71,10 @@ def _record_nonci_deferral(log, cfg, repo, it, proof) -> None:
         GM.record_measured(
             log, cfg, repo, it, DO.RED_PROOF_GATE, "partial",
             gates=G.load_gates(repo, cfg), reason=DO.REASON,
-            evidence={"note": f"red-main proof: {proof.why}", "red_proof": True},
+            evidence={"note": f"red-main proof: {proof.why}", "red_proof": True, "sha": sha},
         )  # fmt: skip
-    except (ValueError, OSError, TimeoutError):
-        pass  # the request store still holds it; the merge is the act
+    except (ValueError, OSError, TimeoutError) as err:
+        _say_unrecorded(say, it, err)  # the request store still holds it; the merge is the act
 
 
 def _ci_notice(repo: Path, cfg) -> str:

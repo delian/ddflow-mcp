@@ -335,7 +335,7 @@ def test_a_forced_unit_tests_run_is_not_left_to_the_scheduled_run(monkeypatch):
     assert scope.scope == "full" and outcome is None  # forcing asks for the run
 
 
-def _merged_item_with_skipped_ci(repo, outcome):
+def _merged_item_with_skipped_ci(repo, outcome, sha="a" * 40):
     """A merged T1 whose ci did not run (``outcome``), after a red-main proof that deferred."""
     from ddflow.api.lifecycle.merge import _record_red_proof_deferral
     from ddflow.services.gates.defs import load_gates
@@ -346,7 +346,9 @@ def _merged_item_with_skipped_ci(repo, outcome):
     log, cfg, st = _load(repo, "")
     it = st.items["T1"]
     it.merged_sha = "a" * 40
-    _record_red_proof_deferral(log, cfg, repo, it, NS(result="deferred", why="cannot narrow"))
+    _record_red_proof_deferral(
+        log, cfg, repo, it, NS(result="deferred", why="cannot narrow"), sha=sha
+    )
     assert load_gates(repo, cfg)  # the pipeline is still readable with the extra record
     return _load(repo, "")[2].items["T1"]
 
@@ -407,3 +409,51 @@ def test_settlement_times_of_mixed_spelling_and_damage_are_safe():
     assert _not_before("2026-01-01T00:00:01+00:00", "2026-01-01T00:00:00.500000")
     assert not _not_before("garbage", "2026-01-01T00:00:00Z")  # unreadable: not settled
     assert not _not_before("", "")  # two absent times are no evidence of order
+
+
+def _settled_by(repo, ci_sha, at):
+    from ddflow.core.model import GateRecord
+
+    it = _merged_item_with_skipped_ci(repo, "unavailable", sha="b" * 40)
+    it.merged_sha = "b" * 40
+    scope = {"scope": "deferred-run"} | ({"sha": ci_sha} if ci_sha else {})
+    it.gates["ci"] = GateRecord(gate="ci", outcome="passed", at=at, evidence={"ci_scope": scope})
+    return it
+
+
+def test_a_settlement_of_another_landing_does_not_settle_the_red_proof_record(repo, tmp_path):
+    from ddflow.services.ci import deferred_run as DR
+
+    later = "9999-01-01T00:00:00Z"  # later in time, yet for the earlier landing
+    it = _settled_by(repo, "a" * 40, later)
+    assert DR.rebuild_from_gates(D.Store(tmp_path / "d.json"), {"T1": it}, now=5.0) == 1
+
+
+def test_a_settlement_of_the_same_landing_settles_it_whatever_the_clock(repo, tmp_path):
+    from ddflow.services.ci import deferred_run as DR
+
+    it = _settled_by(repo, "b" * 40, "2000-01-01T00:00:00Z")  # even an earlier time
+    assert DR.rebuild_from_gates(D.Store(tmp_path / "d.json"), {"T1": it}, now=5.0) == 0
+
+
+def test_a_failed_deferral_record_write_is_said(repo, monkeypatch):
+    from ddflow.api.lifecycle import merge_notes as MN
+
+    _item(repo)
+    log, cfg, st = _load(repo, "")
+
+    def boom(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(MN.GM, "record_measured", boom)
+    said: list[str] = []
+    MN._record_red_proof_deferral(
+        log,
+        cfg,
+        repo,
+        st.items["T1"],
+        NS(result="deferred", why="w"),
+        sha="c" * 40,
+        say=said.append,
+    )
+    assert any("disk full" in line and "deferred" in line for line in said), said
