@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "spawn.tmux_steer_max_bytes"
+new = '4000'
+why = "CP-backend-tmux: most bytes one steer types into a tmux lane."
+impact = "additive"

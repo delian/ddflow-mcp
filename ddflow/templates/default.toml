@@ -404,6 +404,7 @@ allowed_commands = ["ddflow review --force --reason"]
 shell_tools = []
 fixture_max_age_months = 6
 fixture_max_reply_bytes = 65536
+plugin_timeout_s = 60
 refresh_on_upgrade = "propose"
 
 [ids]
@@ -1101,6 +1102,15 @@ list_rows = 20
 route_order = ["native", "process", "manual"]
 max_children = 3
 max_starts = 0
+tmux_binary = "tmux"
+tmux_scope = []
+tmux_socket_prefix = "ddflow"
+tmux_columns = 200
+tmux_rows = 50
+tmux_steer_max_bytes = 4000
+tmux_capture_lines = 200
+tmux_log_tail_bytes = 65536
+tmux_timeout_s = 10.0
 max_depth = 1
 default_profile = ""
 require_model = true
