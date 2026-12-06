@@ -54,7 +54,7 @@ def _is_marker(path: Path) -> bool:
         if not path.is_file():
             return False
         with path.open("rb") as fh:
-            return MARKER.encode() in fh.read(200)
+            return fh.read(len(MARKER)) == MARKER.encode()
     except OSError:
         return False
 
@@ -122,7 +122,7 @@ def _config_refusal(repo: Path) -> str:
 
 
 def _run_rows(
-    repo: Path, name: str, rows: Any, templates: dict, st: Any, agent: str, kill: Path
+    repo: Path, name: str, rows: Any, agent: str, kill: Path
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Start each row through backend ``name``: (started, skipped). The backend gates every row
     itself (a key or endpoint refusal is per template, a cap refusal repeats), and the tick is
@@ -135,7 +135,7 @@ def _run_rows(
         why = (
             "the dispatch kill file appeared during the tick"
             if kill.exists()
-            else _config_refusal(repo) or _template_refusal(templates, st, row["agent"])
+            else _config_refusal(repo)
         )
         if why:
             skipped.append({**entry, "why": why})
@@ -203,11 +203,18 @@ def _tick(
     )
     if planned.exit != O.OK:
         return planned
-    picked = DL.pick(planned.data["starts"], gate.launch_max)
     templates, _notes = T.load(repo / cfg.swarm.launch_templates_file, repo)
-    started, skipped = _run_rows(
-        repo, name, picked.take, templates, st, agent, _kill_path(repo, cfg)
-    )
+    usable: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    for row in planned.data["starts"]:  # an unusable template must not spend a launch_max slot
+        why = _template_refusal(templates, st, row["agent"])
+        if why:
+            skipped.append({"item": row["item"], "template": row["agent"], "why": why})
+        else:
+            usable.append(row)
+    picked = DL.pick(usable, gate.launch_max)
+    started, refused = _run_rows(repo, name, picked.take, agent, _kill_path(repo, cfg))
+    skipped += refused
     held = [
         {"item": r["item"], "template": r["agent"], "why": "dispatch.launch_max"}
         for r in picked.held

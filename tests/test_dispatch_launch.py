@@ -8,6 +8,7 @@ from conftest import run_cli, write_config
 from ddflow.api import dispatch as dispatch_api
 from ddflow.api import dispatch_launch as DLA
 from ddflow.config import Config
+from ddflow.config._errors import InvalidValue
 from ddflow.core import outcome as O
 from ddflow.infra.log import EventLog
 from ddflow.services.approval import Verdict
@@ -76,7 +77,11 @@ def test_project_file_cannot_enable_launch(repo, fake):
     run_cli(repo, "init")
     err, _ = write_config(repo, [("dispatch.mode", "launch")])  # the committed layer
     assert err
-    assert Config.load(repo).dispatch.mode == "propose"
+    cfg = repo / ".ddflow" / "config.toml"  # a hand edit or a cloned project gets the same answer
+    cfg.write_text(cfg.read_text() + '\n[dispatch]\nmode = "launch"\n')
+    with pytest.raises(InvalidValue, match="operator-only"):
+        Config.load(repo)  # loud: a committed `mode = "launch"` is never honoured
+    assert fake.started == []
 
 
 def test_launch_starts_planned_lanes_through_the_named_backend(repo, fake):
@@ -113,7 +118,7 @@ def test_unapproved_template_never_starts(repo, fake, monkeypatch):
     _arm(repo)
     monkeypatch.setattr(DLA.T, "approved", lambda _st, _t: Verdict(False, "digest changed"))
     got = DLA.launch(repo, backend="fakeback")
-    assert fake.started == [] and len(got.data["skipped"]) == 3
+    assert fake.started == [] and len(got.data["skipped"]) == 5  # none spent a launch_max slot
     assert "not approved" in got.data["skipped"][0]["why"]
 
 
