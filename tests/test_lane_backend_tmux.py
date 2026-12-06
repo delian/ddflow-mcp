@@ -457,7 +457,8 @@ def test_a_non_finite_timeout_is_refused_by_its_knob_check():
     check = SpawnConfig.__dataclass_fields__["tmux_timeout_s"].metadata[KNOB].check
     for bad in (float("inf"), float("nan"), True, "10"):
         assert check(bad)
-    assert not check(5) and not check(0.5) and not check(10**400)  # an int is always finite
+    assert not check(5) and not check(0.5) and not check(86400)
+    assert check(86401) and check(10**400)  # past a day (or too big for a float) is refused
 
 
 def test_zero_capture_lines_refuse_the_report_and_zero_log_lines_read_none(world, monkeypatch):
@@ -516,3 +517,30 @@ def test_a_tmux_that_vanishes_after_the_probe_keeps_the_unavailable_exit_and_cle
     )
     again = be._launch(ctx, repo, entry)
     assert again.exit == O.NOTHING and again.data["unavailable"] is True
+
+
+def test_a_steer_with_tmux_vanishing_mid_way_is_unavailable_and_names_the_partial_delivery(world):
+    repo, fake, be, sock, _ = world
+    _open(fake, sock)
+    real = fake.run
+    sends = []
+
+    def run(socket, args, *, timeout_s):
+        if args[0] == "send-keys":
+            sends.append(args)
+            if len(sends) == 2:
+                return LBT.TmuxResult(127, err="gone", available=False)
+        return real(socket, args, timeout_s=timeout_s)
+
+    fake.run = run
+    got = be.steer(repo, LANE, "go")
+    assert got.exit == O.NOTHING and got.data["unavailable"] is True
+    assert "may already be typed" in got.reason
+    sends.clear()
+    fake.run = lambda s, a, timeout_s: (
+        LBT.TmuxResult(127, err="gone", available=False)
+        if a[0] == "send-keys"
+        else real(s, a, timeout_s=timeout_s)
+    )
+    first = be.steer(repo, LANE, "go")
+    assert first.exit == O.NOTHING and "may already be typed" not in first.reason

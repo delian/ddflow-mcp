@@ -192,11 +192,14 @@ class TmuxBackend(B.BackendBase):
             return O.refused("lane.steer", f"lane {lane} has no live tmux session", lane=lane)
         try:  # two tmux calls: serialised per lane so two steers never interleave their characters
             with fsio.file_lock(repo / REG.DIR / f"{lane}.steer.lock", ctx.timeout):
-                for step in (P.type_text(session, text), P.release(session)):
+                for n, step in enumerate((P.type_text(session, text), P.release(session))):
                     done = ctx.run(step)
                     if not done.ok:
                         why = done.err.strip() or done.code
-                        return O.failed("lane.steer", f"tmux send-keys failed: {why}")
+                        partial = "; the text may already be typed, without its Enter" if n else ""
+                        if not done.available:
+                            return _no("steer", f"tmux is not available: {why}{partial}")
+                        return O.failed("lane.steer", f"tmux send-keys failed: {why}{partial}")
         except fsio.LockTimeout:
             return O.failed("lane.steer", f"another steer of lane {lane} is in progress; retry")
         except OSError as exc:

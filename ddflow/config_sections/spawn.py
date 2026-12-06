@@ -10,6 +10,9 @@ from dataclasses import dataclass
 from ._docs import declare, knob
 
 #: The routes a plan may choose, as the knob and the planner both spell them.
+MAX_TMUX_TIMEOUT_S = (
+    86400  #: a day: past it a timeout is no bound (and a huge int cannot become a float)
+)
 ROUTES = ("native", "process", "manual")
 
 
@@ -144,13 +147,14 @@ class SpawnConfig:
     )
     tmux_timeout_s: float = knob(
         10.0,
-        doc="Seconds one tmux command may take before it is stopped and the verb answers failed. 0 or less uses 10.",
+        doc="Seconds one tmux command may take before it is stopped and the verb answers failed. 0 or less uses 10; more than a day (86400) is refused.",
         check=lambda v: (
             ""
             if isinstance(v, int | float)
             and not isinstance(v, bool)
             and (isinstance(v, int) or math.isfinite(v))
-            else "a finite number of seconds"
+            and v <= MAX_TMUX_TIMEOUT_S
+            else f"a number of seconds, at most {MAX_TMUX_TIMEOUT_S}"
         ),
     )
     max_depth: int = knob(
