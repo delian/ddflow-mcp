@@ -57,7 +57,14 @@ def _at_conflict(state, cfg, item, controller: str, live: dict, offered: list, v
         return True
     return bool(
         glob_clashes(state, cfg, item, item.globs, holder=controller, against="live", live=live)
-        or glob_clashes(state, cfg, item, item.globs, against="offered", others=offered)
+        or glob_clashes(
+            state,
+            cfg,
+            item,
+            item.globs,
+            against="offered",
+            others=[accepted for accepted in offered if accepted is not None],
+        )
     )
 
 
