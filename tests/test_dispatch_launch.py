@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from itertools import chain, repeat
 
 import pytest
@@ -245,9 +246,8 @@ def test_a_file_that_only_quotes_the_marker_is_not_a_kill_file(repo, fake):
     assert (repo / "notes.txt").exists()
 
 
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no FIFOs on this platform")
 def test_switch_refuses_a_symlink_and_a_fifo_and_the_path_must_stay_inside(repo, fake):
-    import os
-
     run_cli(repo, "init")
     (repo / "target.txt").write_text("keep\n")
     (repo / "link").symlink_to(repo / "target.txt")
@@ -284,3 +284,23 @@ def test_template_edited_after_the_first_check_does_not_start(repo, fake, monkey
     got = DLA.launch(repo, backend="fakeback")
     assert fake.started == []
     assert "not approved" in got.data["skipped"][0]["why"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs symlink privileges")
+def test_switch_refuses_a_symlinked_parent_that_leaves_the_project(repo, fake, tmp_path):
+    run_cli(repo, "init")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (repo / "state").symlink_to(outside)
+    err, _ = write_config(repo, [("dispatch.kill_file", "state/dispatch.off")])
+    assert not err
+    assert DLA.switch(repo, "off").exit == O.REFUSED
+    assert not (outside / "dispatch.off").exists()
+
+
+def test_kill_file_round_trips_byte_for_byte(repo, fake):
+    run_cli(repo, "init")
+    assert DLA.switch(repo, "off").exit == O.OK
+    kill = repo / Config.load(repo).dispatch.kill_file
+    assert kill.read_bytes() == DLA.KILL_TEXT.encode()  # no newline translation
+    assert DLA.switch(repo, "on").exit == O.OK and not kill.exists()

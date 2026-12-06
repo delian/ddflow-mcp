@@ -62,6 +62,15 @@ def _is_marker(path: Path) -> bool:
         return False
 
 
+def _inside_repo(repo: Path, path: Path) -> bool:
+    """The kill file's parent, symlinks resolved, stays under the project root."""
+    try:
+        path.parent.resolve().relative_to(Path(repo).resolve())
+    except (ValueError, OSError):
+        return False
+    return True
+
+
 def switch(repo: Path, state: str, *, agent: str = "") -> O.Outcome:
     """The kill switch: `off` creates the kill file (launching stops at once), `on` removes it,
     `status` reads it. The file is a local, git-ignored marker; it needs no config write."""
@@ -71,6 +80,11 @@ def switch(repo: Path, state: str, *, agent: str = "") -> O.Outcome:
         )
     _log, cfg, _st = _load(repo, agent)
     path = _kill_path(repo, cfg)
+    if state != "status" and not _inside_repo(repo, path):
+        return O.refused(
+            "dispatch.switch",
+            f"{cfg.dispatch.kill_file} resolves outside the project (a symlinked parent): refusing",
+        )
     if state != "status" and (path.exists() or path.is_symlink()) and not _is_marker(path):
         return O.refused(
             "dispatch.switch",
@@ -80,7 +94,7 @@ def switch(repo: Path, state: str, *, agent: str = "") -> O.Outcome:
     try:
         if state == "off":
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(KILL_TEXT)
+            path.write_bytes(KILL_TEXT.encode())
         elif state == "on":
             path.unlink(missing_ok=True)
     except OSError as exc:
