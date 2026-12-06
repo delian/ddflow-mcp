@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -24,7 +25,10 @@ def test_the_plugin_and_driver_mechanisms_have_replies():
     assert json.loads(CS.emit("external-driver", "go on")) == {"reinvoke": "go on"}
     assert CS.emit("none", "x") is None and CS.emit("followup-message", "x") is None
     # the reply the plugin template acts on is exactly the key the emitter writes
-    assert "parsed.continue" in PP.TEMPLATE
+    assert re.search(
+        r"typeof parsed\.continue === \"string\"[^;]*\n?[^;]*next = parsed\.continue;", PP.TEMPLATE
+    )
+    assert "promptAsync" in PP.TEMPLATE.split("next = parsed.continue;")[1]
 
 
 @pytest.mark.parametrize("hid", ["kilo", "opencode"])
@@ -32,7 +36,7 @@ def test_kilo_and_opencode_declare_the_plugin_mechanism_with_sources(hid):
     h = HR.get(hid)
     assert h.continuation is not None and not h.continuation.none
     assert h.continuation.mechanism == "plugin-idle-prompt"
-    assert h.facts["continuation.mechanism"]["s"] in ("verified", "documented", "unverified")
+    assert h.facts["continuation.mechanism"]["s"] in ("verified", "documented")
     assert h.facts["continuation.mechanism"]["src"]
 
 
