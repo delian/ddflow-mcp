@@ -63,9 +63,13 @@ def _is_marker(path: Path) -> bool:
 
 
 def _inside_repo(repo: Path, path: Path) -> bool:
-    """The kill file's parent, symlinks resolved, stays under the project root."""
+    """The kill file's parent, symlinks resolved, stays under the project root, and is no loop
+    (a missing parent is fine: `off` creates it)."""
     try:
         path.parent.resolve().relative_to(Path(repo).resolve())
+        path.parent.stat()
+    except FileNotFoundError:
+        return True
     except (ValueError, OSError, RuntimeError):  # RuntimeError: a symlink loop (py<=3.12)
         return False
     return True
