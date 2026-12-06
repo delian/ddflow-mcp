@@ -314,6 +314,9 @@ def triage(
         _is_numbered_ref(raw_finding, len(found))
         and _per_gate_numbering_differs(it, gate, found)
         and not _probe_mentions_location(probe, f)
+        and not _NODE.search(
+            probe
+        )  # an existing test id (checked above) can be re-run (B0e0e0799e0)
     ):
         loc = f.get("location", "")
         listing = _numbered_listing(it, gate)
