@@ -256,7 +256,7 @@ def _stale_pin_refusal(repo: Path, cfg, wt: W.Worktree, item: str) -> O.Outcome 
             rep = None if tree is None else regenerate_pins(tree, cfg, check=True, bounded=True)
         names = [p.name for p in rep.stale] if rep is not None and not rep.problem else []
         held = PRM.read(repo, cfg) if names else None
-    except Exception:  # a guard that cannot run does not stop a merge; `[pins].merge_check` says
+    except (OSError, ValueError, RuntimeError):  # a guard that cannot run never stops a merge
         return None
     # the target's own live refresh owner: its list is not the item's, whichever commit it saw
     if held is not None and held.base == wt.base:
