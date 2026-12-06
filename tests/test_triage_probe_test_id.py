@@ -105,3 +105,18 @@ def test_cli_bare_test_id_records(repo):
     )
     assert code == 0, out + err
     assert len(_triaged(repo)) == 1
+
+
+def test_test_id_beside_another_file_location_is_still_refused(repo):
+    _setup_two_gates(repo)
+    _write_test(repo)
+    out = api.triage(
+        repo,
+        "T1",
+        gate="rubber_duck",
+        finding=1,
+        verdict="confirmed",
+        probe="c1.py:10 tests/test_x.py::test_y",
+    )
+    assert out.exit != OK
+    assert _triaged(repo) == []

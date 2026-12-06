@@ -243,6 +243,11 @@ def _is_numbered_ref(ref, count: int) -> bool:
     return text.isascii() and text.isdigit() and 1 <= int(text) <= count
 
 
+def _names_only_a_test(probe: str) -> bool:
+    """The probe names a test id and no other file: nothing in it can point at another finding."""
+    return bool(_NODE.search(probe)) and not _PY_PATH.search(_NODE.sub(" ", probe))
+
+
 def _location_unkeyed(it, gate: str, raw_finding, found: list[dict], probe: str, f: dict) -> bool:
     """A numbered finding on a gate whose numbering differs, with a probe that neither mentions
     the finding's location nor names a test id (which `_probe_refusal` found to exist and which
@@ -251,7 +256,7 @@ def _location_unkeyed(it, gate: str, raw_finding, found: list[dict], probe: str,
         _is_numbered_ref(raw_finding, len(found))
         and _per_gate_numbering_differs(it, gate, found)
         and not _probe_mentions_location(probe, f)
-        and not _NODE.search(probe)
+        and not _names_only_a_test(probe)
     )
 
 
