@@ -59,4 +59,4 @@ def test_the_approve_route_builds_its_request_with_the_data(monkeypatch):
         "project-plugin:kilo", cfg, SimpleNamespace(), "impl-x", mod=PP, what="project"
     )
     preview = dict(seen["canon"].args)["preview"]
-    assert HP.launchers()[0]["argv"][0] in preview and "9" in preview
+    assert HP.launchers()[0]["argv"][0] in preview and "timeout:  9 s" in preview
