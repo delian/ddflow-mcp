@@ -40,3 +40,19 @@ def awaits_deferred_run(item: Any, gate: str = "ci") -> bool:
     if gate == "ci":
         return is_deferred(ev.get("ci_scope"))
     return ev.get("scope") == "deferred"
+
+
+#: The record of a red-main proof that deferred the suite of an item whose ci did not run: not
+#: a pipeline gate and not a ci result, only what the request store is rebuilt from.
+RED_PROOF_GATE = "deferred_run"
+
+
+def awaits_red_proof_run(item: Any) -> bool:
+    """Whether ``item`` carries a red-proof deferral record that the scheduled run has not
+    settled (the run records the item's ci with the ``deferred-run`` scope)."""
+    rec = getattr(item, "gates", {}).get(RED_PROOF_GATE)
+    if rec is None or rec.outcome != "partial" or (rec.evidence or {}).get("red_proof") is not True:
+        return False
+    ci = item.gates.get("ci")
+    scope = ((ci.evidence or {}).get("ci_scope") or {}) if ci is not None else {}
+    return not (isinstance(scope, Mapping) and scope.get("scope") == "deferred-run")
