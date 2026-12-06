@@ -102,7 +102,7 @@ def limits(cfg) -> dict[str, int | bool]:
 def awaits_run(cfg, it) -> bool:
     """Whether the item's ci is a deferred partial and the deferral is on: its whole suite is
     left to the scheduled run (`services.deferred`)."""
-    return cfg.ci.full_suite_interval_s > 0 and awaits_deferred_run(it)
+    return awaits_deferred_run(it) and cfg.ci.full_suite_interval_s > 0
 
 
 def unit_tests_scope(cfg, st, it, command: str, tree: Path) -> Scope:
