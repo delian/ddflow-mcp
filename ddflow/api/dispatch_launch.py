@@ -91,6 +91,30 @@ def _template_refusal(templates: dict, st: Any, name: str) -> str:
     )
 
 
+def _run_rows(
+    repo: Path, name: str, rows: Any, templates: dict, st: Any, agent: str
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Start each row through backend ``name``: (started, skipped). A backend refusal ends the
+    tick: the rows after it would meet the same start gate."""
+    started: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    stopped = ""
+    for row in rows:
+        entry = {"item": row["item"], "template": row["agent"], "backend": name}
+        why = stopped or _template_refusal(templates, st, row["agent"])
+        if why:
+            skipped.append({**entry, "why": why})
+            continue
+        got = BE.call(name, "start", repo, template=row["agent"], item=row["item"], agent=agent)
+        if got.exit == O.OK:
+            started.append({**entry, "lane": got.data.get("lane", {})})
+            continue
+        skipped.append({**entry, "why": got.reason or "the backend refused", "exit": got.exit})
+        if got.exit == O.REFUSED:
+            stopped = f"the backend's start gate refused the tick: {got.reason}"
+    return started, skipped
+
+
 def launch(
     repo: Path,
     *,
@@ -126,25 +150,7 @@ def launch(
         return planned
     picked = DL.pick(planned.data["starts"], gate.launch_max)
     templates, _notes = T.load(repo / cfg.swarm.launch_templates_file, repo)
-    started: list[dict[str, Any]] = []
-    skipped: list[dict[str, Any]] = []
-    stopped = ""
-    for row in picked.take:
-        if stopped:
-            skipped.append({"item": row["item"], "template": row["agent"], "why": stopped})
-            continue
-        why = _template_refusal(templates, st, row["agent"])
-        if why:
-            skipped.append({"item": row["item"], "template": row["agent"], "why": why})
-            continue
-        got = BE.call(name, "start", repo, template=row["agent"], item=row["item"], agent=agent)
-        entry = {"item": row["item"], "template": row["agent"], "backend": name}
-        if got.exit == O.OK:
-            started.append({**entry, "lane": got.data.get("lane", {})})
-        else:
-            skipped.append({**entry, "why": got.reason or "the backend refused", "exit": got.exit})
-            if got.exit == O.REFUSED:
-                stopped = f"the backend's start gate refused the tick: {got.reason}"
+    started, skipped = _run_rows(repo, name, picked.take, templates, st, agent)
     held = [
         {"item": r["item"], "template": r["agent"], "why": "dispatch.launch_max"}
         for r in picked.held

@@ -9,8 +9,8 @@ from ddflow.api import dispatch as dispatch_api
 from ddflow.api import dispatch_launch as DLA
 from ddflow.config import Config
 from ddflow.core import outcome as O
-from ddflow.services.approval import Verdict
 from ddflow.infra.log import EventLog
+from ddflow.services.approval import Verdict
 from ddflow.services.dispatch import launch as DL
 from ddflow.services.lanes import backend as BE
 from ddflow.services.lanes.launch_template import Template
