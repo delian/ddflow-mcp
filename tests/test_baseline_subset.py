@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from ddflow.services.gates import baseline as BL
 from ddflow.services.gates import baseline_red as BR
 
 BASE = "size ratchet failed\n  a.cpp 900\n  b.rs 800\n  c.go 700"
@@ -108,7 +109,7 @@ def test_base_comparison_reads_the_projects_count_patterns(tmp_path, monkeypatch
     before = {test_id: "unexpected rows: 2\na\nc"}
     monkeypatch.setattr(BR.W, "rev", lambda *_: "base")
     monkeypatch.setattr(
-        BR, "cache_snapshot", lambda *_: ({test_id: True}, recorded, {test_id: True})
+        BR, "cache_snapshot", lambda *_: ({test_id: True}, recorded, {test_id: BL.SIG_WHOLE})
     )
     monkeypatch.delenv("DDFLOW_BASELINE_COUNT_PATTERNS", raising=False)
 

@@ -93,7 +93,7 @@ def cache_signatures(
 
 def cache_snapshot(
     repo: Path, sha: str, ttl_s: int, now: float | None = None, command: str = ""
-) -> tuple[dict[str, bool], dict[str, str], dict[str, bool]]:
+) -> tuple[dict[str, bool], dict[str, str], dict[str, str]]:
     """``(known, sigs, whole)`` from ONE cache read, so the three never disagree when a concurrent
     ``cache_store`` rewrites the file between separate calls (B60e9e09308). ``known``: id ->
     failed on the base; ``sigs``: id -> whole failure text; ``whole``: id -> the marker (truthy:
