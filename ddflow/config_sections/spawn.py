@@ -147,7 +147,9 @@ class SpawnConfig:
         doc="Seconds one tmux command may take before it is stopped and the verb answers failed. 0 or less uses 10.",
         check=lambda v: (
             ""
-            if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+            if isinstance(v, int | float)
+            and not isinstance(v, bool)
+            and (isinstance(v, int) or math.isfinite(v))
             else "a finite number of seconds"
         ),
     )

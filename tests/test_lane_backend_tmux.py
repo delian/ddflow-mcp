@@ -457,7 +457,7 @@ def test_a_non_finite_timeout_is_refused_by_its_knob_check():
     check = SpawnConfig.__dataclass_fields__["tmux_timeout_s"].metadata[KNOB].check
     for bad in (float("inf"), float("nan"), True, "10"):
         assert check(bad)
-    assert not check(5) and not check(0.5)
+    assert not check(5) and not check(0.5) and not check(10**400)  # an int is always finite
 
 
 def test_zero_capture_lines_refuse_the_report_and_zero_log_lines_read_none(world, monkeypatch):
