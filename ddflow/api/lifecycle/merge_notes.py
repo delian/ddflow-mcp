@@ -61,7 +61,7 @@ def _say_unrecorded(say, it, err) -> None:
             f"deferred whole-suite run: the durable record for {it.id} was NOT written ({err}); "
             "only the local request store holds it"
         )
-    except OSError:
+    except Exception:  # noqa: BLE001 -- whatever the sink raises, the merge is the act
         pass  # a sink that cannot be written to: the merge is the act
 
 
