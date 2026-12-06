@@ -31,7 +31,7 @@ from ...infra import worktree as W
 from .. import testselect as TS
 from ..ci.failure_text import normalise as normalise_paths
 from ..flakes import LINE_CHARS
-from .baseline import cache_snapshot, cache_store
+from .baseline import SIG_DETAILED, cache_snapshot, cache_store
 from .baseline_sig import echo_within, failure_sig, is_container_repr, uncompared_why
 from .testcmd import counts_of
 
@@ -176,7 +176,10 @@ def on_base(
             and (
                 i not in cached_sigs
                 or (len(cached_sigs[i]) == LINE_CHARS and i not in whole)
-                or _stale_cut((before or {}).get(i), cached_sigs[i])
+                or (
+                    whole.get(i) != SIG_DETAILED
+                    and _stale_cut((before or {}).get(i), cached_sigs[i])
+                )
             )
         )
     ]

@@ -107,7 +107,9 @@ def test_base_comparison_reads_the_projects_count_patterns(tmp_path, monkeypatch
     recorded = {test_id: "unexpected rows: 3\na\nb\nc"}
     before = {test_id: "unexpected rows: 2\na\nc"}
     monkeypatch.setattr(BR.W, "rev", lambda *_: "base")
-    monkeypatch.setattr(BR, "cache_snapshot", lambda *_: ({test_id: True}, recorded, {test_id}))
+    monkeypatch.setattr(
+        BR, "cache_snapshot", lambda *_: ({test_id: True}, recorded, {test_id: True})
+    )
     monkeypatch.delenv("DDFLOW_BASELINE_COUNT_PATTERNS", raising=False)
 
     def already_measured(*_args):

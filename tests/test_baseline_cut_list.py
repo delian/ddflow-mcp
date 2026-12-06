@@ -259,3 +259,40 @@ def test_a_whole_repr_holding_an_ellipsis_is_never_read_as_whole():
     """pytest's own cut sits inside an item and looks the same, so it proves nothing."""
     base = {TID: "AssertionError: r:\npkg/a...b.cpp is 9 bytes\npkg/c.cpp is 9 bytes"}
     assert BR._differs(TID, {TID: "assert not ['pkg/a...b.cpp is 9 bytes']"}, base)
+
+
+# B199ddfcd37: a cached one-line cut text the base could not detail is measured once, not on every run.
+import json  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+from ddflow.services.gates import baseline as BL  # noqa: E402
+
+_CUT = "assert not ['pkg/a.cpp is 9 bytes', 'pkg/b.c..."
+_BRANCH = {TID: "AssertionError: r:\npkg/a.cpp is 9 bytes"}
+
+
+def _remeasures(tmp_path, monkeypatch, stamped: bool) -> bool:
+    monkeypatch.setattr(BR.W, "rev", lambda *_: "base")
+    gate = SimpleNamespace(command="pytest")
+    if stamped:  # what the current code writes after it measured the base
+        BL.cache_store(tmp_path, "base", {TID: True}, 3600, gate.command, {TID: _CUT})
+    else:  # an entry the older code wrote: whole marker, no generation
+        path = BL._path(tmp_path, "base", gate.command)
+        path.parent.mkdir(parents=True)
+        path.write_text(
+            json.dumps({"sha": "base", "ids": {TID: [True, BL.CLOCK.wall(), _CUT, "whole"]}})
+        )
+    ran: list[int] = []
+    monkeypatch.setattr(BR, "_run_chunks", lambda *_a, **_k: ran.append(1) or "not run")
+    BR.on_base(tmp_path, "main", gate, [TID], None, ttl_s=3600, before=_BRANCH)
+    return bool(ran)
+
+
+def test_an_entry_measured_by_the_current_code_is_not_measured_again_for_a_stale_cut(
+    tmp_path, monkeypatch
+):
+    assert not _remeasures(tmp_path, monkeypatch, stamped=True)
+
+
+def test_an_entry_from_before_detail_extraction_is_still_measured_again(tmp_path, monkeypatch):
+    assert _remeasures(tmp_path, monkeypatch, stamped=False)
